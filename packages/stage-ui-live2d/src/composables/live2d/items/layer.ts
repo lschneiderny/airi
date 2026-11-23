@@ -15,6 +15,7 @@ import { Container } from '@pixi/display'
 import { Matrix, Point } from '@pixi/math'
 import { Sprite } from '@pixi/sprite'
 import { MAX_SHOWN_LIVE2D_ITEMS } from '@proj-airi/stage-shared/expression-performance'
+import { isEqual } from 'es-toolkit'
 import { Cubism4InternalModel } from 'pixi-live2d-display/cubism4'
 
 import { gifFrameAt } from './gif-clock'
@@ -163,8 +164,8 @@ export class Live2DItemLayer {
 
   /**
    * Shows exactly these items. An item whose file URL or parameter link changed
-   * loads again; one whose placement or hide list changed is placed again,
-   * re-attaching its pin. Live2D items beyond `MAX_SHOWN_LIVE2D_ITEMS`, in list
+   * loads again; one whose placement or hide list changed in value is placed
+   * again, re-attaching its pin. Live2D items beyond `MAX_SHOWN_LIVE2D_ITEMS`, in list
    * order, never load: the expression store refuses them before they get here.
    */
   setItems(items: readonly Live2DStageItem[]) {
@@ -190,7 +191,9 @@ export class Live2DItemLayer {
       }
       else {
         record.kind = item.document.kind
-        if (record.placement !== item.document.placement || record.hides !== item.document.hides) {
+        // By value: windows that read items from the runtime snapshot get fresh copies of unchanged documents on every
+        // snapshot, and placing again drops a held pose and blanks the hit tests for a frame.
+        if (!isEqual(record.placement, item.document.placement) || !isEqual(record.hides, item.document.hides)) {
           record.hides = item.document.hides
           this.place(record, item.document.placement)
         }
