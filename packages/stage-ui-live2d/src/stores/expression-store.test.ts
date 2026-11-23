@@ -1352,6 +1352,28 @@ describe('stage item entries', () => {
     expect(shown()).toEqual([book])
   })
 
+  it('drops a combo that a removed asset leaves empty from every model\'s rest set', () => {
+    const { store, create } = setup('a')
+    const hat = create(itemInput('asset-hat'))!
+    store.setAvailableItemAssets(new Set(['asset-hat']))
+    store.applySettingsCommand({ type: 'create-combo', combo: { label: 'Hat only', members: [{ expressionId: hat, strength: 1 }] } })
+    const combo = stored('a').combos[0].id as string
+    store.activate(combo)
+    store.saveDefaults()
+    expect(store.restSet).toEqual([combo])
+    const unloaded = { version: 1, overrides: [], items: [{ ...itemInput('asset-hat'), id: 'item:b-hat', exposedToLlm: false }], combos: [{ id: 'combo:b', label: 'B', members: [{ expressionId: 'item:b-hat', strength: 1 }], mappings: [], exposedToLlm: false }] }
+    storage.set('expression-catalog:b', JSON.stringify(unloaded))
+    storage.set('expression-rest:b', JSON.stringify({ version: 1, active: ['combo:b', 'smile'] }))
+
+    store.removeItemAssets(['asset-hat'])
+
+    expect(stored('a').combos).toEqual([])
+    expect(store.restSet).toEqual([])
+    expect(JSON.parse(storage.get('expression-rest:a')!).active).toEqual([])
+    expect(stored('b').combos).toEqual([])
+    expect(JSON.parse(storage.get('expression-rest:b')!).active).toEqual(['smile'])
+  })
+
   it('prunes the loaded model in memory without writing back documents that were already swept', () => {
     const { store, create, shown } = setup('a')
     const hat = create(itemInput('asset-hat'))!

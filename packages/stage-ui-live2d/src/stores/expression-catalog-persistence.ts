@@ -22,18 +22,28 @@ export const MAX_MODEL_ITEMS = 32
 const catalogKeyPrefix = 'expression-catalog:'
 
 /** Removes item documents whose asset is gone, and their combo memberships; combos left empty go too. */
+/**
+ * Drops the given assets' items and their combo members. A combo left without members goes too; its id is in
+ * `removedComboIds`, so a caller can drop it from a rest set along with the items.
+ */
 function withoutItemAssets(document: CuratedCatalogDocument, assetIds: ReadonlySet<string>) {
   const removedIds = new Set((document.items ?? []).filter(item => assetIds.has(item.assetId)).map(item => item.id))
+  const removedComboIds = new Set<string>()
   if (removedIds.size === 0)
-    return { document, removedIds }
+    return { document, removedIds, removedComboIds }
+  const combos = document.combos?.map(combo => ({ ...combo, members: combo.members.filter(member => !removedIds.has(member.expressionId)) }))
+  for (const combo of combos ?? []) {
+    if (combo.members.length === 0)
+      removedComboIds.add(combo.id)
+  }
   return {
     document: {
       ...document,
       items: document.items!.filter(item => !removedIds.has(item.id)),
-      combos: document.combos?.map(combo => ({ ...combo, members: combo.members.filter(member => !removedIds.has(member.expressionId)) }))
-        .filter(combo => combo.members.length > 0),
+      combos: combos?.filter(combo => combo.members.length > 0),
     },
     removedIds,
+    removedComboIds,
   }
 }
 
@@ -74,8 +84,8 @@ export function countStoredItems(modelId: string): number {
 
 /**
  * Strips the given library assets from the stored expression documents of every model, loaded or not: their item
- * documents, combo members, and rest-set entries. A document that fails to parse is left for its model's load to
- * discard. Returns the removed item ids by model id, so the store can prune the loaded model in memory.
+ * documents, combo members, combos left empty, and the rest-set entries of both. A document that fails to parse is
+ * left for its model's load to discard. Returns the removed item ids by model id.
  */
 export function removeItemsByAsset(assetIds: readonly string[]): Map<string, Set<string>> {
   const removed = new Map<string, Set<string>>()
@@ -85,14 +95,15 @@ export function removeItemsByAsset(assetIds: readonly string[]): Map<string, Set
       const parsed = parseCuratedCatalogDocument(JSON.parse(localStorage.getItem(`expression-catalog:${modelId}`) ?? 'null'))
       if (!parsed.success)
         continue
-      const { document, removedIds } = withoutItemAssets(parsed.value, assets)
+      const { document, removedIds, removedComboIds } = withoutItemAssets(parsed.value, assets)
       if (removedIds.size === 0)
         continue
       localStorage.setItem(`expression-catalog:${modelId}`, JSON.stringify(document))
       removed.set(modelId, removedIds)
+      const gone = (id: string) => removedIds.has(id) || removedComboIds.has(id)
       const rest = parseRestSet(JSON.parse(localStorage.getItem(`expression-rest:${modelId}`) ?? 'null'))
-      if (rest.success && rest.value.active.some(id => removedIds.has(id)))
-        localStorage.setItem(`expression-rest:${modelId}`, JSON.stringify({ version: 1, active: rest.value.active.filter(id => !removedIds.has(id)) }))
+      if (rest.success && rest.value.active.some(gone))
+        localStorage.setItem(`expression-rest:${modelId}`, JSON.stringify({ version: 1, active: rest.value.active.filter(id => !gone(id)) }))
     }
     catch (error) {
       console.warn('[expression-store] Failed to remove deleted item assets:', modelId, errorMessageFrom(error))
@@ -290,11 +301,14 @@ export function createCatalogPersistence(context: CatalogPersistenceContext) {
     })
   }
 
-  /** Drops the given assets' items from the loaded document in memory only; {@link removeItemsByAsset} already rewrote storage. */
+  /**
+   * Drops the given assets' items, and combos left empty, from the loaded document in memory only;
+   * {@link removeItemsByAsset} already rewrote storage.
+   */
   function forgetItemAssets(assetIds: readonly string[]) {
-    const { document, removedIds } = withoutItemAssets(curated.value, new Set(assetIds))
+    const { document, removedIds, removedComboIds } = withoutItemAssets(curated.value, new Set(assetIds))
     curated.value = document
-    return removedIds
+    return { removedIds, removedComboIds }
   }
 
   return { persistCurated, updateEntry, resetEntry, createCombo, updateCombo, deleteCombo, createCustom, updateCustom, deleteCustom, createItem, updateItem, deleteItem, forgetItemAssets }

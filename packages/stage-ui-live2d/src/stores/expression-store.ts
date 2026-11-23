@@ -450,11 +450,11 @@ export const useExpressionStore = defineStore('live2d-expressions', () => {
    */
   function removeItemAssets(assetIds: readonly string[]) {
     removeItemsByAsset(assetIds)
-    const removed = persistence.forgetItemAssets(assetIds)
-    if (removed.size === 0)
+    const { removedIds, removedComboIds } = persistence.forgetItemAssets(assetIds)
+    if (removedIds.size === 0)
       return
-    restSet.value = restSet.value.filter(id => !removed.has(id))
-    forgetItemStates(removed)
+    restSet.value = restSet.value.filter(id => !removedIds.has(id) && !removedComboIds.has(id))
+    forgetItemStates(removedIds)
     removeDeletedClaims()
     reconcile()
   }
