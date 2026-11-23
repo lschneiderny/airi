@@ -116,8 +116,29 @@ const hitAlphaThreshold = 10
  */
 export class StageCanvasHitReader {
   private alpha: { gl: WebGL2RenderingContext, reader: CanvasRegionAlphaReader } | null = null
+  /** The cursor of the read in flight. */
+  private readonly requestedAt = { x: 0, y: 0 }
+  /** The cursor of the read behind the last answer `read` returned; `answered` is `false` before the first answer. */
+  readonly answeredAt = { x: 0, y: 0, answered: false }
 
   constructor(private readonly radius: number, private readonly onReadback: (durationMs: number) => void) {}
+
+  /** Whether the last answer was read at `cursor`, so a cursor that moved since has no answer yet. */
+  answeredFor(cursor: { x: number, y: number }): boolean {
+    return this.answeredAt.answered && this.answeredAt.x === cursor.x && this.answeredAt.y === cursor.y
+  }
+
+  /** Drops the last answer, for a caller whose pixel was covered or left since it was read. */
+  forget(): void {
+    this.answeredAt.answered = false
+  }
+
+  private answer(at: { x: number, y: number }, hit: boolean): boolean {
+    this.answeredAt.x = at.x
+    this.answeredAt.y = at.y
+    this.answeredAt.answered = true
+    return hit
+  }
 
   /**
    * Polls the read in flight and, when `request` is set, starts a read under the cursor, in window DIP. Returns
@@ -127,10 +148,10 @@ export class StageCanvasHitReader {
    */
   read(canvas: HTMLCanvasElement | undefined, cursor: { x: number, y: number }, request: boolean): boolean | undefined {
     if (!canvas)
-      return request ? false : undefined
+      return request ? this.answer(cursor, false) : undefined
     const gl = (canvas.getContext('webgl2') || canvas.getContext('webgl')) as WebGL2RenderingContext | WebGLRenderingContext | null
     if (!gl)
-      return request ? false : undefined
+      return request ? this.answer(cursor, false) : undefined
     if (!(gl instanceof WebGL2RenderingContext)) {
       if (!request)
         return undefined
@@ -138,7 +159,7 @@ export class StageCanvasHitReader {
       const readbackStart = performance.now()
       const transparent = isCanvasRegionTransparent({ gl, clientX: cursor.x, clientY: cursor.y, left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height, radius: this.radius, threshold: hitAlphaThreshold })
       this.onReadback(performance.now() - readbackStart)
-      return !transparent
+      return this.answer(cursor, !transparent)
     }
     if (this.alpha?.gl !== gl) {
       this.alpha?.reader.dispose()
@@ -150,9 +171,17 @@ export class StageCanvasHitReader {
     const bounds = request ? canvas.getBoundingClientRect() : null
     const readbackStart = performance.now()
     const finished = reader.poll()
-    let hit = finished === undefined ? undefined : !finished
-    if (bounds && reader.request({ clientX: cursor.x, clientY: cursor.y, left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height, radius: this.radius, threshold: hitAlphaThreshold }) === 'transparent')
-      hit = false
+    let hit = finished === undefined ? undefined : this.answer(this.requestedAt, !finished)
+    if (bounds) {
+      const started = reader.request({ clientX: cursor.x, clientY: cursor.y, left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height, radius: this.radius, threshold: hitAlphaThreshold })
+      if (started === 'started') {
+        this.requestedAt.x = cursor.x
+        this.requestedAt.y = cursor.y
+      }
+      else if (started === 'transparent') {
+        hit = this.answer(cursor, false)
+      }
+    }
     this.onReadback(performance.now() - readbackStart)
     return hit
   }
@@ -160,6 +189,7 @@ export class StageCanvasHitReader {
   dispose(): void {
     this.alpha?.reader.dispose()
     this.alpha = null
+    this.forget()
   }
 }
 

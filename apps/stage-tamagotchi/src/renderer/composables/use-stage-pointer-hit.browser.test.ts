@@ -32,13 +32,15 @@ async function renderStage() {
   const canvas = shallowRef<HTMLCanvasElement>()
   const covered = shallowRef(false)
   const active = shallowRef(true)
+  const cursorX = shallowRef(50)
+  const cursorY = shallowRef(50)
   let hit!: ReturnType<typeof useStagePointerHit>
   const screen = await render(defineComponent({
     setup() {
       hit = useStagePointerHit({
         canvas,
-        cursorX: 50,
-        cursorY: 50,
+        cursorX,
+        cursorY,
         active,
         readPixel: true,
         readRegion: true,
@@ -95,7 +97,7 @@ async function renderStage() {
     await frame(atMs + 2000 / 60)
   }
   await sample(0)
-  return { hit, paint, covered, active, frame, sample, screen }
+  return { hit, paint, covered, active, cursorX, cursorY, frame, sample, screen }
 }
 
 describe('useStagePointerHit', () => {
@@ -138,6 +140,50 @@ describe('useStagePointerHit', () => {
     covered.value = true
     await nextTick()
     await sample(100)
+    expect(hit.isTransparentForMouseEvents.value).toBe(false)
+  })
+
+  it('keeps the pointer from the first frame after the cursor moves from empty canvas onto her', async () => {
+    // ROOT CAUSE:
+    //
+    // Reads start at most every 50 ms and answer two or three frames later, and the last answer stayed in force
+    // until then. A cursor that moved from empty canvas onto her kept the "empty" answer, so a click in that window
+    // went through to the app behind.
+    const { hit, paint, cursorX, cursorY, frame, sample } = await renderStage()
+    // 10 px square around (20, 20) in CSS pixels; the canvas origin is the bottom left.
+    paint([15, 75, 10, 10])
+    await sample(100)
+    expect(hit.isTransparentForMouseEvents.value).toBe(true)
+
+    cursorX.value = 20
+    cursorY.value = 20
+    await frame(120)
+    expect(hit.isTransparentForMouseEvents.value).toBe(false)
+    await sample(200)
+    expect(hit.isTransparentForMouseEvents.value).toBe(false)
+
+    // Back to empty canvas: the pointer stays captured only until a read at the new cursor answers.
+    cursorX.value = 50
+    cursorY.value = 50
+    await frame(300)
+    expect(hit.isTransparentForMouseEvents.value).toBe(false)
+    await sample(400)
+    expect(hit.isTransparentForMouseEvents.value).toBe(true)
+  })
+
+  it('does not use a pixel answer read before interface covered the cursor', async () => {
+    const { hit, paint, covered, frame, sample } = await renderStage()
+    expect(hit.isTransparentForMouseEvents.value).toBe(true)
+
+    covered.value = true
+    await nextTick()
+    await sample(100)
+    paint([45, 45, 10, 10])
+    covered.value = false
+    await nextTick()
+    await frame(200)
+    expect(hit.isTransparentForMouseEvents.value).toBe(false)
+    await sample(300)
     expect(hit.isTransparentForMouseEvents.value).toBe(false)
   })
 
