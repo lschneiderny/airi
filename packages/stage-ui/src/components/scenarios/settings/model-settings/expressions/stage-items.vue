@@ -131,6 +131,11 @@ async function confirmRemove() {
 }
 
 const itemCount = computed(() => props.snapshot.items?.length ?? 0)
+/**
+ * Items whose library file is gone. The catalog leaves them out, so no area row shows them, but they stay stored and
+ * count toward {@link MAX_MODEL_ITEMS}; this list is the only place to delete them.
+ */
+const missingItems = computed(() => (props.snapshot.items ?? []).filter(item => !item.available))
 const addBlocker = computed(() => {
   if (itemCount.value >= MAX_MODEL_ITEMS)
     return t(`${prefix}.add-full`, { max: MAX_MODEL_ITEMS })
@@ -310,5 +315,40 @@ function addToModel(asset: StageItemAsset) {
     <p v-if="loaded && assets.length > 0 && addBlocker" :class="['text-xs text-neutral-500 dark:text-neutral-400']" role="note">
       {{ addBlocker }}
     </p>
+
+    <div v-if="missingItems.length > 0" data-testid="stage-items-missing" :class="['flex flex-col gap-2']">
+      <div :class="['flex flex-col gap-0.5']">
+        <h4 :class="['text-sm font-medium text-neutral-700 dark:text-neutral-300']">
+          {{ t(`${prefix}.missing-title`) }}
+        </h4>
+        <p :class="['text-xs text-neutral-500 dark:text-neutral-400']">
+          {{ t(`${prefix}.missing-description`, { max: MAX_MODEL_ITEMS }) }}
+        </p>
+      </div>
+      <ul role="list" :class="['m-0 list-none p-0', 'flex flex-col gap-2']">
+        <li
+          v-for="item in missingItems"
+          :key="item.document.id"
+          :class="[
+            'min-w-0 p-2',
+            'flex flex-wrap items-center gap-3',
+            'rounded-lg bg-neutral-50 dark:bg-neutral-900',
+          ]"
+        >
+          <div :class="['min-w-0 flex flex-1 basis-40 flex-col']">
+            <span :class="['break-words', 'text-sm text-neutral-700 dark:text-neutral-200']">{{ item.document.label }}</span>
+            <span :class="['text-xs text-neutral-500 dark:text-neutral-400']">{{ t(`${prefix}.states.missing-asset`) }}</span>
+          </div>
+          <Button
+            size="sm"
+            color="red"
+            :aria-label="t(`${prefix}.delete-named`, { label: item.document.label })"
+            @click="emit('command', { type: 'delete-item', id: item.document.id })"
+          >
+            {{ t(`${prefix}.delete`) }}
+          </Button>
+        </li>
+      </ul>
+    </div>
   </section>
 </template>

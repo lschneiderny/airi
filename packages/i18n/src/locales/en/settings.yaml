@@ -591,6 +591,9 @@ live2d:
         missing-part: Hidden part missing
         failed: Could not be drawn
       delete: Delete item
+      delete-named: Delete {label}
+      missing-title: Items with a missing file
+      missing-description: Their files are gone from the library, so nothing draws them, but each still counts toward this model's {max} items.
       llm-exposed-description: Her chat model sees the item's label and may show it. Off for new items, because the label comes from a file name.
       system-off-hint: Items, outfits included, show only while the expression system is on. Her own use and the chat model need the Natural motion driver.
       place: Place

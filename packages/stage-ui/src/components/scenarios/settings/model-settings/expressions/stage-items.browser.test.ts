@@ -107,7 +107,7 @@ async function renderAreas(entries: ExpressionPanelEntry[], items: ExpressionPan
 describe('stage items in the expressions panel', () => {
   beforeAll(async () => {
     await Promise.all([import('./stage-items.vue'), import('./areas.vue'), import('virtual:uno.css')])
-    for (const key of ['title', 'import', 'library-empty', 'add', 'add-no-canvas', 'remove', 'remove-confirm', 'remove-confirm-unused', 'confirm', 'cancel', 'refused', 'refusals.unsupported-type', 'states.missing-asset', 'states.reattached', 'delete', 'system-off-hint'])
+    for (const key of ['title', 'import', 'library-empty', 'add', 'add-no-canvas', 'remove', 'remove-confirm', 'remove-confirm-unused', 'confirm', 'cancel', 'refused', 'refusals.unsupported-type', 'states.missing-asset', 'states.reattached', 'delete', 'delete-named', 'missing-title', 'missing-description', 'system-off-hint'])
       expect(s(key)).not.toBe(`settings.live2d.expressions.items.${key}`)
   }, 60_000)
 
@@ -202,6 +202,26 @@ describe('stage items in the expressions panel', () => {
 
     screen.unmount()
     expect(revoked.mock.calls.map(call => call[0]).sort()).toEqual([...live].sort())
+  })
+
+  it('lists items whose file is gone, which still count toward the limit, and deletes them', async () => {
+    // ROOT CAUSE:
+    //
+    // The catalog leaves out an item without its asset, and every row came from the catalog, so the item had no row
+    // and no Delete, yet it stayed stored and counted toward the model's item limit.
+    const hat = itemDocument({ id: 'item:hat', assetId: 'asset-gone', label: 'Hat' })
+    const coat = itemDocument({ id: 'item:coat', assetId: 'asset-here', label: 'Coat' })
+    const { screen, onCommand } = await renderStageItems(snapshot({
+      items: [{ document: hat, available: false, shown: false, state: null }, { document: coat, available: true, shown: true, state: 'attached' }],
+    }))
+
+    const missing = screen.getByTestId('stage-items-missing')
+    await expect.element(missing.getByRole('heading', { name: s('missing-title'), exact: true })).toBeVisible()
+    await expect.element(missing.getByRole('listitem').filter({ hasText: 'Hat' })).toHaveTextContent(s('states.missing-asset'))
+    expect(missing.getByRole('listitem').all()).toHaveLength(1)
+
+    await missing.getByRole('button', { name: s('delete-named', { label: 'Hat' }), exact: true }).click()
+    expect(onCommand.mock.calls).toEqual([[{ type: 'delete-item', id: 'item:hat' }]])
   })
 
   it('offers no Add while her canvas is unknown', async () => {
