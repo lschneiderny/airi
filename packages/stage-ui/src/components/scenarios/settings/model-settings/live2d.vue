@@ -14,6 +14,7 @@ import type { ModelSettingsRuntimeSnapshot } from './runtime'
 import { createLive2D, useExpressionStore, useLive2DNaturalSettings, useLive2dParams, useSettingsLive2d } from '@proj-airi/stage-ui-live2d'
 import { countStoredItems } from '@proj-airi/stage-ui-live2d/stores/expression-catalog-persistence'
 import { Button, Checkbox, FieldCheckbox, FieldCombobox, FieldRange, SelectTab } from '@proj-airi/ui'
+import { useEventListener } from '@vueuse/core'
 import { storeToRefs } from 'pinia'
 import { computed, onUnmounted, provide, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -198,8 +199,21 @@ const blinkModeOptions = computed(() => [
 ])
 
 const { stageModelSelected } = storeToRefs(useSettingsStageModel())
+// `countStoredItems` reads localStorage, which Vue does not track. A library removal in this window, or a catalog
+// write in another window (the stage window prunes removed assets), bumps this so the hint follows the stored catalog.
+const storedCatalogVersion = ref(0)
+onUnmounted(library.onAssetsRemoved(() => {
+  storedCatalogVersion.value++
+}).off)
+useEventListener(window, 'storage', (event) => {
+  if (event.key === null || event.key.startsWith('expression-catalog:'))
+    storedCatalogVersion.value++
+})
 // With the expression system off the stage disposes its store, so its snapshot has no items; her stored catalog still says whether she has any.
-const storedItemsWhileOff = computed(() => !live2dExpressionActive.value && countStoredItems(stageModelSelected.value) > 0)
+const storedItemsWhileOff = computed(() => {
+  void storedCatalogVersion.value
+  return !live2dExpressionActive.value && countStoredItems(stageModelSelected.value) > 0
+})
 /** The head area adjustment of the selected stage model; the stage keys it by the same id. */
 const naturalTouchHeadScale = computed(() => naturalSettings.document.touchHeadScale[stageModelSelected.value] ?? 1)
 

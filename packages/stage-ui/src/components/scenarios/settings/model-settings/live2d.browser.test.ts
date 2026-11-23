@@ -1129,5 +1129,13 @@ describe('live2D model settings', () => {
 
     live2dSettings.live2dExpressionEnabled = false
     await expect.element(note).toBeVisible()
+
+    // ROOT CAUSE:
+    //
+    // The hint was a computed of localStorage, which Vue does not track, so it kept showing after the stage window
+    // pruned the last item of a removed asset, until the system was toggled or the model changed.
+    localStorage.setItem('expression-catalog:test-model', JSON.stringify({ version: 1, overrides: [], items: [] }))
+    window.dispatchEvent(new StorageEvent('storage', { key: 'expression-catalog:test-model' }))
+    await expect.element(note).not.toBeInTheDocument()
   })
 })
