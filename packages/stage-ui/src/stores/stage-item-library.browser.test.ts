@@ -276,6 +276,25 @@ describe('importFiles', () => {
     expect(await storage.getKeys('stage-items')).toEqual([])
     expect(library.assets).toEqual([])
   })
+
+  it('keeps importing after a file fails to store, and shows the files it stored', async () => {
+    const { library } = await openWindow()
+    const put = IDBObjectStore.prototype.put
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value: unknown, key?: IDBValidKey) {
+      if (this.transaction.db.name === 'airi-stage-item-library' && String(key).startsWith('entries:') && value !== null && typeof value === 'object' && 'name' in value && value.name === 'broken.png')
+        throw new DOMException('The write failed.', 'UnknownError')
+      return put.call(this, value, key)
+    })
+
+    const results = await library.importFiles([
+      named(await png(4, 4), 'first.png'),
+      named(await png(4, 4), 'broken.png'),
+      named(await png(4, 4), 'third.png'),
+    ])
+
+    expect(results.map(result => result.ok || result.reason)).toEqual([true, 'save-failed', true])
+    expect(library.assets.map(asset => asset.name).sort()).toEqual(['first.png', 'third.png'])
+  })
 })
 
 describe('other windows', () => {

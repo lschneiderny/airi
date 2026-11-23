@@ -2,6 +2,7 @@ import type { StageItemFileRefusal } from '@proj-airi/stage-ui-live2d/utils/stag
 
 import type { StageItemAsset } from '../database/repos/stage-items.repo'
 
+import { errorMessageFrom } from '@moeru/std'
 import { inspectStageItemFile } from '@proj-airi/stage-ui-live2d/utils/stage-item-validator'
 import { createEventHook } from '@vueuse/core'
 import { nanoid } from 'nanoid'
@@ -12,7 +13,7 @@ import * as v from 'valibot'
 
 import { stageItemsRepo } from '../database/repos/stage-items.repo'
 
-export type StageItemImportRefusal = StageItemFileRefusal | 'library-full' | 'storage-full'
+export type StageItemImportRefusal = StageItemFileRefusal | 'library-full' | 'storage-full' | 'save-failed'
 
 export type StageItemImportResult
   = | { ok: true, asset: StageItemAsset }
@@ -70,8 +71,16 @@ export const useStageItemLibraryStore = defineStore('stage-item-library', () => 
       await assetsRemoved.trigger(ids)
   }
 
+  /** Never throws: a file that cannot be read is refused `unreadable`, and a failed write `storage-full` or `save-failed`. */
   async function importFile(file: File): Promise<StageItemImportResult> {
-    const inspection = await inspectStageItemFile(file)
+    let inspection: Awaited<ReturnType<typeof inspectStageItemFile>>
+    try {
+      inspection = await inspectStageItemFile(file)
+    }
+    catch (cause) {
+      console.warn('[stage-item-library] Failed to inspect a file:', errorMessageFrom(cause))
+      return { ok: false, name: file.name, reason: 'unreadable' }
+    }
     if (!inspection.ok)
       return { ok: false, name: file.name, reason: inspection.reason }
     const asset: StageItemAsset = { id: `asset-${nanoid()}`, name: file.name, ...inspection.info, importedAt: Date.now() }
@@ -82,19 +91,24 @@ export const useStageItemLibraryStore = defineStore('stage-item-library', () => 
     catch (cause) {
       if (isQuotaExceeded(cause))
         return { ok: false, name: file.name, reason: 'storage-full' }
-      throw cause
+      console.warn('[stage-item-library] Failed to store a file:', errorMessageFrom(cause))
+      return { ok: false, name: file.name, reason: 'save-failed' }
     }
     return { ok: true, asset }
   }
 
-  /** Imports each file in order and returns one result per file. A refused file does not stop the others. */
+  /**
+   * Imports each file in order and returns one result per file. A refused or failed file does not stop the others, and
+   * every stored file reaches this window and the others.
+   */
   async function importFiles(files: readonly File[]): Promise<StageItemImportResult[]> {
     const results: StageItemImportResult[] = []
     for (const file of files)
       results.push(await importFile(file))
     if (results.some(result => result.ok)) {
-      await load()
       publish({})
+      // A failed load sets `error`, which the library UI shows; the results still say which files were stored.
+      await load().catch(() => {})
     }
     return results
   }

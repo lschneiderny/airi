@@ -580,6 +580,7 @@ live2d:
         unreadable: The file could not be read.
         library-full: The library is full.
         storage-full: This device has no storage left for it.
+        save-failed: The file could not be saved. Try again.
         item-limit: Too many items are shown at once.
         missing-asset: Its file is gone from the library.
       states:
