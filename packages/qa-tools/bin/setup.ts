@@ -1,12 +1,21 @@
 import { resolve } from 'node:path'
-import { argv, exit, stderr, stdout } from 'node:process'
+import { argv, env, exit, platform, stderr, stdout } from 'node:process'
 import { parseArgs } from 'node:util'
 
 import { errorMessageFrom } from '@moeru/std'
 
+import { loadQaEnv } from '../src/env/load'
 import { setupCubism } from '../src/env/setup'
+import { linkQaStore, qaStoreVariable } from '../src/evidence/store'
 
-const usage = 'Usage: pnpm qa:setup cubism [--force]\n'
+const usage = `Usage: pnpm qa:setup cubism [--force]
+       pnpm qa:setup store
+
+  cubism  download Cubism Core for the desktop app; --force downloads again
+  store   link .temp/qa to <${qaStoreVariable}>/<machine>/<checkout>, or repair the link
+`
+const repoRoot = resolve(import.meta.dirname, '../../..')
+let command: 'cubism' | 'store'
 let force = false
 try {
   const parsed = parseArgs({
@@ -19,10 +28,12 @@ try {
     stdout.write(usage)
     exit(0)
   }
-  if (parsed.positionals.length !== 1 || parsed.positionals[0] !== 'cubism') {
+  const [positional] = parsed.positionals
+  if (parsed.positionals.length !== 1 || (positional !== 'cubism' && positional !== 'store') || (positional === 'store' && parsed.values.force)) {
     stderr.write(usage)
     exit(2)
   }
+  command = positional
   force = parsed.values.force ?? false
 }
 catch (error) {
@@ -30,9 +41,21 @@ catch (error) {
   exit(2)
 }
 
-setupCubism(resolve(import.meta.dirname, '../../..'), force).then((messages) => {
-  stdout.write(`${messages.join('\n')}\n`)
-}).catch((error) => {
-  stderr.write(`qa-tools setup: ${errorMessageFrom(error) ?? 'download failed'}\n`)
-  exit(1)
-})
+if (command === 'store') {
+  loadQaEnv(repoRoot)
+  try {
+    stdout.write(`${linkQaStore(repoRoot, env[qaStoreVariable], platform)}\n`)
+  }
+  catch (error) {
+    stderr.write(`qa-tools setup: ${errorMessageFrom(error) ?? 'could not link the QA store'}\n`)
+    exit(1)
+  }
+}
+else {
+  setupCubism(repoRoot, force).then((messages) => {
+    stdout.write(`${messages.join('\n')}\n`)
+  }).catch((error) => {
+    stderr.write(`qa-tools setup: ${errorMessageFrom(error) ?? 'download failed'}\n`)
+    exit(1)
+  })
+}

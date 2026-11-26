@@ -4,7 +4,7 @@ import { parseEnv } from 'node:util'
 
 import { describe, expect, it } from 'vitest'
 
-import { cherryMerged, defaultBranch, envQaLine, gcDecision, qaModelSource, rmBlocker, tempWorktreeRefusal, validName } from './wt-plan'
+import { cherryMerged, defaultBranch, envQaLine, gcDecision, qaModelSource, qaStoreSource, rmBlocker, tempWorktreeRefusal, validName } from './wt-plan'
 
 const now = Date.UTC(2026, 9, 20)
 function daysAgo(days: number): number {
@@ -100,5 +100,15 @@ describe('envQaLine', () => {
   it('writes a line that parseEnv reads back unchanged', () => {
     for (const model of ['/opt/random models/MMD/鸣潮_千咲1.02.pmx', 'C:\\models\\new #1\\a.pmx', '/models/it\'s.pmx'])
       expect(parseEnv(envQaLine(model)).AIRI_QA_MMD_MODEL).toBe(model)
+  })
+})
+
+describe('qaStoreSource', () => {
+  it('prefers the environment, falls back to the source .env.qa, and treats empty as unset', () => {
+    const file = 'AIRI_QA_STORE=\'/mnt/store\'\n'
+    expect(qaStoreSource({ AIRI_QA_STORE: '/env/store' }, file)).toBe('/env/store')
+    expect(qaStoreSource({}, file)).toBe('/mnt/store')
+    expect(qaStoreSource({ AIRI_QA_STORE: '' }, 'AIRI_QA_STORE=\n')).toBeUndefined()
+    expect(qaStoreSource({}, undefined)).toBeUndefined()
   })
 })

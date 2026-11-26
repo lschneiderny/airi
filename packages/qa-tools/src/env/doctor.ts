@@ -1,3 +1,4 @@
+import type { QaDirState } from '../evidence/store'
 import type { KwinProbe } from '../t3/pointer-kwin'
 import type { MacPointerProbe } from '../t3/pointer-macos'
 
@@ -12,6 +13,7 @@ import { errorMessageFrom } from '@moeru/std'
 
 import { defaultCompileCacheDir } from '../../../../scripts/dev-tools/lib/compile-cache'
 import { isPathInside } from '../../../../scripts/dev-tools/lib/paths'
+import { probeWritable, qaStoreTarget, qaStoreVariable, readQaDir } from '../evidence/store'
 import { parseKwinProbe, runKwinProbe } from '../t3/pointer-kwin'
 import { runMacPointerProbe } from '../t3/pointer-macos'
 import { resolvePnpm, resolveVitestEntry } from './pnpm'
@@ -85,6 +87,10 @@ export interface DoctorProbes {
   diskUsage: (path: string) => DiskUsage
   /** The direct subdirectory of `dir` holding the most entries, counted recursively; unreadable ones are skipped. */
   largestEntry: (dir: string) => { path: string, entries: number } | undefined
+  /** What the checkout's `.temp/qa` is, read without following a link. */
+  qaOutput: () => QaDirState
+  /** Why a directory is not writable, or `null`; bounded, because a dead NAS blocks a direct call. */
+  probeWritable: (path: string) => string | null
 }
 
 export interface DoctorCheck {
@@ -288,6 +294,27 @@ function createDoctorChecks(probes: DoctorProbes): DoctorCheck[] {
         if (unset.length > 0)
           return { status: 'warn', detail: [`${unset.join(', ')} unset`, ...found].join('; '), fix: `Set ${live2dRigEnv} to a Live2D rig directory and ${mmdModelEnv} to an MMD .pmx file for rendered QA runs and model-gated tests.` }
         return ok(found.join('; '))
+      },
+    },
+    {
+      id: 'qa-store',
+      run: () => {
+        const store = probes.env[qaStoreVariable]
+        const output = probes.qaOutput()
+        const setup = 'pnpm qa:setup store'
+        if (output.kind !== 'link') {
+          const local = output.kind === 'directory' ? `.temp/qa is a local folder with ${output.entries} entries` : output.kind === 'missing' ? '.temp/qa does not exist' : '.temp/qa is not a folder'
+          return store
+            ? { status: 'warn', detail: `${local}; ${qaStoreVariable}=${store} is not linked`, fix: `Run ${setup}.` }
+            : { status: 'warn', detail: `${local}, so QA output stays in this checkout`, fix: `Set ${qaStoreVariable} in .env.qa to this machine's QA store folder, then run ${setup}.` }
+        }
+        const problem = probes.probeWritable(join(probes.repoRoot, '.temp', 'qa'))
+        if (problem)
+          return { status: 'fail', detail: `.temp/qa links to ${output.target}, which is not writable (${problem})`, fix: `Mount the QA store, or relink with ${setup}.` }
+        const expected = store ? qaStoreTarget(store, probes.platform(), probes.repoRoot) : undefined
+        if (expected && expected !== output.target)
+          return { status: 'warn', detail: `.temp/qa links to ${output.target}, not ${expected}`, fix: `Run ${setup}.` }
+        return ok(`.temp/qa links to ${output.target}`)
       },
     },
     {
@@ -584,5 +611,7 @@ export function createSystemProbes(repoRoot: string, env: Record<string, string 
     tempDir: tmpdir,
     diskUsage: diskUsageOf,
     largestEntry: largestEntryIn,
+    qaOutput: () => readQaDir(repoRoot),
+    probeWritable,
   }
 }

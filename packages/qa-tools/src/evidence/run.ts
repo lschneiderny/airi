@@ -5,6 +5,8 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
 
+import { assertQaStoreReachable } from './store'
+
 export interface RunGitState {
   gitSha: string
   dirty: boolean
@@ -125,7 +127,8 @@ function pickRunEnv(env: NodeJS.ProcessEnv): Record<string, string> {
 
 /**
  * Creates `.temp/qa/<YYYYMMDD-HHmmss>-<tool>-<label>/` under `repoRoot`.
- * Throws when the directory already exists so two runs never share one.
+ * Throws when the directory already exists so two runs never share one, and when `.temp/qa` links to a QA store that
+ * does not answer.
  */
 export function createRun(options: CreateRunOptions): RunHandle {
   assertSegment('tool', options.tool)
@@ -136,6 +139,7 @@ export function createRun(options: CreateRunOptions): RunHandle {
   const dir = options.outDir ? resolve(options.outDir) : resolve(options.repoRoot, '.temp', 'qa', runId)
   const { gitSha, dirty } = (options.readGitState ?? readGitStateFromRepo)(options.repoRoot)
 
+  assertQaStoreReachable(options.repoRoot, dir)
   mkdirSync(join(dir, '..'), { recursive: true })
   mkdirSync(dir)
 

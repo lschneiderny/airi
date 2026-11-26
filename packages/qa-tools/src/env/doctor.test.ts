@@ -27,7 +27,7 @@ function healthyProbes(overrides: Partial<DoctorProbes> = {}): DoctorProbes {
     newestMtime: dir => dir === 'packages/i18n/dist' ? 2000 : 1000,
     chromiumExecutable: () => '/ms-playwright/chromium/chrome',
     existsAbsolute: () => true,
-    env: { AIRI_QA_RIG_FORBOOTH: '/rigs/forbooth', AIRI_QA_MMD_MODEL: '/models/chisa/chisa.pmx' },
+    env: { AIRI_QA_RIG_FORBOOTH: '/rigs/forbooth', AIRI_QA_MMD_MODEL: '/models/chisa/chisa.pmx', AIRI_QA_STORE: '/store' },
     listRig: () => ({ isDirectory: true, models: ['model/rig.model3.json'] }),
     listProcesses: async () => [{ pid: 7, commandLine: 'node vitest run' }],
     kwinPointer: async () => {
@@ -40,6 +40,8 @@ function healthyProbes(overrides: Partial<DoctorProbes> = {}): DoctorProbes {
     tempDir: () => '/tmp',
     diskUsage: () => ({ inodes: { used: 200, total: 1000 }, space: { used: 30, total: 100 } }),
     largestEntry: () => ({ path: '/tmp/.pnpm-store', entries: 106_419 }),
+    qaOutput: () => ({ kind: 'link', target: '/store/win32/repo' }),
+    probeWritable: () => null,
     ...overrides,
   }
 }
@@ -55,8 +57,8 @@ describe('runDoctor', () => {
   it('reports every check in order and all ok for a healthy checkout', async () => {
     const rows = await runDoctor(healthyProbes())
 
-    expect(rows.map(row => row.id)).toEqual(['node-version', 'pnpm', 'temp-space', 'install', 'built-packages', 'cubism-core', 'playwright', 'rigs', 'pointer-platform', 'stray-electron'])
-    expect(rows.map(row => row.status)).toEqual(Array.from({ length: 10 }).fill('ok'))
+    expect(rows.map(row => row.id)).toEqual(['node-version', 'pnpm', 'temp-space', 'install', 'built-packages', 'cubism-core', 'playwright', 'rigs', 'qa-store', 'pointer-platform', 'stray-electron'])
+    expect(rows.map(row => row.status)).toEqual(Array.from({ length: 11 }).fill('ok'))
   })
 
   it('temp-space warns above 80 % and fails above 95 % of inodes or space, on the temporary and the cache filesystem', async () => {
@@ -196,6 +198,17 @@ describe('runDoctor', () => {
     expect(notPmx.status).toBe('fail')
   })
 
+  it('qa-store warns while QA output is local, fails on a store that does not answer, and warns on a stale link', async () => {
+    const unset = await rowOf('qa-store', healthyProbes({ env: {}, qaOutput: () => ({ kind: 'directory', entries: 3 }) }))
+    expect(unset).toMatchObject({ status: 'warn', detail: expect.stringContaining('stays in this checkout'), fix: expect.stringContaining('AIRI_QA_STORE') })
+    const unlinked = await rowOf('qa-store', healthyProbes({ qaOutput: () => ({ kind: 'missing' }) }))
+    expect(unlinked).toMatchObject({ status: 'warn', fix: 'Run pnpm qa:setup store.' })
+    const dead = await rowOf('qa-store', healthyProbes({ probeWritable: () => 'did not answer within 5 s' }))
+    expect(dead).toMatchObject({ status: 'fail', detail: expect.stringContaining('did not answer within 5 s') })
+    const stale = await rowOf('qa-store', healthyProbes({ qaOutput: () => ({ kind: 'link', target: '/old/win32/repo' }) }))
+    expect(stale).toMatchObject({ status: 'warn', detail: expect.stringContaining('not /store/win32/repo') })
+  })
+
   it('stray-electron warns with the PIDs of this worktree\'s stage-tamagotchi electron processes only', async () => {
     const row = await rowOf('stray-electron', healthyProbes({ listProcesses: async () => [
       { pid: 41, commandLine: 'C:\\repo\\apps\\stage-tamagotchi\\node_modules\\Electron\\dist\\electron.exe .' },
@@ -232,7 +245,7 @@ describe('runDoctor', () => {
     } }))
 
     expect(rows.find(row => row.id === 'built-packages')).toMatchObject({ status: 'fail', detail: 'probe threw: EACCES packages' })
-    expect(rows).toHaveLength(10)
+    expect(rows).toHaveLength(11)
   })
 
   it.each(['freebsd', 'linux'])('pointer-platform warns about separate pointer limitations on %s', async (platform) => {

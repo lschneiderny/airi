@@ -13,7 +13,7 @@ import { errorMessageFrom } from '@moeru/std'
 import { compileCacheEnv } from './lib/compile-cache'
 import { git, listWorktrees, repoRoot } from './lib/git'
 import { ancestry, attribute, normalizePath, snapshotProcesses, withoutCommands } from './lib/processes'
-import { cherryMerged, defaultBranch, envQaLine, gcDecision, qaModelSource, rmBlocker, tempWorktreeRefusal, validName } from './wt-plan'
+import { cherryMerged, defaultBranch, envQaLine, gcDecision, qaModelSource, qaStoreSource, rmBlocker, tempWorktreeRefusal, validName } from './wt-plan'
 
 const usage = `Usage: pnpm wt ls
        pnpm wt new <name> [--base <ref>] [--branch <branch>] [--no-install | --qa]
@@ -23,6 +23,7 @@ const usage = `Usage: pnpm wt ls
   ls    list worktrees with branch, idle time, uncommitted files, merge state, and live processes
   new   create <worktrees dir>/<name> on a new branch (default <prefix>/feat/<name>, prefix from
         \`git config airi.branchPrefix\` or the OS user name) and install with the shared store;
+        after the install, links .temp/qa to the QA store when AIRI_QA_STORE is set (environment or .env.qa);
         --qa also writes .env.qa with AIRI_QA_MMD_MODEL (from the environment or this checkout's
         .env.qa), runs pnpm qa:setup cubism, and checks the install
   rm    remove one worktree; refuses while processes run from it or files are uncommitted;
@@ -82,31 +83,26 @@ function list(root: string): number {
   return 0
 }
 
-async function install(path: string): Promise<number> {
-  console.info(`\nInstalling in ${path}`)
-  return await new Promise<number>((resolve, reject) => {
+/** Runs `pnpm <args>` in the new worktree with its compile cache and any `extraEnv`. */
+function pnpmIn(path: string, args: string[], extraEnv: Record<string, string> = {}): Promise<number> {
+  return new Promise<number>((resolve, reject) => {
     // pnpm is a .cmd/.ps1 shim on Windows, which only a shell can start.
-    const child = spawn('pnpm', ['install', '--frozen-lockfile', '--prefer-offline'], { cwd: path, env: { ...process.env, ...compileCacheEnv(process.env, path) }, stdio: 'inherit', shell: process.platform === 'win32' })
+    const child = spawn('pnpm', args, { cwd: path, env: { ...process.env, ...compileCacheEnv(process.env, path), ...extraEnv }, stdio: 'inherit', shell: process.platform === 'win32' })
     child.once('error', reject)
     child.once('close', code => resolve(code ?? 1))
   })
 }
 
-/** `pnpm qa:setup cubism` in the new worktree. */
-function setupCubism(path: string): Promise<number> {
-  return new Promise<number>((resolve, reject) => {
-    // pnpm is a .cmd/.ps1 shim on Windows, which only a shell can start.
-    const child = spawn('pnpm', ['qa:setup', 'cubism'], { cwd: path, env: { ...process.env, ...compileCacheEnv(process.env, path) }, stdio: 'inherit', shell: process.platform === 'win32' })
-    child.once('error', reject)
-    child.once('close', code => resolve(code ?? 1))
-  })
+async function install(path: string): Promise<number> {
+  console.info(`\nInstalling in ${path}`)
+  return await pnpmIn(path, ['install', '--frozen-lockfile', '--prefer-offline'])
 }
 
 /** The steps every QA worktree needed by hand: `.env.qa`, Cubism Core, and a checked install. */
 async function prepareQa(path: string, model: { model: string, from: string }): Promise<number> {
   // `wx` never replaces an existing file; a new worktree has none because `.env.qa` is ignored.
   writeFileSync(join(path, '.env.qa'), envQaLine(model.model), { flag: 'wx' })
-  const cubism = await setupCubism(path)
+  const cubism = await pnpmIn(path, ['qa:setup', 'cubism'])
   if (cubism !== 0) {
     console.error(`pnpm qa:setup cubism exited ${cubism} in ${path}`)
     return 1
@@ -141,7 +137,8 @@ async function create(root: string, argv: string[]): Promise<number> {
     return 2
   }
   const envQaFile = join(root, '.env.qa')
-  const model = qa ? qaModelSource(process.env, existsSync(envQaFile) ? readFileSync(envQaFile, 'utf8') : undefined, envQaFile) : undefined
+  const sourceEnvQa = existsSync(envQaFile) ? readFileSync(envQaFile, 'utf8') : undefined
+  const model = qa ? qaModelSource(process.env, sourceEnvQa, envQaFile) : undefined
   if (model && 'error' in model) {
     console.error(model.error)
     return 2
@@ -168,8 +165,14 @@ async function create(root: string, argv: string[]): Promise<number> {
   if (argv.includes('--no-install'))
     return 0
   const installed = await install(path)
-  if (installed !== 0 || !model)
+  if (installed !== 0)
     return installed
+  const store = qaStoreSource(process.env, sourceEnvQa)
+  // A store that does not answer leaves QA output local; it does not fail the new worktree.
+  if (store && await pnpmIn(path, ['qa:setup', 'store'], { AIRI_QA_STORE: store }) !== 0)
+    console.warn(`wt: .temp/qa stays local in ${path}; run pnpm qa:setup store there once the QA store answers`)
+  if (!model)
+    return 0
   const prepared = await prepareQa(path, model)
   if (prepared === 0)
     console.info(`wt: ready ${name} at ${path} on ${branch} (${git(path, ['rev-parse', '--short', 'HEAD'])}); .env.qa model from ${model.from}; Cubism Core set up; dependencies installed`)

@@ -185,7 +185,8 @@ Every root `qa:*` script runs its entry directly with `node --import tsx`, from 
 | Command | Use |
 | --- | --- |
 | `pnpm qa:setup cubism [--force]` | Download Cubism Core for the desktop app without opening a window. Skip present copies; `--force` downloads again. |
-| `pnpm qa:doctor [--json] [--warm]` | Check Node, pinned pnpm, temporary directory and compile cache space (`temp-space`), installation, built packages, Cubism Core, Chromium, the Live2D rig directory (`AIRI_QA_RIG_FORBOOTH`) and MMD model file (`AIRI_QA_MMD_MODEL`), and conflicting Electron processes. `--warm` runs the stage-ui browser warm-up. |
+| `pnpm qa:setup store` | Link `.temp/qa` to this checkout's folder in the [QA store](#qa-store), or repair the link. |
+| `pnpm qa:doctor [--json] [--warm]` | Check Node, pinned pnpm, temporary directory and compile cache space (`temp-space`), installation, built packages, Cubism Core, Chromium, the Live2D rig directory (`AIRI_QA_RIG_FORBOOTH`) and MMD model file (`AIRI_QA_MMD_MODEL`), the [QA store](#qa-store) link (`qa-store`), and conflicting Electron processes. `--warm` runs the stage-ui browser warm-up. |
 | `pnpm qa:live2d-rig [--emotion angry] [--band strong] [--seed 1] [--out <trace.json>]` | Run one 10 s emotion trial through the Natural driver on the headless ForBOOTH rig and Cubism Core, and print the samples, moving channels, trace hash, and speed. Set `AIRI_QA_RIG_FORBOOTH`; set `AIRI_QA_CUBISM_CORE` when the core is not at the checkout's default path. See [T2 status](#t2-status). |
 | `pnpm qa:live2d-rig --idle <seconds> [--rig <folder>] [--pep 0] [--hz 60] [--seed 1] [--out <trace.json>]` | Run Natural's idle on a headless Live2D rig with mesh deformation and print how the picture moved, in % of model height. `--rig` measures a rig folder other than ForBOOTH. See [Live2D idle on screen](#live2d-idle-on-screen). |
 | `pnpm qa:motion3d clearance (--models <dir> \| --list <file>) --out <new dir> [--scenarios idle-drive,speak,walk] [--seconds 40] [--seed 1] [--parallel 1-3] [--compare <clearance.json>] [--fail-above <share>]` | Measure how often the arms pass through her body and clothing on every model of a folder or list, and compare two sweeps rig by rig. See [Arm clearance](#arm-clearance). |
@@ -266,6 +267,7 @@ Put local defaults in the repository root's ignored `.env.qa`, for example:
 ```dotenv
 AIRI_QA_RIG_FORBOOTH="/path/to/rig"
 AIRI_QA_MMD_MODEL="/path/to/model.pmx"
+AIRI_QA_STORE="/path/to/qa-store"
 ```
 
 Every `bin/` command that reads QA settings loads this file first or recording their environment. Only `AIRI_QA_*` keys apply, and existing shell variables (including empty values) take precedence. A missing file is silent. Malformed input produces a warning and applies no values; unrelated keys produce warnings and are ignored. Doctor names the source file and loaded keys in its rigs row.
@@ -1124,6 +1126,12 @@ refuses as `trace-nonfinite` before detectors run. Nonfinite metric values or
 contributing samples fail applicable gates with `undefined: nonfinite`.
 Quaternion norm tolerance is 1e-3. The gate also checks rate, frame gaps,
 duration, rig completeness and reference-band policy.
+
+## QA store
+
+`.temp/qa` can be a symlink to a shared folder, such as a NAS share both machines mount, so every run, screenshot, and clip lands there without extra flags. `AIRI_QA_STORE` in `.env.qa` names the folder by absolute path on each machine. `pnpm qa:setup store` links `.temp/qa` to `<store>/<machine>/<checkout>`, where `<machine>` is `linux` or `mac` and `<checkout>` is the checkout's directory name. It repairs a link that points elsewhere, replaces an empty local folder, and refuses a local folder that holds runs: copy those into the store folder and remove the local one first. `pnpm wt new` links each new worktree after its install. `pnpm wt rm` and `git clean` remove only the link, never the store folder.
+
+A NAS mount is usually `hard`, so a write to a store that is gone blocks forever. `createRun` and `qa:bench` therefore check, in a child process killed after 5 s, that a linked `.temp/qa` answers and is writable, and stop with the fix otherwise. The `qa-store` doctor row fails on such a link and warns while `.temp/qa` is still local. Commands that write elsewhere with `--out` are not checked.
 
 ## Evidence
 

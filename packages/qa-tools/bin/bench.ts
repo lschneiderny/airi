@@ -18,6 +18,7 @@ import { runBench } from '../src/bench/run'
 import { modelFingerprint } from '../src/bench/summarize'
 import { loadQaEnv } from '../src/env/load'
 import { formatRunTimestamp } from '../src/evidence/run'
+import { assertQaStoreReachable } from '../src/evidence/store'
 import { refuseIfWorktreeBusy } from '../src/session/app-session'
 import { resolveLive2DRig, RigSetupError } from '../src/t3/import-rig'
 
@@ -68,6 +69,12 @@ async function main(): Promise<number> {
   await refuseIfWorktreeBusy(repoRoot)
   const launches = planLaunches(command.scenarios, command.runs)
   const out = command.out ?? resolve(repoRoot, '.temp/qa', `${formatRunTimestamp(new Date())}-bench`)
+  try {
+    assertQaStoreReachable(repoRoot, out)
+  }
+  catch (error) {
+    throw new BenchSetupError(errorMessageFrom(error) ?? 'the QA store does not answer')
+  }
   const historyPath = benchHistoryPath({ platform: process.platform, env: process.env, homedir: homedir() })
   process.stderr.write(`qa:bench: ${launches.length} launches (${command.scenarios.map(scenario => scenario.id).join(', ')} x ${command.runs}), about ${Math.ceil(estimateSeconds(launches) / 60)} min plus waits for a calm host; runs in ${out}, history in ${historyPath}\n`)
 

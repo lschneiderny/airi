@@ -109,3 +109,13 @@ export function envQaLine(model: string): string {
   const quote = model.includes('\'') ? '`' : '\''
   return `${qaModelVariable}=${quote}${model}${quote}\n`
 }
+
+const qaStoreVariable = 'AIRI_QA_STORE'
+
+/**
+ * The QA store `wt new` links the new worktree's `.temp/qa` to: the environment's `AIRI_QA_STORE` first, then the source
+ * checkout's `.env.qa` (`sourceEnvQa`, `undefined` when the file does not exist). `undefined` keeps QA output local.
+ */
+export function qaStoreSource(env: Record<string, string | undefined>, sourceEnvQa: string | undefined): string | undefined {
+  return env[qaStoreVariable] || (sourceEnvQa === undefined ? undefined : parseEnv(sourceEnvQa)[qaStoreVariable]) || undefined
+}
