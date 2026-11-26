@@ -121,7 +121,7 @@ const followUpRules: readonly { paths: RegExp, reason: string, checks: string, g
   {
     paths: new RegExp(renderLoopPaths.map(row => row.re.source).join('|')),
     reason: 'render-loop code changed',
-    checks: 'the nightly perf tracker benches this branch once it is pushed with an open PR (pnpm perf status shows its findings); to measure before landing, bench base and tip as the perf-qa procedure in packages/qa-tools/README.md#perf-reports says',
+    checks: 'the nightly perf tracker benches this branch once it is pushed with an open PR and comments the comparison there (pnpm perf status shows its findings); to measure before landing, bench base and tip as the perf-qa procedure in packages/qa-tools/README.md#perf-reports says',
     gateNeeds: [],
   },
   {

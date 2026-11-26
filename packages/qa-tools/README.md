@@ -639,11 +639,11 @@ A tick runs from the tool checkout: the `perf-track-runner` worktree under the t
 
    A prepared sha is reused within the tick, except by the confirmation passes. A failed install, build, or setup fails the tick with exit 1.
 8. The tick runs each bench as `pnpm qa:display run --name perf-track -- pnpm qa:bench --repo-root <app worktree> --scenario <id> --runs <n> --out <dir>`, from the tool checkout. Each invocation gets a fresh `--out` directory, `runs/<tickId>/<seq>-<sha7>-<scenario>` in the state directory, and the confirmation passes and rebenches are included. After every bench, a failed one included, the tick runs `pnpm qa:display down --name perf-track`.
-9. The tick judges each subject against each baseline. When a side has too few runs, it benches both sides once more. It confirms candidates, then appends the subject's outcome, its baseline resets, and each `observed-again` or `finding-open`. After all subjects, it appends the `accepted` and `fixed` closes and benches the new accepted baselines that still fit.
-10. When at least one finding opened, the tick sends one desktop notification with `notify-send --app-name=AIRI`. `AIRI_PERF_TRACK_NOTIFY=0` turns it off, and every QA run sets it. A failed notification is logged and does not change the exit code.
+9. The tick judges each subject against each baseline. When a side has too few runs, it benches both sides once more. It confirms candidates, then appends the subject's outcome, its baseline resets, and each `observed-again` or `finding-open`. After all subjects, it keeps one comment on each open PR it has comparable runs for (see [PR comments](#pr-comments)). Then it appends the `accepted` and `fixed` closes and benches the new accepted baselines that still fit.
+10. When at least one finding opened, the tick sends one desktop notification with `notify-send --app-name=AIRI`. `AIRI_PERF_TRACK_NOTIFY=0` turns it off, together with the PR comments, and every QA run sets it. A failed notification is logged and does not change the exit code.
 11. The tick appends `tick-end` with its exit code. It then removes the lock, empties its scratch directory, and keeps the run directories of the last 7 ticks.
 
-Stdout holds only the tick's own lines: one line per subject with its outcome, a line for each finding that opened, was observed again, or closed, and `tick <tickId> exited <code>`. The output of the benches and the other children goes to stderr.
+Stdout holds only the tick's own lines: one line per subject with its outcome, a line for each finding that opened, was observed again, or closed, a line for each PR comment posted or updated, and `tick <tickId> exited <code>`. The output of the benches and the other children goes to stderr.
 
 A tick that is not a manual pair has a deadline: the next `--deadline` time after the tick started, 06:30 local time by default. A manual pair has no deadline unless `--deadline` is given. Before each bench, the confirmation passes included, the tick checks the clock. Once the deadline has passed, it starts no further bench, and the remaining subjects are `deferred` with reason `deadline`. The bench gets the deadline as `--not-after`. Its exit codes map to subject outcomes:
 
@@ -658,6 +658,10 @@ A tick that is not a manual pair has a deadline: the next `--deadline` time afte
 Tracked files that still differ after the clean give `broken` with reason `subject-dirty`. The tick's `pnpm` children run with `TMPDIR` set to the state directory's `tmp/`, so bench scratch stays out of the system temporary directory. These children are the install, `build:packages`, `qa:setup cubism`, `qa:display`, and `qa:bench`. `git`, `gh`, and `notify-send` run with the caller's environment, including its `TMPDIR`.
 
 The tick exits 0 when it finished, even when subjects were skipped, deferred, or broken. A bench that exits 1 without only invalid runs makes its subject `broken`, and the tick goes on. The tick exits 1 only when an unexpected step broke, for example when the app worktree could not be prepared. It exits 130 when interrupted, and 2 for an unknown `--scenario`, before anything is written.
+
+#### PR comments
+
+The tick keeps one comment on each open PR it benched, so a reviewer reads the PR's cost without running a bench. The comment starts with `<!-- airi-perf-track -->`. It compares the PR head with its merge base on the metrics the tracker judges, as a table of base and tip medians, differences, practical floors, and verdicts. `lowConfidence` and `stale` stay next to the verdict they qualify, a refused scenario shows its reasons, and a regression or improvement is followed by its stage attribution. A later tick edits the tracker's newest comment on that PR when the text changed, and leaves it alone otherwise. A `gh` failure is logged and does not change the tick's exit code.
 
 #### Nightly timer
 
