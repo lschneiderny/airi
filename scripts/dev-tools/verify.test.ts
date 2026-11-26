@@ -13,6 +13,8 @@ import { readLastPass } from './verify-last-pass'
 
 const exec = promisify(execFile)
 
+const syncBranch = 'user/chore/upstream-sync'
+
 describe('verify step execution', () => {
   let root: string
 
@@ -22,6 +24,8 @@ describe('verify step execution', () => {
     const git = (...args: string[]) => execFileSync('git', args, { cwd: root, stdio: 'pipe' })
     git('init', '--initial-branch=main')
     git('-c', 'user.name=Verify test', '-c', 'user.email=verify@example.invalid', '-c', 'commit.gpgSign=false', '-c', `core.hooksPath=${join(root, '.git/hooks')}`, 'commit', '--allow-empty', '-m', 'fixture')
+    // `--gate` runs only on an upstream-sync branch; `main` stays as the default base.
+    git('switch', '--quiet', '--create', syncBranch)
     writeFileSync(join(root, '.gitignore'), 'node_modules/\nreceipts.jsonl\n')
     writeFileSync(join(root, 'package.json'), '{"type":"module"}')
     writeFileSync(join(root, 'change.ts'), 'export const changed = true\n')
@@ -116,7 +120,7 @@ describe('verify step execution', () => {
   it('records a gate pass and includes an unverified commit in the next scope', async () => {
     await verify(['--gate', '--only', 'test'])
     const cache = join(root, '.git/airi-verify')
-    const record = readLastPass(cache, 'main')
+    const record = readLastPass(cache, syncBranch)
     expect(record?.steps.test).toBeDefined()
     writeFileSync(join(root, 'unverified.ts'), 'export const unchecked = true\n')
     execFileSync('git', ['add', '.'], { cwd: root })
@@ -127,19 +131,19 @@ describe('verify step execution', () => {
     expect(result.stdout).toContain('scope: incremental')
     expect(result.stdout).toContain('M unverified.ts')
     expect(result.stdout).not.toContain('M change.ts')
-    expect(readLastPass(cache, 'main')).toEqual(record)
+    expect(readLastPass(cache, syncBranch)).toEqual(record)
   }, 20_000)
 
   it.each(['fail', 'mutate'])('never advances the record when a command does %s', async (action) => {
     await verify(['--gate', '--only', 'test'])
     const cache = join(root, '.git/airi-verify')
-    const record = readLastPass(cache, 'main')
+    const record = readLastPass(cache, syncBranch)
     writeFileSync(join(root, 'change.ts'), 'export const changed = false\n')
     if (action === 'fail')
       await expect(verify(['--only', 'test'], action)).rejects.toMatchObject({ code: 1, stdout: expect.stringContaining('All tests passed') })
     else
       expect((await verify(['--only', 'test'], action)).stdout).toContain('not recorded: files changed during the step')
-    expect(readLastPass(cache, 'main')).toEqual(record)
+    expect(readLastPass(cache, syncBranch)).toEqual(record)
   }, 20_000)
 
   it('runs lint first and stops on its failure, naming lint:fix when every problem is fixable', async () => {

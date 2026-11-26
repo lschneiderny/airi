@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { followUpChecks, lintAllFixable, parseVerifyArgs, planVerify, relatedTestCommand, staleBuildPackagePaths } from './verify-plan'
+import { followUpChecks, gateRefusal, lintAllFixable, parseVerifyArgs, planVerify, relatedTestCommand, staleBuildPackagePaths } from './verify-plan'
 
 const packages = ['packages/stage-ui', 'apps/stage-tamagotchi']
 const file = (path: string, deleted = false) => ({ path, deleted })
@@ -144,6 +144,16 @@ describe('parseVerifyArgs', () => {
     expect(parseVerifyArgs(['--wait', '17-42', '--timeout', '30'])).toMatchObject({ ok: true, args: { wait: { id: '17-42', timeoutMs: 30_000 } } })
     expect(parseVerifyArgs(['--wait', '--gate']).ok).toBe(false)
     expect(parseVerifyArgs(['--wait', '--timeout', 'soon']).ok).toBe(false)
+  })
+})
+
+describe('gateRefusal', () => {
+  it('allows only an upstream-sync branch', () => {
+    expect(gateRefusal('user/chore/upstream-sync')).toBeNull()
+    expect(gateRefusal('user/feat/upstream-sync')).toContain('upstream-sync branch')
+    expect(gateRefusal('user/chore/upstream-sync-notes')).toContain('user/chore/upstream-sync-notes')
+    expect(gateRefusal('main')).toContain('main')
+    expect(gateRefusal(null)).toContain('detached HEAD')
   })
 })
 

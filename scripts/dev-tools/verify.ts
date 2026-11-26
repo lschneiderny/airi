@@ -19,7 +19,7 @@ import { gatedNotice, listGatedTestFiles, planGatedRun, qaGatedFiles } from './l
 import { changedFiles, git, gitCommonDir, repoRoot, workingTreeHash } from './lib/git'
 import { appendVerifyRun, formatVerifyStats, readVerifyStats } from './verify-history'
 import { readLastPass, writeLastPass } from './verify-last-pass'
-import { advanceLastPass, defaultWaitSeconds, followUpChecks, gateQaCommand, gateQaFor, gateQaOutcome, lintAllFixable, modelTestsOutcome, parseVerifyArgs, planVerify, relatedTestCommand, selectVerifyScope, staleBuildPackagePaths, staleBuildTurboArgs, testPrerequisiteTurboArgs, typecheckFilters, verifyUsage } from './verify-plan'
+import { advanceLastPass, defaultWaitSeconds, followUpChecks, gateQaCommand, gateQaFor, gateQaOutcome, gateRefusal, lintAllFixable, modelTestsOutcome, parseVerifyArgs, planVerify, relatedTestCommand, selectVerifyScope, staleBuildPackagePaths, staleBuildTurboArgs, testPrerequisiteTurboArgs, typecheckFilters, verifyUsage } from './verify-plan'
 import { createRunRecord, latestRunRecord, newRunId, pruneRuns, runLogPath, runsDir, waitForRun, writeRunRecord } from './verify-runs'
 
 interface Command {
@@ -250,6 +250,13 @@ async function main(): Promise<number> {
   }
   if (args.wait)
     return waitCommand(cacheDir, root, args.wait)
+  if (args.gate) {
+    const refusal = gateRefusal(git(root, ['branch', '--show-current']) || null)
+    if (refusal) {
+      console.error(refusal)
+      return 2
+    }
+  }
   if (args.detach)
     return detach(cacheDir, root)
   if (args.dryRun)

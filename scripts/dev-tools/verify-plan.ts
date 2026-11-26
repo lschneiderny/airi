@@ -61,6 +61,18 @@ export function advanceLastPass(record: LastVerifyPass | null, context: VerifyCo
   }
 }
 
+const upstreamSyncBranch = /^[^/]+\/chore\/upstream-sync$/
+
+/**
+ * Why `pnpm verify --gate` must not run on `branch`, or `null`. The gate is for upstream syncs only; pull requests and
+ * branches use plain `pnpm verify`, and releases use `pnpm release` (docs/ai/context/testing.md).
+ */
+export function gateRefusal(branch: string | null): string | null {
+  if (branch && upstreamSyncBranch.test(branch))
+    return null
+  return `pnpm verify --gate runs only on an upstream-sync branch (<username>/chore/upstream-sync), and this checkout is on ${branch ?? 'a detached HEAD'}. Run pnpm verify for a pull request or branch, and pnpm release before a desktop release.`
+}
+
 /** QA that `pnpm verify --gate` runs itself after its steps pass, when the changed paths need it. */
 export type GateQa = 'smoke' | 'model-tests' | 'motion-affected'
 
@@ -366,7 +378,7 @@ export const verifyUsage = `Usage: pnpm verify [--gate] [--base <ref>] [--only l
   --stats    summarize step history without running checks
   --since    include history from this duration ago (positive integer ms, s, m, h, d)
   --json     print statistics as JSON
-  --gate     check the full branch instead of changes since each step's last pass
+  --gate     check the full branch instead of changes since each step's last pass; upstream-sync branches only
   --base     compare against the merge base with <ref> (default main)
   --only     run only these steps (default all)
   --dry-run  print the plan and commands without running them
