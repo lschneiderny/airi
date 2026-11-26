@@ -12,7 +12,7 @@ import { basename, dirname, join } from 'node:path'
 
 import { TZDate } from '@date-fns/tz'
 import { errorMessageFrom } from '@moeru/std'
-import { decideHostContended } from '@proj-airi/stage-shared/perf/usage'
+import { BENCH_METRICS, decideHostContended } from '@proj-airi/stage-shared/perf/usage'
 import { addDays, format, formatISO, isBefore, set } from 'date-fns'
 import { array, number, object, parse, pipe, safeInteger, string } from 'valibot'
 
@@ -26,6 +26,7 @@ import { TrackUsageError } from './args'
 import { appendTrackEvent, foldFindings, readTrackEvents } from './findings'
 import { touchesRenderLoop } from './paths'
 import { acceptedCloses, buildFinding, confirmCandidates, confirmSteps, eligibleRuns, fixedCloses, judgeComparison, matchOpen, planSubjects } from './plan'
+import { parsePerfComments, perfCommentAction, perfCommentQuery, renderPerfComment, TRACK_REPO } from './pr-comment'
 
 /**
  * Every effect a tick has outside its state directory. The state directory itself (`bench.jsonl`, `track.jsonl`,
@@ -319,6 +320,9 @@ class Tick {
     const compared: Candidate[] = []
     for (const plan of plans)
       await this.runSubject(plan, opened, compared)
+    // QA runs set AIRI_PERF_TRACK_NOTIFY=0, so a test tick never posts to a real pull request either.
+    if (host.env.AIRI_PERF_TRACK_NOTIFY !== '0')
+      await this.commentOnPrs(plans)
 
     await this.closeFindings(acceptedBySubject, predicates, compared)
 
@@ -339,7 +343,7 @@ class Tick {
     let prs: { number: number, head: string, baselineSha: string, baseRef: string, changedPaths: string[] }[] | null = null
     let ghError: string | undefined
     try {
-      const listed = parse(PrListSchema, JSON.parse(await this.host.gh(['pr', 'list', '--repo', 'lschneiderny/airi', '--state', 'open', '--json', 'number,headRefOid,baseRefName,updatedAt', '--limit', '50'])))
+      const listed = parse(PrListSchema, JSON.parse(await this.host.gh(['pr', 'list', '--repo', TRACK_REPO, '--state', 'open', '--json', 'number,headRefOid,baseRefName,updatedAt', '--limit', '50'])))
       prs = []
       for (const pr of listed) {
         await this.git(['fetch', '--quiet', 'origin', `pull/${pr.number}/head`])
@@ -460,6 +464,53 @@ class Tick {
       this.append(finding)
       opened.push(finding.id)
       this.host.print(`finding opened: ${finding.id}`)
+    }
+  }
+
+  /**
+   * Keeps one comment on each benched pull request with its merge-base comparison, judged on the same metrics as the
+   * findings. A `gh` failure is logged and never fails the tick.
+   */
+  private async commentOnPrs(plans: readonly SubjectPlan[]): Promise<void> {
+    const runs = (await readBenchHistory(this.benchPath)).runs
+    const eligible = eligibleRuns(runs, runs.filter(run => run.t >= this.startT))
+    for (const plan of plans) {
+      if (plan.subject.kind !== 'pr' || plan.subject.pr === undefined)
+        continue
+      // An accepted cost moves a metric's findings baseline to its introducing commit; the comment still shows the
+      // pull request's whole cost against its merge base.
+      const mergeBase = plan.baselines.find(row => row.kind === 'merge-base')
+      if (!mergeBase)
+        continue
+      const scenarios: BenchScenarioComparison[] = []
+      for (const scenarioId of plan.scenarios) {
+        const result = compareBenchRefs({
+          runs: eligible,
+          a: { kind: 'sha', text: mergeBase.sha, prefix: mergeBase.sha },
+          b: { kind: 'sha', text: plan.subject.sha, prefix: plan.subject.sha },
+          local: null,
+          scenario: scenarioId,
+          metric: null,
+        })
+        const [scenario] = result.ok ? result.scenarios : []
+        if (scenario)
+          scenarios.push(scenario.status === 'compared' ? { ...scenario, comparisons: scenario.comparisons.filter(row => BENCH_METRICS.includes(row.metric)) } : scenario)
+      }
+      if (scenarios.length === 0)
+        continue
+      const body = renderPerfComment({ baselineSha: mergeBase.sha, subjectSha: plan.subject.sha, scenarios })
+      try {
+        const action = perfCommentAction(parsePerfComments(await this.host.gh(perfCommentQuery(plan.subject.pr))), body)
+        if (action.kind === 'create')
+          await this.host.gh(['api', `repos/${TRACK_REPO}/issues/${plan.subject.pr}/comments`, '-f', `body=${body}`])
+        else if (action.kind === 'edit')
+          await this.host.gh(['api', '-X', 'PATCH', `repos/${TRACK_REPO}/issues/comments/${action.id}`, '-f', `body=${body}`])
+        if (action.kind !== 'none')
+          this.host.print(`pr #${plan.subject.pr}: perf comment ${action.kind === 'create' ? 'posted' : 'updated'}`)
+      }
+      catch (error) {
+        this.host.log(`pr #${plan.subject.pr}: perf comment failed: ${errorMessageFrom(error) ?? 'gh failed'}`)
+      }
     }
   }
 

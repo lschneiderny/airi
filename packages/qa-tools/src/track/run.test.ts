@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { appendBenchLine } from '../bench/history'
 import { formatHostLoad } from '../host-quiet/wait'
 import { appendTrackEvent, findingId } from './findings'
+import { perfCommentCovers } from './pr-comment'
 import { runTick } from './run'
 
 const ZONE = 'Europe/Berlin'
@@ -113,6 +114,8 @@ function fakeHost(options: {
   bench?: (call: BenchCall) => BenchBehavior
   host?: HostLoad
   prs?: readonly { number: number, headRefOid: string, baseRefName: string, updatedAt: string }[] | Error
+  /** What the perf comment query prints: one JSON line per tracker comment. */
+  comments?: () => string
   dirtyStatus?: string
   revList?: Readonly<Record<string, readonly string[]>>
   pidAlive?: boolean
@@ -133,6 +136,7 @@ function fakeHost(options: {
   const notifications: string[] = []
   const printed: string[] = []
   const gitCalls: string[][] = []
+  const ghCalls: (readonly string[])[] = []
   const refs: Record<string, string> = { 'origin/main': MAIN, 'base-ref': BASE, 'head-ref': HEAD }
 
   const git: TrackHost['git'] = async (cwd, args) => {
@@ -185,7 +189,10 @@ function fakeHost(options: {
     pid: 1000,
     signal: new AbortController().signal,
     git,
-    gh: async () => {
+    gh: async (args) => {
+      ghCalls.push(args)
+      if (args[0] === 'api')
+        return args.includes('--jq') ? options.comments?.() ?? '' : '{}'
       if (options.prs instanceof Error)
         throw options.prs
       return JSON.stringify(options.prs ?? [])
@@ -249,7 +256,12 @@ function fakeHost(options: {
   const displayCalls = () => spawns.filter(call => call.args[0] === 'qa:display').map(call => call.args.includes('qa:bench') ? 'bench' : call.args[1])
   /** Each qa:bench invocation's arguments without its `--out` pair, which is unique per invocation. */
   const benchArgs = () => spawns.filter(call => call.args.includes('qa:bench')).map(call => call.args.filter((_, index) => index !== call.args.indexOf('--out') && index !== call.args.indexOf('--out') + 1))
-  return { host, main, wt, stateDir, trackPath, spawns, benches, notifications, printed, gitCalls, events, sequence, displayCalls, benchArgs }
+  /** The perf comments the tick created or edited, as `create:<pr>` or `edit:<comment id>`, each with its body. */
+  const commentWrites = () => ghCalls.filter(args => args[0] === 'api' && !args.includes('--jq')).map(args => ({
+    write: args.includes('PATCH') ? `edit:${args.find(arg => arg.startsWith('repos/'))?.split('/').at(-1)}` : `create:${args.find(arg => arg.startsWith('repos/'))?.split('/').at(-2)}`,
+    body: args.find(arg => arg.startsWith('body='))?.slice('body='.length) ?? '',
+  }))
+  return { host, main, wt, stateDir, trackPath, spawns, benches, notifications, printed, gitCalls, ghCalls, commentWrites, events, sequence, displayCalls, benchArgs }
 }
 
 function manual(overrides: Partial<TickOptions> = {}): TickOptions {
@@ -724,6 +736,67 @@ describe('runTick', () => {
     expect(fake.sequence()).toEqual(['tick-start', 'discovery', 'subject:skipped:subject-unsupported', 'subject:benched', 'tick-end'])
     expect(fake.events()[1]).toMatchObject({ event: 'discovery', prs: [{ number: 8, head: HEAD, baselineSha: BASE, baseRef: 'main' }] })
     expect(fake.benches.map(call => `${call.sha.slice(0, 1)}:${call.scenario}`)).toEqual(['1:mmd-idle', 'a:live2d-idle', 'b:live2d-idle'])
+  })
+
+  it('posts one perf comment on a benched pull request, edits it when the text changes, and leaves it when it does not', async () => {
+    const prs = [{ number: 8, headRefOid: HEAD, baseRefName: 'main', updatedAt: '2026-11-20T11:00:00Z' }]
+    const first = fakeHost({ start: at(1), prs })
+
+    expect(await runTick(first.host, nightly())).toBe(0)
+    const [posted] = first.commentWrites()
+    expect(first.commentWrites()).toHaveLength(1)
+    expect(posted.write).toBe('create:8')
+    expect(posted.body).toMatch(/^<!-- airi-perf-track -->\n/)
+    expect(posted.body).toContain(`Merge base \`${BASE.slice(0, 7)}\` against the PR head \`${HEAD.slice(0, 7)}\``)
+    expect(posted.body).toContain('| live2d-idle |')
+    expect([perfCommentCovers(posted.body, HEAD), perfCommentCovers(posted.body, BASE)]).toEqual([true, false])
+
+    const comment = (body: string) => () => `${JSON.stringify({ id: 41, url: 'https://github.com/example/airi/pull/8#issuecomment-41', body })}\n`
+    const later = fakeHost({ start: at(2), prs, comments: comment('<!-- airi-perf-track -->\nolder numbers') })
+    expect(await runTick(later.host, nightly())).toBe(0)
+    expect(later.commentWrites().map(call => call.write)).toEqual(['edit:41'])
+
+    const same = fakeHost({ start: at(3), prs, comments: () => comment(later.commentWrites()[0].body)() })
+    expect(await runTick(same.host, nightly())).toBe(0)
+    expect(same.commentWrites()).toEqual([])
+  })
+
+  it('compares every metric with the merge base in the perf comment, even one the pull request accepts a cost for', async () => {
+    const path = 'packages/qa-tools/perf/accepted-costs.json'
+    const accepted = JSON.stringify({ entries: [{ id: 'heavier-idle', scenario: 'live2d-idle', metric: 'p95FrameMsApprox', reason: 'Intentional frame work.', accepted: '2026-11-21' }] })
+    const prs = [{ number: 8, headRefOid: HEAD, baseRefName: 'main', updatedAt: '2026-11-20T11:00:00Z' }]
+    const fake = fakeHost({
+      start: at(1),
+      prs,
+      bench: call => ({ p95: call.sha === HEAD ? 20 : 16 }),
+      git: (args) => {
+        if (args[0] === 'ls-tree')
+          return args.includes(HEAD) ? `${path}\n` : ''
+        if (args[0] === 'show' && args[1] === `${HEAD}:${path}`)
+          return accepted
+        if (args[0] === 'log' && args[1] === '--reverse')
+          return args[4] === HEAD ? `${HEAD}\n` : ''
+        if (args[0] === 'merge-base' && args[1] === '--is-ancestor') {
+          const [a, b] = args.slice(2)
+          return a === b || a === BASE ? '' : notAncestor()
+        }
+        return undefined
+      },
+    })
+
+    expect(await runTick(fake.host, nightly())).toBe(0)
+    const [posted] = fake.commentWrites()
+    expect(posted.body).toContain('| live2d-idle | p95FrameMsApprox | 16.00 | 20.00 | +4.00 |')
+  })
+
+  it('posts no perf comment from a tick that runs with AIRI_PERF_TRACK_NOTIFY=0', async () => {
+    const prs = [{ number: 8, headRefOid: HEAD, baseRefName: 'main', updatedAt: '2026-11-20T11:00:00Z' }]
+    const fake = fakeHost({ start: at(1), prs })
+    const quiet = { ...fake.host, env: { ...fake.host.env, AIRI_PERF_TRACK_NOTIFY: '0' } }
+
+    expect(await runTick(quiet, nightly())).toBe(0)
+    expect(fake.benches.length).toBeGreaterThan(0)
+    expect(fake.commentWrites()).toEqual([])
   })
 
   it('appends observed-again when an open finding\'s commits landed in the range under new shas', async () => {
