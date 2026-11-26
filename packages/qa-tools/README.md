@@ -1133,6 +1133,8 @@ duration, rig completeness and reference-band policy.
 
 A NAS mount is usually `hard`, so a write to a store that is gone blocks forever. `createRun` and `qa:bench` therefore check, in a child process killed after 5 s, that a linked `.temp/qa` answers and is writable, and stop with the fix otherwise. The `qa-store` doctor row fails on such a link and warns while `.temp/qa` is still local. Commands that write elsewhere with `--out` are not checked.
 
+A launched app keeps its temporary Chromium profile in `.temp/qa-profiles/<run>`, on local disk, not in the run directory. On an NFS store the renderer's storage stalls and the app never becomes ready. Teardown removes the profile.
+
 ## Evidence
 
 After argument and environment checks pass, `pnpm lab:model run` and `pnpm lab:model score` create unique runs under `.temp/qa/<timestamp>-<tool>-<label>/`, as do the app session commands. Each run's `run.json` records its command, source SHA, dirty state, relevant `APP_*` and `AIRI_QA_*` environment values, gate provenance when applicable, artifact hashes, and result. `pnpm qa:live2d-rig` prints its summary and writes only the `--out` trace.

@@ -24,8 +24,8 @@ export async function runSmoke(options: SmokeOptions, repoRoot: string, signal: 
   const allowList = parseAllowedErrors(JSON.parse(readFileSync(options.allow ?? resolve(repoRoot, defaultAllowListPath), 'utf8')))
   await refuseIfWorktreeBusy(repoRoot)
   const run = createRun({ tool: 'smoke', label: options.xwayland ? 'clean-start-xwayland' : 'clean-start', repoRoot, outDir: options.out })
-  const profileDir = run.path('profile')
-  mkdirSync(profileDir)
+  const profileDir = run.profileDir
+  mkdirSync(profileDir, { recursive: true })
   const session = AppSessionCore.create({ repoRoot, profileDir, signal })
   const details: Record<string, unknown> = { options }
   const startedAt = Date.now()

@@ -186,8 +186,8 @@ function captureSessionDisplay(repoRoot: string, file: string): void {
 export async function runHandOff(options: { repoRoot: string, model: string, limitSeconds: number, signal: AbortSignal }): Promise<{ record: StageHandOffRecord, runDir: string, teardownOk: boolean }> {
   await refuseIfWorktreeBusy(options.repoRoot)
   const run = createRun({ tool: 'stage', label: 'handoff', repoRoot: options.repoRoot })
-  const profileDir = run.path('profile')
-  mkdirSync(profileDir)
+  const profileDir = run.profileDir
+  mkdirSync(profileDir, { recursive: true })
   const session = AppSessionCore.create({ repoRoot: options.repoRoot, profileDir, signal: options.signal })
   const record: StageHandOffRecord = { kind: 'stage-handoff', version: 1, model: options.model, loadedModelKey: null, refusal: 'the app did not reach the walk', reach: [], from: null, goals: [], timedOut: false, final: null, perFrameSeries: { columns: stageHandOffColumns, rows: [] } }
   let teardownOk = false

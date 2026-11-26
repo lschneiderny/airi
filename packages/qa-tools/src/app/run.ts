@@ -28,8 +28,8 @@ export async function runApp(options: AppOptions, repoRoot: string, signal: Abor
   const script = await loadScript(options, repoRoot)
   await refuseIfWorktreeBusy(repoRoot)
   const run = createRun({ tool: 'app', label: 'experience', repoRoot, outDir: options.out })
-  const profileDir = run.path('profile')
-  mkdirSync(profileDir)
+  const profileDir = run.profileDir
+  mkdirSync(profileDir, { recursive: true })
   const session = AppSessionCore.create({ repoRoot, profileDir, signal })
   const memory = new SystemMemorySampler({ outFile: run.path('memory.jsonl') })
   let memorySummary: MemorySummary | undefined

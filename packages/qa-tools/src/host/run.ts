@@ -106,8 +106,8 @@ export async function runHostCli(argv: string[], repoRoot: string): Promise<numb
     controller.signal.throwIfAborted()
     const run = createRun({ tool: 'host', label: values.xwayland ? 'smoke-xwayland' : 'smoke', repoRoot })
     report.runDir = run.dir
-    const profileDir = run.path('profile')
-    mkdirSync(profileDir)
+    const profileDir = run.profileDir
+    mkdirSync(profileDir, { recursive: true })
     // An interrupt during startup still waits for the stage connection, so teardown closes the browser gracefully.
     const appSession = AppSessionCore.create({ repoRoot, profileDir, signal: controller.signal, abortMode: 'after-connect' })
     report.exitCode = 1

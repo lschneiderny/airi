@@ -8,7 +8,7 @@ import type { PowerLimit } from './power'
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 
 import { errorMessageFrom } from '@moeru/std'
@@ -16,6 +16,7 @@ import { errorMessageFrom } from '@moeru/std'
 import { appLaunchEnv, buildSeedEntries } from '../app/plan'
 import { sendMessage } from '../app/send'
 import { matchExpectations } from '../app/summary'
+import { localProfileDir } from '../evidence/run'
 import { formatHostLoad, waitForHostQuiet } from '../host-quiet/wait'
 import { loadScript } from '../llm/script'
 import { ReplayServer } from '../llm/server'
@@ -112,7 +113,7 @@ interface LaunchContext extends BenchOptions {
 }
 
 /**
- * One measured launch on a calm host: fresh profile in the run directory, recording into `<run dir>/perf`, model
+ * One measured launch on a calm host: fresh profile on local disk, recording into `<run dir>/perf`, model
  * import, settle, measurement, teardown, and the run's record. Throws `BenchStop` for a host that stays busy or a hung
  * mount.
  */
@@ -123,7 +124,7 @@ async function benchLaunch(launch: BenchLaunch, context: LaunchContext): Promise
   if (!model || !zip)
     throw new Error(`no model was resolved for ${scenario.model.env}`)
   const runDir = join(context.out, `${scenario.id}-${run}`)
-  const profileDir = join(runDir, 'profile')
+  const profileDir = localProfileDir(context.repoRoot, `${basename(context.out)}-${scenario.id}-${run}`)
   const perfDir = join(runDir, 'perf')
   mkdirSync(profileDir, { recursive: true })
 

@@ -83,6 +83,8 @@ export interface RunHandle {
   runId: string
   dir: string
   path: (name: string) => string
+  /** Where the launched app keeps its Chromium profile; see `localProfileDir`. Not created. */
+  profileDir: string
   addArtifact: (relPath: string, kind: string) => RunArtifact
   /** Records the root process the run launched; `run.json` lists it as `process`. */
   recordProcess: (process: RunProcess) => void
@@ -126,6 +128,16 @@ function pickRunEnv(env: NodeJS.ProcessEnv): Record<string, string> {
 }
 
 /**
+ * A directory on local disk for a launched app's Chromium profile, outside `.temp/qa`. When `.temp/qa` links to a
+ * QA store on NFS, a profile inside a run directory stalls the renderer's storage, and the app never becomes ready.
+ * The run's teardown removes it.
+ */
+export function localProfileDir(repoRoot: string, name: string): string {
+  assertSegment('profile name', name)
+  return resolve(repoRoot, '.temp', 'qa-profiles', name)
+}
+
+/**
  * Creates `.temp/qa/<YYYYMMDD-HHmmss>-<tool>-<label>/` under `repoRoot`.
  * Throws when the directory already exists so two runs never share one, and when `.temp/qa` links to a QA store that
  * does not answer.
@@ -158,6 +170,7 @@ export function createRun(options: CreateRunOptions): RunHandle {
     runId,
     dir,
     path,
+    profileDir: localProfileDir(options.repoRoot, runId),
     addArtifact(relPath, kind) {
       const artifact: RunArtifact = {
         path: relative(dir, path(relPath)).split(sep).join('/'),

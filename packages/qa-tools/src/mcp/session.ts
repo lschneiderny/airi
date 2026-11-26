@@ -121,8 +121,8 @@ export class AppSession {
     }
     const script = options.script ? await loadScript({ script: options.script }, this.repoRoot) : new ReplayScript([], 'airi_send replies')
     const run = createRun({ tool: 'mcp', label: 'session', repoRoot: this.repoRoot })
-    const profileDir = run.path('profile')
-    mkdirSync(profileDir)
+    const profileDir = run.profileDir
+    mkdirSync(profileDir, { recursive: true })
     const server = new ReplayServer({ script, log: run.path('requests.jsonl') })
     const baseURL = await server.listen()
     const core = AppSessionCore.create({ repoRoot: this.repoRoot, profileDir, processEnv: baseEnv })
