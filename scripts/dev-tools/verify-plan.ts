@@ -87,6 +87,15 @@ function qaFor(need: GateNeed): GateQa {
   return need === 'smoke' || need === 'motion-affected' ? need : 'model-tests'
 }
 
+/** Natural and Live2D motion sources. `pnpm evidence` asks a recording of the motion for them. */
+export const naturalMotionPaths = /^packages\/(?:(?:motion-driver-natural|motion-driver-magic|model-driver-magic-live2d)\/src|stage-ui-live2d\/src\/composables\/live2d)\//
+
+/** MMD body motion sources. `pnpm evidence` asks a clip and, unless they are not affected, identity verdicts for them. */
+export const mmdBodyPaths = /^packages\/(?:motion-driver-humanoid|stage-ui-mmd)\/src\//
+
+/** A test file changes no runtime behavior, so it alone needs no follow-up check. */
+export const testFile = /\.(?:browser\.)?test\.[cm]?[jt]sx?$/
+
 /**
  * Checks beyond the three steps, keyed by the changed paths that need them, so an agent learns them from the verify
  * output instead of reading the policy. `gateNeeds` names what the gate's QA must meet for a rule; when all of it is
@@ -101,13 +110,13 @@ const followUpRules: readonly { paths: RegExp, reason: string, checks: string, g
     gateNeeds: ['smoke'],
   },
   {
-    paths: /^packages\/(?:(?:motion-driver-natural|motion-driver-magic|model-driver-magic-live2d)\/src|stage-ui-live2d\/src\/composables\/live2d)\//,
+    paths: naturalMotionPaths,
     reason: 'Natural or Live2D motion changed',
     checks: 'pnpm qa:test:model with AIRI_QA_RIG_FORBOOTH set, which pnpm verify --gate runs',
     gateNeeds: ['AIRI_QA_RIG_FORBOOTH'],
   },
   {
-    paths: /^packages\/(?:motion-driver-humanoid|stage-ui-mmd)\/src\//,
+    paths: mmdBodyPaths,
     reason: 'MMD body motion changed',
     checks: 'pnpm qa:test:model with AIRI_QA_MMD_MODEL set and pnpm qa:motion3d affected, which pnpm verify --gate runs; unless affected prints NOT AFFECTED, pnpm qa:motion3d run for each affected scenario, and pnpm qa:motion3d diff printing IDENTICAL between base and tip for each scenario the change must not move',
     gateNeeds: ['AIRI_QA_MMD_MODEL', 'motion-affected'],
@@ -131,9 +140,6 @@ const followUpRules: readonly { paths: RegExp, reason: string, checks: string, g
     gateNeeds: [],
   },
 ]
-
-/** A test file changes no runtime behavior, so it alone needs no follow-up check. */
-const testFile = /\.(?:browser\.)?test\.[cm]?[jt]sx?$/
 
 function matchedRules(changed: ChangedFile[]) {
   const paths = changed.map(({ path }) => path).filter(path => !testFile.test(path))

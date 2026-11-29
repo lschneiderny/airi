@@ -1131,6 +1131,22 @@ contributing samples fail applicable gates with `undefined: nonfinite`.
 Quaternion norm tolerance is 1e-3. The gate also checks rate, frame gaps,
 duration, rig completeness and reference-band policy.
 
+## PR evidence
+
+`pnpm evidence status [<pr number>] [--base <ref>]` lists the evidence a branch's change needs and whether its open pull request shows it, so a missing screenshot or clip shows up before review instead of during it. It reads the changed paths since the merge base with `--base` (default `main`), working tree included, and the body of the named pull request or of the branch's open one. Run it after filing; it exits 1 while anything is `missing`.
+
+| Need | When | Met by |
+| --- | --- | --- |
+| `checks` | Every change | `pnpm verify` lint, typecheck, and test at HEAD with the current tree and no failed step, read from the verify history (`runs.jsonl` in the common git directory's `airi-verify`, or `AIRI_VERIFY_HISTORY_DIR`) |
+| `shots` | A `.vue` or style file under an app or package `src`, stories and tests aside | Two or more images attached to the body |
+| `clip` | Natural, Live2D, or MMD body motion paths, the ones `pnpm verify` lists follow-ups for | A video attached to the body: `pnpm lab:motion3d clip --compare` for MMD |
+| `identity` | MMD body paths, unless `pnpm qa:motion3d affected <merge base> HEAD` prints NOT AFFECTED | A `qa:motion3d diff` summary line (`pairs: ...`) in the body |
+| `perf` | Render-loop paths (`src/track/paths.ts`) | The [perf tracker's PR comment](#pr-comments). Until it exists the need is `pending`, which does not fail `status` |
+
+Attachments count as `gh pr edit --attach` writes them: an image as `![alt](https://github.com/user-attachments/assets/...)`, a video as that URL alone on a line. A body line `Not run (<need>): <reason>`, for any need but `checks`, turns a `missing` or `pending` need into `not-run`.
+
+Exit codes: 0 nothing missing, 1 something missing, 2 a usage error.
+
 ## QA store
 
 `.temp/qa` can be a symlink to a shared folder, such as a NAS share both machines mount, so every run, screenshot, and clip lands there without extra flags. `AIRI_QA_STORE` in `.env.qa` names the folder by absolute path on each machine. `pnpm qa:setup store` links `.temp/qa` to `<store>/<machine>/<checkout>`, where `<machine>` is `linux` or `mac` and `<checkout>` is the checkout's directory name. It repairs a link that points elsewhere, replaces an empty local folder, and refuses a local folder that holds runs: copy those into the store folder and remove the local one first. `pnpm wt new` links each new worktree after its install. `pnpm wt rm` and `git clean` remove only the link, never the store folder.
