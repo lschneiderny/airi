@@ -13,7 +13,7 @@ const manifestSchema = v.object({
     file: relativeFile,
     dataset: text,
     class: v.picklist(['idle', 'talk', 'gaze', 'emotion', 'walk', 'react']),
-    profile: v.picklist(['cmu', '100style']),
+    profile: v.picklist(['cmu', '100style', 'geno']),
     split: v.picklist(['fit', 'holdout']),
     subject: text,
     role: v.picklist(['window', 'episode-only']),

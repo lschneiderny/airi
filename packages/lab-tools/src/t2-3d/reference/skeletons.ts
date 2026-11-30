@@ -7,9 +7,9 @@ import { Matrix4, Quaternion, Vector3 } from 'three'
 
 import { ReferenceRefusal } from './bvh'
 
-export type SkeletonProfile = 'cmu' | '100style'
+export type SkeletonProfile = 'cmu' | '100style' | 'geno'
 
-/** Checked against the actual CMU MotionBuilder and 100STYLE hierarchies. */
+/** Checked against the actual CMU MotionBuilder, 100STYLE and Geno (orangeduck retargets) hierarchies. */
 const profiles: Record<SkeletonProfile, Partial<Record<MotionTraceBone, string>>> = {
   'cmu': {
     hips: 'Hips',
@@ -56,6 +56,32 @@ const profiles: Record<SkeletonProfile, Partial<Record<MotionTraceBone, string>>
     rightFoot: 'RightAnkle',
     leftToes: 'LeftToe',
     rightToes: 'RightToe',
+  },
+  // One skeleton for the LAFAN1, ZeroEGGS, Motorica and 100STYLE retargets. Spine1 and Neck1 fold into their mapped
+  // children, as the CMU helpers do; the fingers and the `*End` helper joints have no column.
+  'geno': {
+    hips: 'Hips',
+    spine: 'Spine',
+    chest: 'Spine2',
+    upperChest: 'Spine3',
+    neck: 'Neck',
+    head: 'Head',
+    leftShoulder: 'LeftShoulder',
+    rightShoulder: 'RightShoulder',
+    leftUpperArm: 'LeftArm',
+    rightUpperArm: 'RightArm',
+    leftLowerArm: 'LeftForeArm',
+    rightLowerArm: 'RightForeArm',
+    leftHand: 'LeftHand',
+    rightHand: 'RightHand',
+    leftUpperLeg: 'LeftUpLeg',
+    rightUpperLeg: 'RightUpLeg',
+    leftLowerLeg: 'LeftLeg',
+    rightLowerLeg: 'RightLeg',
+    leftFoot: 'LeftFoot',
+    rightFoot: 'RightFoot',
+    leftToes: 'LeftToeBase',
+    rightToes: 'RightToeBase',
   },
 }
 

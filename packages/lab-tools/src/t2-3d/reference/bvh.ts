@@ -25,6 +25,12 @@ export class ReferenceRefusal extends Error {
   }
 }
 
+const positionAxis: Partial<Record<BvhChannel, 0 | 1 | 2>> = { Xposition: 0, Yposition: 1, Zposition: 2 }
+/** Source units (centimetres in the datasets read so far): far below any joint offset, above float text rounding. */
+const OFFSET_TOLERANCE = 1e-3
+/** Share of a joint's offset its keyed translation may drift by and still be read as a rigid bone. */
+const STRETCH_SHARE = 0.02
+
 const axes = {
   Xrotation: new Vector3(1, 0, 0),
   Yrotation: new Vector3(0, 1, 0),
@@ -85,7 +91,7 @@ export function parseBvh(text: string): BvhClip {
         && channel !== 'Xrotation' && channel !== 'Yrotation' && channel !== 'Zrotation') {
         throw new ReferenceRefusal('reference-bvh', `Unknown channel ${channel} on ${name}`)
       }
-      if (order.includes(channel) || (parent >= 0 && channel.endsWith('position')))
+      if (order.includes(channel))
         throw new ReferenceRefusal('reference-bvh', `Unsupported channel ${channel} on ${name}`)
       order.push(channel)
     }
@@ -117,15 +123,26 @@ export function parseBvh(text: string): BvhClip {
   const frameTime = number()
   if (frameTime <= 0 || frames === 0)
     throw new ReferenceRefusal('reference-bvh', 'Frame count and time must be positive')
+  // A file that keys every joint's translation, as the Geno retargets do, keys the root's absolute position as well.
+  const absoluteRoot = channels.slice(1).some(joint => joint.some(channel => positionAxis[channel] !== undefined))
   const rotations: Quat[][] = []
   const rootPositions: Vec3[] = []
   for (let f = 0; f < frames; f++) {
     const local: Quat[] = []
-    const root: Vec3 = [...offsets[0]]
-    for (const order of channels) {
+    const root: Vec3 = absoluteRoot ? [0, 0, 0] : [...offsets[0]]
+    for (let joint = 0; joint < channels.length; joint++) {
       const q = new Quaternion()
-      for (const channel of order) {
+      for (const channel of channels[joint]) {
         const value = number()
+        const axis = positionAxis[channel]
+        if (joint > 0 && axis !== undefined) {
+          // The Geno retargets key every joint's translation; their 100STYLE knees stretch about 1 % to plant the
+          // feet. The trace keeps rest offsets, so a small drift reads as rigid and a larger stretch is refused.
+          const offset = offsets[joint]
+          if (Math.abs(value - offset[axis]) > STRETCH_SHARE * Math.hypot(...offset) + OFFSET_TOLERANCE)
+            throw new ReferenceRefusal('reference-bvh', `${names[joint]} translates away from its offset`)
+          continue
+        }
         switch (channel) {
           case 'Xposition':
             root[0] += value
