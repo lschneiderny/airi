@@ -20,7 +20,6 @@ import type { PixiLive2DInternalModel } from './motion-manager'
 import type { Live2DRigProfile, NaturalChannel } from './natural-motion/rig-profile'
 
 import { breathWave } from '@proj-airi/motion-driver-natural/breath'
-import { IdleBehaviourReports } from '@proj-airi/motion-driver-natural/idle-activities'
 import { IdleErrandReports } from '@proj-airi/motion-driver-natural/idle-errands'
 import { dormantIdleView } from '@proj-airi/motion-driver-natural/idle-schedule'
 import { NaturalMotion } from '@proj-airi/motion-driver-natural/natural-motion'
@@ -170,15 +169,10 @@ function composeEyelid(base: number, multiplier: number, hint: number, blinkFact
  * that frame's post-motion values. Physics outputs and physics-derived body axes are never
  * written. Posture fades out under manual, spring, or exclusive control; clip-owned
  * posture keeps a 10% residual and clip-owned face channels are skipped.
+ *
+ * Orders go straight to the Natural controller's inbox, which applies them at the next composition and drops the
+ * stale ones while Natural does not drive the model (another driver or an exclusive clip).
  */
-/** Value equality of two chat inputs, so an unchanged input rebuilt every composition is not forwarded again. */
-function sameChat(a: NaturalChatInput | null, b: NaturalChatInput | null) {
-  if (a === null || b === null)
-    return a === b
-  return a.typing === b.typing
-    && (a.target === null || b.target === null ? a.target === b.target : a.target.x === b.target.x && a.target.y === b.target.y)
-}
-
 export class Live2DNaturalMotionAdapter {
   private readonly controller: NaturalMotion
   private readonly originalFocus: () => void
@@ -193,8 +187,6 @@ export class Live2DNaturalMotionAdapter {
   private frameTime: number | undefined
   private paused = false
   private hidden = false
-  /** Natural driver without an exclusive owner: the controller runs, face, blink, and breath compose. */
-  private active = false
   /** Posture ownership target; manual and spring control also release it. */
   private eligible = false
   private weight = 0
@@ -211,36 +203,15 @@ export class Live2DNaturalMotionAdapter {
   private weightSum = 0
   private bodyWrites = 0
   private physicsOutputSkips = 0
-  /** Last placement handed to the controller; a fresh controller starts without a placement signal. */
-  private placement: number | null = null
   /** Called after every controller step with that step's placement input and applied yaw bias, for QA diagnostics. */
   onPlacementStep: ((placement: number | null, yawBias: number) => void) | null = null
-  /** Last pep handed to the controller; a fresh controller starts calm, so a rebuilt adapter forwards the host's pep again. */
-  private pep = 0
-  /** Last chat input handed to the controller; a fresh controller starts without a chat signal. */
-  private chat: NaturalChatInput | null = null
-  private readonly pendingGestures: { kind: CueGestureKind, count: number }[] = []
-  private readonly pendingMoods: MoodDose[] = []
-  /** The mind's mood seed, applied on the next frame that Natural drives; a newer seed replaces it. */
-  private pendingMoodLevel: Omit<MoodDose, 'id'> | null = null
-  private readonly pendingIdleCues: { kind: IdleCueKind, intentId: string }[] = []
-  private readonly pendingIdleOrders: IdleOrder[] = []
-  private readonly pendingBeats: number[] = []
-  private readonly pendingCursorOrders: CursorOrder[] = []
-  /** Wake and desktop reaction requests, handed to the controller in order on the next frame. */
-  private readonly pendingDesktop: ({ kind: 'wake' } | { kind: 'react', reaction: 'wake' | 'screen-change' })[] = []
-  /** Chat reads the character mind decided; applied after the frame's chat input, so an unfolded chat has its target. */
-  private readonly pendingChatReads: NaturalChatRead[] = []
-  /** The drive the host last set, and the one the controller runs; they differ while Natural is inactive. */
+  /** The drive the host last set; Natural runs it only while it drives the model. */
   private idleDrive: NaturalIdleDrive | null = null
-  private appliedIdleDrive: NaturalIdleDrive | null = null
   /** A reviewer can withhold the idle drive to watch the base motion alone. */
   private reviewActs = true
-  private readonly idleReports = new IdleBehaviourReports()
-  /** Called after a composition in which a self-directed idle behaviour started or ended. */
+  /** Called when a self-directed idle behaviour started or ended; one in progress counts as ended while Natural does not drive. */
   onIdleBehaviour: ((report: IdleBehaviourReport) => void) | null = null
   private readonly errandReports = new IdleErrandReports()
-  private readonly pendingErrandAnswers: { seq: number, outcome: 'done' | 'refused' }[] = []
   /** Reports each errand Natural starts and ends (a pastime), for the host's realiser. */
   onIdleErrand: ((report: IdleErrandReport) => void) | null = null
   /** Natural's idle reports for the character mind: edges, refusals, and its view when it changed. */
@@ -266,7 +237,11 @@ export class Live2DNaturalMotionAdapter {
     this.controller = new NaturalMotion({ random, seed: options.seed, home: this.home, emotionTable: options.emotionTable })
     this.controller.onIdleReports(reports => this.onIdleReports?.(reports))
     this.controller.onCursorReports(reports => this.onCursorReports?.(reports))
-    this.controller.setSuspended(true, 0)
+    this.controller.onIdleBehaviour((reports) => {
+      for (const report of reports)
+        this.onIdleBehaviour?.(report)
+    })
+    this.controller.advance(0, { driving: false })
     this.setRigProfile(rigProfile)
     this.originalFocus = model.updateFocus
     // NOTICE:
@@ -333,27 +308,21 @@ export class Live2DNaturalMotionAdapter {
   }
 
   /**
-   * Scene cues are accepted only for the selected Natural driver and drained at composition. A shrug or a lean is
-   * dropped: a Live2D head and bust barely show them (visual review, 2026-11-15), so only the MMD body performs them.
+   * A scene cue, played at the next composition. A shrug or a lean is dropped: a Live2D head and bust barely show
+   * them (visual review, 2026-11-15), so only the MMD body performs them.
    */
   gesture(kind: CueGestureKind, count: number) {
-    if (kind === 'shrug' || kind === 'lean')
-      return
-    const { driver, exclusive } = this.attention()
-    if (!this.disposed && driver === 'natural' && !exclusive)
-      this.pendingGestures.push({ kind, count })
+    if (kind !== 'shrug' && kind !== 'lean')
+      this.controller.gesture(kind, count)
   }
 
   addMood(dose: MoodDose) {
-    const { driver, exclusive } = this.attention()
-    if (!this.disposed && driver === 'natural' && !exclusive)
-      this.pendingMoods.push({ ...dose })
+    this.controller.addMood(dose)
   }
 
   /** Seeds the controller's mood with the mind's level on the next frame Natural drives, before that frame's doses. */
   setMood(level: Omit<MoodDose, 'id'>) {
-    if (!this.disposed)
-      this.pendingMoodLevel = { valence: level.valence, arousal: level.arousal, tension: level.tension }
+    this.controller.setMood(level)
   }
 
   /**
@@ -385,44 +354,34 @@ export class Live2DNaturalMotionAdapter {
     this.reviewActs = review.acts
   }
 
-  /** Reach-out body language for the mind's `cue` intent `intentId`, accepted like a cue gesture: only for the selected Natural driver. */
+  /** Reach-out body language for the mind's `cue` intent `intentId`, played at the next composition like a cue gesture. */
   idleCue(kind: IdleCueKind, intentId: string) {
-    const { driver, exclusive } = this.attention()
-    if (!this.disposed && driver === 'natural' && !exclusive)
-      this.pendingIdleCues.push({ kind, intentId })
+    this.controller.idleCue(kind, intentId)
   }
 
-  /** The realiser's answer to errand `seq`, applied at the next composition while Natural drives the model. */
+  /** The realiser's answer to errand `seq`, applied at the next composition. */
   answerIdleErrand(seq: number, outcome: 'done' | 'refused') {
-    if (!this.disposed)
-      this.pendingErrandAnswers.push({ seq, outcome })
+    this.controller.answerIdleErrand(seq, outcome)
   }
 
-  /** Ends a sleep with the gentle wake on the next frame; ignored while she is awake or another driver runs. */
+  /** Ends a sleep with the gentle wake on the next frame; ignored while she is awake. */
   wake() {
-    if (!this.disposed && this.attention().driver === 'natural')
-      this.pendingDesktop.push({ kind: 'wake' })
+    this.controller.wake()
   }
 
-  /** Starts a desktop reaction on the next frame; ignored while another driver runs. */
+  /** Starts a desktop reaction on the next frame. */
   react(reaction: 'wake' | 'screen-change') {
-    if (!this.disposed && this.attention().driver === 'natural')
-      this.pendingDesktop.push({ kind: 'react', reaction })
+    this.controller.react(reaction)
   }
 
-  /** Reads the chat on the next frame, as the character mind decided; ignored while another driver runs. */
+  /** Reads the chat on the next frame, as the character mind decided. */
   chatRead(read: NaturalChatRead) {
-    if (!this.disposed && this.attention().driver === 'natural')
-      this.pendingChatReads.push({ ...read })
+    this.controller.chatRead(read)
   }
 
-  /**
-   * A detected beat, `intervalSeconds` after the previous, handed to Natural's beat clock at the next composition on
-   * this adapter's motion time; dropped while Natural does not drive the model.
-   */
+  /** A detected beat, `intervalSeconds` after the previous, handed to Natural's beat clock at the next composition. */
   beat(intervalSeconds: number) {
-    if (!this.disposed && this.attention().driver === 'natural')
-      this.pendingBeats.push(intervalSeconds)
+    this.controller.beat(intervalSeconds)
   }
 
   /**
@@ -430,8 +389,7 @@ export class Live2DNaturalMotionAdapter {
    * not drive the model (another driver, an exclusive clip, a pause, a hidden page), so every order gets an answer.
    */
   idle(order: IdleOrder) {
-    if (!this.disposed)
-      this.pendingIdleOrders.push(order)
+    this.controller.idle(order)
   }
 
   /**
@@ -439,8 +397,7 @@ export class Live2DNaturalMotionAdapter {
    * whose report it no longer awaits.
    */
   cursorEpisode(order: CursorOrder) {
-    if (!this.disposed)
-      this.pendingCursorOrders.push(order)
+    this.controller.cursorEpisode(order)
   }
 
   /** Forwards the expression-performance switches and tunables to the Natural controller. */
@@ -463,7 +420,7 @@ export class Live2DNaturalMotionAdapter {
   }
 
   private updateSuspension() {
-    this.controller.setSuspended(this.paused || this.hidden || !this.active, this.time)
+    this.controller.suspend(this.paused || this.hidden)
   }
 
   private blend() {
@@ -483,8 +440,8 @@ export class Live2DNaturalMotionAdapter {
 
   private compose() {
     const attention = this.attention()
-    // Strengths first: every controller setter below advances time and can start an episode that
-    // an earlier frame queued, and that episode must see this frame's per-model strengths.
+    // Strengths first: the controller steps to this frame's time and can start an episode that an earlier frame
+    // queued, and that episode must see this frame's per-model strengths.
     this.controller.setEmotionStrengths(attention.emotionStrengths)
     const { driver, manualActive, springActive, exclusive, voice } = attention
     // Explicit clips never suspend Natural; the clip mask below limits what it writes.
@@ -500,92 +457,12 @@ export class Live2DNaturalMotionAdapter {
       this.start = this.time
       this.points = [this.weight, this.weight + this.velocity * this.duration / 3, this.destination, this.destination]
     }
-    if (active !== this.active) {
-      this.active = active
-      this.updateSuspension()
-    }
 
     const mouthAllowed = !voice.speaking && !voice.lipSyncOwnsMouth
-    // Before the performance state, whose energy the drive moves. Forwarded on change only.
-    const idleDrive = active && this.reviewActs ? this.idleDrive : null
-    if (idleDrive !== this.appliedIdleDrive) {
-      this.appliedIdleDrive = idleDrive
-      this.controller.setIdleDrive(idleDrive, this.time)
-    }
-    // Forwarded on change only, so a calm card never calls the controller and its frames stay unchanged.
-    if (attention.pep !== this.pep) {
-      this.pep = attention.pep
-      this.controller.setPep(attention.pep, this.time)
-    }
-    this.controller.setPerformance(attention.performance, attention.energy, this.time)
-    this.controller.setVoice({ speaking: voice.speaking, speechActiveOrRecent: !mouthAllowed, level: voice.level })
-    for (const gesture of this.pendingGestures.splice(0)) {
-      if (active)
-        this.controller.gesture(gesture.kind, gesture.count, this.time)
-    }
-    if (active && this.pendingMoodLevel) {
-      this.controller.setMood(this.pendingMoodLevel, this.time)
-      this.pendingMoodLevel = null
-    }
-    for (const dose of this.pendingMoods.splice(0)) {
-      if (active)
-        this.controller.addMood(dose, this.time)
-    }
-    for (const { kind, intentId } of this.pendingIdleCues.splice(0)) {
-      if (active)
-        this.controller.idleCue(kind, intentId, this.time)
-    }
-    // Not gated by `active`: a suspended controller refuses the order, and the mind hears it.
-    for (const order of this.pendingIdleOrders.splice(0))
-      this.controller.idle(order, this.time)
-    for (const order of this.pendingCursorOrders.splice(0))
-      this.controller.cursorEpisode(order, this.time)
-    // A beat from while Natural was inactive is stale, like a poke; a suspended controller drops it anyway.
-    for (const intervalSeconds of this.pendingBeats.splice(0)) {
-      if (active)
-        this.controller.beat(intervalSeconds, this.time)
-    }
-    for (const { seq, outcome } of this.pendingErrandAnswers.splice(0)) {
-      if (active)
-        this.controller.answerIdleErrand(seq, outcome, this.time)
-    }
-    for (const request of this.pendingDesktop.splice(0)) {
-      if (!active)
-        continue
-      if (request.kind === 'wake')
-        this.controller.wake(this.time)
-      else
-        this.controller.react(request.reaction, this.time)
-    }
-    // Emotions queued while Natural is inactive are stale by the time it resumes.
-    for (const emotion of attention.pendingEmotions.splice(0)) {
-      if (active)
-        this.controller.impulse(emotion, this.time)
-    }
-    // Touch follows the same rule: a poke or pet from while Natural was inactive is stale.
-    for (const poke of attention.pendingPokes.splice(0)) {
-      if (active)
-        this.controller.poke(poke.region, poke.x, poke.y, poke.surprise, this.time)
-    }
-    this.controller.setPet(active ? attention.pet : null, this.time)
-    this.controller.setHeldEmotion(active ? attention.heldEmotion : null, this.time)
-    this.controller.setCursor(attention.cursor, this.time, attention.cursorDismissed ? 'dismissed' : 'live')
-    // Forwarded on change only: the controller treats a repeated value as a no-op, but every `null`
-    // would stamp a placement event into an observed capture.
-    if (attention.placement !== this.placement) {
-      this.placement = attention.placement
-      this.controller.setPlacement(attention.placement, this.time)
-    }
-    // Forwarded on change only, like placement: the host rebuilds the input object every composition.
-    if (!sameChat(attention.chat, this.chat)) {
-      this.chat = attention.chat && { ...attention.chat, target: attention.chat.target && { ...attention.chat.target } }
-      this.controller.setChat(attention.chat, this.time)
-    }
-    // Reads queued while Natural is inactive are stale by the time it resumes, like emotions.
-    for (const read of this.pendingChatReads.splice(0)) {
-      if (active)
-        this.controller.chatRead(read, this.time)
-    }
+    for (const emotion of attention.pendingEmotions.splice(0))
+      this.controller.impulse(emotion)
+    for (const poke of attention.pendingPokes.splice(0))
+      this.controller.poke(poke.region, poke.x, poke.y, poke.surprise)
     let expressionTilt: NaturalExpressionTilt | undefined
     if (active && attention.expressionTilt) {
       const input = attention.expressionTilt
@@ -598,14 +475,23 @@ export class Live2DNaturalMotionAdapter {
         expressionTilt[range.axis] = span === 0 ? 0 : offset / span
       }
     }
-    const frame = this.controller.advance(this.time, expressionTilt)
-    this.onPlacementStep?.(this.placement, this.controller.placementYawBias)
-    // While Natural does not drive the model the controller is frozen and nothing shows, so a behaviour in progress
-    // counts as ended; it is reported again as started if Natural resumes with it.
-    const idleState = this.controller.idleState
-    for (const report of this.idleReports.read(active ? idleState : { seq: idleState.seq, behaviour: null }))
-      this.onIdleBehaviour?.(report)
-    // Like a behaviour, an errand in progress counts as ended while Natural does not drive the model.
+    const frame = this.controller.advance(this.time, {
+      driving: active,
+      idleDrive: this.reviewActs ? this.idleDrive : null,
+      pep: attention.pep,
+      performance: { state: attention.performance, energy: attention.energy },
+      voice: { speaking: voice.speaking, speechActiveOrRecent: !mouthAllowed, level: voice.level },
+      pet: attention.pet,
+      heldEmotion: attention.heldEmotion,
+      cursor: attention.cursor,
+      cursorDismissed: attention.cursorDismissed,
+      placement: attention.placement,
+      chat: attention.chat,
+      expressionTilt,
+    })
+    this.onPlacementStep?.(attention.placement, this.controller.placementYawBias)
+    // Like an idle behaviour (Natural's `onIdleBehaviour`), an errand in progress counts as ended while Natural does
+    // not drive the model.
     for (const report of active ? this.errandReports.read(this.controller.idleErrand) : this.errandReports.close(this.time))
       this.onIdleErrand?.(report)
     this.diagnosticFrames++
@@ -671,7 +557,7 @@ export class Live2DNaturalMotionAdapter {
       return
     this.disposed = true
     // The model goes away mid-behaviour: whoever follows the reports still gets its end.
-    for (const report of this.idleReports.read({ seq: this.controller.idleState.seq, behaviour: null }))
+    for (const report of this.controller.endIdleBehaviour())
       this.onIdleBehaviour?.(report)
     for (const report of this.errandReports.close(this.time))
       this.onIdleErrand?.(report)

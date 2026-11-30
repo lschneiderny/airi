@@ -94,14 +94,14 @@ function simulateVoice(seed: number, talking: boolean) {
   const fixture = syllableFixture(talkingSeconds, seed + 100)
   motion.advance(0)
   if (talking)
-    motion.setPerformance({ ...idleState, mode: 'talking' }, 0.5, 0)
+    motion.advance(0, { performance: { state: { ...idleState, mode: 'talking' }, energy: 0.5 } })
   const t: number[] = []
   const channels: Record<string, number[]> = { ParamAngleX: [], ParamAngleY: [], ParamAngleZ: [] }
   const warmUp = talkingWarmUpSeconds * simulationRate
   for (let frame = 1; frame <= warmUp + talkingSeconds * simulationRate; frame++) {
     const scored = frame - warmUp
     if (talking && scored >= 0)
-      motion.setVoice({ speaking: true, speechActiveOrRecent: true, level: fixture.level[scored] })
+      motion.advance((frame - 1) / simulationRate, { voice: { speaking: true, speechActiveOrRecent: true, level: fixture.level[scored] } })
     const { pose } = motion.advance(frame / simulationRate)
     if (scored < 0 || frame % (simulationRate / traceRate) !== 0)
       continue

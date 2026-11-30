@@ -1,20 +1,23 @@
-import type { NaturalAttentionEvent, NaturalMotionEvent } from '@proj-airi/motion-driver-natural/natural-motion'
 import type { PerformanceState } from '@proj-airi/stage-shared/performance-state'
 
-import { NaturalBreathLayer } from '@proj-airi/motion-driver-natural/breath'
-import { lostTau, mapCursor, releaseAt } from '@proj-airi/motion-driver-natural/cursor-attention'
-import { answerCursorReports } from '@proj-airi/motion-driver-natural/cursor-report-answers'
-import { NaturalPerformanceEnergy } from '@proj-airi/motion-driver-natural/energy'
-import { NaturalGazeLayer } from '@proj-airi/motion-driver-natural/gaze'
-import { NaturalHoldLayer } from '@proj-airi/motion-driver-natural/hold'
-import { NaturalMotion } from '@proj-airi/motion-driver-natural/natural-motion'
-import { NaturalPostureLayers } from '@proj-airi/motion-driver-natural/posture'
-import { withPostureShiftsHeld } from '@proj-airi/motion-driver-natural/posture-shift-hold'
-import { NaturalSpeechEmphasis } from '@proj-airi/motion-driver-natural/speech-emphasis'
+import type { IdleReport } from './idle-schedule'
+import type { NaturalAttentionEvent, NaturalMotionEvent } from './natural-motion'
+
 import { defaultExpressionPerformanceSettings, Emotion } from '@proj-airi/stage-shared/expression-performance'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import * as random from '@proj-airi/motion-driver-natural/random'
+import { NaturalBreathLayer } from './breath'
+import { lostTau, mapCursor, releaseAt } from './cursor-attention'
+import { answerCursorReports } from './cursor-report-answers'
+import { NaturalPerformanceEnergy } from './energy'
+import { NaturalGazeLayer } from './gaze'
+import { NaturalHoldLayer } from './hold'
+import { NaturalMotion } from './natural-motion'
+import { NaturalPostureLayers } from './posture'
+import { withPostureShiftsHeld } from './posture-shift-hold'
+import { NaturalSpeechEmphasis } from './speech-emphasis'
+
+import * as random from './random'
 
 const idle: PerformanceState = { mode: 'idle', attention: 'camera', away: false }
 
@@ -37,7 +40,8 @@ it.each([
   const motion = new NaturalMotion({ seed: 41 })
   const control = new NaturalMotion({ seed: 41 })
   motion.setPerformanceSettings({ ...defaultExpressionPerformanceSettings, heldEmotions: false, mood: false })
-  motion.impulse({ id: band, emotion: Emotion.Happy, nominal: intensity, intensity, band, escalation: false }, 0)
+  motion.impulse({ id: band, emotion: Emotion.Happy, nominal: intensity, intensity, band, escalation: false })
+  motion.advance(0)
   control.advance(0)
   let headPeak = 0
   let bodyPeak = 0
@@ -82,8 +86,10 @@ it.each([
   const dose = { id: `${band}@0`, ...mood }
   for (const instance of [motion, matched, rest]) {
     instance.advance(0)
-    instance.impulse(episode, 0)
-    instance.addMood(dose, 0)
+    instance.impulse(episode)
+    instance.advance(0)
+    instance.addMood(dose)
+    instance.advance(0)
   }
   let moodHeadPeak = 0
   let headPulsePeak = 0
@@ -115,8 +121,9 @@ it.each(['wake', 'screen-change'] as const)('starts the fixed reacting overlay f
   const react = vi.spyOn(NaturalPerformanceEnergy.prototype, 'react')
   try {
     const motion = new NaturalMotion({ seed: 41 })
-    motion.setPerformance(idle, 0.5, 0)
-    motion.react(reaction, 0)
+    motion.advance(0, { performance: { state: idle, energy: 0.5 } })
+    motion.react(reaction)
+    motion.advance(0)
     motion.advance(2 / 120)
     expect(react).toHaveBeenCalledWith(expect.any(Number))
   }
@@ -130,7 +137,8 @@ it('recruits body lean without writing physics-owned body axes', () => {
   motion.setPerformanceSettings({ ...defaultExpressionPerformanceSettings, heldEmotions: false })
   const control = new NaturalMotion({ seed: 41 })
   motion.setRigTraits({ bodyFromHeadPhysics: { x: true, y: false, z: true } })
-  motion.impulse({ id: 'strong', emotion: Emotion.Happy, nominal: 0.9, intensity: 0.9, band: 'strong', escalation: false }, 0)
+  motion.impulse({ id: 'strong', emotion: Emotion.Happy, nominal: 0.9, intensity: 0.9, band: 'strong', escalation: false })
+  motion.advance(0)
   control.advance(0)
   let peak = 0
   for (let i = 0; i <= 120; i++) {
@@ -175,7 +183,7 @@ describe('natural motion', () => {
     motion.advance(0)
     const frame = motion.advance(4.2)
     expect(motion.advance(4.2)).toEqual(frame)
-    motion.setCursor(null, 4.2)
+    motion.advance(4.2, { cursor: null })
     expect(motion.advance(4.2)).toEqual(frame)
   })
 
@@ -187,7 +195,7 @@ describe('natural motion', () => {
       const time = frame / 60
       // Alternate extreme cursor attention with autonomous motion.
       if (frame % 600 === 0)
-        motion.setCursor(frame % 1200 === 0 ? { x: 1, y: -1 } : null, time)
+        motion.advance(time, { cursor: frame % 1200 === 0 ? { x: 1, y: -1 } : null })
       for (const value of Object.values(motion.advance(time).pose)) {
         finite &&= value !== null && Number.isFinite(value)
         maximum = Math.max(maximum, Math.abs(value ?? 0))
@@ -203,10 +211,12 @@ describe('natural motion', () => {
     suspended.advance(0)
     continuous.advance(0)
     suspended.advance(30)
-    suspended.setSuspended(true, 30)
+    suspended.advance(30)
+    suspended.suspend(true)
     const frozen = suspended.advance(30)
     expect(suspended.advance(100)).toEqual(frozen)
-    suspended.setSuspended(false, 100)
+    suspended.advance(100)
+    suspended.suspend(false)
     expect(suspended.advance(100)).toEqual(frozen)
     const resumed = suspended.advance(100 + 1 / 60)
     expect(maximumDelta(resumed, frozen)).toBeLessThan(0.02)
@@ -217,9 +227,9 @@ describe('natural motion', () => {
   it('returns from cursor expiry gradually without resetting followers', () => {
     const motion = new NaturalMotion({ seed: 9 })
     motion.advance(0)
-    motion.setCursor({ x: 1, y: 1 }, 2)
+    motion.advance(2, { cursor: { x: 1, y: 1 } })
     const attended = motion.advance(2.5)
-    motion.setCursor(null, 2.5)
+    motion.advance(2.5, { cursor: null })
     expect(motion.advance(2.5)).toEqual(attended)
     const released = motion.advance(2.5 + 1 / 60)
     // Loss fades attention before releasing pursuit; head and body must not snap.
@@ -238,7 +248,7 @@ describe('natural motion', () => {
     motion.advance(0)
     reference.advance(0)
     for (const time of [0.1, 1.4, 1.8, 5, 10]) {
-      motion.setCursor(null, time)
+      motion.advance(time, { cursor: null })
       expect(motion.advance(time)).toEqual(reference.advance(time))
     }
   })
@@ -276,7 +286,7 @@ describe('natural motion', () => {
   it('applies voice activity to mouth, breath, and head pitch only', () => {
     const voiced = new NaturalMotion({ seed: 29 })
     const quiet = new NaturalMotion({ seed: 29 })
-    voiced.setVoice({ speaking: true, speechActiveOrRecent: true, level: 0 })
+    voiced.advance(0, { voice: { speaking: true, speechActiveOrRecent: true, level: 0 } })
     const pairs = Array.from({ length: 5 * 60 * 60 + 1 }, (_, frame) => [voiced.advance(frame / 60), quiet.advance(frame / 60)])
     expect(Math.max(...pairs.map(([v]) => v.face.silentMouthOpen))).toBe(0)
     expect(Math.max(...pairs.map(([, q]) => q.face.silentMouthOpen))).toBeGreaterThan(0)
@@ -296,7 +306,7 @@ describe('natural motion', () => {
       switched.advance(frame / 60)
       control.advance(frame / 60)
     }
-    switched.setPerformance({ ...idle, mode: 'talking' }, 1, 20)
+    switched.advance(20, { performance: { state: { ...idle, mode: 'talking' }, energy: 1 } })
     let largestStep = 0
     let largestGap = 0
     let previousGap = [0, 0, 0]
@@ -318,7 +328,7 @@ describe('natural motion', () => {
   it('scales head variability with user energy', () => {
     const deviation = (energy: number) => {
       const motion = new NaturalMotion({ seed: 37 })
-      motion.setPerformance(idle, energy, 0)
+      motion.advance(0, { performance: { state: idle, energy } })
       const axes: number[][] = [[], [], []]
       for (let frame = 0; frame <= 30 * 60 * 30; frame++) {
         const { pose } = motion.advance(frame / 30)
@@ -339,7 +349,8 @@ describe('natural motion', () => {
       excited.advance(frame / 60)
       control.advance(frame / 60)
     }
-    excited.impulse({ id: 'happy', emotion: Emotion.Happy, nominal: 1, intensity: 1, band: 'clear', escalation: false }, 10)
+    excited.impulse({ id: 'happy', emotion: Emotion.Happy, nominal: 1, intensity: 1, band: 'clear', escalation: false })
+    excited.advance(10)
     const start = excited.advance(10 + 1 / 60)
     // The frame the impulse starts in stays continuous with the control path.
     for (const axis of headAxes)
@@ -365,7 +376,8 @@ describe('natural motion', () => {
     const control = new NaturalMotion({ seed: 43 })
     neutral.advance(0)
     control.advance(0)
-    neutral.impulse({ id: 'neutral', emotion: Emotion.Neutral, nominal: 1, intensity: 1, band: 'clear', escalation: false }, 5)
+    neutral.impulse({ id: 'neutral', emotion: Emotion.Neutral, nominal: 1, intensity: 1, band: 'clear', escalation: false })
+    neutral.advance(5)
     for (const time of [5, 5.5, 8, 12])
       expect(neutral.advance(time)).toEqual(control.advance(time))
   })
@@ -377,7 +389,7 @@ describe('natural motion', () => {
     for (let frame = 0; frame <= 60 * 60; frame++) {
       const time = frame / 60
       // Syllable bursts every 0.3 s; `speaking` stays false so only the level differs.
-      voiced.setVoice({ speaking: false, speechActiveOrRecent: false, level: time % 0.3 < 0.12 ? 0.8 : 0 })
+      voiced.advance(Math.max(0, frame - 1) / 60, { voice: { speaking: false, speechActiveOrRecent: false, level: time % 0.3 < 0.12 ? 0.8 : 0 } })
       const [a, b] = [voiced.advance(time), control.advance(time)]
       largest = Math.max(largest, ...headAxes.map(axis => Math.abs(a.pose[axis] - b.pose[axis])))
     }
@@ -388,10 +400,11 @@ describe('natural motion', () => {
   it('lifts the head and glances at the camera on a desktop wake reaction', () => {
     const woken = new NaturalMotion({ seed: 53 })
     const control = new NaturalMotion({ seed: 53 })
-    woken.setPerformance(idle, 0.5, 0)
-    control.setPerformance(idle, 0.5, 0)
+    woken.advance(0, { performance: { state: idle, energy: 0.5 } })
+    control.advance(0, { performance: { state: idle, energy: 0.5 } })
     expect(woken.advance(3)).toEqual(control.advance(3))
-    woken.react('wake', 3)
+    woken.react('wake')
+    woken.advance(3)
     let lift = 0
     for (let frame = 3 * 60 + 1; frame <= 4 * 60; frame++)
       lift = Math.max(lift, woken.advance(frame / 60).pose.headY - control.advance(frame / 60).pose.headY)
@@ -403,17 +416,18 @@ describe('natural motion', () => {
   it('keeps ACT aside attention through a held emotion and returns to it after an emotion glance', () => {
     const motion = new NaturalMotion({ seed: 71 })
     // Love raises camera fixation by 0.25 while it is held.
-    motion.setHeldEmotion({ emotion: 'love', strength: 1 }, 0)
-    motion.setPerformance({ ...idle, mode: 'talking', attention: 'aside' }, 0.5, 0)
+    motion.advance(0, { heldEmotion: { emotion: 'love', strength: 1 } })
+    motion.advance(0, { performance: { state: { ...idle, mode: 'talking', attention: 'aside' }, energy: 0.5 } })
     const held = []
     for (let frame = 30; frame <= 4 * 60; frame++)
       held.push(motion.advance(frame / 60).fixation)
     const side = Math.sign(held[0].x)
     // Think glances aside and up at (+-0.3, 0.25) for the clear band's 1.2 s hold.
-    motion.impulse({ id: 'think', emotion: Emotion.Think, nominal: 0.6, intensity: 0.6, band: 'clear', escalation: false }, 4)
+    motion.impulse({ id: 'think', emotion: Emotion.Think, nominal: 0.6, intensity: 0.6, band: 'clear', escalation: false })
+    motion.advance(4)
     const glancing = motion.advance(4.6).fixation
     const returned = motion.advance(6.5).fixation
-    motion.setPerformance({ ...idle, mode: 'talking', attention: 'camera' }, 0.5, 6.5)
+    motion.advance(6.5, { performance: { state: { ...idle, mode: 'talking', attention: 'camera' }, energy: 0.5 } })
     const released = motion.advance(6.7).fixation
 
     expect(held.every(point => Math.abs(point.x - side * 0.55) < 0.1 && Math.abs(point.y + 0.15) < 0.1)).toBe(true)
@@ -444,18 +458,18 @@ describe('natural motion', () => {
     /** Talks with the aside cue until 2 s and pauses from 2 s; returns the controller and the side it drew. */
     function pausedAside() {
       const motion = new NaturalMotion({ seed: 71 })
-      motion.setPerformance(talkingAside, 0.5, 0)
+      motion.advance(0, { performance: { state: talkingAside, energy: 0.5 } })
       const side = Math.sign(sample(motion, 0, 2).at(-1)!.x)
-      motion.setPerformance(pause, 0.5, 2)
-      motion.setCursor(cursor, 2)
+      motion.advance(2, { performance: { state: pause, energy: 0.5 } })
+      motion.advance(2, { cursor })
       return { motion, side }
     }
 
     it.each([0.3, 0.55])('keeps the aside target through a %s s pause between two talking spans', (gap) => {
       const { motion, side } = pausedAside()
       const paused = sample(motion, 2, 2 + gap)
-      motion.setCursor(null, 2 + gap, 'dismissed')
-      motion.setPerformance(talkingAside, 0.5, 2 + gap)
+      motion.advance(2 + gap, { cursor: null, cursorDismissed: true })
+      motion.advance(2 + gap, { performance: { state: talkingAside, energy: 0.5 } })
       const resumed = sample(motion, 2 + gap, 3.5)
 
       expect(paused.every(point => isAside(point, side))).toBe(true)
@@ -467,8 +481,8 @@ describe('natural motion', () => {
       const held = sample(motion, 2, 2.58)
       // The release saccade lasts at most 90 ms after the step that ends the hold.
       const released = sample(motion, 2.58, 2.75).at(-1)!
-      motion.setCursor(null, 2.8, 'dismissed')
-      motion.setPerformance(talkingAside, 0.5, 2.8)
+      motion.advance(2.8, { cursor: null, cursorDismissed: true })
+      motion.advance(2.8, { performance: { state: talkingAside, energy: 0.5 } })
       // The first aside saccade lasts at most 90 ms; the 2 s side memory keeps the side.
       const resumed = sample(motion, 2.9, 3.5)
 
@@ -486,8 +500,8 @@ describe('natural motion', () => {
       sample(motion, 2, 2.1)
       // The cursor permission reopens at this step, and the mind's episode starts one step later, after the switch,
       // where a notice would orient to the cursor. Dismissing it keeps the check on the cue alone.
-      motion.setCursor(null, 2.1, 'dismissed')
-      motion.setPerformance(next, 0.5, 2.1)
+      motion.advance(2.1, { cursor: null, cursorDismissed: true })
+      motion.advance(2.1, { performance: { state: next, energy: 0.5 } })
       const point = sample(motion, 2.1, 2.25).at(-1)!
 
       expect(Math.hypot(point.x, point.y)).toBeLessThan(0.1)
@@ -497,10 +511,10 @@ describe('natural motion', () => {
       const motion = new NaturalMotion({ seed: 71 })
       const events: NaturalMotionEvent[] = []
       motion.setObserver(event => events.push(event))
-      motion.setPerformance({ ...idle, mode: 'talking' }, 0.5, 0)
+      motion.advance(0, { performance: { state: { ...idle, mode: 'talking' }, energy: 0.5 } })
       sample(motion, 0, 2)
-      motion.setPerformance(pause, 0.5, 2)
-      motion.setCursor(cursor, 2)
+      motion.advance(2, { performance: { state: pause, energy: 0.5 } })
+      motion.advance(2, { cursor })
       const points = sample(motion, 2, 2.6)
 
       const target = mapCursor(cursor).eye
@@ -521,7 +535,7 @@ describe('natural motion', () => {
     function track(motion: NaturalMotion, from: number, to: number) {
       const points = []
       for (let frame = Math.round(from * 120); frame < Math.round(to * 120); frame++) {
-        motion.setCursor(cursorAt(frame / 120), frame / 120)
+        motion.advance(frame / 120, { cursor: cursorAt(frame / 120) })
         points.push(motion.advance(frame / 120).fixation)
       }
       return points
@@ -532,14 +546,14 @@ describe('natural motion', () => {
       { name: 'the ACT look:"screen" cue while talking', state: { ...idle, mode: 'talking', attention: 'screen' } },
     ] satisfies { name: string, state: PerformanceState }[])('never fixates the cursor for $name', ({ state }) => {
       const motion = new NaturalMotion({ seed: 83 })
-      motion.setPerformance(state, 0.5, 0)
+      motion.advance(0, { performance: { state, energy: 0.5 } })
 
       expect(track(motion, 0, 20).every(offCursor)).toBe(true)
     })
 
     it('still follows the cursor under cursor attention', () => {
       const motion = new NaturalMotion({ seed: 83 })
-      motion.setPerformance({ ...idle, mode: 'watching', attention: 'cursor' }, 0.5, 0)
+      motion.advance(0, { performance: { state: { ...idle, mode: 'watching', attention: 'cursor' }, energy: 0.5 } })
       const points = track(motion, 0, 20)
 
       expect(points.filter(point => !offCursor(point)).length / points.length).toBeGreaterThan(0.5)
@@ -547,21 +561,21 @@ describe('natural motion', () => {
 
     it('keeps the look:"screen" cue off the cursor through a pause between speech clips', () => {
       const motion = new NaturalMotion({ seed: 83 })
-      motion.setPerformance({ ...idle, mode: 'talking', attention: 'screen' }, 0.5, 0)
+      motion.advance(0, { performance: { state: { ...idle, mode: 'talking', attention: 'screen' }, energy: 0.5 } })
       track(motion, 0, 2)
       // During the pause Model.vue reports cursor attention, and the held cue must still win.
-      motion.setPerformance({ ...idle, mode: 'watching', attention: 'cursor' }, 0.5, 2)
+      motion.advance(2, { performance: { state: { ...idle, mode: 'watching', attention: 'cursor' }, energy: 0.5 } })
 
       expect(track(motion, 2, 2.3).every(offCursor)).toBe(true)
     })
 
     it('leaves the cursor with one eased saccade when screen attention begins', () => {
       const motion = new NaturalMotion({ seed: 83 })
-      motion.setPerformance({ ...idle, mode: 'watching', attention: 'cursor' }, 0.5, 0)
+      motion.advance(0, { performance: { state: { ...idle, mode: 'watching', attention: 'cursor' }, energy: 0.5 } })
       motion.advance(2)
       // A newly active cursor draws the gaze at once.
       const onCursor = track(motion, 2, 2.2).at(-1)!
-      motion.setPerformance({ ...idle, mode: 'watching', attention: 'screen' }, 0.5, 2.2)
+      motion.advance(2.2, { performance: { state: { ...idle, mode: 'watching', attention: 'screen' }, energy: 0.5 } })
       const after = track(motion, 2.2, 6)
       // A saccade lasts at most 90 ms, so 150 ms after the switch the gaze has landed.
       const saccade = [onCursor, ...after.slice(0, 18)]
@@ -587,7 +601,8 @@ describe('natural motion', () => {
     const control = new NaturalMotion({ seed: 61 })
     poked.advance(0)
     control.advance(0)
-    poked.poke('head', 1, 0, true, 2)
+    poked.poke('head', 1, 0, true)
+    poked.advance(2)
     let flinch = 0
     let brow = 0
     let glanceDistance = Number.NaN
@@ -610,8 +625,10 @@ describe('natural motion', () => {
     const repeated = new NaturalMotion({ seed: 61 })
     single.advance(0)
     repeated.advance(0)
-    single.poke('head', 1, 0, true, 2)
-    repeated.poke('head', 1, 0, true, 2)
+    single.poke('head', 1, 0, true)
+    single.advance(2)
+    repeated.poke('head', 1, 0, true)
+    repeated.advance(2)
     // Time only moves forward: each window starts one frame after the previous one ends.
     const browPeak = (motion: NaturalMotion, from: number, to: number) => {
       let brow = 0
@@ -621,20 +638,22 @@ describe('natural motion', () => {
     }
     browPeak(single, 2, 3)
     browPeak(repeated, 2, 3)
-    repeated.poke('head', 1, 0, false, 3)
+    repeated.poke('head', 1, 0, false)
+    repeated.advance(3)
     // The repeat adds no surprise of its own, so the brows match the single poke.
     expect(browPeak(repeated, 3, 4)).toBeCloseTo(browPeak(single, 3, 4), 6)
     browPeak(single, 4, 5)
     browPeak(repeated, 4, 5)
-    repeated.poke('head', 1, 0, true, 5)
+    repeated.poke('head', 1, 0, true)
+    repeated.advance(5)
     expect(browPeak(repeated, 5, 6)).toBeGreaterThan(browPeak(single, 5, 6) + 0.05)
   })
 
   it('lets the pet own gaze and head with happy closed eyes, then lets go', () => {
     const petted = new NaturalMotion({ seed: 67 })
     petted.advance(0)
-    petted.setCursor({ x: 1, y: 1 }, 0)
-    petted.setPet({ x: 0, y: 0 }, 1)
+    petted.advance(0, { cursor: { x: 1, y: 1 } })
+    petted.advance(1, { pet: { x: 0, y: 0 } })
     // The level crosses 0.5 in 0.35 * ln(2) seconds, then the override saccade lands.
     for (let frame = 90; frame <= 4 * 60; frame++) {
       const { fixation, pose } = petted.advance(frame / 60)
@@ -646,7 +665,7 @@ describe('natural motion', () => {
     expect(held.face.eyeSmile).toBeGreaterThan(0.6)
     expect(held.face.cheek).toBeGreaterThan(0.5)
 
-    petted.setPet(null, 4)
+    petted.advance(4, { pet: null })
     // The release fades with a 0.7 s time constant and snaps to rest once negligible.
     const released = petted.advance(12)
     expect(released.face.eyeSmile).toBe(0)
@@ -659,7 +678,7 @@ describe('natural motion', () => {
     for (let frame = 0; frame <= 10 * 60; frame++) {
       const time = frame / 60
       // The adapter reports the absent pet on every composition.
-      untouched.setPet(null, time)
+      untouched.advance(time, { pet: null })
       expect(untouched.advance(time)).toEqual(control.advance(time))
     }
   })
@@ -683,6 +702,36 @@ describe('natural motion', () => {
   }, 20_000)
 })
 
+describe('inbox', () => {
+  it('drops the orders it receives while it does not drive, refuses an idle order, and keeps a mood level until it drives', () => {
+    const motion = new NaturalMotion({ seed: 41 })
+    const control = new NaturalMotion({ seed: 41 })
+    const reports: IdleReport[] = []
+    motion.onIdleReports(batch => reports.push(...batch))
+    motion.advance(0, { driving: false })
+    control.advance(0, { driving: false })
+    motion.impulse({ id: 'happy', emotion: Emotion.Happy, nominal: 0.9, intensity: 0.9, band: 'strong', escalation: false })
+    motion.gesture('nod', 2)
+    motion.addMood({ id: 'dose', valence: 0.6, arousal: 0.3, tension: 0 })
+    motion.poke('head', 0.4, -0.6, true)
+    motion.react('screen-change')
+    motion.beat(0.5)
+    motion.setMood({ valence: 0.5, arousal: 0, tension: 0 })
+    motion.idle({ id: 'sway-0', kind: 'act', act: 'sway', seed: 1, requested: true })
+    motion.advance(1, { heldEmotion: { emotion: 'happy', strength: 1 }, pet: { x: 0, y: -0.5 } })
+    control.advance(1)
+    expect(reports).toContainEqual(expect.objectContaining({ kind: 'refused', intentId: 'sway-0' }))
+
+    // Driving again, she shows the host's hold and pet, and the mind's level, but none of the stale orders.
+    control.setMood({ valence: 0.5, arousal: 0, tension: 0 })
+    motion.advance(1, { driving: true })
+    control.advance(1, { driving: true, heldEmotion: { emotion: 'happy', strength: 1 }, pet: { x: 0, y: -0.5 } })
+    for (let frame = 1; frame <= 6 * 120; frame++)
+      expect(motion.advance(1 + frame / 120)).toEqual(control.advance(1 + frame / 120))
+    expect(motion.moodState.valence).toBeGreaterThan(0.4)
+  })
+})
+
 describe('continuous cursor attention and touch', () => {
   function observed(seed: number) {
     const motion = new NaturalMotion({ seed })
@@ -699,7 +748,7 @@ describe('continuous cursor attention and touch', () => {
   it('(a) notices a moving near cursor before engaging it', () => {
     const { motion, events } = observed(41)
     for (let frame = 0; frame <= 120; frame++)
-      motion.setCursor({ x: 1, y: 0.1 * Math.sin(frame / 12) }, frame / 120)
+      motion.advance(frame / 120, { cursor: { x: 1, y: 0.1 * Math.sin(frame / 12) } })
 
     const attention = attentionEvents(events)
     expect(attention.map(event => event.phase)).toEqual(['notice', 'engage'])
@@ -713,7 +762,7 @@ describe('continuous cursor attention and touch', () => {
       answerWith(seed)
       const { motion, events } = observed(seed)
       for (let frame = 0; frame <= 120; frame++)
-        motion.setCursor({ x: 9, y: 0.2 * Math.sin(frame / 12) }, frame / 120)
+        motion.advance(frame / 120, { cursor: { x: 9, y: 0.2 * Math.sin(frame / 12) } })
       engaged += Number(attentionEvents(events).some(event => event.phase === 'engage'))
     }
     expect(engaged).toBeGreaterThan(0)
@@ -727,11 +776,11 @@ describe('continuous cursor attention and touch', () => {
     let nearestCamera = Number.POSITIVE_INFINITY
     for (let frame = 0; frame <= 6 * 120; frame++) {
       const time = frame / 120
-      motion.setCursor({ x: 1, y: 0.4 + 0.1 * Math.sin(time * 5) }, time)
+      motion.advance(time, { cursor: { x: 1, y: 0.4 + 0.1 * Math.sin(time * 5) } })
       if (frame === 120)
-        motion.setPet({ x: 0.3, y: 0.2 }, time)
+        motion.advance(time, { pet: { x: 0.3, y: 0.2 } })
       if (frame === 3 * 120)
-        motion.setPet(null, time)
+        motion.advance(time, { pet: null })
       const current = motion.advance(time)
       largestStep = Math.max(largestStep, maximumDelta(previous, current, [...headAxes]))
       if (time >= 1 && time <= 1.5)
@@ -753,7 +802,7 @@ describe('continuous cursor attention and touch', () => {
     for (let frame = 0; frame <= 4.6 * 120; frame++) {
       const time = frame / 120
       const y = Math.max(0.5, 1.6 - Math.max(0, time - 2))
-      motion.setCursor({ x: 0, y }, time)
+      motion.advance(time, { cursor: { x: 0, y } })
       const difference = motion.advance(time).pose.headY - baseline.advance(time).pose.headY
       if (time >= 2) {
         largestRise = Math.max(largestRise, difference - previousDifference)
@@ -779,8 +828,8 @@ describe('continuous cursor attention and touch', () => {
     for (let frame = 0; frame <= 240; frame++) {
       const time = frame / 120
       const y = 0.1 * Math.sin(time * 10)
-      medium.motion.setCursor({ x: 3, y }, time)
-      far.motion.setCursor({ x: 9, y }, time)
+      medium.motion.advance(time, { cursor: { x: 3, y } })
+      far.motion.advance(time, { cursor: { x: 9, y } })
     }
     expect(attentionEvents(medium.events).map(event => event.phase)).toEqual(['notice', 'engage'])
     expect(attentionEvents(far.events).map(event => event.phase)).toEqual(['notice', 'engage'])
@@ -802,8 +851,8 @@ describe('continuous cursor attention and touch', () => {
     for (let frame = 0; frame <= 4 * 120; frame++) {
       const time = frame / 120
       const x = 1 + 0.2 * Math.sin(time * 4)
-      right.motion.setCursor({ x, y: -0.1 }, time)
-      left.motion.setCursor({ x: -x, y: -0.1 }, time)
+      right.motion.advance(time, { cursor: { x, y: -0.1 } })
+      left.motion.advance(time, { cursor: { x: -x, y: -0.1 } })
       const a = right.motion.advance(time)
       const b = left.motion.advance(time)
       const engagedAt = attentionEvents(right.events).find(event => event.phase === 'engage')?.at
@@ -831,7 +880,7 @@ describe('continuous cursor attention and touch', () => {
       const frames: Frame[] = []
       for (const time of times) {
         if (inputTimes.has(time))
-          motion.setCursor({ x: 1 + 0.3 * Math.sin(time * 4), y: 0.1 }, time)
+          motion.advance(time, { cursor: { x: 1 + 0.3 * Math.sin(time * 4), y: 0.1 } })
         const frame = motion.advance(time)
         if (Number.isInteger(time))
           frames.push(frame)
@@ -855,18 +904,18 @@ describe('continuous cursor attention and touch', () => {
 
   it('(g) silently switches to screen attention after a resting cursor releases', () => {
     const { motion, events } = observed(41)
-    motion.setCursor({ x: 1, y: 0 }, 0)
+    motion.advance(0, { cursor: { x: 1, y: 0 } })
     motion.advance(4)
     expect(attentionEvents(events).map(event => event.phase)).toEqual(['notice', 'engage', 'release'])
-    motion.setPerformance({ ...idle, mode: 'watching', attention: 'screen' }, 0.5, 4)
+    motion.advance(4, { performance: { state: { ...idle, mode: 'watching', attention: 'screen' }, energy: 0.5 } })
     motion.advance(5)
     expect(attentionEvents(events).some(event => event.phase === 'dismiss')).toBe(false)
   })
 
   it('(h) dismisses cursor attention and looks aside within 0.4 s', () => {
     const { motion, events } = observed(41)
-    motion.setCursor({ x: 1, y: 1 }, 0)
-    motion.setPerformance({ ...idle, mode: 'talking', attention: 'aside' }, 0.5, 0.6)
+    motion.advance(0, { cursor: { x: 1, y: 1 } })
+    motion.advance(0.6, { performance: { state: { ...idle, mode: 'talking', attention: 'aside' }, energy: 0.5 } })
     const point = motion.advance(1).fixation
     const dismissal = attentionEvents(events).find(event => event.phase === 'dismiss')
     expect(dismissal).toBeDefined()
@@ -880,7 +929,8 @@ describe('continuous cursor attention and touch', () => {
     const { motion, events } = observed(61)
     const baseline = new NaturalMotion({ seed: 61 })
     baseline.advance(0)
-    motion.poke('head', 0, -1, true, 2)
+    motion.poke('head', 0, -1, true)
+    motion.advance(2)
     let lowest = 0
     for (let frame = 241; frame <= 300; frame++) {
       const time = frame / 120
@@ -907,7 +957,7 @@ describe('continuous cursor attention and touch', () => {
       reference.advance(0)
       for (let frame = 0; frame <= 60 * 120; frame++) {
         const time = frame / 120
-        motion.setCursor(null, time, 'dismissed')
+        motion.advance(time, { cursor: null, cursorDismissed: true })
         expect(motion.advance(time)).toEqual(reference.advance(time))
       }
       expect(events).toEqual([])
@@ -920,12 +970,12 @@ describe('continuous cursor attention and touch', () => {
 
   it('(k) notices and engages a moving near cursor within 0.6 s of leaving screen attention', () => {
     const { motion, events } = observed(41)
-    motion.setPerformance({ ...idle, mode: 'watching', attention: 'screen' }, 0.5, 0)
+    motion.advance(0, { performance: { state: { ...idle, mode: 'watching', attention: 'screen' }, energy: 0.5 } })
     for (let frame = 0; frame <= 312; frame++) {
       const time = frame / 120
       if (frame === 240)
-        motion.setPerformance({ ...idle, mode: 'watching', attention: 'cursor' }, 0.5, time)
-      motion.setCursor({ x: 1, y: 0.2 * Math.sin(time * 6) }, time)
+        motion.advance(time, { performance: { state: { ...idle, mode: 'watching', attention: 'cursor' }, energy: 0.5 } })
+      motion.advance(time, { cursor: { x: 1, y: 0.2 * Math.sin(time * 6) } })
     }
     const attention = attentionEvents(events)
     expect(attention.map(event => event.phase)).toEqual(['notice', 'engage'])
@@ -935,10 +985,10 @@ describe('continuous cursor attention and touch', () => {
 
   it('(l) releases before the real resolver switches a resting cursor to screen at three seconds', () => {
     const { motion, events } = observed(41)
-    motion.setPerformance({ ...idle, mode: 'watching', attention: 'cursor' }, 0.5, 0)
+    motion.advance(0, { performance: { state: { ...idle, mode: 'watching', attention: 'cursor' }, energy: 0.5 } })
     for (let frame = 0; frame <= 120; frame++)
-      motion.setCursor({ x: 1, y: frame / 600 }, frame / 120)
-    motion.setPerformance({ ...idle, mode: 'watching', attention: 'screen' }, 0.5, 4)
+      motion.advance(frame / 120, { cursor: { x: 1, y: frame / 600 } })
+    motion.advance(4, { performance: { state: { ...idle, mode: 'watching', attention: 'screen' }, energy: 0.5 } })
     motion.advance(5)
     const attention = attentionEvents(events)
     expect(attention.map(event => event.phase)).toEqual(['notice', 'engage', 'release'])
@@ -947,12 +997,12 @@ describe('continuous cursor attention and touch', () => {
 
   it('(m) dismisses an in-flight notice and leaves its target within 150 ms', () => {
     const { motion, events } = observed(83)
-    motion.setCursor({ x: 1.5, y: 0 }, 0)
+    motion.advance(0, { cursor: { x: 1.5, y: 0 } })
     motion.advance(0.1)
     const notice = attentionEvents(events)[0]
     expect(notice.phase).toBe('notice')
     const switchAt = notice.at + 0.2
-    motion.setPerformance({ ...idle, mode: 'watching', attention: 'screen' }, 0.5, switchAt)
+    motion.advance(switchAt, { performance: { state: { ...idle, mode: 'watching', attention: 'screen' }, energy: 0.5 } })
     const point = motion.advance(switchAt + 0.15).fixation
     expect(attentionEvents(events).map(event => event.phase)).toEqual(['notice', 'dismiss'])
     expect(Math.hypot(point.x - mapCursor({ x: 1.5, y: 0 }).eye.x, point.y)).toBeGreaterThan(0.3)
@@ -966,13 +1016,13 @@ describe('continuous cursor attention and touch', () => {
     for (let seed = 0; seed < 50; seed++) {
       answerWith(seed)
       const { motion, events } = observed(seed)
-      motion.setCursor({ x: 3, y: 0 }, 0)
+      motion.advance(0, { cursor: { x: 3, y: 0 } })
       motion.advance(0.6)
       if (!attentionEvents(events).some(event => event.phase === 'engage'))
         continue
       engagedSeeds++
       if (phase === 'dismiss')
-        motion.setPerformance({ ...idle, mode: 'watching', attention: 'screen' }, 0.5, 0.6)
+        motion.advance(0.6, { performance: { state: { ...idle, mode: 'watching', attention: 'screen' }, energy: 0.5 } })
       // Eight seconds includes the entire residual-weight decay to exact zero.
       for (let frame = 73; frame <= 8 * 120; frame++) {
         const time = frame / 120
@@ -995,8 +1045,8 @@ describe('continuous cursor attention and touch', () => {
     try {
       for (const duration of [2, 4]) {
         const { motion, events } = observed(67)
-        motion.setPet({ x: 0.4, y: 0 }, 0)
-        motion.setPet(null, duration)
+        motion.advance(0, { pet: { x: 0.4, y: 0 } })
+        motion.advance(duration, { pet: null })
         motion.advance(duration + 0.1)
         expect(events.filter(event => event.kind === 'touch').map(event => event.touch)).toEqual(['pet-start', 'pet-end'])
       }
@@ -1009,7 +1059,7 @@ describe('continuous cursor attention and touch', () => {
 
   it.each([67, 41, 83].flatMap(seed => ['absent', 'moving', 'arriving'].map(cursor => ({ seed, cursor }))))('(T6-LONGPET) holds the camera for the full release glance with seed $seed and $cursor cursor', ({ seed, cursor }) => {
     const { motion, events } = observed(seed)
-    motion.setPet({ x: 0.4, y: 0 }, 0)
+    motion.advance(0, { pet: { x: 0.4, y: 0 } })
     let cameraSamples = 0
     let resumedCursor = false
     for (let frame = 0; frame <= 6 * 120; frame++) {
@@ -1018,9 +1068,9 @@ describe('continuous cursor attention and touch', () => {
       // The arriving case notices a cursor after the pet's release crosses 0.5,
       // while the grateful camera glance must still own gaze.
       if (cursor === 'moving' || (cursor === 'arriving' && time >= 4.7))
-        motion.setCursor(offset, time)
+        motion.advance(time, { cursor: offset })
       if (frame === 4 * 120)
-        motion.setPet(null, time)
+        motion.advance(time, { pet: null })
       const { fixation } = motion.advance(time)
       // Sample every grid step through end + 1.2 s, allowing the maximum
       // 90 ms saccade and one grid step before requiring camera fixation.
@@ -1041,16 +1091,16 @@ describe('continuous cursor attention and touch', () => {
 
   it.each([41, 67, 83].flatMap(seed => (['aside', 'screen', 'dismissed'] as const).map(dismiss => ({ seed, dismiss }))))('(T6-DISMISS) keeps $dismiss authoritative over the released pet with seed $seed', ({ seed, dismiss }) => {
     const { motion } = observed(seed)
-    motion.setPet({ x: 1, y: 0 }, 0)
+    motion.advance(0, { pet: { x: 1, y: 0 } })
     let side = 0
     let checked = 0
     for (let frame = 0; frame <= 7 * 120; frame++) {
       const time = frame / 120
-      motion.setCursor({ x: 1.5, y: -0.1 + 0.1 * Math.sin(time * 6) }, time, dismiss === 'dismissed' && frame >= 516 ? 'dismissed' : 'live')
+      motion.advance(time, { cursor: { x: 1.5, y: -0.1 + 0.1 * Math.sin(time * 6) }, cursorDismissed: dismiss === 'dismissed' && frame >= 516 })
       if (frame === 480)
-        motion.setPet(null, time)
+        motion.advance(time, { pet: null })
       if (frame === 516 && dismiss !== 'dismissed')
-        motion.setPerformance({ ...idle, mode: 'talking', attention: dismiss }, 0.5, time)
+        motion.advance(time, { performance: { state: { ...idle, mode: 'talking', attention: dismiss }, energy: 0.5 } })
       const { fixation } = motion.advance(time)
       // Dismiss at 4.3 s; by 4.45 s its eased saccade must have landed.
       if (frame >= 534) {
@@ -1072,16 +1122,16 @@ describe('continuous cursor attention and touch', () => {
 
   it.each([41, 67, 83].flatMap(seed => (['screen', 'dismissed'] as const).map(dismiss => ({ seed, dismiss }))))('(T6-DISMISS) never restores a cancelled pet tail after $dismiss with seed $seed', ({ seed, dismiss }) => {
     const { motion } = observed(seed)
-    motion.setPet({ x: 1, y: 0 }, 0)
+    motion.advance(0, { pet: { x: 1, y: 0 } })
     for (let frame = 0; frame <= 534; frame++) {
       const time = frame / 120
       const offset = { x: 1.5, y: -0.1 + 0.1 * Math.sin(time * 6) }
       // Dismiss from 4.1 to 4.2 s, while the decaying pet level is still > 0.5.
-      motion.setCursor(offset, time, dismiss === 'dismissed' && frame >= 492 && frame < 504 ? 'dismissed' : 'live')
+      motion.advance(time, { cursor: offset, cursorDismissed: dismiss === 'dismissed' && frame >= 492 && frame < 504 })
       if (frame === 480)
-        motion.setPet(null, time)
+        motion.advance(time, { pet: null })
       if (dismiss === 'screen' && (frame === 492 || frame === 504))
-        motion.setPerformance({ ...idle, attention: frame === 492 ? 'screen' : 'cursor' }, 0.5, time)
+        motion.advance(time, { performance: { state: { ...idle, attention: frame === 492 ? 'screen' : 'cursor' }, energy: 0.5 } })
       const { fixation } = motion.advance(time)
       if (frame >= 522) {
         const target = mapCursor(offset).eye
@@ -1097,10 +1147,10 @@ describe('continuous cursor attention and touch', () => {
     for (let frame = 0; frame <= 600; frame++) {
       const time = frame / 120
       for (const instance of [motion, quiet]) {
-        instance.setCursor({ x: 1, y: 0.2 * Math.sin(time * 5) }, time)
-        instance.setPet(time >= 1 && time < 3 ? { x: Math.sin(time), y: 0.5 } : null, time)
+        instance.advance(time, { cursor: { x: 1, y: 0.2 * Math.sin(time * 5) } })
+        instance.advance(time, { pet: time >= 1 && time < 3 ? { x: Math.sin(time), y: 0.5 } : null })
         if (frame === 480)
-          instance.poke('body', 0.5, -1, true, time)
+          instance.poke('body', 0.5, -1, true)
       }
       expect(motion.advance(time)).toEqual(quiet.advance(time))
     }
@@ -1108,18 +1158,20 @@ describe('continuous cursor attention and touch', () => {
     expect(events.filter(event => event.kind === 'touch').map(event => event.touch)).toEqual(['pet-start', 'pet-end', 'poke'])
     const reported = events.length
     motion.setObserver(null)
-    motion.poke('head', 0, 0, true, 6)
-    motion.setPet({ x: 0, y: 0 }, 6)
+    motion.poke('head', 0, 0, true)
+    motion.advance(6)
+    motion.advance(6, { pet: { x: 0, y: 0 } })
     motion.advance(7)
     expect(events).toHaveLength(reported)
   })
 
   it('nudges but does not glance on a poke during a pet', () => {
     const { motion, events } = observed(67)
-    motion.setPet({ x: 0.4, y: 0 }, 0)
+    motion.advance(0, { pet: { x: 0.4, y: 0 } })
     for (let frame = 1; frame <= 240; frame++)
       motion.advance(frame / 120)
-    motion.poke('head', 0.5, 0, true, 2)
+    motion.poke('head', 0.5, 0, true)
+    motion.advance(2)
     motion.advance(2 + 2 / 120)
 
     expect(events.filter(event => event.kind === 'glance' && event.cause === 'poke')).toEqual([expect.objectContaining({ outcome: 'refused' })])
@@ -1129,13 +1181,14 @@ describe('continuous cursor attention and touch', () => {
 
   it('engages a cursor noticed during an emotion glance once the glance has held', () => {
     const { motion, events } = observed(41)
-    motion.impulse({ id: 'think', emotion: 'think', nominal: 0.6, intensity: 0.6, band: 'clear', escalation: false }, 0)
+    motion.impulse({ id: 'think', emotion: 'think', nominal: 0.6, intensity: 0.6, band: 'clear', escalation: false })
+    motion.advance(0)
     let onCursorDuringHold = false
     let onCursorAfterHold = false
     for (let frame = 1; frame <= 4 * 120; frame++) {
       const time = frame / 120
       const offset = { x: 1, y: 0.1 * Math.sin(frame / 12) }
-      motion.setCursor(offset, time)
+      motion.advance(time, { cursor: offset })
       const { fixation } = motion.advance(time)
       const glance = events.find(event => event.kind === 'glance' && event.cause === 'emotion')
       const target = mapCursor(offset).eye
@@ -1161,7 +1214,7 @@ describe('held Natural composition', () => {
     control.advance(0)
     hold.set({ emotion: 'question', strength: 0.6 })
 
-    motion.setHeldEmotion({ emotion: 'question', strength: 0.6 }, 0)
+    motion.advance(0, { heldEmotion: { emotion: 'question', strength: 0.6 } })
     for (let frame = 1; frame < 480; frame++)
       hold.step(1 / 120)
     const actual = motion.advance(4)
@@ -1184,8 +1237,10 @@ describe('held Natural composition', () => {
     control.setPerformanceSettings(settings)
     const episode = { id: 'gesture', emotion: 'happy', band, nominal: 0.9, intensity: 0.9, escalation: false } as const
 
-    motion.impulse(episode, 0)
-    control.impulse(episode, 0)
+    motion.impulse(episode)
+    motion.advance(0)
+    control.impulse(episode)
+    control.advance(0)
 
     for (let frame = 0; frame <= 1200; frame++)
       expect(motion.advance(frame / 120)).toEqual(control.advance(frame / 120))
@@ -1196,10 +1251,12 @@ describe('held Natural composition', () => {
     const facePeaks = (heldEmotions: boolean, speaking: boolean, withEpisode: boolean) => {
       const motion = new NaturalMotion({ seed: 41 })
       motion.setPerformanceSettings({ ...defaultExpressionPerformanceSettings, heldEmotions })
-      motion.setVoice({ speaking, speechActiveOrRecent: speaking, level: 0 })
+      motion.advance(0, { voice: { speaking, speechActiveOrRecent: speaking, level: 0 } })
       motion.advance(0)
-      if (withEpisode)
-        motion.impulse(episode, 0)
+      if (withEpisode) {
+        motion.impulse(episode)
+        motion.advance(0)
+      }
       const frames = Array.from({ length: 6 * 120 }, (_, i) => motion.advance((i + 1) / 120).face)
       return { smile: frames.map(face => face.eyeSmile), mouth: frames.map(face => face.silentMouthOpen) }
     }
@@ -1235,7 +1292,8 @@ describe('held Natural composition', () => {
     })
     try {
       motion.advance(0)
-      motion.impulse({ id: 'duck', emotion: 'happy', band: 'strong', nominal: 0.9, intensity: 0.9, escalation: false, gesture: 'laugh' }, 0)
+      motion.impulse({ id: 'duck', emotion: 'happy', band: 'strong', nominal: 0.9, intensity: 0.9, escalation: false, gesture: 'laugh' })
+      motion.advance(0)
       for (let frame = 1; frame <= 600; frame++)
         motion.advance(frame / 120)
     }
@@ -1255,7 +1313,7 @@ describe('held Natural composition', () => {
     const hold = new NaturalHoldLayer()
     const breath = new NaturalBreathLayer(random.createRandomStream(random.deriveSeed(41, 9)))
     breath.step(1 / 120)
-    motion.setHeldEmotion({ emotion: 'sleepy', strength: 1 }, 0)
+    motion.advance(0, { heldEmotion: { emotion: 'sleepy', strength: 1 } })
     hold.set({ emotion: 'sleepy', strength: 1 })
 
     for (let frame = 1; frame <= 1200; frame++) {
@@ -1277,13 +1335,13 @@ describe('held Natural composition', () => {
     const emphasis = new NaturalSpeechEmphasis(random.createRandomStream(random.deriveSeed(41, 10)))
     emphasis.step(1 / 120, 0, 0.25)
     for (const motion of [voiced, quiet])
-      motion.setHeldEmotion({ emotion: 'happy', strength: 1 }, 0)
+      motion.advance(0, { heldEmotion: { emotion: 'happy', strength: 1 } })
     hold.set({ emotion: 'happy', strength: 1 })
     let peak = 0
 
     for (let frame = 1; frame <= 3600; frame++) {
       const level = frame % 180 < 18 ? 0.8 : 0
-      voiced.setVoice({ speaking: false, speechActiveOrRecent: false, level })
+      voiced.advance((frame - 1) / 120, { voice: { speaking: false, speechActiveOrRecent: false, level } })
       let expected = [0, 0, 0]
       if (frame > 1) {
         hold.step(1 / 120)
@@ -1306,7 +1364,7 @@ describe('held Natural composition', () => {
   it('changes blink timing and gaze destinations while sleepy', () => {
     const motion = new NaturalMotion({ seed: 19092026 })
     const control = new NaturalMotion({ seed: 19092026 })
-    motion.setHeldEmotion({ emotion: 'sleepy', strength: 1 }, 0)
+    motion.advance(0, { heldEmotion: { emotion: 'sleepy', strength: 1 } })
     let actualBlinks = 0
     let controlBlinks = 0
     let actualCamera = 0
@@ -1352,7 +1410,7 @@ describe('held Natural composition', () => {
       legacy.setPerformanceSettings({ ...defaultExpressionPerformanceSettings, heldEmotions: false })
 
       for (let frame = 0; frame <= 3600; frame++) {
-        motion.setHeldEmotion(null, frame / 60)
+        motion.advance(frame / 60, { heldEmotion: null })
         expect(motion.advance(frame / 60)).toEqual(legacy.advance(frame / 60))
       }
 
@@ -1368,8 +1426,9 @@ describe('held Natural composition', () => {
     for (const intensity of [0.6, 0.9]) {
       const motion = new NaturalMotion({ seed: 41 })
       const control = new NaturalMotion({ seed: 41 })
-      motion.setHeldEmotion({ emotion: 'happy', strength: intensity }, 0)
-      motion.impulse({ id: 'happy', emotion: 'happy', intensity, nominal: intensity, band: intensity === 0.6 ? 'clear' : 'strong', escalation: false }, 0)
+      motion.advance(0, { heldEmotion: { emotion: 'happy', strength: intensity } })
+      motion.impulse({ id: 'happy', emotion: 'happy', intensity, nominal: intensity, band: intensity === 0.6 ? 'clear' : 'strong', escalation: false })
+      motion.advance(0)
       let bodyPeak = 0
       const means = { browY: 0, eyeSmile: 0, mouthForm: 0 }
       let count = 0
@@ -1396,10 +1455,10 @@ describe('held Natural composition', () => {
 
   it('releases with the exact 0.6 second decay without snapping the visible tail', () => {
     const motion = new NaturalMotion({ seed: 41 })
-    motion.setHeldEmotion({ emotion: 'happy', strength: 0.6 }, 0)
+    motion.advance(0, { heldEmotion: { emotion: 'happy', strength: 0.6 } })
     const peak = motion.advance(4).face.eyeSmile
 
-    motion.setHeldEmotion(null, 4)
+    motion.advance(4, { heldEmotion: null })
 
     const fourTaus = motion.advance(6.4).face.eyeSmile / peak
     const fiveTaus = motion.advance(7).face.eyeSmile / peak
@@ -1412,11 +1471,11 @@ describe('held Natural composition', () => {
   it('glides from happy to sad within the face step bound', () => {
     const motion = new NaturalMotion({ seed: 41 })
     const control = new NaturalMotion({ seed: 41 })
-    motion.setHeldEmotion({ emotion: 'happy', strength: 1 }, 0)
-    control.setHeldEmotion({ emotion: 'happy', strength: 1 }, 0)
+    motion.advance(0, { heldEmotion: { emotion: 'happy', strength: 1 } })
+    control.advance(0, { heldEmotion: { emotion: 'happy', strength: 1 } })
     const before = motion.advance(4)
 
-    motion.setHeldEmotion({ emotion: 'sad', strength: 1 }, 4)
+    motion.advance(4, { heldEmotion: { emotion: 'sad', strength: 1 } })
 
     expect(motion.advance(4)).toEqual(before)
     const next = motion.advance(4 + 2 / 120)
@@ -1435,10 +1494,10 @@ describe('held Natural composition', () => {
     const held = new NaturalMotion({ seed: 41 })
     const petted = new NaturalMotion({ seed: 41 })
     const petOnly = new NaturalMotion({ seed: 41 })
-    held.setHeldEmotion({ emotion, strength: 1 }, 0)
-    petted.setHeldEmotion({ emotion, strength: 1 }, 0)
-    petted.setPet({ x: 0, y: 0 }, 0)
-    petOnly.setPet({ x: 0, y: 0 }, 0)
+    held.advance(0, { heldEmotion: { emotion, strength: 1 } })
+    petted.advance(0, { heldEmotion: { emotion, strength: 1 } })
+    petted.advance(0, { pet: { x: 0, y: 0 } })
+    petOnly.advance(0, { pet: { x: 0, y: 0 } })
 
     const a = held.advance(4).face
     const b = petted.advance(4).face
@@ -1461,12 +1520,14 @@ describe('held Natural composition', () => {
       motion.setPerformanceSettings({ ...defaultExpressionPerformanceSettings, mood: false })
       motion.advance(0)
     }
-    accented.setHeldEmotion({ emotion: 'happy', strength: 1 }, 0)
-    held.setHeldEmotion({ emotion: 'happy', strength: 1 }, 0)
+    accented.advance(0, { heldEmotion: { emotion: 'happy', strength: 1 } })
+    held.advance(0, { heldEmotion: { emotion: 'happy', strength: 1 } })
     const episode = { id: 'accent', emotion: 'happy', intensity: 0.9, nominal: 0.9, band: 'clear', escalation: false, gesture: 'laugh' } as const
 
-    accented.impulse(episode, 4)
-    accentOnly.impulse(episode, 4)
+    accented.impulse(episode)
+    accented.advance(4)
+    accentOnly.impulse(episode)
+    accentOnly.advance(4)
 
     const actual = accented.advance(4.5).face.eyeSmile
     const base = held.advance(4.5).face.eyeSmile
@@ -1475,7 +1536,8 @@ describe('held Natural composition', () => {
     const hintsOnly = new NaturalMotion({ seed: 41 })
     hintsOnly.setPerformanceSettings({ ...defaultExpressionPerformanceSettings, mood: false, heldEmotions: false })
     hintsOnly.advance(0)
-    hintsOnly.impulse(episode, 4)
+    hintsOnly.impulse(episode)
+    hintsOnly.advance(4)
     const laughSmile = fullAccent - hintsOnly.advance(4.5).face.eyeSmile
     expect(laughSmile).toBeGreaterThan(0.1)
     expect(fullAccent - laughSmile).toBeGreaterThan(0.3)
@@ -1488,12 +1550,14 @@ describe('held Natural composition', () => {
     const held = new NaturalMotion({ seed: 41 })
     const accentOnly = new NaturalMotion({ seed: 41 })
     accentOnly.advance(0)
-    accented.setHeldEmotion({ emotion: 'sad', strength: 1 }, 0)
-    held.setHeldEmotion({ emotion: 'sad', strength: 1 }, 0)
+    accented.advance(0, { heldEmotion: { emotion: 'sad', strength: 1 } })
+    held.advance(0, { heldEmotion: { emotion: 'sad', strength: 1 } })
     const episode = { id: 'accent', emotion: 'happy', intensity: 0.9, nominal: 0.9, band: 'clear', escalation: false } as const
 
-    accented.impulse(episode, 4)
-    accentOnly.impulse(episode, 4)
+    accented.impulse(episode)
+    accented.advance(4)
+    accentOnly.impulse(episode)
+    accentOnly.advance(4)
 
     expect(accented.advance(4.5).face.eyeSmile - held.advance(4.5).face.eyeSmile).toBe(accentOnly.advance(4.5).face.eyeSmile)
   })
@@ -1502,9 +1566,10 @@ describe('held Natural composition', () => {
     const motion = new NaturalMotion({ seed: 41 })
     const control = new NaturalMotion({ seed: 41 })
     motion.setEmotionStrengths({ happy: 0 })
-    motion.setHeldEmotion({ emotion: 'happy', strength: 0.9 }, 0)
+    motion.advance(0, { heldEmotion: { emotion: 'happy', strength: 0.9 } })
 
-    motion.impulse({ id: 'zero', emotion: 'happy', intensity: 0.9, nominal: 0.9, band: 'strong', escalation: false }, 0)
+    motion.impulse({ id: 'zero', emotion: 'happy', intensity: 0.9, nominal: 0.9, band: 'strong', escalation: false })
+    motion.advance(0)
 
     for (let frame = 0; frame <= 1200; frame++)
       expect(motion.advance(frame / 120)).toEqual(control.advance(frame / 120))
@@ -1517,11 +1582,13 @@ describe('held Natural composition', () => {
     for (const instance of [motion, control])
       instance.setPerformanceSettings({ ...defaultExpressionPerformanceSettings, heldEmotions: false })
     motion.setEmotionStrengths({ happy: 0 })
-    motion.setHeldEmotion({ emotion: 'happy', strength: 1 }, 0)
+    motion.advance(0, { heldEmotion: { emotion: 'happy', strength: 1 } })
     const episode = { id: 'old', emotion: 'happy', intensity: 0.9, nominal: 0.9, band: 'strong', escalation: false } as const
 
-    motion.impulse(episode, 0)
-    control.impulse(episode, 0)
+    motion.impulse(episode)
+    motion.advance(0)
+    control.impulse(episode)
+    control.advance(0)
 
     for (let frame = 0; frame <= 1200; frame++)
       expect(motion.advance(frame / 120)).toEqual(control.advance(frame / 120))
@@ -1530,20 +1597,22 @@ describe('held Natural composition', () => {
   it('keeps repeated held setters and repeated suspension continuous in active time', () => {
     const repeated = new NaturalMotion({ seed: 41 })
     const control = new NaturalMotion({ seed: 41 })
-    control.setHeldEmotion({ emotion: 'think', strength: 0.7 }, 0)
+    control.advance(0, { heldEmotion: { emotion: 'think', strength: 0.7 } })
     let pause = 0
 
     for (let frame = 0; frame <= 600; frame++) {
       const time = frame / 120
-      repeated.setHeldEmotion({ emotion: 'think', strength: 0.7 }, time + pause)
+      repeated.advance(time + pause, { heldEmotion: { emotion: 'think', strength: 0.7 } })
       repeated.setEmotionStrengths({ think: 1 })
       repeated.setPerformanceSettings(defaultExpressionPerformanceSettings)
       if (frame > 0 && frame % 120 === 0) {
         const frozen = repeated.advance(time + pause)
-        repeated.setSuspended(true, time + pause)
+        repeated.advance(time + pause)
+        repeated.suspend(true)
         pause += 10
         expect(repeated.advance(time + pause)).toEqual(frozen)
-        repeated.setSuspended(false, time + pause)
+        repeated.advance(time + pause)
+        repeated.suspend(false)
       }
       const actual = repeated.advance(time + pause)
       const expected = control.advance(time)
@@ -1560,7 +1629,7 @@ describe('reacting overlay', () => {
   /** Peak posture scales over 4 s after `act`, sampled on the 60 Hz grid. */
   function peaks(act: (motion: NaturalMotion) => void) {
     const motion = new NaturalMotion({ seed: 77 })
-    motion.setPerformance(idle, 0.5, 0)
+    motion.advance(0, { performance: { state: idle, energy: 0.5 } })
     act(motion)
     let amplitude = 0
     let shiftRate = 0
@@ -1575,12 +1644,18 @@ describe('reacting overlay', () => {
   const rest = peaks(() => {})
 
   it('leaves the preset scales alone for a strong emotion episode', () => {
-    const strong = peaks(motion => motion.impulse({ id: 'strong', emotion: Emotion.Happy, nominal: 0.9, intensity: 0.9, band: 'strong', escalation: false }, 0))
+    const strong = peaks((motion) => {
+      motion.impulse({ id: 'strong', emotion: Emotion.Happy, nominal: 0.9, intensity: 0.9, band: 'strong', escalation: false })
+      motion.advance(0)
+    })
     expect(strong).toEqual(rest)
   })
 
   it('still applies the fixed x1.3 / x1.5 overlay for a poke', () => {
-    const poked = peaks(motion => motion.poke('head', 0, 0, true, 0))
+    const poked = peaks((motion) => {
+      motion.poke('head', 0, 0, true)
+      motion.advance(0)
+    })
     expect(poked.amplitude).toBeGreaterThan(rest.amplitude + 0.2)
     expect(poked.amplitude).toBeLessThanOrEqual(rest.amplitude * 1.3)
     expect(poked.shiftRate).toBeGreaterThan(rest.shiftRate + 0.3)
@@ -1588,7 +1663,10 @@ describe('reacting overlay', () => {
   })
 
   it('still applies the fixed overlay for a desktop reaction', () => {
-    const woke = peaks(motion => motion.react('wake', 0))
+    const woke = peaks((motion) => {
+      motion.react('wake')
+      motion.advance(0)
+    })
     expect(woke.amplitude).toBeGreaterThan(rest.amplitude + 0.2)
     expect(woke.shiftRate).toBeGreaterThan(rest.shiftRate + 0.3)
   })
@@ -1615,7 +1693,7 @@ describe('eye compensation for the slow head only', () => {
     for (let i = 0; i <= 60 / options.dt; i++) {
       const time = i * options.dt
       if (options.cursor)
-        motion.setCursor({ x: 0.6 * Math.sin(time / 7), y: 0.3 }, time)
+        motion.advance(time, { cursor: { x: 0.6 * Math.sin(time / 7), y: 0.3 } })
       frames.push(motion.advance(time))
     }
     return frames

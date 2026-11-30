@@ -8,11 +8,13 @@ const hz = 120
 /** Head yaw per grid step of an idle run; `shakeAt` plays a two-cycle shake cue at that second. */
 function headYaw(hung: boolean, seconds: number, shakeAt?: number) {
   const motion = new NaturalMotion({ seed: 5 })
-  motion.setPerformance({ mode: 'idle', attention: 'camera', away: false }, 0.5, 0)
+  motion.advance(0, { performance: { state: { mode: 'idle', attention: 'camera', away: false }, energy: 0.5 } })
   motion.setRigTraits({ bodyFromHeadPhysics: { x: hung, y: false, z: false } })
   return Array.from({ length: seconds * hz }, (_, index) => {
-    if (index === (shakeAt ?? -1) * hz)
-      motion.gesture('shake', 2, index / hz)
+    if (index === (shakeAt ?? -1) * hz) {
+      motion.gesture('shake', 2)
+      motion.advance(index / hz)
+    }
     return motion.advance((index + 1) / hz).pose.headX
   })
 }

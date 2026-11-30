@@ -8,7 +8,8 @@ Renderer-neutral Natural motion controller and pure motion layers.
 import { NaturalMotion } from '@proj-airi/motion-driver-natural'
 
 const motion = new NaturalMotion({ seed: 41 })
-const frame = motion.advance(0)
+motion.impulse(episode)
+const frame = motion.advance(now, { cursor, chat, voice, performance: { state, energy: 0.5 } })
 ```
 
 The root exports the controller, frame contracts, rig traits, touch regions,
@@ -21,10 +22,34 @@ with pointer samples; each renderer keeps its own hit-testing. Individual layers
 through source subpaths, such as `@proj-airi/motion-driver-natural/gaze`.
 Times are monotonic seconds; seeded inputs preserve deterministic output.
 
-`advance(nowSeconds, expressionTilt)` optionally composes a frame-local head
-offset in normalized units, with an explicit weight. It also adjusts the eye
-compensation for that offset. The input never changes the seeded processes or
-the body intent and disappears on the next call without it.
+The controller is its host's one inbox. `advance(nowSeconds, input)` is its only
+timed call: it steps the grid to `nowSeconds` on the inputs it holds, hands the
+steps' cursor and idle reports to their listeners, then applies `input` (a
+`NaturalFrameInput`) and the orders queued since the previous call, in one fixed
+order, and returns the frame. So everything a host sends takes effect from the
+next grid step. A field left out of `input` keeps its value, and a host may
+rebuild the whole record every frame: Natural applies a `placement` or `chat`
+only when it changed. Orders (`impulse`, `gesture`, `addMood`, `setMood`,
+`idleCue`, `idle`, `cursorEpisode`, `beat`, `answerIdleErrand`, `wake`, `react`,
+`poke`, `chatRead`, `look`) take no time; a listener may send one while
+`advance` reports, and it applies in that call. The configuration setters
+(`setEmotionStrengths`, `setPerformanceSettings`, `setFaceBaseline`,
+`setReviewGains`, `setRigTraits`) take effect at once.
+
+`input.driving` tells the controller whether it drives the model (true until
+a host says otherwise). `suspend(suspended)` is a paused or hidden stage: it
+takes effect at once, and queued orders wait for the next `advance`. Either
+freezes the grid. While it does not drive, the controller drops every order
+it receives except an idle order, which it refuses so the mind hears an
+answer, and a cursor order; it keeps a mood level until it drives again; it
+plays no pet, held emotion, or idle drive; and `onIdleBehaviour` reports a
+behaviour in progress as ended. `endIdleBehaviour()` ends it for a host that
+stops advancing the controller.
+
+`input.expressionTilt` composes a frame-local head offset in normalized
+units, with an explicit weight. It also adjusts the eye compensation for that
+offset. The input never changes the seeded processes or the body intent and
+disappears on the next call without it.
 `EXPRESSION_TILT_WEIGHT` is 0: Live2D declares ownership of expression tilts
 without changing its rendered motion. A positive weight is future motion tuning.
 
@@ -45,14 +70,13 @@ through the parts that hang from it. Gestures, reactions, emphasis, the pet
 tilt and idle acts are added after the smoothing. The trait draws nothing, so
 every other layer is unchanged, and a rig without the trait is unchanged.
 
-Desktop events reach the controller as requests that start on the next grid
-step, like pokes. `motion.react('wake' | 'screen-change', nowSeconds)` starts a
-desktop reaction: `wake` lifts the head, glances at the camera, and rouses her
-from sleep with a start; `screen-change` glances at the screen.
-`motion.wake(nowSeconds)` ends a sleep with the gentle wake (the eyes reach the
-camera as the lids open), even while the user is still away; awake, she ignores
-it, so a caller may send it on every return. `setPerformance` starts no
-reaction, and `away` turning false does not end a sleep: only `wake`, or a
+Desktop events reach the controller as orders, like pokes.
+`motion.react('wake' | 'screen-change')` starts a desktop reaction: `wake`
+lifts the head, glances at the camera, and rouses her from sleep with a start;
+`screen-change` glances at the screen. `motion.wake()` ends a sleep with the
+gentle wake (the eyes reach the camera as the lids open), even while the user
+is still away; awake, she ignores it, so a caller may send it on every return.
+The `performance` input starts no reaction, and `away` turning false does not end a sleep: only `wake`, or a
 `react('wake')` or a touch with a start, does.
 
 Every held glance goes through one gaze arbiter in `NaturalGazeLayer`
@@ -67,17 +91,18 @@ returns whether it started. To add a glance caller, rank its source in
 `GLANCE_PRIORITY`; do not add a guard at the caller. The observer gets a `glance`
 event for every start and refusal, with the source as `cause` and an `outcome`.
 
-`setChat({ target, typing }, at)` is the chat's frame input: where it sits and
-whether the user types, never text. A sent message or an unfolded chat arrives
-as `chatRead({ cue, words }, at)`, a read the character mind decided; send it
-after the frame's `setChat`. Natural draws the read's delay on its `chat`
+The `chat` input (`{ target, typing }`) is where the chat sits and whether the
+user types, never text. A sent message or an unfolded chat arrives as
+`chatRead({ cue, words })`, a read the character mind decided; it applies after
+the frame's chat input, so a chat that unfolds on the read's frame already has
+its target. Natural draws the read's delay on its `chat`
 stream, holds longer for more words, and drops the read while chat is disabled,
 without a target, while she talks, or when the arbiter refuses it.
 
-`look(target, holdSeconds, nowSeconds)` queues a tool glance on the next grid
-step. The MMD adapter resolves named camera, cursor, and chat targets into
-normalized eye points; `away` asks Natural to draw an aside side, and `null`
-reports a missing-target refusal. It uses the arbiter's `look-tool` priority 4.
+`look(target, holdSeconds)` queues a tool glance. A target is a normalized eye
+point, or `camera`, `cursor` or `chat`, which Natural resolves from the frame
+that applies the look; `away` asks Natural to draw an aside side, and `null` or
+a missing cursor or chat target reports a missing-target refusal. It uses the arbiter's `look-tool` priority 4.
 An 8 s tool hold survives autonomous posture-led fixations and yields to a
 higher-priority glance or pet override. Observer points are null only for a
 missing-target refusal. No humanoid dependency is needed by this package.
@@ -132,7 +157,7 @@ and what each renderer performs is in
 ## Pep
 
 Pep is a character's baseline amount of extra motion, a number in [0, 1].
-`motion.setPep(pep, nowSeconds)` sets it from the next grid step, and the grid
+The frame input's `pep` sets it from the next grid step, and the grid
 eases the applied value toward it over 1 s, so a card switch never pops. Pep
 adds four things:
 
@@ -174,7 +199,7 @@ idle acts, the pet and the cursor calm, and the continuous scale steps back
 under emotion gesture clips, cue gestures and idle acts. Both layers step every
 grid step whatever the pep, so their draws depend only on time and inputs. At
 pep 0 they add and multiply nothing, so every frame and intent is bit-identical
-to a controller that never calls `setPep`. The sway's constants are starting
+to a controller that never receives a pep. The sway's constants are starting
 values, named at the top of `src/sway.ts`.
 
 ## Idle activities
@@ -187,21 +212,21 @@ and sway, sleep while the user is away, and the two reach-out cues
 the view the layer reports, and the host hands its orders to `idle`.
 
 ```ts
-motion.setIdleDrive({ energy: 0, valence: 0, tension: 0, sleepiness: 0.8, solitude: 0.5, rate: 1 }, now)
-motion.idleCue('about-to-speak', now)
 const off = motion.onIdleReports(reports => mind.receive({ kind: 'idle', reports }))
-motion.idle({ id: 'i-1', kind: 'act', act: 'yawn', seed: 7, requested: false }, now)
+motion.idleCue('about-to-speak', 'cue-1')
+motion.idle({ id: 'i-1', kind: 'act', act: 'yawn', seed: 7, requested: false })
+motion.advance(now, { idleDrive: { energy: 0, valence: 0, tension: 0, sleepiness: 0.8, solitude: 0.5, rate: 1 } })
 const { seq, behaviour } = motion.idleState
 ```
 
-- The layer is inert until `setIdleDrive` receives a drive. Without one it
+- The layer is inert until the frame input carries an `idleDrive`. Without one it
   reports the dormant view (`dormantIdleView`, `drive: null`) and refuses
   every order, so seeded traces and gates that never set a drive are
   unchanged.
 - `onIdleReports` hears the reports at the end of each `advance`: the view,
   only when a field changed (the drive compared by value with
   `sameIdleDrive`), and `started`, `ended`, `refused`, `errand-started` and
-  `errand-ended`. `idle(order, now)` starts the ordered act or errand at the
+  `errand-ended`. `idle(order)` starts the ordered act or errand at the
   next step, or refuses it: while blocked, while another act runs, while
   suspended, and with no drive. Each act's shape comes from
   `createRandomStream(order.seed)`; the layer's own `stream('idle')` draws
@@ -234,7 +259,7 @@ const { seq, behaviour } = motion.idleState
 - `NaturalCursorAttention` draws nothing. Where a notice is possible it
   reports a `CursorReport` (band and opportunity) through `onCursorReports`
   at the end of the `advance`, and starts nothing until the host hands the
-  mind's answer to `cursorEpisode(order, now)`. The order starts the episode
+  mind's answer to `cursorEpisode(order)`. The order starts the episode
   at the next grid step, or is dropped when the report is no longer awaited,
   the cursor left, or permission closed; the next step may then report
   anew. While it awaits an order it reports no other opportunity.
@@ -250,8 +275,9 @@ const { seq, behaviour } = motion.idleState
   behaviour or pep's closed-eye smile closes on purpose. A renderer whose blinks are switched off applies
   it alone. It is not a frame field, so recorded frames keep their shape.
 - `idleState.seq` increments at every start. `IdleBehaviourReports` turns
-  per-frame reads of it into start and end reports; both renderer adapters use
-  it. An attached observer also receives `idle` events.
+  per-frame reads of it into start and end reports; the controller uses one for
+  `onIdleBehaviour`, which both renderer adapters forward. An attached observer
+  also receives `idle` events.
 - The layer is the one idle performer for both renderers. A host that performs
   a whole body (MMD) sets `body: true` in the drive. That unlocks the
   whole-body kinds (`sigh`, `shoulder-roll`, `shift-stance`, `clasp-hands`,
@@ -284,7 +310,7 @@ const { seq, behaviour } = motion.idleState
   `IdleBehaviourRecord` (its timing, side and drawn parameters, kept after it
   ends) and `settled`, so a body host plays its own form of each behaviour. The
   frame Live2D draws does not change.
-- `beat(intervalSeconds, now)` hands Natural a beat the music detector heard,
+- `beat(intervalSeconds)` hands Natural a beat the music detector heard,
   with the detector's seconds since its previous beat. `./beat-clock` turns the
   beats into a beat clock on active time: the beat length is the median of the
   last 8 intervals, and the phase follows the beats' arrival, stamped at the

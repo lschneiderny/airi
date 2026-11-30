@@ -241,10 +241,11 @@ describe('idle activity layer', () => {
 
   it('records the order that started an act on its record and in the controller state', () => {
     const motion = new NaturalMotion({ seed: 41 })
-    motion.setPerformance(idleState, 0.5, 0)
-    motion.setIdleDrive(neutralDrive, 0)
+    motion.advance(0, { performance: { state: idleState, energy: 0.5 } })
+    motion.advance(0, { idleDrive: neutralDrive })
     const order = act('yawn', { requested: true })
-    motion.idle(order, 1)
+    motion.idle(order)
+    motion.advance(1)
     motion.advance(1.1)
     expect(motion.idleState).toMatchObject({ behaviour: 'yawn', intentId: order.id })
   })
@@ -409,9 +410,10 @@ describe('idle activity layer', () => {
 /** A controller asleep while the user stays away, and the time it was left at. */
 function asleep() {
   const motion = new NaturalMotion({ seed: 41 })
-  motion.setIdleDrive(neutralDrive, 0)
-  motion.setPerformance({ ...idleState, away: true }, 0.5, 0)
-  motion.idle(act('sleep'), 0)
+  motion.advance(0, { idleDrive: neutralDrive })
+  motion.advance(0, { performance: { state: { ...idleState, away: true }, energy: 0.5 } })
+  motion.idle(act('sleep'))
+  motion.advance(0)
   for (let step = 0; step <= 45 * 60; step++)
     motion.advance(step / 60)
   expect(motion.idleState.behaviour).toBe('sleep')
@@ -423,8 +425,8 @@ describe('idle activities in the controller', () => {
     const plain = new NaturalMotion({ seed: 41 })
     const off = new NaturalMotion({ seed: 41 })
     const quiet = new NaturalMotion({ seed: 41 })
-    off.setIdleDrive(null, 0)
-    quiet.setIdleDrive(neutralDrive, 0)
+    off.advance(0, { idleDrive: null })
+    quiet.advance(0, { idleDrive: neutralDrive })
     // Every controller takes its time origin from its first call.
     plain.advance(0)
     for (let frame = 1; frame <= 60 * 60; frame++) {
@@ -436,11 +438,12 @@ describe('idle activities in the controller', () => {
 
   it('hands the latest behaviour to the body intent and keeps it after it ends', () => {
     const motion = new NaturalMotion({ seed: 41 })
-    motion.setPerformance(idleState, 0.5, 0)
+    motion.advance(0, { performance: { state: idleState, energy: 0.5 } })
     motion.advance(0)
     expect(motion.bodyIntent().idle).toEqual({ behaviour: null, errand: null, groovePhase: null })
-    motion.setIdleDrive({ ...neutralDrive, body: true }, 0)
-    motion.idle(act('shoulder-roll', { requested: true }), 1)
+    motion.advance(0, { idleDrive: { ...neutralDrive, body: true } })
+    motion.idle(act('shoulder-roll', { requested: true }))
+    motion.advance(1)
     motion.advance(1.1)
     expect(motion.bodyIntent().idle.behaviour).toMatchObject({ seq: 1, kind: 'shoulder-roll', releasedAt: null })
     for (let frame = 1; frame <= 125 * 60; frame++)
@@ -450,12 +453,13 @@ describe('idle activities in the controller', () => {
 
   it('reports each activity once as a start and an end, in order', () => {
     const motion = new NaturalMotion({ seed: 41 })
-    motion.setIdleDrive(neutralDrive, 0)
-    motion.setPerformance(idleState, 0.5, 0)
+    motion.advance(0, { idleDrive: neutralDrive })
+    motion.advance(0, { performance: { state: idleState, energy: 0.5 } })
     const kinds = ['look-around', 'check-in', 'stretch', 'peer', 'yawn', 'zone-out'] as const
     const events: Extract<NaturalMotionEvent, { kind: 'idle' }>[] = []
     for (const [index, kind] of kinds.entries()) {
-      motion.idle(act(kind), index * 30)
+      motion.idle(act(kind))
+      motion.advance(index * 30)
       events.push(...observe(motion, index * 30, 30))
     }
     expect(events.map(event => `${event.phase}:${event.behaviour}`)).toEqual(kinds.flatMap(kind => [`start:${kind}`, `end:${kind}`]))
@@ -466,12 +470,12 @@ describe('idle activities in the controller', () => {
     const motion = new NaturalMotion({ seed: 41 })
     const batches: (readonly IdleReport[])[] = []
     motion.onIdleReports(reports => batches.push(reports))
-    motion.setPerformance(idleState, 0.5, 0)
-    motion.setIdleDrive(neutralDrive, 0)
+    motion.advance(0, { performance: { state: idleState, energy: 0.5 } })
+    motion.advance(0, { idleDrive: neutralDrive })
     for (let frame = 1; frame <= 120; frame++) {
       // A host sends a fresh copy of the same drive every second.
       if (frame % 60 === 0)
-        motion.setIdleDrive({ ...neutralDrive }, frame / 60)
+        motion.advance(frame / 60, { idleDrive: { ...neutralDrive } })
       motion.advance(frame / 60)
     }
     // The controller's first grid step ran before the drive was set.
@@ -481,13 +485,14 @@ describe('idle activities in the controller', () => {
     ])
 
     const order = act('check-in')
-    motion.idle(order, 2)
+    motion.idle(order)
+    motion.advance(2)
     motion.advance(2 + 1 / 60)
     expect(batches.at(-1)).toEqual([
       { kind: 'started', intentId: order.id, seq: 1, act: 'check-in' },
       { kind: 'view', view: expect.objectContaining({ current: { seq: 1, kind: 'check-in' } }) },
     ])
-    motion.setIdleDrive({ ...neutralDrive, energy: 0.5 }, 2.1)
+    motion.advance(2.1, { idleDrive: { ...neutralDrive, energy: 0.5 } })
     motion.advance(2.1 + 1 / 60)
     expect(batches.at(-1)).toEqual([{ kind: 'view', view: expect.objectContaining({ drive: { ...neutralDrive, energy: 0.5 } }) }])
   })
@@ -495,15 +500,19 @@ describe('idle activities in the controller', () => {
   it('reports idle time stopping and resuming with the suspension, and refuses an order while suspended', () => {
     const motion = new NaturalMotion({ seed: 41 })
     const batches: (readonly IdleReport[])[] = []
-    motion.setIdleDrive(neutralDrive, 0)
-    motion.setPerformance(idleState, 0.5, 0)
+    motion.advance(0, { idleDrive: neutralDrive })
+    motion.advance(0, { performance: { state: idleState, energy: 0.5 } })
     motion.advance(0.1)
     motion.onIdleReports(reports => batches.push(reports))
-    motion.setSuspended(true, 0.2)
-    motion.setSuspended(true, 0.3)
+    motion.advance(0.2)
+    motion.suspend(true)
+    motion.advance(0.3)
+    motion.suspend(true)
     const order = act('yawn', { requested: true })
-    motion.idle(order, 0.4)
-    motion.setSuspended(false, 0.5)
+    motion.idle(order)
+    motion.advance(0.4)
+    motion.advance(0.5)
+    motion.suspend(false)
     motion.advance(0.6)
     expect(batches).toEqual([
       [{ kind: 'view', view: expect.objectContaining({ active: false }) }],
@@ -512,13 +521,31 @@ describe('idle activities in the controller', () => {
     ])
   })
 
+  it('applies an idle order the mind sends at once for the view of a drive that resumes, before the next step', () => {
+    const motion = new NaturalMotion({ seed: 41 })
+    motion.advance(0, { idleDrive: neutralDrive })
+    motion.advance(0, { performance: { state: idleState, energy: 0.5 } })
+    motion.advance(0.1, { driving: false })
+    const order = act('yawn', { requested: true })
+    const reports: IdleReport[] = []
+    motion.onIdleReports((batch) => {
+      reports.push(...batch)
+      if (batch.some(report => report.kind === 'view' && report.view.active))
+        motion.idle(order)
+    })
+    motion.advance(0.2, { driving: true })
+    motion.advance(0.21)
+    expect(reports).toContainEqual(expect.objectContaining({ kind: 'started', intentId: order.id }))
+  })
+
   it('closes her eyes while she sleeps and opens them when she is woken', () => {
     const { motion } = asleep()
     let frame = motion.advance(45)
     expect(frame.blink.blinkFactor).toBeLessThan(1e-6)
     expect(frame.pose.headY).toBeLessThan(-0.2)
-    motion.setPerformance(idleState, 0.5, 45)
-    motion.wake(45)
+    motion.advance(45, { performance: { state: idleState, energy: 0.5 } })
+    motion.wake()
+    motion.advance(45)
     let open = 0
     for (let step = 1; step <= 4 * 60; step++) {
       frame = motion.advance(45 + step / 60)
@@ -530,7 +557,8 @@ describe('idle activities in the controller', () => {
 
   it('wakes with a start on a desktop wake reaction while the user is still away', () => {
     const { motion, at } = asleep()
-    motion.react('wake', at)
+    motion.react('wake')
+    motion.advance(at)
     motion.advance(at + 0.1)
     expect(motion.idleState.behaviour).not.toBe('sleep')
     expect(motion.bodyIntent().idle.behaviour).toMatchObject({ kind: 'sleep', releaseSeconds: 0.35 })
@@ -538,7 +566,8 @@ describe('idle activities in the controller', () => {
 
   it('wakes gently on request while the user is still away, with her eyes on the camera as the lids open', () => {
     const { motion, at } = asleep()
-    motion.wake(at)
+    motion.wake()
+    motion.advance(at)
     let frame = motion.advance(at + 0.1)
     expect(motion.idleState.behaviour).not.toBe('sleep')
     expect(motion.bodyIntent().idle.behaviour).toMatchObject({ kind: 'sleep', releaseSeconds: 1.6 })
@@ -551,13 +580,14 @@ describe('idle activities in the controller', () => {
     const plain = new NaturalMotion({ seed: 41 })
     const woken = new NaturalMotion({ seed: 41 })
     for (const motion of [plain, woken]) {
-      motion.setIdleDrive(neutralDrive, 0)
-      motion.setPerformance(idleState, 0.5, 0)
-      motion.idle(act('zone-out', { seed: 3 }), 0)
+      motion.advance(0, { idleDrive: neutralDrive })
+      motion.advance(0, { performance: { state: idleState, energy: 0.5 } })
+      motion.idle(act('zone-out', { seed: 3 }))
+      motion.advance(0)
     }
     for (let frame = 1; frame <= 120 * 60; frame++) {
       if (frame % 600 === 0)
-        woken.wake(frame / 60)
+        woken.wake()
       expect(woken.advance(frame / 60)).toEqual(plain.advance(frame / 60))
     }
   })
@@ -565,10 +595,11 @@ describe('idle activities in the controller', () => {
   it('yawns with an open mouth in silence, and keeps the mouth with speech while she talks', () => {
     const peakMouth = (speaking: boolean) => {
       const motion = new NaturalMotion({ seed: 5 })
-      motion.setIdleDrive({ ...neutralDrive, sleepiness: 1, energy: -1 }, 0)
-      motion.setPerformance(idleState, 0.5, 0)
-      motion.setVoice({ speaking: false, speechActiveOrRecent: speaking, level: 0 })
-      motion.idle(act('yawn'), 0)
+      motion.advance(0, { idleDrive: { ...neutralDrive, sleepiness: 1, energy: -1 } })
+      motion.advance(0, { performance: { state: idleState, energy: 0.5 } })
+      motion.advance(0, { voice: { speaking: false, speechActiveOrRecent: speaking, level: 0 } })
+      motion.idle(act('yawn'))
+      motion.advance(0)
       let peak = 0
       let yawned = false
       for (let step = 1; step <= 10 * 60; step++) {
@@ -595,16 +626,16 @@ describe('idle activities in the controller', () => {
     for (const kind of kinds) {
       for (const interruptAt of [null, 2]) {
         const motion = new NaturalMotion({ seed: 11 })
-        motion.setIdleDrive(neutralDrive, 0)
-        motion.setPerformance(idleState, 0.5, 0)
+        motion.advance(0, { idleDrive: neutralDrive })
+        motion.advance(0, { performance: { state: idleState, energy: 0.5 } })
         let previous = motion.advance(0)
         let fastest = 0
         for (let step = 1; step <= 44 * hz; step++) {
           const now = step / hz
           if (step === 20 * hz)
-            motion.idle(act(kind, { seed: 11, requested: true }), now)
+            motion.idle(act(kind, { seed: 11, requested: true }))
           if (interruptAt !== null && step === (20 + interruptAt) * hz)
-            motion.setPerformance({ ...idleState, mode: 'talking' }, 0.5, now)
+            motion.advance(now, { performance: { state: { ...idleState, mode: 'talking' }, energy: 0.5 } })
           const frame = motion.advance(now)
           for (const channel of channels)
             fastest = Math.max(fastest, Math.abs((frame.pose[channel] ?? 0) - (previous.pose[channel] ?? 0)) * hz)
@@ -618,12 +649,12 @@ describe('idle activities in the controller', () => {
   it('keeps every pose channel in range through half an hour of activities', () => {
     const kinds = ['stretch', 'yawn', 'look-around', 'check-in', 'peer', 'zone-out', 'nod-off', 'sway'] as const
     const motion = new NaturalMotion({ seed: 9 })
-    motion.setIdleDrive({ ...neutralDrive, sleepiness: 0.8, energy: 0.4 }, 0)
-    motion.setPerformance(idleState, 0.5, 0)
+    motion.advance(0, { idleDrive: { ...neutralDrive, sleepiness: 0.8, energy: 0.4 } })
+    motion.advance(0, { performance: { state: idleState, energy: 0.5 } })
     for (let step = 1; step <= 1800 * 30; step++) {
       // A new act every 25 s, each with its own seed; one still running refuses it.
       if (step % (25 * 30) === 0)
-        motion.idle(act(kinds[(step / (25 * 30)) % kinds.length], { seed: step }), step / 30)
+        motion.idle(act(kinds[(step / (25 * 30)) % kinds.length], { seed: step }))
       const { pose, blink } = motion.advance(step / 30)
       for (const value of Object.values(pose))
         expect(Math.abs(value ?? 0)).toBeLessThanOrEqual(1)

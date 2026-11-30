@@ -19,8 +19,6 @@ import type { MorphSlot } from '../../../constants/morphs'
 import type { SlotLease, SpeechEvent } from '../../../stores/expression-slots'
 import type { createMMDMorphRuntime } from '../morph-runtime'
 
-import { mapCursor } from '@proj-airi/motion-driver-natural/cursor-attention'
-import { IdleBehaviourReports } from '@proj-airi/motion-driver-natural/idle-activities'
 import { NaturalMotion } from '@proj-airi/motion-driver-natural/natural-motion'
 import { defaultExpressionPerformanceSettings } from '@proj-airi/stage-shared/expression-performance'
 import { screenInwardness } from '@proj-airi/stage-shared/stage-placement'
@@ -83,31 +81,18 @@ export function projectMMDHead(
   return { ...anchor, width }
 }
 
-/** Owns one model's seeded controller and absolute, pre-physics pose overlay. */
+/**
+ * Owns one model's seeded controller and absolute, pre-physics pose overlay. Orders go straight to the controller's
+ * inbox, which applies them at the next `advance`.
+ */
 export class MMDNaturalAdapter {
   readonly natural: NaturalMotion
   private time = 0
   private events = 0
   private energy = 0.5
-  /** Last pep handed to Natural; a fresh controller starts calm, so a replaced adapter forwards the host's pep again. */
-  private pep = 0
-  private placement: number | null = null
   private frame: NaturalMotionFrame
-  private readonly pending: NaturalEpisode[] = []
-  private readonly pendingGestures: { kind: CueGestureKind, count: number }[] = []
-  private readonly pendingMoods: MoodDose[] = []
-  /** The mind's mood seed, applied on the next frame; a newer seed replaces it. */
-  private pendingMoodLevel: Omit<MoodDose, 'id'> | null = null
-  private readonly pendingIdleCues: { kind: IdleCueKind, intentId: string }[] = []
-  private readonly pendingIdleOrders: IdleOrder[] = []
-  private readonly pendingCursorOrders: CursorOrder[] = []
-  /** Chat reads the character mind decided; applied after the frame's chat input, so an unfolded chat has its target. */
-  private readonly pendingChatReads: NaturalChatRead[] = []
-  private readonly pendingLooks: { target: BodyLookTarget, holdSeconds: number }[] = []
-  private readonly pendingBeats: number[] = []
   private idleDrive: NaturalIdleDrive | null = null
-  private appliedIdleDrive: NaturalIdleDrive | null = null
-  private readonly idleReports = new IdleBehaviourReports()
+  private pet: { x: number, y: number } | null = null
   private idleBehaviourReports: IdleBehaviourReport[] = []
   private hold: { emotion: PerformanceEmotion, strength: number, lease: SlotLease } | null = null
   private readonly activeSpeech = new Map<string, { lastClipEndAt: number | null }>()
@@ -124,6 +109,7 @@ export class MMDNaturalAdapter {
       for (const listener of this.listeners)
         listener(event)
     })
+    this.natural.onIdleBehaviour(reports => this.idleBehaviourReports.push(...reports))
     this.frame = this.natural.advance(0)
   }
 
@@ -138,69 +124,25 @@ export class MMDNaturalAdapter {
   advance(dt: number, input: MMDNaturalInput, now = this.time + dt): void {
     this.input = input
     this.time += dt
-    // Strengths first, as in the Live2D adapter: the setters below advance time and can start a queued episode,
+    // Strengths first, as in the Live2D adapter: Natural steps to this frame's time and can start a queued episode,
     // which must see this frame's per-model strengths.
     this.natural.setEmotionStrengths(input.emotionStrengths)
     if (this.hold && now >= leaseReleaseAt(this.hold.lease, this.muted, this.settings.slots))
       this.hold = null
-    this.natural.setHeldEmotion(this.hold, this.time)
-    for (const episode of this.pending.splice(0))
-      this.natural.impulse(episode, this.time)
-    for (const { kind, count } of this.pendingGestures.splice(0))
-      this.natural.gesture(kind, count, this.time)
-    if (this.pendingMoodLevel) {
-      this.natural.setMood(this.pendingMoodLevel, this.time)
-      this.pendingMoodLevel = null
-    }
-    for (const dose of this.pendingMoods.splice(0))
-      this.natural.addMood(dose, this.time)
-    for (const { kind, intentId } of this.pendingIdleCues.splice(0))
-      this.natural.idleCue(kind, intentId, this.time)
-    for (const order of this.pendingIdleOrders.splice(0))
-      this.natural.idle(order, this.time)
-    for (const order of this.pendingCursorOrders.splice(0))
-      this.natural.cursorEpisode(order, this.time)
-    for (const intervalSeconds of this.pendingBeats.splice(0))
-      this.natural.beat(intervalSeconds, this.time)
-    // Before the performance state, whose energy the drive moves. Forwarded on change only.
-    if (this.idleDrive !== this.appliedIdleDrive) {
-      this.appliedIdleDrive = this.idleDrive
-      this.natural.setIdleDrive(this.idleDrive, this.time)
-    }
-    // Forwarded on change only, so a calm card never calls Natural and its frames stay unchanged.
-    if (input.pep !== this.pep) {
-      this.pep = input.pep
-      this.natural.setPep(input.pep, this.time)
-    }
     this.energy = input.energy
-    this.natural.setVoice(input.voice)
-    this.natural.setPerformance(input.performance, input.energy, this.time)
-    this.natural.setTravel(input.traveling, this.time)
-    this.natural.setCursor(input.cursor, this.time)
-    this.natural.setChat(input.chat, this.time)
-    for (const read of this.pendingChatReads.splice(0))
-      this.natural.chatRead(read, this.time)
-    for (const look of this.pendingLooks.splice(0)) {
-      let target: Parameters<NaturalMotion['look']>[0] = null
-      if (look.target === 'camera') {
-        target = { x: 0, y: 0 }
-      }
-      else if (look.target === 'away') {
-        target = 'away'
-      }
-      else {
-        const point = look.target === 'chat' ? input.chat?.target : input.cursor
-        if (point)
-          target = mapCursor(point).eye
-      }
-      this.natural.look(target, look.holdSeconds, this.time)
-    }
-    if (input.placement !== this.placement) {
-      this.placement = input.placement
-      this.natural.setPlacement(input.placement, this.time)
-    }
-    this.frame = this.natural.advance(this.time)
-    this.idleBehaviourReports = this.idleReports.read(this.natural.idleState)
+    this.idleBehaviourReports = []
+    this.frame = this.natural.advance(this.time, {
+      idleDrive: this.idleDrive,
+      pep: input.pep,
+      performance: { state: input.performance, energy: input.energy },
+      voice: input.voice,
+      pet: this.pet,
+      heldEmotion: this.hold,
+      traveling: input.traveling,
+      cursor: input.cursor,
+      placement: input.placement,
+      chat: input.chat,
+    })
   }
 
   /** Sets the drive of self-directed idle behaviour from the next frame, or switches it off with `null`. */
@@ -215,12 +157,12 @@ export class MMDNaturalAdapter {
 
   /** The realiser's answer to errand `seq`, applied at the next frame. */
   answerIdleErrand(seq: number, outcome: 'done' | 'refused'): void {
-    this.natural.answerIdleErrand(seq, outcome, this.time)
+    this.natural.answerIdleErrand(seq, outcome)
   }
 
   /** Reach-out body language for the mind's `cue` intent `intentId`, played at the next frame like a cue gesture. */
   idleCue(kind: IdleCueKind, intentId: string): void {
-    this.pendingIdleCues.push({ kind, intentId })
+    this.natural.idleCue(kind, intentId)
   }
 
   /**
@@ -228,7 +170,7 @@ export class MMDNaturalAdapter {
    * from the body intent, so the whole-body kinds show; Natural answers the order in its idle reports.
    */
   idle(order: IdleOrder): void {
-    this.pendingIdleOrders.push(order)
+    this.natural.idle(order)
   }
 
   /**
@@ -236,7 +178,7 @@ export class MMDNaturalAdapter {
    * next frame on this adapter's motion time, so a bound groove plays on it.
    */
   beat(intervalSeconds: number): void {
-    this.pendingBeats.push(intervalSeconds)
+    this.natural.beat(intervalSeconds)
   }
 
   /** Calls `listener` with Natural's idle reports for the character mind; returns the function that stops it. */
@@ -249,17 +191,17 @@ export class MMDNaturalAdapter {
    * report it no longer awaits.
    */
   cursorEpisode(order: CursorOrder): void {
-    this.pendingCursorOrders.push(order)
+    this.natural.cursorEpisode(order)
   }
 
   /** Reads the chat at the next frame, as the character mind decided for a sent message or an unfolded chat. */
   chatRead(read: NaturalChatRead): void {
-    this.pendingChatReads.push({ ...read })
+    this.natural.chatRead(read)
   }
 
   /** Queues one director look request; the next frame supplies its cursor or chat geometry before it starts. */
   look(target: BodyLookTarget, holdSeconds: number): void {
-    this.pendingLooks.push({ target, holdSeconds })
+    this.natural.look(target, holdSeconds)
   }
 
   /** Calls `listener` with Natural's cursor reports for the character mind; returns the function that stops it. */
@@ -274,49 +216,46 @@ export class MMDNaturalAdapter {
 
   /** Ends the behaviour in progress for whoever follows the reports, when this adapter stops being advanced. */
   endIdleReports(): readonly IdleBehaviourReport[] {
-    return this.idleReports.read({ seq: this.natural.idleState.seq, behaviour: null })
+    return this.natural.endIdleBehaviour()
   }
 
-  /** Touch coordinates are region-relative, X right and Y down; `surprise` is the character mind's dedupe. */
+  /** Touch coordinates are region-relative, X right and Y down; `surprise` is the character mind's dedupe. Played at the next frame. */
   poke(region: NaturalTouchRegion, point: { x: number, y: number }, surprise: boolean): void {
-    this.natural.poke(region, point.x, point.y, surprise, this.time)
+    this.natural.poke(region, point.x, point.y, surprise)
   }
 
-  /** Ends a sleep with the gentle wake at the next step; ignored while she is awake. */
+  /** Ends a sleep with the gentle wake at the next frame; ignored while she is awake. */
   wake(): void {
-    this.natural.wake(this.time)
+    this.natural.wake()
   }
 
-  /** Starts a desktop reaction; `wake` also rouses her from sleep with a start. */
+  /** Starts a desktop reaction at the next frame; `wake` also rouses her from sleep with a start. */
   react(reaction: 'wake' | 'screen-change'): void {
-    this.natural.react(reaction, this.time)
+    this.natural.react(reaction)
   }
 
+  /** The petting hand from the next frame, or `null` to end the pet. */
   setPet(point: { x: number, y: number } | null): void {
-    this.natural.setPet(point, this.time)
-  }
-
-  setEmotion(emotion: PerformanceEmotion, strength: number): void {
-    this.natural.setHeldEmotion({ emotion, strength }, this.time)
+    this.pet = point && { ...point }
   }
 
   impulse(episode: NaturalEpisode): void {
-    this.pending.push(episode)
+    this.natural.impulse(episode)
   }
 
   /** An ACT cue gesture, played at the next frame like an episode. */
   gesture(kind: CueGestureKind, count: number): void {
-    this.pendingGestures.push({ kind, count })
+    this.natural.gesture(kind, count)
   }
 
   /** A mood dose the mind decided, a touch's or an emotion episode's; Natural ignores a repeated dose id. */
   addMood(dose: MoodDose): void {
-    this.pendingMoods.push({ ...dose })
+    this.natural.addMood(dose)
   }
 
   /** Seeds Natural's mood with the mind's level on the next frame, before that frame's doses. */
   setMood(level: Omit<MoodDose, 'id'>): void {
-    this.pendingMoodLevel = { valence: level.valence, arousal: level.arousal, tension: level.tension }
+    this.natural.setMood(level)
   }
 
   /** Sets the resting face target; Natural filters it on its grid and the face mapping reads the result. */

@@ -9,7 +9,7 @@ import type { CursorOrder, CursorReport } from './cursor-notice'
 import type { NaturalFaceOutput } from './face'
 import type { NaturalBodyIntent, NaturalMotionEvent, NaturalMotionFrame, NaturalMotionObserver, NaturalMotionOptions, NaturalMotionVoice, NaturalRigTraits, NaturalTouchRegion } from './frame-types'
 import type { GazePoint } from './gaze'
-import type { IdleBehaviourKind, IdleCueKind, IdleGrooveLock, NaturalIdleDrive } from './idle-activities'
+import type { IdleBehaviourKind, IdleBehaviourReport, IdleCueKind, IdleGrooveLock, NaturalIdleDrive } from './idle-activities'
 import type { IdleErrandRecord } from './idle-errands'
 import type { IdleOrder, IdleReport, IdleView } from './idle-schedule'
 import type { NaturalEpisode } from './mood'
@@ -74,6 +74,60 @@ export interface NaturalExpressionTilt {
   headY: number
   headZ: number
   weight: number
+}
+
+/**
+ * Where a look tool points: a normalized eye point, the cursor or the chat target of the frame that applies it, the
+ * camera, away, or `null` for a missing target. A cursor or chat target that is gone then counts as missing.
+ */
+export type NaturalLookTarget = GazePoint | 'cursor' | 'chat' | 'camera' | 'away' | null
+
+/**
+ * What the host knows at one `advance`. Natural first steps its grid to that call's time on the inputs it holds, then
+ * applies these, so each takes effect from the next grid step. A field left out keeps the value Natural holds.
+ */
+export interface NaturalFrameInput {
+  /**
+   * Whether Natural drives the model; true until a host says otherwise. While it does not, Natural is suspended, drops
+   * the discrete orders it receives (an idle or cursor order still gets its answer), keeps a mood level until it drives
+   * again, plays no pet, held emotion, or idle drive, and reports a behaviour in progress as ended.
+   */
+  driving?: boolean
+  /** Voice activity and the mouth level; the mouth suppression applies at once. */
+  voice?: NaturalMotionVoice
+  /** The drive of self-directed idle behaviour, or `null` for none. See `NaturalIdleActivities.setDrive`. */
+  idleDrive?: NaturalIdleDrive | null
+  /** The character's pep, in [0, 1]; the grid eases the applied pep toward it over 1 s, and 0 leaves frames unchanged. */
+  pep?: number
+  /**
+   * The performance state and the user's energy (0..1, 0.5 neutral). Presets cross-fade and no process restarts; the
+   * idle drive moves the energy. It starts no reaction: desktop reactions arrive through `react`.
+   */
+  performance?: { state: PerformanceState, energy: number }
+  /** The petting hand relative to the head center (x -1 left to 1 right, y -1 top to 1 bottom), or `null` for no pet. */
+  pet?: { x: number, y: number } | null
+  /** The emotion held on the face, or `null`. A repeated target keeps its side and onset. */
+  heldEmotion?: { readonly emotion: PerformanceEmotion, readonly strength: number } | null
+  /** Whether the body walks. Only a renderer that owns a gait sets it; it ranks travel among glances (`gaze.ts`). */
+  traveling?: boolean
+  /** The cursor's eye-anchored offset in head widths, Y up, or `null` when there is none. */
+  cursor?: GazePoint | null
+  /** With `cursor`: attention is switched off or looks away from it, which also ends a pursuit at once. */
+  cursorDismissed?: boolean
+  /** Screen inwardness (-1..1), positive toward screen +x; `null` disables placement without an easing tail. */
+  placement?: number | null
+  /** Chat geometry and typing, or `null` to disable chat and cancel pending reads; a `null` target means hidden chat. */
+  chat?: NaturalChatInput | null
+  /** This frame's expression tilt, composed only into its head and eye compensation; never kept. */
+  expressionTilt?: NaturalExpressionTilt
+}
+
+/** Value equality of two chat inputs, so a host may rebuild an unchanged input every frame. */
+function sameChat(a: NaturalChatInput | null, b: NaturalChatInput | null) {
+  if (a === null || b === null)
+    return a === b
+  return a.typing === b.typing
+    && (a.target === null || b.target === null ? a.target === b.target : a.target.x === b.target.x && a.target.y === b.target.y)
 }
 
 /** Expression tilt ownership lands without changing motion; a positive weight belongs to the later motion review. */
@@ -161,6 +215,11 @@ interface Snapshot {
  * Times are monotonic seconds. The first advance establishes the time origin.
  * Suspension freezes every process and active time; resume continues from the frozen state.
  * Cursor loss fades attention; deliberate dismissal also ends pursuit immediately.
+ *
+ * It is the one inbox of its host. Per-frame inputs arrive with `advance` (`NaturalFrameInput`), and orders (an
+ * episode, a gesture, a poke, an idle order, ...) are queued without a time and applied at the next `advance`, after
+ * its inputs where an order reads them. The setters without a time (strengths, settings, baseline, rig traits, review
+ * gains) take effect at once.
  */
 export class NaturalMotion {
   private readonly posture: NaturalPostureLayers
@@ -255,7 +314,37 @@ export class NaturalMotion {
   private stepIndex = 0
   private previous: Snapshot
   private next: Snapshot
+  /** Whether the grid is frozen: the host suspended Natural, or Natural does not drive the model. */
   private suspended = false
+  private hostSuspended = false
+  private driving = true
+  /** The idle drive, pet, and held emotion the host last sent; Natural plays them only while it drives. */
+  private hostIdleDrive: NaturalIdleDrive | null = null
+  private hostPet: { x: number, y: number } | null = null
+  private hostHeld: { readonly emotion: PerformanceEmotion, readonly strength: number } | null = null
+  /** The placement input last applied; a fresh controller has no placement signal. */
+  private placementInput: number | null = null
+  /** Orders queued since the latest `advance`, which applies them in this fixed order. */
+  private readonly inbox = {
+    gestures: [] as { kind: CueGestureKind, count: number }[],
+    /** The mind's mood seed, kept until Natural drives; a newer seed replaces it. */
+    moodLevel: null as Omit<MoodDose, 'id'> | null,
+    moods: [] as MoodDose[],
+    idleCues: [] as { kind: IdleCueKind, intentId: string | null }[],
+    idle: [] as IdleOrder[],
+    cursor: [] as CursorOrder[],
+    beats: [] as number[],
+    errands: [] as { seq: number, outcome: 'done' | 'refused' }[],
+    desktop: [] as ({ kind: 'wake' } | { kind: 'react', reaction: 'wake' | 'screen-change' })[],
+    impulses: [] as NaturalEpisode[],
+    pokes: [] as { region: NaturalTouchRegion, x: number, y: number, surprise: boolean }[],
+    chatReads: [] as NaturalChatRead[],
+    looks: [] as { target: NaturalLookTarget, holdSeconds: number }[],
+  }
+
+  /** Follows the idle behaviour once per `advance` for the host, masked while Natural does not drive. */
+  private readonly behaviourReports = new IdleBehaviourReports()
+  private readonly behaviourListeners = new Set<(reports: readonly IdleBehaviourReport[]) => void>()
   private observer: NaturalMotionObserver | null = null
   private headTerms: NaturalBodyIntent['head'] = {
     posture: [0, 0, 0],
@@ -324,8 +413,14 @@ export class NaturalMotion {
     this.next = this.integrate()
   }
 
-  /** Returns a fresh frame, composing an optional expression tilt only in this frame's head and eye compensation. */
-  advance(nowSeconds: number, expressionTilt?: NaturalExpressionTilt): NaturalMotionFrame {
+  /**
+   * Steps the grid to `nowSeconds` on the inputs Natural holds, then applies `input` and the queued orders, and returns
+   * the frame at `nowSeconds`. Calling it again at the same time steps nothing, so a host may send inputs or orders at
+   * any time this way. The reports of the steps reach their listeners before the orders apply, so an order a listener
+   * sends at once (the mind answering a cursor report) applies in this call. A listener may queue orders but must not
+   * call `advance`.
+   */
+  advance(nowSeconds: number, input: NaturalFrameInput = {}): NaturalMotionFrame {
     const elapsed = this.lastTimestamp === undefined ? 0 : nowSeconds - this.lastTimestamp
     this.lastTimestamp = nowSeconds
     if (!this.suspended && elapsed > 0) {
@@ -337,6 +432,11 @@ export class NaturalMotion {
     }
     this.flushIdleReports()
     this.flushCursorReports()
+    this.apply(input)
+    // A refused idle order and a suspension that changed whether she runs.
+    this.flushIdleReports()
+    this.reportBehaviours()
+    const expressionTilt = input.expressionTilt
     this.latestBodyIntent = {
       time: this.activeTime,
       head: {
@@ -429,16 +529,114 @@ export class NaturalMotion {
     this.reportedHoldSide = null
   }
 
-  /** Applies voice activity and the mouth level from the next grid step; the mouth suppression applies immediately. */
-  setVoice(voice: NaturalMotionVoice) {
-    this.voice = { ...voice }
-    this.face.speechActiveOrRecent = voice.speechActiveOrRecent
-    this.breath.speaking = voice.speaking
+  /**
+   * Applies a frame's inputs and the queued orders, in a fixed order: an order the inputs gate or feed comes after
+   * them, so the drive moves this frame's energy, and a chat read or a look sees this frame's chat and cursor.
+   */
+  private apply(input: NaturalFrameInput) {
+    const drivingChanged = input.driving !== undefined && input.driving !== this.driving
+    if (input.driving !== undefined)
+      this.driving = input.driving
+    this.setSuspended(this.hostSuspended || !this.driving)
+    // The mind hears that she runs again before the orders apply, so an idle order it sends at once applies now.
+    this.flushIdleReports()
+    const driving = this.driving
+    if (input.idleDrive !== undefined)
+      this.hostIdleDrive = input.idleDrive
+    // Before the performance state, whose energy the drive moves. A drive of equal values keeps the current one.
+    if (input.idleDrive !== undefined || drivingChanged)
+      this.idleLayer.setDrive(driving ? this.hostIdleDrive : null)
+    if (input.pep !== undefined)
+      this.pepTarget = Math.max(0, Math.min(1, Number.isFinite(input.pep) ? input.pep : 0))
+    // The slow mood and the hour move the user's energy setting; without an idle drive the offset is exactly 0.
+    if (input.performance)
+      this.energy.setState(input.performance.state, input.performance.energy + this.idleLayer.energyOffset)
+    if (input.voice) {
+      this.voice = { ...input.voice }
+      this.face.speechActiveOrRecent = input.voice.speechActiveOrRecent
+      this.breath.speaking = input.voice.speaking
+    }
+    // An order received while Natural does not drive is stale by the time it does.
+    const take = <T>(queue: T[]): T[] => {
+      const orders = queue.splice(0)
+      return driving ? orders : []
+    }
+    const inbox = this.inbox
+    for (const { kind, count } of take(inbox.gestures))
+      this.pending.push({ kind: 'gesture', gesture: kind, count })
+    if (driving && inbox.moodLevel) {
+      this.pending.push({ kind: 'mood-level', level: inbox.moodLevel })
+      inbox.moodLevel = null
+    }
+    for (const dose of take(inbox.moods))
+      this.pending.push({ kind: 'mood', dose })
+    for (const { kind, intentId } of take(inbox.idleCues))
+      this.idleLayer.cue(kind, intentId)
+    // Not gated: a suspended controller refuses the order at once, and the mind hears it.
+    for (const order of inbox.idle.splice(0)) {
+      if (this.suspended) {
+        this.idleLayer.refuse(order)
+        this.idleLayer.drainReports(this.pendingIdleReports)
+      }
+      else {
+        this.idleLayer.order(order)
+      }
+    }
+    for (const order of inbox.cursor.splice(0))
+      this.cursorAttention.order(order)
+    // A suspended controller drops a beat: the song goes on while active time stops.
+    for (const intervalSeconds of take(inbox.beats)) {
+      if (!this.suspended)
+        this.pendingBeats.push(intervalSeconds)
+    }
+    for (const { seq, outcome } of take(inbox.errands))
+      this.idleLayer.answerErrand(seq, outcome)
+    for (const request of take(inbox.desktop))
+      this.pending.push(request.kind === 'wake' ? { kind: 'wake' } : { kind: 'react', reaction: request.reaction })
+    for (const episode of take(inbox.impulses))
+      this.pending.push({ kind: 'emotion', episode })
+    for (const { region, x, y, surprise } of take(inbox.pokes))
+      this.pending.push({ kind: 'poke', region, x, y, surprise })
+    if (input.pet !== undefined)
+      this.hostPet = input.pet
+    if (input.pet !== undefined || drivingChanged)
+      this.setPet(driving ? this.hostPet : null)
+    if (input.heldEmotion !== undefined)
+      this.hostHeld = input.heldEmotion
+    if (input.heldEmotion !== undefined || drivingChanged)
+      this.hold.set(driving ? this.hostHeld : null)
+    if (input.traveling !== undefined)
+      this.traveling = input.traveling
+    if (input.cursor !== undefined)
+      this.setCursor(input.cursor, input.cursorDismissed ? 'dismissed' : 'live')
+    // A repeated value would be a no-op, but every `null` stamps a placement event into an observed capture.
+    if (input.placement !== undefined && input.placement !== this.placementInput) {
+      this.placementInput = input.placement
+      this.setPlacement(input.placement)
+    }
+    if (input.chat !== undefined && !sameChat(input.chat, this.chat))
+      this.setChat(input.chat)
+    // After the chat input, so a chat that just unfolded has its target. A hidden chat or talking can still drop it.
+    for (const read of take(inbox.chatReads)) {
+      if (this.chat !== null)
+        this.pending.push({ kind: 'chat', cue: read.cue, words: read.words })
+    }
+    for (const { target, holdSeconds } of take(inbox.looks))
+      this.pending.push({ kind: 'look', target: this.lookPoint(target), holdSeconds })
   }
 
-  /** Eye-anchored offset in head widths, Y up; attention changes from the next grid step. */
-  setCursor(offset: GazePoint | null, nowSeconds: number, mode: 'live' | 'dismissed' = 'live') {
-    this.advance(nowSeconds)
+  /** A look target as an eye point, `away`, or `null` when its cursor or chat target is missing. */
+  private lookPoint(target: NaturalLookTarget): GazePoint | 'away' | null {
+    if (target === 'camera')
+      return { x: 0, y: 0 }
+    if (target === 'cursor' || target === 'chat') {
+      const point = target === 'chat' ? this.chat?.target : this.cursor
+      return point ? mapCursor(point).eye : null
+    }
+    return target && typeof target === 'object' ? { ...target } : target
+  }
+
+  private setCursor(offset: GazePoint | null, mode: 'live' | 'dismissed') {
     this.cursor = offset === null ? null : { x: clamp(offset.x, 100), y: clamp(offset.y, 100) }
     this.cursorMode = mode
     if (this.cursor !== null)
@@ -446,8 +644,7 @@ export class NaturalMotion {
   }
 
   /** Null disables chat and cancels pending reads; a null target means hidden chat. */
-  setChat(chat: NaturalChatInput | null, nowSeconds: number) {
-    this.advance(nowSeconds)
+  private setChat(chat: NaturalChatInput | null) {
     this.chat = chat === null ? null : { ...chat, target: chat.target && { ...chat.target } }
     if (chat?.target == null) {
       this.onChatLevel = 0
@@ -462,29 +659,17 @@ export class NaturalMotion {
   }
 
   /**
-   * Reads the chat at the next grid step, after advancing to this timestamp: after a short delay the gaze glances at
-   * the chat target and holds it, longer for more words. Dropped while chat is disabled; a hidden chat, talking, or the
-   * gaze arbiter can still drop it later. Send it after the frame's `setChat`, so a chat that just unfolded has its target.
+   * Reads the chat, as the character mind decided: after a short delay the gaze glances at the chat target and holds
+   * it, longer for more words. Dropped while chat is disabled; a hidden chat, talking, or the gaze arbiter can still
+   * drop it later.
    */
-  chatRead(read: NaturalChatRead, nowSeconds: number) {
-    this.advance(nowSeconds)
-    if (this.chat !== null)
-      this.pending.push({ kind: 'chat', cue: read.cue, words: read.words })
+  chatRead(read: NaturalChatRead) {
+    this.inbox.chatReads.push({ ...read })
   }
 
-  /** Queues a look tool on the next grid step. Targets are normalized eye points, away, or null for a missing target. */
-  look(target: GazePoint | 'away' | null, holdSeconds: number, nowSeconds: number) {
-    this.advance(nowSeconds)
-    this.pending.push({ kind: 'look', target: target && typeof target === 'object' ? { ...target } : target, holdSeconds })
-  }
-
-  /**
-   * Tells the gaze arbiter whether the body walks, from the next grid step after advancing to this timestamp. Only a
-   * renderer that owns a gait sets it; it ranks travel among glances (`TRAVEL_PRIORITY` in `gaze.ts`).
-   */
-  setTravel(walking: boolean, nowSeconds: number) {
-    this.advance(nowSeconds)
-    this.traveling = walking
+  /** A look tool the director asked for, holding its target for `holdSeconds`. */
+  look(target: NaturalLookTarget, holdSeconds: number) {
+    this.inbox.looks.push({ target: target && typeof target === 'object' ? { ...target } : target, holdSeconds })
   }
 
   /** Whether gaze is currently in an autonomous typing fixation. */
@@ -500,9 +685,7 @@ export class NaturalMotion {
     return { x: 0.6 * this.onChatLevel * head.x, y: 0.6 * this.onChatLevel * head.y }
   }
 
-  /** Screen inwardness (-1..1), positive toward screen +x; null disables placement without an easing tail. */
-  setPlacement(u: number | null, nowSeconds: number) {
-    this.advance(nowSeconds)
+  private setPlacement(u: number | null) {
     this.placement.set(u)
     this.cueGestures.placement = u ?? 0
     if (u === null) {
@@ -519,44 +702,19 @@ export class NaturalMotion {
     return this.yawBias
   }
 
-  /**
-   * Applies the performance state and user energy (0..1, 0.5 neutral) after advancing to this
-   * timestamp. Presets cross-fade from the next grid step and no process restarts. It starts no
-   * reaction: desktop reactions arrive through {@link NaturalMotion.react}.
-   */
-  setPerformance(state: PerformanceState, energy: number, nowSeconds: number) {
-    this.advance(nowSeconds)
-    // The slow mood and the hour move the user's energy setting; without an idle drive the offset is exactly 0.
-    this.energy.setState(state, energy + this.idleLayer.energyOffset)
+  /** Starts an emotion episode. */
+  impulse(episode: NaturalEpisode) {
+    this.inbox.impulses.push(episode)
   }
 
   /**
-   * Starts an episode on the next grid step after advancing to this timestamp.
+   * Requests the body language around a reach-out: `about-to-speak` holds a lifted look at the user until she talks,
+   * `let-go` answers it, or it times out; `let-go` shows that she decided not to say it. Ignored without an idle drive
+   * and while she is busy or asleep. `intentId` names the mind's `cue` intent, which the behaviour's record and reports
+   * carry.
    */
-  impulse(episode: NaturalEpisode, nowSeconds: number) {
-    this.advance(nowSeconds)
-    this.pending.push({ kind: 'emotion', episode })
-  }
-
-  /**
-   * Switches self-directed idle behaviour on with `drive`, or off with `null`. Without a drive the controller
-   * performs none, draws nothing for it, and replays every earlier seeded run unchanged. The drive also moves the
-   * energy passed to `setPerformance` by `idleEnergyOffset`, from the next `setPerformance` call.
-   */
-  setIdleDrive(drive: NaturalIdleDrive | null, nowSeconds: number) {
-    this.advance(nowSeconds)
-    this.idleLayer.setDrive(drive)
-  }
-
-  /**
-   * Requests the body language around a reach-out on the next grid step: `about-to-speak` holds a lifted look at the
-   * user until she talks, `let-go` answers it, or it times out; `let-go` shows that she decided not to say it.
-   * Ignored without an idle drive and while she is busy or asleep. `intentId` names the mind's `cue` intent, which the
-   * behaviour's record and reports carry.
-   */
-  idleCue(kind: IdleCueKind, intentId: string | null, nowSeconds: number) {
-    this.advance(nowSeconds)
-    this.idleLayer.cue(kind, intentId)
+  idleCue(kind: IdleCueKind, intentId: string | null) {
+    this.inbox.idleCues.push({ kind, intentId })
   }
 
   /**
@@ -570,37 +728,27 @@ export class NaturalMotion {
   }
 
   /**
-   * Plays what the character mind's idle policy decided, at the next grid step. See `NaturalIdleActivities.order`;
-   * while the controller is suspended the order is refused at once.
+   * Plays what the character mind's idle policy decided. See `NaturalIdleActivities.order`; while the controller is
+   * suspended the order is refused, and the refusal is in that `advance`'s idle reports.
    */
-  idle(order: IdleOrder, nowSeconds: number) {
-    this.advance(nowSeconds)
-    if (this.suspended) {
-      this.idleLayer.refuse(order)
-      this.idleLayer.drainReports(this.pendingIdleReports)
-      this.flushIdleReports()
-      return
-    }
-    this.idleLayer.order(order)
+  idle(order: IdleOrder) {
+    this.inbox.idle.push(order)
   }
 
   /**
    * A beat the music detector heard, `intervalSeconds` after its previous beat on the audio clock. It reaches the beat
    * clock at the next grid step, stamped with that step's active time. A suspended controller drops it.
    */
-  beat(intervalSeconds: number, nowSeconds: number) {
-    this.advance(nowSeconds)
-    if (!this.suspended)
-      this.pendingBeats.push(intervalSeconds)
+  beat(intervalSeconds: number) {
+    this.inbox.beats.push(intervalSeconds)
   }
 
   /**
-   * Plays the cursor episode the character mind drew for a report, at the next grid step. The step drops it when the
-   * report is no longer awaited, permission is not `full`, or the cursor is gone. See `NaturalCursorAttention.order`.
+   * Plays the cursor episode the character mind drew for a report. A grid step drops it when the report is no longer
+   * awaited, permission is not `full`, or the cursor is gone. See `NaturalCursorAttention.order`.
    */
-  cursorEpisode(order: CursorOrder, nowSeconds: number) {
-    this.advance(nowSeconds)
-    this.cursorAttention.order(order)
+  cursorEpisode(order: CursorOrder) {
+    this.inbox.cursor.push(order)
   }
 
   /**
@@ -617,8 +765,8 @@ export class NaturalMotion {
   /**
    * Calls `listener` with the idle reports of each `advance` that produced one, in order: what started, ended, or
    * was refused, and the layer's view whenever a field of it changed (the drive compared by value), last. A
-   * `setSuspended` that changes whether Natural runs reports the view with its new `active`. Returns the function
-   * that stops it.
+   * suspension that changes whether Natural runs reports the view with its new `active`. Returns the function that
+   * stops it.
    */
   onIdleReports(listener: (reports: readonly IdleReport[]) => void): () => void {
     this.idleListeners.add(listener)
@@ -640,10 +788,41 @@ export class NaturalMotion {
     return this.idleLayer.errand
   }
 
-  /** The realiser's answer to errand `seq`, applied at the next grid step. See `NaturalIdleActivities.answerErrand`. */
-  answerIdleErrand(seq: number, outcome: 'done' | 'refused', nowSeconds: number) {
-    this.advance(nowSeconds)
-    this.idleLayer.answerErrand(seq, outcome)
+  /**
+   * Calls `listener` with the idle behaviours that started or ended by each `advance` that saw one, an end before the
+   * start that follows it. A behaviour in progress counts as ended while Natural does not drive. Returns the function
+   * that stops it.
+   */
+  onIdleBehaviour(listener: (reports: readonly IdleBehaviourReport[]) => void): () => void {
+    this.behaviourListeners.add(listener)
+    return () => {
+      this.behaviourListeners.delete(listener)
+    }
+  }
+
+  /** Ends the behaviour in progress for the reader of `onIdleBehaviour`, when the host stops advancing Natural. */
+  endIdleBehaviour(): IdleBehaviourReport[] {
+    return this.behaviourReports.read({ seq: this.idleLayer.seq, behaviour: null })
+  }
+
+  private reportBehaviours() {
+    const state = this.idleState
+    const reports = this.behaviourReports.read(this.driving ? state : { seq: state.seq, behaviour: null })
+    if (reports.length === 0)
+      return
+    for (const listener of this.behaviourListeners) {
+      try {
+        listener(reports)
+      }
+      catch (error) {
+        console.error('[natural-motion] An idle behaviour listener failed:', errorMessageFrom(error) ?? 'unknown error')
+      }
+    }
+  }
+
+  /** The realiser's answer to errand `seq`. See `NaturalIdleActivities.answerErrand`. */
+  answerIdleErrand(seq: number, outcome: 'done' | 'refused') {
+    this.inbox.errands.push({ seq, outcome })
   }
 
   /**
@@ -689,31 +868,23 @@ export class NaturalMotion {
     }
   }
 
-  /** Starts an explicit cue on the next grid step, independently of held-emotion settings. */
-  gesture(kind: CueGestureKind, count: number, nowSeconds: number) {
-    this.advance(nowSeconds)
-    this.pending.push({ kind: 'gesture', gesture: kind, count })
+  /** Starts an explicit cue, independently of held-emotion settings. */
+  gesture(kind: CueGestureKind, count: number) {
+    this.inbox.gestures.push({ kind, count })
   }
 
-  /** A mood dose the character mind decided (a touch's or an emotion episode's), applied on the next grid step. */
-  addMood(dose: MoodDose, nowSeconds: number) {
-    this.advance(nowSeconds)
-    this.pending.push({ kind: 'mood', dose: { ...dose } })
+  /** A mood dose the character mind decided (a touch's or an emotion episode's). */
+  addMood(dose: MoodDose) {
+    this.inbox.moods.push({ ...dose })
   }
 
   /**
-   * Replaces the mood level with the character mind's, on the next grid step, under the same mood switch as doses. The
-   * scene seeds a controller once when it is created or becomes Natural again; the level then decays on this clock.
+   * Replaces the mood level with the character mind's, under the same mood switch as doses, before that frame's doses.
+   * The scene seeds a controller once when it is created or becomes Natural again; the level then decays on this clock.
+   * It waits until Natural drives, and a newer level replaces it.
    */
-  setMood(level: Omit<MoodDose, 'id'>, nowSeconds: number) {
-    this.advance(nowSeconds)
-    this.pending.push({ kind: 'mood-level', level: { valence: level.valence, arousal: level.arousal, tension: level.tension } })
-  }
-
-  /** Advances first; the held target takes effect on the next grid step. Repeated targets keep their side and onset. */
-  setHeldEmotion(held: { readonly emotion: PerformanceEmotion, readonly strength: number } | null, nowSeconds: number) {
-    this.advance(nowSeconds)
-    this.hold.set(held)
+  setMood(level: Omit<MoodDose, 'id'>) {
+    this.inbox.moodLevel = { valence: level.valence, arousal: level.arousal, tension: level.tension }
   }
 
   /** Per-model values are clamped to 0..2; malformed persisted entries use 1. Zero disables new emotion performance. */
@@ -732,15 +903,6 @@ export class NaturalMotion {
    */
   setFaceBaseline(baseline: Readonly<FaceBaseline>) {
     this.faceBaseline.set(baseline)
-  }
-
-  /**
-   * Sets the character's pep, in [0, 1], from the next grid step after advancing to this timestamp.
-   * The grid eases the applied pep toward it over 1 s. 0 is the calm baseline and leaves every frame unchanged.
-   */
-  setPep(pep: number, nowSeconds: number) {
-    this.advance(nowSeconds)
-    this.pepTarget = Math.max(0, Math.min(1, Number.isFinite(pep) ? pep : 0))
   }
 
   /** The scale on newly drawn blink open intervals from held emotion and the face baseline; 1 when both are neutral. */
@@ -767,62 +929,62 @@ export class NaturalMotion {
   }
 
   /**
-   * Starts a poke reaction after advancing to this timestamp; it begins at the next grid step.
-   * Position is relative to the touched region's center: x from -1 left to 1 right, y from
+   * Starts a poke reaction. Position is relative to the touched region's center: x from -1 left to 1 right, y from
    * -1 top to 1 bottom. The head flinches away, the face shows surprise when `surprise` is set (the character mind's
    * dedupe), and gaze meets the camera.
    */
-  poke(region: NaturalTouchRegion, x: number, y: number, surprise: boolean, nowSeconds: number) {
-    this.advance(nowSeconds)
-    this.pending.push({ kind: 'poke', region, x, y, surprise })
+  poke(region: NaturalTouchRegion, x: number, y: number, surprise: boolean) {
+    this.inbox.pokes.push({ region, x, y, surprise })
+  }
+
+  /** Ends a sleep with the gentle wake (eyes to the camera as the lids open). Awake, she ignores it, so a caller may send it on every return. */
+  wake() {
+    this.inbox.desktop.push({ kind: 'wake' })
   }
 
   /**
-   * Ends a sleep with the gentle wake (eyes to the camera as the lids open) at the next grid step, after advancing
-   * to this timestamp. Awake, she ignores it, so a caller may send it on every return.
+   * Starts a desktop reaction: `wake` lifts the head, glances at the camera, and rouses her from sleep with a start;
+   * `screen-change` glances at the screen.
    */
-  wake(nowSeconds: number) {
-    this.advance(nowSeconds)
-    this.pending.push({ kind: 'wake' })
+  react(reaction: 'wake' | 'screen-change') {
+    this.inbox.desktop.push({ kind: 'react', reaction })
   }
 
-  /**
-   * Starts a desktop reaction at the next grid step, after advancing to this timestamp: `wake` lifts the head, glances
-   * at the camera, and rouses her from sleep with a start; `screen-change` glances at the screen.
-   */
-  react(reaction: 'wake' | 'screen-change', nowSeconds: number) {
-    this.advance(nowSeconds)
-    this.pending.push({ kind: 'react', reaction })
-  }
-
-  /**
-   * Starts or continues a pet with a head-relative hand (x: -1 left to 1 right, y: -1 top to
-   * 1 bottom), or ends it with `null`. The pet gradually takes gaze and head from the cursor.
-   */
-  setPet(hand: { x: number, y: number } | null, nowSeconds: number) {
-    this.advance(nowSeconds)
+  /** The pet gradually takes gaze and head from the cursor; `null` ends it. */
+  private setPet(hand: { x: number, y: number } | null) {
     if (hand !== null)
       this.petHand = { x: clamp(hand.x, 1), y: clamp(hand.y, 1) }
     this.pet.set(hand)
   }
 
   /**
+   * Suspends Natural for a paused or hidden stage, at once and at the time of the latest `advance`. The mind hears the
+   * change in this call. Queued orders wait for the next `advance`, which judges them with that frame's inputs.
+   */
+  suspend(suspended: boolean) {
+    this.hostSuspended = suspended
+    this.setSuspended(suspended || !this.driving)
+    this.flushIdleReports()
+  }
+
+  /**
    * Suspension freezes every layer; resume keeps all state, so output continues without a jump. The beat clock is the
    * exception: the song goes on while active time stops, so suspension clears it.
    */
-  setSuspended(suspended: boolean, nowSeconds: number) {
-    this.advance(nowSeconds)
+  private setSuspended(suspended: boolean) {
+    if (suspended === this.suspended)
+      return
     this.suspended = suspended
     if (suspended) {
       this.beatClock = initialBeatClock
       this.pendingBeats.length = 0
     }
-    // Idle time stops with her: the mind hears it now, not at the next grid step, which does not come while suspended.
+    // Idle time stops with her: the mind hears it with this advance, not at the next grid step, which does not come
+    // while suspended.
     const view = this.reportedIdleView
     if (view !== null && this.reportedIdleActive === suspended) {
       this.reportedIdleActive = !suspended
       this.pendingIdleReports.push({ kind: 'view', view: { ...view, active: !suspended } })
-      this.flushIdleReports()
     }
   }
 

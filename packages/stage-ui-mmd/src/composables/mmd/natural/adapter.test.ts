@@ -207,12 +207,13 @@ describe('mmd Natural adapter', () => {
 
   it('queues episodes until the next frame and doses mood only from the mind\'s dose', () => {
     const { adapter } = fixture()
-    const impulse = vi.spyOn(adapter.natural, 'impulse')
+    const started: string[] = []
+    adapter.onEvent(event => event.kind === 'impulse' && started.push(event.emotion))
     adapter.impulse({ id: 'happy', emotion: 'happy', nominal: 0.7, intensity: 0.7, band: 'clear', escalation: false })
-    expect(impulse).not.toHaveBeenCalled()
     adapter.advance(2 / 120, input, 100)
-    expect(impulse).toHaveBeenCalledOnce()
+    expect(started).toEqual([])
     adapter.advance(2 / 120, input, 100 + 2 / 120)
+    expect(started).toEqual(['happy'])
     expect(adapter.mood.valence).toBe(0)
     const { adapter: dosed } = fixture()
     dosed.impulse({ id: 'happy', emotion: 'happy', nominal: 0.7, intensity: 0.7, band: 'clear', escalation: false })
@@ -234,23 +235,6 @@ describe('mmd Natural adapter', () => {
     expect(adapter.mood.arousal).toBeLessThan(0)
   })
 
-  it('hands a changed pep to Natural on its motion clock, and again to a replaced adapter', () => {
-    const { adapter } = fixture()
-    const forwarded = vi.spyOn(adapter.natural, 'setPep')
-    adapter.advance(0.5, input)
-    expect(forwarded).not.toHaveBeenCalled()
-    adapter.advance(0.5, { ...input, pep: 0.6 })
-    adapter.advance(0.5, { ...input, pep: 0.6 })
-    adapter.advance(0.5, input)
-    expect(forwarded.mock.calls).toEqual([[0.6, 1], [0, 2]])
-
-    // A model swap or driver change replaces the adapter, whose controller starts calm.
-    const replaced = fixture().adapter
-    const reapplied = vi.spyOn(replaced.natural, 'setPep')
-    replaced.advance(0.5, { ...input, pep: 0.6 })
-    expect(reapplied.mock.calls).toEqual([[0.6, 0.5]])
-  })
-
   it('hands the face baseline to Natural, whose face output feeds the morph mapping', () => {
     const { adapter } = fixture()
     const { adapter: control } = fixture()
@@ -268,20 +252,21 @@ describe('mmd Natural adapter', () => {
 
   it('uses the conductor clock for holds, remembers ongoing speech, and releases on stop or mute', () => {
     const { adapter } = fixture()
-    const held = vi.spyOn(adapter.natural, 'setHeldEmotion')
+    const advance = vi.spyOn(adapter.natural, 'advance')
+    const held = () => advance.mock.lastCall?.[1]?.heldEmotion
     adapter.onSpeech('clip-start', 'turn', 100)
     adapter.applyHolds([{ emotion: 'happy', strength: 0.7, holdSeconds: 1, until: 'speech', turnId: 'turn' }], 100)
     adapter.advance(1 / 60, input, 102)
-    expect(held).toHaveBeenLastCalledWith(expect.objectContaining({ emotion: 'happy', strength: 0.7 }), expect.any(Number))
+    expect(held()).toEqual(expect.objectContaining({ emotion: 'happy', strength: 0.7 }))
     adapter.onSpeech('clip-stopped', 'other-turn', 102)
     adapter.advance(1 / 60, input, 102.1)
-    expect(held).toHaveBeenLastCalledWith(expect.objectContaining({ emotion: 'happy' }), expect.any(Number))
+    expect(held()).toEqual(expect.objectContaining({ emotion: 'happy' }))
     adapter.onSpeech('clip-stopped', 'turn', 102.1)
     adapter.advance(1 / 60, input, 102.2)
-    expect(held).toHaveBeenLastCalledWith(null, expect.any(Number))
+    expect(held()).toEqual(null)
     adapter.applyHolds([{ emotion: 'sad', strength: 0.6, holdSeconds: 1, until: 'speech', turnId: 'next' }], 103)
     adapter.setMuted(true)
     adapter.advance(1 / 60, input, 104)
-    expect(held).toHaveBeenLastCalledWith(null, expect.any(Number))
+    expect(held()).toEqual(null)
   })
 })

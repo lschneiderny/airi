@@ -10,8 +10,8 @@ const dt = 1 / 120
 /** Ten idle minutes at 60 Hz: how often the head moves, how far, and whether it ends where the eyes look. */
 function idleHead(pep: number, seed: number) {
   const motion = new NaturalMotion({ seed })
-  motion.setPerformance({ mode: 'idle', attention: 'camera', away: false }, 0.5, 0)
-  motion.setPep(pep, 0)
+  motion.advance(0, { performance: { state: { mode: 'idle', attention: 'camera', away: false }, energy: 0.5 } })
+  motion.advance(0, { pep })
   const sizes: number[] = []
   let agreement = 0
   let judged = 0

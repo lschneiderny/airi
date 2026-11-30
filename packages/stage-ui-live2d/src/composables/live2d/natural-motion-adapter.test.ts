@@ -1,6 +1,7 @@
 import type { CursorReport } from '@proj-airi/motion-driver-natural/cursor-notice'
 import type { IdleBehaviourKind, IdleBehaviourReport } from '@proj-airi/motion-driver-natural/idle-activities'
 import type { IdleOrder, IdleReport } from '@proj-airi/motion-driver-natural/idle-schedule'
+import type { NaturalMotionEvent } from '@proj-airi/motion-driver-natural/natural-motion'
 import type { PerformanceState } from '@proj-airi/stage-shared/performance-state'
 
 import type { Live2DMotionDriver } from './live2d'
@@ -47,7 +48,7 @@ function natural(activeSeconds: number, cursor: { x: number, y: number } | null 
 function stream(cursor: { x: number, y: number } | null = null) {
   const motion = new NaturalMotion({ random: () => 0.8 })
   motion.advance(0)
-  motion.setCursor(cursor, 0)
+  motion.advance(0, { cursor })
   return motion
 }
 
@@ -289,31 +290,6 @@ describe('natural motion adapter', () => {
     expect(shifted.commanded[actual.at('ParamMouthForm')]).toBeLessThan(reference.commanded[control.at('ParamMouthForm')] - 0.2)
     for (const f of [actual, neutral, control])
       f.adapter.dispose()
-  })
-
-  it('hands a changed pep to Natural on its motion clock, and again to a rebuilt adapter', () => {
-    const f = fixture()
-    const forwarded = vi.spyOn(f.adapter.natural, 'setPep')
-    f.state.driver = 'natural'
-    f.frame(0)
-    expect(forwarded).not.toHaveBeenCalled()
-    f.state.pep = 0.6
-    f.frame(0.5)
-    f.frame(1)
-    expect(forwarded.mock.calls).toEqual([[0.6, 0.5]])
-    f.state.pep = 0
-    f.frame(1.5)
-    expect(forwarded.mock.calls).toEqual([[0.6, 0.5], [0, 1.5]])
-    f.adapter.dispose()
-
-    // A model swap or driver change builds a new adapter whose controller starts calm.
-    const rebuilt = fixture()
-    const reapplied = vi.spyOn(rebuilt.adapter.natural, 'setPep')
-    rebuilt.state.driver = 'natural'
-    rebuilt.state.pep = 0.6
-    rebuilt.frame(0)
-    expect(reapplied.mock.calls).toEqual([[0.6, 0]])
-    rebuilt.adapter.dispose()
   })
 
   it('drops a queued cue if MAGIC takes ownership before composition', () => {
@@ -837,7 +813,8 @@ describe('natural motion adapter', () => {
     const episode = { id: 'surprise', emotion: Emotion.Surprise, nominal: 1, intensity: 1, band: 'clear' as const, escalation: false }
     f.state.pendingEmotions.push(episode)
     const reference = stream()
-    reference.impulse(episode, 0)
+    reference.impulse(episode)
+    reference.advance(0)
     let peakHint = 0
     for (let index = 0; index <= 3 * 120; index++) {
       const time = index / 120
@@ -851,30 +828,26 @@ describe('natural motion adapter', () => {
     f.adapter.dispose()
   })
 
-  it('(h) drains pending emotions exactly once', () => {
-    const impulse = vi.spyOn(NaturalMotion.prototype, 'impulse')
-    try {
-      const f = fixture()
-      const episode = { id: 'happy', emotion: Emotion.Happy, nominal: 0.5, intensity: 0.5, band: 'clear' as const, escalation: false }
-      f.state.pendingEmotions.push(episode)
-      // Emotions queued while Natural is inactive are dropped, not replayed on resume.
-      f.frame(0)
-      expect(f.state.pendingEmotions).toHaveLength(0)
-      expect(impulse).not.toHaveBeenCalled()
-      f.state.eligible = true
-      f.state.pendingEmotions.push(episode)
-      f.frame(0.1)
-      expect(f.state.pendingEmotions).toHaveLength(0)
-      expect(impulse).toHaveBeenCalledTimes(1)
-      expect(impulse).toHaveBeenCalledWith(episode, 0.1)
-      f.frame(0.2)
-      f.frame(0.3)
-      expect(impulse).toHaveBeenCalledTimes(1)
-      f.adapter.dispose()
-    }
-    finally {
-      impulse.mockRestore()
-    }
+  it('(h) drops emotions queued while Natural is inactive, and performs each queued one once', () => {
+    const f = fixture()
+    const events: NaturalMotionEvent[] = []
+    f.adapter.natural.setObserver(event => events.push(event))
+    const episode = { id: 'happy', emotion: Emotion.Happy, nominal: 0.5, intensity: 0.5, band: 'clear' as const, escalation: false }
+    f.state.pendingEmotions.push(episode)
+    // Emotions queued while Natural is inactive are dropped, not replayed on resume.
+    f.frame(0)
+    expect(f.state.pendingEmotions).toHaveLength(0)
+    f.state.eligible = true
+    f.frame(0.1)
+    f.frame(0.2)
+    expect(events.filter(event => event.kind === 'impulse')).toEqual([])
+    f.state.pendingEmotions.push(episode)
+    f.frame(0.3)
+    expect(f.state.pendingEmotions).toHaveLength(0)
+    f.frame(0.4)
+    f.frame(0.5)
+    expect(events.filter(event => event.kind === 'impulse')).toHaveLength(1)
+    f.adapter.dispose()
   })
 
   it('(h2) leaves no held face from a hold set while Natural was inactive', () => {
@@ -965,98 +938,37 @@ describe('natural motion adapter', () => {
     expect(performed.frames).not.toEqual(control.frames)
   })
 
-  it('(j) forwards a changed placement to the controller right after the cursor', () => {
-    const setCursor = vi.spyOn(NaturalMotion.prototype, 'setCursor')
-    const setPlacement = vi.spyOn(NaturalMotion.prototype, 'setPlacement')
-    const advance = vi.spyOn(NaturalMotion.prototype, 'advance')
-    try {
-      const f = fixture()
-      f.state.eligible = true
-      // A fresh controller already has no placement signal, so a null placement is never forwarded.
-      f.frame(0)
-      expect(setPlacement).not.toHaveBeenCalled()
-      f.state.placement = -0.9
-      f.frame(0.5)
-      expect(setPlacement).toHaveBeenLastCalledWith(-0.9, 0.5)
-      const placed = setPlacement.mock.invocationCallOrder.at(-1)!
-      const cursorBefore = setCursor.mock.invocationCallOrder.filter(order => order < placed).at(-1)!
-      // Only setCursor's own internal advance sits between the two calls; the frame's advance follows the placement.
-      expect(placed - cursorBefore).toBe(2)
-      expect(advance.mock.invocationCallOrder.at(-1)).toBeGreaterThan(placed)
-      f.frame(0.6)
-      expect(setPlacement).toHaveBeenCalledTimes(1)
-      f.state.placement = null
-      f.frame(0.7)
-      expect(setPlacement).toHaveBeenLastCalledWith(null, 0.7)
-      expect(setPlacement).toHaveBeenCalledTimes(2)
-      f.adapter.dispose()
-    }
-    finally {
-      setCursor.mockRestore()
-      setPlacement.mockRestore()
-      advance.mockRestore()
-    }
+  it('(k2) reads the chat that unfolds on the read\'s own frame, and drops reads under another driver', () => {
+    const f = fixture()
+    const events: NaturalMotionEvent[] = []
+    f.adapter.natural.setObserver(event => events.push(event))
+    f.adapter.chatRead({ cue: 'sent', words: 3 })
+    f.frame(0)
+    // A chat that unfolds on the same frame as its read already has its target when the read applies.
+    f.state.eligible = true
+    f.state.chat = { target: { x: -3, y: -1 }, typing: false }
+    f.adapter.chatRead({ cue: 'unfold', words: 0 })
+    for (let frame = 1; frame <= 180; frame++)
+      f.frame(frame / 60)
+    const reads = events.filter(event => event.kind === 'glance' && (event.cause === 'chat-sent' || event.cause === 'chat-unfold'))
+    expect(reads.map(event => event.kind === 'glance' && event.cause)).toEqual(['chat-unfold'])
+    f.adapter.dispose()
   })
 
-  it('(k) forwards a changed chat input right after the placement, and an equal rebuilt input never', () => {
-    const setPlacement = vi.spyOn(NaturalMotion.prototype, 'setPlacement')
-    const setChat = vi.spyOn(NaturalMotion.prototype, 'setChat')
-    try {
-      const f = fixture()
-      f.state.eligible = true
-      // A fresh controller already has no chat signal, so a null input is never forwarded.
-      f.frame(0)
-      expect(setChat).not.toHaveBeenCalled()
-      f.state.placement = 0.4
-      f.state.chat = { target: { x: -3, y: -1 }, typing: true }
-      f.frame(0.5)
-      expect(setChat).toHaveBeenLastCalledWith(f.state.chat, 0.5)
-      expect(setChat.mock.invocationCallOrder.at(-1)).toBeGreaterThan(setPlacement.mock.invocationCallOrder.at(-1)!)
-      // The host builds a new object every composition; equal values are not a change.
-      f.state.chat = { target: { x: -3, y: -1 }, typing: true }
-      f.frame(0.6)
-      expect(setChat).toHaveBeenCalledTimes(1)
-      f.state.chat = { ...f.state.chat, typing: false }
-      f.frame(0.7)
-      expect(setChat).toHaveBeenLastCalledWith({ target: { x: -3, y: -1 }, typing: false }, 0.7)
-      f.state.chat = { ...f.state.chat, target: null }
-      f.frame(0.8)
-      expect(setChat).toHaveBeenCalledTimes(3)
-      f.state.chat = null
-      f.frame(0.9)
-      expect(setChat).toHaveBeenLastCalledWith(null, 0.9)
-      expect(setChat).toHaveBeenCalledTimes(4)
-      f.adapter.dispose()
-    }
-    finally {
-      setPlacement.mockRestore()
-      setChat.mockRestore()
-    }
-  })
-
-  it('(k2) applies a chat read after the frame\'s chat input, and drops reads under another driver', () => {
-    const setChat = vi.spyOn(NaturalMotion.prototype, 'setChat')
-    const chatRead = vi.spyOn(NaturalMotion.prototype, 'chatRead')
-    try {
-      const f = fixture()
-      f.adapter.chatRead({ cue: 'sent', words: 3 })
-      f.state.eligible = true
-      f.frame(0)
-      expect(chatRead).not.toHaveBeenCalled()
-      // A chat that unfolds on the same frame as its read already has its target when the read arrives.
-      f.state.chat = { target: { x: -3, y: -1 }, typing: false }
-      f.adapter.chatRead({ cue: 'unfold', words: 0 })
-      f.frame(0.5)
-      expect(chatRead).toHaveBeenCalledExactlyOnceWith({ cue: 'unfold', words: 0 }, 0.5)
-      expect(chatRead.mock.invocationCallOrder[0]).toBeGreaterThan(setChat.mock.invocationCallOrder.at(-1)!)
-      f.frame(0.6)
-      expect(chatRead).toHaveBeenCalledTimes(1)
-      f.adapter.dispose()
-    }
-    finally {
-      setChat.mockRestore()
-      chatRead.mockRestore()
-    }
+  it('(k3) holds a read across a pause, so the composition after resume judges it with its own chat', () => {
+    const f = fixture()
+    const events: NaturalMotionEvent[] = []
+    f.adapter.natural.setObserver(event => events.push(event))
+    f.state.eligible = true
+    f.frame(0)
+    f.adapter.setPaused(true)
+    f.adapter.chatRead({ cue: 'unfold', words: 0 })
+    f.adapter.setPaused(false)
+    f.state.chat = { target: { x: -3, y: -1 }, typing: false }
+    for (let frame = 1; frame <= 180; frame++)
+      f.frame(frame / 60)
+    expect(events.some(event => event.kind === 'glance' && event.cause === 'chat-unfold')).toBe(true)
+    f.adapter.dispose()
   })
 
   it('(j2) composes exactly the pre-placement output while placement stays null', () => {
@@ -1103,33 +1015,26 @@ describe('natural motion adapter', () => {
     f.adapter.dispose()
   })
 
-  it('(i) drains pokes exactly once and forwards a pet only while Natural is active', () => {
-    const poke = vi.spyOn(NaturalMotion.prototype, 'poke')
-    const setPet = vi.spyOn(NaturalMotion.prototype, 'setPet')
-    try {
-      const f = fixture()
-      f.state.pendingPokes.push({ region: 'head', x: 0.5, y: -0.25, surprise: true })
-      f.state.pet = { x: 0.2, y: -0.4 }
-      // Touch from while Natural is inactive is dropped, not replayed on resume.
-      f.frame(0)
-      expect(f.state.pendingPokes).toHaveLength(0)
-      expect(poke).not.toHaveBeenCalled()
-      expect(setPet).toHaveBeenLastCalledWith(null, 0)
-      f.state.eligible = true
-      f.state.pendingPokes.push({ region: 'body', x: -1, y: 0.5, surprise: false })
-      f.frame(0.1)
-      expect(f.state.pendingPokes).toHaveLength(0)
-      expect(poke).toHaveBeenCalledTimes(1)
-      expect(poke).toHaveBeenCalledWith('body', -1, 0.5, false, 0.1)
-      expect(setPet).toHaveBeenLastCalledWith({ x: 0.2, y: -0.4 }, 0.1)
-      f.frame(0.2)
-      expect(poke).toHaveBeenCalledTimes(1)
-      f.adapter.dispose()
-    }
-    finally {
-      poke.mockRestore()
-      setPet.mockRestore()
-    }
+  it('(i) drops touch from while Natural is inactive, and performs each queued poke once', () => {
+    const f = fixture()
+    const events: NaturalMotionEvent[] = []
+    f.adapter.natural.setObserver(event => events.push(event))
+    f.state.pendingPokes.push({ region: 'head', x: 0.5, y: -0.25, surprise: true })
+    f.state.pet = { x: 0.2, y: -0.4 }
+    // Touch from while Natural is inactive is dropped, not replayed on resume.
+    f.frame(0)
+    expect(f.state.pendingPokes).toHaveLength(0)
+    f.frame(1)
+    expect(events.filter(event => event.kind === 'touch')).toEqual([])
+    f.state.eligible = true
+    f.state.pendingPokes.push({ region: 'body', x: -1, y: 0.5, surprise: false })
+    for (let frame = 1; frame <= 120; frame++)
+      f.frame(1 + frame / 60)
+    expect(f.state.pendingPokes).toHaveLength(0)
+    const touches = events.filter(event => event.kind === 'touch')
+    expect(touches.filter(event => event.touch === 'poke')).toMatchObject([{ region: 'body' }])
+    expect(touches.map(event => event.touch)).toContain('pet-start')
+    f.adapter.dispose()
   })
 })
 
@@ -1268,10 +1173,12 @@ describe('natural motion adapter idle behaviour', () => {
 
     f.state.performance = { ...f.state.performance, away: false }
     f.adapter.setIdleDrive(drive)
+    // The composition that applies the cue decides: Natural does not drive under Universal.
     f.state.driver = 'universal'
     f.adapter.idleCue('about-to-speak', 'cue-1')
+    run(f, 45.1, 45.2)
     f.state.driver = 'natural'
-    run(f, 45.1, 47)
+    run(f, 45.3, 47)
     expect(reports).toEqual([])
 
     f.adapter.idleCue('about-to-speak', 'cue-1')
