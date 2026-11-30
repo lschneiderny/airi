@@ -8,10 +8,10 @@ import { createRandomStream } from '../random'
 import { armResponse } from './arms'
 import { ARM_START, BODY_CHANNELS, BODY_TICK, CHANNEL_GROUPS, channelIndex, DEG, freeShare, SIDES } from './channels'
 import { path } from './cues'
-import { GestureKeys, TUCK_TILT } from './gesture-forms'
 import { followerInverse } from './gestures'
 import { writeHandShape } from './hand-shapes'
 import { TRUNK_COUNTER_ROLL } from './posture'
+import { BodyReach, TUCK_TILT } from './reach'
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
 
@@ -175,7 +175,7 @@ interface StretchArm {
  * straight through a T.
  */
 function stretchArm(context: PerformanceContext, side: BodySide): StretchArm {
-  const keys = new GestureKeys(context.traits, context.rest)
+  const keys = new BodyReach(context.traits, context.rest)
   const start = ARM_START[side]
   const hanging = Float64Array.from(context.rest.subarray(start, start + 26))
   const raised = hanging.slice()

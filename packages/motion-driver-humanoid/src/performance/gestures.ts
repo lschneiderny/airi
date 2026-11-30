@@ -1,8 +1,9 @@
 import type { ArmKey } from './arm-key'
 import type { BodySide } from './channels'
 import type { BodyArmForm, BodyGestureHand, BodyGesturePhase, BodyGestureReport, BodyPerformanceInput, BodyRigTraits } from './contracts'
-import type { ArmPose, ReadyOffset, SpeechGestureForm } from './gesture-forms'
+import type { ReadyOffset, SpeechGestureForm } from './gesture-forms'
 import type { GesturePhrase } from './phrases'
+import type { ArmPose } from './reach'
 import type { LayerOutput, PerformanceContext, PerformanceLayer } from './stack'
 
 import { minJerk } from '../dynamics'
@@ -11,9 +12,10 @@ import { createRandomStream } from '../random'
 import { armResponse } from './arms'
 import { ARM_START, BODY_CHANNELS, BODY_TICK, DEG, freeShare, SIDES } from './channels'
 import { KEY_HEADROOM } from './collision'
-import { addOffsets, ARM_FORMS, BEAT_PATHS, GESTURE_FORMS, gestureGain, GestureKeys, gestureTempo, isArmForm, NO_OFFSET, writeArmFormHand, writeFormHand, writeHandShare } from './gesture-forms'
+import { addOffsets, ARM_FORMS, BEAT_PATHS, GESTURE_FORMS, gestureGain, gestureTempo, isArmForm, NO_OFFSET, writeArmFormHand, writeFormHand, writeHandShare } from './gesture-forms'
 import { handOrder, ORDER_PEAK_SLOPE, orderedCurve, orderedShare, orderedSlope, writeHandShape } from './hand-shapes'
 import { drawPhrase, GESTURE_PLACES, gestureDrive, nextHands, retractShare } from './phrases'
+import { BodyReach } from './reach'
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
 
@@ -79,7 +81,7 @@ const MIN_JERK_PEAK_SLOPE = 1.875
  */
 const CORRECTION = { share: 0.4, landing: 0.72, primary: 0.8, onset: 0.65 } as const
 /**
- * A reach through a via pose (the hair tuck's, `GestureKeys.tuckVia`), in the reach's time T: a minimum-jerk segment
+ * A reach through a via pose (the hair tuck's, `BodyReach.tuckVia`), in the reach's time T: a minimum-jerk segment
  * to the via over `primary` T, and at `onset` T, while it still moves, a second one to the key, ending at T, that
  * carries the plan's velocity and acceleration (`release`). The hand does not stop at the via.
  */
@@ -330,7 +332,7 @@ class ArmTrack {
   /** Whether the arm's preparation goes only to its lean (`LEAN`), where it waits in state `lean`. */
   leaning = false
   readonly key = pose()
-  /** Where the hair tuck's reach passes between the rest arm and its key (`GestureKeys.tuckVia`). */
+  /** Where the hair tuck's reach passes between the rest arm and its key (`BodyReach.tuckVia`). */
   readonly tuckVia = pose()
   readonly segment: Segment = { from: pose(), velocity: pose(), acceleration: pose(), carried: false, to: pose(), start: 0, durations: pose().fill(1), order: pose() }
   readonly accents: StrokeAccent[] = []
@@ -785,7 +787,7 @@ class GesturePerformer {
   /** The phrases' own stream: places, themes, hands, floats and weight shifts, so the gesture stream keeps its order. */
   private phrases
   private dominant: BodySide = 'right'
-  private keys: GestureKeys | null = null
+  private keys: BodyReach | null = null
   private tick = -1
   /** `leaning`: the unit's hands have only leaned (`LEAN`); a unit that ends so takes no refractory. */
   private unit = { active: false, sides: [] as BodySide[], twoHand: false, drive: 0.5, start: 0, strokes: 0, retracting: false, bySpeech: false, leaning: false }
@@ -860,7 +862,7 @@ class GesturePerformer {
     if (context.tick === this.tick)
       return
     this.tick = context.tick
-    this.keys ??= new GestureKeys(this.traits, context.rest)
+    this.keys ??= new BodyReach(this.traits, context.rest)
     const { input } = context
     const now = context.time
     const voice = input.voice
@@ -1035,7 +1037,7 @@ class GesturePerformer {
       const track = this.tracks[side]
       this.begin(track, now)
       const seconds = (0.25 + 0.35 * travel) / gestureTempo(context.input.energy.level)
-      // The hair tuck's hand comes up in front of the chest on its way to the temple (`GestureKeys.tuckVia`).
+      // The hair tuck's hand comes up in front of the chest on its way to the temple (`BodyReach.tuckVia`).
       track.prepSeconds = this.tuckVia(track, request.form)
         ? track.through(track.tuckVia, track.key, now, seconds, this.tension, false)
         : track.move(track.key, now, seconds, this.tension)

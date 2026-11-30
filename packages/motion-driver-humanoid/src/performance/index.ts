@@ -10,9 +10,9 @@ import { ARM_START, BODY_CHANNELS, BODY_TICK, channelIndex, DEG, limitChannel, S
 import { BodyCollision, easeBackSwing } from './collision'
 import { BodyRigError } from './contracts'
 import { BodyGaze } from './gaze'
-import { GestureKeys } from './gesture-forms'
 import { followerInverse } from './gestures'
 import { BodyPosture } from './posture'
+import { BodyReach } from './reach'
 import { BodySkeleton } from './skeleton'
 import { NEUTRAL_K, PerformanceStack } from './stack'
 
@@ -27,14 +27,16 @@ export { BodyRigError } from './contracts'
 export type * from './contracts'
 export type { BodyEmotionSpec } from './emotions'
 export { BODY_EMOTIONS } from './emotions'
-export type { ArmPose, GestureFormSpec, SpeechGestureForm } from './gesture-forms'
-export { ARM_FORMS, GESTURE_FORMS, GestureKeys, writeArmFormHand } from './gesture-forms'
+export type { GestureFormSpec, SpeechGestureForm } from './gesture-forms'
+export { ARM_FORMS, GESTURE_FORMS, writeArmFormHand } from './gesture-forms'
 export type { GestureLayerOptions } from './gestures'
 export { createGestureLayers } from './gestures'
 export type { DigitCurl, HandShape, HandShapeSpec } from './hand-shapes'
 export { addHandShape, blendHand, HAND_SHAPES, writeHandShape } from './hand-shapes'
 export type { PerformanceLayerOptions } from './layers'
 export { createPerformanceLayers } from './layers'
+export type { ArmPose } from './reach'
+export { BodyReach } from './reach'
 export type { BodyTransform } from './skeleton'
 export { BodySkeleton, spineWeights } from './skeleton'
 export type { LayerOutput, MergedPerformancePlan, PerformanceContext, PerformanceLayer, PerformanceModulation, PerformancePlan } from './stack'
@@ -158,7 +160,7 @@ class BodyPerformer {
     const reached = () => {
       let found = forms.get(restKey)
       if (!found) {
-        const keys = new GestureKeys(traits, formRest)
+        const keys = new BodyReach(traits, formRest)
         const reaches = (form: BodyArmForm) => SIDES.every(side => keys.armForm(side, form, Float64Array.from(formRest.subarray(ARM_START[side], ARM_START[side] + 26))))
         // 4e act 8 requires head clearance: the tuck's own keys, clear of the proxies at the side of the head, are it.
         found = { clasp: reaches('clasp'), hairTouch: reaches('hair-sweep') }

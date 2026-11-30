@@ -6,10 +6,10 @@ import { createRandomStream } from '../random'
 import { replant } from './acts'
 import { armResponse } from './arms'
 import { ARM_START, BODY_CHANNELS, BODY_TICK, channelIndex, DEG } from './channels'
-import { GestureKeys } from './gesture-forms'
 import { BodySkeleton, createBodyPerformer } from './index'
 import { createPerformanceLayers } from './layers'
 import { chisaTraits, ellenTraits, fixtureRigs, quietInput } from './performance.test-fixtures'
+import { BodyReach } from './reach'
 
 const c = channelIndex
 const START = 1
@@ -345,7 +345,7 @@ describe('the act layer', () => {
     const traits = chisaTraits
     const D = 2.6
     const rest = createBodyPerformer({ traits, seed: 5 }).restChannels()
-    const keys = new GestureKeys(traits, rest)
+    const keys = new BodyReach(traits, rest)
     const skeleton = new BodySkeleton(traits)
     const arm = traits.arms.right
     const length = Math.hypot(arm.upperArm.x, arm.upperArm.y, arm.upperArm.z) + Math.hypot(arm.forearm.x, arm.forearm.y, arm.forearm.z)

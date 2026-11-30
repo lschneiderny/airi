@@ -1122,7 +1122,7 @@ rest, is the head clearance 4e's precondition asks for, so the conservative
 `headClearance` probe (a wrist outside a sphere round every head proxy) no
 longer gates it. On the ten test rigs every arm reaches both keys except
 Lucilla's and Sigrika's, so the other eight tuck. The reach to the touch passes
-a via pose (`GestureKeys.tuckVia`): the elbow and the forward flex lead while
+a via pose (`BodyReach.tuckVia`): the elbow and the forward flex lead while
 the upper arm stays low, so the hand comes up in front of the chest before it
 goes out to the temple, and the way home from the touch or the sweep goes back
 through it. At the via the hand is straight along the forearm, the fingers
