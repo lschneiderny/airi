@@ -10,7 +10,7 @@ import process from 'node:process'
 
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { accessSync, constants, existsSync, statSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
@@ -22,7 +22,7 @@ import { Motion3dUsageError, recordedKnobs, runRecipeLabels } from '@proj-airi/q
 
 import * as v from 'valibot'
 
-import { activeEvents, CLIP_LIMITS, clipCodec, clipTimes, composeClipFrame, findOnPath, heldLines, wrapHeader } from '../frames/clip'
+import { activeEvents, CLIP_LIMITS, clipCodec, clipTimes, composeClipFrame, findOnPath, heldLines, isExecutableFile, wrapHeader } from '../frames/clip'
 import { CLOSE_UP_SIZE, closeUpBone, closeUpCamera, closeUpFraming, FACING_WINDOW_SECONDS, facingSeries, focusPoint, parseCloseUp } from '../frames/close-up'
 import { eventLabel, frameAt, framesSummarySchema, selectWindows } from '../frames/frames'
 import { frameRigFromMMD } from '../frames/model'
@@ -109,16 +109,6 @@ export function parseClipArguments(args: readonly string[], cwd: string): ClipAr
   if (typeof closeUp === 'string')
     throw new ClipRefusal(closeUp)
   return { run, compare: values.has('compare') ? resolve(cwd, values.get('compare') ?? '') : null, model: resolve(cwd, values.get('model') ?? ''), out, selection, views, hz, pose, closeUp }
-}
-
-function isExecutableFile(path: string): boolean {
-  try {
-    accessSync(path, constants.X_OK)
-    return statSync(path).isFile()
-  }
-  catch {
-    return false
-  }
 }
 
 interface ClipRun {

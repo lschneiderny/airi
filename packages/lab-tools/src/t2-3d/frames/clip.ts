@@ -1,6 +1,7 @@
 import type { MotionTraceEvent } from '@proj-airi/motion-driver-humanoid/motion-trace'
 import type { RunRecipeLabel } from '@proj-airi/qa-tools/t2-3d/runner/recipe'
 
+import { accessSync, constants, statSync } from 'node:fs'
 import { delimiter, extname, join } from 'node:path'
 
 import { ENERGY_MARKER, MOOD_MARKER } from '@proj-airi/qa-tools/t2-3d/runner/cues'
@@ -30,6 +31,17 @@ export function findOnPath(binary: string, path: string | undefined, isFile: (ca
       return candidate
   }
   return null
+}
+
+/** Whether `path` is a file this process may execute. */
+export function isExecutableFile(path: string): boolean {
+  try {
+    accessSync(path, constants.X_OK)
+    return statSync(path).isFile()
+  }
+  catch {
+    return false
+  }
 }
 
 /** Motion times drawn at `hz` from `from` to `to` inclusive; the clip plays them at `hz` frames per second, so in real time. */
