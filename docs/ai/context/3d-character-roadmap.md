@@ -89,6 +89,10 @@ Outside the milestone order, the [body model ADR](../adr/2026-11-25-body-model.m
 
 Later readers of the model wait for their milestones: the VRM adapter (M5) fills the same `BodyMeshSource`, and props and terrain contact (M4) read the hard volumes as her surface. A head fitted to the mesh, with a skull, a jaw and a face, is a reader of its own: one sphere on the head lost the hair tuck on 8 rigs. The [body model plan](../../../.omo/plans/body-model.md) lists them.
 
+## Motion against human data (2026-11-30)
+
+Outside the milestone order, the [motion against human data ADR](../adr/2026-11-30-motion-against-human-data.md) reads MMD runs and human clips as the same body channels. `lab:motion3d realism` ranks a run against held-out human takes of its class and names the features that differ; it reports and never gates. `lab:motion3d gesture-model` trains a co-speech gesture generator on ZeroEGGS and stays in the lab. `lab:motion3d vmd` exports a run for review in MMD tools. Open: the first generator reads farther from human talk than the performer, through frame noise and drift, so a generator that predicts poses rather than per-frame changes is next. The performer's `speak` hands sit low and move without the elbow, and its idle stillness differs from people's.
+
 ## Open across milestones
 
 - Beat-matched dance playback (D4) is replaced: the [character mind ADR](../adr/2026-11-17-character-mind-direction.md) treats music as a stimulus that the mind answers with a groove episode, and the [character mind roadmap](character-mind-roadmap.md) tracks that step.
