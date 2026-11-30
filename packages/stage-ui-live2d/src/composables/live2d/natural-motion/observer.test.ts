@@ -38,16 +38,20 @@ const happyDose = moodEpisodeDose(angryDose.mood, happy40, defaultExpressionPerf
 const emotionTimeline: Timeline = {
   [20 * rate]: (motion, t) => {
     // `drop` is what the character mind's emotionGesture chooses for this episode id.
-    motion.impulse({ ...angry20, gesture: 'drop' }, t)
-    motion.addMood(angryDose.dose!, t)
-    motion.setHeldEmotion({ emotion: 'angry', strength: 0.9 }, t)
+    motion.impulse({ ...angry20, gesture: 'drop' })
+    motion.advance(t)
+    motion.addMood(angryDose.dose!)
+    motion.advance(t)
+    motion.advance(t, { heldEmotion: { emotion: 'angry', strength: 0.9 } })
   },
   [40 * rate]: (motion, t) => {
-    motion.impulse({ ...happy40, gesture: 'laugh' }, t)
-    motion.addMood(happyDose, t)
-    motion.setHeldEmotion({ emotion: 'happy', strength: 0.6 }, t)
+    motion.impulse({ ...happy40, gesture: 'laugh' })
+    motion.advance(t)
+    motion.addMood(happyDose)
+    motion.advance(t)
+    motion.advance(t, { heldEmotion: { emotion: 'happy', strength: 0.6 } })
   },
-  [50 * rate]: (motion, t) => motion.setHeldEmotion(null, t),
+  [50 * rate]: (motion, t) => motion.advance(t, { heldEmotion: null }),
 }
 
 /** Simulates the desk fixture at 120 Hz from frame 0 to `seconds` inclusive and hashes every frame. */
@@ -95,14 +99,14 @@ describe('natural motion observer', () => {
   it.each([1, 2, 3])('keeps interleaved null chat quantized hashes identical to idleHashes for seed %i', (seed) => {
     const timeline: Timeline = {}
     for (let second = 0; second <= 600; second++)
-      timeline[second * rate] = (motion, t) => motion.setChat(null, t)
+      timeline[second * rate] = (motion, t) => motion.advance(t, { chat: null })
     expect(run(seed, 600, timeline)).toBe(idleHashes[seed - 1])
   }, 30_000)
 
   it.each([1, 2, 3])('keeps interleaved null and centered placement quantized hashes identical to idleHashes for seed %i', (seed) => {
     const timeline: Timeline = {}
     for (let second = 0; second <= 600; second++)
-      timeline[second * rate] = (motion, t) => motion.setPlacement(second % 2 === 0 ? null : 0, t)
+      timeline[second * rate] = (motion, t) => motion.advance(t, { placement: second % 2 === 0 ? null : 0 })
     expect(run(seed, 600, timeline)).toBe(idleHashes[seed - 1])
   }, 30_000)
 
@@ -111,7 +115,7 @@ describe('natural motion observer', () => {
     const motion = new NaturalMotion({ seed: 1, home: 'desk' })
     motion.setObserver(observer)
     motion.advance(0)
-    motion.setPlacement(1, 1)
+    motion.advance(1, { placement: 1 })
     for (let frame = rate + 1; frame < 30 * rate; frame++)
       motion.advance(frame / rate)
     const placement = events.filter(event => event.kind === 'placement')
@@ -120,7 +124,7 @@ describe('natural motion observer', () => {
     expect(last.yawBias).toBeGreaterThanOrEqual(0.095)
     expect(last.yawBias).toBeLessThanOrEqual(0.105)
     expect(last.inward).toBeCloseTo(last.yawBias / 0.1, 12)
-    motion.setPlacement(null, 30)
+    motion.advance(30, { placement: null })
     motion.advance(30 + step)
     const disabled = events.filter(event => event.kind === 'placement' && event.yawBias === 0)
     expect(disabled).toEqual([{ kind: 'placement', at: 30, inward: 0, yawBias: 0 }])
@@ -172,7 +176,7 @@ describe('natural motion observer', () => {
 
   it.each([1, 2, 3])('reports the hold side the face shows for seed %i', (seed) => {
     // Held think raises one brow by 0.4: side 1 raises the left brow.
-    const { asymmetry, events } = browAsymmetry(seed, 1, 4, 6, (motion, t) => motion.setHeldEmotion({ emotion: 'think', strength: 1 }, t))
+    const { asymmetry, events } = browAsymmetry(seed, 1, 4, 6, (motion, t) => motion.advance(t, { heldEmotion: { emotion: 'think', strength: 1 } }))
     const hold = events.find(event => event.kind === 'hold')
 
     expect(hold?.kind === 'hold' && hold.side).toBe(Math.sign(asymmetry))
@@ -181,7 +185,7 @@ describe('natural motion observer', () => {
 
   it.each([1, 2, 3])('reports the impulse side the face shows for seed %i', (seed) => {
     // A question impulse raises one brow by 0.25 x intensity: a negative side raises the left brow.
-    const { asymmetry, events } = browAsymmetry(seed, 1, 1.3, 2, (motion, t) => motion.impulse({ id: 'question', emotion: 'question', nominal: 0.9, intensity: 0.9, band: 'clear', escalation: false }, t))
+    const { asymmetry, events } = browAsymmetry(seed, 1, 1.3, 2, motion => motion.impulse({ id: 'question', emotion: 'question', nominal: 0.9, intensity: 0.9, band: 'clear', escalation: false }))
     const impulse = events.find(event => event.kind === 'impulse')
 
     expect(impulse?.kind === 'impulse' && impulse.side).toBe(-Math.sign(asymmetry))
@@ -229,8 +233,8 @@ describe('natural motion observer', () => {
     expect(run(1, 60, emotionTimeline, { emotionTable: naturalEmotions })).toBe(emotionHashes[0])
     // Without recipes no emotion performs anything, so the timeline replays idle motion with only the mind's mood doses.
     const dosesOnly: Timeline = {
-      [20 * rate]: (motion, t) => motion.addMood(angryDose.dose!, t),
-      [40 * rate]: (motion, t) => motion.addMood(happyDose, t),
+      [20 * rate]: motion => motion.addMood(angryDose.dose!),
+      [40 * rate]: motion => motion.addMood(happyDose),
     }
     expect(run(1, 60, emotionTimeline, { emotionTable: empty, observer })).toBe(run(1, 60, dosesOnly))
     expect(events).toEqual([])

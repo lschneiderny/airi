@@ -74,11 +74,13 @@ it('keeps the composed headless pipeline within its deterministic work budget', 
       natural: ({ dt }) => {
         const seconds = ++frame * dt
         natural.setEmotionStrengths({})
-        natural.setVoice({ speaking: false, speechActiveOrRecent: false, level: 0 })
-        natural.setPerformance({ mode: 'idle', attention: 'camera', away: false }, 0.5, seconds)
-        natural.setCursor(null, seconds)
-        natural.setChat(null, seconds)
-        fixture.setInput({ frame: natural.advance(seconds), intent: natural.bodyIntent() })
+        const output = natural.advance(seconds, {
+          voice: { speaking: false, speechActiveOrRecent: false, level: 0 },
+          performance: { state: { mode: 'idle', attention: 'camera', away: false }, energy: 0.5 },
+          cursor: null,
+          chat: null,
+        })
+        fixture.setInput({ frame: output, intent: natural.bodyIntent() })
       },
     },
   })

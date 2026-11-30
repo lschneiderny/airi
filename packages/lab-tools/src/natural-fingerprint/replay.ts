@@ -34,13 +34,14 @@ export function replayTrack(track: Track, options: ReplayOptions = DEFAULT_REPLA
   const { fps } = track
   const motion = new NaturalMotion({ seed: options.seed })
   if (options.pep !== 0)
-    motion.setPep(options.pep, 0)
+    motion.advance(0, { pep: options.pep })
   let nextMood = 0
   const keepMood = (t: number) => {
     if (options.valence === null)
       return
     while (nextMood <= t) {
-      motion.setMood({ valence: options.valence, arousal: 0, tension: 0 }, nextMood)
+      motion.setMood({ valence: options.valence, arousal: 0, tension: 0 })
+      motion.advance(nextMood)
       nextMood += 1
     }
   }
@@ -52,14 +53,17 @@ export function replayTrack(track: Track, options: ReplayOptions = DEFAULT_REPLA
   const feedBeats = (t: number) => {
     if (beatSeconds === null)
       return
-    for (; nextBeat <= t; nextBeat += beatSeconds)
-      motion.beat(beatSeconds, nextBeat)
+    for (; nextBeat <= t; nextBeat += beatSeconds) {
+      motion.beat(beatSeconds)
+      motion.advance(nextBeat)
+    }
   }
   const keepSway = (t: number) => {
     if (!swayWanted)
       return
     swayWanted = false
-    motion.idle({ id: `sway-${swayOrders}`, kind: 'act', act: 'sway', seed: options.seed * 1000 + swayOrders, requested: true }, t)
+    motion.idle({ id: `sway-${swayOrders}`, kind: 'act', act: 'sway', seed: options.seed * 1000 + swayOrders, requested: true })
+    motion.advance(t)
     swayOrders++
   }
   const stopListening = motion.onIdleReports((reports) => {
@@ -69,7 +73,7 @@ export function replayTrack(track: Track, options: ReplayOptions = DEFAULT_REPLA
     }
   })
   if (beatSeconds !== null)
-    motion.setIdleDrive({ energy: 0, valence: 0, tension: 0, sleepiness: 0, solitude: 0, rate: 0 }, 0)
+    motion.advance(0, { idleDrive: { energy: 0, valence: 0, tension: 0, sleepiness: 0, solitude: 0, rate: 0 } })
 
   for (let i = 0; i * (1 / fps) < WARMUP_SECONDS; i++) {
     const t = i / fps
@@ -90,9 +94,10 @@ export function replayTrack(track: Track, options: ReplayOptions = DEFAULT_REPLA
     if (voiced)
       lastVoiced = i
     const talking = beatSeconds === null && i - lastVoiced <= recent
-    motion.setPerformance({ mode: talking ? 'talking' : 'idle', attention: 'camera', away: false }, options.energy, t)
-    motion.setVoice({ speaking: talking, speechActiveOrRecent: talking, level: talking ? track.voice.level[i] : 0 })
-    const frame = motion.advance(t)
+    const frame = motion.advance(t, {
+      performance: { state: { mode: talking ? 'talking' : 'idle', attention: 'camera', away: false }, energy: options.energy },
+      voice: { speaking: talking, speechActiveOrRecent: talking, level: talking ? track.voice.level[i] : 0 },
+    })
     channels.tilt.push(round(frame.pose.headZ * 30))
     channels.x.push(round(frame.pose.headX))
     channels.y.push(round(frame.pose.headY))

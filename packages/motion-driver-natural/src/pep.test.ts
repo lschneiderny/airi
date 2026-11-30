@@ -12,16 +12,16 @@ const talking = { ...idle, mode: 'talking' } as const
 function script(motion: NaturalMotion, time: number) {
   const speaking = (time >= 10 && time < 40) || (time >= 70 && time < 100)
   if (time === 0 || time === 10 || time === 40 || time === 70 || time === 100)
-    motion.setPerformance(speaking ? talking : idle, 0.5, time)
-  motion.setVoice({ speaking, speechActiveOrRecent: speaking, level: speaking && time % 0.31 < 0.12 ? 0.8 : 0 })
+    motion.advance(time, { performance: { state: speaking ? talking : idle, energy: 0.5 } })
+  motion.advance(time, { voice: { speaking, speechActiveOrRecent: speaking, level: speaking && time % 0.31 < 0.12 ? 0.8 : 0 } })
   if (time === 20)
-    motion.impulse({ id: 'happy', emotion: 'happy', nominal: 0.9, intensity: 0.9, band: 'strong', escalation: false, gesture: 'laugh' }, time)
+    motion.impulse({ id: 'happy', emotion: 'happy', nominal: 0.9, intensity: 0.9, band: 'strong', escalation: false, gesture: 'laugh' })
   if (time === 30)
-    motion.addMood({ id: 'dose', valence: 0.6, arousal: 0.3, tension: 0 }, time)
+    motion.addMood({ id: 'dose', valence: 0.6, arousal: 0.3, tension: 0 })
   if (time === 50)
-    motion.gesture('nod', 2, time)
+    motion.gesture('nod', 2)
   if (time === 80)
-    motion.impulse({ id: 'surprised', emotion: 'surprised', nominal: 0.8, intensity: 0.8, band: 'clear', escalation: false }, time)
+    motion.impulse({ id: 'surprised', emotion: 'surprised', nominal: 0.8, intensity: 0.8, band: 'clear', escalation: false })
 }
 
 function sd(values: number[]) {
@@ -32,12 +32,12 @@ function sd(values: number[]) {
 /** Runs 120 s of talking at 60 Hz and returns the frames. */
 function talk(pep: number) {
   const motion = new NaturalMotion({ seed: 41 })
-  motion.setPep(pep, 0)
-  motion.setPerformance(talking, 0.5, 0)
+  motion.advance(0, { pep })
+  motion.advance(0, { performance: { state: talking, energy: 0.5 } })
   const frames: NaturalMotionFrame[] = []
   for (let i = 0; i <= 120 * 60; i++) {
     const time = i / 60
-    motion.setVoice({ speaking: true, speechActiveOrRecent: true, level: time % 0.31 < 0.12 ? 0.8 : 0 })
+    motion.advance(Math.max(0, i - 1) / 60, { voice: { speaking: true, speechActiveOrRecent: true, level: time % 0.31 < 0.12 ? 0.8 : 0 } })
     frames.push(motion.advance(time))
   }
   return frames
@@ -45,8 +45,8 @@ function talk(pep: number) {
 
 function blinksPerMinute(pep: number) {
   const motion = new NaturalMotion({ seed: 7 })
-  motion.setPep(pep, 0)
-  motion.setPerformance(idle, 0.5, 0)
+  motion.advance(0, { pep })
+  motion.advance(0, { performance: { state: idle, energy: 0.5 } })
   let blinks = 0
   let previous = 1
   for (let i = 0; i <= 600 * 120; i++) {
@@ -67,7 +67,7 @@ describe('natural pep', () => {
       script(control, time)
       script(pep0, time)
       if (i % 600 === 0)
-        pep0.setPep(0, time)
+        pep0.advance(time, { pep: 0 })
       expect(pep0.advance(time)).toStrictEqual(control.advance(time))
       expect(pep0.bodyIntent()).toStrictEqual(control.bodyIntent())
     }
@@ -100,7 +100,7 @@ describe('natural pep', () => {
 
   it('keeps the posture plus seven head terms equal to the reported head at grid endpoints', () => {
     const motion = new NaturalMotion({ seed: 41 })
-    motion.setPep(1, 0)
+    motion.advance(0, { pep: 1 })
     let error = 0
     let swayed = 0
     for (let i = 0; i <= 110 * 120; i++) {
@@ -125,13 +125,13 @@ describe('natural pep', () => {
   it('carries the closed-eye smile in the idle lid factor, for a renderer whose blinks are switched off', () => {
     const lowest = (pep: number) => {
       const motion = new NaturalMotion({ seed: 7 })
-      motion.setPep(pep, 0)
-      motion.setPerformance(idle, 0.5, 0)
+      motion.advance(0, { pep })
+      motion.advance(0, { performance: { state: idle, energy: 0.5 } })
       let min = 1
       for (let i = 0; i <= 120 * 60; i++) {
         const time = i / 60
         if (time % 20 === 0)
-          motion.addMood({ id: `dose-${time}`, valence: 0.6, arousal: 0.3, tension: 0 }, time)
+          motion.addMood({ id: `dose-${time}`, valence: 0.6, arousal: 0.3, tension: 0 })
         motion.advance(time)
         min = Math.min(min, motion.idleLidFactor)
       }

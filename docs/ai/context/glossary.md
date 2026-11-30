@@ -419,9 +419,9 @@ The setting that chooses which motion system moves a model. Live2D has Natural, 
 
 ### Natural
 
-The procedural motion driver for Live2D and MMD characters. `NaturalMotion` owns autonomous posture, gaze, body, face, blink, breath, idle activities, and touch responses without model or renderer state, and each host adapts its output to parameters or bones. On MMD, Natural's output is intent that the body performer turns into a whole-body pose.
+The procedural motion driver for Live2D and MMD characters. `NaturalMotion` owns autonomous posture, gaze, body, face, blink, breath, idle activities, and touch responses without model or renderer state, and each host adapts its output to parameters or bones. It is its host's one inbox: the host hands it one frame input per frame and queues orders (an episode, a poke, an idle order) without a time, and Natural applies them at its next `advance` in one fixed order, dropping stale orders while it does not drive the model. On MMD, Natural's output is intent that the body performer turns into a whole-body pose.
 
-**Code:** `packages/motion-driver-natural/src/natural-motion.ts` `NaturalMotion`; driver choices `packages/stage-ui-live2d/src/composables/live2d/live2d.ts` `Live2DMotionDriver` and `packages/stage-ui-mmd/src/stores/mmd.ts` `MMDMotionDriver`.
+**Code:** `packages/motion-driver-natural/src/natural-motion.ts` `NaturalMotion`, `NaturalFrameInput`; driver choices `packages/stage-ui-live2d/src/composables/live2d/live2d.ts` `Live2DMotionDriver` and `packages/stage-ui-mmd/src/stores/mmd.ts` `MMDMotionDriver`.
 **Not to be confused with:** Universal and MAGIC (Live2D only) and classic (MMD only), the other motion drivers.
 **Avoid:** "natural motion v2", "procedural mode".
 
@@ -460,7 +460,7 @@ The link of a Live2D [stage item](#stage-item) that mirrors her (`link: 'paramet
 
 A character's baseline amount of extra motion under Natural, a number in [0, 1]. 0 is calm Natural and leaves every frame unchanged. From 0 to 0.25 pep turns her posture shifts into attention shifts: rarer head moves that follow a wide, held fixation of the eyes, and a head that stays while her attention does. Pep also scales a whole-upper-body sway (the torso leans, the head tilts after it and dips on each swing, with swings started by speech onsets while she talks), faster and more frequent blinks, and a closed-eye smile while her mood valence is positive. The controller eases a new pep over 1 s, and the performance mode, the user energy setting, the mood, held emotions and idle acts still scale the sway, which also steps back under gestures and acts.
 
-**Code:** `packages/motion-driver-natural/src/natural-motion.ts` `NaturalMotion` `setPep`; `packages/motion-driver-natural/src/gaze.ts` `NaturalAttentionShifts`; `packages/motion-driver-natural/src/posture.ts` `NaturalPostureLayers` `aimShare`; `packages/motion-driver-natural/src/sway.ts` `NaturalSwayLayer`; `packages/motion-driver-natural/src/smile-closure.ts` `NaturalSmileClosure`.
+**Code:** `packages/motion-driver-natural/src/natural-motion.ts` `NaturalFrameInput` `pep`; `packages/motion-driver-natural/src/gaze.ts` `NaturalAttentionShifts`; `packages/motion-driver-natural/src/posture.ts` `NaturalPostureLayers` `aimShare`; `packages/motion-driver-natural/src/sway.ts` `NaturalSwayLayer`; `packages/motion-driver-natural/src/smile-closure.ts` `NaturalSmileClosure`.
 **Not to be confused with:** the mood axis `energy` of the character state; `NaturalPerformanceEnergy` and the user energy setting, which scale all of Natural's motion per performance mode (see Energy); the idle liveliness scorer in `packages/stage-ui-live2d/src/composables/live2d/natural-motion/liveliness.ts`, which measures motion for a QA gate; and the `sway` idle act of the [groove](#groove).
 **Avoid:** "liveliness" and "energy" for pep.
 

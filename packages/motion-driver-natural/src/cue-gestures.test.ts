@@ -28,11 +28,12 @@ function capture(kind: CueGestureKind, count: number, seconds: number, placement
     const idle = new NaturalMotion({ seed: 41 })
     for (const controller of [motion, idle]) {
       controller.setPerformanceSettings({ ...defaults, heldEmotions: false })
-      controller.setPlacement(placement, 0)
+      controller.advance(0, { placement })
       controller.advance(2)
     }
     const before = motion.advance(2)
-    motion.gesture(kind, count, 2)
+    motion.gesture(kind, count)
+    motion.advance(2)
     expect(motion.advance(2)).toEqual(before)
     return Array.from({ length: Math.round(seconds / dt) + 1 }, (_, i) => {
       // Requests start at the next grid step (2 + dt), not at the call timestamp.
@@ -219,7 +220,8 @@ describe('cue gesture arbitration', () => {
     const idle = new NaturalMotion({ seed: 41 })
     const cue = layer()
     cue.cues.trigger('nod', 2, dt)
-    motion.gesture('nod', 2, 0)
+    motion.gesture('nod', 2)
+    motion.advance(0)
     idle.advance(0)
     for (let i = 1; i <= 100; i++) {
       const time = i * dt
@@ -238,12 +240,15 @@ describe('cue gesture arbitration', () => {
     try {
       const motion = new NaturalMotion({ seed: 41 })
       motion.setPerformanceSettings({ ...defaults, heldEmotions: true })
-      motion.gesture('nod', 2, 0)
+      motion.gesture('nod', 2)
+      motion.advance(0)
       motion.advance(0.1)
-      motion.impulse({ id: 'cue-active', emotion: 'happy', band: 'strong', nominal: 1, intensity: 1, escalation: false, gesture: 'laugh' }, 0.1)
+      motion.impulse({ id: 'cue-active', emotion: 'happy', band: 'strong', nominal: 1, intensity: 1, escalation: false, gesture: 'laugh' })
+      motion.advance(0.1)
       motion.advance(0.2)
       expect(recipe).not.toHaveBeenCalled()
-      motion.impulse({ id: 'cue-ended', emotion: 'happy', band: 'strong', nominal: 1, intensity: 1, escalation: false, gesture: 'laugh' }, 1)
+      motion.impulse({ id: 'cue-ended', emotion: 'happy', band: 'strong', nominal: 1, intensity: 1, escalation: false, gesture: 'laugh' })
+      motion.advance(1)
       motion.advance(1.1)
       expect(recipe).toHaveBeenCalledOnce()
     }
@@ -256,11 +261,13 @@ describe('cue gesture arbitration', () => {
     for (const seed of [1, 7, 41]) {
       const motion = new NaturalMotion({ seed })
       motion.setPerformanceSettings({ ...defaults, heldEmotions: true })
-      motion.setPet({ x: 1, y: -1 }, 0)
-      motion.setHeldEmotion({ emotion: 'angry', strength: 1 }, 0)
-      motion.impulse({ id: 'strong', emotion: 'angry', nominal: 1, intensity: 1, band: 'strong', escalation: false, gesture: seed === 7 ? 'drop' : 'shake' }, 0)
+      motion.advance(0, { pet: { x: 1, y: -1 } })
+      motion.advance(0, { heldEmotion: { emotion: 'angry', strength: 1 } })
+      motion.impulse({ id: 'strong', emotion: 'angry', nominal: 1, intensity: 1, band: 'strong', escalation: false, gesture: seed === 7 ? 'drop' : 'shake' })
+      motion.advance(0)
       motion.advance(0.1)
-      motion.gesture(kind, 3, 0.1)
+      motion.gesture(kind, 3)
+      motion.advance(0.1)
       for (let i = 12; i <= 5 * 120; i++) {
         const frame = motion.advance(i * dt)
         for (const axis of axes) {

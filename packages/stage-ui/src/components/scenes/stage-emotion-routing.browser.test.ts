@@ -823,7 +823,8 @@ describe('per-signal character profiles at the Natural consumer', () => {
     expect(pending).toHaveLength(1)
 
     for (const episode of pending)
-      motion.impulse(episode, 0)
+      motion.impulse(episode)
+    motion.advance(0)
     // Two 120 Hz grid steps, so Natural consumes the queued impulse.
     motion.advance(2 / 120)
 

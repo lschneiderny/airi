@@ -62,8 +62,8 @@ describe('natural placement controller', () => {
   it.each([-1, 1])('biases only head yaw inward during a seeded 120 s run with placement %s', (inward) => {
     const motion = new NaturalMotion({ seed: 41, home: 'desk' })
     const reference = new NaturalMotion({ seed: 41, home: 'desk' })
-    motion.setPlacement(inward, 0)
-    reference.setPlacement(null, 0)
+    motion.advance(0, { placement: inward })
+    reference.advance(0, { placement: null })
     let sum = 0
     let count = 0
     for (let frame = 1; frame <= 120 / dt; frame++) {
@@ -96,14 +96,15 @@ describe('natural placement controller', () => {
     const mind = createRandomStream(41)
     const orders: CursorOrder[] = []
     motion.onCursorReports(reports => orders.push(...reports.map(report => ({ requestId: report.requestId, episode: drawCursorEpisode(report.band, mind) }))))
-    motion.setPlacement(1, 0)
+    motion.advance(0, { placement: 1 })
     let engaged = 0
     let count = 0
     for (let frame = 1; frame <= 120 / dt; frame++) {
       const at = frame * dt
-      motion.setCursor({ x: 1.5 + Math.cos(Math.PI * at), y: Math.sin(Math.PI * at) }, at - dt)
+      motion.advance(at - dt, { cursor: { x: 1.5 + Math.cos(Math.PI * at), y: Math.sin(Math.PI * at) } })
       for (const order of orders.splice(0))
-        motion.cursorEpisode(order, at - dt)
+        motion.cursorEpisode(order)
+      motion.advance(at - dt)
       motion.advance(at)
       if (at < 10)
         continue
@@ -119,10 +120,10 @@ describe('natural placement controller', () => {
   it('disables placement on the very next grid step without an easing tail', () => {
     const inward = vi.spyOn(NaturalGazeLayer.prototype, 'setInward')
     const motion = new NaturalMotion({ seed: 41, home: 'desk' })
-    motion.setPlacement(1, 0)
+    motion.advance(0, { placement: 1 })
     motion.advance(30)
     expect(motion.placementYawBias).toBeGreaterThan(0.099)
-    motion.setPlacement(null, 30)
+    motion.advance(30, { placement: null })
     motion.advance(30 + dt)
     expect(motion.placementYawBias).toBe(0)
     expect(inward).toHaveBeenLastCalledWith(0)
@@ -136,18 +137,19 @@ describe('natural placement controller', () => {
   it('activates the screen point only for watching or screen attention and uses it for screen changes', () => {
     const motion = new NaturalMotion({ seed: 41, home: 'desk' })
     const state = { mode: 'idle', attention: 'camera', away: false } as const
-    motion.setPlacement(1, 0)
-    motion.setPerformance(state, 0.5, 0)
+    motion.advance(0, { placement: 1 })
+    motion.advance(0, { performance: { state, energy: 0.5 } })
     motion.advance(30)
     expect(motion).toHaveProperty('gaze.screenPointActive', false)
-    motion.setPerformance({ ...state, mode: 'watching' }, 0.5, 30)
+    motion.advance(30, { performance: { state: { ...state, mode: 'watching' }, energy: 0.5 } })
     motion.advance(30 + dt)
     expect(motion).toHaveProperty('gaze.screenPointActive', true)
-    motion.setPerformance({ ...state, mode: 'talking', attention: 'screen' }, 0.5, 30 + dt)
+    motion.advance(30 + dt, { performance: { state: { ...state, mode: 'talking', attention: 'screen' }, energy: 0.5 } })
     motion.advance(30 + 2 * dt)
     expect(motion).toHaveProperty('gaze.screenPointActive', true)
-    motion.setPerformance({ ...state, mode: 'listening' }, 0.5, 30 + 2 * dt)
-    motion.react('screen-change', 30 + 2 * dt)
+    motion.advance(30 + 2 * dt, { performance: { state: { ...state, mode: 'listening' }, energy: 0.5 } })
+    motion.react('screen-change')
+    motion.advance(30 + 2 * dt)
     const frame = motion.advance(30.2)
     expect(motion).toHaveProperty('gaze.screenPointActive', false)
     expect(frame.fixation.x).toBeCloseTo(0.3, 5)

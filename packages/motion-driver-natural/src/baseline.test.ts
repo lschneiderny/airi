@@ -32,7 +32,7 @@ const target: FaceBaseline = { mouthForm: 0.2, eyeOpen: 0.1, blinkRateOffset: 0.
 describe('external face baseline', () => {
   it.each([
     ['idle', (_: NaturalMotion) => {}],
-    ['a held sad emotion', (motion: NaturalMotion) => motion.setHeldEmotion({ emotion: 'sad', strength: 1 }, 0)],
+    ['a held sad emotion', (motion: NaturalMotion) => motion.advance(0, { heldEmotion: { emotion: 'sad', strength: 1 } })],
   ])('keeps 600 seeded steps deep-equal to no baseline when the baseline is zero during %s', (_, setup) => {
     const untouched = new NaturalMotion({ seed })
     const zero = new NaturalMotion({ seed })
@@ -67,7 +67,7 @@ describe('external face baseline', () => {
     const shifted = new NaturalMotion({ seed })
     for (const motion of [neutral, shifted]) {
       motion.setPerformanceSettings({ ...defaults, heldEmotions: true })
-      motion.setHeldEmotion({ emotion: 'sad', strength: 1 }, 0)
+      motion.advance(0, { heldEmotion: { emotion: 'sad', strength: 1 } })
     }
     shifted.setFaceBaseline({ ...neutralFaceBaseline(), blinkRateOffset: 0.25 })
     run(neutral, 0, 120 * 120)
@@ -83,7 +83,7 @@ describe('external face baseline', () => {
     const shifted = new NaturalMotion({ seed })
     for (const motion of [neutral, shifted]) {
       motion.setPerformanceSettings({ ...defaults, heldEmotions })
-      motion.setHeldEmotion({ emotion: 'sad', strength: 1 }, 0)
+      motion.advance(0, { heldEmotion: { emotion: 'sad', strength: 1 } })
     }
     shifted.setFaceBaseline({ ...neutralFaceBaseline(), blinkRateOffset: -0.25 })
     run(neutral, 0, 120 * 120)

@@ -12,7 +12,7 @@ const neutralDrive: NaturalIdleDrive = { energy: 0, valence: 0, tension: 0, slee
 
 function controller(seed = 41) {
   const motion = new NaturalMotion({ seed })
-  motion.setPerformance(idleState, 0.5, 0)
+  motion.advance(0, { performance: { state: idleState, energy: 0.5 } })
   return motion
 }
 
@@ -107,10 +107,11 @@ describe('review state', () => {
 
   it('names the act in progress and the glance it asked for', () => {
     const motion = controller()
-    motion.setIdleDrive(neutralDrive, 0)
+    motion.advance(0, { idleDrive: neutralDrive })
     run(motion, 0, 2)
     expect(motion.reviewState().act).toBeNull()
-    motion.idle({ id: 'check-in', kind: 'act', act: 'check-in', seed: 1, requested: true }, 2)
+    motion.idle({ id: 'check-in', kind: 'act', act: 'check-in', seed: 1, requested: true })
+    motion.advance(2)
     run(motion, 2, 3)
     const state = motion.reviewState()
     expect(state.act).toBe('check-in')
