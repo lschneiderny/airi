@@ -1,7 +1,6 @@
 import type { NaturalAttentionEvent, NaturalMotionEvent } from '@proj-airi/motion-driver-natural/natural-motion'
 import type { PerformanceState } from '@proj-airi/stage-shared/performance-state'
 
-import { initialMindMoodState, moodEpisodeDose } from '@proj-airi/character-mind'
 import { NaturalBreathLayer } from '@proj-airi/motion-driver-natural/breath'
 import { lostTau, mapCursor, releaseAt } from '@proj-airi/motion-driver-natural/cursor-attention'
 import { answerCursorReports } from '@proj-airi/motion-driver-natural/cursor-report-answers'
@@ -12,12 +11,10 @@ import { NaturalMotion } from '@proj-airi/motion-driver-natural/natural-motion'
 import { NaturalPostureLayers } from '@proj-airi/motion-driver-natural/posture'
 import { withPostureShiftsHeld } from '@proj-airi/motion-driver-natural/posture-shift-hold'
 import { NaturalSpeechEmphasis } from '@proj-airi/motion-driver-natural/speech-emphasis'
-import { defaultExpressionPerformanceSettings } from '@proj-airi/stage-shared/expression-performance'
+import { defaultExpressionPerformanceSettings, Emotion } from '@proj-airi/stage-shared/expression-performance'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as random from '@proj-airi/motion-driver-natural/random'
-
-import { Emotion } from '../../constants/emotions'
 
 const idle: PerformanceState = { mode: 'idle', attention: 'camera', away: false }
 
@@ -63,11 +60,12 @@ it.each([
     expect(bodyPeak).toBe(0)
 })
 
+// Each dose is the character mind's `moodEpisodeDose` of the episode from its initial mood.
 it.each([
-  { band: 'slight', intensity: 0.25 },
-  { band: 'clear', intensity: 0.6 },
-  { band: 'strong', intensity: 0.9 },
-] as const)('isolates $band recruitment from mood posture modulation', ({ band, intensity }) => {
+  { band: 'slight', intensity: 0.25, mood: { valence: 0.02625, arousal: 0.01875, tension: -0.0075 } },
+  { band: 'clear', intensity: 0.6, mood: { valence: 0.105, arousal: 0.075, tension: -0.03 } },
+  { band: 'strong', intensity: 0.9, mood: { valence: 0.252, arousal: 0.18, tension: -0.072 } },
+] as const)('isolates $band recruitment from mood posture modulation', ({ band, intensity, mood }) => {
   const episode = { id: band, emotion: Emotion.Happy, nominal: intensity, intensity, band, escalation: false } as const
   const motion = new NaturalMotion({ seed: 41 })
   const matched = new NaturalMotion({ seed: 41 })
@@ -81,11 +79,11 @@ it.each([
   matched.setPerformanceSettings(withoutRecruitment)
   rest.setPerformanceSettings({ ...withoutRecruitment, mood: false })
   // The mind's mood dose travels beside the episode; `rest` has mood off and ignores it.
-  const { dose } = moodEpisodeDose(initialMindMoodState, episode, defaultExpressionPerformanceSettings, false, 0)
+  const dose = { id: `${band}@0`, ...mood }
   for (const instance of [motion, matched, rest]) {
     instance.advance(0)
     instance.impulse(episode, 0)
-    instance.addMood(dose!, 0)
+    instance.addMood(dose, 0)
   }
   let moodHeadPeak = 0
   let headPulsePeak = 0
