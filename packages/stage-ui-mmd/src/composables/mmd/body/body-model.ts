@@ -241,7 +241,7 @@ function canonicalBone(bone: BodyBone, canonical: BodyMeshSource['canonical']): 
  */
 function mmdBodyVolumeColliders(volumes: readonly BodyCollider[], source: BodyMeshSource, mesh: Pick<MMDBodyModelMesh, 'bindMatrix' | 'skeleton'>): MMDTouchCollider[] {
   const rotation = new Quaternion()
-  // One collider a volume, so a scale per volume (`BodyCollision.fit`) finds its collider by index. A canonical bone is
+  // One collider a volume, so a scale per volume (`MMDBodyPerformer.colliderFit`) finds its collider by index. A canonical bone is
   // a bone of the skeleton the source was read from, so it has a bind inverse.
   return volumes.map((volume, index) => {
     const boneIndex = volumeBone(volume, source.canonical)
