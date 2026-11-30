@@ -73,6 +73,7 @@ async function dispatch(command: string | undefined, args: string[], context: Mo
     case 'frames': return (await import('../src/t2-3d/cli/frames')).framesMotion3d(args, context)
     case 'clip': return (await import('../src/t2-3d/cli/clip')).clipMotion3d(args, context)
     case 'vmd': return (await import('../src/t2-3d/cli/vmd')).vmdMotion3d(args, context)
+    case 'review': return (await import('../src/t2-3d/cli/review')).reviewMotion3d(args, context)
     case 'hands': return (await import('../src/t2-3d/cli/hands')).handsMotion3d(args, context)
     case 'fingers': return (await import('../src/t2-3d/cli/fingers')).fingersMotion3d(args, context)
     case 'inject': return (await import('../src/t2-3d/cli/inject')).injectMotion3d(args, context)
@@ -80,7 +81,7 @@ async function dispatch(command: string | undefined, args: string[], context: Mo
     case 'realism': return (await import('../src/t2-3d/cli/realism')).realismMotion3d(args, context)
     case 'gesture-model': return (await import('../src/t2-3d/cli/gesture-model')).gestureModelMotion3d(args, context)
     default:
-      console.error('Usage: lab:motion3d <gate|reference|report <topic>|verdicts|frames|clip|vmd|hands|fingers|inject|matrix|realism|gesture-model> [arguments] [--json <verdict file>]\nRuns, diffs, and affected checks are qa:motion3d commands.')
+      console.error('Usage: lab:motion3d <gate|reference|report <topic>|verdicts|frames|clip|vmd|review|hands|fingers|inject|matrix|realism|gesture-model> [arguments] [--json <verdict file>]\nRuns, diffs, and affected checks are qa:motion3d commands.')
       return 2
   }
 }

@@ -13,6 +13,7 @@ Every root `lab:*` script runs its entry directly with `node --import tsx`, from
 | `pnpm lab:motion3d gate <run dir>...` | Judge runs against `mmd-motion-quality`. See [Gate](#gate). |
 | `pnpm lab:motion3d report <topic> <run dir>...` | Run one criterion report. See [Criterion reports](#criterion-reports-embodied-performance). |
 | `pnpm lab:motion3d realism <run dir>...` | Read runs against human motion of their class, in features any rig shares. See [Realism against human motion](#realism-against-human-motion). |
+| `pnpm lab:motion3d review <render\|serve> ...` | Render a base run and a tip run as a blind pair with the model's real look, then judge pairs on a local page. See [Motion review](#motion-review). |
 | `pnpm lab:motion3d fingers <run dir>...` | Read how a run's fingers move beside the ZeroEGGS glove capture. See [Fingers against human hands](#fingers-against-human-hands). |
 | `pnpm lab:motion3d gesture-model <export\|generate> ...` | Build the dataset for a learned co-speech gesture generator, and read a trained one against human talk. See [Gesture model](#gesture-model). |
 | `pnpm lab:model prompt [--locale en] [--card <file>] [--full <fixture.json>] [--exposed-actions <label:kind,...>] [--json]` | Print the application's system prompt; JSON mode includes the prompt and contract hashes and contract version. `--full` adds the tail segments of a fixture file. `--exposed-actions` adds the `actions` segment for the listed clips (see below). |
@@ -522,6 +523,21 @@ The gate's bands judge one metric at a time against bounds. `realism` instead re
 - **The reading.** For each run, and for the runs pooled when several are given, it prints and writes `realism.json` and `realism.txt`: each group's Fréchet distance between the run's windows and the human fit, the share of held-out human takes the run is farther out than, the ratio to the median human take, and the share of the run's windows farther than 95 % of held-out human windows; each feature's run mean, its z against the human fit, and the share of windows outside the human P5 to P95; and each group's five farthest windows with the features that push them out. The class comes from the run's scenario class (`talk`, `idle`, `walk`); pass `--class` for others.
 
 Read `manner` first: a run farther than most held-out human takes in `manner` moves in a way people do not, whatever its style. Read `amount` as a style difference unless the character is meant to move like the reference performers; ZeroEGGS is one actor on a stage, larger than a desk companion. Each held-out take is about 2 minutes, so compare runs of 60 s or more. The ZeroEGGS and LAFAN1 data are CC BY-NC-ND and the Geno retargets non-commercial; this fork is not commercial.
+
+### Motion review
+
+```bash
+pnpm lab:motion3d review render --base <run> --tip <run> --model <pmx> --subject <what changed> [--window <from>:<to>] [--out <directory>]
+pnpm lab:motion3d review serve [<pair, motion-review or QA store directory>...] [--judge <label>] [--port <n>]
+```
+
+The owner judges how motion feels from these pairs, later and blind; nothing waits for a verdict, and verdicts inform tuning, never landing.
+
+`render` takes two headless runs of one scenario and seed on one rig, usually the same scenario at a change's base and at its tip. It exports each run as a VMD with `vmd`, renders each in a background Blender with the MMD Tools extension (the model's materials and its rigid-body hair and cloth, which `clip` does not draw), and encodes `base.mp4` and `tip.mp4` with a system `ffmpeg`. It writes them, the VMDs and `pair.json` (`airi.motion-review-pair/v1`: subject, scenario, seed, rig, window, both commits and each run's `realism` reading) to `--out`, by default `.temp/qa/motion-review/<pair id>`, which is in the QA store when `pnpm qa:setup store` linked it. `--window` is in motion seconds; by default the clips show 20 s from the later of the two runs' scored starts. `--subject` says what the change is meant to do, in words that do not say which side has it. Camera, light and physics settings are the same for both sides, so an unchanged motion renders identical clips. A 20 s pair takes about 7 minutes; the two sides render in parallel. It refuses (exit 2) when `blender` or `ffmpeg` is not on PATH, the runs differ in scenario, seed or rig, or `--out` already holds a pair, and exits 1 when a render or another step fails.
+
+Requirements: Blender with the MMD Tools extension installed for that Blender version (Edit > Preferences > Get Extensions); the render says so when it is missing. Blender runs with `--gpu-backend opengl`, because EEVEE on the Vulkan backend crashes while compiling shaders on the Linux machine this was built on. `ffmpeg` needs libopenh264, as for `clip`.
+
+`serve` finds every pair under its roots, by default `AIRI_QA_STORE` (every machine's and checkout's `motion-review` directory) or else `.temp/qa/motion-review`, and serves the unjudged ones on a loopback page. Each pair shows the subject, the base and tip clips on random sides, and a transport: Space plays, `,` and `.` step a frame, `[` and `]` change speed, I and O loop a span, C clears the loop. Pick a verdict (1 left moves better, 2 right, 3 no difference, 4 both look wrong), tag where you looked, add a note (N), and save (Enter) or skip (S). Each verdict is appended to the pair's own `judgments.jsonl` (`airi.motion-review-judgment/v1`, with the side shown on the left and the outcome as `tip-better`, `base-better`, `same` or `both-wrong`) before the page reveals which side was which, with each side's commit and realism reading. A pair with a verdict is not served again. The server accepts writes only from its own page.
 
 ### Fingers against human hands
 
