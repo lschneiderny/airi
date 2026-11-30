@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { createRandomStream } from '../random'
 import { BODY_CHANNELS, BODY_TICK, channelIndex, DEG, JOINT_LIMITS } from './channels'
 import { BodyCollision, KEY_HEADROOM, proxyColliders } from './collision'
-import { createBodyPerformer } from './index'
+import { createBodyPerformer, createPerformanceLayers } from './index'
 import { channelTrace, chisaTraits, fixtureRigs, idleInput, quietInput } from './performance.test-fixtures'
 import { BodySkeleton } from './skeleton'
 
@@ -101,6 +101,19 @@ describe('performer invariants', () => {
     expect(hairTouch({ ...rig }, 1)).toBe(false)
     // One traits object: the second seed must not reuse the first seed's answer.
     expect([hairTouch(rig, 1), hairTouch(rig, 3)]).toEqual([false, true])
+  })
+
+  it('moves a performer as it would alone, whatever an earlier performer on the same rig solved', () => {
+    // The thinking hand's search reads the arm's clavicles, so an angry stance before it changes the key it finds.
+    const held = (emotion: 'angry' | 'think') => (time: number): BodyPerformanceInput => ({ ...idleInput(time), held: { emotion, strength: 1, level: 1, side: 1 } })
+    const performer = (rig: typeof chisaTraits) => createBodyPerformer({ traits: rig, seed: 1, layers: createPerformanceLayers({ traits: rig, seed: 1 }) })
+    const alone = channelTrace(performer({ ...chisaTraits }), 6, held('think'))
+    const rig = { ...chisaTraits }
+    const earlier = performer(rig)
+    channelTrace(earlier, 10, time => held(time < 4 ? 'angry' : 'think')(time))
+    expect(channelTrace(performer(rig), 6, held('think'))).toEqual(alone)
+    earlier.reset()
+    expect(channelTrace(earlier, 6, held('think'))).toEqual(alone)
   })
 
   it('counts no corrector fallback while the arms clear the proxies on their own', () => {

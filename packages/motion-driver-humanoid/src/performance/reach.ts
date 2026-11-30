@@ -1,6 +1,7 @@
 import type { Vec3 } from '../types'
 import type { ArmKey } from './arm-key'
 import type { BodySide } from './channels'
+import type { FittedBody } from './collision'
 import type { BodyArmForm, BodyRigTraits } from './contracts'
 import type { ReadyOffset, SpeechGestureForm } from './gesture-forms'
 
@@ -94,10 +95,13 @@ const HAND_ROLL_STEP = 10 * DEG
 const FINGERTIP_ROLL = 90 * DEG
 
 /**
- * Per-rig gesture keys (architecture 4a, 6.3). A key is solved by two-bone IK into the 3f arm angles. When the pose
- * or its sampled angle path penetrates the proxies, the hand moves outward in 0.02 A steps, at most eight. A key that
- * stays unreachable, outside the joint limits or inside the proxies is refused. Measured against the
- * rest trunk.
+ * A rig's reach, fitted to its rest pose: the colliders fitted once (`body`), and the arm keys every layer that moves
+ * an arm solves against them (architecture 4a, 6.3). A key is solved by two-bone IK into the 3f arm angles. When the
+ * pose or its sampled angle path penetrates the proxies, the hand moves outward in 0.02 A steps, at most eight. A key
+ * that stays unreachable, outside the joint limits or inside the proxies is refused. Measured against the rest trunk.
+ * The fit and `reaches` depend only on the traits and the rest, so one instance serves every performer on them
+ * (`bodyReach`). The solved and refused keys it keeps also depend on the poses callers pass, so a layer solves through
+ * its own `fork`.
  */
 export class BodyReach {
   private readonly skeleton: BodySkeleton
@@ -120,10 +124,17 @@ export class BodyReach {
   private readonly tucked = new Map<`${BodySide}:${BodyArmForm}`, Float64Array>()
   /** The clasp's and the thinking hand's solved keys (arm joints flex to wrist deviation), searched once per side. */
   private readonly solved = new Map<`${BodySide}:${BodyArmForm}`, Float64Array>()
+  /** Whether both arms reach each arm form (`reaches`). */
+  private readonly reached = new Map<BodyArmForm, boolean>()
+  /** The fork `reaches` solves on, so no posed solve's refusal answers it. */
+  private reachProbe: BodyReach | null = null
+  private readonly rest: Float32Array
 
-  constructor(private readonly traits: BodyRigTraits, private readonly rest: Float32Array) {
+  constructor(private readonly traits: BodyRigTraits, rest: Float32Array, body?: FittedBody) {
+    rest = rest.slice()
+    this.rest = rest
     this.skeleton = new BodySkeleton(traits)
-    this.collision = new BodyCollision(traits, rest)
+    this.collision = new BodyCollision(traits, rest, body ?? true)
     this.scratch = rest.slice()
     const lengths = (side: BodySide) => {
       const arm = traits.arms[side]
@@ -135,6 +146,27 @@ export class BodyReach {
     this.live = new BodyCollision(traits, rest.slice(), this.collision.body)
     this.liveChannels = rest.slice()
     this.skeleton.update(rest)
+  }
+
+  /** The colliders fitted to the rest, which the performer's corrector starts from. */
+  get body(): FittedBody {
+    return this.collision.body
+  }
+
+  /** A reach on the same fitted body with no solved or refused keys yet, for one layer's own solves. */
+  fork(): BodyReach {
+    return new BodyReach(this.traits, this.rest, this.body)
+  }
+
+  /** Whether both arms reach `form` from their rest hang, as `armForm` solves it. */
+  reaches(form: BodyArmForm): boolean {
+    let found = this.reached.get(form)
+    if (found === undefined) {
+      const probe = this.reachProbe ??= this.fork()
+      found = SIDES.every(side => probe.armForm(side, form, this.restArms[side].slice()))
+      this.reached.set(form, found)
+    }
+    return found
   }
 
   /**
@@ -834,4 +866,26 @@ export class BodyReach {
     for (let j = 0; j < 26; j++)
       this.scratch[start + j] = from[j] + (to[j] - from[j]) * fraction
   }
+}
+
+const reaches = new WeakMap<BodyRigTraits, Map<string, BodyReach>>()
+
+/**
+ * The reach of `traits` fitted to `rest`, made once per rig and rest pose: the clasp's and the hair tuck's key searches
+ * take up to a third of a second on a rig that refuses them, so a performer made again for the same rig, as a reset of
+ * the stage makes it, does not search again, while another seed's rest does.
+ */
+export function bodyReach(traits: BodyRigTraits, rest: Float32Array): BodyReach {
+  let byRest = reaches.get(traits)
+  if (!byRest) {
+    byRest = new Map()
+    reaches.set(traits, byRest)
+  }
+  const key = rest.join(',')
+  let reach = byRest.get(key)
+  if (!reach) {
+    reach = new BodyReach(traits, rest)
+    byRest.set(key, reach)
+  }
+  return reach
 }

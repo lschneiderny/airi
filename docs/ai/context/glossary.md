@@ -498,6 +498,14 @@ One named part of the system prompt of a character turn. `composePrompt` sorts t
 **Not to be confused with:** the situation block and the character context, which ride on the last user turn and are not segments; and the audio playback `OverflowPolicy` in `packages/pipelines-audio/src/managers/playback-manager.ts`.
 **Avoid:** "prompt section", "prompt block".
 
+### Reach
+
+A rig's reach, fitted to its rest pose: the body colliders fitted once to the rest hang, and the arm keys solved against them, which are the ready and stroke keys, the held arm forms, and the paths between them with their headroom. The fit depends only on the rig traits and the rest pose, so one reach serves the corrector and every performer made again for the same rig. A layer that moves an arm solves its keys on its own fork, which keeps the fit, because a key's search also reads the caller's pose. Whether the rig can clasp or tuck its hair (`clasp`, `hairTouch`) is a question to its reach.
+
+**Code:** `packages/motion-driver-humanoid/src/performance/reach.ts` `BodyReach`, `bodyReach`; `packages/motion-driver-humanoid/src/performance/collision.ts` `FittedBody`; `packages/motion-driver-humanoid/src/performance/stack.ts` `PerformanceContext` (`reach`); the host reads its fit through `packages/stage-ui-mmd/src/composables/mmd/body/performer.ts` `MMDBodyPerformer` (`colliderFit`).
+**Not to be confused with:** the [body model](#body-model), the volumes read from the mesh that the reach fits; the corrector (`BodyCollision`), which holds each tick's pose and correction; and a reach-out, which is an unprompted chat turn.
+**Avoid:** "gesture keys" for the whole module, "collision" for the fit.
+
 ### Reach-out
 
 An unprompted turn: a chat turn that the character starts on her own when the gate fires in the mind's [voice policy](#voice-policy), with a reason (a situation topic, a thread continuation, a ritual, an own-day thought, a double text, or an urgent event) and an instruction that always offers the decline marker. The model can decline with `<|SILENT|>` or answer with only a look. Only one unprompted turn is pending at a time, and user messages bypass the gate.

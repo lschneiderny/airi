@@ -1176,7 +1176,14 @@ cleared, so both arms froze). The headroom keeps a resting arm clear while the
 trunk sways, so the gesture layer's path from that arm starts clear. A proxy
 whose scale reaches 0 is left out, since the arm's own sampling radius round
 its centre would still repel the arm. The MMD adapter scales its own copies of
-the bodies by the same factors and leaves out the same ones.
+the bodies by the same factors, which it reads from the performer
+(`colliderFit`), and leaves out the same ones. The fit belongs to the rig's
+reach (`BodyReach`), which `bodyReach` makes once per rig and rest pose: the
+corrector starts from its fitted body (`FittedBody`), and each layer that
+solves arm keys solves them on its own fork of it (`PerformanceContext.reach`,
+`BodyReach.fork`). A fork keeps the fit but starts with no solved keys, because
+a key's search reads the caller's pose. So a rig is fitted once, and its clasp
+and hair-tuck capabilities are searched once.
 `new BodyCollision(traits, rest, false)` keeps every proxy as given, for a
 caller that asks where an arm clears a set of volumes, as the
 [body model](#body-model)'s rest solve does.

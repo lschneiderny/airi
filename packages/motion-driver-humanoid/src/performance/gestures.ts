@@ -3,7 +3,7 @@ import type { BodySide } from './channels'
 import type { BodyArmForm, BodyGestureHand, BodyGesturePhase, BodyGestureReport, BodyPerformanceInput, BodyRigTraits } from './contracts'
 import type { ReadyOffset, SpeechGestureForm } from './gesture-forms'
 import type { GesturePhrase } from './phrases'
-import type { ArmPose } from './reach'
+import type { ArmPose, BodyReach } from './reach'
 import type { LayerOutput, PerformanceContext, PerformanceLayer } from './stack'
 
 import { minJerk } from '../dynamics'
@@ -15,7 +15,6 @@ import { KEY_HEADROOM } from './collision'
 import { addOffsets, ARM_FORMS, BEAT_PATHS, GESTURE_FORMS, gestureGain, gestureTempo, isArmForm, NO_OFFSET, writeArmFormHand, writeFormHand, writeHandShare } from './gesture-forms'
 import { handOrder, ORDER_PEAK_SLOPE, orderedCurve, orderedShare, orderedSlope, writeHandShape } from './hand-shapes'
 import { drawPhrase, GESTURE_PLACES, gestureDrive, nextHands, retractShare } from './phrases'
-import { BodyReach } from './reach'
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
 
@@ -817,7 +816,7 @@ class GesturePerformer {
   private tension = 0
   private readonly scratch = pose()
 
-  constructor(private readonly traits: BodyRigTraits, private readonly seed: number) {
+  constructor(private readonly seed: number) {
     this.random = createRandomStream(deriveSeed(seed, 140))
     this.corrections = createRandomStream(deriveSeed(seed, 141))
     this.phrases = createRandomStream(deriveSeed(seed, 142))
@@ -862,7 +861,7 @@ class GesturePerformer {
     if (context.tick === this.tick)
       return
     this.tick = context.tick
-    this.keys ??= new BodyReach(this.traits, context.rest)
+    this.keys ??= context.reach.fork()
     const { input } = context
     const now = context.time
     const voice = input.voice
@@ -1864,7 +1863,7 @@ export interface GestureLayerOptions {
  *   earlier layer holds the support.
  */
 export function createGestureLayers(options: GestureLayerOptions): readonly [PerformanceLayer, PerformanceLayer, PerformanceLayer] {
-  const performer = new GesturePerformer(options.traits, options.seed)
+  const performer = new GesturePerformer(options.seed)
   const layer = (side: BodySide): PerformanceLayer => {
     const track = performer.tracks[side]
     const output: Mutable<LayerOutput> = { channels: track.channels, additive: track.additive, weight: 0, fed: 0, sequence: 0, gesture: performer.report }

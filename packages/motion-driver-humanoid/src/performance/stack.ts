@@ -1,5 +1,6 @@
 import type { BodySide } from './channels'
 import type { BodyActFeedback, BodyArmForm, BodyCapabilities, BodyCueReport, BodyEmotionReport, BodyFootStep, BodyGazeGoal, BodyGestureHand, BodyGestureReport, BodyPerformanceFrame, BodyPerformanceInput, BodyReactionReport, BodyRigTraits } from './contracts'
+import type { BodyReach } from './reach'
 
 import { createInertializer, minJerk } from '../dynamics'
 import { ARM_START, BODY_CHANNELS, BODY_TICK, SIDES } from './channels'
@@ -25,6 +26,8 @@ export interface PerformanceContext {
   readonly traits: BodyRigTraits
   readonly capabilities: BodyCapabilities
   readonly rest: Float32Array
+  /** The rig's reach fitted to `rest`. A layer that solves arm keys solves them on its own `fork`. */
+  readonly reach: BodyReach
   readonly previous: BodyPerformanceFrame
   readonly plan: MergedPerformancePlan
   readonly tick: number

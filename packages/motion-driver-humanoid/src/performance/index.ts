@@ -1,5 +1,5 @@
 import type { Vec3 } from '../types'
-import type { BodyArmForm, BodyCapabilities, BodyPerformanceFrame, BodyPerformanceInput, BodyRigTraits } from './contracts'
+import type { BodyCapabilities, BodyPerformanceFrame, BodyPerformanceInput, BodyRigTraits } from './contracts'
 import type { PerformanceContext, PerformanceLayer } from './stack'
 
 import { createLagChain } from '../dynamics'
@@ -12,7 +12,7 @@ import { BodyRigError } from './contracts'
 import { BodyGaze } from './gaze'
 import { followerInverse } from './gestures'
 import { BodyPosture } from './posture'
-import { BodyReach } from './reach'
+import { bodyReach } from './reach'
 import { BodySkeleton } from './skeleton'
 import { NEUTRAL_K, PerformanceStack } from './stack'
 
@@ -36,7 +36,7 @@ export { addHandShape, blendHand, HAND_SHAPES, writeHandShape } from './hand-sha
 export type { PerformanceLayerOptions } from './layers'
 export { createPerformanceLayers } from './layers'
 export type { ArmPose } from './reach'
-export { BodyReach } from './reach'
+export { BodyReach, bodyReach } from './reach'
 export type { BodyTransform } from './skeleton'
 export { BodySkeleton, spineWeights } from './skeleton'
 export type { LayerOutput, MergedPerformancePlan, PerformanceContext, PerformanceLayer, PerformanceModulation, PerformancePlan } from './stack'
@@ -108,13 +108,6 @@ const GAIT_ARM_CHANNELS: readonly (readonly [channel: number, joint: number, sid
   }),
 )
 
-/**
- * The arm-form capabilities of each rig, by its seeded rest pose: the clasp's and the hair tuck's key searches read
- * only the two and take up to a third of a second on a rig that refuses them, so they run when the capabilities are
- * first read, and a reset of the stage does not search again, while another seed does.
- */
-const reachedForms = new WeakMap<BodyRigTraits, Map<string, { readonly clasp: boolean, readonly hairTouch: boolean }>>()
-
 /** Pure state owner. Each step advances exactly one tick; the host owns accumulation/interpolation. */
 class BodyPerformer {
   private state
@@ -148,30 +141,13 @@ class BodyPerformer {
     for (let c = 0; c < rest.length; c++)
       rest[c] = limitChannel(c, rest[c])
     this.degrade(rest)
-    const collision = new BodyCollision(traits, rest)
-    let byRest = reachedForms.get(traits)
-    if (!byRest) {
-      byRest = new Map()
-      reachedForms.set(traits, byRest)
-    }
-    const forms = byRest
-    const restKey = rest.join(',')
-    const formRest = rest.slice()
-    const reached = () => {
-      let found = forms.get(restKey)
-      if (!found) {
-        const keys = new BodyReach(traits, formRest)
-        const reaches = (form: BodyArmForm) => SIDES.every(side => keys.armForm(side, form, Float64Array.from(formRest.subarray(ARM_START[side], ARM_START[side] + 26))))
-        // 4e act 8 requires head clearance: the tuck's own keys, clear of the proxies at the side of the head, are it.
-        found = { clasp: reaches('clasp'), hairTouch: reaches('hair-sweep') }
-        forms.set(restKey, found)
-      }
-      return found
-    }
+    const reach = bodyReach(traits, rest)
+    const collision = new BodyCollision(traits, rest, reach.body)
     const capabilities: BodyCapabilities = {
       ...collision.capabilities,
-      get clasp() { return reached().clasp },
-      get hairTouch() { return reached().hairTouch },
+      get clasp() { return reach.reaches('clasp') },
+      // 4e act 8 requires head clearance: the tuck's own keys, clear of the proxies at the side of the head, are it.
+      get hairTouch() { return reach.reaches('hair-sweep') },
     }
     const stack = new PerformanceStack(this.options.layers ?? [])
     const frame: MutableFrame = {
@@ -214,6 +190,7 @@ class BodyPerformer {
     return {
       arms,
       rest,
+      reach,
       collision,
       frame,
       posture: new BodyPosture(traits, seed),
@@ -239,6 +216,7 @@ class BodyPerformer {
       traits,
       capabilities: frame.capabilities,
       rest: state.rest,
+      reach: state.reach,
       previous: frame,
       plan: stack.plan,
       tick: 0,
@@ -453,6 +431,14 @@ class BodyPerformer {
   /** Owned snapshot of the seed's collision-cleared reference, independent of live buffers. */
   restChannels(): Float32Array {
     return this.state.rest.slice()
+  }
+
+  /**
+   * The scale the corrector fitted each rig collider to (`FittedBody.fit`): one entry per `traits.colliders` entry, in
+   * its order, and 0 for a collider fitted to nothing, which the corrector leaves out.
+   */
+  colliderFit(): readonly number[] {
+    return this.state.reach.body.fit
   }
 
   /** Rewinds random streams, time, plans, corrections and velocities; invalidates borrowed frames. */
