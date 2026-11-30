@@ -45,6 +45,7 @@ import { errorMessageFrom } from '@moeru/std'
 import { NO_CAPABILITIES } from '@proj-airi/character-mind'
 import { deriveClipMeta, effectiveLayer } from '@proj-airi/motion-driver-humanoid/clip-meta'
 import { initialIdleClipHistory, pickIdleClip } from '@proj-airi/motion-driver-humanoid/idle-clips'
+import { LOCOMOTION_MODE_CODES } from '@proj-airi/motion-driver-humanoid/motion-trace'
 import { dormantIdleView } from '@proj-airi/motion-driver-natural/idle-schedule'
 import { coverRect } from '@proj-airi/stage-shared'
 import { defaultExpressionPerformanceSettings, Emotion, EMOTION_VALUES } from '@proj-airi/stage-shared/expression-performance'
@@ -1518,7 +1519,7 @@ async function loadModel(src: string) {
             targetX: target?.x,
             targetY: target?.y,
             targetZ: target?.z,
-            locomotionMode: gait ? ['idle', 'turning', 'starting', 'walking', 'stopping'].indexOf(gait.mode) : 0,
+            locomotionMode: gait ? LOCOMOTION_MODE_CODES[gait.mode] : 0,
             gaitWeight: gait?.weight ?? 0,
           }
           sampler.stage.run(context)

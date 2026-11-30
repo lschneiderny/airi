@@ -18,7 +18,7 @@ import { setImmediate } from 'node:timers/promises'
 import { CharacterMind, idleOrderOf, nextIdleWakeAt } from '@proj-airi/character-mind'
 import { NO_BODY_REFRACTORY, NO_WORLD_BODY_INPUT } from '@proj-airi/motion-driver-humanoid/director'
 import { GAIT_STYLE_KEYS, NEUTRAL_GAIT_STYLE } from '@proj-airi/motion-driver-humanoid/locomotion'
-import { MOTION_TRACE_KIND, MOTION_TRACE_VERSION } from '@proj-airi/motion-driver-humanoid/motion-trace'
+import { LOCOMOTION_MODE_CODES, MOTION_TRACE_KIND, MOTION_TRACE_VERSION } from '@proj-airi/motion-driver-humanoid/motion-trace'
 import { deriveSeed } from '@proj-airi/motion-driver-natural/random'
 import { idleKindsOutOfReach, MMDBody } from '@proj-airi/stage-ui-mmd/composables/mmd/body'
 import { resolveBodyTarget } from '@proj-airi/stage-ui-mmd/composables/mmd/body/attention'
@@ -47,7 +47,6 @@ const motion3dStep = 1 / 60
 const mindSeedLayer = 0x6D696E64
 /** Production work this level does not run; their stages keep their slots in the shared composition and do nothing. */
 const omitted = ['classic-gaze', 'classic-face', 'lip-sync', 'bone-morphs', 'morphs', 'natural-face', 'touch-colliders', 'overlays', 'clip-layers', 'images', 'render']
-const modes = { idle: 0, turning: 1, starting: 2, walking: 3, stopping: 4, sidestepping: 5 } as const
 
 /**
  * The run's character mind on the motion clock. A scenario with `music` tells it music plays before the first frame;
@@ -247,7 +246,7 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
         },
         'motion-trace': (context) => {
           const gait = body.locomotionFrame
-          sampler.inputs.channels.locomotionMode = gait ? modes[gait.mode] : 0
+          sampler.inputs.channels.locomotionMode = gait ? LOCOMOTION_MODE_CODES[gait.mode] : 0
           sampler.inputs.channels.gaitWeight = gait?.weight ?? 0
           sampler.stage.run(context)
           for (const event of gait?.events ?? [])

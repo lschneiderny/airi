@@ -3,7 +3,7 @@ import type { MotionTraceBone } from '@proj-airi/motion-driver-humanoid/motion-t
 import type { Quat, Vec3 } from '../metrics'
 import type { LoadedRun } from './report'
 
-import { MOTION_TRACE_CHANNELS } from '@proj-airi/motion-driver-humanoid/motion-trace'
+import { LOCOMOTION_MODE_CODES, MOTION_TRACE_CHANNELS } from '@proj-airi/motion-driver-humanoid/motion-trace'
 import { add, conjugate, DEG, dot, HZ, mean, median, multiply, norm, scale, sub } from '@proj-airi/qa-tools/t2-3d/metrics/math'
 
 import { jointPositions } from '../metrics/gait'
@@ -15,7 +15,7 @@ export const WALK_STYLE_VERSION = 3
 /** How steady straight walking is found; the measures are those of the walk style plan, section 1. */
 const S = {
   /** The locomotion mode channel's `walking` value: starts, stops, turns on the spot and idle are left out. */
-  walkingMode: 3,
+  walkingMode: LOCOMOTION_MODE_CODES.walking,
   /** Half-width of the centred difference that gives the travel heading and speed, frames (1 s in all). */
   travelHalfWindow: 30,
   /** Travel heading rate over the same 1 s, above which a frame turns, deg/s; a step's sway reads under 7. */

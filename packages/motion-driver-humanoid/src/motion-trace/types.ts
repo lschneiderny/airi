@@ -1,3 +1,4 @@
+import type { LocomotionFrame } from '../locomotion'
 import type { HumanoidBoneName, HumanoidFingerBoneName } from '../types'
 
 export const MOTION_TRACE_KIND = 'motion-trace'
@@ -14,10 +15,13 @@ export const MOTION_TRACE_CHANNELS = [
   'targetX', // look target in trace axes, model units, world; NaN without a target
   'targetY',
   'targetZ',
-  'locomotionMode', // 0 idle, 1 turning, 2 starting, 3 walking, 4 stopping
+  'locomotionMode', // `LOCOMOTION_MODE_CODES`
   'gaitWeight', // 0..1
 ] as const
 export type MotionTraceChannel = typeof MOTION_TRACE_CHANNELS[number]
+
+/** The `locomotionMode` channel's value for each gait mode; every mode has one, so a new mode needs a code. */
+export const LOCOMOTION_MODE_CODES: Readonly<Record<LocomotionFrame['mode'], number>> = { idle: 0, turning: 1, starting: 2, walking: 3, stopping: 4, sidestepping: 5 }
 
 export type MotionScenarioClass = 'idle' | 'talk' | 'gaze' | 'emotion' | 'walk' | 'react'
 
