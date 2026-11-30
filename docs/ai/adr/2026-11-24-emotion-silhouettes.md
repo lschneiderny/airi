@@ -83,3 +83,16 @@ A fourth audit held the combined performance for love during speech: the chest h
 
 - On Chisa, Chisa swimsuit, Ellen and Vivian (`emotion-compose`, seed 1, 14.2 to 16.6 s), the held wrist sits 0.03 to 0.04 leg lengths lower in the chest's frame and up to 0.03 further forward, where the body's surface lies lower on the chest, and the elbow 0.05 to 0.09 nearer the midline, as much lower and as much further back; the chest's turn range over the window grows from about 5.4 to 7.2 degrees. On eight rigs `emotion-compose`, and on four `emotions` and `emotion-bands`, read zero collisions, cap hits, guard scans and holds; `emotions` is bit-identical to the run before this amendment.
 - On rigs whose trunk volumes stand out in front of the upper chest, the settled hand still stands a few centimetres off the upper chest in profile: the forearm rising from the lowered elbow crosses the trunk, and the solve holds the hand out until the forearm clears with the settling headroom.
+
+## Amendment (2026-11-30): the gesture layer solves the settled key from the key the arm holds
+
+Decision 1 of the amendment of 2026-11-26 had the emotion layer solve the settled key from the rest arm and send its offset as 26 joint angles. The gesture layer added that offset to the key the arm actually holds, which it solves from where the arm was when love came. When love comes while she is already speaking, a gesturing arm holds a different key from the rest arm's, the offset no longer leads to a lower key that clears, and the hand stays held: on the Ellen fixture rig love's hand did not settle at all for the rest of the line.
+
+1. **The request carries a share, not angles.** `armForm.settle` is her speaking's share, from 0 to 1, sent for a form that settles. Hand to chest is the only such form, and its settle (0.08 to 0.02 arm lengths down, 0.03 in, the wrist 20 degrees more flexed) moves from the emotion layer to the form's own entry (`ARM_FORMS['hand-to-chest'].settle`).
+2. **The gesture layer solves the settled key once per hold, from the key the arm holds** (`BodyReach.settledKey`), with the same search, headroom and half-the-drop rule as before, and goes on toward it by the share as before. The emotion layer no longer solves keys.
+
+### Consequences
+
+- Love's hand settles while she speaks on every fixture rig where a settled key clears from the key the arm holds, including when love comes during speech; on the Ellen fixture rig it now does, where before it stayed held.
+- Motion changes only where the two keys differed, which is love during speech. Every other behavior is unchanged.
+

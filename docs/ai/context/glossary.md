@@ -577,6 +577,14 @@ A chat session bound to an external scene, for example a Discord channel, where 
 **Not to be confused with:** a Live2D or MMD scene component, which draws the model; and a background task's session, which is the owner's and has no binding.
 **Avoid:** "channel session", "group chat" (a session holds one character today).
 
+### Settled key
+
+The key a held arm form settles to while she speaks: for love's hand to chest, lower on the chest with the elbow down and the wrist flexed, so the hand lies on the body. The emotion layer asks for it as a share of her speaking (`armForm.settle`); the gesture layer solves it once per hold from the key the arm holds, and goes on toward it by that share only along a way that keeps a settled key's headroom.
+
+**Code:** `packages/motion-driver-humanoid/src/performance/reach.ts` `BodyReach` (`settledKey`); `packages/motion-driver-humanoid/src/performance/gesture-forms.ts` `ARM_FORMS` (`settle`), `ArmFormSettle`; `packages/motion-driver-humanoid/src/performance/stack.ts` `MergedPerformancePlan` (`armForm.settle`).
+**Not to be confused with:** the gesture layer's `ArmTrack.settle` flag and `RISE.settle` wait, which are about an arm coming to rest; and the rest layer's settled share, which is the rest posture.
+**Avoid:** "settle offset" for the request, which is a share, not angles.
+
 ### Situation
 
 The leader window's bounded, unpersisted model of what is happening around the character: presence, the current and recent apps, busy state, a ring of salience-scored events (app switches, long sessions, returns, touches, notifications), conversation threads, context sources, her own recent activity, and stage facts. A pure reducer folds sensor observations into it, and the gate picks topics from it.

@@ -48,6 +48,18 @@ export const GESTURE_FORMS: Readonly<Record<SpeechGestureForm, GestureFormSpec>>
 export const BEAT_PATHS: readonly (readonly [number, number, number])[] = [GESTURE_FORMS.beat.stroke, [0.01, -0.035, 0.055], [0.04, -0.045, 0.025]]
 
 /**
+ * How a held form settles into the body while she speaks (`BodyReach.settledKey`): the held key's wrist moved `down`
+ * arm lengths lower on the body (the first that clears, in order) and `in` toward it, and the wrist flexed `wflex` more,
+ * so the hand lies on the body instead of standing up from the steeper forearm. The audit of 2026-11-25 found love's
+ * hand hovering upright in front of the sternum through the line while the other hand spoke.
+ */
+export interface ArmFormSettle {
+  readonly down: readonly number[]
+  readonly in: number
+  readonly wflex: number
+}
+
+/**
  * The held arm forms (4a, 4e): hand shape, palm orientation and the contact anchor they reach for; the thinking hand
  * stops 0.04 A short of its chin anchor. `anchor` moves the seed toward the arm's own side and up, in arm lengths: the
  * hand rests on the upper chest beside the sternum, and comes to the chin and jaw from the side. The hand to chest
@@ -88,8 +100,8 @@ export const BEAT_PATHS: readonly (readonly [number, number, number])[] = [GESTU
  * at the wrist so that they reach it with the palm toward the head (`bentHand`), in place of the forms' fixed
  * pronation and flexion.
  */
-export const ARM_FORMS: Readonly<Record<BodyArmForm, { readonly shape: HandShape | Readonly<Record<BodySide, HandShape>>, readonly pron: number, readonly wflex: number, readonly swivel: number, readonly short: number, readonly seed: 'chest' | 'chin' | 'front-low' | 'tragion', readonly anchor: { readonly side: number, readonly up: number }, readonly hands: 'one' | 'both', readonly sweep?: number, readonly after?: BodyArmForm }>> = {
-  'hand-to-chest': { shape: 'relaxed', pron: 75 * DEG, wflex: -10 * DEG, swivel: 25 * DEG, short: 0, seed: 'chest', anchor: { side: 0.05, up: 0.075 }, hands: 'one' },
+export const ARM_FORMS: Readonly<Record<BodyArmForm, { readonly shape: HandShape | Readonly<Record<BodySide, HandShape>>, readonly pron: number, readonly wflex: number, readonly swivel: number, readonly short: number, readonly seed: 'chest' | 'chin' | 'front-low' | 'tragion', readonly anchor: { readonly side: number, readonly up: number }, readonly hands: 'one' | 'both', readonly sweep?: number, readonly after?: BodyArmForm, readonly settle?: ArmFormSettle }>> = {
+  'hand-to-chest': { shape: 'relaxed', pron: 75 * DEG, wflex: -10 * DEG, swivel: 25 * DEG, short: 0, seed: 'chest', anchor: { side: 0.05, up: 0.075 }, hands: 'one', settle: { down: [0.08, 0.06, 0.04, 0.02], in: 0.03, wflex: 20 * DEG } },
   'thinking-hand': { shape: 'thinking', pron: 20 * DEG, wflex: -20 * DEG, swivel: 10 * DEG, short: 0.04, seed: 'chin', anchor: { side: 0.1, up: 0 }, hands: 'one' },
   'cover-mouth': { shape: 'relaxed', pron: 20 * DEG, wflex: -20 * DEG, swivel: 10 * DEG, short: 0.06, seed: 'chin', anchor: { side: 0.08, up: 0 }, hands: 'one' },
   'hair-touch': { shape: 'comb', pron: 20 * DEG, wflex: 0, swivel: 10 * DEG, short: 0, seed: 'tragion', anchor: { side: 0, up: 0 }, hands: 'one' },
