@@ -61,7 +61,7 @@ Scores do not say which idle motion a reviewer dislikes. For that, use the Motio
 
 ## When a motion will not come right
 
-Before and after a change to MMD body motion, read the runs with `pnpm lab:motion3d realism <run dir>...` and compare the `manner` group first; the [lab-tools README](../../../packages/lab-tools/README.md#realism-against-human-motion) explains the reading. It informs and never gates, and nothing is tuned to move its numbers.
+Before and after a change to MMD body motion, read the runs with `pnpm lab:motion3d realism <run dir>...` and compare the `manner` group first; the [lab-tools README](../../../packages/lab-tools/README.md#realism-against-human-motion) explains the reading. It informs and never gates, and nothing is tuned to move its numbers. Read the owner's verdicts on earlier review pairs of the same motion too: each `motion-review/<pair>/judgments.jsonl` in the QA store records which side moved better, where they looked, and a note; the [lab-tools README](../../../packages/lab-tools/README.md#motion-review) explains pairs.
 
 After three attempts at one motion that still fail its check or its review note, stop changing constants. Read the run with `realism` and against the reference clips (`pnpm lab:motion3d reference`), write down which features differ from people and why the recipe produces them, and file that as a follow-up in the motion review backlog with the runs, the attempts and the readings. Then move on; the backlog decides what happens next.
 
