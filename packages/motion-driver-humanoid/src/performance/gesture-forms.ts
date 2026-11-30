@@ -280,7 +280,7 @@ export class GestureKeys {
     this.lengths = { left: lengths('left'), right: lengths('right') }
     this.restArms = { left: Float64Array.from(rest.subarray(ARM_START.left, ARM_START.left + 26)), right: Float64Array.from(rest.subarray(ARM_START.right, ARM_START.right + 26)) }
     this.collision.prepare(rest)
-    this.live = new BodyCollision(traits, rest.slice())
+    this.live = new BodyCollision(traits, rest.slice(), this.collision.body)
     this.liveChannels = rest.slice()
     this.skeleton.update(rest)
   }
