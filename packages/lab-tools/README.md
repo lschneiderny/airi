@@ -13,6 +13,7 @@ Every root `lab:*` script runs its entry directly with `node --import tsx`, from
 | `pnpm lab:motion3d gate <run dir>...` | Judge runs against `mmd-motion-quality`. See [Gate](#gate). |
 | `pnpm lab:motion3d report <topic> <run dir>...` | Run one criterion report. See [Criterion reports](#criterion-reports-embodied-performance). |
 | `pnpm lab:motion3d realism <run dir>...` | Read runs against human motion of their class, in features any rig shares. See [Realism against human motion](#realism-against-human-motion). |
+| `pnpm lab:motion3d gesture-model <export\|generate> ...` | Build the dataset for a learned co-speech gesture generator, and read a trained one against human talk. See [Gesture model](#gesture-model). |
 | `pnpm lab:model prompt [--locale en] [--card <file>] [--full <fixture.json>] [--exposed-actions <label:kind,...>] [--json]` | Print the application's system prompt; JSON mode includes the prompt and contract hashes and contract version. `--full` adds the tail segments of a fixture file. `--exposed-actions` adds the `actions` segment for the listed clips (see below). |
 | `pnpm lab:model run --scenario <id\|file.json> --base-url <url> --model <id> [--config <name>] [--history raw\|canonical\|accepted] [--reasoning none\|low\|medium\|high] [--api chat-completions\|messages] [--app-request <file> [--max-steps <n>]] [--out <dir>] [--machine-label <label>] [--json]` | Run a scenario against a live OpenAI-compatible chat endpoint and record each reply as a transcript record with its request options and provenance (see [Live runs](#live-runs-m2)). |
 | `pnpm lab:model score <transcripts.jsonl> [--set <id>] [--label <l>] [--example-lines-from <file>] [--exposed-actions <label:kind,...>] [--json]` | Score saved replies through the real chat runtime and stage controller, then write reply, JSON summary, and Markdown summary artifacts. |
@@ -501,6 +502,16 @@ The gate's bands judge one metric at a time against bounds. `realism` instead re
 - **The reading.** For each run, and for the runs pooled when several are given, it prints and writes `realism.json` and `realism.txt`: each group's Fréchet distance between the run's windows and the human fit, the share of held-out human takes the run is farther out than, the ratio to the median human take, and the share of the run's windows farther than 95 % of held-out human windows; each feature's run mean, its z against the human fit, and the share of windows outside the human P5 to P95; and each group's five farthest windows with the features that push them out. The class comes from the run's scenario class (`talk`, `idle`, `walk`); pass `--class` for others.
 
 Read `manner` first: a run farther than most held-out human takes in `manner` moves in a way people do not, whatever its style. Read `amount` as a style difference unless the character is meant to move like the reference performers; ZeroEGGS is one actor on a stage, larger than a desk companion. Each held-out take is about 2 minutes, so compare runs of 60 s or more. The ZeroEGGS and LAFAN1 data are CC BY-NC-ND and the Geno retargets non-commercial; this fork is not commercial.
+
+### Gesture model
+
+```bash
+pnpm lab:motion3d gesture-model export --from <reference directory> --out <dataset directory>
+uv run packages/lab-tools/scripts/train-gesture-model.py <dataset directory> <weights.json> [--steps n]
+pnpm lab:motion3d gesture-model generate --weights <weights.json> --run <speak run dir> --out <directory> [--seed n] [--temperature t]
+```
+
+A learned co-speech gesture generator for the trunk, head and arms, kept in the lab until it reads closer to human talk than the performer does. `export` writes the ZeroEGGS talk clips of the realism manifest as the trunk's and head's turns and each arm's upper-arm and forearm directions, which move continuously where the arm angles lock, with voice inputs that the app also has at runtime: the lip-sync mouth level (approximated from each recording's loudness) and Natural's speech-onset envelopes. The `uv` script trains a two-layer GRU that reads the voice and its own last pose and predicts a Gaussian over the pose's change, teacher forced with noise on the fed-back pose; it runs on the CPU and is seeded. It stores a check rollout with the weights; `generate` replays it and refuses weights its runtime would compute differently. `generate` drives the model with a stored run's voice level and reads the generated pose with `realism`, so the run and the generator answer the same speech. Weights are not committed. The generator's results and the decision on using it are in the [motion against human data ADR](../../docs/ai/adr/2026-11-30-motion-against-human-data.md).
 
 ## Model evaluation
 
