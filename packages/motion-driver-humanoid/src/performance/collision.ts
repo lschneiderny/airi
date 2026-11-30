@@ -94,6 +94,21 @@ function pivotAbout(out: BodyTransform, p: Readonly<Vec3>): void {
   out[11] = p.z - (out[6] * p.x + out[7] * p.y + out[8] * p.z)
 }
 
+/**
+ * A rig's colliders fitted to one rest pose (`BodyCollision`'s `fitted`), and what the fit found. It holds no posed
+ * state, so every collision query on that rig and rest can share it instead of fitting again.
+ */
+export interface FittedBody {
+  /** The colliders the queries test, each scaled to its fit; a collider fitted to nothing is left out. */
+  readonly colliders: readonly BodyCollider[]
+  /** One scale per rig collider (`traits.colliders`, or the proxies), in its order; 0 for one left out. */
+  readonly fit: readonly number[]
+  readonly backSwing: Readonly<Record<BodySide, number>>
+  /** The guard pose the corrector blends a colliding arm toward, over every body channel. */
+  readonly guard: readonly number[]
+  readonly capabilities: Omit<BodyCapabilities, 'clasp' | 'hairTouch'>
+}
+
 /** Owns scratch FK and persistent correction. The final sampled capsule test is authoritative. */
 export class BodyCollision {
   /** The arm capabilities the proxies decide; the performer adds the clasp and the hair tuck, which need the gesture keys. */
@@ -136,7 +151,7 @@ export class BodyCollision {
    * The back swing each arm has room for, radians: the largest probed swing at which the arm, swung back from its rest
    * pose, clears every body with the gait's skin to spare, as every shorter swing does. A tail or a wing behind the hips leaves less than a bare hip.
    */
-  readonly backSwing: Record<BodySide, number>
+  readonly backSwing: Readonly<Record<BodySide, number>>
   /** Each leg's thigh and shin motion in the hips frame (about the hips bone), set by `prepare` while the gait carries the feet. */
   private readonly legPose = {
     left: { thigh: identityTransform(), shin: identityTransform() },
@@ -173,68 +188,86 @@ export class BodyCollision {
    * false every proxy stays as given: a caller that asks where an arm clears a set of volumes, as the body model's rest
    * solve does, must measure them whole.
    */
-  constructor(private readonly traits: BodyRigTraits, rest: Float32Array, fitted = true) {
+  /** The fitted colliders and what the fit found, which another `BodyCollision` on the same rest can start from. */
+  readonly body: FittedBody
+
+  /**
+   * `fitted` true fits every collider to `rest` (`fitToRest`) and probes the rig's room; false keeps the colliders at
+   * full size; a `FittedBody` from another instance on the same traits and rest takes its fit and probes as they are.
+   */
+  constructor(private readonly traits: BodyRigTraits, rest: Float32Array, fitted: boolean | FittedBody = true) {
     this.skeleton = new BodySkeleton(traits)
     const skin = (side: BodySide) => {
       const { upperArm, forearm } = traits.arms[side]
       return SKIN * Math.min(Math.hypot(upperArm.x, upperArm.y, upperArm.z), Math.hypot(forearm.x, forearm.y, forearm.z))
     }
     this.skin = { left: skin('left'), right: skin('right') }
-    this.colliders = (traits.colliders.length ? traits.colliders : proxyColliders(traits)).slice()
+    const shared = typeof fitted === 'object' ? fitted : null
+    this.colliders = shared ? shared.colliders.slice() : (traits.colliders.length ? traits.colliders : proxyColliders(traits)).slice()
     this.posed = this.colliders.map(() => identityTransform())
-    const slots = 10 * this.colliders.length
+    const slots = 10 * (shared ? shared.fit.length : this.colliders.length)
     this.contacts = { count: 0, id: new Int32Array(slots), depth: new Float64Array(slots), at: new Float64Array(3 * slots), normal: new Float64Array(3 * slots), forearm: new Uint8Array(slots) }
     this.keep = new Float64Array(slots)
     this.prepare(rest)
-    this.fit = this.colliders.map((_, i) => fitted ? this.fitToRest(i, rest) : 1)
-    // A proxy fitted to nothing would still repel an arm sample within the arm's own radius of its centre: leave it
-    // out of every query. `fit` keeps one entry per rig proxy, so the host's copies stay aligned with it.
-    for (let i = this.colliders.length - 1; i >= 0; i--) {
-      if (this.fit[i] === 0) {
-        this.colliders.splice(i, 1)
-        this.posed.splice(i, 1)
+    if (shared) {
+      this.fit = shared.fit.slice()
+      this.backSwing = shared.backSwing
+      this.guard.set(shared.guard)
+      this.capabilities = shared.capabilities
+      this.body = shared
+    }
+    else {
+      this.fit = this.colliders.map((_, i) => fitted ? this.fitToRest(i, rest) : 1)
+      // A proxy fitted to nothing would still repel an arm sample within the arm's own radius of its centre: leave it
+      // out of every query. `fit` keeps one entry per rig proxy, so the host's copies stay aligned with it.
+      for (let i = this.colliders.length - 1; i >= 0; i--) {
+        if (this.fit[i] === 0) {
+          this.colliders.splice(i, 1)
+          this.posed.splice(i, 1)
+        }
       }
-    }
-    const gestures = { left: false, right: false }
-    const headClearance = { left: false, right: false }
-    const guard = rest.slice()
-    this.guard.set(rest)
-    for (const side of SIDES) {
-      const start = ARM_START[side]
-      guard[start + 2] = 10 * DEG
-      guard[start + 3] = 45 * DEG
-      guard[start + 4] = 0
-      guard[start + 5] = 20 * DEG
-    }
-    const backSwing = (side: BodySide) => {
-      const start = ARM_START[side]
-      const probe = rest.slice()
-      probe[start + 3] = Math.max(probe[start + 3], BACK_SWING_PROBE.abduct)
-      // Outward from the trail, so a body the arm would swing through ends the room even where it clears beyond.
-      let room = 0
-      for (let step = 1; step <= BACK_SWING_PROBE.steps; step++) {
-        const swing = step / BACK_SWING_PROBE.steps * BACK_SWING_PROBE.swing
-        probe[start + 2] = rest[start + 2] - BACK_SWING_PROBE.trail - swing
-        if (this.measure(side, probe, SKIN).depth > 0)
-          break
-        room = swing
+      const gestures = { left: false, right: false }
+      const headClearance = { left: false, right: false }
+      const guard = rest.slice()
+      this.guard.set(rest)
+      for (const side of SIDES) {
+        const start = ARM_START[side]
+        guard[start + 2] = 10 * DEG
+        guard[start + 3] = 45 * DEG
+        guard[start + 4] = 0
+        guard[start + 5] = 20 * DEG
       }
-      return room
-    }
-    this.backSwing = { left: backSwing('left'), right: backSwing('right') }
-    for (const side of SIDES) {
-      const start = ARM_START[side]
-      // The standard guard can hit a proxy even when this arm has a clear rest pose.
-      if (this.measure(side, guard).depth > 0)
-        guard.set(rest.subarray(start + 2, start + 6), start + 2)
-      gestures[side] = this.measure(side, guard).depth <= 0
-      if (gestures[side]) {
-        for (let j = 2; j <= 5; j++)
-          this.guard[start + j] = guard[start + j]
+      const backSwing = (side: BodySide) => {
+        const start = ARM_START[side]
+        const probe = rest.slice()
+        probe[start + 3] = Math.max(probe[start + 3], BACK_SWING_PROBE.abduct)
+        // Outward from the trail, so a body the arm would swing through ends the room even where it clears beyond.
+        let room = 0
+        for (let step = 1; step <= BACK_SWING_PROBE.steps; step++) {
+          const swing = step / BACK_SWING_PROBE.steps * BACK_SWING_PROBE.swing
+          probe[start + 2] = rest[start + 2] - BACK_SWING_PROBE.trail - swing
+          if (this.measure(side, probe, SKIN).depth > 0)
+            break
+          room = swing
+        }
+        return room
       }
-      headClearance[side] = gestures[side] && this.headProbe(side, guard)
+      this.backSwing = { left: backSwing('left'), right: backSwing('right') }
+      for (const side of SIDES) {
+        const start = ARM_START[side]
+        // The standard guard can hit a proxy even when this arm has a clear rest pose.
+        if (this.measure(side, guard).depth > 0)
+          guard.set(rest.subarray(start + 2, start + 6), start + 2)
+        gestures[side] = this.measure(side, guard).depth <= 0
+        if (gestures[side]) {
+          for (let j = 2; j <= 5; j++)
+            this.guard[start + j] = guard[start + j]
+        }
+        headClearance[side] = gestures[side] && this.headProbe(side, guard)
+      }
+      this.capabilities = { gestures, headClearance }
+      this.body = { colliders: this.colliders.slice(), fit: this.fit.slice(), backSwing: this.backSwing, guard: Array.from(this.guard), capabilities: this.capabilities }
     }
-    this.capabilities = { gestures, headClearance }
     this.valid.set(rest)
     this.correct(rest, 0)
     this.previous.fill(0)
