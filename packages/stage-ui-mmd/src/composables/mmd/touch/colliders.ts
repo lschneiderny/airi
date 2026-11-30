@@ -156,7 +156,7 @@ export function buildMMDHeadColliders(
 /**
  * `collider` with its size scaled by `scale` about its own centre: the sphere's radius, the capsule's radius and
  * cylinder height, or the box's half extents. The body performer's corrector fits the arm bodies this way
- * (`BodyCollision.fit`), and the arm gate measures the same bodies.
+ * (`MMDBodyPerformer.colliderFit`), and the arm gate measures the same bodies.
  */
 export function scaleMMDTouchCollider(collider: MMDTouchCollider, scale: number): MMDTouchCollider {
   if (scale === 1)
@@ -167,7 +167,7 @@ export function scaleMMDTouchCollider(collider: MMDTouchCollider, scale: number)
 }
 
 /**
- * The colliders as the body performer's corrector fitted them, with `fit` one scale per collider (`BodyCollision.fit`):
+ * The colliders as the body performer's corrector fitted them, with `fit` one scale per collider (`MMDBodyPerformer.colliderFit`):
  * each scaled about its own centre, and none fitted to nothing, which the corrector leaves out of every query.
  */
 export function fitMMDTouchColliders(colliders: readonly MMDTouchCollider[], fit: readonly number[]): MMDTouchCollider[] {

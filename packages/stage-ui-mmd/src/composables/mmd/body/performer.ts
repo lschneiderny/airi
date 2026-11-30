@@ -700,6 +700,11 @@ export class MMDBodyPerformer {
     return this.core.restChannels()
   }
 
+  /** The scale the core's corrector fitted each of `traits.colliders` to, in its order; 0 for one it leaves out. */
+  colliderFit(): readonly number[] {
+    return this.core.colliderFit()
+  }
+
   get diagnostics() {
     const frame = this.latest
     const c = this.current

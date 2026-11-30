@@ -18,7 +18,7 @@ import type { MMDBodyRoot, MMDLocomotionGoal } from './locomotion'
 import type { MMDBodyEvent, MMDBodyWeights } from './performer'
 
 import { NEUTRAL_GAIT_STYLE, walkStyleFrom } from '@proj-airi/motion-driver-humanoid/locomotion'
-import { BODY_CHANNELS, BODY_TICK, BodyCollision, createPerformanceLayers } from '@proj-airi/motion-driver-humanoid/performance'
+import { BODY_CHANNELS, BODY_TICK, createPerformanceLayers } from '@proj-airi/motion-driver-humanoid/performance'
 import { WALK_URGENCY } from '@proj-airi/motion-driver-humanoid/types'
 import { Quaternion, Vector3 } from 'three'
 
@@ -142,7 +142,7 @@ export class MMDBody {
   /**
    * What the arm gate measures and the collider overlay draws: the model's hard volumes (region `body`), then the
    * author's kinematic head and neck bodies (region `head`), each at the scale the performer's corrector fitted it to
-   * the rest hang (`BodyCollision.fit`), without any it fitted to nothing.
+   * the rest hang (`MMDBodyPerformer.colliderFit`), without any it fitted to nothing.
    */
   readonly armVolumes: readonly MMDTouchCollider[]
   private readonly pose: MMDBodyPose
@@ -227,7 +227,7 @@ export class MMDBody {
     // The arm gate measures what the performer's corrector clears, in the order of `traits.colliders`: each fitted to
     // the seed's rest hang, and none fitted to nothing, which the corrector leaves out. The rest hang is the model's, so
     // the fit finds little among its volumes.
-    const fit = this.traits && this.performer ? new BodyCollision(this.traits, this.performer.restChannels()).fit : null
+    const fit = this.performer?.colliderFit() ?? null
     const gated = [...this.bodyModel?.colliders ?? [], ...head]
     this.armVolumes = fit ? fitMMDTouchColliders(gated, fit) : gated
     this.arms = new MMDArms(this.pose, { kinematic: this.armVolumes.filter(collider => collider.region === 'body'), dynamic: buildMMDClothColliders(mmd.pmx, skeleton.boneInverses, bindMatrix, rig) }, this.armVolumes.filter(collider => collider.region === 'head'), this.bodyModel && summariseBodyModel(this.bodyModel.model), () => readMMDArmCollisionReport(mmd)?.status ?? null)
