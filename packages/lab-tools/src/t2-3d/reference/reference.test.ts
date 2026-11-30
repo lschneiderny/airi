@@ -165,6 +165,19 @@ describe('reference ingestion', () => {
     }
   })
 
+  it('reads keyed joint translations as a rigid bone within 2 % of the offset, and refuses a bone that stretches farther', () => {
+    // The Geno retargets key Xposition..Zposition on every joint.
+    // Their root keys its absolute position, so its header offset is not added again.
+    const keyed = (y: number) => tiny
+      .replace('ROOT Root {\nOFFSET 0 0 0', 'ROOT Root {\nOFFSET 0 90 0')
+      .replace('JOINT Mid {\nOFFSET 0 1 0\nCHANNELS 3 Xrotation Zrotation Yrotation', 'JOINT Mid {\nOFFSET 0 1 0\nCHANNELS 6 Xposition Yposition Zposition Xrotation Zrotation Yrotation')
+      .replace('1 2 3 90 90 0 90 90 0 0 90 0', `1 2 3 90 90 0 0 ${y} 0 90 90 0 0 90 0`)
+    const clip = parseBvh(keyed(1.015))
+    expect(clip.rootPositions[0]).toEqual([1, 2, 3])
+    expect(clip.rotations[0][1]).toEqual(parseBvh(tiny).rotations[0][1])
+    expect(() => parseBvh(keyed(1.05))).toThrow(expect.objectContaining({ name: 'reference-bvh' }))
+  })
+
   it('requires a split on every clip and keeps each clip\'s split', () => {
     const clip = { file: 'test.bvh', dataset: 'cmu', class: 'talk', profile: 'cmu', subject: '18', role: 'window' }
     const datasets = [{ id: 'cmu', licence: 'test', url: 'https://example.com' }]

@@ -38,7 +38,12 @@ export function convertBvh(clip: BvhClip, options: IngestOptions): MotionTraceV1
     throw new ReferenceRefusal('reference-manifest', 'Clip id must be an identifier, never a file path')
   const skeleton = resolveSkeleton(clip, options.profile)
   const stride = sourceStride(clip.frameTime)
-  const range = options.profile === 'cmu' ? { start: 1, stop: clip.rotations.length } : options.range
+  // CMU's first frame is its T-pose; the Geno retargets are trimmed to the take already.
+  const fullRanges: Partial<Record<SkeletonProfile, { start: number, stop: number }>> = {
+    cmu: { start: 1, stop: clip.rotations.length },
+    geno: { start: 0, stop: clip.rotations.length },
+  }
+  const range = fullRanges[options.profile] ?? options.range
   if (!range || !Number.isInteger(range.start) || !Number.isInteger(range.stop)
     || range.start < 0 || range.stop > clip.rotations.length || range.stop - range.start < stride) {
     throw new ReferenceRefusal('reference-range', 'Missing or invalid usable frame range')
