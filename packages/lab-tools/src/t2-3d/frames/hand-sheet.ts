@@ -1,7 +1,7 @@
 import type { BodyArmForm, BodyChannel, BodyRigTraits, BodySide, HandShape } from '@proj-airi/motion-driver-humanoid/performance'
 
 import { GAIT_STYLE_BOUNDS } from '@proj-airi/motion-driver-humanoid/locomotion'
-import { addHandShape, ARM_FORMS, BODY_CHANNELS, BODY_EMOTIONS, channelIndex, GestureKeys, HAND_SHAPES, limitChannel, writeArmFormHand, writeHandShape } from '@proj-airi/motion-driver-humanoid/performance'
+import { addHandShape, ARM_FORMS, BODY_CHANNELS, BODY_EMOTIONS, BodyReach, channelIndex, HAND_SHAPES, limitChannel, writeArmFormHand, writeHandShape } from '@proj-airi/motion-driver-humanoid/performance'
 import { writeWalkHand } from '@proj-airi/stage-ui-mmd/composables/mmd/body'
 
 const DEG = Math.PI / 180
@@ -64,7 +64,7 @@ export const HAND_SHEET_CELLS: readonly HandSheetCell[] = [
 ]
 
 /**
- * A contact cell: both arms at the key the gesture layer solves for a held arm form (`GestureKeys.armForm`, the form's
+ * A contact cell: both arms at the key the gesture layer solves for a held arm form (`BodyReach.armForm`, the form's
  * hands by `writeArmFormHand`), or at the speech ready key at energy 0.65 with the relaxed hand. Drawn with the whole
  * mesh around the hand, so the face, the chest or the other hand it meets shows.
  */
@@ -81,7 +81,7 @@ const READY_ENERGY = 0.65
  * its rest arm). A two-hand form solves both arms together, as the gesture layer does.
  */
 export function contactChannels(rest: Float32Array, traits: BodyRigTraits, cell: ContactCell): { readonly channels: Float32Array, readonly reached: readonly BodySide[] } {
-  const keys = new GestureKeys(traits, rest)
+  const keys = new BodyReach(traits, rest)
   const channels = rest.slice()
   const reached: BodySide[] = []
   for (const side of SIDES) {

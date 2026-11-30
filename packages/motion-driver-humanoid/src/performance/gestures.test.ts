@@ -7,11 +7,12 @@ import { describe, expect, it } from 'vitest'
 import { ARM_NOISE_DEGREES } from './arms'
 import { ARM_START, BODY_TICK, channelIndex, DEG, JOINT_LIMITS, SIDES } from './channels'
 import { BodyCollision, KEY_HEADROOM } from './collision'
-import { GESTURE_FORMS, gestureGain, GestureKeys, NO_OFFSET, TUCK_TILT, writeArmFormHand, writeHandShare } from './gesture-forms'
+import { GESTURE_FORMS, gestureGain, NO_OFFSET, writeArmFormHand, writeHandShare } from './gesture-forms'
 import { createGestureLayers } from './gestures'
 import { writeHandShape } from './hand-shapes'
 import { BodySkeleton, createBodyPerformer } from './index'
 import { chisaTraits, ellenTraits, fixtureRigs, idleInput, quietInput } from './performance.test-fixtures'
+import { BodyReach, TUCK_TILT } from './reach'
 
 const traits = fixtureRigs[0].traits
 
@@ -843,7 +844,7 @@ describe('co-speech gestures', () => {
     // Home cleared only to the corrector's margin left the settling arm no room, and the corrector kicked it (the cut
     // stroke above).
     const rest = createBodyPerformer({ traits: ellenTraits, seed: 3 }).restChannels()
-    const keys = new GestureKeys(ellenTraits, rest)
+    const keys = new BodyReach(ellenTraits, rest)
     const body = new BodyCollision(ellenTraits, rest)
     const start = ARM_START.left
     const home = Float64Array.from(rest.subarray(start, start + 26))
@@ -1035,7 +1036,7 @@ describe('co-speech gestures', () => {
     // The wrist's travel over the 0.15 s before the hit, in the chest frame: the offer went 0.7 to 0.9 times as far
     // forward as out, ending lower and closer than the offer it replaced.
     const speak = [0.8, 1.8, 3.03, 3.98, 5.17, 6.1, 7.2].map((at, i) => ({ at: 0.3 + at, major: i % 2 === 0 }))
-    const keys = new GestureKeys(chisaTraits, createBodyPerformer({ traits: chisaTraits, seed: 1 }).restChannels())
+    const keys = new BodyReach(chisaTraits, createBodyPerformer({ traits: chisaTraits, seed: 1 }).restChannels())
     let offers = 0
     for (let seed = 1; seed <= 20; seed++) {
       const run = perform({ utterances: [utterance(0.3, 0.65, speak)] }, 8.5, { seed, traits: chisaTraits })
@@ -1406,7 +1407,7 @@ describe('co-speech gestures', () => {
 
   it.each(fixtureRigs)('keeps every form clear of the proxies along its path at both energy extremes on $name', ({ traits: rig }) => {
     const rest = createBodyPerformer({ traits: rig, seed: 1 }).restChannels()
-    const keys = new GestureKeys(rig, rest)
+    const keys = new BodyReach(rig, rest)
     for (const side of SIDES) {
       for (const energy of [0, 1]) {
         for (const form of Object.keys(GESTURE_FORMS) as (keyof typeof GESTURE_FORMS)[]) {
@@ -1426,7 +1427,7 @@ describe('co-speech gestures', () => {
 
   it.each([...fixtureRigs, { name: 'chisa', traits: chisaTraits }])('reaches both emotion arm forms elbow out, clear from rest and 2 degrees inside every limit, on $name', ({ traits: rig }) => {
     const rest = createBodyPerformer({ traits: rig, seed: 1 }).restChannels()
-    const keys = new GestureKeys(rig, rest)
+    const keys = new BodyReach(rig, rest)
     for (const side of SIDES) {
       const start = ARM_START[side]
       const from = new Float64Array(rest.subarray(start, start + 26))
@@ -1445,7 +1446,7 @@ describe('co-speech gestures', () => {
 
   it.each(fixtureRigs)('lays one hand over the other at the front-low anchor, clear and 2 degrees inside every limit, on $name', ({ traits: rig }) => {
     const rest = createBodyPerformer({ traits: rig, seed: 1 }).restChannels()
-    const keys = new GestureKeys(rig, rest)
+    const keys = new BodyReach(rig, rest)
     const channels = rest.slice()
     for (const side of SIDES) {
       const start = ARM_START[side]
@@ -1496,7 +1497,7 @@ describe('co-speech gestures', () => {
 
   it.each([['ellen', ellenTraits], ['vivian', fixtureRigs[1].traits], ['chisa', chisaTraits]] as const)('rests the thinking hand\'s index fingertip on the face on %s', (_, rig) => {
     const rest = createBodyPerformer({ traits: rig, seed: 1 }).restChannels()
-    const keys = new GestureKeys(rig, rest)
+    const keys = new BodyReach(rig, rest)
     const collision = new BodyCollision(rig, rest.slice())
     const skeleton = new BodySkeleton(rig)
     for (const side of SIDES) {
@@ -1532,7 +1533,7 @@ describe('co-speech gestures', () => {
   it('puts the combing fingertips on the side of the head at the tragion, then one ear breadth back, palm toward the head, clear and 2 degrees inside every limit, on Chisa', () => {
     const rig = chisaTraits
     const rest = createBodyPerformer({ traits: rig, seed: 1 }).restChannels()
-    const keys = new GestureKeys(rig, rest)
+    const keys = new BodyReach(rig, rest)
     const skeleton = new BodySkeleton(rig)
     const collision = new BodyCollision(rig, rest)
     const arm = rig.arms.left
@@ -1603,7 +1604,7 @@ describe('co-speech gestures', () => {
     // The fixture Ellen's proportional head proxy is small, so its tragion sits low beside the neck, out of reach.
     const rig = fixtureRigs[0].traits
     const rest = createBodyPerformer({ traits: rig, seed: 1 }).restChannels()
-    const keys = new GestureKeys(rig, rest)
+    const keys = new BodyReach(rig, rest)
     for (const side of SIDES) {
       const pose = new Float64Array(rest.subarray(ARM_START[side], ARM_START[side] + 26))
       expect(keys.armForm(side, 'hair-touch', pose), side).toBe(false)
@@ -1622,7 +1623,7 @@ describe('co-speech gestures', () => {
     // Straight from rest the arm swung out, elbow high and palm forward, a wave: the wrist 0.30 to 0.40 arm lengths
     // further out than where the touch holds it. Through the via it stays within 0.24.
     for (const rig of [chisaTraits, ellenTraits]) {
-      const keys = new GestureKeys(rig, createBodyPerformer({ traits: rig, seed: 1 }).restChannels())
+      const keys = new BodyReach(rig, createBodyPerformer({ traits: rig, seed: 1 }).restChannels())
       for (const side of SIDES) {
         const run = perform({ utterances: [], armForm: time => time > 0.2 && time < 1.5 ? { side, form: 'hair-touch' } : null }, 2.6, { traits: rig })
         const out = run.frames.map(frame => (side === 'left' ? 1 : -1) * keys.wrist(side, Float64Array.from(frame.channels.subarray(ARM_START[side], ARM_START[side] + 26)))[0])
@@ -1650,10 +1651,10 @@ describe('co-speech gestures', () => {
     for (const side of SIDES) {
       const start = ARM_START[side]
       const fromRest = new Float64Array(rest.subarray(start, start + 26))
-      expect(new GestureKeys(chisaTraits, rest).armForm(side, 'hair-touch', fromRest), side).toBe(true)
+      expect(new BodyReach(chisaTraits, rest).armForm(side, 'hair-touch', fromRest), side).toBe(true)
       const raised = new Float64Array(rest.subarray(start, start + 26))
       raised[0] += 4 * DEG
-      expect(new GestureKeys(chisaTraits, rest).armForm(side, 'hair-touch', raised), side).toBe(true)
+      expect(new BodyReach(chisaTraits, rest).armForm(side, 'hair-touch', raised), side).toBe(true)
       expect(Array.from(raised.subarray(2, 9)), side).toEqual(Array.from(fromRest.subarray(2, 9)))
     }
   })
@@ -1661,7 +1662,7 @@ describe('co-speech gestures', () => {
   it('passes the hair tuck\'s via with the hand straight along the forearm and the palm toward the midline, also from an arm a little inside the margin', () => {
     // Half of the key's pronation and wrist extension stood the hand upright with the palm to the viewer, a wave.
     const rest = createBodyPerformer({ traits: chisaTraits, seed: 1 }).restChannels()
-    const keys = new GestureKeys(chisaTraits, rest)
+    const keys = new BodyReach(chisaTraits, rest)
     const skeleton = new BodySkeleton(chisaTraits)
     for (const side of SIDES) {
       const start = ARM_START[side]
@@ -1695,7 +1696,7 @@ describe('co-speech gestures', () => {
     // facing sweep off it 0.83.
     for (const [rig, most] of [[chisaTraits, Math.SQRT1_2], [ellenTraits, Math.cos(30 * DEG)]] as const) {
       const rest = createBodyPerformer({ traits: rig, seed: 1 }).restChannels()
-      const keys = new GestureKeys(rig, rest)
+      const keys = new BodyReach(rig, rest)
       const skeleton = new BodySkeleton(rig)
       for (const side of SIDES) {
         const start = ARM_START[side]
@@ -1732,7 +1733,7 @@ describe('co-speech gestures', () => {
     // arm at 51 deg/s.
     for (const rig of [chisaTraits, ellenTraits]) {
       const rest = createBodyPerformer({ traits: rig, seed: 1 }).restChannels()
-      const keys = new GestureKeys(rig, rest)
+      const keys = new BodyReach(rig, rest)
       for (const side of SIDES) {
         const start = ARM_START[side]
         const touch = new Float64Array(rest.subarray(start, start + 26))

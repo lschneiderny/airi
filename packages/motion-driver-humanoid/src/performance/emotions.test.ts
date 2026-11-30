@@ -9,11 +9,11 @@ import { describe, expect, it } from 'vitest'
 
 import { ARM_START, BODY_CHANNELS, BODY_TICK, channelGroup, channelIndex, DEG } from './channels'
 import { BODY_EMOTIONS, createEmotionLayer } from './emotions'
-import { GestureKeys } from './gesture-forms'
 import { createGestureLayers } from './gestures'
 import { HAND_SHAPES, writeHandShape } from './hand-shapes'
 import { createBodyPerformer, createPerformanceLayers } from './index'
 import { channelTrace, chisaTraits, fixtureRigs, idleInput, quietInput } from './performance.test-fixtures'
+import { BodyReach } from './reach'
 
 const traits = fixtureRigs[0].traits
 const c = channelIndex
@@ -355,7 +355,7 @@ describe('emotion posture layer', () => {
     expect(speaking[2 * 120 - 1]).toEqual({ side: 'right', form: 'hand-to-chest' })
     const settle = speaking.at(-1)?.settle
     expect(settle).toBeDefined()
-    const keys = new GestureKeys(traits, rest)
+    const keys = new BodyReach(traits, rest)
     const start = ARM_START.right
     const heldKey = Float64Array.from(rest.subarray(start, start + 26))
     expect(keys.armForm('right', 'hand-to-chest', heldKey)).toBe(true)
