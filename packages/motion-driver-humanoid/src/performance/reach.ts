@@ -103,7 +103,9 @@ const FINGERTIP_ROLL = 90 * DEG
  * that stays unreachable, outside the joint limits or inside the proxies is refused. Measured against the rest trunk.
  * The fit and `reaches` depend only on the traits and the rest, so one instance serves every performer on them
  * (`bodyReach`). The solved and refused keys it keeps also depend on the poses callers pass, so a layer solves through
- * its own `fork`.
+ * its own `fork`. The keys cannot all be the rest's instead: the hand to chest must fit the shoulders where they stand,
+ * or her settled key does not clear from it while she speaks, and the thinking hand's fingertip search costs tens of
+ * milliseconds and jumps between candidates as the shoulders move, so a fork keeps the first key it finds.
  */
 export class BodyReach {
   private readonly skeleton: BodySkeleton
