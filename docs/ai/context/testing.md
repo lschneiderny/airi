@@ -42,9 +42,10 @@ model tests, the headless rigs, and identity diffs. `/vault-sync` proposes a
 backlog note for landed commits that changed motion, with the commit range,
 date, changed paths, and the scenarios and seeds to replay, so a later
 complaint can be placed in time and bisected by rendering again.
-For MMD body motion the note also carries base-and-tip clip pairs, VMD
-exports to play in Blender with mmd_tools, and `lab:motion3d realism`
-readings, so the owner can review without running the app.
+For MMD body motion the note also carries blind review pairs that
+`lab:motion3d review render` made from base and tip runs, with the model's
+look, hair and cloth. The owner judges them with `lab:motion3d review serve`
+without running the app, and each verdict lands beside its pair.
 Quality scores from the research tooling in
 [`@proj-airi/lab-tools`](../../../packages/lab-tools/README.md) (`lab:*`)
 inform that review and tuning; they do not gate either.
