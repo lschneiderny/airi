@@ -59,6 +59,12 @@ Run `pnpm qa:host smoke` to compare a temporary Electron app's capability snapsh
 
 Scores do not say which idle motion a reviewer dislikes. For that, use the Motion review section of the Natural motion lab ([stage-ui-live2d README](../../../packages/stage-ui-live2d/README.md#motion-review)): it mutes or solos each idle layer on the running model, captions what drives the head and the eyes, and records flagged moments with the 10 s that led up to them. Ask the user for the downloaded `natural-review-flags-*.json` before proposing a change to idle motion. Never run a capture or a gate with the review gains changed.
 
+## When a motion will not come right
+
+Before and after a change to MMD body motion, read the runs with `pnpm lab:motion3d realism <run dir>...` and compare the `manner` group first; the [lab-tools README](../../../packages/lab-tools/README.md#realism-against-human-motion) explains the reading. It informs and never gates, and nothing is tuned to move its numbers.
+
+After three attempts at one motion that still fail its check or its review note, stop changing constants. Read the run with `realism` and against the reference clips (`pnpm lab:motion3d reference`), write down which features differ from people and why the recipe produces them, and file that as a follow-up in the motion review backlog with the runs, the attempts and the readings. Then move on; the backlog decides what happens next.
+
 ## Required limitations wording
 
 Every motion QA report and verdict must state:
