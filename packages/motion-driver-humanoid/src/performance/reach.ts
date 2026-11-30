@@ -759,6 +759,30 @@ export class BodyReach {
   }
 
   /**
+   * Solves `key` into `pose` as a key the arm holds, a ready key or a stroke's end, with the angle path from `from`
+   * clear: with a settled key's headroom (`KEY_HEADROOM`) where one clears, otherwise to the margin, so a unit still
+   * starts where the body leaves no headroom (Ellen's low ready keys sit between her skirt colliders below energy 0.85).
+   * With `way`, the angle path from `way.from`, where the hand is, to the key must also clear the margin, and the
+   * headroom too when `way.headroom`: the followers lag their plan, so a hand already up leaves the path it was cleared
+   * on. False, with `pose` unchanged, when neither clears.
+   */
+  place(side: BodySide, key: ArmKey, pose: ArmPose, from: ArmPose, way?: { readonly from: ArmPose, readonly headroom: boolean }): boolean {
+    const start = pose.slice()
+    for (const headroom of [KEY_HEADROOM, 0]) {
+      pose.set(start)
+      if (this.solve(side, key, pose, from, headroom) && (!way || this.pathDepth(side, way.from, pose, way.headroom ? KEY_HEADROOM : 0) === 0))
+        return true
+    }
+    pose.set(start)
+    return false
+  }
+
+  /** Whether the angle path from `from` to `to` keeps a settled key's headroom (`KEY_HEADROOM`) all the way. */
+  keepsHeadroom(side: BodySide, from: ArmPose, to: ArmPose): boolean {
+    return this.pathDepth(side, from, to, KEY_HEADROOM) === 0
+  }
+
+  /**
    * Moves `pose`'s arm (flex to elbow) out of the proxies of the body as `channels` pose it now, by the corrector's own
    * projection (architecture 6.2). Keys are cleared against the rest trunk; an arm coming home must clear the trunk it
    * comes home to. Home is a key the arm settles on, so it keeps `KEY_HEADROOM` from that body, as the rest hang keeps

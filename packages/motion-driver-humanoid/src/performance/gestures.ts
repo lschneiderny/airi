@@ -11,7 +11,6 @@ import { minJerk } from '../dynamics'
 import { deriveSeed } from '../noise'
 import { createRandomStream } from '../random'
 import { ARM_START, BODY_CHANNELS, BODY_TICK, DEG, freeShare, SIDES } from './channels'
-import { KEY_HEADROOM } from './collision'
 import { ARM_TIMING, CORRECTION, GestureArms } from './gesture-arms'
 import { addOffsets, BEAT_PATHS, GESTURE_FORMS, gestureGain, gestureTempo, NO_OFFSET, writeFormHand, writeHandShare } from './gesture-forms'
 import { writeHandShape } from './hand-shapes'
@@ -705,18 +704,16 @@ class GesturePerformer {
    * hand had lowered). Where neither place clears so, the hand keeps its ready key.
    */
   private placeAt(track: ArmTrack, drive: number, phrase: GesturePhrase, twoHand: boolean, via: ArmPose | null, theme = this.setTheme()): boolean {
-    return this.placeReady(track, drive, this.placeOffset(phrase, track.side, twoHand), via, theme, KEY_HEADROOM)
-      || (phrase.place !== 'centre' && this.placeReady(track, drive, this.placeOffset({ ...phrase, place: 'centre' }, track.side, twoHand), via, theme, KEY_HEADROOM))
+    return this.placeReady(track, drive, this.placeOffset(phrase, track.side, twoHand), via, theme, true)
+      || (phrase.place !== 'centre' && this.placeReady(track, drive, this.placeOffset({ ...phrase, place: 'centre' }, track.side, twoHand), via, theme, true))
   }
 
   /**
-   * Solves the ready key at `offset` from the arm's home with the headroom of a key the arm settles on, the phrase's set
-   * hand turn applied (`SET`), and with `via` also the path from there, by `wayHeadroom` past the margin. Where no
-   * reachable key clears the headroom (Ellen's low ready keys sit between her skirt colliders below energy 0.85), the
-   * key that clears the margin is used, so the unit still starts. False, with the ready key unchanged, when neither
-   * clears.
+   * Places the ready key at `offset` from the arm's home (`BodyReach.place`), the phrase's set hand turn applied (`SET`),
+   * and with `via` also clears the path from there, with a settled key's headroom when `wayHeadroom`. False, with the
+   * ready key unchanged, when no key clears.
    */
-  private placeReady(track: ArmTrack, drive: number, offset: ReadyOffset, via: ArmPose | null, theme = this.setTheme(), wayHeadroom = 0): boolean {
+  private placeReady(track: ArmTrack, drive: number, offset: ReadyOffset, via: ArmPose | null, theme = this.setTheme(), wayHeadroom = false): boolean {
     const keys = this.arms.keys
     if (!keys)
       return false
@@ -724,19 +721,16 @@ class GesturePerformer {
     const spec = theme ? GESTURE_FORMS[theme] : null
     const key: ArmKey = spec ? { ...base, pron: base.pron + SET.share * (spec.pron - base.pron), wflex: SET.share * spec.wflex, wdev: SET.share * spec.wdev } : base
     const candidate = this.scratch
-    for (const headroom of [KEY_HEADROOM, 0]) {
-      candidate.set(track.home)
-      if (spec)
-        writeHandShare(spec.shape, SET.hand * spec.shapeShare, candidate)
-      else
-        writeHandShare(READY_HAND.shape, READY_HAND.share, candidate)
-      if (keys.solve(track.side, key, candidate, track.home, headroom) && (!via || keys.pathDepth(track.side, via, candidate, wayHeadroom) === 0)) {
-        track.ready.set(candidate)
-        track.readyKey = key
-        return true
-      }
-    }
-    return false
+    candidate.set(track.home)
+    if (spec)
+      writeHandShare(spec.shape, SET.hand * spec.shapeShare, candidate)
+    else
+      writeHandShare(READY_HAND.shape, READY_HAND.share, candidate)
+    if (!keys.place(track.side, key, candidate, track.home, via ? { from: via, headroom: wayHeadroom } : undefined))
+      return false
+    track.ready.set(candidate)
+    track.readyKey = key
+    return true
   }
 
   /** The theme that has set the current phrase's hand, or null before its theme stroke and in a beat phrase. */
@@ -924,13 +918,8 @@ class GesturePerformer {
       // The path is cleared from where the arm is: a stroke may cut a recovery short, and a recovery now goes to a
       // floated ready key, so the hold it left and the ready key may both lie off the stroke's straight way.
       const aimed = setBeat ? { ...strokeKey, pron: ready.pron, wflex: ready.wflex + SET.beatFlex, wdev: ready.wdev } : strokeKey
-      const from = track.planned
-      const start = track.drift.slice()
-      if (!keys.solve(track.side, aimed, track.drift, from, KEY_HEADROOM)) {
-        track.drift.set(start)
-        if (!keys.solve(track.side, aimed, track.drift, from))
-          continue
-      }
+      if (!keys.place(track.side, aimed, track.drift, track.planned))
+        continue
       if (candidate === 'beat')
         track.beatPath = beatPath
       track.silent = false

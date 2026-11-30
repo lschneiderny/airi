@@ -8,7 +8,6 @@ import type { PerformanceContext } from './stack'
 import { minJerk } from '../dynamics'
 import { armResponse } from './arms'
 import { ARM_START, BODY_CHANNELS, BODY_TICK, SIDES } from './channels'
-import { KEY_HEADROOM } from './collision'
 import { ARM_FORMS, gestureTempo, isArmForm, writeArmFormHand } from './gesture-forms'
 import { handOrder, ORDER_PEAK_SLOPE, orderedCurve, orderedShare, orderedSlope } from './hand-shapes'
 
@@ -635,7 +634,7 @@ export class GestureArms {
       else {
         for (let j = 0; j < 26; j++)
           this.scratch[j] = track.key[j] + settle * (settled[j] - track.key[j])
-        if ((track.settle || track.arrived(now)) && this.keys.pathDepth(track.side, track.key, this.scratch, KEY_HEADROOM) === 0) {
+        if ((track.settle || track.arrived(now)) && this.keys.keepsHeadroom(track.side, track.key, this.scratch)) {
           if (track.settle)
             track.aim(this.scratch)
           else
