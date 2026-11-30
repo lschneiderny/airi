@@ -281,6 +281,14 @@ An obstacle of the [body model](#body-model) on the hips or a spine bone, from t
 **Code:** `packages/motion-driver-humanoid/src/body-model/contracts.ts` `BodyModel.volumes`; `packages/motion-driver-humanoid/src/performance/contracts.ts` `BodyCollider`.
 **Not to be confused with:** a touch collider, which is an authored rigid body used as a hit target; and the author's head and neck bodies, which the arms clear beside the hard volumes and which no mesh fit made.
 
+### Held arm form
+
+A place an arm reaches for and holds on her body or head instead of stroking from: the hand to chest, the thinking hand, the hand over the mouth, the hair touch and its sweep, and the two-hand clasp. A layer only requests one: it writes the merged plan's single `armForm` slot on every tick it wants the form, with a settle share, and the latest layer in stack order wins. The gesture arms do the rest. They solve the form's keys on the gesture layers' fork of the [reach](#reach), take the arm there, settle it toward its [settled key](#settled-key), go on to a form that follows it, let one hand of a clasp go first, and bring the arm home when the request stops. Whichever performance holds an arm keeps it: a speech unit takes only a free arm, a requested form waits for a unit's arm to come home, and a clip claiming the arm takes it from either within 90 ms.
+
+**Code:** `packages/motion-driver-humanoid/src/performance/gesture-arms.ts` `GestureArms` (`holdForm`, `free`, `yieldOwned`, `finish`), `ArmTrack`; `packages/motion-driver-humanoid/src/performance/gesture-forms.ts` `ARM_FORMS`; `packages/motion-driver-humanoid/src/performance/contracts.ts` `BodyArmForm`; `packages/motion-driver-humanoid/src/performance/stack.ts` `MergedPerformancePlan` (`armForm`).
+**Not to be confused with:** a speech gesture's form (`SpeechGestureForm`), which strokes and recovers inside a phrase; an emotion's arm posture, the additive arm offsets of the emotion layer; and an [emotion gesture](#emotion-impulse-and-emotion-gesture), which is Natural's head clip.
+**Avoid:** "emotion arm form" for all of them (acts, the rest and touch reactions request them too), "arm owner" (ownership is a clip's claim on a body group).
+
 ### Hide list
 
 The part ids of her Live2D model that a [stage item](#stage-item) replaces while it draws (`hides`). At her `beforeModelUpdate`, after SDK pose and before her core update, the item layer sets each listed part to opacity 0 every frame, which also hides that part's child parts, and it restores a part's opacity, as captured when the layer attached to her model, once no drawn item lists it. A listed id her model lacks reports the item's state as `missing-part`.
@@ -350,7 +358,7 @@ The device-wide store of imported stage item files (images, GIFs, and Live2D zip
 Each Electron renderer runs synced Pinia stores. The leader window owns synced actions: it writes persistent storage and holds the situation and the gate. Follower windows replicate state from it and route actions to it. Chat actions are routed by role instead: they run in the window that holds the speech-player role, which the window that renders the stage takes, and in the leader when no window holds it. In the fork the leader renders the stage, so the leader runs chat turns. The [character mind](#character-mind) connects to the voice port only in the leader; a follower's mind is never connected and decides no line, and no follower renders a stage today. Main sets the role through the `synced-leader` query: the main window and the desktop stage window get `true`, and every other window (settings, chat, caption, devtools, widgets) gets `false`.
 
 **Code:** `apps/stage-tamagotchi/src/main/windows/main/query.ts` `mainWindowQuery`; `apps/stage-tamagotchi/src/renderer/window-context.ts` `resolveRendererWindowContext`; `packages/stage-ui/src/libs/pinia/setup-synced.ts` `setupSynced`, `LeadershipMode`; `packages/stage-ui/src/libs/pinia/synced-context.ts` `syncedRoles`.
-**Not to be confused with:** the arm "followers" of the body performer (`packages/motion-driver-humanoid/src/performance/gestures.ts` `followerInverse`), which are lagging joints.
+**Not to be confused with:** the arm "followers" of the body performer (`packages/motion-driver-humanoid/src/performance/gesture-arms.ts` `followerInverse`), which are lagging joints.
 **Avoid:** "main window" as a synonym for the leader (the desktop stage window can lead), "master and slave".
 
 ### Lipsync
@@ -579,10 +587,10 @@ A chat session bound to an external scene, for example a Discord channel, where 
 
 ### Settled key
 
-The key a held arm form settles to while she speaks: for love's hand to chest, lower on the chest with the elbow down and the wrist flexed, so the hand lies on the body. The emotion layer asks for it as a share of her speaking (`armForm.settle`); the gesture layer solves it once per hold from the key the arm holds, and goes on toward it by that share only along a way that keeps a settled key's headroom.
+The key a held arm form settles to while she speaks: for love's hand to chest, lower on the chest with the elbow down and the wrist flexed, so the hand lies on the body. The emotion layer asks for it as a share of her speaking (`armForm.settle`); the [gesture arms](#held-arm-form) solve it once per hold from the key the arm holds, and go on toward it by that share only along a way that keeps a settled key's headroom.
 
-**Code:** `packages/motion-driver-humanoid/src/performance/reach.ts` `BodyReach` (`settledKey`); `packages/motion-driver-humanoid/src/performance/gesture-forms.ts` `ARM_FORMS` (`settle`), `ArmFormSettle`; `packages/motion-driver-humanoid/src/performance/stack.ts` `MergedPerformancePlan` (`armForm.settle`).
-**Not to be confused with:** the gesture layer's `ArmTrack.settle` flag and `RISE.settle` wait, which are about an arm coming to rest; and the rest layer's settled share, which is the rest posture.
+**Code:** `packages/motion-driver-humanoid/src/performance/reach.ts` `BodyReach` (`settledKey`); `packages/motion-driver-humanoid/src/performance/gesture-arms.ts` `GestureArms` (`finish`); `packages/motion-driver-humanoid/src/performance/gesture-forms.ts` `ARM_FORMS` (`settle`), `ArmFormSettle`; `packages/motion-driver-humanoid/src/performance/stack.ts` `MergedPerformancePlan` (`armForm.settle`).
+**Not to be confused with:** the gesture arms' `ArmTrack.settle` flag and `RISE.settle` wait, which are about an arm coming to rest; and the rest layer's settled share, which is the rest posture.
 **Avoid:** "settle offset" for the request, which is a share, not angles.
 
 ### Situation

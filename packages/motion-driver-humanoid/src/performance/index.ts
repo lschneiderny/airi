@@ -10,7 +10,7 @@ import { ARM_START, BODY_CHANNELS, BODY_TICK, channelIndex, DEG, limitChannel, S
 import { BodyCollision, easeBackSwing } from './collision'
 import { BodyRigError } from './contracts'
 import { BodyGaze } from './gaze'
-import { followerInverse } from './gestures'
+import { followerInverse } from './gesture-arms'
 import { BodyPosture } from './posture'
 import { bodyReach } from './reach'
 import { BodySkeleton } from './skeleton'
