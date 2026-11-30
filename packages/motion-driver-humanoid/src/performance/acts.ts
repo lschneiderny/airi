@@ -11,7 +11,7 @@ import { path } from './cues'
 import { followerInverse } from './gestures'
 import { writeHandShape } from './hand-shapes'
 import { TRUNK_COUNTER_ROLL } from './posture'
-import { BodyReach, TUCK_TILT } from './reach'
+import { TUCK_TILT } from './reach'
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
 
@@ -175,7 +175,7 @@ interface StretchArm {
  * straight through a T.
  */
 function stretchArm(context: PerformanceContext, side: BodySide): StretchArm {
-  const keys = new BodyReach(context.traits, context.rest)
+  const keys = context.reach
   const start = ARM_START[side]
   const hanging = Float64Array.from(context.rest.subarray(start, start + 26))
   const raised = hanging.slice()

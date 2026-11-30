@@ -4,6 +4,7 @@ import type { SecondOrderCoefficients, SecondOrderParameters, SecondOrderState }
 import type { BodySide } from './channels'
 import type { BodyArmForm, BodyEmotionReport, BodyPerformanceInput } from './contracts'
 import type { HandShape } from './hand-shapes'
+import type { BodyReach } from './reach'
 import type { PerformanceContext, PerformanceLayer, PerformancePlan } from './stack'
 
 import { defaultExpressionPerformanceSettings, PERFORMANCE_EMOTIONS } from '@proj-airi/stage-shared/expression-performance'
@@ -13,7 +14,6 @@ import { ARM_START, BODY_CHANNELS, BODY_TICK, CHANNEL_GROUPS, channelIndex, DEG,
 import { KEY_HEADROOM } from './collision'
 import { ARM_FORMS } from './gesture-forms'
 import { addHandShape } from './hand-shapes'
-import { BodyReach } from './reach'
 
 /**
  * One arm's posture terms, degrees, in `BODY_CHANNELS` arm order: clavicle elevation and protraction, shoulder flexion
@@ -341,7 +341,7 @@ export function createEmotionLayer(): EmotionLayer {
   let time = 0
   /** The tick's summed slump in radians, spread over the torso after every track has added its share. */
   let slump = 0
-  /** The gesture layer's solver, made on the first tick from the rest its own keys take, so the held keys agree. */
+  /** This layer's fork of the rig's reach (`context.reach`), made on the first tick, so the held keys agree. */
   let keys: BodyReach | null = null
   /** Per side, the settled hand to chest less the held one (`SETTLE`); null where none clears, undefined until solved. */
   const settled: Record<BodySide, Float64Array | null | undefined> = { left: undefined, right: undefined }
@@ -610,7 +610,7 @@ export function createEmotionLayer(): EmotionLayer {
     modulation,
     plan(context: PerformanceContext): PerformancePlan {
       const { owned } = context.input
-      keys ??= new BodyReach(context.traits, context.rest)
+      keys ??= context.reach.fork()
       let support: PerformancePlan['support']
       let armForm: PerformancePlan['armForm']
       let strongest = 0
