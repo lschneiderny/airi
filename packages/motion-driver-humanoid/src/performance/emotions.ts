@@ -4,14 +4,12 @@ import type { SecondOrderCoefficients, SecondOrderParameters, SecondOrderState }
 import type { BodySide } from './channels'
 import type { BodyArmForm, BodyEmotionReport, BodyPerformanceInput } from './contracts'
 import type { HandShape } from './hand-shapes'
-import type { BodyReach } from './reach'
 import type { PerformanceContext, PerformanceLayer, PerformancePlan } from './stack'
 
 import { defaultExpressionPerformanceSettings, PERFORMANCE_EMOTIONS } from '@proj-airi/stage-shared/expression-performance'
 
 import { advanceSecondOrder, minJerk, secondOrderCoefficients, softLimit } from '../dynamics'
 import { ARM_START, BODY_CHANNELS, BODY_TICK, CHANNEL_GROUPS, channelIndex, DEG, freeShare, SIDES } from './channels'
-import { KEY_HEADROOM } from './collision'
 import { ARM_FORMS } from './gesture-forms'
 import { addHandShape } from './hand-shapes'
 
@@ -93,7 +91,7 @@ export interface BodyEmotionSpec {
   /**
    * While she speaks, degrees at full weight: the chest lifts (`lift`) and the trunk turns `turn` toward the far side,
    * the hand that speaks, so the line comes from the emotion's posture instead of beside it. Each stroke of the speaking
-   * hand turns the chest `beat` more toward it (`BEAT`), and a held hand to chest settles into the body (`SETTLE`).
+   * hand turns the chest `beat` more toward it (`BEAT`), and a held hand to chest settles into the body (`settling`).
    */
   readonly speech?: { readonly lift: number, readonly turn: number, readonly beat: number }
 }
@@ -199,19 +197,6 @@ const SPEECH = secondOrderCoefficients({ f: 1, zeta: 1, r: 0 }, BODY_TICK)
  * halved the chest's pitch on each stroke.
  */
 const BEAT = { rise: 0.12, decay: 0.5 } as const
-/**
- * While she speaks, a held hand to chest settles into the body (audit of 2026-11-25: held where love stands, the hand
- * hovered upright in front of the sternum through the line while the other hand spoke). The settled key is the held
- * key's wrist moved `down` arm lengths lower on the chest and `in` toward it, with the elbow as low as the joint limits
- * let it hang (the swivel from 0 in `swivelStep` steps up to the form's own), and the wrist flexed `wflex` more, so the
- * hand lies on the chest instead of standing up from the steeper forearm; the solve pushes the hand back out to the
- * body's surface and swings the elbow out only until the arm clears the trunk with the settling headroom
- * (`KEY_HEADROOM`), along the whole way from the held key. The largest `down` that clears with the wrist still at least
- * half of it lower wins (on a chested rig the push can lift the hand over the bust instead); on a rig where none does,
- * the hand stays where it is held. The share is her speaking (`SPEECH`), so standing silent she holds the key the form
- * solved.
- */
-const SETTLE = { down: [0.08, 0.06, 0.04, 0.02], in: 0.03, swivelStep: 5 * DEG, wflex: 20 * DEG } as const
 /**
  * While she walks an emotion is an accent the stride absorbs, not a pose held over the swing (2026-11-25 amendment of the
  * emotion silhouettes ADR). Its arm joints (clavicle to wrist; the hand shape stays) show in full from the emotion's
@@ -341,12 +326,6 @@ export function createEmotionLayer(): EmotionLayer {
   let time = 0
   /** The tick's summed slump in radians, spread over the torso after every track has added its share. */
   let slump = 0
-  /** This layer's fork of the rig's reach (`context.reach`), made on the first tick, so the held keys agree. */
-  let keys: BodyReach | null = null
-  /** Per side, the settled hand to chest less the held one (`SETTLE`); null where none clears, undefined until solved. */
-  const settled: Record<BodySide, Float64Array | null | undefined> = { left: undefined, right: undefined }
-  /** This tick's settle of the held hand to chest, handed to the gesture layer with the request. */
-  const settle = new Float64Array(26)
   /** Whether the speaking hand was in a stroke on the last frame (`BEAT`). */
   let wasStroking = false
   /**
@@ -364,45 +343,17 @@ export function createEmotionLayer(): EmotionLayer {
     return beat.toward * (1 - minJerk((age - BEAT.rise) / BEAT.decay))
   }
 
-  /** The settled hand to chest on `side` less the held one (`SETTLE`), or null where the form or no settled key solves. */
-  function settledOffset(side: BodySide, rest: Float32Array): Float64Array | null {
-    if (!keys)
-      return null
-    const form = ARM_FORMS['hand-to-chest']
-    const start = ARM_START[side]
-    const held = Float64Array.from(rest.subarray(start, start + 26))
-    if (!keys.armForm(side, 'hand-to-chest', held))
-      return null
-    const [x, y, z] = keys.wrist(side, held)
-    const out = (side === 'left' ? 1 : -1) * x
-    const pose = held.slice()
-    for (const down of SETTLE.down) {
-      for (let swivel = 0; swivel <= form.swivel + 1e-9; swivel += SETTLE.swivelStep) {
-        if (keys.solve(side, { hand: [out, y - down, z - SETTLE.in], swivel, pron: form.pron, wflex: form.wflex + SETTLE.wflex, wdev: 0 }, pose, held, KEY_HEADROOM) && keys.wrist(side, pose)[1] <= y - 0.5 * down)
-          return pose.map((value, j) => value - held[j])
-      }
-    }
-    return null
-  }
-
   /**
-   * The settle a speaking emotion gives its held hand to chest: the settled key's offset times her speaking. The form is
+   * How far a speaking emotion asks its held form to settle: her speaking's share (`SPEECH`), for a form that settles
+   * (`ARM_FORMS[form].settle`), such as love's hand to chest. The gesture layer solves where it settles to. The form is
    * held whole above `ARM_FORM_WEIGHT`, so its settle is too. Silent, the request carries none, and the form holds its
    * own key.
    */
-  function settling(track: Track, side: BodySide, rest: Float32Array): { settle?: Float64Array } {
-    if (!track.spec.speech || track.spec.armForm !== 'hand-to-chest')
+  function settling(track: Track): { settle?: number } {
+    const form = track.spec.armForm
+    if (!track.spec.speech || !form || !ARM_FORMS[form].settle || speech.y === 0)
       return {}
-    if (settled[side] === undefined)
-      settled[side] = settledOffset(side, rest)
-    const offset = settled[side]
-    if (!offset)
-      return {}
-    if (speech.y === 0)
-      return {}
-    for (let j = 0; j < settle.length; j++)
-      settle[j] = speech.y * offset[j]
-    return { settle }
+    return { settle: speech.y }
   }
 
   function ownership(input: BodyPerformanceInput) {
@@ -610,7 +561,6 @@ export function createEmotionLayer(): EmotionLayer {
     modulation,
     plan(context: PerformanceContext): PerformancePlan {
       const { owned } = context.input
-      keys ??= context.reach.fork()
       let support: PerformancePlan['support']
       let armForm: PerformancePlan['armForm']
       let strongest = 0
@@ -632,7 +582,7 @@ export function createEmotionLayer(): EmotionLayer {
         // The hair touch needs a rig that reaches it; a key that never solves would be asked for on every tick.
         // While she walks a form is an accent too: it goes once the stride has absorbed the emotion's arms.
         if (form && track.commanded > ARM_FORM_WEIGHT && !track.absorbed && owned[`${side}Arm`] <= 0.5 && (form !== 'hair-touch' || context.capabilities.hairTouch))
-          armForm = { side, form, ...settling(track, side, context.rest) }
+          armForm = { side, form, ...settling(track) }
       }
       return { ...(support === undefined ? {} : { support }), ...(armForm === undefined ? {} : { armForm }) }
     },

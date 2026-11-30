@@ -17,6 +17,8 @@ export type ArmPose = Float64Array
 const PUSH_STEPS = 8
 const PUSH_STEP = 0.02
 const PATH_SAMPLES = 10
+/** The step in which a settled key's elbow swings out from hanging as low as the joint limits let it (`settledKey`). */
+const SETTLE_SWIVEL_STEP = 5 * DEG
 /**
  * Architecture 6.3's anchor march, in arm lengths: the hand point starts this far in front of the seed, steps in, and
  * stops this far beyond the hand capsule's radius from the nearest collider. A key then backs off from the anchor in
@@ -795,6 +797,33 @@ export class BodyReach {
       via.set(blend, 6)
     const start = this.pathDepth(side, rest, rest)
     return this.pathDepth(side, rest, via) <= start && this.pathDepth(side, via, key) <= start
+  }
+
+  /**
+   * The key `form`, held at `held` on `side`, settles to while she speaks (`ARM_FORMS[form].settle`), written into
+   * `pose`. The held wrist moves `down` lower on the body and `in` toward it, the elbow hangs as low as the joint limits
+   * let it (the swivel from 0 in `SETTLE_SWIVEL_STEP` steps up to the form's own), and the wrist flexes `wflex` more.
+   * The solve pushes the hand back out to the body's surface and swings the elbow out only until the arm clears the
+   * trunk along the whole way from `held`, and the key itself with `KEY_HEADROOM`; the gesture layer checks its blended
+   * path with headroom again before it moves. The largest `down` that clears with the wrist still at least half of it
+   * lower wins: on a chested rig the push can lift the hand over the bust instead. False for a form that does not
+   * settle, or where no `down` clears, and the hand stays where it is held.
+   */
+  settledKey(side: BodySide, form: BodyArmForm, held: ArmPose, pose: ArmPose): boolean {
+    const spec = ARM_FORMS[form]
+    const settle = spec.settle
+    if (!settle)
+      return false
+    const [x, y, z] = this.wrist(side, held)
+    const out = (side === 'left' ? 1 : -1) * x
+    pose.set(held)
+    for (const down of settle.down) {
+      for (let swivel = 0; swivel <= spec.swivel + 1e-9; swivel += SETTLE_SWIVEL_STEP) {
+        if (this.solve(side, { hand: [out, y - down, z - settle.in], swivel, pron: spec.pron, wflex: spec.wflex + settle.wflex, wdev: 0 }, pose, held, KEY_HEADROOM) && this.wrist(side, pose)[1] <= y - 0.5 * down)
+          return true
+      }
+    }
+    return false
   }
 
   /** Largest proxy depth along the angle path from `from` to `to`, the margin and `headroom` included, sampled at 11 points. */

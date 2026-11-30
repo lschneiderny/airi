@@ -12,8 +12,7 @@ import { BODY_EMOTIONS, createEmotionLayer } from './emotions'
 import { createGestureLayers } from './gestures'
 import { HAND_SHAPES, writeHandShape } from './hand-shapes'
 import { createBodyPerformer, createPerformanceLayers } from './index'
-import { channelTrace, chisaTraits, fixtureRigs, idleInput, quietInput } from './performance.test-fixtures'
-import { BodyReach } from './reach'
+import { channelTrace, chisaTraits, ellenTraits, fixtureRigs, idleInput, quietInput } from './performance.test-fixtures'
 
 const traits = fixtureRigs[0].traits
 const c = channelIndex
@@ -329,8 +328,7 @@ describe('emotion posture layer', () => {
     }
   })
 
-  it('settles love\'s hand on the chest lower into the body while she speaks, along a clear path, and asks nothing silent', () => {
-    let rest: Float32Array<ArrayBufferLike> = new Float32Array(BODY_CHANNELS.length)
+  it('asks love\'s hand on the chest to settle by her speaking, and asks nothing silent', () => {
     const plans = (speaking: boolean) => {
       const seen: MergedPerformancePlan['armForm'][] = []
       const recorder: PerformanceLayer = {
@@ -339,9 +337,7 @@ describe('emotion posture layer', () => {
         mode: 'additive',
         mask: new Float64Array(BODY_CHANNELS.length),
         step: (context) => {
-          rest = context.rest
-          const form = context.plan.armForm
-          seen.push(form && { ...form, ...(form.settle ? { settle: Float64Array.from(form.settle) } : {}) })
+          seen.push(context.plan.armForm && { ...context.plan.armForm })
           return { channels: new Float64Array(BODY_CHANNELS.length), weight: 0, sequence: 0 }
         },
         reset() {},
@@ -353,18 +349,9 @@ describe('emotion posture layer', () => {
     expect(plans(false).at(-1)).toEqual({ side: 'right', form: 'hand-to-chest' })
     const speaking = plans(true)
     expect(speaking[2 * 120 - 1]).toEqual({ side: 'right', form: 'hand-to-chest' })
-    const settle = speaking.at(-1)?.settle
-    expect(settle).toBeDefined()
-    const keys = new BodyReach(traits, rest)
-    const start = ARM_START.right
-    const heldKey = Float64Array.from(rest.subarray(start, start + 26))
-    expect(keys.armForm('right', 'hand-to-chest', heldKey)).toBe(true)
-    const settledKey = heldKey.map((value, j) => value + (settle?.[j] ?? 0))
-    const [, heldUp, heldForward] = keys.wrist('right', heldKey)
-    const [, settledUp, settledForward] = keys.wrist('right', settledKey)
-    expect(heldUp - settledUp).toBeGreaterThan(0.015)
-    expect(settledForward).toBeLessThanOrEqual(heldForward + 0.005)
-    expect(keys.pathDepth('right', heldKey, settledKey)).toBe(0)
+    const settle = speaking.at(-1)?.settle ?? 0
+    expect(settle).toBeGreaterThan(0.9)
+    expect(settle).toBeLessThanOrEqual(1)
   })
 
   it('moves the held hand to chest by the settle love asks for while she speaks', () => {
@@ -379,6 +366,18 @@ describe('emotion posture layer', () => {
     const start = ARM_START.right
     expect(Math.max(...[2, 3, 4, 5].map(j => Math.abs(spoken[start + j][3 * 120 - 1] - silent[start + j][3 * 120 - 1])))).toBeLessThan(1e-9)
     expect(Math.max(...[2, 3, 4, 5].map(j => Math.abs(spoken[start + j][end] - silent[start + j][end])))).toBeGreaterThan(3 * DEG)
+  })
+
+  it('settles love\'s hand from the key the arm holds when love comes while she is already speaking', () => {
+    // A gesturing arm takes the hand to chest from where it was, not from its rest hang, so the key it holds differs.
+    const speaking = (until: number): Script => (t) => {
+      const input = held('love', s => (s >= 3 ? 1 : 0), 1, idleInput)(t)
+      const on = t < until
+      const beat = Math.floor(t / 0.7)
+      return { ...input, voice: { speaking: on, level: on ? 0.5 + 0.4 * Math.sin(t * 7) : 0, slow: on ? 0.6 : 0, onsetSeq: on ? Math.floor(t * 2) : 0, emphasis: on ? { seq: beat, at: beat * 0.7, magnitude: 0.6, tau: 0.2, kind: 'nod', side: 1 } : null } }
+    }
+    const wristFlex = (until: number) => channelTrace(createBodyPerformer({ traits: ellenTraits, seed: 1, layers: createPerformanceLayers({ traits: ellenTraits, seed: 1 }) }), 7.5, speaking(until))[c('rightWflex')].at(-1) ?? 0
+    expect(wristFlex(8) - wristFlex(4)).toBeGreaterThan(10 * DEG)
   })
 
   it('sags sleepy back from the hips and lists it to its side, where sad curls forward', () => {

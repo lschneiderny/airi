@@ -392,6 +392,8 @@ class ArmTrack {
    * sets it once it has gone on from the form's key to the settled key its request asks for (`step`).
    */
   settle = false
+  /** The settled key of the form this arm holds (`BodyReach.settledKey`): null where it has none, undefined until asked. */
+  settledKey: ArmPose | null | undefined = undefined
   /** A corrected transition's second submovement: its target, when it starts (Infinity while none waits) and its end. */
   readonly correctTo = pose()
   correctAt = Infinity
@@ -1058,6 +1060,7 @@ class GesturePerformer {
       return false
     const travel = this.travel(side, track.key, key)
     track.key.set(key)
+    track.settledKey = undefined
     track.release(track.key, now, (0.25 + 0.35 * travel) / gestureTempo(context.input.energy.level), this.tension)
     track.form = form
     return true
@@ -1759,18 +1762,19 @@ class GesturePerformer {
       this.keys.clearOfBody(track.side, this.scratch, context.previous.channels)
       track.aim(this.scratch)
     }
-    // Once the arm reaches the form's key, a new segment takes it on by the request's settle (`armForm.settle`), so no
-    // step starts. It takes a settled key only where the way from its own key keeps `KEY_HEADROOM`. Without a settle the
-    // form holds its key.
+    // Once the arm reaches the form's key, a new segment takes it on toward the form's settled key by the request's
+    // settle (`armForm.settle`), so no step starts. It takes each such key only where the way from its own key keeps
+    // `KEY_HEADROOM`. Without a settle, or a settled key, the form holds its key.
     const settle = context.plan.armForm?.settle
     if (track.state === 'form' && this.keys) {
-      if (!settle) {
+      const settled = settle ? this.settledKey(track) : null
+      if (!settle || !settled) {
         track.settle = false
         track.aim(track.key)
       }
       else {
         for (let j = 0; j < 26; j++)
-          this.scratch[j] = track.key[j] + settle[j]
+          this.scratch[j] = track.key[j] + settle * (settled[j] - track.key[j])
         if ((track.settle || track.arrived(now)) && this.keys.pathDepth(track.side, track.key, this.scratch, KEY_HEADROOM) === 0) {
           if (track.settle)
             track.aim(this.scratch)
@@ -1786,12 +1790,22 @@ class GesturePerformer {
     track.write()
   }
 
+  /** The settled key of the form `track` holds, solved from its own held key once per hold (`BodyReach.settledKey`). */
+  private settledKey(track: ArmTrack): ArmPose | null {
+    if (track.settledKey === undefined) {
+      const settled = pose()
+      track.settledKey = this.keys && track.form && isArmForm(track.form) && this.keys.settledKey(track.side, track.form, track.key, settled) ? settled : null
+    }
+    return track.settledKey
+  }
+
   private begin(track: ArmTrack, now: number): void {
     track.pose.set(track.home)
     track.planned.set(track.home)
     track.plannedPrevious.set(track.home)
     track.warm = false
     track.settle = false
+    track.settledKey = undefined
     track.segment.start = now
     track.weight = 1
     track.exitSeconds = TIMING.exit

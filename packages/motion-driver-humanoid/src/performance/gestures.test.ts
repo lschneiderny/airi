@@ -30,7 +30,7 @@ interface Utterance {
 interface Script {
   readonly utterances: readonly Utterance[]
   readonly owned?: (time: number) => Partial<BodyPerformanceInput['owned']>
-  readonly armForm?: (time: number) => { side: BodyGestureHand, form: BodyArmForm, settle?: ArrayLike<number> } | null
+  readonly armForm?: (time: number) => { side: BodyGestureHand, form: BodyArmForm, settle?: number } | null
   /** Natural's mood tension; its speak scenario reports 0. */
   readonly tension?: number
   readonly mood?: { readonly valence: number, readonly arousal: number }
@@ -1778,13 +1778,10 @@ describe('co-speech gestures', () => {
     expect(run.frames.at(-1)?.holds).toBe(0)
   })
 
-  /** A hand to chest held from 0.2 s to 8 s, with `settle` in its request while `settling(time)`. */
+  /** A hand to chest held from 0.2 s to 8 s, its request asking it to settle fully while `settling(time)`. */
   const settledHold = (settling: (time: number) => boolean) => {
-    const settle = new Float64Array(26)
-    settle[3] = 6 * DEG
-    settle[5] = -8 * DEG
-    const script: Script = { utterances: [], still: true, armForm: time => time > 0.2 && time < 8 ? { side: 'right', form: 'hand-to-chest', ...(settling(time) ? { settle } : {}) } : null }
-    return perform(script, 9, { traits: chisaTraits }).frames.map(frame => frame.channels.slice(ARM_START.right + 2, ARM_START.right + 6))
+    const script: Script = { utterances: [], still: true, armForm: time => time > 0.2 && time < 8 ? { side: 'right', form: 'hand-to-chest', ...(settling(time) ? { settle: 1 } : {}) } : null }
+    return perform(script, 9).frames.map(frame => frame.channels.slice(ARM_START.right + 2, ARM_START.right + 6))
   }
   const armGap = (a: Float32Array, b: Float32Array) => Math.max(...[0, 1, 2, 3].map(j => Math.abs(a[j] - b[j]))) / DEG
 
@@ -1806,5 +1803,25 @@ describe('co-speech gestures', () => {
     // By the first tick the runs part, the plain hand has come all but the followers' last lag of its way.
     expect(armGap(plain[apart], heldKey) / armGap(home, heldKey)).toBeLessThan(0.05)
     expect(armGap(settled[Math.round(4 / BODY_TICK)], plain[Math.round(4 / BODY_TICK)])).toBeGreaterThan(4)
+  })
+
+  it('settles a held hand to chest lower on the body, along a path clear of the body from the key the arm holds', () => {
+    let settles = 0
+    for (const rig of [...fixtureRigs.map(fixture => fixture.traits), chisaTraits, ellenTraits]) {
+      const rest = createBodyPerformer({ traits: rig, seed: 1 }).restChannels()
+      const reach = new BodyReach(rig, rest)
+      for (const side of SIDES) {
+        const held = Float64Array.from(rest.subarray(ARM_START[side], ARM_START[side] + 26))
+        writeArmFormHand('hand-to-chest', side, held)
+        const settled = new Float64Array(26)
+        expect(reach.settledKey(side, 'thinking-hand', held, settled)).toBe(false)
+        if (!reach.armForm(side, 'hand-to-chest', held) || !reach.settledKey(side, 'hand-to-chest', held, settled))
+          continue
+        settles++
+        expect(reach.wrist(side, held)[1] - reach.wrist(side, settled)[1]).toBeGreaterThanOrEqual(0.01)
+        expect(reach.pathDepth(side, held, settled)).toBe(0)
+      }
+    }
+    expect(settles).toBeGreaterThan(0)
   })
 })
