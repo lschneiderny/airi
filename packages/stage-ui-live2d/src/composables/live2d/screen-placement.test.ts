@@ -66,6 +66,12 @@ describe('headScreenX', () => {
   it('returns null for a non-finite head rectangle', () => {
     expect(headScreenX(windowBounds, 600, { x: Number.NaN, width: 100 })).toBeNull()
   })
+
+  it('places a head inside a desktop stage frame with the full-screen window bounds', () => {
+    // The desktop stage window covers the work area; her frame starts 475 CSS px into it, and her head 150 px into that.
+    const stageWindow = { x: 0, y: 25, width: 1440, height: 875 }
+    expect(headScreenX(stageWindow, 1440, { x: 475 + 150, width: 100 })).toBe(675)
+  })
 })
 
 describe('chatTargetOffset', () => {
@@ -84,6 +90,14 @@ describe('chatTargetOffset', () => {
     // At 125% zoom the 600 DIP window is 480 CSS px wide; the center (1600, 450) DIP is (480, 200) CSS px.
     const offset = chatTargetOffset({ x: 1500, y: 350, width: 200, height: 200 }, windowBounds, 480, identity, eye)
     expect(offset).toEqual({ x: 1.8, y: 1 })
+  })
+
+  it('aims at the chat from a desktop stage frame with the full-screen window bounds', () => {
+    // The frame starts 475 CSS px into a full-screen window, so toModel subtracts that offset, as the canvas rect does.
+    const stageWindow = { x: 0, y: 25, width: 1440, height: 875 }
+    const frame = (client: { x: number, y: number }) => ({ x: client.x - 475, y: client.y - 275 })
+    // The chat center (1100, 600) DIP is (1100, 575) in the viewport and (625, 300) in the frame: 3.25 head widths right.
+    expect(chatTargetOffset({ x: 950, y: 450, width: 300, height: 300 }, stageWindow, 1440, frame, eye)).toEqual({ x: 3.25, y: 0 })
   })
 
   it('measures in the space toModel maps into', () => {
