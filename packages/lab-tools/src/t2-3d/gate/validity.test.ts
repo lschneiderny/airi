@@ -24,6 +24,21 @@ const repoRoot = resolve(import.meta.dirname, '../../../../..')
 const bands = parseBands(JSON.parse(await readFile(resolve(repoRoot, bandsFile), 'utf8')))
 const identity = { path: 'analytic/trace.json', sha256: 'analytic' }
 
+/**
+ * Paths at which two band values differ, with numbers equal to a relative 1e-9: the same reference clips give results
+ * that differ in the last digits on another platform (fixtures/motion3d/REFERENCE.md).
+ */
+function bandDiffs(actual: unknown, expected: unknown, path = ''): string[] {
+  if (typeof actual === 'number' && typeof expected === 'number')
+    return actual === expected || (Number.isFinite(actual) && Number.isFinite(expected) && Math.abs(actual - expected) <= 1e-9 * Math.max(Math.abs(actual), Math.abs(expected))) ? [] : [`${path}: ${actual} vs ${expected}`]
+  if (actual && expected && typeof actual === 'object' && typeof expected === 'object') {
+    const a = actual as Record<string, unknown>
+    const e = expected as Record<string, unknown>
+    return [...new Set([...Object.keys(a), ...Object.keys(e)])].flatMap(key => bandDiffs(a[key], e[key], `${path}.${key}`))
+  }
+  return actual === expected ? [] : [`${path}: ${JSON.stringify(actual)} vs ${JSON.stringify(expected)}`]
+}
+
 function sine() {
   return analyticTrace({ seconds: 90, bones: CORE, world: (b, t) => angleX((1 + CORE.findIndex(name => name === b)) * 0.02 * Math.sin(2 * Math.PI * 0.4 * t)) })
 }
@@ -67,7 +82,7 @@ describe('gate validity with committed bands', () => {
     if (directory) {
       const manifest = await readManifest(resolve(directory, 'clips.json'))
       const rebuilt = await buildReference({ directory, manifest, gitSha: committed.tool.gitSha, signal: new AbortController().signal })
-      expect(rebuilt.classes).toEqual(committed.classes)
+      expect(bandDiffs(rebuilt.classes, committed.classes)).toEqual([])
     }
   }, 300000)
 

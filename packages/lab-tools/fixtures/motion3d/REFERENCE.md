@@ -1,7 +1,7 @@
 # Human-reference bands for mmd-motion-quality v3
 
 Frozen bands SHA-256: `c7c03b8f7e8679e601a722f374635425b32781024314b2377bad45aff092b589`.
-Derived on 2026-11-11T22:04:52.759Z from the rule commit `0f52ddd5367c321f19752220cd1bb8aaf1bcdd0a` (recorded as `tool.gitSha`) plus the builder wiring that the freeze commit adds. The freeze commit's validity test rebuilds the classes from the reference clips and requires them to equal this file.
+Derived on 2026-11-11T22:04:52.759Z from the rule commit `0f52ddd5367c321f19752220cd1bb8aaf1bcdd0a` (recorded as `tool.gitSha`) plus the builder wiring that the freeze commit adds. The freeze commit's validity test rebuilds the classes from the reference clips and requires them to equal this file. Since 2026-12-01 that test compares numbers to a relative 1e-9: rebuilding version 6 on an arm64 Mac from the same clips gave identical statuses, sides, verdicts and strings, but 361 of 3,174 numbers differed in their last digits (at most a relative 4.6e-12) from the file fitted on another machine.
 
 Version 2 remains in `bands-v2.json` (SHA-256 `1cffebeca8e973f303128ff2031e9f4a54a38d3e822ee05cb710e050dbe5ecfe`) and version 1 in `bands-v1.json` (SHA-256 `c5a5a8eee5c5e3668cbb081d084b3da62ef9441787a975fc5607886e720230d7`) as their records. The gate no longer loads either file.
 
