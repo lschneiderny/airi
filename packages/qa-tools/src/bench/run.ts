@@ -2,13 +2,14 @@ import type { CdpClient } from '@proj-airi/scenarios-stage-tamagotchi-electron/r
 import type { MotionQaEvent } from '@proj-airi/stage-shared/motion-scenario'
 import type { BenchRunRecord } from '@proj-airi/stage-shared/perf/usage'
 
+import type { ReplayScript } from '../llm/script'
 import type { MotionQaBridgeClient } from '../t3/bridge-client'
 import type { BenchLaunch, BenchScenario } from './matrix'
 import type { PowerLimit } from './power'
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 
 import { errorMessageFrom } from '@moeru/std'
@@ -16,12 +17,10 @@ import { errorMessageFrom } from '@moeru/std'
 import { appLaunchEnv } from '../app/plan'
 import { sendMessage } from '../app/send'
 import { matchExpectations } from '../app/summary'
-import { localProfileDir } from '../evidence/run'
 import { formatHostLoad, waitForHostQuiet } from '../host-quiet/wait'
 import { loadScript } from '../llm/script'
-import { ReplayServer } from '../llm/server'
-import { AppSessionCore, buildSeedEntries } from '../session/app-session'
-import { importRig, zipRig } from '../t3/import-rig'
+import { AppSessionCore, WorktreeBusyError } from '../session/app-session'
+import { zipRig } from '../t3/import-rig'
 import { BENCH_DEADLINE_EXIT, pastNotAfter } from './deadline'
 import { appendBenchLine } from './history'
 import { readPowerLimit } from './power'
@@ -112,10 +111,19 @@ interface LaunchContext extends BenchOptions {
   readonly zips: ReadonlyMap<BenchScenario['model']['env'], string>
 }
 
+/** The talk scenario's replay script, with its first reply repeated until there is one per turn. */
+async function talkScript(measure: Extract<BenchScenario['measure'], { kind: 'talk' }>, repoRoot: string): Promise<ReplayScript> {
+  const script = await loadScript({ script: resolve(repoRoot, measure.script) }, repoRoot)
+  const [reply] = script.entries
+  while (script.entries.length < measure.turns)
+    script.append(reply)
+  return script
+}
+
 /**
- * One measured launch on a calm host: fresh profile on local disk, recording into `<run dir>/perf`, model
- * import, settle, measurement, teardown, and the run's record. Throws `BenchStop` for a host that stays busy or a hung
- * mount.
+ * One measured launch on a calm host: its run directory `<out>/<scenario>-<n>`, a fresh profile on local disk,
+ * recording into `<run dir>/perf`, model import, settle, measurement, teardown, and the run's record. Throws `BenchStop`
+ * for a host that stays busy, a hung mount, or a launch that could not open its run (exit 2 for a busy worktree).
  */
 async function benchLaunch(launch: BenchLaunch, context: LaunchContext): Promise<BenchRunOutcome> {
   const { scenario, run } = launch
@@ -124,7 +132,6 @@ async function benchLaunch(launch: BenchLaunch, context: LaunchContext): Promise
   if (!model || !zip)
     throw new Error(`no model was resolved for ${scenario.model.env}`)
   const runDir = join(context.out, `${scenario.id}-${run}`)
-  const profileDir = localProfileDir(context.repoRoot, `${basename(context.out)}-${scenario.id}-${run}`)
   const perfDir = join(runDir, 'perf')
 
   const host = await waitForHostQuiet({ waitSeconds: HOST_QUIET_WAIT_MS / 1_000, signal: context.signal })
@@ -133,43 +140,31 @@ async function benchLaunch(launch: BenchLaunch, context: LaunchContext): Promise
   const late = pastNotAfter(context.notAfter, new Date())
   if (late !== null)
     throw new BenchStop(late, BENCH_DEADLINE_EXIT)
-  // Only a launch gets a run directory and a profile; a bench stopped before it leaves neither behind.
-  mkdirSync(runDir, { recursive: true })
-  mkdirSync(profileDir, { recursive: true })
 
   const { signal } = context
-  const session = AppSessionCore.create({ repoRoot: context.repoRoot, profileDir, selfPids: context.selfPids, signal })
-  let server: ReplayServer | undefined
+  const { measure } = scenario
+  // Only a launch gets a run directory and a profile; a bench stopped before it leaves neither behind.
+  let session: AppSessionCore<CdpClient>
+  try {
+    const replay = measure.kind === 'talk' ? { script: await talkScript(measure, context.repoRoot) } : undefined
+    session = await AppSessionCore.open({ repoRoot: context.repoRoot, run: { tool: 'bench', label: `${scenario.id}-${run}`, outDir: runDir }, replay, selfPids: context.selfPids, signal })
+  }
+  catch (error) {
+    if (signal.aborted)
+      throw error
+    throw new BenchStop(`${scenario.id} run ${run} could not start: ${errorMessageFrom(error) ?? 'unknown error'}`, error instanceof WorktreeBusyError ? 2 : 1)
+  }
   let measured: { startMs: number, endMs: number } | undefined
   let powerLimit: PowerLimit | null = null
   let failure: unknown
   let teardownOk = false
   try {
-    const { measure } = scenario
-    let baseURL: string | undefined
-    if (measure.kind === 'talk') {
-      const script = await loadScript({ script: resolve(context.repoRoot, measure.script) }, context.repoRoot)
-      const [reply] = script.entries
-      while (script.entries.length < measure.turns)
-        script.append(reply)
-      server = new ReplayServer({ script, log: join(runDir, 'requests.jsonl') })
-      baseURL = await server.listen()
-    }
-    const replayURL = baseURL
     const started = await withinMountDeadline((async () => {
       const startedSession = await session.start({
-        launch: { logFile: join(runDir, 'app.log'), env: appLaunchEnv({ perfDir, stageHost: 'window' }) },
-        beforeOnboarding: replayURL === undefined
-          ? undefined
-          : async ({ stage }) => {
-            await stage.evaluate(`(() => {
-              for (const [key, value] of Object.entries(${JSON.stringify(buildSeedEntries(replayURL))}))
-                localStorage.setItem(key, value)
-            })()`, 30_000)
-          },
+        launch: { env: appLaunchEnv({ perfDir, stageHost: 'window' }) },
         bridge: { step: 'the motion QA bridge', timeoutMs: MOUNT_TIMEOUT_MS },
       })
-      await session.whileRunning('the model import', importRig(startedSession.stage, startedSession.bridge, zip, MOUNT_TIMEOUT_MS, model.kind))
+      await session.importModel(zip, model.kind)
       return startedSession
     })())
     context.log(`qa:bench: ${scenario.id} run ${run}: model mounted; settling ${scenario.settleSeconds} s`)
@@ -208,11 +203,12 @@ async function benchLaunch(launch: BenchLaunch, context: LaunchContext): Promise
       teardownOk = report.ok
       if (!report.ok)
         context.log(`qa:bench: ${scenario.id} run ${run}: teardown left ${report.leftovers.length} processes${report.refused.length ? `; ${report.refused.join('; ')}` : ''}`)
+      if (report.replayCloseError !== undefined)
+        context.log(`qa:bench: ${scenario.id} run ${run}: the replay server did not close: ${report.replayCloseError}`)
     }
     catch (error) {
       context.log(`qa:bench: ${scenario.id} run ${run}: teardown failed: ${errorMessageFrom(error) ?? 'unknown error'}`)
     }
-    await server?.close()
   }
   if (failure instanceof BenchStop || signal.aborted)
     throw failure
@@ -233,7 +229,8 @@ async function benchLaunch(launch: BenchLaunch, context: LaunchContext): Promise
 /**
  * Runs the planned launches one after another and appends each launch's `bench-run` record to the history. Exit
  * codes: 0 every launch recorded a valid run, 1 a launch broke, recorded an invalid run, or left processes behind
- * (which also stops the bench), 3 a host that stays busy or a hung mount (stops the bench), 4 `notAfter` passed before a
+ * (which also stops the bench), 1 a launch that could not open its run and 2 a worktree that runs an Electron session
+ * (both stop the bench), 3 a host that stays busy or a hung mount (stops the bench), 4 `notAfter` passed before a
  * launch (stops the bench), 130 interrupted.
  */
 export async function runBench(options: BenchOptions): Promise<{ exitCode: number, outcomes: BenchRunOutcome[] }> {

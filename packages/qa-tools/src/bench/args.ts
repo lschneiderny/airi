@@ -15,11 +15,12 @@ export const BENCH_USAGE = `Usage: pnpm qa:display run -- pnpm qa:bench [--scena
 Runs the bench-v1 matrix (or one scenario) --runs times (default 5, at least 3). Each launch waits for a calm host,
 starts the window stage on a fresh profile with perf recording on, imports the model from .env.qa
 (AIRI_QA_MMD_MODEL, AIRI_QA_RIG_FORBOOTH), and appends one bench-run record to bench.jsonl in the per-machine state
-directory (AIRI_PERF_BENCH_DIR overrides it). Run artifacts go to --out (default .temp/qa/<timestamp>-bench).
+directory (AIRI_PERF_BENCH_DIR overrides it). Run artifacts go to --out (default .temp/qa/<timestamp>-bench), one
+<scenario>-<n> directory per launch; the bench refuses to start when one of them already exists.
 --repo-root measures another checkout: its .env.qa, app, scripts and default --out, with this checkout's harness.
 --not-after (for example 2026-11-21T06:00:00Z) starts no launch after that time and keeps the records made so far.
-Exit codes: 0 every run is valid, 1 a run broke or is invalid, 2 invalid arguments or refused setup, 3 the host stayed
-busy or no model mounted in time, 4 --not-after was reached before a launch, 130 interrupted.`
+Exit codes: 0 every run is valid, 1 a run broke or is invalid, 2 invalid arguments, refused setup or a busy worktree,
+3 the host stayed busy or no model mounted in time, 4 --not-after was reached before a launch, 130 interrupted.`
 
 /** Fewer runs give `pnpm perf compare --bench` no usable median. */
 export const BENCH_MIN_RUNS = 3

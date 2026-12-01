@@ -1,5 +1,4 @@
-import type { CdpClient } from '@proj-airi/scenarios-stage-tamagotchi-electron/runtime/remote-debug'
-
+import type { AppSessionDeps, SessionStage } from '../session/app-session'
 import type { BenchModel, BenchOptions } from './run'
 
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -18,14 +17,11 @@ const calm = { load1: 0, cores: 8, externalCpuPct: 0, psiCpuSomeAvg10: 0 }
 const mmdIdle = BENCH_V1.find(scenario => scenario.id === 'mmd-idle')!
 
 let repoRoot: string
+let deps: AppSessionDeps<SessionStage>
 
 beforeEach(() => {
   repoRoot = mkdtempSync(join(tmpdir(), 'qa-bench-run-'))
-  mkdirSync(join(repoRoot, 'model'))
-  writeFileSync(join(repoRoot, 'model', 'model.pmx'), 'pmx')
-  vi.spyOn(hostQuiet, 'waitForHostQuiet').mockResolvedValue({ quiet: true, waitedSeconds: 0, sample: calm })
-  // A session over a launcher that fails at once: the bench reaches its outcome and teardown without an app.
-  vi.spyOn(AppSessionCore, 'create').mockImplementation(context => new AppSessionCore<CdpClient>(context, {
+  deps = {
     list: async () => [],
     kill: async pid => ({ pid, invocation: 'fake', exitCode: 0, output: '' }),
     sleep: async () => {},
@@ -37,7 +33,13 @@ beforeEach(() => {
     groupMembers: () => [],
     importRig: async () => { throw new Error('not reached') },
     readGitState: () => ({ gitSha: 'test', dirty: false }),
-  }))
+  }
+  mkdirSync(join(repoRoot, 'model'))
+  writeFileSync(join(repoRoot, 'model', 'model.pmx'), 'pmx')
+  vi.spyOn(hostQuiet, 'waitForHostQuiet').mockResolvedValue({ quiet: true, waitedSeconds: 0, sample: calm })
+  // A session over a launcher that fails at once: the bench reaches its outcome and teardown without an app.
+  const open = AppSessionCore.open.bind(AppSessionCore)
+  vi.spyOn(AppSessionCore, 'open').mockImplementation(options => open<SessionStage>(options, deps))
 })
 
 afterEach(() => {
@@ -86,6 +88,27 @@ describe('runBench launch directories', () => {
 
     expect(result.exitCode).toBe(3)
     expect(result.outcomes).toEqual([])
+    expect(profiles()).toEqual([])
+  })
+
+  it('stops with exit 2 when the worktree turns busy before a launch', async () => {
+    deps.list = async () => [{ pid: 900, parentPid: 1, created: 1, commandLine: `${repoRoot}/node_modules/electron/dist/electron .` }]
+    const options = benchOptions()
+
+    const result = await runBench(options)
+
+    expect(result).toEqual({ exitCode: 2, outcomes: [] })
+    expect(existsSync(join(options.out, 'mmd-idle-1'))).toBe(false)
+  })
+
+  it('stops with exit 1 when a launch cannot open its run', async () => {
+    deps.readGitState = () => {
+      throw new Error('not a git repository')
+    }
+
+    const result = await runBench(benchOptions())
+
+    expect(result).toEqual({ exitCode: 1, outcomes: [] })
     expect(profiles()).toEqual([])
   })
 })
