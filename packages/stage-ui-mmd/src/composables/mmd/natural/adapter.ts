@@ -276,7 +276,7 @@ export class MMDNaturalAdapter {
   }
 
   get diagnostics() {
-    return { events: this.events, energy: this.energy }
+    return { events: this.events, energy: this.energy, held: this.input?.heldEmotion ?? null }
   }
 
   /** The body adapter consumes the same frame; it must never advance Natural again. */

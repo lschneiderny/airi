@@ -251,7 +251,7 @@ describe('mmd Natural adapter', () => {
     expect(adapter.bodyFrame.frame.face.mouthForm - control.bodyFrame.frame.face.mouthForm).toBeCloseTo(-0.3, 2)
   })
 
-  it('performs the emotion the scene holds, so a new adapter keeps it', () => {
+  it('performs and reports the emotion the scene hands it each frame', () => {
     const { adapter } = fixture()
     const advance = vi.spyOn(adapter.natural, 'advance')
     const heldEmotion = { emotion: 'happy', strength: 0.7 } as const
@@ -259,5 +259,6 @@ describe('mmd Natural adapter', () => {
     adapter.advance(1 / 60, { ...input, heldEmotion })
 
     expect(advance.mock.lastCall?.[1]?.heldEmotion).toBe(heldEmotion)
+    expect(adapter.diagnostics.held).toBe(heldEmotion)
   })
 })
