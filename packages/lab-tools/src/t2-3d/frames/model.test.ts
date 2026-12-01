@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 import { readGitStateFromRepo } from '@proj-airi/qa-tools/evidence/run'
-import { runRecipeFrom } from '@proj-airi/qa-tools/t2-3d/runner/recipe'
+import { runRecipeArguments, runRecipeFrom } from '@proj-airi/qa-tools/t2-3d/runner/recipe'
 import { runMotion3dScenario } from '@proj-airi/qa-tools/t2-3d/runner/run'
 import { motion3dScenarios } from '@proj-airi/qa-tools/t2-3d/scenarios'
 import { expect, it, vi } from 'vitest'
@@ -58,6 +58,7 @@ it.runIf(process.env.AIRI_QA_MMD_MODEL)('re-runs a stored run with every knob of
     const index = JSON.parse(await readFile(join(dir, 'frames', 'index.json'), 'utf8'))
     expect(index.pose.rerun.blocks).toContainEqual({ block: 'detail', identical: true })
     expect(index.pose.rerun.largestTurnDeg).toBe(0)
+    expect(index.pose.rerun.argv).toEqual(runRecipeArguments(recipe))
   }
   finally {
     vi.restoreAllMocks()

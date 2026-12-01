@@ -68,6 +68,9 @@ export const RUN_RECIPE_OPTIONS = {
 
 export type RunRecipeValues = { readonly [K in keyof typeof RUN_RECIPE_OPTIONS]?: string }
 
+/** The one factor angles are parsed with, and divided by again to be written back. */
+const RADIANS_PER_DEGREE = Math.PI / 180
+
 /** Style values given in degrees on the command line. */
 const ANGLE_KEYS: ReadonlySet<GaitStyleKey> = new Set(['elbowCarry', 'armOut', 'lean', 'head', 'wristCarry', 'fold'])
 
@@ -87,13 +90,31 @@ function parseWalkStyle(text: string): GaitStyle {
       throw new Motion3dUsageError(`--walk-style keys must be among: ${GAIT_STYLE_KEYS.join(', ')}`)
     if (raw.trim() === '')
       throw new Motion3dUsageError(`--walk-style ${key} needs a value`)
-    const value = Number(raw) * (ANGLE_KEYS.has(key) ? Math.PI / 180 : 1)
+    const value = Number(raw) * (ANGLE_KEYS.has(key) ? RADIANS_PER_DEGREE : 1)
     const [min, max] = GAIT_STYLE_BOUNDS[key]
     if (!Number.isFinite(value) || value < min - 1e-9 || value > max + 1e-9)
       throw new Motion3dUsageError(`--walk-style ${key} must lie within its bounds`)
     style[key] = value
   }
   return style
+}
+
+/**
+ * A style value as `--walk-style` takes it: angles in the shortest degree text that parses back to the same radians,
+ * other values as they are. An angle no degree text reproduces (one not parsed from degrees) is written to full
+ * precision and parses back within rounding.
+ */
+function walkStyleText(key: GaitStyleKey, value: number): string {
+  if (!ANGLE_KEYS.has(key))
+    return String(value)
+  // Dividing by the parser's own factor undoes its multiplication, where `* 180 / Math.PI` can land one ulp off.
+  const degrees = value / RADIANS_PER_DEGREE
+  for (let digits = 1; digits <= 17; digits++) {
+    const text = String(Number(degrees.toPrecision(digits)))
+    if (Number(text) * RADIANS_PER_DEGREE === value)
+      return text
+  }
+  return String(degrees)
 }
 
 /** `valence,arousal,tension`: the mood the body reads, held for the whole run. */
@@ -160,7 +181,7 @@ export function runRecipeFrom(values: RunRecipeValues): Motion3dRunRecipe & Requ
 }
 
 /**
- * How each knob is recorded and named. Keyed by the knobs type, so a new knob fails typecheck until it has both; the
+ * How each knob is recorded, named and written as an argument. Keyed by the knobs type, so a new knob fails typecheck until it has all three; the
  * insertion order is the order the trace source detail records them in, which a recorded trace's bytes depend on.
  */
 const RUN_RECIPE_KNOBS: { readonly [K in keyof Motion3dRunKnobs]-?: {
@@ -168,13 +189,23 @@ const RUN_RECIPE_KNOBS: { readonly [K in keyof Motion3dRunKnobs]-?: {
   readonly detail: (knobs: Motion3dRunKnobs) => string | number | null
   /** The clip label, or null for a value that names nothing. */
   readonly label: (knobs: Motion3dRunKnobs) => string | null
+  /** The `--flag=value` argument that sets the value, or null for the flag's default. */
+  readonly argument: (knobs: Motion3dRunKnobs) => string | null
 } } = {
   acts: {
     detail: knobs => knobs.acts === 'off' ? 'off' : null,
     label: knobs => knobs.acts === 'off' ? 'acts off' : null,
+    argument: knobs => knobs.acts === 'off' ? '--acts=off' : null,
   },
   walkStyle: {
     detail: knobs => knobs.walkStyle ? JSON.stringify(knobs.walkStyle) : null,
+    argument: (knobs) => {
+      const style = knobs.walkStyle
+      if (!style)
+        return null
+      // Every key, so the run repeats at a checkout whose neutral walk differs.
+      return `--walk-style=${GAIT_STYLE_KEYS.map(key => `${key}=${walkStyleText(key, style[key])}`).join(',')}`
+    },
     label: (knobs) => {
       const style = knobs.walkStyle
       if (!style)
@@ -186,15 +217,18 @@ const RUN_RECIPE_KNOBS: { readonly [K in keyof Motion3dRunKnobs]-?: {
   mood: {
     detail: knobs => knobs.mood ? JSON.stringify(knobs.mood) : null,
     label: knobs => knobs.mood ? `mood ${knobs.mood.valence},${knobs.mood.arousal},${knobs.mood.tension}` : null,
+    argument: knobs => knobs.mood ? `--mood=${knobs.mood.valence},${knobs.mood.arousal},${knobs.mood.tension}` : null,
   },
   energy: {
     detail: knobs => knobs.energy ?? null,
     label: knobs => knobs.energy != null ? `energy ${knobs.energy}` : null,
+    argument: knobs => knobs.energy != null ? `--energy=${knobs.energy}` : null,
   },
   pep: {
     // Pep 0 records nothing, so `--pep 0` and no option give byte-identical traces.
     detail: knobs => knobs.pep ? knobs.pep : null,
     label: knobs => knobs.pep ? `pep ${knobs.pep}` : null,
+    argument: knobs => knobs.pep ? `--pep=${knobs.pep}` : null,
   },
 }
 
@@ -246,4 +280,23 @@ export function readRunRecipe(source: MotionTraceSource, summaryScenario: { read
   if (!scenario)
     throw new Motion3dUsageError(`unknown scenario ${summaryScenario.id}`)
   return { scenario, seed: summaryScenario.seed, seconds: summaryScenario.seconds, warmupSeconds: summaryScenario.warmupSeconds, ...recordedKnobs(source.detail) }
+}
+
+/**
+ * The `qa:motion3d run` arguments that reproduce a recipe, every valued flag in its `--flag=value` form so a negative
+ * seed or mood cannot read as a flag: scenario, seed, seconds and warm-up, then each knob off its default in recorded
+ * order. They parse back to the same recipe, exactly for every recorded run: walk style angles round-trip exactly when
+ * they were parsed from degrees, as the runner's always are.
+ */
+export function runRecipeArguments(recipe: Motion3dRunRecipe): string[] {
+  return [
+    `--scenario=${recipe.scenario.id}`,
+    `--seed=${recipe.seed}`,
+    `--seconds=${recipe.seconds}`,
+    `--warmup=${recipe.warmupSeconds}`,
+    ...RUN_RECIPE_DETAIL_KEYS.flatMap((key) => {
+      const argument = RUN_RECIPE_KNOBS[key].argument(recipe)
+      return argument === null ? [] : [argument]
+    }),
+  ]
 }

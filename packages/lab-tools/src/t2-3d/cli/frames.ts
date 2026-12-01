@@ -16,7 +16,7 @@ import { diffTraces } from '@proj-airi/qa-tools/t2-3d/diff'
 import { DEG } from '@proj-airi/qa-tools/t2-3d/metrics/math'
 import { MotionTraceRefusal, parseTrace, readTrace } from '@proj-airi/qa-tools/t2-3d/read-trace'
 import { loadHeadlessMMD } from '@proj-airi/qa-tools/t2-3d/runner/loader'
-import { Motion3dUsageError, readRunRecipe } from '@proj-airi/qa-tools/t2-3d/runner/recipe'
+import { Motion3dUsageError, readRunRecipe, runRecipeArguments } from '@proj-airi/qa-tools/t2-3d/runner/recipe'
 import { runMotion3dScenario } from '@proj-airi/qa-tools/t2-3d/runner/run'
 import { Quaternion } from 'three'
 
@@ -190,6 +190,7 @@ export async function framesMotion3d(args: readonly string[], context: Motion3dC
  */
 export async function rerunRun(context: Motion3dCliContext, model: string, summary: FramesSummary, frames: ReadonlySet<number>, stored: DecodedMotionTrace, rig: FrameRig) {
   const recipe = readRunRecipe(stored.trace.source, summary.scenario)
+  const argv = runRecipeArguments(recipe)
   const locals = new Map<number, LocalPose[]>()
   const worlds = new Map<number, Quat[]>()
   const result = await runMotion3dScenario({
@@ -212,6 +213,7 @@ export async function rerunRun(context: Motion3dCliContext, model: string, summa
   const root = blocks.find(block => block.name === 'root')?.largest[0]?.value ?? 0
   const frameCount = blocks.find(block => block.name === 'header')?.notes.find(note => note.startsWith('frames'))
   console.info(`  re-run at ${result.trace.source.gitSha ?? 'unknown commit'}${result.trace.source.dirty ? ' (dirty)' : ''} against the stored trace at ${stored.trace.source.gitSha ?? 'unknown commit'}: ${blocks.map(block => `${block.name} ${block.identical ? 'IDENTICAL' : 'DIFFERENT'}`).join(', ')}; largest bone turn ${turn.toFixed(6)} deg (tolerance ${RERUN_TOLERANCE_DEG}), largest hips offset ${root.toFixed(6)} model units`)
+  console.info(`  the stored run's recipe, to repeat it at another checkout: pnpm qa:motion3d run --model <pmx> ${argv.join(' ')} --out <directory>`)
   if (frameCount || turn > RERUN_TOLERANCE_DEG || root > 1e-4)
     throw new FramePoseRefusal(`the re-run does not reproduce the stored trace${frameCount ? ` (${frameCount})` : ''}: largest bone turn ${turn} deg, hips offset ${root}; the frames would not be the reviewed run`)
   let poseTurn = 0
@@ -228,6 +230,6 @@ export async function rerunRun(context: Motion3dCliContext, model: string, summa
     throw new FramePoseRefusal(`posing from the trace disagrees with the re-run by ${poseTurn} deg; the bone mapping does not match the trace sampler`)
   return {
     local: (frame: number) => (bone: number) => locals.get(frame)?.[bone] ?? null,
-    report: { commit: result.trace.source.gitSha, dirty: result.trace.source.dirty, blocks: blocks.map(block => ({ block: block.name, identical: block.identical })), largestTurnDeg: turn, largestHipsOffset: root, posedAgainstRerunDeg: poseTurn, toleranceDeg: RERUN_TOLERANCE_DEG },
+    report: { argv, commit: result.trace.source.gitSha, dirty: result.trace.source.dirty, blocks: blocks.map(block => ({ block: block.name, identical: block.identical })), largestTurnDeg: turn, largestHipsOffset: root, posedAgainstRerunDeg: poseTurn, toleranceDeg: RERUN_TOLERANCE_DEG },
   }
 }

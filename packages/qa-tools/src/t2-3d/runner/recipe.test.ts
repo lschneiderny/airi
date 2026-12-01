@@ -1,10 +1,13 @@
 import type { MotionTraceSource } from '@proj-airi/motion-driver-humanoid/motion-trace'
 
-import type { RunRecipeValues } from './recipe'
+import type { Motion3dRunRecipe, RunRecipeValues } from './recipe'
 
+import { parseArgs } from 'node:util'
+
+import { NEUTRAL_GAIT_STYLE } from '@proj-airi/motion-driver-humanoid/locomotion'
 import { describe, expect, it } from 'vitest'
 
-import { Motion3dUsageError, readRunRecipe, recordedKnobs, runRecipeDetail, runRecipeFrom } from './recipe'
+import { Motion3dUsageError, readRunRecipe, recordedKnobs, RUN_RECIPE_OPTIONS, runRecipeArguments, runRecipeDetail, runRecipeFrom } from './recipe'
 
 function source(detail: MotionTraceSource['detail']): MotionTraceSource {
   return { level: 't2-3d', scenario: { id: 'walk', class: 'walk', seed: 1 }, gitSha: null, dirty: null, stages: { pose: [], surface: [] }, omitted: [], detail }
@@ -81,5 +84,36 @@ describe('recorded knobs', () => {
   it('refuses a malformed recorded mood', () => {
     expect(() => recordedKnobs({ mood: '{"valence":1}' })).toThrow(Motion3dUsageError)
     expect(() => recordedKnobs({ mood: 'not json' })).toThrow(Motion3dUsageError)
+  })
+})
+
+describe('runRecipeArguments', () => {
+  const parse = (argv: string[]) => runRecipeFrom(parseArgs({ args: argv, options: RUN_RECIPE_OPTIONS, strict: true, allowPositionals: false }).values)
+  const degrees = (value: number) => value * Math.PI / 180
+
+  it.each<[string, Motion3dRunRecipe]>([
+    ['every knob at its default', runRecipeFrom({ scenario: 'idle' })],
+    ['every knob set, with a negative seed and mood', runRecipeFrom({ 'scenario': 'walk', 'seed': '-3', 'seconds': '7.5', 'warmup': '0', 'acts': 'off', 'walk-style': 'armSwing=0.5,head=10,lean=-3.7,wristCarry=0.1,handCurl=2', 'mood': '-0.5,-0.25,0.75', 'energy': '0', 'pep': '0.5' })],
+    ['an all-neutral walk style, which still records itself', runRecipeFrom({ 'scenario': 'walk', 'walk-style': 'speed=1' })],
+    ['an angle whose degrees `* 180 / Math.PI` would miss by one ulp', runRecipeFrom({ 'scenario': 'walk', 'walk-style': 'head=0.2522507407407249' })],
+    ['angles built from degrees', { ...runRecipeFrom({ scenario: 'walk' }), walkStyle: { ...NEUTRAL_GAIT_STYLE, elbowCarry: degrees(33.3), armOut: degrees(-4), fold: degrees(11.25) } }],
+    ['pep 0 and energy 0', runRecipeFrom({ scenario: 'speak', pep: '0', energy: '0' })],
+  ])('parses back to the recipe it came from: %s', (_, recipe) => {
+    const argv = runRecipeArguments(recipe)
+    expect(parse(argv)).toEqual(recipe)
+    expect(argv.every(argument => argument.startsWith('--') && argument.includes('='))).toBe(true)
+  })
+
+  it('writes the flags in a fixed order, the knobs in recorded order and the angles in degrees', () => {
+    expect(runRecipeArguments(runRecipeFrom({ 'scenario': 'walk', 'seed': '-3', 'pep': '0.5', 'mood': '-0.5,0.25,0.75', 'walk-style': 'head=10', 'acts': 'off' }))).toEqual([
+      '--scenario=walk',
+      '--seed=-3',
+      '--seconds=60',
+      '--warmup=10',
+      '--acts=off',
+      '--walk-style=speed=1,stride=1,bounce=1,lift=1,roll=1,pelvisTwist=1,pelvisList=1,width=1,torsoTwist=1,armSwing=1,elbowCarry=0,armOut=0,lean=0,head=10,wristCarry=0,handCurl=1,push=1,load=0,fold=0',
+      '--mood=-0.5,0.25,0.75',
+      '--pep=0.5',
+    ])
   })
 })
