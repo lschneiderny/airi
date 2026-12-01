@@ -38,7 +38,7 @@ export function createAiriQaServer(session: QaSession, version: string): McpServ
       model: z.string().optional().describe('Absolute path to a Live2D ZIP or directory, an MMD ZIP or PMX/PMD, or a VRM to import and select'),
       kind: z.enum(['live2d', 'mmd', 'vrm']).optional().describe('Model kind; inferred from the extension, ZIPs and directories default to live2d'),
       script: z.string().optional().describe('Absolute path to a qa:llm replay script (JSON or JSONL). Without one, pass `reply` to airi_send'),
-      stageHost: z.enum(['window', 'desktop']).optional().describe('The stage host: the classic window (default), or the full-screen desktop stage, which needs an MMD model and attaches to the #/stage window'),
+      stageHost: z.enum(['window', 'desktop']).optional().describe('The stage host: the classic window (default), or the full-screen desktop stage, which needs an MMD or a Live2D model and attaches to the #/stage window'),
     },
   }, args => guarded(async () => json(await session.start(args))))
 

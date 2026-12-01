@@ -38,9 +38,9 @@ export function parseSmokeArgs(argv: readonly string[], cwd: string) {
   const inferred = extension === '.vrm' ? 'vrm' : ['.pmx', '.pmd'].includes(extension) ? 'mmd' : 'live2d'
   const kind = parse(picklist(['live2d', 'mmd', 'vrm']), values.kind ?? inferred)
   const stageHost = parse(picklist(['window', 'desktop']), values['stage-host'])
-  // The desktop stage serves MMD models only; any other model would leave it at once.
-  if (stageHost === 'desktop' && (values.model === undefined || kind !== 'mmd'))
-    throw new SmokeUsageError('--stage-host desktop needs an MMD --model')
+  // The desktop stage serves MMD and Live2D models only; any other model would leave it at once.
+  if (stageHost === 'desktop' && (values.model === undefined || kind === 'vrm'))
+    throw new SmokeUsageError('--stage-host desktop needs an MMD or a Live2D --model')
   // A platform that gates the desktop stage keeps the classic window; `--expect-host window` makes that the pass.
   const expectHost = parse(picklist(['window', 'desktop']), values['expect-host'] ?? stageHost)
   if (expectHost === 'desktop' && stageHost !== 'desktop')
