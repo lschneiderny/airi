@@ -107,10 +107,11 @@ export class AppSession {
   }
 
   private async launch(options: StartOptions): Promise<Record<string, unknown>> {
+    // Read before the display is taken, so a script that cannot be read leaves the display alone.
+    const script = options.script ? await loadScript({ script: options.script }, this.repoRoot) : new ReplayScript([], 'airi_send replies')
     const { env: baseEnv, display } = this.displayEnv()
     let core: AppSessionCore<CdpClient> | undefined
     try {
-      const script = options.script ? await loadScript({ script: options.script }, this.repoRoot) : new ReplayScript([], 'airi_send replies')
       // On Linux the process table is read only inside a QA display session, so the busy check runs after the display
       // exists and with that session's environment.
       core = await AppSessionCore.open({ repoRoot: this.repoRoot, run: { tool: 'mcp', label: 'session' }, replay: { script }, processEnv: baseEnv })
