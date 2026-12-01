@@ -303,9 +303,7 @@ const { seq, behaviour } = motion.idleState
   `hair-touch` takes 4e's weight 0.5 (refractory 300 s): the MMD body tucks
   its hair on a rig whose arms reach the tuck clear of the head (the MMD scene
   lists it in `unreachable` elsewhere). `hand-inspect` (4e act 5, refractory
-  300 s) weighs 0 until the idle variance plan's S2 gives the self-touch acts
-  their drive weights, so only an order from the mind or the motion lab starts
-  it; it lasts 3.2 to 4.4 s, draws the curled or the flat hand as its variant,
+  300 s) lasts 3.2 to 4.4 s, draws the curled or the flat hand as its variant,
   and asks the gaze arbiter for one `idle-act` glance down toward the hand from
   0.5 s until 1.1 s before its end. The frame's `gaze.claim` names who holds
   the running glance, so a host can aim that glance at the hand itself while
@@ -318,7 +316,12 @@ const { seq, behaviour } = motion.idleState
   length, takes its end from their sum, and carries the lengths in the record's
   `phases`, so a body host plays the same phases from the same start. Phases
   that look ask for `idle-act` glances (consecutive phases with the same look
-  share one). They weigh 0 until slice S2c gives them drive weights. While
+  share one). The idle variance plan's kinds (`hand-inspect` and the scripted
+  kinds) are drawn on a body host at odds below the 4e acts', each raised by
+  the drive its catalogue names: tension raises the self-touch and upkeep acts,
+  tiredness the side bend, the eye rub and the head shake, and solitude the
+  boredom acts. The rate does not change, so they take a share of the same
+  starts. While
   she is settled in, nothing that needs her arms, her shoulders or a standing
   posture is drawn (`stretch`, `peer`, `shoulder-roll`, `arm-swing`, `hand-inspect`,
   `side-bend`, `shake-out`, `outfit-look`, `shoulder-look`, the self-touch kinds and the three above), and a stretch that would follow a long sleep becomes a yawn. The

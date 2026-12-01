@@ -93,21 +93,22 @@ export function idleActivityWeights(drive: NaturalIdleDrive, context: { watching
     'hair-touch': body ? 0.5 : 0,
     'heel-rock': body && finite(drive.valence) > 0.3 ? 0.8 : 0,
     'arm-swing': body ? (lively > 0.2 ? 0.9 : 0.6) : 0,
-    // 4e act 5 (refractory 300 s) and the scripted kinds (`idle-scripts.ts`) weigh 0 until the idle variance plan's
-    // slice S2c gives the new kinds their drive weights; until then only a cue or the mind's order starts them.
-    'hand-inspect': 0,
-    'side-bend': 0,
-    'neck-stretch': 0,
-    'shake-out': 0,
-    'look-up': 0,
-    'outfit-look': 0,
-    'shoulder-look': 0,
-    'fly-follow': 0,
-    'head-shake': 0,
-    'eye-rub': 0,
-    'cheek-scratch': 0,
-    'lip-tap': 0,
-    'thigh-drum': 0,
+    // The idle variance plan's kinds (S2c), each at neutral odds below the 4e acts' and raised by the drive its catalogue
+    // names. The rate does not change, so they share the same number of starts (R6). Tension raises the self-touch
+    // and upkeep acts (R3); solitude and low tension raise the boredom ones; tiredness the stretch and the waking acts.
+    'hand-inspect': body ? 0.35 * (1 + 0.6 * solitude) * (1 - 0.5 * tense) : 0,
+    'side-bend': body ? 0.2 + 0.4 * tired : 0,
+    'neck-stretch': body ? 0.3 + 0.5 * tense : 0,
+    'shake-out': body ? 0.25 + 0.5 * tense : 0,
+    'look-up': body ? 0.35 * (1 + 0.5 * solitude) * (1 - 0.5 * tense) : 0,
+    'outfit-look': body ? 0.3 * (0.5 + warm) : 0,
+    'shoulder-look': body ? 0.3 * (1 + 0.6 * tense) : 0,
+    'fly-follow': body ? 0.25 * (1 + solitude) * (1 - 0.5 * tired) : 0,
+    'head-shake': body ? 0.1 + 0.6 * tired : 0,
+    'eye-rub': body ? 0.1 + 0.8 * tired + 0.2 * tense : 0,
+    'cheek-scratch': body ? 0.25 + 0.5 * tense : 0,
+    'lip-tap': body ? 0.3 + 0.4 * tense : 0,
+    'thigh-drum': body ? 0.25 * (1 + solitude) + 0.3 * tense : 0,
   }
   if (context.settled) {
     for (const kind of SETTLED_OUT)

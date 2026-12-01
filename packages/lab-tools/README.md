@@ -273,15 +273,20 @@ Under `qa-neutral-day` (`body: true` since rules amendment 9) ten kinds are
 drawable while she stands (look-around, check-in, peer, zone-out, stretch,
 yawn, sigh, shoulder-roll, arm-swing, shift-stance; clasp-hands on a rig whose
 arms reach its anchor, which Chisa's and Ellen's do not, and hair-touch on a rig
-with the `hairTouch` capability, which Chisa has and Ellen and Vivian do not)
-and six once she has settled after 120 s (look-around, check-in, zone-out,
-yawn, sigh, shift-stance). Nod-off and sway weigh 0, and so does heel-rock at
-its valence of 0. On a body host the draw prefers kinds not started in
-the last 300 s. The scheduler alone, under the QA drive for 610 s on 10,000
-seeds, drew six distinct kinds that start in the scored span and end in 48.2 %
-of runs (idle unit I and its review, before clasp-hands was drawn); a
-head-only drive read 13.0 %. About half of correct runs therefore fail the line
-by the draw alone.
+with the `hairTouch` capability, which Chisa has and Ellen and Vivian do not),
+plus, since the idle variance plan's slice S2c, its thirteen kinds (hand-inspect,
+side-bend, neck-stretch, shake-out, look-up, outfit-look, shoulder-look,
+fly-follow, head-shake, eye-rub, cheek-scratch, lip-tap, thigh-drum) on a rig
+whose `selfTouch` and `handInspect` capabilities allow them. Once she has
+settled after 120 s, six of the older kinds stay drawable (look-around,
+check-in, zone-out, yawn, sigh, shift-stance) and four of the new ones
+(neck-stretch, look-up, fly-follow, head-shake). Nod-off and sway weigh 0, and
+so does heel-rock at its valence of 0. On a body host the draw prefers kinds not
+started in the last 300 s. The scheduler alone, under the QA drive for 610 s on
+10,000 seeds, drew six distinct kinds that start in the scored span and end in
+48.2 % of runs (idle unit I and its review, before clasp-hands and the plan's
+kinds were drawn); a head-only drive read 13.0 %. About half of correct runs
+therefore failed the line by the draw alone then.
 
 No line judges lasting state after an act (the arm hang, a foot left turned,
 the stance) since `pair` left the verdict. The visual review must check that
