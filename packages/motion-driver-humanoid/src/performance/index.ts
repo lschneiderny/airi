@@ -145,6 +145,8 @@ class BodyPerformer {
     this.degrade(rest)
     const reach = bodyReach(traits, rest)
     const collision = new BodyCollision(traits, rest, reach.body)
+    const fingered = traits.arms.left.fingers !== 'none' && traits.arms.right.fingers !== 'none'
+    const fullHands = traits.arms.left.fingers === 'full' && traits.arms.right.fingers === 'full'
     const capabilities: BodyCapabilities = {
       ...collision.capabilities,
       get clasp() { return reach.reaches('clasp') },
@@ -152,6 +154,14 @@ class BodyPerformer {
       get hairTouch() { return reach.reaches('hair-sweep') },
       // Architecture 7.2 removes 4e act 5 from selection on a rig without finger bones: the hand shows nothing to look at.
       get handInspect() { return traits.arms.left.fingers !== 'none' && traits.arms.right.fingers !== 'none' && reach.reaches('nail-curl') && reach.reaches('nail-flat') },
+      // The self-touch acts touch with the fingers, so a rig without finger bones does not perform them; the lip tap
+      // and the drum play in the finger joints themselves, so they need every finger bone of both hands.
+      selfTouch: {
+        get 'eye-rub'() { return fingered && reach.reaches('eye-rub') },
+        get 'cheek-scratch'() { return fingered && reach.reaches('cheek-scratch') },
+        get 'lip-tap'() { return fullHands && reach.reaches('lip-tap') },
+        get 'thigh-drum'() { return fullHands && reach.reaches('thigh-drum') },
+      },
     }
     const stack = new PerformanceStack(this.options.layers ?? [])
     const frame: MutableFrame = {

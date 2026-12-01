@@ -109,17 +109,28 @@ export interface ArmFormSettle {
  * a form's rise by how far the wrist travels, and this key folds the elbow and turns the forearm far over a short wrist
  * path, so both rise 1.3 times as long (`pace`): at 1 the elbow's acceleration changed by 0.29 degrees per tick per
  * tick on Chisa and Ellen, past the act layer's 0.25 bound. An unhurried look at the hand rises slower than a speaking
- * hand anyway.
+ * hand anyway. *
+ * The self-touch forms (idle variance plan, catalogue A) are keys the act layer solves and plays itself, never held by
+ * the gesture layer. Three put the index fingertip on the face, as the thinking hand does, and have no wrist anchor to
+ * fall back on (`tip: 'only'`): `eye-rub` at the eye on the arm's side (`eye`), `cheek-scratch` on the cheek below it
+ * (`cheek`), and `lip-tap` on the lips, 0.02 A above the chin seed at the midline, the seed the covered mouth already
+ * takes for the mouth (`chin`). The thinking hand tries the fingertip first (`tip: 'first'`). `thigh-drum` lays the
+ * hanging hand on the side of the thigh where it hangs (`hang`): the rest arm's wrist moved in toward the body until
+ * the hand meets it, the palm toward it as it hangs.
  */
-export const ARM_FORMS: Readonly<Record<BodyArmForm, { readonly shape: HandShape | Readonly<Record<BodySide, HandShape>>, readonly pron: number, readonly wflex: number, readonly swivel: number, readonly short: number, readonly seed: 'chest' | 'chin' | 'front-low' | 'tragion' | 'face-front', readonly anchor: { readonly side: number, readonly up: number }, readonly hands: 'one' | 'both', readonly sweep?: number, readonly after?: BodyArmForm, readonly settle?: ArmFormSettle, readonly pace?: number }>> = {
+export const ARM_FORMS: Readonly<Record<BodyArmForm, { readonly shape: HandShape | Readonly<Record<BodySide, HandShape>>, readonly pron: number, readonly wflex: number, readonly swivel: number, readonly short: number, readonly seed: 'chest' | 'chin' | 'front-low' | 'tragion' | 'face-front' | 'eye' | 'cheek' | 'hang', readonly anchor: { readonly side: number, readonly up: number }, readonly hands: 'one' | 'both', readonly tip?: 'first' | 'only', readonly sweep?: number, readonly after?: BodyArmForm, readonly settle?: ArmFormSettle, readonly pace?: number }>> = {
   'hand-to-chest': { shape: 'relaxed', pron: 75 * DEG, wflex: -10 * DEG, swivel: 25 * DEG, short: 0, seed: 'chest', anchor: { side: 0.05, up: 0.075 }, hands: 'one', settle: { down: [0.08, 0.06, 0.04, 0.02], in: 0.03, wflex: 20 * DEG } },
-  'thinking-hand': { shape: 'thinking', pron: 20 * DEG, wflex: -20 * DEG, swivel: 10 * DEG, short: 0.04, seed: 'chin', anchor: { side: 0.1, up: 0 }, hands: 'one' },
+  'thinking-hand': { shape: 'thinking', pron: 20 * DEG, wflex: -20 * DEG, swivel: 10 * DEG, short: 0.04, seed: 'chin', anchor: { side: 0.1, up: 0 }, hands: 'one', tip: 'first' },
   'cover-mouth': { shape: 'relaxed', pron: 20 * DEG, wflex: -20 * DEG, swivel: 10 * DEG, short: 0.06, seed: 'chin', anchor: { side: 0.08, up: 0 }, hands: 'one' },
   'hair-touch': { shape: 'comb', pron: 20 * DEG, wflex: 0, swivel: 10 * DEG, short: 0, seed: 'tragion', anchor: { side: 0, up: 0 }, hands: 'one' },
   'hair-sweep': { shape: 'comb', pron: 20 * DEG, wflex: 0, swivel: 10 * DEG, short: 0, seed: 'tragion', anchor: { side: 0, up: 0 }, hands: 'one', sweep: 1, after: 'hair-touch' },
   'clasp': { shape: { left: 'relaxed', right: 'wrap' }, pron: 45 * DEG, wflex: 0, swivel: 15 * DEG, short: 0, seed: 'front-low', anchor: { side: 0, up: 0 }, hands: 'both' },
   'nail-curl': { shape: 'cup', pron: -60 * DEG, wflex: 15 * DEG, swivel: 30 * DEG, short: 0, seed: 'face-front', anchor: { side: 0, up: 0 }, hands: 'one', pace: 1.3 },
   'nail-flat': { shape: 'flat', pron: 80 * DEG, wflex: -30 * DEG, swivel: 30 * DEG, short: 0, seed: 'face-front', anchor: { side: 0, up: 0 }, hands: 'one', pace: 1.3 },
+  'eye-rub': { shape: 'thinking', pron: 0, wflex: 0, swivel: 10 * DEG, short: 0, seed: 'eye', anchor: { side: 0, up: 0 }, hands: 'one', tip: 'only' },
+  'cheek-scratch': { shape: 'thinking', pron: 0, wflex: 0, swivel: 10 * DEG, short: 0, seed: 'cheek', anchor: { side: 0, up: 0 }, hands: 'one', tip: 'only' },
+  'lip-tap': { shape: 'thinking', pron: 0, wflex: 0, swivel: 10 * DEG, short: 0, seed: 'chin', anchor: { side: 0, up: 0.02 }, hands: 'one', tip: 'only' },
+  'thigh-drum': { shape: 'relaxed', pron: 0, wflex: 0, swivel: 0, short: 0, seed: 'hang', anchor: { side: 0, up: 0 }, hands: 'one' },
 }
 
 /** Whether `form` is a held arm form (`ARM_FORMS`), not a speech gesture's. */

@@ -972,6 +972,10 @@ devtools:
           shoulder-look: Look over her shoulder
           fly-follow: Follow a fly
           head-shake: Shake her head awake
+          eye-rub: Rub an eye
+          cheek-scratch: Scratch her cheek
+          lip-tap: Tap her lips
+          thigh-drum: Drum on her thigh
       director:
         title: Body director
         empty: No director is running. Load an MMD model in the main window.

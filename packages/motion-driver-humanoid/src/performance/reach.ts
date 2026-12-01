@@ -46,6 +46,14 @@ const FRONT_LOW_HEIGHT = (98.01 - 84.54 - 7.82) / (84.54 - 6.27)
  */
 const TUCK = { headBreadth: 14.78, tragionTop: 12.65, earBreadth: 3.32 } as const
 /**
+ * The eye and cheek seeds of the self-touch forms on ANSUR II's women (Gordon et al. 2014, female means, cm),
+ * scaled to the rig as the tuck's are, by its head breadth against 14.78: interpupillary breadth 6.17 (p. 150), so the
+ * eye on the arm's side stands half of it from the midline at the eye bones' height; menton-sellion length 11.31
+ * (p. 166), the face from the root of the nose to the chin, of which the cheek seed stands `cheek` below the eyes. The
+ * share is the layer's: the soft cheek below the cheekbone, under the pupil.
+ */
+const FACE = { interpupillary: 6.17, mentonSellion: 11.31, cheek: 0.3 } as const
+/**
  * Architecture 4e act 8's head tilt: the act layer rolls the head this many degrees toward the hand while the tuck holds,
  * this share of it in the neck (`acts.ts`), and the tuck's keys are solved against the head so rolled. Solved against
  * the upright head, the held hand met the rolled one, and the corrector's push stepped the upper arm (51 deg/s).
@@ -209,7 +217,8 @@ export class BodyReach {
    *   at the seed). Chest seed: between the shoulder joints, 0.15 A lower; chin seed: the head bone pushed forward and
    *   down by 0.6 of the neck-to-head length; front-low seed: the hips' midline and depth at `FRONT_LOW_HEIGHT` above
    *   the hip joints (none without leg joints); face-front seed: the arm's own shoulder joint moved by `FACE_FRONT`;
-   *   each moved by the form's `anchor` toward the
+   *   hang seed: the rest arm's wrist, which the hand point reaches from 1 A out to the arm's own side instead of from
+   *   in front (no key without a surface there); each moved by the form's `anchor` toward the
    *   arm's own side and up, and a two-hand form's wrist half a hand length further to its own side.
    * - The key: from the anchor (the thinking hand `short` of it) the hand backs off along the approach in 0.01 A
    *   steps, and at each step the elbow swings out from the form's swivel to 80 degrees. A key counts when every joint
@@ -218,8 +227,8 @@ export class BodyReach {
    *   the settling headroom (`KEY_HEADROOM`): the trunk breathes, sways and bends under the held hand, and its forearm
    *   lies across volumes that move with the lower spine, not with the shoulder. The chin and front-low contacts take
    *   none.
-   * - The thinking hand first puts the index fingertip on the face (`fingertip`), and takes the wrist anchor above only
-   *   where no such key exists; the clasp solves both hands together (`clasp`), and the hair tuck its two keys (`tuck`).
+   * - A fingertip form (`tip`) first puts the index fingertip on the face (`fingertip`); the thinking hand takes the
+   *   wrist anchor above only where no such key exists, the self-touch forms none; the clasp solves both hands together (`clasp`), and the hair tuck its two keys (`tuck`).
    *
    * False when no step within 0.2 A of the anchor has such a key. Solved and refused forms are kept per side.
    */
@@ -232,9 +241,13 @@ export class BodyReach {
       pose.set(known, 2)
       return true
     }
-    if (form === 'thinking-hand' && this.fingertip(side, form, pose)) {
+    if (spec.tip && this.fingertip(side, form, pose)) {
       this.solved.set(`${side}:${form}`, pose.slice(2, 9))
       return true
+    }
+    if (spec.tip === 'only') {
+      this.unreachable.add(`${side}:${form}`)
+      return false
     }
     const special = spec.seed === 'tragion' ? this.tuck(side, form, pose) : form === 'clasp' ? this.clasp(side, pose) : null
     if (special !== null) {
@@ -248,13 +261,16 @@ export class BodyReach {
     const { traits } = this
     const neckToHead = Math.hypot(traits.head.x - traits.neck.x, traits.head.y - traits.neck.y, traits.head.z - traits.neck.z)
     const legs = traits.legs
-    const seed = spec.seed === 'chest'
-      ? { x: 0, y: (traits.arms.left.shoulder.y + traits.arms.right.shoulder.y) / 2 - 0.15 * length, z: (traits.arms.left.shoulder.z + traits.arms.right.shoulder.z) / 2 }
-      : spec.seed === 'chin'
-        ? { x: 0, y: traits.head.y - 0.6 * neckToHead, z: traits.head.z + 0.6 * neckToHead }
-        : spec.seed === 'face-front'
-          ? { x: shoulder.x - sigma * FACE_FRONT[0] * length, y: shoulder.y + FACE_FRONT[1] * length, z: shoulder.z + FACE_FRONT[2] * length }
-          : legs ? { x: traits.hips.x, y: (legs.left.hip.y + legs.right.hip.y) / 2 + FRONT_LOW_HEIGHT * traits.legLength, z: traits.hips.z } : null
+    const hang = spec.seed === 'hang' ? this.skeleton.arm(side, this.rest).wrist : null
+    const seed = hang
+      ? { x: hang.x, y: hang.y, z: hang.z }
+      : spec.seed === 'chest'
+        ? { x: 0, y: (traits.arms.left.shoulder.y + traits.arms.right.shoulder.y) / 2 - 0.15 * length, z: (traits.arms.left.shoulder.z + traits.arms.right.shoulder.z) / 2 }
+        : spec.seed === 'chin'
+          ? { x: 0, y: traits.head.y - 0.6 * neckToHead, z: traits.head.z + 0.6 * neckToHead }
+          : spec.seed === 'face-front'
+            ? { x: shoulder.x - sigma * FACE_FRONT[0] * length, y: shoulder.y + FACE_FRONT[1] * length, z: shoulder.z + FACE_FRONT[2] * length }
+            : legs ? { x: traits.hips.x, y: (legs.left.hip.y + legs.right.hip.y) / 2 + FRONT_LOW_HEIGHT * traits.legLength, z: traits.hips.z } : null
     if (!seed) {
       this.unreachable.add(`${side}:${form}`)
       return false
@@ -263,15 +279,32 @@ export class BodyReach {
     seed.y += spec.anchor.up * length
     const reach = HAND_RADIUS * this.lengths[side].forearm + ANCHOR.clearance * length
     const headroom = spec.seed === 'chest' ? KEY_HEADROOM : 0
-    let surface = seed.z
-    for (let z = seed.z + ANCHOR.start * length; z > seed.z; z -= ANCHOR.step * length) {
-      if (this.collision.distance(seed.x, seed.y, z) <= reach) {
-        surface = z
-        break
+    // The hanging hand comes in from its own side to the body; every other seed's from in front of her.
+    let surface = hang ? Number.NaN : seed.z
+    if (hang) {
+      for (let x = seed.x + sigma * ANCHOR.start * length; sigma * (x - traits.hips.x) > 0; x -= sigma * ANCHOR.step * length) {
+        if (this.collision.distance(x, seed.y, seed.z) <= reach) {
+          surface = x
+          break
+        }
+      }
+      if (Number.isNaN(surface)) {
+        this.unreachable.add(`${side}:${form}`)
+        return false
+      }
+    }
+    else {
+      for (let z = seed.z + ANCHOR.start * length; z > seed.z; z -= ANCHOR.step * length) {
+        if (this.collision.distance(seed.x, seed.y, z) <= reach) {
+          surface = z
+          break
+        }
       }
     }
     for (let back = spec.short; back <= spec.short + ANCHOR.backOff + 1e-9; back += ANCHOR.backOffStep) {
-      const hand: [number, number, number] = [sigma * (seed.x - shoulder.x) / length, (seed.y - shoulder.y) / length, (surface + back * length - shoulder.z) / length]
+      const hand: [number, number, number] = hang
+        ? [(surface + sigma * back * length - shoulder.x) * sigma / length, (seed.y - shoulder.y) / length, (seed.z - shoulder.z) / length]
+        : [sigma * (seed.x - shoulder.x) / length, (seed.y - shoulder.y) / length, (surface + back * length - shoulder.z) / length]
       let margin = -1
       let swivel = spec.swivel
       for (let candidate = spec.swivel; candidate <= ANCHOR.swivel + 1e-9; candidate += ANCHOR.swivelStep) {
@@ -374,8 +407,9 @@ export class BodyReach {
   }
 
   /**
-   * The thinking hand's key with its fingertip on the face: the fingertip point marches in from 1 A in front of the
-   * chin seed (moved by the form's `anchor`, and toward the midline in 0.01 A steps where the face is narrower) until
+   * A fingertip form's key (the thinking hand, `tip` in `ARM_FORMS`) with its index fingertip on the face: the fingertip
+   * point marches in from 1 A in front of its seed (the chin seed moved by the form's `anchor`; the eye or cheek
+   * seed, `FACE`; each moved toward the midline in 0.01 A steps where the face is narrower) until
    * it is `ANCHOR.clearance` from the head proxies, so the extended index rests on the surface. The wrist then stands a
    * hand length from it, in each of `WRIST_DIRECTIONS` directions, and the hand turns at the wrist to point there, palm
    * toward the head bone or rolled from it by up to `FINGERTIP_ROLL`. A candidate's palm (to half the hand length)
@@ -390,11 +424,20 @@ export class BodyReach {
     const shoulder = this.skeleton.arm(side, this.rest).shoulder
     const sigma = side === 'left' ? 1 : -1
     const neckToHead = Math.hypot(traits.head.x - traits.neck.x, traits.head.y - traits.neck.y, traits.head.z - traits.neck.z)
-    const seed = { x: 0, y: traits.head.y - 0.6 * neckToHead + spec.anchor.up * length, z: traits.head.z + 0.6 * neckToHead }
+    let seed = { x: 0, y: traits.head.y - 0.6 * neckToHead + spec.anchor.up * length, z: traits.head.z + 0.6 * neckToHead }
+    let out = spec.anchor.side
+    if (spec.seed === 'eye' || spec.seed === 'cheek') {
+      this.headSize ??= this.measureHead()
+      if (!traits.eyes || !this.headSize)
+        return false
+      const scale = this.headSize.breadth / TUCK.headBreadth
+      out = FACE.interpupillary / 2 * scale / length
+      seed = { x: 0, y: traits.eyes.y - (spec.seed === 'cheek' ? FACE.cheek * FACE.mentonSellion * scale : 0), z: traits.eyes.z }
+    }
     const touch = ANCHOR.clearance * length
     let surface: number | null = null
-    // A face narrower than the anchor's side offset at the chin is touched nearer the midline.
-    for (let aside = spec.anchor.side; aside >= -1e-9 && surface === null; aside -= ANCHOR.backOffStep) {
+    // A face narrower than the seed's side offset is touched nearer the midline.
+    for (let aside = out; aside >= -1e-9 && surface === null; aside -= ANCHOR.backOffStep) {
       seed.x = traits.head.x + sigma * Math.max(0, aside) * length
       for (let z = seed.z + ANCHOR.start * length; z > seed.z - ANCHOR.start * length; z -= ANCHOR.step * length) {
         if (this.collision.distance(seed.x, seed.y, z) <= touch) {

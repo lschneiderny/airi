@@ -4,9 +4,10 @@ import type { RandomStream } from './random'
 /**
  * The scripted whole-body idle kinds (idle variance plan, 3.1): acts written as a table of phases instead of a `case`
  * of their own. Natural owns their timing here; a body host owns what each phase does (`motion-driver-humanoid`'s
- * act scripts), phase for phase. Families C, D, F and H of the plan's catalogue that today's channels can play.
+ * act scripts), phase for phase. Families C, D, F and H of the plan's catalogue that today's channels can play, and
+ * family A's self-touch acts with one hand at a place on her body (the eye, the cheek, the lips, the thigh).
  */
-export const IDLE_SCRIPTED_KINDS = ['side-bend', 'neck-stretch', 'shake-out', 'look-up', 'outfit-look', 'shoulder-look', 'fly-follow', 'head-shake'] as const
+export const IDLE_SCRIPTED_KINDS = ['side-bend', 'neck-stretch', 'shake-out', 'look-up', 'outfit-look', 'shoulder-look', 'fly-follow', 'head-shake', 'eye-rub', 'cheek-scratch', 'lip-tap', 'thigh-drum'] as const
 export type IdleScriptedKind = typeof IDLE_SCRIPTED_KINDS[number]
 
 /**
@@ -21,6 +22,9 @@ interface ScriptPhase {
   readonly seconds: readonly [min: number, max: number]
   readonly look?: ScriptLook
 }
+
+/** Straight ahead, at the viewer. */
+const AHEAD: ScriptLook = { aside: 0, y: 0 }
 
 /**
  * Each kind's phases, one table per variant. The body's script for the same kind and variant has as many phases.
@@ -49,6 +53,14 @@ const SCRIPTS: Record<IdleScriptedKind, readonly (readonly ScriptPhase[])[]> = {
   'fly-follow': [[{ seconds: [0.35, 0.6], look: 'path' }, { seconds: [0.35, 0.6], look: 'path' }, { seconds: [0.35, 0.6], look: 'path' }, { seconds: [0.35, 0.6], look: 'path' }, { seconds: [0.5, 0.7] }]],
   // Catalogue H: a quick shake of the head, then she lifts it, awake.
   'head-shake': [[{ seconds: [0.9, 1.2] }, { seconds: [0.5, 0.7] }, { seconds: [0.5, 0.7] }]],
+  // Catalogue A: the hand goes to the place, rubs, scratches, taps or drums there, and goes home. The face acts' hands
+  // travel about an arm length each way; the hanging hand only moves in to the thigh. The face acts look ahead until the
+  // hand leaves the face: the glance holds her `idle-act` claim, so no free glance turns the head and carries the face
+  // away from a fingertip held on it.
+  'eye-rub': [[{ seconds: [0.8, 1], look: AHEAD }, { seconds: [1.2, 1.8], look: AHEAD }, { seconds: [0.9, 1.1] }]],
+  'cheek-scratch': [[{ seconds: [0.8, 1], look: AHEAD }, { seconds: [1, 1.6], look: AHEAD }, { seconds: [0.9, 1.1] }]],
+  'lip-tap': [[{ seconds: [0.8, 1], look: AHEAD }, { seconds: [1.2, 2], look: AHEAD }, { seconds: [0.9, 1.1] }]],
+  'thigh-drum': [[{ seconds: [0.5, 0.7] }, { seconds: [1.4, 2.4] }, { seconds: [0.5, 0.7] }]],
 }
 
 export function isIdleScriptedKind(kind: string): kind is IdleScriptedKind {

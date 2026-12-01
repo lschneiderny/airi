@@ -59,7 +59,8 @@ function summariseBodyModel(model: BodyModel): MMDBodyModelSummary {
 /**
  * The whole-body idle kinds this rig cannot perform, for `NaturalIdleDrive.unreachable`: the clasp without the `clasp`
  * capability, the hair touch without `hairTouch` (both arms reach the tuck's keys, clear of the head, which is 4e
- * act 8's head clearance), and the hand inspect without `handInspect` (finger bones, and both of its keys reached). The scene and the headless runner hand Natural the same list, so neither draws an act that
+ * act 8's head clearance), the hand inspect without `handInspect` (finger bones, and both of its keys reached), and each
+ * self-touch act without its `selfTouch` entry (finger bones, and both arms reach its key). The scene and the headless runner hand Natural the same list, so neither draws an act that
  * would show nothing.
  */
 export function idleKindsOutOfReach(capabilities: BodyCapabilities | null): readonly IdleBodyKind[] {
@@ -72,6 +73,10 @@ export function idleKindsOutOfReach(capabilities: BodyCapabilities | null): read
     kinds.push('hair-touch')
   if (!capabilities.handInspect)
     kinds.push('hand-inspect')
+  for (const kind of ['eye-rub', 'cheek-scratch', 'lip-tap', 'thigh-drum'] as const) {
+    if (!capabilities.selfTouch[kind])
+      kinds.push(kind)
+  }
   return kinds
 }
 

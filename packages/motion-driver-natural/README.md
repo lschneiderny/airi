@@ -310,7 +310,8 @@ const { seq, behaviour } = motion.idleState
   the running glance, so a host can aim that glance at the hand itself while
   `idle-act` holds it. The scripted kinds (`IDLE_SCRIPTED_KINDS` in
   `idle-scripts.ts`: `side-bend`, `neck-stretch`, `shake-out`, `look-up`,
-  `outfit-look`, `shoulder-look`, `fly-follow`, `head-shake`) are whole-body
+  `outfit-look`, `shoulder-look`, `fly-follow`, `head-shake`, and the
+  self-touch kinds `eye-rub`, `cheek-scratch`, `lip-tap`, `thigh-drum`) are whole-body
   kinds timed by a phase table: at the start the layer resolves the act's
   timing record once from the order's seed, its variant and each phase's
   length, takes its end from their sum, and carries the lengths in the record's
@@ -319,7 +320,7 @@ const { seq, behaviour } = motion.idleState
   share one). They weigh 0 until slice S2c gives them drive weights. While
   she is settled in, nothing that needs her arms, her shoulders or a standing
   posture is drawn (`stretch`, `peer`, `shoulder-roll`, `arm-swing`, `hand-inspect`,
-  `side-bend`, `shake-out`, `outfit-look`, `shoulder-look` and the three above), and a stretch that would follow a long sleep becomes a yawn. The
+  `side-bend`, `shake-out`, `outfit-look`, `shoulder-look`, the self-touch kinds and the three above), and a stretch that would follow a long sleep becomes a yawn. The
   sigh, the yawn and the foot re-plant (`shift-stance`) still play, as
   architecture 4f allows; so do the head and
   gaze kinds (`look-around`, `check-in`, `zone-out`, `nod-off`, `sway`), a
