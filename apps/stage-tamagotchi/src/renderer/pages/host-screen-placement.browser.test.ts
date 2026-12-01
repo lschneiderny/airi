@@ -2,6 +2,7 @@ import type { HostId } from '@proj-airi/stage-shared/host-capabilities'
 
 import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
 import { useHostCapabilitiesStore } from '@proj-airi/stage-shared/stores/host-capabilities'
+import { useSettings } from '@proj-airi/stage-ui/stores/settings'
 import { createPinia } from 'pinia'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { render } from 'vitest-browser-vue'
@@ -11,8 +12,16 @@ import { createI18n } from 'vue-i18n'
 import { boundsAvailable, boundsHeight, boundsWidth, boundsX, boundsY, createPageRouter, cursorAvailable, display, MainPage, outsideWindow, setIgnoreMouseEvents, stageFrame, StagePage, windowBounds } from './host-screen-placement.fixtures'
 
 describe.each([['classic', MainPage], ['desktop', StagePage]] as const)('%s screen placement', (_name, component) => {
-  it.each(['windows', 'macos'] as const)('waits for the first %s bounds reading before forwarding placement and relative cursor', async (host) => {
+  // The desktop page places only a renderer it shows; these tests read MMD's world placement there.
+  function pagePinia() {
     const pinia = createPinia()
+    if (component === StagePage)
+      useSettings(pinia).stageModelRenderer = 'mmd'
+    return pinia
+  }
+
+  it.each(['windows', 'macos'] as const)('waits for the first %s bounds reading before forwarding placement and relative cursor', async (host) => {
+    const pinia = pagePinia()
     useHostCapabilitiesStore(pinia).set(capabilitiesForHost(host))
     boundsAvailable.value = false
     boundsX.value = 0
@@ -38,7 +47,7 @@ describe.each([['classic', MainPage], ['desktop', StagePage]] as const)('%s scre
   })
 
   it('defers hidden Wayland origin and cursor inputs until the snapshot resolves', async () => {
-    const pinia = createPinia()
+    const pinia = pagePinia()
     const capabilities = useHostCapabilitiesStore(pinia)
     boundsX.value = 0
     boundsY.value = 0
@@ -61,7 +70,7 @@ describe.each([['classic', MainPage], ['desktop', StagePage]] as const)('%s scre
   })
 
   it.each<HostId>(['windows', 'macos', 'linux-wayland'])('defers startup placement until the %s snapshot resolves', async (host) => {
-    const pinia = createPinia()
+    const pinia = pagePinia()
     const capabilities = useHostCapabilitiesStore(pinia)
     cursorAvailable.value = false
     outsideWindow.value = true
@@ -110,7 +119,7 @@ describe.each([['classic', MainPage], ['desktop', StagePage]] as const)('%s scre
   })
 
   it.each<HostId>(['windows', 'macos', 'linux-x11', 'linux-xwayland'])('preserves live-origin bounds on %s', async (host) => {
-    const pinia = createPinia()
+    const pinia = pagePinia()
     useHostCapabilitiesStore(pinia).set(capabilitiesForHost(host))
     const view = await render(component, { global: { plugins: [pinia, createI18n({ legacy: false, locale: 'en' }), createPageRouter()] } })
     onTestFinished(() => view.unmount())
@@ -122,7 +131,7 @@ describe.each([['classic', MainPage], ['desktop', StagePage]] as const)('%s scre
   })
 
   it('withholds placement from Stage when the window origin is unavailable', async () => {
-    const pinia = createPinia()
+    const pinia = pagePinia()
     useHostCapabilitiesStore(pinia).set(capabilitiesForHost('linux-wayland'))
     const view = await render(component, { global: { plugins: [pinia, createI18n({ legacy: false, locale: 'en' }), createPageRouter()] } })
     onTestFinished(() => view.unmount())

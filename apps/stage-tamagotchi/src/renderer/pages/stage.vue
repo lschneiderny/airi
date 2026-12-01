@@ -4,25 +4,25 @@ import type { StageRow, StageRowDisplay, StageRowSlot } from '@proj-airi/stage-s
 import type { MMDStageWorld } from '@proj-airi/stage-ui-mmd/composables/mmd'
 import type { ModelSettingsRuntimeSnapshot } from '@proj-airi/stage-ui/components/scenarios/settings/model-settings/runtime'
 
-import type { StageCharacterPlacement, StageHostState } from '../../shared/eventa'
+import type { StageCharacterPlacement, StageDisplayInfo, StageHostState } from '../../shared/eventa'
 
 import { errorMessageFrom } from '@moeru/std'
 import { electron } from '@proj-airi/electron-eventa'
 import { useElectronEventaContext, useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
 import { defaultHomeDipX, dipToPlane, homeDipToWorldX, layoutStageRow, placementRectAt, worldToHomeDipX } from '@proj-airi/stage-shared/stage-world'
 import { useHostCapabilitiesStore } from '@proj-airi/stage-shared/stores/host-capabilities'
+import { useExpressionStore } from '@proj-airi/stage-ui-live2d/stores/expression-store'
 import { useMMDExpressionStore, useMMDMotionDiagnostics, useMMDPerformanceSettings } from '@proj-airi/stage-ui-mmd/stores'
-import {
-  createEmptyModelSettingsRuntimeSnapshot,
-  resolveComponentStateToRuntimePhase,
-} from '@proj-airi/stage-ui/components/scenarios/settings/model-settings/runtime'
+import { useModelStore } from '@proj-airi/stage-ui-three/stores/model-store'
+import { createEmptyModelSettingsRuntimeSnapshot } from '@proj-airi/stage-ui/components/scenarios/settings/model-settings/runtime'
 import { WidgetStage } from '@proj-airi/stage-ui/components/scenes'
+import { useStageItemPruning } from '@proj-airi/stage-ui/composables/use-stage-item-pruning'
 import { useSettings } from '@proj-airi/stage-ui/stores/settings'
 import { refDebounced, until, useEventListener, useRafFn } from '@vueuse/core'
 import { isEqual } from 'es-toolkit'
 import { clamp } from 'es-toolkit/math'
 import { storeToRefs } from 'pinia'
-import { computed, onMounted, onScopeDispose, ref, shallowRef, toRef, watch } from 'vue'
+import { computed, onMounted, onScopeDispose, onUnmounted, ref, shallowRef, toRef, watch } from 'vue'
 
 import ControlsIslandRoot from '../components/stage-islands/controls-island/controls-island-root.vue'
 import ControlsIsland from '../components/stage-islands/controls-island/index.vue'
@@ -37,10 +37,12 @@ import {
   electronStageStateChanged,
 } from '../../shared/eventa'
 import { isStageClickThroughUsable } from '../../shared/stage-click-through'
+import { createMainStageModelSettingsSnapshot } from '../composables/main-stage-model-settings-snapshot'
 import { useModelSettingsRuntimeOwner } from '../composables/model-settings-runtime-owner'
 import { contradictStageCursor, createStageClickThroughState, createStageCursorTrust, createStageHitReadState, isInsidePaddedRect, observeStageCursor, planStageHitRead, resolveStageClickThrough, StageCanvasHitReader, trustedStageCursor } from '../composables/stage-click-through'
 import { createFollowMeState, followCursor } from '../composables/stage-hand-off'
 import { useScreenAmbientLight } from '../composables/use-screen-ambient-light'
+import { useStageFramePlacement } from '../composables/use-stage-frame-placement'
 import { useStageHandOff } from '../composables/use-stage-hand-off'
 import { useStageHostWiring } from '../composables/use-stage-host-wiring'
 import { stageOpaqueAttribute } from '../composables/use-stage-painted-mask'
@@ -59,6 +61,15 @@ const { stageModelRenderer, stageModelSelectedUrl } = storeToRefs(settingsStore)
 const { stageCharacterHeight } = storeToRefs(useMMDPerformanceSettings())
 const motionDiagnostics = useMMDMotionDiagnostics()
 const mmdExpressionStore = useMMDExpressionStore()
+const live2dExpressionStore = useExpressionStore()
+const { sceneMutationLocked, scenePhase } = storeToRefs(useModelStore())
+onUnmounted(useStageItemPruning())
+
+// MMD stands in the stage world and walks; Live2D draws into a frame on the floor. Another renderer chosen while the
+// desktop stage runs shows nothing here: main offers the classic window, which the next launch builds.
+const standsInWorld = computed(() => stageModelRenderer.value === 'mmd')
+const standsInFrame = computed(() => stageModelRenderer.value === 'live2d')
+const unsupportedRenderer = computed(() => stageModelRenderer.value !== undefined && !standsInWorld.value && !standsInFrame.value)
 const { stagePaused } = storeToRefs(useStageWindowLifecycleStore())
 
 const widgetStageRef = ref<InstanceType<typeof WidgetStage>>()
@@ -69,39 +80,34 @@ useScreenAmbientLight({ stageCanvas: () => stageCanvas.value })
 // This page is the main window in desktop mode, so it reports to the update launcher as the classic page does. The
 // launcher keeps a new bundle only when it reports healthy. A stage that never mounts never reports.
 const reportPageMounted = useElectronEventaInvoke(electronMainPageMounted)
-until(componentStateStage).toBe('mounted').then(() => reportPageMounted())
+// A renderer the desktop stage cannot show never mounts here, so the page reports once it knows that.
+until(() => componentStateStage.value === 'mounted' || unsupportedRenderer.value).toBe(true).then(() => reportPageMounted())
 
 // The stage window owns the same app-wide services and Natural inputs as the classic page, because it replaces that
 // page in desktop mode.
 const { cursorPosition, screenPlacement, chatTarget, chatTargetRead } = useStageHostWiring('stage')
 
-// The desktop stage is built only for an MMD model; another renderer chosen while it runs applies at the next launch,
-// so this page reports a runtime owner for MMD only.
+// This page owns the model-settings runtime for the renderers it shows, as the classic page does for every renderer.
 const modelSettingsRuntimeOwnerInstanceId = `tamagotchi-desktop-stage:${Math.random().toString(36).slice(2, 10)}`
 const modelSettingsRuntimeSnapshot = computed<ModelSettingsRuntimeSnapshot>(() => {
-  if (stageModelRenderer.value !== 'mmd')
+  if (!standsInWorld.value && !standsInFrame.value)
     return createEmptyModelSettingsRuntimeSnapshot({ ownerInstanceId: modelSettingsRuntimeOwnerInstanceId, updatedAt: Date.now() })
-
-  const hasModel = !!stageModelSelectedUrl.value
-  const phase = resolveComponentStateToRuntimePhase(componentStateStage.value, { hasModel })
-  return createEmptyModelSettingsRuntimeSnapshot({
+  return createMainStageModelSettingsSnapshot({
     ownerInstanceId: modelSettingsRuntimeOwnerInstanceId,
-    modelId: mmdExpressionStore.modelId,
-    renderer: 'mmd',
-    phase,
-    controlsLocked: hasModel ? phase !== 'mounted' : false,
-    previewAvailable: hasModel,
-    canCapturePreview: false,
-    mmdExpressions: mmdExpressionStore.settingsSnapshot,
-    updatedAt: Date.now(),
+    renderer: stageModelRenderer.value,
+    hasModel: !!stageModelSelectedUrl.value,
+    componentState: componentStateStage.value,
+    scenePhase: scenePhase.value,
+    sceneMutationLocked: sceneMutationLocked.value,
+    live2dExpressionStore,
+    mmdExpressionStore,
   })
 })
 useModelSettingsRuntimeOwner({
   ownerInstanceId: modelSettingsRuntimeOwnerInstanceId,
   renderer: () => stageModelRenderer.value,
   runtimeSnapshot: modelSettingsRuntimeSnapshot,
-  // The owner checks the command's renderer against the snapshot first, and this snapshot never reports Live2D.
-  applyLive2DExpressionCommand: () => {},
+  applyLive2DExpressionCommand: command => live2dExpressionStore.applySettingsCommand(command),
   applyMMDExpressionCommand: command => mmdExpressionStore.applySettingsCommand(command),
 })
 
@@ -122,8 +128,9 @@ const rowDisplays = computed<StageRowDisplay[]>((previous) => {
   return previous && isEqual(previous, next) ? previous : next
 })
 const measuredModelHeight = computed(() => motionDiagnostics.snapshot.stageModel?.height ?? null)
+// Only MMD stands in the world, so without it there is no row, no world and no hand-off.
 const row = computed<StageRow | null>(() => {
-  if (rowDisplays.value.length === 0)
+  if (!standsInWorld.value || rowDisplays.value.length === 0)
     return null
   return layoutStageRow({
     displays: rowDisplays.value,
@@ -237,6 +244,35 @@ const stageWorld = computed<MMDStageWorld | undefined>(() => {
   }
 })
 
+/**
+ * Saves `xDip` as the home on `display`. A display she was moved to on purpose becomes her home display, and the window
+ * stays there.
+ */
+function saveHome(display: StageDisplayInfo, xDip: number) {
+  const onHomeDisplay = display.id === homeDisplay.value?.id
+  if (onHomeDisplay)
+    homeDipX.value = xDip
+  setHome({ displayId: display.id, xDip })
+    .then(() => onHomeDisplay ? undefined : rehome(display.id))
+    .catch(error => console.warn('[Stage] Failed to save the dragged home:', errorMessageFrom(error)))
+}
+
+// Live2D's frame stands at the home of the display the window covers, as MMD does when she cannot walk elsewhere.
+const frame = useStageFramePlacement({
+  active: standsInFrame,
+  display: stageDisplay,
+  centerXDip: () => {
+    const display = stageDisplay.value
+    if (!display)
+      return null
+    if (display.id === homeDisplay.value?.id)
+      return homeDipX.value
+    return hostState.value?.homes[display.id]?.xDip ?? defaultHomeOn(display.workArea)
+  },
+  heightDip: stageCharacterHeight,
+  save: saveHome,
+})
+
 // Once she is measured, she teleports to her home on the display the window covers, with one physics reset, and again
 // when the row is laid out anew or the hand-off asks for it. A confirmed walk to another display and a home change
 // alone never move her.
@@ -273,7 +309,9 @@ const placement = computed<StageCharacterPlacement | null>(() => {
     homeBounds: { ...atHome, x: atHome.x + rest.workArea.x, y: atHome.y + rest.workArea.y },
   }
 })
-useStagePlacementPublisher(placement)
+/** Her rect in work-area DIP, from the MMD scene or from the Live2D frame. */
+const characterRect = computed(() => standsInWorld.value ? placementRect.value : frame.rect.value)
+useStagePlacementPublisher(() => standsInWorld.value ? placement.value : frame.placement.value)
 
 // Controls Island: anchored to the top of her rect. It and its portaled panels keep the pointer.
 const controlsIslandRef = ref<InstanceType<typeof ControlsIsland>>()
@@ -284,13 +322,21 @@ const controlsHoldPointer = computed(() =>
   (controlsIslandRef.value?.overlayActive ?? false) || !isOutsideControls.value || !isOutsideControlsFor250Ms.value,
 )
 const cursorAwayFromCharacter = computed(() =>
-  cursorPosition.value !== undefined && isOutsideControls.value && !isInsidePaddedRect(cursorPosition.value, placementRect.value),
+  cursorPosition.value !== undefined && isOutsideControls.value && !isInsidePaddedRect(cursorPosition.value, characterRect.value),
 )
 // The anchor is a zero-height strip on her top edge: the Island's fixed position resolves against it (the transform
 // makes it the containing block), and her body stays canvas for the hit test's `elementFromPoint`.
 const controlsAnchorStyle = computed(() => {
-  const rect = placementRect.value
+  const rect = characterRect.value
   return rect ? { left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.width}px`, height: '0px' } : undefined
+})
+
+// MMD draws over the whole window and places herself in the world; Live2D fills her frame, as in the classic window.
+const stageBoxStyle = computed(() => {
+  const rect = standsInFrame.value ? frame.rect.value : null
+  return rect
+    ? { left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.width}px`, height: `${rect.height}px` }
+    : { inset: '0px' }
 })
 
 // Drag: a press on her that moves past `dragStartDip` slides her root along the ground line. Moves write the root
@@ -308,10 +354,10 @@ const press = shallowRef<StagePress | null>(null)
 /** Counts drag releases; the scene feeds it to the director, whose chase window starts like it does after a poke. */
 const interactionSeq = shallowRef(0)
 
-useEventListener(window, 'pointerdown', (event: PointerEvent) => {
+/** Starts a press that drags MMD along the ground once it moves, from her pixels or from the Controls Island grip. */
+function beginWorldPress(event: PointerEvent) {
   const world = stageWorld.value
-  // The window only receives a press while it holds the pointer, that is, on her pixels.
-  if (event.button !== 0 || !world || rootX.value === null || event.target !== stageCanvas.value)
+  if (event.button !== 0 || !world || rootX.value === null)
     return
   press.value = {
     pointerId: event.pointerId,
@@ -322,7 +368,20 @@ useEventListener(window, 'pointerdown', (event: PointerEvent) => {
     dragging: false,
     rootX: rootX.value,
   }
+}
+// The window only receives a press while it holds the pointer, that is, on her pixels.
+useEventListener(window, 'pointerdown', (event: PointerEvent) => {
+  if (event.target === stageCanvas.value)
+    beginWorldPress(event)
 })
+
+/** The Controls Island grip moves her: MMD slides along the ground, and the Live2D frame moves along the floor. */
+function moveCharacter(event: PointerEvent) {
+  if (standsInWorld.value)
+    beginWorldPress(event)
+  else if (standsInFrame.value)
+    frame.beginDrag(event)
+}
 useEventListener(window, 'pointermove', (event: PointerEvent) => {
   const current = press.value
   const world = stageWorld.value
@@ -350,15 +409,9 @@ function endPress(event: PointerEvent) {
   if (!current.dragging || !world || !display)
     return
   widgetStageRef.value?.setStageRootX(current.rootX, { teleport: true })
-  const xDip = worldToHomeDipX(world.calibration, current.rootX)
-  const onHomeDisplay = display.id === homeDisplay.value?.id
-  if (onHomeDisplay)
-    homeDipX.value = xDip
   interactionSeq.value += 1
   // Dropped on a display she walked to, she lives there now: it becomes the home display, and the window stays.
-  setHome({ displayId: display.id, xDip })
-    .then(() => onHomeDisplay ? undefined : rehome(display.id))
-    .catch(error => console.warn('[Stage] Failed to save the dragged home:', errorMessageFrom(error)))
+  saveHome(display, worldToHomeDipX(world.calibration, current.rootX))
 }
 useEventListener(window, 'pointerup', endPress)
 useEventListener(window, 'pointercancel', endPress)
@@ -413,7 +466,7 @@ function cursorDisplayId(): string | null {
 useRafFn(({ timestamp }) => {
   cursorTrust = observeStageCursor(cursorTrust, cursorPosition.value ?? null, timestamp)
   const cursor = clickThroughEmulated.value ? trustedStageCursor(cursorTrust) : cursorTrust.reading
-  const rect = placementRect.value
+  const rect = characterRect.value
   // While no display shows her, nothing of hers can be clicked, and the window may be between two displays.
   const unseen = handOff.frame({ dragging: press.value !== null })
   const forceIgnore = !clickThroughUsable.value || unseen
@@ -427,7 +480,7 @@ useRafFn(({ timestamp }) => {
   else {
     followMe = createFollowMeState()
   }
-  const forceCapture = stagePaused.value || press.value !== null || controlsHoldPointer.value
+  const forceCapture = stagePaused.value || press.value !== null || frame.dragging.value || controlsHoldPointer.value
   const plan = planStageHitRead(hitRead, { nowMs: timestamp, cursor, rect, forceCapture, forceIgnore })
   hitRead = plan.state
   const hit = cursor ? readHit(cursor, plan.read) : undefined
@@ -440,21 +493,26 @@ useRafFn(({ timestamp }) => {
 
 <template>
   <div relative h-full w-full overflow-hidden>
-    <WidgetStage
-      v-if="stageWorld"
-      ref="widgetStageRef"
-      v-model:state="componentStateStage"
-      h-full w-full
-      :style="{ visibility: handOff.moving.value ? 'hidden' : undefined }"
-      :cursor-position="cursorPosition"
-      :screen-placement="screenPlacement"
-      :chat-target="chatTarget"
-      :stage-world="stageWorld"
-      :interaction-seq="interactionSeq"
-      :paused="stagePaused"
-      @placement="placementRect = $event"
-      @root="rootX = $event"
-    />
+    <div
+      v-if="stageWorld || frame.rect.value"
+      :class="['absolute']"
+      :style="stageBoxStyle"
+    >
+      <WidgetStage
+        ref="widgetStageRef"
+        v-model:state="componentStateStage"
+        h-full w-full
+        :style="{ visibility: handOff.moving.value ? 'hidden' : undefined }"
+        :cursor-position="cursorPosition"
+        :screen-placement="screenPlacement"
+        :chat-target="chatTarget"
+        :stage-world="stageWorld"
+        :interaction-seq="interactionSeq"
+        :paused="stagePaused"
+        @placement="placementRect = $event"
+        @root="rootX = $event"
+      />
+    </div>
     <div
       v-if="controlsAnchorStyle"
       :class="['absolute', '[transform:translateZ(0)]']"
@@ -464,6 +522,7 @@ useRafFn(({ timestamp }) => {
         <ControlsIsland
           ref="controlsIslandRef"
           :cursor-away="cursorAwayFromCharacter"
+          :move-character="moveCharacter"
           :[stageOpaqueAttribute]="true"
           @interaction-change="controlsIslandInteractionActive = $event"
         />

@@ -407,8 +407,8 @@ export const electronChatFloatingFold = defineInvokeEventa<void>('eventa:invoke:
 /** Which window hosts the character: the classic 450x600 window or the full-screen desktop stage. */
 export type StageHostMode = 'window' | 'desktop'
 
-/** The renderer the stage model uses. Only `'mmd'` can run in the desktop stage. */
-export type StageActiveRenderer = 'mmd' | 'other'
+/** The renderer the stage model uses. `'mmd'` and `'live2d'` can run in the desktop stage; `'other'` cannot. */
+export type StageActiveRenderer = 'mmd' | 'live2d' | 'other'
 
 /** One display, as the desktop stage sees it. Rectangles are Electron DIP screen coordinates. */
 export interface StageDisplayInfo {
@@ -421,7 +421,7 @@ export interface StageDisplayInfo {
 }
 
 export interface StageHostState {
-  /** The Experimental 3D stage setting. While it is off, the next launch builds the classic window. */
+  /** The Desktop stage setting. While it is off, the next launch builds the classic window. */
   experimental: boolean
   /** The renderer the stage pages last reported; `null` until one has reported. */
   activeRenderer: StageActiveRenderer | null
@@ -489,7 +489,7 @@ export const electronStageRehome = defineInvokeEventa<StageHostState, string>('e
 export const electronStageMoveToDisplay = defineInvokeEventa<StageHostState, string>('eventa:invoke:electron:windows:stage:move-to-display')
 /** Persists the Follow me setting. It applies at once. */
 export const electronStageSetFollowMe = defineInvokeEventa<StageHostState, boolean>('eventa:invoke:electron:windows:stage:set-follow-me')
-/** Persists the Experimental 3D stage setting. It applies at the next launch (see `electronStageRelaunch`). */
+/** Persists the Desktop stage setting. It applies at the next launch (see `electronStageRelaunch`). */
 export const electronStageSetExperimental = defineInvokeEventa<StageHostState, boolean>('eventa:invoke:electron:windows:stage:set-experimental')
 /** Persists the renderer of the stage model. Both stage pages call it whenever the stage model changes. */
 export const electronStageSetActiveRenderer = defineInvokeEventa<StageHostState, StageActiveRenderer>('eventa:invoke:electron:windows:stage:set-active-renderer')

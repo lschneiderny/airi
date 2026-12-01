@@ -13,9 +13,9 @@ const displayFingerprintSchema = object({
 })
 
 export const stageConfigSchema = object({
-  /** The Experimental 3D stage setting. While it is off, every launch builds the classic window. */
+  /** The Desktop stage setting. While it is off, every launch builds the classic window. */
   experimental: optional(boolean(), false),
-  activeRenderer: optional(nullable(picklist(['mmd', 'other'])), null),
+  activeRenderer: optional(nullable(picklist(['mmd', 'live2d', 'other'])), null),
   homeDisplayId: optional(nullable(string()), null),
   /** The Follow me setting: the display the cursor stays on becomes the home display. Off by default. */
   followMe: optional(boolean(), false),

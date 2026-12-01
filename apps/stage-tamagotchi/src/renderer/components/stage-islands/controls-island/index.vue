@@ -40,8 +40,14 @@ const props = withDefaults(defineProps<{
    * page owns the cursor signals and decides this.
    */
   cursorAway?: boolean
+  /**
+   * Moves the character from a press on the grip, for a page whose window does not move: the desktop stage. Without it,
+   * the grip moves the window.
+   */
+  moveCharacter?: (event: PointerEvent) => void
 }>(), {
   cursorAway: false,
+  moveCharacter: undefined,
 })
 
 const emit = defineEmits<Emits>()
@@ -259,6 +265,13 @@ const islandMotionClasses = computed(() => {
  */
 const linuxWindow = isElectronWindow(window) && window.platform === 'linux'
 const startDraggingWindow = linuxWindow ? undefined : defineInvoke(context.value, electronStartDraggingWindow)
+/** On the desktop stage the grip moves her inside the window, so it needs no drag region on Linux either. */
+const gripIsDragRegion = computed(() => linuxWindow && !props.moveCharacter)
+
+function dragWindowFromGrip() {
+  if (!props.moveCharacter)
+    startDraggingWindow?.()
+}
 </script>
 
 <template>
@@ -302,9 +315,10 @@ const startDraggingWindow = linuxWindow ? undefined : defineInvoke(context.value
             gripClasses,
             'shrink-0 flex cursor-move items-center justify-center transition-colors',
             dockItemClasses('blurry'),
-            { 'drag-region': linuxWindow },
+            { 'drag-region': gripIsDragRegion },
           ]"
-          @mousedown="startDraggingWindow?.()"
+          @pointerdown="props.moveCharacter?.($event)"
+          @mousedown="dragWindowFromGrip"
         >
           <span aria-hidden="true" :class="['i-mingcute:dots-vertical-fill size-4 text-neutral-400/70 dark:text-neutral-400']" />
         </div>

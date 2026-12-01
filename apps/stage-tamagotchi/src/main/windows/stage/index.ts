@@ -201,7 +201,7 @@ export async function setupStageWindow(
     broadcast: params.broadcast,
     stageDisplayId: display.stageDisplayId,
     moveToDisplay: display.moveToDisplay,
-    onLeaveMmd: () => {
+    onUnsupportedRenderer: () => {
       offerClassicWindowRelaunch({ window, dialog, i18n: params.i18n, relaunch: relaunchApp, notice: 'leave-mmd-notice' })
         .catch(error => console.error('[stage] Failed to show the relaunch notice:', errorMessageFrom(error)))
     },

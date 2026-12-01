@@ -20,10 +20,11 @@ import {
 export interface DesktopStageSettingsHost {
   host: DesktopStageHost
   /**
-   * True while the stage model's renderer is not MMD and the Experimental 3D stage setting is on or the desktop stage
-   * runs. The next launch builds the classic window; the page shows `settings.mmd.stage.non-mmd-notice`.
+   * True while the desktop stage cannot show the stage model (neither MMD nor Live2D) and the desktop stage setting is on
+   * or the desktop stage runs. The next launch builds the classic window; the page shows
+   * `settings.mmd.stage.non-mmd-notice`.
    */
-  nonMmdNotice: Readonly<Ref<boolean>>
+  unsupportedRendererNotice: Readonly<Ref<boolean>>
   /** True while the next launch would build a different host than the running one, so a relaunch is needed. */
   needsRelaunch: Readonly<Ref<boolean>>
 }
@@ -31,9 +32,9 @@ export interface DesktopStageSettingsHost {
 /**
  * Implements the desktop stage settings port over the stage eventa contracts, for the settings window.
  *
- * Only an MMD model can stand on the desktop stage. The stage pages record the stage model's renderer in the host state
- * (`activeRenderer`, see `useStageActiveRenderer`). While it is not MMD and the setting is on, `nonMmdNotice` is on
- * until an MMD model is selected again.
+ * Only an MMD or a Live2D model can stand on the desktop stage. The stage pages record the stage model's renderer in the
+ * host state (`activeRenderer`, see `useStageActiveRenderer`). While it is another renderer and the setting is on,
+ * `unsupportedRendererNotice` is on until an MMD or a Live2D model is selected again.
  */
 export function useDesktopStageHost(): DesktopStageSettingsHost {
   const context = useElectronEventaContext()
@@ -44,7 +45,7 @@ export function useDesktopStageHost(): DesktopStageSettingsHost {
   const relaunchInvoke = useElectronEventaInvoke(electronStageRelaunch)
 
   const state = shallowRef<StageHostState | null>(null)
-  const nonMmdNotice = computed(() => state.value?.activeRenderer === 'other' && (state.value.experimental || state.value.running === 'desktop'))
+  const unsupportedRendererNotice = computed(() => state.value?.activeRenderer === 'other' && (state.value.experimental || state.value.running === 'desktop'))
   const needsRelaunch = computed(() => state.value !== null && desktopStageNeedsRelaunch(state.value))
 
   onScopeDispose(context.value.on(electronStageStateChanged, (event) => {
@@ -70,7 +71,7 @@ export function useDesktopStageHost(): DesktopStageSettingsHost {
       },
       relaunch: () => relaunchInvoke(),
     },
-    nonMmdNotice,
+    unsupportedRendererNotice,
     needsRelaunch,
   }
 }

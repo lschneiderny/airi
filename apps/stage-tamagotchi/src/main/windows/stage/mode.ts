@@ -1,7 +1,12 @@
-import type { StageHostMode } from '../../../shared/eventa'
+import type { StageActiveRenderer, StageHostMode } from '../../../shared/eventa'
 import type { StageConfig } from './config'
 
 import { detectLinuxDesktop, hasLinuxClickThroughToggle } from '../../services/linux-desktop/detect'
+
+/** The renderers the desktop stage can show: MMD stands in its world, and Live2D draws into a frame on its floor. */
+export function isDesktopStageRenderer(renderer: StageActiveRenderer | null): boolean {
+  return renderer === 'mmd' || renderer === 'live2d'
+}
 
 /**
  * Whether this Linux launch may build the desktop stage: KWin or an EWMH X11 session, with an Electron whose
@@ -21,9 +26,10 @@ export function isLinuxStageEligible(environment: Record<string, string | undefi
  * Precedence:
  * 1. In a development build (`development`), `AIRI_STAGE_HOST=window|desktop` overrides everything, for QA runs.
  *    A production build ignores it and obeys the setting.
- * 2. While the Experimental 3D stage setting (`config.experimental`) is off, the classic window.
+ * 2. While the Desktop stage setting (`config.experimental`) is off, the classic window.
  * 3. Linux gets the classic window unless `linuxStageEligible` ({@link isLinuxStageEligible}) holds.
- * 4. A stage model that is not MMD (or has never been reported, `null`) gets the classic window.
+ * 4. A stage model the desktop stage cannot show ({@link isDesktopStageRenderer}), or one never reported (`null`), gets
+ *    the classic window.
  * 5. Otherwise the desktop stage.
  *
  * @example
@@ -50,5 +56,5 @@ export function selectHostMode(
     return 'window'
 
   // Window flags are fixed at creation, so the host is chosen once per launch.
-  return config.activeRenderer === 'mmd' ? 'desktop' : 'window'
+  return isDesktopStageRenderer(config.activeRenderer) ? 'desktop' : 'window'
 }

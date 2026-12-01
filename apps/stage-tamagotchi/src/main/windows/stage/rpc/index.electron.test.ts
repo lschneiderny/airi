@@ -38,7 +38,7 @@ const screen = { getAllDisplays: () => [builtIn], getPrimaryDisplay: () => built
 
 const external = { id: 7, bounds: { x: 1440, y: 0, width: 2560, height: 1440 }, workArea: { x: 1440, y: 0, width: 2560, height: 1415 }, scaleFactor: 1 } as Display
 
-function setup(options: { running?: 'window' | 'desktop', onLeaveMmd?: () => void } = {}) {
+function setup(options: { running?: 'window' | 'desktop', onUnsupportedRenderer?: () => void } = {}) {
   let config: StageConfig = { ...defaultStageConfig, activeRenderer: 'mmd' }
   const store = {
     get: () => config,
@@ -50,7 +50,7 @@ function setup(options: { running?: 'window' | 'desktop', onLeaveMmd?: () => voi
   const stageWindow = new FakeWindow()
   const settingsWindow = new FakeWindow()
   const shared = { config: store, defaultConfig: defaultStageConfig, screen, running: options.running ?? 'desktop', relaunch: () => {}, broadcast }
-  setupStageWindowInvokes({ ...shared, window: stageWindow as never, onLeaveMmd: options.onLeaveMmd })
+  setupStageWindowInvokes({ ...shared, window: stageWindow as never, onUnsupportedRenderer: options.onUnsupportedRenderer })
   setupStageWindowInvokes({ ...shared, window: settingsWindow as never })
   const settingsContext = contexts.get(settingsWindow)!
   const received: StageHostState[] = []
@@ -92,7 +92,7 @@ describe('setupStageWindowInvokes state fan-out', () => {
 })
 
 describe('electronStageSetExperimental', () => {
-  it('persists the Experimental 3D stage setting and sends the new state to every window', async () => {
+  it('persists the Desktop stage setting and sends the new state to every window', async () => {
     const { settingsContext, received, getConfig } = setup()
 
     const state = await defineInvoke(settingsContext, electronStageSetExperimental)(true)
@@ -126,28 +126,29 @@ describe('electronStageSetFollowMe', () => {
   })
 })
 
-describe('leaving MMD while the desktop stage runs', () => {
-  it('asks once to relaunch when the stage page reports a renderer that is not MMD, and keeps the host', async () => {
-    const onLeaveMmd = vi.fn()
-    const { stageContext, getConfig } = setup({ onLeaveMmd })
+describe('leaving the desktop stage renderers while the desktop stage runs', () => {
+  it('asks once to relaunch when the stage page reports a renderer the desktop stage cannot show, and keeps the host', async () => {
+    const onUnsupportedRenderer = vi.fn()
+    const { stageContext, getConfig } = setup({ onUnsupportedRenderer })
     const setActiveRenderer = defineInvoke(stageContext, electronStageSetActiveRenderer)
 
     await setActiveRenderer('other')
     await setActiveRenderer('other')
 
-    expect(onLeaveMmd).toHaveBeenCalledOnce()
-    // The setting is untouched: the next launch picks the classic window because the renderer is not MMD.
+    expect(onUnsupportedRenderer).toHaveBeenCalledOnce()
+    // The setting is untouched: the next launch picks the classic window because of the renderer.
     expect(getConfig()).toMatchObject({ experimental: false, activeRenderer: 'other' })
   })
 
-  it('does not ask while the classic window runs, or when the renderer goes back to MMD', async () => {
+  it('does not ask while the classic window runs, or for MMD and Live2D', async () => {
     const classicLeave = vi.fn()
-    const classic = setup({ running: 'window', onLeaveMmd: classicLeave })
+    const classic = setup({ running: 'window', onUnsupportedRenderer: classicLeave })
     await defineInvoke(classic.stageContext, electronStageSetActiveRenderer)('other')
     expect(classicLeave).not.toHaveBeenCalled()
 
     const desktopLeave = vi.fn()
-    const desktop = setup({ onLeaveMmd: desktopLeave })
+    const desktop = setup({ onUnsupportedRenderer: desktopLeave })
+    await defineInvoke(desktop.stageContext, electronStageSetActiveRenderer)('live2d')
     await defineInvoke(desktop.stageContext, electronStageSetActiveRenderer)('mmd')
     expect(desktopLeave).not.toHaveBeenCalled()
   })
