@@ -1,6 +1,7 @@
 import type { QaDirState } from '../evidence/store'
 import type { KwinProbe } from '../t3/pointer-kwin'
 import type { MacPointerProbe } from '../t3/pointer-macos'
+import type { RenderTools } from './render-tools'
 
 import { spawn } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statfsSync, statSync } from 'node:fs'
@@ -18,6 +19,7 @@ import { parseKwinProbe, runKwinProbe } from '../t3/pointer-kwin'
 import { runMacPointerProbe } from '../t3/pointer-macos'
 import { resolvePnpm, resolveVitestEntry } from './pnpm'
 import { commandLineContainsPath, killOwnedTree, killTree, listLiveProcesses } from './processes'
+import { probeRenderTools } from './render-tools'
 
 export type DoctorStatus = 'ok' | 'warn' | 'fail'
 
@@ -91,6 +93,8 @@ export interface DoctorProbes {
   qaOutput: () => QaDirState
   /** Why a directory is not writable, or `null`; bounded, because a dead NAS blocks a direct call. */
   probeWritable: (path: string) => string | null
+  /** Runs the Blender and ffmpeg on PATH for `lab:motion3d review render`. */
+  renderTools: () => Promise<RenderTools>
 }
 
 export interface DoctorCheck {
@@ -294,6 +298,30 @@ function createDoctorChecks(probes: DoctorProbes): DoctorCheck[] {
         if (unset.length > 0)
           return { status: 'warn', detail: [`${unset.join(', ')} unset`, ...found].join('; '), fix: `Set ${live2dRigEnv} to a Live2D rig directory and ${mmdModelEnv} to an MMD .pmx file for rendered QA runs and model-gated tests.` }
         return ok(found.join('; '))
+      },
+    },
+    {
+      id: 'review-render',
+      run: async () => {
+        const { blender, ffmpeg } = await probes.renderTools()
+        const problems: string[] = []
+        const fixes: string[] = []
+        if (!blender) {
+          problems.push('blender is not on PATH')
+          fixes.push('Install Blender 4.2 or later on PATH, then run pnpm qa:setup blender.')
+        }
+        else if (!blender.mmdTools) {
+          problems.push(`MMD Tools does not load in Blender ${blender.version}`)
+          fixes.push('Run pnpm qa:setup blender.')
+        }
+        if (!ffmpeg || !ffmpeg.h264) {
+          problems.push(ffmpeg ? 'ffmpeg has no libopenh264 encoder' : 'ffmpeg is not on PATH')
+          fixes.push('Install an ffmpeg build with libopenh264.')
+        }
+        // Only rendering review pairs needs these, so a missing tool warns instead of failing the checkout.
+        return problems.length === 0
+          ? ok(`Blender ${blender?.version} loads MMD Tools; ffmpeg has libopenh264`)
+          : { status: 'warn', detail: `lab:motion3d review render cannot run: ${problems.join('; ')}`, fix: fixes.join(' ') }
       },
     },
     {
@@ -613,5 +641,6 @@ export function createSystemProbes(repoRoot: string, env: Record<string, string 
     largestEntry: largestEntryIn,
     qaOutput: () => readQaDir(repoRoot),
     probeWritable,
+    renderTools: probeRenderTools,
   }
 }

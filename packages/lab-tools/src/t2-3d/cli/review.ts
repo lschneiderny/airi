@@ -100,7 +100,7 @@ async function render(args: readonly string[], context: Motion3dCliContext): Pro
   const blender = findOnPath('blender', process.env.PATH, isExecutableFile)
   const ffmpeg = findOnPath('ffmpeg', process.env.PATH, isExecutableFile)
   if (!blender || !ffmpeg)
-    throw new ReviewUsageError(`${!blender ? 'blender' : 'ffmpeg'} is not on PATH`)
+    throw new ReviewUsageError(`${!blender ? 'blender' : 'ffmpeg'} is not on PATH; pnpm qa:doctor's review-render row says what to install`)
   const runs = { base: resolve(context.cwd, values.base), tip: resolve(context.cwd, values.tip) }
   const model = resolve(context.cwd, values.model)
   const traces: Record<'base' | 'tip', DecodedMotionTrace> = { base: await readTrace(join(runs.base, 'trace.json')), tip: await readTrace(join(runs.tip, 'trace.json')) }
