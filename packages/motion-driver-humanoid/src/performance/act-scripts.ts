@@ -88,6 +88,18 @@ const RUB: ActPose = { key: 1 }
 const TAP: ActPose = { key: 1, lead: { curl: [-5, 0, 0, 0] } }
 const DRUM: ActPose = { key: 1, lead: { curl: [-6, -6, -6, -6] } }
 const DRUM_ROLL = { hz: 2.2, sine: { lead: { curl: [-16, -8, 8, 16] } }, cosine: { lead: { curl: [0, -13.86, -13.86, 0] } } } as const
+/**
+ * Behind the head: the fingers scratch the nape together, curling and opening at the drum's rate and size, and the
+ * hand rubs the back of the head in small circles, the forearm turning while the upper arm swings in and out. The keys
+ * hold the wrist near its flexion limit and the elbow near its own, so the rub's circle is in the forearm and the
+ * shoulder, not there. The hand goes home through a via (`OFF_HEAD`): the elbow opens 30 degrees and lifts it off the
+ * head first. The elbow trails its course, so on a straight way down it stayed folded while the shoulder lowered and
+ * the hand came down onto the back of the head (0.018 A deep on Ellen's left arm, and the clearance corrector stepped
+ * the arm); on the way up the same lag keeps the hand away from the head.
+ */
+const OFF_HEAD: ActPose = { key: 1, lead: { elbow: -30 } }
+const NAPE_SCRATCH = { hz: 2.2, sine: { lead: { curl: [16, 16, 16, 16] } } } as const
+const HEAD_RUB = { hz: 1.2, sine: { lead: { pron: 14 } }, cosine: { lead: { abduct: 4 } } } as const
 
 /**
  * Each scripted kind's phases, one table per variant, as many phases as Natural's table of the same kind and variant
@@ -115,13 +127,15 @@ export const ACT_SCRIPTS: Record<BodyScriptedKind, readonly ActScript[]> = {
   'cheek-scratch': [{ phases: [{ to: RUB }, { to: RUB, wave: { hz: 2.5, sine: { lead: { wdev: 10 } } } }, { to: REST }] }],
   'lip-tap': [{ phases: [{ to: TAP }, { to: TAP, wave: { hz: 2, sine: { lead: { curl: [12, 0, 0, 0] } } } }, { to: REST }] }],
   'thigh-drum': [{ phases: [{ to: DRUM }, { to: DRUM, wave: DRUM_ROLL }, { to: REST }] }],
+  'nape-scratch': [{ phases: [{ to: RUB }, { to: RUB, wave: NAPE_SCRATCH }, { to: OFF_HEAD }, { to: REST }] }],
+  'head-rub': [{ phases: [{ to: RUB }, { to: RUB, wave: HEAD_RUB }, { to: OFF_HEAD }, { to: REST }] }],
 }
 
 export function isScriptedKind(kind: string): kind is BodyScriptedKind {
   return kind in ACT_SCRIPTS
 }
 
-const SELF_TOUCH_KINDS: readonly string[] = ['eye-rub', 'cheek-scratch', 'lip-tap', 'thigh-drum'] satisfies readonly BodySelfTouchKind[]
+const SELF_TOUCH_KINDS: readonly string[] = ['eye-rub', 'cheek-scratch', 'lip-tap', 'thigh-drum', 'nape-scratch', 'head-rub'] satisfies readonly BodySelfTouchKind[]
 
 export function isSelfTouchKind(kind: string): kind is BodySelfTouchKind {
   return SELF_TOUCH_KINDS.includes(kind)

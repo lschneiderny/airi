@@ -242,15 +242,15 @@ export const IDLE_ACT_CUES: readonly (readonly [at: number, act: IdleBehaviourKi
 /**
  * `idle-self-touch`'s cues (the idle variance plan's family A), seconds of scored time, laid out as `IDLE_ACT_CUES`:
  * each start leaves room for its kind's longest draw and its exit. The hand inspect comes four times, so the seed draws
- * both of its hands; then the eye rub, the cheek scratch, the lip tap and the thigh drum, twice each, 6 s apart (the
- * longest draw is a lip tap's 4.1 s).
+ * both of its hands; then the eye rub, the cheek scratch, the lip tap, the thigh drum, the nape scratch and the head
+ * rub, twice each, 6 s apart (the longest draw is a head rub's 5 s).
  */
 export const IDLE_SELF_TOUCH_CUES: readonly (readonly [at: number, act: IdleBehaviourKind])[] = [
   [2, 'hand-inspect'],
   [9, 'hand-inspect'],
   [16, 'hand-inspect'],
   [23, 'hand-inspect'],
-  ...(['eye-rub', 'cheek-scratch', 'lip-tap', 'thigh-drum', 'eye-rub', 'cheek-scratch', 'lip-tap', 'thigh-drum'] as const).map((act, k) => [30 + 6 * k, act] as const),
+  ...(['eye-rub', 'cheek-scratch', 'lip-tap', 'thigh-drum', 'nape-scratch', 'head-rub', 'eye-rub', 'cheek-scratch', 'lip-tap', 'thigh-drum', 'nape-scratch', 'head-rub'] as const).map((act, k) => [30 + 6 * k, act] as const),
 ]
 
 /**
@@ -565,12 +565,12 @@ export const motion3dScenarios: readonly Motion3dScenario[] = [
     ] satisfies Motion3dCue[]).filter(cue => cue.at < seconds).sort(byTime),
   },
   {
-    version: 2,
+    version: 3,
     id: 'idle-self-touch',
     class: 'idle',
     warmupSeconds: 10,
-    seconds: 78,
-    maxSeconds: 78,
+    seconds: 102,
+    maxSeconds: 102,
     idleDrive: QA_DRIVE_CUED,
     timeline: (seed, seconds) => ([
       { at: 0, kind: 'activity', mode: 'idle' },

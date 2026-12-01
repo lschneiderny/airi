@@ -2,7 +2,7 @@ import type { BodyCollider } from './contracts'
 
 import { describe, expect, it } from 'vitest'
 
-import { solveArmKey } from './arm-key'
+import { otherShoulderBranch, solveArmKey } from './arm-key'
 import { ARM_START, BODY_CHANNELS, channelIndex, DEG } from './channels'
 import { BodyCollision, colliderDistance, easeBackSwing, proxyColliders } from './collision'
 import { createBodyPerformer } from './index'
@@ -57,6 +57,27 @@ describe('canonical geometry', () => {
     }
     expect(Math.hypot(pose.wrist.x - target.x, pose.wrist.y - target.y, pose.wrist.z - target.z)).toBeLessThan(length * 1e-6)
     expect(solveArmKey({ ...key, hand: [2, 0, 0] }, { side, upperLength, forearmLength })).toBeNull()
+  })
+
+  it.each(['left', 'right'] as const)('poses the same %s arm on the shoulder\'s other branch, abducted past 90 degrees', (side) => {
+    const arm = traits.arms[side]
+    const upperLength = Math.hypot(arm.upperArm.x, arm.upperArm.y, arm.upperArm.z)
+    const forearmLength = Math.hypot(arm.forearm.x, arm.forearm.y, arm.forearm.z)
+    const skeleton = new BodySkeleton(traits)
+    const start = ARM_START[side]
+    const posed = (angles: { flex: number, abduct: number, twist: number, elbow: number }) => {
+      const channels = new Float32Array(BODY_CHANNELS.length)
+      channels.set([angles.flex, angles.abduct, angles.twist, angles.elbow], start + 2)
+      skeleton.update(channels)
+      const { elbow, wrist } = skeleton.arm(side, channels)
+      return [elbow.x, elbow.y, elbow.z, wrist.x, wrist.y, wrist.z]
+    }
+    // A hand up and behind the head, the elbow swung up and out.
+    const solution = solveArmKey({ hand: [0.03, 0.19, -0.28], swivel: -1.5, pron: 0, wflex: 0, wdev: 0 }, { side, upperLength, forearmLength })!
+    const other = otherShoulderBranch(solution, side)
+    expect(Math.abs(other.abduct)).toBeGreaterThan(Math.PI / 2)
+    const [a, b] = [posed(solution), posed(other)]
+    expect(Math.max(...a.map((value, i) => Math.abs(value - b[i])))).toBeLessThan((upperLength + forearmLength) * 1e-6)
   })
 
   it('solves a key to the same arm angles on both sides, so a swivel turns both elbows outward', () => {

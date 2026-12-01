@@ -154,7 +154,7 @@ export type BodyIdleKind = 'stretch' | 'yawn' | 'look-around' | 'check-in' | 'pe
 export type BodyScriptedKind = 'side-bend' | 'neck-stretch' | 'shake-out' | 'look-up' | 'outfit-look' | 'shoulder-look' | 'fly-follow' | 'head-shake' | BodySelfTouchKind
 
 /** The scripted kinds whose hand goes to a place on her body, each to the key of the arm form of its name. */
-export type BodySelfTouchKind = 'eye-rub' | 'cheek-scratch' | 'lip-tap' | 'thigh-drum'
+export type BodySelfTouchKind = 'eye-rub' | 'cheek-scratch' | 'lip-tap' | 'thigh-drum' | 'nape-scratch' | 'head-rub'
 
 /**
  * The idle behaviour the one idle scheduler (Natural) started, as the adapter maps it. The act layer plays its own form

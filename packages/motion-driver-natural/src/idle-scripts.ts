@@ -7,7 +7,7 @@ import type { RandomStream } from './random'
  * act scripts), phase for phase. Families C, D, F and H of the plan's catalogue that today's channels can play, and
  * family A's self-touch acts with one hand at a place on her body (the eye, the cheek, the lips, the thigh).
  */
-export const IDLE_SCRIPTED_KINDS = ['side-bend', 'neck-stretch', 'shake-out', 'look-up', 'outfit-look', 'shoulder-look', 'fly-follow', 'head-shake', 'eye-rub', 'cheek-scratch', 'lip-tap', 'thigh-drum'] as const
+export const IDLE_SCRIPTED_KINDS = ['side-bend', 'neck-stretch', 'shake-out', 'look-up', 'outfit-look', 'shoulder-look', 'fly-follow', 'head-shake', 'eye-rub', 'cheek-scratch', 'lip-tap', 'thigh-drum', 'nape-scratch', 'head-rub'] as const
 export type IdleScriptedKind = typeof IDLE_SCRIPTED_KINDS[number]
 
 /**
@@ -61,6 +61,10 @@ const SCRIPTS: Record<IdleScriptedKind, readonly (readonly ScriptPhase[])[]> = {
   'cheek-scratch': [[{ seconds: [0.8, 1], look: AHEAD }, { seconds: [1, 1.6], look: AHEAD }, { seconds: [0.9, 1.1] }]],
   'lip-tap': [[{ seconds: [0.8, 1], look: AHEAD }, { seconds: [1.2, 2], look: AHEAD }, { seconds: [0.9, 1.1] }]],
   'thigh-drum': [[{ seconds: [0.5, 0.7] }, { seconds: [1.4, 2.4] }, { seconds: [0.5, 0.7] }]],
+  // Behind the head the hand rises up over the shoulder and back, farther than to the face, and the head holds still
+  // under it as it does under a hand on the face.
+  'nape-scratch': [[{ seconds: [1, 1.2], look: AHEAD }, { seconds: [1.2, 2], look: AHEAD }, { seconds: [0.4, 0.5], look: AHEAD }, { seconds: [0.9, 1.1] }]],
+  'head-rub': [[{ seconds: [1, 1.2], look: AHEAD }, { seconds: [1.4, 2.2], look: AHEAD }, { seconds: [0.4, 0.5], look: AHEAD }, { seconds: [0.9, 1.1] }]],
 }
 
 export function isIdleScriptedKind(kind: string): kind is IdleScriptedKind {

@@ -116,9 +116,11 @@ export interface ArmFormSettle {
  * (`cheek`), and `lip-tap` on the lips, 0.02 A above the chin seed at the midline, the seed the covered mouth already
  * takes for the mouth (`chin`). The thinking hand tries the fingertip first (`tip: 'first'`). `thigh-drum` lays the
  * hanging hand on the side of the thigh where it hangs (`hang`): the rest arm's wrist moved in toward the body until
- * the hand meets it, the palm toward it as it hangs.
+ * the hand meets it, the palm toward it as it hangs. Two reach behind the head with the fingertips, 0.05 A toward the
+ * arm's own side, where a hand raised up and back meets the head: `nape-scratch` at the nape (`nape`) and `head-rub` on
+ * the back of the head (`occiput`). The hand is relaxed, its fingers a little curled.
  */
-export const ARM_FORMS: Readonly<Record<BodyArmForm, { readonly shape: HandShape | Readonly<Record<BodySide, HandShape>>, readonly pron: number, readonly wflex: number, readonly swivel: number, readonly short: number, readonly seed: 'chest' | 'chin' | 'front-low' | 'tragion' | 'face-front' | 'eye' | 'cheek' | 'hang', readonly anchor: { readonly side: number, readonly up: number }, readonly hands: 'one' | 'both', readonly tip?: 'first' | 'only', readonly sweep?: number, readonly after?: BodyArmForm, readonly settle?: ArmFormSettle, readonly pace?: number }>> = {
+export const ARM_FORMS: Readonly<Record<BodyArmForm, { readonly shape: HandShape | Readonly<Record<BodySide, HandShape>>, readonly pron: number, readonly wflex: number, readonly swivel: number, readonly short: number, readonly seed: 'chest' | 'chin' | 'front-low' | 'tragion' | 'face-front' | 'eye' | 'cheek' | 'hang' | 'nape' | 'occiput', readonly anchor: { readonly side: number, readonly up: number }, readonly hands: 'one' | 'both', readonly tip?: 'first' | 'only', readonly sweep?: number, readonly after?: BodyArmForm, readonly settle?: ArmFormSettle, readonly pace?: number }>> = {
   'hand-to-chest': { shape: 'relaxed', pron: 75 * DEG, wflex: -10 * DEG, swivel: 25 * DEG, short: 0, seed: 'chest', anchor: { side: 0.05, up: 0.075 }, hands: 'one', settle: { down: [0.08, 0.06, 0.04, 0.02], in: 0.03, wflex: 20 * DEG } },
   'thinking-hand': { shape: 'thinking', pron: 20 * DEG, wflex: -20 * DEG, swivel: 10 * DEG, short: 0.04, seed: 'chin', anchor: { side: 0.1, up: 0 }, hands: 'one', tip: 'first' },
   'cover-mouth': { shape: 'relaxed', pron: 20 * DEG, wflex: -20 * DEG, swivel: 10 * DEG, short: 0.06, seed: 'chin', anchor: { side: 0.08, up: 0 }, hands: 'one' },
@@ -131,6 +133,8 @@ export const ARM_FORMS: Readonly<Record<BodyArmForm, { readonly shape: HandShape
   'cheek-scratch': { shape: 'thinking', pron: 0, wflex: 0, swivel: 10 * DEG, short: 0, seed: 'cheek', anchor: { side: 0, up: 0 }, hands: 'one', tip: 'only' },
   'lip-tap': { shape: 'thinking', pron: 0, wflex: 0, swivel: 10 * DEG, short: 0, seed: 'chin', anchor: { side: 0, up: 0.02 }, hands: 'one', tip: 'only' },
   'thigh-drum': { shape: 'relaxed', pron: 0, wflex: 0, swivel: 0, short: 0, seed: 'hang', anchor: { side: 0, up: 0 }, hands: 'one' },
+  'nape-scratch': { shape: 'relaxed', pron: 0, wflex: 0, swivel: 10 * DEG, short: 0, seed: 'nape', anchor: { side: 0.05, up: 0 }, hands: 'one', tip: 'only' },
+  'head-rub': { shape: 'relaxed', pron: 0, wflex: 0, swivel: 10 * DEG, short: 0, seed: 'occiput', anchor: { side: 0.05, up: 0 }, hands: 'one', tip: 'only' },
 }
 
 /** Whether `form` is a held arm form (`ARM_FORMS`), not a speech gesture's. */
