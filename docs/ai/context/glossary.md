@@ -518,7 +518,7 @@ A rig's reach, fitted to its rest pose: the body colliders fitted once to the re
 
 An unprompted turn: a chat turn that the character starts on her own when the gate fires in the mind's [voice policy](#voice-policy), with a reason (a situation topic, a thread continuation, a ritual, an own-day thought, a double text, or an urgent event) and an instruction that always offers the decline marker. The model can decline with `<|SILENT|>` or answer with only a look. Only one unprompted turn is pending at a time, and user messages bypass the gate.
 
-**Code:** `packages/stage-ui/src/stores/chat.ts` `useChatStore` (the `submitUnprompted` control it hands to `observeChat`), `ChatUnpromptedPayload`, `ChatUnpromptedResult`; decided by `packages/character-mind/src/voice.ts` `answerVoiceTick` through `packages/stage-shared/src/situation/urge-gate.ts` `evaluateUrgeGate`; run by `packages/stage-ui/src/stores/situation/index.ts` `useSituationStore` (`speak`).
+**Code:** `packages/stage-ui/src/stores/chat.ts` `useChatStore` (the `submitUnprompted` control it hands to `observeChat`), `ChatUnpromptedPayload`, `ChatUnpromptedResult`; decided by `packages/character-mind/src/voice.ts` `answerVoiceTick` through `packages/stage-shared/src/situation/urge-gate.ts` `evaluateUrgeGate`; run by `packages/stage-ui/src/stores/situation/index.ts` `useSituationStore` (`speak`) in `packages/stage-ui/src/stores/situation/voice-line.ts` `VoiceLineSlot`.
 **Not to be confused with:** a spoken reaction to touch (see Reaction), which goes through `submitReaction` and its own policy; a forced turn from devtools, which skips the urge; and a notice turn, which answers a finished background task and is not an unprompted turn.
 **Avoid:** "proactive message", "ping", "nudge".
 

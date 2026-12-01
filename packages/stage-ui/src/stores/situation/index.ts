@@ -28,7 +28,6 @@ import type { SituationGateEvaluation } from '../devtools/situation-observabilit
 import type { ConversationHookSource } from './sensors/conversation'
 import type { ChatExchange, ExchangeSensor } from './sensors/exchange'
 
-import { errorMessageFrom } from '@moeru/std'
 import { isElectronWindow } from '@proj-airi/stage-shared'
 import {
   addThreads,
@@ -75,6 +74,7 @@ import { DESKTOP_SAMPLE_STALE_MS, startDesktopSensor } from './sensors/desktop'
 import { EXCHANGE_QUIET_MS, startExchangeSensor } from './sensors/exchange'
 import { FOREGROUND_SAMPLE_STALE_VISIBLE_MS, startForegroundSensor } from './sensors/foreground'
 import { startStageSensor } from './sensors/stage'
+import { VoiceLineSlot } from './voice-line'
 import { VoiceRunLink } from './voice-run'
 
 /**
@@ -104,8 +104,8 @@ export const COMPOSER_REPORT_EXPIRY_MS = 15_000
  */
 export const SEEN_NOTIFY_TOPICS_MAX = 256
 
-/** A refused widget line answers its caller `failed` with this error: another line's turn is pending, nothing failed. */
-const LINE_BUSY_ERROR = 'Another unprompted turn is still pending'
+/** Every waiting widget or notice caller gets this error when no line can run for it any more. */
+const MIND_GONE_ERROR = 'The character mind that held the request is gone'
 
 const NO_THREADS: ThreadState = Object.freeze({ threads: Object.freeze([]) })
 
@@ -254,8 +254,11 @@ export const useSituationStore = defineStore('situation', () => {
   let gateTicker: ReturnType<typeof setInterval> | undefined
   /** Ticks the mind at its next widget deadline; see {@link publishVoice}. */
   let wakeTimer: ReturnType<typeof setTimeout> | undefined
-  /** The callers of widget requests that have no result yet, by turn id; see {@link requestVoice}. */
-  const widgetCallers = new Map<string, (result: ChatUnpromptedResult) => void>()
+  /**
+   * The one unprompted turn of every line the mind decides, and the callers of widget and notice requests; see
+   * {@link speak} and {@link requestVoice}.
+   */
+  const slot = new VoiceLineSlot()
   /**
    * The gate run, the leader's connected mind, and the reports it could not receive yet: a user turn, and a touch line
    * that spoke while this store did not track it. Its last published memory is the read model of the inspector and
@@ -274,14 +277,7 @@ export const useSituationStore = defineStore('situation', () => {
   let stopGateEvaluation: (() => void) | undefined
   /** Stops thread extraction of the running gate; a late result of an earlier gate run is dropped. */
   let stopThreadExtraction: (() => void) | undefined
-  /** The unprompted turn of the line the mind is speaking, from {@link speak} until its result. */
-  let speaking: { chatTurnId: string, sessionId: string, line: VoiceLine, spoken: boolean, settle: (outcome: GateOutcome | 'refused') => void } | undefined
-  /**
-   * Whether a line's chat turn has no result yet. Only one line runs at a time, every line kind included. It outlives
-   * {@link speaking}, which a demotion clears, because a turn from an earlier leadership still runs in chat.
-   */
-  let lineTurnPending = false
-  /** Advances on every promotion and demotion, so a result from an earlier leadership is dropped. */
+  /** Advances on every promotion and demotion; the inner state's writes carry it, so a demoted window cannot save. */
   let leadership = 0
   let stopVoiceTurnListener: (() => void) | undefined
   let stopUserInputListeners: (() => void) | undefined
@@ -380,7 +376,7 @@ export const useSituationStore = defineStore('situation', () => {
     const stopSensor = startConversationSensor(chatHooks, (observation) => {
       // Only one unprompted turn runs at a time, so a character turn that ends while a reaction runs is that reaction.
       // Its line was already folded with origin `reaction` when it started speaking, so it never counts as unprompted.
-      if (speaking?.line.kind === 'reaction' && observation.kind === 'conversation' && observation.who === 'character' && observation.origin === 'unprompted')
+      if (slot.open?.line.kind === 'reaction' && observation.kind === 'conversation' && observation.who === 'character' && observation.origin === 'unprompted')
         return
       ingest(observation)
       // The sensor reports user turns only for user-origin sends, so the character's own turns earn no engagement.
@@ -401,9 +397,8 @@ export const useSituationStore = defineStore('situation', () => {
       },
     })
     const stopSpokenListener = chatHooks.onTokenLiteral(async (_literal, context) => {
-      if (speaking?.line.kind === 'notice' && speaking.chatTurnId === context.turnId) {
-        if (!speaking.spoken)
-          lineSpoke(speaking, Date.now())
+      if (slot.open?.line.kind === 'notice' && slot.open.chatTurnId === context.turnId) {
+        slot.spoke(context.turnId)
         return
       }
       // The runtime holds an unprompted reply until it decides to speak, so its first literal means spoken.
@@ -414,10 +409,7 @@ export const useSituationStore = defineStore('situation', () => {
       const nowMs = Date.now()
       // A touch reaction is not a gate topic: it settles the reaction turn and never addresses the touch event.
       if (trigger?.topicKey === TOUCH_TOPIC_KEY) {
-        if (speaking?.chatTurnId === context.turnId) {
-          lineSpoke(speaking, nowMs)
-        }
-        else {
+        if (!slot.spoke(context.turnId)) {
           ingest({ kind: 'conversation', who: 'character', origin: 'reaction', atMs: nowMs })
           // A touch line whose turn this store stopped tracking (its leadership ended mid-turn) still spoke: the mind
           // starts the floor and the touch refractory. The chat turn id is the mind's turn id of the line.
@@ -430,11 +422,11 @@ export const useSituationStore = defineStore('situation', () => {
       if (trigger)
         markAddressed(trigger.topicKey)
       // Settling a line as spoken now, not when the reply ends, lets a user reply mid-reply count as engagement.
-      if (speaking?.chatTurnId === context.turnId && !speaking.spoken) {
+      if (slot.open?.chatTurnId === context.turnId && !slot.open.spoken) {
         // A thread is consumed here and only here, so a declined, cancelled, or failed attempt leaves it eligible.
         if (trigger && isThreadTopic(trigger.topicKey))
           raiseThreadTopic(trigger.topicKey, nowMs)
-        lineSpoke(speaking, nowMs)
+        slot.spoke(context.turnId)
       }
     })
     const stopDeclinedListener = chatHooks.onStreamEnd(async (context) => {
@@ -446,8 +438,7 @@ export const useSituationStore = defineStore('situation', () => {
       const trigger = context.message.role === 'user' ? context.message.trigger : undefined
       // A declined touch reaction settles its reaction turn instead; the touch event is never addressed.
       if (trigger?.topicKey === TOUCH_TOPIC_KEY) {
-        if (speaking?.chatTurnId === context.turnId)
-          speaking.settle('declined')
+        slot.declined(context.turnId)
         return
       }
       if (trigger)
@@ -649,7 +640,7 @@ export const useSituationStore = defineStore('situation', () => {
       // stays as it was.
       moodFactor: characterBridge?.urgeFactor() ?? 1,
       // A line's turn is pending until its result arrives: after its first literal, and also after a demotion.
-      unpromptedPending: lineTurnPending,
+      unpromptedPending: slot.pending,
       noticeTarget: controls.noticeTarget(),
     }
   }
@@ -717,7 +708,7 @@ export const useSituationStore = defineStore('situation', () => {
    * still held are lost with it, so their callers get `failed`.
    */
   function connect(send: (stimulus: VoiceStimulus) => void): () => void {
-    failWaitingRequests()
+    slot.failWaiting(MIND_GONE_ERROR)
     const disconnect = voiceRun.connect(send)
     voiceTick()
     return () => {
@@ -725,22 +716,7 @@ export const useSituationStore = defineStore('situation', () => {
         return
       clearTimeout(wakeTimer)
       wakeTimer = undefined
-      failWaitingRequests()
-    }
-  }
-
-  /** Answers one widget caller once; a later answer for the same turn does nothing. */
-  function settleWidget(turnId: string, result: ChatUnpromptedResult) {
-    const settle = widgetCallers.get(turnId)
-    widgetCallers.delete(turnId)
-    settle?.(result)
-  }
-
-  /** Answers `failed` to every widget caller whose line is not running in chat; a running line answers with its result. */
-  function failWaitingRequests() {
-    for (const turnId of [...widgetCallers.keys()]) {
-      if (speaking?.chatTurnId !== turnId)
-        settleWidget(turnId, { status: 'failed', error: 'The character mind that held the request is gone' })
+      slot.failWaiting(MIND_GONE_ERROR)
     }
   }
 
@@ -760,15 +736,15 @@ export const useSituationStore = defineStore('situation', () => {
       return Promise.resolve({ status: 'failed', error: 'No character mind can take the request' })
     return new Promise((resolve) => {
       // Registered before the send: a mind that finds a quiet moment speaks the line within the same call.
-      widgetCallers.set(request.turnId, resolve)
+      slot.wait(request.turnId, resolve)
       connected({ kind: 'voice-request', request, view: voiceView(controls) })
     })
   }
 
   /**
    * Asks the leader's mind to announce a stored owner result, and resolves with what became of the announcement.
-   * The result is already durable; `failed` or `cancelled` leaves it store-only. Uses the widget caller table, keyed by
-   * the stored message id, so drops, cancels, and leadership loss settle it exactly once.
+   * The result is already durable; `failed` or `cancelled` leaves it store-only. Its caller waits in the line slot,
+   * keyed by the stored message id, so drops, cancels, and leadership loss settle it exactly once.
    */
   function requestNotice(request: NoticeRequest): Promise<ChatUnpromptedResult> {
     const controls = chat
@@ -776,21 +752,22 @@ export const useSituationStore = defineStore('situation', () => {
     if (!leading.value || !controls || !connected)
       return Promise.resolve({ status: 'failed', error: 'No character mind can take the notice' })
     return new Promise((resolve) => {
-      widgetCallers.set(request.turnId, resolve)
+      slot.wait(request.turnId, resolve)
       connected({ kind: 'notice-request', request, view: voiceView(controls) })
     })
   }
 
   /** Cancels the chat turn of a widget line that missed its caller's deadline, and answers its caller `cancelled`. */
   function cancel(turnId: string) {
-    if (speaking?.chatTurnId === turnId && chat)
-      void chat.cancelTurn({ sessionId: speaking.sessionId, turnId })
-    settleWidget(turnId, { status: 'cancelled' })
+    const open = slot.open
+    if (open?.chatTurnId === turnId && chat)
+      void chat.cancelTurn({ sessionId: open.sessionId, turnId })
+    slot.answer(turnId, { status: 'cancelled' })
   }
 
   /** Answers the caller of a widget request that the mind gave up before it started, with `cancelled`. */
   function drop(turnId: string) {
-    settleWidget(turnId, { status: 'cancelled' })
+    slot.answer(turnId, { status: 'cancelled' })
   }
 
   /**
@@ -832,147 +809,79 @@ export const useSituationStore = defineStore('situation', () => {
    * A widget line applies `unpromptedTopicText` and starts a widget turn under the request's turn id; its caller
    * receives the turn's result.
    *
-   * It resolves `refused` without sending while another line's turn is pending, a notice's or one from an earlier
-   * leadership included, so a touch stays unshown for her next reply. Chat keeps no guard of its own. It resolves `failed` in a follower window, while the gate does not run, when a touch line's event is
-   * gone, and when this window stopped leading before the turn had a result.
+   * Every line kind runs its chat turn in the {@link VoiceLineSlot}, which runs one line at a time. It resolves
+   * `refused` without sending while another line's turn is pending, a notice's or one from an earlier leadership
+   * included, so a touch stays unshown for her next reply; chat keeps no guard of its own. It resolves `failed` in a
+   * follower window, while the gate does not run, when a touch line's event is gone, and when the leadership or the
+   * gate that ran the line ended before the turn had a result.
    */
   function speak(turnId: string, line: VoiceLine): Promise<GateOutcome | 'refused'> {
     const controls = chat
     if (!leading.value || !controls || gateTicker === undefined) {
       if (line.kind === 'widget')
-        settleWidget(turnId, { status: 'failed', error: 'The gate loop does not run' })
+        slot.answer(turnId, { status: 'failed', error: 'The gate loop does not run' })
       return Promise.resolve('failed')
     }
+    const sessionId = controls.activeSessionId()
     if (line.kind === 'reaction') {
       const event = current.value.events.find(candidate => candidate.id === line.eventId)
       if (!event)
         return Promise.resolve('failed')
-      if (lineTurnPending) {
-        observability.recordReactionOutcome(line.reaction, 'refused')
-        return Promise.resolve('refused')
-      }
-      current.value = markShown(current.value, [event.id], Date.now())
-      return runLine(turnId, line, () => controls.submitReaction({ kind: line.reaction, topicText: event.text, eventId: line.eventId }), (outcome) => {
-        observability.recordReactionOutcome(line.reaction, outcome)
+      return slot.run({ chatTurnId: turnId, sessionId, line }, () => controls.submitReaction({ kind: line.reaction, topicText: event.text, eventId: line.eventId }), {
+        start: () => {
+          current.value = markShown(current.value, [event.id], Date.now())
+        },
+        outcome: (outcome) => {
+          // A spoken touch line counts as her last line, never as an unprompted remark.
+          if (outcome === 'spoken')
+            ingest({ kind: 'conversation', who: 'character', origin: 'reaction', atMs: Date.now() })
+          observability.recordReactionOutcome(line.reaction, outcome)
+        },
       })
     }
-
     if (line.kind === 'widget') {
-      if (lineTurnPending) {
-        settleWidget(turnId, { status: 'failed', error: LINE_BUSY_ERROR })
-        return Promise.resolve('refused')
-      }
       // The chat message id is the request's turn id, which the widget's CALL handlers listen to. The topic is
       // addressed at the first literal, so a declined, cancelled, or failed line leaves the notify for her to raise.
-      return runLine(turnId, line, () => controls.submitUnprompted({
+      return slot.run({ chatTurnId: turnId, sessionId, line }, () => controls.submitUnprompted({
         widget: true,
         topicKey: line.topicKey,
         topicText: unpromptedTopicText(line.topicKey, line.topicText, true),
         messageId: turnId,
         supplement: line.supplement ?? undefined,
-      }), () => {}, result => settleWidget(turnId, result))
+      }))
     }
-    if (line.kind === 'notice') {
-      if (lineTurnPending)
-        return Promise.resolve('refused')
-      return runLine(turnId, line, () => controls.submitNotice(line.request), () => {}, result => settleWidget(turnId, result))
-    }
+    if (line.kind === 'notice')
+      return slot.run({ chatTurnId: turnId, sessionId, line }, () => controls.submitNotice(line.request))
     const { topicKey, reason } = line
     const aboutNotify = reason.kind === 'notify'
     const source = current.value.events.find(event => event.topicKey === topicKey)?.notify?.provenance
-    if (lineTurnPending) {
-      if (source?.kind === 'task-reminder')
-        notebook.addressTask(source.taskId, source.revision)
-      return Promise.resolve('refused')
-    }
     // The chat message id is the store's own; the mind's turn id names the line only between the mind and this store.
     const messageId = nanoid()
-    if (!isThreadTopic(topicKey))
-      markAddressed(topicKey)
-    return runLine(messageId, line, () => controls.submitUnprompted({
+    return slot.run({ chatTurnId: messageId, sessionId, line }, () => controls.submitUnprompted({
       topicKey,
       topicText: unpromptedTopicText(topicKey, line.topicText, aboutNotify),
       reason,
       messageId,
-    }), (outcome) => {
-      if (source?.kind === 'task-reminder')
-        notebook.addressTask(source.taskId, source.revision)
-      if (outcome !== 'refused')
-        observability.recordReasonOutcome(reason.kind, outcome, Date.now())
-    }, (result) => {
-      const text = result.status === 'spoken' ? result.text.trim() : ''
-      if (aboutNotify && text) {
-        for (const listener of notifySpokenListeners)
-          listener({ topicKey, text })
-      }
+    }), {
+      start: () => {
+        if (!isThreadTopic(topicKey))
+          markAddressed(topicKey)
+      },
+      outcome: (outcome) => {
+        // Any attempt, a refused one included, consumes a reminder's occurrence.
+        if (source?.kind === 'task-reminder')
+          notebook.addressTask(source.taskId, source.revision)
+        if (outcome !== 'refused')
+          observability.recordReasonOutcome(reason.kind, outcome, Date.now())
+      },
+      result: (result) => {
+        const text = result.status === 'spoken' ? result.text.trim() : ''
+        if (aboutNotify && text) {
+          for (const listener of notifySpokenListeners)
+            listener({ topicKey, text })
+        }
+      },
     })
-  }
-
-  /**
-   * Runs one line's chat turn. The first outcome wins: a literal or a decline arrives before the turn's own result.
-   */
-  function runLine(
-    chatTurnId: string,
-    line: VoiceLine,
-    submit: () => Promise<ChatUnpromptedResult>,
-    onSettle: (outcome: GateOutcome | 'refused') => void,
-    onResult?: (result: ChatUnpromptedResult) => void,
-  ): Promise<GateOutcome | 'refused'> {
-    const startedIn = leadership
-    return new Promise((resolve) => {
-      let settled = false
-      const turn: NonNullable<typeof speaking> = {
-        chatTurnId,
-        sessionId: chat?.activeSessionId() ?? '',
-        line,
-        spoken: false,
-        settle(outcome) {
-          if (settled)
-            return
-          settled = true
-          onSettle(outcome)
-          resolve(outcome)
-        },
-      }
-      speaking = turn
-      lineTurnPending = true
-
-      const awaitResult = async () => {
-        let result: ChatUnpromptedResult
-        try {
-          result = await submit()
-        }
-        catch (error) {
-          result = { status: 'failed', error: errorMessageFrom(error) ?? 'Unknown unprompted turn failure' }
-        }
-        finally {
-          lineTurnPending = false
-          if (speaking === turn)
-            speaking = undefined
-        }
-        // The turn belongs to an earlier leadership; its outcome is not this leader's to count.
-        if (startedIn !== leadership) {
-          settled = true
-          resolve('failed')
-          return
-        }
-        // A spoken turn settles at its first literal; a spoken result that arrives first settles it the same way.
-        if (result.status === 'spoken' && !turn.spoken)
-          lineSpoke(turn, Date.now())
-        else
-          turn.settle(result.status)
-        onResult?.(result)
-      }
-      void awaitResult()
-    })
-  }
-
-  /** Records the first literal of a line: it settles as spoken, and a touch line counts as her last line. */
-  function lineSpoke(turn: NonNullable<typeof speaking>, nowMs: number) {
-    turn.spoken = true
-    if (turn.line.kind === 'reaction')
-      ingest({ kind: 'conversation', who: 'character', origin: 'reaction', atMs: nowMs })
-    turn.settle('spoken')
   }
 
   /**
@@ -1080,9 +989,8 @@ export const useSituationStore = defineStore('situation', () => {
       stopVoiceTurnListener = undefined
       threads = NO_THREADS
       extractedThrough = []
-      speaking = undefined
-      // No line can run any more, so every widget caller is answered now.
-      failWaitingRequests()
+      // No line can run any more: the open line's result will be dropped, and every caller is answered now.
+      slot.end(MIND_GONE_ERROR)
       savedSnapshot = undefined
       publishGateState()
     }
