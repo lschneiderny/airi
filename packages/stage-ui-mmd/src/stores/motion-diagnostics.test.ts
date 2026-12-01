@@ -175,17 +175,29 @@ describe('mmd motion diagnostics channel', () => {
       expect(stage.overlays).toEqual({ ...mmdOverlaysOff, colliders: true })
       expect(lab.overlays).toEqual({ ...mmdOverlaysOff, colliders: true })
 
-      const mirrored = new Promise<void>((resolve, reject) => {
+      /** Resolves when the lab's copy of the snapshot changes in `read`. */
+      const mirrored = (read: () => unknown) => new Promise<void>((resolve, reject) => {
         const signal = AbortSignal.timeout(2000)
-        const stop = watch(() => lab.snapshot.loadedModelKey, () => resolve(), { once: true, flush: 'sync' })
+        const stop = watch(read, () => resolve(), { once: true, flush: 'sync' })
         signal.addEventListener('abort', () => {
           stop()
           reject(signal.reason)
         }, { once: true })
       })
+      const loaded = mirrored(() => lab.snapshot.loadedModelKey)
       stage.publish({ loadedModelKey: 'fixture', driver: 'natural' })
-      await mirrored
+      await loaded
       expect(lab.snapshot).toMatchObject({ loadedModelKey: 'fixture', driver: 'natural' })
+
+      const held = mirrored(() => lab.snapshot.natural?.held)
+      stage.publish({ natural: { events: 1, energy: 0.5, headYaw: 0, held: { emotion: 'sad', strength: 0.6 } } })
+      await held
+      expect(lab.snapshot.natural?.held).toEqual({ emotion: 'sad', strength: 0.6 })
+
+      const released = mirrored(() => lab.snapshot.natural?.held)
+      stage.publish({ natural: { events: 2, energy: 0.5, headYaw: 0, held: null } })
+      await released
+      expect(lab.snapshot.natural?.held).toBeNull()
     }
     finally {
       disposePinia(stagePinia)

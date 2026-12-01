@@ -4,6 +4,7 @@ import type { ClipKind, ClipLayer, ClipMetaNote } from '@proj-airi/motion-driver
 import type { GaitBaseline, LocomotionFrame } from '@proj-airi/motion-driver-humanoid/locomotion'
 import type { BodyCapabilities } from '@proj-airi/motion-driver-humanoid/performance'
 import type { BodyLocomotionReason } from '@proj-airi/motion-driver-humanoid/types'
+import type { EmotionHold } from '@proj-airi/stage-shared/expression-performance'
 import type { PlacementRect } from '@proj-airi/stage-shared/stage-placement'
 
 import type { FrameMeasurement, MMDFrameRing, StageTiming } from '../composables/mmd/frame-metrics'
@@ -35,7 +36,8 @@ export interface MMDMotionSnapshot {
   timings: Record<string, StageTiming>
   /** The rig profile; `capabilities` is the body performer's load-time gesture, head-clearance, clasp and hair-tuck result, null without a performer. */
   rig: (MMDRigProfile & { capabilities: BodyCapabilities | null }) | null
-  natural: { events: number, energy: number, headYaw: number } | null
+  /** `held` is the emotion the scene held in the last Natural frame. */
+  natural: { events: number, energy: number, headYaw: number, held: EmotionHold | null } | null
   feet: { maxError: number, errorL: number, errorR: number, contact: number } | null
   lookAt: { target: { x: number, y: number, z: number } | null, yaw: number, pitch: number, turning: boolean, turns: number } | null
   /**
