@@ -137,9 +137,10 @@ starts nothing itself and the seed draws only each act's shape. It defaults to 1
 the 120 s of idle mode after load that settle her in, and every act plays standing. Use it to compare the acts before
 and after a change; it does not replace `idle-drive`, which judges the scheduler's own pacing.
 
-`idle-self-touch` (idle class, version 1) does the same for the self-touch acts of the idle variance plan (family A):
-for now a hand inspect at 2, 9, 16 and 23 s (`IDLE_SELF_TOUCH_CUES`), so the seed draws both of its hands, curled and
-flat. It uses `qa-cued-acts`, defaults to 30 s, also its cap, and grows as later slices add their acts.
+`idle-self-touch` (idle class, version 2) does the same for the self-touch acts of the idle variance plan (family A):
+a hand inspect at 2, 9, 16 and 23 s (`IDLE_SELF_TOUCH_CUES`), so the seed draws both of its hands, curled and flat,
+then an eye rub, a cheek scratch, a lip tap and a thigh drum twice each, 6 s apart from 30 s. It uses `qa-cued-acts`,
+defaults to 78 s, also its cap, and grows as later slices add their acts. Version 1 cued only the hand inspects.
 
 `idle-scripted` (idle class, version 1) does the same for the acts the performer plays from phase tables (the idle
 variance plan's families C, F and H: side bend, neck stretch, shake out, look up, outfit look, shoulder look, fly

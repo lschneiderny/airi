@@ -242,18 +242,20 @@ export const IDLE_ACT_CUES: readonly (readonly [at: number, act: IdleBehaviourKi
 /**
  * `idle-self-touch`'s cues (the idle variance plan's family A), seconds of scored time, laid out as `IDLE_ACT_CUES`:
  * each start leaves room for its kind's longest draw and its exit. The hand inspect comes four times, so the seed draws
- * both of its hands.
+ * both of its hands; then the eye rub, the cheek scratch, the lip tap and the thigh drum, twice each, 6 s apart (the
+ * longest draw is a lip tap's 4.1 s).
  */
 export const IDLE_SELF_TOUCH_CUES: readonly (readonly [at: number, act: IdleBehaviourKind])[] = [
   [2, 'hand-inspect'],
   [9, 'hand-inspect'],
   [16, 'hand-inspect'],
   [23, 'hand-inspect'],
+  ...(['eye-rub', 'cheek-scratch', 'lip-tap', 'thigh-drum', 'eye-rub', 'cheek-scratch', 'lip-tap', 'thigh-drum'] as const).map((act, k) => [30 + 6 * k, act] as const),
 ]
 
 /**
  * `idle-scripted`'s cues: every scripted kind of the idle variance plan (families C, F and H, played from phase
- * tables), seconds of scored time, 6.5 s apart. The longest draw is an outfit look's 4.8 s and an act let go fades 0.4 s,
+ * tables) but the self-touch ones, which `idle-self-touch` cues, seconds of scored time, 6.5 s apart. The longest draw is an outfit look's 4.8 s and an act let go fades 0.4 s,
  * so each ends before the next. The neck stretch and the shake out come twice, so a seed can draw both of their variants.
  */
 export const IDLE_SCRIPTED_CUES: readonly (readonly [at: number, act: IdleBehaviourKind])[] = (['side-bend', 'neck-stretch', 'shake-out', 'look-up', 'outfit-look', 'shoulder-look', 'fly-follow', 'head-shake', 'neck-stretch', 'shake-out'] as const)
@@ -563,12 +565,12 @@ export const motion3dScenarios: readonly Motion3dScenario[] = [
     ] satisfies Motion3dCue[]).filter(cue => cue.at < seconds).sort(byTime),
   },
   {
-    version: 1,
+    version: 2,
     id: 'idle-self-touch',
     class: 'idle',
     warmupSeconds: 10,
-    seconds: 30,
-    maxSeconds: 30,
+    seconds: 78,
+    maxSeconds: 78,
     idleDrive: QA_DRIVE_CUED,
     timeline: (seed, seconds) => ([
       { at: 0, kind: 'activity', mode: 'idle' },
