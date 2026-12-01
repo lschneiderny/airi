@@ -138,18 +138,27 @@ export interface AppSessionOpenOptions {
   replay?: { script: ReplayScript, seedTimeoutMs?: number }
   /** Aborting stops `start` with the signal's reason, as `abortMode` decides; teardown stays the caller's call. */
   signal?: AbortSignal
-  /** See {@link AppSessionContext.abortMode}. */
+  /**
+   * `race` (default) rejects the step in progress at once, so an interrupt during the connect leaves no browser to close
+   * over CDP and teardown kills the tree. `after-connect` lets the launch and connect finish and checks the signal once
+   * the process tree is tracked, so teardown can close the browser gracefully; later waits are never cut short, and
+   * the caller checks the signal inside its own long waits. `qa:host` relies on `after-connect`.
+   */
   abortMode?: 'race' | 'after-connect'
-  /** See {@link AppSessionContext.processEnv}. */
+  /**
+   * The environment that process discovery reads. On Linux it names the `qa:display` session whose processes may be
+   * listed. Defaults to this process's environment; a caller that starts the display itself passes that session's.
+   */
   processEnv?: NodeJS.ProcessEnv
   /** This CLI and its parent; never counted or killed. Defaults to the current process and its parent. */
   selfPids?: readonly number[]
 }
 
-/** What `open` owns besides the context: the run, and the replay server it started. */
-interface OpenedRun {
-  run: RunHandle
-  replay?: { server: ReplayServer, info: AppSessionReplay, seedTimeoutMs: number }
+/** The replay server that `open` started, and how the session reports and seeds it. */
+interface OpenedReplay {
+  server: ReplayServer
+  info: AppSessionReplay
+  seedTimeoutMs: number
 }
 
 export interface AppSessionTeardownReport extends TeardownReport {
@@ -159,31 +168,9 @@ export interface AppSessionTeardownReport extends TeardownReport {
   replayCloseError?: string
 }
 
-export interface AppSessionContext {
-  repoRoot: string
-  /** The profile the app runs on; teardown removes it once no run process is left. */
-  profileDir: string
-  /** This CLI and its parent; never counted or killed. Defaults to the current process and its parent. */
-  selfPids?: readonly number[]
-  /**
-   * The environment that process discovery reads. On Linux it names the `qa:display` session whose processes may be
-   * listed. Defaults to this process's environment; a caller that starts the display itself passes that session's.
-   */
-  processEnv?: NodeJS.ProcessEnv
-  /** Aborting stops `start` with the signal's reason, as `abortMode` decides; teardown stays the caller's call. */
-  signal?: AbortSignal
-  /**
-   * `race` (default) rejects the step in progress at once, so an interrupt during the connect leaves no browser to close
-   * over CDP and teardown kills the tree. `after-connect` lets the launch and connect finish and checks the signal once
-   * the process tree is tracked, so teardown can close the browser gracefully; later waits are never cut short, and
-   * the caller checks the signal inside its own long waits. `qa:host` relies on `after-connect`.
-   */
-  abortMode?: 'race' | 'after-connect'
-}
-
 export interface AppSessionStartOptions<Stage extends SessionStage> {
-  /** `logFile` defaults to the run's `app.log` for a session from `open`. */
-  launch: Omit<LaunchOptions, 'repoRoot' | 'profileDir' | 'list' | 'logFile'> & { logFile?: string }
+  /** The launch writes its output to the run's `app.log`. */
+  launch: Omit<LaunchOptions, 'repoRoot' | 'profileDir' | 'list' | 'logFile'>
   /**
    * The stage host to start on; it sets `AIRI_STAGE_HOST` over the launch env (see {@link stageHostEnv}). `desktop`
    * also saves the Experimental 3D stage setting and the MMD renderer in the fresh profile the way the setting saves
@@ -192,8 +179,6 @@ export interface AppSessionStartOptions<Stage extends SessionStage> {
   stageHost?: StageHost
   /** The stage window to attach to; defaults to the stage window of `stageHost`, the classic one when that is omitted. */
   targetPattern?: RegExp
-  /** Runs right after the launch, before any wait, so a run records its root process even when the connect fails. */
-  onLaunched?: (app: LaunchedApp) => void
   /** Starts a `PageErrorCollector` over every window before onboarding. */
   collectPageErrors?: boolean
   /** Runs after the connect (and the collector) and before the replay seed and onboarding. */
@@ -236,29 +221,25 @@ export class AppSessionCore<Stage extends SessionStage> {
   private readonly interrupted: Promise<never>
   private readonly onAbort: () => void
 
-  constructor(private readonly context: AppSessionContext, private readonly deps: AppSessionDeps<Stage>, private readonly opened?: OpenedRun) {
-    this.selfPids = context.selfPids ?? [process.pid, process.ppid]
+  private constructor(private readonly options: AppSessionOpenOptions, private readonly deps: AppSessionDeps<Stage>, private readonly runHandle: RunHandle, private readonly openedReplay?: OpenedReplay) {
+    this.selfPids = options.selfPids ?? [process.pid, process.ppid]
     let rejectInterrupted: (reason: unknown) => void = () => {}
     this.interrupted = new Promise<never>((_, reject) => {
       rejectInterrupted = reject
     })
     // A run can fail before it reaches the first raced step; the rejection must not surface as unhandled.
     void this.interrupted.catch(() => {})
-    this.onAbort = () => rejectInterrupted(context.signal?.reason ?? new Error('interrupted'))
-    context.signal?.addEventListener('abort', this.onAbort, { once: true })
-    if (context.signal?.aborted)
+    this.onAbort = () => rejectInterrupted(options.signal?.reason ?? new Error('interrupted'))
+    options.signal?.addEventListener('abort', this.onAbort, { once: true })
+    if (options.signal?.aborted)
       this.onAbort()
-  }
-
-  /** A session over the real launcher, CDP connection, process table and browser. */
-  static create(context: AppSessionContext): AppSessionCore<CdpClient> {
-    return new AppSessionCore<CdpClient>(context, defaultDeps(context.processEnv))
   }
 
   /**
    * Opens a rendered run: refuses a busy worktree with `WorktreeBusyError` and an aborted signal with its reason, then
    * creates the run directory and its local profile, and starts the replay LLM when `replay` is given. A step that
    * fails closes the server and removes the profile before the error is rethrown. Nothing is launched until `start`.
+   * Without `deps` the session runs on the real launcher, CDP connection, process table, browser and git.
    */
   static async open(options: AppSessionOpenOptions): Promise<AppSessionCore<CdpClient>>
   static async open<Stage extends SessionStage>(options: AppSessionOpenOptions, deps: AppSessionDeps<Stage>): Promise<AppSessionCore<Stage>>
@@ -273,15 +254,14 @@ export class AppSessionCore<Stage extends SessionStage> {
     let server: ReplayServer | undefined
     try {
       mkdirSync(run.profileDir, { recursive: true })
-      let replay: OpenedRun['replay']
+      let replay: OpenedReplay | undefined
       if (options.replay) {
         const { script } = options.replay
         server = new ReplayServer({ script, log: run.path('requests.jsonl') })
         const baseURL = await server.listen()
         replay = { server, info: { baseURL, source: script.source, entries: script.entries.length }, seedTimeoutMs: options.replay.seedTimeoutMs ?? 30_000 }
       }
-      const context: AppSessionContext = { repoRoot: options.repoRoot, profileDir: run.profileDir, selfPids: options.selfPids, processEnv: options.processEnv, signal: options.signal, abortMode: options.abortMode }
-      return new AppSessionCore(context, deps, { run, replay })
+      return new AppSessionCore(options, deps, run, replay)
     }
     catch (error) {
       await server?.close().catch(() => {})
@@ -290,21 +270,19 @@ export class AppSessionCore<Stage extends SessionStage> {
     }
   }
 
-  /** The run directory of a session from `open`. */
+  /** The run directory; the command adds its evidence and calls `run.finish`. */
   get run(): RunHandle {
-    if (!this.opened)
-      throw new Error('This app session was not opened with AppSessionCore.open')
-    return this.opened.run
+    return this.runHandle
   }
 
   /** The local Chromium profile the app runs on; teardown removes it. */
   get profileDir(): string {
-    return this.context.profileDir
+    return this.runHandle.profileDir
   }
 
   /** The replay LLM that `open` started; `undefined` without one. */
   get replay(): AppSessionReplay | undefined {
-    return this.opened?.replay?.info
+    return this.openedReplay?.info
   }
 
   get app(): LaunchedApp | undefined {
@@ -334,7 +312,7 @@ export class AppSessionCore<Stage extends SessionStage> {
 
   /** Races `work` against the abort signal; returns `work` unchanged under `after-connect`. */
   bounded<T>(work: Promise<T>): Promise<T> {
-    return this.context.abortMode === 'after-connect' ? work : Promise.race([work, this.interrupted])
+    return this.options.abortMode === 'after-connect' ? work : Promise.race([work, this.interrupted])
   }
 
   /** Races `work` against the abort signal, the app's exit, and its fatal startup error; `step` names it in the exit error. */
@@ -348,29 +326,26 @@ export class AppSessionCore<Stage extends SessionStage> {
     if (this.started)
       throw new Error('This app session was already started; create a new one for another launch')
     this.started = true
-    this.context.signal?.throwIfAborted()
-    const logFile = this.opened ? this.opened.run.path('app.log') : options.launch.logFile
-    if (logFile === undefined)
-      throw new Error('A session that was not opened needs a launch logFile')
+    this.options.signal?.throwIfAborted()
     if (options.stageHost === 'desktop')
-      writeFileSync(join(this.context.profileDir, 'stage-config.json'), `${JSON.stringify({ experimental: true, activeRenderer: 'mmd' })}\n`)
+      writeFileSync(join(this.profileDir, 'stage-config.json'), `${JSON.stringify({ experimental: true, activeRenderer: 'mmd' })}\n`)
     const env = options.stageHost ? { ...options.launch.env, ...stageHostEnv(options.stageHost) } : options.launch.env
-    const app = await this.deps.launch({ ...options.launch, logFile, env, repoRoot: this.context.repoRoot, profileDir: this.context.profileDir, list: this.deps.list })
+    const app = await this.deps.launch({ ...options.launch, logFile: this.runHandle.path('app.log'), env, repoRoot: this.options.repoRoot, profileDir: this.profileDir, list: this.deps.list })
     this.launched = app
-    this.opened?.run.recordProcess({ rootPid: app.root.pid, created: app.root.created, commandLine: app.root.commandLine })
-    options.onLaunched?.(app)
+    // Recorded before any wait, so the run names its root process even when the connect fails.
+    this.runHandle.recordProcess({ rootPid: app.root.pid, created: app.root.created, commandLine: app.root.commandLine })
     const connected = await this.bounded(this.deps.connect(app, options.targetPattern ?? (options.stageHost === 'desktop' ? desktopStageTargetPattern : stageTargetPattern)))
     this.connected = connected
     this.ownedTree = trackTree(await this.bounded(this.deps.list()), app.root)
-    if (this.context.abortMode === 'after-connect')
-      this.context.signal?.throwIfAborted()
+    if (this.options.abortMode === 'after-connect')
+      this.options.signal?.throwIfAborted()
     if (options.collectPageErrors) {
       this.errorCollector = this.deps.createErrorCollector(app.port)
       await this.bounded(this.errorCollector.start())
     }
     if (options.beforeOnboarding)
       await this.bounded(options.beforeOnboarding({ stage: connected.stage, app, targetUrl: connected.targetUrl }))
-    const replay = this.opened?.replay
+    const replay = this.openedReplay
     if (replay) {
       await this.bounded(connected.stage.evaluate(`(() => {
         for (const [key, value] of Object.entries(${JSON.stringify(buildSeedEntries(replay.info.baseURL))}))
@@ -408,40 +383,41 @@ export class AppSessionCore<Stage extends SessionStage> {
 
   /**
    * Stops the page-error collector, closes the browser over CDP, kills the owned process tree, and removes the profile
-   * (and, for a session from `open`, the run's `model.zip`; otherwise `extraPaths`) only when nothing of the run is
-   * left. It then waits until the launch's process group has exited or 30 s have passed, closes the stage connection,
+   * and the run's `model.zip` only when nothing of the run is left. It then waits until the launch's process group has exited or 30 s have passed, closes the stage connection,
    * and closes the replay server, even when the teardown throws. A command that launches several times relies on that
    * wait. A replay server that does not close is reported as `replayCloseError`. The report's `ok` is the caller's to judge.
    */
-  async teardown(options: { extraPaths?: readonly string[], removeDir?: (path: string) => void } = {}): Promise<AppSessionTeardownReport> {
-    this.context.signal?.removeEventListener('abort', this.onAbort)
-    await this.errorCollector?.stop()
+  async teardown(): Promise<AppSessionTeardownReport> {
+    this.options.signal?.removeEventListener('abort', this.onAbort)
     const app = this.launched
     const browserUrl = this.connected?.browserUrl
-    const extraPaths = this.opened ? [this.opened.run.path('model.zip')] : options.extraPaths
-    const removeDir = this.opened ? removeWithRetries : (options.removeDir ?? (path => rmSync(path, { recursive: true, force: true })))
     let report: TeardownReport
     let runGroupExit: RunGroupExit | null = null
     let replayCloseError: string | undefined
     try {
-      report = await teardownRun({ repoRoot: this.context.repoRoot, profileDir: this.context.profileDir, root: app?.root, tracked: this.ownedTree, selfPids: this.selfPids }, {
+      await this.errorCollector?.stop()
+      report = await teardownRun({ repoRoot: this.options.repoRoot, profileDir: this.profileDir, root: app?.root, tracked: this.ownedTree, selfPids: this.selfPids }, {
         list: this.deps.list,
         kill: this.deps.kill,
         closeBrowser: browserUrl ? () => this.deps.closeBrowser(browserUrl) : undefined,
         waitRootExit: app?.waitExit,
-        removeDir,
+        removeDir: removeWithRetries,
         sleep: this.deps.sleep,
-      }, { extraPaths })
+      }, { extraPaths: [this.runHandle.path('model.zip')] })
     }
     finally {
-      if (app)
-        runGroupExit = await waitForRunGroupExit(app.root.pid, { members: this.deps.groupMembers, sleep: this.deps.sleep })
-      this.connected?.stage.close()
       try {
-        await this.opened?.replay?.server.close()
+        if (app)
+          runGroupExit = await waitForRunGroupExit(app.root.pid, { members: this.deps.groupMembers, sleep: this.deps.sleep })
+        this.connected?.stage.close()
       }
-      catch (error) {
-        replayCloseError = errorMessageFrom(error) ?? 'the replay server did not close'
+      finally {
+        try {
+          await this.openedReplay?.server.close()
+        }
+        catch (error) {
+          replayCloseError = errorMessageFrom(error) ?? 'the replay server did not close'
+        }
       }
     }
     return { ...report, runGroupExit, ...(replayCloseError === undefined ? {} : { replayCloseError }) }

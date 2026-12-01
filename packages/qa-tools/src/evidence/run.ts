@@ -132,7 +132,7 @@ function pickRunEnv(env: NodeJS.ProcessEnv): Record<string, string> {
  * QA store on NFS, a profile inside a run directory stalls the renderer's storage, and the app never becomes ready.
  * The run's teardown removes it.
  */
-export function localProfileDir(repoRoot: string, name: string): string {
+function localProfileDir(repoRoot: string, name: string): string {
   assertSegment('profile name', name)
   return resolve(repoRoot, '.temp', 'qa-profiles', name)
 }
