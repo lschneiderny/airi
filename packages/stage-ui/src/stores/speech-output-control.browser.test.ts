@@ -5,7 +5,7 @@ import { createPinia, disposePinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
-import { getSpeechBusContext, voiceGetTurns, voiceInterrupt, voiceSnapshotChanged } from '../services/speech/bus'
+import { getSpeechBusContext, voiceGetTurns, voiceInterrupt, voiceSnapshotChanged, voiceTurnsChanged } from '../services/speech/bus'
 import { useSpeechOutputControlStore } from './speech-output-control'
 
 const cleanups: (() => void)[] = []
@@ -183,6 +183,28 @@ describe('speech output control', () => {
     finally {
       vi.useRealTimers()
     }
+  })
+
+  it('drops the speaking turns of a host that ends without reporting, as after a crash', async () => {
+    const context = getSpeechBusContext()
+    const sender = createStore()
+    const lock = `speech-output-test-host:${crypto.randomUUID()}`
+    const held = Promise.withResolvers<void>()
+    const crashed = Promise.withResolvers<void>()
+    void navigator.locks.request(lock, () => {
+      held.resolve()
+      return crashed.promise
+    })
+    await held.promise
+    context.emit(voiceSnapshotChanged, { connected: true, hostId: 'host-1', lock, drafts: [] })
+    context.emit(voiceTurnsChanged, [{ sessionId: 'alice', turnId: 'reply-a' }])
+    await vi.waitFor(() => expect(sender.activeTurns).toEqual([{ sessionId: 'alice', turnId: 'reply-a' }]))
+
+    // The host's renderer crashes mid-speech: no turns change arrives, only the lock is released.
+    crashed.resolve()
+    // Lock requests are granted in order, so this one runs after the store saw the host end.
+    await navigator.locks.request(lock, () => {})
+    expect(sender.activeTurns).toEqual([])
   })
 
   it('clamps the persisted speech volume to the 0..1 gain range', async () => {
