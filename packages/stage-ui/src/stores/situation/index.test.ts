@@ -2330,6 +2330,16 @@ describe('situation gate loop', () => {
     expect(await reactionOutcomes(observability)).toEqual({ spoken: 0, declined: 1, cancelled: 0, failed: 0, refused: 0 })
   })
 
+  it('keeps a reach-out declined at its stream end when its result arrives cancelled', async () => {
+    const { store, hooks, chat } = startQuietLeader()
+    chat.submitUnprompted.mockImplementationOnce(async (payload) => {
+      await unpromptedTurnIsDeclined(hooks, payload)
+      return { status: 'cancelled' }
+    })
+
+    await expect(store.speak('reach-out-1', { kind: 'reach-out', topicKey: offerTopic(), topicText: 'Package shipped', reason: { kind: 'notify', category: 'open' } })).resolves.toBe('declined')
+  })
+
   it('lists a touch once in the situation block and omits it from the next render', () => {
     const { store } = startQuietLeader({ capable: false })
     store.ingest({ kind: 'touch', gesture: 'pet', region: 'head', atMs: Date.now(), durationMs: 4_000 })

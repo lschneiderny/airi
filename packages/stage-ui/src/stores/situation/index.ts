@@ -436,13 +436,11 @@ export const useSituationStore = defineStore('situation', () => {
       if (context.origin !== 'unprompted' || !context.cueStats?.declined)
         return
       const trigger = context.message.role === 'user' ? context.message.trigger : undefined
-      // A declined touch reaction settles its reaction turn instead; the touch event is never addressed.
-      if (trigger?.topicKey === TOUCH_TOPIC_KEY) {
-        slot.declined(context.turnId)
-        return
-      }
-      if (trigger)
+      // The touch event of a declined reaction is never addressed.
+      if (trigger && trigger.topicKey !== TOUCH_TOPIC_KEY)
         markAddressed(trigger.topicKey)
+      // The decline settles the line, so a result that arrives later, a cancelled one included, does not override it.
+      slot.declined(context.turnId)
     })
     stopConversation = () => {
       stopSensor()
