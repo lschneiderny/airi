@@ -1,5 +1,5 @@
 import type { NoticeRequest, NoticeTarget, VoiceLine, VoiceRequest, VoiceView } from '@proj-airi/character-mind'
-import type { ChatHistoryItem, ChatHookRegistry, TurnRef } from '@proj-airi/core-agent'
+import type { ChatHistoryItem, ChatHookRegistry } from '@proj-airi/core-agent'
 import type {
   AppCategory,
   GateLocalTime,
@@ -62,12 +62,13 @@ import { useCharacterBehaviorSettings } from '../../features/character-behavior/
 import { localLogicalDayKey, useSituationInnerState } from '../../features/situation/inner-state'
 import { foregroundReadPolicyKey, useSituationSettings } from '../../features/situation/settings'
 import { createThreadExtractor } from '../../features/situation/thread-extraction'
-import { chatComposerActivityChangedEvent, getSpeechBusContext, situationForgetRequestedEvent, situationNotifyObservedEvent, speechInputUserSpeakingChangedEvent, voiceRequestSnapshot, voiceRequestTurns, voiceSnapshotChanged, voiceTurnsChanged, watchVoiceHostEnd } from '../../services/speech/bus'
+import { chatComposerActivityChangedEvent, getSpeechBusContext, situationForgetRequestedEvent, situationNotifyObservedEvent } from '../../services/speech/bus'
 import { bridgeSituationToCharacter } from '../character-state/situation-bridge'
 import { useCharacterNotebookStore } from '../character/notebook'
 import { useCharacterStateObservabilityStore } from '../devtools/character-state-observability'
 import { useMemoryObservabilityStore } from '../devtools/memory-observability'
 import { useSituationObservabilityStore } from '../devtools/situation-observability'
+import { useVoiceRoomStore } from '../voice-room'
 import { situationSelfObservedEvent } from './self-bus'
 import { startConversationSensor } from './sensors/conversation'
 import { DESKTOP_SAMPLE_STALE_MS, startDesktopSensor } from './sensors/desktop'
@@ -187,8 +188,9 @@ interface RunningSensors {
  * and a demoted or disposed window stops the sensors and the ticker and drops its state. Follower windows never
  * register sensors, so their chat hooks and desktop samples produce no observations. The conversation sensor runs
  * on the hooks that the chat store hands over through {@link observeChat}, and so does the exchange sensor, which the
- * advance ticker checks and which reports finished exchanges through {@link onExchangeEnd}. The user input listeners,
- * which feed the gate's `userSpeaking` and `userTyping` signals, also run only while the window leads.
+ * advance ticker checks and which reports finished exchanges through {@link onExchangeEnd}. The composer listener,
+ * which feeds the gate's `userTyping` signal, also runs only while the window leads; the gate reads the user's voice
+ * and the character's speaking turns from the window's voice room (`useVoiceRoomStore`).
  *
  * In a host that declared the `unprompted` capability ({@link setHostCapabilities}), the leader also runs the gate
  * loop every {@link GATE_INTERVAL_MS}, and is the voice port ({@link VoicePort}) of the leader's character mind
@@ -279,15 +281,9 @@ export const useSituationStore = defineStore('situation', () => {
   let stopThreadExtraction: (() => void) | undefined
   /** Advances on every promotion and demotion; the inner state's writes carry it, so a demoted window cannot save. */
   let leadership = 0
-  let stopVoiceTurnListener: (() => void) | undefined
-  let stopUserInputListeners: (() => void) | undefined
-  let remoteUserSpeaking = false
-  /**
-   * Whether the voice host presents an input that it still captures or transcribes. The user stopped speaking, but
-   * speech-to-text has not submitted their message yet, so a turn that started now would be cancelled by that send.
-   */
-  let remoteUserInputInFlight = false
-  let speakingTurns: readonly TurnRef[] = []
+  let stopComposerListener: (() => void) | undefined
+  /** The voice host's speech, the user's voice input, and the host's end, for the gate signals. */
+  const voiceRoom = useVoiceRoomStore()
   /** The newest report of each chat composer, with the local time it arrived. */
   const composers = new Map<string, { hasDraft: boolean, lastInputAtMs: number, receivedAtMs: number }>()
   /** Notify topic keys that entered the situation during this leadership, oldest first. */
@@ -451,77 +447,19 @@ export const useSituationStore = defineStore('situation', () => {
     }
   }
 
-  /** Listens on the speech bus for the character speech of every window, for the gate. */
-  function startVoiceTurnListener() {
+  /**
+   * Listens on the speech bus for the composer activity of every window, while this window leads. The gate signals read
+   * it, and the mind holds widget requests on it.
+   */
+  function startComposerListener() {
     const context = getSpeechBusContext()
-    const stop = context.on(voiceTurnsChanged, ({ body }) => {
-      if (body)
-        speakingTurns = body
+    const stop = context.on(chatComposerActivityChangedEvent, ({ body }) => {
+      if (!body)
+        return
+      composers.set(body.sourceId, { hasDraft: body.hasDraft, lastInputAtMs: body.lastInputAtMs, receivedAtMs: Date.now() })
     })
-    // The audio host answers with its current turns, so a leader that starts mid-reply does not miss them.
-    context.emit(voiceRequestTurns, undefined)
     return () => {
       stop()
-      speakingTurns = []
-    }
-  }
-
-  /**
-   * Listens on the speech bus for the voice input and composer activity of every window, while this window leads. The
-   * gate signals read them, and the mind holds widget requests on them.
-   *
-   * The voice host reports speech and transcription only while it lives. A host whose window crashes or is killed
-   * sends no further report, so the store also watches the host's lock. When the lock ends, the store stops counting
-   * the host's input and its speaking turns, which the same connection reports.
-   */
-  function startUserInputListeners() {
-    const context = getSpeechBusContext()
-    let watchedHost: { lock: string, stop: AbortController } | undefined
-    const watchHost = (lock: string | undefined) => {
-      if (watchedHost?.lock === lock)
-        return
-      watchedHost?.stop.abort('Voice host replaced')
-      watchedHost = undefined
-      if (!lock)
-        return
-      const host = { lock, stop: new AbortController() }
-      watchedHost = host
-      watchVoiceHostEnd(lock, host.stop.signal, () => {
-        if (watchedHost !== host)
-          return
-        watchedHost = undefined
-        remoteUserSpeaking = false
-        remoteUserInputInFlight = false
-        speakingTurns = []
-      })
-    }
-    const stops = [
-      context.on(speechInputUserSpeakingChangedEvent, ({ body }) => {
-        if (!body)
-          return
-        remoteUserSpeaking = body.speaking
-      }),
-      context.on(voiceSnapshotChanged, ({ body }) => {
-        if (!body)
-          return
-        const phase = body.connected ? body.input?.phase : undefined
-        remoteUserInputInFlight = phase === 'capturing' || phase === 'finalizing'
-        watchHost(body.connected ? body.lock : undefined)
-      }),
-      context.on(chatComposerActivityChangedEvent, ({ body }) => {
-        if (!body)
-          return
-        composers.set(body.sourceId, { hasDraft: body.hasDraft, lastInputAtMs: body.lastInputAtMs, receivedAtMs: Date.now() })
-      }),
-    ]
-    // The host answers with its snapshot, so a window that starts after the host connected still learns its lock.
-    context.emit(voiceRequestSnapshot, undefined)
-    return () => {
-      for (const stop of stops)
-        stop()
-      watchHost(undefined)
-      remoteUserSpeaking = false
-      remoteUserInputInFlight = false
       composers.clear()
     }
   }
@@ -550,9 +488,12 @@ export const useSituationStore = defineStore('situation', () => {
     return endsAtMs
   }
 
-  /** Whether the user speaks into the microphone, or speech-to-text still finishes what they said. */
+  /**
+   * Whether the user speaks into the microphone, or speech-to-text still finishes what they said: a turn that started
+   * now would be cancelled by that send.
+   */
   function userSpeakingOrTranscribing(): boolean {
-    return remoteUserSpeaking || remoteUserInputInFlight
+    return voiceRoom.userSpeaking || voiceRoom.userInputInFlight
   }
 
   /** Shows the gate memory and the open threads in the devtools Situation inspector at once, and saves them if durable. */
@@ -596,7 +537,7 @@ export const useSituationStore = defineStore('situation', () => {
     return {
       userSpeaking: userSpeakingOrTranscribing(),
       userTyping: userTyping(nowMs),
-      characterSpeaking: speakingTurns.length > 0,
+      characterSpeaking: voiceRoom.speakingTurns.length > 0,
       generating: controls.sending(),
       queued: controls.pendingQueuedSendCount(),
       desktopFresh: isRecent(desktopActivity.snapshot?.sampledAtMs, nowMs, DESKTOP_SAMPLE_STALE_MS),
@@ -962,7 +903,6 @@ export const useSituationStore = defineStore('situation', () => {
       threads = { threads: saved.threads }
       extractedThrough = saved.extractedThrough
       savedSnapshot = innerStateSnapshot()
-      stopVoiceTurnListener = startVoiceTurnListener()
       gateTicker = setInterval(voiceTick, GATE_INTERVAL_MS)
       voiceRun.start(saved.gate)
       stopGateEvaluation = observability.serveGateEvaluation(evaluateNow)
@@ -983,8 +923,6 @@ export const useSituationStore = defineStore('situation', () => {
       stopGateEvaluation = undefined
       stopThreadExtraction?.()
       stopThreadExtraction = undefined
-      stopVoiceTurnListener?.()
-      stopVoiceTurnListener = undefined
       threads = NO_THREADS
       extractedThrough = []
       // No line can run any more: the open line's result will be dropped, and every caller is answered now.
@@ -1009,7 +947,7 @@ export const useSituationStore = defineStore('situation', () => {
     })
     // Sensors report their current readings at once, so they start after `leading` lets `ingest` through.
     sensors = startSensors()
-    stopUserInputListeners = startUserInputListeners()
+    stopComposerListener = startComposerListener()
     startConversation()
     // Notifies that follower windows received arrive here; repeats of ones this window ingested are dropped by `ingest`.
     stopNotifyListener = getSpeechBusContext().on(situationNotifyObservedEvent, ({ body }) => {
@@ -1038,8 +976,8 @@ export const useSituationStore = defineStore('situation', () => {
     // Sensors stop first, so nothing is folded into the state that is dropped below.
     sensors?.stop()
     sensors = undefined
-    stopUserInputListeners?.()
-    stopUserInputListeners = undefined
+    stopComposerListener?.()
+    stopComposerListener = undefined
     stopConversation?.()
     stopConversation = undefined
     stopNotifyListener?.()
@@ -1203,7 +1141,7 @@ export const useSituationStore = defineStore('situation', () => {
     stopLeadershipListener ??= syncedPinia.onLeadershipChange(isLeader => isLeader ? startLeading() : stopLeading())
   }
 
-  /** Stops the leadership subscription, the user input listeners, the sensors, and the ticker of this window. */
+  /** Stops the leadership subscription, the composer listener, the sensors, and the ticker of this window. */
   function dispose() {
     stopLeadershipListener?.()
     stopLeadershipListener = undefined

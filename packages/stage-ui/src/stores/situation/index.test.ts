@@ -17,7 +17,7 @@ import { DEFAULT_CHARACTER_PROFILE, initialCharacterState, readCharacter } from 
 import { evaluateUrgeGate, FLOOR_MS, HOUR_MS, initialSituationState, notifyTopicKey, recordUrgeFireOutcome, SETTLE_MS, threadMinAgeMs, TOUCH_TOPIC_KEY, userGateMemoryOf } from '@proj-airi/stage-shared/situation'
 import { useDesktopActivityStore } from '@proj-airi/stage-shared/stores/desktop-activity'
 import { useForegroundWindowStore } from '@proj-airi/stage-shared/stores/foreground-window'
-import { createPinia, setActivePinia } from 'pinia'
+import { createPinia, disposePinia, getActivePinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { GATE_INTERVAL_MS, useSituationStore } from '.'
@@ -27,7 +27,7 @@ import { usePerformanceRuntimeState } from '../../features/performance/runtime-s
 import { useSituationInnerState } from '../../features/situation/inner-state'
 import { useSituationSettings } from '../../features/situation/settings'
 import { EXTRACTION_MAX_TOKENS } from '../../features/situation/thread-extraction'
-import { chatComposerActivityChangedEvent, getSpeechBusContext, situationForgetRequestedEvent, speechInputUserSpeakingChangedEvent, voiceRequestSnapshot, voiceRequestTurns, voiceSnapshotChanged, voiceTurnsChanged } from '../../services/speech/bus'
+import { chatComposerActivityChangedEvent, getSpeechBusContext, situationForgetRequestedEvent, speechInputUserSpeakingChangedEvent, voiceSnapshotChanged, voiceTurnsChanged } from '../../services/speech/bus'
 import { connectMind } from '../../test/connect-mind'
 import { characterStateContext, useCharacterStateStore } from '../character-state'
 import { useCharacterNotebookStore } from '../character/notebook'
@@ -218,6 +218,13 @@ function extractionInput(stream: ReturnType<typeof createChatControls>['stream']
   return ''
 }
 
+/** Stops the stores of the test's last Pinia, so its voice room leaves the speech bus. */
+function disposeActivePinia() {
+  const pinia = getActivePinia()
+  if (pinia)
+    disposePinia(pinia)
+}
+
 describe('situation store', () => {
   beforeEach(() => {
     vi.useFakeTimers()
@@ -226,6 +233,7 @@ describe('situation store', () => {
   })
 
   afterEach(() => {
+    disposeActivePinia()
     vi.useRealTimers()
   })
 
@@ -840,6 +848,7 @@ describe('situation gate loop', () => {
 
   afterEach(() => {
     useSituationStore().dispose()
+    disposeActivePinia()
     vi.useRealTimers()
     vi.unstubAllGlobals()
     vi.unstubAllEnvs()
@@ -1587,68 +1596,6 @@ describe('situation gate loop', () => {
     // A composer that stops reporting (its window closed) expires after 15 s.
     await vi.advanceTimersByTimeAsync(16_000)
     expect(chat.submitUnprompted).toHaveBeenCalledOnce()
-  })
-
-  it('stops counting a voice input once its host ends without reporting, as a crashed window does', async () => {
-    const { chat, observability } = startQuietLeader()
-    const bus = getSpeechBusContext()
-    // The voice host holds this lock while it is connected. The browser releases it with the page, also on a crash.
-    const lock = `situation-test-voice-host:${crypto.randomUUID()}`
-    const held = Promise.withResolvers<void>()
-    const crashed = Promise.withResolvers<void>()
-    void navigator.locks.request(lock, () => {
-      held.resolve()
-      return crashed.promise
-    })
-    await held.promise
-    offerUrgentTopic()
-
-    bus.emit(voiceSnapshotChanged, { connected: true, hostId: 'host-1', lock, drafts: [], input: { requestId: 'mic', sessionId: 'session-1', phase: 'capturing', text: '', segments: [] } })
-    bus.emit(speechInputUserSpeakingChangedEvent, { speaking: true })
-    await nextGateTick()
-    expect((await observability.inspect()).urge.decision).toMatchObject({ fire: false, reason: 'user-speaking' })
-
-    // The host's renderer crashes mid-capture: no snapshot and no speaking change arrives, only the lock is released.
-    crashed.resolve()
-    // Lock requests are granted in order, so this one runs after every window that waited for the host to end.
-    await navigator.locks.request(lock, () => {})
-    await nextGateTick()
-    expect((await observability.inspect()).urge.decision).toMatchObject({ fire: true, reason: 'urgent' })
-    expect(chat.submitUnprompted).toHaveBeenCalledOnce()
-  })
-
-  it('stops counting the character as speaking once the voice host ends mid-speech without reporting', async () => {
-    const bus = getSpeechBusContext()
-    const lock = `situation-test-voice-host:${crypto.randomUUID()}`
-    const held = Promise.withResolvers<void>()
-    const crashed = Promise.withResolvers<void>()
-    void navigator.locks.request(lock, () => {
-      held.resolve()
-      return crashed.promise
-    })
-    await held.promise
-    // The audio host runs in another window, which connected before this leader started, and it is speaking a reply.
-    const stopHost = [
-      bus.on(voiceRequestSnapshot, () => bus.emit(voiceSnapshotChanged, { connected: true, hostId: 'host-1', lock, drafts: [] })),
-      bus.on(voiceRequestTurns, () => bus.emit(voiceTurnsChanged, [{ sessionId: 'session-1', turnId: 'reply-1' }])),
-    ]
-    try {
-      const { chat, observability } = startQuietLeader()
-      offerUrgentTopic()
-      await nextGateTick()
-      expect((await observability.inspect()).urge.decision).toMatchObject({ fire: false, reason: 'character-speaking' })
-
-      // The host's renderer crashes mid-speech: no turns change arrives, only the lock is released.
-      crashed.resolve()
-      // Lock requests are granted in order, so this one runs after every window that waited for the host to end.
-      await navigator.locks.request(lock, () => {})
-      await nextGateTick()
-      expect((await observability.inspect()).urge.decision).toMatchObject({ fire: true, reason: 'urgent' })
-      expect(chat.submitUnprompted).toHaveBeenCalledOnce()
-    }
-    finally {
-      stopHost.forEach(stop => stop())
-    }
   })
 
   it('holds while the stage is hidden and eases in again after it is shown', async () => {

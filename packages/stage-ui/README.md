@@ -177,7 +177,7 @@ Other windows send Eventa commands and render snapshots. They do not create comp
 Consumers subscribe to the microphone input with their own abort signal. The last subscriber to leave releases the device.
 
 - `useVoiceStore` owns application routing, drafts, responses, and host command registration.
-- `useVoiceRoomStore` follows the voice host from each window: one subscription to its speaking turns, its snapshot, and the user's speech, and one watch of the lock that the host holds while connected. When a host ends without reporting, as when its window crashes, the room drops what that host reported. Read it instead of subscribing to these events again. `useSpeechOutputControlStore` reads its turns and host connection for stop requests.
+- `useVoiceRoomStore` follows the voice host from each window: one subscription to its speaking turns, its snapshot, and the user's speech, and one watch of the lock that the host holds while connected. When a host ends without reporting, as when its window crashes, the room drops what that host reported. Read it instead of subscribing to these events again. `useSpeechOutputControlStore` reads its turns and host connection for stop requests, and the situation's gate reads its turns and the user's speech.
 - `useVoiceController` binds public controller state to Vue and moves the controller to the input of the selected device.
 - `useVoiceInput` maps hold and release controls to host commands.
 - `VoiceInputButton` is the voice control of the desktop app composers. Click it to start, and click again to stop. Hover or right-click it for the mode, Auto send, the microphone, and continuous listening. Its status bar shows the waveform and time, and keeps a voice message that waits to be sent. Dictation writes its live transcript into the composer text and creates no voice draft.
@@ -574,7 +574,7 @@ The character can reach out a few times a day for her own reasons, with long qui
 ### Situation store
 
 `useSituationStore` in `stores/situation` holds the situation of the leader window. Situation observations are neither synced nor persisted.
-Each host calls `initialize(syncedPinia)` next to the chat store. The leader starts the sensors, the listeners for the user's voice and composer activity in every window, and a 1-second advance ticker. A follower ignores every other call and reads no input.
+Each host calls `initialize(syncedPinia)` next to the chat store. The leader starts the sensors, the listener for composer activity in every window, and a 1-second advance ticker. The gate reads the user's voice and the character's speech from the window's voice room (`useVoiceRoomStore`). A follower ignores every other call and reads no input.
 Every chat request carries the block from `renderForRequest` as its only runtime context. Outside the leader, `renderForRequest` returns `undefined`, so a host that never initializes the store sends no block.
 
 - `setHostCapabilities({ unprompted: true })` runs the gate loop in the leader: every 2 seconds the store sends the connected character mind a `voice-tick`, and the mind evaluates the urge gate. Only the Electron app sets it. With no mind connected, the tick is dropped.
