@@ -126,7 +126,6 @@ async function benchLaunch(launch: BenchLaunch, context: LaunchContext): Promise
   const runDir = join(context.out, `${scenario.id}-${run}`)
   const profileDir = localProfileDir(context.repoRoot, `${basename(context.out)}-${scenario.id}-${run}`)
   const perfDir = join(runDir, 'perf')
-  mkdirSync(profileDir, { recursive: true })
 
   const host = await waitForHostQuiet({ waitSeconds: HOST_QUIET_WAIT_MS / 1_000, signal: context.signal })
   if (!host.quiet)
@@ -134,6 +133,9 @@ async function benchLaunch(launch: BenchLaunch, context: LaunchContext): Promise
   const late = pastNotAfter(context.notAfter, new Date())
   if (late !== null)
     throw new BenchStop(late, BENCH_DEADLINE_EXIT)
+  // Only a launch gets a run directory and a profile; a bench stopped before it leaves neither behind.
+  mkdirSync(runDir, { recursive: true })
+  mkdirSync(profileDir, { recursive: true })
 
   const { signal } = context
   const session = AppSessionCore.create({ repoRoot: context.repoRoot, profileDir, selfPids: context.selfPids, signal })

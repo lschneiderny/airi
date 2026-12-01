@@ -1,0 +1,89 @@
+import type { CdpClient } from '@proj-airi/scenarios-stage-tamagotchi-electron/runtime/remote-debug'
+
+import type { BenchModel, BenchOptions } from './run'
+
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { AppSessionCore } from '../session/app-session'
+import { BENCH_V1 } from './matrix'
+import { runBench } from './run'
+
+import * as hostQuiet from '../host-quiet/wait'
+
+const calm = { load1: 0, cores: 8, externalCpuPct: 0, psiCpuSomeAvg10: 0 }
+const mmdIdle = BENCH_V1.find(scenario => scenario.id === 'mmd-idle')!
+
+let repoRoot: string
+
+beforeEach(() => {
+  repoRoot = mkdtempSync(join(tmpdir(), 'qa-bench-run-'))
+  mkdirSync(join(repoRoot, 'model'))
+  writeFileSync(join(repoRoot, 'model', 'model.pmx'), 'pmx')
+  vi.spyOn(hostQuiet, 'waitForHostQuiet').mockResolvedValue({ quiet: true, waitedSeconds: 0, sample: calm })
+  // A session over a launcher that fails at once: the bench reaches its outcome and teardown without an app.
+  vi.spyOn(AppSessionCore, 'create').mockImplementation(context => new AppSessionCore<CdpClient>(context, {
+    list: async () => [],
+    kill: async pid => ({ pid, invocation: 'fake', exitCode: 0, output: '' }),
+    sleep: async () => {},
+    launch: async () => { throw new Error('launch stopped by the test') },
+    connect: async () => { throw new Error('not reached') },
+    createErrorCollector: () => { throw new Error('not reached') },
+    completeOnboarding: async () => {},
+    closeBrowser: async () => {},
+    groupMembers: () => [],
+  }))
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  rmSync(repoRoot, { recursive: true, force: true })
+})
+
+function benchOptions(): BenchOptions {
+  const model: BenchModel = { kind: 'mmd', zipFrom: join(repoRoot, 'model'), fingerprint: 'test' }
+  return {
+    repoRoot,
+    notAfter: null,
+    out: join(repoRoot, '.temp', 'qa', 'bench'),
+    launches: [{ scenario: mmdIdle, run: 1 }],
+    models: new Map([[mmdIdle.model.env, model]]),
+    historyPath: join(repoRoot, 'history', 'bench.jsonl'),
+    selfPids: [],
+    signal: new AbortController().signal,
+    log: () => {},
+  }
+}
+
+function profiles(): string[] {
+  const dir = join(repoRoot, '.temp', 'qa-profiles')
+  return existsSync(dir) ? readdirSync(dir) : []
+}
+
+describe('runBench launch directories', () => {
+  it('records an idle launch that breaks in its own run directory', async () => {
+    const options = benchOptions()
+
+    const result = await runBench(options)
+
+    expect(result.exitCode).toBe(1)
+    expect(result.outcomes.map(outcome => outcome.error)).toEqual(['launch stopped by the test'])
+    const summary = JSON.parse(readFileSync(join(options.out, 'mmd-idle-1', 'summary.json'), 'utf8')) as { error: string, teardownOk: boolean }
+    expect(summary.error).toBe('launch stopped by the test')
+    expect(summary.teardownOk).toBe(true)
+    expect(profiles()).toEqual([])
+  })
+
+  it('leaves no profile behind when the host stays busy before the launch', async () => {
+    vi.mocked(hostQuiet.waitForHostQuiet).mockResolvedValue({ quiet: false, waitedSeconds: 1800, sample: { ...calm, load1: 9 } })
+
+    const result = await runBench(benchOptions())
+
+    expect(result.exitCode).toBe(3)
+    expect(result.outcomes).toEqual([])
+    expect(profiles()).toEqual([])
+  })
+})
