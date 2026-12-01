@@ -315,6 +315,8 @@ export interface VerifyPlan {
   typecheck: TypecheckScope
   typecheckPackagePaths: string[]
   lintFiles: string[]
+  /** Whether code or the English source strings changed, so `x18n check` must look for keys missing from `en`. */
+  i18nCheck: boolean
   testFiles: string[]
   /**
    * Workspace package directories that hold a changed code or test data file. Related tests run in these packages and
@@ -357,6 +359,7 @@ export function planVerify(changed: ChangedFile[], packagePaths: string[], rootD
     typecheck,
     typecheckPackagePaths: [...new Set(typed.map(file => packageOf(file.path, packagePaths)).filter(path => path !== undefined))],
     lintFiles: present.filter(path => !binaryFile.test(path)),
+    i18nCheck: present.some(path => (codeFile.test(path) && !testFile.test(path)) || path.startsWith('packages/i18n/src/locales/en/')),
     testFiles,
     testPackagePaths: [...new Set(testFiles.map(path => packageOf(path, packagePaths)).filter(path => path !== undefined))],
   }

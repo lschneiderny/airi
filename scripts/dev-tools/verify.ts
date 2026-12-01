@@ -151,7 +151,8 @@ function commandsFor(step: VerifyStep, root: string, plan: ReturnType<typeof pla
       label: 'private data in added lines',
       args: ['--import', 'tsx', join(root, 'scripts/dev-tools/private-data.ts'), '--diff', added.base, added.tree, ...(added.identityOnly ? ['--identity-only'] : [])],
     }
-    return [...eslint, privateData]
+    const i18n: Command[] = plan.i18nCheck ? [{ label: 'translation keys missing from en (x18n)', args: node('node_modules/@x18n/cli/bin.mjs', ['check']) }] : []
+    return [...eslint, privateData, ...i18n]
   }
   if (!plan.testFiles.length)
     return 'no code or test data file changed'

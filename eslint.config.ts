@@ -3,6 +3,8 @@ import slop from 'eslint-plugin-slop'
 
 import { defineConfig } from '@moeru/eslint-config'
 
+import { noDynamicI18nKey } from './scripts/dev-tools/lint/no-dynamic-i18n-key'
+
 export default defineConfig({
   masknet: false,
   // Load the root Oxlint plugin below. Package auto-detection depends on the virtual store location.
@@ -55,6 +57,16 @@ export default defineConfig({
     'slop/no-trivial-type-aliases': 'off',
     // The autofix workflow must preserve existing comment syntax.
     'slop/prefer-jsdoc': 'off',
+  },
+}, {
+  // `x18n check` finds a key missing from `en` only when the call names it in full.
+  // eslint-suppressions.json holds the call sites that predate the rule.
+  name: 'airi/i18n-keys',
+  files: ['**/*.{ts,tsx,mts,cts,vue}'],
+  ignores: ['**/*.{test,spec}.{ts,tsx,mts,cts}'],
+  plugins: { airi: { rules: { 'no-dynamic-i18n-key': noDynamicI18nKey } } },
+  rules: {
+    'airi/no-dynamic-i18n-key': 'error',
   },
 }, {
   files: ['**/*.{ts,tsx,mts,cts,vue}'],

@@ -66,6 +66,12 @@ describe('planVerify', () => {
     expect(plan.lintFiles).toEqual(['packages/stage-ui/README.md', 'packages/root-dependency/docs/notes.mdx'])
   })
 
+  it('checks translation keys when code or an English source string changes', () => {
+    expect(planVerify([file('packages/stage-ui/src/a.vue')], packages).i18nCheck).toBe(true)
+    expect(planVerify([file('packages/i18n/src/locales/en/settings.yaml')], packages).i18nCheck).toBe(true)
+    expect(planVerify([file('packages/i18n/src/locales/fr/settings.yaml'), file('packages/stage-ui/src/a.test.ts'), file('docs/readme.md')], packages).i18nCheck).toBe(false)
+  })
+
   it('runs the storage write scan when a renderer source changes', () => {
     expect(planVerify([file('apps/stage-tamagotchi/src/renderer/pages/chat.vue')], packages).testFiles)
       .toEqual(['apps/stage-tamagotchi/src/renderer/pages/chat.vue', 'scripts/dev-tools/storage-writes.test.ts'])

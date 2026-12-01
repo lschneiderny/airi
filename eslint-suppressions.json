@@ -9,6 +9,11 @@
       "count": 10
     }
   },
+  "apps/stage-tamagotchi/src/main/services/airi/computer-use/requests.ts": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 3
+    }
+  },
   "apps/stage-tamagotchi/src/main/services/airi/io-trace-recording/register.ts": {
     "ts/no-explicit-any": {
       "count": 2
@@ -44,8 +49,168 @@
       "count": 1
     }
   },
+  "apps/stage-tamagotchi/src/main/tray/window-layout.ts": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "apps/stage-tamagotchi/src/main/windows/stage/leave-mmd-notice.ts": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 5
+    }
+  },
+  "apps/stage-tamagotchi/src/renderer/components/chat-tool-renderers/computer-use-read-image-tool-call-widget.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 2
+    }
+  },
+  "apps/stage-tamagotchi/src/renderer/components/chat-tool-renderers/computer-use/app-view.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 5
+    }
+  },
+  "apps/stage-tamagotchi/src/renderer/components/chat-tool-renderers/computer-use/capture-view.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 16
+    }
+  },
+  "apps/stage-tamagotchi/src/renderer/components/chat-tool-renderers/computer-use/delivery.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 10
+    }
+  },
+  "apps/stage-tamagotchi/src/renderer/components/chat-tool-renderers/computer-use/input-view.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 25
+    }
+  },
+  "apps/stage-tamagotchi/src/renderer/components/chat-tool-renderers/computer-use/media-state.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 5
+    }
+  },
+  "apps/stage-tamagotchi/src/renderer/components/chat-tool-renderers/computer-use/media-view.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 2
+    }
+  },
+  "apps/stage-tamagotchi/src/renderer/components/chat-tool-renderers/computer-use/screen-text-view.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 6
+    }
+  },
+  "apps/stage-tamagotchi/src/renderer/components/chat-tool-renderers/computer-use/use-labels.ts": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 2
+    }
+  },
+  "apps/stage-tamagotchi/src/renderer/components/chat-tool-renderers/computer-use/widget.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "apps/stage-tamagotchi/src/renderer/components/chat-tool-renderers/weather-tool-call-widget.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 8
+    }
+  },
+  "apps/stage-tamagotchi/src/renderer/components/context-inspector.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "apps/stage-tamagotchi/src/renderer/components/devtools/live2d-ambient-light/diagnostics-colors.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 2
+    }
+  },
+  "apps/stage-tamagotchi/src/renderer/components/devtools/live2d-ambient-light/diagnostics-metrics.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "apps/stage-tamagotchi/src/renderer/components/devtools/resource-events.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "apps/stage-tamagotchi/src/renderer/components/fullscreen/fullscreen-island.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "apps/stage-tamagotchi/src/renderer/components/opencode-go-settings.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 5
+    }
+  },
+  "apps/stage-tamagotchi/src/renderer/components/settings/presence/presence-blocked-apps.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "apps/stage-tamagotchi/src/renderer/components/settings/presence/presence-hides.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "apps/stage-tamagotchi/src/renderer/components/settings/push-to-talk-shortcut.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "apps/stage-tamagotchi/src/renderer/composables/use-presence-notice.ts": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "apps/stage-tamagotchi/src/renderer/pages/about.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 2
+    }
+  },
   "apps/stage-tamagotchi/src/renderer/pages/devtools/use-electron-all-displays.vue": {
     "ts/no-explicit-any": {
+      "count": 1
+    }
+  },
+  "apps/stage-tamagotchi/src/renderer/pages/settings/modules/components/McpConnectionTestPanel.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "apps/stage-tamagotchi/src/renderer/pages/settings/modules/components/McpJsonEditor.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "apps/stage-tamagotchi/src/renderer/pages/settings/modules/components/McpServerForm.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "apps/stage-tamagotchi/src/renderer/pages/settings/modules/home-assistant.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "apps/stage-tamagotchi/src/renderer/pages/settings/modules/mcp.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "apps/stage-tamagotchi/src/renderer/pages/settings/system/presence-sensing.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "apps/stage-tamagotchi/src/renderer/pages/settings/system/window-shortcuts.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "apps/stage-tamagotchi/src/renderer/pages/terminal-approval.vue": {
+    "airi/no-dynamic-i18n-key": {
       "count": 1
     }
   },
@@ -319,9 +484,34 @@
       "count": 7
     }
   },
+  "packages/provider-inference/src/providers/local/voicevox/define.ts": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 2
+    }
+  },
   "packages/provider-inference/src/validators/openai-compatible.ts": {
     "ts/no-explicit-any": {
       "count": 1
+    }
+  },
+  "packages/stage-pages/src/pages/devtools/character-state/components/character-state-controls.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 2
+    }
+  },
+  "packages/stage-pages/src/pages/devtools/character-state/components/character-state-mood.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "packages/stage-pages/src/pages/devtools/character-state/components/character-state-relationship.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "packages/stage-pages/src/pages/devtools/context-flow/components/context-flow-prompt-projection.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 12
     }
   },
   "packages/stage-pages/src/pages/devtools/context-flow/composables/use-context-flow-formatters.ts": {
@@ -332,6 +522,71 @@
   "packages/stage-pages/src/pages/devtools/context-flow/index.vue": {
     "ts/no-explicit-any": {
       "count": 4
+    }
+  },
+  "packages/stage-pages/src/pages/devtools/needs-attention.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "packages/stage-pages/src/pages/devtools/situation/components/situation-gate.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "packages/stage-pages/src/pages/devtools/situation/components/situation-reactions.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 30
+    }
+  },
+  "packages/stage-pages/src/pages/devtools/situation/components/situation-reasons.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 21
+    }
+  },
+  "packages/stage-pages/src/pages/settings/airi-card/components/CardEditor.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 8
+    }
+  },
+  "packages/stage-pages/src/pages/settings/airi-card/components/card-detail.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "packages/stage-pages/src/pages/settings/conversation/index.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 2
+    }
+  },
+  "packages/stage-pages/src/pages/settings/data/components/downloaded-models-section.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "packages/stage-pages/src/pages/settings/modules/components/recipe-editor.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 24
+    }
+  },
+  "packages/stage-pages/src/pages/settings/modules/hearing/wake-words.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "packages/stage-pages/src/pages/settings/modules/memory-long-term-memories.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 7
+    }
+  },
+  "packages/stage-pages/src/pages/settings/modules/memory-long-term-recipes.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 26
+    }
+  },
+  "packages/stage-pages/src/pages/settings/modules/tool-cards.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 13
     }
   },
   "packages/stage-pages/src/pages/settings/providers/artistry/comfyui.vue": {
@@ -352,6 +607,16 @@
   "packages/stage-pages/src/pages/settings/providers/chat/ollama.vue": {
     "ts/no-explicit-any": {
       "count": 1
+    }
+  },
+  "packages/stage-pages/src/pages/settings/providers/index.search.ts": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "packages/stage-pages/src/pages/settings/providers/index.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 2
     }
   },
   "packages/stage-pages/src/pages/settings/providers/speech/openai-compatible-audio-speech.vue": {
@@ -459,6 +724,11 @@
       "count": 4
     }
   },
+  "packages/stage-ui/src/components/menu/icon-status-item.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 2
+    }
+  },
   "packages/stage-ui/src/components/menu/radio-card-simple.vue": {
     "ts/no-explicit-any": {
       "count": 2
@@ -474,8 +744,118 @@
       "count": 1
     }
   },
+  "packages/stage-ui/src/components/misc/swipe-actions.story.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "packages/stage-ui/src/components/modules/GamingModuleSettings.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 11
+    }
+  },
+  "packages/stage-ui/src/components/modules/stickers.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 5
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/chat/components/background-tasks.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/chat/components/composer-voice-input.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 2
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/chat/components/invoked-skills.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 5
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/chat/components/notice-item.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/chat/components/reply-card.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 4
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/chat/components/send-button.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/chat/components/sticker.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/chat/components/tool-call-group.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 21
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/chat/components/tool-call-judgment-widget.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 5
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/chat/components/tool-call-recipe-widget.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 3
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/chat/components/unprompted-cue.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/chat/components/voice-input-button.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/dialogs/audio-input/wake-word-status.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/dialogs/onboarding/step-permissions.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 21
+    }
+  },
   "packages/stage-ui/src/components/scenarios/dialogs/onboarding/step-provider-configuration.vue": {
     "ts/no-explicit-any": {
+      "count": 1
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/hologram/holo-coupon.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 6
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/permissions/permission-basic-page.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 3
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/permissions/permission-shortcut-page.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 3
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/permissions/permissions.story.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 2
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/permissions/voiceprint-page.vue": {
+    "airi/no-dynamic-i18n-key": {
       "count": 1
     }
   },
@@ -489,6 +869,66 @@
       "count": 1
     }
   },
+  "packages/stage-ui/src/components/scenarios/providers/voicevox-family-settings.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 2
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/settings/model-settings/expressions/areas.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 4
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/settings/model-settings/expressions/combo-editor.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 2
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/settings/model-settings/expressions/combos.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/settings/model-settings/expressions/entry.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 10
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/settings/model-settings/expressions/item-placement.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/settings/model-settings/expressions/reactions.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 3
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/settings/model-settings/expressions/stage-items.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 30
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/settings/model-settings/expressions/tag-suggestions.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 15
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/settings/model-settings/expressions/trigger-editor.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 2
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/settings/model-settings/mmd.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 7
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/settings/model-settings/natural-emotion-strength.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
   "packages/stage-ui/src/composables/markdown.ts": {
     "ts/no-explicit-any": {
       "count": 6
@@ -499,8 +939,118 @@
       "count": 2
     }
   },
+  "packages/stage-ui/src/composables/use-settings-needs-attention.ts": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 2
+    }
+  },
   "packages/stage-ui/src/composables/whisper.ts": {
     "ts/no-explicit-any": {
+      "count": 1
+    }
+  },
+  "packages/stage-ui/src/features/devtools/motion/live2d/components/breath-control.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "packages/stage-ui/src/features/devtools/motion/live2d/components/motion-timeline.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "packages/stage-ui/src/features/devtools/motion/live2d/components/procedural-motion.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 26
+    }
+  },
+  "packages/stage-ui/src/features/devtools/motion/mmd/components/arms-panel.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 4
+    }
+  },
+  "packages/stage-ui/src/features/devtools/motion/mmd/components/body-readouts.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 13
+    }
+  },
+  "packages/stage-ui/src/features/devtools/motion/mmd/components/clips-panel.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 17
+    }
+  },
+  "packages/stage-ui/src/features/devtools/motion/mmd/components/director-panel.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 6
+    }
+  },
+  "packages/stage-ui/src/features/devtools/motion/mmd/components/idle-acts-panel.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 4
+    }
+  },
+  "packages/stage-ui/src/features/devtools/motion/mmd/components/locomotion-panel.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 10
+    }
+  },
+  "packages/stage-ui/src/features/devtools/motion/mmd/components/overlay-controls.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 5
+    }
+  },
+  "packages/stage-ui/src/features/devtools/motion/mmd/components/rig-report.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 6
+    }
+  },
+  "packages/stage-ui/src/features/devtools/motion/mmd/components/timings-panel.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 9
+    }
+  },
+  "packages/stage-ui/src/features/devtools/motion/mmd/components/world-panel.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 3
+    }
+  },
+  "packages/stage-ui/src/features/devtools/motion/natural/components/emotion-pulses.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 2
+    }
+  },
+  "packages/stage-ui/src/features/devtools/motion/natural/components/gestures.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 5
+    }
+  },
+  "packages/stage-ui/src/features/devtools/motion/natural/components/idle-behaviours.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 4
+    }
+  },
+  "packages/stage-ui/src/features/devtools/motion/natural/components/own-expressions.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 19
+    }
+  },
+  "packages/stage-ui/src/features/devtools/motion/natural/components/performance-controls.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
+  "packages/stage-ui/src/features/devtools/motion/natural/components/review.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 21
+    }
+  },
+  "packages/stage-ui/src/features/devtools/motion/natural/components/touch-regions.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 29
+    }
+  },
+  "packages/stage-ui/src/features/devtools/motion/natural/components/trace-capture.vue": {
+    "airi/no-dynamic-i18n-key": {
       "count": 1
     }
   },
@@ -532,6 +1082,11 @@
   "packages/stage-ui/src/libs/inference/worker-manager.ts": {
     "ts/no-explicit-any": {
       "count": 1
+    }
+  },
+  "packages/stage-ui/src/libs/providers/providers/sherpaw/model-asset-controls.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 2
     }
   },
   "packages/stage-ui/src/libs/workers/worker.ts": {
@@ -567,6 +1122,11 @@
   "packages/stage-ui/src/stores/modules/gaming-minecraft.ts": {
     "ts/no-explicit-any": {
       "count": 6
+    }
+  },
+  "packages/stage-ui/src/stores/modules/stickers.ts": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
     }
   },
   "packages/stage-ui/src/utils/stream.ts": {
