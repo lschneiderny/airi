@@ -52,6 +52,8 @@ describe('runApp launch env', () => {
       completeOnboarding: async () => {},
       closeBrowser: async () => {},
       groupMembers: () => [],
+      importRig: async () => { throw new Error('not reached') },
+      readGitState: () => ({ gitSha: 'test', dirty: false }),
     }))
     const options = parseAppArgs(['run', '--model', 'a.zip', '--say', 'x', '--out', join(outDir, 'run'), ...extra], repoRoot)
     await runApp(options, repoRoot, new AbortController().signal)

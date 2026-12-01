@@ -5,27 +5,31 @@ import type { LaunchedApp } from '../t3/launch'
 import type { AppSessionDeps, SessionStage } from './app-session'
 
 import { ChildProcess } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ReplayScript } from '../llm/script'
 import { PageErrorCollector } from '../smoke/page-errors'
-import { AppSessionCore, refuseIfWorktreeBusy } from './app-session'
+import { AppSessionCore, refuseIfWorktreeBusy, WorktreeBusyError } from './app-session'
 
 const repoRoot = '/wt/tqr-t8'
 const profileDir = '/wt/tqr-t8/.temp/qa/run-1/profile'
-const root: LiveProcess = { pid: 4242, parentPid: 1, created: 1, commandLine: `node pnpm.mjs --dir ${repoRoot} -F @proj-airi/stage-tamagotchi dev` }
-const electron: LiveProcess = { pid: 4243, parentPid: root.pid, created: 2, commandLine: `${repoRoot}/node_modules/electron/dist/electron .` }
 const state: MotionQaState = { modelId: 'm', modelLoaded: true, driver: 'natural', cursorAttention: true, chatAttention: true, idleActivities: true, touchReactions: true, expressionEnabled: true, heldEmotions: true, naturalActive: true, hold: null, captureActive: false, head: { x: 100, y: 50, width: 80, height: 100 }, screen: { x: 0, y: 0, devicePixelRatio: 1 }, screenLean: true, placement: null, placementYawBias: 0, chat: null, host: null, foreground: null, desktopIdleSeconds: null, performanceMode: null, performance: null }
 
 /** A stage window whose bridge answers `state` once `ready` resolves; every evaluation is recorded in `steps`. */
 class FakeStage implements SessionStage {
   closed = false
+  readonly seeds: string[] = []
   constructor(private readonly steps: string[], private readonly ready: Promise<void>) {}
 
-  async evaluate<T>(expression: string): Promise<T> {
+  async evaluate<T>(expression: string, timeoutMs?: number): Promise<T> {
+    if (expression.includes('localStorage.setItem')) {
+      this.steps.push(`seed:${timeoutMs}`)
+      this.seeds.push(expression)
+    }
     if (!expression.includes('__airiMotionQa'))
       return undefined as T
     this.steps.push('bridge:poll')
@@ -53,7 +57,10 @@ class FakeCollector extends PageErrorCollector {
 }
 
 /** A launched app with a controllable exit and a fake process table that loses the root once it is killed. */
-function fakeWorld(options: { bridgeReady?: Promise<void>, onboarding?: () => Promise<void>, connecting?: () => Promise<void>, dyingGroupReads?: number } = {}) {
+function fakeWorld(options: { repoRoot?: string, bridgeReady?: Promise<void>, onboarding?: () => Promise<void>, connecting?: () => Promise<void>, dyingGroupReads?: number } = {}) {
+  const worldRoot = options.repoRoot ?? repoRoot
+  const root: LiveProcess = { pid: 4242, parentPid: 1, created: 1, commandLine: `node pnpm.mjs --dir ${worldRoot} -F @proj-airi/stage-tamagotchi dev` }
+  const electron: LiveProcess = { pid: 4243, parentPid: root.pid, created: 2, commandLine: `${worldRoot}/node_modules/electron/dist/electron .` }
   const steps: string[] = []
   let listing: LiveProcess[] = []
   let exit: (code: number) => void = () => {}
@@ -104,8 +111,13 @@ function fakeWorld(options: { bridgeReady?: Promise<void>, onboarding?: () => Pr
       steps.push(`group:${dying ? 'dying' : 'gone'}`)
       return dying ? [{ pid: rootPid + 1, state: 'Z' }] : []
     },
+    importRig: async (_stage, _bridge, zipPath, timeoutMs, kind) => {
+      steps.push(`import:${basename(zipPath)}:${existsSync(zipPath)}:${timeoutMs}:${kind}`)
+      return { modelId: 'imported' }
+    },
+    readGitState: () => ({ gitSha: 'abc123', dirty: false }),
   }
-  return { steps, app, stage, deps, removed, exit, removeDir: (path: string) => void removed.push(path) }
+  return { steps, app, stage, deps, removed, exit, root, electron, removeDir: (path: string) => void removed.push(path) }
 }
 
 describe('appSessionCore', () => {
@@ -122,7 +134,7 @@ describe('appSessionCore', () => {
 
     expect(world.steps).toEqual(['launch:dev:xwayland', 'recorded', expect.stringMatching(/^connect:/), 'collector:start', 'prepare:http://localhost/?synced-leader=true#/', 'onboarding', 'bridge:poll'])
     expect(started.initialState).toEqual(state)
-    expect(session.tracked).toEqual([{ pid: electron.pid, created: electron.created, commandLine: electron.commandLine }])
+    expect(session.tracked).toEqual([{ pid: world.electron.pid, created: world.electron.created, commandLine: world.electron.commandLine }])
     expect(session.collector).toBeInstanceOf(FakeCollector)
   })
 
@@ -194,7 +206,7 @@ describe('appSessionCore', () => {
     expect(report.ok).toBe(true)
     expect(report.leftovers).toEqual([])
     expect(world.removed).toEqual([profileDir, '/wt/tqr-t8/.temp/qa/run-1/model.zip'])
-    expect(world.steps.slice(-4)).toEqual(['collector:stop', 'browser:close', `kill:${root.pid}`, 'group:gone'])
+    expect(world.steps.slice(-4)).toEqual(['collector:stop', 'browser:close', `kill:${world.root.pid}`, 'group:gone'])
     expect(world.stage.closed).toBe(true)
   })
 
@@ -229,7 +241,7 @@ describe('appSessionCore', () => {
     expect(session.bridge).toBeUndefined()
     const report = await session.teardown({ removeDir: world.removeDir })
     expect(report.ok).toBe(true)
-    expect(world.steps.slice(-3)).toEqual(['browser:close', `kill:${root.pid}`, 'group:gone'])
+    expect(world.steps.slice(-3)).toEqual(['browser:close', `kill:${world.root.pid}`, 'group:gone'])
   })
 
   it('does not launch when the signal is already aborted', async () => {
@@ -280,7 +292,7 @@ describe('appSessionCore', () => {
       expect(world.steps).not.toContain('onboarding')
       const report = await session.teardown({ removeDir: world.removeDir })
       expect(report.browserClose).toEqual({ attempted: true, ok: true, detail: 'Browser.close sent' })
-      expect(world.steps.slice(-3)).toEqual(['browser:close', `kill:${root.pid}`, 'group:gone'])
+      expect(world.steps.slice(-3)).toEqual(['browser:close', `kill:${world.root.pid}`, 'group:gone'])
     })
 
     it('race rejects at once and leaves no browser to close, as smoke and app always did', async () => {
@@ -295,5 +307,77 @@ describe('appSessionCore', () => {
       expect(report.browserClose.attempted).toBe(false)
       expect(world.steps).not.toContain('browser:close')
     })
+  })
+})
+
+describe('appSessionCore.open', () => {
+  let tempRoot: string
+  beforeEach(() => {
+    tempRoot = mkdtempSync(join(tmpdir(), 'qa-session-open-'))
+  })
+  afterEach(() => {
+    rmSync(tempRoot, { recursive: true, force: true })
+  })
+
+  it('refuses a busy worktree before it creates a run directory or a profile', async () => {
+    const world = fakeWorld({ repoRoot: tempRoot })
+    const busy: LiveProcess = { pid: 900, parentPid: 1, created: 2, commandLine: `${tempRoot}/node_modules/electron/dist/electron .` }
+
+    await expect(AppSessionCore.open({ repoRoot: tempRoot, run: { tool: 'smoke', label: 'test' }, selfPids: [7] }, { ...world.deps, list: async () => [busy] })).rejects.toThrow(WorktreeBusyError)
+    expect(existsSync(join(tempRoot, '.temp'))).toBe(false)
+  })
+
+  it('creates nothing when the signal is already aborted', async () => {
+    const world = fakeWorld({ repoRoot: tempRoot })
+    const controller = new AbortController()
+    controller.abort(new Error('interrupted'))
+
+    await expect(AppSessionCore.open({ repoRoot: tempRoot, run: { tool: 'smoke', label: 'test' }, signal: controller.signal }, world.deps)).rejects.toThrow('interrupted')
+    expect(existsSync(join(tempRoot, '.temp'))).toBe(false)
+  })
+
+  it('launches on a local profile, records the launch in the run, and removes the profile at teardown', async () => {
+    const world = fakeWorld({ repoRoot: tempRoot })
+    const launch = vi.spyOn(world.deps, 'launch')
+    const session = await AppSessionCore.open({ repoRoot: tempRoot, run: { tool: 'smoke', label: 'test' }, selfPids: [7] }, world.deps)
+
+    expect(session.profileDir).toBe(join(tempRoot, '.temp', 'qa-profiles', basename(session.run.dir)))
+    expect(existsSync(session.profileDir)).toBe(true)
+    await session.start({ launch: {}, onboarding: false })
+    expect(launch.mock.calls[0][0]).toMatchObject({ logFile: session.run.path('app.log'), profileDir: session.profileDir, repoRoot: tempRoot })
+    const report = await session.teardown()
+    expect(report.ok).toBe(true)
+    expect(existsSync(session.profileDir)).toBe(false)
+    expect(session.run.finish({ exitCode: 0, summary: 'test' })).toMatchObject({ gitSha: 'abc123', process: { rootPid: world.root.pid, commandLine: world.root.commandLine } })
+  })
+
+  it('starts a replay LLM, seeds it after the caller\'s preparation, and closes it at teardown', async () => {
+    const world = fakeWorld({ repoRoot: tempRoot })
+    const script = new ReplayScript([{ content: 'hello', toolCalls: [] }], 'test script')
+    const session = await AppSessionCore.open({ repoRoot: tempRoot, run: { tool: 'app', label: 'test' }, replay: { script, seedTimeoutMs: 1_234 } }, world.deps)
+    const baseURL = session.replay?.baseURL ?? ''
+
+    expect(session.replay).toEqual({ baseURL: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/v1\/$/), source: 'test script', entries: 1 })
+    expect(existsSync(session.run.path('requests.jsonl'))).toBe(true)
+    await session.start({ launch: {}, beforeOnboarding: async () => void world.steps.push('prepare'), bridge: { step: 'the bridge', timeoutMs: 1_000 } })
+    expect(world.steps.slice(1)).toEqual([expect.stringMatching(/^connect:/), 'prepare', 'seed:1234', 'onboarding', 'bridge:poll'])
+    expect(world.stage.seeds[0]).toContain(JSON.stringify(baseURL).slice(1, -1))
+    const report = await session.teardown()
+    expect(report.ok).toBe(true)
+    expect(report.replayCloseError).toBeUndefined()
+    await expect(fetch(`${baseURL}models`)).rejects.toThrow()
+  })
+
+  it('zips a model folder into the run\'s model.zip, imports it, and removes the zip at teardown', async () => {
+    const world = fakeWorld({ repoRoot: tempRoot })
+    mkdirSync(join(tempRoot, 'model'))
+    writeFileSync(join(tempRoot, 'model', 'model.pmx'), 'pmx')
+    const session = await AppSessionCore.open({ repoRoot: tempRoot, run: { tool: 'smoke', label: 'test' } }, world.deps)
+    await session.start({ launch: {} })
+
+    await expect(session.importModel(join(tempRoot, 'model', 'model.pmx'), 'mmd')).resolves.toEqual({ modelId: 'imported' })
+    expect(world.steps.at(-1)).toBe('import:model.zip:true:600000:mmd')
+    await session.teardown()
+    expect(existsSync(session.run.path('model.zip'))).toBe(false)
   })
 })

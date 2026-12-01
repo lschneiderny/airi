@@ -35,6 +35,8 @@ beforeEach(() => {
     completeOnboarding: async () => {},
     closeBrowser: async () => {},
     groupMembers: () => [],
+    importRig: async () => { throw new Error('not reached') },
+    readGitState: () => ({ gitSha: 'test', dirty: false }),
   }))
 })
 
