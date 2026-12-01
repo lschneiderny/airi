@@ -627,9 +627,16 @@ The register-neutral part of the system prompt that tells the model how to drive
 **Not to be confused with:** the host capability contract, which is about desktop signals; and the cue contract fixtures in `packages/core-agent` (`CUE_CONTRACT_FIXTURES`), which test the parser.
 **Avoid:** "system prompt" for the contract alone.
 
+### Stage frame
+
+The rectangle a Live2D character draws into on the desktop stage. It is as tall as the character height and three quarters as wide, its bottom edge stands on the bottom of the work area, and its centre is the display's saved home, the same home an MMD character walks back to. The Controls Island grip moves it along the bottom edge; a press on her stays a touch. She draws into it as she draws into the classic window, so her own Live2D scale and position apply inside it.
+
+**Code:** `packages/stage-shared/src/stage-placement/frame.ts` `stageFrameRect`; `apps/stage-tamagotchi/src/renderer/composables/use-stage-frame-placement.ts` `useStageFramePlacement`.
+**Avoid:** "Live2D window" (the classic window is the window host), "Live2D stage mode".
+
 ### Stage host
 
-The Electron window that hosts the character. `window` is the classic 450x600 window. `desktop` is the full-screen, click-through desktop stage on the home display, where an MMD character can walk; it is off by default behind the Experimental 3D stage setting, which is the only switch between the two and applies at the next launch. `AIRI_STAGE_HOST=window|desktop` overrides the setting in development builds only.
+The Electron window that hosts the character. `window` is the classic 450x600 window. `desktop` is the full-screen, click-through desktop stage on the home display, where an MMD character can walk and a Live2D character stands in a [stage frame](#stage-frame); it is off by default behind the Desktop stage setting, which is the only switch between the two and applies at the next launch. Other renderers always get `window`. `AIRI_STAGE_HOST=window|desktop` overrides the setting in development builds only.
 
 **Code:** `apps/stage-tamagotchi/src/shared/eventa/index.ts` `StageHostMode`, `StageHostState`; `apps/stage-tamagotchi/src/main/windows/stage/config.ts` `buildStageHostState`; `apps/stage-tamagotchi/src/renderer/composables/use-stage-host-wiring.ts` `useStageHostWiring`.
 **Not to be confused with:** the host in host capabilities (the platform and desktop session), and the Godot VRM stage sidecar (`engines/stage-tamagotchi-godot`, launched from `apps/stage-tamagotchi/src/main/services/airi/godot-stage`), which renders VRM models in a separate process.

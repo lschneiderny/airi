@@ -1,7 +1,7 @@
 # Lazy 3D renderers on the trunk
 
 Date: 2026-11-04
-Status: accepted
+Status: accepted. Superseded in part on 2026-12-01: the desktop stage hosts Live2D as well as MMD, so it is no longer part of the 3D track; the tiers still govern loading. Current rules: [renderer-neutral stage hosts](2026-12-01-renderer-neutral-stage-hosts.md).
 
 ## Context
 
