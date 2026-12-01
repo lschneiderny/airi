@@ -455,8 +455,6 @@ export const useChatStore = defineStore('chat', () => {
   const unpromptedSettles = new Map<string, 'finished' | 'cancelled' | 'failed' | 'declined'>()
   /** Pending persistence of decline records, so an unprompted result is returned after its record is stored. */
   const declineRecords = new Map<string, Promise<unknown>>()
-  /** Results of pending unprompted turns. A repeated call with the same turn ID receives the same result. */
-  const unpromptedResults = new Map<string, Promise<ChatUnpromptedResult>>()
   const activeSendSessionId = shallowRef<string>()
   const activeStreamingMessage = computed(() => chatStream.activeTurns.find(turn => turn.sessionId === activeSendSessionId.value)?.message)
   const pendingQueuedSendCount = shallowRef(0)
@@ -1377,7 +1375,6 @@ export const useChatStore = defineStore('chat', () => {
   situationStore.observeChat(runtime.hooks, {
     sending: () => sending.value,
     pendingQueuedSendCount: () => pendingQueuedSendCount.value,
-    unpromptedPending: () => unpromptedResults.size > 0,
     activeSessionId: () => activeSessionId.value,
     submitUnprompted: payload => submitUnprompted(payload),
     submitReaction: payload => submitReaction(payload),
@@ -1813,8 +1810,8 @@ export const useChatStore = defineStore('chat', () => {
    *   reach this function.
    *
    * Expects:
-   * - At most one unprompted turn is pending. A call with another turn ID while one is pending starts nothing and
-   *   returns `failed`. A call with the pending turn ID returns the pending result.
+   * - A turn ID that no pending turn uses. The situation store runs one line at a time, so it starts no second turn
+   *   while one is pending.
    *
    * Returns:
    * - `spoken` with the reply text, `declined` when the model stayed silent (one control record is stored),
@@ -1838,8 +1835,8 @@ export const useChatStore = defineStore('chat', () => {
    * - The situation leader's touch reaction policy decides that she reacts to a pet or a poke burst.
    *
    * Expects:
-   * - It shares the single pending unprompted turn with `submitUnprompted`: while any unprompted turn is pending, a
-   *   call with another event starts nothing and returns `failed`. A call for the pending event returns its result.
+   * - The turn ID `reaction:<eventId>` is not pending. The situation store runs one line at a time, so it starts no
+   *   reaction while another unprompted turn is pending.
    *
    * Returns:
    * - The outcomes of `submitUnprompted`. The instruction always offers the decline marker, so a look instead of words
@@ -1854,22 +1851,15 @@ export const useChatStore = defineStore('chat', () => {
     })
   }
 
-  /** Runs one unprompted turn with the trigger message `text` behind the single-pending guard. */
+  /** Runs one unprompted turn with the trigger message `text`. */
   function startUnprompted(messageId: string, text: string, unprompted: UnpromptedSend): Promise<ChatUnpromptedResult> {
     const sessionId = activeSessionId.value
     const key = JSON.stringify([sessionId, messageId])
-    const pending = unpromptedResults.get(key)
-    if (pending)
-      return pending
-    // Checked before any await, so two calls in the same tick cannot both start a turn.
-    if (unpromptedResults.size > 0)
-      return Promise.resolve({ status: 'failed', error: 'Another unprompted turn is still pending' })
-
     unpromptedTurns.add(key)
     const request = startSend({ sessionId, messageId, text }, false, {}, unprompted)
     const signal = requests.get(key)!.abort.signal
 
-    const result = (async (): Promise<ChatUnpromptedResult> => {
+    return (async (): Promise<ChatUnpromptedResult> => {
       try {
         await request.done
       }
@@ -1898,13 +1888,10 @@ export const useChatStore = defineStore('chat', () => {
       situationObservability.recordUnpromptedOutcome(sessionId, outcome.status)
       return outcome
     }).finally(() => {
-      unpromptedResults.delete(key)
       unpromptedTurns.delete(key)
       unpromptedSettles.delete(key)
       declineRecords.delete(key)
     })
-    unpromptedResults.set(key, result)
-    return result
   }
 
   /** Cancels one identified generation through the elected leader. */

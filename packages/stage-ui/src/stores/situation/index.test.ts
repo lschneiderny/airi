@@ -163,7 +163,7 @@ const extractionProvider: GenerationProvider = {
  * session holds `state.messages`, and its thread extraction stream answers with no text unless a test replaces it.
  */
 function createChatControls() {
-  const state: { sending: boolean, queued: number, unpromptedPending: boolean, messages: ChatHistoryItem[], noticeTarget: NoticeTarget | null } = { sending: false, queued: 0, unpromptedPending: false, messages: [], noticeTarget: null }
+  const state: { sending: boolean, queued: number, messages: ChatHistoryItem[], noticeTarget: NoticeTarget | null } = { sending: false, queued: 0, messages: [], noticeTarget: null }
   const submitNotice = vi.fn(async (_request: NoticeRequest): Promise<ChatUnpromptedResult> => ({ status: 'spoken', text: 'It finished.' }))
   const submitUnprompted = vi.fn(async (_payload: ChatUnpromptedPayload): Promise<ChatUnpromptedResult> => ({ status: 'spoken', text: 'Still at it?' }))
   const submitReaction = vi.fn(async (_payload: ChatReactionPayload): Promise<ChatUnpromptedResult> => ({ status: 'spoken', text: 'Hey!' }))
@@ -171,7 +171,6 @@ function createChatControls() {
   const controls: SituationChatControls = {
     sending: () => state.sending,
     pendingQueuedSendCount: () => state.queued,
-    unpromptedPending: () => state.unpromptedPending,
     activeSessionId: () => 'session-1',
     submitUnprompted: payload => submitUnprompted(payload),
     submitReaction: payload => submitReaction(payload),
@@ -911,17 +910,18 @@ describe('situation gate loop', () => {
     }
     store.ingest(observation)
     const topicKey = notifyTopicKey(observation.sourceKey, observation.eventId)
-    let result: ChatUnpromptedResult
-    if (status === 'spoken')
-      result = { status, text: 'Take a break?' }
-    else if (status === 'failed')
-      result = { status, error: 'Provider failed' }
-    else if (status === 'refused')
-      result = { status: 'failed', error: 'Another unprompted turn is still pending' }
-    else
-      result = { status }
-    chat.state.unpromptedPending = status === 'refused'
-    chat.submitUnprompted.mockResolvedValueOnce(result)
+    if (status === 'refused') {
+      // A notice's turn is still pending, so the reminder's line is refused without sending.
+      chat.submitNotice.mockImplementationOnce(() => new Promise<ChatUnpromptedResult>(() => {}))
+      const request = noticeFor(chat)
+      void store.speak(request.turnId, { kind: 'notice', request })
+    }
+    else if (status === 'spoken') {
+      chat.submitUnprompted.mockResolvedValueOnce({ status, text: 'Take a break?' })
+    }
+    else {
+      chat.submitUnprompted.mockResolvedValueOnce(status === 'failed' ? { status, error: 'Provider failed' } : { status })
+    }
     expect(await store.speak('reminder-attempt', { kind: 'reach-out', topicKey, topicText: task.title, reason: { kind: 'notify', category: 'urgent' } })).toBe(status)
     expect(task.addressedRevision).toBe(0)
     expect(notebook.getDueTasks(Date.now(), 60_000)).toEqual([])
@@ -1435,32 +1435,23 @@ describe('situation gate loop', () => {
     expect((await observability.inspect()).urge.decision).toBe(firstDecision)
   })
 
-  it('evaluates nothing while another caller\'s unprompted turn is pending', async () => {
-    const { chat } = startQuietLeader()
-    // The mind's first tick at its connection restored the run; nothing is evaluated after it.
-    vi.mocked(evaluateUrgeGate).mockClear()
-    chat.state.unpromptedPending = true
+  it('evaluates nothing while a line that spoke still waits for its turn result', async () => {
+    const { hooks, chat } = startQuietLeader()
+    chat.submitUnprompted.mockImplementationOnce(async (payload) => {
+      await unpromptedTurnSpeaks(hooks, payload.messageId!, triggerOf(payload))
+      return new Promise<ChatUnpromptedResult>(() => {})
+    })
     offerUrgentTopic()
+    await nextGateTick()
+    expect(chat.submitUnprompted).toHaveBeenCalledOnce()
+    // The line spoke, so the mind closed it; only its pending turn result holds the gate now.
+    vi.mocked(evaluateUrgeGate).mockClear()
+    offerUrgentTopic('Kettle')
 
     await nextGateTick()
 
     expect(evaluateUrgeGate).not.toHaveBeenCalled()
-    expect(chat.submitUnprompted).not.toHaveBeenCalled()
-  })
-
-  it('treats a busy result as no fire, so the next topic can go at once', async () => {
-    const { chat, observability } = startQuietLeader()
-    chat.submitUnprompted.mockResolvedValueOnce({ status: 'failed', error: 'Another unprompted turn is still pending' })
-    offerUrgentTopic()
-    await nextGateTick()
     expect(chat.submitUnprompted).toHaveBeenCalledOnce()
-    expect((await observability.inspect()).urge.memory).toMatchObject({ lastFireAtMs: null, pending: null })
-
-    const next = offerUrgentTopic('Kettle')
-    await nextGateTick()
-
-    expect((await observability.inspect()).urge.decision).toMatchObject({ fire: true, reason: 'urgent', topicKey: next })
-    expect(chat.submitUnprompted).toHaveBeenCalledTimes(2)
   })
 
   it('names her previous spoken remark in the block, not the topic she is raising now', async () => {
@@ -1918,55 +1909,10 @@ describe('situation gate loop', () => {
 
     expect(await observability.evaluateGate()).toEqual({ status: 'skipped', reason: 'gate-not-running' })
   })
+
   // Pinned before the urge rewrite. Covered by name elsewhere: the leader-only loop ("never runs in a host without
   // the unprompted capability, nor in a follower"), one pending turn ("starts no second turn while one is pending"),
   // and the widget turn, driven through the real chat store in chat.contract.test.ts.
-
-  it('restores the memory from before the fire when the unprompted turn loses the busy race', async () => {
-    const { chat, observability } = startQuietLeader()
-    chat.submitUnprompted.mockResolvedValueOnce({ status: 'failed', error: 'Another unprompted turn is still pending' })
-    offerTopic()
-    const before = (await observability.inspect()).urge.memory
-
-    expect(await observability.evaluateGate()).toMatchObject({ status: 'evaluated', decision: { fire: true } })
-    await vi.advanceTimersByTimeAsync(0)
-
-    expect(chat.submitUnprompted).toHaveBeenCalledOnce()
-    expect((await observability.inspect()).urge.decision).toMatchObject({ fire: true })
-    // The decision recorded the fire; the rollback took back its floor slot, its cap slot, and its pending entry.
-    expect(before).not.toBeNull()
-    expect((await observability.inspect()).urge.memory).toMatchObject({ lastFireAtMs: before?.lastFireAtMs, fires: before?.fires, pending: null })
-  })
-
-  it('restores the urge, its threshold, and the random state when the turn loses the busy race', async () => {
-    const { hooks, chat, observability } = startQuietLeader()
-    // One spoken opening, then five minutes of continuation hazard, so the urge and the reply clock both run.
-    await observability.evaluateGate()
-    await vi.advanceTimersByTimeAsync(5 * 60 * 1_000)
-    const before = lastEvaluation().memory
-    expect(before).toMatchObject({ unanswered: 1, damp: null })
-    expect(before.urge).toBeGreaterThan(0)
-    // His reply lands while her follow-up waits for the chat; the rollback must keep it.
-    chat.submitUnprompted.mockImplementationOnce(async () => {
-      await userTurn(hooks, 'user-reply')
-      return { status: 'failed', error: 'Another unprompted turn is still pending' }
-    })
-
-    expect(await observability.evaluateGate()).toMatchObject({ status: 'evaluated', decision: { fire: true } })
-    expect(lastEvaluation().memory).toMatchObject({ urge: 0, lastFireAtMs: Date.now() })
-    const restored = await memoryAtNextTick()
-
-    expect(restored).toMatchObject({
-      urge: before.urge,
-      urgeThreshold: before.urgeThreshold,
-      lastFireAtMs: before.lastFireAtMs,
-      fires: before.fires,
-      pending: before.pending,
-      doubleText: before.doubleText,
-      unanswered: 0,
-      damp: { depth: 0.5 },
-    })
-  })
 
   it('starts the floor after a widget line speaks, without counting it as an unanswered opening', async () => {
     const { store, hooks, chat } = startQuietLeader()
@@ -1996,7 +1942,6 @@ describe('situation gate loop', () => {
     ['declined', 'declined'],
     ['cancelled', 'cancelled'],
     ['failed', 'failed'],
-    ['busy-rejected', 'busy'],
   ] as const)('leaves a thread eligible after a %s attempt, and raises it exactly once when a later turn speaks', async (_label, outcome) => {
     const thread = saveRipeQuestion()
     const { hooks, chat, observability } = startQuietLeader({ slow: ownDayJustNow() })
@@ -2005,8 +1950,6 @@ describe('situation gate loop', () => {
         await unpromptedTurnIsDeclined(hooks, payload)
         return { status: 'declined' }
       }
-      if (outcome === 'busy')
-        return { status: 'failed', error: 'Another unprompted turn is still pending' }
       return outcome === 'failed' ? { status: 'failed', error: 'provider down' } : { status: 'cancelled' }
     })
 
@@ -2301,22 +2244,15 @@ describe('situation gate loop', () => {
   it('refuses a reaction while another unprompted turn is pending, without sending or showing the touch', async () => {
     const { store, chat, observability } = startQuietLeader()
     const { turnId, line } = await protest(store)
-    // Another unprompted turn is pending, so the store does not even submit.
-    chat.state.unpromptedPending = true
+    // A reach-out's turn is still pending, so the store does not even submit.
+    chat.submitUnprompted.mockImplementationOnce(() => new Promise<ChatUnpromptedResult>(() => {}))
+    void store.speak('reach-out-1', { kind: 'reach-out', topicKey: offerTopic(), topicText: 'Package shipped', reason: { kind: 'notify', category: 'open' } })
 
     await expect(store.speak(turnId, line)).resolves.toBe('refused')
 
     expect(chat.submitReaction).not.toHaveBeenCalled()
     expect(touchEvent(store)?.shownAtMs).toBeNull()
-
-    // The chat's own pending guard refuses the next attempt.
-    chat.state.unpromptedPending = false
-    chat.submitReaction.mockResolvedValueOnce({ status: 'failed', error: 'Another unprompted turn is still pending' })
-
-    await expect(store.speak(turnId, line)).resolves.toBe('refused')
-
-    expect(chat.submitReaction).toHaveBeenCalledOnce()
-    expect(await reactionOutcomes(observability)).toEqual({ spoken: 0, declined: 0, cancelled: 0, failed: 0, refused: 2 })
+    expect(await reactionOutcomes(observability)).toEqual({ spoken: 0, declined: 0, cancelled: 0, failed: 0, refused: 1 })
   })
 
   it('starts the gate floor on a spoken reaction without an unanswered opening or a fire outcome', async () => {
