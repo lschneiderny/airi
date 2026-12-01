@@ -52,8 +52,7 @@ export function heldLines(events: readonly MotionTraceEvent[], labels: readonly 
     else if (event.label.startsWith(ENERGY_MARKER))
       cued.energy = `energy ${event.label.slice(ENERGY_MARKER.length)}`
   }
-  // The header has not named the acts switch so far.
-  return RUN_RECIPE_DETAIL_KEYS.filter(key => key !== 'acts').flatMap((key) => {
+  return RUN_RECIPE_DETAIL_KEYS.flatMap((key) => {
     const text = cued[key] ?? labels.find(label => label.key === key)?.text
     return text === undefined ? [] : [text]
   })

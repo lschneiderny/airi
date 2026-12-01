@@ -2,7 +2,7 @@ import type { GaitStyle } from '@proj-airi/motion-driver-humanoid/locomotion'
 import type { MotionTraceEvent } from '@proj-airi/motion-driver-humanoid/motion-trace'
 
 import { GAIT_STYLE_KEYS, NEUTRAL_GAIT_STYLE } from '@proj-airi/motion-driver-humanoid/locomotion'
-import { runRecipeLabels } from '@proj-airi/qa-tools/t2-3d/runner/recipe'
+import { recordedKnobs, runRecipeLabels } from '@proj-airi/qa-tools/t2-3d/runner/recipe'
 import { describe, expect, it } from 'vitest'
 
 import { activeEvents, clipCodec, clipTimes, composeClipFrame, findOnPath, heldLines, wrapHeader } from './clip'
@@ -34,6 +34,11 @@ describe('clip', () => {
   it('names a pep above 0 and leaves the calm default unnamed', () => {
     expect(heldLines([], runRecipeLabels({ acts: 'on', pep: 1 }), 0)).toEqual(['pep 1'])
     expect(heldLines([], runRecipeLabels({ acts: 'on', pep: 0 }), 0)).toEqual([])
+  })
+
+  it('names a run recorded with acts off, so an idle-acts pair shows which side had them off', () => {
+    expect(heldLines([], runRecipeLabels(recordedKnobs({ acts: 'off' })), 0)).toEqual(['acts off'])
+    expect(heldLines([], runRecipeLabels(recordedKnobs({})), 0)).toEqual([])
   })
 
   it('sizes the header to every held input and caption, wrapped to a one-view panel', () => {
