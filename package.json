@@ -50,6 +50,7 @@
     "lint:fix": "moeru-lint --fix .",
     "lint:prune-suppressions": "eslint . --prune-suppressions",
     "i18n:check": "x18n check",
+    "private-data": "tsx scripts/dev-tools/private-data.ts",
     "capture:tamagotchi": "pnpm exec vishot capture --target electron ./packages/scenarios-stage-tamagotchi-electron/src/scenarios/demo-controls-settings-chat-websocket/index.ts --app-entrypoint ./apps/stage-tamagotchi/out/main/index.js --cwd . --output-dir ./packages/scenarios-stage-tamagotchi-browser/artifacts/raw --format avif",
     "typecheck": "turbo run typecheck -F=\"./packages/*\" -F=\"./apps/*\" -F=\"./server/**\" -F=\"./services/*\"",
     "typecheck:engines": "pnpm -rF=\"./engines/*\" --parallel typecheck",
@@ -81,6 +82,7 @@
     "@vitest/browser-playwright": "catalog:vitest",
     "@vitest/coverage-v8": "catalog:vitest",
     "@x18n/cli": "catalog:",
+    "date-fns": "catalog:",
     "eslint": "catalog:",
     "eslint-plugin-format": "catalog:",
     "eslint-plugin-oxlint": "catalog:",
@@ -123,6 +125,7 @@
     "server/**"
   ],
   "simple-git-hooks": {
-    "pre-commit": "pnpm nano-staged"
+    "pre-commit": "pnpm nano-staged && pnpm private-data --staged",
+    "commit-msg": "pnpm private-data --message \"$1\""
   }
 }

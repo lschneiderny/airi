@@ -13,6 +13,7 @@ Root commands for working on this repository with many worktrees and parallel ag
 | `pnpm qa:test:model` | Runs the test files gated on `AIRI_QA_*` variables, such as the MMD runner, Live2D rig, and mocap reference tests, with `.env.qa` loaded. `pnpm verify` skips these files and names this command. |
 | `pnpm check:bundle` | Builds the Electron app and fails if the main window loads three, three-mmd, three-vrm, or Tres at startup, or if any renderer chunk contains the dev-only motion QA bridge. |
 | `pnpm test:run` | Runs the `test:run` script of every workspace package through Turbo, one package at a time, each with its node and browser projects. Turbo first builds the packages a test depends on, and it skips a package whose inputs match a cached pass. A failed package does not stop the others. Extra arguments go to Turbo, for example `pnpm test:run --force` to ignore the cache. See [`pnpm test:run`](#pnpm-testrun). |
+| `pnpm private-data --staged \| --message <file> \| --diff <from> <to>` | Fails when added lines or a commit message name this machine's user, host, or Git email, a home folder other than `/home/user`, or a mounted volume. The Git hooks and `pnpm verify` run it. See [`pnpm private-data`](#pnpm-private-data). |
 | `pnpm test:root` | Runs the root Vitest config, which holds only the tests that belong to no package: the `dev-tools` and `root-scripts` projects. |
 
 ## When to use
@@ -70,7 +71,7 @@ pnpm verify --stats --since 2d --json
 
 The steps, in the order they run:
 
-- **lint** runs `moeru-lint` (oxlint, then ESLint with its cache) on the changed files. It runs first because it is the cheapest step. When it fails, typecheck and test are reported `skipped (not run: lint failed)` and verify exits 1. When ESLint's summary says every problem is fixable with `--fix`, verify prints `hint: every lint problem above is auto-fixable: run pnpm lint:fix, then verify again`. Verify never fixes files itself.
+- **lint** runs `moeru-lint` (oxlint, then ESLint with its cache) on the changed files, then [`pnpm private-data`](#pnpm-private-data) on the lines added since the step's base, identity only on an upstream-sync branch. It runs first because it is the cheapest step. When it fails, typecheck and test are reported `skipped (not run: lint failed)` and verify exits 1. When ESLint's summary says every problem is fixable with `--fix`, verify prints `hint: every lint problem above is auto-fixable: run pnpm lint:fix, then verify again`. Verify never fixes files itself.
 - **typecheck** runs `turbo run typecheck --filter=...{./<package-dir>}` for each changed package. Markdown (`.md`, `.mdx`) and `.txt` files do not count as changes for this step, so a documentation-only change skips it. Directory filters cover its dependents and accept scopes derived from Git trees. Turbo caches results in the main worktree's `.turbo/cache`, which all worktrees share. A change to a root file that every package reads (`tsconfig*.json`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `turbo.json`, a root `.d.ts`) typechecks every package.
 - **test** first rebuilds stale workspace packages with Turbo, because tests import built output such as the i18n locales.
 - **test** then force-rebuilds each package under `packages/` whose newest `dist` file is still older than its newest `src` file (`staleBuildPackagePaths` in `verify-plan.ts`). Turbo hashes file contents: when a rebase or checkout rewrites a source with content Turbo built before, the build is a cache hit, the outputs on disk already match, and Turbo leaves `dist` with its old modification time. Checks that compare modification times, such as `assertCoreAgentDistCurrent` in lab-tools, would then refuse the build. The forced rebuild runs `turbo run build --force --only` for those packages alone, after the first rebuild has built their dependencies.
@@ -122,6 +123,22 @@ Step history is separate from the last-pass record. Each completed step appends 
 Before an append, a history file larger than 5 MiB rotates to `runs.1.jsonl`, replacing the previous generation. Statistics read both generations. History write failures print a warning without changing check results. Set `AIRI_VERIFY_HISTORY_DIR` to use another history directory, such as a temporary directory for QA; this setting does not redirect last-pass records.
 
 Exit codes: 0 every step passed, 1 a step failed, or a waited run failed or died, 2 usage error, 3 a waited run is still running.
+
+## `pnpm private-data`
+
+The fork is public, so the root `AGENTS.md` forbids private data in commits. This check enforces the part a pattern can find. It reads the local identity at run time, so the repository never names it: the login name and the first label of the host name as whole words, and the Git author email. It also flags home folders other than the reserved `/home/user`, and paths under `/mnt`, `/media`, and `/Volumes`. Only added lines count, so existing text fails only when a change adds it again.
+
+- The `pre-commit` hook runs `--staged`. During a merge it checks only the identity, because upstream's additions name upstream contributors' own, already public paths.
+- The `commit-msg` hook runs `--message`, skipping the `#` lines Git strips.
+- `pnpm verify` runs `--diff` in its lint step.
+
+A reviewed exception goes on the offending line and fails again on its expiry day:
+
+```text
+private-data-ok(<expiry YYYY-MM-DD>, <approving human>): <reason>
+```
+
+Exit codes: 0 no finding, 1 findings, 2 usage error.
 
 ## `pnpm test:run`
 

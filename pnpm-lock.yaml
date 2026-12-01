@@ -1280,6 +1280,9 @@ importers:
       '@x18n/cli':
         specifier: 'catalog:'
         version: 0.1.5(@devframes/agentic@1.2.5(crossws@0.4.17(srvx@1.0.8))(devframe@1.3.0))(@typescript-eslint/types@8.67.0)(crossws@0.4.17(srvx@1.0.8))(srvx@1.0.8)(typescript@6.0.3)
+      date-fns:
+        specifier: 'catalog:'
+        version: 4.4.0
       eslint:
         specifier: 'catalog:'
         version: 10.9.0(jiti@2.7.0)(supports-color@10.2.2)

@@ -19,7 +19,7 @@ import { gatedNotice, listGatedTestFiles, planGatedRun, qaGatedFiles } from './l
 import { changedFiles, git, gitCommonDir, repoRoot, workingTreeHash } from './lib/git'
 import { appendVerifyRun, formatVerifyStats, readVerifyStats } from './verify-history'
 import { readLastPass, writeLastPass } from './verify-last-pass'
-import { advanceLastPass, defaultWaitSeconds, followUpChecks, gateQaCommand, gateQaFor, gateQaOutcome, gateRefusal, lintAllFixable, modelTestsOutcome, parseVerifyArgs, planVerify, relatedTestCommand, selectVerifyScope, staleBuildPackagePaths, staleBuildTurboArgs, testPrerequisiteTurboArgs, typecheckFilters, verifyUsage } from './verify-plan'
+import { advanceLastPass, defaultWaitSeconds, followUpChecks, gateQaCommand, gateQaFor, gateQaOutcome, gateRefusal, isUpstreamSyncBranch, lintAllFixable, modelTestsOutcome, parseVerifyArgs, planVerify, relatedTestCommand, selectVerifyScope, staleBuildPackagePaths, staleBuildTurboArgs, testPrerequisiteTurboArgs, typecheckFilters, verifyUsage } from './verify-plan'
 import { createRunRecord, latestRunRecord, newRunId, pruneRuns, runLogPath, runsDir, waitForRun, writeRunRecord } from './verify-runs'
 
 interface Command {
@@ -124,7 +124,14 @@ function testRunScript(root: string, packagePath: string): string | undefined {
   return (JSON.parse(readFileSync(join(root, packagePath, 'package.json'), 'utf8')) as { scripts?: Record<string, string> }).scripts?.['test:run']
 }
 
-function commandsFor(step: VerifyStep, root: string, plan: ReturnType<typeof planVerify>, testedPackagePaths: string[], packagePaths: string[]): Command[] | string {
+/** The diff the lint step scans for private data: `base` to `tree`, identity only on an upstream sync. */
+interface AddedLinesScope {
+  base: string
+  tree: string
+  identityOnly: boolean
+}
+
+function commandsFor(step: VerifyStep, root: string, plan: ReturnType<typeof planVerify>, testedPackagePaths: string[], packagePaths: string[], added: AddedLinesScope): Command[] | string {
   const node = (entry: string, args: string[]) => [join(root, entry), ...args]
   if (step === 'typecheck') {
     if (plan.typecheck.kind === 'none')
@@ -136,10 +143,15 @@ function commandsFor(step: VerifyStep, root: string, plan: ReturnType<typeof pla
   if (step === 'lint') {
     if (!plan.lintFiles.length)
       return 'no lintable file changed'
-    return chunkByLength(plan.lintFiles, shimCommandChunkLimits).map((files, index, all) => ({
+    const eslint: Command[] = chunkByLength(plan.lintFiles, shimCommandChunkLimits).map((files, index, all) => ({
       label: `${files.length} changed file(s)${all.length > 1 ? ` [batch ${index + 1}/${all.length}]` : ''}`,
       args: node('node_modules/@moeru/eslint-config/src/moeru-lint.js', files),
     }))
+    const privateData: Command = {
+      label: 'private data in added lines',
+      args: ['--import', 'tsx', join(root, 'scripts/dev-tools/private-data.ts'), '--diff', added.base, added.tree, ...(added.identityOnly ? ['--identity-only'] : [])],
+    }
+    return [...eslint, privateData]
   }
   if (!plan.testFiles.length)
     return 'no code or test data file changed'
@@ -373,7 +385,7 @@ async function verifyRun(args: VerifyArgs, root: string, cacheDir: string, histo
     }
     const plan = planVerify(changed, workspaces.paths, workspaces.rootDependencyPaths)
     const affected = step === 'test' ? withDependents(root, plan.testPackagePaths) : []
-    const commands = commandsFor(step, root, plan, affected, workspaces.paths)
+    const commands = commandsFor(step, root, plan, affected, workspaces.paths, { base: scope.base, tree, identityOnly: isUpstreamSyncBranch(branch) })
     if (typeof commands === 'string') {
       finish({ step, status: 'skipped', detail: commands, durationMs: 0 }, history)
       continue

@@ -63,12 +63,17 @@ export function advanceLastPass(record: LastVerifyPass | null, context: VerifyCo
 
 const upstreamSyncBranch = /^[^/]+\/chore\/upstream-sync$/
 
+/** Whether `branch` merges upstream, whose additions name upstream contributors' own, already public paths. */
+export function isUpstreamSyncBranch(branch: string | null): boolean {
+  return branch !== null && upstreamSyncBranch.test(branch)
+}
+
 /**
  * Why `pnpm verify --gate` must not run on `branch`, or `null`. The gate is for upstream syncs only; pull requests and
  * branches use plain `pnpm verify`, and releases use `pnpm release` (docs/ai/context/testing.md).
  */
 export function gateRefusal(branch: string | null): string | null {
-  if (branch && upstreamSyncBranch.test(branch))
+  if (isUpstreamSyncBranch(branch))
     return null
   return `pnpm verify --gate runs only on an upstream-sync branch (<username>/chore/upstream-sync), and this checkout is on ${branch ?? 'a detached HEAD'}. Run pnpm verify for a pull request or branch, and pnpm release before a desktop release.`
 }
