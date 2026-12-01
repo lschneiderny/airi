@@ -1,7 +1,7 @@
 # Live2D stage items
 
 Date: 2026-11-22
-Status: accepted; implemented on luke/feat/live2d-stage-items.
+Status: accepted; implemented on its feature branch. Superseded in part on 2026-12-01: item 9's "B later" is done without an item hit rect, because a Live2D character on the desktop stage draws into a frame and her items draw inside it. See [renderer-neutral stage hosts](2026-12-01-renderer-neutral-stage-hosts.md).
 
 Current rules are in [Body ownership](../context/body-ownership.md) and [State persistence](../context/state-persistence.md). The upstream differences are recorded in the [upstream policy ledger](../context/upstream-policy.md).
 
