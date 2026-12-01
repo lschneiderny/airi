@@ -1,4 +1,5 @@
 import { DOZE_FLOOR_SCALE } from '../metrics/core'
+import { GAIT_STEPS } from '../metrics/gait'
 import { NOT_FROZEN_DIP, STAGE_CHARACTER_HEIGHT_DIP } from '../metrics/not-frozen'
 import { HOLDOUT_VALIDATION } from './holdouts'
 import { declaredBands, metricPolicies } from './policy'
@@ -16,12 +17,16 @@ export const LIMITATION = 'Scores compare motion statistics with bands derived f
  * Version 6 keeps version 5's bands byte for byte (only `gate.version` differs) and measures her sleep apart from her
  * waking: no window lies across an `idle:sleep:` marker, and a window she sleeps through is measured against
  * `dozeFloorScale` of each activity floor (`DOZE_FLOOR_SCALE`). The floors are fitted on people standing awake.
+ * Version 7 refits the bands and finds the gait steps as walk-form does (`gaitSteps`, `GAIT_STEPS`): each foot's reach
+ * runs along the path she travels, not her facing; gait walking is horizontal root speed, without the bob of each stride;
+ * and a peak of a foot that stayed planted is not a step. Only the walk `gait.*` bands and their held-out values move.
+ * Walk windows are still eligible by 3D root speed (`walkingSpeed`).
  */
 export const motionQualityGate = {
   id: 'mmd-motion-quality',
-  version: 6,
+  version: 7,
   limitation: LIMITATION,
-  bandsSha256: 'dc331d8cbcb8c7f88caf9cb978b751f6ef9880480026db6b9d9926f21b23bdc9',
+  bandsSha256: '8fa4f4c157f3aed7a9849b5f4bd5785e2b78262819baf593e0baf25ab701fafc',
   refusals: [
     'trace-unreadable',
     'trace-kind',
@@ -159,6 +164,7 @@ export const motionQualityGate = {
     uprightHorizontal: 0.5,
     nonUprightFraction: 0.01,
     walkingSpeed: 0.2,
+    gaitSteps: GAIT_STEPS,
     speakingShare: 0.8,
     activityFloorScale: 0.5,
     activityFloorPercentile: 0.1,

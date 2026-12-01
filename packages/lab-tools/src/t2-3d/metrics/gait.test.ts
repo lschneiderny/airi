@@ -43,6 +43,26 @@ describe('kinematic gait measurements', () => {
     expect(m.find(m => m.id === 'gait.headLeadMs')?.status).toBe('skipped: insufficient-turns')
   })
 
+  it('finds strikes along the path she travels while her facing is turned away from it', () => {
+    // The foot swings fore and aft along her travel (+z), while her root yaw faces 2 rad (about 115 degrees) off it.
+    const bones = ['hips', 'leftUpperLeg', 'leftLowerLeg', 'leftFoot'] as const
+    const raw = analyticTrace({
+      seconds: 25,
+      bones,
+      scenario: 'walk',
+      position: t => [0, 0, 0.4 * t],
+      yaw: () => 2,
+      world: (b, t) => {
+        const sine = Math.sin(2 * Math.PI * t)
+        return b === 'hips' ? angleY(0) : angleX((b === 'leftFoot' ? 0.2 : 0.4) * sine)
+      },
+    })
+    const p = prepareTrace({ ...raw, trace: { ...raw.trace, rig: { ...raw.trace.rig, restOffsets: bones.map(b => b === 'leftLowerLeg' || b === 'leftFoot' ? [0, -0.5, 0] : [0, 0, 0]) } } })
+    const m = gaitMetrics(p)
+    expect(m.find(m => m.id === 'gait.heelStrikePitchDeg')?.value).toBeCloseTo(0.2 * DEG, 1)
+    expect(m.find(m => m.id === 'gait.toeOffPitchDeg')?.value).toBeCloseTo(-0.2 * DEG, 1)
+  })
+
   it('applies parent world orientation to trace-axis bind offsets in forward kinematics', () => {
     const raw = analyticTrace({ seconds: 1, bones: ['hips', 'leftFoot'], world: () => angleY(Math.PI / 2) })
     const p = prepareTrace({ ...raw, trace: { ...raw.trace, rig: { ...raw.trace.rig, restOffsets: [[0, 0, 0], [0, 0, 1]] } } })

@@ -39,7 +39,7 @@ const C = {
 } as const
 
 const WALK_FORM_CONSTANTS: readonly ReportConstant[] = [
-  { name: 'walking', value: GAIT_STEPS.walkingGroundSpeed, unit: 'L/s root speed', source: 'gate walk eligibility, metrics/prepare.ts' },
+  { name: 'walking', value: GAIT_STEPS.walkingGroundSpeed, unit: 'L/s root speed', source: 'gate gait steps, gaitSteps in metrics/gait.ts' },
   { name: 'strides', value: C.minStrides, unit: 'per foot (max over feet)', source: 'gate gait stride minimum, metrics/gait.ts' },
   { name: 'heel-strike pitch', value: C.heelPitchDeg, unit: 'deg, at least, every heel strike', source: 'plan R2a: 0.5 x bands-v3 walk gait.heelStrikePitchDeg p5 10.95' },
   { name: 'toe-off pitch', value: C.toePitchDeg, unit: 'deg, at most, every toe-off', source: 'plan R2a: 0.5 x bands-v3 walk gait.toeOffPitchDeg p95 -15.57' },
