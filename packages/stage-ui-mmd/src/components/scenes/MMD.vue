@@ -9,21 +9,20 @@
   * contract Stage.vue expects from every renderer.
 */
 
-import type { AttendIntent, ChatReadIntent, RefractoryRemaining, TouchReactionIntent, TouchReport } from '@proj-airi/character-mind'
+import type { AttendIntent, RefractoryRemaining, TouchReactionIntent, TouchReport } from '@proj-airi/character-mind'
 import type { ClipBoneMask, ClipMaskGroup } from '@proj-airi/motion-driver-humanoid/clip-mask'
 import type { BodyActionKind, BodyActionRequest, BodyDirectorReport } from '@proj-airi/motion-driver-humanoid/director'
 import type { IdleClipCandidate, IdleClipHistory } from '@proj-airi/motion-driver-humanoid/idle-clips'
 import type { GaitBaseline } from '@proj-airi/motion-driver-humanoid/locomotion'
 import type { MotionTraceEvent } from '@proj-airi/motion-driver-humanoid/motion-trace'
 import type { BodyIntent } from '@proj-airi/motion-driver-humanoid/types'
-import type { FaceBaseline } from '@proj-airi/motion-driver-natural/baseline'
-import type { CueGestureKind } from '@proj-airi/motion-driver-natural/cue-gestures'
-import type { CursorOrder, CursorReport } from '@proj-airi/motion-driver-natural/cursor-notice'
+import type { CursorReport } from '@proj-airi/motion-driver-natural/cursor-notice'
 import type { NaturalEmotionStrengths } from '@proj-airi/motion-driver-natural/emotion-strengths'
-import type { IdleBehaviourReport, IdleCueKind, NaturalIdleDrive } from '@proj-airi/motion-driver-natural/idle-activities'
+import type { IdleBehaviourReport, NaturalIdleDrive } from '@proj-airi/motion-driver-natural/idle-activities'
 import type { IdleErrandKind } from '@proj-airi/motion-driver-natural/idle-errands'
-import type { IdleOrder, IdleReport } from '@proj-airi/motion-driver-natural/idle-schedule'
+import type { IdleReport } from '@proj-airi/motion-driver-natural/idle-schedule'
 import type { NaturalEpisode } from '@proj-airi/motion-driver-natural/mood'
+import type { NaturalOrders } from '@proj-airi/motion-driver-natural/natural-motion'
 import type { ExpressionPerformanceSettings, HoldCommand, MoodDose, SlotCommand, SpeechEvent } from '@proj-airi/stage-shared/expression-performance'
 import type { PerformanceState } from '@proj-airi/stage-shared/performance-state'
 import type { SelfObservation } from '@proj-airi/stage-shared/situation'
@@ -1929,8 +1928,8 @@ defineExpose({
   },
   applySlots: (commands: SlotCommand[], now: number) => expressions.applySlots(commands, now),
   applyHolds: (commands: HoldCommand[], now: number) => natural?.applyHolds(commands, now),
-  gesture: (kind: CueGestureKind, count: number) => natural?.gesture(kind, count),
-  addMood: (dose: MoodDose) => natural?.addMood(dose),
+  /** Natural only: the orders of the current Natural adapter's controller, which the conductor hands it directly. */
+  natural: (): NaturalOrders | undefined => natural?.natural,
   /** Natural only: seeds the current and every later Natural adapter from the mind's mood. */
   seedMood: (source: () => Omit<MoodDose, 'id'>) => {
     moodSource = source
@@ -1945,22 +1944,8 @@ defineExpose({
   setRefractory: (remaining: RefractoryRemaining) => refractoryInbox.receive(remaining),
   /** Natural only: the mind's settle, also seeded when this scene attaches; the director reads it at the next frame. */
   setSettled: (settled: boolean) => { mindSettled = settled },
-  /** Natural only: ends a sleep with the gentle wake; ignored while she is awake. */
-  wakeFromSleep: () => natural?.wake(),
-  /** Natural only: a brief reaction to the desktop; `wake` also rouses her from sleep with a start. */
-  reactToDesktop: (reaction: 'wake' | 'screen-change') => natural?.react(reaction),
-  /** Natural only: reads the chat, as the character mind decided for a sent message or an unfolded chat. */
-  chatRead: (intent: ChatReadIntent) => natural?.chatRead({ cue: intent.cue, words: intent.words }),
-  setFaceBaseline: (baseline: FaceBaseline) => natural?.setFaceBaseline(baseline),
   /** The drive of self-directed idle behaviour; the stage sends it again every second. */
   setIdleDrive: (drive: NaturalIdleDrive | null) => { hostIdleDrive = drive },
-  idleCue: (kind: IdleCueKind, intentId: string) => natural?.idleCue(kind, intentId),
-  /** Natural only: plays what the character mind's idle policy decided; Natural answers it in `idleReports`. */
-  idle: (order: IdleOrder) => natural?.idle(order),
-  /** Natural only: a detected beat for Natural's beat clock, on which a groove plays. */
-  beat: (intervalSeconds: number) => natural?.beat(intervalSeconds),
-  /** Natural only: plays the cursor episode the character mind drew for a `cursorReports` report. */
-  cursorEpisode: (order: CursorOrder) => natural?.cursorEpisode(order),
   onSpeech: (event: SpeechEvent, turnId: string, now: number) => {
     expressions.onSpeech(event, turnId, now)
     natural?.onSpeech(event, turnId, now)

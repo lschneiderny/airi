@@ -705,14 +705,14 @@ Classic runs no director and receives no attends; drag and chat activity do not 
 `setAway(away)` stores the mind's presence answer for the director under Natural.
 The conductor seeds it on scene attach and on a switch to Natural. Classic runs no director, so leaving does not end its mapped actions.
 Natural's own performance input still carries the resolver's away overlay. The response is pre-physics head
-and body motion. The scene also exposes `wakeFromSleep()` and
-`reactToDesktop(reaction)`, which `Stage.vue` calls under Natural when the mind
-answers the user's return or a desktop event; they forward to
-`MMDNaturalAdapter.wake` and `react`.
+and body motion. The scene also exposes `natural()`, the current Natural adapter's
+`NaturalOrders`, or undefined while no adapter runs. Under Natural the stage
+hands the mind's pass-through orders to it directly, among them `wake` and
+`react` when the mind answers the user's return or a desktop event.
 Character behavior supplies the shared touch, idle, cursor, and chat permissions.
 The stage passes these read-only inputs to the scene; MMD gains the same cursor
-and chat switches as Live2D. The scene plays ACT cue gestures (`gesture`) and
-mood doses (`addMood`). `useMMDNaturalSettings` (`src/stores/natural-settings.ts`)
+and chat switches as Live2D. The scene plays ACT cue gestures (`natural().gesture`) and
+mood doses (`natural().addMood`). `useMMDNaturalSettings` (`src/stores/natural-settings.ts`)
 holds realisation only: `energy`, `touchPetRequiresHold`, and per-model
 `emotionStrength`, stored at `settings/mmd/natural`. Await leader-routed
 `update` and `reset`. The host initializes the behavior import before writing

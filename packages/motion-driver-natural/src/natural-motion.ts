@@ -1426,3 +1426,9 @@ export class NaturalMotion {
     }
   }
 }
+
+/**
+ * The orders a stage hands a Natural performer as the character mind decided them, without a time. A scene lends its
+ * {@link NaturalMotion} through this view, so the stage does not forward them one by one.
+ */
+export type NaturalOrders = Pick<NaturalMotion, 'gesture' | 'addMood' | 'setFaceBaseline' | 'idleCue' | 'wake' | 'react' | 'chatRead' | 'beat' | 'idle' | 'cursorEpisode'>

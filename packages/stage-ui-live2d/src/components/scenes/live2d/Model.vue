@@ -1,14 +1,12 @@
 <script setup lang="ts">
 import type { Application } from '@pixi/app'
 import type { Filter } from '@pixi/core'
-import type { ChatReadIntent, TouchReactionIntent, TouchReport } from '@proj-airi/character-mind'
-import type { FaceBaseline } from '@proj-airi/motion-driver-natural/baseline'
-import type { CueGestureKind } from '@proj-airi/motion-driver-natural/cue-gestures'
-import type { CursorOrder, CursorReport } from '@proj-airi/motion-driver-natural/cursor-notice'
+import type { TouchReactionIntent, TouchReport } from '@proj-airi/character-mind'
+import type { CursorReport } from '@proj-airi/motion-driver-natural/cursor-notice'
 import type { NaturalMotionObserver, NaturalTouchGesture } from '@proj-airi/motion-driver-natural/frame-types'
-import type { IdleBehaviourReport, IdleCueKind, NaturalIdleDrive } from '@proj-airi/motion-driver-natural/idle-activities'
+import type { IdleBehaviourReport, NaturalIdleDrive } from '@proj-airi/motion-driver-natural/idle-activities'
 import type { IdleErrandReport } from '@proj-airi/motion-driver-natural/idle-errands'
-import type { IdleOrder, IdleReport } from '@proj-airi/motion-driver-natural/idle-schedule'
+import type { IdleReport } from '@proj-airi/motion-driver-natural/idle-schedule'
 import type { NaturalEpisode } from '@proj-airi/motion-driver-natural/mood'
 import type { NaturalChatInput } from '@proj-airi/motion-driver-natural/natural-motion'
 import type { NaturalTouchSample } from '@proj-airi/motion-driver-natural/touch-gestures'
@@ -2202,18 +2200,10 @@ defineExpose({
   headAnchor,
   /** The stage calls this only under Natural; Universal and MAGIC retain motion-group routing. */
   setEmotion: (episode: NaturalEpisode) => { pendingNaturalEmotions.push(episode) },
-  gesture: (kind: CueGestureKind, count: number) => naturalMotion?.gesture(kind, count),
-  addMood: (dose: MoodDose) => naturalMotion?.addMood(dose),
+  /** Natural only: the orders of the running Natural controller, which the conductor hands it directly. */
+  natural: () => naturalMotion?.orders(),
   seedMood,
   reactToTouch,
-  /** Natural only: ends a sleep with the gentle wake; ignored while she is awake. */
-  wakeFromSleep: () => naturalMotion?.wake(),
-  /** Natural only: a brief reaction to the desktop; `wake` also rouses her from sleep with a start. */
-  reactToDesktop: (reaction: 'wake' | 'screen-change') => naturalMotion?.react(reaction),
-  /** Natural only: reads the chat, as the character mind decided for a sent message or an unfolded chat. */
-  chatRead: (intent: ChatReadIntent) => naturalMotion?.chatRead({ cue: intent.cue, words: intent.words }),
-  /** The resting face target; a model that loads later receives it on the stage's next once-per-second update. */
-  setFaceBaseline: (baseline: FaceBaseline) => naturalMotion?.setFaceBaseline(baseline),
   /**
    * The drive of self-directed idle behaviour; the stage sends it again every second, so a model that loads later
    * and a changed setting both take effect then. The user's idle-activities setting turns it off here. While the model
@@ -2222,13 +2212,6 @@ defineExpose({
   setIdleDrive,
   /** The stage's answer to a pastime Natural started: shown (`done` when put away early) or `refused`. */
   answerIdleErrand: (seq: number, outcome: 'done' | 'refused') => naturalMotion?.answerIdleErrand(seq, outcome),
-  idleCue: (kind: IdleCueKind, intentId: string) => naturalMotion?.idleCue(kind, intentId),
-  /** Natural only: plays what the character mind's idle policy decided; Natural answers it in `idleReports`. */
-  idle: (order: IdleOrder) => naturalMotion?.idle(order),
-  /** Natural only: a detected beat for Natural's beat clock, on which a groove plays. */
-  beat: (intervalSeconds: number) => naturalMotion?.beat(intervalSeconds),
-  /** Natural only: plays the cursor episode the character mind drew for a `cursorReports` report. */
-  cursorEpisode: (order: CursorOrder) => naturalMotion?.cursorEpisode(order),
   /** Executes decider slot commands; lifetimes are owned by the expression store. */
   applySlots: (commands: SlotCommand[], now: number) => expressionStore.applySlots(commands, now),
   /** Natural only: the performer owns the lease and manual-preview fallback of the held emotion. */
