@@ -46,7 +46,7 @@ import { initialIdleClipHistory, pickIdleClip } from '@proj-airi/motion-driver-h
 import { LOCOMOTION_MODE_CODES } from '@proj-airi/motion-driver-humanoid/motion-trace'
 import { dormantIdleView } from '@proj-airi/motion-driver-natural/idle-schedule'
 import { coverRect } from '@proj-airi/stage-shared'
-import { defaultExpressionPerformanceSettings, Emotion, EMOTION_VALUES } from '@proj-airi/stage-shared/expression-performance'
+import { defaultExpressionPerformanceSettings, Emotion, EMOTION_VALUES, EmotionHoldPerformer } from '@proj-airi/stage-shared/expression-performance'
 import { screenInwardness } from '@proj-airi/stage-shared/stage-placement'
 import { dipToPlane, worldToDip } from '@proj-airi/stage-shared/stage-world'
 import { Screen } from '@proj-airi/ui'
@@ -305,6 +305,15 @@ let animation: MMDAnimationManager | undefined
 let emote: ReturnType<typeof useMMDEmote> | undefined
 let morphRuntime: ReturnType<typeof createMMDMorphRuntime> | undefined
 let natural: MMDNaturalAdapter | undefined
+/**
+ * The held emotion, on the conductor's clock. The scene owns it, as Live2D's model does, so a driver switch, which
+ * replaces the Natural adapter, keeps it; a model load releases it, so another model never inherits a held face.
+ */
+const holdPerformer = new EmotionHoldPerformer()
+function releaseHeldEmotion() {
+  holdPerformer.applyHolds([{ emotion: null, strength: 0, holdSeconds: 0, until: 'hold' }], performance.now() / 1000)
+}
+watch(() => props.performanceSettings.slots, slots => holdPerformer.setSlotSettings(slots), { immediate: true })
 /** The mind's mood level, read once for each Natural adapter this scene creates; set by the stage's `seedMood`. */
 let moodSource: (() => Omit<MoodDose, 'id'>) | undefined
 let stopNaturalIdleReports: (() => void) | undefined
@@ -968,6 +977,7 @@ function disposeModel() {
   clipErrand = null
   answeredErrandSeq = 0
   replaceNatural(undefined)
+  releaseHeldEmotion()
   body = undefined
   stance = undefined
   rig = undefined
@@ -1367,6 +1377,7 @@ async function loadModel(src: string) {
     emote = useMMDEmote(expressionMorphs)
     gaze = createGazeController(mesh)
     rig = readMMDRigProfile(resolved.mmd.pmx)
+    releaseHeldEmotion()
     replaceNatural(new MMDNaturalAdapter(modelKey))
     const activeStance = new MMDStanceDirector()
     stance = activeStance
@@ -1468,7 +1479,8 @@ async function loadModel(src: string) {
                 : mmdScreenInwardness(rect, headX),
             emotionStrengths: naturalSettings.document.emotionStrength[props.modelId ?? ''] ?? defaultEmotionStrengths,
             traveling: activeBody.traveling,
-          }, naturalSeconds)
+            heldEmotion: holdPerformer.current(naturalSeconds),
+          })
           for (const report of natural.idleBehaviours)
             emit('idle', report)
           // Channels must be prepared before bone-morph evaluation. Their surface
@@ -1927,7 +1939,7 @@ defineExpose({
       requestPerform(actionName, { source: 'act' })
   },
   applySlots: (commands: SlotCommand[], now: number) => expressions.applySlots(commands, now),
-  applyHolds: (commands: HoldCommand[], now: number) => natural?.applyHolds(commands, now),
+  applyHolds: (commands: HoldCommand[], now: number) => holdPerformer.applyHolds(commands, now),
   /** Natural only: the orders of the current Natural adapter's controller, which the conductor hands it directly. */
   natural: (): NaturalOrders | undefined => natural?.natural,
   /** Natural only: seeds the current and every later Natural adapter from the mind's mood. */
@@ -1948,11 +1960,11 @@ defineExpose({
   setIdleDrive: (drive: NaturalIdleDrive | null) => { hostIdleDrive = drive },
   onSpeech: (event: SpeechEvent, turnId: string, now: number) => {
     expressions.onSpeech(event, turnId, now)
-    natural?.onSpeech(event, turnId, now)
+    holdPerformer.onSpeech(event, turnId, now)
   },
   setMuted: (muted: boolean) => {
     expressions.setMuted(muted)
-    natural?.setMuted(muted)
+    holdPerformer.setMuted(muted)
   },
   getMood: () => natural?.mood ?? null,
   listMorphs: () => morphs?.availableMorphs ?? [],

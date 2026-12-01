@@ -270,7 +270,9 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
             placement: null,
             emotionStrengths: {},
             traveling: body.traveling,
-          }, naturalSeconds)
+            // The runner applies no hold.
+            heldEmotion: null,
+          })
           for (const report of natural.idleBehaviours)
             sampler.recorder.event({ t: naturalSeconds, kind: 'marker', label: idleMarkerLabel(report) })
         },

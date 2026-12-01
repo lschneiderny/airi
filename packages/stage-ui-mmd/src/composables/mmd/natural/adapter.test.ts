@@ -17,6 +17,7 @@ const input = {
   placement: null,
   emotionStrengths: {},
   traveling: false,
+  heldEmotion: null,
 } as const
 
 const happy = { id: 'happy', emotion: 'happy', nominal: 0.7, intensity: 0.7, band: 'clear', escalation: false } as const
@@ -36,7 +37,7 @@ describe('mmd Natural adapter', () => {
       })
       adapter.look('camera', 8)
       for (let frame = 0; frame < 12; frame++)
-        adapter.advance(1 / 60, { ...input, traveling }, 10_000 + frame / 60)
+        adapter.advance(1 / 60, { ...input, traveling })
       return events.filter(event => event.cause === 'look-tool').map(event => event.outcome)
     }
 
@@ -54,7 +55,7 @@ describe('mmd Natural adapter', () => {
     const chat = { target: { x: -2, y: -1 }, typing: false }
     adapter.look(target, 8)
     for (let frame = 0; frame < 12; frame++)
-      adapter.advance(1 / 60, { ...input, chat }, 10_000 + frame / 60)
+      adapter.advance(1 / 60, { ...input, chat })
 
     const event = events.find(event => event.cause === 'look-tool')
     expect(event).toMatchObject({ outcome: 'started', hold: 8 })
@@ -80,8 +81,8 @@ describe('mmd Natural adapter', () => {
         events.push(event)
     })
     adapter.look(target, 8)
-    adapter.advance(1 / 60, { ...input, cursor: null }, 1000)
-    adapter.advance(1 / 60, { ...input, cursor: null }, 1000 + 1 / 60)
+    adapter.advance(1 / 60, { ...input, cursor: null })
+    adapter.advance(1 / 60, { ...input, cursor: null })
 
     expect(events).toEqual([expect.objectContaining({ cause: 'look-tool', outcome: 'refused', point: null, hold: 8 })])
   })
@@ -113,13 +114,13 @@ describe('mmd Natural adapter', () => {
     const { adapter } = fixture()
     const silenced = { ...input, emotionStrengths: { happy: 0 } }
     adapter.impulse(happy)
-    adapter.advance(2 / 120, silenced, 100)
-    adapter.advance(2 / 120, silenced, 100 + 2 / 120)
+    adapter.advance(2 / 120, silenced)
+    adapter.advance(2 / 120, silenced)
     expect(adapter.natural.bodyIntent().impulse).toBeNull()
     const { adapter: standard } = fixture()
     standard.impulse(happy)
-    standard.advance(2 / 120, input, 100)
-    standard.advance(2 / 120, input, 100 + 2 / 120)
+    standard.advance(2 / 120, input)
+    standard.advance(2 / 120, input)
     expect(standard.natural.bodyIntent().impulse).toMatchObject({ emotion: 'happy' })
   })
 
@@ -127,8 +128,8 @@ describe('mmd Natural adapter', () => {
     const { adapter } = fixture()
     adapter.addMood({ id: 'touch-1-pet', valence: 0.4, arousal: 0, tension: 0 })
     expect(adapter.mood.valence).toBe(0)
-    adapter.advance(2 / 120, input, 100)
-    adapter.advance(2 / 120, input, 100 + 2 / 120)
+    adapter.advance(2 / 120, input)
+    adapter.advance(2 / 120, input)
     expect(adapter.mood.valence).toBeGreaterThan(0)
   })
 
@@ -138,8 +139,8 @@ describe('mmd Natural adapter', () => {
     adapter.gesture('nod', 2)
     let largest = 0
     for (let step = 1; step <= 60; step++) {
-      adapter.advance(2 / 120, input, 100 + step * 2 / 120)
-      control.advance(2 / 120, input, 100 + step * 2 / 120)
+      adapter.advance(2 / 120, input)
+      control.advance(2 / 120, input)
       largest = Math.max(largest, Math.abs(adapter.bodyFrame.frame.pose.headY - control.bodyFrame.frame.pose.headY))
     }
     expect(largest).toBeGreaterThan(0.05)
@@ -150,12 +151,12 @@ describe('mmd Natural adapter', () => {
     const batches: (readonly IdleReport[])[] = []
     adapter.onIdleReports(reports => batches.push(reports))
     adapter.setIdleDrive({ energy: 0, valence: 0, tension: 0, sleepiness: 0, solitude: 0, rate: 1, body: true })
-    adapter.advance(2 / 120, input, 100)
+    adapter.advance(2 / 120, input)
     adapter.idle({ id: 'roll', kind: 'act', act: 'shoulder-roll', seed: 1, requested: false })
     expect(batches.flat()).not.toContainEqual(expect.objectContaining({ kind: 'started' }))
     const started: string[] = []
     for (let step = 1; step <= 4; step++) {
-      adapter.advance(2 / 120, input, 100 + step * 2 / 120)
+      adapter.advance(2 / 120, input)
       started.push(...adapter.idleBehaviours.filter(report => report.phase === 'start').map(report => report.behaviour))
     }
     expect(started).toEqual(['shoulder-roll'])
@@ -194,13 +195,13 @@ describe('mmd Natural adapter', () => {
     const reports: CursorReport[] = []
     adapter.onCursorReports(batch => reports.push(...batch))
     const near = { ...input, cursor: { x: 1, y: 0 } }
-    adapter.advance(2 / 120, near, 100)
-    adapter.advance(2 / 120, near, 100 + 2 / 120)
+    adapter.advance(2 / 120, near)
+    adapter.advance(2 / 120, near)
     expect(reports).toEqual([{ requestId: 1, band: 'near', opportunity: 'appeared' }])
     adapter.cursorEpisode({ requestId: 1, episode: { band: 'near', engaging: true, span: Number.POSITIVE_INFINITY, dwell: 0.3, cooldown: 5 } })
     expect(adapter.bodyFrame.intent.attention.cursorShare).toBe(0)
     for (let step = 2; step <= 60; step++)
-      adapter.advance(2 / 120, near, 100 + step * 2 / 120)
+      adapter.advance(2 / 120, near)
     expect(adapter.bodyFrame.intent.attention.cursorShare).toBeGreaterThan(0.5)
     expect(reports).toHaveLength(1)
   })
@@ -210,16 +211,16 @@ describe('mmd Natural adapter', () => {
     const started: string[] = []
     adapter.onEvent(event => event.kind === 'impulse' && started.push(event.emotion))
     adapter.impulse({ id: 'happy', emotion: 'happy', nominal: 0.7, intensity: 0.7, band: 'clear', escalation: false })
-    adapter.advance(2 / 120, input, 100)
+    adapter.advance(2 / 120, input)
     expect(started).toEqual([])
-    adapter.advance(2 / 120, input, 100 + 2 / 120)
+    adapter.advance(2 / 120, input)
     expect(started).toEqual(['happy'])
     expect(adapter.mood.valence).toBe(0)
     const { adapter: dosed } = fixture()
     dosed.impulse({ id: 'happy', emotion: 'happy', nominal: 0.7, intensity: 0.7, band: 'clear', escalation: false })
     dosed.addMood({ id: 'happy@0', valence: 0.12, arousal: 0.09, tension: 0 })
-    dosed.advance(2 / 120, input, 100)
-    dosed.advance(2 / 120, input, 100 + 2 / 120)
+    dosed.advance(2 / 120, input)
+    dosed.advance(2 / 120, input)
     expect(dosed.mood.valence).toBeGreaterThan(0)
   })
 
@@ -228,8 +229,8 @@ describe('mmd Natural adapter', () => {
     adapter.setMood({ valence: 0.5, arousal: -0.2, tension: 0.3 })
     expect(adapter.mood.valence).toBe(0)
     adapter.addMood({ id: 'touch', valence: 0.1, arousal: 0, tension: 0 })
-    adapter.advance(2 / 120, input, 100)
-    adapter.advance(2 / 120, input, 100 + 2 / 120)
+    adapter.advance(2 / 120, input)
+    adapter.advance(2 / 120, input)
     expect(adapter.mood.valence).toBeGreaterThan(0.55)
     expect(adapter.mood.valence).toBeLessThanOrEqual(0.6)
     expect(adapter.mood.arousal).toBeLessThan(0)
@@ -250,34 +251,13 @@ describe('mmd Natural adapter', () => {
     expect(adapter.bodyFrame.frame.face.mouthForm - control.bodyFrame.frame.face.mouthForm).toBeCloseTo(-0.3, 2)
   })
 
-  it('uses the conductor clock for holds, remembers ongoing speech, and releases on stop or mute', () => {
+  it('performs the emotion the scene holds, so a new adapter keeps it', () => {
     const { adapter } = fixture()
     const advance = vi.spyOn(adapter.natural, 'advance')
-    const held = () => advance.mock.lastCall?.[1]?.heldEmotion
-    adapter.onSpeech('clip-start', 'turn', 100)
-    adapter.applyHolds([{ emotion: 'happy', strength: 0.7, holdSeconds: 1, until: 'speech', turnId: 'turn' }], 100)
-    adapter.advance(1 / 60, input, 102)
-    expect(held()).toEqual(expect.objectContaining({ emotion: 'happy', strength: 0.7 }))
-    adapter.onSpeech('clip-stopped', 'other-turn', 102)
-    adapter.advance(1 / 60, input, 102.1)
-    expect(held()).toEqual(expect.objectContaining({ emotion: 'happy' }))
-    adapter.onSpeech('clip-stopped', 'turn', 102.1)
-    adapter.advance(1 / 60, input, 102.2)
-    expect(held()).toEqual(null)
-    adapter.applyHolds([{ emotion: 'sad', strength: 0.6, holdSeconds: 1, until: 'speech', turnId: 'next' }], 103)
-    adapter.setMuted(true)
-    adapter.advance(1 / 60, input, 104)
-    expect(held()).toEqual(null)
-  })
+    const heldEmotion = { emotion: 'happy', strength: 0.7 } as const
 
-  it('drops a hold with an invalid lifetime instead of holding it forever', () => {
-    const { adapter } = fixture()
-    const advance = vi.spyOn(adapter.natural, 'advance')
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    adapter.applyHolds([{ emotion: 'happy', strength: 0.7, holdSeconds: Number.NaN, until: 'hold' }], 100)
-    adapter.advance(1 / 60, input, 100)
-    expect(advance.mock.lastCall?.[1]?.heldEmotion).toBeNull()
-    expect(warn).toHaveBeenCalledOnce()
-    warn.mockRestore()
+    adapter.advance(1 / 60, { ...input, heldEmotion })
+
+    expect(advance.mock.lastCall?.[1]?.heldEmotion).toBe(heldEmotion)
   })
 })

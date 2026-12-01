@@ -10,7 +10,7 @@ import type { IdleErrandRecord } from '@proj-airi/motion-driver-natural/idle-err
 import type { IdleOrder, IdleReport } from '@proj-airi/motion-driver-natural/idle-schedule'
 import type { NaturalEpisode } from '@proj-airi/motion-driver-natural/mood'
 import type { NaturalChatInput, NaturalChatRead, NaturalMotionFrame, NaturalMotionVoice } from '@proj-airi/motion-driver-natural/natural-motion'
-import type { ExpressionPerformanceSettings, HoldCommand, MoodDose, SpeechEvent } from '@proj-airi/stage-shared/expression-performance'
+import type { EmotionHold, ExpressionPerformanceSettings, MoodDose } from '@proj-airi/stage-shared/expression-performance'
 import type { PerformanceState } from '@proj-airi/stage-shared/performance-state'
 import type { PlacementRect } from '@proj-airi/stage-shared/stage-placement'
 import type { Camera, SkinnedMesh } from 'three'
@@ -19,7 +19,7 @@ import type { MorphSlot } from '../../../constants/morphs'
 import type { createMMDMorphRuntime } from '../morph-runtime'
 
 import { NaturalMotion } from '@proj-airi/motion-driver-natural/natural-motion'
-import { defaultExpressionPerformanceSettings, EmotionHoldPerformer } from '@proj-airi/stage-shared/expression-performance'
+import { defaultExpressionPerformanceSettings } from '@proj-airi/stage-shared/expression-performance'
 import { screenInwardness } from '@proj-airi/stage-shared/stage-placement'
 import { Vector3 } from 'three'
 
@@ -52,6 +52,8 @@ export interface MMDNaturalInput {
    * gait state that the body's gaze goal reads in the same frame.
    */
   readonly traveling: boolean
+  /** The emotion the scene's hold performer holds this frame; the scene owns it, so a new adapter keeps it. */
+  readonly heldEmotion: EmotionHold | null
 }
 
 /** Projects bind head geometry, not the already posed head (which would feed gaze back into itself). */
@@ -92,7 +94,6 @@ export class MMDNaturalAdapter {
   private idleDrive: NaturalIdleDrive | null = null
   private pet: { x: number, y: number } | null = null
   private idleBehaviourReports: IdleBehaviourReport[] = []
-  private readonly hold = new EmotionHoldPerformer()
   private settings = defaultExpressionPerformanceSettings
   private input: MMDNaturalInput | null = null
   private readonly listeners = new Set<NaturalMotionObserver>()
@@ -117,7 +118,7 @@ export class MMDNaturalAdapter {
     }
   }
 
-  advance(dt: number, input: MMDNaturalInput, now = this.time + dt): void {
+  advance(dt: number, input: MMDNaturalInput): void {
     this.input = input
     this.time += dt
     // Strengths first, as in the Live2D adapter: Natural steps to this frame's time and can start a queued episode,
@@ -131,7 +132,7 @@ export class MMDNaturalAdapter {
       performance: { state: input.performance, energy: input.energy },
       voice: input.voice,
       pet: this.pet,
-      heldEmotion: this.hold.current(now),
+      heldEmotion: input.heldEmotion,
       traveling: input.traveling,
       cursor: input.cursor,
       placement: input.placement,
@@ -262,20 +263,6 @@ export class MMDNaturalAdapter {
       return
     this.settings = settings
     this.natural.setPerformanceSettings(settings)
-    this.hold.setSlotSettings(settings.slots)
-  }
-
-  /** Lease timestamps use the conductor clock, not accumulated animation time. */
-  applyHolds(commands: HoldCommand[], now: number): void {
-    this.hold.applyHolds(commands, now)
-  }
-
-  onSpeech(event: SpeechEvent, turnId: string, now: number): void {
-    this.hold.onSpeech(event, turnId, now)
-  }
-
-  setMuted(muted: boolean): void {
-    this.hold.setMuted(muted)
   }
 
   get mood() {
