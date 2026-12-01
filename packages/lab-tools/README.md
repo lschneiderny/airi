@@ -13,6 +13,7 @@ Every root `lab:*` script runs its entry directly with `node --import tsx`, from
 | `pnpm lab:motion3d gate <run dir>...` | Judge runs against `mmd-motion-quality`. See [Gate](#gate). |
 | `pnpm lab:motion3d report <topic> <run dir>...` | Run one criterion report. See [Criterion reports](#criterion-reports-embodied-performance). |
 | `pnpm lab:motion3d realism <run dir>...` | Read runs against human motion of their class, in features any rig shares. See [Realism against human motion](#realism-against-human-motion). |
+| `pnpm lab:motion3d fingers <run dir>...` | Read how a run's fingers move beside the ZeroEGGS glove capture. See [Fingers against human hands](#fingers-against-human-hands). |
 | `pnpm lab:motion3d gesture-model <export\|generate> ...` | Build the dataset for a learned co-speech gesture generator, and read a trained one against human talk. See [Gesture model](#gesture-model). |
 | `pnpm lab:model prompt [--locale en] [--card <file>] [--full <fixture.json>] [--exposed-actions <label:kind,...>] [--json]` | Print the application's system prompt; JSON mode includes the prompt and contract hashes and contract version. `--full` adds the tail segments of a fixture file. `--exposed-actions` adds the `actions` segment for the listed clips (see below). |
 | `pnpm lab:model run --scenario <id\|file.json> --base-url <url> --model <id> [--config <name>] [--history raw\|canonical\|accepted] [--reasoning none\|low\|medium\|high] [--api chat-completions\|messages] [--app-request <file> [--max-steps <n>]] [--out <dir>] [--machine-label <label>] [--json]` | Run a scenario against a live OpenAI-compatible chat endpoint and record each reply as a transcript record with its request options and provenance (see [Live runs](#live-runs-m2)). |
@@ -507,6 +508,22 @@ The gate's bands judge one metric at a time against bounds. `realism` instead re
 - **The reading.** For each run, and for the runs pooled when several are given, it prints and writes `realism.json` and `realism.txt`: each group's Fréchet distance between the run's windows and the human fit, the share of held-out human takes the run is farther out than, the ratio to the median human take, and the share of the run's windows farther than 95 % of held-out human windows; each feature's run mean, its z against the human fit, and the share of windows outside the human P5 to P95; and each group's five farthest windows with the features that push them out. The class comes from the run's scenario class (`talk`, `idle`, `walk`); pass `--class` for others.
 
 Read `manner` first: a run farther than most held-out human takes in `manner` moves in a way people do not, whatever its style. Read `amount` as a style difference unless the character is meant to move like the reference performers; ZeroEGGS is one actor on a stage, larger than a desk companion. Each held-out take is about 2 minutes, so compare runs of 60 s or more. The ZeroEGGS and LAFAN1 data are CC BY-NC-ND and the Geno retargets non-commercial; this fork is not commercial.
+
+### Fingers against human hands
+
+```bash
+pnpm lab:motion3d fingers [--model <finger model.json>] [--style <style>] <run dir>...
+pnpm lab:motion3d fingers fit --from <reference directory> --out <finger model.json>
+```
+
+`fingers` reads a run's finger motion the way it reads a person's, and prints it beside the bands of a ZeroEGGS style. It never passes or fails anything, and nothing is tuned to move its bands.
+
+- **The reading.** `src/t2-3d/fingers/read.ts` builds a palm frame from the hand joint and the four knuckles, so it needs no bone axes and reads a rig and a capture skeleton alike. Each finger's knuckle and middle joint read as signed hinge angles, positive toward the palm on both hands; the spread is the angle across the fan, index to little finger. The thumb is not read: the glove does not record it.
+- **Features.** `src/t2-3d/fingers/features.ts` finds moves in the hand's speed (`MOVE` documents the thresholds) and reports moves per minute, the share of time still, speed, hold and move length, move size, how the fingers move together, how often a move starts with the wrist, and the closure's range, with the mean posture apart.
+- **The human model.** `fingers fit` reads the 67 non-mirrored ZeroEGGS takes on the Geno skeleton (`geno-retarget/zeroeggs-retarget/bvh` in the NAS `dtuber-external/motion` folder), the only reference data with finger capture. It writes each style's bands (P10, P50, P90 over its hands), the rest shapes (k-means over still frames), the hand's synergies (principal components over every frame) and each style's move timing to `fixtures/motion3d/fingers-v1.json`. The data is CC BY-NC-ND 4.0; this fork is non-commercial, and only fitted numbers are committed.
+- **Styles.** A run is read against `Still` when its scenario class is `idle` and against `Neutral` when it is `talk`; `--style` picks another. Still is the nearest the data has to an idle hand: no take holds a person standing without speaking.
+
+The glove gives a finger's middle and last joints one value, so the reading cannot separate them, and the takes are one actor's.
 
 ### Gesture model
 

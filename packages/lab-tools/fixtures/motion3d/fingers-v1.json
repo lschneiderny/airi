@@ -1,0 +1,2005 @@
+{
+  "kind": "finger-model",
+  "version": 1,
+  "joints": [
+    "mcp0",
+    "mcp1",
+    "mcp2",
+    "mcp3",
+    "pip0",
+    "pip1",
+    "pip2",
+    "pip3",
+    "spread"
+  ],
+  "source": {
+    "gitSha": "9097a871bc63127043eb4eb55e0eb56aba5f4183",
+    "takes": [
+      {
+        "id": "001_Neutral_0_x_1_0.bvh",
+        "style": "Neutral",
+        "sha256": "a5a261309411dee1b65ee3ce4ac6c0221e0672ad3a13becef9e92bcbaa47ea2c"
+      },
+      {
+        "id": "002_Neutral_1_x_1_0.bvh",
+        "style": "Neutral",
+        "sha256": "9ab75bb5535de7a6dedd975f5911b8b9fb798722e8eb424b194d95137117f193"
+      },
+      {
+        "id": "003_Neutral_2_x_1_0.bvh",
+        "style": "Neutral",
+        "sha256": "f0025e2136d11af5f7695c0c064ff518f9bb2e0cd2ca3030b0e48d6687c4cc00"
+      },
+      {
+        "id": "004_Neutral_3_x_1_0.bvh",
+        "style": "Neutral",
+        "sha256": "411a32dbb19a83ffdbd736e61851cb00bf914041edfc181494daf5be5e6eef65"
+      },
+      {
+        "id": "005_Neutral_4_x_1_0.bvh",
+        "style": "Neutral",
+        "sha256": "233c87ab4ff2518be96ea5d6615749ac9a6a8dab1e8535f1bd8a97b5a52e7b0a"
+      },
+      {
+        "id": "006_Sad_0_x_1_0.bvh",
+        "style": "Sad",
+        "sha256": "e3d266e7825d6dccd819507db557acfc06255dff94bbc7a9c2193cfbd0a8b7e7"
+      },
+      {
+        "id": "007_Sad_1_x_1_0.bvh",
+        "style": "Sad",
+        "sha256": "12dbaaca250858e3c265b0fd27ee243aecdd7c568f54877f97658d4b063c5693"
+      },
+      {
+        "id": "008_Sad_2_x_1_0.bvh",
+        "style": "Sad",
+        "sha256": "f6a6a880ef63215586cd8de955d2d15b4ee05f657278a49342da72025af3772f"
+      },
+      {
+        "id": "009_Sad_3_x_1_0.bvh",
+        "style": "Sad",
+        "sha256": "34f779128b4db69625aa82f2cdae00b52f2ab327dcbad35fb84d2ef062b09d4d"
+      },
+      {
+        "id": "010_Sad_4_x_1_0.bvh",
+        "style": "Sad",
+        "sha256": "20ba274e5cf30dcd76b171c87c0f65f3ec3a0bb663aca97d6a96781be2cbb63d"
+      },
+      {
+        "id": "011_Happy_0_x_1_0.bvh",
+        "style": "Happy",
+        "sha256": "f6c5f20d7568c17a21adddf1a7172af02ac0a721d45e2be793a76d0d12f94e83"
+      },
+      {
+        "id": "012_Happy_1_x_1_0.bvh",
+        "style": "Happy",
+        "sha256": "d3fd099f9ebb87698d9627f7688aa92e83ff17b520d4bf06c50fdd9b38d31473"
+      },
+      {
+        "id": "013_Happy_2_x_1_0.bvh",
+        "style": "Happy",
+        "sha256": "8e300ed822158ad0d724998ffb433fc251a060bb4693ec407169f09d60cb2031"
+      },
+      {
+        "id": "014_Happy_3_x_1_0.bvh",
+        "style": "Happy",
+        "sha256": "ed369f5fcea60cfb66ef439d7b069f927590f580b12c6b958690794583e2a6b3"
+      },
+      {
+        "id": "015_Happy_4_x_1_0.bvh",
+        "style": "Happy",
+        "sha256": "a4dc66cedc6e34357169c7dce8e9b4fb77eb1d41a9fc69f7d81a147f19cd25eb"
+      },
+      {
+        "id": "016_Relaxed_0_x_1_0.bvh",
+        "style": "Relaxed",
+        "sha256": "757e8b17cec82123f9f495a87ae68b7edaa4f1b1a27ed76c2aaf7a8a6521fc85"
+      },
+      {
+        "id": "017_Relaxed_1_x_1_0.bvh",
+        "style": "Relaxed",
+        "sha256": "33fa844352bf3e22e3dfc4991b524241c3076a9f0946dd0db80eb41c32a43f16"
+      },
+      {
+        "id": "018_Relaxed_2_x_1_0.bvh",
+        "style": "Relaxed",
+        "sha256": "34df13e8aecc940bd7e6998a611ed59d71b16a96234940ac20d2efbe7a2df25d"
+      },
+      {
+        "id": "019_Relaxed_3_x_1_0.bvh",
+        "style": "Relaxed",
+        "sha256": "f67f197cb5ec59f78425cc82dbc83bdb4b2193ad9737054479f04fbf345c47d0"
+      },
+      {
+        "id": "020_Relaxed_4_x_1_0.bvh",
+        "style": "Relaxed",
+        "sha256": "be26ca5ce9d090d749789d44b59419c0752c10a7244d4cef1749bec25c60cfdd"
+      },
+      {
+        "id": "021_Old_0_x_1_0.bvh",
+        "style": "Old",
+        "sha256": "18d3cf12ad274b5a4f1df5603a0bc5bf52f0018c6265621115820fcf826d870d"
+      },
+      {
+        "id": "022_Old_1_x_1_0.bvh",
+        "style": "Old",
+        "sha256": "1b9ec51e77a75d3c2070d17bf24951222c1462e0d7540064211cfa07867ae1f1"
+      },
+      {
+        "id": "023_Old_2_x_1_0.bvh",
+        "style": "Old",
+        "sha256": "10b53ce66e3cf15d0ea9ffd511a11fbb7fe757b3e349eb27f0a94b620820050d"
+      },
+      {
+        "id": "024_Old_3_x_1_0.bvh",
+        "style": "Old",
+        "sha256": "00a5047e20841e6e205ea75901fc99fa36e73f03d54990e444e7b92260c1f1ed"
+      },
+      {
+        "id": "025_Old_4_x_1_0.bvh",
+        "style": "Old",
+        "sha256": "84e01c66bfb3615d1adf9d08688bc1c55bc6696701f63556f481f3d6c2c34c12"
+      },
+      {
+        "id": "026_Angry_0_x_1_0.bvh",
+        "style": "Angry",
+        "sha256": "8cb46c1e49aae8a51bbe158fd2271a087882c8872d0ff0f49f4fa31dded408b1"
+      },
+      {
+        "id": "027_Angry_1_x_1_0.bvh",
+        "style": "Angry",
+        "sha256": "3c4a9c64be60db53bd752d92001f0e11c9a86528ffaa7d9dcece7265b00e7364"
+      },
+      {
+        "id": "028_Angry_2_x_1_0.bvh",
+        "style": "Angry",
+        "sha256": "31a991d0f4e1f6f8ac10f05c921822100e38e0fa3f3b31c276420ac9519cd839"
+      },
+      {
+        "id": "029_Angry_3_x_1_0.bvh",
+        "style": "Angry",
+        "sha256": "f11aeb47bfc7681ff68069f918ec5b32766e318c596658c9641e8ad5a7015d5a"
+      },
+      {
+        "id": "030_Agreement_0_x_1_0.bvh",
+        "style": "Agreement",
+        "sha256": "4b5a97916d9493590285670b017d96ed8a61963aee6f0e4bd3b936f5af03a3e1"
+      },
+      {
+        "id": "031_Disagreement_0_x_1_0.bvh",
+        "style": "Disagreement",
+        "sha256": "81d6b6e29ab0330aa05f6f50df0ed977992e717d9b304ce5783bb99acba67f41"
+      },
+      {
+        "id": "032_Agreement_1_x_1_0.bvh",
+        "style": "Agreement",
+        "sha256": "7e2b07a2ca9dc22215d1a3d650ba1f46623a32229235176a39b139e9da4329b7"
+      },
+      {
+        "id": "033_Agreement_2_x_1_0.bvh",
+        "style": "Agreement",
+        "sha256": "07aa1e0b659978c71c082ff5f5691b332fa02c714940e9b147acb102beeffec9"
+      },
+      {
+        "id": "034_Disagreement_1_x_1_0.bvh",
+        "style": "Disagreement",
+        "sha256": "59e4ea0528edda529eea42f9061313d3682bf5b4b929a82b8aba9a5ff45e1e30"
+      },
+      {
+        "id": "035_Disagreement_2_x_1_0.bvh",
+        "style": "Disagreement",
+        "sha256": "3ab78c0f455eb8d26142daadd21decb3665e69772efc7ec84c0e16ab70e2fb2e"
+      },
+      {
+        "id": "036_Flirty_0_x_1_0.bvh",
+        "style": "Flirty",
+        "sha256": "14c661d1df124242116c2f2f632201470458650d68af7f40a2bdd3ab0ff07cde"
+      },
+      {
+        "id": "037_Flirty_1_x_1_0.bvh",
+        "style": "Flirty",
+        "sha256": "ee409e5eb6d9a17ca0387a2dbf1868309f0d7cc3e069bae29ab1069abf1ea4f9"
+      },
+      {
+        "id": "038_Flirty_2_x_1_0.bvh",
+        "style": "Flirty",
+        "sha256": "98d4683de17d2df8f7423fe22e604b9c000a95e9d8d90e73d207aae1febfa75c"
+      },
+      {
+        "id": "039_Pensive_0_x_1_0.bvh",
+        "style": "Pensive",
+        "sha256": "7f3029ad0280924d67fa93ebd0cdb807bc5ee2c65e5d477f7ad4f1dd77b029df"
+      },
+      {
+        "id": "040_Pensive_1_x_1_0.bvh",
+        "style": "Pensive",
+        "sha256": "71b4c318d289f3c9f268feede1254a73c81a62460f2adcf12d7d0d96e32ac5bc"
+      },
+      {
+        "id": "041_Pensive_2_x_1_0.bvh",
+        "style": "Pensive",
+        "sha256": "ce1d8fd10ca35e5e3c5135fbceea3f2cd47e083652033c1e124ec478a5e44518"
+      },
+      {
+        "id": "042_Scared_0_x_1_0.bvh",
+        "style": "Scared",
+        "sha256": "1e7abf408229db346bcedd6dc46520f4620c41aa11348e7536748d49d407b95d"
+      },
+      {
+        "id": "043_Scared_1_x_1_0.bvh",
+        "style": "Scared",
+        "sha256": "f4fb9a41e40abbc415ee98f8a3ff15529cc845b39dd616fcba69b2fec601ea0f"
+      },
+      {
+        "id": "044_Scared_2_x_1_0.bvh",
+        "style": "Scared",
+        "sha256": "b6ccaf785b8805cd3c7ec55d99256434deed96f8f8a39b647e04dcf307682273"
+      },
+      {
+        "id": "045_Distracted_0_x_1_0.bvh",
+        "style": "Distracted",
+        "sha256": "d5534b7287ed6292d1bda70816af39674f8f0887cb3d8fd9518284e9c02997ef"
+      },
+      {
+        "id": "046_Distracted_1_x_1_0.bvh",
+        "style": "Distracted",
+        "sha256": "00e8aa90afc19d5757ae3180c5e628a2cddd60c71cf01e7a25dee49a782743be"
+      },
+      {
+        "id": "047_Distracted_2_x_1_0.bvh",
+        "style": "Distracted",
+        "sha256": "bc2bab14275f7525dd817e82ebd7f0df2ff82522cc5f65bcb7e7a8a384d83b32"
+      },
+      {
+        "id": "048_Sarcastic_0_x_1_0.bvh",
+        "style": "Sarcastic",
+        "sha256": "ce874e29532cffa773868d394c701e7f51566b53cab9874c3e46b6712237ea77"
+      },
+      {
+        "id": "049_Sarcastic_1_x_1_0.bvh",
+        "style": "Sarcastic",
+        "sha256": "2dbba121140fdbd5b7f25accd8eaaecf9bf4e76bc154d22eb7c15e632b2eca3f"
+      },
+      {
+        "id": "050_Sarcastic_2_x_1_0.bvh",
+        "style": "Sarcastic",
+        "sha256": "64c2e52005b0ab4d38b203ba8450212c2aad44ef4dd1f9627e37eaeda50cb1c2"
+      },
+      {
+        "id": "051_Threatening_0_x_1_0.bvh",
+        "style": "Threatening",
+        "sha256": "17b8a343e053c6346e69677a3698664f71a592b024864d609b7d94859b217412"
+      },
+      {
+        "id": "052_Threatening_1_x_1_0.bvh",
+        "style": "Threatening",
+        "sha256": "9db76875684fe13c03274bd4fb717e0dd7f073606caa3b447c24e1d172393634"
+      },
+      {
+        "id": "053_Threatening_2_x_1_0.bvh",
+        "style": "Threatening",
+        "sha256": "246aa179dfedbe3685d4fe8d7a1427e8fc6c3b9c54b08988dfd0ce7ffa52748f"
+      },
+      {
+        "id": "054_Still_0_x_1_0.bvh",
+        "style": "Still",
+        "sha256": "f696646eca49b926c0d6a529a4ebbc2961905f28e6126e91eceb8420b9631f55"
+      },
+      {
+        "id": "055_Still_1_x_1_0.bvh",
+        "style": "Still",
+        "sha256": "53fda85f3543995648318f1d1ef6494953256cf09f0c04d3ca8bd05c943d840d"
+      },
+      {
+        "id": "056_Still_2_x_1_0.bvh",
+        "style": "Still",
+        "sha256": "01783096e6a2432c6a98d43eab901956a849e8e428b6b8304a6a06f11cbc90bc"
+      },
+      {
+        "id": "057_Laughing_0_x_1_0.bvh",
+        "style": "Laughing",
+        "sha256": "fc20d7640639e0a1bc3c232fa43340108de3669e764fcdecbdea847695e137f0"
+      },
+      {
+        "id": "058_Laughing_1_x_1_0.bvh",
+        "style": "Laughing",
+        "sha256": "54552beda4a4549c21cb2f6a36cfa96e5c7d8905f64d169591bc3779ce097e79"
+      },
+      {
+        "id": "059_Sneaky_0_x_1_0.bvh",
+        "style": "Sneaky",
+        "sha256": "399818ce0292da14d9de4666c871f92f9bc72d30ca596869aac216efd366fe0f"
+      },
+      {
+        "id": "060_Sneaky_1_x_1_0.bvh",
+        "style": "Sneaky",
+        "sha256": "8ab709cdd0e015edc0094210c319e9c1618f153ecb9588f0d6144a94d76d6997"
+      },
+      {
+        "id": "061_Sneaky_2_x_1_0.bvh",
+        "style": "Sneaky",
+        "sha256": "f9ec48479c8744ab80f6d811b03928c1589d23a0e101f2eb3c28d019447eef67"
+      },
+      {
+        "id": "062_Tired_0_x_1_0.bvh",
+        "style": "Tired",
+        "sha256": "09caf47ed23c554e5665f2652d1f0c6ca88722133dee969a00435f6013a1e1d7"
+      },
+      {
+        "id": "063_Tired_1_x_1_0.bvh",
+        "style": "Tired",
+        "sha256": "d73bd630cda74cad7666d06d1d0f63852d48d905b01258e75c007da17f2a622c"
+      },
+      {
+        "id": "064_Tired_2_x_1_0.bvh",
+        "style": "Tired",
+        "sha256": "6cea2f1c10bc68de4c7e95ce820c0c23d0a2ee1f62b15d5441c55ce5c750f747"
+      },
+      {
+        "id": "065_Speech_0_x_1_0.bvh",
+        "style": "Speech",
+        "sha256": "a1b62dc9f740511f87122e1c32fa189a82b7ac23cfcce8b161b64743a4fa3354"
+      },
+      {
+        "id": "066_Speech_1_x_1_0.bvh",
+        "style": "Speech",
+        "sha256": "279f84ea53d08b58bf32a5cdf114904e91ca63d4458bcf1f1f731d43aa9e2fd7"
+      },
+      {
+        "id": "067_Speech_2_x_1_0.bvh",
+        "style": "Speech",
+        "sha256": "a1b98e1e11f2997c23e6929a41734738507b6f03ecb2dac68d74869f9e68e97d"
+      }
+    ]
+  },
+  "styles": {
+    "Agreement": {
+      "hands": 6,
+      "bands": {
+        "movesPerMinute": [
+          23.561,
+          27.141,
+          31.098
+        ],
+        "stillShare": [
+          0.311,
+          0.348,
+          0.371
+        ],
+        "speedP50": [
+          5.768,
+          6.508,
+          7.44
+        ],
+        "speedP95": [
+          107.603,
+          117.58,
+          132.849
+        ],
+        "holdP50": [
+          0.475,
+          0.563,
+          0.708
+        ],
+        "moveSecondsP50": [
+          0.458,
+          0.771,
+          1.021
+        ],
+        "moveSizeP50": [
+          1.73,
+          2.262,
+          3.283
+        ],
+        "neighbourCorrelation": [
+          0.983,
+          0.991,
+          0.994
+        ],
+        "farCorrelation": [
+          0.862,
+          0.929,
+          0.954
+        ],
+        "wristLinked": [
+          0.556,
+          0.782,
+          0.837
+        ],
+        "closureP5": [
+          -4.659,
+          -2.845,
+          -1.631
+        ],
+        "closureP95": [
+          19.844,
+          25.903,
+          27.477
+        ]
+      }
+    },
+    "Angry": {
+      "hands": 8,
+      "bands": {
+        "movesPerMinute": [
+          12.441,
+          15.822,
+          20.194
+        ],
+        "stillShare": [
+          0.095,
+          0.111,
+          0.155
+        ],
+        "speedP50": [
+          18.722,
+          21.505,
+          23.299
+        ],
+        "speedP95": [
+          92.713,
+          102.758,
+          121.82
+        ],
+        "holdP50": [
+          0.245,
+          0.338,
+          0.415
+        ],
+        "moveSecondsP50": [
+          0.658,
+          1.425,
+          2.382
+        ],
+        "moveSizeP50": [
+          3.329,
+          5.311,
+          11.332
+        ],
+        "neighbourCorrelation": [
+          0.943,
+          0.962,
+          0.978
+        ],
+        "farCorrelation": [
+          0.682,
+          0.75,
+          0.841
+        ],
+        "wristLinked": [
+          0.699,
+          0.831,
+          0.9
+        ],
+        "closureP5": [
+          -8.138,
+          7.689,
+          10.275
+        ],
+        "closureP95": [
+          40.028,
+          63.854,
+          87.642
+        ]
+      }
+    },
+    "Disagreement": {
+      "hands": 6,
+      "bands": {
+        "movesPerMinute": [
+          14.567,
+          21.52,
+          25.099
+        ],
+        "stillShare": [
+          0.435,
+          0.508,
+          0.6
+        ],
+        "speedP50": [
+          2.049,
+          2.985,
+          4.356
+        ],
+        "speedP95": [
+          55.016,
+          91.9,
+          103.026
+        ],
+        "holdP50": [
+          0.558,
+          0.65,
+          2.367
+        ],
+        "moveSecondsP50": [
+          0.533,
+          0.746,
+          1.087
+        ],
+        "moveSizeP50": [
+          3.509,
+          3.864,
+          4.364
+        ],
+        "neighbourCorrelation": [
+          0.989,
+          0.994,
+          0.996
+        ],
+        "farCorrelation": [
+          0.923,
+          0.955,
+          0.972
+        ],
+        "wristLinked": [
+          0.418,
+          0.629,
+          0.763
+        ],
+        "closureP5": [
+          -20.39,
+          -13.425,
+          -7.744
+        ],
+        "closureP95": [
+          8.83,
+          15.092,
+          43.146
+        ]
+      }
+    },
+    "Distracted": {
+      "hands": 6,
+      "bands": {
+        "movesPerMinute": [
+          29.522,
+          30.605,
+          33.482
+        ],
+        "stillShare": [
+          0.27,
+          0.317,
+          0.37
+        ],
+        "speedP50": [
+          6.156,
+          8.255,
+          10.936
+        ],
+        "speedP95": [
+          86.443,
+          104.429,
+          121.267
+        ],
+        "holdP50": [
+          0.358,
+          0.392,
+          0.475
+        ],
+        "moveSecondsP50": [
+          0.604,
+          0.792,
+          0.95
+        ],
+        "moveSizeP50": [
+          1.765,
+          2.073,
+          2.575
+        ],
+        "neighbourCorrelation": [
+          0.977,
+          0.985,
+          0.993
+        ],
+        "farCorrelation": [
+          0.828,
+          0.888,
+          0.946
+        ],
+        "wristLinked": [
+          0.481,
+          0.672,
+          0.758
+        ],
+        "closureP5": [
+          -11.579,
+          -2.849,
+          -0.704
+        ],
+        "closureP95": [
+          20.677,
+          23.537,
+          36.036
+        ]
+      }
+    },
+    "Flirty": {
+      "hands": 6,
+      "bands": {
+        "movesPerMinute": [
+          23.315,
+          26.308,
+          34.082
+        ],
+        "stillShare": [
+          0.246,
+          0.303,
+          0.398
+        ],
+        "speedP50": [
+          5.176,
+          7.708,
+          12.106
+        ],
+        "speedP95": [
+          88.337,
+          92.256,
+          120.933
+        ],
+        "holdP50": [
+          0.471,
+          0.546,
+          0.721
+        ],
+        "moveSecondsP50": [
+          0.592,
+          0.725,
+          1.025
+        ],
+        "moveSizeP50": [
+          4.653,
+          7.207,
+          9.948
+        ],
+        "neighbourCorrelation": [
+          0.985,
+          0.989,
+          0.993
+        ],
+        "farCorrelation": [
+          0.887,
+          0.919,
+          0.948
+        ],
+        "wristLinked": [
+          0.567,
+          0.643,
+          0.731
+        ],
+        "closureP5": [
+          -20.496,
+          -17.67,
+          -14.154
+        ],
+        "closureP95": [
+          22.539,
+          33.1,
+          40.498
+        ]
+      }
+    },
+    "Happy": {
+      "hands": 10,
+      "bands": {
+        "movesPerMinute": [
+          14.664,
+          17.273,
+          23.811
+        ],
+        "stillShare": [
+          0.051,
+          0.069,
+          0.077
+        ],
+        "speedP50": [
+          23.572,
+          26.717,
+          29.659
+        ],
+        "speedP95": [
+          187.905,
+          235.635,
+          313.13
+        ],
+        "holdP50": [
+          0.233,
+          0.267,
+          0.317
+        ],
+        "moveSecondsP50": [
+          1.072,
+          1.342,
+          2.66
+        ],
+        "moveSizeP50": [
+          9.569,
+          18.869,
+          23.041
+        ],
+        "neighbourCorrelation": [
+          0.968,
+          0.99,
+          0.992
+        ],
+        "farCorrelation": [
+          0.894,
+          0.932,
+          0.944
+        ],
+        "wristLinked": [
+          0.719,
+          0.815,
+          0.887
+        ],
+        "closureP5": [
+          -21.707,
+          -16.938,
+          -14.497
+        ],
+        "closureP95": [
+          82.088,
+          89.832,
+          96.773
+        ]
+      }
+    },
+    "Laughing": {
+      "hands": 4,
+      "bands": {
+        "movesPerMinute": [
+          34.703,
+          38.19,
+          42.436
+        ],
+        "stillShare": [
+          0.282,
+          0.307,
+          0.451
+        ],
+        "speedP50": [
+          3.876,
+          6.203,
+          7.949
+        ],
+        "speedP95": [
+          39.523,
+          55.659,
+          63.554
+        ],
+        "holdP50": [
+          0.287,
+          0.379,
+          0.536
+        ],
+        "moveSecondsP50": [
+          0.365,
+          0.417,
+          0.585
+        ],
+        "moveSizeP50": [
+          1.989,
+          2.529,
+          3.173
+        ],
+        "neighbourCorrelation": [
+          0.966,
+          0.972,
+          0.984
+        ],
+        "farCorrelation": [
+          0.741,
+          0.79,
+          0.876
+        ],
+        "wristLinked": [
+          0.74,
+          0.772,
+          0.806
+        ],
+        "closureP5": [
+          4.779,
+          5.781,
+          8.261
+        ],
+        "closureP95": [
+          21.806,
+          23.738,
+          24.341
+        ]
+      }
+    },
+    "Neutral": {
+      "hands": 10,
+      "bands": {
+        "movesPerMinute": [
+          15.133,
+          19.37,
+          24.299
+        ],
+        "stillShare": [
+          0.141,
+          0.197,
+          0.324
+        ],
+        "speedP50": [
+          9.492,
+          15.65,
+          22.749
+        ],
+        "speedP95": [
+          89.627,
+          119.131,
+          147.727
+        ],
+        "holdP50": [
+          0.25,
+          0.287,
+          0.402
+        ],
+        "moveSecondsP50": [
+          1.022,
+          1.408,
+          2.151
+        ],
+        "moveSizeP50": [
+          2.998,
+          9.035,
+          12.714
+        ],
+        "neighbourCorrelation": [
+          0.958,
+          0.982,
+          0.991
+        ],
+        "farCorrelation": [
+          0.674,
+          0.867,
+          0.931
+        ],
+        "wristLinked": [
+          0.56,
+          0.75,
+          0.837
+        ],
+        "closureP5": [
+          -16.174,
+          -11.373,
+          -8.943
+        ],
+        "closureP95": [
+          18.141,
+          22.861,
+          59.225
+        ]
+      }
+    },
+    "Old": {
+      "hands": 10,
+      "bands": {
+        "movesPerMinute": [
+          23.238,
+          26.912,
+          31.128
+        ],
+        "stillShare": [
+          0.305,
+          0.38,
+          0.514
+        ],
+        "speedP50": [
+          2.875,
+          5.145,
+          7.56
+        ],
+        "speedP95": [
+          43.992,
+          75.423,
+          86.029
+        ],
+        "holdP50": [
+          0.432,
+          0.475,
+          0.687
+        ],
+        "moveSecondsP50": [
+          0.405,
+          0.625,
+          0.913
+        ],
+        "moveSizeP50": [
+          2.317,
+          3.842,
+          6.971
+        ],
+        "neighbourCorrelation": [
+          0.933,
+          0.97,
+          0.978
+        ],
+        "farCorrelation": [
+          0.536,
+          0.779,
+          0.832
+        ],
+        "wristLinked": [
+          0.438,
+          0.652,
+          0.717
+        ],
+        "closureP5": [
+          -12.242,
+          -8.377,
+          -1.458
+        ],
+        "closureP95": [
+          21.993,
+          33.607,
+          68.363
+        ]
+      }
+    },
+    "Pensive": {
+      "hands": 6,
+      "bands": {
+        "movesPerMinute": [
+          19.081,
+          24.299,
+          28.115
+        ],
+        "stillShare": [
+          0.379,
+          0.451,
+          0.564
+        ],
+        "speedP50": [
+          2.368,
+          3.809,
+          5.979
+        ],
+        "speedP95": [
+          68.307,
+          75.08,
+          97.838
+        ],
+        "holdP50": [
+          0.467,
+          0.558,
+          0.738
+        ],
+        "moveSecondsP50": [
+          0.542,
+          0.742,
+          0.85
+        ],
+        "moveSizeP50": [
+          3.374,
+          5.814,
+          9.864
+        ],
+        "neighbourCorrelation": [
+          0.984,
+          0.99,
+          0.992
+        ],
+        "farCorrelation": [
+          0.873,
+          0.923,
+          0.934
+        ],
+        "wristLinked": [
+          0.441,
+          0.659,
+          0.744
+        ],
+        "closureP5": [
+          -17.729,
+          -6.85,
+          1.739
+        ],
+        "closureP95": [
+          28.182,
+          34.99,
+          57.609
+        ]
+      }
+    },
+    "Relaxed": {
+      "hands": 10,
+      "bands": {
+        "movesPerMinute": [
+          26.098,
+          30.207,
+          32.542
+        ],
+        "stillShare": [
+          0.274,
+          0.337,
+          0.499
+        ],
+        "speedP50": [
+          3.024,
+          7.053,
+          8.791
+        ],
+        "speedP95": [
+          67.379,
+          76.12,
+          85.192
+        ],
+        "holdP50": [
+          0.383,
+          0.458,
+          0.523
+        ],
+        "moveSecondsP50": [
+          0.565,
+          0.762,
+          0.837
+        ],
+        "moveSizeP50": [
+          3.737,
+          5.342,
+          8.389
+        ],
+        "neighbourCorrelation": [
+          0.966,
+          0.983,
+          0.992
+        ],
+        "farCorrelation": [
+          0.749,
+          0.865,
+          0.938
+        ],
+        "wristLinked": [
+          0.653,
+          0.708,
+          0.824
+        ],
+        "closureP5": [
+          -20.314,
+          -15.185,
+          -12.035
+        ],
+        "closureP95": [
+          13.025,
+          14.56,
+          17.397
+        ]
+      }
+    },
+    "Sad": {
+      "hands": 10,
+      "bands": {
+        "movesPerMinute": [
+          16.556,
+          23.671,
+          31.65
+        ],
+        "stillShare": [
+          0.367,
+          0.51,
+          0.672
+        ],
+        "speedP50": [
+          1.258,
+          2.799,
+          6.009
+        ],
+        "speedP95": [
+          32.55,
+          51.686,
+          72.328
+        ],
+        "holdP50": [
+          0.467,
+          0.525,
+          0.986
+        ],
+        "moveSecondsP50": [
+          0.419,
+          0.704,
+          0.911
+        ],
+        "moveSizeP50": [
+          1.62,
+          3.019,
+          4.253
+        ],
+        "neighbourCorrelation": [
+          0.951,
+          0.978,
+          0.988
+        ],
+        "farCorrelation": [
+          0.651,
+          0.829,
+          0.909
+        ],
+        "wristLinked": [
+          0.58,
+          0.766,
+          0.923
+        ],
+        "closureP5": [
+          -12.089,
+          -4.555,
+          7.032
+        ],
+        "closureP95": [
+          16.079,
+          19.206,
+          27.463
+        ]
+      }
+    },
+    "Sarcastic": {
+      "hands": 6,
+      "bands": {
+        "movesPerMinute": [
+          30.122,
+          32.261,
+          35.16
+        ],
+        "stillShare": [
+          0.23,
+          0.281,
+          0.416
+        ],
+        "speedP50": [
+          4.578,
+          8.604,
+          11.713
+        ],
+        "speedP95": [
+          77.684,
+          92.622,
+          101.31
+        ],
+        "holdP50": [
+          0.308,
+          0.342,
+          0.512
+        ],
+        "moveSecondsP50": [
+          0.583,
+          0.683,
+          0.954
+        ],
+        "moveSizeP50": [
+          7.577,
+          9.615,
+          11.135
+        ],
+        "neighbourCorrelation": [
+          0.97,
+          0.984,
+          0.993
+        ],
+        "farCorrelation": [
+          0.783,
+          0.881,
+          0.948
+        ],
+        "wristLinked": [
+          0.498,
+          0.631,
+          0.711
+        ],
+        "closureP5": [
+          -17.968,
+          -15.169,
+          -11.896
+        ],
+        "closureP95": [
+          14.894,
+          18.615,
+          21.486
+        ]
+      }
+    },
+    "Scared": {
+      "hands": 6,
+      "bands": {
+        "movesPerMinute": [
+          26.792,
+          31.374,
+          41.873
+        ],
+        "stillShare": [
+          0.242,
+          0.302,
+          0.359
+        ],
+        "speedP50": [
+          5.722,
+          6.961,
+          11.157
+        ],
+        "speedP95": [
+          61.47,
+          109.363,
+          144.496
+        ],
+        "holdP50": [
+          0.392,
+          0.471,
+          0.575
+        ],
+        "moveSecondsP50": [
+          0.417,
+          0.658,
+          0.863
+        ],
+        "moveSizeP50": [
+          3.675,
+          5.42,
+          12.243
+        ],
+        "neighbourCorrelation": [
+          0.983,
+          0.991,
+          0.994
+        ],
+        "farCorrelation": [
+          0.863,
+          0.929,
+          0.951
+        ],
+        "wristLinked": [
+          0.408,
+          0.457,
+          0.638
+        ],
+        "closureP5": [
+          -11.106,
+          -6.738,
+          -5.2
+        ],
+        "closureP95": [
+          24.002,
+          49.167,
+          60.02
+        ]
+      }
+    },
+    "Sneaky": {
+      "hands": 6,
+      "bands": {
+        "movesPerMinute": [
+          24.892,
+          27.517,
+          32.102
+        ],
+        "stillShare": [
+          0.105,
+          0.127,
+          0.162
+        ],
+        "speedP50": [
+          14.88,
+          18.087,
+          19.656
+        ],
+        "speedP95": [
+          125.116,
+          140.956,
+          156.794
+        ],
+        "holdP50": [
+          0.275,
+          0.283,
+          0.35
+        ],
+        "moveSecondsP50": [
+          0.808,
+          1.004,
+          1.275
+        ],
+        "moveSizeP50": [
+          12.528,
+          16.261,
+          28.297
+        ],
+        "neighbourCorrelation": [
+          0.983,
+          0.988,
+          0.993
+        ],
+        "farCorrelation": [
+          0.88,
+          0.91,
+          0.943
+        ],
+        "wristLinked": [
+          0.728,
+          0.819,
+          0.885
+        ],
+        "closureP5": [
+          -18.508,
+          -16.147,
+          -13.923
+        ],
+        "closureP95": [
+          51.095,
+          55.856,
+          59.087
+        ]
+      }
+    },
+    "Speech": {
+      "hands": 6,
+      "bands": {
+        "movesPerMinute": [
+          29.118,
+          34.635,
+          40.376
+        ],
+        "stillShare": [
+          0.149,
+          0.221,
+          0.257
+        ],
+        "speedP50": [
+          8.613,
+          9.66,
+          14.148
+        ],
+        "speedP95": [
+          112.14,
+          139.586,
+          163.921
+        ],
+        "holdP50": [
+          0.308,
+          0.392,
+          0.463
+        ],
+        "moveSecondsP50": [
+          0.6,
+          0.708,
+          1.112
+        ],
+        "moveSizeP50": [
+          8.523,
+          11.597,
+          15.859
+        ],
+        "neighbourCorrelation": [
+          0.985,
+          0.987,
+          0.994
+        ],
+        "farCorrelation": [
+          0.89,
+          0.909,
+          0.954
+        ],
+        "wristLinked": [
+          0.697,
+          0.772,
+          0.901
+        ],
+        "closureP5": [
+          -16.848,
+          -10.092,
+          -3.895
+        ],
+        "closureP95": [
+          69.51,
+          87.67,
+          94.472
+        ]
+      }
+    },
+    "Still": {
+      "hands": 6,
+      "bands": {
+        "movesPerMinute": [
+          0.554,
+          1.135,
+          2.277
+        ],
+        "stillShare": [
+          0.967,
+          0.987,
+          0.993
+        ],
+        "speedP50": [
+          0.341,
+          0.394,
+          0.415
+        ],
+        "speedP95": [
+          1.048,
+          1.257,
+          2.004
+        ],
+        "holdP50": [
+          6.888,
+          25.583,
+          49.168
+        ],
+        "moveSecondsP50": [
+          0.104,
+          0.192,
+          0.438
+        ],
+        "moveSizeP50": [
+          0.686,
+          1.077,
+          3.716
+        ],
+        "neighbourCorrelation": [
+          0.922,
+          0.966,
+          0.987
+        ],
+        "farCorrelation": [
+          0.452,
+          0.748,
+          0.9
+        ],
+        "wristLinked": [
+          0,
+          0.35,
+          0.583
+        ],
+        "closureP5": [
+          11.328,
+          11.809,
+          12.525
+        ],
+        "closureP95": [
+          12.339,
+          12.847,
+          13.585
+        ]
+      }
+    },
+    "Threatening": {
+      "hands": 6,
+      "bands": {
+        "movesPerMinute": [
+          19.551,
+          29.634,
+          33.262
+        ],
+        "stillShare": [
+          0.364,
+          0.479,
+          0.691
+        ],
+        "speedP50": [
+          1.418,
+          3.345,
+          6.085
+        ],
+        "speedP95": [
+          32.266,
+          56.74,
+          91.167
+        ],
+        "holdP50": [
+          0.392,
+          0.583,
+          1.154
+        ],
+        "moveSecondsP50": [
+          0.467,
+          0.625,
+          0.675
+        ],
+        "moveSizeP50": [
+          5.184,
+          6.266,
+          8.915
+        ],
+        "neighbourCorrelation": [
+          0.942,
+          0.96,
+          0.985
+        ],
+        "farCorrelation": [
+          0.591,
+          0.702,
+          0.899
+        ],
+        "wristLinked": [
+          0.541,
+          0.642,
+          0.682
+        ],
+        "closureP5": [
+          -14.309,
+          -11.663,
+          -10.521
+        ],
+        "closureP95": [
+          15.366,
+          19.042,
+          51.352
+        ]
+      }
+    },
+    "Tired": {
+      "hands": 6,
+      "bands": {
+        "movesPerMinute": [
+          25.497,
+          27.892,
+          31.744
+        ],
+        "stillShare": [
+          0.28,
+          0.326,
+          0.373
+        ],
+        "speedP50": [
+          4.862,
+          5.468,
+          6.953
+        ],
+        "speedP95": [
+          73.63,
+          87.345,
+          102.74
+        ],
+        "holdP50": [
+          0.617,
+          0.825,
+          0.871
+        ],
+        "moveSecondsP50": [
+          0.575,
+          0.704,
+          0.925
+        ],
+        "moveSizeP50": [
+          4.39,
+          5.215,
+          8.806
+        ],
+        "neighbourCorrelation": [
+          0.975,
+          0.981,
+          0.989
+        ],
+        "farCorrelation": [
+          0.804,
+          0.858,
+          0.914
+        ],
+        "wristLinked": [
+          0.348,
+          0.44,
+          0.505
+        ],
+        "closureP5": [
+          -21.3,
+          -19.364,
+          -12.466
+        ],
+        "closureP95": [
+          23.529,
+          32.457,
+          61.553
+        ]
+      }
+    }
+  },
+  "rest": {
+    "shapes": [
+      [
+        -44.32,
+        -36.62,
+        -26.7,
+        -19.68,
+        0,
+        0,
+        0,
+        0.01,
+        18.25
+      ],
+      [
+        -8.15,
+        -5.36,
+        -2.38,
+        -1.01,
+        0.45,
+        0.41,
+        0.89,
+        2.41,
+        12.99
+      ],
+      [
+        13.5,
+        14.23,
+        15.03,
+        13.32,
+        10.17,
+        9.74,
+        10.25,
+        10.12,
+        2.74
+      ],
+      [
+        25.66,
+        25.07,
+        23.13,
+        18.46,
+        18.5,
+        17.22,
+        15.84,
+        13.74,
+        3.75
+      ],
+      [
+        55.73,
+        57.29,
+        61.08,
+        60.39,
+        42.89,
+        41.66,
+        42.49,
+        41.67,
+        28.46
+      ]
+    ],
+    "weights": [
+      0.065,
+      0.057,
+      0.761,
+      0.105,
+      0.011
+    ],
+    "styleWeights": {
+      "Agreement": [
+        0,
+        0.018,
+        0.571,
+        0.411,
+        0
+      ],
+      "Angry": [
+        0.115,
+        0.063,
+        0.512,
+        0.308,
+        0.002
+      ],
+      "Disagreement": [
+        0.459,
+        0.021,
+        0.299,
+        0.204,
+        0.016
+      ],
+      "Distracted": [
+        0,
+        0.003,
+        0.785,
+        0.209,
+        0.003
+      ],
+      "Flirty": [
+        0.047,
+        0.039,
+        0.841,
+        0.067,
+        0.006
+      ],
+      "Happy": [
+        0,
+        0.083,
+        0.339,
+        0.421,
+        0.157
+      ],
+      "Laughing": [
+        0,
+        0.018,
+        0.76,
+        0.222,
+        0
+      ],
+      "Neutral": [
+        0.001,
+        0.007,
+        0.913,
+        0.079,
+        0
+      ],
+      "Old": [
+        0.005,
+        0.058,
+        0.745,
+        0.19,
+        0.002
+      ],
+      "Pensive": [
+        0.084,
+        0.004,
+        0.653,
+        0.151,
+        0.108
+      ],
+      "Relaxed": [
+        0.024,
+        0.092,
+        0.865,
+        0.019,
+        0.001
+      ],
+      "Sad": [
+        0.005,
+        0.002,
+        0.97,
+        0.022,
+        0.001
+      ],
+      "Sarcastic": [
+        0.086,
+        0.095,
+        0.779,
+        0.041,
+        0
+      ],
+      "Scared": [
+        0,
+        0.176,
+        0.25,
+        0.535,
+        0.039
+      ],
+      "Sneaky": [
+        0.023,
+        0,
+        0.414,
+        0.339,
+        0.224
+      ],
+      "Speech": [
+        0.005,
+        0.13,
+        0.469,
+        0.219,
+        0.177
+      ],
+      "Still": [
+        0,
+        0,
+        1,
+        0,
+        0
+      ],
+      "Threatening": [
+        0.09,
+        0.388,
+        0.427,
+        0.091,
+        0.004
+      ],
+      "Tired": [
+        0.403,
+        0.182,
+        0.233,
+        0.175,
+        0.006
+      ]
+    }
+  },
+  "synergies": {
+    "mean": [
+      7.99,
+      9.66,
+      11.7,
+      11.18,
+      10.3,
+      10.02,
+      10.72,
+      10.91,
+      10.01
+    ],
+    "components": [
+      [
+        0.4767,
+        0.4562,
+        0.4504,
+        0.4274,
+        0.2133,
+        0.2061,
+        0.2155,
+        0.2113,
+        -0.0089
+      ],
+      [
+        -0.3432,
+        -0.2171,
+        0.0273,
+        0.2375,
+        0.0951,
+        0.1225,
+        0.2159,
+        0.3016,
+        0.7851
+      ],
+      [
+        0.3679,
+        0.1812,
+        -0.2406,
+        -0.58,
+        0.4011,
+        0.2883,
+        0.0134,
+        -0.2188,
+        0.3815
+      ]
+    ],
+    "sd": [
+      48.21,
+      13.89,
+      9.03
+    ],
+    "explained": [
+      0.877,
+      0.073,
+      0.031
+    ]
+  },
+  "timing": {
+    "Agreement": {
+      "movesPerMinute": 27.522,
+      "holdLogMean": -0.439,
+      "holdLogSd": 0.985,
+      "moveSeconds": 0.783,
+      "moveSize": 2.52,
+      "moveSizeP90": 8.845
+    },
+    "Angry": {
+      "movesPerMinute": 16.421,
+      "holdLogMean": -0.91,
+      "holdLogSd": 0.855,
+      "moveSeconds": 1.283,
+      "moveSize": 4.459,
+      "moveSizeP90": 32.498
+    },
+    "Disagreement": {
+      "movesPerMinute": 20.055,
+      "holdLogMean": -0.097,
+      "holdLogSd": 1.278,
+      "moveSeconds": 0.725,
+      "moveSize": 3.771,
+      "moveSizeP90": 30.817
+    },
+    "Distracted": {
+      "movesPerMinute": 31.29,
+      "holdLogMean": -0.666,
+      "holdLogSd": 0.936,
+      "moveSeconds": 0.8,
+      "moveSize": 2.096,
+      "moveSizeP90": 18.204
+    },
+    "Flirty": {
+      "movesPerMinute": 27.65,
+      "holdLogMean": -0.47,
+      "holdLogSd": 0.919,
+      "moveSeconds": 0.717,
+      "moveSize": 6.585,
+      "moveSizeP90": 36.714
+    },
+    "Happy": {
+      "movesPerMinute": 18.445,
+      "holdLogMean": -1.158,
+      "holdLogSd": 0.651,
+      "moveSeconds": 1.425,
+      "moveSize": 16.429,
+      "moveSizeP90": 99.131
+    },
+    "Laughing": {
+      "movesPerMinute": 38.455,
+      "holdLogMean": -0.749,
+      "holdLogSd": 0.971,
+      "moveSeconds": 0.417,
+      "moveSize": 2.407,
+      "moveSizeP90": 9.556
+    },
+    "Neutral": {
+      "movesPerMinute": 19.809,
+      "holdLogMean": -0.854,
+      "holdLogSd": 1.036,
+      "moveSeconds": 1.267,
+      "moveSize": 7.975,
+      "moveSizeP90": 34.716
+    },
+    "Old": {
+      "movesPerMinute": 27.669,
+      "holdLogMean": -0.496,
+      "holdLogSd": 1.092,
+      "moveSeconds": 0.617,
+      "moveSize": 3.811,
+      "moveSizeP90": 27.876
+    },
+    "Pensive": {
+      "movesPerMinute": 23.747,
+      "holdLogMean": -0.404,
+      "holdLogSd": 1.148,
+      "moveSeconds": 0.733,
+      "moveSize": 5.909,
+      "moveSizeP90": 36.762
+    },
+    "Relaxed": {
+      "movesPerMinute": 29.893,
+      "holdLogMean": -0.626,
+      "holdLogSd": 0.962,
+      "moveSeconds": 0.717,
+      "moveSize": 5.429,
+      "moveSizeP90": 31.445
+    },
+    "Sad": {
+      "movesPerMinute": 23.896,
+      "holdLogMean": -0.39,
+      "holdLogSd": 1.156,
+      "moveSeconds": 0.6,
+      "moveSize": 2.736,
+      "moveSizeP90": 19.232
+    },
+    "Sarcastic": {
+      "movesPerMinute": 32.611,
+      "holdLogMean": -0.758,
+      "holdLogSd": 0.903,
+      "moveSeconds": 0.667,
+      "moveSize": 8.59,
+      "moveSizeP90": 29.205
+    },
+    "Scared": {
+      "movesPerMinute": 33.421,
+      "holdLogMean": -0.63,
+      "holdLogSd": 0.913,
+      "moveSeconds": 0.617,
+      "moveSize": 5.587,
+      "moveSizeP90": 29.239
+    },
+    "Sneaky": {
+      "movesPerMinute": 27.998,
+      "holdLogMean": -1.014,
+      "holdLogSd": 0.743,
+      "moveSeconds": 1,
+      "moveSize": 17.461,
+      "moveSizeP90": 60.218
+    },
+    "Speech": {
+      "movesPerMinute": 34.922,
+      "holdLogMean": -0.812,
+      "holdLogSd": 0.828,
+      "moveSeconds": 0.733,
+      "moveSize": 10.206,
+      "moveSizeP90": 72.706
+    },
+    "Still": {
+      "movesPerMinute": 1.313,
+      "holdLogMean": 1.971,
+      "holdLogSd": 2.177,
+      "moveSeconds": 0.158,
+      "moveSize": 1.095,
+      "moveSizeP90": 2.366
+    },
+    "Threatening": {
+      "movesPerMinute": 27.843,
+      "holdLogMean": -0.369,
+      "holdLogSd": 1.096,
+      "moveSeconds": 0.583,
+      "moveSize": 6.855,
+      "moveSizeP90": 32.663
+    },
+    "Tired": {
+      "movesPerMinute": 28.748,
+      "holdLogMean": -0.322,
+      "holdLogSd": 0.982,
+      "moveSeconds": 0.7,
+      "moveSize": 5.606,
+      "moveSizeP90": 25.96
+    }
+  }
+}
