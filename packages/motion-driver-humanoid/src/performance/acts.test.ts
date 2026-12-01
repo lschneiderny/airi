@@ -47,6 +47,7 @@ const behaviours: readonly { readonly act: BodyIdleAct, readonly releaseAt?: num
   { act: record('clasp-hands', 6, { variant: 1 }) },
   { act: record('hair-touch', 2.6) },
   { act: record('heel-rock', 2.2, { count: 2 }) },
+  { act: record('heel-rock', 2.2, { count: 2, variant: 1 }) },
   { act: record('arm-swing', 3, { count: 2 }) },
   { act: record('hand-inspect', 3.6, { variant: 0, glances: [{ at: 0.5, x: -0.15, y: -0.5, hold: 2 }] }) },
   { act: record('hand-inspect', 3.6, { variant: 1, glances: [{ at: 0.5, x: -0.15, y: -0.5, hold: 2 }] }) },
@@ -503,6 +504,19 @@ describe('the act layer', () => {
       expect(Math.min(...feet) / DEG, side).toBeCloseTo(-14, 1)
     }
     expect(Math.max(...diff(c('pelvisY')))).toBeCloseTo(0.012, 4)
+  })
+
+  it('bounces her on the heels twice as often as a rock, each raise 0.6 of its size (heel rock, variant 1)', () => {
+    // The behaviour's two, and a three at Natural's shortest, 0.3 s a raise, measured as end minus start as the host
+    // does, which rounds below 1.8.
+    for (const [count, seconds] of [[2, 2.2], [3, 61.8 - 60]] as const) {
+      const still = run(chisaTraits, quietInput, START + 3)
+      const acted = run(chisaTraits, playing(record('heel-rock', seconds, { count, variant: 1 })), START + 3)
+      const feet = acted.channels.map((frame, tick) => (frame[c('leftFootPitch')] - still.channels[tick][c('leftFootPitch')]) / DEG)
+      const tops = feet.filter((value, i) => i > 0 && i < feet.length - 1 && value < -4 && value <= feet[i - 1] && value < feet[i + 1])
+      expect(tops.length, `${count}`).toBe(2 * count)
+      expect(Math.min(...feet), `${count}`).toBeCloseTo(-14 * 0.6, 1)
+    }
   })
 
   it('carries an arm swing on through the elbow and the wrist, each after the joint above it', () => {
