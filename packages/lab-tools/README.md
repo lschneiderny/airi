@@ -347,8 +347,8 @@ with a visual review, from the report's act timeline, on both rigs and seeds 1
 to 3, that covers every counted `look-around` and `peer` span (the criterion's
 look-arounds and peeks), whether the count of six depends on them, every
 consecutive pair of counted acts, and every repeated block the report prints.
-The review is Luke's, or an independent reviewer's from rendered captures via
-`qa:display`; a reviewer-only pass is recorded as passed subject to Luke's
+The review is the owner's, or an independent reviewer's from rendered captures via
+`qa:display`; a reviewer-only pass is recorded as passed subject to the owner's
 confirmation.
 
 Contact skate (`skateContactPeak`, `stage-walk-skate`) has two stated limits:
@@ -520,7 +520,7 @@ A learned co-speech gesture generator for the trunk, head and arms, kept in the 
 
 ## Model evaluation
 
-Model evaluation separates deterministic fixtures, offline replay, live runs, future persona judging, and Luke's own reading. Contract metrics and style heuristics stay separate; heuristic columns are not a model score.
+Model evaluation separates deterministic fixtures, offline replay, live runs, future persona judging, and the owner's own reading. Contract metrics and style heuristics stay separate; heuristic columns are not a model score.
 
 | Level | What it covers | Status |
 | --- | --- | --- |
