@@ -156,13 +156,15 @@ class BodyPerformer {
       get hairTouch() { return reach.reaches('hair-sweep') },
       // Architecture 7.2 removes 4e act 5 from selection on a rig without finger bones: the hand shows nothing to look at.
       get handInspect() { return traits.arms.left.fingers !== 'none' && traits.arms.right.fingers !== 'none' && reach.reaches('nail-curl') && reach.reaches('nail-flat') },
-      // The self-touch acts touch with the fingers, so a rig without finger bones does not perform them; the lip tap
-      // and the drum play in the finger joints themselves, so they need every finger bone of both hands.
+      // The self-touch acts touch with the fingers, so a rig without finger bones does not perform them; the lip tap,
+      // the drum and the nape scratch play in the finger joints themselves, so they need every finger bone of both hands.
       selfTouch: {
         get 'eye-rub'() { return fingered && reach.reaches('eye-rub') },
         get 'cheek-scratch'() { return fingered && reach.reaches('cheek-scratch') },
         get 'lip-tap'() { return fullHands && reach.reaches('lip-tap') },
         get 'thigh-drum'() { return fullHands && reach.reaches('thigh-drum') },
+        get 'nape-scratch'() { return fullHands && reach.reaches('nape-scratch') },
+        get 'head-rub'() { return fingered && reach.reaches('head-rub') },
       },
     }
     const stack = new PerformanceStack(this.options.layers ?? [])
@@ -296,6 +298,7 @@ class BodyPerformer {
     state.breath.step(effective, targets)
     this.steadyHead(targets)
     state.arms.generate(effective, targets, state.posture.shoulderSupport, state.posture.shifts)
+    state.gaze.holdHead = stack.plan.holdHead
     state.gaze.step(effective, targets)
     const gait = input.gait
     if (gait) {

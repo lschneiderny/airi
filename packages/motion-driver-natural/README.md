@@ -310,7 +310,8 @@ const { seq, behaviour } = motion.idleState
   `idle-act` holds it. The scripted kinds (`IDLE_SCRIPTED_KINDS` in
   `idle-scripts.ts`: `side-bend`, `neck-stretch`, `shake-out`, `look-up`,
   `outfit-look`, `shoulder-look`, `fly-follow`, `head-shake`, and the
-  self-touch kinds `eye-rub`, `cheek-scratch`, `lip-tap`, `thigh-drum`) are whole-body
+  self-touch kinds `eye-rub`, `cheek-scratch`, `lip-tap`, `thigh-drum`, `nape-scratch`,
+  `head-rub`) are whole-body
   kinds timed by a phase table: at the start the layer resolves the act's
   timing record once from the order's seed, its variant and each phase's
   length, takes its end from their sum, and carries the lengths in the record's

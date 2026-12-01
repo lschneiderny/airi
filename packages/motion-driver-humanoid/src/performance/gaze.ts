@@ -29,6 +29,8 @@ function minJerkTime(fraction: number): number {
 export class BodyGaze {
   readonly line = { yaw: 0, pitch: 0 }
   lidClose = 0
+  /** The head and neck stay on the facing and the eyes take the goal (`PerformancePlan.holdHead`). */
+  holdHead = false
   shifts = 0
   blinks = 0
   private readonly random
@@ -138,7 +140,7 @@ export class BodyGaze {
     const headYaw = Math.sign(yaw) * Math.max(0, Math.abs(yaw) - eccentricity)
     const headPitch = Math.sign(goal.pitch) * Math.max(0, Math.abs(goal.pitch) - eccentricity)
     if (this.headLatency <= 0) {
-      const follow = this.recruited || Math.hypot(relativeYaw, goal.pitch) >= 10 * DEG
+      const follow = !this.holdHead && (this.recruited || Math.hypot(relativeYaw, goal.pitch) >= 10 * DEG)
       const coefficients = this.recruited ? this.coefficients : creepCoefficients
       const neckCoefficients = this.recruited ? this.neckCoefficients : creepCoefficients
       advanceSecondOrder(this.head[0], follow ? headYaw : 0, coefficients)

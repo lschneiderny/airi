@@ -280,9 +280,10 @@ drawable while she stands (look-around, check-in, peer, zone-out, stretch,
 yawn, sigh, shoulder-roll, arm-swing, shift-stance; clasp-hands on a rig whose
 arms reach its anchor, which Chisa's and Ellen's do not, and hair-touch on a rig
 with the `hairTouch` capability, which Chisa has and Ellen and Vivian do not),
-plus, since the idle variance plan's slice S2c, its thirteen kinds (hand-inspect,
+plus, since the idle variance plan's slice S2c, its kinds (hand-inspect,
 side-bend, neck-stretch, shake-out, look-up, outfit-look, shoulder-look,
-fly-follow, head-shake, eye-rub, cheek-scratch, lip-tap, thigh-drum) on a rig
+fly-follow, head-shake, eye-rub, cheek-scratch, lip-tap, thigh-drum, and since
+S3 nape-scratch and head-rub) on a rig
 whose `selfTouch` and `handInspect` capabilities allow them. Once she has
 settled after 120 s, six of the older kinds stay drawable (look-around,
 check-in, zone-out, yawn, sigh, shift-stance) and four of the new ones

@@ -976,6 +976,8 @@ devtools:
           cheek-scratch: Scratch her cheek
           lip-tap: Tap her lips
           thigh-drum: Drum on her thigh
+          nape-scratch: Scratch the back of her neck
+          head-rub: Rub the back of her head
       director:
         title: Body director
         empty: No director is running. Load an MMD model in the main window.

@@ -44,7 +44,7 @@ describe('idle activity odds', () => {
   })
 
   it('draws the idle variance plan\'s kinds on a body host at odds below the 4e acts\', raised by the drive each names', () => {
-    const newKinds = ['hand-inspect', 'side-bend', 'neck-stretch', 'shake-out', 'look-up', 'outfit-look', 'shoulder-look', 'fly-follow', 'head-shake', 'eye-rub', 'cheek-scratch', 'lip-tap', 'thigh-drum'] as const
+    const newKinds = ['hand-inspect', 'side-bend', 'neck-stretch', 'shake-out', 'look-up', 'outfit-look', 'shoulder-look', 'fly-follow', 'head-shake', 'eye-rub', 'cheek-scratch', 'lip-tap', 'nape-scratch', 'head-rub', 'thigh-drum'] as const
     const context = { watching: false, music: false }
     const live2d = idleActivityWeights({ ...neutralDrive, tension: 1, sleepiness: 1, solitude: 1 }, context)
     const mmd = idleActivityWeights({ ...neutralDrive, body: true }, context)
@@ -59,7 +59,7 @@ describe('idle activity odds', () => {
         expect(weights[kind], kind).toBeGreaterThan(1.4 * mmd[kind])
     }
     // Tension raises the self-touch and upkeep acts (R3), tiredness the stretch and the waking acts, solitude boredom.
-    raised({ tension: 1 }, ['neck-stretch', 'shake-out', 'cheek-scratch', 'lip-tap', 'thigh-drum', 'eye-rub', 'shoulder-look'])
+    raised({ tension: 1 }, ['neck-stretch', 'shake-out', 'cheek-scratch', 'lip-tap', 'thigh-drum', 'eye-rub', 'shoulder-look', 'nape-scratch', 'head-rub'])
     raised({ sleepiness: 1 }, ['side-bend', 'head-shake', 'eye-rub'])
     raised({ solitude: 1 }, ['hand-inspect', 'look-up', 'fly-follow', 'thigh-drum'])
   })

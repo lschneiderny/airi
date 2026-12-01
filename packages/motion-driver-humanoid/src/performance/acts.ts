@@ -41,7 +41,7 @@ const WAKE = { overshoot: 0.15, clavicle: 4, clavicleSeconds: 0.4 } as const
  * a hand at the face about its own return (1 s: let go at the reach's fastest, 0.4 s changed a joint's speed by up
  * to 0.38 deg per tick per tick on Ellen), and waking holds until the shoulders' rise has settled.
  */
-const OWN_RELEASE: Partial<Record<BodyIdleKind, number>> = { 'stretch': 1.6, 'sleep': WAKE.clavicleSeconds + 0.3, 'side-bend': 1.2, 'eye-rub': 1, 'cheek-scratch': 1, 'lip-tap': 1 }
+const OWN_RELEASE: Partial<Record<BodyIdleKind, number>> = { 'stretch': 1.6, 'sleep': WAKE.clavicleSeconds + 0.3, 'side-bend': 1.2, 'eye-rub': 1, 'cheek-scratch': 1, 'lip-tap': 1, 'nape-scratch': 1.2, 'head-rub': 1.2 }
 
 /**
  * The phase a bound sway plays at `time`: Natural's while it comes, else the latest one carried on at its rate, so the
@@ -798,19 +798,21 @@ export function createActLayer(): PerformanceLayer {
         scriptPose(script, a.record.phases, s, age - BODY_TICK, before, key)
         scriptPose(script, a.record.phases, s, age, now, key)
         scriptPose(script, a.record.phases, s, age + BODY_TICK, after, key)
+        // Behind the head the elbow fades in half the release, so a hand let go opens off the head before the arm
+        // lowers, as the way home's via does (`OFF_HEAD`).
+        const elbow = kind === 'nape-scratch' || kind === 'head-rub' ? ARM_START[sideOf(s)] + 5 : -1
         // The release fades the pose itself, so the arms' feed-forward below sees the course they actually take.
-        const kept = (at: number) => a.releaseAt === null || at < a.releaseAt ? 1 : 1 - minJerk((at - a.releaseAt) / a.releaseSeconds)
-        const [kBefore, kNow, kAfter] = [kept(time - BODY_TICK), kept(time), kept(time + BODY_TICK)]
+        const kept = (at: number, i = -1) => a.releaseAt === null || at < a.releaseAt ? 1 : 1 - minJerk(Math.min(1, (at - a.releaseAt) / (a.releaseSeconds * (i === elbow ? 0.5 : 1))))
         const tension = Math.max(0, Math.min(1, context.tension))
         for (let i = 0; i < BODY_CHANNELS.length; i++)
-          channels[i] += (1 - walking) * kNow * now[i] * DEG
+          channels[i] += (1 - walking) * kept(time, i) * now[i] * DEG
         for (const side of SIDES) {
           // Under an additive layer the arm's followers are relaxed (3a); the arm gets its offsets through their inverse,
           // as the stretch's arms do, so it keeps to its course. The clavicles have no follower.
           for (let j = 2; j < 9; j++) {
             const i = ARM_START[side] + j
             const [lead, curvature] = followerInverse(j, tension, 0)
-            const [x0, x1, x2] = [kBefore * before[i], kNow * now[i], kAfter * after[i]]
+            const [x0, x1, x2] = [kept(time - BODY_TICK, i) * before[i], kept(time, i) * now[i], kept(time + BODY_TICK, i) * after[i]]
             channels[i] += (1 - walking) * (lead * (x2 - x0) / (2 * BODY_TICK) + curvature * (x2 - 2 * x1 + x0) / BODY_TICK ** 2) * DEG
           }
         }
@@ -818,6 +820,10 @@ export function createActLayer(): PerformanceLayer {
         // claim holds (the arbiter's saccade carries it a little past the phase); a glance that outranks them keeps the
         // eyes, and the act plays on without the look. A self-touch act's look holds the head straight ahead on her
         // body, level, where its key was solved, so the face stays on the fingertip whatever she looked at before.
+        // Let go behind the head, the head stays ahead while the elbow takes the hand off it, so a look that turns the
+        // head does not run the back of the head into the hand; the eyes take the look at once.
+        if (walking === 0 && elbow >= 0 && released && time - (a.releaseAt ?? time) < 0.5 * a.releaseSeconds)
+          plan.holdHead = true
         if (!released && walking === 0 && input.gaze.idleAct) {
           const glance = a.record.glances.findLast(glance => age >= glance.at)
           if (glance && isSelfTouchKind(kind))

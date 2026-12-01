@@ -77,15 +77,24 @@ deterministic motion algorithms for reusable character motion drivers.
   only while its `idle-act` claim holds. Every table ends at rest, and the
   host's test checks that each kind has as many phases as Natural times. The
   self-touch kinds (`BodySelfTouchKind`: eye rub, cheek scratch, lip tap,
-  thigh drum) take the lead hand to the key of the arm form of their name,
-  solved once per side on the act layer's fork of the reach (the index
-  fingertip on the eye, the cheek or the lips, as the thinking hand's; the
-  hanging hand moved in onto the side of the thigh), as a share of the way
+  thigh drum, nape scratch, head rub) take the lead hand to the key of the arm
+  form of their name, solved once per side on the act layer's fork of the
+  reach (the index fingertip on the eye, the cheek or the lips, as the thinking
+  hand's; the hanging hand moved in onto the side of the thigh; the fingertips
+  behind the head at the nape or on the back of the head, reached from behind
+  with the elbow up and out and the shoulder on its other branch,
+  `otherShoulderBranch`, abducted past 90 degrees), as a share of the way
   from rest (`ActPose.key`); their motion is a wave of the wrist or of the
   finger curls (`curl`) on top. A rig without the act (`selfTouch`: no finger
-  bones, every finger bone for the lip tap and the drum, or the key out of
-  reach) plays nothing, and the face acts fade over 1 s when let go. While the
-  hand is on the face, Natural's `idle-act` claim holds the gaze and the act
+  bones, every finger bone for the lip tap, the drum and the nape scratch, or the key out of
+  reach) plays nothing, and the face acts fade over 1 s when let go, the acts
+  behind the head over 1.2 s. Those go home through a via: the elbow opens
+  and lifts the hand off the head before the arm lowers, because the elbow
+  trails its course and a straight way down brought the hand onto the head;
+  let go, their elbow fades in half the release for the same reason, and the
+  head stays ahead until it has (`holdHead`), so a look does not turn the head
+  into the hand; the eyes take the look at once.
+  While the hand is on the face or the head, Natural's `idle-act` claim holds the gaze and the act
   aims it straight ahead on her body, level, so the head stays where the key
   was solved. A
   stretch's elbows fold to bring each hand along the straight line from where

@@ -76,3 +76,18 @@ export function solveArmKey(key: ArmKey, arm: ArmKeyRig): ArmAngles | null {
   const twist = -sigma * Math.atan2(zx, xx)
   return { flex, abduct, twist, elbow, pron: key.pron, wflex: key.wflex, wdev: key.wdev }
 }
+
+/** An angle in radians wrapped into (-pi, pi]. */
+function wrap(angle: number): number {
+  return angle - 2 * Math.PI * Math.ceil((angle - Math.PI) / (2 * Math.PI))
+}
+
+/**
+ * The same arm as `angles` on the other branch of the shoulder's decomposition: abduction past 90 degrees with the
+ * flexion and the twist each turned half a turn. `solveArmKey` takes the branch with abduction inside +-90, which an arm
+ * raised up and back over the shoulder leaves outside the flexion limits.
+ */
+export function otherShoulderBranch(angles: ArmAngles, side: BodySide): ArmAngles {
+  const sigma = side === 'left' ? 1 : -1
+  return { ...angles, flex: wrap(angles.flex + Math.PI), abduct: sigma * Math.PI - angles.abduct, twist: wrap(angles.twist + Math.PI) }
+}

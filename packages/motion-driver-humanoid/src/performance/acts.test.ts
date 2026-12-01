@@ -8,10 +8,11 @@ import { ACT_SCRIPTS } from './act-scripts'
 import { replant } from './acts'
 import { armResponse } from './arms'
 import { ARM_START, BODY_CHANNELS, BODY_TICK, channelIndex, DEG } from './channels'
+import { BodyCollision } from './collision'
 import { writeArmFormHand } from './gesture-forms'
 import { BodySkeleton, createBodyPerformer } from './index'
 import { createPerformanceLayers } from './layers'
-import { chisaTraits, ellenTraits, fixtureRigs, quietInput } from './performance.test-fixtures'
+import { chisaTraits, ellenTraits, fixtureRigs, idleInput, quietInput } from './performance.test-fixtures'
 import { BodyReach } from './reach'
 
 const c = channelIndex
@@ -70,6 +71,11 @@ const behaviours: readonly { readonly act: BodyIdleAct, readonly releaseAt?: num
   { act: { ...scripted('lip-tap', 0, [0.8, 1.2, 0.9], [{ at: 0, x: 0, y: 0, hold: 2 }]), side: -1 } },
   { act: scripted('thigh-drum', 0, [0.5, 1.4, 0.5]) },
   { act: { ...scripted('thigh-drum', 0, [0.5, 1.4, 0.5]), side: -1 } },
+  // Behind the head, at Natural's shortest phases.
+  { act: scripted('nape-scratch', 0, [1, 1.2, 0.4, 0.9], [{ at: 0, x: 0, y: 0, hold: 2.6 }]) },
+  { act: { ...scripted('nape-scratch', 0, [1, 1.2, 0.4, 0.9], [{ at: 0, x: 0, y: 0, hold: 2.6 }]), side: -1 } },
+  { act: scripted('head-rub', 0, [1, 1.4, 0.4, 0.9], [{ at: 0, x: 0, y: 0, hold: 2.8 }]) },
+  { act: { ...scripted('head-rub', 0, [1, 1.4, 0.4, 0.9], [{ at: 0, x: 0, y: 0, hold: 2.8 }]), side: -1 } },
 ]
 
 /** One behaviour from `START`; a behaviour let go early carries Natural's release from `releaseAt`. */
@@ -146,7 +152,7 @@ describe('the act layer', () => {
   // 4e: an act's exit can start from any tick. Each arm behaviour is let go every 0.2 s, and every 0.05 s where a yawn
   // and a hair touch used to finish their reach and spring back.
   it.each(rigs)('lets every arm behaviour go from wherever it is on $name\'s body, eased, at any tick', (rig) => {
-    const arms = behaviours.filter(entry => ['stretch', 'yawn', 'clasp-hands', 'hair-touch', 'arm-swing', 'shoulder-roll', 'hand-inspect', 'side-bend', 'shake-out', 'eye-rub', 'cheek-scratch', 'lip-tap', 'thigh-drum'].includes(entry.act.kind))
+    const arms = behaviours.filter(entry => ['stretch', 'yawn', 'clasp-hands', 'hair-touch', 'arm-swing', 'shoulder-roll', 'hand-inspect', 'side-bend', 'shake-out', 'eye-rub', 'cheek-scratch', 'lip-tap', 'thigh-drum', 'nape-scratch', 'head-rub'].includes(entry.act.kind))
     for (const entry of arms) {
       const instants = Array.from({ length: Math.floor(entry.act.duration / 0.2) }, (_, k) => 0.1 + 0.2 * k)
       if (entry.act.kind === 'yawn')
@@ -822,6 +828,135 @@ describe('the scripted acts (idle variance plan 3.1)', () => {
     expect(Math.abs(knuckle(1) - knuckle(75))).toBeLessThan(2)
   })
 
+  it.each(rigs)('takes $name\'s hand up behind her head to the nape or the back of the head, clear of the head and neck on the way, and scratches or rubs there', (rig) => {
+    const { traits } = rig
+    const rest = createBodyPerformer({ traits, seed: 5 }).restChannels()
+    const keys = new BodyReach(traits, rest)
+    const skeleton = new BodySkeleton(traits)
+    const collision = new BodyCollision(traits, rest)
+    const arm = traits.arms.right
+    const length = Math.hypot(arm.upperArm.x, arm.upperArm.y, arm.upperArm.z) + Math.hypot(arm.forearm.x, arm.forearm.y, arm.forearm.z)
+    const tip = (channels: Float32Array, side: 'left' | 'right') => {
+      skeleton.update(channels)
+      const hand = skeleton.arm(side, channels).hand
+      return { x: hand[9] - arm.handLength * hand[1], y: hand[10] - arm.handLength * hand[4], z: hand[11] - arm.handLength * hand[7] }
+    }
+    const keyTip = (side: 'left' | 'right', form: 'nape-scratch' | 'head-rub') => {
+      const pose = Float64Array.from(rest.subarray(ARM_START[side], ARM_START[side] + 26))
+      expect(keys.armForm(side, form, pose), `${rig.name} ${side} ${form}`).toBe(true)
+      const channels = rest.slice()
+      channels.set(pose, ARM_START[side])
+      return tip(channels, side)
+    }
+    // Each key puts the fingertips behind the head on the arm's own side (her right is -x): the nape at the head bone's
+    // height, the back of the head above it.
+    for (const side of ['left', 'right'] as const) {
+      const sigma = side === 'left' ? 1 : -1
+      const nape = keyTip(side, 'nape-scratch')
+      const back = keyTip(side, 'head-rub')
+      for (const at of [nape, back]) {
+        expect((traits.head.z - at.z) / length, `${rig.name} ${side}`).toBeGreaterThan(0.1)
+        expect(sigma * (at.x - traits.head.x), `${rig.name} ${side}`).toBeGreaterThan(0)
+      }
+      expect(Math.abs(nape.y - traits.head.y) / length).toBeLessThan(0.03)
+      expect((back.y - nape.y) / length).toBeGreaterThan(0.1)
+    }
+    // Each act takes the hand there and plays its motion: the fingers curl on the nape, the forearm turns on the back
+    // of the head. All the way there and home, no palm sample from the wrist to the knuckles comes inside the body.
+    const motions = { 'nape-scratch': ['Index0', 'Little0'], 'head-rub': ['Pron'] } as const
+    for (const { act } of behaviours.filter(entry => entry.act.kind in motions)) {
+      const kind = act.kind as keyof typeof motions
+      const side = act.side > 0 ? 'right' : 'left'
+      const label = `${rig.name} ${side} ${kind}`
+      const target = keyTip(side, kind)
+      const seconds = START + act.duration + 1
+      const still = run(traits, quietInput, seconds).channels
+      const acted = run(traits, playing(act), seconds).channels
+      const [from, until] = [act.phases[0], act.phases[0] + act.phases[1]]
+      const playingTicks = acted.flatMap((_, i) => {
+        const age = (i + 1) * BODY_TICK - START
+        return age >= from && age < until ? [i] : []
+      })
+      expect(Math.min(...playingTicks.map((i) => {
+        const at = tip(acted[i], side)
+        return Math.hypot(at.x - target.x, at.y - target.y, at.z - target.z) / length
+      })), label).toBeLessThan(0.05)
+      // The fingertips touch the head through the motion, within 0.03 A of its surface at their nearest.
+      expect(Math.min(...playingTicks.map((i) => {
+        collision.prepare(acted[i])
+        const at = tip(acted[i], side)
+        return collision.distance(at.x, at.y, at.z) / length
+      })), `${label} touch`).toBeLessThan(0.03)
+      /** How deep, arm lengths, a palm sample from the wrist to the knuckles goes inside the body at worst. */
+      const palmInside = (frames: Float32Array[]) => {
+        let inside = 0
+        for (const channels of frames) {
+          collision.prepare(channels)
+          skeleton.update(channels)
+          const { hand } = skeleton.arm(side, channels)
+          for (let k = 0; k <= 2; k++) {
+            const along = arm.handLength * k / 4
+            inside = Math.max(inside, -collision.distance(hand[9] - along * hand[1], hand[10] - along * hand[4], hand[11] - along * hand[7]))
+          }
+        }
+        return inside / length
+      }
+      expect(palmInside(acted), `${label} palm inside the body`).toBeLessThanOrEqual(0)
+      // Let go just after the hand arrives or halfway through the motion, standing live, while a free or a held look
+      // 30 degrees to either side takes the gaze from the act's claim, the hand still comes off the head clear of it.
+      for (const at of [0.1, act.phases[1] / 2]) {
+        for (const look of ['free', 'sustained'] as const) {
+          for (const yaw of [-30, 30]) {
+            const releaseAt = START + from + at
+            const script = (t: number): BodyPerformanceInput => {
+              const input = idleInput(t)
+              if (t < START)
+                return input
+              if (t < releaseAt)
+                return { ...input, idle: act, gaze: { ...input.gaze, idleAct: true } }
+              return { ...input, idle: { ...act, release: 0.4 }, gaze: { ...input.gaze, yaw: yaw * DEG, kind: look, saccadeSeq: 1 } }
+            }
+            expect(palmInside(run(traits, script, releaseAt + 3).channels), `${label} let go ${at.toFixed(2)} s into the motion, ${look} look ${yaw}`).toBeLessThanOrEqual(0)
+          }
+        }
+      }
+      // A reaction's short glance taken with the let-go still moves the eyes while the head waits for the hand: the gaze
+      // line reaches it within its 0.5 s and the rendered eyes turn most of their 20 degrees toward it, and the hand comes
+      // off clear.
+      {
+        const releaseAt = START + from + 0.1
+        const performer = createBodyPerformer({ traits, seed: 5, layers: createPerformanceLayers({ traits, seed: 5 }) })
+        const frames: Float32Array[] = []
+        let reached = 0
+        let eyes = 0
+        for (let tick = 0; tick * BODY_TICK < releaseAt + 3; tick++) {
+          const t = tick * BODY_TICK
+          const input = idleInput(t)
+          const glancing = t >= releaseAt && t < releaseAt + 0.5
+          const frame = performer.step(t < START
+            ? input
+            : t < releaseAt
+              ? { ...input, idle: act, gaze: { ...input.gaze, idleAct: true } }
+              : { ...input, idle: { ...act, release: 0.4 }, gaze: { ...input.gaze, yaw: glancing ? -30 * DEG : 0, saccadeSeq: glancing ? 1 : 2 } })
+          frames.push(frame.channels.slice())
+          if (glancing) {
+            reached = Math.min(reached, frame.gaze.yaw / DEG)
+            eyes = Math.min(eyes, frame.eyes.yaw / DEG)
+          }
+        }
+        expect(reached, `${label} glance`).toBeLessThan(-25)
+        expect(eyes, `${label} glance eyes`).toBeLessThan(-15)
+        expect(palmInside(frames), `${label} glance palm inside the body`).toBeLessThanOrEqual(0)
+      }
+      for (const name of motions[kind]) {
+        const channel = c(`${side}${name}`)
+        const values = playingTicks.map(i => (acted[i][channel] - still[i][channel]) / DEG)
+        const mean = values.reduce((total, value) => total + value, 0) / values.length
+        expect(swings(values.map(value => value - mean), 2), `${label} ${name}`).toBeGreaterThanOrEqual(2)
+      }
+    }
+  }, 30_000)
+
   it('holds her head straight ahead through a face act while her free gaze looks away (self-touch)', () => {
     const act = entry('cheek-scratch')
     const glance = act.glances[0]
@@ -863,10 +998,10 @@ describe('the scripted acts (idle variance plan 3.1)', () => {
     expect(Math.max(...acted.map((tick, i) => Math.max(...BODY_CHANNELS.map((_, channel) => Math.abs(tick[channel] - still[i][channel])))))).toBe(0)
   })
 
-  it('plays no tap or drum on a hand that lacks finger bones, whose joints those acts play in (self-touch)', () => {
+  it('plays no tap, drum or nape scratch on a hand that lacks finger bones, whose joints those acts play in (self-touch)', () => {
     const partial = { ...chisaTraits, arms: { left: { ...chisaTraits.arms.left, fingers: 'partial' }, right: { ...chisaTraits.arms.right, fingers: 'partial' } } } as const
     const { selfTouch } = createBodyPerformer({ traits: partial, seed: 5 }).step(quietInput(0)).capabilities
-    expect(selfTouch).toEqual({ 'eye-rub': true, 'cheek-scratch': true, 'lip-tap': false, 'thigh-drum': false })
+    expect(selfTouch).toEqual({ 'eye-rub': true, 'cheek-scratch': true, 'lip-tap': false, 'thigh-drum': false, 'nape-scratch': false, 'head-rub': true })
   })
 
   it('gives a group a clip owns up, as every act does', () => {
