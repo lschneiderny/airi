@@ -7,6 +7,7 @@ import { nextTick } from 'vue'
 
 import { getSpeechBusContext, voiceGetTurns, voiceInterrupt, voiceRequestSnapshot, voiceRequestTurns, voiceSnapshotChanged, voiceTurnsChanged } from '../services/speech/bus'
 import { useSpeechOutputControlStore } from './speech-output-control'
+import { useVoiceRoomStore } from './voice-room'
 
 const cleanups: (() => void)[] = []
 
@@ -177,6 +178,40 @@ describe('speech output control', () => {
       crashed.resolve()
       // Lock requests are granted in order, so this one runs after the store saw the host end.
       await navigator.locks.request(lock, () => {})
+      await vi.advanceTimersByTimeAsync(10_000)
+      await failed
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('fails a request sent after the host ended without reporting, once no host returns, when the store starts after the crash', async () => {
+    const context = getSpeechBusContext()
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    cleanups.push(() => disposePinia(pinia))
+    // The window's voice room already follows the host, as the situation store starts it before speech output control.
+    const room = useVoiceRoomStore()
+    const lock = `speech-output-test-host:${crypto.randomUUID()}`
+    const held = Promise.withResolvers<void>()
+    const crashed = Promise.withResolvers<void>()
+    void navigator.locks.request(lock, () => {
+      held.resolve()
+      return crashed.promise
+    })
+    await held.promise
+    context.emit(voiceSnapshotChanged, { connected: true, hostId: 'host-1', lock, drafts: [] })
+    await vi.waitFor(() => expect(room.host.id).toBe('host-1'))
+    crashed.resolve()
+    // Lock requests are granted in order, so this one runs after the room saw the host end.
+    await navigator.locks.request(lock, () => {})
+    expect(room.hostConnected).toBe(false)
+
+    vi.useFakeTimers()
+    try {
+      const sender = useSpeechOutputControlStore()
+      const failed = expect(sender.requestStopSpeaking({ reason: 'manual-chat', sessionId: 'alice' })).rejects.toThrow()
       await vi.advanceTimersByTimeAsync(10_000)
       await failed
     }

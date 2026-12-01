@@ -701,6 +701,14 @@ The part of the character mind that decides when she speaks unasked. It runs ins
 **Not to be confused with:** the urge gate's and the reaction policy's pure rules in `packages/stage-shared/src/situation`, which the voice policy calls; and the situation store, which ticks the policy and runs its lines.
 **Avoid:** "voice", "TTS policy", "speech policy".
 
+### Voice room
+
+What one window knows of the voice host: the responses it speaks, whether the user speaks into its microphone or speech-to-text still finishes their input, and whether the host is connected. Each window keeps one, with one subscription to the speech bus and one watch of the Web Lock that the host holds while connected. A host whose window crashes sends nothing more, so the room learns that it ended when its lock is released, and drops what it reported. A new host connection replaces the previous one and clears nothing.
+
+**Code:** `packages/stage-ui/src/stores/voice-room.ts` `useVoiceRoomStore`, `VoiceRoomHost`; host side `packages/stage-ui/src/stores/voice.ts` `connectOutput`.
+**Not to be confused with:** the voice host itself, the window whose `useVoiceStore` connected its output; and the voice controls (`useVoiceControlsStore`), which send input and message commands to the host.
+**Avoid:** "voice bus", "voice mirror".
+
 ### Widget reaction
 
 A spoken reaction that a plugin or widget asks for with a [Spark Notify](#spark-notify). It reaches the character mind as a `voice-request` stimulus, served only by the leader. The [voice policy](#voice-policy) holds it until she and the user are quiet, then yields a `speak` with a `widget` line, which runs as an unprompted turn on the `base.prompt.unprompted-widget` instruction; the model may decline with `<|SILENT|>`. A request that does not start within `WIDGET_START_WAIT_MS` is dropped, and a line not spoken by the caller's deadline is cancelled. The caller always gets a `ChatUnpromptedResult`, and the widget gets the spoken text or its fallback.
