@@ -1,15 +1,16 @@
 import { GOAL_MIN_DWELL_MS } from '@proj-airi/motion-driver-humanoid/director'
 import { WALK_URGENCY } from '@proj-airi/motion-driver-humanoid/types'
+import { IDLE_SCRIPTED_KINDS } from '@proj-airi/motion-driver-natural/idle-scripts'
 import { PERFORMANCE_EMOTIONS } from '@proj-airi/stage-shared/expression-performance'
 import { LAYER_FADE_SECONDS } from '@proj-airi/stage-ui-mmd/composables/mmd/layer-fade'
 import { describe, expect, it } from 'vitest'
 
 import { idleDriveDetail, QA_DRIVE_CUED, QA_IDLE_DRIVE } from './idle-drive'
-import { IDLE_ACT_CUES, IDLE_SELF_TOUCH_CUES, motion3dScenarios, scriptBeats } from './scenarios'
+import { IDLE_ACT_CUES, IDLE_SCRIPTED_CUES, IDLE_SELF_TOUCH_CUES, motion3dScenarios, scriptBeats } from './scenarios'
 
 describe('motion3d scenario timelines', () => {
   // Default seed-1 counts; gaze count varies with seeded hold/return durations.
-  const counts = { 'idle': 1, 'idle-drive': 1, 'music': 1, 'music-beat': 1, 'gaze-shift': 18, 'speak': 11, 'speak-phrases': 5, 'gesture-under-clip': 9, 'emotions': 13, 'walk': 6, 'walk-mood-arc': 13, 'touch': 10, 'sleepy-no-clip': 4, 'emotion-bands': 22, 'touch-sides': 9, 'emotion-compose': 12, 'idle-acts': 14, 'idle-self-touch': 6 } as const
+  const counts = { 'idle': 1, 'idle-drive': 1, 'music': 1, 'music-beat': 1, 'gaze-shift': 18, 'speak': 11, 'speak-phrases': 5, 'gesture-under-clip': 9, 'emotions': 13, 'walk': 6, 'walk-mood-arc': 13, 'touch': 10, 'sleepy-no-clip': 4, 'emotion-bands': 22, 'touch-sides': 9, 'emotion-compose': 12, 'idle-acts': 14, 'idle-self-touch': 6, 'idle-scripted': 12 } as const
   it.each(motion3dScenarios)('replays $id for equal seeds and varies for another seed', (scenario) => {
     const first = scenario.timeline(1, scenario.seconds)
     expect(scenario.timeline(1, scenario.seconds)).toEqual(first)
@@ -102,8 +103,21 @@ describe('motion3d scenario timelines', () => {
     IDLE_SELF_TOUCH_CUES.slice(1).forEach(([at], k) => expect(at - IDLE_SELF_TOUCH_CUES[k][0]).toBeGreaterThan(4.4 + 0.4))
   })
 
+  it('asks for every scripted act in turn, each after the last has ended, and ends before the idle time that settles her in', () => {
+    const scenario = motion3dScenarios.find(scenario => scenario.id === 'idle-scripted')
+    if (!scenario)
+      throw new Error('Missing idle-scripted scenario')
+    expect(scenario.warmupSeconds + (scenario.maxSeconds ?? 0)).toBeLessThan(120)
+    const plays = scenario.timeline(1, scenario.seconds).flatMap(cue => cue.kind === 'idle-play' ? [cue.act] : [])
+    expect(plays).toEqual(IDLE_SCRIPTED_CUES.map(([, act]) => act))
+    expect(new Set(plays)).toEqual(new Set(IDLE_SCRIPTED_KINDS))
+    // The longest scripted draw is an outfit look's 4.8 s; an act let go fades 0.4 s.
+    IDLE_SCRIPTED_CUES.slice(1).forEach(([at], k) => expect(at - IDLE_SCRIPTED_CUES[k][0]).toBeGreaterThan(4.8 + 0.4))
+    expect(IDLE_SCRIPTED_CUES.at(-1)![0] + 4.8 + 0.4).toBeLessThan(scenario.seconds)
+  })
+
   it('sets an idle drive only in the scenarios that judge the idle scheduler, and replays idle\'s timeline in idle-drive, music, and music-beat', () => {
-    expect(motion3dScenarios.filter(scenario => scenario.idleDrive).map(scenario => [scenario.id, scenario.idleDrive?.name])).toEqual([['idle-drive', 'qa-neutral-day'], ['music', 'qa-neutral-day'], ['music-beat', 'qa-neutral-day'], ['sleepy-no-clip', 'qa-neutral-day-away'], ['idle-acts', 'qa-cued-acts'], ['idle-self-touch', 'qa-cued-acts']])
+    expect(motion3dScenarios.filter(scenario => scenario.idleDrive).map(scenario => [scenario.id, scenario.idleDrive?.name])).toEqual([['idle-drive', 'qa-neutral-day'], ['music', 'qa-neutral-day'], ['music-beat', 'qa-neutral-day'], ['sleepy-no-clip', 'qa-neutral-day-away'], ['idle-acts', 'qa-cued-acts'], ['idle-self-touch', 'qa-cued-acts'], ['idle-scripted', 'qa-cued-acts']])
     const timeline = (id: string) => motion3dScenarios.find(scenario => scenario.id === id)?.timeline(3, 600)
     expect(timeline('idle-drive')).toEqual(timeline('idle'))
     expect(timeline('music')).toEqual(timeline('idle'))

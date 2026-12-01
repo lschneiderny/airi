@@ -141,6 +141,11 @@ and after a change; it does not replace `idle-drive`, which judges the scheduler
 for now a hand inspect at 2, 9, 16 and 23 s (`IDLE_SELF_TOUCH_CUES`), so the seed draws both of its hands, curled and
 flat. It uses `qa-cued-acts`, defaults to 30 s, also its cap, and grows as later slices add their acts.
 
+`idle-scripted` (idle class, version 1) does the same for the acts the performer plays from phase tables (the idle
+variance plan's families C, F and H: side bend, neck stretch, shake out, look up, outfit look, shoulder look, fly
+follow and head shake): each once from 2 s, 6.5 s apart, and the neck stretch and the shake out a second time so a seed
+can draw both of their variants (`IDLE_SCRIPTED_CUES`). It uses `qa-cued-acts` and defaults to 68 s, also its cap.
+
 `music` (CM5 of the character mind roadmap, idle class, version 1) is the `idle`
 timeline with the QA idle drive `qa-neutral-day`. The scenario also sets `music`, so the runner sends its
 character mind `{ kind: 'music', playing: true }` before the first frame and
@@ -879,7 +884,7 @@ load and gaze integration tests use `AIRI_QA_MMD_MODEL` when set.
 
 `--model`, `--scenario` and `--out` are required. Scenarios are `idle`,
 `idle-drive`, `music`, `music-beat`, `gaze-shift`, `speak`, `speak-phrases`, `gesture-under-clip`, `emotions`, `walk`,
-`walk-mood-arc`, `touch`, `sleepy-no-clip`, `emotion-bands`, `touch-sides`, `emotion-compose`, `idle-acts` and `idle-self-touch`. Seed defaults to 1;
+`walk-mood-arc`, `touch`, `sleepy-no-clip`, `emotion-bands`, `touch-sides`, `emotion-compose`, `idle-acts`, `idle-self-touch` and `idle-scripted`. Seed defaults to 1;
 duration and warm-up default to the scenario's values (10 s warm-up).
 Scored duration is capped at 120 s, except for `walk-mood-arc` (150 s), `emotion-bands` (200 s), `touch-sides` and `emotion-compose` (50 s each) and the idle-class `idle`, `idle-drive`, `music`, `music-beat` and
 `sleepy-no-clip` scenarios, which accept up to 600 s (owner decision O1, goal 4: a ten-minute idle). A
