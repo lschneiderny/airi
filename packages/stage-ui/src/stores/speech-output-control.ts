@@ -6,7 +6,7 @@ import { clamp } from 'es-toolkit'
 import { defineStore } from 'pinia'
 import { computed, onScopeDispose, shallowRef } from 'vue'
 
-import { getSpeechBusContext, voiceGetTurns, voiceInterrupt, voiceRequestTurns, voiceSnapshotChanged, voiceTurnsChanged, watchVoiceHostEnd } from '../services/speech/bus'
+import { getSpeechBusContext, voiceGetTurns, voiceInterrupt, voiceRequestSnapshot, voiceRequestTurns, voiceSnapshotChanged, voiceTurnsChanged, watchVoiceHostEnd } from '../services/speech/bus'
 
 export type SpeechOutputStopReason = 'manual-chat' | 'manual-all'
 export type SpeechOutputStopRequest = { reason: 'manual-chat', sessionId: string } | { reason: 'manual-all' }
@@ -97,7 +97,10 @@ export const useSpeechOutputControlStore = defineStore('speech-output-control', 
     host.connected = false
     hostReturnTimeout ??= setTimeout(() => connection.abort('Speech host disconnected'), HOST_RETURN_WAIT_MS)
   }
+  // The host answers with its turns and its snapshot, so a window that opens after the host connected still learns its
+  // lock and sees the host end.
   context.emit(voiceRequestTurns, undefined)
+  context.emit(voiceRequestSnapshot, undefined)
   onScopeDispose(() => {
     stop()
     stopConnection()

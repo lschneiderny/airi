@@ -5,7 +5,7 @@ import { createPinia, disposePinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
-import { getSpeechBusContext, voiceGetTurns, voiceInterrupt, voiceSnapshotChanged, voiceTurnsChanged } from '../services/speech/bus'
+import { getSpeechBusContext, voiceGetTurns, voiceInterrupt, voiceRequestSnapshot, voiceRequestTurns, voiceSnapshotChanged, voiceTurnsChanged } from '../services/speech/bus'
 import { useSpeechOutputControlStore } from './speech-output-control'
 
 const cleanups: (() => void)[] = []
@@ -201,6 +201,31 @@ describe('speech output control', () => {
     await vi.waitFor(() => expect(sender.activeTurns).toEqual([{ sessionId: 'alice', turnId: 'reply-a' }]))
 
     // The host's renderer crashes mid-speech: no turns change arrives, only the lock is released.
+    crashed.resolve()
+    // Lock requests are granted in order, so this one runs after the store saw the host end.
+    await navigator.locks.request(lock, () => {})
+    expect(sender.activeTurns).toEqual([])
+  })
+
+  it('learns the lock of a host that connected before the store, so its turns clear once that host ends', async () => {
+    const context = getSpeechBusContext()
+    const lock = `speech-output-test-host:${crypto.randomUUID()}`
+    const held = Promise.withResolvers<void>()
+    const crashed = Promise.withResolvers<void>()
+    void navigator.locks.request(lock, () => {
+      held.resolve()
+      return crashed.promise
+    })
+    await held.promise
+    // The host connected and spoke before this window opened. It reports its lock only in a snapshot.
+    cleanups.push(
+      context.on(voiceRequestTurns, () => context.emit(voiceTurnsChanged, [{ sessionId: 'alice', turnId: 'reply-a' }])),
+      context.on(voiceRequestSnapshot, () => context.emit(voiceSnapshotChanged, { connected: true, hostId: 'host-1', lock, drafts: [] })),
+    )
+    const sender = createStore()
+    await vi.waitFor(() => expect(sender.activeTurns).toEqual([{ sessionId: 'alice', turnId: 'reply-a' }]))
+
+    // The host's renderer crashes mid-speech: no snapshot and no turns change arrives, only the lock is released.
     crashed.resolve()
     // Lock requests are granted in order, so this one runs after the store saw the host end.
     await navigator.locks.request(lock, () => {})
