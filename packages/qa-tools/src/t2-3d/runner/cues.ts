@@ -19,6 +19,11 @@ import { defaultExpressionPerformanceSettings } from '@proj-airi/stage-shared/ex
  */
 const HAND = { radius: Math.PI / 180, hz: 1 }
 
+/** Label prefix of the marker an `energy` cue records, followed by the level: `energy:0.05`. */
+export const ENERGY_MARKER = 'energy:'
+/** Label prefix of the marker a `mood` cue records, followed by `valence,arousal,tension`: `mood:0.8,0.8,0.15`. */
+export const MOOD_MARKER = 'mood:'
+
 /** The runner's synthetic clip; the driver only says when it claims and releases the arm. */
 export interface Motion3dClipControl {
   claim: () => void
@@ -139,11 +144,11 @@ export class Motion3dCueDriver {
         return
       case 'energy':
         this.energy = cue.level
-        this.event({ t, kind: 'marker', label: `energy:${cue.level}` })
+        this.event({ t, kind: 'marker', label: `${ENERGY_MARKER}${cue.level}` })
         return
       case 'mood':
         this.bodyMood = cue.mood
-        this.event({ t, kind: 'marker', label: `mood:${cue.mood.valence},${cue.mood.arousal},${cue.mood.tension}` })
+        this.event({ t, kind: 'marker', label: `${MOOD_MARKER}${cue.mood.valence},${cue.mood.arousal},${cue.mood.tension}` })
         return
       case 'chat': {
         this.chat = cue.target ? { target: { ...cue.target }, typing: false } : null

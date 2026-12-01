@@ -1,5 +1,4 @@
 import type { MindStage } from '@proj-airi/character-mind'
-import type { GaitStyle } from '@proj-airi/motion-driver-humanoid/locomotion'
 import type { MotionTraceSource, MotionTraceV1 } from '@proj-airi/motion-driver-humanoid/motion-trace'
 import type { NaturalChatInput } from '@proj-airi/motion-driver-natural/natural-motion'
 import type { MMDBodyPoints } from '@proj-airi/stage-ui-mmd/composables/mmd/body/attention'
@@ -7,7 +6,7 @@ import type { LayerFade } from '@proj-airi/stage-ui-mmd/composables/mmd/layer-fa
 import type { SkinnedMesh } from 'three'
 
 import type { RunGitState } from '../../evidence/run'
-import type { Motion3dScenario } from '../scenarios'
+import type { Motion3dRunRecipe } from './recipe'
 
 import process from 'node:process'
 
@@ -18,7 +17,6 @@ import { setImmediate } from 'node:timers/promises'
 
 import { CharacterMind, idleOrderOf, MindHost } from '@proj-airi/character-mind'
 import { NO_BODY_REFRACTORY, NO_WORLD_BODY_INPUT } from '@proj-airi/motion-driver-humanoid/director'
-import { GAIT_STYLE_KEYS, NEUTRAL_GAIT_STYLE } from '@proj-airi/motion-driver-humanoid/locomotion'
 import { LOCOMOTION_MODE_CODES, MOTION_TRACE_KIND, MOTION_TRACE_VERSION } from '@proj-airi/motion-driver-humanoid/motion-trace'
 import { deriveSeed } from '@proj-airi/motion-driver-natural/random'
 import { idleKindsOutOfReach, MMDBody } from '@proj-airi/stage-ui-mmd/composables/mmd/body'
@@ -42,6 +40,7 @@ import { Motion3dCueDriver } from './cues'
 import { loadHeadlessMMD } from './loader'
 import { Motion3dLookTarget } from './look-target'
 import { Motion3dMeasurement } from './measurement'
+import { runRecipeDetail } from './recipe'
 
 const motion3dStep = 1 / 60
 /** The layer of the run's seed that seeds the mind. */
@@ -83,39 +82,9 @@ export function createRunnerMind(options: Pick<Motion3dRunOptions, 'seed' | 'sce
   }
 }
 
-const recordedMoodSchema = v.strictObject({ valence: v.number(), arousal: v.number(), tension: v.number() })
-const recordedWalkStyleSchema = v.record(v.picklist(GAIT_STYLE_KEYS), v.number())
-
-/** The walk style, mood, energy and pep overrides a run recorded in its trace source detail, so a replay can reproduce it. */
-export function recordedOverrides(detail: MotionTraceSource['detail']): Pick<Motion3dRunOptions, 'walkStyle' | 'mood' | 'energy' | 'pep'> {
-  return {
-    walkStyle: typeof detail.walkStyle === 'string' ? { ...NEUTRAL_GAIT_STYLE, ...v.parse(recordedWalkStyleSchema, JSON.parse(detail.walkStyle)) } : null,
-    mood: typeof detail.mood === 'string' ? v.parse(recordedMoodSchema, JSON.parse(detail.mood)) : null,
-    energy: typeof detail.energy === 'number' ? detail.energy : null,
-    pep: typeof detail.pep === 'number' ? detail.pep : 0,
-  }
-}
-
-export interface Motion3dRunOptions {
+/** A run recipe, with the model it loads and the checkout it runs at. */
+export interface Motion3dRunOptions extends Motion3dRunRecipe {
   readonly model: string
-  readonly scenario: Motion3dScenario
-  readonly seed: number
-  readonly seconds: number
-  readonly warmupSeconds: number
-  /**
-   * `off` sets no idle drive, so Natural's idle scheduler stays inert (the acts-off pair of `lab:motion3d report idle-acts`), and
-   * is recorded in the trace source as `acts: 'off'`; `on` records nothing, so existing traces stay byte-identical. On a
-   * scenario without an idle drive the switch changes nothing but that record.
-   */
-  readonly acts: 'on' | 'off'
-  /** A walk style the body walks with instead of its own; recorded in the trace source when set. */
-  readonly walkStyle?: GaitStyle | null
-  /** A mood the body reads instead of Natural's until a scenario's first `mood` cue; recorded in the trace source when set. */
-  readonly mood?: { readonly valence: number, readonly arousal: number, readonly tension: number } | null
-  /** The user energy until the scenario's first `energy` cue; recorded in the trace source when set. */
-  readonly energy?: number | null
-  /** The character's pep for the whole run, 0 by default; recorded in the trace source only above 0. */
-  readonly pep?: number
   readonly git: RunGitState
   readonly signal: AbortSignal
   /** Called after each pipeline step with the frame index and the posed mesh; read-only (`lab:motion3d frames` re-runs). */
@@ -312,12 +281,7 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
       rigidBodies: mmd.pmx.rigidBodies.length,
       joints: mmd.pmx.joints.length,
       ikChains: mmd.pmx.bones.filter(bone => bone.ik).length,
-      ...options.acts === 'off' ? { acts: 'off' } : {},
-      ...options.walkStyle ? { walkStyle: JSON.stringify(options.walkStyle) } : {},
-      ...options.mood ? { mood: JSON.stringify(options.mood) } : {},
-      ...options.energy !== undefined && options.energy !== null ? { energy: options.energy } : {},
-      // Pep 0 records nothing, so `--pep 0` and no option give byte-identical traces.
-      ...options.pep ? { pep: options.pep } : {},
+      ...runRecipeDetail(options),
       ...idleDrive ? idleDriveDetail(idleDrive) : {},
       ...options.scenario.music ? { music: true } : {},
       ...options.scenario.beats ? { beats: JSON.stringify(options.scenario.beats) } : {},

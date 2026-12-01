@@ -8,7 +8,8 @@ import { errorMessageFrom } from '@moeru/std'
 
 import { createRun, readGitStateFromRepo } from '../../evidence/run'
 import { analyseClearanceModel, MMDClearanceRecorder } from '../clearance/mmd'
-import { Motion3dUsageError, parseRunArguments } from '../runner/arguments'
+import { parseRunArguments } from '../runner/arguments'
+import { Motion3dUsageError } from '../runner/recipe'
 import { runMotion3dScenario } from '../runner/run'
 
 /** Owns preflight and the standard QA evidence lifecycle. */
