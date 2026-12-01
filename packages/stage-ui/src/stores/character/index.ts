@@ -2,9 +2,6 @@ import { nanoid } from 'nanoid'
 import { defineStore, storeToRefs } from 'pinia'
 import { computed, ref } from 'vue'
 
-import { useLlmmarkerParser } from '../../composables/llm-marker-parser'
-import { SpeechClient as Speech } from '../../services/speech/speech-client'
-import { useChatSessionStore } from '../chat/session-store'
 import { useAiriCardStore } from '../modules'
 
 export * from './avatar-touch'
@@ -27,29 +24,6 @@ export const useCharacterStore = defineStore('character', () => {
   const name = computed(() => activeCard.value?.name ?? '')
 
   const reactions = ref<CharacterSparkNotifyReaction[]>([])
-  const sessions = useChatSessionStore()
-
-  async function emitTextOutput(text: string) {
-    const speech = new Speech({ sessionId: sessions.activeSessionId, turnId: nanoid() }, 'read-aloud')
-
-    const parser = useLlmmarkerParser({
-      onLiteral: async (literal) => {
-        if (literal)
-          await speech.write(literal)
-      },
-      onSpecial: async (special) => {
-        if (special)
-          await speech.special(special)
-      },
-    })
-
-    await parser.consume(text)
-    await parser.end()
-
-    await speech.end()
-    void speech.finish().catch(error => console.error('Speech output failed', error))
-  }
-
   function recordSparkNotifyReaction(sparkEventId: string, message: string, options?: { metadata?: Record<string, unknown> }) {
     const newReaction = {
       id: nanoid(),
@@ -77,7 +51,5 @@ export const useCharacterStore = defineStore('character', () => {
 
     recordSparkNotifyReaction,
     clearReactions,
-
-    emitTextOutput,
   }
 })
