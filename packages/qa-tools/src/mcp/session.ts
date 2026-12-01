@@ -10,19 +10,15 @@ import type { TeardownReport } from '../t3/teardown'
 import process from 'node:process'
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
-import { dirname, extname } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { extname } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 import { sendMessage } from '../app/send'
 import { matchExpectations } from '../app/summary'
-import { listLiveProcesses } from '../env/processes'
-import { createRun } from '../evidence/run'
 import { loadScript, ReplayScript } from '../llm/script'
-import { ReplayServer } from '../llm/server'
-import { AppSessionCore, buildSeedEntries, refuseIfWorktreeBusy } from '../session/app-session'
+import { AppSessionCore } from '../session/app-session'
 import { scanMainLog } from '../smoke/triage'
-import { importRig, zipRig } from '../t3/import-rig'
 import { failOnExit } from '../t3/launch'
 import { captureStagePng } from '../t3/screenshot'
 
@@ -50,7 +46,7 @@ interface Live {
   app: LaunchedApp
   stage: CdpClient
   bridge: MotionQaBridgeClient
-  server: ReplayServer
+  /** The replay script the session's LLM answers from; `send` appends a turn's reply to it. */
   script: ReplayScript
   /** The QA display session this session started, stopped again on `stop`. */
   display?: string
@@ -112,33 +108,20 @@ export class AppSession {
 
   private async launch(options: StartOptions): Promise<Record<string, unknown>> {
     const { env: baseEnv, display } = this.displayEnv()
-    let parts: Pick<Live, 'run' | 'core' | 'server'> | undefined
+    let core: AppSessionCore<CdpClient> | undefined
     try {
-      // On Linux the process table is read only inside a QA display session, so the check runs after the display
-      // exists and with that session's environment.
-      await refuseIfWorktreeBusy(this.repoRoot, () => listLiveProcesses(undefined, undefined, baseEnv))
       const script = options.script ? await loadScript({ script: options.script }, this.repoRoot) : new ReplayScript([], 'airi_send replies')
-      const run = createRun({ tool: 'mcp', label: 'session', repoRoot: this.repoRoot })
-      const profileDir = run.profileDir
-      mkdirSync(profileDir, { recursive: true })
-      const server = new ReplayServer({ script, log: run.path('requests.jsonl') })
-      const baseURL = await server.listen()
-      const core = AppSessionCore.create({ repoRoot: this.repoRoot, profileDir, processEnv: baseEnv })
-      parts = { run, core, server }
+      // On Linux the process table is read only inside a QA display session, so the busy check runs after the display
+      // exists and with that session's environment.
+      core = await AppSessionCore.open({ repoRoot: this.repoRoot, run: { tool: 'mcp', label: 'session' }, replay: { script }, processEnv: baseEnv })
+      const { run } = core
       const { app, stage, bridge } = await core.start({
         stageHost: options.stageHost ?? 'window',
-        launch: { logFile: run.path('app.log'), baseEnv },
-        onLaunched: launched => run.recordProcess({ rootPid: launched.root.pid, created: launched.root.created, commandLine: launched.root.commandLine }),
+        launch: { baseEnv },
         collectPageErrors: true,
-        beforeOnboarding: async ({ stage }) => {
-          await stage.evaluate(`(() => {
-            for (const [key, value] of Object.entries(${JSON.stringify(buildSeedEntries(baseURL))}))
-              localStorage.setItem(key, value)
-          })()`)
-        },
         bridge: { step: 'the bridge', timeoutMs: 300_000 },
       })
-      this.live = { run, core, app, stage, bridge, server, script, display, shots: 0 }
+      this.live = { run, core, app, stage, bridge, script, display, shots: 0 }
       let imported: unknown = null
       if (options.model)
         imported = await this.importModel(options.model, options.kind)
@@ -146,8 +129,8 @@ export class AppSession {
     }
     catch (error) {
       // A partial start still owns processes and the display; release them before reporting the error.
-      if (!this.live && parts)
-        await this.teardown({ ...parts, display }).catch(() => {})
+      if (!this.live && core)
+        await this.teardown({ core, display }).catch(() => {})
       else if (!this.live && display)
         this.displayDown(display)
       throw error
@@ -156,13 +139,7 @@ export class AppSession {
 
   async importModel(model: string, kind?: ModelKind): Promise<unknown> {
     const live = this.require()
-    let input = model
-    if (statSync(model).isDirectory() || ['.pmx', '.pmd'].includes(extname(model).toLowerCase())) {
-      input = live.run.path('model.zip')
-      rmSync(input, { force: true })
-      await zipRig(statSync(model).isDirectory() ? model : dirname(model), input)
-    }
-    return await failOnExit(live.app, 'model import', importRig(live.stage, live.bridge, input, 600_000, modelKindOf(model, kind)))
+    return await live.core.importModel(model, modelKindOf(model, kind))
   }
 
   async state(): Promise<unknown> {
@@ -272,14 +249,14 @@ export class AppSession {
     return await this.teardown(live)
   }
 
-  private async teardown(parts: Pick<Live, 'run' | 'core' | 'server' | 'display'>): Promise<TeardownReport> {
-    const { run } = parts
+  /** Tears the app down; a replay server that did not close is not a failed stop. */
+  private async teardown(parts: Pick<Live, 'core' | 'display'>): Promise<TeardownReport> {
+    const { run } = parts.core
     let teardown: TeardownReport
     try {
-      teardown = await parts.core.teardown({ extraPaths: [run.path('model.zip')] })
+      teardown = await parts.core.teardown()
     }
     finally {
-      await parts.server.close().catch(() => {})
       if (parts.display)
         this.displayDown(parts.display)
     }
