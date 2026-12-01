@@ -83,7 +83,9 @@ export const useSpeechOutputControlStore = defineStore('speech-output-control', 
       watchVoiceHostEnd(body.lock, AbortSignal.any([lifetime.signal, current.replaced.signal]), () => {
         if (host !== current || !current.connected)
           return
-        // The host's window crashed or was killed, so it answers nothing it still holds and sends no snapshot.
+        // The host's window crashed or was killed, so it answers nothing it still holds and sends no snapshot. Its turns
+        // stopped with it, and it sends no turns change either.
+        activeTurns.value = []
         current.ended.abort('Speech host ended')
         hostDisconnected()
       })
