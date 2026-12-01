@@ -16,7 +16,8 @@ import { diffTraces } from '@proj-airi/qa-tools/t2-3d/diff'
 import { DEG } from '@proj-airi/qa-tools/t2-3d/metrics/math'
 import { MotionTraceRefusal, parseTrace, readTrace } from '@proj-airi/qa-tools/t2-3d/read-trace'
 import { loadHeadlessMMD } from '@proj-airi/qa-tools/t2-3d/runner/loader'
-import { recordedOverrides, runMotion3dScenario } from '@proj-airi/qa-tools/t2-3d/runner/run'
+import { recordedKnobs } from '@proj-airi/qa-tools/t2-3d/runner/recipe'
+import { runMotion3dScenario } from '@proj-airi/qa-tools/t2-3d/runner/run'
 import { motion3dScenarios } from '@proj-airi/qa-tools/t2-3d/scenarios'
 import { Quaternion } from 'three'
 
@@ -199,8 +200,7 @@ export async function rerunRun(context: Motion3dCliContext, model: string, summa
     seed: summary.scenario.seed,
     seconds: summary.scenario.seconds,
     warmupSeconds: summary.scenario.warmupSeconds,
-    acts: stored.trace.source.detail.acts === 'off' ? 'off' : 'on',
-    ...recordedOverrides(stored.trace.source.detail),
+    ...recordedKnobs(stored.trace.source.detail),
     git: readGitStateFromRepo(context.repoRoot),
     signal: context.signal,
     onFrame: (frame, mesh) => {

@@ -921,6 +921,10 @@ detail when set, and each leaves the trace byte-identical when absent. They exis
 `--pep <0-1>` hands Natural that [pep](../../docs/ai/context/glossary.md#pep) for the whole run, where the app hands it
 the active card's; it defaults to 0, the calm Natural. A pep above 0 is recorded in the trace source detail as `pep`,
 so `frames` and `clip` re-run it; 0 records nothing, so `--pep 0` and no option give byte-identical traces.
+These flags, with `--scenario`, `--seed`, `--seconds` and `--warmup`, are the run recipe (`src/t2-3d/runner/recipe.ts`,
+exported as `@proj-airi/qa-tools/t2-3d/runner/recipe`). It owns how each one is parsed, recorded in the trace source
+detail, read back from a stored run, and labelled; a new knob goes there, and the runner, `lab:motion3d frames`, `clip`
+and the reports pick it up. The `lab:motion3d matrix` still builds its own run arguments.
 An existing output directory is refused with exit 2.
 Measured on 2026-11-12 on both rigs and every scenario (two timings each), a run uses one core ((user + sys) / wall 1.01 to 1.10) and peaks at about 0.95 GB (first rig, 0.5 to 0.6 GB on the second) plus about 0.3 GB for its pnpm and tsx launchers. Each run creates:
 
