@@ -143,7 +143,7 @@ it('pre-empts the gait for a full clip and issues the walk goal again after it f
       slots: {},
       idleMotionName: '',
       isRegistered: () => true,
-      world: { ...NO_WORLD_BODY_INPUT, ground: { minX: -20, maxX: 20 }, legLength: 1, rootX: mesh.position.x, homeX: 0, locomotionMode: body.locomotionFrame?.mode ?? 'idle', debugGoal: debugGoal ? { seq: 1, x: 8, urgency: WALK_URGENCY } : null },
+      world: { ...NO_WORLD_BODY_INPUT, ground: { minX: -20, maxX: 20 }, legLength: 1, rootX: mesh.position.x, homeX: 0, ...body.directorWorld, debugGoal: debugGoal ? { seq: 1, x: 8, urgency: WALK_URGENCY } : null },
       interaction: { away: false, attend: { untilMs: null, touchSeq: 0, chatSeq: 0, chatOpenSeq: 0 }, actionRequest: wantRequest ? request : null, actionFeedback: feedback, refractory: NO_BODY_REFRACTORY, dragging: false },
     })
     const action = director.intent?.action
@@ -151,8 +151,7 @@ it('pre-empts the gait for a full clip and issues the walk goal again after it f
       playedSeq = action.seq
       manager.playLayer(action.clipId, { seq: action.seq, layer: action.layer, loop: action.loop, kind: 'action' })
     }
-    const locomotion = director.intent?.locomotion
-    body.setLocomotionGoal(locomotion && locomotion.goalX !== null ? { goalX: locomotion.goalX, urgency: locomotion.urgency, arriveFacing: locomotion.arriveFacing, reason: locomotion.reason } : null)
+    body.setLocomotionGoal(director.intent?.locomotion ?? null)
     setInput({ layerClip: manager.snapshot().layer?.name ?? null, fullLayerPlaying: action?.phase === 'playing' && action.layer === 'full' })
     manager.update(1 / 60)
   }

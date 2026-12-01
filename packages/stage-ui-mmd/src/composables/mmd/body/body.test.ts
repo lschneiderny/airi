@@ -3,12 +3,14 @@ import type { ClipMaskGroup } from '@proj-airi/motion-driver-humanoid/clip-mask'
 import type { LayerEvent } from '../animation-manager'
 import type { MMDBodyEvent, MMDBodyInput } from './index'
 
+import { NO_BODY_REFRACTORY, NO_WORLD_BODY_INPUT } from '@proj-airi/motion-driver-humanoid/director'
 import { STROLL_URGENCY, WALK_URGENCY } from '@proj-airi/motion-driver-humanoid/types'
 import { AnimationClip, Euler, Quaternion, QuaternionKeyframeTrack, Vector3, VectorKeyframeTrack } from 'three'
 import { describe, expect, it } from 'vitest'
 
 import { createMMDAnimationManager } from '../animation-manager'
 import { mmdClipMaskBones } from '../rig/clip-mask'
+import { MMDStanceDirector } from '../stance'
 import { bodyFixture, cursorAt } from './fixture'
 import { idleKindsOutOfReach, MMDBody } from './index'
 
@@ -706,5 +708,61 @@ describe('idleKindsOutOfReach', () => {
     expect(idleKindsOutOfReach({ ...able, selfTouch: { ...selfTouch, 'eye-rub': false, 'thigh-drum': false } })).toEqual(['eye-rub', 'thigh-drum'])
     expect(idleKindsOutOfReach({ ...able, clasp: false, hairTouch: false })).toEqual(['clasp-hands', 'hair-touch'])
     expect(idleKindsOutOfReach({ ...able, hands: { ...hands, 'thumb-twiddle': false } })).toEqual(['thumb-twiddle'])
+  })
+})
+
+describe('the body\'s half of the director\'s world', () => {
+  it('walks her to a director goal, and holds goals and the gait while a clip keys a leg IK bone', () => {
+    const { pipeline, body, mixer, mesh, rig, setInput } = bodyFixture()
+    setInput({ rootMotion: true })
+    const director = new MMDStanceDirector()
+    const legLength = rig.legLength ?? 1
+    let nowMs = 1_000_000
+    let debugGoal: { seq: number, x: number, urgency: number } | null = null
+    // As both hosts step: the director reads the host's world and the body's half of it, then hands its intent on.
+    const frame = () => {
+      nowMs += 1000 / 60
+      director.update({
+        nowMs,
+        performance: { mode: 'idle' },
+        slots: {},
+        idleMotionName: '',
+        isRegistered: () => false,
+        idle: { settled: false, asleep: false },
+        interaction: { away: false, attend: { untilMs: null, touchSeq: 0, chatSeq: 0, chatOpenSeq: 0 }, actionRequest: null, actionFeedback: null, refractory: NO_BODY_REFRACTORY, dragging: false },
+        world: { ...NO_WORLD_BODY_INPUT, ground: { minX: -40 * legLength, maxX: 40 * legLength }, legLength, rootX: mesh.position.x, ...body.directorWorld, debugGoal },
+      })
+      body.setLocomotionGoal(director.intent?.locomotion ?? null)
+      pipeline.step(1 / 60)
+    }
+
+    // A goal already there on the director's first frame predates it, so the first frame has none.
+    frame()
+    debugGoal = { seq: 1, x: 2 * legLength, urgency: WALK_URGENCY }
+    let walked = false
+    for (let i = 0; i < 1200 && (!walked || director.intent?.locomotion.goalX !== null); i++) {
+      frame()
+      walked ||= body.directorWorld.locomotionMode === 'walking'
+    }
+    expect(walked).toBe(true)
+    expect(mesh.position.x).toBeGreaterThan(legLength)
+    expect(director.intent?.locomotion.goalX).toBeNull()
+
+    const step = new AnimationClip('step', 4, [new VectorKeyframeTrack('.bones[左足ＩＫ].position', [0, 4], [0, 0, 0, 0, 0.5, 0])])
+    pipeline.registerClip(step.name, step)
+    body.registerClip(step.name, step)
+    pipeline.enqueue(() => mixer.clipAction(step).play())
+    for (let i = 0; i < 5; i++)
+      frame()
+    expect(body.directorWorld.clipOwnsRoot).toBe(true)
+    const x = mesh.position.x
+    debugGoal = { seq: 2, x: -2 * legLength, urgency: WALK_URGENCY }
+    for (let i = 0; i < 60; i++) {
+      frame()
+      expect(director.intent?.locomotion.goalX).toBeNull()
+      expect(director.diagnostics.pendingGoal).not.toBeNull()
+      expect(body.diagnostics.locomotion).toMatchObject({ mode: 'idle', enabled: false })
+      expect(mesh.position.x).toBe(x)
+    }
   })
 })

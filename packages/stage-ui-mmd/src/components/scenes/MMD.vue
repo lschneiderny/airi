@@ -790,10 +790,7 @@ function renderLoop(now = performance.now()) {
       })
     }
     // Sent every frame: the body drops a goal set while a clip owns the root, so the intent is the only source of truth.
-    const locomotion = stance.intent?.locomotion
-    body?.setLocomotionGoal(locomotion && locomotion.goalX !== null
-      ? { goalX: locomotion.goalX, urgency: locomotion.urgency, arriveFacing: locomotion.arriveFacing, reason: locomotion.reason, step: locomotion.step }
-      : null)
+    body?.setLocomotionGoal(stance.intent?.locomotion ?? null)
   }
   layerClip = animation?.snapshot().layer?.name ?? null
   animation?.update(delta)
@@ -890,15 +887,12 @@ function directorWorld(world: MMDStageWorld, modelKey: string): MMDStanceWorld {
       : null
   const chatX = edges ? chatStandX({ minX: edges[0], maxX: edges[1] }, stageRootX, world.homeX, halfWidth, legLength, onRow?.chat?.ground ?? world.ground) : null
   chatStandSpotX = chatX === null ? null : chatX + Math.sign(world.homeX - chatX) * legLength
-  const owned = body?.ownership()
   return {
     ground: world.ground,
     reach: onRow?.reach,
     rootX: stageRootX,
-    restX: body?.locomotionFrame?.restX ?? null,
     homeX: world.homeX,
-    locomotionMode: body?.locomotionFrame?.mode ?? 'idle',
-    clipOwnsRoot: !!owned && (owned.root > 0 || owned.leftLegIk > 0 || owned.rightLegIk > 0),
+    ...body?.directorWorld ?? { restX: null, locomotionMode: 'idle', clipOwnsRoot: false },
     speaking: props.nowSpeaking || props.performance.mode === 'talking',
     roamMode: roamMode.value,
     chatX,
