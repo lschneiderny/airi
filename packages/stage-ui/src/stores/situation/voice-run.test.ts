@@ -61,6 +61,19 @@ describe('voiceRunLink', () => {
     expect(mind.kinds()).toEqual(['voice-tick', 'voice-tick', 'user-turn'])
   })
 
+  it('drops the reports held before "Delete all data"', () => {
+    const link = new VoiceRunLink()
+    link.start(null)
+    link.report({ kind: 'user-turn' })
+    link.report(spoken('a'))
+
+    link.forget()
+    const mind = connectMind(link)
+    link.tick(false, viewOf(link))
+
+    expect(mind.kinds()).toEqual(['voice-tick'])
+  })
+
   it('ticks no mind while the run is stopped, and keeps the newest connection when an older one disconnects', () => {
     const link = new VoiceRunLink()
     const old = connectMind(link)

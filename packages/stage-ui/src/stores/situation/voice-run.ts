@@ -58,10 +58,11 @@ export class VoiceRunLink {
     this.#memory = null
   }
 
-  /** "Delete all data": a new run without the user's slice. */
+  /** "Delete all data": a new run without the user's slice, and the reports held from before it are gone. */
   forget() {
     this.#run = { id: this.#run.id + 1, user: null }
     this.#memory = null
+    this.#held = []
   }
 
   /** Drops the held reports, at demotion. */
