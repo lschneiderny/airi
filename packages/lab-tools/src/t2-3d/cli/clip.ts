@@ -18,7 +18,7 @@ import { errorMessageFrom } from '@moeru/std'
 import { MOTION_TRACE_CHANNELS } from '@proj-airi/motion-driver-humanoid/motion-trace'
 import { MotionTraceRefusal, readTrace } from '@proj-airi/qa-tools/t2-3d/read-trace'
 import { loadHeadlessMMD } from '@proj-airi/qa-tools/t2-3d/runner/loader'
-import { recordedKnobs } from '@proj-airi/qa-tools/t2-3d/runner/recipe'
+import { Motion3dUsageError, recordedKnobs, runRecipeLabels } from '@proj-airi/qa-tools/t2-3d/runner/recipe'
 
 import * as v from 'valibot'
 
@@ -229,7 +229,7 @@ export async function clipMotion3d(args: readonly string[], context: Motion3dCli
           `${label[r]} ${source.gitSha?.slice(0, 9) ?? '?'}${source.dirty ? '+dirty' : ''}`,
           `${source.scenario.id} seed ${source.scenario.seed ?? '-'}`,
           `t ${frameTime.toFixed(2)} s  f ${frame}${t > frameTime + 1 / options.hz ? ' (ended)' : ''}`,
-          ...heldLines(run.input.trace.events, recordedKnobs(source.detail), frameTime),
+          ...heldLines(run.input.trace.events, runRecipeLabels(recordedKnobs(source.detail)), frameTime),
           ...activeEvents(run.input.trace.events, frameTime, eventLabel).slice(0, 2),
         ]
       }
@@ -302,7 +302,7 @@ export async function clipMotion3d(args: readonly string[], context: Motion3dCli
   catch (error) {
     if (context.signal.aborted)
       return 130
-    if (!(error instanceof ClipRefusal) && !(error instanceof FramePoseRefusal) && !(error instanceof MotionTraceRefusal))
+    if (!(error instanceof ClipRefusal) && !(error instanceof FramePoseRefusal) && !(error instanceof MotionTraceRefusal) && !(error instanceof Motion3dUsageError))
       throw error
     console.error(`lab:motion3d clip: ${errorMessageFrom(error) ?? 'refused'}${error instanceof ClipRefusal ? `\n${usage}` : ''}`)
     return 2

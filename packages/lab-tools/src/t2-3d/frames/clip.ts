@@ -1,9 +1,10 @@
-import type { GaitStyle } from '@proj-airi/motion-driver-humanoid/locomotion'
 import type { MotionTraceEvent } from '@proj-airi/motion-driver-humanoid/motion-trace'
+import type { RunRecipeLabel } from '@proj-airi/qa-tools/t2-3d/runner/recipe'
 
 import { delimiter, extname, join } from 'node:path'
 
-import { GAIT_STYLE_KEYS, NEUTRAL_GAIT_STYLE } from '@proj-airi/motion-driver-humanoid/locomotion'
+import { ENERGY_MARKER, MOOD_MARKER } from '@proj-airi/qa-tools/t2-3d/runner/cues'
+import { RUN_RECIPE_DETAIL_KEYS } from '@proj-airi/qa-tools/t2-3d/runner/recipe'
 
 import { drawText, GLYPH_HEIGHT, GLYPH_WIDTH } from './font'
 
@@ -36,39 +37,26 @@ export function clipTimes(from: number, to: number, hz: number): number[] {
   return Array.from({ length: Math.floor((to - from) * hz + 1e-6) + 1 }, (_, i) => from + i / hz)
 }
 
-/** The walk style, mood, energy and pep a run's trace source records it held from the start. */
-export interface HeldInputs {
-  readonly walkStyle?: GaitStyle | null
-  readonly mood?: { readonly valence: number, readonly arousal: number, readonly tension: number } | null
-  readonly energy?: number | null
-  /** The character's pep for the whole run; 0 names nothing. */
-  readonly pep?: number
-}
-
 /**
- * Header lines naming what a run held at `t`: its recorded mood and energy, replaced by the scenario's `mood:` and
- * `energy:` cues up to `t`, a pep above 0, and the walk style's values that differ from the neutral walk. The clip wraps a
- * long style line.
+ * Header lines naming what a run held at `t`: the labels of the knobs its recipe set (`runRecipeLabels`), in recipe
+ * order, with the recorded mood and energy replaced by the scenario's latest `mood:` and `energy:` cue markers up to
+ * `t`. The clip wraps a long style line.
  */
-export function heldLines(events: readonly MotionTraceEvent[], held: HeldInputs, t: number): string[] {
-  let mood = held.mood ? `${held.mood.valence},${held.mood.arousal},${held.mood.tension}` : null
-  let energy = held.energy != null ? String(held.energy) : null
+export function heldLines(events: readonly MotionTraceEvent[], labels: readonly RunRecipeLabel[], t: number): string[] {
+  const cued: Partial<Record<RunRecipeLabel['key'], string>> = {}
   for (const event of events) {
     if (event.t > t + 1e-9 || event.kind !== 'marker')
       continue
-    if (event.label.startsWith('mood:'))
-      mood = event.label.slice('mood:'.length)
-    else if (event.label.startsWith('energy:'))
-      energy = event.label.slice('energy:'.length)
+    if (event.label.startsWith(MOOD_MARKER))
+      cued.mood = `mood ${event.label.slice(MOOD_MARKER.length)}`
+    else if (event.label.startsWith(ENERGY_MARKER))
+      cued.energy = `energy ${event.label.slice(ENERGY_MARKER.length)}`
   }
-  const style = held.walkStyle
-  const styled = style ? GAIT_STYLE_KEYS.filter(key => style[key] !== NEUTRAL_GAIT_STYLE[key]) : []
-  return [
-    ...mood ? [`mood ${mood}`] : [],
-    ...energy ? [`energy ${energy}`] : [],
-    ...held.pep ? [`pep ${held.pep}`] : [],
-    ...style ? [`style ${styled.join(', ') || 'neutral'}`] : [],
-  ]
+  // The header has not named the acts switch so far.
+  return RUN_RECIPE_DETAIL_KEYS.filter(key => key !== 'acts').flatMap((key) => {
+    const text = cued[key] ?? labels.find(label => label.key === key)?.text
+    return text === undefined ? [] : [text]
+  })
 }
 
 /** Events in the last `holdSeconds` before `t`, newest first, so a marker stays on screen long enough to read. */

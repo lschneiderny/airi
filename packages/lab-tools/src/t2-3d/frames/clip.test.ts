@@ -2,6 +2,7 @@ import type { GaitStyle } from '@proj-airi/motion-driver-humanoid/locomotion'
 import type { MotionTraceEvent } from '@proj-airi/motion-driver-humanoid/motion-trace'
 
 import { GAIT_STYLE_KEYS, NEUTRAL_GAIT_STYLE } from '@proj-airi/motion-driver-humanoid/locomotion'
+import { runRecipeLabels } from '@proj-airi/qa-tools/t2-3d/runner/recipe'
 import { describe, expect, it } from 'vitest'
 
 import { activeEvents, clipCodec, clipTimes, composeClipFrame, findOnPath, heldLines, wrapHeader } from './clip'
@@ -24,20 +25,20 @@ describe('clip', () => {
 
   it('names the mood a run holds at each time, from its overrides and then its mood cues', () => {
     const events = [{ t: 5, kind: 'marker' as const, label: 'mood:0.8,0.8,0.15' }, { t: 9, kind: 'marker' as const, label: 'energy:0.05' }]
-    const held = { mood: { valence: 0, arousal: 0, tension: 0.15 }, energy: null, walkStyle: { ...NEUTRAL_GAIT_STYLE, stride: 1.2 } }
-    expect(heldLines(events, held, 4)).toEqual(['mood 0,0,0.15', 'style stride'])
-    expect(heldLines(events, held, 10)).toEqual(['mood 0.8,0.8,0.15', 'energy 0.05', 'style stride'])
-    expect(heldLines(events, {}, 4)).toEqual([])
+    const held = runRecipeLabels({ acts: 'on', mood: { valence: 0, arousal: 0, tension: 0.15 }, energy: null, walkStyle: { ...NEUTRAL_GAIT_STYLE, stride: 1.2 } })
+    expect(heldLines(events, held, 4)).toEqual(['style stride', 'mood 0,0,0.15'])
+    expect(heldLines(events, held, 10)).toEqual(['style stride', 'mood 0.8,0.8,0.15', 'energy 0.05'])
+    expect(heldLines(events, [], 4)).toEqual([])
   })
 
   it('names a pep above 0 and leaves the calm default unnamed', () => {
-    expect(heldLines([], { pep: 1 }, 0)).toEqual(['pep 1'])
-    expect(heldLines([], { pep: 0 }, 0)).toEqual([])
+    expect(heldLines([], runRecipeLabels({ acts: 'on', pep: 1 }), 0)).toEqual(['pep 1'])
+    expect(heldLines([], runRecipeLabels({ acts: 'on', pep: 0 }), 0)).toEqual([])
   })
 
   it('sizes the header to every held input and caption, wrapped to a one-view panel', () => {
     const style = GAIT_STYLE_KEYS.reduce<GaitStyle>((held, key) => ({ ...held, [key]: held[key] + 0.1 }), NEUTRAL_GAIT_STYLE)
-    const held = { mood: { valence: 0.8, arousal: 0.8, tension: 0.15 }, energy: 0.05, walkStyle: style }
+    const held = runRecipeLabels({ acts: 'on', mood: { valence: 0.8, arousal: 0.8, tension: 0.15 }, energy: 0.05, walkStyle: style })
     const header = ['RUN 0123abcde', 'walk seed 1', 't 1.00 s  f 60', ...heldLines([], held, 0), '1.00 heel-strike left', '0.90 mood:0.8,0.8,0.15']
     // The clip's 270-pixel panel holds 22 header columns.
     const lines = wrapHeader(header, 270, 1)

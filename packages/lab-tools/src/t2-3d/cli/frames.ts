@@ -16,9 +16,8 @@ import { diffTraces } from '@proj-airi/qa-tools/t2-3d/diff'
 import { DEG } from '@proj-airi/qa-tools/t2-3d/metrics/math'
 import { MotionTraceRefusal, parseTrace, readTrace } from '@proj-airi/qa-tools/t2-3d/read-trace'
 import { loadHeadlessMMD } from '@proj-airi/qa-tools/t2-3d/runner/loader'
-import { recordedKnobs } from '@proj-airi/qa-tools/t2-3d/runner/recipe'
+import { Motion3dUsageError, readRunRecipe } from '@proj-airi/qa-tools/t2-3d/runner/recipe'
 import { runMotion3dScenario } from '@proj-airi/qa-tools/t2-3d/runner/run'
-import { motion3dScenarios } from '@proj-airi/qa-tools/t2-3d/scenarios'
 import { Quaternion } from 'three'
 
 import * as v from 'valibot'
@@ -176,7 +175,7 @@ export async function framesMotion3d(args: readonly string[], context: Motion3dC
   catch (error) {
     if (context.signal.aborted)
       return 130
-    if (!(error instanceof FramesUsageError) && !(error instanceof FramePoseRefusal) && !(error instanceof MotionTraceRefusal))
+    if (!(error instanceof FramesUsageError) && !(error instanceof FramePoseRefusal) && !(error instanceof MotionTraceRefusal) && !(error instanceof Motion3dUsageError))
       throw error
     console.error(`lab:motion3d frames: ${errorMessageFrom(error) ?? 'refused'}\n${error instanceof FramesUsageError ? usage : ''}`)
     return 2
@@ -184,23 +183,18 @@ export async function framesMotion3d(args: readonly string[], context: Motion3dC
 }
 
 /**
- * Re-runs the stored run's scenario, seed, length, warm-up, acts switch and walk style, mood and energy overrides through the product body at this checkout, keeps every
- * bone's local transform on the drawn frames, and refuses unless the re-run's trace reproduces the stored one and the
- * trace-posed bones match the re-run's own bones on those frames.
+ * Re-runs the stored run's recipe (`readRunRecipe`: its summary's scenario, seed, length and warm-up, and every knob its
+ * trace source recorded) through the product body at this checkout, keeps every bone's local transform on the drawn
+ * frames, and refuses unless the re-run's trace reproduces the stored one and the trace-posed bones match the re-run's
+ * own bones on those frames.
  */
 export async function rerunRun(context: Motion3dCliContext, model: string, summary: FramesSummary, frames: ReadonlySet<number>, stored: DecodedMotionTrace, rig: FrameRig) {
-  const scenario = motion3dScenarios.find(s => s.id === summary.scenario.id)
-  if (!scenario)
-    throw new FramesUsageError(`unknown scenario ${summary.scenario.id}`)
+  const recipe = readRunRecipe(stored.trace.source, summary.scenario)
   const locals = new Map<number, LocalPose[]>()
   const worlds = new Map<number, Quat[]>()
   const result = await runMotion3dScenario({
+    ...recipe,
     model,
-    scenario,
-    seed: summary.scenario.seed,
-    seconds: summary.scenario.seconds,
-    warmupSeconds: summary.scenario.warmupSeconds,
-    ...recordedKnobs(stored.trace.source.detail),
     git: readGitStateFromRepo(context.repoRoot),
     signal: context.signal,
     onFrame: (frame, mesh) => {
