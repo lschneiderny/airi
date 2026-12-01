@@ -58,7 +58,7 @@ describe('the rest layer', () => {
     const before = run(resting('rest', 2, 30, quietInput), 10)
     const stance = Math.sign(before[at(9)].support)
     // Natural draws the act's side; resting, the act takes her weight to the other leg whichever side it drew.
-    const act: BodyIdleAct = { seq: 1, kind: 'shift-stance', duration: 1.5, release: null, side: stance > 0 ? 1 : -1, period: 2, count: 1, variant: 0, keys: [], glances: [] }
+    const act: BodyIdleAct = { seq: 1, kind: 'shift-stance', start: 10, duration: 1.5, release: null, side: stance > 0 ? 1 : -1, period: 2, count: 1, variant: 0, keys: [], glances: [], phases: [] }
     const script = (t: number) => {
       const input = resting('rest', 2, 30, quietInput)(t)
       return t >= 10 ? { ...input, idle: act } : input

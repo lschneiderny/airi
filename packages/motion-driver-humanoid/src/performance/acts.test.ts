@@ -1,8 +1,10 @@
-import type { BodyFootStep, BodyIdleAct, BodyIdleKind, BodyPerformanceInput, BodyRigTraits } from './contracts'
+import type { BodyChannel as BodyChannelName } from './channels'
+import type { BodyFootStep, BodyIdleAct, BodyIdleKind, BodyPerformanceInput, BodyRigTraits, BodyScriptedKind } from './contracts'
 
 import { describe, expect, it } from 'vitest'
 
 import { createRandomStream } from '../random'
+import { ACT_SCRIPTS } from './act-scripts'
 import { replant } from './acts'
 import { armResponse } from './arms'
 import { ARM_START, BODY_CHANNELS, BODY_TICK, channelIndex, DEG } from './channels'
@@ -16,7 +18,12 @@ const START = 1
 const rigs = [{ name: 'chisa', traits: chisaTraits }, { name: 'ellen', traits: ellenTraits }] as const
 
 function record(kind: BodyIdleKind, duration: number, extra: Partial<BodyIdleAct> = {}): BodyIdleAct {
-  return { seq: 1, kind, duration, release: null, side: 1, period: 2, count: 2, variant: 0, keys: [], glances: [], ...extra }
+  return { seq: 1, kind, start: START, duration, release: null, side: 1, period: 2, count: 2, variant: 0, keys: [], glances: [], phases: [], ...extra }
+}
+
+/** A scripted act as Natural resolves it: its variant, its phase lengths and its glances. */
+function scripted(kind: BodyScriptedKind, variant: 0 | 1, phases: number[], glances: BodyIdleAct['glances'] = []): BodyIdleAct {
+  return record(kind, phases.reduce((sum, seconds) => sum + seconds, 0), { variant, phases, glances })
 }
 
 /** The behaviours as Natural starts them, each with the timing and parameters its layer draws. */
@@ -42,6 +49,18 @@ const behaviours: readonly { readonly act: BodyIdleAct, readonly releaseAt?: num
   { act: record('arm-swing', 3, { count: 2 }) },
   { act: record('hand-inspect', 3.6, { variant: 0, glances: [{ at: 0.5, x: -0.15, y: -0.5, hold: 2 }] }) },
   { act: record('hand-inspect', 3.6, { variant: 1, glances: [{ at: 0.5, x: -0.15, y: -0.5, hold: 2 }] }) },
+  { act: scripted('side-bend', 0, [1.2, 1.4, 1.2]) },
+  // Natural's shortest side bend, on her left arm: the arm comes down past the body in 1 s.
+  { act: { ...scripted('side-bend', 0, [1, 1, 1]), side: -1 } },
+  { act: scripted('neck-stretch', 0, [0.9, 1.5, 0.9]) },
+  { act: scripted('neck-stretch', 1, [0.8, 0.8, 0.8, 0.4, 0.9]) },
+  { act: scripted('shake-out', 0, [0.35, 1.4, 0.45]) },
+  { act: scripted('shake-out', 1, [0.45, 1.7, 0.45]) },
+  { act: scripted('look-up', 0, [0.7, 1.7, 0.8], [{ at: 0, x: -0.15, y: 0.35, hold: 2.4 }]) },
+  { act: scripted('outfit-look', 0, [0.7, 1.5, 1.2, 0.7], [{ at: 0, x: 0, y: -0.45, hold: 3.4 }]) },
+  { act: scripted('shoulder-look', 0, [0.8, 1.4, 0.9], [{ at: 0, x: -1, y: 0.05, hold: 2.2 }]) },
+  { act: scripted('fly-follow', 0, [0.5, 0.45, 0.5, 0.4, 0.6], [{ at: 0, x: 0.4, y: 0.3, hold: 0.5 }, { at: 0.5, x: -0.2, y: 0.45, hold: 0.45 }, { at: 0.95, x: -0.5, y: 0.1, hold: 0.5 }, { at: 1.45, x: 0.1, y: 0.2, hold: 0.4 }]) },
+  { act: scripted('head-shake', 0, [1, 0.6, 0.6]) },
 ]
 
 /** One behaviour from `START`; a behaviour let go early carries Natural's release from `releaseAt`. */
@@ -118,7 +137,7 @@ describe('the act layer', () => {
   // 4e: an act's exit can start from any tick. Each arm behaviour is let go every 0.2 s, and every 0.05 s where a yawn
   // and a hair touch used to finish their reach and spring back.
   it.each(rigs)('lets every arm behaviour go from wherever it is on $name\'s body, eased, at any tick', (rig) => {
-    const arms = behaviours.filter(entry => ['stretch', 'yawn', 'clasp-hands', 'hair-touch', 'arm-swing', 'shoulder-roll', 'hand-inspect'].includes(entry.act.kind))
+    const arms = behaviours.filter(entry => ['stretch', 'yawn', 'clasp-hands', 'hair-touch', 'arm-swing', 'shoulder-roll', 'hand-inspect', 'side-bend', 'shake-out'].includes(entry.act.kind))
     for (const entry of arms) {
       const instants = Array.from({ length: Math.floor(entry.act.duration / 0.2) }, (_, k) => 0.1 + 0.2 * k)
       if (entry.act.kind === 'yawn')
@@ -579,5 +598,146 @@ describe('the sway on the beat', () => {
     const unbound = run(chisaTraits, swaying(() => null), START + 12)
     const late = run(chisaTraits, swaying(age => age < 1 ? null : closedForm(age) + 1), START + 12)
     expect(largest(late.channels, unbound.channels)).toBe(0)
+  })
+})
+
+describe('the scripted acts (idle variance plan 3.1)', () => {
+  const entries = behaviours.filter(entry => entry.act.phases.length > 0)
+  /** Each tick's channel offsets from a still run, degrees, and the gaze, with `idleAct` set while a glance runs. */
+  function perform(act: BodyIdleAct, claim = true) {
+    const seconds = START + act.duration + 1
+    const still = run(chisaTraits, quietInput, seconds).channels
+    const performer = createBodyPerformer({ traits: chisaTraits, seed: 5, layers: createPerformanceLayers({ traits: chisaTraits, seed: 5 }) })
+    const ticks: { age: number, deg: (channel: BodyChannelName) => number, yaw: number, pitch: number }[] = []
+    performer.step(quietInput(0))
+    for (let tick = 1; tick < seconds / BODY_TICK; tick++) {
+      const t = tick * BODY_TICK
+      const age = t - START
+      const input = playing(act)(t)
+      const looking = claim && act.glances.some(glance => age >= glance.at && age < glance.at + glance.hold)
+      const frame = performer.step({ ...input, gaze: { ...input.gaze, idleAct: looking } })
+      const channels = frame.channels.slice()
+      const rest = still[tick - 1]
+      ticks.push({ age, deg: channel => (channels[c(channel)] - rest[c(channel)]) / DEG, yaw: frame.gaze.yaw / DEG, pitch: frame.gaze.pitch / DEG })
+    }
+    return ticks
+  }
+  const entry = (kind: BodyScriptedKind, variant = 0) => entries.find(e => e.act.kind === kind && e.act.variant === variant)!.act
+  const sum = (deg: (channel: BodyChannelName) => number, ...names: BodyChannelName[]) => names.reduce((total, name) => total + deg(name), 0)
+  const extent = (values: number[]) => [Math.min(...values), Math.max(...values)] as const
+  /** Sign changes of a series that swings past `floor` degrees each way. */
+  const swings = (values: number[], floor: number) => values.reduce((count, value, i) => {
+    const last = values.slice(0, i).reverse().find(previous => Math.abs(previous) > floor)
+    return Math.abs(value) > floor && last !== undefined && Math.sign(last) !== Math.sign(value) ? count + 1 : count
+  }, 0)
+
+  it('has a script for every scripted kind, each ending at rest', () => {
+    for (const kind of Object.keys(ACT_SCRIPTS) as BodyScriptedKind[]) {
+      expect(entries.some(e => e.act.kind === kind), kind).toBe(true)
+      for (const script of ACT_SCRIPTS[kind])
+        expect(script.phases.at(-1)!.to, kind).toEqual({})
+    }
+  })
+
+  it('bends her trunk away from the arm she raises over her head (side bend)', () => {
+    const ticks = perform(entry('side-bend'))
+    const roll = extent(ticks.map(t => sum(t.deg, 'lowerRoll', 'midRoll', 'upperRoll')))
+    // Side +1 raises her right arm; a negative roll bends the top of her trunk toward her left.
+    expect(roll[0]).toBeLessThan(-7)
+    expect(Math.max(...ticks.map(t => t.deg('rightFlex')))).toBeGreaterThan(80)
+    expect(Math.max(...ticks.map(t => Math.abs(t.deg('leftFlex'))))).toBeLessThan(10)
+  })
+
+  it('tilts her head toward one shoulder, or rolls it from one shoulder through down to the other (neck stretch)', () => {
+    const tilt = perform(entry('neck-stretch', 0)).map(t => sum(t.deg, 'neckRoll', 'headRoll'))
+    expect(extent(tilt)[1]).toBeGreaterThan(12)
+    expect(extent(tilt)[0]).toBeGreaterThan(-1)
+    const mirrored = perform({ ...entry('neck-stretch', 0), side: -1 }).map(t => sum(t.deg, 'neckRoll', 'headRoll'))
+    expect(extent(mirrored)[0]).toBeLessThan(-12)
+    const roll = perform(entry('neck-stretch', 1))
+    const rolls = extent(roll.map(t => sum(t.deg, 'neckRoll', 'headRoll')))
+    expect(rolls[0]).toBeLessThan(-12)
+    expect(rolls[1]).toBeGreaterThan(12)
+    expect(Math.max(...roll.map(t => sum(t.deg, 'neckPitch', 'headPitch')))).toBeGreaterThan(10)
+  })
+
+  it('shakes her hands out at the wrists, or circles them (shake out)', () => {
+    const act = entry('shake-out', 0)
+    const shaking = perform(act).filter(t => t.age >= act.phases[0] && t.age < act.phases[0] + act.phases[1])
+    for (const side of ['left', 'right'] as const) {
+      expect(swings(shaking.map(t => t.deg(`${side}Wflex`)), 2), side).toBeGreaterThanOrEqual(4)
+    }
+    const circling = perform(entry('shake-out', 1))
+    for (const name of ['rightWflex', 'rightWdev', 'leftWflex', 'leftWdev'] as const) {
+      const [low, high] = extent(circling.map(t => t.deg(name)))
+      expect(high - low, name).toBeGreaterThan(10)
+    }
+  })
+
+  it('looks up, down at herself turning each way, or over her shoulder while the claim holds, and not without it', () => {
+    expect(Math.min(...perform(entry('look-up')).map(t => t.pitch))).toBeLessThan(-25)
+    const outfit = perform(entry('outfit-look'))
+    expect(Math.max(...outfit.map(t => t.pitch))).toBeGreaterThan(30)
+    const turn = extent(outfit.map(t => sum(t.deg, 'lowerYaw', 'midYaw', 'upperYaw')))
+    expect(turn[0]).toBeLessThan(-5)
+    expect(turn[1]).toBeGreaterThan(5)
+    const shoulder = perform(entry('shoulder-look'))
+    // Side +1 looks over her right shoulder: negative yaw is toward her right.
+    expect(Math.min(...shoulder.map(t => t.yaw))).toBeLessThan(-40)
+    expect(Math.min(...shoulder.map(t => sum(t.deg, 'lowerYaw', 'midYaw', 'upperYaw')))).toBeLessThan(-12)
+    expect(Math.max(...perform(entry('look-up'), false).map(t => Math.abs(t.pitch)))).toBeLessThan(2)
+  })
+
+  it('follows something only she sees from point to point (fly follow)', () => {
+    const act = entry('fly-follow')
+    const ticks = perform(act)
+    const at = (seconds: number) => ticks.reduce((best, t) => Math.abs(t.age - seconds) < Math.abs(best.age - seconds) ? t : best)
+    const landed = act.glances.map(glance => at(glance.at + glance.hold - 0.05).yaw)
+    expect(Math.max(...landed) - Math.min(...landed)).toBeGreaterThan(20)
+  })
+
+  it('shakes her head side to side, then lifts it (head shake)', () => {
+    const act = entry('head-shake')
+    const ticks = perform(act)
+    expect(swings(ticks.filter(t => t.age < act.phases[0]).map(t => sum(t.deg, 'neckYaw', 'headYaw')), 5)).toBeGreaterThanOrEqual(3)
+    expect(Math.min(...ticks.map(t => sum(t.deg, 'neckPitch', 'headPitch')))).toBeLessThan(-4)
+  })
+
+  it('gives a group a clip owns up, as every act does', () => {
+    const act = entry('side-bend')
+    const seconds = START + act.duration
+    const own = (input: BodyPerformanceInput): BodyPerformanceInput => ({ ...input, owned: { ...input.owned, rightArm: 1 } })
+    const still = run(chisaTraits, t => own(quietInput(t)), seconds).channels
+    const owned = run(chisaTraits, t => own(playing(act)(t)), seconds).channels
+    const flex = Math.max(...owned.map((tick, i) => Math.abs(tick[c('rightFlex')] - still[i][c('rightFlex')]) / DEG))
+    // The act writes nothing to the owned arm; under 1 deg is other layers answering its trunk bend (100 if not given up).
+    expect(flex).toBeLessThan(2)
+  })
+
+  it('keeps the look while Natural\'s claim outlasts the phase by its saccade', () => {
+    const act = entry('look-up')
+    const [glance] = act.glances
+    const performer = createBodyPerformer({ traits: chisaTraits, seed: 5, layers: createPerformanceLayers({ traits: chisaTraits, seed: 5 }) })
+    const end = glance.at + glance.hold
+    let pitch = 0
+    for (let tick = 0; tick < (START + end + 0.04) / BODY_TICK; tick++) {
+      const t = tick * BODY_TICK
+      const input = playing(act)(t)
+      const frame = performer.step({ ...input, gaze: { ...input.gaze, idleAct: t - START >= glance.at && t - START < end + 0.05 } })
+      pitch = frame.gaze.pitch / DEG
+    }
+    expect(pitch).toBeLessThan(-25)
+  })
+
+  it('plays from Natural\'s start, so an act it first sees a tick late ends when Natural ends it', () => {
+    const act = entry('neck-stretch', 0)
+    const lag = 2 * BODY_TICK
+    const onTime = perform(act)
+    const late = perform({ ...act, start: START - lag })
+    const deg = (t: (typeof onTime)[number]) => sum(t.deg, 'neckRoll', 'headRoll')
+    for (const age of [0.5, 1.5, act.duration - 0.3]) {
+      const index = Math.round(age / BODY_TICK) + Math.round(START / BODY_TICK) - 1
+      expect(deg(late[index]), `${age} s`).toBeCloseTo(deg(onTime[index + 2]), 3)
+    }
   })
 })

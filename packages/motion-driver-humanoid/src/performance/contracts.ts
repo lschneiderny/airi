@@ -147,7 +147,10 @@ export interface BodyGazeGoal {
 }
 
 /** Natural's idle behaviours, which the act layer gives a whole-body form. */
-export type BodyIdleKind = 'stretch' | 'yawn' | 'look-around' | 'check-in' | 'peer' | 'zone-out' | 'nod-off' | 'sway' | 'sleep' | 'about-to-speak' | 'let-go' | 'sigh' | 'shoulder-roll' | 'shift-stance' | 'clasp-hands' | 'hair-touch' | 'heel-rock' | 'arm-swing' | 'hand-inspect'
+export type BodyIdleKind = 'stretch' | 'yawn' | 'look-around' | 'check-in' | 'peer' | 'zone-out' | 'nod-off' | 'sway' | 'sleep' | 'about-to-speak' | 'let-go' | 'sigh' | 'shoulder-roll' | 'shift-stance' | 'clasp-hands' | 'hair-touch' | 'heel-rock' | 'arm-swing' | 'hand-inspect' | BodyScriptedKind
+
+/** The kinds the act layer plays from a phase table (`act-scripts.ts`) on Natural's timing record. */
+export type BodyScriptedKind = 'side-bend' | 'neck-stretch' | 'shake-out' | 'look-up' | 'outfit-look' | 'shoulder-look' | 'fly-follow' | 'head-shake'
 
 /**
  * The idle behaviour the one idle scheduler (Natural) started, as the adapter maps it. The act layer plays its own form
@@ -156,6 +159,12 @@ export type BodyIdleKind = 'stretch' | 'yawn' | 'look-around' | 'check-in' | 'pe
 export interface BodyIdleAct {
   readonly seq: number
   readonly kind: BodyIdleKind
+  /**
+   * Natural's start, seconds on the clock the performer shares with it (the host rewinds both together). A scripted
+   * kind plays from it, so its last phase and Natural's end report share one origin; the other kinds start at the tick
+   * that first sees them.
+   */
+  readonly start: number
   /** Planned seconds from start to end; Infinity for sleep and the about-to-speak hold. */
   readonly duration: number
   /** Seconds a behaviour let go before its planned end fades over; null while it runs and after it ran its course. */
@@ -165,12 +174,14 @@ export interface BodyIdleAct {
   readonly period: number
   /** Repeats a body act fits into its duration: shoulder-roll sides, heel rocks, arm swings. */
   readonly count: number
-  /** The act's variant: the clasp's place (0 in front, 1 behind the back), the hand inspect's hand (0 curled, 1 flat). */
+  /** The act's variant: the clasp's place (0 in front, 1 behind the back), the hand inspect's hand (0 curled, 1 flat), a scripted kind's table. */
   readonly variant: 0 | 1
   /** Nod-off droops: `t` seconds after the start, sinking for `x` seconds. */
   readonly keys: readonly { readonly t: number, readonly x: number, readonly y: number }[]
   /** Glances in Natural's eye space (x right of the viewer, y up), `at` seconds after the start, held `hold` seconds. */
   readonly glances: readonly { readonly at: number, readonly x: number, readonly y: number, readonly hold: number }[]
+  /** A scripted kind's phase lengths, seconds, in order; they add up to `duration`. Empty for the other kinds. */
+  readonly phases: readonly number[]
 }
 
 /** Mapped intent; no Natural types cross this boundary. All times are active seconds. */

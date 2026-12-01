@@ -964,6 +964,14 @@ devtools:
           heel-rock: Heel raise
           arm-swing: Arm swing
           hand-inspect: Hand inspect
+          side-bend: Side bend
+          neck-stretch: Neck stretch
+          shake-out: Shake out the hands
+          look-up: Look up
+          outfit-look: Look over her outfit
+          shoulder-look: Look over her shoulder
+          fly-follow: Follow a fly
+          head-shake: Shake her head awake
       director:
         title: Body director
         empty: No director is running. Load an MMD model in the main window.

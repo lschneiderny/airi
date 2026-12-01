@@ -52,6 +52,7 @@ export function bodyIdleAct(record: IdleBehaviourRecord): BodyIdleAct {
   return {
     seq: record.seq,
     kind: record.kind,
+    start: record.start,
     duration: record.end - record.start,
     release: early ? record.releaseSeconds : null,
     side: record.side,
@@ -60,6 +61,7 @@ export function bodyIdleAct(record: IdleBehaviourRecord): BodyIdleAct {
     variant: record.variant,
     keys: record.keys,
     glances: record.glances,
+    phases: record.phases,
   }
 }
 

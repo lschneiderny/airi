@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { advanceBeatClock, BEAT_TIMEOUT_SECONDS, initialBeatClock } from './beat-clock'
 import { NaturalGazeLayer } from './gaze'
 import { IdleBehaviourReports, idleEnergyOffset, NaturalIdleActivities } from './idle-activities'
+import { IDLE_SCRIPTED_KINDS, idleScriptPhaseCounts } from './idle-scripts'
 import { NaturalMotion } from './natural-motion'
 import { createRandomStream } from './random'
 
@@ -145,6 +146,41 @@ describe('idle activity layer', () => {
       expect(now()).toBeLessThan(record.end)
     }
     expect([...variants].sort()).toEqual([0, 1])
+  })
+
+  it.each(IDLE_SCRIPTED_KINDS)('resolves a %s once from the order\'s seed: its variant and phases, an end at their sum, and its glances inside the act', (kind) => {
+    const variants = new Set<number>()
+    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      const { idle, run, reports } = layer(7, { ...neutralDrive, body: true })
+      idle.order(act(kind, { seed }))
+      run(0.1)
+      const record = idle.record!
+      expect(record.kind).toBe(kind)
+      variants.add(record.variant)
+      expect(record.phases).toHaveLength(idleScriptPhaseCounts(kind)[record.variant])
+      expect(record.end - record.start).toBeCloseTo(record.phases.reduce((sum, seconds) => sum + seconds, 0), 9)
+      // Phase boundaries, seconds after the start: every glance starts on one and ends on one, inside the act.
+      const bounds = record.phases.reduce<number[]>((list, seconds) => [...list, list.at(-1)! + seconds], [0])
+      for (const glance of record.glances) {
+        expect(bounds.some(bound => Math.abs(bound - glance.at) < 1e-9)).toBe(true)
+        expect(bounds.some(bound => Math.abs(bound - glance.at - glance.hold) < 1e-9)).toBe(true)
+        expect(glance.at + glance.hold).toBeLessThan(record.end - record.start)
+      }
+      run(record.end + 0.1)
+      expect(reports.filter(report => report.kind === 'ended' && report.seq === record.seq)).toHaveLength(1)
+    }
+    expect(variants.size).toBe(idleScriptPhaseCounts(kind).length)
+  })
+
+  it('aims a scripted look toward the drawn side: her right shoulder is the viewer\'s left', () => {
+    for (const seed of [1, 2, 3, 4]) {
+      const { idle, run } = layer(7, { ...neutralDrive, body: true })
+      idle.order(act('shoulder-look', { seed }))
+      run(0.1)
+      const record = idle.record!
+      expect(record.glances).toHaveLength(1)
+      expect(Math.sign(record.glances[0].x)).toBe(-record.side)
+    }
   })
 
   it('marks an interrupted behaviour as released before its end, with its fade', () => {
