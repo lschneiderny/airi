@@ -1,4 +1,4 @@
-import type { RitualDay, SavedGateMemory, Thread } from '@proj-airi/stage-shared/situation'
+import type { SavedGateMemory, Thread } from '@proj-airi/stage-shared/situation'
 
 import { errorMessageFrom } from '@moeru/std'
 import { logicalDayKey, THREAD_CUE_MAX_CHARS, THREAD_SUMMARY_MAX_CHARS } from '@proj-airi/stage-shared/situation'
@@ -43,8 +43,6 @@ const innerStateEntries = {
   v: optional(literal(1), 1),
   /** Open threads of every chat session; the gate filters them by session. */
   threads: optional(array(ThreadSchema), () => []),
-  /** The ritual day the reason collector reads. */
-  rituals: optional(nullable(RitualDaySchema), null),
   /** The user's floor and ritual day; her pacing lives in the card's character-state record. */
   gate: optional(nullable(SavedGateMemorySchema), null),
   /** Per chat session, the newest message that thread extraction read, so the next extraction starts after it. */
@@ -60,7 +58,6 @@ const SavedInnerStateSchema = pipe(unknown(), check(isPlainObject, 'Expected an 
 export interface SavedInnerState {
   readonly v: 1
   readonly threads: readonly Thread[]
-  readonly rituals: RitualDay | null
   readonly gate: SavedGateMemory | null
   readonly extractedThrough: readonly ExtractionReadPosition[]
   readonly savedAtMs: number
@@ -72,7 +69,7 @@ export interface ExtractionReadPosition {
   readonly messageId: string
 }
 
-export type SavedInnerStatePatch = Partial<Pick<SavedInnerState, 'threads' | 'rituals' | 'gate' | 'extractedThrough'>>
+export type SavedInnerStatePatch = Partial<Pick<SavedInnerState, 'threads' | 'gate' | 'extractedThrough'>>
 
 export function defaultSavedInnerState(): SavedInnerState {
   return parse(SavedInnerStateSchema, {})
@@ -130,7 +127,7 @@ function storedSavedAtMs(): number {
 }
 
 /**
- * Persists the unprompted gate's durable inner state (open threads, the ritual day, the user's floor and ritual day of the gate, and how
+ * Persists the unprompted gate's durable inner state (open threads, the user's floor and ritual day of the gate, and how
  * far thread extraction read each chat session) so a leader reload or a promoted window does not start her from day
  * one or extract a conversation twice.
  *
@@ -159,8 +156,8 @@ export const useSituationInnerState = defineStore('situation-inner-state', () =>
   }
 
   /**
-   * Reads the stored state from localStorage, leaving out stale items: threads whose `expiresAtMs <= nowMs` and a
-   * ritual day that is not the logical day of `nowMs`. Storage keeps them until the next write.
+   * Reads the stored state from localStorage, leaving out threads whose `expiresAtMs <= nowMs`. Storage keeps them until
+   * the next write.
    */
   function read(nowMs: number = Date.now()): SavedInnerState {
     const raw = localStorage.getItem(storageKey)
@@ -169,7 +166,6 @@ export const useSituationInnerState = defineStore('situation-inner-state', () =>
     return {
       ...saved,
       threads: saved.threads.filter(thread => thread.expiresAtMs > nowMs),
-      rituals: saved.rituals !== null && saved.rituals.dayKey === localLogicalDayKey(nowMs) ? saved.rituals : null,
     }
   }
 
@@ -188,7 +184,6 @@ export const useSituationInnerState = defineStore('situation-inner-state', () =>
     const next: SavedInnerState = {
       v: 1,
       threads: patch.threads ?? base.threads,
-      rituals: patch.rituals === undefined ? base.rituals : patch.rituals,
       gate: patch.gate === undefined ? base.gate : patch.gate,
       extractedThrough: patch.extractedThrough ?? base.extractedThrough,
       savedAtMs: Date.now(),
