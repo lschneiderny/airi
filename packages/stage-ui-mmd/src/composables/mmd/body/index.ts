@@ -1,6 +1,7 @@
 import type { MMD } from '@moeru/three-mmd'
 import type { BodyModel } from '@proj-airi/motion-driver-humanoid/body-model'
 import type { ClipBoneMask, ClipMaskGroup } from '@proj-airi/motion-driver-humanoid/clip-mask'
+import type { BodyDirectorInput } from '@proj-airi/motion-driver-humanoid/director'
 import type { GaitBaseline, GaitStyle, LocomotionFrame, MutableGaitStyle } from '@proj-airi/motion-driver-humanoid/locomotion'
 import type { BodyCapabilities, BodyGazeGoal, BodyPerformanceInput, BodyRigTraits } from '@proj-airi/motion-driver-humanoid/performance'
 import type { BodyIntent, Vec3 } from '@proj-airi/motion-driver-humanoid/types'
@@ -433,9 +434,28 @@ export class MMDBody {
     this.contactDuck = 1 - Math.max(oneShot.root, oneShot.leftLegIk, oneShot.rightLegIk, oneShot.lowerBody)
   }
 
-  /** The single entry point for walk goals. A goal set while a clip plays is dropped, not deferred. */
+  /**
+   * The single entry point for walk goals: the director's locomotion intent as it comes, where a null `goalX` is no goal.
+   * A goal set while a clip owns the travel is dropped, not deferred.
+   */
   setLocomotionGoal(goal: MMDLocomotionGoal | null): void {
-    this.goal = goal
+    this.goal = goal?.goalX === null ? null : goal
+  }
+
+  /**
+   * The body's half of the director's world this frame, so every host reads the same answers: where she rests, the gait
+   * mode, and whether a clip owns her travel. The host supplies the rest, the root's position included.
+   */
+  get directorWorld(): Pick<BodyDirectorInput, 'restX' | 'locomotionMode' | 'clipOwnsRoot'> {
+    return { restX: this.gait?.restX ?? null, locomotionMode: this.gait?.mode ?? 'idle', clipOwnsRoot: this.clipOwnsTravel }
+  }
+
+  /**
+   * A clip that keys the root or a leg IK bone owns the body's travel: the gait stops and the director issues no goal.
+   * Clips that animate only arms, fingers or the head, such as an idle-slot VMD, leave walking on.
+   */
+  private get clipOwnsTravel(): boolean {
+    return this.owned.root > 0 || this.owned.leftLegIk > 0 || this.owned.rightLegIk > 0
   }
 
   /**
@@ -471,10 +491,7 @@ export class MMDBody {
     const input = this.input
     if (!input)
       return
-    // A clip that keys the root or a leg IK bone owns the body's travel and stops the gait. Clips that animate only
-    // arms, fingers or the head, such as an idle-slot VMD, leave walking on.
-    const { root, leftLegIk, rightLegIk } = this.owned
-    this.gaitEnabled = input.rootMotion && this.root !== undefined && root === 0 && leftLegIk === 0 && rightLegIk === 0 && !input.fullLayerPlaying
+    this.gaitEnabled = input.rootMotion && this.root !== undefined && !this.clipOwnsTravel && !input.fullLayerPlaying
     if (!this.gaitEnabled)
       this.goal = null
     const due = this.clock.advance(dt)
