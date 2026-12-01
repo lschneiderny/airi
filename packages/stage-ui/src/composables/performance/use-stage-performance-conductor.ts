@@ -1,9 +1,9 @@
-import type { AttendIntent, CharacterMind, ChatReadIntent, ChatStimulus, CueGestureStimulus, MindIdleIntent, MindIntent, PerformerCapabilities, PerformerReport, RefractoryRemaining, TouchReactionIntent, TouchReport } from '@proj-airi/character-mind'
+import type { AttendIntent, CharacterMind, ChatReadIntent, ChatStimulus, CueGestureStimulus, MindIdleIntent, MindIntent, MindStageHandle, MindStageIntent, MindStageSeed, PerformerCapabilities, PerformerReport, RefractoryRemaining, TouchReactionIntent, TouchReport } from '@proj-airi/character-mind'
 import type { FaceBaseline } from '@proj-airi/motion-driver-natural/baseline'
 import type { CueGestureKind } from '@proj-airi/motion-driver-natural/cue-gestures'
 import type { CursorOrder, CursorReport } from '@proj-airi/motion-driver-natural/cursor-notice'
 import type { IdleBehaviourKind, IdleCueKind, NaturalIdleDrive } from '@proj-airi/motion-driver-natural/idle-activities'
-import type { IdleOrder, IdleReport, IdleView } from '@proj-airi/motion-driver-natural/idle-schedule'
+import type { IdleOrder, IdleReport } from '@proj-airi/motion-driver-natural/idle-schedule'
 import type { NaturalEpisode } from '@proj-airi/motion-driver-natural/mood'
 import type { CharacterReading } from '@proj-airi/stage-shared/character-state'
 import type { AffectSignal, AffectTrace, CatalogEntry, DeciderContext, ExpressionPerformanceSettings, ExpressionRefusal, HoldCommand, Moment, MoodDose, PerformanceDecision, PerformanceProfile, ReactionEpisode, SlotCommand, TimingEvent } from '@proj-airi/stage-shared/expression-performance'
@@ -21,7 +21,6 @@ import type { VoicePort } from './mind-voice'
 
 import { errorMessageFrom } from '@moeru/std'
 import { idleOrderOf, permits } from '@proj-airi/character-mind'
-import { dormantIdleView } from '@proj-airi/motion-driver-natural/idle-schedule'
 import { SpeechOnsetDetector } from '@proj-airi/motion-driver-natural/speech-emphasis'
 import { faceBaselineOf, idleDriveOf } from '@proj-airi/stage-shared/character-state'
 import { applyMappingWeights, createDecider, explicitExpressionCommand, isLlmEligible, primaryMapping, resolveEffectiveSettings, withAffectTrace } from '@proj-airi/stage-shared/expression-performance'
@@ -38,7 +37,6 @@ import { useStageExpressionCatalogStore } from '../../stores/stage-expression-ca
 import { createActionToolRegistration } from '../../tools/action'
 import { createBodyTools } from '../../tools/body'
 import { createExpressionTools } from '../../tools/expression'
-import { MindVoice } from './mind-voice'
 
 type SpeechEvent = Extract<AffectSignal, { kind: 'speech' }>['event']
 type Decider = ReturnType<typeof createDecider>
@@ -57,9 +55,9 @@ export const maxAffectTraceEntries = 20_000
  */
 const maxMoodlessTurns = 32
 
-/** Intents the mind store hands to every attached stage; the conductor's own answers skip them. */
-function storeDispatched(intent: MindIntent): boolean {
-  return intent.kind === 'idle-act' || intent.kind === 'idle-errand' || intent.kind === 'settle' || intent.kind === 'refractory'
+/** Intents the mind's host routes to stages by their kind (see `perform`); the conductor's own answers skip them. */
+function hostRouted(intent: MindIntent): boolean {
+  return intent.kind === 'idle-act' || intent.kind === 'idle-errand' || intent.kind === 'settle' || intent.kind === 'refractory' || intent.kind === 'cue'
 }
 
 /** The turn a signal belongs to; deadline and muted signals belong to none. */
@@ -227,12 +225,13 @@ export interface StagePerformanceConductorOptions {
    */
   voice?: () => VoicePort | undefined
   /**
-   * Hands the scene's idle reports to the character mind: the stage's handle from `attachStage`. Without it the mind
-   * hears nothing of the idle performer, and decides no idle act.
+   * This stage's handle from the mind's host (`attachStage`), once attached. The conductor hands it the scene's idle
+   * reports and tells it when the scene or the declaration changes. Without it the mind hears nothing of the idle
+   * performer, and decides no idle act.
    *
    * @default undefined
    */
-  idleReports?: (reports: readonly IdleReport[]) => void
+  mindStage?: () => MindStageHandle | undefined
   /** Decider seed, fixed for the lifetime of the conductor so traces can replay it. */
   seed: number
   /**
@@ -341,21 +340,12 @@ export class StagePerformanceConductor {
   private recording: { trace: Omit<AffectTrace, 'endAt'>, context: string } | undefined
   /** Turns whose stimuli are moodless, in insertion order; see {@link maxMoodlessTurns}. */
   private readonly moodlessTurns = new Set<string>()
-  /** Every mind step that may touch the voice state goes through it, so the voice port sees what changed. */
-  private readonly voice: MindVoice
-  /** The latest idle view the scene reported under any driver, and whether the mind was last told the dormant view. */
-  private idleView: IdleView | null = null
-  private idleDormant = false
-  private presenceScene: StagePerformanceScene | undefined
-  private presenceBody = false
-  /** The scene last seeded with her mood and her settle, and whether it declared posture then. */
-  private seededScene: StagePerformanceScene | undefined
-  private seededPosture = false
+  /** The scene the host last heard about; a new one is seeded again. */
+  private syncedScene: StagePerformanceScene | undefined
   private readonly refusalListeners = new Set<(refusal: PerformerRefusal) => void>()
 
   constructor(private readonly options: StagePerformanceConductorOptions) {
     this.seed = options.seed
-    this.voice = new MindVoice(options.mind, () => options.voice?.(), cue => this.idleCue(cue))
     this.deciderKind = options.settings().decider
     this.decider = this.createTracedDecider(this.deciderKind)
     this.state = this.decider.initial(this.seed)
@@ -463,7 +453,7 @@ export class StagePerformanceConductor {
       observation = { kind: 'touch', gesture: 'poke', region: report.region, atMs: Date.now() }
     const voice = observation ? this.options.voice?.()?.observeTouch(observation) ?? null : null
     const { settings } = this.effectiveContext(undefined).context
-    this.performTouch(this.voice.receive({ kind: 'touch', ...report, settings, voice }))
+    this.performTouch(this.options.mind.receive({ kind: 'touch', ...report, settings, voice }))
   }
 
   /** Answers desktop events in one mind step. Voice observations always pass; each performer channel is checked against this scene. */
@@ -471,9 +461,9 @@ export class StagePerformanceConductor {
     if (events.length === 0)
       return
     const scene = this.options.scene()
-    for (const intent of this.voice.receive(...events)) {
-      // Idle orders and settles from the same step are dispatched by the mind store.
-      if (storeDispatched(intent) || !this.permitted(intent))
+    for (const intent of this.options.mind.receive(...events)) {
+      // The host routes the stage intents of the same step.
+      if (hostRouted(intent) || !this.permitted(intent))
         continue
       if (intent.kind === 'wake')
         scene?.wakeFromSleep?.()
@@ -494,8 +484,8 @@ export class StagePerformanceConductor {
   gesture(kind: CueGestureKind, count: number, source: CueGestureStimulus['source'], turnId?: string) {
     const stimulus: CueGestureStimulus = { kind: 'cue-gesture', gesture: kind, count, source, ...turnId !== undefined && { turnId } }
     for (const intent of this.options.mind.receive(stimulus)) {
-      // Idle orders and settles from the same step are dispatched by the mind store.
-      if (storeDispatched(intent) || !this.permitted(intent))
+      // The host routes the stage intents of the same step.
+      if (hostRouted(intent) || !this.permitted(intent))
         continue
       if (intent.kind === 'gesture')
         this.options.scene()?.gesture?.(intent.gesture, intent.count)
@@ -526,8 +516,8 @@ export class StagePerformanceConductor {
   }
 
   /**
-   * Hands the mind's settle to the declared posture performer. A stage without posture drops it; `syncScene` seeds the
-   * mind's current settle when posture returns.
+   * Hands the mind's settle to the declared posture performer. A stage without posture drops it; the mind's host seeds
+   * her current settle when posture returns.
    */
   settle(settled: boolean) {
     if (this.options.capabilities().posture)
@@ -536,21 +526,21 @@ export class StagePerformanceConductor {
 
   /**
    * Hands the mind what a performer stamped: the body director's clip ends, gesture clips, and accepted tools, and the
-   * moment entries `useIdleProps` marked. The store dispatches the `refractory` answer to every attached stage.
+   * moment entries `useIdleProps` marked. The mind's host routes the `refractory` answer to every attached stage.
    */
   performerReport(report: PerformerReport) {
     this.options.mind.receive({ kind: 'performer-report', report })
   }
 
-  /** Hands the mind's refractories to the declared body performer; `syncScene` seeds them when the body returns. */
+  /** Hands the mind's refractories to the declared body performer; the mind's host seeds them when the body returns. */
   refractory(remaining: RefractoryRemaining) {
     if (this.options.capabilities().body)
       this.options.scene()?.setRefractory?.(remaining)
   }
 
-  /** Asks the mind for a named idle act. The store dispatches its answer to attached stages. */
+  /** Asks the mind for a named idle act. The mind's host routes its answer to attached stages. */
   idlePlay(kind: IdleBehaviourKind) {
-    this.voice.receive({ kind: 'idle-play', act: kind })
+    this.options.mind.receive({ kind: 'idle-play', act: kind })
   }
 
   /** Performs a declared idle order or reports the refusal and synchronizes the dormant view. */
@@ -575,8 +565,8 @@ export class StagePerformanceConductor {
   /** Answers a drag release and dispatches the attend only when this scene declares body. */
   interaction(source: 'drag') {
     for (const intent of this.options.mind.receive({ kind: 'interaction', source })) {
-      // Idle orders and settles from the same step are dispatched by the mind store.
-      if (storeDispatched(intent) || !this.permitted(intent))
+      // The host routes the stage intents of the same step.
+      if (hostRouted(intent) || !this.permitted(intent))
         continue
       if (intent.kind === 'attend')
         this.options.scene()?.attend?.(intent)
@@ -587,8 +577,8 @@ export class StagePerformanceConductor {
   chat(cue: 'sent' | 'unfold', words = 0) {
     const stimulus: ChatStimulus = cue === 'sent' ? { kind: 'chat', cue, words } : { kind: 'chat', cue }
     for (const intent of this.options.mind.receive(stimulus)) {
-      // Idle orders and settles from the same step are dispatched by the mind store.
-      if (storeDispatched(intent) || !this.permitted(intent))
+      // The host routes the stage intents of the same step.
+      if (hostRouted(intent) || !this.permitted(intent))
         continue
       if (intent.kind === 'chat-read')
         this.options.scene()?.chatRead?.(intent)
@@ -597,46 +587,43 @@ export class StagePerformanceConductor {
     }
   }
 
-  /** Reports the latest idle view while posture is declared; otherwise synchronizes the dormant view. */
+  /** Hands the scene's idle reports to the mind's host, which forwards them while posture is declared. */
   idleReport(reports: readonly IdleReport[]) {
-    for (const report of reports) {
-      if (report.kind === 'view')
-        this.idleView = report.view
-    }
-    if (!this.options.capabilities().posture) {
-      this.syncScene()
-      return
-    }
-    this.idleDormant = false
-    this.options.idleReports?.(reports)
+    this.options.mindStage?.()?.report(reports)
   }
 
-  /** Synchronizes scene and declaration changes. A body becoming available receives current presence and refractories; posture receives the current settle and controls the idle view. */
+  /** Tells the mind's host that the scene or the declaration changed; a new scene is seeded again. */
   syncScene() {
     const scene = this.options.scene()
+    const reseed = scene !== this.syncedScene
+    this.syncedScene = scene
+    this.options.mindStage?.()?.sync({ reseed })
+  }
+
+  /** Performs an intent the mind's host routes to this stage. */
+  perform(intent: MindStageIntent) {
+    if (intent.kind === 'idle-act' || intent.kind === 'idle-errand')
+      this.idle(intent)
+    else if (intent.kind === 'settle')
+      this.settle(intent.settled)
+    else if (intent.kind === 'refractory')
+      this.refractory(intent.remaining)
+    else
+      this.idleCue(intent)
+  }
+
+  /** Starts the scene from what the mind's host seeds: her presence and refractories with body, her mood and settle with posture. */
+  applySeed(seed: MindStageSeed) {
+    const scene = this.options.scene()
     const { posture, body } = this.options.capabilities()
-    if (body && (scene !== this.presenceScene || !this.presenceBody)) {
-      scene?.setAway?.(this.options.mind.state.presence.away)
-      scene?.setRefractory?.(this.options.mind.refractories())
-    }
-    this.presenceScene = scene
-    this.presenceBody = body
-    // A scene that attaches or becomes Natural again starts from her mood and her settle, not from its controller's.
-    if (posture && (scene !== this.seededScene || !this.seededPosture)) {
-      scene?.seedMood?.(() => this.options.mind.moodLevel())
-      scene?.setSettled?.(this.options.mind.state.idle.settle.settled)
-    }
-    this.seededScene = scene
-    this.seededPosture = posture
-    if (!posture && !this.idleDormant) {
-      this.idleDormant = true
-      this.options.idleReports?.([{ kind: 'view', view: dormantIdleView() }])
-    }
-    else if (posture && this.idleDormant) {
-      this.idleDormant = false
-      if (this.idleView)
-        this.options.idleReports?.([{ kind: 'view', view: this.idleView }])
-    }
+    if (body && seed.away !== undefined)
+      scene?.setAway?.(seed.away)
+    if (body && seed.refractories)
+      scene?.setRefractory?.(seed.refractories)
+    if (posture && seed.moodLevel)
+      scene?.seedMood?.(seed.moodLevel)
+    if (posture && seed.settled !== undefined)
+      scene?.setSettled?.(seed.settled)
   }
 
   /** Forwards a clip label only with body declared, otherwise reports a performer refusal. */
@@ -869,12 +856,12 @@ export class StagePerformanceConductor {
     return { ...episode, ...gesture?.kind === 'emotion-gesture' && this.permitted(gesture) && { gesture: gesture.gesture } }
   }
 
-  /** Dispatches the response to one touch in the mind's order: body, mood, moment, line, attend. */
+  /** Dispatches the response to one touch in the mind's order: body, mood, moment, attend. The mind's voice side runs the line. */
   private performTouch(intents: readonly MindIntent[]) {
     const scene = this.options.scene()
     for (const intent of intents) {
-      // Idle orders and settles from the same step are dispatched by the mind store.
-      if (storeDispatched(intent) || !this.permitted(intent))
+      // The host routes the stage intents of the same step.
+      if (hostRouted(intent) || !this.permitted(intent))
         continue
       if (intent.kind === 'touch-reaction')
         scene?.reactToTouch?.(intent)
@@ -882,8 +869,6 @@ export class StagePerformanceConductor {
         scene?.addMood?.(intent.dose)
       else if (intent.kind === 'moment')
         this.options.markMoment?.(intent.moment, intent.id)
-      else if (intent.kind === 'speak')
-        void this.voice.speak(intent)
       else if (intent.kind === 'attend')
         scene?.attend?.(intent)
     }
@@ -1143,7 +1128,7 @@ export const FACE_BASELINE_SAMPLE_MS = 1000
  * Every {@link FACE_BASELINE_SAMPLE_MS}, and once at creation, it reads `characterReading` and sends its face baseline
  * and its idle drive to the scene; no reading sends the neutral baseline and a drive that follows only the hour.
  */
-export function useStagePerformanceConductor(options: Pick<StagePerformanceConductorOptions, 'scene' | 'capabilities' | 'profile' | 'mind' | 'markMoment' | 'voice' | 'idleReports'> & {
+export function useStagePerformanceConductor(options: Pick<StagePerformanceConductorOptions, 'scene' | 'capabilities' | 'profile' | 'mind' | 'markMoment' | 'voice' | 'mindStage'> & {
   renderer: () => string | undefined
   expressionBackend: () => StageExpressionBackend | undefined
   /** The body tool port of the active scene; undefined when it has no body support (Live2D, classic MMD). */

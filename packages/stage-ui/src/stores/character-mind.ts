@@ -1,10 +1,8 @@
-import type { MindIdleIntent, MindIntent, MindStep, PerformerCapabilities, RefractoryRemaining } from '@proj-airi/character-mind'
-import type { IdleReport, IdleView } from '@proj-airi/motion-driver-natural/idle-schedule'
+import type { MindStage, MindStageHandle, MindStep } from '@proj-airi/character-mind'
 import type { ReactionDecision } from '@proj-airi/stage-shared/situation'
 import type { SyncedPiniaRuntime } from 'pinia-plugin-synced'
 
-import { CharacterMind, nextIdleWakeAt, NO_CAPABILITIES } from '@proj-airi/character-mind'
-import { dormantIdleView } from '@proj-airi/motion-driver-natural/idle-schedule'
+import { CharacterMind, MindHost } from '@proj-airi/character-mind'
 import { isBeatSyncSupported, listenBeatSyncBeatSignal } from '@proj-airi/stage-shared/beat-sync'
 import { defineStore } from 'pinia'
 import { markRaw, watch } from 'vue'
@@ -15,28 +13,6 @@ import { useCharacterBehaviorSettings } from '../features/character-behavior/set
 import { useCharacterStateStore } from './character-state'
 import { useSituationObservabilityStore } from './devtools/situation-observability'
 import { useSituationStore } from './situation'
-
-/** What a mounted stage lends the mind: the body around a line and its idle acts. The conductor checks each complete intent against its own declaration. */
-export interface MindStage {
-  capabilities: () => PerformerCapabilities
-  idleCue: (cue: Extract<MindIntent, { kind: 'cue' }>) => void
-  /** Performs one idle intent; an undeclared stage reports a refusal. */
-  idle: (intent: MindIdleIntent) => void
-  /** Hands the mind's settle to the stage's body; a stage without posture drops it. */
-  settle: (settled: boolean) => void
-  /** Hands the mind's director refractories to the stage's body; a stage without a body drops them. */
-  refractory: (remaining: RefractoryRemaining) => void
-  /** Hands one detected beat to the stage's beat clock, which a groove plays on; a stage under another driver drops it. */
-  beat: (intervalSeconds: number) => void
-}
-
-/** The handle `attachStage` returns. Only the newest attached stage's reports reach the mind. */
-export interface MindStageHandle {
-  /** Hands the mind what this stage's Natural performer saw; ignored unless this is the newest stage. */
-  report: (reports: readonly IdleReport[]) => void
-  /** Detaches the stage. When it was the reporting stage, the mind hears the dormant view and decides no more idle acts. */
-  detach: () => void
-}
 
 /**
  * The voice decision a step made, or null when none of its stimuli reached the voice policy: only a poke or a
@@ -62,13 +38,9 @@ export function voiceDecisionOf({ stimuli, state }: Pick<MindStep, 'stimuli' | '
  * still gets its response. After every step that gives `state.slow.pacing` a new object, the store writes it back with
  * `recordPacing`, named by the card and epoch it loaded, so a write for a replaced record is dropped.
  *
- * Idle: every `idle-act`, `idle-errand`, and `settle` intent of any step goes to every attached stage, so two stages show the
- * same act from the same seed, and only the newest stage reports what its performer saw. Every `refractory` intent also
- * goes to every attached stage, so each stage's body director keeps her one set of refractories. After every step the store
- * arms one timer at `nextIdleWakeAt` and sends `idle-wake` when it fires. A reset clears the timer and hands the new
- * state the reporting stage's latest view, because a performer reports its view only when it changes. A newer stage
- * that attaches hands the mind the dormant view until it reports, so an act the older stage was asked for no longer
- * holds the mind.
+ * Stages: the mind's `MindHost` holds the mounted stages. It routes each stage intent by its kind, seeds a stage, keeps
+ * the idle view the mind hears, and arms the idle wake on a browser timer (see `MindHost`). The store watches each
+ * attached stage's capabilities, so the mind hears a switch at once.
  *
  * Music: while the window leads, `MindMusic` listens to upstream's beat sync beats where beat sync runs, and tells the
  * mind when music starts and stops. A demotion stops it and tells the mind the music stopped; a reset re-sends it.
@@ -82,11 +54,13 @@ export const useCharacterMindStore = defineStore('character-mind', () => {
 
   // markRaw: the mind's state is replaced on every step and must not become reactive.
   const mind = markRaw(new CharacterMind({ seed: crypto.getRandomValues(new Uint32Array(1))[0] }))
-  /** Mounted stages, oldest first; the newest receives the cues. */
-  const stages: MindStage[] = []
+  const host = markRaw(new MindHost(mind, (atMs, wake) => {
+    const timer = setTimeout(wake, Math.max(0, atMs - Date.now()))
+    return () => clearTimeout(timer)
+  }))
   const capabilityWatches = new Set<() => void>()
-  /** Answers the voice port's stimuli; its cues go to the newest attached stage, or nowhere. */
-  const voice = new MindVoice(mind, () => situation, cue => stages.at(-1)?.idleCue(cue))
+  /** Publishes the voice state after every step and runs the voice port's lines, whoever stepped the mind. */
+  const voice = new MindVoice(mind, () => situation)
 
   /** Hears music for the mind while the window leads. */
   const music = new MindMusic(mind, {
@@ -94,51 +68,9 @@ export const useCharacterMindStore = defineStore('character-mind', () => {
     listen: onBeat => listenBeatSyncBeatSignal(event => onBeat({ intervalSeconds: event.interval })),
     category: () => situation.foregroundCategory,
     // A copy: a stage that detaches while it takes the beat must not skip the next one.
-    onBeat: ({ intervalSeconds }) => [...stages].forEach(stage => stage.beat(intervalSeconds)),
+    onBeat: ({ intervalSeconds }) => host.beat(intervalSeconds),
   })
   const stopCategoryWatch = watch(() => situation.foregroundCategory, () => music.observeCategory())
-
-  /** The reporting stage's latest view, which a reset hands the new state; null without one. */
-  let reportedView: IdleView | null = null
-  let idleTimer: ReturnType<typeof setTimeout> | undefined
-  /** The wake the timer is armed for, in epoch milliseconds of the mind's clock. */
-  let idleWakeAt: number | null = null
-
-  function clearIdleWake() {
-    if (idleTimer !== undefined)
-      clearTimeout(idleTimer)
-    idleTimer = undefined
-    idleWakeAt = null
-  }
-
-  /** Arms the one idle wake timer at the mind's next idle deadline, when it moved. */
-  function armIdleWake() {
-    const wakeAt = nextIdleWakeAt(mind.state.idle)
-    if (wakeAt === idleWakeAt)
-      return
-    clearIdleWake()
-    if (wakeAt === null)
-      return
-    idleWakeAt = wakeAt
-    idleTimer = setTimeout(() => {
-      idleTimer = undefined
-      idleWakeAt = null
-      mind.receive({ kind: 'idle-wake' })
-    }, Math.max(0, wakeAt - Date.now()))
-  }
-
-  let stopIdle: (() => void) | undefined = mind.onStep(({ intents }) => {
-    for (const intent of intents) {
-      // A copy: a stage that detaches while it performs must not skip the next one.
-      if (intent.kind === 'idle-act' || intent.kind === 'idle-errand')
-        [...stages].forEach(stage => stage.idle(intent))
-      else if (intent.kind === 'settle')
-        [...stages].forEach(stage => stage.settle(intent.settled))
-      else if (intent.kind === 'refractory')
-        [...stages].forEach(stage => stage.refractory(intent.remaining))
-    }
-    armIdleWake()
-  })
 
   observability.publishReactionMemory(mind.state.voice.reaction)
   let stopInspector: (() => void) | undefined = mind.onStep((step) => {
@@ -164,9 +96,13 @@ export const useCharacterMindStore = defineStore('character-mind', () => {
       void characterState.recordPacing(loaded.cardId, loaded.epoch, pacing)
   })
 
-  function replayBehavior() {
+  function behaviorStimulus() {
     const { idleActivities, touchReactions, chatAttention } = behaviorSettings.document
-    mind.receive({ kind: 'behavior', idleActivities, touchReactions, chatAttention })
+    return { kind: 'behavior', idleActivities, touchReactions, chatAttention } as const
+  }
+
+  function replayBehavior() {
+    mind.receive(behaviorStimulus())
   }
 
   // Primitive sources ignore emotion and speaking updates, and a replicated snapshot never writes back.
@@ -185,25 +121,10 @@ export const useCharacterMindStore = defineStore('character-mind', () => {
   function loadAndConnect() {
     disconnectVoice?.()
     const record = characterState.leaderRecord
-    // Presence reaches the mind only as edges, so a reset while the user is away would lose the span and her return.
-    const away = mind.state.presence.away
-    mind.reset({ pacing: record?.pacing ?? null })
-    // A reset gets her up and clears her refractories: the new state has not settled, and no edge would tell the stages.
-    stages.forEach((stage) => {
-      stage.settle(mind.state.idle.settle.settled)
-      stage.refractory(mind.refractories())
-    })
     loaded = record && { cardId: record.cardId, epoch: characterState.leaderEpoch }
-    lastPacing = mind.state.slow.pacing
-    clearIdleWake()
-    mind.receive({ kind: 'performer', capabilities: stages.at(-1)?.capabilities() ?? NO_CAPABILITIES })
-    replayBehavior()
-    // The span reopens at the reset; the return after it still gets its response.
-    if (away)
-      mind.receive({ kind: 'presence', away: true, wake: null })
-    // The performer reports its view only when it changes, so the new state hears the latest one now.
-    if (reportedView && stages.length > 0)
-      mind.receive({ kind: 'idle', reports: [{ kind: 'view', view: reportedView }] })
+    // The reset state holds this pacing object, so the steps of the reset write nothing back.
+    lastPacing = record?.pacing ?? null
+    host.reset({ pacing: lastPacing }, [behaviorStimulus()])
     music.replay()
     disconnectVoice = situation.connect(stimulus => voice.answer(stimulus))
   }
@@ -233,44 +154,18 @@ export const useCharacterMindStore = defineStore('character-mind', () => {
       loadAndConnect()
   }, { flush: 'sync' })
 
-  /** Lends the mind a stage's body. Cues go to the newest stage, idle intents to every stage, and only the newest reports. */
-  function attachStage(next: MindStage): MindStageHandle {
-    const attached = { ...next }
-    // The previous reporting stage stops reporting, so an order the mind waits on would never be answered: the mind
-    // hears the dormant view until the new stage reports its own.
-    if (reportedView !== null) {
-      reportedView = null
-      mind.receive({ kind: 'idle', reports: [{ kind: 'view', view: dormantIdleView() }] })
-    }
-    stages.push(attached)
-    const stopCapabilities = watch(attached.capabilities, (capabilities) => {
-      if (stages.at(-1) === attached)
-        mind.receive({ kind: 'performer', capabilities })
-    }, { immediate: true, deep: true, flush: 'sync' })
+  /** Lends the mind a stage through its host, and tells the mind each capability switch of the stage at once. */
+  function attachStage(stage: MindStage): MindStageHandle {
+    const handle = host.attach(stage)
+    const stopCapabilities = watch(stage.capabilities, () => handle.sync(), { deep: true, flush: 'sync' })
     capabilityWatches.add(stopCapabilities)
     return {
-      report(reports) {
-        if (stages.at(-1) !== attached)
-          return
-        for (const report of reports) {
-          if (report.kind === 'view')
-            reportedView = report.view
-        }
-        mind.receive({ kind: 'idle', reports })
-      },
+      report: handle.report,
+      sync: handle.sync,
       detach() {
-        const index = stages.indexOf(attached)
-        if (index === -1)
-          return
-        const reporting = index === stages.length - 1
         stopCapabilities()
         capabilityWatches.delete(stopCapabilities)
-        stages.splice(index, 1)
-        if (reporting) {
-          mind.receive({ kind: 'performer', capabilities: stages.at(-1)?.capabilities() ?? NO_CAPABILITIES })
-          reportedView = null
-          mind.receive({ kind: 'idle', reports: [{ kind: 'view', view: dormantIdleView() }] })
-        }
+        handle.detach()
       },
     }
   }
@@ -292,9 +187,8 @@ export const useCharacterMindStore = defineStore('character-mind', () => {
     stopInspector = undefined
     stopPacing?.()
     stopPacing = undefined
-    stopIdle?.()
-    stopIdle = undefined
-    clearIdleWake()
+    host.dispose()
+    voice.dispose()
     stopRecordWatch()
     stopCategoryWatch()
     stopBehaviorWatch()

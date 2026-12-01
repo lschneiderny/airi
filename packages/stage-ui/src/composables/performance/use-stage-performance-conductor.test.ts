@@ -1,4 +1,4 @@
-import type { CharacterMind, MindStep, PerformerCapabilities } from '@proj-airi/character-mind'
+import type { CharacterMind, MindStageHandle, MindStep, PerformerCapabilities } from '@proj-airi/character-mind'
 import type { AffectSignal, AffectTrace, CatalogEntry, ExpressionPerformanceSettings, PerformanceProfile, SlotCommand, TimingEvent } from '@proj-airi/stage-shared/expression-performance'
 
 import type { ActionToolPort } from '../../tools/action'
@@ -6,7 +6,7 @@ import type { BodyToolPort } from '../../tools/body'
 import type { VoicePort } from './mind-voice'
 import type { ListedAction, StagePerformanceConductorOptions, StagePerformanceScene } from './use-stage-performance-conductor'
 
-import { DANCE_REFRACTORY_MS, NO_CAPABILITIES, SETTLE_SECONDS } from '@proj-airi/character-mind'
+import { DANCE_REFRACTORY_MS, MindHost, NO_CAPABILITIES, SETTLE_SECONDS } from '@proj-airi/character-mind'
 import { naturalEmotions } from '@proj-airi/motion-driver-natural/emotions'
 import { createDecider, createPickerDecider, defaultExpressionPerformanceSettings, initialTouchAffectMemory, parseAffectTrace, parseExpressionPerformanceSettings, replayAffectTrace, touchAffect } from '@proj-airi/stage-shared/expression-performance'
 import { LIVE2D_NATURAL_CAPABILITIES } from '@proj-airi/stage-ui-live2d/composables/live2d/natural-motion-adapter'
@@ -24,6 +24,7 @@ import { usePerformanceRuntimeState } from '../../features/performance/runtime-s
 import { useLlmToolsStore } from '../../stores/ai/chat-llm/tools'
 import { useStageExpressionCatalogStore } from '../../stores/stage-expression-catalog'
 import { naturalMind } from '../../test/natural-mind'
+import { MindVoice } from './mind-voice'
 import { bodyToolIds, createBodyToolRegistration, createExpressionToolPort, createExpressionToolRegistration, expressionToolIds, maxAffectTraceEntries, StagePerformanceConductor, toExposedExpressions, useStagePerformanceConductor } from './use-stage-performance-conductor'
 
 // `createDecider` stays the real factory, wrapped in a spy so the timing tests can replace the
@@ -71,7 +72,21 @@ function attendingScene() {
 
 type TestPerformer = 'natural' | 'basic'
 
-function createConductor(driver: TestPerformer, scene: StagePerformanceScene = fakeScene(), settings: ExpressionPerformanceSettings = defaultExpressionPerformanceSettings, profile?: PerformanceProfile, entries: readonly CatalogEntry[] = catalog, touch: Pick<StagePerformanceConductorOptions, 'markMoment' | 'voice' | 'idleReports'> & { mindSeed?: number, capabilities?: PerformerCapabilities } = {}) {
+/**
+ * A conductor attached to its mind's host as the stage attaches it, after the composable's first `syncScene`, so the
+ * host seeds its scene and hears its idle reports.
+ */
+function hostedConductor(options: StagePerformanceConductorOptions) {
+  let handle: MindStageHandle | undefined
+  const conductor = new StagePerformanceConductor({ ...options, mindStage: () => handle })
+  conductor.syncScene()
+  const host = new MindHost(options.mind, () => () => {})
+  handle = host.attach({ capabilities: options.capabilities, perform: intent => conductor.perform(intent), seed: seed => conductor.applySeed(seed), beat: intervalSeconds => conductor.beat(intervalSeconds) })
+  onTestFinished(() => host.dispose())
+  return conductor
+}
+
+function createConductor(driver: TestPerformer, scene: StagePerformanceScene = fakeScene(), settings: ExpressionPerformanceSettings = defaultExpressionPerformanceSettings, profile?: PerformanceProfile, entries: readonly CatalogEntry[] = catalog, touch: Pick<StagePerformanceConductorOptions, 'markMoment' | 'voice'> & { mindSeed?: number, capabilities?: PerformerCapabilities } = {}) {
   let now = 10
   // The mind counts the conductor's seconds as milliseconds, so both read 10 s at the start.
   const mind = naturalMind({ seed: touch.mindSeed ?? 7, clock: () => now * 1000 })
@@ -85,12 +100,16 @@ function createConductor(driver: TestPerformer, scene: StagePerformanceScene = f
     mind,
     markMoment: touch.markMoment,
     voice: touch.voice,
-    idleReports: touch.idleReports,
     clock: () => now,
     profile: () => profile,
     modelId: () => 'rig',
   })
   conductor.onRefusal(refusals)
+  // The store's voice side runs the mind's lines, whoever stepped it.
+  if (touch.voice) {
+    const voice = new MindVoice(mind, touch.voice)
+    onTestFinished(() => voice.dispose())
+  }
   function advance(seconds: number) {
     now += seconds
   }
@@ -161,7 +180,7 @@ describe('performer dispatch declarations', () => {
     const second = { ...fakeScene(), seedMood: vi.fn<NonNullable<StagePerformanceScene['seedMood']>>() }
     let scene: StagePerformanceScene = first
     let capabilities: PerformerCapabilities = LIVE2D_NATURAL_CAPABILITIES
-    const conductor = new StagePerformanceConductor({
+    const conductor = hostedConductor({
       scene: () => scene,
       capabilities: () => capabilities,
       settings: () => defaultExpressionPerformanceSettings,
@@ -693,7 +712,7 @@ describe('stage performance conductor', () => {
       let scene: StagePerformanceScene | undefined
       let driver: TestPerformer = 'basic'
       const mind = naturalMind({ seed: 7 })
-      const conductor = new StagePerformanceConductor({ scene: () => scene, capabilities: () => driver === 'natural' ? MMD_NATURAL_CAPABILITIES : NO_CAPABILITIES, settings: () => defaultExpressionPerformanceSettings, catalog: () => catalog, seed: 7, mind })
+      const conductor = hostedConductor({ scene: () => scene, capabilities: () => driver === 'natural' ? MMD_NATURAL_CAPABILITIES : NO_CAPABILITIES, settings: () => defaultExpressionPerformanceSettings, catalog: () => catalog, seed: 7, mind })
       mind.receive(lock)
       conductor.syncScene()
       scene = first
@@ -725,14 +744,13 @@ describe('stage performance conductor', () => {
       let driver: TestPerformer = 'natural'
       let nowMs = 0
       const mind = naturalMind({ seed: 7, clock: () => nowMs })
-      const conductor = new StagePerformanceConductor({ scene: () => scene, capabilities: () => driver === 'natural' ? MMD_NATURAL_CAPABILITIES : NO_CAPABILITIES, settings: () => defaultExpressionPerformanceSettings, catalog: () => catalog, seed: 7, mind })
+      const conductor = hostedConductor({ scene: () => scene, capabilities: () => driver === 'natural' ? MMD_NATURAL_CAPABILITIES : NO_CAPABILITIES, settings: () => defaultExpressionPerformanceSettings, catalog: () => catalog, seed: 7, mind })
       const none = { actionMs: 0, danceMs: 0, gesture: null, moveToolMs: 0, lookToolMs: 0 }
       conductor.syncScene()
       expect(first.setRefractory.mock.calls).toEqual([[none]])
 
-      // The store hands the mind's answer to the stage, which hands it to the scene.
+      // The host routes the mind's answer to the stage, which hands it to the scene.
       conductor.performerReport({ kind: 'clip-ended', clip: 'dance', source: 'act' })
-      conductor.refractory(mind.refractories())
       expect(first.setRefractory.mock.calls.at(-1)).toEqual([{ ...none, danceMs: DANCE_REFRACTORY_MS }])
 
       nowMs = 10_000
@@ -753,7 +771,7 @@ describe('stage performance conductor', () => {
       let driver: TestPerformer = 'natural'
       let nowMs = 0
       const mind = naturalMind({ seed: 7, clock: () => nowMs })
-      const conductor = new StagePerformanceConductor({ scene: () => scene, capabilities: () => driver === 'natural' ? MMD_NATURAL_CAPABILITIES : NO_CAPABILITIES, settings: () => defaultExpressionPerformanceSettings, catalog: () => catalog, seed: 7, mind })
+      const conductor = hostedConductor({ scene: () => scene, capabilities: () => driver === 'natural' ? MMD_NATURAL_CAPABILITIES : NO_CAPABILITIES, settings: () => defaultExpressionPerformanceSettings, catalog: () => catalog, seed: 7, mind })
       conductor.syncScene()
       expect(first.setSettled.mock.calls).toEqual([[false]])
 
@@ -763,7 +781,6 @@ describe('stage performance conductor', () => {
       nowMs = SETTLE_SECONDS * 1000
       const settle = mind.receive({ kind: 'idle-wake' }).find(intent => intent.kind === 'settle')
       expect(settle).toMatchObject({ channel: 'posture', settled: true })
-      conductor.settle(true)
       expect(first.setSettled.mock.calls).toEqual([[false], [true]])
 
       scene = second
@@ -773,9 +790,10 @@ describe('stage performance conductor', () => {
       conductor.syncScene()
       conductor.settle(false)
       expect(second.setSettled.mock.calls).toEqual([[true]])
+      // The basic driver's dormant view got her up, so posture returns standing.
       driver = 'natural'
       conductor.syncScene()
-      expect(second.setSettled.mock.calls).toEqual([[true], [true]])
+      expect(second.setSettled.mock.calls).toEqual([[true], [false]])
     })
 
     it('performs the posture intents on the scene under Natural and marks the welcome back', () => {
@@ -989,26 +1007,25 @@ describe('stage performance conductor', () => {
       ])
     })
 
-    it('performs an idle intent as a scene order under Natural, and drops it under a basic driver with the dormant view', () => {
+    it('performs an idle intent as a scene order under Natural, and drops it under a basic driver', () => {
       const intents = [
         { id: '3-idle', cause: 3, channel: 'posture', kind: 'idle-act', act: 'yawn', seed: 99, requested: false },
         { id: '4-idle', cause: 4, channel: 'posture', kind: 'idle-errand', errand: 'pastime', pick: 0.5, holdSeconds: 120 },
       ] as const
       const performed = (['natural', 'basic'] as const).map((driver) => {
         const scene = { ...fakeScene(), idle: vi.fn<NonNullable<StagePerformanceScene['idle']>>() }
-        const idleReports = vi.fn<NonNullable<StagePerformanceConductorOptions['idleReports']>>()
-        const { conductor } = createConductor(driver, scene, undefined, undefined, undefined, { idleReports })
+        const { conductor } = createConductor(driver, scene)
         for (const intent of intents)
           conductor.idle(intent)
-        return [driver, scene.idle.mock.calls, idleReports.mock.calls]
+        return [driver, scene.idle.mock.calls]
       })
 
       expect(performed).toEqual([
         ['natural', [
           [{ id: '3-idle', kind: 'act', act: 'yawn', seed: 99, requested: false }],
           [{ id: '4-idle', kind: 'errand', errand: 'pastime', pick: 0.5, holdSeconds: 120 }],
-        ], []],
-        ['basic', [], [[[{ kind: 'view', view: expect.objectContaining({ drive: null }) }]]]],
+        ]],
+        ['basic', []],
       ])
     })
 
@@ -1091,8 +1108,10 @@ describe('stage performance conductor', () => {
 
     it('hands idle reports to the mind under Natural, the dormant view once it leaves, and the latest view again on return', () => {
       let driver: TestPerformer = 'natural'
-      const idleReports = vi.fn<NonNullable<StagePerformanceConductorOptions['idleReports']>>()
-      const conductor = new StagePerformanceConductor({ scene: () => fakeScene(), capabilities: () => driver === 'natural' ? MMD_NATURAL_CAPABILITIES : NO_CAPABILITIES, settings: () => defaultExpressionPerformanceSettings, catalog: () => catalog, seed: 7, mind: naturalMind({ seed: 7 }), idleReports })
+      const mind = naturalMind({ seed: 7 })
+      const conductor = hostedConductor({ scene: () => fakeScene(), capabilities: () => driver === 'natural' ? MMD_NATURAL_CAPABILITIES : NO_CAPABILITIES, settings: () => defaultExpressionPerformanceSettings, catalog: () => catalog, seed: 7, mind })
+      const heard: unknown[] = []
+      mind.onStep(({ stimuli }) => stimuli.forEach(stimulus => stimulus.kind === 'idle' && heard.push(stimulus.reports)))
       const view = { drive: { energy: 0, valence: 0, tension: 0, sleepiness: 0, solitude: 0, rate: 1 }, active: true, mode: 'idle', away: false, blocked: false, current: null, errand: null } as const
       conductor.idleReport([{ kind: 'view', view }])
       driver = 'basic'
@@ -1101,10 +1120,10 @@ describe('stage performance conductor', () => {
       driver = 'natural'
       conductor.idleDrive(null)
 
-      expect(idleReports.mock.calls).toEqual([
-        [[{ kind: 'view', view }]],
-        [[{ kind: 'view', view: expect.objectContaining({ drive: null }) }]],
-        [[{ kind: 'view', view: { ...view, active: false } }]],
+      expect(heard).toEqual([
+        [{ kind: 'view', view }],
+        [{ kind: 'view', view: expect.objectContaining({ drive: null }) }],
+        [{ kind: 'view', view: { ...view, active: false } }],
       ])
     })
 

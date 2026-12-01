@@ -1,4 +1,4 @@
-import type { MindStep, VoiceView } from '@proj-airi/character-mind'
+import type { MindStage, MindStep, PerformerCapabilities, VoiceView } from '@proj-airi/character-mind'
 import type { IdleView } from '@proj-airi/motion-driver-natural/idle-schedule'
 import type { CharacterPacingMemory } from '@proj-airi/stage-shared/situation'
 import type { SyncedPiniaRuntime } from 'pinia-plugin-synced'
@@ -171,6 +171,25 @@ const declinedWidget: VoiceStimulus = {
   view: { ...view(), situation: initialSituationState },
 }
 
+/** A stage whose performed intents and seeds land in the named spies. */
+function stage(spies: { idleCue?: Mock, idle?: Mock, settle?: Mock, refractory?: Mock, beat?: Mock, seed?: Mock } = {}, capabilities: () => PerformerCapabilities = () => MMD_NATURAL_CAPABILITIES): MindStage {
+  return {
+    capabilities,
+    perform: (intent) => {
+      if (intent.kind === 'cue')
+        spies.idleCue?.(intent)
+      else if (intent.kind === 'idle-act' || intent.kind === 'idle-errand')
+        spies.idle?.(intent)
+      else if (intent.kind === 'settle')
+        spies.settle?.(intent.settled)
+      else
+        spies.refractory?.(intent.remaining)
+    },
+    seed: seed => spies.seed?.(seed),
+    beat: spies.beat,
+  }
+}
+
 describe('character mind store', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
@@ -189,9 +208,9 @@ describe('character mind store', () => {
 
   it('uses the newest declaration, observes a switch synchronously, and replays it after a reset', async () => {
     const store = useCharacterMindStore()
-    const older = store.attachStage({ capabilities: () => MMD_NATURAL_CAPABILITIES, idleCue: vi.fn(), idle: vi.fn(), settle: vi.fn(), refractory: vi.fn(), beat: vi.fn() })
+    const older = store.attachStage(stage({}))
     const capabilities = ref(NO_CAPABILITIES)
-    const newer = store.attachStage({ capabilities: () => capabilities.value, idleCue: vi.fn(), idle: vi.fn(), settle: vi.fn(), refractory: vi.fn(), beat: vi.fn() })
+    const newer = store.attachStage(stage({}, () => capabilities.value))
     expect(store.mind.state.performer).toEqual(NO_CAPABILITIES)
     capabilities.value = MMD_NATURAL_CAPABILITIES
     expect(store.mind.state.performer).toEqual(MMD_NATURAL_CAPABILITIES)
@@ -287,8 +306,8 @@ describe('character mind store', () => {
     store.initialize(leadership.runtime)
     const older = vi.fn()
     const newer = vi.fn()
-    store.attachStage({ capabilities: () => MMD_NATURAL_CAPABILITIES, idleCue: vi.fn(), idle: vi.fn(), settle: vi.fn(), refractory: vi.fn(), beat: older })
-    store.attachStage({ capabilities: () => MMD_NATURAL_CAPABILITIES, idleCue: vi.fn(), idle: vi.fn(), settle: vi.fn(), refractory: vi.fn(), beat: newer })
+    store.attachStage(stage({ beat: older }))
+    store.attachStage(stage({ beat: newer }))
     await flush()
     leadership.set(true)
     await flush()
@@ -367,7 +386,7 @@ describe('character mind store', () => {
     const store = useCharacterMindStore()
     port.speak.mockResolvedValue('declined')
     const idleCue = vi.fn()
-    store.attachStage({ capabilities: () => MMD_NATURAL_CAPABILITIES, idleCue, idle: vi.fn(), settle: vi.fn(), refractory: vi.fn(), beat: vi.fn() })
+    store.attachStage(stage({ idleCue }))
     const send = await connected(store)
     const outcome = settled(store)
 
@@ -382,7 +401,7 @@ describe('character mind store', () => {
     const store = useCharacterMindStore()
     port.speak.mockResolvedValue('declined')
     const idleCue = vi.fn()
-    store.attachStage({ capabilities: () => MMD_NATURAL_CAPABILITIES, idleCue, idle: vi.fn(), settle: vi.fn(), refractory: vi.fn(), beat: vi.fn() }).detach()
+    store.attachStage(stage({ idleCue })).detach()
     const send = await connected(store)
     const outcome = settled(store)
 
@@ -398,8 +417,8 @@ describe('character mind store', () => {
     port.speak.mockResolvedValue('declined')
     const older = vi.fn()
     const newer = vi.fn()
-    const olderStage = store.attachStage({ capabilities: () => MMD_NATURAL_CAPABILITIES, idleCue: older, idle: vi.fn(), settle: vi.fn(), refractory: vi.fn(), beat: vi.fn() })
-    store.attachStage({ capabilities: () => MMD_NATURAL_CAPABILITIES, idleCue: newer, idle: vi.fn(), settle: vi.fn(), refractory: vi.fn(), beat: vi.fn() })
+    const olderStage = store.attachStage(stage({ idleCue: older }))
+    store.attachStage(stage({ idleCue: newer }))
     olderStage.detach()
     const send = await connected(store)
     const outcome = settled(store)
@@ -415,8 +434,8 @@ describe('character mind store', () => {
     const store = useCharacterMindStore()
     const older = vi.fn()
     const newer = vi.fn()
-    const olderStage = store.attachStage({ capabilities: () => MMD_NATURAL_CAPABILITIES, idleCue: vi.fn(), idle: older, settle: vi.fn(), refractory: vi.fn(), beat: vi.fn() })
-    const newerStage = store.attachStage({ capabilities: () => MMD_NATURAL_CAPABILITIES, idleCue: vi.fn(), idle: newer, settle: vi.fn(), refractory: vi.fn(), beat: vi.fn() })
+    const olderStage = store.attachStage(stage({ idle: older }))
+    const newerStage = store.attachStage(stage({ idle: newer }))
 
     olderStage.report([{ kind: 'view', view: idleView }])
     expect(store.mind.state.idle.view).toBeNull()
@@ -429,16 +448,17 @@ describe('character mind store', () => {
     expect(newer.mock.calls).toEqual([[intent]])
   })
 
-  it('sends each settle edge to every attached stage, and gets her up at a reset', async () => {
+  it('sends each settle edge to every attached stage, and seeds every stage up at a reset', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
     vi.setSystemTime(T0)
     const store = useCharacterMindStore()
     const older = vi.fn()
     const newer = vi.fn()
-    store.attachStage({ capabilities: () => MMD_NATURAL_CAPABILITIES, idleCue: vi.fn(), idle: vi.fn(), settle: older, refractory: vi.fn(), beat: vi.fn() })
+    const seeds = vi.fn()
+    store.attachStage(stage({ settle: older, seed: seeds }))
     // A body drive that starts no act, so the only idle deadline is the settle.
     const still = { ...idleView, drive: { ...idleView.drive!, body: true, rate: 0 } }
-    store.attachStage({ capabilities: () => MMD_NATURAL_CAPABILITIES, idleCue: vi.fn(), idle: vi.fn(), settle: newer, refractory: vi.fn(), beat: vi.fn() }).report([{ kind: 'view', view: still }])
+    store.attachStage(stage({ settle: newer, seed: seeds })).report([{ kind: 'view', view: still }])
 
     vi.advanceTimersByTime(SETTLE_SECONDS * 1000 - 1)
     expect(newer).not.toHaveBeenCalled()
@@ -446,35 +466,36 @@ describe('character mind store', () => {
     expect(older.mock.calls).toEqual([[true]])
     expect(newer.mock.calls).toEqual([[true]])
 
+    seeds.mockClear()
     await connected(store)
-    expect(older.mock.calls).toEqual([[true], [false]])
-    expect(newer.mock.calls).toEqual([[true], [false]])
+    expect(seeds.mock.calls.map(([seed]) => seed.settled)).toEqual([false, false])
   })
 
-  it('sends each refractory intent to every attached stage, and clears the refractories at a reset', async () => {
+  it('sends each refractory intent to every attached stage, and seeds every stage with cleared refractories at a reset', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
     vi.setSystemTime(T0)
     const store = useCharacterMindStore()
     const older = vi.fn()
     const newer = vi.fn()
-    store.attachStage({ capabilities: () => MMD_NATURAL_CAPABILITIES, idleCue: vi.fn(), idle: vi.fn(), settle: vi.fn(), refractory: older, beat: vi.fn() })
-    store.attachStage({ capabilities: () => MMD_NATURAL_CAPABILITIES, idleCue: vi.fn(), idle: vi.fn(), settle: vi.fn(), refractory: newer, beat: vi.fn() })
+    const seeds = vi.fn()
+    store.attachStage(stage({ refractory: older, seed: seeds }))
+    store.attachStage(stage({ refractory: newer, seed: seeds }))
 
     const [intent] = store.mind.receive({ kind: 'performer-report', report: { kind: 'tool-accepted', tool: 'look-at' } })
     expect(intent).toMatchObject({ kind: 'refractory', remaining: { lookToolMs: LOOK_TOOL_REFRACTORY_MS } })
     expect(older.mock.calls).toEqual([[intent?.kind === 'refractory' && intent.remaining]])
     expect(newer.mock.calls).toEqual(older.mock.calls)
 
+    seeds.mockClear()
     await connected(store)
     const cleared = { actionMs: 0, danceMs: 0, gesture: null, moveToolMs: 0, lookToolMs: 0 }
-    expect(older.mock.calls.at(-1)).toEqual([cleared])
-    expect(newer.mock.calls.at(-1)).toEqual([cleared])
+    expect(seeds.mock.calls.map(([seed]) => seed.refractories)).toEqual([cleared, cleared])
   })
 
   it('tells the mind the dormant view when the reporting stage detaches', () => {
     const store = useCharacterMindStore()
-    const olderStage = store.attachStage({ capabilities: () => MMD_NATURAL_CAPABILITIES, idleCue: vi.fn(), idle: vi.fn(), settle: vi.fn(), refractory: vi.fn(), beat: vi.fn() })
-    const newerStage = store.attachStage({ capabilities: () => MMD_NATURAL_CAPABILITIES, idleCue: vi.fn(), idle: vi.fn(), settle: vi.fn(), refractory: vi.fn(), beat: vi.fn() })
+    const olderStage = store.attachStage(stage({}))
+    const newerStage = store.attachStage(stage({}))
     newerStage.report([{ kind: 'view', view: idleView }])
 
     // An older stage leaving changes nothing: it never reported.
@@ -490,13 +511,13 @@ describe('character mind store', () => {
     vi.setSystemTime(T0)
     const store = useCharacterMindStore()
     const older = vi.fn()
-    store.attachStage({ capabilities: () => MMD_NATURAL_CAPABILITIES, idleCue: vi.fn(), idle: older, settle: vi.fn(), refractory: vi.fn(), beat: vi.fn() }).report([{ kind: 'view', view: idleView }])
+    store.attachStage(stage({ idle: older })).report([{ kind: 'view', view: idleView }])
     vi.advanceTimersByTime(Math.ceil(nextIdleWakeAt(store.mind.state.idle)! - T0))
     expect(older).toHaveBeenCalledOnce()
 
     // The older stage's answer to that act no longer counts, so only the newer stage's view can free the mind.
     const newer = vi.fn()
-    store.attachStage({ capabilities: () => MMD_NATURAL_CAPABILITIES, idleCue: vi.fn(), idle: newer, settle: vi.fn(), refractory: vi.fn(), beat: vi.fn() }).report([{ kind: 'view', view: idleView }])
+    store.attachStage(stage({ idle: newer })).report([{ kind: 'view', view: idleView }])
     const wakeAt = nextIdleWakeAt(store.mind.state.idle)
     expect(wakeAt).not.toBeNull()
     vi.advanceTimersByTime(Math.ceil(wakeAt! - Date.now()))
@@ -510,7 +531,7 @@ describe('character mind store', () => {
     vi.setSystemTime(T0)
     const store = useCharacterMindStore()
     const idle = vi.fn()
-    store.attachStage({ capabilities: () => MMD_NATURAL_CAPABILITIES, idleCue: vi.fn(), idle, settle: vi.fn(), refractory: vi.fn(), beat: vi.fn() }).report([{ kind: 'view', view: idleView }])
+    store.attachStage(stage({ idle })).report([{ kind: 'view', view: idleView }])
     const wakeAt = nextIdleWakeAt(store.mind.state.idle)!
     expect(wakeAt).toBeGreaterThan(T0)
 
@@ -530,7 +551,7 @@ describe('character mind store', () => {
 
   it('feeds the reaction inspector a touch decision and clears it on dispose', () => {
     const store = useCharacterMindStore()
-    store.attachStage({ capabilities: () => MMD_NATURAL_CAPABILITIES, idleCue: vi.fn(), idle: vi.fn(), settle: vi.fn(), refractory: vi.fn(), beat: vi.fn() })
+    store.attachStage(stage({}))
     const observability = useSituationObservabilityStore()
     const recordReactionDecision = vi.spyOn(observability, 'recordReactionDecision')
     const publishReactionMemory = vi.spyOn(observability, 'publishReactionMemory')
@@ -614,7 +635,7 @@ describe('character mind store', () => {
 
     it('keeps an away span open across a card switch, so the return after it gets its response', async () => {
       const store = useCharacterMindStore()
-      store.attachStage({ capabilities: () => MMD_NATURAL_CAPABILITIES, idleCue: vi.fn(), idle: vi.fn(), settle: vi.fn(), refractory: vi.fn(), beat: vi.fn() })
+      store.attachStage(stage({}))
       await connected(store)
       store.mind.receive({ kind: 'presence', away: true, wake: null })
       vi.setSystemTime(T0 + 60_000)
