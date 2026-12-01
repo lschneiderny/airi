@@ -674,13 +674,18 @@ describe('co-speech gestures', () => {
 
   it('moves a beat\'s fingers with the stroke and brings them back with the recovery', () => {
     // A beat closes the hand toward a cup, or in a set phrase opens the half-open hand fully. The index knuckle (channel
-    // 12) follows behind the arm (4a: the hand shape last), so its turn counts from the hit, after the recovery's.
+    // 12) follows behind the arm (4a: the hand shape last), so its turn counts from the hit, after the recovery's. The
+    // hand under the beat keeps articulating while she speaks (hand life), so the recovery returns it to where that
+    // hand has gone: the same seed without gesture layers shows how far.
     let closing = 0
     for (const seed of [1, 2, 3, 4]) {
-      const run = perform({ utterances: [utterance(0.5, 0.45, peaks(0.5, false))] }, 6.5, { seed })
+      const script = { utterances: [utterance(0.5, 0.45, peaks(0.5, false))] }
+      const run = perform(script, 6.5, { seed })
+      const bare = perform(script, 6.5, { seed, layers: false })
       for (const beat of strokes(run).filter(s => s.form === 'beat' && s.hand !== 'both' && s.hit < 5.5)) {
         const side = beat.hand === 'left' ? 'left' : 'right'
-        const curl = (time: number) => run.frames[Math.round(time / BODY_TICK) - 1].channels[ARM_START[side] + 12]
+        const at = (r: Run, time: number) => r.frames[Math.round(time / BODY_TICK) - 1].channels[ARM_START[side] + 12]
+        const curl = (time: number) => at(run, time)
         const start = curl(beat.hit)
         let turn = 0
         for (let t = beat.hit; t <= beat.hit + 0.35; t += BODY_TICK) {
@@ -691,7 +696,8 @@ describe('co-speech gestures', () => {
         if (turn > 0) {
           closing++
           expect(turn / DEG).toBeGreaterThan(6)
-          expect(Math.abs(curl(beat.hit + 0.8) - start)).toBeLessThan(0.4 * turn)
+          const underneath = Math.abs(at(bare, beat.hit + 0.8) - at(bare, beat.hit))
+          expect(Math.abs(curl(beat.hit + 0.8) - start)).toBeLessThan(0.4 * turn + underneath)
         }
       }
     }

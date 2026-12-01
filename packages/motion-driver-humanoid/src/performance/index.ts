@@ -33,6 +33,8 @@ export type { GestureFormSpec, SpeechGestureForm } from './gesture-forms'
 export { ARM_FORMS, GESTURE_FORMS, writeArmFormHand } from './gesture-forms'
 export type { GestureLayerOptions } from './gestures'
 export { createGestureLayers } from './gestures'
+export type { HandStyle, RestKind } from './hand-life'
+export { HAND_FIT, HAND_STYLES, REST_KINDS } from './hand-life'
 export type { DigitCurl, HandShape, HandShapeSpec } from './hand-shapes'
 export { addHandShape, blendHand, HAND_SHAPES, writeHandShape } from './hand-shapes'
 export type { PerformanceLayerOptions } from './layers'
@@ -230,6 +232,7 @@ class BodyPerformer {
       traits,
       capabilities: frame.capabilities,
       rest: state.rest,
+      hand: state.arms.rest,
       reach: state.reach,
       previous: frame,
       plan: stack.plan,

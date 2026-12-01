@@ -449,8 +449,8 @@ export function createEmotionLayer(): EmotionLayer {
   }
 
   /**
-   * The hand the emotion's shape starts from, per channel: the rest hand plus the walk's hand (the gait's finger,
-   * spread and opposition offsets at its weight), which reach the arms before the stack.
+   * The hand the emotion's shape starts from, per channel: the living rest hand (`PerformanceContext.hand`) plus the
+   * walk's hand (the gait's finger, spread and opposition offsets at its weight), which reach the arms before the stack.
    */
   const handBase = new Float64Array(BODY_CHANNELS.length)
 
@@ -595,7 +595,7 @@ export function createEmotionLayer(): EmotionLayer {
       let moving = false
       modulation.tempo = modulation.amplitude = modulation.breath = 1
       modulation.tension = BODY_EMOTIONS.neutral.tension
-      holdHandBase(context.input, context.rest)
+      holdHandBase(context.input, context.hand)
       stride(context.input)
       advanceSecondOrder(speech, context.input.voice.speaking ? 1 : 0, SPEECH)
       if (!context.input.voice.speaking && Math.abs(speech.y) < REST && Math.abs(speech.v) < REST)

@@ -6,6 +6,7 @@ import { advanceSecondOrder, createLagChain, secondOrderCoefficients } from '../
 import { createActivityGate, createDriftNoise, deriveSeed, gaussian } from '../noise'
 import { createRandomStream } from '../random'
 import { ARM_START, BODY_CHANNELS, BODY_TICK, DEG, SIDES } from './channels'
+import { HandLife } from './hand-life'
 import { HAND_SHAPES } from './hand-shapes'
 import { BodySkeleton } from './skeleton'
 
@@ -59,8 +60,6 @@ const damping = [0.7, 0.7, 0.45, 0.45, 0.7, 0.6, 0.7, 0.5, 0.5] as const
 /** Per-joint idle noise amplitude of the nine arm angles, degrees, in `BODY_CHANNELS` arm order. */
 export const ARM_NOISE_DEGREES = [0.6, 0.3, 0.8, 0.5, 1.5, 1.2, 1.5, 2, 1.5] as const
 const offsetDegrees = [0, 0, 2.5, 2, 0, 4, 8, 4, 0] as const
-/** The spread's own idle drift, degrees. */
-const SPREAD_NOISE = 1
 /**
  * A weight shift re-settles each hanging arm: as the shoulder arrives over the new stance, the elbow, the forearm's
  * pronation and the wrist find a slightly different hang and the fingers curl a little more or less, drawn per shift
@@ -158,6 +157,10 @@ export class BodyArms {
   private readonly zetas = new Float64Array(BODY_CHANNELS.length)
   /** Each channel's own idle noise this tick; it reaches its follower directly, never through the cascade. */
   private readonly noise = new Float64Array(BODY_CHANNELS.length)
+  /** The fingers' rest shape, moves, fidgets, articulation and tremor (`HandLife`). */
+  readonly hands: HandLife
+  private readonly handBase = new Float64Array(BODY_CHANNELS.length)
+  private readonly handRide = new Float64Array(BODY_CHANNELS.length)
   /** The proximal-to-distal cascade: one critically damped lag link per arm channel, ahead of its follower. */
   private readonly links: SecondOrderState[]
   private readonly linkCoefficients: SecondOrderCoefficients[]
@@ -192,9 +195,10 @@ export class BodyArms {
     this.random = createRandomStream(deriveSeed(seed, 12))
     this.settleRandom = createRandomStream(deriveSeed(seed, 14))
     this.gates = { left: createActivityGate({ seed: deriveSeed(seed, 10) }), right: createActivityGate({ seed: deriveSeed(seed, 11) }) }
-    // Streams 32..57 and 64..89 remain independent even when a rig lacks fingers.
-    const noise = (base: number) => Array.from({ length: 26 }, (_, i) => createDriftNoise({ seed: deriveSeed(seed, base + i) }))
+    // Streams 32..40 and 64..72 drift the arm angles; the fingers drift through the hand's life.
+    const noise = (base: number) => Array.from({ length: 9 }, (_, i) => createDriftNoise({ seed: deriveSeed(seed, base + i) }))
     this.noises = { left: noise(32), right: noise(64) }
+    this.hands = new HandLife(seed)
     this.drawRest()
     this.rest.set(this.desired)
     this.states = Array.from(this.rest, value => ({ y: value, v: 0, x: value }))
@@ -211,10 +215,12 @@ export class BodyArms {
       const base = [p.clavElev, p.clavProt, p.flex, this.traits.arms[side].restAbduct, p.twist, p.elbow, p.pron, p.wflex, p.wdev]
       for (let j = 0; j < 9; j++)
         this.desired[start + j] = base[j] + (2 * this.random() - 1) * offsetDegrees[j] * DEG
-      const scale = 1 + (2 * this.random() - 1) * 0.12
+      // The fingers start at the relaxed hand, the rest every layer takes as its reference; their life moves them on.
+      // The draw that once scaled them is still taken, so each seed's later arm draws, and its rest hang, stay as they were.
+      this.random()
       for (let finger = 0; finger < 5; finger++) {
         for (let joint = 0; joint < 3; joint++)
-          this.desired[start + 9 + finger * 3 + joint] = p.fingerCurl[finger][joint] * scale
+          this.desired[start + 9 + finger * 3 + joint] = p.fingerCurl[finger][joint]
       }
       this.desired[start + 24] = p.spread
       this.desired[start + 25] = p.opposition
@@ -262,15 +268,18 @@ export class BodyArms {
     for (const side of SIDES) {
       const start = ARM_START[side]
       const gate = this.gates[side].step(BODY_TICK) * input.posture.amplitude
-      const sharedCurl = this.noises[side][25].step(BODY_TICK) * 3 * DEG * gate
+      this.hands.step(side, input, gate, start, this.handBase, this.handRide)
       for (let j = 0; j < 26; j++) {
-        this.rest[start + j] = this.desired[start + j] + (this.rest[start + j] - this.desired[start + j]) * Math.exp(-BODY_TICK / 3)
-        let noise = 0
-        if (j < 25) {
-          const value = this.noises[side][j].step(BODY_TICK) * gate
-          // The spread drifts on its own small stream: the shared curl noise turned the fan with every curl, which
-          // swung the index and little knuckles sideways (by one and two spreads) while the middle finger stood still.
-          noise = j < 9 ? value * ARM_NOISE_DEGREES[j] * DEG : j === 24 ? value * SPREAD_NOISE * DEG : 0.6 * sharedCurl + 0.4 * value * 3 * DEG
+        let noise: number
+        if (j < 9) {
+          this.rest[start + j] = this.desired[start + j] + (this.rest[start + j] - this.desired[start + j]) * Math.exp(-BODY_TICK / 3)
+          noise = this.noises[side][j].step(BODY_TICK) * gate * ARM_NOISE_DEGREES[j] * DEG
+        }
+        else {
+          // The hand's life is already eased. Its rest, moves, fidgets and articulation are the rest a posing layer
+          // replaces; its tremor rides under any layer as the noise does.
+          this.rest[start + j] = this.handBase[start + j]
+          noise = this.handRide[start + j]
         }
         this.noise[start + j] = noise
         // The settle belongs to a one-leg stance: it grows as she goes over onto one leg and is gone standing even.

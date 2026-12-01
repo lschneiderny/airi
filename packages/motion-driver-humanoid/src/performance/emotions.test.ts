@@ -127,6 +127,18 @@ describe('emotion posture layer', () => {
     expect(trace[c('rightIndex0')].at(-1)! / DEG).toBeCloseTo(knuckle, -1)
   })
 
+  it('holds an emotion\'s hand shape while the rest hand under it re-settles and fidgets', () => {
+    // The hand's life moves the rest hand by up to 10 degrees; the shape counts from that living hand, so only the
+    // tremor and the arm's drag on the fingers show through a held shape.
+    for (const seed of [1, 2]) {
+      const trace = channelTrace(createBodyPerformer({ traits, seed, layers: [createEmotionLayer()] }), 120, held('happy', () => 1, 1, idleInput))
+      for (let j = 9; j < 24; j++) {
+        const held = trace[ARM_START.right + j].slice(5 * 120)
+        expect((Math.max(...held) - Math.min(...held)) / DEG, `seed ${seed} channel ${j}`).toBeLessThan(4)
+      }
+    }
+  })
+
   // Audit of 2026-11-25: happy held its hand out through several strides and the surprise recoiled above a walk that kept
   // its rhythm. While she walks an emotion is an accent the stride absorbs.
   it('lets the stride absorb an emotion\'s arms after a step, and gives them back when she stands', () => {

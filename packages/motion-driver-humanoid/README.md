@@ -740,8 +740,25 @@ joint trails the curl-plane velocity of the segment it hangs from (the wrist's
 flexion plus the same digit's joints nearer the palm), with gains that grow
 toward the tip, so a swung hand's fingers lag by a few degrees, more and later
 at the tip. The trail shrinks with tension and with the digit's curl toward a
-fist, where it is zero. The spread drifts on its own 1 degree noise rather than
-with the shared curl noise.
+fist, where it is zero.
+
+Each hand lives between the layers that pose it (`HandLife` in
+[`hand-life.ts`](src/performance/hand-life.ts)). Its constants are fitted
+from the glove capture of the ZeroEGGS talk takes (`HAND_FIT`, which a lab-tools
+test holds to `pnpm lab:motion3d fingers fit`'s output). The hand holds one of
+four rest kinds (`open`, `relaxed`, `curled`, `closed`) and re-settles among them
+in short moves, about twice a minute when calm, more when tense or excited and
+less when tired. While she speaks it articulates: moves along the hand's first
+three synergies, at the ZeroEGGS style's timing and 0.7 of its size, mixed by
+mood (`handStyleMix`). When she stops, it goes home within a second. Idle,
+awake and apart from the walk, a hand now and then fidgets: a thumb rub, a curl and
+release, a ripple across the fingers, or a tap. A fidget is one to three
+seconds of texture that claims neither the arm nor the gaze. All of these are
+the rest hand, which a layer that poses the hand replaces. A gesture's hand
+shape is the articulation while it holds. An emotion's hand shape, a self-touch
+key's hand and the arm swing's flick count from the living hand
+(`PerformanceContext.hand`), so the life does not show through them. A small tremor along the synergies
+and each joint rides under every layer, scaled by the arm's activity gate.
 Terms that several arm joints receive at once (breath, weight, gait swing, a
 layer's key) pass each joint's lag link before its follower, with delay
 `s_j + max(0, tau_upper - tau_j)`: architecture 4a's start offsets (0 ms for
