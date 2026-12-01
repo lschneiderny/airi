@@ -1,87 +1,86 @@
 import type { LiveProcess } from '../env/processes'
+import type { AppSessionDeps, SessionStage } from '../session/app-session'
+import type { LaunchedApp } from '../t3/launch'
 
 import process from 'node:process'
 
 import { ChildProcess } from 'node:child_process'
-import { once } from 'node:events'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { PassThrough } from 'node:stream'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import * as remoteDebug from '@proj-airi/scenarios-stage-tamagotchi-electron/runtime/remote-debug'
-
+import { AppSessionCore } from '../session/app-session'
 import { heavyweightProcesses, measurePairs, topCpu } from './measure'
 
-import * as pnpm from '../env/pnpm'
 import * as processes from '../env/processes'
 import * as hostQuiet from '../host-quiet/wait'
 
-class FakeDevRoot extends ChildProcess {
-  override stdin = new PassThrough()
-  override stdout = new PassThrough()
-  override stderr = new PassThrough()
-  override readonly spawnargs = ['fake-dev-root']
-  logOpened: Promise<unknown> = Promise.resolve()
-
-  constructor(override readonly pid: number) {
-    super()
-    const pipe = this.stdout.pipe.bind(this.stdout)
-    this.stdout.pipe = (destination, options) => {
-      this.logOpened = once(destination, 'open')
-      return pipe(destination, options)
-    }
-  }
-}
-
 let scratch: string
-let child: FakeDevRoot
 let live: LiveProcess[]
 let launched: number
 let killed: number[]
+let survivors: number[]
+let deps: AppSessionDeps<SessionStage>
 
 const calm = { load1: 0, cores: 8, externalCpuPct: 0, psiCpuSomeAvg10: 0 }
 
 beforeEach(() => {
   scratch = mkdtempSync(join(tmpdir(), 'qa-measure-pairs-'))
   mkdirSync(join(scratch, 'profile'))
+  // Teardown's waits read the clock; the fake `sleep` advances it, so no test waits in real time.
   vi.useFakeTimers()
   live = []
   launched = 0
   killed = []
+  survivors = []
   vi.spyOn(hostQuiet, 'waitForHostQuiet').mockResolvedValue({ quiet: true, waitedSeconds: 0, sample: calm })
-  vi.spyOn(pnpm, 'spawnPnpm').mockImplementation((_args, options) => {
-    launched += 1
-    const pid = 800_000 + launched * 2
-    child = new FakeDevRoot(pid)
-    const startedAt = Date.now()
-    live = [
-      { pid, parentPid: process.pid, created: startedAt, commandLine: `stage-tamagotchi ${scratch}` },
-      { pid: pid + 1, parentPid: pid, created: startedAt, commandLine: `electron --user-data-dir=${options?.env?.APP_USER_DATA_PATH}` },
-    ]
-    return child
-  })
   vi.spyOn(processes, 'listLiveProcesses').mockImplementation(async () => live)
-  vi.spyOn(processes, 'killTree').mockImplementation(async (pid) => {
-    killed.push(pid)
-    live = live.filter(entry => entry.pid !== pid)
-    return { pid, invocation: 'fake kill', exitCode: 0, output: '' }
-  })
-  vi.spyOn(remoteDebug, 'findAvailablePort').mockResolvedValue(9333)
-  vi.spyOn(remoteDebug, 'waitForRemoteDebug').mockImplementation(async () => {
-    await child.logOpened
-    // The dev root exits while its process-group descendant survives until teardown.
-    live = live.filter(entry => entry.pid !== child.pid)
-    child.emit('exit', 1, null)
-    return 'ws://fake-browser'
-  })
-  vi.spyOn(remoteDebug, 'findDebugTarget').mockRejectedValue(new Error('fake dev root exited'))
-  vi.spyOn(remoteDebug.CdpClient, 'connect').mockRejectedValue(new Error('fake browser unavailable'))
-  vi.spyOn(remoteDebug, 'sleep').mockImplementation(async (ms) => {
-    vi.setSystemTime(Date.now() + ms)
-  })
+  deps = {
+    list: async () => live,
+    kill: async (pid) => {
+      killed.push(pid)
+      if (!survivors.includes(pid))
+        live = live.filter(entry => entry.pid !== pid)
+      return { pid, invocation: 'fake kill', exitCode: 0, output: '' }
+    },
+    sleep: async (ms) => {
+      vi.setSystemTime(Date.now() + ms)
+    },
+    launch: async (options) => {
+      launched += 1
+      const pid = 800_000 + launched * 2
+      const startedAt = Date.now()
+      live = [
+        { pid, parentPid: process.pid, created: startedAt, commandLine: `stage-tamagotchi ${scratch}` },
+        { pid: pid + 1, parentPid: pid, created: startedAt, commandLine: `electron --user-data-dir=${options.profileDir}` },
+      ]
+      const app: LaunchedApp = {
+        child: new ChildProcess(),
+        root: { pid, created: startedAt, commandLine: live[0].commandLine },
+        port: 9333,
+        env: options.env ?? {},
+        exited: new Promise(() => {}),
+        waitExit: async () => true,
+        fatal: new Promise<never>(() => {}),
+      }
+      return app
+    },
+    connect: async (app) => {
+      // The dev root exits while its process-group descendant survives until teardown.
+      live = live.filter(entry => entry.pid !== app.root.pid)
+      throw new Error('fake dev root exited')
+    },
+    createErrorCollector: () => { throw new Error('not reached') },
+    completeOnboarding: async () => { throw new Error('not reached') },
+    closeBrowser: async () => {},
+    groupMembers: () => [],
+    importRig: async () => { throw new Error('not reached') },
+    readGitState: () => ({ gitSha: 'test', dirty: false }),
+  }
+  const open = AppSessionCore.open.bind(AppSessionCore)
+  vi.spyOn(AppSessionCore, 'open').mockImplementation(options => open<SessionStage>(options, deps))
 })
 
 afterEach(() => {
@@ -106,9 +105,9 @@ function pairOptions() {
 
 describe('measurePairs launch lifecycle', () => {
   it('records each launch whose spawn throws as a failed run', async () => {
-    vi.mocked(pnpm.spawnPnpm).mockImplementation(() => {
+    deps.launch = async () => {
       throw new Error('fake spawn failure')
-    })
+    }
 
     const record = await measurePairs({ ...pairOptions(), pairs: 1 })
 
@@ -125,15 +124,40 @@ describe('measurePairs launch lifecycle', () => {
 
   it('waits for each run\'s process group to exit before the next launch', async () => {
     const calls = new Map<number, number>()
-    vi.spyOn(processes, 'runGroupMembers').mockImplementation((rootPid) => {
+    deps.groupMembers = (rootPid) => {
       const seen = (calls.get(rootPid) ?? 0) + 1
       calls.set(rootPid, seen)
       return seen < 3 ? [{ pid: rootPid + 1, state: 'Z' }] : []
-    })
+    }
 
     await measurePairs({ ...pairOptions(), pairs: 1 })
 
     expect([...calls.values()]).toEqual([3, 3])
+  })
+
+  it('launches each run on a local copy of --profile with its stage host set, and removes the copy', async () => {
+    writeFileSync(join(scratch, 'profile', 'Preferences'), '{}')
+    const launches: { copied: boolean, env?: Record<string, string>, profileDir: string }[] = []
+    const launch = deps.launch
+    deps.launch = async (options) => {
+      launches.push({ copied: existsSync(join(options.profileDir, 'Preferences')), env: options.env, profileDir: options.profileDir })
+      return await launch(options)
+    }
+
+    await measurePairs({ ...pairOptions(), pairs: 1 })
+
+    expect(launches.map(entry => [entry.copied, entry.env?.AIRI_STAGE_HOST])).toEqual([[true, 'window'], [true, 'desktop']])
+    expect(launches.every(entry => entry.profileDir.startsWith(join(scratch, '.temp', 'qa-profiles')) && !existsSync(entry.profileDir))).toBe(true)
+  })
+
+  it('records a launch that meets processes the previous pair left as a failure, without killing them', async () => {
+    survivors = [800_003]
+
+    const record = await measurePairs({ ...pairOptions(), pairs: 1 })
+
+    expect(launched).toBe(1)
+    expect(record.failures.map(failure => failure.error)).toEqual(['fake dev root exited', expect.stringContaining('already has an Electron session')])
+    expect(killed.every(pid => pid === 800_003)).toBe(true)
   })
 
   it('refuses the launch and ends the pairs while the host stays busy', async () => {
