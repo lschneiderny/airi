@@ -11,6 +11,7 @@ import { MOTION_TRACE_CHANNELS } from '@proj-airi/motion-driver-humanoid/motion-
 import { stageGateThresholds } from '@proj-airi/qa-tools/stage/gates'
 import { IDLE_MARKER, idleDriveDetail, QA_DRIVE_PRESENT } from '@proj-airi/qa-tools/t2-3d/idle-drive'
 import { add, conjugate, DEG, multiply, rotate } from '@proj-airi/qa-tools/t2-3d/metrics/math'
+import { recordedActs } from '@proj-airi/qa-tools/t2-3d/runner/recipe'
 import { boolean, number, parseJson, pipe, record, safeParse, string, union } from 'valibot'
 
 import { percentile } from '../gate/bands'
@@ -380,9 +381,9 @@ function checkPairSource(run: LoadedRun, pair: LoadedRun): void {
     refuse('model differs')
   if (a.source.gitSha === null || a.source.gitSha !== b.source.gitSha || a.source.dirty !== false || b.source.dirty !== false)
     refuse('not the same clean commit')
-  if (a.source.detail.acts === 'off')
+  if (recordedActs(a.source.detail) === 'off')
     refuse('the run has acts switched off')
-  if (b.source.detail.acts !== 'off')
+  if (recordedActs(b.source.detail) !== 'off')
     refuse('the companion does not have acts switched off (qa:motion3d run --acts off)')
   if (b.source.detail.idleDrive !== undefined || markers(pair, IDLE_MARKER).length)
     refuse('the acts-off companion sets an idle drive or carries idle markers')
