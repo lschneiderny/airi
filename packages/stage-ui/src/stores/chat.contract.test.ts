@@ -5,6 +5,7 @@ import type { Tool, ToolExecuteOptions } from '@xsai/shared-chat'
 import type { streamText } from '@xsai/stream-text'
 import type { SyncedPiniaRuntime } from 'pinia-plugin-synced'
 
+import type { ChatTurnControls } from '../test/chat-controls'
 import type { McpExecutionOptions } from '../tools/mcp'
 import type { ChatHistoryItem, StreamingAssistantMessage } from '../types/chat'
 import type { ChatSessionMeta } from '../types/chat-session'
@@ -41,6 +42,7 @@ import { usePerformanceRuntimeState } from '../features/performance/runtime-stat
 import { useExpressionPerformanceSettings } from '../features/performance/settings'
 import { getAnalytics } from '../libs/product-signals'
 import { getSpeechBusContext, voiceGenerationEnded } from '../services/speech/bus'
+import { captureChatControls } from '../test/chat-controls'
 import { connectMind } from '../test/connect-mind'
 import { composeDrawCardPrompt } from '../tools/draw-card'
 import { composeMemoryPrompt } from '../tools/memory'
@@ -799,7 +801,8 @@ describe('chat store contract', () => {
     const index = memory.indexFor('alice')
     const runtimeFactory = vi.spyOn(coreAgent, 'createChatOrchestratorRuntime')
     onTestFinished(() => runtimeFactory.mockRestore())
-    const store = useChatStore()
+    const chat = captureChatControls()
+    useChatStore()
     const runtime: ReturnType<typeof coreAgent.createChatOrchestratorRuntime> = runtimeFactory.mock.results[0].value
     const submit = vi.spyOn(runtime, 'submit')
     // Keep both production tool gates; only the provider transport is mocked in this case.
@@ -815,7 +818,7 @@ describe('chat store contract', () => {
       }
     })
 
-    const result = await store.submitUnprompted({ topicKey: 'memory', topicText: 'Recall Alice fact' })
+    const result = await chat.submitUnprompted({ topicKey: 'memory', topicText: 'Recall Alice fact' })
 
     expect(result.status).toBe('declined')
     const prepared = submit.mock.calls[0][1]
@@ -961,14 +964,15 @@ describe('chat store contract', () => {
     it.each([
       ['a typed turn', (store: ReturnType<typeof useChatStore>) => store.send({ sessionId: 'session-1', text: 'Hello' })],
       ['a voice turn', (store: ReturnType<typeof useChatStore>) => store.submit({ sessionId: 'session-1', messageId: 'voice-1', text: 'Hello' })],
-      ['an unprompted turn', (store: ReturnType<typeof useChatStore>) => store.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic' })],
-      ['a reaction turn', (store: ReturnType<typeof useChatStore>) => store.submitReaction({ kind: 'pet-soft', topicText: 'touched you', eventId: 'touch-1' })],
+      ['an unprompted turn', (_store: ReturnType<typeof useChatStore>, chat: ChatTurnControls) => chat.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic' })],
+      ['a reaction turn', (_store: ReturnType<typeof useChatStore>, chat: ChatTurnControls) => chat.submitReaction({ kind: 'pet-soft', topicText: 'touched you', eventId: 'touch-1' })],
     ])('sends the temperature of the session character card on %s', async (_origin, start) => {
       cardTemperatures.set('alice', 0.3)
       const captured: Array<{ request: number | undefined, step: number | undefined }> = []
       captureTemperatures(captured)
+      const chat = captureChatControls()
 
-      await start(useChatStore())
+      await start(useChatStore(), chat)
 
       // A voice `submit` resolves with the storage receipt. Generation continues after it.
       await vi.waitFor(() => expect(captured).toEqual([{ request: 0.3, step: 0.3 }]))
@@ -3187,7 +3191,9 @@ describe('chat store contract', () => {
       const requests: string[] = []
       llmStreamMock.mockImplementation(replyWith('Hey.', requests))
 
-      await useChatStore().submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-1' })
+      const chat = captureChatControls()
+      useChatStore()
+      await chat.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-1' })
 
       expect(requests[0]).toContain('base.prompt.unprompted\\nbase.prompt.unprompted-pointed')
       expect(characterEntries()).toEqual([expect.objectContaining({ text: expect.stringContaining('you came back earlier today') })])
@@ -3198,7 +3204,9 @@ describe('chat store contract', () => {
       const requests: string[] = []
       llmStreamMock.mockImplementation(replyWith('Hey.', requests))
 
-      await useChatStore().submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-1' })
+      const chat = captureChatControls()
+      useChatStore()
+      await chat.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-1' })
 
       expect(requests[0]).toContain('base.prompt.unprompted')
       expect(requests[0]).not.toContain('base.prompt.unprompted-pointed')
@@ -3232,9 +3240,10 @@ describe('chat store contract', () => {
     it('speaks a reply and returns its text with the trigger and reply in history', async () => {
       const prompts: string[] = []
       llmStreamMock.mockImplementation(replyWith(['<|ACT happy|>', ' Oh, a QA topic!'], prompts))
-      const store = useChatStore()
+      const chat = captureChatControls()
+      useChatStore()
 
-      const result = await store.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-1' })
+      const result = await chat.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-1' })
 
       expect(result).toEqual({ status: 'spoken', text: expect.stringContaining('Oh, a QA topic!') })
       expect(result.status === 'spoken' && result.text).not.toContain('ACT')
@@ -3265,9 +3274,10 @@ describe('chat store contract', () => {
     ] as const)('sends the $key instruction for a $category reason and stores its kind on the trigger', async ({ category, kind, key }) => {
       const prompts: string[] = []
       llmStreamMock.mockImplementation(replyWith(['Hi.'], prompts))
-      const store = useChatStore()
+      const chat = captureChatControls()
+      useChatStore()
 
-      await store.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-reason', reason: { kind, category } })
+      await chat.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-reason', reason: { kind, category } })
 
       expect(prompts).toHaveLength(1)
       expect(instructionKeysOf(prompts[0])).toEqual([key])
@@ -3276,9 +3286,10 @@ describe('chat store contract', () => {
 
     it('defaults a missing reason to an urgent notify', async () => {
       llmStreamMock.mockImplementation(replyWith(['Hi.']))
-      const store = useChatStore()
+      const chat = captureChatControls()
+      useChatStore()
 
-      await store.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-default' })
+      await chat.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-default' })
 
       expect(sessionMessages['session-1'].slice(1)[0]).toMatchObject({ trigger: { kind: 'notify' } })
     })
@@ -3286,9 +3297,10 @@ describe('chat store contract', () => {
     it('keeps the widget instruction for a widget turn whatever the category of its reason', async () => {
       const prompts: string[] = []
       llmStreamMock.mockImplementation(replyWith(['Hi.'], prompts))
-      const store = useChatStore()
+      const chat = captureChatControls()
+      useChatStore()
 
-      await store.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', widget: true, reason: { kind: 'continuation', category: 'continuation' } })
+      await chat.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', widget: true, reason: { kind: 'continuation', category: 'continuation' } })
 
       expect(instructionKeysOf(prompts[0])).toEqual(['base.prompt.unprompted-widget'])
     })
@@ -3299,9 +3311,10 @@ describe('chat store contract', () => {
     ] as const)('sends the $key instruction for a $kind reaction and stores a $triggerKind touch trigger', async ({ kind, triggerKind, key }) => {
       const prompts: string[] = []
       llmStreamMock.mockImplementation(replyWith(['Hey!'], prompts))
-      const store = useChatStore()
+      const chat = captureChatControls()
+      useChatStore()
 
-      const result = await store.submitReaction({ kind, topicText: 'touched you', eventId: 'touch-1' })
+      const result = await chat.submitReaction({ kind, topicText: 'touched you', eventId: 'touch-1' })
 
       expect(result).toEqual({ status: 'spoken', text: expect.stringContaining('Hey!') })
       expect(prompts).toHaveLength(1)
@@ -3314,10 +3327,11 @@ describe('chat store contract', () => {
 
     it('declines a reaction on SILENT and stores only the decline record', async () => {
       llmStreamMock.mockImplementation(replyWith(['<|SILENT|>']))
-      const store = useChatStore()
+      const chat = captureChatControls()
+      useChatStore()
       const messageCount = sessionMessages['session-1'].length
 
-      const result = await store.submitReaction({ kind: 'pet-soft', topicText: 'petted your head', eventId: 'touch-silent' })
+      const result = await chat.submitReaction({ kind: 'pet-soft', topicText: 'petted your head', eventId: 'touch-silent' })
 
       expect(result).toEqual({ status: 'declined' })
       expect(sessionMessages['session-1']).toHaveLength(messageCount)
@@ -3327,12 +3341,13 @@ describe('chat store contract', () => {
     it('starts no reaction while another unprompted turn is pending, and joins a repeated call for the same touch', async () => {
       const signals: AbortSignal[] = []
       llmStreamMock.mockImplementationOnce(holdUntilAborted(signals))
+      const chat = captureChatControls()
       const store = useChatStore()
 
-      const first = store.submitReaction({ kind: 'poke-protest', topicText: 'poked you 3 times in a few seconds', eventId: 'touch-burst' })
-      const repeated = store.submitReaction({ kind: 'poke-protest', topicText: 'poked you 3 times in a few seconds', eventId: 'touch-burst' })
-      const second = store.submitReaction({ kind: 'pet-soft', topicText: 'petted your head', eventId: 'touch-pet' })
-      const unprompted = store.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic' })
+      const first = chat.submitReaction({ kind: 'poke-protest', topicText: 'poked you 3 times in a few seconds', eventId: 'touch-burst' })
+      const repeated = chat.submitReaction({ kind: 'poke-protest', topicText: 'poked you 3 times in a few seconds', eventId: 'touch-burst' })
+      const second = chat.submitReaction({ kind: 'pet-soft', topicText: 'petted your head', eventId: 'touch-pet' })
+      const unprompted = chat.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic' })
 
       expect(await second).toEqual({ status: 'failed', error: 'Another unprompted turn is still pending' })
       expect(await unprompted).toEqual({ status: 'failed', error: 'Another unprompted turn is still pending' })
@@ -3346,10 +3361,11 @@ describe('chat store contract', () => {
 
     it('declines a ritual turn on SILENT and stores only the decline record', async () => {
       llmStreamMock.mockImplementation(replyWith(['<|SILENT|>']))
-      const store = useChatStore()
+      const chat = captureChatControls()
+      useChatStore()
       const messageCount = sessionMessages['session-1'].length
 
-      const result = await store.submitUnprompted({ topicKey: 'ritual:greeting', topicText: 'Good morning', messageId: 'unprompted-ritual', reason: { kind: 'ritual-greeting', category: 'ritual' } })
+      const result = await chat.submitUnprompted({ topicKey: 'ritual:greeting', topicText: 'Good morning', messageId: 'unprompted-ritual', reason: { kind: 'ritual-greeting', category: 'ritual' } })
 
       expect(result).toEqual({ status: 'declined' })
       expect(sessionMessages['session-1']).toHaveLength(messageCount)
@@ -3402,12 +3418,13 @@ describe('chat store contract', () => {
 
     it('tags the captured provider request with its turn and origin, and counts spoken and declined turns', async () => {
       llmStreamMock.mockImplementation(replyWith(['Hi.']))
-      const store = useChatStore()
-      await store.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-tag-1' })
+      const chat = captureChatControls()
+      useChatStore()
+      await chat.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-tag-1' })
       expect(useContextObservabilityStore().lastPromptProjection).toMatchObject({ sessionId: 'session-1', turnId: 'unprompted-tag-1', origin: 'unprompted' })
 
       llmStreamMock.mockImplementation(replyWith(['<|SILENT|>']))
-      await store.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-tag-2' })
+      await chat.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-tag-2' })
 
       const { spend } = await useSituationObservabilityStore().inspect()
       expect(spend.sessions).toEqual([{ sessionId: 'session-1', spoken: 1, declined: 1 }])
@@ -3418,9 +3435,10 @@ describe('chat store contract', () => {
     it('offers a widget turn the decline marker, and appends the supplement after its instruction', async () => {
       const prompts: string[] = []
       llmStreamMock.mockImplementation(replyWith(['Hi.'], prompts))
-      const store = useChatStore()
+      const chat = captureChatControls()
+      useChatStore()
 
-      await store.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', widget: true, supplement: 'CALL manifest text' })
+      await chat.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', widget: true, supplement: 'CALL manifest text' })
 
       const widget = prompts[0].indexOf('base.prompt.unprompted-widget')
       expect(widget).toBeGreaterThan(-1)
@@ -3431,19 +3449,21 @@ describe('chat store contract', () => {
 
     it('declines a widget turn on SILENT, so the model keeps its veto', async () => {
       llmStreamMock.mockImplementation(replyWith(['<|SILENT|>']))
-      const store = useChatStore()
+      const chat = captureChatControls()
+      useChatStore()
 
-      expect(await store.submitUnprompted({ topicKey: 'notify:widget:e-1', topicText: 'QA widget', widget: true, messageId: 'spark:widget-1' })).toEqual({ status: 'declined' })
+      expect(await chat.submitUnprompted({ topicKey: 'notify:widget:e-1', topicText: 'QA widget', widget: true, messageId: 'spark:widget-1' })).toEqual({ status: 'declined' })
     })
 
     // A widget reaction registers its CALL handlers under `spark:<id>` and submits that id as the message id.
     it('runs a widget turn under its message id, so the CALL specials of a widget reaction reach its handlers', async () => {
       llmStreamMock.mockImplementation(replyWith(['<|CALL ["plugin.action"]|>', ' Nice move.']))
+      const chat = captureChatControls()
       const store = useChatStore()
       const specialHook = vi.fn()
       store.onTokenSpecial(specialHook)
 
-      const result = await store.submitUnprompted({ topicKey: 'notify:widget:e-1', topicText: 'QA widget', widget: true, messageId: 'spark:widget-1' })
+      const result = await chat.submitUnprompted({ topicKey: 'notify:widget:e-1', topicText: 'QA widget', widget: true, messageId: 'spark:widget-1' })
 
       expect(result).toEqual({ status: 'spoken', text: expect.stringContaining('Nice move.') })
       expect(specialHook).toHaveBeenCalledWith('<|CALL ["plugin.action"]|>', expect.objectContaining({ turnId: 'spark:widget-1', origin: 'unprompted' }))
@@ -3489,10 +3509,11 @@ describe('chat store contract', () => {
       const ended: unknown[] = []
       const off = getSpeechBusContext().on(voiceGenerationEnded, ({ body }) => ended.push(body))
       onTestFinished(() => off())
+      const chat = captureChatControls()
       const store = useChatStore()
       const messageCount = sessionMessages['session-1'].length
 
-      const result = await store.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-2' })
+      const result = await chat.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-2' })
 
       expect(result).toEqual({ status: 'declined' })
       expect(sessionMessages['session-1']).toHaveLength(messageCount)
@@ -3512,9 +3533,10 @@ describe('chat store contract', () => {
       llmStreamMock
         .mockImplementationOnce(holdUntilAborted(signals))
         .mockImplementationOnce(replyWith(['Sure.']))
+      const chat = captureChatControls()
       const store = useChatStore()
 
-      const unprompted = store.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-3' })
+      const unprompted = chat.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-3' })
       await vi.waitFor(() => expect(signals).toHaveLength(1))
       // The undecided turn holds the raw flag but no user-facing stream, so presence stays idle and no placeholder shows.
       expect(store.sending).toBe(true)
@@ -3541,11 +3563,12 @@ describe('chat store contract', () => {
           await options.onStreamEvent?.({ type: 'finish' })
         })
         .mockImplementation(replyWith(['Sure.']))
+      const chat = captureChatControls()
       const store = useChatStore()
       const holder = store.ingest('hold queue', { model: 'gpt-test', chatProvider: provider })
       await vi.waitFor(() => expect(llmStreamMock).toHaveBeenCalledTimes(1))
 
-      const unprompted = store.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-queued' })
+      const unprompted = chat.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-queued' })
       await vi.waitFor(() => expect(store.pendingQueuedSendCount).toBe(1))
       const userSend = store.send({ sessionId: 'session-1', text: 'hi there' })
 
@@ -3566,11 +3589,12 @@ describe('chat store contract', () => {
     it('starts no second unprompted turn while one is pending, and joins a repeated call for the same turn', async () => {
       const signals: AbortSignal[] = []
       llmStreamMock.mockImplementationOnce(holdUntilAborted(signals))
+      const chat = captureChatControls()
       const store = useChatStore()
 
-      const first = store.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-4' })
-      const repeated = store.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-4' })
-      const second = store.submitUnprompted({ topicKey: 'other', topicText: 'Other topic' })
+      const first = chat.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-4' })
+      const repeated = chat.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-4' })
+      const second = chat.submitUnprompted({ topicKey: 'other', topicText: 'Other topic' })
 
       expect(await second).toEqual({ status: 'failed', error: 'Another unprompted turn is still pending' })
       await vi.waitFor(() => expect(signals).toHaveLength(1))
@@ -3585,9 +3609,10 @@ describe('chat store contract', () => {
     it('cancels an undecided unprompted turn on voice input without storing an interruption', async () => {
       const signals: AbortSignal[] = []
       llmStreamMock.mockImplementationOnce(holdUntilAborted(signals))
+      const chat = captureChatControls()
       const store = useChatStore()
 
-      const unprompted = store.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-5' })
+      const unprompted = chat.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-5' })
       await vi.waitFor(() => expect(signals).toHaveLength(1))
       const receipt = await store.receiveInterruption({
         eventId: 'interruption-1',
@@ -3606,43 +3631,12 @@ describe('chat store contract', () => {
       llmStreamMock.mockImplementationOnce(async () => {
         throw new Error('provider down')
       })
-      const store = useChatStore()
+      const chat = captureChatControls()
+      useChatStore()
       const messageCount = sessionMessages['session-1'].length
 
-      expect(await store.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic' })).toEqual({ status: 'failed', error: 'provider down' })
+      expect(await chat.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic' })).toEqual({ status: 'failed', error: 'provider down' })
       expect(sessionMessages['session-1']).toHaveLength(messageCount)
-    })
-
-    it('runs an unprompted turn that a follower window submits in the leader', async () => {
-      const namespace = `chat-unprompted:${crypto.randomUUID()}`
-      const leaderPinia = createPinia()
-      const leaderRuntime = createSyncedPiniaPlugin({ callTimeout: 1000, leadership: 'leader-only', namespace })
-      leaderPinia.use(leaderRuntime.plugin)
-      createApp({}).use(leaderPinia)
-      const followerPinia = createPinia()
-      const followerRuntime = createSyncedPiniaPlugin({ callTimeout: 1000, leadership: 'follower-only', namespace })
-      followerPinia.use(followerRuntime.plugin)
-      createApp({}).use(followerPinia)
-      onTestFinished(() => {
-        followerRuntime.dispose()
-        leaderRuntime.dispose()
-        disposePinia(followerPinia)
-        disposePinia(leaderPinia)
-      })
-
-      await vi.waitFor(() => expect(leaderRuntime.isLeader()).toBe(true))
-      setActivePinia(leaderPinia)
-      useChatStore()
-      setActivePinia(followerPinia)
-      const followerStore = useChatStore()
-      await vi.waitFor(() => expect(followerRuntime.getLeaderId()).toBe(leaderRuntime.participantId))
-      llmStreamMock.mockImplementation(replyWith(['Hello from the leader.']))
-
-      const result = await followerStore.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-follower' })
-
-      expect(result).toEqual({ status: 'spoken', text: 'Hello from the leader.' })
-      expect(llmStreamMock).toHaveBeenCalledTimes(1)
-      expect(sessionMessages['session-1'].filter(message => message.id === 'unprompted-follower')).toHaveLength(1)
     })
   })
 })

@@ -1809,7 +1809,8 @@ export const useChatStore = defineStore('chat', () => {
    * Starts a turn without user input in the leader's active session and resolves with its outcome.
    *
    * Use when:
-   * - The leader decides that the character speaks up, for example from the situation gate.
+   * - The situation store runs a line that the character mind decided. Only the controls handed to `observeChat`
+   *   reach this function.
    *
    * Expects:
    * - At most one unprompted turn is pending. A call with another turn ID while one is pending starts nothing and
@@ -2183,8 +2184,6 @@ export const useChatStore = defineStore('chat', () => {
     dismissBackgroundTask,
     notifyConversation,
     submit,
-    submitUnprompted,
-    submitReaction,
     settleAudioTranscript,
     cancelTurn,
     receiveInterruption,
@@ -2226,8 +2225,6 @@ export const useChatStore = defineStore('chat', () => {
     // local to that context, so every chat action runs there. Without a speech player, the leader runs them silently.
     actions: {
       submit: inSpeechPlayer,
-      submitUnprompted: inSpeechPlayer,
-      submitReaction: inSpeechPlayer,
       settleAudioTranscript: inSpeechPlayer,
       cancelTurn: inSpeechPlayer,
       receiveInterruption: inSpeechPlayer,
