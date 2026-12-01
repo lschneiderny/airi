@@ -1,6 +1,5 @@
 import type { Buffer } from 'node:buffer'
 
-import type { OwnedProcess } from '../env/processes'
 import type { StageFrameRun, StageMode, StageScenario } from './gates'
 
 import { execFile, spawn } from 'node:child_process'
@@ -11,13 +10,11 @@ import { platform } from 'node:process'
 
 import { errorMessageFrom } from '@moeru/std'
 import { WALK_URGENCY } from '@proj-airi/motion-driver-humanoid/types'
-import { CdpClient, findDebugTarget, sleep, waitForRemoteDebug } from '@proj-airi/scenarios-stage-tamagotchi-electron/runtime/remote-debug'
+import { CdpClient, findDebugTarget, sleep } from '@proj-airi/scenarios-stage-tamagotchi-electron/runtime/remote-debug'
 
-import { killTree, listLiveProcesses, runGroupMembers } from '../env/processes'
+import { listLiveProcesses } from '../env/processes'
 import { formatHostLoad, waitForHostQuiet } from '../host-quiet/wait'
-import { refuseIfWorktreeBusy } from '../session/app-session'
-import { closeBrowser, failOnExit, launchStageTamagotchi } from '../t3/launch'
-import { teardownRun, trackTree, waitForRunGroupExit } from '../t3/teardown'
+import { AppSessionCore, refuseIfWorktreeBusy } from '../session/app-session'
 import { stageMeasureColumns, stageScenarioColumns } from './gates'
 
 /**
@@ -670,48 +667,26 @@ export async function measurePairs(options: {
   return record
 }
 
-/** One measured launch of a fresh copy of `profile`, torn down with ownership checks. */
+/**
+ * One measured launch of a fresh copy of `profile`, opened and torn down by `AppSessionCore`: a worktree that still
+ * runs an Electron session, such as processes the previous pair left, fails the launch.
+ */
 async function launchAndMeasure(options: { repoRoot: string, profile: string, mode: StageMode, n: number, seconds: number, settleSeconds: number, attempts: number, scratch: string, selfPids: readonly number[], log: (line: string) => void }): Promise<StageMeasureRecord> {
   const label = options.mode
-  const profileDir = join(options.scratch, `${label}-${options.n}-profile`)
-  cpSync(options.profile, profileDir, { recursive: true })
   options.log(`qa-tools stage: launching ${label} pair ${options.n}`)
-  const app = await launchStageTamagotchi({
-    repoRoot: options.repoRoot,
-    profileDir,
-    logFile: join(options.scratch, `${label}-${options.n}.log`),
-    list: listLiveProcesses,
-    env: { AIRI_STAGE_HOST: options.mode },
-  })
-  let tracked: OwnedProcess[] = []
-  let browserUrl: string | undefined
-  let client: CdpClient | undefined
+  const session = await AppSessionCore.open({ repoRoot: options.repoRoot, run: { tool: 'stage', label: `pair-${label}-${options.n}`, outDir: join(options.scratch, `${label}-${options.n}`) }, selfPids: options.selfPids })
   try {
-    browserUrl = await failOnExit(app, 'the remote debug endpoint', waitForRemoteDebug(app.port))
-    const connected = await failOnExit(app, `the ${options.mode} stage target`, connectTarget(app.port, options.mode))
-    client = connected.client
-    tracked = trackTree(await listLiveProcesses(), app.root)
-    await failOnExit(app, 'the model mount', client.evaluate(mountedExpression(180_000), 190_000))
-    await sleep(options.settleSeconds * 1_000)
-    return await failOnExit(app, 'the measurement', measureStage(client, { ...options, target: connected.url }))
+    cpSync(options.profile, session.profileDir, { recursive: true })
+    const { stage, targetUrl } = await session.start({ launch: { env: { AIRI_STAGE_HOST: options.mode } }, targetPattern: stageTargetPatterns[options.mode], onboarding: false })
+    await session.whileRunning('the model mount', stage.evaluate(mountedExpression(180_000), 190_000))
+    await session.whileRunning('the settle', sleep(options.settleSeconds * 1_000))
+    return await session.whileRunning('the measurement', measureStage(stage, { ...options, target: targetUrl }))
   }
   finally {
-    client?.close()
-    const report = await teardownRun(
-      { repoRoot: options.repoRoot, profileDir, root: app.root, tracked, selfPids: options.selfPids },
-      {
-        list: listLiveProcesses,
-        kill: killTree,
-        closeBrowser: browserUrl ? () => closeBrowser(browserUrl!) : undefined,
-        waitRootExit: app.waitExit,
-        removeDir: path => rmSync(path, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }),
-        sleep,
-      },
-    ).finally(async () => {
-      const waited = await waitForRunGroupExit(app.root.pid, { members: runGroupMembers, sleep })
-      if (waited)
-        options.log(`qa-tools stage: ${label} pair ${options.n}: waited ${waited.waitedMs} ms for the run's process group to exit${waited.remaining.length ? `; still present: ${waited.remaining.map(member => `${member.pid} (${member.state})`).join(', ')}` : ''}`)
-    })
+    const report = await session.teardown()
+    const waited = report.runGroupExit
+    if (waited)
+      options.log(`qa-tools stage: ${label} pair ${options.n}: waited ${waited.waitedMs} ms for the run's process group to exit${waited.remaining.length ? `; still present: ${waited.remaining.map(member => `${member.pid} (${member.state})`).join(', ')}` : ''}`)
     if (!report.ok)
       options.log(`qa-tools stage: teardown of ${label} pair ${options.n} left ${report.leftovers.length} processes${report.refused.length ? `; ${report.refused.join('; ')}` : ''}`)
   }
