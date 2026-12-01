@@ -312,7 +312,8 @@ const { seq, behaviour } = motion.idleState
   `outfit-look`, `shoulder-look`, `fly-follow`, `head-shake`, and the
   self-touch kinds `eye-rub`, `cheek-scratch`, `lip-tap`, `thigh-drum`, `nape-scratch`,
   `head-rub`, the hands-together kinds `hand-rub`, `hand-wring`,
-  `thumb-twiddle`, `clap` and `push-stretch`, and `wrist-glance`) are whole-body
+  `thumb-twiddle`, `clap` and `push-stretch`, `wrist-glance`, and the held
+  posture `clasp-hold`) are whole-body
   kinds timed by a phase table: at the start the layer resolves the act's
   timing record once from the order's seed, its variant and each phase's
   length, takes its end from their sum, and carries the lengths in the record's
@@ -331,6 +332,14 @@ const { seq, behaviour } = motion.idleState
   architecture 4f allows; so do the head and
   gaze kinds (`look-around`, `check-in`, `zone-out`, `nod-off`, `sway`), a
   recorded deviation from 4f's list.
+- A held posture (`clasp-hold`, the idle variance plan's 3.4) is a scripted
+  kind whose hold phase is drawn lognormal, 20 to 120 s (`POSTURE_HOLD`).
+  Beside what ends any act, the layer ends a posture, with one `ended` report,
+  once she is settled in (`NaturalMotion.settle`, from the mind's `settle`
+  intent), walks (`traveling`), or the user leaves, and refuses one ordered
+  then, even one ordered in the same batch as the settle, or on a host whose
+  drive lacks `body` or lists it in `unreachable`. An ordinary act
+  plays on when she settles in.
 - With `body`, the draw prefers kinds she has not shown recently: a kind
   started `t` seconds ago weighs `t / 300` of its odds until 300 s have
   passed. 300 s is about five acts of 60 s each, so each of the other kinds

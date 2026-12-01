@@ -1,13 +1,15 @@
 import type { GazePoint } from './gaze'
 import type { RandomStream } from './random'
 
+import { truncatedLognormal } from './random'
+
 /**
  * The scripted whole-body idle kinds (idle variance plan, 3.1): acts written as a table of phases instead of a `case`
  * of their own. Natural owns their timing here; a body host owns what each phase does (`motion-driver-humanoid`'s
  * act scripts), phase for phase. Families C, D, F and H of the plan's catalogue that today's channels can play, and
  * family A's self-touch acts with one hand at a place on her body (the eye, the cheek, the lips, the thigh).
  */
-export const IDLE_SCRIPTED_KINDS = ['side-bend', 'neck-stretch', 'shake-out', 'look-up', 'outfit-look', 'shoulder-look', 'fly-follow', 'head-shake', 'eye-rub', 'cheek-scratch', 'lip-tap', 'thigh-drum', 'nape-scratch', 'head-rub', 'hand-rub', 'hand-wring', 'thumb-twiddle', 'clap', 'push-stretch', 'wrist-glance'] as const
+export const IDLE_SCRIPTED_KINDS = ['side-bend', 'neck-stretch', 'shake-out', 'look-up', 'outfit-look', 'shoulder-look', 'fly-follow', 'head-shake', 'eye-rub', 'cheek-scratch', 'lip-tap', 'thigh-drum', 'nape-scratch', 'head-rub', 'hand-rub', 'hand-wring', 'thumb-twiddle', 'clap', 'push-stretch', 'wrist-glance', 'clasp-hold'] as const
 export type IdleScriptedKind = typeof IDLE_SCRIPTED_KINDS[number]
 
 /**
@@ -18,10 +20,16 @@ export type IdleScriptedKind = typeof IDLE_SCRIPTED_KINDS[number]
 type ScriptLook = { readonly aside: number, readonly y: number } | 'path'
 
 interface ScriptPhase {
-  /** The phase's length, seconds, drawn uniformly in [min, max]. */
-  readonly seconds: readonly [min: number, max: number]
+  /** The phase's length, seconds: drawn uniformly in [min, max], or a held posture's hold (`POSTURE_HOLD`). */
+  readonly seconds: readonly [min: number, max: number] | 'posture'
   readonly look?: ScriptLook
 }
+
+/**
+ * A held posture's hold (idle variance plan 3.4): lognormal, median 49 s, 20 to 120 s at about two standard deviations
+ * either side, redrawn outside them.
+ */
+const POSTURE_HOLD = { median: 49, logSd: 0.45, min: 20, max: 120 }
 
 /** Straight ahead, at the viewer. */
 const AHEAD: ScriptLook = { aside: 0, y: 0 }
@@ -78,6 +86,8 @@ const SCRIPTS: Record<IdleScriptedKind, readonly (readonly ScriptPhase[])[]> = {
   'clap': [[{ seconds: [0.6, 0.8] }, { seconds: [0.15, 0.18] }, { seconds: [0.3, 0.5] }, { seconds: [0.7, 0.9] }]],
   'push-stretch': [[{ seconds: [1.3, 1.5] }, { seconds: [1.5, 2.5] }, { seconds: [1.4, 1.6] }]],
   'wrist-glance': [[{ seconds: [0.8, 1], look: DOWN }, { seconds: [1, 1.6], look: DOWN }, { seconds: [0.8, 1] }]],
+  // S5a, catalogue E: the hands clasped in front held as a posture, polite and listening, then parted.
+  'clasp-hold': [[{ seconds: [0.8, 1] }, { seconds: 'posture' }, { seconds: [0.8, 1] }]],
 }
 
 export function isIdleScriptedKind(kind: string): kind is IdleScriptedKind {
@@ -105,7 +115,9 @@ export function resolveIdleScript(kind: IdleScriptedKind, side: -1 | 1, random: 
   const variants = SCRIPTS[kind]
   const variant: 0 | 1 = variants.length > 1 && random() >= 0.5 ? 1 : 0
   const table = variants[variant]
-  const phases = table.map(phase => phase.seconds[0] + (phase.seconds[1] - phase.seconds[0]) * random())
+  const phases = table.map(({ seconds }) => seconds === 'posture'
+    ? truncatedLognormal(random, POSTURE_HOLD.median, POSTURE_HOLD.logSd, POSTURE_HOLD.min, POSTURE_HOLD.max)
+    : seconds[0] + (seconds[1] - seconds[0]) * random())
   const glances: { at: number, point: GazePoint, hold: number }[] = []
   let at = 0
   table.forEach((phase, index) => {

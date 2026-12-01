@@ -168,6 +168,11 @@ export class MMDNaturalAdapter {
     this.natural.idle(order)
   }
 
+  /** The mind's settle: Natural ends a held posture on it and refuses one while it holds. */
+  settle(settled: boolean): void {
+    this.natural.settle(settled)
+  }
+
   /**
    * A beat the music detector heard, `intervalSeconds` after its previous beat, handed to Natural's beat clock at the
    * next frame on this adapter's motion time, so a bound groove plays on it.

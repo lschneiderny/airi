@@ -31,6 +31,13 @@ export type IdleCueKind = 'about-to-speak' | 'let-go'
 
 export type IdleBehaviourKind = IdleActivityKind | IdleCueKind
 
+/**
+ * Held postures (idle variance plan 3.4): long acts that hold one arm and hip configuration for 20 to 120 s. Beside what
+ * ends any act, settling in, walking and the user leaving end one too, and a posture is never started then: a posture
+ * would outlast the settle, come back after a walk, and hold off sleep.
+ */
+const postures: ReadonlySet<IdleBehaviourKind> = new Set<IdleBodyKind>(['clasp-hold'])
+
 /** The voice cues' glances rank with a chat read in the gaze layer, above her own idle acts. */
 const voiceCues: ReadonlySet<IdleBehaviourKind> = new Set<IdleCueKind>(['about-to-speak', 'let-go'])
 /** The glances this layer starts; releasing a behaviour ends only one of these, never a glance another layer started. */
@@ -111,6 +118,10 @@ export interface IdleStepInput {
   mode: 'idle' | 'watching' | 'listening' | 'thinking' | 'talking'
   /** The user has left the desktop. */
   away: boolean
+  /** The mind has settled her in (resting, or sitting on a clip). */
+  settled: boolean
+  /** Her gait is moving her. */
+  traveling: boolean
   /** Another layer owns the head or the eyes (a pet, a chat glance, a gesture, a held emotion), so nothing new starts. */
   blocked: boolean
   /** Something happened that she must answer at once (a poke, an emotion, a cue gesture, a cursor she noticed). */
@@ -259,6 +270,11 @@ const maxShiftCalm = 0.6
 /** Seconds a requested sleep lasts before she wakes on her own: the settle and one slow nod, into the next. */
 const playedSleepSeconds = 24
 /** Rise over `attack`, hold, fall over `release`; 0 outside. Zero slope at every joint. */
+/** Whether a held posture must end now, or may not start: she settled in, walks, or the user left. */
+function postureEnds(input: IdleStepInput) {
+  return input.settled || input.traveling || input.away
+}
+
 function trapezoid(age: number, attack: number, hold: number, release: number) {
   if (age <= 0 || age >= attack + hold + release)
     return 0
@@ -405,8 +421,9 @@ export class NaturalIdleActivities {
    * Queues what the mind decided, applied at the next step after any cue of that step. An act starts if she is free:
    * performing, not blocked, nothing running, and, for an act other than sleep, the user not away. A requested act
    * needs only performing and a free head, starts in place of the running one, and a requested `sleep` does not need
-   * the user away and wakes after 24 s. An errand starts if the drive lists it and she is free for it. Anything
-   * else is reported `refused`.
+   * the user away and wakes after 24 s. A held posture also needs her standing, still, with the user present, on a
+   * body that can show it. An errand starts if the drive lists it and she is free for it. Anything else is reported
+   * `refused`.
    */
   order(order: IdleOrder) {
     this.orders.push(order)
@@ -449,7 +466,8 @@ export class NaturalIdleActivities {
       // Waiting to speak outlives the thinking mode of her own turn; everything else ends when a mode claims her.
       const claimed = current.kind === 'about-to-speak' ? input.mode === 'talking' || input.mode === 'listening' : !performing
       const interrupted = current.kind === 'sleep' ? input.rouse : input.interrupt
-      if (drive === null || claimed || interrupted)
+      const unposed = postures.has(current.kind) && postureEnds(input)
+      if (drive === null || claimed || interrupted || unposed)
         this.release(current, at, current.kind === 'sleep' && interrupted ? startledWakeSeconds : interruptSeconds, gaze)
       else if (current.kind === 'sleep' && (input.wake || (current.requested && at >= current.end)))
         this.wake(current, at, gaze, input.wake)
@@ -512,7 +530,11 @@ export class NaturalIdleActivities {
       const free = order.requested
         ? performing && !input.blocked
         : current === undefined && performing && !input.blocked && (order.act === 'sleep' || !input.away)
-      if (!free) {
+      // Even when asked for, a posture is refused where it would end at once, or where the body cannot show it: it would
+      // hold the idle slot for minutes with nothing to see.
+      const unreachable: readonly IdleBehaviourKind[] = drive.unreachable ?? []
+      const unposed = postures.has(order.act) && (postureEnds(input) || drive.body !== true || unreachable.includes(order.act))
+      if (!free || unposed) {
         this.refuse(order)
         continue
       }

@@ -326,6 +326,7 @@ let stopNaturalCursorReports: (() => void) | undefined
 function replaceNatural(next: MMDNaturalAdapter | undefined) {
   if (next && moodSource)
     next.setMood(moodSource())
+  next?.settle(mindSettled)
   stopNaturalIdleReports?.()
   stopNaturalIdleReports = undefined
   stopNaturalCursorReports?.()
@@ -1948,8 +1949,14 @@ defineExpose({
   setAway: (away: boolean) => { bodyAway = away },
   /** Natural only: the mind's refractories, also seeded when this scene attaches; the director stamps them at the next frame. */
   setRefractory: (remaining: RefractoryRemaining) => refractoryInbox.receive(remaining),
-  /** Natural only: the mind's settle, also seeded when this scene attaches; the director reads it at the next frame. */
-  setSettled: (settled: boolean) => { mindSettled = settled },
+  /**
+   * Natural only: the mind's settle, also seeded when this scene attaches; the director reads it at the next frame, and
+   * Natural ends a held posture on it.
+   */
+  setSettled: (settled: boolean) => {
+    mindSettled = settled
+    natural?.settle(settled)
+  },
   /** The drive of self-directed idle behaviour; the stage sends it again every second. */
   setIdleDrive: (drive: NaturalIdleDrive | null) => { hostIdleDrive = drive },
   onSpeech: (event: SpeechEvent, turnId: string, now: number) => {

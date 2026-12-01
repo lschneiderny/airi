@@ -164,6 +164,8 @@ export const ACT_SCRIPTS: Record<BodyScriptedKind, readonly ActScript[]> = {
   'clap': [{ phases: [{ to: CLAP_OPEN }, { to: AT_KEY }, { to: AT_KEY }, { to: REST }] }],
   'push-stretch': [{ phases: [{ to: AT_KEY }, { to: PUSH_FAR }, { to: REST }] }],
   'wrist-glance': [{ phases: [{ to: AT_KEY }, { to: AT_KEY }, { to: REST }] }],
+  // S5a's held posture: the clasp, held still for Natural's 20 to 120 s hold while breath and sway play on.
+  'clasp-hold': [{ phases: [{ to: CLASPED }, { to: CLASPED }, { to: REST }] }],
 }
 
 export function isScriptedKind(kind: string): kind is BodyScriptedKind {
@@ -177,7 +179,7 @@ export function isSelfTouchKind(kind: string): kind is BodySelfTouchKind {
 }
 
 /** The two-hand key both arms of each hands-together kind take (`BodyReach.armForm`). */
-export const HANDS_KEYS: Readonly<Record<BodyHandsKind, Extract<BodyArmForm, 'clasp' | 'clap' | 'push-stretch'>>> = { 'hand-rub': 'clasp', 'hand-wring': 'clasp', 'thumb-twiddle': 'clasp', 'clap': 'clap', 'push-stretch': 'push-stretch' }
+export const HANDS_KEYS: Readonly<Record<BodyHandsKind, Extract<BodyArmForm, 'clasp' | 'clap' | 'push-stretch'>>> = { 'hand-rub': 'clasp', 'hand-wring': 'clasp', 'thumb-twiddle': 'clasp', 'clap': 'clap', 'push-stretch': 'push-stretch', 'clasp-hold': 'clasp' }
 
 export function isHandsKind(kind: string): kind is BodyHandsKind {
   return kind in HANDS_KEYS

@@ -147,6 +147,13 @@ cued only the hand inspects; version 2 added the four acts before the two behind
 twiddle, a clap, a push stretch and a wrist glance, twice each, 6.5 s apart from 2 s (`IDLE_HANDS_CUES`). It uses
 `qa-cued-acts` and defaults to 80 s, also its cap. Version 1 cued only the three acts at the clasp.
 
+`idle-postures` (idle class, version 1) asks for the held clasp (`clasp-hold`) at 2, 92, 114 and 128 s
+(`IDLE_POSTURE_PLAYS`) and ends each hold a different way: an emotion at 12 s, the settle the mind makes after 120 s
+of idle (110 s of scored time, marked `rest:rest`), and speech at 138 s. The play at 114 s, while she is settled, is
+refused, so the trace has its `play:` marker and no `idle:clasp-hold:start`; speech at 118 s stands her up first. Each
+held clasp starts on its play and has one `idle:clasp-hold:end`, at the step of the cue that ends it. It uses
+`qa-cued-acts` and defaults to 150 s, also its cap.
+
 `idle-scripted` (idle class, version 1) does the same for the acts the performer plays from phase tables (the idle
 variance plan's families C, F and H: side bend, neck stretch, shake out, look up, outfit look, shoulder look, fly
 follow and head shake): each once from 2 s, 6.5 s apart, and the neck stretch and the shake out a second time so a seed
@@ -890,7 +897,7 @@ load and gaze integration tests use `AIRI_QA_MMD_MODEL` when set.
 
 `--model`, `--scenario` and `--out` are required. Scenarios are `idle`,
 `idle-drive`, `music`, `music-beat`, `gaze-shift`, `speak`, `speak-phrases`, `gesture-under-clip`, `emotions`, `walk`,
-`walk-mood-arc`, `touch`, `sleepy-no-clip`, `emotion-bands`, `touch-sides`, `emotion-compose`, `idle-acts`, `idle-self-touch`, `idle-hands` and `idle-scripted`. Seed defaults to 1;
+`walk-mood-arc`, `touch`, `sleepy-no-clip`, `emotion-bands`, `touch-sides`, `emotion-compose`, `idle-acts`, `idle-self-touch`, `idle-hands`, `idle-postures` and `idle-scripted`. Seed defaults to 1;
 duration and warm-up default to the scenario's values (10 s warm-up).
 Scored duration is capped at 120 s, except for `walk-mood-arc` (150 s), `emotion-bands` (200 s), `touch-sides` and `emotion-compose` (50 s each) and the idle-class `idle`, `idle-drive`, `music`, `music-beat` and
 `sleepy-no-clip` scenarios, which accept up to 600 s (owner decision O1, goal 4: a ten-minute idle). A

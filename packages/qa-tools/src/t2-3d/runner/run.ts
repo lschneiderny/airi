@@ -133,11 +133,11 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
         if (intent.kind === 'idle-act' || intent.kind === 'idle-errand')
           natural.idle(idleOrderOf(intent))
         else if (intent.kind === 'settle')
-          settled = intent.settled
+          natural.settle(settled = intent.settled)
       },
       seed: (seed) => {
         bodyAway = seed.away ?? bodyAway
-        settled = seed.settled ?? settled
+        natural.settle(settled = seed.settled ?? settled)
       },
     })
     const perform = (intents: ReturnType<CharacterMind['receive']>) => {
