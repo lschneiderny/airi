@@ -981,6 +981,9 @@ devtools:
           hand-rub: Rub her hands together
           hand-wring: Wring her hands
           thumb-twiddle: Twiddle her thumbs
+          clap: Clap her hands
+          push-stretch: Push her hands out in a stretch
+          wrist-glance: Glance at her wrist
       director:
         title: Body director
         empty: No director is running. Load an MMD model in the main window.

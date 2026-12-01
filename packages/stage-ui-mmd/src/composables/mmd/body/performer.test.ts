@@ -162,8 +162,9 @@ describe('mmd body performer adapter', () => {
 
   it('holds its capabilities as plain values, so publishing them never starts the core\'s arm form search', () => {
     const { performer } = performerOf(bodyFixture())
-    const lazy = Object.values(Object.getOwnPropertyDescriptors(performer.capabilities)).filter(descriptor => descriptor.get)
-    expect(lazy).toEqual([])
+    const { capabilities } = performer
+    for (const record of [capabilities, capabilities.selfTouch, capabilities.hands])
+      expect(Object.values(Object.getOwnPropertyDescriptors(record)).filter(descriptor => descriptor.get)).toEqual([])
     expect(performer.capabilities).toBe(performer.capabilities)
   })
 

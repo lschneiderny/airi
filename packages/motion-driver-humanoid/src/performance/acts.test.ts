@@ -4,7 +4,7 @@ import type { BodyFootStep, BodyIdleAct, BodyIdleKind, BodyPerformanceInput, Bod
 import { describe, expect, it } from 'vitest'
 
 import { createRandomStream } from '../random'
-import { ACT_SCRIPTS } from './act-scripts'
+import { ACT_SCRIPTS, HANDS_KEYS } from './act-scripts'
 import { replant } from './acts'
 import { armResponse } from './arms'
 import { ARM_START, BODY_CHANNELS, BODY_TICK, channelIndex, DEG } from './channels'
@@ -76,16 +76,25 @@ const behaviours: readonly { readonly act: BodyIdleAct, readonly releaseAt?: num
   { act: { ...scripted('nape-scratch', 0, [1, 1.2, 0.4, 0.9], [{ at: 0, x: 0, y: 0, hold: 2.6 }]), side: -1 } },
   { act: scripted('head-rub', 0, [1, 1.4, 0.4, 0.9], [{ at: 0, x: 0, y: 0, hold: 2.8 }]) },
   { act: { ...scripted('head-rub', 0, [1, 1.4, 0.4, 0.9], [{ at: 0, x: 0, y: 0, hold: 2.8 }]), side: -1 } },
+  // Idle variance plan S4b at Natural's shortest phases: the clap and the push stretch, which the named rigs reach, and
+  // the wrist glance, on either side, looking at the wrist.
+  { act: scripted('clap', 0, [0.6, 0.15, 0.3, 0.7]) },
+  { act: scripted('push-stretch', 0, [1.3, 1.5, 1.4]) },
+  { act: scripted('wrist-glance', 0, [0.8, 1, 0.8], [{ at: 0, x: 0, y: -0.5, hold: 1.8 }]) },
+  { act: { ...scripted('wrist-glance', 0, [0.8, 1, 0.8], [{ at: 0, x: 0, y: -0.5, hold: 1.8 }]), side: -1 } },
 ]
 
 /**
- * Natural's shortest hands-together phases, on either side; the twiddle glances down at the thumbs. They play only on
- * a rig that clasps, which the named rigs, without leg joints, cannot; their own test plays them on the fixture rigs.
+ * Natural's shortest hands-together phases, on either side; the twiddle glances down at the thumbs. The clasp's play
+ * only on a rig that clasps, which the named rigs, without leg joints, cannot; their own test plays them all on the
+ * fixture rigs.
  */
 const together: readonly BodyIdleAct[] = [
   scripted('hand-rub', 0, [0.8, 2, 0.8]),
   { ...scripted('hand-wring', 0, [0.8, 2, 0.8]), side: -1 },
   scripted('thumb-twiddle', 0, [0.8, 2, 0.8], [{ at: 0.4, x: 0, y: -0.5, hold: 2 }]),
+  { ...scripted('clap', 0, [0.6, 0.15, 0.3, 0.7]), side: -1 },
+  scripted('push-stretch', 0, [1.3, 1.5, 1.4]),
 ]
 
 /** One behaviour from `START`; a behaviour let go early carries Natural's release from `releaseAt`. */
@@ -495,6 +504,53 @@ describe('the act layer', () => {
       else
         expect(palm, label).toBeLessThan(-0.5)
     }
+  })
+
+  it.each(rigs)('lifts $name\'s forearm across the front, the back of the wrist toward her eyes, and looks at the wrist while her idle glance holds the gaze (wrist glance)', (rig) => {
+    const { traits } = rig
+    const phases = [0.8, 1, 0.8]
+    const glance = { at: 0, x: 0, y: -0.5, hold: 1.8 }
+    const claimEnd = glance.at + glance.hold + 0.15
+    const rest = createBodyPerformer({ traits, seed: 5 }).restChannels()
+    const keys = new BodyReach(traits, rest)
+    const skeleton = new BodySkeleton(traits)
+    const arm = traits.arms.right
+    const length = Math.hypot(arm.upperArm.x, arm.upperArm.y, arm.upperArm.z) + Math.hypot(arm.forearm.x, arm.forearm.y, arm.forearm.z)
+    const key = Float64Array.from(rest.subarray(ARM_START.right, ARM_START.right + 26))
+    expect(keys.armForm('right', 'wrist-glance', key), rig.name).toBe(true)
+    const wrist = keys.wrist('right', key)
+    const performer = createBodyPerformer({ traits, seed: 5, layers: createPerformanceLayers({ traits, seed: 5 }) })
+    const script = (t: number): BodyPerformanceInput => {
+      const input = playing(scripted('wrist-glance', 0, phases, [glance]))(t)
+      const age = t - START
+      return { ...input, gaze: { ...input.gaze, idleAct: age >= glance.at && age < claimEnd } }
+    }
+    let nearest = Infinity
+    let worstLook = 0
+    let palm = 0
+    const eyes = traits.eyes!
+    for (let tick = 0; tick < (START + phases[0] + phases[1] + phases[2] + 1) / BODY_TICK; tick++) {
+      const t = tick * BODY_TICK
+      const frame = performer.step(script(t))
+      const age = t - START
+      skeleton.update(frame.channels)
+      const pose = skeleton.arm('right', frame.channels)
+      // The hand holds its key from when it arrives until it starts home, and the eyes stay on the wrist meanwhile.
+      if (age >= phases[0] + 0.2 && age < phases[0] + phases[1]) {
+        const hand = [(pose.wrist.x - pose.shoulder.x) / length, (pose.wrist.y - pose.shoulder.y) / length, (pose.wrist.z - pose.shoulder.z) / length]
+        nearest = Math.min(nearest, Math.hypot(hand[0] - wrist[0], hand[1] - wrist[1], hand[2] - wrist[2]))
+        const [dx, dy, dz] = [pose.wrist.x - eyes.x, pose.wrist.y - eyes.y, pose.wrist.z - eyes.z]
+        worstLook = Math.max(worstLook, Math.hypot(frame.gaze.yaw - Math.atan2(dx, dz), frame.gaze.pitch - Math.atan2(-dy, Math.hypot(dx, dz))) / DEG)
+      }
+      if (Math.abs(age - phases[0] - phases[1] / 2) < BODY_TICK / 2) {
+        const toEyes = [eyes.x - pose.wrist.x, eyes.y - pose.wrist.y, eyes.z - pose.wrist.z]
+        // The hand frame's first column points out of the palm.
+        palm = (pose.hand[0] * toEyes[0] + pose.hand[3] * toEyes[1] + pose.hand[6] * toEyes[2]) / Math.hypot(...toEyes)
+      }
+    }
+    expect(nearest, rig.name).toBeLessThan(0.05)
+    expect(worstLook, rig.name).toBeLessThan(6)
+    expect(palm, rig.name).toBeLessThan(-0.5)
   })
 
   it('leaves the gaze to whatever glance outranks the hand inspect\'s own (4e act 5, the idle-act claim)', () => {
@@ -1014,9 +1070,10 @@ describe('the scripted acts (idle variance plan 3.1)', () => {
     expect(selfTouch).toEqual({ 'eye-rub': true, 'cheek-scratch': true, 'lip-tap': false, 'thigh-drum': false, 'nape-scratch': false, 'head-rub': true })
   })
 
-  const togetherMotion = { 'hand-rub': 'Elbow', 'hand-wring': 'Pron', 'thumb-twiddle': 'Thumb0' } as const
+  /** Each hands-together kind's phase at its key, and the channel its motion swings there (none for a held key). */
+  const togetherPlay = { 'hand-rub': [1, 'Elbow'], 'hand-wring': [1, 'Pron'], 'thumb-twiddle': [1, 'Thumb0'], 'clap': [2, null], 'push-stretch': [1, null] } as const
 
-  it.each(fixtureRigs)('brings $name\'s hands together at the clasp and rubs, wrings or twiddles them there, palms together and clear of the body (hands together)', (rig) => {
+  it.each(fixtureRigs)('brings $name\'s hands together at their two-hand key and rubs, wrings, twiddles, claps or pushes them there, palms together and clear of the body (hands together)', (rig) => {
     const { traits } = rig
     const rest = createBodyPerformer({ traits, seed: 5 }).restChannels()
     const skeleton = new BodySkeleton(traits)
@@ -1042,17 +1099,22 @@ describe('the scripted acts (idle variance plan 3.1)', () => {
       collision.prepare(channels)
       return palms(channels).flat().map(p => -collision.distance(p[0], p[1], p[2]) / length)
     }))
-    const clasped = rest.slice()
-    for (const side of ['left', 'right'] as const) {
-      const pose = Float64Array.from(rest.subarray(ARM_START[side], ARM_START[side] + 26))
-      writeArmFormHand('clasp', side, pose)
-      expect(new BodyReach(traits, rest).armForm(side, 'clasp', pose), `${rig.name} ${side}`).toBe(true)
-      clasped.set(pose, ARM_START[side])
+    /** The palms' gap with both arms at `form`'s key. */
+    const keyGap = (form: typeof HANDS_KEYS[keyof typeof HANDS_KEYS]) => {
+      const keyed = rest.slice()
+      for (const side of ['left', 'right'] as const) {
+        const pose = Float64Array.from(rest.subarray(ARM_START[side], ARM_START[side] + 26))
+        writeArmFormHand(form, side, pose)
+        expect(new BodyReach(traits, rest).armForm(side, form, pose), `${rig.name} ${form} ${side}`).toBe(true)
+        keyed.set(pose, ARM_START[side])
+      }
+      return gap(keyed)
     }
-    const keyGap = gap(clasped)
     for (const act of together) {
-      const kind = act.kind as keyof typeof togetherMotion
+      const kind = act.kind as keyof typeof togetherPlay
+      const [phase, motion] = togetherPlay[kind]
       const label = `${rig.name} ${kind}`
+      const atKey = keyGap(HANDS_KEYS[kind])
       const seconds = START + act.duration + 3
       const still = run(traits, quietInput, seconds)
       const acted = run(traits, playing(act), seconds)
@@ -1068,18 +1130,45 @@ describe('the scripted acts (idle variance plan 3.1)', () => {
       expect(acted.corrector, label).toEqual({ capHits: 0, guardScans: 0 })
       const last = acted.channels.length - 1
       expect(Math.max(...BODY_CHANNELS.map((_, channel) => channel < 3 ? 0 : Math.abs(diff(last, channel)))), label).toBeLessThan(0.5)
-      // Through the motion the palms stay within 0.025 A of the clasp key's spacing, and no palm goes inside the body.
-      const [from, until] = [act.phases[0], act.phases[0] + act.phases[1]]
+      // At the key the palms stay within 0.025 A of its spacing, and no palm goes inside the body.
+      const from = act.phases.slice(0, phase).reduce((total, seconds) => total + seconds, 0)
+      const until = from + act.phases[phase]
       const playingTicks = acted.channels.flatMap((_, i) => {
         const age = (i + 1) * BODY_TICK - START
         return age >= from && age < until ? [i] : []
       })
       for (const i of playingTicks)
-        expect(Math.abs(gap(acted.channels[i]) - keyGap), `${label} palms apart at ${((i + 1) * BODY_TICK).toFixed(2)} s`).toBeLessThan(0.025)
+        expect(Math.abs(gap(acted.channels[i]) - atKey), `${label} palms apart at ${((i + 1) * BODY_TICK).toFixed(2)} s`).toBeLessThan(0.025)
       expect(inside(acted.channels), `${label} palm inside the body`).toBe(0)
+      // The clap's hands are apart until the beat (the end of its second phase), where they meet palm to palm.
+      if (kind === 'clap') {
+        expect(gap(acted.channels[Math.round((START + act.phases[0]) / BODY_TICK) - 1]) - atKey, label).toBeGreaterThan(0.05)
+        const beat = acted.channels[Math.round((START + act.phases[0] + act.phases[1]) / BODY_TICK) - 1]
+        expect(Math.abs(gap(beat) - atKey), `${label} at the beat`).toBeLessThan(0.025)
+        skeleton.update(beat)
+        const [left, right] = (['left', 'right'] as const).map((side) => {
+          const { hand } = skeleton.arm(side, beat)
+          return [hand[0], hand[3], hand[6]]
+        })
+        // The hand frame's first column points out of the right palm and into the left, so facing palms align them.
+        expect(left[0] * right[0] + left[1] * right[1] + left[2] * right[2], `${label} palms facing`).toBeGreaterThan(Math.cos(20 * DEG))
+      }
+      // The push's fingertips cross each other's, interlaced, through the hold.
+      if (kind === 'push-stretch') {
+        for (const i of playingTicks) {
+          skeleton.update(acted.channels[i])
+          const [left, right] = (['left', 'right'] as const).map((side) => {
+            const { hand } = skeleton.arm(side, acted.channels[i])
+            return (hand[9] - traits.arms[side].handLength * hand[1]) / traits.arms[side].handLength
+          })
+          expect(right - left, `${label} fingertips crossed at ${((i + 1) * BODY_TICK).toFixed(2)} s`).toBeGreaterThan(0.3)
+        }
+      }
       // Both arms play the motion.
       for (const side of ['left', 'right'] as const) {
-        const channel = c(`${side}${togetherMotion[kind]}`)
+        if (!motion)
+          break
+        const channel = c(`${side}${motion}`)
         const values = playingTicks.map(i => diff(i, channel))
         const mean = values.reduce((total, value) => total + value, 0) / values.length
         expect(swings(values.map(value => value - mean), 2), `${label} ${side}`).toBeGreaterThanOrEqual(2)
@@ -1103,7 +1192,7 @@ describe('the scripted acts (idle variance plan 3.1)', () => {
 
   it('plays no hands-together act on a rig that cannot clasp, and no twiddle without the thumbs\' bones (hands together)', () => {
     // The named test rigs have no leg joints, so no clasp height (6.3).
-    expect(createBodyPerformer({ traits: chisaTraits, seed: 5 }).step(quietInput(0)).capabilities.hands).toEqual({ 'hand-rub': false, 'hand-wring': false, 'thumb-twiddle': false })
+    expect(createBodyPerformer({ traits: chisaTraits, seed: 5 }).step(quietInput(0)).capabilities.hands).toEqual({ 'hand-rub': false, 'hand-wring': false, 'thumb-twiddle': false, 'clap': true, 'push-stretch': true })
     const act = together[0]
     const seconds = START + act.duration
     const still = run(chisaTraits, quietInput, seconds).channels
@@ -1111,7 +1200,7 @@ describe('the scripted acts (idle variance plan 3.1)', () => {
     expect(Math.max(...acted.map((tick, i) => Math.max(...BODY_CHANNELS.map((_, channel) => Math.abs(tick[channel] - still[i][channel])))))).toBe(0)
     const { traits } = fixtureRigs[0]
     const partial = { ...traits, arms: { left: { ...traits.arms.left, fingers: 'partial' }, right: { ...traits.arms.right, fingers: 'partial' } } } as const
-    expect(createBodyPerformer({ traits: partial, seed: 5 }).step(quietInput(0)).capabilities.hands).toEqual({ 'hand-rub': true, 'hand-wring': true, 'thumb-twiddle': false })
+    expect(createBodyPerformer({ traits: partial, seed: 5 }).step(quietInput(0)).capabilities.hands).toEqual({ 'hand-rub': true, 'hand-wring': true, 'thumb-twiddle': false, 'clap': true, 'push-stretch': true })
   })
 
   it('gives a group a clip owns up, as every act does', () => {

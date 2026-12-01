@@ -60,9 +60,10 @@ function summariseBodyModel(model: BodyModel): MMDBodyModelSummary {
 /**
  * The whole-body idle kinds this rig cannot perform, for `NaturalIdleDrive.unreachable`: the clasp without the `clasp`
  * capability, the hair touch without `hairTouch` (both arms reach the tuck's keys, clear of the head, which is 4e
- * act 8's head clearance), the hand inspect without `handInspect` (finger bones, and both of its keys reached), and each
- * self-touch act without its `selfTouch` entry (finger bones, and both arms reach its key). The scene and the headless runner hand Natural the same list, so neither draws an act that
- * would show nothing.
+ * act 8's head clearance), the hand inspect without `handInspect` (finger bones, and both of its keys reached), each
+ * self-touch act without its `selfTouch` entry (finger bones, and both arms reach its key), each hands-together act
+ * without its `hands` entry (both arms reach its two-hand key), and the wrist glance without `wristGlance`. The scene
+ * and the headless runner hand Natural the same list, so neither draws an act that would show nothing.
  */
 export function idleKindsOutOfReach(capabilities: BodyCapabilities | null): readonly IdleBodyKind[] {
   if (!capabilities)
@@ -78,10 +79,12 @@ export function idleKindsOutOfReach(capabilities: BodyCapabilities | null): read
     if (!capabilities.selfTouch[kind])
       kinds.push(kind)
   }
-  for (const kind of ['hand-rub', 'hand-wring', 'thumb-twiddle'] as const) {
+  for (const kind of ['hand-rub', 'hand-wring', 'thumb-twiddle', 'clap', 'push-stretch'] as const) {
     if (!capabilities.hands[kind])
       kinds.push(kind)
   }
+  if (!capabilities.wristGlance)
+    kinds.push('wrist-glance')
   return kinds
 }
 

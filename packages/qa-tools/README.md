@@ -143,9 +143,9 @@ then an eye rub, a cheek scratch, a lip tap, a thigh drum, a nape scratch and a 
 30 s. It uses `qa-cued-acts` and defaults to 102 s, also its cap, which fills the time before she settles in. Version 1
 cued only the hand inspects; version 2 added the four acts before the two behind the head.
 
-`idle-hands` (idle class, version 1) does the same for the hands-together acts at the clasp (family A): a hand rub, a
-hand wring and a thumb twiddle twice each, 6.5 s apart from 2 s (`IDLE_HANDS_CUES`). It uses `qa-cued-acts` and
-defaults to 42 s, also its cap.
+`idle-hands` (idle class, version 2) does the same for the hands-together acts: a hand rub, a hand wring, a thumb
+twiddle, a clap, a push stretch and a wrist glance, twice each, 6.5 s apart from 2 s (`IDLE_HANDS_CUES`). It uses
+`qa-cued-acts` and defaults to 80 s, also its cap. Version 1 cued only the three acts at the clasp.
 
 `idle-scripted` (idle class, version 1) does the same for the acts the performer plays from phase tables (the idle
 variance plan's families C, F and H: side bend, neck stretch, shake out, look up, outfit look, shoulder look, fly

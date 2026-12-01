@@ -7,7 +7,7 @@ import type { RandomStream } from './random'
  * act scripts), phase for phase. Families C, D, F and H of the plan's catalogue that today's channels can play, and
  * family A's self-touch acts with one hand at a place on her body (the eye, the cheek, the lips, the thigh).
  */
-export const IDLE_SCRIPTED_KINDS = ['side-bend', 'neck-stretch', 'shake-out', 'look-up', 'outfit-look', 'shoulder-look', 'fly-follow', 'head-shake', 'eye-rub', 'cheek-scratch', 'lip-tap', 'thigh-drum', 'nape-scratch', 'head-rub', 'hand-rub', 'hand-wring', 'thumb-twiddle'] as const
+export const IDLE_SCRIPTED_KINDS = ['side-bend', 'neck-stretch', 'shake-out', 'look-up', 'outfit-look', 'shoulder-look', 'fly-follow', 'head-shake', 'eye-rub', 'cheek-scratch', 'lip-tap', 'thigh-drum', 'nape-scratch', 'head-rub', 'hand-rub', 'hand-wring', 'thumb-twiddle', 'clap', 'push-stretch', 'wrist-glance'] as const
 export type IdleScriptedKind = typeof IDLE_SCRIPTED_KINDS[number]
 
 /**
@@ -72,6 +72,12 @@ const SCRIPTS: Record<IdleScriptedKind, readonly (readonly ScriptPhase[])[]> = {
   'hand-rub': [[{ seconds: [0.8, 1] }, { seconds: [2, 3] }, { seconds: [0.8, 1] }]],
   'hand-wring': [[{ seconds: [0.8, 1] }, { seconds: [2, 3] }, { seconds: [0.8, 1] }]],
   'thumb-twiddle': [[{ seconds: [0.8, 1], look: DOWN }, { seconds: [2, 3], look: DOWN }, { seconds: [0.8, 1] }]],
+  // S4b: the clap's hands rise apart, meet at the end of the short second phase (the beat), rest together and part. The
+  // push stretch reaches far, so it rises and goes home slower than the hands together. The wrist glance looks down at
+  // the wrist while the forearm is up.
+  'clap': [[{ seconds: [0.6, 0.8] }, { seconds: [0.15, 0.18] }, { seconds: [0.3, 0.5] }, { seconds: [0.7, 0.9] }]],
+  'push-stretch': [[{ seconds: [1.3, 1.5] }, { seconds: [1.5, 2.5] }, { seconds: [1.4, 1.6] }]],
+  'wrist-glance': [[{ seconds: [0.8, 1], look: DOWN }, { seconds: [1, 1.6], look: DOWN }, { seconds: [0.8, 1] }]],
 }
 
 export function isIdleScriptedKind(kind: string): kind is IdleScriptedKind {

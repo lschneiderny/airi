@@ -289,7 +289,7 @@ const actSeconds: Partial<Record<IdleBehaviourKind, (random: () => number) => nu
   'arm-swing': random => 2 + 2 * random(),
   'hand-inspect': random => 3.2 + 1.2 * random(),
   // The scripted kinds: Natural's phase tables (`idle-scripts.ts`) resolve them to about 2 to 5 s.
-  ...Object.fromEntries((['side-bend', 'neck-stretch', 'shake-out', 'look-up', 'outfit-look', 'shoulder-look', 'fly-follow', 'head-shake', 'eye-rub', 'cheek-scratch', 'lip-tap', 'thigh-drum', 'nape-scratch', 'head-rub', 'hand-rub', 'hand-wring', 'thumb-twiddle'] as const).map(kind => [kind, (random: () => number) => 2 + 3 * random()])),
+  ...Object.fromEntries((['side-bend', 'neck-stretch', 'shake-out', 'look-up', 'outfit-look', 'shoulder-look', 'fly-follow', 'head-shake', 'eye-rub', 'cheek-scratch', 'lip-tap', 'thigh-drum', 'nape-scratch', 'head-rub', 'hand-rub', 'hand-wring', 'thumb-twiddle', 'clap', 'push-stretch', 'wrist-glance'] as const).map(kind => [kind, (random: () => number) => 2 + 3 * random()])),
 }
 
 /**

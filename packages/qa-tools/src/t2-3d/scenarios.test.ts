@@ -10,7 +10,7 @@ import { IDLE_ACT_CUES, IDLE_HANDS_CUES, IDLE_SCRIPTED_CUES, IDLE_SELF_TOUCH_CUE
 
 describe('motion3d scenario timelines', () => {
   // Default seed-1 counts; gaze count varies with seeded hold/return durations.
-  const counts = { 'idle': 1, 'idle-drive': 1, 'music': 1, 'music-beat': 1, 'gaze-shift': 18, 'speak': 11, 'speak-phrases': 5, 'gesture-under-clip': 9, 'emotions': 13, 'walk': 6, 'walk-mood-arc': 13, 'touch': 10, 'sleepy-no-clip': 4, 'emotion-bands': 22, 'touch-sides': 9, 'emotion-compose': 12, 'idle-acts': 14, 'idle-self-touch': 18, 'idle-hands': 8, 'idle-scripted': 12 } as const
+  const counts = { 'idle': 1, 'idle-drive': 1, 'music': 1, 'music-beat': 1, 'gaze-shift': 18, 'speak': 11, 'speak-phrases': 5, 'gesture-under-clip': 9, 'emotions': 13, 'walk': 6, 'walk-mood-arc': 13, 'touch': 10, 'sleepy-no-clip': 4, 'emotion-bands': 22, 'touch-sides': 9, 'emotion-compose': 12, 'idle-acts': 14, 'idle-self-touch': 18, 'idle-hands': 14, 'idle-scripted': 12 } as const
   it.each(motion3dScenarios)('replays $id for equal seeds and varies for another seed', (scenario) => {
     const first = scenario.timeline(1, scenario.seconds)
     expect(scenario.timeline(1, scenario.seconds)).toEqual(first)
@@ -103,16 +103,16 @@ describe('motion3d scenario timelines', () => {
     IDLE_SELF_TOUCH_CUES.slice(1).forEach(([at], k) => expect(at - IDLE_SELF_TOUCH_CUES[k][0]).toBeGreaterThan(4.4 + 0.4))
   })
 
-  it('asks for each hands-together act in turn, each after the last has ended, and ends before the idle time that settles her in', () => {
+  it('asks for each hands-together act and the wrist glance in turn, each after the last has ended, and ends before the idle time that settles her in', () => {
     const scenario = motion3dScenarios.find(scenario => scenario.id === 'idle-hands')
     if (!scenario)
       throw new Error('Missing idle-hands scenario')
     expect(scenario.warmupSeconds + (scenario.maxSeconds ?? 0)).toBeLessThan(120)
     const plays = scenario.timeline(1, scenario.seconds).flatMap(cue => cue.kind === 'idle-play' ? [cue.act] : [])
     expect(plays).toEqual(IDLE_HANDS_CUES.map(([, act]) => act))
-    // The longest draw is 5 s; an act let go fades 0.4 s.
-    IDLE_HANDS_CUES.slice(1).forEach(([at], k) => expect(at - IDLE_HANDS_CUES[k][0]).toBeGreaterThan(5 + 0.4))
-    expect(IDLE_HANDS_CUES.at(-1)![0] + 5 + 0.4).toBeLessThan(scenario.seconds)
+    // The longest draw is the push stretch's 5.6 s; an act let go fades 0.4 s.
+    IDLE_HANDS_CUES.slice(1).forEach(([at], k) => expect(at - IDLE_HANDS_CUES[k][0]).toBeGreaterThan(5.6 + 0.4))
+    expect(IDLE_HANDS_CUES.at(-1)![0] + 5.6 + 0.4).toBeLessThan(scenario.seconds)
   })
 
   it('asks for every scripted act in turn, each after the last has ended, and ends before the idle time that settles her in', () => {
@@ -122,7 +122,7 @@ describe('motion3d scenario timelines', () => {
     expect(scenario.warmupSeconds + (scenario.maxSeconds ?? 0)).toBeLessThan(120)
     const plays = scenario.timeline(1, scenario.seconds).flatMap(cue => cue.kind === 'idle-play' ? [cue.act] : [])
     expect(plays).toEqual(IDLE_SCRIPTED_CUES.map(([, act]) => act))
-    // The self-touch kinds among them play in `idle-self-touch` and the hands-together ones in `idle-hands`; the three
+    // The self-touch kinds among them play in `idle-self-touch`, the hands-together ones and the wrist glance in `idle-hands`; the three
     // scenarios cue every scripted kind.
     const touches = [...IDLE_SELF_TOUCH_CUES, ...IDLE_HANDS_CUES].map(([, act]) => act)
     expect(plays.some(act => touches.includes(act))).toBe(false)

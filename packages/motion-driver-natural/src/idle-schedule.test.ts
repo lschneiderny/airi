@@ -44,7 +44,7 @@ describe('idle activity odds', () => {
   })
 
   it('draws the idle variance plan\'s kinds on a body host at odds below the 4e acts\', raised by the drive each names', () => {
-    const newKinds = ['hand-inspect', 'side-bend', 'neck-stretch', 'shake-out', 'look-up', 'outfit-look', 'shoulder-look', 'fly-follow', 'head-shake', 'eye-rub', 'cheek-scratch', 'lip-tap', 'nape-scratch', 'head-rub', 'thigh-drum', 'hand-rub', 'hand-wring', 'thumb-twiddle'] as const
+    const newKinds = ['hand-inspect', 'side-bend', 'neck-stretch', 'shake-out', 'look-up', 'outfit-look', 'shoulder-look', 'fly-follow', 'head-shake', 'eye-rub', 'cheek-scratch', 'lip-tap', 'nape-scratch', 'head-rub', 'thigh-drum', 'hand-rub', 'hand-wring', 'thumb-twiddle', 'clap', 'push-stretch', 'wrist-glance'] as const
     const context = { watching: false, music: false }
     const live2d = idleActivityWeights({ ...neutralDrive, tension: 1, sleepiness: 1, solitude: 1 }, context)
     const mmd = idleActivityWeights({ ...neutralDrive, body: true }, context)
@@ -58,11 +58,12 @@ describe('idle activity odds', () => {
       for (const kind of kinds)
         expect(weights[kind], kind).toBeGreaterThan(1.4 * mmd[kind])
     }
-    // Tension raises the self-touch and upkeep acts (R3), tiredness the stretch and the waking acts, solitude boredom,
-    // and a low mood the wring.
+    // Tension raises the self-touch and upkeep acts (R3), tiredness the stretches and the waking acts, solitude boredom
+    // and the wrist glance, energy the clap, and a low mood the wring.
     raised({ tension: 1 }, ['neck-stretch', 'shake-out', 'cheek-scratch', 'lip-tap', 'thigh-drum', 'eye-rub', 'shoulder-look', 'nape-scratch', 'head-rub', 'hand-rub', 'hand-wring'])
-    raised({ sleepiness: 1 }, ['side-bend', 'head-shake', 'eye-rub'])
-    raised({ solitude: 1 }, ['hand-inspect', 'look-up', 'fly-follow', 'thigh-drum', 'thumb-twiddle'])
+    raised({ sleepiness: 1 }, ['side-bend', 'head-shake', 'eye-rub', 'push-stretch'])
+    raised({ solitude: 1 }, ['hand-inspect', 'look-up', 'fly-follow', 'thigh-drum', 'thumb-twiddle', 'wrist-glance'])
+    raised({ energy: 1 }, ['clap'])
     raised({ valence: -1 }, ['hand-wring'])
   })
 

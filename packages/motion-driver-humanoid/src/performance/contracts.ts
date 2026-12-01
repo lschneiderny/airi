@@ -22,7 +22,7 @@ export type BodyGestureForm = 'beat' | 'palm-up' | 'press' | 'point' | 'chop' | 
  * key, which the arm reaches from a held `hair-touch` without going home. The self-touch forms (`BodySelfTouchKind`)
  * are keys the act layer solves and plays itself; the gesture layer never holds them.
  */
-export type BodyArmForm = Extract<BodyGestureForm, 'hand-to-chest' | 'thinking-hand'> | 'cover-mouth' | 'hair-touch' | 'hair-sweep' | 'clasp' | 'nail-curl' | 'nail-flat' | BodySelfTouchKind
+export type BodyArmForm = Extract<BodyGestureForm, 'hand-to-chest' | 'thinking-hand'> | 'cover-mouth' | 'hair-touch' | 'hair-sweep' | 'clasp' | 'nail-curl' | 'nail-flat' | BodySelfTouchKind | 'wrist-glance' | 'clap' | 'push-stretch'
 export type BodyGestureHand = BodySide | 'both'
 export type BodyGesturePhase = 'rest' | 'preparation' | 'stroke' | 'hold' | 'retraction'
 export type BodyReactionKind = 'body-poke' | 'head-poke' | 'pet' | 'drag'
@@ -151,13 +151,16 @@ export interface BodyGazeGoal {
 export type BodyIdleKind = 'stretch' | 'yawn' | 'look-around' | 'check-in' | 'peer' | 'zone-out' | 'nod-off' | 'sway' | 'sleep' | 'about-to-speak' | 'let-go' | 'sigh' | 'shoulder-roll' | 'shift-stance' | 'clasp-hands' | 'hair-touch' | 'heel-rock' | 'arm-swing' | 'hand-inspect' | BodyScriptedKind
 
 /** The kinds the act layer plays from a phase table (`act-scripts.ts`) on Natural's timing record. */
-export type BodyScriptedKind = 'side-bend' | 'neck-stretch' | 'shake-out' | 'look-up' | 'outfit-look' | 'shoulder-look' | 'fly-follow' | 'head-shake' | BodySelfTouchKind | BodyHandsKind
+export type BodyScriptedKind = 'side-bend' | 'neck-stretch' | 'shake-out' | 'look-up' | 'outfit-look' | 'shoulder-look' | 'fly-follow' | 'head-shake' | 'wrist-glance' | BodySelfTouchKind | BodyHandsKind
 
 /** The scripted kinds whose hand goes to a place on her body, each to the key of the arm form of its name. */
 export type BodySelfTouchKind = 'eye-rub' | 'cheek-scratch' | 'lip-tap' | 'thigh-drum' | 'nape-scratch' | 'head-rub'
 
-/** The scripted kinds whose hands meet in front, both at the two-hand `clasp` key, and play there. */
-export type BodyHandsKind = 'hand-rub' | 'hand-wring' | 'thumb-twiddle'
+/**
+ * The scripted kinds whose hands meet in front, both arms at one two-hand key (`HANDS_KEYS`), and play there: the rub,
+ * the wring and the twiddle at the `clasp`, the `clap`, and the `push-stretch` with the fingers interlaced.
+ */
+export type BodyHandsKind = 'hand-rub' | 'hand-wring' | 'thumb-twiddle' | 'clap' | 'push-stretch'
 
 /**
  * The idle behaviour the one idle scheduler (Natural) started, as the adapter maps it. The act layer plays its own form
@@ -309,10 +312,16 @@ export interface BodyCapabilities {
    */
   readonly selfTouch: Readonly<Record<BodySelfTouchKind, boolean>>
   /**
-   * The rig performs each hands-together act: both arms reach the `clasp`, and for the thumb twiddle, which plays in the
-   * thumbs, every finger bone of both hands is present. Without it a host tells its idle scheduler not to draw the act.
+   * The rig performs each hands-together act: both arms reach its two-hand key (`HANDS_KEYS`), and for the thumb
+   * twiddle, which plays in the thumbs, every finger bone of both hands is present. Without it a host tells its idle
+   * scheduler not to draw the act.
    */
   readonly hands: Readonly<Record<BodyHandsKind, boolean>>
+  /**
+   * The rig performs the wrist glance: both arms reach its key (`wrist-glance`) clear of the proxies inside the limits.
+   * Without it a host tells its idle scheduler not to draw the act.
+   */
+  readonly wristGlance: boolean
 }
 
 export interface BodyActFeedback {

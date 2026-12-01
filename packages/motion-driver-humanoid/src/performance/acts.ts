@@ -1,12 +1,12 @@
 import type { BodyChannel, BodySide } from './channels'
-import type { BodyArmForm, BodyFootStep, BodyGazeGoal, BodyGestureHand, BodyIdleAct, BodyIdleKind, BodyScriptedKind, BodySelfTouchKind } from './contracts'
+import type { BodyArmForm, BodyFootStep, BodyGazeGoal, BodyGestureHand, BodyIdleAct, BodyIdleKind, BodyScriptedKind } from './contracts'
 import type { BodyReach } from './reach'
 import type { LayerOutput, PerformanceContext, PerformanceLayer, PerformancePlan } from './stack'
 
 import { minJerk } from '../dynamics'
 import { deriveSeed } from '../noise'
 import { createRandomStream } from '../random'
-import { ACT_SCRIPTS, isHandsKind, isScriptedKind, isSelfTouchKind, ROLL_SHARES, scriptPose } from './act-scripts'
+import { ACT_SCRIPTS, HANDS_KEYS, isHandsKind, isScriptedKind, isSelfTouchKind, ROLL_SHARES, scriptPose } from './act-scripts'
 import { armResponse } from './arms'
 import { ARM_START, BODY_CHANNELS, BODY_TICK, CHANNEL_GROUPS, channelIndex, DEG, freeShare, SIDES } from './channels'
 import { path } from './cues'
@@ -41,7 +41,7 @@ const WAKE = { overshoot: 0.15, clavicle: 4, clavicleSeconds: 0.4 } as const
  * a hand at the face about its own return (1 s: let go at the reach's fastest, 0.4 s changed a joint's speed by up
  * to 0.38 deg per tick per tick on Ellen), and waking holds until the shoulders' rise has settled.
  */
-const OWN_RELEASE: Partial<Record<BodyIdleKind, number>> = { 'stretch': 1.6, 'sleep': WAKE.clavicleSeconds + 0.3, 'side-bend': 1.2, 'eye-rub': 1, 'cheek-scratch': 1, 'lip-tap': 1, 'nape-scratch': 1.2, 'head-rub': 1.2, 'hand-rub': 1, 'hand-wring': 1, 'thumb-twiddle': 1 }
+const OWN_RELEASE: Partial<Record<BodyIdleKind, number>> = { 'stretch': 1.6, 'sleep': WAKE.clavicleSeconds + 0.3, 'side-bend': 1.2, 'eye-rub': 1, 'cheek-scratch': 1, 'lip-tap': 1, 'nape-scratch': 1.2, 'head-rub': 1.2, 'hand-rub': 1, 'hand-wring': 1, 'thumb-twiddle': 1, 'clap': 1, 'push-stretch': 1, 'wrist-glance': 1 }
 
 /**
  * The phase a bound sway plays at `time`: Natural's while it comes, else the latest one carried on at its rate, so the
@@ -152,7 +152,7 @@ function handLook(context: PerformanceContext, side: BodySide, form: BodyArmForm
  * The touch key of `form` on `side`, radians by channel of its arm block (the form's hand shape included), solved on
  * `reach`; null when the arm cannot reach it.
  */
-function touchKey(context: PerformanceContext, reach: BodyReach, side: BodySide, form: BodySelfTouchKind | 'clasp'): Float64Array | null {
+function touchKey(context: PerformanceContext, reach: BodyReach, side: BodySide, form: BodyArmForm): Float64Array | null {
   const start = ARM_START[side]
   const key = Float64Array.from(context.rest.subarray(start, start + 26))
   writeArmFormHand(form, side, key)
@@ -779,12 +779,11 @@ export function createActLayer(): PerformanceLayer {
         const kind: BodyScriptedKind = a.record.kind
         // Idle variance plan 3.1: one interpreter plays every scripted act's phase table (`act-scripts.ts`).
         const script = ACT_SCRIPTS[kind][a.record.variant] ?? ACT_SCRIPTS[kind][0]
-        // A self-touch act takes its hand to the key of its name. A rig without it (`selfTouch`: no finger bones, or
-        // the key out of reach) plays nothing, as a hand inspect does.
-        // A hands-together act takes both arms to the two-hand clasp's keys.
+        // A self-touch act and the wrist glance take the hand to the key of its name, a hands-together act both arms to
+        // its two-hand key (`HANDS_KEYS`). A rig without the act (its capability) plays nothing, as a hand inspect does.
         let key: Float64Array | null = null
         let otherKey: Float64Array | null = null
-        const solvedKey = (side: BodySide, form: BodySelfTouchKind | 'clasp') => {
+        const solvedKey = (side: BodySide, form: BodyArmForm) => {
           const id = `${side}:${form}`
           if (!keys.has(id)) {
             touchReach ??= context.reach.fork()
@@ -800,11 +799,18 @@ export function createActLayer(): PerformanceLayer {
         }
         else if (isHandsKind(kind)) {
           const other = sideOf(s) === 'left' ? 'right' : 'left'
-          const [lead, across] = context.capabilities.hands[kind] ? [solvedKey(sideOf(s), 'clasp'), solvedKey(other, 'clasp')] : [null, null]
+          const form = HANDS_KEYS[kind]
+          const [lead, across] = context.capabilities.hands[kind] ? [solvedKey(sideOf(s), form), solvedKey(other, form)] : [null, null]
           if (!lead || !across)
             break
           key = touchKeyOffsets(context, sideOf(s), lead, keyOffsets)
           otherKey = touchKeyOffsets(context, other, across, otherKeyOffsets)
+        }
+        else if (kind === 'wrist-glance') {
+          const solved = context.capabilities.wristGlance ? solvedKey(sideOf(s), kind) : null
+          if (!solved)
+            break
+          key = touchKeyOffsets(context, sideOf(s), solved, keyOffsets)
         }
         const [before, now, after] = scripted
         scriptPose(script, a.record.phases, s, age - BODY_TICK, before, key, otherKey)
@@ -840,6 +846,9 @@ export function createActLayer(): PerformanceLayer {
           const glance = a.record.glances.findLast(glance => age >= glance.at)
           if (glance && isSelfTouchKind(kind))
             plan.gaze = { yaw: input.facingYaw, pitch: 0, kind: 'sustained' }
+          // The wrist glance looks at the key's wrist, as the hand inspect looks at its hand.
+          else if (glance && kind === 'wrist-glance' && (a.look ??= handLook(context, sideOf(s), kind)))
+            plan.gaze = { yaw: input.facingYaw + a.look.yaw, pitch: a.look.pitch, kind: 'sustained' }
           else if (glance)
             plan.gaze = { yaw: a.viewerYaw + LOOK.yaw * glance.x, pitch: a.gaze.pitch - LOOK.pitch * glance.y, kind: 'sustained' }
         }
