@@ -30,7 +30,7 @@ export interface StartOptions {
   kind?: ModelKind
   /** A `qa:llm` replay script. Without one, each `send` must carry its own reply. */
   script?: string
-  /** Defaults to the classic window. The desktop stage needs an MMD `model`. */
+  /** Defaults to the classic window. The desktop stage needs an MMD or a Live2D `model`. */
   stageHost?: StageHost
 }
 
@@ -83,8 +83,8 @@ export class AppSession {
   async start(options: StartOptions): Promise<Record<string, unknown>> {
     if (this.live || this.starting)
       throw new Error('An app is already running in this server. Call airi_stop first.')
-    if (options.stageHost === 'desktop' && (!options.model || modelKindOf(options.model, options.kind) !== 'mmd'))
-      throw new Error('stageHost desktop needs an MMD model')
+    if (options.stageHost === 'desktop' && (!options.model || modelKindOf(options.model, options.kind) === 'vrm'))
+      throw new Error('stageHost desktop needs an MMD or a Live2D model')
     this.starting = true
     try {
       return await this.launch(options)
@@ -118,6 +118,7 @@ export class AppSession {
       const { run } = core
       const { app, stage, bridge } = await core.start({
         stageHost: options.stageHost ?? 'window',
+        stageRenderer: options.model && modelKindOf(options.model, options.kind) === 'live2d' ? 'live2d' : 'mmd',
         launch: { baseEnv },
         collectPageErrors: true,
         bridge: { step: 'the bridge', timeoutMs: 300_000 },

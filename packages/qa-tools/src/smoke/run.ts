@@ -31,6 +31,7 @@ export async function runSmoke(options: SmokeOptions, repoRoot: string, signal: 
   try {
     const { stage, bridge, initialState } = await session.start({
       stageHost: options.stageHost,
+      stageRenderer: options.kind === 'live2d' ? 'live2d' : 'mmd',
       launch: {
         script: options.xwayland ? 'dev:xwayland' : 'dev',
         electronArgs: options.electronArgs,

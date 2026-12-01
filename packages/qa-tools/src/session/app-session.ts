@@ -173,10 +173,12 @@ export interface AppSessionStartOptions<Stage extends SessionStage> {
   launch: Omit<LaunchOptions, 'repoRoot' | 'profileDir' | 'list' | 'logFile'>
   /**
    * The stage host to start on; it sets `AIRI_STAGE_HOST` over the launch env (see {@link stageHostEnv}). `desktop`
-   * also saves the Experimental 3D stage setting and the MMD renderer in the fresh profile the way the setting saves
-   * them, so the run needs an MMD model. Omitted, the launch env alone decides the host.
+   * also saves the desktop stage setting and `stageRenderer` in the fresh profile the way the app saves them, so the run
+   * needs an MMD or a Live2D model. Omitted, the launch env alone decides the host.
    */
   stageHost?: StageHost
+  /** The renderer of the model the run imports, saved for a `desktop` host; defaults to `mmd`. */
+  stageRenderer?: 'mmd' | 'live2d'
   /** The stage window to attach to; defaults to the stage window of `stageHost`, the classic one when that is omitted. */
   targetPattern?: RegExp
   /** Starts a `PageErrorCollector` over every window before onboarding. */
@@ -328,7 +330,7 @@ export class AppSessionCore<Stage extends SessionStage> {
     this.started = true
     this.options.signal?.throwIfAborted()
     if (options.stageHost === 'desktop')
-      writeFileSync(join(this.profileDir, 'stage-config.json'), `${JSON.stringify({ experimental: true, activeRenderer: 'mmd' })}\n`)
+      writeFileSync(join(this.profileDir, 'stage-config.json'), `${JSON.stringify({ experimental: true, activeRenderer: options.stageRenderer ?? 'mmd' })}\n`)
     const env = options.stageHost ? { ...options.launch.env, ...stageHostEnv(options.stageHost) } : options.launch.env
     const app = await this.deps.launch({ ...options.launch, logFile: this.runHandle.path('app.log'), env, repoRoot: this.options.repoRoot, profileDir: this.profileDir, list: this.deps.list })
     this.launched = app

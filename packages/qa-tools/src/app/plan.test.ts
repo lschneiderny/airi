@@ -42,7 +42,6 @@ describe('app session planning', () => {
   })
 
   it.each([
-    ['run', '--model', 'a.zip', '--say', 'x', '--stage-host', 'desktop'],
     ['run', '--model', 'a.vrm', '--say', 'x', '--stage-host', 'desktop'],
     ['run', '--model', 'a.pmx', '--say', 'x', '--stage-host', 'stage'],
     ['run', '--model', 'a.zip', '--say', 'x', '--perf-dir', ''],

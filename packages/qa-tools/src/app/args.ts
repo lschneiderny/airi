@@ -40,9 +40,9 @@ export function parseAppArgs(argv: readonly string[], cwd: string) {
   const inferred = extension === '.vrm' ? 'vrm' : ['.pmx', '.pmd'].includes(extension) ? 'mmd' : 'live2d'
   const kind = parse(picklist(['live2d', 'mmd', 'vrm']), values.kind ?? inferred)
   const stageHost = parse(picklist(['window', 'desktop']), values['stage-host'])
-  // The desktop stage renders an MMD character only.
-  if (stageHost === 'desktop' && kind !== 'mmd')
-    throw new AppUsageError('--stage-host desktop needs an MMD --model')
+  // The desktop stage renders MMD and Live2D characters only.
+  if (stageHost === 'desktop' && kind === 'vrm')
+    throw new AppUsageError('--stage-host desktop needs an MMD or a Live2D --model')
   const expect = [...new Set(values.expect.split(',').map(kind => parse(MotionQaEventSchema.entries.kind, kind.trim())))]
   return {
     model: resolve(cwd, values.model),
