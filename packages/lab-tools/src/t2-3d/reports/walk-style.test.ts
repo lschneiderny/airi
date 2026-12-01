@@ -1,9 +1,10 @@
-import type { MotionTraceBone } from '@proj-airi/motion-driver-humanoid/motion-trace'
+import type { MotionTraceBone, MotionTraceSource } from '@proj-airi/motion-driver-humanoid/motion-trace'
 
 import type { Quat, Vec3 } from '../metrics'
 
 import { multiply } from '@proj-airi/qa-tools/t2-3d/metrics/math'
 import { analyticTrace } from '@proj-airi/qa-tools/t2-3d/metrics/test-trace'
+import { runRecipeDetail } from '@proj-airi/qa-tools/t2-3d/runner/recipe'
 import { describe, expect, it } from 'vitest'
 
 import { loadedRun, rotX, rotY, TEST_BONES } from './test-runs'
@@ -61,7 +62,7 @@ const SINE_SPREAD = 2 * Math.sin(0.45 * Math.PI)
  * each way, the upper arms swing 15 degrees each way with the elbows bent 20 degrees, the spine, chest and upper chest
  * are pitched 9 degrees back, the neck 10 degrees forward, and the hips bob 0.02 L each way twice a stride.
  */
-function walk() {
+function walk(detail: MotionTraceSource['detail'] = {}) {
   const radius = 3 / (Math.PI / 2)
   const heading = (t: number) => Math.min(1, Math.max(0, (t - 20) / 3)) * Math.PI / 2
   const position = (t: number): Vec3 => {
@@ -104,6 +105,7 @@ function walk() {
   }
   const input = analyticTrace({ seconds: 40, bones: BONES, scenario: 'walk', world, position, yaw: t => heading(t) + twist(t), mode: t => t < 1 ? 2 : 3 })
   input.trace.rig.restOffsets = input.trace.rig.bones.map(bone => OFFSETS[bone] ?? [0, 0.1, 0])
+  input.trace.source.detail = { ...input.trace.source.detail, ...detail }
   return loadedRun(input, null, null)
 }
 
@@ -133,6 +135,14 @@ describe('walk-style measures', () => {
     expect(m.trunk).toBeCloseTo(Math.atan2(0.3 * Math.sin(LEAN), 0.15 + 0.3 * Math.cos(LEAN)) / DEG, 1)
     expect(m.head).toBeCloseTo(10, 1)
     expect(m.kneeSwing).toBeCloseTo(30, 1)
+  })
+
+  it('names no override for a run that set no knob', () => {
+    expect(reading.overrides).toBe('none')
+  })
+
+  it('names every knob the run recorded, the acts switch and pep included', () => {
+    expect(walkStyleReading(walk(runRecipeDetail({ acts: 'off', energy: 0.2, pep: 0.5 }))).overrides).toBe('acts off; energy 0.2; pep 0.5')
   })
 
   it('reads the hand: wrist carriage and its range in a stride, the forearm\'s roll, and each finger\'s summed curl', () => {
