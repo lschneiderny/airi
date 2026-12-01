@@ -1,6 +1,4 @@
-import type { CdpClient } from '@proj-airi/scenarios-stage-tamagotchi-electron/runtime/remote-debug'
-
-import type { LaunchOptions } from '../session/app-session'
+import type { LaunchOptions, SessionStage } from '../session/app-session'
 
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -11,18 +9,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppSessionCore } from '../session/app-session'
 import { parseAppArgs } from './args'
 import { runApp } from './run'
-
-vi.mock('../session/app-session', async importOriginal => ({
-  ...await importOriginal<typeof import('../session/app-session')>(),
-  refuseIfWorktreeBusy: vi.fn(async () => {}),
-}))
-vi.mock('../llm/script', () => ({ loadScript: vi.fn(async () => ({ source: 'test', entries: [] })) }))
-vi.mock('../llm/server', () => ({
-  ReplayServer: class {
-    async listen() { return 'http://127.0.0.1:1/v1/' }
-    async close() {}
-  },
-}))
 
 const repoRoot = resolve(import.meta.dirname, '../../../..')
 
@@ -39,7 +25,8 @@ describe('runApp launch env', () => {
   /** Runs the app flow on a session whose launch fails at once, and returns the launch options `runApp` asked for. */
   async function requestedLaunch(extra: string[]): Promise<LaunchOptions> {
     const launches: LaunchOptions[] = []
-    vi.spyOn(AppSessionCore, 'create').mockImplementation(context => new AppSessionCore<CdpClient>(context, {
+    const open = AppSessionCore.open.bind(AppSessionCore)
+    vi.spyOn(AppSessionCore, 'open').mockImplementation(options => open<SessionStage>(options, {
       list: async () => [],
       kill: async pid => ({ pid, invocation: 'fake', exitCode: 0, output: '' }),
       sleep: async () => {},

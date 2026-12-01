@@ -1,16 +1,12 @@
 import process from 'node:process'
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, extname, join } from 'node:path'
+import { existsSync, writeFileSync } from 'node:fs'
 
 import { errorMessageFrom } from '@moeru/std'
 import { WALK_URGENCY } from '@proj-airi/motion-driver-humanoid/types'
 
-import { createRun } from '../evidence/run'
-import { AppSessionCore, refuseIfWorktreeBusy } from '../session/app-session'
-import { importRig, zipRig } from '../t3/import-rig'
-import { desktopStageTargetPattern } from '../t3/launch'
+import { AppSessionCore } from '../session/app-session'
 import { captureStagePng } from '../t3/screenshot'
 import { stageHandOffColumns } from './gates'
 import { diagnosticsChannel } from './measure'
@@ -184,29 +180,19 @@ function captureSessionDisplay(repoRoot: string, file: string): void {
  *   log, a screenshot of the stage window after the walk, and, in a KWin QA display, a capture of every output
  */
 export async function runHandOff(options: { repoRoot: string, model: string, limitSeconds: number, signal: AbortSignal }): Promise<{ record: StageHandOffRecord, runDir: string, teardownOk: boolean }> {
-  await refuseIfWorktreeBusy(options.repoRoot)
-  const run = createRun({ tool: 'stage', label: 'handoff', repoRoot: options.repoRoot })
-  const profileDir = run.profileDir
-  mkdirSync(profileDir, { recursive: true })
-  const session = AppSessionCore.create({ repoRoot: options.repoRoot, profileDir, signal: options.signal })
+  const session = await AppSessionCore.open({ repoRoot: options.repoRoot, run: { tool: 'stage', label: 'handoff' }, signal: options.signal })
+  const { run } = session
   const record: StageHandOffRecord = { kind: 'stage-handoff', version: 1, model: options.model, loadedModelKey: null, refusal: 'the app did not reach the walk', reach: [], from: null, goals: [], timedOut: false, final: null, perFrameSeries: { columns: stageHandOffColumns, rows: [] } }
   let teardownOk = false
   try {
     // The desktop stage is enabled the way the setting saves it, so the launch goes through `selectHostMode`.
-    writeFileSync(join(profileDir, 'stage-config.json'), `${JSON.stringify({ experimental: true, activeRenderer: 'mmd' })}\n`)
-    const { stage, bridge } = await session.start({
-      launch: { logFile: run.path('app.log'), env: { AIRI_STAGE_HOST: '' }, script: 'dev' },
-      onLaunched: app => run.recordProcess({ rootPid: app.root.pid, created: app.root.created, commandLine: app.root.commandLine }),
-      targetPattern: desktopStageTargetPattern,
+    const { stage } = await session.start({
+      stageHost: 'desktop',
+      launch: { script: 'dev' },
       collectPageErrors: true,
       bridge: { step: 'the bridge', timeoutMs: 300_000 },
     })
-    let modelInput = options.model
-    if (statSync(modelInput).isDirectory() || ['.pmx', '.pmd'].includes(extname(modelInput).toLowerCase())) {
-      modelInput = run.path('model.zip')
-      await session.bounded(zipRig(statSync(options.model).isDirectory() ? options.model : dirname(options.model), modelInput))
-    }
-    await session.whileRunning('model import', importRig(stage, bridge, modelInput, 600_000, 'mmd'))
+    await session.importModel(options.model, 'mmd')
     wakeSessionPointer(options.repoRoot)
     const limitMs = options.limitSeconds * 1000
     try {
@@ -239,7 +225,7 @@ export async function runHandOff(options: { repoRoot: string, model: string, lim
     record.refusal = errorMessageFrom(error) ?? record.refusal
   }
   finally {
-    const teardown = await session.teardown({ extraPaths: [run.path('model.zip')] })
+    const teardown = await session.teardown()
     teardownOk = teardown.ok
   }
   writeFileSync(run.path('handoff.json'), `${JSON.stringify(record, null, 1)}\n`)
