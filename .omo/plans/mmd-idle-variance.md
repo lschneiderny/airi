@@ -1,0 +1,254 @@
+# mmd-idle-variance - Work Plan
+
+Status: draft for the owner's sign-off, 2026-11-30. Nothing is built.
+
+## TL;DR (For humans)
+
+**Goal.** Make the idle MMD character's body show more different things, and show them less predictably. Add self-touch (checking her nails, scratching her neck), stretches, held postures (arms crossed, hands behind her back) and small boredom habits. Each character should favour its own habits.
+
+**What changes.**
+
+- The idle pool grows from 15 kinds (7 of them whole-body) toward the catalogue's 40 or so, in slices that each add one capability. Clothing adaptors and adaptors outside idle are deferred.
+- New acts are written as data (a phase table), not as another `switch` case, so adding one is cheap. Natural and the act layer share one seeded timing record per act.
+- Held postures give slower variation, held for 20 to 120 s: hands clasped, a cocked hip, hands on hips, hands behind the back, and arms crossed last. A posture is a long act, so nothing else plays over it in this plan.
+- A card value, `habits`, lets each character favour some families and get one or two signature acts. Genshin Impact gives each character two idle animations for this reason.
+- New acts are generated, never played back from clips. Datasets and reference clips are used only to fit and diagnose them (the owner's ruling of 2026-11-26).
+
+**What does not change.** The mind's idle policy still decides which act plays and when. The performer still plays it, and existing acts keep their code. Live2D gets nothing in this plan.
+
+## 1. Evidence
+
+### 1.1 What exists on `main`
+
+- Drawn idle kinds (`motion-driver-natural/src/idle-schedule.ts`): head and gaze kinds `look-around`, `check-in`, `peer`, `zone-out`, `nod-off` and `sway`; `stretch` and `yawn`; and body kinds `sigh`, `shoulder-roll`, `shift-stance`, `clasp-hands`, `hair-touch`, `heel-rock` and `arm-swing`. Rest and doze are separate states.
+- Architecture 4e designed two acts that were never built: hand inspect (act 5, which is the nail check in all but name) and wave (act 12). Their ids are still in `BodyActId` (`performance/contracts.ts`). Act 10, the peek at the chat, is close to the existing `peer` lean, which does not aim at the chat's position.
+- An idle act's lifetime is owned in two places. Natural (`idle-activities.ts`) samples the order, sets the act's end in its kind switch, and reports start and end. The humanoid act layer (`acts.ts`) plays for that duration and clears at expiry. The schedule opens a draw only while no behaviour is `current`, and only in the `idle` and `watching` modes. The stack merges a single `armForm` request per tick for both sides.
+- Each act is a hand-written `case` in `performance/acts.ts` that cites its sources. Arm targets are mostly data: `ARM_FORMS` in `performance/gesture-forms.ts` lists a hand shape, pronation, wrist flexion, swivel and a seed anchor (`chest`, `chin`, `front-low` or `tragion`). The tuck and the clasp have special solves in `reach.ts`.
+- Hand shapes available: `relaxed`, `open`, `flat`, `point`, `cup`, `fist`, `thinking`, `comb` and `wrap`.
+- Open gaps the roadmap records: the "6 distinct acts in ten minutes" bar has not been re-measured. While she stands there is no selectable held posture; only the clip-free rest holds one (it sometimes clasps her hands, `performance/rest.ts`). Nothing makes one character fidget differently from another.
+- QA as it stands: the `idle-acts` lab report counts that some channel moved during each reported act. It does not check what moved, and it reads neither the eyes nor the fingers. It holds no per-act registry. Its own notes say that about half of correct runs miss "6 distinct kinds" by the draw alone. The `idle-drive` scenario is capped at 600 s, and quiet body idle settles after 120 s. Lab results inform tuning and never gate landing (`packages/lab-tools/AGENTS.md`, [Testing and QA](../../docs/ai/context/testing.md)).
+
+### 1.2 External references
+
+| # | Reference | What it shows | What we take |
+| --- | --- | --- | --- |
+| R1 | **Genshin Impact character idles**: every character has two unique idles, for example Xianyun cleaning her glasses or tinkering with a device ([Sportskeeda](https://sportskeeda.com/esports/genshin-impact-4-4-xianyun-gaming-idle-animations-combat-gameplay)) | Idles read as personality, not filler | Per-card `habits` and one or two signature acts per character (slice S6) |
+| R2 | **Egges, Molet and Magnenat-Thalmann 2004, "Personalised real-time idle motion synthesis"** (PG 2004) | Generated idle in layers: small posture variations plus personal balance shifts. It avoids the repetition you get from a small clip set | Held postures (S5) and per-character weights (S6), generated rather than played back |
+| R3 | **Ekman and Friesen 1969 adaptors**, and Streeck 2020, ["Self-touch as sociality"](https://tidsskrift.dk/socialinteraction/article/download/120854/169089?inline=1) | Self-adaptors (scratching, hair twirling, finger fidgeting) and object adaptors (clothing, glasses). They go with arousal and anxiety. Streeck reads self-touch as "things to do" for hands that are not gesturing | The taxonomy in section 2, the drive weights (tension raises self-touch). Adaptors while she listens or thinks are deferred (section 7) |
+| R4 | **BABEL** ([CVPR 2021](https://openaccess.thecvf.com/content/CVPR2021/papers/Punnakkal_BABEL_Bodies_Action_and_Behavior_With_English_Labels_CVPR_2021_paper.pdf)): AMASS mocap labelled frame by frame, more than 250 action categories, including body-part interactions such as "scratch" and "touch face" | Real timing and amplitude of self-touch and stretches | Fit each new act's duration and size, the way acts already cite papers. Also the training set if a learned generator is ever tried (section 7) |
+| R5 | **Production idle practice**: [AnimSchool, "Breathing life into idle animations"](https://blog.animschool.edu/2024/06/14/breathing-life-into-idle-animations) and the [MoCap Online idle guide](https://mocaponline.com/blogs/mocap-news/idle-animation-game-dev-guide) | 5 to 10 fidgets at minimum, one every 30 to 60 s, "macro variations that occur over three to six loops", never the same fidget twice in a row, asymmetric poses | Readings for the variety baseline (S0) and the case for held postures |
+| R6 | **The Sims 4, a cautionary example**: players ask for idles such as "inspecting their nails" ([EA forums](https://answers.ea.com/t5/General-Discussion-Feedback/Feedback-The-Sims-4-is-Lacking-Details-in-Gameplay/m-p/8777283)). They also complain about idles that are too frequent or do not fit the character, such as random push-ups, and one mod exists only to make idles rarer ([Less Frequent Idles](https://www.curseforge.com/sims4/mods/less-frequent-idles)) | More kinds does not mean more often | Keep today's act rate. Variety comes from the pool, the variants and the postures, gated by drive and habits |
+| R7 | **Desktop Mate** ([Steam](https://store.steampowered.com/app/3301060/Desktop_Mate/)): the closest product. Characters sit on windows and the taskbar, play peekaboo at the screen edge and follow the cursor | Desktop-aware idle | Out of scope here: it belongs to M4 (windows as terrain) |
+
+Already on the NAS, for diagnosis and fitting only: `vpvp-wiki/packs/daily-set-v103` (朝の背伸び morning stretch, 腕を組む arms crossed, 振り向き looking back, ポンと手を打つ a clap of realisation, 立ったまま居眠り dozing while standing), and the Bandai Namco styles (active, elderly, exhausted, feminine, masculine, youthful) for a later style axis (section 7). Neither has nail checks or other self-touch, so R4 fills that gap.
+
+## 2. Motion catalogue
+
+✓ means it exists. Under **Needs**, `none` means today's channels are enough, `anchor` means a new arm-form seed, `2-hand` means a two-hand contact solve, `posture` means the S5 layer, and `garment` means body-model garment surfaces. **Drive** says what raises its odds. Items marked *variant* are one entry in the phase table with seeded options.
+
+### A. Self-touch: the hands on the body (R3 self-adaptors)
+
+| Motion | Variants | Needs | Drive |
+| --- | --- | --- | --- |
+| Nail check, fingers curled | Palm toward her, fingers curled, gaze on the nails | anchor `face-front`, gaze on the hand | bored (solitude, low tension) |
+| Nail check, hand flat | Back of the hand out, fingers straight, wrist tilted; sometimes a blow on the nails | anchor `face-front`, gaze on the hand | bored, warm |
+| Hand inspect (4e act 5) | Turns the palm over, fans the fingers 80 ms apart | anchor `face-front` | bored |
+| Finger fidget | The thumb rolls across the fingertips with the hand hanging | none | tense |
+| Rub the hands together | Slow or brisk | 2-hand | tense, cold |
+| Twiddle the thumbs | Over the clasp | 2-hand (clasp ✓) | bored |
+| Wring the hands | — | 2-hand | tense, sad |
+| Scratch the back of the neck | One hand at the nape | anchor `nape` | sheepish, tense |
+| Rub the back of the head | — | anchor `occiput` | sheepish after a mistake |
+| Scratch the cheek with one finger | — | anchor `cheek` | embarrassed |
+| Rub an eye | Knuckle or fingertips | anchor `eye` | tired |
+| Touch the chin | Idle use of `thinking-hand` ✓ | none | thinking |
+| Tap the lips | Index finger | anchor `chin` ✓ | thinking |
+| Hair tuck ✓ / hair twirl | The twirl circles the finger at the side lock | anchor `tragion` ✓ | warm, shy |
+| Rub the upper arm / hug herself | One or both arms | 2-hand | sad, cold |
+| Rub the wrist or forearm | — | 2-hand | tense |
+
+### B. Clothing and object adaptors
+
+| Motion | Needs | Drive |
+| --- | --- | --- |
+| Smooth the skirt or the shirt front | garment | before speaking, after a walk |
+| Tug a cuff or a sleeve | 2-hand, garment | tense |
+| Straighten the collar or the ribbon | anchor `collar` | before speaking |
+| Brush off a shoulder | anchor `shoulder-other` | proud, playful |
+| Glance at the wrist, as at a watch | 2-hand (forearm up, gaze on it) | user away for a long time |
+| Adjust glasses | Rig capability (glasses bones); otherwise unreachable | — |
+
+### C. Stretches and body upkeep (pandiculation family)
+
+| Motion | Needs | Drive |
+| --- | --- | --- |
+| Overhead stretch ✓ | — | tired, after sleep |
+| Side-bend stretch | none (stretch variant plus trunk roll) | tired |
+| Interlaced push forward, palms out | 2-hand | tired, before activity |
+| Arm across the chest (shoulder stretch) | 2-hand | tired, tense |
+| Back arch, hands on the lower back | anchor `lower-back` | tired |
+| Trunk twist, hands on the hips | anchor `hip` | restless |
+| Neck tilt and neck roll | none (split out of the shoulder roll ✓) | tense |
+| Shake out the hands / roll the wrists | none | tense, after typing-like hands |
+| Ankle roll / heel twist | none (foot yaw and pitch) | restless |
+| Yawn ✓, sigh ✓ | — | — |
+
+### D. Weight and stance (R2 balance shifts)
+
+| Motion | Needs | Drive |
+| --- | --- | --- |
+| Weight shift ✓, foot re-plant ✓, heel rock ✓ | — | — |
+| Contrapposto hold, hip cocked | posture | relaxed, confident |
+| Toe tap | none (foot pitch about the heel) | impatient; music |
+| Toe scuff / foot twist on the ball | none | shy |
+| Ankles crossed while standing | posture plus a foot-stage target; check feasibility | relaxed |
+| Bounce on the heels | heel-rock variant | happy |
+
+### E. Held postures (macro variation lasting minutes)
+
+| Posture | Needs | Notes |
+| --- | --- | --- |
+| Arms crossed | posture, 2-hand, trunk collision | The hardest: the forearms cross the trunk volumes |
+| Hands behind the back | posture, anchor `lower-back` | Hands hidden, so finger error is invisible |
+| Hands on the hips (one or both) | posture, anchor `hip` | Confident or impatient |
+| Hands clasped in front | posture (the clasp ✓ held) | Polite, listening |
+| Holding her own elbow | posture, 2-hand | Shy |
+| Hanging arms ✓ (default) | — | — |
+
+### F. Attention and looking (gaze-led)
+
+| Motion | Needs |
+| --- | --- |
+| Look around ✓, peer ✓, check-in ✓, zone-out ✓ | — |
+| Peek at the chat (4e act 10) | covered by `peer` ✓, which leans but does not aim at the chat; not rebuilt |
+| Look up at the ceiling | none |
+| Look down at her outfit, turning a little | none |
+| Look over her shoulder | none (trunk twist plus head) |
+| Follow something that is not there (a fly) | none (the gaze follows a path) |
+
+### G. Boredom and play
+
+| Motion | Needs |
+| --- | --- |
+| Drum the fingers on the thigh | anchor `thigh` |
+| Arm swing ✓, ending in a clap | 2-hand |
+| Silent head bob or hum-sway | none |
+| Turn in place, a small spin | the gait's in-place steps |
+| Wave at the viewer (4e act 12) | anchor (4e point) |
+| Peace sign or pose at the viewer | anchor; signature-act material |
+
+### H. Tired and nervous
+
+| Motion | Needs |
+| --- | --- |
+| Rub her eyes, nod-off ✓, slump | as above |
+| Shake her head awake | none |
+| Pat her cheeks awake | 2-hand to `cheek` |
+| Bring a fingertip to her mouth (nervous) | anchor `chin` ✓ |
+
+That is about 60 motions. Grouped into variants, they make about 40 drawn kinds. The catalogue is the full list. The slices build families A, C, D, E, F, G and H. Clothing adaptors (B, apart from the collar and the wrist glance) and the spin are deferred (section 7).
+
+## 3. Design
+
+### 3.1 Acts as phase tables (`motion-driver-humanoid/performance`)
+
+Architecture 4e already defines an act as "a table of phases, each a set of channel targets or arm keys with a duration range". The code turned that into one hand-written `case` per act. New acts use the table form instead, read by one interpreter `case` in `acts.ts`:
+
+```ts
+interface ActScript {
+  id: BodyIdleKind
+  phases: readonly ActPhase[] // each with a duration range [min, max] in s
+  variants?: readonly ActVariant[] // seeded choice: side, hand style, repeats, gaze or not
+  settledOk: boolean // may play during rest (replaces the SETTLED_OUT entry)
+  needs: readonly ActCapability[] // feeds the existing capability gate (`unreachable`)
+}
+interface ActPhase {
+  arms?: { side: BodyGestureHand | 'drawn', form: BodyArmForm } // reached through BodyReach
+  hand?: { shape: HandShape, digits?: 'fan' | 'roll' | 'drum' } // finger figures on top of a shape
+  gaze?: 'hand' | 'chat' | 'up' | 'down' | 'shoulder' | 'path' | null
+  trunk?: Partial<Record<'lowerPitch' | 'midPitch' | 'upperPitch' | 'roll' | 'yaw', number>> // degrees
+  head?: { yaw?: number, pitch?: number, roll?: number }
+  feet?: { pitch?: number, yaw?: number }
+}
+```
+
+Existing acts keep their code. Arm swing, clasp and the re-plant have dynamics that a table does not express, so a migration would only add risk.
+
+One timing record serves both ends. When Natural accepts an order for a scripted kind, it resolves the script once from the order's seed: the variant, each phase's duration, and the total. Natural takes its end from that total for its lifecycle and reports. The humanoid interpreter plays the same record, and the record carries its start in Natural's time. Today the act layer starts its own clock when it first sees the sequence (`acts.ts`), a tick or more after Natural accepted the order. The interpreter maps the record's start into its clock and plays from the elapsed position, so the last phase and the end report share one time origin. The motion, the end report and the cooldown then cannot drift apart. Each scripted kind is registered as a body-only kind (`IDLE_BODY_KINDS`), so it weighs 0 on a head-only host and Live2D does not change.
+
+### 3.2 New arm anchors (`gesture-forms.ts`, `reach.ts`)
+
+`ARM_FORMS`' seed union grows: `face-front`, `eye`, `cheek`, `nape`, `occiput`, `collar`, `shoulder-other`, `hip`, `lower-back`, `thigh` and `forearm-other`. Each anchor is sized from ANSUR II, as the hair tuck was, and solved against the body model's volumes. Anchors on the head and neck use the author's bodies until a fitted head lands (body model plan). `nape` and `occiput` reach behind the head, so they need the via-pose approach the hair touch already uses.
+
+New arm forms: `nail-curl`, `nail-flat`, `inspect`, `nape-scratch`, `eye-rub`, `cheek-scratch`, `lip-tap`, `hip`, `back-hold`, `cross`, `elbow-hold`, `thigh-drum`, `wrist-look`, `push-stretch` and `cross-stretch`. Two-hand forms extend the special `clasp` solve to a general "hand A to a point on arm or hand B" contact.
+
+### 3.3 Gaze on the hand
+
+Nail checks, hand inspection and the wrist glance look at the hand, as 4e act 5 specified. They must not write the hand target straight into the act layer's `plan.gaze`. That plan is copied over Natural's chosen gaze, so it would override a higher-priority chat or cursor glance. It is also planned before this tick's arms are composed and corrected. Instead, the act requests and releases gaze through the arbiter's existing `idle-act` glance source (`motion-driver-natural/src/gaze.ts`). The arbiter's `glance` takes a fixed point, and calling it again restarts the saccade and renews the hold. So the plan adds one arbiter method that moves the target of the running `idle-act` glance. It keeps the hold's expiry and starts no new saccade; the eyes pursue the moving point. It does nothing once another glance has preempted the claim. While the claim holds, the act feeds it the previous tick's completed hand pose. A higher-priority glance wins as it does today, and the act plays on without the look.
+
+### 3.4 Held postures
+
+A posture is a long idle act: one arm and hip configuration held for 20 to 120 s, drawn lognormal. It is ordered by the mind's idle policy and played by the act layer like any other act. It holds `current` for its whole length, so no other act is drawn over it. This is the smallest design that fits today's one-`current` schedule and the stack's single `armForm`. Rules:
+
+1. Anything that ends an act today ends the posture: speech, an emotion that requests arms, a reaction, a clip, a walk, or leaving `idle` or `watching`. It lets go through the existing release, and the arms go home on the gesture layer's path.
+2. Settling does not release an act today: it only changes the eligible pool and the stance. A posture can last past the 120 s settle deadline, so the settle edge is fed into Natural's release for a posture, which then reports `ended` once. The mind can send a standing order and the settle in the same batch, and Natural releases before it takes queued orders, so Natural's admission check also reads the settled state and refuses a queued posture once she has settled.
+3. A posture never comes back on its own. If she is still idle afterwards, the mind may draw it again like any other kind.
+4. Contrapposto is the support target held off-centre, on the weight-shift machinery, not a new system.
+
+Overlap, such as a nail check with the other hand on the hip, would need posture lifecycle reports and per-arm arbitration, including two-hand claims that win or lose together. It is deferred (section 7).
+
+This is R2's macro layer and R5's "macro variations over three to six loops". It is likely the largest gain in perceived variety, because the silhouette changes for a minute or two, not seconds.
+
+### 3.5 Drive and habits (`motion-driver-natural/idle-schedule.ts`, card)
+
+- Each new kind gets a weight function over the existing drive (`energy`, `valence`, `tension`, `sleepiness` and `solitude`), following section 2's **Drive** column. Tension raises self-touch (R3), and solitude and low tension raise boredom kinds. The act rate (`meanGap`) stays unchanged (R6).
+- A card value `habits` holds weights per family (A to H, plus postures) and up to two `signature` act ids that get a weight boost. It is a card value like `pep`: unset means today's weights and the new kinds at neutral odds.
+
+### 3.6 Variance inside an act
+
+Every act draws its side, its duration and size within the fitted range, its repetition count and a variant from the act's seed (CM9e already seeds these from the mind's order). Natural pairings are variants inside one act, not chained acts: a stretch that ends by shaking out the hands, a nail check that ends with a glance at the viewer, a yawn that ends with an eye rub. They add no draws. The draw rate while the schedule is open stays fixed, but longer acts and postures keep the schedule closed for longer, so observed starts per minute can fall; S0 and later runs report that cadence as a lab reading.
+
+## 4. Slices
+
+Each slice lands on its own branch with `pnpm verify`, the gating checks in section 5 and a review-backlog entry. None waits for the owner's eye (the review-backlog ruling).
+
+| Slice | Scope | Done when (gating, deterministic) |
+| --- | --- | --- |
+| S0 | Variety baseline from the existing ten-minute scheduled runs (`idle-drive` at its 600 s cap), 8 reference rigs and several seeds: distinct kinds, repeat gaps and longest still stretch, as lab readings | Readings recorded in this plan. Nothing gates on them |
+| S1 | `ActScript` interpreter with the shared timing record (3.1), the `face-front` anchor, and gaze on the hand through the `idle-act` claim (3.3). First act end to end: hand inspect, with nail-curled and nail-flat variants, registered as a body-only kind. Port nothing | `qa:motion3d diff` IDENTICAL on all scenarios with the new kind weighted 0. A cued run asserts the act starts and ends on its report, the hand reaches `face-front` within tolerance, and the gaze error to the hand stays under a bound while the claim holds and no higher glance runs |
+| S2 | Anchors without a second hand: `eye`, `cheek`, `chin` variants, `thigh` and `hip`. Acts: eye rub, cheek scratch, lip tap, thigh drum, plus the "none" acts in C, D, F and H, except the peek at the chat (the existing `peer` covers it) | Reachability measured on the 32 library rigs, with unreachable kinds gated per rig. Per act, a cued run asserts start, end and its defining motion (anchor distance, or the channel it is named for) |
+| S3 | Behind the head: `nape` and `occiput` through a via pose | As S2, plus a path-clearance measurement: no hand sample inside the head and neck bodies |
+| S4 | General two-hand contact: rub hands, wring, twiddle thumbs, push and cross stretches, upper-arm rub, wrist glance and the clap ending | As S2, plus the act's named contact pair within tolerance during each contact phase (hand to hand for the rub, wring and thumbs; hand to upper arm or elbow for the rub and cross stretch), contact at the beat for the clap, gaze error to the wrist for the wrist glance, and no penetration on the 3 fixture rigs |
+| S5 | Held postures (3.4), starting from the existing clasp reach held long and contrapposto. Hands on hips follows on S2's `hip`. Hands behind the back adds the `lower-back` anchor with its own approach and return. Arms crossed comes last (trunk collision). Each posture lands only after its contact and transition pass a rig-level check | A standing scenario that cues each posture and then speech, an emotion and a settle: the posture starts on its report, ends with exactly one `ended` report in each case, settling included, a posture ordered in the same batch as the settle is refused, and lets go within the act layer's existing exit |
+| S6 | `habits` card value and signature acts (3.5) | With the card value unset the pool equals S1 to S5's. A unit test shows two cards' weights differ as set. Family shares across seeds are lab readings |
+
+Fitting work runs alongside S1 to S4. Use BABEL "scratch", "touch face", "stretch" and similar segments from AMASS for durations and peak sizes, and record the source in each table entry, as acts cite papers today. Getting AMASS and BABEL needs an account registration that only you can do.
+
+## 5. How it is judged
+
+- Gating, deterministic: `pnpm verify`; `qa:motion3d diff` IDENTICAL wherever behaviour should not change (new weights at 0, card value unset); the cued per-act assertions listed per slice; reachability and collision on the library rigs. The existing `idle-acts` report only proves that something moved during a reported act, so it is not the per-act check.
+- Lab readings, never gating: distinct kinds per 10 min, repeat gaps, posture share and family shares, compared with S0's baseline across seeds. The "6 kinds in 10 minutes" figure fails about half of correct runs by the draw alone, so it can only be compared, not passed.
+- Feel, not gating: each slice adds a backlog item with side-by-side renders (`lab:motion3d clip --compare`), the commit range and seeds.
+
+## 6. Decisions (defaults applied; you can veto)
+
+1. New acts use the phase-table form, and existing acts are not migrated.
+2. New kinds join every card's pool at neutral odds. Default output therefore changes from S2 on, unlike pep's identity-at-0 rule. Liveliness is per card, but variety is not a style, so it should not be hidden behind a setting. Confirmed by the owner on 2026-11-30, after the build-dark-then-switch-on alternative was offered and declined.
+3. The draw rate stays as it is; only the pool grows (R6). Pairings are variants inside one act, not chained acts.
+4. Held postures are ordinary long acts ordered by the mind's idle policy, not a separate layer with its own clock, which keeps the mind's single idle clock (CM4b).
+5. Props (glasses, a phone) stay out until the Props milestone, and desktop-aware idles (R7) wait for M4.
+6. S1 as built (2026-11-30). The hand inspect is an ordinary `case` in `acts.ts`. The `ActScript` interpreter and the shared timing record move to S2, whose eight acts are the first set that shares them; one act does not justify a table reader. The act already ends its arm 1 s before Natural's end, so the one-tick start lag does not show yet.
+7. S1's gaze (3.3) needs no new arbiter method. Natural's frame names the glance's owner (`gaze.claim`), the MMD host maps it to `BodyPerformanceInput.gaze.idleAct`, and the act aims the gaze at the solved key's wrist only while that is true. A higher glance takes the claim and the look stops at once; the hand plays on. The look is aimed at the key, which the hand reaches about 0.7 s in, not at the previous tick's hand: the eyes lead the hand, as they do in a reach.
+8. The hand inspect's keys rise 1.3 times as long as the gesture layer's preparation (`ARM_FORMS` `pace`). That layer times a rise by wrist distance, and this key folds the elbow far over a short wrist path, so at 1.0 the elbow broke the act layer's smoothness bound (0.29 against 0.25 degrees per tick per tick on Chisa and Ellen). 4e's finger fan is left for a third variant.
+
+## 7. Deferred
+
+- Adaptors outside idle (while `listening` or `thinking`, or between speech phrases): both the idle policy and the performer refuse acts in those modes today, and speech precedence would need new rules.
+- Posture overlap: an act played over a held posture (3.4).
+- Clothing adaptors (catalogue B) that need body-model garment surfaces for the hands, and the spin, which needs the gait's in-place steps.
+- A per-card style axis (amplitude, speed, hand style) fitted from the Bandai style pairs.
+- A learned generator. The owner's 2026-11-30 ruling counts a trained model as generation, so a text-to-motion model trained on HumanML3D or BABEL could give `perform_action` an open vocabulary. Linux Electron runs WebGPU on SwiftShader, so runtime inference is likely too slow there, and retargeting and exact contacts are unsolved. If tried, start with an offline spike scored by the same per-act assertions; it yields a go or no-go, not shipped motion.
+
+## 8. Not in this plan
+
+Live2D, VRM (M5), the walk (see `walk-style.md`), dances and grooves, and any clip playback.
