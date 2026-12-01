@@ -148,6 +148,17 @@ describe('measurePairs launch lifecycle', () => {
   })
 })
 
+describe('measurePairs busy worktree', () => {
+  it('refuses before the first host wait while the worktree already runs an Electron session', async () => {
+    live = [{ pid: 900, parentPid: 1, created: 1, commandLine: `${scratch}/node_modules/electron/dist/electron .` }]
+
+    await expect(measurePairs({ ...pairOptions(), pairs: 1 })).rejects.toThrow('already has an Electron session')
+    expect(hostQuiet.waitForHostQuiet).not.toHaveBeenCalled()
+    expect(launched).toBe(0)
+    expect(killed).toEqual([])
+  })
+})
+
 describe('measurePairs interruption', () => {
   it('stops waiting for a calm host when interrupted, before any launch', async () => {
     vi.mocked(hostQuiet.waitForHostQuiet).mockImplementation(async ({ signal }) => {
