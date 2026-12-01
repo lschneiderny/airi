@@ -28,9 +28,9 @@ export const speechOutputPlaybackStateChangedEvent = defineEventa<SpeechOutputPl
 
 /**
  * The voice input host sends it when the user starts or stops speaking: `speaking` is true while
- * voice input is capturing. An unsent voice draft does not count. A stage in another window resolves its `listening`
- * performance mode from it. Only changes are sent, so a window that never hosts voice input never
- * emits, and a stage that mounts later starts from `false` until the next change.
+ * voice input is capturing. An unsent voice draft does not count. The voice room of each window
+ * (`useVoiceRoomStore`) mirrors it for the urge gate. Only changes are sent, so a window that never hosts voice input
+ * never emits, and a room that starts later reads `false` until the next change.
  */
 export const speechInputUserSpeakingChangedEvent = defineEventa<{ speaking: boolean }>('eventa:audio:speech:input:user-speaking-changed')
 
