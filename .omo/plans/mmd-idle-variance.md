@@ -42,6 +42,28 @@ Status: draft for the owner's sign-off, 2026-11-30. Nothing is built.
 
 Already on the NAS, for diagnosis and fitting only: `vpvp-wiki/packs/daily-set-v103` (朝の背伸び morning stretch, 腕を組む arms crossed, 振り向き looking back, ポンと手を打つ a clap of realisation, 立ったまま居眠り dozing while standing), and the Bandai Namco styles (active, elderly, exhausted, feminine, masculine, youthful) for a later style axis (section 7). Neither has nail checks or other self-touch, so R4 fills that gap.
 
+### 1.3 Variety baseline (S0)
+
+Lab readings of today's scheduled idle. Nothing gates on them.
+
+- **Commit measured:** `9d2a313c1`, the commit before this plan's slices, run from a clean worktree of it. An earlier batch ran in the working checkout while other commits landed on it, so it was discarded and rerun; both batches read the same numbers.
+- **Command, per rig and seed:** `pnpm qa:motion3d run --model <pmx> --scenario idle-drive --seconds 600 --seed <1|2|3> --out <dir>`. That is 8 rigs x 3 seeds = 24 runs, at most two at once. Run output is under `.temp/qa/idle-variance-s0/<rig>-s<seed>/` (the QA store); `analysis.json` there holds the per-run readings.
+- **Rigs.** No document names "the eight reference rigs", so these 8 library rigs were picked for variety (two Chisas, bare and clothed arms, long and short skirts, a heavy Elysia): `WuWa_Chisa_v1.03` (QA rig), `WuWa_Chisa_Swimsuit`, `ZZZ_Ellen` (`艾莲.pmx`, without the weapon PMX), `ZZZ_Vivian_v2.3`, `WuWa_Aemeath_v1.05_Rigged`, `HI3_Elysia-Herrscher_v2.0_by-ShendiYu` (`爱莉希雅 3.0.pmx`), `ZZZ_Sunna_AfternoonTea` and `ZZZ_Alice_Swimsuit`.
+- **Reading.** From each trace's `idle:<kind>:<start|end>` markers over the scored span (10 s to 610 s). Acts are the reported kinds except `sleep`, `about-to-speak` and `let-go`; an act counts when it starts inside the scored span. "Longest still stretch" is the longest time with no act running, counting the lead-in before the first act and the tail after the last. "Longest run before a repeat" is the most consecutive acts with no kind twice. S1's `hand-inspect` is weighted 0 in the draw until S2, so it cannot appear in this baseline. The `idle-acts` report was not run: it needs an `--acts off` companion of each run, and it judges whether the body moved during an act, not variety.
+
+| Seed | Distinct kinds | Acts | Acts per min | Longest still stretch (s) | Longest run before a repeat | First act (s) | Share of acts per kind |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 6 | 11 | 1.1 | 108 | 6 | 35 | look-around, zone-out, check-in, shift-stance, sigh 2 each; hair-touch 1 |
+| 2 | 5 | 10 | 1.0 | 229 | 5 | 86 | shift-stance 3, sigh 3, look-around 2, zone-out 1, yawn 1 |
+| 3 | 6 | 8 | 0.8 | 126 | 5 | 91 | sigh 2, check-in 2; shoulder-roll, look-around, shift-stance, zone-out 1 each |
+| All 24 runs: median (range) | 6 (5 to 6) | 10 (8 to 11) | 1.0 (0.8 to 1.1) | 126 (108 to 229) | 5 (5 to 6) | 86 (35 to 91) | sigh 24 %, shift-stance 21 %, look-around 17 %, zone-out 14 %, check-in 14 %, hair-touch, yawn, shoulder-roll 3 % each |
+
+Every rig reads the same: the median and range per rig equal the overall ones, and the 8 rigs of one seed carry the same act sequence with the same times. The share of runs reaching 6 distinct kinds in their scored span is 16 of 24 (67 %): seeds 1 and 3 on every rig, seed 2 on none.
+
+Findings. The schedule does not depend on the rig, so on these rigs the only variety is the seed's draw, and the plan's per-character `habits` (S6) start from no difference at all. About one act a minute fills only 45 to 59 s of the 600 s with acts (8 to 10 %), the acts last 1 to 15 s, and a still stretch of 108 to 229 s occurs in every run, mostly before the first act (35 to 91 s) or in a quiet spell later. Seven of the 15 drawable kinds (`stretch`, `arm-swing`, `clasp-hands`, `heel-rock`, `peer`, `nod-off`, `sway`) never started in 24 runs (the plan's own note says only ten kinds are drawable while she stands under this drive, so some of the seven may be out of the pool), and `sigh` plus `shift-stance` make up 45 % of acts, so the pool as it plays is closer to 8 kinds, led by two.
+
+Scores prove direction, size relative to the recipe, release, and detectability above the rig's idle noise. They do not prove naturalness, which stays a visual review.
+
 ## 2. Motion catalogue
 
 ✓ means it exists. Under **Needs**, `none` means today's channels are enough, `anchor` means a new arm-form seed, `2-hand` means a two-hand contact solve, `posture` means the S5 layer, and `garment` means body-model garment surfaces. **Drive** says what raises its odds. Items marked *variant* are one entry in the phase table with seeded options.
@@ -238,7 +260,7 @@ Fitting work runs alongside S1 to S4. Use BABEL "scratch", "touch face", "stretc
 4. Held postures are ordinary long acts ordered by the mind's idle policy, not a separate layer with its own clock, which keeps the mind's single idle clock (CM4b).
 5. Props (glasses, a phone) stay out until the Props milestone, and desktop-aware idles (R7) wait for M4.
 6. S1 as built (2026-11-30). The hand inspect is an ordinary `case` in `acts.ts`. The `ActScript` interpreter and the shared timing record move to S2, whose eight acts are the first set that shares them; one act does not justify a table reader. The act already ends its arm 1 s before Natural's end, so the one-tick start lag does not show yet.
-7. S1's gaze (3.3) needs no new arbiter method. Natural's frame names the glance's owner (`gaze.claim`), the MMD host maps it to `BodyPerformanceInput.gaze.idleAct`, and the act aims the gaze at the solved key's wrist only while that is true. A higher glance takes the claim and the look stops at once; the hand plays on. The look is aimed at the key, which the hand reaches about 0.7 s in, not at the previous tick's hand: the eyes lead the hand, as they do in a reach.
+7. S1's gaze (3.3) needs no new arbiter method. Natural's frame names the glance's owner (`gaze.claim`), the MMD host maps it to `BodyPerformanceInput.gaze.idleAct`, and the act aims the gaze at the solved key's wrist only while that is true. A higher glance takes the claim and the look stops at once; the hand plays on. The look is aimed at the key, which the hand reaches about 0.7 s in, not at the previous tick's hand: the eyes lead the hand, as they do in a reach. The look is aimed from the eyes (`BodyRigTraits.eyes`, the bind midpoint of the eye bones), not the head bone: at a hand this close the eyes' offset from the head bone is about 10 degrees of parallax on Chisa. Rigs without eye bones fall back to the head bone.
 8. The hand inspect's keys rise 1.3 times as long as the gesture layer's preparation (`ARM_FORMS` `pace`). That layer times a rise by wrist distance, and this key folds the elbow far over a short wrist path, so at 1.0 the elbow broke the act layer's smoothness bound (0.29 against 0.25 degrees per tick per tick on Chisa and Ellen). 4e's finger fan is left for a third variant.
 
 ## 7. Deferred
