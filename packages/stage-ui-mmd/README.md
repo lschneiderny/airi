@@ -305,6 +305,9 @@ Face and blink use separate morph-runtime layers; the face shows the larger of
 Natural's blink closure and the performer's lid closure (`body.lidClose`).
 Classic retains its gaze, blink and emotion composables. Switching drivers
 clears procedural morph channels and starts a fresh Natural controller.
+The scene, not the adapter, owns the held emotion (`EmotionHoldPerformer`, as
+Live2D's `Model.vue` does) and passes it in each frame as `heldEmotion`, so a
+driver switch keeps it; a model load releases it.
 
 The adapter accepts performance, pep, voice, chat, head-width cursor
 coordinates, screen inwardness and touch inputs. `Stage.vue` passes the resolved
