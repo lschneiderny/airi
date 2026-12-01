@@ -149,18 +149,25 @@ function handLook(context: PerformanceContext, side: BodySide, form: BodyArmForm
 }
 
 /**
- * The self-touch key of `form` on `side` as offsets from the rest arm, degrees by channel of its arm block (the form's
- * hand shape included), solved on `reach`; null when the arm cannot reach it.
+ * The self-touch key of `form` on `side`, radians by channel of its arm block (the form's hand shape included), solved
+ * on `reach`; null when the arm cannot reach it.
  */
 function touchKey(context: PerformanceContext, reach: BodyReach, side: BodySide, form: BodySelfTouchKind): Float64Array | null {
   const start = ARM_START[side]
   const key = Float64Array.from(context.rest.subarray(start, start + 26))
   writeArmFormHand(form, side, key)
-  if (!reach.armForm(side, form, key))
-    return null
+  return reach.armForm(side, form, key) ? key : null
+}
+
+/**
+ * A touch key's offsets this tick, degrees, into `out`: the arm's from the rest arm it was solved on, the hand's from
+ * the living hand (`PerformanceContext.hand`), so the hand's life does not show through the key's hand.
+ */
+function touchKeyOffsets(context: PerformanceContext, side: BodySide, key: Float64Array, out: Float64Array): Float64Array {
+  const start = ARM_START[side]
   for (let j = 0; j < 26; j++)
-    key[j] = (key[j] - context.rest[start + j]) / DEG
-  return key
+    out[j] = (key[j] - (j < 9 ? context.rest : context.hand)[start + j]) / DEG
+  return out
 }
 
 /** A side's arm block with 4a's `open` hand shape in its finger channels (9 to 25). */
@@ -331,6 +338,8 @@ export function createActLayer(): PerformanceLayer {
   /** The act layer's fork of the rig's reach, taken at the first self-touch, and the keys solved on it (`touchKey`). */
   let touchReach: BodyReach | null = null
   const keys = new Map<string, Float64Array | null>()
+  /** The playing self-touch key's offsets this tick (`touchKeyOffsets`). */
+  const keyOffsets = new Float64Array(26)
   /** A scripted act's pose a tick before, at and a tick after now (`scriptPose`), degrees by channel. */
   const scripted = [new Float64Array(BODY_CHANNELS.length), new Float64Array(BODY_CHANNELS.length), new Float64Array(BODY_CHANNELS.length)] as const
 
@@ -761,7 +770,7 @@ export function createActLayer(): PerformanceLayer {
           add(`${side}Wdev`, SWING.wrist * dragged)
           const start = ARM_START[side]
           for (let j = 9; j < 26; j++)
-            channels[start + j] += w * flick * (flicks[j] - context.rest[start + j])
+            channels[start + j] += w * flick * (flicks[j] - context.hand[start + j])
         }
         break
       }
@@ -780,9 +789,10 @@ export function createActLayer(): PerformanceLayer {
             touchReach ??= context.reach.fork()
             keys.set(id, touchKey(context, touchReach, sideOf(s), kind))
           }
-          key = keys.get(id) ?? null
-          if (!key)
+          const solved = keys.get(id)
+          if (!solved)
             break
+          key = touchKeyOffsets(context, sideOf(s), solved, keyOffsets)
         }
         const [before, now, after] = scripted
         scriptPose(script, a.record.phases, s, age - BODY_TICK, before, key)

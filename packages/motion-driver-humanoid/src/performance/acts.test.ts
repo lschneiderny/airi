@@ -805,6 +805,23 @@ describe('the scripted acts (idle variance plan 3.1)', () => {
     }
   })
 
+  it('holds a self-touch key\'s hand wherever the rest hand under it has gone (self-touch)', () => {
+    // The rest hand lives (hand life) and re-settles between rest kinds; the key's hand counts from it, so the same act
+    // cued a minute apart holds the same fingers.
+    const act = entry('eye-rub')
+    const knuckle = (start: number) => {
+      const performer = createBodyPerformer({ traits: chisaTraits, seed: 5, layers: createPerformanceLayers({ traits: chisaTraits, seed: 5 }) })
+      const at = start + act.phases[0] + 0.5 * act.phases[1]
+      let value = 0
+      for (let tick = 0; tick * BODY_TICK <= at; tick++) {
+        const t = tick * BODY_TICK
+        value = performer.step(t < start ? quietInput(t) : { ...quietInput(t), idle: { ...act, start } }).channels[c('rightIndex0')]
+      }
+      return value / DEG
+    }
+    expect(Math.abs(knuckle(1) - knuckle(75))).toBeLessThan(2)
+  })
+
   it('holds her head straight ahead through a face act while her free gaze looks away (self-touch)', () => {
     const act = entry('cheek-scratch')
     const glance = act.glances[0]

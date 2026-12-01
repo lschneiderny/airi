@@ -27,6 +27,12 @@ export interface PerformanceContext {
   readonly traits: BodyRigTraits
   readonly capabilities: BodyCapabilities
   readonly rest: Float32Array
+  /**
+   * The arm generator's rest this tick. Its hand (9 to 25 of each arm block) lives (`HandLife`), where `rest` holds the
+   * hand the performer started with; a layer that adds a hand shape adds it from here, so the hand's life does not leak
+   * into the shape it holds.
+   */
+  readonly hand: Float32Array
   /** The rig's reach fitted to `rest`. A layer that solves arm keys solves them on its own `fork`. */
   readonly reach: BodyReach
   readonly previous: BodyPerformanceFrame
