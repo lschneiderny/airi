@@ -2,37 +2,8 @@ import type { AppOptions } from './args'
 
 import { join } from 'node:path'
 
-import { consciousnessStorageKeys, providerStorageKeys, speechStorageKeys } from '@proj-airi/stage-ui/constants/settings-storage'
-
-import { replayModel, speechModel } from '../llm/protocol'
-import { stageHostEnv } from '../session/app-session'
+import { buildSeedEntries, stageHostEnv } from '../session/app-session'
 import { t3LaunchEnv } from '../t3/launch'
-
-/** Strings use VueUse's raw string serializer; objects and booleans use JSON. Only a disposable profile receives this. */
-export function buildSeedEntries(baseURL: string, redact = false): Record<string, string> {
-  const providers = Object.fromEntries([
-    ['openai-compatible', replayModel],
-    ['openai-compatible-audio-speech', speechModel],
-  ].map(([id, model]) => [id, {
-    id,
-    definitionId: id,
-    configuredBy: 'user',
-    status: 'configured',
-    config: { api: 'chat-completions', apiKey: redact ? '[REDACTED]' : 'replay', baseUrl: baseURL, model, voice: 'alloy', responseFormat: 'wav' },
-  }]))
-  return {
-    [providerStorageKeys.configured]: JSON.stringify(providers),
-    [providerStorageKeys.added]: JSON.stringify({ 'openai-compatible': true, 'openai-compatible-audio-speech': true }),
-    [consciousnessStorageKeys.provider]: 'openai-compatible',
-    [consciousnessStorageKeys.model]: replayModel,
-    [consciousnessStorageKeys.customModel]: replayModel,
-    [speechStorageKeys.provider]: 'openai-compatible-audio-speech',
-    [speechStorageKeys.model]: speechModel,
-    [speechStorageKeys.voice]: 'alloy',
-    [speechStorageKeys.enabled]: 'true',
-    [speechStorageKeys.ssml]: 'false',
-  }
-}
 
 /** The launch options env of an app session: the stage host of `--stage-host`, plus perf recording when `--perf-dir` asks for it. It overrides `t3LaunchEnv`. */
 export function appLaunchEnv(options: Pick<AppOptions, 'perfDir' | 'stageHost'>): Record<string, string> {

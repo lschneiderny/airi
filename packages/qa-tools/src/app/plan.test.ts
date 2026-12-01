@@ -4,8 +4,9 @@ import { resolve } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
+import { buildSeedEntries } from '../session/app-session'
 import { parseAppArgs } from './args'
-import { buildPlan, buildSeedEntries } from './plan'
+import { buildPlan } from './plan'
 import { buildSummary, matchExpectations, runFailed } from './summary'
 
 describe('app session planning', () => {
