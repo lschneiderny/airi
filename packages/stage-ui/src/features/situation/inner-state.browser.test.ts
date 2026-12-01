@@ -71,11 +71,11 @@ describe('situation inner state', () => {
     vi.restoreAllMocks()
   })
 
-  it('round-trips threads, rituals, the gate memory, and the extraction read positions across store instances', () => {
+  it('round-trips threads, the gate memory, and the extraction read positions across store instances', () => {
     const leader = createStore()
     expect(leader.read(noonMs)).toEqual(defaultSavedInnerState())
     leader.claim(7)
-    const saved = { threads: [thread(1)], rituals: ritualDay('2026-10-29'), gate: gateMemory(), extractedThrough: [{ sessionId: 'session-1', messageId: 'message-4' }] }
+    const saved = { threads: [thread(1)], gate: gateMemory(), extractedThrough: [{ sessionId: 'session-1', messageId: 'message-4' }] }
     expect(leader.write(saved, 7)).toBe(true)
 
     const reloaded = createStore()
@@ -89,7 +89,7 @@ describe('situation inner state', () => {
     leader.claim(1)
     expect(leader.write({ gate: gateMemory() }, 1)).toBe(true)
     expect(leader.write({ threads: [thread(1)] }, 1)).toBe(true)
-    expect(stored()).toMatchObject({ gate: gateMemory(), threads: [thread(1)], rituals: null })
+    expect(stored()).toMatchObject({ gate: gateMemory(), threads: [thread(1)] })
   })
 
   it('resets an invalid stored field to its default and keeps valid siblings, with one warning', () => {
@@ -161,17 +161,12 @@ describe('situation inner state', () => {
     expect(store.write({ threads: [] }, 1)).toBe(false)
   })
 
-  it('drops expired threads and a ritual day of another logical day on read', () => {
+  it('drops expired threads on read', () => {
     const live = thread(1, { expiresAtMs: noonMs + 1 })
-    localStorage.setItem(key, JSON.stringify({ ...defaultSavedInnerState(), threads: [thread(2, { expiresAtMs: noonMs }), live], rituals: ritualDay('2026-10-28'), gate: gateMemory(), savedAtMs: 5 }))
+    localStorage.setItem(key, JSON.stringify({ ...defaultSavedInnerState(), threads: [thread(2, { expiresAtMs: noonMs }), live], gate: gateMemory(), savedAtMs: 5 }))
     const store = createStore()
 
     expect(store.read(noonMs)).toEqual({ ...defaultSavedInnerState(), threads: [live], gate: gateMemory(), savedAtMs: 5 })
-    // Under the 04:00 rollover, 02:00 on the 30th still belongs to logical day 2026-10-29 and 04:00 starts the next.
-    localStorage.setItem(key, JSON.stringify({ ...defaultSavedInnerState(), rituals: ritualDay('2026-10-29'), savedAtMs: 6 }))
-    const reloaded = createStore()
-    expect(reloaded.read(new Date(2026, 9, 30, 2, 0).getTime()).rituals).toEqual(ritualDay('2026-10-29'))
-    expect(reloaded.read(new Date(2026, 9, 30, 4, 0).getTime()).rituals).toBeNull()
   })
 
   it('serializes a maximum document under 32 KB', () => {
@@ -179,7 +174,7 @@ describe('situation inner state', () => {
     store.read(noonMs)
     store.claim(1)
     const threads = Array.from({ length: THREADS_MAX }, (_, index) => thread(index))
-    expect(store.write({ threads, rituals: ritualDay('2026-10-29'), gate: gateMemory() }, 1)).toBe(true)
+    expect(store.write({ threads, gate: gateMemory() }, 1)).toBe(true)
 
     const saved = stored()
     expect(saved.threads).toHaveLength(THREADS_MAX)
