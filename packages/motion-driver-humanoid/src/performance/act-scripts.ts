@@ -1,5 +1,5 @@
 import type { BodySide } from './channels'
-import type { BodyHandsKind, BodyScriptedKind, BodySelfTouchKind } from './contracts'
+import type { BodyArmForm, BodyHandsKind, BodyScriptedKind, BodySelfTouchKind } from './contracts'
 
 import { minJerk } from '../dynamics'
 import { ARM_START, channelIndex } from './channels'
@@ -118,6 +118,17 @@ const HAND_RUB = { hz: 2, sine: { lead: { elbow: 5 }, other: { elbow: 5 } } } as
 const HAND_WRING = { hz: 1.1, sine: { lead: { pron: 12 }, other: { pron: 12 } } } as const
 const THUMBS_UP: ActPose = { key: 1, lead: { flex: 4, thumb: 20, opposition: 14 }, other: { flex: 4, thumb: 20, opposition: 14 } }
 const THUMB_TWIDDLE = { hz: 1.4, sine: { lead: { thumb: 16 }, other: { thumb: -16 } }, cosine: { lead: { opposition: 12 }, other: { opposition: -12 } } } as const
+/**
+ * Idle variance plan S4b. The clap (catalogue E, a clap of realisation): the hands come up to the `clap` key held apart
+ * at the shoulders (`CLAP_OPEN`), meet there palm to palm at the end of the second phase, the beat, rest together a
+ * moment and go home. The push stretch (catalogue C): the hands go out to the `push-stretch` key, fingers interlaced
+ * and palms out, then the shoulders come forward and the upper back rounds into the stretch (`PUSH_FAR`), which moves
+ * both hands together, so they stay interlaced. The wrist glance (catalogue B): the forearm comes up across the front
+ * to the `wrist-glance` key, held while the eyes are on the wrist.
+ */
+const AT_KEY: ActPose = { key: 1 }
+const CLAP_OPEN: ActPose = { key: 1, lead: { abduct: 10, elbow: -8 }, other: { abduct: 10, elbow: -8 } }
+const PUSH_FAR: ActPose = { key: 1, trunk: { upperPitch: 3, midPitch: 2 }, head: { pitch: 4 }, lead: { clavProt: 6 }, other: { clavProt: 6 } }
 
 /**
  * Each scripted kind's phases, one table per variant, as many phases as Natural's table of the same kind and variant
@@ -150,6 +161,9 @@ export const ACT_SCRIPTS: Record<BodyScriptedKind, readonly ActScript[]> = {
   'hand-rub': [{ phases: [{ to: CLASPED }, { to: CLASPED, wave: HAND_RUB }, { to: REST }] }],
   'hand-wring': [{ phases: [{ to: CLASPED }, { to: CLASPED, wave: HAND_WRING }, { to: REST }] }],
   'thumb-twiddle': [{ phases: [{ to: THUMBS_UP }, { to: THUMBS_UP, wave: THUMB_TWIDDLE }, { to: REST }] }],
+  'clap': [{ phases: [{ to: CLAP_OPEN }, { to: AT_KEY }, { to: AT_KEY }, { to: REST }] }],
+  'push-stretch': [{ phases: [{ to: AT_KEY }, { to: PUSH_FAR }, { to: REST }] }],
+  'wrist-glance': [{ phases: [{ to: AT_KEY }, { to: AT_KEY }, { to: REST }] }],
 }
 
 export function isScriptedKind(kind: string): kind is BodyScriptedKind {
@@ -162,10 +176,11 @@ export function isSelfTouchKind(kind: string): kind is BodySelfTouchKind {
   return SELF_TOUCH_KINDS.includes(kind)
 }
 
-const HANDS_KINDS: readonly string[] = ['hand-rub', 'hand-wring', 'thumb-twiddle'] satisfies readonly BodyHandsKind[]
+/** The two-hand key both arms of each hands-together kind take (`BodyReach.armForm`). */
+export const HANDS_KEYS: Readonly<Record<BodyHandsKind, Extract<BodyArmForm, 'clasp' | 'clap' | 'push-stretch'>>> = { 'hand-rub': 'clasp', 'hand-wring': 'clasp', 'thumb-twiddle': 'clasp', 'clap': 'clap', 'push-stretch': 'push-stretch' }
 
 export function isHandsKind(kind: string): kind is BodyHandsKind {
-  return HANDS_KINDS.includes(kind)
+  return kind in HANDS_KEYS
 }
 
 const c = channelIndex

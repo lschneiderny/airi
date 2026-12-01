@@ -119,6 +119,12 @@ export interface ArmFormSettle {
  * the hand meets it, the palm toward it as it hangs. Two reach behind the head with the fingertips, 0.05 A toward the
  * arm's own side, where a hand raised up and back meets the head: `nape-scratch` at the nape (`nape`) and `head-rub` on
  * the back of the head (`occiput`). The hand is relaxed, its fingers a little curled.
+ *
+ * The wrist glance (idle variance plan S4b) holds the forearm up across the front at the hand inspect's place, 0.1 A
+ * nearer the midline and 0.15 A lower (`wrist-glance`), the palm down so the back of the wrist faces her eyes, as
+ * when she checks a watch. `clap` and `push-stretch` are symmetric two-hand keys, solved for both arms together
+ * (`BodyReach.pair`) as the clasp is: the palms meet at the midline in front of the chest, or the hands interlace at
+ * shoulder height with the palms out. The flat hand lets the palms lie on each other.
  */
 export const ARM_FORMS: Readonly<Record<BodyArmForm, { readonly shape: HandShape | Readonly<Record<BodySide, HandShape>>, readonly pron: number, readonly wflex: number, readonly swivel: number, readonly short: number, readonly seed: 'chest' | 'chin' | 'front-low' | 'tragion' | 'face-front' | 'eye' | 'cheek' | 'hang' | 'nape' | 'occiput', readonly anchor: { readonly side: number, readonly up: number }, readonly hands: 'one' | 'both', readonly tip?: 'first' | 'only', readonly sweep?: number, readonly after?: BodyArmForm, readonly settle?: ArmFormSettle, readonly pace?: number }>> = {
   'hand-to-chest': { shape: 'relaxed', pron: 75 * DEG, wflex: -10 * DEG, swivel: 25 * DEG, short: 0, seed: 'chest', anchor: { side: 0.05, up: 0.075 }, hands: 'one', settle: { down: [0.08, 0.06, 0.04, 0.02], in: 0.03, wflex: 20 * DEG } },
@@ -135,6 +141,9 @@ export const ARM_FORMS: Readonly<Record<BodyArmForm, { readonly shape: HandShape
   'thigh-drum': { shape: 'relaxed', pron: 0, wflex: 0, swivel: 0, short: 0, seed: 'hang', anchor: { side: 0, up: 0 }, hands: 'one' },
   'nape-scratch': { shape: 'relaxed', pron: 0, wflex: 0, swivel: 10 * DEG, short: 0, seed: 'nape', anchor: { side: 0.05, up: 0 }, hands: 'one', tip: 'only' },
   'head-rub': { shape: 'relaxed', pron: 0, wflex: 0, swivel: 10 * DEG, short: 0, seed: 'occiput', anchor: { side: 0.05, up: 0 }, hands: 'one', tip: 'only' },
+  'clap': { shape: 'flat', pron: 0, wflex: 0, swivel: 10 * DEG, short: 0, seed: 'chest', anchor: { side: 0, up: 0 }, hands: 'both' },
+  'push-stretch': { shape: 'flat', pron: 0, wflex: 0, swivel: 10 * DEG, short: 0, seed: 'chest', anchor: { side: 0, up: 0 }, hands: 'both' },
+  'wrist-glance': { shape: 'relaxed', pron: 80 * DEG, wflex: 0, swivel: 30 * DEG, short: 0, seed: 'face-front', anchor: { side: -0.1, up: -0.15 }, hands: 'one' },
 }
 
 /** Whether `form` is a held arm form (`ARM_FORMS`), not a speech gesture's. */

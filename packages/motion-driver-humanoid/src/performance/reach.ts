@@ -104,6 +104,11 @@ const HAND_RADIUS = 0.15
  * wrists ran out of deviation on most rigs, which then clasped at the widest spacing, the hands meeting tip to tip in a
  * V.
  */
+/** The symmetric two-hand keys (`pair`): heights below the shoulders, depths and steps arm lengths, tilts degrees. */
+const PAIR = {
+  clap: { down: 0.35, out: 0.15, steps: 20, tilts: [30, 45, 15, 60, 0], yaws: [0] },
+  push: { down: 0.05, reach: 1.35, overlap: 0.25, steps: 75, tilts: [0, 20, 40, 60, 80], yaws: [0, 15, 30, 45, 60] },
+} as const
 const CLASP = { out: 0.9, outStep: 0.1, layer: 0.12, tilt: 60 * DEG, tiltStep: 15 * DEG, roll: 30 * DEG } as const
 /**
  * A rig without forearm twist bones holds pronation inside 60 degrees (the performer clamps it there); keys stay 5
@@ -145,15 +150,22 @@ export class BodyReach {
   private headSize: { readonly top: number, readonly breadth: number } | null | undefined
   /** The hair tuck's solved keys (arm joints flex to wrist deviation), which depend only on the rig and its rest trunk. */
   private readonly tucked = new Map<`${BodySide}:${BodyArmForm}`, Float64Array>()
-  /** The clasp's and the thinking hand's solved keys (arm joints flex to wrist deviation), searched once per side. */
+  /** The fingertip forms' solved keys, the thinking hand's among them (arm joints flex to wrist deviation), searched once per side. */
   private readonly solved = new Map<`${BodySide}:${BodyArmForm}`, Float64Array>()
+  /**
+   * The two-hand keys (`clasp`, `pair`), which start from the rest clavicles and so depend only on the rig and its
+   * rest trunk. A reach shares them with its forks: the act layer plays the keys the capability probe (`reaches`) has
+   * already searched. A fingertip key starts from the clavicles it is given, so it stays per reach.
+   */
+  private readonly pairs: Map<`${BodySide}:${BodyArmForm}`, Float64Array>
   /** Whether both arms reach each arm form (`reaches`). */
   private readonly reached = new Map<BodyArmForm, boolean>()
   /** The fork `reaches` solves on, so no posed solve's refusal answers it. */
   private reachProbe: BodyReach | null = null
   private readonly rest: Float32Array
 
-  constructor(private readonly traits: BodyRigTraits, rest: Float32Array, body?: FittedBody) {
+  constructor(private readonly traits: BodyRigTraits, rest: Float32Array, body?: FittedBody, pairs = new Map<`${BodySide}:${BodyArmForm}`, Float64Array>()) {
+    this.pairs = pairs
     rest = rest.slice()
     this.rest = rest
     this.skeleton = new BodySkeleton(traits)
@@ -176,9 +188,9 @@ export class BodyReach {
     return this.collision.body
   }
 
-  /** A reach on the same fitted body with no solved or refused keys yet, for one layer's own solves. */
+  /** A reach on the same fitted body with no refused keys yet, for one layer's own solves; it shares the two-hand keys. */
   fork(): BodyReach {
-    return new BodyReach(this.traits, this.rest, this.body)
+    return new BodyReach(this.traits, this.rest, this.body, this.pairs)
   }
 
   /** Whether both arms reach `form` from their rest hang, as `armForm` solves it. */
@@ -242,7 +254,7 @@ export class BodyReach {
     if (this.unreachable.has(`${side}:${form}`))
       return false
     const spec = ARM_FORMS[form]
-    const known = this.solved.get(`${side}:${form}`)
+    const known = this.solved.get(`${side}:${form}`) ?? this.pairs.get(`${side}:${form}`)
     if (known) {
       pose.set(known, 2)
       return true
@@ -255,7 +267,11 @@ export class BodyReach {
       this.unreachable.add(`${side}:${form}`)
       return false
     }
-    const special = spec.seed === 'tragion' ? this.tuck(side, form, pose) : form === 'clasp' ? this.clasp(side, pose) : null
+    const special = spec.seed === 'tragion'
+      ? this.tuck(side, form, pose)
+      : form === 'clasp'
+        ? this.clasp(side, pose)
+        : form === 'clap' || form === 'push-stretch' ? this.pair(side, form, pose) : null
     if (special !== null) {
       if (!special)
         this.unreachable.add(`${side}:${form}`)
@@ -379,7 +395,7 @@ export class BodyReach {
         }
         if (solved) {
           for (const s of SIDES)
-            this.solved.set(`${s}:clasp`, keys[s].slice(2, 9))
+            this.pairs.set(`${s}:clasp`, keys[s].slice(2, 9))
           pose.set(keys[side].subarray(2, 9), 2)
           return true
         }
@@ -390,8 +406,8 @@ export class BodyReach {
   }
 
   /** One arm's clasp key at `wrist`, the hand along `direction` with the palm toward `palm`: the swivel with the most limit margin whose pose and path from rest clear the margin. */
-  private claspKey(side: BodySide, wrist: Readonly<Vec3>, direction: Readonly<Vec3>, palm: Readonly<Vec3>, pose: ArmPose): boolean {
-    const spec = ARM_FORMS.clasp
+  private claspKey(side: BodySide, wrist: Readonly<Vec3>, direction: Readonly<Vec3>, palm: Readonly<Vec3>, pose: ArmPose, form: BodyArmForm = 'clasp', roll: number = CLASP.roll): boolean {
+    const spec = ARM_FORMS[form]
     const length = this.lengths[side].upper + this.lengths[side].forearm
     const shoulder = this.skeleton.arm(side, this.rest).shoulder
     const sigma = side === 'left' ? 1 : -1
@@ -399,7 +415,7 @@ export class BodyReach {
     let best: Float64Array | null = null
     let margin = LIMIT_MARGIN
     for (let swivel = spec.swivel; swivel <= ANCHOR.swivel + 1e-9; swivel += ANCHOR.swivelStep) {
-      if (!this.solveOnce(side, { ...key, swivel }, pose) || !this.orientHand(side, pose, direction, palm, CLASP.roll))
+      if (!this.solveOnce(side, { ...key, swivel }, pose) || !this.orientHand(side, pose, direction, palm, roll))
         continue
       const inside = this.limitMargin(side, pose)
       if (inside >= margin && this.deepest(side, pose, this.restArms[side]) === null) {
@@ -410,6 +426,72 @@ export class BodyReach {
     if (best)
       pose.set(best, 2)
     return best !== null
+  }
+
+  /**
+   * A symmetric two-hand key (idle variance plan S4b), solved for both arms together as the clasp is. `clap`: the palms
+   * meet at the midline, the hands half a hand's thickness (`CLASP.layer`) to each side of it, `PAIR.clap.down` below the
+   * shoulders, pointing forward and tilted up by the first of `PAIR.clap.tilts` both wrists reach; the wrists start
+   * `PAIR.clap.out` in front of the body's surface there and move forward in 0.01 A steps. `push-stretch`: the hands
+   * cross the midline by `PAIR.push.overlap` of a hand length at the fingertips, as fingers interlace, at shoulder
+   * height, palms out, pointing across, tilted up by `PAIR.push.tilts` and turned forward by `PAIR.push.yaws`; the
+   * fingertips start `PAIR.push.reach` in front of the shoulders and come back in 0.01 A steps. The clap's palms face
+   * each other exactly (no roll), the push's may roll as the clasp's do. The first step at which both arms have a key (`claspKey`) wins. False
+   * without one.
+   */
+  private pair(side: BodySide, form: 'clap' | 'push-stretch', pose: ArmPose): boolean {
+    const { traits } = this
+    const shoulders = { y: (traits.arms.left.shoulder.y + traits.arms.right.shoulder.y) / 2, z: (traits.arms.left.shoulder.z + traits.arms.right.shoulder.z) / 2 }
+    const forearm = (this.lengths.left.forearm + this.lengths.right.forearm) / 2
+    const length = (this.lengths.left.upper + this.lengths.right.upper) / 2 + forearm
+    const hand = (traits.arms.left.handLength + traits.arms.right.handLength) / 2
+    const keys = { left: pose.slice(), right: pose.slice() }
+    for (const s of SIDES)
+      keys[s].set(this.restArms[s].subarray(0, 2))
+    const clap = form === 'clap'
+    const spec = clap ? PAIR.clap : PAIR.push
+    const y = shoulders.y - (clap ? PAIR.clap.down : PAIR.push.down) * length
+    let start: number
+    if (clap) {
+      const reach = HAND_RADIUS * forearm + ANCHOR.clearance * length
+      let surface = shoulders.z
+      for (let z = shoulders.z + ANCHOR.start * length; z > shoulders.z; z -= ANCHOR.step * length) {
+        if (this.collision.distance(traits.hips.x, y, z) <= reach) {
+          surface = z
+          break
+        }
+      }
+      start = surface + PAIR.clap.out * length
+    }
+    else {
+      start = shoulders.z + PAIR.push.reach * length
+    }
+    for (let step = 0; step <= spec.steps; step++) {
+      const z = start + (clap ? 1 : -1) * step * ANCHOR.backOffStep * length
+      for (const [tilt, yaw] of spec.tilts.flatMap(tilt => spec.yaws.map(yaw => [tilt, yaw] as const))) {
+        const solved = SIDES.every((s) => {
+          const sigma = s === 'left' ? 1 : -1
+          const up = Math.sin(tilt * DEG)
+          const flat = Math.cos(tilt * DEG)
+          const direction = clap ? { x: 0, y: up, z: flat } : { x: -sigma * flat * Math.cos(yaw * DEG), y: up, z: flat * Math.sin(yaw * DEG) }
+          const palm = clap ? { x: -sigma, y: 0, z: 0 } : { x: 0, y: 0, z: 1 }
+          // The clap's palm middle stands at the midline's side, the wrist half a hand back along the hand; the push's
+          // fingertips stand past the midline, the wrist a whole hand back, so they cross it however the hand tilts.
+          const wrist = clap
+            ? { x: traits.hips.x + sigma * CLASP.layer / 2 * forearm, y: y - direction.y * hand / 2, z: z - direction.z * hand / 2 }
+            : { x: traits.hips.x - sigma * PAIR.push.overlap * hand - direction.x * hand, y: y - direction.y * hand, z: z - direction.z * hand }
+          // The clap's palms meet face to face, so neither hand rolls off its palm's direction.
+          return this.claspKey(s, wrist, direction, palm, keys[s], form, clap ? 0 : CLASP.roll)
+        })
+        if (solved) {
+          for (const s of SIDES)
+            this.pairs.set(`${s}:${form}`, keys[s].slice(2, 9))
+          pose.set(keys[side].subarray(2, 9), 2)
+          return true
+        }
+      }
+    }
+    return false
   }
 
   /**

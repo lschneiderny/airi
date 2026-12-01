@@ -688,12 +688,14 @@ export class MMDBodyPerformer {
   }
 
   /**
-   * The rig's capabilities as plain values, read once. The core searches the clasp and hair-tuck forms the first time
-   * either is read (about a third of a second), so the scene reads this when it loads the rig, and what the diagnostics
-   * broadcast clones in a frame is never the core's lazy object.
+   * The rig's capabilities as plain values, read once, nested records included. The core searches each form's keys the
+   * first time its capability is read (the clasp, the hair tuck and the push stretch take about a tenth to a third of a
+   * second), so the scene reads this when it loads the rig, and no frame, nor what the diagnostics broadcast clones in
+   * one, reads the core's lazy object.
    */
   get capabilities(): BodyCapabilities {
-    return this.capabilitiesSnapshot ??= { ...this.coreCapabilities }
+    const core = this.coreCapabilities
+    return this.capabilitiesSnapshot ??= { ...core, selfTouch: { ...core.selfTouch }, hands: { ...core.hands } }
   }
 
   restChannels(): Float32Array {

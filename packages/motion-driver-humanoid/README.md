@@ -102,9 +102,16 @@ deterministic motion algorithms for reusable character motion drivers.
   clasp's lower palm lies on the body's surface; the rub bends both elbows
   together so the hands slide along each other, the wring turns both forearms,
   and the twiddle circles the thumbs (`thumb`, `opposition`) about a pose
-  centred inside their limits. A rig without the act (`hands`: no clasp, or
-  for the twiddle not every finger bone) plays nothing, and
-  they fade over 1 s when let go. A
+  centred inside their limits. Since S4b two more take both hands to their own
+  two-hand key (`HANDS_KEYS`), which `BodyReach` solves for both arms together
+  as it does the clasp: the clap, whose palms meet at the midline in front of
+  the chest at the end of its second phase after rising apart, and the push
+  stretch, whose hands go out at shoulder height, fingers interlaced and palms
+  out, before the shoulders come forward. A rig without the act (`hands`: its
+  key out of reach, or for the twiddle not every finger bone) plays nothing,
+  and they fade over 1 s when let go. The wrist glance (`wristGlance`) lifts the
+  forearm across the front, the back of the wrist toward her eyes, and aims the
+  claimed gaze at the key's wrist as the hand inspect does. A
   stretch's elbows fold to bring each hand along the straight line from where
   it hangs to where it reaches (Morasso 1981), the far arm 120 ms behind, fed
   through the relaxed arm followers' inverse (`followerInverse` with `used` 0);

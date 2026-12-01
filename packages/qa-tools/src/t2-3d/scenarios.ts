@@ -262,11 +262,13 @@ export const IDLE_SCRIPTED_CUES: readonly (readonly [at: number, act: IdleBehavi
   .map((act, k) => [2 + 6.5 * k, act] as const)
 
 /**
- * `idle-hands`' cues: the hands-together acts of the idle variance plan (family A, at the clasp), the rub, the wring
- * and the thumb twiddle twice each, 6.5 s apart from 2 s. The longest draw is 5 s and an act let go fades 0.4 s, so each
- * ends before the next. They are not in `idle-self-touch`, whose cues already fill the time before she settles in.
+ * `idle-hands`' cues: the idle variance plan's hands-together acts (the rub, the wring and the thumb twiddle at the
+ * clasp, the clap and the push stretch) and the wrist glance, twice each, 6.5 s apart from 2 s. The longest draw is the
+ * push stretch's 5.6 s and an act let go fades 0.4 s, so each ends before the next. They are not in `idle-self-touch`,
+ * whose cues already fill the time before she settles in.
  */
-export const IDLE_HANDS_CUES: readonly (readonly [at: number, act: IdleBehaviourKind])[] = (['hand-rub', 'hand-wring', 'thumb-twiddle', 'hand-rub', 'hand-wring', 'thumb-twiddle'] as const)
+const IDLE_HANDS_KINDS = ['hand-rub', 'hand-wring', 'thumb-twiddle', 'clap', 'push-stretch', 'wrist-glance'] as const
+export const IDLE_HANDS_CUES: readonly (readonly [at: number, act: IdleBehaviourKind])[] = [...IDLE_HANDS_KINDS, ...IDLE_HANDS_KINDS]
   .map((act, k) => [2 + 6.5 * k, act] as const)
 
 export const motion3dScenarios: readonly Motion3dScenario[] = [
@@ -587,12 +589,12 @@ export const motion3dScenarios: readonly Motion3dScenario[] = [
     ] satisfies Motion3dCue[]).filter(cue => cue.at < seconds).sort(byTime),
   },
   {
-    version: 1,
+    version: 2,
     id: 'idle-hands',
     class: 'idle',
     warmupSeconds: 10,
-    seconds: 42,
-    maxSeconds: 42,
+    seconds: 80,
+    maxSeconds: 80,
     idleDrive: QA_DRIVE_CUED,
     timeline: (seed, seconds) => ([
       { at: 0, kind: 'activity', mode: 'idle' },
