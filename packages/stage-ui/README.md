@@ -632,7 +632,7 @@ The chat prompt composer renders the register section with `renderRegisterSectio
 
 ### Unprompted turns
 
-`useChatStore().submitUnprompted({ topicKey, topicText, widget?, messageId?, supplement? })` starts one turn without user input in the leader's active session. It resolves to `spoken` with the text, `declined`, `cancelled`, or `failed`.
+The chat control `submitUnprompted({ topicKey, topicText, widget?, messageId?, supplement? })` starts one turn without user input in the leader's active session. It resolves to `spoken` with the text, `declined`, `cancelled`, or `failed`. It is not a store action: `useChatStore` hands it only to the situation store, through `observeChat`, and tests reach it with `captureChatControls` from `src/test/chat-controls.ts`.
 Every instruction invites the model to decline with `<|SILENT|>`, the `declineMarker` of `STAGE_RUNTIME_CONFIG` that the chat store passes to the runtime. `widget` changes only the instruction: a widget turn takes `base.prompt.unprompted-widget`, a brief reaction to what the widget reports, instead of the instruction of its reason's category. A turn also declines when its reply has no visible speech. A decline writes an `unprompted-declined` control record and nothing else.
 At most one unprompted turn is pending at a time. A user send in the same session cancels it.
 The trigger message keeps `topicText` in chat history, so no line passes a window title or a web extension title or link as `topicText`: `useSituationStore().speak` calls `unpromptedTopicText` from `@proj-airi/stage-shared/situation` for reach-outs and widget lines. Its trigger kind identifies the reason source. Thread text reaches the model only as labelled data in the trigger, never in the instruction. For a web extension topic it passes only the kind of topic, and the situation block of the request carries the details.
@@ -653,7 +653,7 @@ Do not pass a raw window title in `topicText`, because the trigger message is st
 
 ### Reaction turns
 
-`useChatStore().submitReaction({ kind, topicText, eventId })` starts a short in-character reaction to a touch on the stage in the leader's active session. `kind` is the `ReactionKind` of `@proj-airi/stage-shared/situation`: `pet-soft` or `poke-protest`. It is a synced action like `submitUnprompted` and resolves to the same outcomes.
+The chat control `submitReaction({ kind, topicText, eventId })` starts a short in-character reaction to a touch on the stage in the leader's active session. `kind` is the `ReactionKind` of `@proj-airi/stage-shared/situation`: `pet-soft` or `poke-protest`. Like `submitUnprompted`, it reaches only the situation store, through `observeChat`, and resolves to the same outcomes.
 A reaction is an unprompted turn with the turn ID `reaction:<eventId>`, so it shares the single pending turn: while any unprompted turn is pending, another reaction or unprompted turn fails with `Another unprompted turn is still pending`, and a repeated call for the pending event joins it.
 The trigger message is `base.prompt.reaction-trigger` with `topicText`, and its trigger is `{ topicKey: 'touch', text: topicText, kind }` with kind `touch-pet` or `touch-poke`. The instruction is `base.prompt.reaction`, or `base.prompt.reaction-protest` for a poke protest. A reaction has no reason category and is never forced: it gets only `builtIn_readMemory`, and a `<|SILENT|>` reply declines it with one control record.
 

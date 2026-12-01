@@ -7,6 +7,7 @@ import type { ExpressionPerformanceSettings, MoodDose } from '@proj-airi/stage-s
 import type { Component, ComponentInternalInstance, VNode } from 'vue'
 
 import type { StagePerformanceScene } from '../../composables/performance/use-stage-performance-conductor'
+import type { ChatTurnControls } from '../../test/chat-controls'
 
 import { NaturalMotion } from '@proj-airi/motion-driver-natural'
 import { naturalEmotions } from '@proj-airi/motion-driver-natural/emotions'
@@ -45,6 +46,7 @@ import { useNaturalPerformanceOverride } from '../../stores/natural-performance-
 import { useSettingsStageModel } from '../../stores/settings/stage-model'
 import { useSituationStore } from '../../stores/situation'
 import { useSpeechOutputControlStore } from '../../stores/speech-output-control'
+import { captureChatControls } from '../../test/chat-controls'
 import { naturalMind } from '../../test/natural-mind'
 import { createSyncedContextPlugin } from '../../test/synced-context'
 import { ChatHistory } from '../scenarios/chat'
@@ -201,6 +203,8 @@ function renderHistory() {
 
 async function renderStage(driver: 'natural' | 'universal' | 'magic') {
   const pinia = createTestPinia()
+  // The stage creates the chat store, which hands its controls to the situation store as it is created.
+  const chatControls = captureChatControls()
   useSettingsStageModel().setStageModelRenderer('live2d')
   live2d.useSettingsLive2d().live2dMotionDriver = driver
   const params = live2d.useLive2dParams()
@@ -245,7 +249,7 @@ async function renderStage(driver: 'natural' | 'universal' | 'magic') {
     motionGroups.value = [...motionGroups.value, motion.group]
   }, { flush: 'sync' })
 
-  return { params, scene, episodes, holds, gestures, moods, baselines, motionGroups, override: useNaturalPerformanceOverride() }
+  return { params, scene, episodes, holds, gestures, moods, baselines, motionGroups, chatControls, override: useNaturalPerformanceOverride() }
 }
 
 /**
@@ -544,18 +548,18 @@ describe('stage emotion routing on Live2D', () => {
     expect(naturalTouch).not.toHaveBeenCalled()
   })
 
-  type TurnStart = (chat: ReturnType<typeof useChatStore>, sessionId: string) => Promise<unknown>
+  type TurnStart = (chat: ReturnType<typeof useChatStore>, controls: ChatTurnControls, sessionId: string) => Promise<unknown>
   const clearGain = defaultExpressionPerformanceSettings.moodDynamics.clearGain
   it.each<[string, string, number, TurnStart]>([
-    ['a touch reaction turn at zero', 'reaction:touch-1', 0, chat => chat.submitReaction({ kind: 'pet-soft', topicText: 'petted your head', eventId: 'touch-1' })],
-    ['an unprompted turn at its band gain', 'unprompted-1', clearGain, chat => chat.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-1' })],
-    ['a user turn at its band gain', 'user-1', clearGain, (chat, sessionId) => chat.send({ sessionId, messageId: 'user-1', text: 'hello' })],
+    ['a touch reaction turn at zero', 'reaction:touch-1', 0, (_chat, controls) => controls.submitReaction({ kind: 'pet-soft', topicText: 'petted your head', eventId: 'touch-1' })],
+    ['an unprompted turn at its band gain', 'unprompted-1', clearGain, (_chat, controls) => controls.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-1' })],
+    ['a user turn at its band gain', 'user-1', clearGain, (chat, _controls, sessionId) => chat.send({ sessionId, messageId: 'user-1', text: 'hello' })],
   ])('doses the ACT emotion of %s', async (_name, turnId, moodGain, start) => {
-    const { episodes, moods } = await renderStage('natural')
+    const { episodes, moods, chatControls } = await renderStage('natural')
     const { sessionId, requests } = await holdProviderRequests()
 
     const started = until(() => requests.value.length, count => count === 1)
-    const turn = start(useChatStore(), sessionId)
+    const turn = start(useChatStore(), chatControls, sessionId)
     await started
     const delivered = until(() => episodes.value.length, count => count === 1)
     await useLlmStreamingControlStore().dispatchWith('<|ACT {"emotion":{"name":"happy","intensity":0.6}}|>', { turnId })
@@ -612,13 +616,13 @@ describe('stage emotion routing on Live2D', () => {
   })
 
   it('keeps presence idle, plays no Think motion, and shows no placeholder while an unprompted request is undecided', async () => {
-    const { scene, motionGroups } = await renderStage('universal')
+    const { scene, motionGroups, chatControls } = await renderStage('universal')
     const { sessionId, requests } = await holdProviderRequests()
     const chat = useChatStore()
     const history = renderHistory()
 
     const unpromptedStarted = until(() => requests.value.length, count => count === 1)
-    const unprompted = chat.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-1' })
+    const unprompted = chatControls.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-1' })
     await unpromptedStarted
     await nextTick()
 
@@ -663,7 +667,7 @@ describe('stage emotion routing on Live2D', () => {
   })
 
   it('drops the deferred caption reset of a held unprompted turn that is cancelled', async () => {
-    await renderStage('universal')
+    const { chatControls } = await renderStage('universal')
     const { sessionId, requests } = await holdProviderRequests()
     const chat = useChatStore()
     const present = new BroadcastChannel('airi-chat-present')
@@ -678,7 +682,7 @@ describe('stage emotion routing on Live2D', () => {
     }
 
     const started = until(() => requests.value.length, count => count === 1)
-    const unprompted = chat.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'held-1' })
+    const unprompted = chatControls.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'held-1' })
     await started
     await chat.cancelTurn({ sessionId, turnId: 'held-1' })
     expect(await unprompted).toEqual({ status: 'cancelled' })
