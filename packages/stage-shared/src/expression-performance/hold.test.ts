@@ -1,11 +1,11 @@
-import type { CatalogEntry, HoldCommand } from '@proj-airi/stage-shared/expression-performance'
+import type { CatalogEntry } from './catalog'
+import type { SlotLeaseSettings } from './slot-leases'
+import type { HoldCommand } from './types'
 
-import type { SlotLeaseSettings } from './slots'
-
-import { defaultExpressionPerformanceSettings } from '@proj-airi/stage-shared/expression-performance'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { EmotionHoldPerformer, selectManualHold } from './hold'
+import { defaultExpressionPerformanceSettings } from './settings'
 
 const settings: SlotLeaseSettings = { afterSpeechShare: 0.5, unstartedExpiry: 10, holdCap: 15 }
 

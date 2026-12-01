@@ -163,7 +163,8 @@ The `expression-performance` entrypoint owns the pure rules for character expres
 - `buildTagSuggestionPrompt` and `parseTagSuggestions`, the two ends of a request that asks a language model to suggest `idleUse`, `occasions` and `moments` for a catalog. The parser drops everything the model may not decide; a suggestion is applied only by the user;
 - affect traces and their replay (`withAffectTrace`, `parseAffectTrace`, `replayAffectTrace`). A trace is `version: 3`: it records the deciders' signals, including the mind intent ids that seed picks, so a replay needs no mind. Versions 1 and 2 no longer parse;
 - character performance profiles (`resolveEffectiveSettings`, `applyMappingWeights`);
-- touch affect (`touchAffect`, `initialTouchAffectMemory`, `MoodDose`), which turns one classified pet or poke into at most one mood dose with cooldowns and habituation. The mind calls it for every `touch` stimulus and sends the dose as a `mood` intent. Touch never creates an emotion episode.
+- touch affect (`touchAffect`, `initialTouchAffectMemory`, `MoodDose`), which turns one classified pet or poke into at most one mood dose with cooldowns and habituation. The mind calls it for every `touch` stimulus and sends the dose as a `mood` intent. Touch never creates an emotion episode;
+- the lease rules that end a slot lease or a hold by speech, hold time, mute, and `slots.holdCap` (`createLease`, `leaseReleaseAt`, `applySpeechEvent`), and `EmotionHoldPerformer`, which turns the mind's hold commands and the speech events into the one hold a renderer performs now. The Live2D and MMD renderers use both, so their lifetimes cannot drift apart.
 
 A decider never reads a clock, global randomness, or a store. Pass every time in the signal as monotonic seconds, and keep the returned state for the next call. The state is plain JSON, so it can be checkpointed and replayed.
 

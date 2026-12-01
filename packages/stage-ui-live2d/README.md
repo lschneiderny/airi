@@ -176,8 +176,9 @@ These subpath exports load in plain Node without pixi, Vue files, or `window`, s
 
 - `@proj-airi/motion-driver-natural` and its layer subpaths;
 - `@proj-airi/stage-ui-live2d/composables/live2d/natural-motion/*`, for example `natural-motion/trace` or `natural-motion/speech-fixture`;
-- `@proj-airi/stage-ui-live2d/composables/live2d/natural-motion-adapter`;
-- `@proj-airi/stage-ui-live2d/composables/live2d/expression/hold`.
+- `@proj-airi/stage-ui-live2d/composables/live2d/natural-motion-adapter`.
+
+The emotion hold performer and the slot lease rules live in `@proj-airi/stage-shared/expression-performance`.
 
 ### Performance state
 

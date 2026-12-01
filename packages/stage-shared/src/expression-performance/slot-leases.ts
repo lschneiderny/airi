@@ -1,9 +1,13 @@
-import type { SlotCommand } from '@proj-airi/stage-shared/expression-performance'
+import type { SlotName } from './catalog'
+import type { SlotCommand } from './types'
 
-export type SlotName = SlotCommand['slot']
+// Lease rules for every renderer: a slot lease (an expression a slot shows for a while) and an emotion hold
+// (`EmotionHoldPerformer`) end by the same speech, hold, muted, and cap rules.
+
 export type SpeechEvent = 'clip-start' | 'clip-end' | 'clip-stopped' | 'turn-end'
 
 export const slotNames: readonly SlotName[] = ['face', 'effect', 'prop']
+export const speechEvents: readonly SpeechEvent[] = ['clip-start', 'clip-end', 'clip-stopped', 'turn-end']
 
 /** The `settings.slots` members that bound a lease lifetime, in seconds. */
 export interface SlotLeaseSettings {
@@ -24,6 +28,12 @@ export interface SlotLease {
   sawClipStart: boolean
   /** First turn-end time; later turn-ends never move it. */
   turnEndedAt: number | null
+}
+
+export type SlotLeases = Record<SlotName, SlotLease | null>
+
+export function emptyLeases(): SlotLeases {
+  return { face: null, effect: null, prop: null }
 }
 
 export function createLease(expressionId: string, command: Pick<SlotCommand, 'turnId' | 'holdSeconds' | 'until'>, now: number, claimSequence = 0): SlotLease {

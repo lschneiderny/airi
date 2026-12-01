@@ -1,6 +1,5 @@
-import type { ExpressionRefusal, SlotCommand } from '@proj-airi/stage-shared/expression-performance'
+import type { ExpressionRefusal, SlotCommand, SpeechEvent } from '@proj-airi/stage-shared/expression-performance'
 
-import type { SpeechEvent } from '../composables/live2d/expression/slots'
 import type { CreateItemInput } from './expression-catalog-persistence'
 import type { NamedExpressionDefinition } from './expression-store'
 

@@ -1,23 +1,20 @@
-import type { CatalogEntry, CuratedCatalogDocument, CustomExpressionDocument, ExpressionRefusal, ItemExpressionDocument, ItemRenderState } from '@proj-airi/stage-shared/expression-performance'
+import type { CatalogEntry, CuratedCatalogDocument, CustomExpressionDocument, ExpressionRefusal, ItemExpressionDocument, ItemRenderState, SlotLeases, SlotLeaseSettings } from '@proj-airi/stage-shared/expression-performance'
 
 import type { ExpressionDefinition } from '../composables/live2d/expression/compose'
-import type { SlotLeaseSettings } from '../composables/live2d/expression/slots'
 import type { FreeParameter } from '../utils/expression-catalog/free-parameters'
 import type { ComboPatch, CreateComboInput, CreateItemInput, CustomPatch, EntryPatch, ItemPatch } from './expression-catalog-persistence'
-import type { SlotLeases } from './expression-slot-leases'
 
 import { errorMessageFrom } from '@moeru/std'
-import { customEntryFromDocument, defaultExpressionPerformanceSettings, expandEntry, isAutoEligible, isLlmEligible, itemEntryFromDocument, MAX_SHOWN_ITEMS, MAX_SHOWN_LIVE2D_ITEMS, mergeCatalog, parseCuratedCatalogDocument, parseRestSet, resolveAlias } from '@proj-airi/stage-shared/expression-performance'
+import { customEntryFromDocument, defaultExpressionPerformanceSettings, emptyLeases, expandEntry, isAutoEligible, isLlmEligible, itemEntryFromDocument, MAX_SHOWN_ITEMS, MAX_SHOWN_LIVE2D_ITEMS, mergeCatalog, parseCuratedCatalogDocument, parseRestSet, resolveAlias, slotNames } from '@proj-airi/stage-shared/expression-performance'
 import { createEventHook } from '@vueuse/core'
 import { defineStore } from 'pinia'
 import { computed, markRaw, ref, shallowRef, toRaw } from 'vue'
 
 import { ExpressionComposer } from '../composables/live2d/expression/compose'
-import { slotNames } from '../composables/live2d/expression/slots'
 import { suggestArea } from '../utils/expression-catalog/area'
 import { animationFileOf, deriveAnimationEntries, deriveCatalog, suggestKind } from '../utils/expression-catalog/derive'
 import { createCatalogPersistence, removeItemsByAsset } from './expression-catalog-persistence'
-import { createSlotLeases, emptyLeases } from './expression-slot-leases'
+import { createSlotLeases } from './expression-slot-leases'
 
 export interface NamedExpressionDefinition extends ExpressionDefinition {
   name: string

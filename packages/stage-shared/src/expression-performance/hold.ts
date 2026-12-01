@@ -1,18 +1,16 @@
-import type { CatalogEntry, ExpressionPerformanceSettings, HoldCommand, PerformanceEmotion } from '@proj-airi/stage-shared/expression-performance'
+import type { CatalogEntry } from './catalog'
+import type { ExpressionPerformanceSettings } from './settings'
+import type { SlotLease, SlotLeaseSettings, SpeechEvent } from './slot-leases'
+import type { HoldCommand, PerformanceEmotion } from './types'
 
-import type { SlotLease, SlotLeaseSettings, SpeechEvent } from './slots'
-
-import { defaultExpressionPerformanceSettings } from '@proj-airi/stage-shared/expression-performance'
-
-import { applySpeechEvent, createLease, isLeaseExpired } from './slots'
+import { defaultExpressionPerformanceSettings } from './settings'
+import { applySpeechEvent, createLease, isLeaseExpired, speechEvents } from './slot-leases'
 
 /** One performed emotion: what the Natural layer should currently hold and how strongly. */
 export interface EmotionHold {
   readonly emotion: PerformanceEmotion
   readonly strength: number
 }
-
-const speechEvents: readonly SpeechEvent[] = ['clip-start', 'clip-end', 'clip-stopped', 'turn-end']
 
 /**
  * Performs the current emotion hold from two sources: a decider-driven lease and a manual override.

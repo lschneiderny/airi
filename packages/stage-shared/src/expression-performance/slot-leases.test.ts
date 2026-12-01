@@ -1,8 +1,8 @@
-import type { SlotLease, SlotLeaseSettings } from './slots'
+import type { SlotLease, SlotLeaseSettings } from './slot-leases'
 
 import { describe, expect, it } from 'vitest'
 
-import { applySpeechEvent, createLease, isLeaseExpired, leaseReleaseAt } from './slots'
+import { applySpeechEvent, createLease, isLeaseExpired, leaseReleaseAt } from './slot-leases'
 
 const settings: SlotLeaseSettings = { afterSpeechShare: 0.5, unstartedExpiry: 10, holdCap: 15 }
 
