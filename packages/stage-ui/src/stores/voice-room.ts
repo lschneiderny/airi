@@ -3,7 +3,7 @@ import type { TurnRef } from '@proj-airi/core-agent'
 import { defineStore } from 'pinia'
 import { onScopeDispose, shallowRef } from 'vue'
 
-import { getSpeechBusContext, speechInputUserSpeakingChangedEvent, voiceRequestSnapshot, voiceRequestTurns, voiceSnapshotChanged, voiceTurnsChanged, watchVoiceHostEnd } from '../services/speech/bus'
+import { getSpeechBusContext, speechInputUserSpeakingChangedEvent, voiceRequestSnapshot, voiceRequestTurns, voiceSnapshotChanged, voiceTurnsChanged } from '../services/speech/bus'
 
 /**
  * One connection of the voice host, as its snapshots report it. `replaced` and `ended` exist for callers that must give
@@ -30,6 +30,21 @@ function trackHost(id: string | undefined): TrackedHost {
   const replaced = new AbortController()
   const ended = new AbortController()
   return { host: { id, replaced: replaced.signal, ended: ended.signal }, replaced, ended }
+}
+
+/**
+ * Calls `onEnded` once the voice host that holds `lock` ends, also when its window crashes or is killed and sends no
+ * disconnected snapshot. Aborting `signal` stops watching.
+ *
+ * `onEnded` runs while this window holds the lock it was granted, so a lock request for the same name that starts
+ * after this call runs after `onEnded`.
+ */
+function watchVoiceHostEnd(lock: string, signal: AbortSignal, onEnded: () => void) {
+  // A shared request waits while the host holds the lock exclusively, and every window that watches is granted at once.
+  navigator.locks.request(lock, { mode: 'shared', signal }, () => onEnded()).catch((error: unknown) => {
+    if (!signal.aborted)
+      console.error('[voice-room] Watching the voice host failed:', error)
+  })
 }
 
 /**
