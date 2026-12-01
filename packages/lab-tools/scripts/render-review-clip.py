@@ -37,7 +37,7 @@ def main():
     try:
         bpy.ops.preferences.addon_enable(module="bl_ext.blender_org.mmd_tools")
     except Exception:
-        fail(f"the MMD Tools extension is not installed for Blender {bpy.app.version_string}; install it from Edit > Preferences > Get Extensions")
+        fail(f"the MMD Tools extension is not installed for Blender {bpy.app.version_string}; run pnpm qa:setup blender, or install it from Edit > Preferences > Get Extensions")
 
     for obj in list(bpy.data.objects):
         bpy.data.objects.remove(obj)
