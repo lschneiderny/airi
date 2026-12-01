@@ -7,7 +7,7 @@ import process from 'node:process'
 
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 import { setTimeout } from 'node:timers/promises'
 import { parseArgs, promisify } from 'node:util'
 
@@ -15,12 +15,9 @@ import { errorMessageFrom } from '@moeru/std'
 import { waitFor } from '@proj-airi/scenarios-stage-tamagotchi-electron/runtime/remote-debug'
 import { capabilitiesForHost, LINUX_DESKTOP_BACKENDS, resolveHostCapabilities } from '@proj-airi/stage-shared/host-capabilities'
 
-import { listLiveProcesses } from '../env/processes'
-import { createRun } from '../evidence/run'
 import { AppSessionCore } from '../session/app-session'
 import { parkCursor } from '../t3/cursor'
 import { failOnExit } from '../t3/launch'
-import { findWorktreeAppProcesses } from '../t3/teardown'
 import { evaluateHostSmoke, expectedHostFacts, focusRoundTrip, hostSmokeExpectation, LINUX_VERIFIED_FACTS, linuxDriveSteps, observeHost, parseLinuxDesktopExpectation } from './smoke'
 
 const hostUsage = `Usage: pnpm qa:host smoke [--xwayland] [--expect-idle verified|unverified] [--expect-backend ${LINUX_DESKTOP_BACKENDS.join('|')}] [--expect-verified <${LINUX_VERIFIED_FACTS.join(',')}>] [--expect <host> (test-only)]`
@@ -101,20 +98,15 @@ export async function runHostCli(argv: string[], repoRoot: string): Promise<numb
     report.verifiedSignals = expectation.verifiedSignals
     if (detected.host === 'linux-wayland' && expectIdle === undefined)
       throw new Error('--expect-idle verified|unverified is required on linux-wayland')
-    if (findWorktreeAppProcesses(await listLiveProcesses(), repoRoot, [process.pid, process.ppid]).length)
-      throw new Error('Refusing to launch: this worktree already has an Electron session')
-    controller.signal.throwIfAborted()
-    const run = createRun({ tool: 'host', label: values.xwayland ? 'smoke-xwayland' : 'smoke', repoRoot })
+    // A busy worktree or an interrupt here is a refusal (exit 2): nothing was launched yet. An interrupt during startup
+    // still waits for the stage connection, so teardown closes the browser gracefully.
+    const appSession = await AppSessionCore.open({ repoRoot, run: { tool: 'host', label: values.xwayland ? 'smoke-xwayland' : 'smoke' }, signal: controller.signal, abortMode: 'after-connect' })
+    const { run } = appSession
     report.runDir = run.dir
-    const profileDir = run.profileDir
-    mkdirSync(profileDir, { recursive: true })
-    // An interrupt during startup still waits for the stage connection, so teardown closes the browser gracefully.
-    const appSession = AppSessionCore.create({ repoRoot, profileDir, signal: controller.signal, abortMode: 'after-connect' })
     report.exitCode = 1
     try {
       const { app, bridge } = await appSession.start({
-        launch: { logFile: run.path('app.log'), script: values.xwayland ? 'dev:xwayland' : 'dev' },
-        onLaunched: launched => run.recordProcess({ rootPid: launched.root.pid, created: launched.root.created, commandLine: launched.root.commandLine }),
+        launch: { script: values.xwayland ? 'dev:xwayland' : 'dev' },
         beforeOnboarding: async ({ stage, app }) => {
           await failOnExit(app, 'the dispatcher', waitFor('motion QA dispatcher', async () => {
             controller.signal.throwIfAborted()
@@ -150,7 +142,7 @@ export async function runHostCli(argv: string[], repoRoot: string): Promise<numb
       report.failures.push({ code: 'run-failed', message: errorMessageFrom(error) ?? 'host smoke failed' })
     }
     finally {
-      report.teardown = await appSession.teardown({ removeDir: path => rmSync(path, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }) })
+      report.teardown = await appSession.teardown()
       if (!report.teardown.ok) {
         report.exitCode = 1
         report.failures.push({ code: 'teardown-failed', message: 'teardown failed; see teardown receipts' })
