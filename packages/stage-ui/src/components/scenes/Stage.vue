@@ -60,7 +60,7 @@ import { useLive2DExpressionBackend, useMMDExpressionBackend } from '../../featu
 import { selectStagePerformanceRenderer } from '../../features/performance/renderer'
 import { createAvatarTouchAggregator } from '../../libs/avatar-touch/notify'
 import { syncedRoles, usePiniaSynced } from '../../libs/pinia/synced-context'
-import { chatComposerActivityChangedEvent, chatComposerSentEvent, getSpeechBusContext, speechInputUserSpeakingChangedEvent, speechOutputGetPlaybackState, speechOutputPlaybackStateChangedEvent, voiceGenerationEnded } from '../../services/speech/bus'
+import { chatComposerActivityChangedEvent, chatComposerSentEvent, getSpeechBusContext, speechOutputGetPlaybackState, speechOutputPlaybackStateChangedEvent, voiceGenerationEnded } from '../../services/speech/bus'
 import { useLlmStreamingControlStore } from '../../stores/ai/chat-llm/streaming-control'
 import { useAudioContext, useSpeakingStore } from '../../stores/audio'
 import { useBackgroundStore } from '../../stores/background'
@@ -582,13 +582,8 @@ async function playSpecialToken(
 // without input changes, and at once when an input changes, so the listening release is anchored
 // on the moment user speech ends.
 
-/** User speech reported by a voice input host in another window. The local host is read from the voice store. */
-const remoteUserSpeaking = shallowRef(false)
-const disposeUserSpeakingListener = getSpeechBusContext().on(speechInputUserSpeakingChangedEvent, ({ body }) => {
-  if (body)
-    remoteUserSpeaking.value = body.speaking
-})
-const userSpeaking = computed(() => voice.userSpeaking || remoteUserSpeaking.value)
+/** User speech from the voice host, which is this stage's own window: the stage connects its output. */
+const userSpeaking = computed(() => voice.userSpeaking)
 /** Epoch milliseconds of the last pointer move the stage received, or `null` before the first one. */
 const cursorMovedAtMs = shallowRef<number | null>(null)
 watch(() => props.cursorPosition, (position) => {
@@ -1183,7 +1178,6 @@ onUnmounted(() => {
   avatarTouchAggregator.dispose()
   live2d.dispose()
   disposePlaybackStateHandler()
-  disposeUserSpeakingListener()
   disposeChatComposerActivityListener()
   disposeChatComposerSentListener()
   resetLive2dLipSync()
