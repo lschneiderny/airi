@@ -1,10 +1,11 @@
-import type { AttendIntent, CharacterMind, ChatReadIntent, ChatStimulus, CueGestureStimulus, MindIdleIntent, MindIntent, MindStageHandle, MindStageIntent, MindStageSeed, PerformerCapabilities, PerformerReport, RefractoryRemaining, TouchReactionIntent, TouchReport } from '@proj-airi/character-mind'
+import type { AttendIntent, CharacterMind, ChatStimulus, CueGestureStimulus, MindIdleIntent, MindIntent, MindStageHandle, MindStageIntent, MindStageSeed, PerformerCapabilities, PerformerReport, RefractoryRemaining, TouchReactionIntent, TouchReport } from '@proj-airi/character-mind'
 import type { FaceBaseline } from '@proj-airi/motion-driver-natural/baseline'
 import type { CueGestureKind } from '@proj-airi/motion-driver-natural/cue-gestures'
-import type { CursorOrder, CursorReport } from '@proj-airi/motion-driver-natural/cursor-notice'
-import type { IdleBehaviourKind, IdleCueKind, NaturalIdleDrive } from '@proj-airi/motion-driver-natural/idle-activities'
-import type { IdleOrder, IdleReport } from '@proj-airi/motion-driver-natural/idle-schedule'
+import type { CursorReport } from '@proj-airi/motion-driver-natural/cursor-notice'
+import type { IdleBehaviourKind, NaturalIdleDrive } from '@proj-airi/motion-driver-natural/idle-activities'
+import type { IdleReport } from '@proj-airi/motion-driver-natural/idle-schedule'
 import type { NaturalEpisode } from '@proj-airi/motion-driver-natural/mood'
+import type { NaturalOrders } from '@proj-airi/motion-driver-natural/natural-motion'
 import type { CharacterReading } from '@proj-airi/stage-shared/character-state'
 import type { AffectSignal, AffectTrace, CatalogEntry, DeciderContext, ExpressionPerformanceSettings, ExpressionRefusal, HoldCommand, Moment, MoodDose, PerformanceDecision, PerformanceProfile, ReactionEpisode, SlotCommand, TimingEvent } from '@proj-airi/stage-shared/expression-performance'
 import type { AffectTraceRequest } from '@proj-airi/stage-shared/expression-performance/affect-trace-diagnostics'
@@ -115,21 +116,11 @@ export interface StagePerformanceScene {
   onSpeech: (event: SpeechEvent, turnId: string, now: number) => void
   setMuted: (muted: boolean) => void
   /**
-   * Live2D and MMD Natural: plays an ACT cue gesture. A scene that renders no cue gestures, such as a scenario sink,
-   * omits it and the gesture is dropped.
-   */
-  gesture?: (kind: CueGestureKind, count: number) => void
-  /**
    * Plays the clip the user labeled `label` and exposed as a gesture; the MMD scene resolves the label and counts the
    * drops. The ACT's cue `gesture`, when set, travels along so the scene can record it as superseded by the clip.
    * A scene without clips, such as the Live2D scene, omits it and the label is dropped.
    */
   action?: (label: string, gesture?: { kind: CueGestureKind, count: number }) => void
-  /**
-   * Live2D and MMD Natural: adds the mood dose the mind decided, a touch's or an emotion episode's, deduplicated by id.
-   * A scene without it drops the dose; the mind's state still advances.
-   */
-  addMood?: (dose: MoodDose) => void
   /**
    * Live2D and MMD Natural: seeds her mood. The scene reads `level` once now for its Natural controller and once for each
    * controller it creates later (a model reload), so a new controller starts from the mind's level; the controller then
@@ -141,40 +132,11 @@ export interface StagePerformanceScene {
    * the pet hand reach Natural and `end` withdraws it, so no pet shows that the mind did not grant.
    */
   reactToTouch?: (intent: TouchReactionIntent) => void
-  /** Live2D and MMD Natural: ends idle sleep gently; awake, she ignores it. A scene without it drops the intent. */
-  wakeFromSleep?: () => void
-  /** Live2D and MMD Natural: a brief reaction to the desktop; a `wake` also rouses her from sleep with a start. */
-  reactToDesktop?: (reaction: 'wake' | 'screen-change') => void
-  /**
-   * Live2D and MMD Natural: sets the resting face target from the character's slow mood; Natural filters it. A scene
-   * without it, such as a scenario sink, drops it.
-   */
-  setFaceBaseline?: (baseline: FaceBaseline) => void
   /**
    * Live2D and MMD Natural: sets what shapes her self-directed idle behaviour, or switches it off with `null`. A scene
    * without it, such as a scenario sink, performs none.
    */
   setIdleDrive?: (drive: NaturalIdleDrive | null) => void
-  /**
-   * Live2D and MMD Natural: plays the body language around a reach-out for the mind's `cue` intent `intentId`, which
-   * the behaviour's reports carry. A scene without it drops the cue.
-   */
-  idleCue?: (kind: IdleCueKind, intentId: string) => void
-  /**
-   * Live2D and MMD Natural: hands one detected beat, `intervalSeconds` after the previous, to Natural's beat clock, on
-   * which a groove plays. A scene without it drops the beat.
-   */
-  beat?: (intervalSeconds: number) => void
-  /**
-   * Live2D and MMD Natural: plays what the character mind's idle policy decided. The scene's Natural performer answers
-   * it in its idle reports. A scene without it, such as a scenario sink, drops the order.
-   */
-  idle?: (order: IdleOrder) => void
-  /**
-   * Live2D and MMD Natural: plays the cursor episode the character mind drew for one of this scene's cursor reports.
-   * A scene without it drops the order.
-   */
-  cursorEpisode?: (order: CursorOrder) => void
   /**
    * MMD under the Natural driver: tells the body director why she attends and to what, for clip endings, the
    * cursor window, and the approach to an opened chat. A scene without a body director, such as the Live2D scene, drops it.
@@ -193,10 +155,11 @@ export interface StagePerformanceScene {
    */
   setRefractory?: (remaining: RefractoryRemaining) => void
   /**
-   * Live2D and MMD Natural: reads the chat, as the mind decided for a sent message or an unfolded chat. Natural draws
-   * the read's delay and hold and drops it without a chat target or while she talks. A scene without it drops the read.
+   * Live2D and MMD Natural: the orders of the scene's Natural performer now, or undefined while it has none (another
+   * scene state, a model reload). The conductor hands it the mind's pass-through orders directly: gestures, mood
+   * doses, the face baseline, idle acts and cues, beats, cursor episodes, chat reads, wakes, and desktop reactions.
    */
-  chatRead?: (intent: ChatReadIntent) => void
+  natural?: () => NaturalOrders | undefined
 }
 
 export interface StagePerformanceConductorOptions {
@@ -466,9 +429,9 @@ export class StagePerformanceConductor {
       if (hostRouted(intent) || !this.permitted(intent))
         continue
       if (intent.kind === 'wake')
-        scene?.wakeFromSleep?.()
+        scene?.natural?.()?.wake()
       else if (intent.kind === 'desktop-reaction')
-        scene?.reactToDesktop?.(intent.reaction)
+        scene?.natural?.()?.react(intent.reaction)
       else if (intent.kind === 'away')
         scene?.setAway?.(intent.away)
       else if (intent.kind === 'moment')
@@ -488,13 +451,13 @@ export class StagePerformanceConductor {
       if (hostRouted(intent) || !this.permitted(intent))
         continue
       if (intent.kind === 'gesture')
-        this.options.scene()?.gesture?.(intent.gesture, intent.count)
+        this.natural()?.gesture(intent.gesture, intent.count)
     }
   }
 
   /** Sets the resting face of the mounted scene; the decider is not involved. */
   faceBaseline(baseline: FaceBaseline) {
-    this.options.scene()?.setFaceBaseline?.(baseline)
+    this.natural()?.setFaceBaseline(baseline)
   }
 
   /** Sends the drive while posture is declared, and null otherwise. The drive is a continuous performer input. */
@@ -506,13 +469,13 @@ export class StagePerformanceConductor {
   /** Performs the complete cue intent, preserving its cause in a refusal report. */
   idleCue(intent: Extract<MindIntent, { kind: 'cue' }>) {
     if (this.permitted(intent))
-      this.options.scene()?.idleCue?.(intent.cue, intent.id)
+      this.natural()?.idleCue(intent.cue, intent.id)
   }
 
   /** Hands a beat to the declared posture performer. Upstream drivers hear their own detector and receive no beat here. */
   beat(intervalSeconds: number) {
     if (this.options.capabilities().posture)
-      this.options.scene()?.beat?.(intervalSeconds)
+      this.natural()?.beat(intervalSeconds)
   }
 
   /**
@@ -549,7 +512,7 @@ export class StagePerformanceConductor {
       this.syncScene()
       return
     }
-    this.options.scene()?.idle?.(idleOrderOf(intent))
+    this.natural()?.idle(idleOrderOf(intent))
   }
 
   /** Answers cursor reports on the mind clock and sends permitted episodes only to this reporting scene. */
@@ -557,7 +520,7 @@ export class StagePerformanceConductor {
     for (const report of reports) {
       for (const intent of this.options.mind.receive({ kind: 'cursor', report })) {
         if (intent.kind === 'cursor-episode' && this.permitted(intent))
-          this.options.scene()?.cursorEpisode?.({ requestId: intent.requestId, episode: intent.episode })
+          this.natural()?.cursorEpisode({ requestId: intent.requestId, episode: intent.episode })
       }
     }
   }
@@ -581,7 +544,7 @@ export class StagePerformanceConductor {
       if (hostRouted(intent) || !this.permitted(intent))
         continue
       if (intent.kind === 'chat-read')
-        this.options.scene()?.chatRead?.(intent)
+        this.natural()?.chatRead({ cue: intent.cue, words: intent.words })
       else if (intent.kind === 'attend')
         this.options.scene()?.attend?.(intent)
     }
@@ -856,6 +819,11 @@ export class StagePerformanceConductor {
     return { ...episode, ...gesture?.kind === 'emotion-gesture' && this.permitted(gesture) && { gesture: gesture.gesture } }
   }
 
+  /** The orders of the mounted scene's Natural performer, when it has one now. */
+  private natural() {
+    return this.options.scene()?.natural?.()
+  }
+
   /** Dispatches the response to one touch in the mind's order: body, mood, moment, attend. The mind's voice side runs the line. */
   private performTouch(intents: readonly MindIntent[]) {
     const scene = this.options.scene()
@@ -866,7 +834,7 @@ export class StagePerformanceConductor {
       if (intent.kind === 'touch-reaction')
         scene?.reactToTouch?.(intent)
       else if (intent.kind === 'mood')
-        scene?.addMood?.(intent.dose)
+        scene?.natural?.()?.addMood(intent.dose)
       else if (intent.kind === 'moment')
         this.options.markMoment?.(intent.moment, intent.id)
       else if (intent.kind === 'attend')
@@ -881,7 +849,7 @@ export class StagePerformanceConductor {
       scene?.setEmotion(episode)
     for (const intent of intents) {
       if (intent.kind === 'mood' && this.permitted(intent))
-        scene?.addMood?.(intent.dose)
+        scene?.natural?.()?.addMood(intent.dose)
     }
     if (hold) {
       // Like dispatchSlots: a scene that mounted after the last mute change has not heard it, and its

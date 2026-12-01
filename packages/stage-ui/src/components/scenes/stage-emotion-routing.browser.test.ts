@@ -1,5 +1,6 @@
 import type { MindStep } from '@proj-airi/character-mind'
 import type { NaturalEpisode } from '@proj-airi/motion-driver-natural/mood'
+import type { NaturalOrders } from '@proj-airi/motion-driver-natural/natural-motion'
 import type { GenerationProvider } from '@proj-airi/provider-inference'
 import type { CharacterReading } from '@proj-airi/stage-shared/character-state'
 import type { ExpressionPerformanceSettings, MoodDose } from '@proj-airi/stage-shared/expression-performance'
@@ -223,9 +224,7 @@ async function renderStage(driver: 'natural' | 'universal' | 'magic') {
   const exposed = scene.exposed as {
     setEmotion: (episode: NaturalEpisode) => void
     applyHolds: StagePerformanceScene['applyHolds']
-    gesture: NonNullable<StagePerformanceScene['gesture']>
-    addMood: (dose: MoodDose) => void
-    setFaceBaseline: NonNullable<StagePerformanceScene['setFaceBaseline']>
+    natural: () => NaturalOrders | undefined
   }
   const forward = exposed.setEmotion
   const episodes = shallowRef<NaturalEpisode[]>([])
@@ -239,24 +238,7 @@ async function renderStage(driver: 'natural' | 'universal' | 'magic') {
     holds.value = [...holds.value, commands]
     forwardHolds(commands, now)
   }
-  const forwardGesture = exposed.gesture
-  const gestures = shallowRef<Array<Parameters<typeof forwardGesture>>>([])
-  exposed.gesture = (kind, count) => {
-    gestures.value = [...gestures.value, [kind, count]]
-    forwardGesture(kind, count)
-  }
-  const forwardMood = exposed.addMood
-  const moods = shallowRef<MoodDose[]>([])
-  exposed.addMood = (dose) => {
-    moods.value = [...moods.value, dose]
-    forwardMood(dose)
-  }
-  const forwardBaseline = exposed.setFaceBaseline
-  const baselines = shallowRef<Array<Parameters<typeof forwardBaseline>[0]>>([])
-  exposed.setFaceBaseline = (baseline) => {
-    baselines.value = [...baselines.value, baseline]
-    forwardBaseline(baseline)
-  }
+  const { gestures, moods, baselines } = recordNaturalOrders(exposed)
   // Recorded synchronously so a repeated group that replaces an equal value is still counted.
   const motionGroups = shallowRef<string[]>([])
   watch(() => params.currentMotion, (motion) => {
@@ -264,6 +246,41 @@ async function renderStage(driver: 'natural' | 'universal' | 'magic') {
   }, { flush: 'sync' })
 
   return { params, scene, episodes, holds, gestures, moods, baselines, motionGroups, override: useNaturalPerformanceOverride() }
+}
+
+/**
+ * Wraps a scene's exposed `natural`, which the stage calls through its template ref, so each gesture, mood dose, and
+ * face baseline the stage hands the scene's Natural performer is recorded, and reaches the performer when one runs.
+ * The test rig may load no model, so the recorder answers even while the scene has no Natural performer.
+ */
+function recordNaturalOrders(exposed: { natural: () => NaturalOrders | undefined }) {
+  const forward = exposed.natural
+  const gestures = shallowRef<Array<Parameters<NaturalOrders['gesture']>>>([])
+  const moods = shallowRef<MoodDose[]>([])
+  const baselines = shallowRef<Array<Parameters<NaturalOrders['setFaceBaseline']>[0]>>([])
+  const recorder: NaturalOrders = {
+    gesture: (kind, count) => {
+      gestures.value = [...gestures.value, [kind, count]]
+      forward()?.gesture(kind, count)
+    },
+    addMood: (dose) => {
+      moods.value = [...moods.value, dose]
+      forward()?.addMood(dose)
+    },
+    setFaceBaseline: (baseline) => {
+      baselines.value = [...baselines.value, baseline]
+      forward()?.setFaceBaseline(baseline)
+    },
+    idleCue: (kind, intentId) => forward()?.idleCue(kind, intentId),
+    wake: () => forward()?.wake(),
+    react: reaction => forward()?.react(reaction),
+    chatRead: read => forward()?.chatRead(read),
+    beat: intervalSeconds => forward()?.beat(intervalSeconds),
+    idle: order => forward()?.idle(order),
+    cursorEpisode: order => forward()?.cursorEpisode(order),
+  }
+  exposed.natural = () => recorder
+  return { gestures, moods, baselines }
 }
 
 describe('stage emotion routing on Live2D', () => {
@@ -863,7 +880,7 @@ describe('resting face from the replicated character reading', () => {
         useStagePerformanceConductor({
           renderer: () => 'live2d',
           expressionBackend: () => useLive2DExpressionBackend(),
-          scene: () => ({ setEmotion: () => {}, applySlots: () => {}, applyHolds: () => {}, onSpeech: () => {}, setMuted: () => {}, setFaceBaseline: baseline => motion.setFaceBaseline(baseline) }),
+          scene: () => ({ setEmotion: () => {}, applySlots: () => {}, applyHolds: () => {}, onSpeech: () => {}, setMuted: () => {}, natural: () => motion }),
           capabilities: () => MMD_NATURAL_CAPABILITIES,
           mind: naturalMind({ seed: 7 }),
           mood: () => motion.moodState,
@@ -1042,22 +1059,7 @@ describe('stage performance routing on MMD', () => {
 
   /** Records the gestures and mood doses the stage hands the MMD scene, through the exposed object it calls. */
   function recordMMDScene(scene: ComponentInternalInstance) {
-    const exposed = scene.exposed as {
-      gesture: NonNullable<StagePerformanceScene['gesture']>
-      addMood: NonNullable<StagePerformanceScene['addMood']>
-    }
-    const forwardGesture = exposed.gesture
-    const gestures = shallowRef<Array<Parameters<typeof forwardGesture>>>([])
-    exposed.gesture = (kind, count) => {
-      gestures.value = [...gestures.value, [kind, count]]
-      forwardGesture(kind, count)
-    }
-    const forwardMood = exposed.addMood
-    const moods = shallowRef<MoodDose[]>([])
-    exposed.addMood = (dose) => {
-      moods.value = [...moods.value, dose]
-      forwardMood(dose)
-    }
+    const { gestures, moods } = recordNaturalOrders(scene.exposed as { natural: () => NaturalOrders | undefined })
     return { gestures, moods }
   }
 

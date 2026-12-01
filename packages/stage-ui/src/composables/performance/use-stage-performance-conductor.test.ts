@@ -1,4 +1,5 @@
 import type { CharacterMind, MindStageHandle, MindStep, PerformerCapabilities } from '@proj-airi/character-mind'
+import type { NaturalOrders } from '@proj-airi/motion-driver-natural/natural-motion'
 import type { AffectSignal, AffectTrace, CatalogEntry, ExpressionPerformanceSettings, PerformanceProfile, SlotCommand, TimingEvent } from '@proj-airi/stage-shared/expression-performance'
 
 import type { ActionToolPort } from '../../tools/action'
@@ -52,18 +53,38 @@ const catalog: CatalogEntry[] = [
 ]
 
 function fakeScene() {
+  const orders = fakeOrders()
   return {
     setEmotion: vi.fn<StagePerformanceScene['setEmotion']>(),
     applySlots: vi.fn<StagePerformanceScene['applySlots']>(),
     applyHolds: vi.fn<StagePerformanceScene['applyHolds']>(),
     onSpeech: vi.fn<StagePerformanceScene['onSpeech']>(),
     setMuted: vi.fn<StagePerformanceScene['setMuted']>(),
-    gesture: vi.fn<NonNullable<StagePerformanceScene['gesture']>>(),
-    addMood: vi.fn<NonNullable<StagePerformanceScene['addMood']>>(),
     reactToTouch: vi.fn<NonNullable<StagePerformanceScene['reactToTouch']>>(),
-    wakeFromSleep: vi.fn<NonNullable<StagePerformanceScene['wakeFromSleep']>>(),
-    reactToDesktop: vi.fn<NonNullable<StagePerformanceScene['reactToDesktop']>>(),
+    ...orders,
+    natural: () => orders,
   }
+}
+
+/** The Natural orders of a fake scene, which its `natural` hands the conductor; tests read them on the scene. */
+function fakeOrders() {
+  return {
+    gesture: vi.fn<NaturalOrders['gesture']>(),
+    addMood: vi.fn<NaturalOrders['addMood']>(),
+    setFaceBaseline: vi.fn<NaturalOrders['setFaceBaseline']>(),
+    idleCue: vi.fn<NaturalOrders['idleCue']>(),
+    wake: vi.fn<NaturalOrders['wake']>(),
+    react: vi.fn<NaturalOrders['react']>(),
+    chatRead: vi.fn<NaturalOrders['chatRead']>(),
+    beat: vi.fn<NaturalOrders['beat']>(),
+    idle: vi.fn<NaturalOrders['idle']>(),
+    cursorEpisode: vi.fn<NaturalOrders['cursorEpisode']>(),
+  }
+}
+
+/** The mocks of a fake scene, its Natural orders among them. */
+function sceneMocks(scene: ReturnType<typeof fakeScene>) {
+  return (Object.values(scene) as unknown[]).filter(vi.isMockFunction)
 }
 
 function attendingScene() {
@@ -233,10 +254,6 @@ describe('performer dispatch declarations', () => {
       ...fakeScene(),
       attend: vi.fn(),
       setAway: vi.fn(),
-      chatRead: vi.fn(),
-      cursorEpisode: vi.fn(),
-      idle: vi.fn(),
-      idleCue: vi.fn(),
     }
     const markMoment = vi.fn()
     const { conductor, refusals } = createConductor('natural', scene, undefined, undefined, undefined, { capabilities, markMoment })
@@ -256,7 +273,7 @@ describe('performer dispatch declarations', () => {
     expect(scene.reactToTouch).toHaveBeenCalledTimes(Number(capabilities.posture))
     // The poke's dose and the emotion's.
     expect(scene.addMood).toHaveBeenCalledTimes(capabilities.posture ? 2 : 0)
-    expect(scene.reactToDesktop).toHaveBeenCalledTimes(Number(capabilities.posture))
+    expect(scene.react).toHaveBeenCalledTimes(Number(capabilities.posture))
     expect(scene.idleCue).toHaveBeenCalledTimes(Number(capabilities.posture))
     expect(scene.idle).toHaveBeenCalledTimes(capabilities.posture ? 2 : 0)
     expect(scene.chatRead).toHaveBeenCalledTimes(Number(capabilities.gaze))
@@ -340,6 +357,9 @@ describe('stage performance renderer selection', () => {
     }))
     if (!result)
       throw new Error('The conductor scope did not start')
+    // The face baseline the conductor sends at mount is not a call these tests count.
+    for (const method of [...sceneMocks(scene), ...sceneMocks(mmdScene)])
+      method.mockClear()
     return { ...result, renderer, scene, mmdScene, mmdStore, selected, backend, store }
   }
 
@@ -353,7 +373,7 @@ describe('stage performance renderer selection', () => {
     conductor.turnEnd('turn-a')
     conductor.clearExpression(undefined, 'devtools')
 
-    expect(Object.values(scene).map(method => method.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    expect(sceneMocks(scene).flatMap(method => method.mock.calls)).toEqual([])
     expect(selected.value.expressionBackend).toBeUndefined()
     expect(selected.value.capabilities).toBe(NO_CAPABILITIES)
   })
@@ -362,7 +382,7 @@ describe('stage performance renderer selection', () => {
     const { conductor, scene, renderer: activeRenderer } = mountConductor()
     expect(conductor.expression('game', undefined, 'act', 'turn-a')?.id).toBe('game')
     expect(scene.applySlots).toHaveBeenCalledTimes(1)
-    for (const method of Object.values(scene))
+    for (const method of sceneMocks(scene))
       method.mockClear()
     activeRenderer.value = renderer
     await nextTick()
@@ -370,7 +390,7 @@ describe('stage performance renderer selection', () => {
 
     expect(() => conductor.expression('game', undefined, 'act', 'turn-b')).not.toThrow()
 
-    expect(Object.values(scene).map(method => method.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    expect(sceneMocks(scene).flatMap(method => method.mock.calls)).toEqual([])
     expect(useLlmToolsStore().tools).toEqual([])
   })
 
@@ -382,7 +402,7 @@ describe('stage performance renderer selection', () => {
     expect(conductor.expression('smile', undefined, 'act', 'mmd-turn')?.id).toBe('mmd:0:smile')
     expect(mmdScene.applySlots).toHaveBeenLastCalledWith(expect.arrayContaining([expect.objectContaining({ expressionId: 'mmd:0:smile' })]), expect.any(Number))
     expect(selected.value.expressionBackend?.catalog).toBe(mmdStore.catalog)
-    expect(Object.values(scene).map(method => method.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    expect(sceneMocks(scene).flatMap(method => method.mock.calls)).toEqual([])
   })
 
   it('keeps the Live2D backend catalog and performer state live', () => {
@@ -802,7 +822,7 @@ describe('stage performance conductor', () => {
       const { conductor, advance } = createConductor('natural', scene, undefined, undefined, undefined, { markMoment })
 
       conductor.desktop([lock])
-      expect(scene.wakeFromSleep).not.toHaveBeenCalled()
+      expect(scene.wake).not.toHaveBeenCalled()
       expect(markMoment).not.toHaveBeenCalled()
       advance(60)
       conductor.desktop([gentleReturn])
@@ -811,9 +831,9 @@ describe('stage performance conductor', () => {
       advance(60)
       conductor.desktop([unlock, { kind: 'screen-change' }])
 
-      expect(scene.wakeFromSleep).toHaveBeenCalledTimes(1)
+      expect(scene.wake).toHaveBeenCalledTimes(1)
       // The wake wins over the screen change in the same step.
-      expect(scene.reactToDesktop.mock.calls).toEqual([['wake']])
+      expect(scene.react.mock.calls).toEqual([['wake']])
       expect(markMoment.mock.calls).toEqual([['welcome-back', expect.any(String)], ['welcome-back', expect.any(String)]])
     })
 
@@ -830,8 +850,8 @@ describe('stage performance conductor', () => {
       conductor.desktop([])
 
       expect(steps).toHaveBeenCalledTimes(2)
-      expect(scene.wakeFromSleep).not.toHaveBeenCalled()
-      expect(scene.reactToDesktop).not.toHaveBeenCalled()
+      expect(scene.wake).not.toHaveBeenCalled()
+      expect(scene.react).not.toHaveBeenCalled()
       expect(markMoment).not.toHaveBeenCalled()
     })
 
@@ -979,7 +999,7 @@ describe('stage performance conductor', () => {
     it('sends the idle drive and reach-out cues to a Natural scene, and switches idle off under a basic driver', () => {
       const drive = { energy: 0.2, valence: 0, tension: 0, sleepiness: 0, solitude: 0.5, rate: 1 }
       const sent = (['natural', 'basic'] as const).map((driver) => {
-        const scene = { ...fakeScene(), setIdleDrive: vi.fn<NonNullable<StagePerformanceScene['setIdleDrive']>>(), idleCue: vi.fn<NonNullable<StagePerformanceScene['idleCue']>>() }
+        const scene = { ...fakeScene(), setIdleDrive: vi.fn<NonNullable<StagePerformanceScene['setIdleDrive']>>() }
         const { conductor } = createConductor(driver, scene)
         conductor.idleDrive(drive)
         conductor.idleCue({ id: 'cue-1', cause: 1, kind: 'cue', channel: 'posture', cue: 'about-to-speak' })
@@ -1013,7 +1033,7 @@ describe('stage performance conductor', () => {
         { id: '4-idle', cause: 4, channel: 'posture', kind: 'idle-errand', errand: 'pastime', pick: 0.5, holdSeconds: 120 },
       ] as const
       const performed = (['natural', 'basic'] as const).map((driver) => {
-        const scene = { ...fakeScene(), idle: vi.fn<NonNullable<StagePerformanceScene['idle']>>() }
+        const scene = fakeScene()
         const { conductor } = createConductor(driver, scene)
         for (const intent of intents)
           conductor.idle(intent)
@@ -1031,7 +1051,7 @@ describe('stage performance conductor', () => {
 
     it('hands a detected beat to the scene only under Natural', () => {
       for (const driver of ['natural', 'basic'] as const) {
-        const scene = { ...fakeScene(), beat: vi.fn<NonNullable<StagePerformanceScene['beat']>>() }
+        const scene = fakeScene()
         const { conductor } = createConductor(driver, scene)
         conductor.beat(0.5)
         expect(scene.beat.mock.calls, driver).toEqual(driver === 'natural' ? [[0.5]] : [])
@@ -1041,7 +1061,7 @@ describe('stage performance conductor', () => {
     it('answers cursor reports under Natural on the reporting scene only, and drops them under a basic driver', () => {
       const mind = naturalMind({ seed: 7, clock: () => 10_000 })
       const stage = (driver: TestPerformer) => {
-        const scene = { ...fakeScene(), cursorEpisode: vi.fn<NonNullable<StagePerformanceScene['cursorEpisode']>>() }
+        const scene = fakeScene()
         const conductor = new StagePerformanceConductor({ scene: () => scene, capabilities: () => driver === 'natural' ? MMD_NATURAL_CAPABILITIES : NO_CAPABILITIES, settings: () => defaultExpressionPerformanceSettings, catalog: () => catalog, seed: 7, mind })
         return { scene, conductor }
       }
@@ -1081,7 +1101,7 @@ describe('stage performance conductor', () => {
 
     it('steps the mind for chat activity under every driver and sends its read and attend to the scene under Natural only', () => {
       const read = (['natural', 'basic'] as const).map((driver) => {
-        const scene = { ...attendingScene(), chatRead: vi.fn<NonNullable<StagePerformanceScene['chatRead']>>() }
+        const scene = attendingScene()
         const { conductor, mind } = createConductor(driver, scene)
         const steps: string[] = []
         mind.onStep(step => steps.push(step.stimuli.map(stimulus => stimulus.kind === 'chat' ? `chat:${stimulus.cue}` : stimulus.kind).join(',')))
@@ -1128,7 +1148,7 @@ describe('stage performance conductor', () => {
     })
 
     it('leaves the idle intents of a touch step to the mind store', () => {
-      const scene = { ...fakeScene(), idle: vi.fn<NonNullable<StagePerformanceScene['idle']>>() }
+      const scene = fakeScene()
       const { conductor, mind, advance } = createConductor('natural', scene)
       mind.receive({ kind: 'idle', reports: [{ kind: 'view', view: { drive: { energy: 0, valence: 0, tension: 0, sleepiness: 0, solitude: 0, rate: 1 }, active: true, mode: 'idle', away: false, blocked: false, current: null, errand: null } }] })
       const steps: MindStep[] = []

@@ -8,7 +8,7 @@ import type { IdleBehaviourReport, IdleCueKind, NaturalIdleDrive } from '@proj-a
 import type { IdleErrandReport } from '@proj-airi/motion-driver-natural/idle-errands'
 import type { IdleOrder, IdleReport } from '@proj-airi/motion-driver-natural/idle-schedule'
 import type { NaturalEpisode } from '@proj-airi/motion-driver-natural/mood'
-import type { NaturalChatInput, NaturalChatRead, NaturalExpressionTilt, NaturalMotionFrame, NaturalMotionOptions, NaturalMotionPose } from '@proj-airi/motion-driver-natural/natural-motion'
+import type { NaturalChatInput, NaturalChatRead, NaturalExpressionTilt, NaturalMotionFrame, NaturalMotionOptions, NaturalMotionPose, NaturalOrders } from '@proj-airi/motion-driver-natural/natural-motion'
 import type { PostureHome } from '@proj-airi/motion-driver-natural/posture'
 import type { NaturalReviewGains } from '@proj-airi/motion-driver-natural/review'
 import type { EmotionHold, ExpressionPerformanceSettings, MoodDose, PerformanceEmotion } from '@proj-airi/stage-shared/expression-performance'
@@ -317,6 +317,11 @@ export class Live2DNaturalMotionAdapter {
 
   addMood(dose: MoodDose) {
     this.controller.addMood(dose)
+  }
+
+  /** The controller's orders for the stage to hand it directly; none once the model is gone. */
+  orders(): NaturalOrders | undefined {
+    return this.disposed ? undefined : this.controller
   }
 
   /** Seeds the controller's mood with the mind's level on the next frame Natural drives, before that frame's doses. */

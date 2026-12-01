@@ -1,11 +1,9 @@
 <script setup lang="ts">
-import type { ChatReadIntent, TouchReactionIntent, TouchReport } from '@proj-airi/character-mind'
-import type { FaceBaseline } from '@proj-airi/motion-driver-natural/baseline'
-import type { CueGestureKind } from '@proj-airi/motion-driver-natural/cue-gestures'
-import type { CursorOrder, CursorReport } from '@proj-airi/motion-driver-natural/cursor-notice'
-import type { IdleBehaviourReport, IdleCueKind, NaturalIdleDrive } from '@proj-airi/motion-driver-natural/idle-activities'
+import type { TouchReactionIntent, TouchReport } from '@proj-airi/character-mind'
+import type { CursorReport } from '@proj-airi/motion-driver-natural/cursor-notice'
+import type { IdleBehaviourReport, NaturalIdleDrive } from '@proj-airi/motion-driver-natural/idle-activities'
 import type { IdleErrandReport } from '@proj-airi/motion-driver-natural/idle-errands'
-import type { IdleOrder, IdleReport } from '@proj-airi/motion-driver-natural/idle-schedule'
+import type { IdleReport } from '@proj-airi/motion-driver-natural/idle-schedule'
 import type { NaturalEpisode } from '@proj-airi/motion-driver-natural/mood'
 import type { PresenceBubbleState } from '@proj-airi/stage-shared'
 import type { ExpressionPerformanceSettings, HoldCommand, ItemRenderState, MoodDose, SlotCommand, SpeechEvent } from '@proj-airi/stage-shared/expression-performance'
@@ -340,8 +338,8 @@ defineExpose({
   itemEditor,
   /** Queues a Natural emotion impulse. Callers use it only while the Natural driver is selected. */
   setEmotion: (episode: NaturalEpisode) => live2dModelRef.value?.setEmotion(episode),
-  gesture: (kind: CueGestureKind, count: number) => live2dModelRef.value?.gesture(kind, count),
-  addMood: (dose: MoodDose) => live2dModelRef.value?.addMood(dose),
+  /** Natural only: the orders of the model's running Natural controller. */
+  natural: () => live2dModelRef.value?.natural(),
   /** Natural only: seeds every Natural controller of this scene from the mind's mood. */
   seedMood: (source: () => Omit<MoodDose, 'id'>) => {
     moodSource = source
@@ -349,18 +347,7 @@ defineExpose({
   },
   /** Natural only: performs the mind's reaction to a touch this scene reported. */
   reactToTouch: (intent: TouchReactionIntent) => live2dModelRef.value?.reactToTouch(intent),
-  /** Natural only: ends a sleep with the gentle wake; ignored while she is awake. */
-  wakeFromSleep: () => live2dModelRef.value?.wakeFromSleep(),
-  /** Natural only: a brief reaction to the desktop; `wake` also rouses her from sleep with a start. */
-  reactToDesktop: (reaction: 'wake' | 'screen-change') => live2dModelRef.value?.reactToDesktop(reaction),
-  /** Natural only: reads the chat, as the character mind decided. */
-  chatRead: (intent: ChatReadIntent) => live2dModelRef.value?.chatRead(intent),
-  setFaceBaseline: (baseline: FaceBaseline) => live2dModelRef.value?.setFaceBaseline(baseline),
   setIdleDrive: (drive: NaturalIdleDrive | null) => live2dModelRef.value?.setIdleDrive(drive),
-  idleCue: (kind: IdleCueKind, intentId: string) => live2dModelRef.value?.idleCue(kind, intentId),
-  idle: (order: IdleOrder) => live2dModelRef.value?.idle(order),
-  beat: (intervalSeconds: number) => live2dModelRef.value?.beat(intervalSeconds),
-  cursorEpisode: (order: CursorOrder) => live2dModelRef.value?.cursorEpisode(order),
   answerIdleErrand: (seq: number, outcome: 'done' | 'refused') => live2dModelRef.value?.answerIdleErrand(seq, outcome),
   applySlots: (commands: SlotCommand[], now: number) => live2dModelRef.value?.applySlots(commands, now),
   applyHolds: (commands: HoldCommand[], now: number) => live2dModelRef.value?.applyHolds(commands, now),

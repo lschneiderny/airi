@@ -36,6 +36,14 @@ only when it changed. Orders (`impulse`, `gesture`, `addMood`, `setMood`,
 (`setEmotionStrengths`, `setPerformanceSettings`, `setFaceBaseline`,
 `setReviewGains`, `setRigTraits`) take effect at once.
 
+`NaturalOrders` is the view of a controller that a stage scene lends its
+host: the orders the character mind decides as they are (`gesture`, `addMood`,
+`setFaceBaseline`, `idleCue`, `idle`, `cursorEpisode`, `beat`, `wake`, `react`,
+`chatRead`). A scene exposes it as `natural()`, so the stage's conductor sends
+these orders without a forwarding method per order. The orders a scene shapes
+first (an emotion episode, a touch, a held emotion, the idle drive) stay on the
+scene.
+
 `input.driving` tells the controller whether it drives the model (true until
 a host says otherwise). `suspend(suspended)` is a paused or hidden stage: it
 takes effect at once, and queued orders wait for the next `advance`. Either

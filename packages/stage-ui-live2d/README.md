@@ -186,7 +186,7 @@ The stage resolves a `PerformanceState` from `@proj-airi/stage-shared/performanc
 Its mode is `talking`, `listening`, `thinking`, `watching`, or `idle`.
 Each mode has its own posture amplitude, shift rate, and camera-fixation probability, and Natural cross-fades between them, so a mode change never makes the pose jump.
 While the user is away from the desktop, Natural settles to smaller and less frequent movements.
-The stage hands the resolver's presence and screen-change events to the character mind, and the scene performs its posture intents under Natural through two exposed methods: `reactToDesktop(reaction)` (a desktop `wake` lifts the head slightly, glances at the camera, and rouses her from sleep with a start; a `screen-change` glances at the desk) and `wakeFromSleep()` (the gentle wake when the user returns; awake, she ignores it).
+The stage hands the resolver's presence and screen-change events to the character mind, and the scene performs its posture intents under Natural through the orders its exposed `natural()` returns: `react(reaction)` (a desktop `wake` lifts the head slightly, glances at the camera, and rouses her from sleep with a start; a `screen-change` glances at the desk) and `wake()` (the gentle wake when the user returns; awake, she ignores it). `natural()` returns the running Natural controller's `NaturalOrders`, or undefined while no model runs; the stage hands it the mind's gestures, mood doses, face baseline, idle acts and cues, beats, cursor episodes, and chat reads directly.
 
 ### Energy
 
