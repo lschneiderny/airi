@@ -104,8 +104,8 @@ export const COMPOSER_REPORT_EXPIRY_MS = 15_000
  */
 export const SEEN_NOTIFY_TOPICS_MAX = 256
 
-/** `submitUnprompted` returns this error when another unprompted turn is still pending: busy, not a failure. */
-const UNPROMPTED_BUSY_ERROR = 'Another unprompted turn is still pending'
+/** A refused widget line answers its caller `failed` with this error: another line's turn is pending, nothing failed. */
+const LINE_BUSY_ERROR = 'Another unprompted turn is still pending'
 
 const NO_THREADS: ThreadState = Object.freeze({ threads: Object.freeze([]) })
 
@@ -144,12 +144,10 @@ export interface SituationChatControls {
   /** Raw `sending`: any turn generates, unprompted turns included. */
   sending: () => boolean
   pendingQueuedSendCount: () => number
-  /** Whether an unprompted turn was submitted and its result is not read yet. */
-  unpromptedPending: () => boolean
   /** The chat session of this window. Only its open threads may give the gate a reason to reach out. */
   activeSessionId: () => string
   submitUnprompted: (payload: ChatUnpromptedPayload) => Promise<ChatUnpromptedResult>
-  /** Starts a touch reaction turn; it shares the single pending unprompted turn with `submitUnprompted`. */
+  /** Starts a touch reaction turn. */
   submitReaction: (payload: ChatReactionPayload) => Promise<ChatUnpromptedResult>
   /** Executes the exact stored notice that the mind admitted. */
   submitNotice: (request: NoticeRequest) => Promise<ChatUnpromptedResult>
@@ -279,8 +277,8 @@ export const useSituationStore = defineStore('situation', () => {
   /** The unprompted turn of the line the mind is speaking, from {@link speak} until its result. */
   let speaking: { chatTurnId: string, sessionId: string, line: VoiceLine, spoken: boolean, settle: (outcome: GateOutcome | 'refused') => void } | undefined
   /**
-   * Whether a line's chat turn has no result yet. It outlives {@link speaking}, which a demotion clears: a turn from an
-   * earlier leadership still runs in chat, and a notice turn is not counted by the chat controls' `unpromptedPending`.
+   * Whether a line's chat turn has no result yet. Only one line runs at a time, every line kind included. It outlives
+   * {@link speaking}, which a demotion clears, because a turn from an earlier leadership still runs in chat.
    */
   let lineTurnPending = false
   /** Advances on every promotion and demotion, so a result from an earlier leadership is dropped. */
@@ -651,7 +649,7 @@ export const useSituationStore = defineStore('situation', () => {
       // stays as it was.
       moodFactor: characterBridge?.urgeFactor() ?? 1,
       // A line's turn is pending until its result arrives: after its first literal, and also after a demotion.
-      unpromptedPending: lineTurnPending || controls.unpromptedPending(),
+      unpromptedPending: lineTurnPending,
       noticeTarget: controls.noticeTarget(),
     }
   }
@@ -834,8 +832,8 @@ export const useSituationStore = defineStore('situation', () => {
    * A widget line applies `unpromptedTopicText` and starts a widget turn under the request's turn id; its caller
    * receives the turn's result.
    *
-   * It resolves `refused` without sending while another unprompted turn is pending, so a touch stays unshown for her
-   * next reply. It resolves `failed` in a follower window, while the gate does not run, when a touch line's event is
+   * It resolves `refused` without sending while another line's turn is pending, a notice's or one from an earlier
+   * leadership included, so a touch stays unshown for her next reply. Chat keeps no guard of its own. It resolves `failed` in a follower window, while the gate does not run, when a touch line's event is
    * gone, and when this window stopped leading before the turn had a result.
    */
   function speak(turnId: string, line: VoiceLine): Promise<GateOutcome | 'refused'> {
@@ -849,7 +847,7 @@ export const useSituationStore = defineStore('situation', () => {
       const event = current.value.events.find(candidate => candidate.id === line.eventId)
       if (!event)
         return Promise.resolve('failed')
-      if (lineTurnPending || controls.unpromptedPending()) {
+      if (lineTurnPending) {
         observability.recordReactionOutcome(line.reaction, 'refused')
         return Promise.resolve('refused')
       }
@@ -860,8 +858,8 @@ export const useSituationStore = defineStore('situation', () => {
     }
 
     if (line.kind === 'widget') {
-      if (lineTurnPending || controls.unpromptedPending()) {
-        settleWidget(turnId, { status: 'failed', error: UNPROMPTED_BUSY_ERROR })
+      if (lineTurnPending) {
+        settleWidget(turnId, { status: 'failed', error: LINE_BUSY_ERROR })
         return Promise.resolve('refused')
       }
       // The chat message id is the request's turn id, which the widget's CALL handlers listen to. The topic is
@@ -875,14 +873,14 @@ export const useSituationStore = defineStore('situation', () => {
       }), () => {}, result => settleWidget(turnId, result))
     }
     if (line.kind === 'notice') {
-      if (lineTurnPending || controls.unpromptedPending())
+      if (lineTurnPending)
         return Promise.resolve('refused')
       return runLine(turnId, line, () => controls.submitNotice(line.request), () => {}, result => settleWidget(turnId, result))
     }
     const { topicKey, reason } = line
     const aboutNotify = reason.kind === 'notify'
     const source = current.value.events.find(event => event.topicKey === topicKey)?.notify?.provenance
-    if (lineTurnPending || controls.unpromptedPending()) {
+    if (lineTurnPending) {
       if (source?.kind === 'task-reminder')
         notebook.addressTask(source.taskId, source.revision)
       return Promise.resolve('refused')
@@ -912,7 +910,6 @@ export const useSituationStore = defineStore('situation', () => {
 
   /**
    * Runs one line's chat turn. The first outcome wins: a literal or a decline arrives before the turn's own result.
-   * A busy result (another caller's unprompted turn won the race) settles as `refused`.
    */
   function runLine(
     chatTurnId: string,
@@ -959,10 +956,8 @@ export const useSituationStore = defineStore('situation', () => {
           resolve('failed')
           return
         }
-        if (result.status === 'failed' && result.error === UNPROMPTED_BUSY_ERROR)
-          turn.settle('refused')
         // A spoken turn settles at its first literal; a spoken result that arrives first settles it the same way.
-        else if (result.status === 'spoken' && !turn.spoken)
+        if (result.status === 'spoken' && !turn.spoken)
           lineSpoke(turn, Date.now())
         else
           turn.settle(result.status)

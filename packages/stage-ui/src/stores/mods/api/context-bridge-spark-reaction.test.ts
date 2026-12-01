@@ -96,7 +96,6 @@ vi.mock('./channel-server', () => ({
 const T0 = Date.UTC(2026, 9, 20, 9, 0, 0)
 /** The bridge's default wait for a widget reaction. */
 const SPARK_NOTIFY_REACTION_TIMEOUT_MS = 30_000
-const BUSY = 'Another unprompted turn is still pending'
 
 /** A fixed gate seed with high first urge thresholds, so only urgent notifies and forced evaluations fire. */
 const SEED = 497396
@@ -208,7 +207,6 @@ async function declineUnprompted(hooks: ChatHookRegistry, payload: ChatUnprompte
 
 describe('widget spark reactions', () => {
   let hooks: ChatHookRegistry
-  let unpromptedPending: boolean
   /** The voice turns the audio host reports; any open turn means she is still replying or speaking. */
   let speakingTurns: Array<{ sessionId: string, turnId: string }>
   let stopVoiceHost: () => void
@@ -223,7 +221,6 @@ describe('widget spark reactions', () => {
     recordSparkNotifyReaction.mockClear()
     submitUnprompted.mockReset()
     cancelTurn.mockReset()
-    unpromptedPending = false
     speakingTurns = []
     const bus = getSpeechBusContext()
     stopVoiceHost = bus.on(voiceRequestTurns, () => bus.emit(voiceTurnsChanged, speakingTurns))
@@ -256,7 +253,6 @@ describe('widget spark reactions', () => {
     situation.observeChat(hooks, {
       sending: () => false,
       pendingQueuedSendCount: () => 0,
-      unpromptedPending: () => unpromptedPending,
       activeSessionId: () => 'session-1',
       submitUnprompted: payload => submitUnprompted(payload),
       submitReaction: async () => ({ status: 'failed', error: 'No reaction turns in this test' }),
@@ -277,14 +273,8 @@ describe('widget spark reactions', () => {
   /** The chat answers every unprompted turn with `text`, spoken through the runtime hooks. */
   function chatSpeaks(text: string) {
     submitUnprompted.mockImplementation(async (payload) => {
-      unpromptedPending = true
-      try {
-        await speakUnprompted(hooks, payload, text)
-        return { status: 'spoken', text }
-      }
-      finally {
-        unpromptedPending = false
-      }
+      await speakUnprompted(hooks, payload, text)
+      return { status: 'spoken', text }
     })
   }
 
@@ -329,14 +319,8 @@ describe('widget spark reactions', () => {
   it('addresses the notify of a declined reaction, so the gate never raises what she chose not to say', async () => {
     const { situation, bridge } = startLeader()
     submitUnprompted.mockImplementationOnce(async (payload) => {
-      unpromptedPending = true
-      try {
-        await declineUnprompted(hooks, payload)
-        return { status: 'declined' }
-      }
-      finally {
-        unpromptedPending = false
-      }
+      await declineUnprompted(hooks, payload)
+      return { status: 'declined' }
     })
 
     const reaction = await bridge.dispatchSparkNotifyReaction({ headline: 'QA widget', fallbackResponseText: 'fallback' })
@@ -368,7 +352,6 @@ describe('widget spark reactions', () => {
   it.each([
     ['cancelled', { status: 'cancelled' }],
     ['failed', { status: 'failed', error: 'provider down' }],
-    ['busy', { status: 'failed', error: BUSY }],
   ] satisfies Array<[string, ChatUnpromptedResult]>)('returns the fallback and leaves the notify for the gate when the turn is %s', async (_label, result) => {
     const { situation, bridge } = startLeader()
     submitUnprompted.mockResolvedValue(result)
@@ -499,20 +482,32 @@ describe('widget spark reactions', () => {
     expect(submittedAtMs).toBe(T0)
   })
 
-  it('defers the widget turn while another unprompted turn is pending, and starts it once that turn ends', async () => {
+  it('defers the widget turn while an earlier line that spoke waits for its turn result, and starts it once that result arrives', async () => {
     const { bridge } = startLeader()
+    let finish!: () => void
+    submitUnprompted.mockImplementationOnce(async (payload) => {
+      await speakUnprompted(hooks, payload, 'First thing.')
+      await new Promise<void>((resolve) => {
+        finish = resolve
+      })
+      return { status: 'spoken', text: 'First thing.' }
+    })
+    const first = bridge.dispatchSparkNotifyReaction({ headline: 'QA first', fallbackResponseText: 'fallback' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(submitUnprompted).toHaveBeenCalledOnce()
     chatSpeaks('My turn now.')
-    unpromptedPending = true
 
+    // The first line spoke, so the mind closed it; only its pending turn result holds the second request.
     const reaction = bridge.dispatchSparkNotifyReaction({ headline: 'QA widget', fallbackResponseText: 'fallback' })
     await vi.advanceTimersByTimeAsync(4_000)
-    expect(submitUnprompted).not.toHaveBeenCalled()
+    expect(submitUnprompted).toHaveBeenCalledOnce()
 
-    unpromptedPending = false
+    finish()
+    await expect(first).resolves.toBe('First thing.')
     await vi.advanceTimersByTimeAsync(GATE_INTERVAL_MS)
 
     await expect(reaction).resolves.toBe('My turn now.')
-    expect(submitUnprompted).toHaveBeenCalledOnce()
+    expect(submitUnprompted).toHaveBeenCalledTimes(2)
   })
 
   it('holds the widget turn while the user speaks into the microphone, and starts it once they stop', async () => {
@@ -679,20 +674,14 @@ describe('widget spark reactions', () => {
 
   it('keeps the gate from raising the notify while the widget turn is on its way to the chat', async () => {
     const { situation, bridge } = startLeader()
-    // The synced call reaches the leader's chat a few gate ticks late: until then nothing reports a pending turn.
+    // The turn reaches the chat a few gate ticks late, and the gate must not raise its notify in the meantime.
     let land!: () => void
     submitUnprompted.mockImplementationOnce(async (payload) => {
       await new Promise<void>((resolve) => {
         land = resolve
       })
-      unpromptedPending = true
-      try {
-        await speakUnprompted(hooks, payload, 'Oh, a QA widget!')
-        return { status: 'spoken', text: 'Oh, a QA widget!' }
-      }
-      finally {
-        unpromptedPending = false
-      }
+      await speakUnprompted(hooks, payload, 'Oh, a QA widget!')
+      return { status: 'spoken', text: 'Oh, a QA widget!' }
     })
 
     // An immediate notify is urgent, so the gate would raise it at once, past every timing guard.
@@ -733,14 +722,8 @@ describe('widget spark reactions', () => {
   it('records no reaction when a gate-fired turn about a notify is declined', async () => {
     startLeader()
     submitUnprompted.mockImplementation(async (payload) => {
-      unpromptedPending = true
-      try {
-        await declineUnprompted(hooks, payload)
-        return { status: 'declined' }
-      }
-      finally {
-        unpromptedPending = false
-      }
+      await declineUnprompted(hooks, payload)
+      return { status: 'declined' }
     })
 
     await handleSparkNotify(characterNotify('QA video'))

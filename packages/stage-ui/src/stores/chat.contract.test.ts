@@ -3338,25 +3338,18 @@ describe('chat store contract', () => {
       expect(controlRecords).toEqual([{ eventId: expect.any(String), turn: { sessionId: 'session-1', turnId: 'reaction:touch-silent' }, topicKey: 'touch', atMs: expect.any(Number) }])
     })
 
-    it('starts no reaction while another unprompted turn is pending, and joins a repeated call for the same touch', async () => {
+    it('cancels a reaction turn under its reaction turn id', async () => {
       const signals: AbortSignal[] = []
       llmStreamMock.mockImplementationOnce(holdUntilAborted(signals))
       const chat = captureChatControls()
       const store = useChatStore()
 
-      const first = chat.submitReaction({ kind: 'poke-protest', topicText: 'poked you 3 times in a few seconds', eventId: 'touch-burst' })
-      const repeated = chat.submitReaction({ kind: 'poke-protest', topicText: 'poked you 3 times in a few seconds', eventId: 'touch-burst' })
-      const second = chat.submitReaction({ kind: 'pet-soft', topicText: 'petted your head', eventId: 'touch-pet' })
-      const unprompted = chat.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic' })
-
-      expect(await second).toEqual({ status: 'failed', error: 'Another unprompted turn is still pending' })
-      expect(await unprompted).toEqual({ status: 'failed', error: 'Another unprompted turn is still pending' })
+      const reaction = chat.submitReaction({ kind: 'poke-protest', topicText: 'poked you 3 times in a few seconds', eventId: 'touch-burst' })
       await vi.waitFor(() => expect(signals).toHaveLength(1))
       await store.cancelTurn({ sessionId: 'session-1', turnId: 'reaction:touch-burst' })
 
-      expect(await first).toEqual({ status: 'cancelled' })
-      expect(await repeated).toEqual({ status: 'cancelled' })
-      expect(llmStreamMock).toHaveBeenCalledTimes(1)
+      expect(await reaction).toEqual({ status: 'cancelled' })
+      expect(signals[0].aborted).toBe(true)
     })
 
     it('declines a ritual turn on SILENT and stores only the decline record', async () => {
@@ -3499,7 +3492,7 @@ describe('chat store contract', () => {
       expect(after?.pending).toBeNull()
       expect(after?.fires).toEqual([])
       expect(after?.unanswered).toBe(0)
-      // Nothing is pending in the chat store either: the next unprompted turn starts instead of failing as busy.
+      // Nothing is pending in the situation store either: the next widget line starts instead of being refused.
       llmStreamMock.mockImplementation(replyWith(['Again.']))
       expect(await situation.requestVoice({ turnId: 'spark:widget-2', topicKey: 'notify:widget:e-2', topicText: 'QA widget 2', supplement: null, timeoutMs: 30_000 })).toMatchObject({ status: 'spoken' })
     })
@@ -3584,26 +3577,6 @@ describe('chat store contract', () => {
         { role: 'user', content: 'hi there' },
         { role: 'assistant', content: 'Sure.' },
       ])
-    })
-
-    it('starts no second unprompted turn while one is pending, and joins a repeated call for the same turn', async () => {
-      const signals: AbortSignal[] = []
-      llmStreamMock.mockImplementationOnce(holdUntilAborted(signals))
-      const chat = captureChatControls()
-      const store = useChatStore()
-
-      const first = chat.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-4' })
-      const repeated = chat.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-4' })
-      const second = chat.submitUnprompted({ topicKey: 'other', topicText: 'Other topic' })
-
-      expect(await second).toEqual({ status: 'failed', error: 'Another unprompted turn is still pending' })
-      await vi.waitFor(() => expect(signals).toHaveLength(1))
-      await store.cancelTurn({ sessionId: 'session-1', turnId: 'unprompted-4' })
-
-      // The repeated call joined the pending turn: one provider request, one shared outcome.
-      expect(await first).toEqual({ status: 'cancelled' })
-      expect(await repeated).toEqual({ status: 'cancelled' })
-      expect(llmStreamMock).toHaveBeenCalledTimes(1)
     })
 
     it('cancels an undecided unprompted turn on voice input without storing an interruption', async () => {
