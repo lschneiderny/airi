@@ -107,26 +107,25 @@ export class AppSession {
     return { env: JSON.parse(output.trim().split('\n').at(-1) ?? '{}') as NodeJS.ProcessEnv, display: mcpDisplayName }
   }
 
+  private displayDown(display: string): void {
+    execFileSync('pnpm', ['--silent', '--dir', this.repoRoot, 'qa:display', 'down', '--name', display], { stdio: 'ignore', timeout: 60_000 })
+  }
+
   private async launch(options: StartOptions): Promise<Record<string, unknown>> {
     const { env: baseEnv, display } = this.displayEnv()
+    let parts: Pick<Live, 'run' | 'core' | 'server'> | undefined
     try {
       // On Linux the process table is read only inside a QA display session, so the check runs after the display
       // exists and with that session's environment.
       await refuseIfWorktreeBusy(this.repoRoot, () => listLiveProcesses(undefined, undefined, baseEnv))
-    }
-    catch (error) {
-      if (display)
-        execFileSync('pnpm', ['--silent', '--dir', this.repoRoot, 'qa:display', 'down', '--name', display], { stdio: 'ignore', timeout: 60_000 })
-      throw error
-    }
-    const script = options.script ? await loadScript({ script: options.script }, this.repoRoot) : new ReplayScript([], 'airi_send replies')
-    const run = createRun({ tool: 'mcp', label: 'session', repoRoot: this.repoRoot })
-    const profileDir = run.profileDir
-    mkdirSync(profileDir, { recursive: true })
-    const server = new ReplayServer({ script, log: run.path('requests.jsonl') })
-    const baseURL = await server.listen()
-    const core = AppSessionCore.create({ repoRoot: this.repoRoot, profileDir, processEnv: baseEnv })
-    try {
+      const script = options.script ? await loadScript({ script: options.script }, this.repoRoot) : new ReplayScript([], 'airi_send replies')
+      const run = createRun({ tool: 'mcp', label: 'session', repoRoot: this.repoRoot })
+      const profileDir = run.profileDir
+      mkdirSync(profileDir, { recursive: true })
+      const server = new ReplayServer({ script, log: run.path('requests.jsonl') })
+      const baseURL = await server.listen()
+      const core = AppSessionCore.create({ repoRoot: this.repoRoot, profileDir, processEnv: baseEnv })
+      parts = { run, core, server }
       const { app, stage, bridge } = await core.start({
         stageHost: options.stageHost ?? 'window',
         launch: { logFile: run.path('app.log'), baseEnv },
@@ -147,10 +146,11 @@ export class AppSession {
       return { runDir: run.dir, display: display ?? process.env.AIRI_QA_DISPLAY ?? null, windows: core.collector?.targets ?? [], imported, replay: { source: script.source, entries: script.entries.length } }
     }
     catch (error) {
-      if (!this.live) {
-        // A partial start still owns processes and the display; release them before reporting the error.
-        await this.teardown({ run, core, server, display }).catch(() => {})
-      }
+      // A partial start still owns processes and the display; release them before reporting the error.
+      if (!this.live && parts)
+        await this.teardown({ ...parts, display }).catch(() => {})
+      else if (!this.live && display)
+        this.displayDown(display)
       throw error
     }
   }
@@ -282,7 +282,7 @@ export class AppSession {
     finally {
       await parts.server.close().catch(() => {})
       if (parts.display)
-        execFileSync('pnpm', ['--silent', '--dir', this.repoRoot, 'qa:display', 'down', '--name', parts.display], { stdio: 'ignore', timeout: 60_000 })
+        this.displayDown(parts.display)
     }
     for (const name of ['app.log', 'requests.jsonl']) {
       if (existsSync(run.path(name)))
