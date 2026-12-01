@@ -799,6 +799,11 @@ export class NaturalIdleActivities {
       case 'heel-rock':
         clip.end = at + between(1.5, 2.5)
         clip.count = random() < 0.5 ? 2 : 3
+        // Variant 1 bounces on the heels: twice the raises, quicker and smaller (the idle variance plan's family D). It
+        // lasts long enough for each to take 0.3 s, the shortest raise the body plays.
+        clip.variant = random() < 0.5 ? 0 : 1
+        if (clip.variant === 1)
+          clip.end = Math.max(clip.end, at + 0.6 * clip.count)
         break
       case 'arm-swing':
         clip.end = at + between(2, 4)

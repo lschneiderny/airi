@@ -172,6 +172,20 @@ describe('idle activity layer', () => {
     expect(variants.size).toBe(idleScriptPhaseCounts(kind).length)
   })
 
+  it('draws a heel rock as a rock or a bounce on the heels, a bounce long enough for 0.3 s a raise', () => {
+    const variants = new Set<number>()
+    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      const { idle, run } = layer(7, { ...neutralDrive, body: true, valence: 0.5 })
+      idle.order(act('heel-rock', { seed }))
+      run(0.1)
+      const record = idle.record!
+      variants.add(record.variant)
+      if (record.variant === 1)
+        expect(record.end - record.start, `seed ${seed}`).toBeGreaterThanOrEqual(0.6 * record.count - 1e-9)
+    }
+    expect([...variants].sort()).toEqual([0, 1])
+  })
+
   it('aims a scripted look toward the drawn side: her right shoulder is the viewer\'s left', () => {
     for (const seed of [1, 2, 3, 4]) {
       const { idle, run } = layer(7, { ...neutralDrive, body: true })

@@ -65,6 +65,8 @@ function trapezoid(age: number, attack: number, hold: number, release: number): 
 }
 
 const raisedCosine = (u: number) => u <= 0 || u >= 1 ? 0 : 0.5 - 0.5 * Math.cos(2 * Math.PI * u)
+/** The shortest bounce on the heels, seconds: 0.6 of a 14 deg raise this fast peaks at 0.13 deg/tick² in the feet. */
+const BOUNCE_PERIOD = 0.3
 
 /**
  * Architecture 4e act 3's re-plant: the free foot lifts once it carries 5 % of her weight (support 0.9) and sets down
@@ -716,10 +718,16 @@ export function createActLayer(): PerformanceLayer {
       }
       case 'heel-rock': {
         // 4e act 11: two or three raises, pelvis up 0.012 L, both feet toe-down 14 deg about the ball (5.1; the foot
-        // stage turns them about it), 0.45 s up and down each, clavicles +2 at each top.
-        const period = Math.min(0.9, D / a.record.count)
-        const index = Math.min(a.record.count - 1, Math.floor(age / period))
-        const bump = raisedCosine((age - index * period) / period)
+        // stage turns them about it), 0.45 s up and down each, clavicles +2 at each top. Variant 1 bounces on the heels
+        // (the idle variance plan's family D): twice as many raises, each 0.3 to 0.45 s and 0.6 of the size, as many as
+        // fit the behaviour. The tolerance keeps a length Natural sized to fit them, measured end minus start, from losing
+        // one to rounding.
+        const bounce = a.record.variant === 1
+        const raises = bounce ? Math.min(2 * a.record.count, Math.max(1, Math.floor(D / BOUNCE_PERIOD + 1e-6))) : a.record.count
+        const period = bounce ? Math.min(0.45, D / raises) : Math.min(0.9, D / raises)
+        const size = bounce ? 0.6 : 1
+        const index = Math.min(raises - 1, Math.floor(age / period))
+        const bump = size * raisedCosine((age - index * period) / period)
         channels[c('pelvisY')] += w * 0.012 * bump
         add('leftFootPitch', -14 * bump)
         add('rightFootPitch', -14 * bump)

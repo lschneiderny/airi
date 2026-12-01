@@ -49,7 +49,9 @@ deterministic motion algorithms for reusable character motion drivers.
   the legs while it goes forward; a rig that cannot reach the anchor rocks with
   hanging hands. A heel raise (4e act 11) lifts the pelvis 0.012 L and turns
   both feet toe-down 14 degrees through their `FootPitch` channels, which the
-  host's foot stage turns about each ball, two or three times. A hair tuck
+  host's foot stage turns about each ball, two or three times; its variant 1
+  bounces on the heels, twice as many raises at 0.6 of the size, each 0.3 to
+  0.45 s. A hair tuck
   (4e act 8) asks the gesture layer for `hair-touch` from 0.1 s, the combing
   fingertips at the side of the head at the tragion, the palm toward the head
   where the wrist allows it, then for `hair-sweep` from

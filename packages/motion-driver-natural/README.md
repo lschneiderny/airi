@@ -298,7 +298,8 @@ const { seq, behaviour } = motion.idleState
   perform in the drive's `unreachable` (the MMD scene: the clasp on a rig whose
   arms cannot reach that anchor, the hair tuck on a rig without the tuck), and
   those weigh 0. `heel-rock` takes 4e's weight: 0 unless valence is
-  above 0.3, then 0.8; the MMD body rises onto the balls of its feet.
+  above 0.3, then 0.8; the MMD body rises onto the balls of its feet, or, as
+  variant 1, bounces on its heels.
   `hair-touch` takes 4e's weight 0.5 (refractory 300 s): the MMD body tucks
   its hair on a rig whose arms reach the tuck clear of the head (the MMD scene
   lists it in `unreachable` elsewhere). `hand-inspect` (4e act 5, refractory
