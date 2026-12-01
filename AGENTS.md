@@ -33,7 +33,7 @@ Agent guidance holds only what an agent cannot learn from the code, `package.jso
 - Reuse existing animations in `apps/stage-tamagotchi/src/renderer/styles` before adding new ones.
 - Group UnoCSS classes only in the markup you change. Do not reformat a component's other classes; this overrides the `enforce-rules-for-unocss` skill.
 - Before changing host capabilities, read the [host capability contract ADR](docs/ai/adr/2026-11-08-host-capability-contract.md).
-- The Electron desktop stage host is gated by the off-by-default Experimental 3D stage setting. `AIRI_STAGE_HOST=window|desktop` overrides the setting in development builds only, for QA.
+- The Electron desktop stage host is gated by the off-by-default Desktop stage setting and shows Live2D and MMD models. `AIRI_STAGE_HOST=window|desktop` overrides the setting in development builds only, for QA.
 - The server channel (`packages/server-runtime`, `packages/server-sdk`, `packages/server-shared`) is separate from hosted `server/packages`.
 - For 3D character motion work, track milestones in `docs/ai/context/3d-character-roadmap.md`.
 - For character mind work (autonomy, body ownership, prompt, and state refactors), read the [character mind ADR](docs/ai/adr/2026-11-17-character-mind-direction.md) and track slices in `docs/ai/context/character-mind-roadmap.md`.
