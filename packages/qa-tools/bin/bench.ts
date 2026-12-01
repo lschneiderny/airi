@@ -5,7 +5,7 @@ import process from 'node:process'
 
 import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
 import { errorMessageFrom } from '@moeru/std'
 
@@ -19,7 +19,7 @@ import { modelFingerprint } from '../src/bench/summarize'
 import { loadQaEnv } from '../src/env/load'
 import { formatRunTimestamp } from '../src/evidence/run'
 import { assertQaStoreReachable } from '../src/evidence/store'
-import { refuseIfWorktreeBusy } from '../src/session/app-session'
+import { refuseIfWorktreeBusy, WorktreeBusyError } from '../src/session/app-session'
 import { resolveLive2DRig, RigSetupError } from '../src/t3/import-rig'
 
 /** The running checkout: its harness and summarizer measure the checkout `--repo-root` names, or this one. */
@@ -75,6 +75,10 @@ async function main(): Promise<number> {
   catch (error) {
     throw new BenchSetupError(errorMessageFrom(error) ?? 'the QA store does not answer')
   }
+  // Each launch creates its run directory; one left by an earlier bench would mix that bench's perf records into this one.
+  const taken = launches.map(launch => join(out, `${launch.scenario.id}-${launch.run}`)).find(dir => existsSync(dir))
+  if (taken !== undefined)
+    throw new BenchSetupError(`${taken} already exists; pass a new --out`)
   const historyPath = benchHistoryPath({ platform: process.platform, env: process.env, homedir: homedir() })
   process.stderr.write(`qa:bench: ${launches.length} launches (${command.scenarios.map(scenario => scenario.id).join(', ')} x ${command.runs}), about ${Math.ceil(estimateSeconds(launches) / 60)} min plus waits for a calm host; runs in ${out}, history in ${historyPath}\n`)
 
@@ -107,12 +111,12 @@ async function main(): Promise<number> {
   }
 }
 
-// Exit codes: 0 every run is valid, 1 a run broke or is invalid, 2 invalid arguments or refused setup (before any
-// launch), 3 a busy host or a hung mount, 4 --not-after was reached before a launch, 130 interrupted.
+// Exit codes: 0 every run is valid, 1 a run broke or is invalid, 2 invalid arguments, refused setup, or a busy
+// worktree, 3 a busy host or a hung mount, 4 --not-after was reached before a launch, 130 interrupted.
 main().then((code) => {
   process.exitCode = code
 }, (error) => {
   const usage = error instanceof BenchUsageError
   process.stderr.write(`qa:bench: ${errorMessageFrom(error) ?? 'failed'}${usage ? `\n${BENCH_USAGE}` : ''}\n`)
-  process.exitCode = usage || error instanceof BenchSetupError ? 2 : 1
+  process.exitCode = usage || error instanceof BenchSetupError || error instanceof WorktreeBusyError ? 2 : 1
 })
