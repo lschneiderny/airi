@@ -40,11 +40,11 @@ function displayCalls(): string[] {
 }
 
 describe('appSession start on Linux', () => {
-  it('takes its display session down when the replay script cannot be read', async () => {
+  it('takes no display session when the replay script cannot be read', async () => {
     const session = new AppSession(repoRoot)
 
     await expect(session.start({ script: join(repoRoot, 'missing.json') })).rejects.toThrow('ENOENT')
-    expect(displayCalls()).toEqual(['run', 'down'])
+    expect(displayCalls()).toEqual([])
     expect(session.running).toBe(false)
   })
 
