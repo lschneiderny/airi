@@ -16,6 +16,8 @@ import { bodyReach } from './reach'
 import { BodySkeleton } from './skeleton'
 import { NEUTRAL_K, PerformanceStack } from './stack'
 
+export type { ActPhase, ActPose, ActScript } from './act-scripts'
+export { ACT_SCRIPTS } from './act-scripts'
 export type { ArmAngles, ArmKey, ArmKeyRig } from './arm-key'
 export { solveArmKey } from './arm-key'
 export type { ArmRestPose } from './arms'

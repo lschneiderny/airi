@@ -7,14 +7,16 @@ import type { RandomStream } from './random'
 
 import { beatAt } from './beat-clock'
 import { clamp01, dormantIdleView, finite, IDLE_WAKE_SECONDS, sameIdleDrive } from './idle-schedule'
+import { IDLE_SCRIPTED_KINDS, isIdleScriptedKind, resolveIdleScript } from './idle-scripts'
 import { minJerk } from './processes'
 import { createRandomStream } from './random'
 
 /**
- * Acts only a whole body can show (architecture 4e acts 1, 2, 3, 6, 7, 8 and 11). They have no face or head shape here;
- * a host that performs a body plays them, and they are drawn only when its drive sets `body`.
+ * Acts only a whole body can show (architecture 4e acts 1, 2, 3, 5, 6, 7, 8 and 11, then the scripted kinds of
+ * `idle-scripts.ts`). They have no face or head shape here; a host that performs a body plays them, and they are drawn
+ * only when its drive sets `body`.
  */
-export const IDLE_BODY_KINDS = ['sigh', 'shoulder-roll', 'shift-stance', 'clasp-hands', 'hair-touch', 'heel-rock', 'arm-swing', 'hand-inspect'] as const
+export const IDLE_BODY_KINDS = ['sigh', 'shoulder-roll', 'shift-stance', 'clasp-hands', 'hair-touch', 'heel-rock', 'arm-swing', 'hand-inspect', ...IDLE_SCRIPTED_KINDS] as const
 export type IdleBodyKind = typeof IDLE_BODY_KINDS[number]
 
 export function isIdleBodyKind(kind: IdleBehaviourKind): kind is IdleBodyKind {
@@ -99,6 +101,8 @@ export interface IdleBehaviourRecord {
   /** Look-around head keys, or nod-off droops as `t` (start) and `x` (sink seconds). */
   readonly keys: readonly { readonly t: number, readonly x: number, readonly y: number }[]
   readonly glances: readonly { readonly at: number, readonly x: number, readonly y: number, readonly hold: number }[]
+  /** A scripted kind's phase lengths, seconds, in order (`idle-scripts.ts`); they add up to `end - start`. Empty for the rest. */
+  readonly phases: readonly number[]
 }
 
 /** The per-step facts the controller already knows; this layer reads no other state. */
@@ -181,6 +185,7 @@ interface Clip {
   glances: Glance[]
   count: number
   variant: 0 | 1
+  phases: number[]
   /** A sway bound to the beat clock at its start; null for every other clip and for a sway that started unbound. */
   groove: Groove | null
 }
@@ -667,7 +672,16 @@ export class NaturalIdleActivities {
     const between = (min: number, max: number) => min + (max - min) * random()
     const drawnSide: -1 | 1 = random() < 0.5 ? -1 : 1
     const inwardSide: -1 | 1 = Math.abs(input.placement) > 0.1 ? (input.placement > 0 ? 1 : -1) : drawnSide
-    const clip: Clip = { seq: this.seq + 1, kind, start: at, end: at, releasedAt: null, releaseSeconds: 0, side: drawnSide, requested: false, period: 2, tone: 0, keys: [], glances: [], count: 1, variant: 0, groove: null }
+    const clip: Clip = { seq: this.seq + 1, kind, start: at, end: at, releasedAt: null, releaseSeconds: 0, side: drawnSide, requested: false, period: 2, tone: 0, keys: [], glances: [], count: 1, variant: 0, phases: [], groove: null }
+    if (isIdleScriptedKind(kind)) {
+      // Natural resolves the whole timing record once; the host plays the same phases from the same start.
+      const script = resolveIdleScript(kind, drawnSide, random)
+      clip.variant = script.variant
+      clip.phases = [...script.phases]
+      clip.end = at + clip.phases.reduce((sum, seconds) => sum + seconds, 0)
+      for (const glance of script.glances)
+        clip.glances.push({ at: at + glance.at, point: glance.point, hold: glance.hold })
+    }
     switch (kind) {
       case 'stretch':
         clip.end = at + 5.2
@@ -817,6 +831,7 @@ export class NaturalIdleActivities {
       variant: clip.variant,
       keys: clip.keys.map(key => ({ ...key })),
       glances: clip.glances.map(glance => ({ at: glance.at - at, x: glance.point.x, y: glance.point.y, hold: glance.hold })),
+      phases: [...clip.phases],
     }
     this.clips.push(clip)
     this.reports.push({ kind: 'started', intentId, seq: clip.seq, act: kind })

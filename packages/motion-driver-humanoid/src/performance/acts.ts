@@ -1,16 +1,16 @@
 import type { BodyChannel, BodySide } from './channels'
-import type { BodyArmForm, BodyFootStep, BodyGazeGoal, BodyGestureHand, BodyIdleAct, BodyIdleKind } from './contracts'
+import type { BodyArmForm, BodyFootStep, BodyGazeGoal, BodyGestureHand, BodyIdleAct, BodyIdleKind, BodyScriptedKind } from './contracts'
 import type { LayerOutput, PerformanceContext, PerformanceLayer, PerformancePlan } from './stack'
 
 import { minJerk } from '../dynamics'
 import { deriveSeed } from '../noise'
 import { createRandomStream } from '../random'
+import { ACT_SCRIPTS, isScriptedKind, ROLL_SHARES, scriptPose } from './act-scripts'
 import { armResponse } from './arms'
 import { ARM_START, BODY_CHANNELS, BODY_TICK, CHANNEL_GROUPS, channelIndex, DEG, freeShare, SIDES } from './channels'
 import { path } from './cues'
 import { followerInverse } from './gesture-arms'
 import { writeHandShape } from './hand-shapes'
-import { TRUNK_COUNTER_ROLL } from './posture'
 import { TUCK_TILT } from './reach'
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
@@ -27,8 +27,6 @@ const NATURAL = { head: 30, body: 10 } as const
 const EXIT = 0.35
 /** Natural's look-around glances reach 0.7 aside and 0.22 up (`idle-activities.ts`); architecture 4e act 4 looks 35 deg aside and 20 deg up. */
 const LOOK = { yaw: 35 * DEG / 0.7, pitch: 20 * DEG / 0.22 } as const
-/** The posture's weight-chain roll per unit of support (`TRUNK_COUNTER_ROLL`), as shares of a trunk roll. */
-const ROLL_SHARES = TRUNK_COUNTER_ROLL.map(degrees => degrees / TRUNK_COUNTER_ROLL.reduce((sum, value) => sum + value, 0))
 /** Architecture 4b nod: head 0.7 and neck 0.3 of the pitch, torso mid 0.12 of it. */
 const NOD = { head: 0.7, neck: 0.3, mid: 0.12 } as const
 /** Architecture 4f standing doze, as a nod-off and waking reach it: the head to +18 deg, the torso lower to +3, a 3 deg overshoot up. */
@@ -37,9 +35,10 @@ const DOZE = { head: 18, lower: 3, overshoot: 3 } as const
 const WAKE = { overshoot: 0.15, clavicle: 4, clavicleSeconds: 0.4 } as const
 /**
  * The shortest fade, seconds, of a behaviour let go early, when its form needs longer than Natural's release: a
- * stretch's arms take the stretch's own fall and settle (1.6 s), and waking holds until the shoulders' rise has settled.
+ * stretch's arms take the stretch's own fall and settle (1.6 s), a side bend's raised arm about its own return (1.2 s),
+ * and waking holds until the shoulders' rise has settled.
  */
-const OWN_RELEASE: Partial<Record<BodyIdleKind, number>> = { stretch: 1.6, sleep: WAKE.clavicleSeconds + 0.3 }
+const OWN_RELEASE: Partial<Record<BodyIdleKind, number>> = { 'stretch': 1.6, 'sleep': WAKE.clavicleSeconds + 0.3, 'side-bend': 1.2 }
 
 /**
  * The phase a bound sway plays at `time`: Natural's while it comes, else the latest one carried on at its rate, so the
@@ -309,6 +308,8 @@ export function createActLayer(): PerformanceLayer {
   /** Deep breaths started: a sigh (4e act 1) and a yawn's long inspiration (Provine 1986) take 4c's sigh inhale. */
   let deepBreaths = 0
   let tick = -1
+  /** A scripted act's pose a tick before, at and a tick after now (`scriptPose`), degrees by channel. */
+  const scripted = [new Float64Array(BODY_CHANNELS.length), new Float64Array(BODY_CHANNELS.length), new Float64Array(BODY_CHANNELS.length)] as const
 
   function update(context: PerformanceContext): void {
     if (context.tick === tick)
@@ -324,7 +325,8 @@ export function createActLayer(): PerformanceLayer {
         deepBreaths++
       act = {
         record,
-        start: time,
+        // A scripted act plays on Natural's timing record from Natural's start, at most a tick or two before this one.
+        start: isScriptedKind(record.kind) ? Math.min(time, record.start) : time,
         releaseAt: null,
         releaseSeconds: 0,
         gaze: { yaw: input.gaze.yaw, pitch: input.gaze.pitch, kind: input.gaze.kind },
@@ -731,6 +733,40 @@ export function createActLayer(): PerformanceLayer {
           const start = ARM_START[side]
           for (let j = 9; j < 26; j++)
             channels[start + j] += w * flick * (flicks[j] - context.rest[start + j])
+        }
+        break
+      }
+      default: {
+        const kind: BodyScriptedKind = a.record.kind
+        // Idle variance plan 3.1: one interpreter plays every scripted act's phase table (`act-scripts.ts`).
+        const script = ACT_SCRIPTS[kind][a.record.variant] ?? ACT_SCRIPTS[kind][0]
+        const [before, now, after] = scripted
+        scriptPose(script, a.record.phases, s, age - BODY_TICK, before)
+        scriptPose(script, a.record.phases, s, age, now)
+        scriptPose(script, a.record.phases, s, age + BODY_TICK, after)
+        // The release fades the pose itself, so the arms' feed-forward below sees the course they actually take.
+        const kept = (at: number) => a.releaseAt === null || at < a.releaseAt ? 1 : 1 - minJerk((at - a.releaseAt) / a.releaseSeconds)
+        const [kBefore, kNow, kAfter] = [kept(time - BODY_TICK), kept(time), kept(time + BODY_TICK)]
+        const tension = Math.max(0, Math.min(1, context.tension))
+        for (let i = 0; i < BODY_CHANNELS.length; i++)
+          channels[i] += (1 - walking) * kNow * now[i] * DEG
+        for (const side of SIDES) {
+          // Under an additive layer the arm's followers are relaxed (3a); the arm gets its offsets through their inverse,
+          // as the stretch's arms do, so it keeps to its course. The clavicles have no follower.
+          for (let j = 2; j < 9; j++) {
+            const i = ARM_START[side] + j
+            const [lead, curvature] = followerInverse(j, tension, 0)
+            const [x0, x1, x2] = [kBefore * before[i], kNow * now[i], kAfter * after[i]]
+            channels[i] += (1 - walking) * (lead * (x2 - x0) / (2 * BODY_TICK) + curvature * (x2 - 2 * x1 + x0) / BODY_TICK ** 2) * DEG
+          }
+        }
+        // Natural's glances aim the eyes as the look-around's do, the latest one started for as long as Natural's `idle-act`
+        // claim holds (the arbiter's saccade carries it a little past the phase); a glance that outranks them keeps the
+        // eyes, and the act plays on without the look.
+        if (!released && walking === 0 && input.gaze.idleAct) {
+          const glance = a.record.glances.findLast(glance => age >= glance.at)
+          if (glance)
+            plan.gaze = { yaw: a.viewerYaw + LOOK.yaw * glance.x, pitch: a.gaze.pitch - LOOK.pitch * glance.y, kind: 'sustained' }
         }
         break
       }

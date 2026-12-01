@@ -62,7 +62,18 @@ deterministic motion algorithms for reusable character motion drivers.
   (`input.gaze.idleAct`), the act aims the gaze at the key's wrist from the
   eyes (`traits.eyes`, the bind midpoint of the eye bones; the head bone on a
   rig without them), because the key is only half an arm length away; a higher
-  glance takes the claim and the hand stays up unseen. A
+  glance takes the claim and the hand stays up unseen. The scripted kinds
+  (`BodyScriptedKind`) have no `case` of their own: one interpreter plays their
+  phase tables (`ACT_SCRIPTS` in `act-scripts.ts`, idle variance plan 3.1).
+  Each phase moves to a pose (trunk, head and each arm, degrees from rest,
+  mirrored by the act's side) on a minimum-jerk path from the last, with an
+  optional wave on top eased in and out over the phase; Natural times the
+  phases (`BodyIdleAct.phases`), and the act plays from Natural's start
+  (`BodyIdleAct.start`), so it ends when Natural ends it. Arm offsets go through
+  the relaxed followers' inverse, as the stretch's do, on the pose as the
+  release fades it. Natural's glances aim the gaze as the look-around's do,
+  only while its `idle-act` claim holds. Every table ends at rest, and the
+  host's test checks that each kind has as many phases as Natural times. A
   stretch's elbows fold to bring each hand along the straight line from where
   it hangs to where it reaches (Morasso 1981), the far arm 120 ms behind, fed
   through the relaxed arm followers' inverse (`followerInverse` with `used` 0);

@@ -1,0 +1,174 @@
+import type { BodySide } from './channels'
+import type { BodyScriptedKind } from './contracts'
+
+import { minJerk } from '../dynamics'
+import { ARM_START, channelIndex } from './channels'
+import { TRUNK_COUNTER_ROLL } from './posture'
+
+/** An arm's offsets from its rest, degrees, by channel of the side's arm block. */
+type ArmOffsets = Partial<Record<'clavElev' | 'clavProt' | 'flex' | 'abduct' | 'twist' | 'elbow' | 'pron' | 'wflex' | 'wdev', number>>
+
+/**
+ * A pose of an act, degrees, relative to her rest and mirrored by the act's side: `roll` and `yaw` turn toward the
+ * side (a side of +1, her right, rolls the top of the trunk or head toward her right and turns her face to her right),
+ * pitch is forward or down. `lead` is the arm on the act's side, `other` the arm across from it.
+ */
+export interface ActPose {
+  readonly trunk?: { readonly lowerPitch?: number, readonly midPitch?: number, readonly upperPitch?: number, readonly roll?: number, readonly yaw?: number }
+  readonly head?: { readonly yaw?: number, readonly pitch?: number, readonly roll?: number }
+  readonly lead?: ArmOffsets
+  readonly other?: ArmOffsets
+}
+
+/**
+ * One phase of an act: the pose it moves to over its length on a minimum-jerk path from the previous phase's pose (the
+ * first starts from rest), and a `wave` on top: `sine` times sin(2 pi hz t) plus `cosine` times cos(2 pi hz t), t from
+ * the phase's start, eased in and out by sin^2 over the phase, so it starts and ends at zero with zero slope.
+ */
+export interface ActPhase {
+  readonly to: ActPose
+  readonly wave?: { readonly hz: number, readonly sine: ActPose, readonly cosine?: ActPose }
+}
+
+/** An act as a table of phases (architecture 4e; idle variance plan 3.1). Natural times them (`idle-scripts.ts`). */
+export interface ActScript {
+  readonly phases: readonly ActPhase[]
+}
+
+const REST: ActPose = {}
+
+/**
+ * Catalogue C's side bend, the stretch's one-armed form: the arm on her side goes up over her head, the trunk bends
+ * away from it and the head follows. The arm goes up and out, 100 deg of flexion at 55 of abduction, with the elbow
+ * soft: raised in front at the stretch's 20 deg of abduction, or at 45 on Chisa's left arm over Natural's shortest
+ * return (1 s), the clearance corrector held it in on the way down and its speed stepped. The trunk bends 10 deg, a
+ * third of a standing side bend's range.
+ */
+const SIDE_BEND: ActPose = { trunk: { roll: -10, midPitch: -1 }, head: { roll: -4 }, lead: { clavElev: 8, flex: 100, abduct: 55, elbow: 25 }, other: { abduct: 4 } }
+/** Catalogue C's neck stretch: an ear toward the shoulder, the far shoulder down a little. */
+const NECK_TILT: ActPose = { head: { roll: 18, pitch: 3 }, other: { clavElev: -3 } }
+const NECK_DOWN: ActPose = { head: { pitch: 16 } }
+const NECK_TILT_OTHER: ActPose = { head: { roll: -18, pitch: 3 }, lead: { clavElev: -3 } }
+/**
+ * Catalogue C: the forearms come up a little so the hands hang free, then shake or circle at the wrist (1.2 Hz). The
+ * shake is 3 Hz, spread over the wrist, the forearm's turn and the elbow: a shake of 4 to 6 Hz would change a joint's
+ * speed faster than the act layer's smoothness bound (0.25 deg per tick per tick) at any size a viewer sees. The
+ * relaxed wrist passes about a third of its 3 Hz input on the Chisa test rig (its followers' cascade lag is not in the
+ * feed-forward), so the shake asks 20 deg of the wrist for about 7.
+ */
+const HANDS_FREE: ActPose = { lead: { elbow: 25, flex: 8 }, other: { elbow: 25, flex: 8 } }
+const HANDS_FRONT: ActPose = { lead: { elbow: 50, flex: 18 }, other: { elbow: 50, flex: 18 } }
+/** Catalogue F: looking up, the chest opens a little; looking over a shoulder, the trunk turns with the head. */
+const LOOK_UP: ActPose = { trunk: { upperPitch: -4, midPitch: -2 }, lead: { clavElev: 2 }, other: { clavElev: 2 } }
+const OUTFIT: ActPose = { trunk: { upperPitch: 4, midPitch: 2 }, head: { pitch: 6 }, lead: { abduct: 8 }, other: { abduct: 8 } }
+const OUTFIT_TURN: ActPose = { trunk: { upperPitch: 4, midPitch: 2, yaw: 10 }, head: { pitch: 6 }, lead: { abduct: 8 }, other: { abduct: 8 } }
+const OUTFIT_BACK: ActPose = { trunk: { upperPitch: 4, midPitch: 2, yaw: -8 }, head: { pitch: 6 }, lead: { abduct: 8 }, other: { abduct: 8 } }
+const OVER_SHOULDER: ActPose = { trunk: { yaw: 18, upperPitch: -1 } }
+
+/**
+ * Each scripted kind's phases, one table per variant, as many phases as Natural's table of the same kind and variant
+ * (the host's test holds them together). Every table ends at rest. The sizes are the layer's; a viewer reads them
+ * from the front at full-body scale.
+ */
+export const ACT_SCRIPTS: Record<BodyScriptedKind, readonly ActScript[]> = {
+  'side-bend': [{ phases: [{ to: SIDE_BEND }, { to: SIDE_BEND }, { to: REST }] }],
+  'neck-stretch': [
+    { phases: [{ to: NECK_TILT }, { to: NECK_TILT }, { to: REST }] },
+    { phases: [{ to: NECK_TILT }, { to: NECK_DOWN }, { to: NECK_TILT_OTHER }, { to: NECK_TILT_OTHER }, { to: REST }] },
+  ],
+  'shake-out': [
+    { phases: [{ to: HANDS_FREE }, { to: HANDS_FREE, wave: { hz: 3, sine: { lead: { wflex: 20, pron: 8, elbow: 3 }, other: { wflex: -20, pron: -8, elbow: -3 } } } }, { to: REST }] },
+    { phases: [{ to: HANDS_FRONT }, { to: HANDS_FRONT, wave: { hz: 1.2, sine: { lead: { wflex: 20 }, other: { wflex: 20 } }, cosine: { lead: { wdev: 12 }, other: { wdev: -12 } } } }, { to: REST }] },
+  ],
+  'look-up': [{ phases: [{ to: LOOK_UP }, { to: LOOK_UP }, { to: REST }] }],
+  'outfit-look': [{ phases: [{ to: OUTFIT }, { to: OUTFIT_TURN }, { to: OUTFIT_BACK }, { to: REST }] }],
+  'shoulder-look': [{ phases: [{ to: OVER_SHOULDER }, { to: OVER_SHOULDER }, { to: REST }] }],
+  // The eyes follow the path (Natural's glances); the head tips a little as it tracks.
+  'fly-follow': [{ phases: [{ to: { head: { roll: 3 } } }, { to: { head: { roll: -2 } } }, { to: { head: { roll: 3 } } }, { to: { head: { roll: -2 } } }, { to: REST }] }],
+  // Catalogue H: the head shakes side to side (3 Hz, 13 deg), then lifts with the shoulders, awake.
+  'head-shake': [{ phases: [{ to: REST, wave: { hz: 3, sine: { head: { yaw: 13 } } } }, { to: { head: { pitch: -6 }, lead: { clavElev: 3 }, other: { clavElev: 3 } } }, { to: REST }] }],
+}
+
+export function isScriptedKind(kind: string): kind is BodyScriptedKind {
+  return kind in ACT_SCRIPTS
+}
+
+const c = channelIndex
+/** The posture's weight-chain roll per unit of support (`TRUNK_COUNTER_ROLL`), as shares of a trunk roll. */
+export const ROLL_SHARES = TRUNK_COUNTER_ROLL.map(degrees => degrees / TRUNK_COUNTER_ROLL.reduce((sum, value) => sum + value, 0))
+/** A trunk turn spread up the spine, more at the chest (architecture 4b's yaw shares). */
+const YAW_SHARES = [0.25, 0.35, 0.4] as const
+/** The neck's share of a head pose, as the posture generator splits it. */
+const NECK = 0.35
+const ARM_CHANNELS = ['clavElev', 'clavProt', 'flex', 'abduct', 'twist', 'elbow', 'pron', 'wflex', 'wdev'] as const
+
+/** Adds `k` times `pose`, mirrored by `side` (+1 her right), to `out`, degrees by body channel. */
+function addPose(out: Float64Array, pose: ActPose, side: -1 | 1, k: number): void {
+  if (k === 0)
+    return
+  const { trunk, head, lead, other } = pose
+  if (trunk) {
+    out[c('lowerPitch')] += k * (trunk.lowerPitch ?? 0)
+    out[c('midPitch')] += k * (trunk.midPitch ?? 0)
+    out[c('upperPitch')] += k * (trunk.upperPitch ?? 0)
+    // Positive roll tilts the top toward her right, positive yaw turns her face toward her left.
+    const roll = side * (trunk.roll ?? 0)
+    const yaw = -side * (trunk.yaw ?? 0)
+    out[c('lowerRoll')] += k * ROLL_SHARES[0] * roll
+    out[c('midRoll')] += k * ROLL_SHARES[1] * roll
+    out[c('upperRoll')] += k * ROLL_SHARES[2] * roll
+    out[c('lowerYaw')] += k * YAW_SHARES[0] * yaw
+    out[c('midYaw')] += k * YAW_SHARES[1] * yaw
+    out[c('upperYaw')] += k * YAW_SHARES[2] * yaw
+  }
+  if (head) {
+    const yaw = -side * (head.yaw ?? 0)
+    const pitch = head.pitch ?? 0
+    const roll = side * (head.roll ?? 0)
+    out[c('neckYaw')] += k * NECK * yaw
+    out[c('neckPitch')] += k * NECK * pitch
+    out[c('neckRoll')] += k * NECK * roll
+    out[c('headYaw')] += k * (1 - NECK) * yaw
+    out[c('headPitch')] += k * (1 - NECK) * pitch
+    out[c('headRoll')] += k * (1 - NECK) * roll
+  }
+  const leadSide: BodySide = side < 0 ? 'left' : 'right'
+  for (const [arm, offsets] of [[leadSide, lead], [leadSide === 'left' ? 'right' : 'left', other]] as const) {
+    if (!offsets)
+      continue
+    for (let j = 0; j < ARM_CHANNELS.length; j++)
+      out[ARM_START[arm] + j] += k * (offsets[ARM_CHANNELS[j]] ?? 0)
+  }
+}
+
+/**
+ * Writes the pose of `script`, timed by Natural's `phases`, at `age` seconds after the act's start into `out` (cleared
+ * first), degrees by body channel. Before the start and after the last phase it is rest.
+ */
+export function scriptPose(script: ActScript, phases: readonly number[], side: -1 | 1, age: number, out: Float64Array): void {
+  out.fill(0)
+  let from = 0
+  for (let i = 0; i < script.phases.length; i++) {
+    const seconds = phases[i] ?? 0
+    if (age >= from + seconds) {
+      from += seconds
+      continue
+    }
+    if (age < from)
+      return
+    const phase = script.phases[i]
+    const local = age - from
+    const u = local / seconds
+    const blend = minJerk(u)
+    addPose(out, i === 0 ? REST : script.phases[i - 1].to, side, 1 - blend)
+    addPose(out, phase.to, side, blend)
+    if (phase.wave) {
+      const envelope = Math.sin(Math.PI * u) ** 2
+      const angle = 2 * Math.PI * phase.wave.hz * local
+      addPose(out, phase.wave.sine, side, envelope * Math.sin(angle))
+      if (phase.wave.cosine)
+        addPose(out, phase.wave.cosine, side, envelope * Math.cos(angle))
+    }
+    return
+  }
+}

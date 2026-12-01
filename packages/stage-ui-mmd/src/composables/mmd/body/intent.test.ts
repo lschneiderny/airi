@@ -1,5 +1,7 @@
 import type { BodyGazeGoal } from '@proj-airi/motion-driver-humanoid/performance'
 
+import { ACT_SCRIPTS } from '@proj-airi/motion-driver-humanoid/performance'
+import { IDLE_SCRIPTED_KINDS, idleScriptPhaseCounts } from '@proj-airi/motion-driver-natural/idle-scripts'
 import { NaturalMotion } from '@proj-airi/motion-driver-natural/natural-motion'
 import { describe, expect, it } from 'vitest'
 
@@ -55,9 +57,17 @@ describe('mmd body intent mapping', () => {
     expect(idleAct(null)).toBe(false)
   })
 
+  it('gives every scripted kind a body script with as many phases as Natural times, variant for variant', () => {
+    expect(Object.keys(ACT_SCRIPTS).sort()).toEqual([...IDLE_SCRIPTED_KINDS].sort())
+    for (const kind of IDLE_SCRIPTED_KINDS)
+      expect(ACT_SCRIPTS[kind].map(script => script.phases.length), kind).toEqual(idleScriptPhaseCounts(kind))
+  })
+
   it('gives the performer an idle behaviour in its own seconds, with a release only when it was let go early', () => {
-    const base = { seq: 3, kind: 'yawn', intentId: null, start: 100, end: 105.5, releasedAt: null, releaseSeconds: 0, side: -1, period: 2, tone: 0, count: 1, variant: 0, keys: [], glances: [] } as const
-    expect(bodyIdleAct(base)).toMatchObject({ seq: 3, kind: 'yawn', duration: 5.5, release: null, side: -1 })
+    const base = { seq: 3, kind: 'yawn', intentId: null, start: 100, end: 105.5, releasedAt: null, releaseSeconds: 0, side: -1, period: 2, tone: 0, count: 1, variant: 0, keys: [], glances: [], phases: [] } as const
+    expect(bodyIdleAct(base)).toMatchObject({ seq: 3, kind: 'yawn', start: 100, duration: 5.5, release: null, side: -1 })
+    // A scripted act carries Natural's phases, so the performer plays the same timing record from the same start.
+    expect(bodyIdleAct({ ...base, kind: 'neck-stretch', phases: [1, 2, 0.5], end: 103.5 })).toMatchObject({ start: 100, duration: 3.5, phases: [1, 2, 0.5] })
     expect(bodyIdleAct({ ...base, releasedAt: 102, releaseSeconds: 0.4 }).release).toBe(0.4)
     expect(bodyIdleAct({ ...base, releasedAt: 105.5, releaseSeconds: 0 }).release).toBeNull()
     expect(bodyIdleAct({ ...base, kind: 'sleep', end: Number.POSITIVE_INFINITY, releasedAt: 900, releaseSeconds: 1.6 }).release).toBe(1.6)

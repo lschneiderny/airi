@@ -210,7 +210,7 @@ describe('mmd arm measurement and rest clearance', () => {
   it('keeps the rest hang through an idle behaviour that brings the arms to the body', () => {
     const fixture = bodyFixture(0, Math.PI, { arms: true, skin: [jacket] })
     const [before] = hangs(fixture, 60)
-    const record: IdleBehaviourRecord = { seq: 1, kind: 'clasp-hands' as IdleBehaviourKind, intentId: null, start: 0, end: 6, releasedAt: null, releaseSeconds: 0, side: 1, period: 2, tone: 0, count: 2, variant: 0, keys: [], glances: [] }
+    const record: IdleBehaviourRecord = { seq: 1, kind: 'clasp-hands' as IdleBehaviourKind, intentId: null, start: 0, end: 6, releasedAt: null, releaseSeconds: 0, side: 1, period: 2, tone: 0, count: 2, variant: 0, keys: [], glances: [], phases: [] }
     fixture.setInput({ intent: { ...fixture.input.intent, idle: { behaviour: record, errand: null, groovePhase: null } } })
     expect(hangs(fixture, 9 * 60).every(hang => hang === before)).toBe(true)
   })

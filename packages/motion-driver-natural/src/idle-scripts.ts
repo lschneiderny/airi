@@ -1,0 +1,98 @@
+import type { GazePoint } from './gaze'
+import type { RandomStream } from './random'
+
+/**
+ * The scripted whole-body idle kinds (idle variance plan, 3.1): acts written as a table of phases instead of a `case`
+ * of their own. Natural owns their timing here; a body host owns what each phase does (`motion-driver-humanoid`'s
+ * act scripts), phase for phase. Families C, D, F and H of the plan's catalogue that today's channels can play.
+ */
+export const IDLE_SCRIPTED_KINDS = ['side-bend', 'neck-stretch', 'shake-out', 'look-up', 'outfit-look', 'shoulder-look', 'fly-follow', 'head-shake'] as const
+export type IdleScriptedKind = typeof IDLE_SCRIPTED_KINDS[number]
+
+/**
+ * Where a phase looks, in Natural's eye space (x right of the viewer, which is her left; y up): `aside` is x toward the
+ * act's drawn side, so a side of +1 (her right) looks at -x. `path` draws a point per phase, for something only she
+ * sees.
+ */
+type ScriptLook = { readonly aside: number, readonly y: number } | 'path'
+
+interface ScriptPhase {
+  /** The phase's length, seconds, drawn uniformly in [min, max]. */
+  readonly seconds: readonly [min: number, max: number]
+  readonly look?: ScriptLook
+}
+
+/**
+ * Each kind's phases, one table per variant. The body's script for the same kind and variant has as many phases.
+ * Lengths are the layer's, sized so each phase completes its move at the performer's smoothness bound.
+ */
+const SCRIPTS: Record<IdleScriptedKind, readonly (readonly ScriptPhase[])[]> = {
+  // Catalogue C: one arm over the head, the trunk bending away from it, held, then back.
+  'side-bend': [[{ seconds: [1, 1.4] }, { seconds: [1, 1.8] }, { seconds: [1, 1.4] }]],
+  // Catalogue C: 0 tilts an ear toward one shoulder and holds; 1 rolls the head from one shoulder, down, to the other.
+  'neck-stretch': [
+    [{ seconds: [0.8, 1.1] }, { seconds: [1.2, 2] }, { seconds: [0.8, 1] }],
+    [{ seconds: [0.7, 0.9] }, { seconds: [0.7, 0.9] }, { seconds: [0.7, 0.9] }, { seconds: [0.3, 0.6] }, { seconds: [0.8, 1] }],
+  ],
+  // Catalogue C: 0 shakes the hands out, 1 rolls the wrists.
+  'shake-out': [
+    [{ seconds: [0.3, 0.4] }, { seconds: [1.2, 1.6] }, { seconds: [0.4, 0.5] }],
+    [{ seconds: [0.4, 0.5] }, { seconds: [1.4, 2] }, { seconds: [0.4, 0.5] }],
+  ],
+  // Catalogue F: up at the ceiling, a little to one side.
+  'look-up': [[{ seconds: [0.6, 0.8], look: { aside: 0.15, y: 0.35 } }, { seconds: [1.2, 2.2], look: { aside: 0.15, y: 0.35 } }, { seconds: [0.7, 0.9] }]],
+  // Catalogue F: down at her own front, turning to one side and back as she looks herself over.
+  'outfit-look': [[{ seconds: [0.6, 0.8], look: { aside: 0, y: -0.45 } }, { seconds: [1.2, 1.8], look: { aside: 0, y: -0.45 } }, { seconds: [1, 1.4], look: { aside: 0, y: -0.45 } }, { seconds: [0.6, 0.8] }]],
+  // Catalogue F: over one shoulder, the trunk turning with the head.
+  'shoulder-look': [[{ seconds: [0.7, 0.9], look: { aside: 1, y: 0.05 } }, { seconds: [1, 1.8], look: { aside: 1, y: 0.05 } }, { seconds: [0.8, 1] }]],
+  // Catalogue F: the eyes follow something only she sees, from point to point, then come back.
+  'fly-follow': [[{ seconds: [0.35, 0.6], look: 'path' }, { seconds: [0.35, 0.6], look: 'path' }, { seconds: [0.35, 0.6], look: 'path' }, { seconds: [0.35, 0.6], look: 'path' }, { seconds: [0.5, 0.7] }]],
+  // Catalogue H: a quick shake of the head, then she lifts it, awake.
+  'head-shake': [[{ seconds: [0.9, 1.2] }, { seconds: [0.5, 0.7] }, { seconds: [0.5, 0.7] }]],
+}
+
+export function isIdleScriptedKind(kind: string): kind is IdleScriptedKind {
+  return (IDLE_SCRIPTED_KINDS as readonly string[]).includes(kind)
+}
+
+/** A script's phases at one variant, for a host that checks its own table against this one. */
+export function idleScriptPhaseCounts(kind: IdleScriptedKind): readonly number[] {
+  return SCRIPTS[kind].map(phases => phases.length)
+}
+
+/** The timing record of one scripted act: its variant, each phase's seconds, and its glances relative to its start. */
+export interface IdleScriptTiming {
+  readonly variant: 0 | 1
+  readonly phases: readonly number[]
+  readonly glances: readonly { readonly at: number, readonly point: GazePoint, readonly hold: number }[]
+}
+
+/**
+ * Resolves a scripted act once, when it starts: the variant, every phase's length, and where it looks. Consecutive
+ * phases with the same look share one glance; a `path` phase looks at a new point inside the space a fly would cross
+ * in front of her.
+ */
+export function resolveIdleScript(kind: IdleScriptedKind, side: -1 | 1, random: RandomStream): IdleScriptTiming {
+  const variants = SCRIPTS[kind]
+  const variant: 0 | 1 = variants.length > 1 && random() >= 0.5 ? 1 : 0
+  const table = variants[variant]
+  const phases = table.map(phase => phase.seconds[0] + (phase.seconds[1] - phase.seconds[0]) * random())
+  const glances: { at: number, point: GazePoint, hold: number }[] = []
+  let at = 0
+  table.forEach((phase, index) => {
+    const look = phase.look
+    if (look !== undefined) {
+      const point = look === 'path'
+        ? { x: -0.6 + 1.2 * random(), y: -0.1 + 0.6 * random() }
+        : { x: -side * look.aside, y: look.y }
+      const last = glances.at(-1)
+      const before = table[index - 1]?.look
+      if (look !== 'path' && last && before !== undefined && before !== 'path' && before.aside === look.aside && before.y === look.y)
+        last.hold += phases[index]
+      else
+        glances.push({ at, point, hold: phases[index] })
+    }
+    at += phases[index]
+  })
+  return { variant, phases, glances }
+}
