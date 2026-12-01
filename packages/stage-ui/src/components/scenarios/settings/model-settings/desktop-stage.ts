@@ -12,7 +12,7 @@ export interface DesktopStageDisplay {
 }
 
 export interface DesktopStageState {
-  /** The Experimental 3D stage setting. While it is off, the next launch builds the classic window. */
+  /** The Desktop stage setting. While it is off, the next launch builds the classic window. */
   experimental: boolean
   /** The host this launch built. */
   running: DesktopStageMode

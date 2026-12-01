@@ -1144,7 +1144,7 @@ and cue semantics while the mind independently suppresses new idle decisions.
 
 ## Model settings expression panel
 
-The MMD settings desktop section receives `DesktopStageHost` through `provideDesktopStageHost` (`model-settings/desktop-stage.ts`). Its state includes the `experimental` setting, the `running` host, and `next`, computed by Electron's `selectHostMode` with the current config, platform, environment, and build. Relaunch is offered only when `next !== running`. While the setting is on and `next` is the classic window, the section shows an explanatory notice. `desktop-stage.story.vue` illustrates the launch decisions.
+`DesktopStageSection` (`model-settings/desktop-stage-section.vue`) is the Desktop stage section of the Live2D and MMD settings. It takes `followMe?: boolean`, which shows Follow me (MMD passes it; a Live2D character does not walk), and a default slot for renderer-specific fields shown while the setting is on (MMD puts Roam there). It renders nothing without a provided host. It receives `DesktopStageHost` through `provideDesktopStageHost` (`model-settings/desktop-stage.ts`). Its state includes the `experimental` setting, the `running` host, and `next`, computed by Electron's `selectHostMode` with the current config, platform, environment, and build. Relaunch is offered only when `next !== running`. While the setting is on and `next` is the classic window, the section shows an explanatory notice. `desktop-stage.story.vue` illustrates the launch decisions.
 
 `packages/stage-ui/src/components/scenarios/settings/model-settings/expressions/panel.vue` is the renderer-neutral expression panel. The Live2D and MMD settings components (`live2d.vue`, `mmd.vue`) mount it; it never imports a renderer store.
 

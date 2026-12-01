@@ -1056,7 +1056,7 @@ pages:
         posture_help: Whether she carries her head and back forward or stands tall.
       walk_preview: Preview walk
       walk_preview_help: She walks a few steps on the desktop with these values. Nothing is saved.
-      walk_preview_unavailable: The preview needs the Experimental 3D stage with an MMD model.
+      walk_preview_unavailable: The preview needs the desktop stage with an MMD model.
     name_asc: Name (A-Z)
     name_desc: Name (Z-A)
     no_cards: No characters yet. Click the button above to import one!
@@ -3596,10 +3596,11 @@ mmd:
     classic-only-note: Scale, position and rotation apply in the classic window only.
     classic-host-notice: This platform or model keeps the classic window on the next launch.
     experimental:
-      title: Experimental 3D stage
+      title: Desktop stage (experimental)
       description: >-
         Off by default. While it is off, the character always stays in the classic
-        window. The setting applies at the next launch.
+        window. The setting applies at the next launch. Live2D and MMD models can
+        stand on the desktop stage.
     relaunch:
       button: Relaunch to apply
       description: >-
@@ -3618,7 +3619,10 @@ mmd:
         over.
     character-height:
       title: Character height
-      description: The on-screen height of the character on the desktop stage, in points.
+      description: >-
+        The on-screen height of the character on the desktop stage, in points. A
+        Live2D model fills a frame of this height that stands on the bottom of the
+        screen.
     roam:
       title: Roam
       description: What the character does when nothing holds her attention.
@@ -3629,7 +3633,7 @@ mmd:
         roam:
           title: Roams
           description: She wanders along the ground and comes back home. She wanders only with the Natural motion driver and Idle activities on.
-    non-mmd-notice: Desktop stage supports MMD models; the classic window is used.
+    non-mmd-notice: The desktop stage shows Live2D and MMD models; this model uses the classic window.
 tachie:
   title: Tachie Settings
   archive-description: Tachie models use .tachie.zip archives containing emotion-named images.

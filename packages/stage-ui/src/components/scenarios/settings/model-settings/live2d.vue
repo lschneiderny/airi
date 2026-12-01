@@ -21,6 +21,7 @@ import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 
 import MagicMotionSettings from '../../../../features/motions/live2d/components/magic-settings.vue'
+import DesktopStageSection from './desktop-stage-section.vue'
 import ItemPlacementEditor from './expressions/item-placement.vue'
 import ExpressionPanel from './expressions/panel.vue'
 import Live2DExpressionList from './live2d-expression-list.vue'
@@ -317,6 +318,7 @@ const showAllExpressions = ref(false)
       </template>
     </FieldRange>
   </Section>
+  <DesktopStageSection />
   <Section
     v-if="allowExtractColors"
     :title="t('settings.live2d.theme-color-from-model.title')"

@@ -254,7 +254,7 @@ describe('mmd model settings desktop stage', () => {
     await expect.element(screen.getByText(t('settings.mmd.stage.classic-only-note'), { exact: true })).not.toBeInTheDocument()
   })
 
-  it('shows only the off Experimental 3D stage toggle until it is turned on, then the stage controls and a relaunch', async () => {
+  it('shows only the off Desktop stage toggle until it is turned on, then the stage controls and a relaunch', async () => {
     const host = fakeDesktopStageHost({ experimental: false, running: 'window', homeDisplayId: '1', displays: [builtInDisplay] })
     const { screen } = await renderWithHost(host)
     await screen.getByText(t('settings.mmd.stage.title'), { exact: true }).click()

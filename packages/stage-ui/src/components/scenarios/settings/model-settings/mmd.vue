@@ -2,7 +2,6 @@
 import type { ClipKind, MMDGazeMode, MMDMotionDriver, MMDRoamMode, MorphSlot } from '@proj-airi/stage-ui-mmd'
 import type { SelectTabOption } from '@proj-airi/ui'
 
-import type { DesktopStageDisplay } from './desktop-stage'
 import type { ExpressionPanelCommand, ExpressionPanelSnapshot, ExpressionPanelSource } from './expressions/source'
 import type { ModelSettingsRuntimeSnapshot } from './runtime'
 
@@ -14,6 +13,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 
+import DesktopStageSection from './desktop-stage-section.vue'
 import ExpressionPanel from './expressions/panel.vue'
 import NaturalEmotionStrength from './natural-emotion-strength.vue'
 
@@ -22,7 +22,7 @@ import { useSettingsStageModel } from '../../../../stores/settings/stage-model'
 import { Container, PropertyColor, PropertyNumber } from '../../../data-pane'
 import { Section } from '../../../layouts'
 import { ColorPalette } from '../../../widgets'
-import { desktopStageNeedsRelaunch as needsRelaunch, useDesktopStageHost } from './desktop-stage'
+import { useDesktopStageHost } from './desktop-stage'
 
 const props = withDefaults(defineProps<{
   palette: string[]
@@ -45,7 +45,7 @@ const { stageModelSelected } = storeToRefs(useSettingsStageModel())
 const mmdStore = useMMD()
 const performanceSettings = useMMDPerformanceSettings()
 const clipMetadata = useMMDClipMetadata()
-const { motionDriver, stanceSlots, stageCharacterHeight, roamMode } = storeToRefs(performanceSettings)
+const { motionDriver, stanceSlots, roamMode } = storeToRefs(performanceSettings)
 
 async function updatePerformance(patch: Parameters<typeof performanceSettings.update>[0]) {
   await performanceSettings.update(patch)
@@ -105,36 +105,6 @@ async function updateNaturalSettings(patch: Parameters<typeof naturalSettings.up
 
 const desktopStage = useDesktopStageHost()
 const desktopStageState = computed(() => desktopStage?.state.value ?? null)
-const desktopStageExperimental = computed<boolean>({
-  get: () => desktopStageState.value?.experimental ?? false,
-  set: (enabled) => { void desktopStage?.setExperimental(enabled) },
-})
-const desktopStageFollowMe = computed<boolean>({
-  get: () => desktopStageState.value?.followMe ?? false,
-  set: (enabled) => { void desktopStage?.setFollowMe(enabled) },
-})
-const desktopStageNeedsRelaunch = computed(() => desktopStageState.value !== null && needsRelaunch(desktopStageState.value))
-
-function homeDisplayLabel(display: DesktopStageDisplay) {
-  const label = t('settings.mmd.stage.home-display.option', {
-    id: display.id,
-    width: display.workArea.width,
-    height: display.workArea.height,
-  })
-  return display.primary ? `${label} (${t('settings.mmd.stage.home-display.primary')})` : label
-}
-
-const homeDisplayOptions = computed(() => (desktopStageState.value?.displays ?? []).map(display => ({
-  label: homeDisplayLabel(display),
-  value: display.id,
-  description: '',
-})))
-
-function setHomeDisplay(value: string | number | undefined) {
-  if (typeof value !== 'string' || value === desktopStageState.value?.homeDisplayId)
-    return
-  void desktopStage?.setHomeDisplay(value)
-}
 
 const roamModeOptions = computed<SelectTabOption<MMDRoamMode>[]>(() => [
   {
@@ -148,10 +118,6 @@ const roamModeOptions = computed<SelectTabOption<MMDRoamMode>[]>(() => [
     description: t('settings.mmd.stage.roam.options.roam.description'),
   },
 ])
-
-function formatCharacterHeight(value: number) {
-  return `${Math.round(value)} pt`
-}
 
 const canExtractColors = computed(() => props.runtimeSnapshot.canCapturePreview)
 
@@ -493,85 +459,25 @@ async function removeMotion(id: string) {
     </p>
   </Container>
 
-  <Section
-    v-if="desktopStage"
-    :title="t('settings.mmd.stage.title')"
-    icon="i-solar:monitor-bold-duotone"
-    inner-class="text-sm"
-    :class="['rounded-xl', 'bg-white/80 dark:bg-black/75', 'backdrop-blur-lg']"
-    size="sm"
-    :expand="false"
-  >
-    <p :class="['mb-2', 'text-xs', 'text-neutral-500', 'dark:text-neutral-400']">
-      {{ t('settings.mmd.stage.description') }}
-    </p>
-    <FieldCheckbox
-      v-model="desktopStageExperimental"
-      :disabled="desktopStageState === null"
-      :label="t('settings.mmd.stage.experimental.title')"
-      :description="t('settings.mmd.stage.experimental.description')"
-    />
-    <div
-      v-if="desktopStageNeedsRelaunch"
-      :class="['flex flex-wrap items-center gap-4']"
-    >
-      <Button variant="primary" color="primary" @click="desktopStage.relaunch()">
-        {{ t('settings.mmd.stage.relaunch.button') }}
-      </Button>
-      <p :class="['min-w-0 flex-1 basis-full sm:basis-auto', 'text-xs text-neutral-500 dark:text-neutral-400']">
-        {{ t('settings.mmd.stage.relaunch.description') }}
-      </p>
-    </div>
-    <template v-if="desktopStageState?.experimental">
-      <p
-        v-if="desktopStageState.next === 'window'"
-        :class="['text-xs text-neutral-500 dark:text-neutral-400']"
-      >
-        {{ t('settings.mmd.stage.classic-host-notice') }}
-      </p>
-      <FieldCombobox
-        :model-value="desktopStageState?.homeDisplayId ?? ''"
-        :options="homeDisplayOptions"
-        :disabled="homeDisplayOptions.length < 2"
-        :label="t('settings.mmd.stage.home-display.title')"
-        :description="t('settings.mmd.stage.home-display.description')"
-        @update:model-value="setHomeDisplay"
-      />
-      <FieldCheckbox
-        v-model="desktopStageFollowMe"
-        :disabled="homeDisplayOptions.length < 2"
-        :label="t('settings.mmd.stage.follow-me.title')"
-        :description="t('settings.mmd.stage.follow-me.description')"
-      />
-      <FieldRange
-        :model-value="stageCharacterHeight"
-        :min="200"
-        :max="1200"
-        :step="10"
-        :label="t('settings.mmd.stage.character-height.title')"
-        :description="t('settings.mmd.stage.character-height.description')"
-        :format-value="formatCharacterHeight"
-        @update:model-value="value => updatePerformance({ stageCharacterHeight: value })"
-      />
-      <label :class="['flex flex-wrap gap-4']">
-        <div :class="['min-w-0 flex-1 basis-full sm:basis-auto']">
-          <div :class="['flex items-center gap-1 text-sm font-medium']">
-            {{ t('settings.mmd.stage.roam.title') }}
-          </div>
-          <div :class="['text-xs text-neutral-500 dark:text-neutral-400']">
-            {{ t('settings.mmd.stage.roam.description') }}
-          </div>
+  <DesktopStageSection follow-me>
+    <label :class="['flex flex-wrap gap-4']">
+      <div :class="['min-w-0 flex-1 basis-full sm:basis-auto']">
+        <div :class="['flex items-center gap-1 text-sm font-medium']">
+          {{ t('settings.mmd.stage.roam.title') }}
         </div>
-        <SelectTab
-          :model-value="roamMode"
-          :options="roamModeOptions"
-          size="sm"
-          :class="['shrink-0']"
-          @update:model-value="value => updatePerformance({ roamMode: value })"
-        />
-      </label>
-    </template>
-  </Section>
+        <div :class="['text-xs text-neutral-500 dark:text-neutral-400']">
+          {{ t('settings.mmd.stage.roam.description') }}
+        </div>
+      </div>
+      <SelectTab
+        :model-value="roamMode"
+        :options="roamModeOptions"
+        size="sm"
+        :class="['shrink-0']"
+        @update:model-value="value => updatePerformance({ roamMode: value })"
+      />
+    </label>
+  </DesktopStageSection>
 
   <Section
     :title="t('settings.mmd.physics.title')"
