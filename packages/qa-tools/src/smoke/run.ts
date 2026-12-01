@@ -1,14 +1,12 @@
 import type { SmokeOptions } from './args'
 
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, extname, resolve } from 'node:path'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 
 import { errorMessageFrom } from '@moeru/std'
 
-import { createRun } from '../evidence/run'
-import { AppSessionCore, refuseIfWorktreeBusy } from '../session/app-session'
-import { importRig, zipRig } from '../t3/import-rig'
+import { AppSessionCore } from '../session/app-session'
 import { desktopStageTargetPattern, stageTargetPattern } from '../t3/launch'
 import { captureStagePng } from '../t3/screenshot'
 import { checkHostMode } from './host-mode'
@@ -22,11 +20,8 @@ const defaultAllowListPath = 'packages/qa-tools/fixtures/smoke/allowed-errors.js
  */
 export async function runSmoke(options: SmokeOptions, repoRoot: string, signal: AbortSignal) {
   const allowList = parseAllowedErrors(JSON.parse(readFileSync(options.allow ?? resolve(repoRoot, defaultAllowListPath), 'utf8')))
-  await refuseIfWorktreeBusy(repoRoot)
-  const run = createRun({ tool: 'smoke', label: options.xwayland ? 'clean-start-xwayland' : 'clean-start', repoRoot, outDir: options.out })
-  const profileDir = run.profileDir
-  mkdirSync(profileDir, { recursive: true })
-  const session = AppSessionCore.create({ repoRoot, profileDir, signal })
+  const session = await AppSessionCore.open({ repoRoot, run: { tool: 'smoke', label: options.xwayland ? 'clean-start-xwayland' : 'clean-start', outDir: options.out }, signal })
+  const { run } = session
   const details: Record<string, unknown> = { options }
   const startedAt = Date.now()
   let screenshot: string | null = null
@@ -37,25 +32,17 @@ export async function runSmoke(options: SmokeOptions, repoRoot: string, signal: 
     const { stage, bridge, initialState } = await session.start({
       stageHost: options.stageHost,
       launch: {
-        logFile: run.path('app.log'),
         script: options.xwayland ? 'dev:xwayland' : 'dev',
         electronArgs: options.electronArgs,
       },
-      onLaunched: app => run.recordProcess({ rootPid: app.root.pid, created: app.root.created, commandLine: app.root.commandLine }),
       // The run attaches to the stage window of the host it expects: a gated platform keeps the classic `#/` window.
       targetPattern: options.expectHost === 'desktop' ? desktopStageTargetPattern : stageTargetPattern,
       collectPageErrors: true,
       bridge: { step: 'the bridge', timeoutMs: 300_000 },
     })
     details.initialState = initialState
-    if (options.model) {
-      let modelInput = options.model
-      if (statSync(modelInput).isDirectory() || ['.pmx', '.pmd'].includes(extname(modelInput).toLowerCase())) {
-        modelInput = run.path('model.zip')
-        await session.bounded(zipRig(statSync(options.model).isDirectory() ? options.model : dirname(options.model), modelInput))
-      }
-      details.import = await session.whileRunning('model import', importRig(stage, bridge, modelInput, 600_000, options.kind))
-    }
+    if (options.model)
+      details.import = await session.importModel(options.model, options.kind)
     await session.whileRunning('the settle period', setTimeout(options.settleMs))
     details.state = await session.bounded(bridge.call('state', undefined, 30_000))
     await session.bounded(captureStagePng(stage, run.path('stage.png')))
@@ -77,7 +64,7 @@ export async function runSmoke(options: SmokeOptions, repoRoot: string, signal: 
   }
   finally {
     try {
-      const teardown = await session.teardown({ extraPaths: [run.path('model.zip')] })
+      const teardown = await session.teardown()
       details.teardown = teardown
       if (!teardown.ok)
         failure ??= 'teardown left processes or files behind'

@@ -6,18 +6,14 @@ import type { SendPath } from './summary'
 
 import process from 'node:process'
 
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, extname } from 'node:path'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { setTimeout } from 'node:timers/promises'
 
 import { errorMessageFrom } from '@moeru/std'
 
-import { createRun } from '../evidence/run'
 import { memoryReport, SystemMemorySampler } from '../host-memory/sampler'
 import { loadScript } from '../llm/script'
-import { ReplayServer } from '../llm/server'
-import { AppSessionCore, buildSeedEntries, refuseIfWorktreeBusy } from '../session/app-session'
-import { importRig, zipRig } from '../t3/import-rig'
+import { AppSessionCore } from '../session/app-session'
 import { captureStagePng } from '../t3/screenshot'
 import { appLaunchEnv, buildPlan } from './plan'
 import { sendMessage } from './send'
@@ -26,11 +22,8 @@ import { buildSummary, matchExpectations, runFailed } from './summary'
 /** One disposable experience session. The CLI owns the interrupt signal. */
 export async function runApp(options: AppOptions, repoRoot: string, signal: AbortSignal) {
   const script = await loadScript(options, repoRoot)
-  await refuseIfWorktreeBusy(repoRoot)
-  const run = createRun({ tool: 'app', label: 'experience', repoRoot, outDir: options.out })
-  const profileDir = run.profileDir
-  mkdirSync(profileDir, { recursive: true })
-  const session = AppSessionCore.create({ repoRoot, profileDir, signal })
+  const session = await AppSessionCore.open({ repoRoot, run: { tool: 'app', label: 'experience', outDir: options.out }, replay: { script, seedTimeoutMs: options.timeoutMs }, signal })
+  const { run } = session
   const memory = new SystemMemorySampler({ outFile: run.path('memory.jsonl') })
   let memorySummary: MemorySummary | undefined
   const events: MotionQaEvent[] = []
@@ -40,7 +33,6 @@ export async function runApp(options: AppOptions, repoRoot: string, signal: Abor
   const turns: Record<string, unknown>[] = []
   details.turns = turns
   const startedAt = Date.now()
-  let server: ReplayServer | undefined
   let screenshot: string | null = null
   let failed = false
   let keepingOpen = false
@@ -50,33 +42,21 @@ export async function runApp(options: AppOptions, repoRoot: string, signal: Abor
 
   memory.start()
   try {
-    server = new ReplayServer({ script, log: run.path('requests.jsonl') })
-    const baseURL = await server.listen()
-    details.replay = { baseURL, source: script.source, entries: script.entries.length }
+    details.replay = session.replay
     const started = await session.start({
       stageHost: options.stageHost,
-      launch: { logFile: run.path('app.log'), env: appLaunchEnv(options) },
-      onLaunched: launched => run.recordProcess({ rootPid: launched.root.pid, created: launched.root.created, commandLine: launched.root.commandLine }),
+      launch: { env: appLaunchEnv(options) },
       collectPageErrors: true,
-      beforeOnboarding: async ({ stage, app, targetUrl }) => {
+      // Recorded before the seed, so a failed seed still shows the launch it ran in.
+      beforeOnboarding: async ({ app, targetUrl }) => {
         details.launch = { env: app.env, targetUrl }
-        await stage.evaluate(`(() => {
-          for (const [key, value] of Object.entries(${JSON.stringify(buildSeedEntries(baseURL))}))
-            localStorage.setItem(key, value)
-        })()`, options.timeoutMs)
       },
       bridge: { step: 'the seeded bridge', timeoutMs: 300_000 },
     })
     const { app, stage: page } = started
     details.initialState = started.initialState
 
-    let modelInput = options.model
-    const extension = extname(modelInput).toLowerCase()
-    if (statSync(modelInput).isDirectory() || ['.pmx', '.pmd'].includes(extension)) {
-      modelInput = run.path('model.zip')
-      await bounded(zipRig(statSync(options.model).isDirectory() ? options.model : dirname(options.model), modelInput))
-    }
-    details.import = await session.whileRunning('model import', importRig(page, started.bridge, modelInput, 600_000, options.kind))
+    details.import = await session.importModel(options.model, options.kind)
     const client = started.bridge
     for (const text of options.say) {
       signal.throwIfAborted()
@@ -153,25 +133,22 @@ export async function runApp(options: AppOptions, repoRoot: string, signal: Abor
     const { samples: _samples, ...memoryFigures } = memorySummary
     details.memory = memoryFigures
     try {
-      const teardown = await session.teardown({ extraPaths: [run.path('model.zip')] })
+      const teardown = await session.teardown()
       details.teardown = teardown
       if (!teardown.ok) {
         failed = true
         exitCode = exitCode === 0 ? 1 : exitCode
+      }
+      if (teardown.replayCloseError !== undefined) {
+        failed = true
+        exitCode = exitCode === 0 ? 1 : exitCode
+        details.serverCloseError = teardown.replayCloseError
       }
     }
     catch (error) {
       failed = true
       exitCode = exitCode === 0 ? 1 : exitCode
       details.teardownError = errorMessageFrom(error)
-    }
-    try {
-      await server?.close()
-    }
-    catch (error) {
-      failed = true
-      exitCode = exitCode === 0 ? 1 : exitCode
-      details.serverCloseError = errorMessageFrom(error)
     }
   }
   const collector = session.collector
