@@ -21,6 +21,8 @@ export interface IngestOptions {
   readonly assetSha256: string
   /** Zero-based START inclusive, STOP exclusive, as used by 100STYLE. */
   readonly range?: { readonly start: number, readonly stop: number }
+  /** Also convert the finger joints (`resolveSkeleton`). */
+  readonly fingers?: boolean
 }
 
 function sourceStride(frameTime: number): number {
@@ -36,7 +38,7 @@ function sourceStride(frameTime: number): number {
 export function convertBvh(clip: BvhClip, options: IngestOptions): MotionTraceV1 {
   if (!options.id || /[/\\]/.test(options.id))
     throw new ReferenceRefusal('reference-manifest', 'Clip id must be an identifier, never a file path')
-  const skeleton = resolveSkeleton(clip, options.profile)
+  const skeleton = resolveSkeleton(clip, options.profile, options.fingers)
   const stride = sourceStride(clip.frameTime)
   // CMU's first frame is its T-pose; the Geno retargets are trimmed to the take already.
   const fullRanges: Partial<Record<SkeletonProfile, { start: number, stop: number }>> = {
@@ -123,7 +125,7 @@ export function convertBvh(clip: BvhClip, options: IngestOptions): MotionTraceV1
         restRotation: 'zero-channel-world',
       },
     },
-    rig: { id: options.id, assetSha256: options.assetSha256, legLength, bones, parents, restOffsets, physicsOwned: [], eyeSource: 'none', hasFingers: false },
+    rig: { id: options.id, assetSha256: options.assetSha256, legLength, bones, parents, restOffsets, physicsOwned: [], eyeSource: 'none', hasFingers: bones.some(bone => bone.endsWith('Proximal')) },
     hz: 60,
     frames,
     scoredFrom: 0,
@@ -150,7 +152,7 @@ async function frameRange(directory: string, file: string) {
   return { start, stop }
 }
 
-export async function ingestClip(directory: string, entry: ReferenceClip): Promise<MotionTraceV1> {
+export async function ingestClip(directory: string, entry: ReferenceClip, fingers = false): Promise<MotionTraceV1> {
   const bytes = await readFile(join(directory, entry.file))
   const trace = convertBvh(parseBvh(bytes.toString('utf8')), {
     id: `${entry.dataset}:${basename(entry.file, '.bvh')}`,
@@ -158,6 +160,7 @@ export async function ingestClip(directory: string, entry: ReferenceClip): Promi
     class: entry.class,
     assetSha256: createHash('sha256').update(bytes).digest('hex'),
     range: entry.profile === '100style' ? await frameRange(directory, entry.file) : undefined,
+    fingers,
   })
   Object.assign(trace.source.detail, { dataset: entry.dataset, subject: entry.subject, split: entry.split, role: entry.role })
   return trace

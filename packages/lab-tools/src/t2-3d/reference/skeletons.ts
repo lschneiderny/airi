@@ -85,6 +85,24 @@ const profiles: Record<SkeletonProfile, Partial<Record<MotionTraceBone, string>>
   },
 }
 
+/**
+ * Finger joints, read only when a caller asks for them (`resolveSkeleton`'s `fingers`), so the body readings and the
+ * gate's references keep the bones they were fitted on. Geno's `Thumb1` is the thumb's carpometacarpal joint, so it heads
+ * the metacarpal; each other finger's `1` is its knuckle and heads the proximal phalanx. Its `4` joints are the tips.
+ */
+const fingerProfiles: Partial<Record<SkeletonProfile, Partial<Record<MotionTraceBone, string>>>> = {
+  geno: Object.fromEntries((['left', 'right'] as const).flatMap((side) => {
+    const prefix = side === 'left' ? 'LeftHand' : 'RightHand'
+    return [
+      [`${side}ThumbMetacarpal`, `${prefix}Thumb1`],
+      [`${side}ThumbProximal`, `${prefix}Thumb2`],
+      [`${side}ThumbDistal`, `${prefix}Thumb3`],
+      ...(['Index', 'Middle', 'Ring', 'Little'] as const).flatMap(finger => (['Proximal', 'Intermediate', 'Distal'] as const).map((joint, i) =>
+        [`${side}${finger}${joint}`, `${prefix}${finger === 'Little' ? 'Pinky' : finger}${i + 1}`])),
+    ]
+  })),
+}
+
 function snap(vector: Vector3): Vector3 {
   const values = vector.toArray()
   const index = values.reduce((best, value, i) => Math.abs(value) > Math.abs(values[best]) ? i : best, 0)
@@ -93,8 +111,12 @@ function snap(vector: Vector3): Vector3 {
   return new Vector3().setComponent(index, Math.sign(values[index]))
 }
 
-export function resolveSkeleton(clip: BvhClip, profile: SkeletonProfile) {
-  const table = profiles[profile]
+/** `fingers` maps the profile's finger joints too; a profile without them is refused. */
+export function resolveSkeleton(clip: BvhClip, profile: SkeletonProfile, fingers = false) {
+  const fingerTable = fingerProfiles[profile]
+  if (fingers && !fingerTable)
+    throw new ReferenceRefusal('reference-missing-bone', `${profile}: no finger joints`)
+  const table = fingers ? { ...profiles[profile], ...fingerTable } : profiles[profile]
   const bones = MOTION_TRACE_BONES.filter(bone => table[bone] !== undefined)
   const indices = bones.map((bone) => {
     const name = table[bone]
