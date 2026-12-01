@@ -148,6 +148,8 @@ class BodyPerformer {
       get clasp() { return reach.reaches('clasp') },
       // 4e act 8 requires head clearance: the tuck's own keys, clear of the proxies at the side of the head, are it.
       get hairTouch() { return reach.reaches('hair-sweep') },
+      // Architecture 7.2 removes 4e act 5 from selection on a rig without finger bones: the hand shows nothing to look at.
+      get handInspect() { return traits.arms.left.fingers !== 'none' && traits.arms.right.fingers !== 'none' && reach.reaches('nail-curl') && reach.reaches('nail-flat') },
     }
     const stack = new PerformanceStack(this.options.layers ?? [])
     const frame: MutableFrame = {

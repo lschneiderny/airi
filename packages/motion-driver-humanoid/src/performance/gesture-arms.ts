@@ -588,7 +588,7 @@ export class GestureArms {
     for (const side of sides) {
       const track = this.tracks[side]
       this.begin(track, now)
-      const seconds = (0.25 + 0.35 * travel) / gestureTempo(context.input.energy.level)
+      const seconds = (ARM_FORMS[request.form].pace ?? 1) * (0.25 + 0.35 * travel) / gestureTempo(context.input.energy.level)
       // The hair tuck's hand comes up in front of the chest on its way to the temple (`BodyReach.tuckVia`).
       track.prepSeconds = this.tuckVia(track, request.form)
         ? track.through(track.tuckVia, track.key, now, seconds, this.tension, false)

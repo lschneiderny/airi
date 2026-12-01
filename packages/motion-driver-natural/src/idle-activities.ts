@@ -14,7 +14,7 @@ import { createRandomStream } from './random'
  * Acts only a whole body can show (architecture 4e acts 1, 2, 3, 6, 7, 8 and 11). They have no face or head shape here;
  * a host that performs a body plays them, and they are drawn only when its drive sets `body`.
  */
-export const IDLE_BODY_KINDS = ['sigh', 'shoulder-roll', 'shift-stance', 'clasp-hands', 'hair-touch', 'heel-rock', 'arm-swing'] as const
+export const IDLE_BODY_KINDS = ['sigh', 'shoulder-roll', 'shift-stance', 'clasp-hands', 'hair-touch', 'heel-rock', 'arm-swing', 'hand-inspect'] as const
 export type IdleBodyKind = typeof IDLE_BODY_KINDS[number]
 
 export function isIdleBodyKind(kind: IdleBehaviourKind): kind is IdleBodyKind {
@@ -221,6 +221,11 @@ function nearestTurn(radians: number) {
 
 /** Seconds a look-around head move takes; holds are longer, so each move completes. */
 const lookMoveSeconds = 0.7
+/**
+ * The hand inspect's look (architecture 4e act 5): from `from` seconds after the start, once the hand is on its way up,
+ * until `before` seconds before the end, as the hand starts home (`acts.ts` lets the arm go 1 s before the end).
+ */
+const HAND_INSPECT_LOOK = { from: 0.5, before: 1.1 } as const
 /**
  * Seconds over which a behaviour without an envelope of its own calms the posture and gives it back. The posture
  * amplitude scales her current offset directly, so a calm that switched on at once would snap the head.
@@ -785,6 +790,17 @@ export class NaturalIdleActivities {
         clip.end = at + between(2, 4)
         clip.count = random() < 0.5 ? 2 : 3
         break
+      case 'hand-inspect': {
+        // 4e act 5 draws 2.5 to 4 s; the hand needs 0.7 s to rise and 1 s to come home, so the look lasts at least 1.5 s.
+        // Variant 0 checks the nails with the fingers curled toward the palm, variant 1 with the hand flat, its back up.
+        const duration = between(3.2, 4.4)
+        clip.end = at + duration
+        clip.variant = random() < 0.5 ? 0 : 1
+        // The eyes go down to the hand once it is on its way and leave it as it goes home. The point is only where the
+        // hand roughly is: a host that plays the act aims the claim at the hand itself (`BodyPerformanceInput.gaze`).
+        clip.glances.push({ at: at + HAND_INSPECT_LOOK.from, point: { x: -drawnSide * 0.15, y: -0.5 }, hold: duration - HAND_INSPECT_LOOK.from - HAND_INSPECT_LOOK.before })
+        break
+      }
     }
     this.record = {
       seq: clip.seq,

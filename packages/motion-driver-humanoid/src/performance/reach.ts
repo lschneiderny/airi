@@ -24,6 +24,11 @@ const SETTLE_SWIVEL_STEP = 5 * DEG
  * stops this far beyond the hand capsule's radius from the nearest collider. A key then backs off from the anchor in
  * steps, as far as `backOff`, while the elbow swings out from the form's swivel to `swivel`.
  */
+/**
+ * Architecture 4e act 5's hand inspect key, arm lengths from the shoulder joint: toward the midline, up (negative, so
+ * below the shoulder) and forward. The seed of the `face-front` forms (`ARM_FORMS`).
+ */
+const FACE_FRONT = [0.10, -0.30, 0.45] as const
 const ANCHOR = { start: 1, step: 0.005, clearance: 0.01, backOffStep: 0.01, backOff: 0.2, swivelStep: 5 * DEG, swivel: 80 * DEG } as const
 /**
  * The front-low anchor's height above the hip joints, in leg lengths: one hand breadth under the waist on ANSUR II's
@@ -203,7 +208,8 @@ export class BodyReach {
    *   radius plus 0.01 A from the nearest collider, so the hand stops at the body's surface (with no collider near,
    *   at the seed). Chest seed: between the shoulder joints, 0.15 A lower; chin seed: the head bone pushed forward and
    *   down by 0.6 of the neck-to-head length; front-low seed: the hips' midline and depth at `FRONT_LOW_HEIGHT` above
-   *   the hip joints (none without leg joints); each moved by the form's `anchor` toward the
+   *   the hip joints (none without leg joints); face-front seed: the arm's own shoulder joint moved by `FACE_FRONT`;
+   *   each moved by the form's `anchor` toward the
    *   arm's own side and up, and a two-hand form's wrist half a hand length further to its own side.
    * - The key: from the anchor (the thinking hand `short` of it) the hand backs off along the approach in 0.01 A
    *   steps, and at each step the elbow swings out from the form's swivel to 80 degrees. A key counts when every joint
@@ -246,7 +252,9 @@ export class BodyReach {
       ? { x: 0, y: (traits.arms.left.shoulder.y + traits.arms.right.shoulder.y) / 2 - 0.15 * length, z: (traits.arms.left.shoulder.z + traits.arms.right.shoulder.z) / 2 }
       : spec.seed === 'chin'
         ? { x: 0, y: traits.head.y - 0.6 * neckToHead, z: traits.head.z + 0.6 * neckToHead }
-        : legs ? { x: traits.hips.x, y: (legs.left.hip.y + legs.right.hip.y) / 2 + FRONT_LOW_HEIGHT * traits.legLength, z: traits.hips.z } : null
+        : spec.seed === 'face-front'
+          ? { x: shoulder.x - sigma * FACE_FRONT[0] * length, y: shoulder.y + FACE_FRONT[1] * length, z: shoulder.z + FACE_FRONT[2] * length }
+          : legs ? { x: traits.hips.x, y: (legs.left.hip.y + legs.right.hip.y) / 2 + FRONT_LOW_HEIGHT * traits.legLength, z: traits.hips.z } : null
     if (!seed) {
       this.unreachable.add(`${side}:${form}`)
       return false

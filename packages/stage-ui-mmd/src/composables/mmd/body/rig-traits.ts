@@ -66,6 +66,9 @@ export function buildBodyRigTraits(
   const hips = bone('hips')
   const neck = bone('neck')
   const head = bone('head')
+  const leftEye = bone('leftEye')
+  const rightEye = bone('rightEye')
+  const eyes = leftEye && rightEye ? { x: (leftEye.x + rightEye.x) / 2, y: (leftEye.y + rightEye.y) / 2, z: (leftEye.z + rightEye.z) / 2 } : leftEye ?? rightEye
   const legLength = rig.legLength
   if (!hips || !neck || !head || legLength === null || !(legLength > 0) || rig.spineChain.length < 1 || rig.spineChain.length > 4)
     return null
@@ -142,6 +145,7 @@ export function buildBodyRigTraits(
     spineParent: spineParentIndex !== undefined && pmx.bones[spineParentIndex]?.name === rig.bones.hips ? 'hips' : 'root',
     neck,
     head,
+    eyes,
     arms: { left, right },
     feet: { left: foot('left'), right: foot('right') },
     legIk,

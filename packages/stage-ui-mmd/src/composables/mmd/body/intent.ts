@@ -90,7 +90,7 @@ export class MMDBodyIntent {
       terms: { emphasis: rotation(), impulse: rotation(), pet: rotation(), held: rotation(), gesture: rotation(), cue: rotation(), sway: rotation() },
     },
     posture: { amplitude: 1, shiftRate: 1, support: null },
-    gaze: { yaw: 0, pitch: 0, kind: 'sustained' as BodyGazeGoal['kind'], saccadeSeq: 0, blinkFactor: 1, micro: { yaw: 0, pitch: 0 } },
+    gaze: { yaw: 0, pitch: 0, kind: 'sustained' as BodyGazeGoal['kind'], saccadeSeq: 0, blinkFactor: 1, micro: { yaw: 0, pitch: 0 }, idleAct: false },
     breath: { phase: 0, period: 4, scale: 1 },
     voice: { speaking: false, level: 0, slow: 0, onsetSeq: 0, emphasis: null as BodyPerformanceInput['voice']['emphasis'] },
     mood: { valence: 0, arousal: 0, tension: 0 },
@@ -171,6 +171,7 @@ export class MMDBodyIntent {
     input.gaze.kind = gaze.kind
     input.viewerYaw = source.viewerYaw
     input.gaze.saccadeSeq = intent.gaze.saccadeSeq
+    input.gaze.idleAct = intent.gaze.claim === 'idle-act'
     input.gaze.blinkFactor = frame.blink.blinkFactor
     input.breath.period = intent.breath.period
     input.breath.scale = intent.breath.scale

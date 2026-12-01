@@ -99,14 +99,27 @@ export interface ArmFormSettle {
  * The contact is the fingertips (`TUCK`), not the wrist the other forms place, and the solve turns and bends the hand
  * at the wrist so that they reach it with the palm toward the head (`bentHand`), in place of the forms' fixed
  * pronation and flexion.
+ *
+ * The hand inspect (4e act 5) holds the hand up in front of her, where she can look at it: 4e's key, the wrist 0.10 A
+ * toward the midline from the shoulder, 0.30 A below it and 0.45 A in front (`face-front`, a place in the air rather
+ * than a contact, so the march finds no surface and the key backs off forward only when the arm cannot hold it), the
+ * elbow 30 degrees out. `nail-curl` turns the palm up toward her face, 4e's pronation of -60, with the fingers curled
+ * into the palm and the wrist a little flexed, so the nails face her eyes; `nail-flat` turns the palm down and
+ * extends the wrist with the fingers straight, so the back of the hand and the nails face her. The gesture layer times
+ * a form's rise by how far the wrist travels, and this key folds the elbow and turns the forearm far over a short wrist
+ * path, so both rise 1.3 times as long (`pace`): at 1 the elbow's acceleration changed by 0.29 degrees per tick per
+ * tick on Chisa and Ellen, past the act layer's 0.25 bound. An unhurried look at the hand rises slower than a speaking
+ * hand anyway.
  */
-export const ARM_FORMS: Readonly<Record<BodyArmForm, { readonly shape: HandShape | Readonly<Record<BodySide, HandShape>>, readonly pron: number, readonly wflex: number, readonly swivel: number, readonly short: number, readonly seed: 'chest' | 'chin' | 'front-low' | 'tragion', readonly anchor: { readonly side: number, readonly up: number }, readonly hands: 'one' | 'both', readonly sweep?: number, readonly after?: BodyArmForm, readonly settle?: ArmFormSettle }>> = {
+export const ARM_FORMS: Readonly<Record<BodyArmForm, { readonly shape: HandShape | Readonly<Record<BodySide, HandShape>>, readonly pron: number, readonly wflex: number, readonly swivel: number, readonly short: number, readonly seed: 'chest' | 'chin' | 'front-low' | 'tragion' | 'face-front', readonly anchor: { readonly side: number, readonly up: number }, readonly hands: 'one' | 'both', readonly sweep?: number, readonly after?: BodyArmForm, readonly settle?: ArmFormSettle, readonly pace?: number }>> = {
   'hand-to-chest': { shape: 'relaxed', pron: 75 * DEG, wflex: -10 * DEG, swivel: 25 * DEG, short: 0, seed: 'chest', anchor: { side: 0.05, up: 0.075 }, hands: 'one', settle: { down: [0.08, 0.06, 0.04, 0.02], in: 0.03, wflex: 20 * DEG } },
   'thinking-hand': { shape: 'thinking', pron: 20 * DEG, wflex: -20 * DEG, swivel: 10 * DEG, short: 0.04, seed: 'chin', anchor: { side: 0.1, up: 0 }, hands: 'one' },
   'cover-mouth': { shape: 'relaxed', pron: 20 * DEG, wflex: -20 * DEG, swivel: 10 * DEG, short: 0.06, seed: 'chin', anchor: { side: 0.08, up: 0 }, hands: 'one' },
   'hair-touch': { shape: 'comb', pron: 20 * DEG, wflex: 0, swivel: 10 * DEG, short: 0, seed: 'tragion', anchor: { side: 0, up: 0 }, hands: 'one' },
   'hair-sweep': { shape: 'comb', pron: 20 * DEG, wflex: 0, swivel: 10 * DEG, short: 0, seed: 'tragion', anchor: { side: 0, up: 0 }, hands: 'one', sweep: 1, after: 'hair-touch' },
   'clasp': { shape: { left: 'relaxed', right: 'wrap' }, pron: 45 * DEG, wflex: 0, swivel: 15 * DEG, short: 0, seed: 'front-low', anchor: { side: 0, up: 0 }, hands: 'both' },
+  'nail-curl': { shape: 'cup', pron: -60 * DEG, wflex: 15 * DEG, swivel: 30 * DEG, short: 0, seed: 'face-front', anchor: { side: 0, up: 0 }, hands: 'one', pace: 1.3 },
+  'nail-flat': { shape: 'flat', pron: 80 * DEG, wflex: -30 * DEG, swivel: 30 * DEG, short: 0, seed: 'face-front', anchor: { side: 0, up: 0 }, hands: 'one', pace: 1.3 },
 }
 
 /** Whether `form` is a held arm form (`ARM_FORMS`), not a speech gesture's. */

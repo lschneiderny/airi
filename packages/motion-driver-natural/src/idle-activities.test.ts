@@ -119,6 +119,34 @@ describe('idle activity layer', () => {
     expect(shape(21, 0)).not.toEqual(shape(22, 0))
   })
 
+  it('times a hand inspect to architecture 4e act 5, draws its hand, and holds the gaze for it with her own idle glance until the hand goes home', () => {
+    const variants = new Set<number>()
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+      const { idle, gaze, run, now } = layer(7, { ...neutralDrive, body: true })
+      idle.order(act('hand-inspect', { seed }))
+      run(0.1)
+      const record = idle.record!
+      const length = record.end - record.start
+      expect(record.kind).toBe('hand-inspect')
+      expect(length).toBeGreaterThanOrEqual(3.2)
+      expect(length).toBeLessThanOrEqual(4.4)
+      variants.add(record.variant)
+      // One glance, down and toward the hand's side (x is the viewer's right, her left; side 1 is her right hand).
+      expect(record.glances).toHaveLength(1)
+      const [look] = record.glances
+      expect(look.at).toBeCloseTo(0.5, 9)
+      expect(look.y).toBeLessThan(0)
+      expect(Math.sign(look.x)).toBe(-record.side)
+      expect(look.at + look.hold).toBeCloseTo(length - 1.1, 9)
+      run(record.start + 0.6)
+      expect(gaze.claim?.source).toBe('idle-act')
+      run(record.end - 1)
+      expect(gaze.claim).toBeNull()
+      expect(now()).toBeLessThan(record.end)
+    }
+    expect([...variants].sort()).toEqual([0, 1])
+  })
+
   it('marks an interrupted behaviour as released before its end, with its fade', () => {
     const { idle, gaze, run, now, reports } = layer(7, { ...neutralDrive, body: true })
     idle.order(act('clasp-hands'))

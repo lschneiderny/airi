@@ -344,7 +344,7 @@ export class MMDBodyPerformer {
     return {
       head: { attitude: zero, slow: zero, terms: { emphasis: zero, impulse: zero, pet: zero, held: zero, gesture: zero, cue: zero, sway: zero } },
       posture: { amplitude: 0, shiftRate: 0, support: 0 },
-      gaze: { yaw: 0, pitch: 0, kind: 'sustained', saccadeSeq: 0, blinkFactor: 1, micro: { yaw: 0, pitch: 0 } },
+      gaze: { yaw: 0, pitch: 0, kind: 'sustained', saccadeSeq: 0, blinkFactor: 1, micro: { yaw: 0, pitch: 0 }, idleAct: false },
       breath: { phase: 0, period: 4, scale: 0 },
       voice: { speaking: false, level: 0, slow: 0, onsetSeq: 0, emphasis: null },
       mood: { valence: 0, arousal: 0, tension: 0 },

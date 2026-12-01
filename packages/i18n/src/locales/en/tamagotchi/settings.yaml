@@ -963,6 +963,7 @@ devtools:
           hair-touch: Hair tuck
           heel-rock: Heel raise
           arm-swing: Arm swing
+          hand-inspect: Hand inspect
       director:
         title: Body director
         empty: No director is running. Load an MMD model in the main window.

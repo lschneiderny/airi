@@ -21,7 +21,7 @@ export type BodyGestureForm = 'beat' | 'palm-up' | 'press' | 'point' | 'chop' | 
  * the two-hand contact at 6.3's front-low anchor, requested for `both` hands. `hair-sweep` is the hair tuck's second
  * key, which the arm reaches from a held `hair-touch` without going home.
  */
-export type BodyArmForm = Extract<BodyGestureForm, 'hand-to-chest' | 'thinking-hand'> | 'cover-mouth' | 'hair-touch' | 'hair-sweep' | 'clasp'
+export type BodyArmForm = Extract<BodyGestureForm, 'hand-to-chest' | 'thinking-hand'> | 'cover-mouth' | 'hair-touch' | 'hair-sweep' | 'clasp' | 'nail-curl' | 'nail-flat'
 export type BodyGestureHand = BodySide | 'both'
 export type BodyGesturePhase = 'rest' | 'preparation' | 'stroke' | 'hold' | 'retraction'
 export type BodyReactionKind = 'body-poke' | 'head-poke' | 'pet' | 'drag'
@@ -121,6 +121,8 @@ export interface BodyRigTraits {
   readonly spineParent: 'root' | 'hips'
   readonly neck: Readonly<Vec3>
   readonly head: Readonly<Vec3>
+  /** Bind midpoint of the eye bones (one eye's place when the rig has only one); null when the rig has none. */
+  readonly eyes: Readonly<Vec3> | null
   readonly arms: Readonly<Record<BodySide, BodyArmTraits>>
   readonly feet: Readonly<Record<BodySide, {
     readonly ankle: Readonly<Vec3>
@@ -145,7 +147,7 @@ export interface BodyGazeGoal {
 }
 
 /** Natural's idle behaviours, which the act layer gives a whole-body form. */
-export type BodyIdleKind = 'stretch' | 'yawn' | 'look-around' | 'check-in' | 'peer' | 'zone-out' | 'nod-off' | 'sway' | 'sleep' | 'about-to-speak' | 'let-go' | 'sigh' | 'shoulder-roll' | 'shift-stance' | 'clasp-hands' | 'hair-touch' | 'heel-rock' | 'arm-swing'
+export type BodyIdleKind = 'stretch' | 'yawn' | 'look-around' | 'check-in' | 'peer' | 'zone-out' | 'nod-off' | 'sway' | 'sleep' | 'about-to-speak' | 'let-go' | 'sigh' | 'shoulder-roll' | 'shift-stance' | 'clasp-hands' | 'hair-touch' | 'heel-rock' | 'arm-swing' | 'hand-inspect'
 
 /**
  * The idle behaviour the one idle scheduler (Natural) started, as the adapter maps it. The act layer plays its own form
@@ -163,7 +165,7 @@ export interface BodyIdleAct {
   readonly period: number
   /** Repeats a body act fits into its duration: shoulder-roll sides, heel rocks, arm swings. */
   readonly count: number
-  /** The clasp's place: 0 in front, 1 behind the back. */
+  /** The act's variant: the clasp's place (0 in front, 1 behind the back), the hand inspect's hand (0 curled, 1 flat). */
   readonly variant: 0 | 1
   /** Nod-off droops: `t` seconds after the start, sinking for `x` seconds. */
   readonly keys: readonly { readonly t: number, readonly x: number, readonly y: number }[]
@@ -191,6 +193,11 @@ export interface BodyPerformanceInput {
     readonly blinkFactor: number
     /** High-passed eye residue, already in radians. */
     readonly micro: { readonly yaw: number, readonly pitch: number }
+    /**
+     * The scheduler's own idle act holds the gaze with a glance. Only then may an act that looks at the hand aim the goal
+     * at it (`PerformancePlan.gaze`); a higher glance, such as a chat read, takes the claim and the act plays on unseen.
+     */
+    readonly idleAct: boolean
   }
   readonly breath: { readonly phase: number, readonly period: number, readonly scale: number }
   readonly voice: {
@@ -271,6 +278,12 @@ export interface BodyCapabilities {
    * idle scheduler not to draw the tuck.
    */
   readonly hairTouch: boolean
+  /**
+   * The rig performs the hand inspect (4e act 5): its fingers are present, so the hand shows something to look at, and
+   * both arms reach both of the act's keys (`nail-curl`, `nail-flat`) clear of the proxies inside the limits. Without it
+   * a host tells its idle scheduler not to draw the act.
+   */
+  readonly handInspect: boolean
 }
 
 export interface BodyActFeedback {

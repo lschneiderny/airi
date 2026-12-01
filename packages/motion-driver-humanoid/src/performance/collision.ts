@@ -106,13 +106,13 @@ export interface FittedBody {
   readonly backSwing: Readonly<Record<BodySide, number>>
   /** The guard pose the corrector blends a colliding arm toward, over every body channel. */
   readonly guard: readonly number[]
-  readonly capabilities: Omit<BodyCapabilities, 'clasp' | 'hairTouch'>
+  readonly capabilities: Omit<BodyCapabilities, 'clasp' | 'hairTouch' | 'handInspect'>
 }
 
 /** Owns scratch FK and persistent correction. The final sampled capsule test is authoritative. */
 export class BodyCollision {
-  /** The arm capabilities the proxies decide; the performer adds the clasp and the hair tuck, which need the gesture keys. */
-  readonly capabilities: Omit<BodyCapabilities, 'clasp' | 'hairTouch'>
+  /** The arm capabilities the proxies decide; the performer adds the clasp, the hair tuck and the hand inspect, which need the gesture keys. */
+  readonly capabilities: Omit<BodyCapabilities, 'clasp' | 'hairTouch' | 'handInspect'>
   readonly correction = { left: 0, right: 0 }
   readonly penetration = { left: 0, right: 0 }
   readonly headPenetration = { left: 0, right: 0 }
