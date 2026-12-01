@@ -12,9 +12,10 @@ import { createRunnerMind, runMotion3dScenario } from './run'
 
 it('declares the MMD performer before the first frame and adds music only for a music scenario', () => {
   const scenario = { version: 1, id: 'm', class: 'idle', seconds: 1, warmupSeconds: 0, timeline: () => [] } as const
-  const heard = createRunnerMind({ seed: 1, scenario: { ...scenario, music: true } }, () => 0)
+  const stage = { capabilities: () => MMD_NATURAL_CAPABILITIES, perform: () => {}, seed: () => {} }
+  const heard = createRunnerMind({ seed: 1, scenario: { ...scenario, music: true } }, () => 0, stage).mind
   expect([heard.state.seq, heard.state.music.playing]).toEqual([2, true])
-  const silent = createRunnerMind({ seed: 1, scenario }, () => 0)
+  const silent = createRunnerMind({ seed: 1, scenario }, () => 0, stage).mind
   expect([silent.state.seq, silent.state.music.playing]).toEqual([1, false])
   expect(heard.state.performer).toBe(MMD_NATURAL_CAPABILITIES)
   expect(silent.state.performer).toBe(MMD_NATURAL_CAPABILITIES)

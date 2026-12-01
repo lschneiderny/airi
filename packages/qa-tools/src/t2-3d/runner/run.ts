@@ -1,3 +1,4 @@
+import type { MindStage } from '@proj-airi/character-mind'
 import type { GaitStyle } from '@proj-airi/motion-driver-humanoid/locomotion'
 import type { MotionTraceSource, MotionTraceV1 } from '@proj-airi/motion-driver-humanoid/motion-trace'
 import type { NaturalChatInput } from '@proj-airi/motion-driver-natural/natural-motion'
@@ -15,7 +16,7 @@ import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
 
-import { CharacterMind, idleOrderOf, nextIdleWakeAt } from '@proj-airi/character-mind'
+import { CharacterMind, idleOrderOf, MindHost } from '@proj-airi/character-mind'
 import { NO_BODY_REFRACTORY, NO_WORLD_BODY_INPUT } from '@proj-airi/motion-driver-humanoid/director'
 import { GAIT_STYLE_KEYS, NEUTRAL_GAIT_STYLE } from '@proj-airi/motion-driver-humanoid/locomotion'
 import { LOCOMOTION_MODE_CODES, MOTION_TRACE_KIND, MOTION_TRACE_VERSION } from '@proj-airi/motion-driver-humanoid/motion-trace'
@@ -49,15 +50,37 @@ const mindSeedLayer = 0x6D696E64
 const omitted = ['classic-gaze', 'classic-face', 'lip-sync', 'bone-morphs', 'morphs', 'natural-face', 'touch-colliders', 'overlays', 'clip-layers', 'images', 'render']
 
 /**
- * The run's character mind on the motion clock. A scenario with `music` tells it music plays before the first frame;
- * the stimulus draws nothing, so the idle stream's seed stays the one the first `idle` report draws.
+ * The run's character mind on the motion clock, hosted for the run's one stage as the app hosts it: attaching the
+ * stage declares its capabilities to the mind. A scenario with `music` then tells it music plays before the first
+ * frame; the stimulus draws nothing, so the idle stream's seed stays the one the first `idle` report draws. The idle
+ * wake waits on the motion clock: call `wakeDue` before each frame.
  */
-export function createRunnerMind(options: Pick<Motion3dRunOptions, 'seed' | 'scenario'>, clock: () => number): CharacterMind {
+export function createRunnerMind(options: Pick<Motion3dRunOptions, 'seed' | 'scenario'>, clock: () => number, stage: MindStage) {
   const mind = new CharacterMind({ seed: deriveSeed(options.seed, mindSeedLayer), clock })
-  mind.receive({ kind: 'performer', capabilities: MMD_NATURAL_CAPABILITIES })
+  let wake: { atMs: number, fire: () => void } | null = null
+  const host = new MindHost(mind, (atMs, fire) => {
+    const armed = { atMs, fire }
+    wake = armed
+    return () => {
+      if (wake === armed)
+        wake = null
+    }
+  })
+  const handle = host.attach(stage)
   if (options.scenario.music)
     mind.receive({ kind: 'music', playing: true })
-  return mind
+  return {
+    mind,
+    handle,
+    /** Sends the idle wake when the motion clock reached it. */
+    wakeDue(nowMs: number) {
+      if (wake === null || wake.atMs > nowMs)
+        return
+      const due = wake
+      wake = null
+      due.fire()
+    },
+  }
 }
 
 const recordedMoodSchema = v.strictObject({ valence: v.number(), arousal: v.number(), tension: v.number() })
@@ -131,23 +154,32 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
     // The mind decides idle and cursor notice as in the app: Natural's reports go in, and its idle and cursor episode
     // intents come back as orders at the next frame. Without a drive the idle view stays dormant and the mind decides
     // no idle act.
-    const mind = createRunnerMind(options, () => naturalSeconds * 1000)
     let bodyAway = false
     // The mind's last settle intent, which the director realises as she sits or rests.
     let settled = false
-    const perform = (intents: ReturnType<CharacterMind['receive']>) => {
-      for (const intent of intents) {
+    // The host routes idle acts, errands, and settles to the stage; cues and refractories play no part in a run.
+    const { mind, handle, wakeDue } = createRunnerMind(options, () => naturalSeconds * 1000, {
+      capabilities: () => MMD_NATURAL_CAPABILITIES,
+      perform: (intent) => {
         if (intent.kind === 'idle-act' || intent.kind === 'idle-errand')
           natural.idle(idleOrderOf(intent))
-        else if (intent.kind === 'cursor-episode')
+        else if (intent.kind === 'settle')
+          settled = intent.settled
+      },
+      seed: (seed) => {
+        bodyAway = seed.away ?? bodyAway
+        settled = seed.settled ?? settled
+      },
+    })
+    const perform = (intents: ReturnType<CharacterMind['receive']>) => {
+      for (const intent of intents) {
+        if (intent.kind === 'cursor-episode')
           natural.cursorEpisode({ requestId: intent.requestId, episode: intent.episode })
         else if (intent.kind === 'away')
           bodyAway = intent.away
-        else if (intent.kind === 'settle')
-          settled = intent.settled
       }
     }
-    natural.onIdleReports(reports => perform(mind.receive({ kind: 'idle', reports })))
+    natural.onIdleReports(reports => handle.report(reports))
     natural.onCursorReports(reports => reports.forEach(report => perform(mind.receive({ kind: 'cursor', report }))))
     const stance = new MMDStanceDirector()
     const sampler = createMMDMotionTraceSampler(mmd, rig, pose)
@@ -226,9 +258,7 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
       host: {
         'natural': ({ dt }) => {
           // Before the advance, so an act the wake decides starts in this frame.
-          const wakeAt = nextIdleWakeAt(mind.state.idle)
-          if (wakeAt !== null && wakeAt <= naturalSeconds * 1000)
-            perform(mind.receive({ kind: 'idle-wake' }))
+          wakeDue(naturalSeconds * 1000)
           natural.advance(dt, {
             performance: cues.performance,
             energy: cues.energy,
