@@ -1166,11 +1166,11 @@ Exit codes: 0 nothing missing, 1 something missing, 2 a usage error.
 
 A NAS mount is usually `hard`, so a write to a store that is gone blocks forever. `createRun` and `qa:bench` therefore check, in a child process killed after 5 s, that a linked `.temp/qa` answers and is writable, and stop with the fix otherwise. The `qa-store` doctor row fails on such a link and warns while `.temp/qa` is still local. Commands that write elsewhere with `--out` are not checked.
 
-A launched app keeps its temporary Chromium profile in `.temp/qa-profiles/<run>`, on local disk, not in the run directory. On an NFS store the renderer's storage stalls and the app never becomes ready. Teardown removes the profile.
+A launched app keeps its temporary Chromium profile in `.temp/qa-profiles/<run>`, on local disk, not in the run directory. This holds for every command that launches the app, `qa:bench` and `measure --pairs` included. On an NFS store the renderer's storage stalls and the app never becomes ready. Teardown removes the profile.
 
 ## Evidence
 
-After argument and environment checks pass, `pnpm lab:model run` and `pnpm lab:model score` create unique runs under `.temp/qa/<timestamp>-<tool>-<label>/`, as do the app session commands. Each run's `run.json` records its command, source SHA, dirty state, relevant `APP_*` and `AIRI_QA_*` environment values, gate provenance when applicable, artifact hashes, and result. `pnpm qa:live2d-rig` prints its summary and writes only the `--out` trace.
+After argument and environment checks pass, `pnpm lab:model run` and `pnpm lab:model score` create unique runs under `.temp/qa/<timestamp>-<tool>-<label>/`, as do the app session commands. `qa:bench` puts each launch's run in `<out>/<scenario>-<n>`, and `measure --pairs` puts its runs in a scratch directory that it removes; neither writes a `run.json` (a bench launch writes its `summary.json`). Each run's `run.json` records its command, source SHA, dirty state, relevant `APP_*` and `AIRI_QA_*` environment values, gate provenance when applicable, artifact hashes, and result. `pnpm qa:live2d-rig` prints its summary and writes only the `--out` trace.
 
 `pnpm qa:doctor` prints its findings, including with `--warm`, and creates no run directory or manifest.
 
@@ -1204,16 +1204,17 @@ Compare two runs of one rig, seed, duration, and `--hz`. `--hz` steps the model 
 
 ## Architecture
 
-`qa:smoke`, `qa:app`, `qa:host smoke`, and the `qa:mcp` session drive the real app through one shared lifecycle, `AppSessionCore` in `src/session/app-session.ts`. One `start` call runs the same ordered steps for every command:
+Seven commands drive the real app through one rendered run, `AppSessionCore` in `src/session/app-session.ts`: `qa:smoke`, `qa:app`, `qa:host smoke`, the `qa:mcp` session, `qa:stage handoff`, each `qa:bench` launch, and each `qa:stage measure --pairs` launch. `AppSessionCore.open` refuses to start while the worktree already runs an Electron session (`WorktreeBusyError`, which each command maps to its own refusal), creates the run directory and its local profile, and starts the replay LLM when the command passes a script. One `start` call then runs the same ordered steps for every command:
 
-1. Launch `stage-tamagotchi dev` on the run's fresh profile (`launchStageTamagotchi`) and record its root process. The launcher does not pass `ELECTRON_RUN_AS_NODE` on, because a shell started by an Electron app sets it and Electron would then start as plain Node.
+1. Launch `stage-tamagotchi dev` on the run's fresh profile (`launchStageTamagotchi`), write its output to the run's `app.log`, and record its root process in `run.json` (`qa:bench` launches and `measure --pairs` runs write no `run.json`). The launcher does not pass `ELECTRON_RUN_AS_NODE` on, because a shell started by an Electron app sets it and Electron would then start as plain Node.
 2. Connect to the stage window over CDP (`connectStage`) and record the process tree (`trackTree`).
 3. Optionally start a `PageErrorCollector` over every window.
-4. Run the command's own preparation, such as seeding the replay provider or waiting for the dispatcher.
-5. Complete onboarding (`completeOnboarding`), unless the command skips it.
-6. Optionally wait for the motion QA bridge (`MotionQaBridgeClient.waitForBridge`). The wait fails as soon as the app exits.
+4. Run the command's own preparation, such as waiting for the dispatcher.
+5. Seed the replay LLM's provider settings in local storage, when the run has one.
+6. Complete onboarding (`completeOnboarding`), unless the command skips it.
+7. Optionally wait for the motion QA bridge (`MotionQaBridgeClient.waitForBridge`). The wait fails as soon as the app exits.
 
-By default every step after the launch is raced against the command's abort signal. `qa:host smoke` uses `abortMode: 'after-connect'` instead: an interrupt during startup lets the stage connection finish, so teardown still closes the browser gracefully. `teardown` stops the collector, closes the browser, kills the owned process tree, removes the profile only when no run process is left (`teardownRun`). It also works after a failed or interrupted start. Each command still owns its CLI flags, run directory, evidence files, report, and exit code. Each command refuses to launch while its worktree already runs an Electron session, before it creates a run directory.
+`importModel` zips a model folder, `.pmx`, or `.pmd` into the run's `model.zip` and imports it through the bridge. By default every step after the launch is raced against the command's abort signal. `qa:host smoke` uses `abortMode: 'after-connect'` instead: an interrupt during startup lets the stage connection finish, so teardown still closes the browser gracefully. `teardown` stops the collector, closes the browser, kills the owned process tree, removes the profile and `model.zip` only when no run process is left (`teardownRun`), waits for the launch's process group to exit, and closes the replay server. It also works after a failed or interrupted start. Each session starts once. Each command still owns its CLI flags, its checks before the run, its evidence files, report, `run.finish`, and exit code.
 
 ## When to use
 
