@@ -278,6 +278,11 @@ export const useSituationStore = defineStore('situation', () => {
   let stopThreadExtraction: (() => void) | undefined
   /** The unprompted turn of the line the mind is speaking, from {@link speak} until its result. */
   let speaking: { chatTurnId: string, sessionId: string, line: VoiceLine, spoken: boolean, settle: (outcome: GateOutcome | 'refused') => void } | undefined
+  /**
+   * Whether a line's chat turn has no result yet. It outlives {@link speaking}, which a demotion clears: a turn from an
+   * earlier leadership still runs in chat, and a notice turn is not counted by the chat controls' `unpromptedPending`.
+   */
+  let lineTurnPending = false
   /** Advances on every promotion and demotion, so a result from an earlier leadership is dropped. */
   let leadership = 0
   let stopVoiceTurnListener: (() => void) | undefined
@@ -645,8 +650,8 @@ export const useSituationStore = defineStore('situation', () => {
       // The bridge runs for as long as this window leads, so every tick has it. Without a reading yet the timing
       // stays as it was.
       moodFactor: characterBridge?.urgeFactor() ?? 1,
-      // A line of the mind that settled at its first literal is still pending in chat until its result arrives.
-      unpromptedPending: speaking !== undefined || controls.unpromptedPending(),
+      // A line's turn is pending until its result arrives: after its first literal, and also after a demotion.
+      unpromptedPending: lineTurnPending || controls.unpromptedPending(),
       noticeTarget: controls.noticeTarget(),
     }
   }
@@ -844,7 +849,7 @@ export const useSituationStore = defineStore('situation', () => {
       const event = current.value.events.find(candidate => candidate.id === line.eventId)
       if (!event)
         return Promise.resolve('failed')
-      if (speaking || controls.unpromptedPending()) {
+      if (lineTurnPending || controls.unpromptedPending()) {
         observability.recordReactionOutcome(line.reaction, 'refused')
         return Promise.resolve('refused')
       }
@@ -855,7 +860,7 @@ export const useSituationStore = defineStore('situation', () => {
     }
 
     if (line.kind === 'widget') {
-      if (speaking || controls.unpromptedPending()) {
+      if (lineTurnPending || controls.unpromptedPending()) {
         settleWidget(turnId, { status: 'failed', error: UNPROMPTED_BUSY_ERROR })
         return Promise.resolve('refused')
       }
@@ -870,14 +875,14 @@ export const useSituationStore = defineStore('situation', () => {
       }), () => {}, result => settleWidget(turnId, result))
     }
     if (line.kind === 'notice') {
-      if (speaking || controls.unpromptedPending())
+      if (lineTurnPending || controls.unpromptedPending())
         return Promise.resolve('refused')
       return runLine(turnId, line, () => controls.submitNotice(line.request), () => {}, result => settleWidget(turnId, result))
     }
     const { topicKey, reason } = line
     const aboutNotify = reason.kind === 'notify'
     const source = current.value.events.find(event => event.topicKey === topicKey)?.notify?.provenance
-    if (speaking || controls.unpromptedPending()) {
+    if (lineTurnPending || controls.unpromptedPending()) {
       if (source?.kind === 'task-reminder')
         notebook.addressTask(source.taskId, source.revision)
       return Promise.resolve('refused')
@@ -933,6 +938,7 @@ export const useSituationStore = defineStore('situation', () => {
         },
       }
       speaking = turn
+      lineTurnPending = true
 
       const awaitResult = async () => {
         let result: ChatUnpromptedResult
@@ -943,6 +949,7 @@ export const useSituationStore = defineStore('situation', () => {
           result = { status: 'failed', error: errorMessageFrom(error) ?? 'Unknown unprompted turn failure' }
         }
         finally {
+          lineTurnPending = false
           if (speaking === turn)
             speaking = undefined
         }
