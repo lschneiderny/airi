@@ -43,3 +43,6 @@ export function screenInwardness(displays: readonly PlacementRect[], headScreenX
 
   return Math.max(-1, Math.min(1, (reference.center - headScreenX) / reference.halfSpan))
 }
+
+export { clampStageFrameCenterX, STAGE_FRAME_ASPECT, stageFrameRect } from './frame'
+export type { StageFrameInput } from './frame'
