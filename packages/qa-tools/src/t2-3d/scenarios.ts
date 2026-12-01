@@ -239,6 +239,18 @@ export const IDLE_ACT_CUES: readonly (readonly [at: number, act: IdleBehaviourKi
   [95, 'look-around'],
 ]
 
+/**
+ * `idle-self-touch`'s cues (the idle variance plan's family A), seconds of scored time, laid out as `IDLE_ACT_CUES`:
+ * each start leaves room for its kind's longest draw and its exit. The hand inspect comes four times, so the seed draws
+ * both of its hands.
+ */
+export const IDLE_SELF_TOUCH_CUES: readonly (readonly [at: number, act: IdleBehaviourKind])[] = [
+  [2, 'hand-inspect'],
+  [9, 'hand-inspect'],
+  [16, 'hand-inspect'],
+  [23, 'hand-inspect'],
+]
+
 export const motion3dScenarios: readonly Motion3dScenario[] = [
   {
     version: 1,
@@ -540,6 +552,20 @@ export const motion3dScenarios: readonly Motion3dScenario[] = [
       { at: 0, kind: 'activity', mode: 'idle' },
       { at: createRandomStream(seed)() * Math.min(1, seconds), kind: 'marker', label: 'observe-idle-acts' },
       ...IDLE_ACT_CUES.map(([at, act]): Motion3dCue => ({ at, kind: 'idle-play', act })),
+    ] satisfies Motion3dCue[]).filter(cue => cue.at < seconds).sort(byTime),
+  },
+  {
+    version: 1,
+    id: 'idle-self-touch',
+    class: 'idle',
+    warmupSeconds: 10,
+    seconds: 30,
+    maxSeconds: 30,
+    idleDrive: QA_DRIVE_CUED,
+    timeline: (seed, seconds) => ([
+      { at: 0, kind: 'activity', mode: 'idle' },
+      { at: createRandomStream(seed)() * Math.min(1, seconds), kind: 'marker', label: 'observe-idle-self-touch' },
+      ...IDLE_SELF_TOUCH_CUES.map(([at, act]): Motion3dCue => ({ at, kind: 'idle-play', act })),
     ] satisfies Motion3dCue[]).filter(cue => cue.at < seconds).sort(byTime),
   },
   {
