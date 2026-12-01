@@ -41,7 +41,7 @@ const WAKE = { overshoot: 0.15, clavicle: 4, clavicleSeconds: 0.4 } as const
  * a hand at the face about its own return (1 s: let go at the reach's fastest, 0.4 s changed a joint's speed by up
  * to 0.38 deg per tick per tick on Ellen), and waking holds until the shoulders' rise has settled.
  */
-const OWN_RELEASE: Partial<Record<BodyIdleKind, number>> = { 'stretch': 1.6, 'sleep': WAKE.clavicleSeconds + 0.3, 'side-bend': 1.2, 'eye-rub': 1, 'cheek-scratch': 1, 'lip-tap': 1, 'nape-scratch': 1.2, 'head-rub': 1.2, 'hand-rub': 1, 'hand-wring': 1, 'thumb-twiddle': 1, 'clap': 1, 'push-stretch': 1, 'wrist-glance': 1 }
+const OWN_RELEASE: Partial<Record<BodyIdleKind, number>> = { 'stretch': 1.6, 'sleep': WAKE.clavicleSeconds + 0.3, 'side-bend': 1.2, 'eye-rub': 1, 'cheek-scratch': 1, 'lip-tap': 1, 'nape-scratch': 1.2, 'head-rub': 1.2, 'hand-rub': 1, 'hand-wring': 1, 'thumb-twiddle': 1, 'clap': 1, 'push-stretch': 1, 'wrist-glance': 1, 'clasp-hold': 1 }
 
 /**
  * The phase a bound sway plays at `time`: Natural's while it comes, else the latest one carried on at its rate, so the

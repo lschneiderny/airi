@@ -13,7 +13,7 @@ import { createRandomStream } from './random'
 
 const dt = 1 / 120
 const neutralDrive: NaturalIdleDrive = { energy: 0, valence: 0, tension: 0, sleepiness: 0, solitude: 0, rate: 1 }
-const idleInput: IdleStepInput = { mode: 'idle', away: false, blocked: false, interrupt: false, rouse: false, wake: false, placement: 0, screenPoint: { x: 0, y: -0.18 }, beatClock: initialBeatClock }
+const idleInput: IdleStepInput = { mode: 'idle', away: false, settled: false, traveling: false, blocked: false, interrupt: false, rouse: false, wake: false, placement: 0, screenPoint: { x: 0, y: -0.18 }, beatClock: initialBeatClock }
 const idleState = { mode: 'idle', attention: 'camera', away: false } as const
 
 let orders = 0
@@ -216,6 +216,64 @@ describe('idle activity layer', () => {
     idle.drainReports(reports)
     expect(idle.record).toMatchObject({ kind: 'clasp-hands', releasedAt: now(), releaseSeconds: 0.4 })
     expect(reports.at(-1)).toEqual({ kind: 'ended', seq: 1, act: 'clasp-hands', how: 'released' })
+  })
+
+  it('holds a posture for 20 to 120 s, drawn from the order\'s seed', () => {
+    const holds = [1, 2, 3, 4, 5, 6].map((seed) => {
+      const { idle, run } = layer(7, { ...neutralDrive, body: true })
+      idle.order(act('clasp-hold', { seed }))
+      run(0.1)
+      return idle.record!.phases[1]
+    })
+    for (const hold of holds)
+      expect(hold).toBeGreaterThanOrEqual(20)
+    for (const hold of holds)
+      expect(hold).toBeLessThanOrEqual(120)
+    expect(new Set(holds).size).toBe(holds.length)
+    const again = layer(7, { ...neutralDrive, body: true })
+    again.idle.order(act('clasp-hold', { seed: 1 }))
+    again.run(0.1)
+    expect(again.idle.record!.phases[1]).toBe(holds[0])
+  })
+
+  it.each(['settled', 'traveling', 'away'] as const)('ends a held posture once %s, with one ended report, and never starts it again', (flag) => {
+    const { idle, run, now, reports } = layer(7, { ...neutralDrive, body: true })
+    idle.order(act('clasp-hold'))
+    run(5)
+    const ended = () => reports.filter(report => report.kind === 'ended')
+    expect(idle.record).toMatchObject({ kind: 'clasp-hold', releasedAt: null })
+    run(now() + 10, { ...idleInput, [flag]: true })
+    expect(ended()).toEqual([{ kind: 'ended', seq: 1, act: 'clasp-hold', how: 'released' }])
+    run(now() + 130)
+    expect(ended()).toHaveLength(1)
+    expect(idle.record!.seq).toBe(1)
+  })
+
+  it('lets an ordinary act play on when she settles in', () => {
+    const { idle, run, now, reports } = layer(7, { ...neutralDrive, body: true })
+    idle.order(act('clasp-hands'))
+    run(1)
+    run(now() + 0.5, { ...idleInput, settled: true })
+    expect(idle.record).toMatchObject({ kind: 'clasp-hands', releasedAt: null })
+    expect(reports.filter(report => report.kind === 'ended')).toEqual([])
+  })
+
+  it.each([['a head-only host', neutralDrive], ['a rig that cannot clasp', { ...neutralDrive, body: true, unreachable: ['clasp-hold'] }]] as const)('refuses a held clasp on %s, even a requested one', (_, drive) => {
+    const { idle, run, reports } = layer(7, drive)
+    const requested = act('clasp-hold', { requested: true })
+    idle.order(requested)
+    run(1)
+    expect(reports).toEqual([{ kind: 'refused', intentId: requested.id }])
+  })
+
+  it.each(['settled', 'traveling', 'away'] as const)('refuses a posture ordered while %s, even a requested one', (flag) => {
+    const { idle, run, reports } = layer(7, { ...neutralDrive, body: true })
+    const queued = act('clasp-hold')
+    const requested = act('clasp-hold', { requested: true })
+    idle.order(queued)
+    idle.order(requested)
+    run(1, { ...idleInput, [flag]: true })
+    expect(reports).toEqual([{ kind: 'refused', intentId: queued.id }, { kind: 'refused', intentId: requested.id }])
   })
 
   it('yields at once to an interruption and fades out within 0.4 s', () => {
@@ -606,6 +664,29 @@ describe('idle activities in the controller', () => {
       [{ kind: 'refused', intentId: order.id }],
       [{ kind: 'view', view: expect.objectContaining({ active: true }) }],
     ])
+  })
+
+  it('refuses a posture the mind orders in the same batch as the settle', () => {
+    const motion = new NaturalMotion({ seed: 41 })
+    const batches: (readonly IdleReport[])[] = []
+    motion.advance(0, { idleDrive: { ...neutralDrive, body: true } })
+    motion.advance(0, { performance: { state: idleState, energy: 0.5 } })
+    motion.advance(0.1)
+    const order = act('clasp-hold', { requested: true })
+    // The mind routes the settle and the order from inside the report flush at the start of a frame.
+    motion.onIdleReports((reports) => {
+      batches.push(reports)
+      if (batches.length === 1) {
+        motion.settle(true)
+        motion.idle(order)
+      }
+    })
+    motion.advance(0.2, { idleDrive: { ...neutralDrive, body: true, energy: 0.5 } })
+    motion.advance(0.3)
+    motion.advance(0.4)
+    expect(batches[0]).toEqual([{ kind: 'view', view: expect.objectContaining({ drive: expect.objectContaining({ energy: 0.5 }) }) }])
+    expect(batches.flat()).toContainEqual({ kind: 'refused', intentId: order.id })
+    expect(batches.flat().filter(report => report.kind === 'started')).toEqual([])
   })
 
   it('applies an idle order the mind sends at once for the view of a drive that resumes, before the next step', () => {

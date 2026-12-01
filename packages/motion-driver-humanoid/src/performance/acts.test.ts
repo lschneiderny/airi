@@ -95,6 +95,8 @@ const together: readonly BodyIdleAct[] = [
   scripted('thumb-twiddle', 0, [0.8, 2, 0.8], [{ at: 0.4, x: 0, y: -0.5, hold: 2 }]),
   { ...scripted('clap', 0, [0.6, 0.15, 0.3, 0.7]), side: -1 },
   scripted('push-stretch', 0, [1.3, 1.5, 1.4]),
+  // A held posture holds 20 to 120 s; its pose is still for the whole hold, so a short one checks the same contact.
+  { ...scripted('clasp-hold', 0, [0.8, 4, 0.8]), side: -1 },
 ]
 
 /** One behaviour from `START`; a behaviour let go early carries Natural's release from `releaseAt`. */
@@ -1071,7 +1073,7 @@ describe('the scripted acts (idle variance plan 3.1)', () => {
   })
 
   /** Each hands-together kind's phase at its key, and the channel its motion swings there (none for a held key). */
-  const togetherPlay = { 'hand-rub': [1, 'Elbow'], 'hand-wring': [1, 'Pron'], 'thumb-twiddle': [1, 'Thumb0'], 'clap': [2, null], 'push-stretch': [1, null] } as const
+  const togetherPlay = { 'hand-rub': [1, 'Elbow'], 'hand-wring': [1, 'Pron'], 'thumb-twiddle': [1, 'Thumb0'], 'clap': [2, null], 'push-stretch': [1, null], 'clasp-hold': [1, null] } as const
 
   it.each(fixtureRigs)('brings $name\'s hands together at their two-hand key and rubs, wrings, twiddles, claps or pushes them there, palms together and clear of the body (hands together)', (rig) => {
     const { traits } = rig
@@ -1192,7 +1194,7 @@ describe('the scripted acts (idle variance plan 3.1)', () => {
 
   it('plays no hands-together act on a rig that cannot clasp, and no twiddle without the thumbs\' bones (hands together)', () => {
     // The named test rigs have no leg joints, so no clasp height (6.3).
-    expect(createBodyPerformer({ traits: chisaTraits, seed: 5 }).step(quietInput(0)).capabilities.hands).toEqual({ 'hand-rub': false, 'hand-wring': false, 'thumb-twiddle': false, 'clap': true, 'push-stretch': true })
+    expect(createBodyPerformer({ traits: chisaTraits, seed: 5 }).step(quietInput(0)).capabilities.hands).toEqual({ 'hand-rub': false, 'hand-wring': false, 'thumb-twiddle': false, 'clap': true, 'push-stretch': true, 'clasp-hold': false })
     const act = together[0]
     const seconds = START + act.duration
     const still = run(chisaTraits, quietInput, seconds).channels
@@ -1200,7 +1202,7 @@ describe('the scripted acts (idle variance plan 3.1)', () => {
     expect(Math.max(...acted.map((tick, i) => Math.max(...BODY_CHANNELS.map((_, channel) => Math.abs(tick[channel] - still[i][channel])))))).toBe(0)
     const { traits } = fixtureRigs[0]
     const partial = { ...traits, arms: { left: { ...traits.arms.left, fingers: 'partial' }, right: { ...traits.arms.right, fingers: 'partial' } } } as const
-    expect(createBodyPerformer({ traits: partial, seed: 5 }).step(quietInput(0)).capabilities.hands).toEqual({ 'hand-rub': true, 'hand-wring': true, 'thumb-twiddle': false, 'clap': true, 'push-stretch': true })
+    expect(createBodyPerformer({ traits: partial, seed: 5 }).step(quietInput(0)).capabilities.hands).toEqual({ 'hand-rub': true, 'hand-wring': true, 'thumb-twiddle': false, 'clap': true, 'push-stretch': true, 'clasp-hold': true })
   })
 
   it('gives a group a clip owns up, as every act does', () => {

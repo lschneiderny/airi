@@ -232,6 +232,8 @@ export class NaturalMotion {
   private chatGlanceUntil = 0
   /** The renderer's gait moves her; the gaze arbiter reads it from the next grid step. */
   private traveling = false
+  /** The mind settled her in; the idle layer ends a held posture and refuses one while it holds. */
+  private settled = false
   private readonly cursorAttention: NaturalCursorAttention
   private readonly body: NaturalBodyLayer
   private readonly attention: NaturalAttentionShifts
@@ -736,6 +738,14 @@ export class NaturalMotion {
   }
 
   /**
+   * Whether the character mind has settled her in, from its `settle` intent. It holds from the next grid step: a held
+   * posture ends there with one `ended` report, and an order for one queued with the settle is refused.
+   */
+  settle(settled: boolean) {
+    this.settled = settled
+  }
+
+  /**
    * A beat the music detector heard, `intervalSeconds` after its previous beat on the audio clock. It reaches the beat
    * clock at the next grid step, stamped with that step's active time. A suspended controller drops it.
    */
@@ -1150,6 +1160,8 @@ export class NaturalMotion {
     this.idleLayer.step(stepStart, step, {
       mode: this.energy.currentMode,
       away: this.energy.userAway,
+      settled: this.settled,
+      traveling: this.traveling,
       blocked: this.pet.active || this.petOverride || stepStart < this.petGlanceUntil || stepStart < this.chatGlanceUntil || this.chatGlance !== null
         || this.gaze.onChat || this.onCursor > 0.5 || this.cueGestures.activeUntil() > stepStart
         || (this.performanceSettings.heldEmotions && (this.gestures.activeUntil() > stepStart || this.hold.level > 0.3)),

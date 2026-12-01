@@ -79,7 +79,7 @@ export function idleKindsOutOfReach(capabilities: BodyCapabilities | null): read
     if (!capabilities.selfTouch[kind])
       kinds.push(kind)
   }
-  for (const kind of ['hand-rub', 'hand-wring', 'thumb-twiddle', 'clap', 'push-stretch'] as const) {
+  for (const kind of ['hand-rub', 'hand-wring', 'thumb-twiddle', 'clap', 'push-stretch', 'clasp-hold'] as const) {
     if (!capabilities.hands[kind])
       kinds.push(kind)
   }

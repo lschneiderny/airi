@@ -174,6 +174,7 @@ class BodyPerformer {
         get 'thumb-twiddle'() { return fullHands && reach.reaches('clasp') },
         get 'clap'() { return reach.reaches('clap') },
         get 'push-stretch'() { return reach.reaches('push-stretch') },
+        get 'clasp-hold'() { return reach.reaches('clasp') },
       },
       get wristGlance() { return reach.reaches('wrist-glance') },
     }

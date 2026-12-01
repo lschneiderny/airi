@@ -111,7 +111,10 @@ deterministic motion algorithms for reusable character motion drivers.
   key out of reach, or for the twiddle not every finger bone) plays nothing,
   and they fade over 1 s when let go. The wrist glance (`wristGlance`) lifts the
   forearm across the front, the back of the wrist toward her eyes, and aims the
-  claimed gaze at the key's wrist as the hand inspect does. A
+  claimed gaze at the key's wrist as the hand inspect does. Since S5a the held
+  posture `clasp-hold` takes both hands to the clasp key and holds them still
+  for Natural's 20 to 120 s hold while breath and sway play on, under `hands`
+  like the others. A
   stretch's elbows fold to bring each hand along the straight line from where
   it hangs to where it reaches (Morasso 1981), the far arm 120 ms behind, fed
   through the relaxed arm followers' inverse (`followerInverse` with `used` 0);

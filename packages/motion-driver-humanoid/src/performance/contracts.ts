@@ -158,9 +158,10 @@ export type BodySelfTouchKind = 'eye-rub' | 'cheek-scratch' | 'lip-tap' | 'thigh
 
 /**
  * The scripted kinds whose hands meet in front, both arms at one two-hand key (`HANDS_KEYS`), and play there: the rub,
- * the wring and the twiddle at the `clasp`, the `clap`, and the `push-stretch` with the fingers interlaced.
+ * the wring and the twiddle at the `clasp`, the `clap`, the `push-stretch` with the fingers interlaced, and the `clasp-hold`, the clasp held as a
+ * posture for 20 to 120 s.
  */
-export type BodyHandsKind = 'hand-rub' | 'hand-wring' | 'thumb-twiddle' | 'clap' | 'push-stretch'
+export type BodyHandsKind = 'hand-rub' | 'hand-wring' | 'thumb-twiddle' | 'clap' | 'push-stretch' | 'clasp-hold'
 
 /**
  * The idle behaviour the one idle scheduler (Natural) started, as the adapter maps it. The act layer plays its own form

@@ -271,6 +271,14 @@ const IDLE_HANDS_KINDS = ['hand-rub', 'hand-wring', 'thumb-twiddle', 'clap', 'pu
 export const IDLE_HANDS_CUES: readonly (readonly [at: number, act: IdleBehaviourKind])[] = [...IDLE_HANDS_KINDS, ...IDLE_HANDS_KINDS]
   .map((act, k) => [2 + 6.5 * k, act] as const)
 
+/**
+ * `idle-postures`' cues (idle variance plan S5): a held clasp let go by each thing that ends a held posture. An emotion
+ * ends the first at 12 s, the settle the second (the mind settles her after 120 s of idle, at 110 s of scored time), and
+ * speech the last at 138 s. One asked for while she is settled, at 114 s, is refused, and speech at 118 s stands her up
+ * again. A hold lasts 20 to 120 s and its rise at most 1 s, so each ending lands in its hold.
+ */
+export const IDLE_POSTURE_PLAYS = [2, 92, 114, 128] as const
+
 export const motion3dScenarios: readonly Motion3dScenario[] = [
   {
     version: 1,
@@ -600,6 +608,23 @@ export const motion3dScenarios: readonly Motion3dScenario[] = [
       { at: 0, kind: 'activity', mode: 'idle' },
       { at: createRandomStream(seed)() * Math.min(1, seconds), kind: 'marker', label: 'observe-idle-hands' },
       ...IDLE_HANDS_CUES.map(([at, act]): Motion3dCue => ({ at, kind: 'idle-play', act })),
+    ] satisfies Motion3dCue[]).filter(cue => cue.at < seconds).sort(byTime),
+  },
+  {
+    version: 1,
+    id: 'idle-postures',
+    class: 'idle',
+    warmupSeconds: 10,
+    seconds: 150,
+    maxSeconds: 150,
+    idleDrive: QA_DRIVE_CUED,
+    timeline: (seed, seconds) => ([
+      { at: 0, kind: 'activity', mode: 'idle' },
+      { at: createRandomStream(seed)() * Math.min(1, seconds), kind: 'marker', label: 'observe-idle-postures' },
+      ...IDLE_POSTURE_PLAYS.map((at): Motion3dCue => ({ at, kind: 'idle-play', act: 'clasp-hold' })),
+      { at: 12, kind: 'emotion', emotion: 'happy', band: 'clear' },
+      voiceCue(118, 3, [{ at: 1, strength: 0.6 }]),
+      voiceCue(138, 3, [{ at: 1, strength: 0.6 }]),
     ] satisfies Motion3dCue[]).filter(cue => cue.at < seconds).sort(byTime),
   },
   {
