@@ -7,12 +7,12 @@ const production = { development: false }
 const desktopMmd = { experimental: true, activeRenderer: 'mmd' } as const
 
 describe('selectHostMode', () => {
-  it('builds the desktop stage for an MMD model while the Experimental 3D stage setting is on', () => {
+  it('builds the desktop stage for an MMD model while the Desktop stage setting is on', () => {
     expect(selectHostMode(desktopMmd, 'darwin', {}, dev, false)).toBe('desktop')
     expect(selectHostMode(desktopMmd, 'win32', {}, dev, false)).toBe('desktop')
   })
 
-  it('keeps the classic window while the Experimental 3D stage setting is off', () => {
+  it('keeps the classic window while the Desktop stage setting is off', () => {
     expect(selectHostMode({ ...desktopMmd, experimental: false }, 'darwin', {}, dev, false)).toBe('window')
     expect(selectHostMode({ ...desktopMmd, experimental: false }, 'win32', {}, dev, false)).toBe('window')
     expect(selectHostMode({ ...desktopMmd, experimental: false }, 'linux', {}, production, true)).toBe('window')
@@ -49,7 +49,15 @@ describe('selectHostMode', () => {
     expect(selectHostMode(desktopMmd, 'darwin', {}, production, false)).toBe('desktop')
   })
 
-  it('keeps the classic window for a model that is not MMD or was never reported', () => {
+  it('builds the desktop stage for a Live2D model on the same terms as MMD', () => {
+    const desktopLive2D = { ...desktopMmd, activeRenderer: 'live2d' } as const
+    expect(selectHostMode(desktopLive2D, 'darwin', {}, production, false)).toBe('desktop')
+    expect(selectHostMode(desktopLive2D, 'linux', {}, production, true)).toBe('desktop')
+    expect(selectHostMode(desktopLive2D, 'linux', {}, production, false)).toBe('window')
+    expect(selectHostMode({ ...desktopLive2D, experimental: false }, 'win32', {}, production, false)).toBe('window')
+  })
+
+  it('keeps the classic window for a model the desktop stage cannot show or that was never reported', () => {
     expect(selectHostMode({ ...desktopMmd, activeRenderer: 'other' }, 'win32', {}, dev, false)).toBe('window')
     expect(selectHostMode({ ...desktopMmd, activeRenderer: null }, 'darwin', {}, dev, false)).toBe('window')
   })

@@ -32,7 +32,7 @@ import { isLinuxStageEligible, selectHostMode } from '../mode'
 
 const rectSchema = object({ x: number(), y: number(), width: number(), height: number() })
 const placementSchema = object({ displayId: string(), bounds: rectSchema, homeBounds: rectSchema })
-const rendererSchema = picklist(['mmd', 'other'])
+const rendererSchema = picklist(['mmd', 'live2d', 'other'])
 
 export interface StageConfigStore {
   get: () => StageConfig | undefined
@@ -61,8 +61,8 @@ export interface StageWindowInvokes {
  * - `stageDisplayId` reads the display the desktop stage window covers; every window of a desktop stage launch gets it,
  *   so they all report the same state
  * - `moveToDisplay` moves the desktop stage window to another display; only the desktop stage window gets it
- * - `onLeaveMmd` runs when this window reports that the stage model left MMD while the desktop stage runs; the host stays
- *   until the next launch
+ * - `onUnsupportedRenderer` runs when this window reports a stage model the desktop stage cannot show while it runs; the
+ *   host stays until the next launch
  *
  * Returns:
  * - The state emitter for this window and the placement the renderer published last
@@ -78,7 +78,7 @@ export function setupStageWindowInvokes(params: {
   applyHomeDisplay?: () => void
   stageDisplayId?: () => string | undefined
   moveToDisplay?: (displayId: string) => Promise<boolean>
-  onLeaveMmd?: () => void
+  onUnsupportedRenderer?: () => void
 }): StageWindowInvokes {
   const { context } = createWindowContext(params.window)
   const getConfig = () => params.config.get() ?? params.defaultConfig
@@ -147,12 +147,12 @@ export function setupStageWindowInvokes(params: {
   defineInvokeHandler(context, electronStageSetActiveRenderer, (payload) => {
     const parsed = safeParse(rendererSchema, payload)
     if (!parsed.success)
-      throw new TypeError(`electronStageSetActiveRenderer: expected 'mmd' or 'other', got ${JSON.stringify(payload)}`)
+      throw new TypeError(`electronStageSetActiveRenderer: expected 'mmd', 'live2d' or 'other', got ${JSON.stringify(payload)}`)
     if (getConfig().activeRenderer === parsed.output)
       return getState()
     const state = updateConfig({ ...getConfig(), activeRenderer: parsed.output })
     if (parsed.output === 'other' && params.running === 'desktop')
-      params.onLeaveMmd?.()
+      params.onUnsupportedRenderer?.()
     return state
   })
   // Policy: the relaunch does not carry an unsent chat draft over. Drafts live in memory (`windows/chat/index.ts`), and

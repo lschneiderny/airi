@@ -376,7 +376,7 @@ onUnmounted(() => {
       {{ godotStatusMessage }}
     </Alert>
     <Callout
-      v-if="desktopStage.nonMmdNotice.value"
+      v-if="desktopStage.unsupportedRendererNotice.value"
       :class="['w-full max-w-6xl']"
       :label="t('settings.mmd.stage.title')"
       theme="orange"
