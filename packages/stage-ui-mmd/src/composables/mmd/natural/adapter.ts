@@ -10,21 +10,19 @@ import type { IdleErrandRecord } from '@proj-airi/motion-driver-natural/idle-err
 import type { IdleOrder, IdleReport } from '@proj-airi/motion-driver-natural/idle-schedule'
 import type { NaturalEpisode } from '@proj-airi/motion-driver-natural/mood'
 import type { NaturalChatInput, NaturalChatRead, NaturalMotionFrame, NaturalMotionVoice } from '@proj-airi/motion-driver-natural/natural-motion'
-import type { ExpressionPerformanceSettings, HoldCommand, MoodDose, PerformanceEmotion } from '@proj-airi/stage-shared/expression-performance'
+import type { ExpressionPerformanceSettings, HoldCommand, MoodDose, SpeechEvent } from '@proj-airi/stage-shared/expression-performance'
 import type { PerformanceState } from '@proj-airi/stage-shared/performance-state'
 import type { PlacementRect } from '@proj-airi/stage-shared/stage-placement'
 import type { Camera, SkinnedMesh } from 'three'
 
 import type { MorphSlot } from '../../../constants/morphs'
-import type { SlotLease, SpeechEvent } from '../../../stores/expression-slots'
 import type { createMMDMorphRuntime } from '../morph-runtime'
 
 import { NaturalMotion } from '@proj-airi/motion-driver-natural/natural-motion'
-import { defaultExpressionPerformanceSettings } from '@proj-airi/stage-shared/expression-performance'
+import { defaultExpressionPerformanceSettings, EmotionHoldPerformer } from '@proj-airi/stage-shared/expression-performance'
 import { screenInwardness } from '@proj-airi/stage-shared/stage-placement'
 import { Vector3 } from 'three'
 
-import { applySpeechEvent, createLease, leaseReleaseAt } from '../../../stores/expression-slots'
 import { applyNaturalFace } from './face'
 import { fnv1a32 } from './seed'
 
@@ -94,9 +92,7 @@ export class MMDNaturalAdapter {
   private idleDrive: NaturalIdleDrive | null = null
   private pet: { x: number, y: number } | null = null
   private idleBehaviourReports: IdleBehaviourReport[] = []
-  private hold: { emotion: PerformanceEmotion, strength: number, lease: SlotLease } | null = null
-  private readonly activeSpeech = new Map<string, { lastClipEndAt: number | null }>()
-  private muted = false
+  private readonly hold = new EmotionHoldPerformer()
   private settings = defaultExpressionPerformanceSettings
   private input: MMDNaturalInput | null = null
   private readonly listeners = new Set<NaturalMotionObserver>()
@@ -127,8 +123,6 @@ export class MMDNaturalAdapter {
     // Strengths first, as in the Live2D adapter: Natural steps to this frame's time and can start a queued episode,
     // which must see this frame's per-model strengths.
     this.natural.setEmotionStrengths(input.emotionStrengths)
-    if (this.hold && now >= leaseReleaseAt(this.hold.lease, this.muted, this.settings.slots))
-      this.hold = null
     this.energy = input.energy
     this.idleBehaviourReports = []
     this.frame = this.natural.advance(this.time, {
@@ -137,7 +131,7 @@ export class MMDNaturalAdapter {
       performance: { state: input.performance, energy: input.energy },
       voice: input.voice,
       pet: this.pet,
-      heldEmotion: this.hold,
+      heldEmotion: this.hold.current(now),
       traveling: input.traveling,
       cursor: input.cursor,
       placement: input.placement,
@@ -268,40 +262,20 @@ export class MMDNaturalAdapter {
       return
     this.settings = settings
     this.natural.setPerformanceSettings(settings)
+    this.hold.setSlotSettings(settings.slots)
   }
 
   /** Lease timestamps use the conductor clock, not accumulated animation time. */
   applyHolds(commands: HoldCommand[], now: number): void {
-    for (const command of commands) {
-      if (command.emotion === null) {
-        this.hold = null
-        continue
-      }
-      const lease = createLease(`emotion:${command.emotion}`, command, now, 0)
-      const speech = lease.turnId === null ? undefined : this.activeSpeech.get(lease.turnId)
-      this.hold = {
-        emotion: command.emotion,
-        strength: command.strength,
-        lease: speech ? { ...lease, sawClipStart: true, lastClipEndAt: speech.lastClipEndAt } : lease,
-      }
-    }
+    this.hold.applyHolds(commands, now)
   }
 
   onSpeech(event: SpeechEvent, turnId: string, now: number): void {
-    if (event === 'clip-start' && !this.activeSpeech.has(turnId))
-      this.activeSpeech.set(turnId, { lastClipEndAt: null })
-    else if (event === 'clip-end' && this.activeSpeech.has(turnId))
-      this.activeSpeech.set(turnId, { lastClipEndAt: now })
-    else if (event === 'clip-stopped' || event === 'turn-end')
-      this.activeSpeech.delete(turnId)
-    if (this.hold?.lease.turnId === turnId) {
-      const lease = applySpeechEvent(this.hold.lease, event, now, this.muted, this.settings.slots)
-      this.hold = lease ? { ...this.hold, lease } : null
-    }
+    this.hold.onSpeech(event, turnId, now)
   }
 
   setMuted(muted: boolean): void {
-    this.muted = muted
+    this.hold.setMuted(muted)
   }
 
   get mood() {

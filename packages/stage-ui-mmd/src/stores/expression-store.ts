@@ -1,16 +1,15 @@
-import type { CatalogEntry, ComboDocument, CuratedCatalogDocument, CuratedOverride, ExpressionRefusal, SlotCommand } from '@proj-airi/stage-shared/expression-performance'
+import type { CatalogEntry, ComboDocument, CuratedCatalogDocument, CuratedOverride, ExpressionRefusal, SlotCommand, SlotLeases, SlotLeaseSettings, SlotName, SpeechEvent } from '@proj-airi/stage-shared/expression-performance'
 
 import type { MorphLayer } from '../composables/mmd/morph-runtime'
 import type { PmxMorphInfo } from '../utils/expression-catalog/derive'
-import type { SlotLeases, SlotLeaseSettings, SlotName, SpeechEvent } from './expression-slots'
 
 import { errorMessageFrom } from '@moeru/std'
-import { defaultExpressionPerformanceSettings, entrySlots, expandEntry, isAutoEligible, isLlmEligible, mergeCatalog, parseCuratedCatalogDocument, parseRestSet, resolveAlias, validateComboDocument } from '@proj-airi/stage-shared/expression-performance'
+import { applySpeechEvent, createLease, defaultExpressionPerformanceSettings, emptyLeases, entrySlots, expandEntry, isAutoEligible, isLeaseExpired, isLlmEligible, mergeCatalog, parseCuratedCatalogDocument, parseRestSet, resolveAlias, slotNames, speechEvents, validateComboDocument } from '@proj-airi/stage-shared/expression-performance'
 import { defineStore } from 'pinia'
 import { computed, markRaw, ref, shallowRef } from 'vue'
 
 import { deriveMMDCatalog } from '../utils/expression-catalog/derive'
-import { applySpeechEvent, createLease, emptyLeases, ExpressionFader, leaseReleaseAt, slotNames, speechEvents } from './expression-slots'
+import { ExpressionFader } from './expression-slots'
 
 /** The morph-runtime seam this store writes; `createMMDMorphRuntime(mmd)` satisfies it. */
 export interface ExpressionMorphSink {
@@ -177,7 +176,7 @@ export const useMMDExpressionStore = defineStore('mmd-expressions', () => {
   function expireLeases(now: number) {
     for (const slot of slotNames) {
       const lease = leases.value[slot]
-      if (lease && now >= leaseReleaseAt(lease, muted.value, slotSettings.value))
+      if (lease && isLeaseExpired(lease, now, muted.value, slotSettings.value))
         releaseSlot(slot)
     }
   }

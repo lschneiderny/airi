@@ -8,12 +8,11 @@ import type { IdleErrandReport } from '@proj-airi/motion-driver-natural/idle-err
 import type { IdleOrder, IdleReport } from '@proj-airi/motion-driver-natural/idle-schedule'
 import type { NaturalEpisode } from '@proj-airi/motion-driver-natural/mood'
 import type { PresenceBubbleState } from '@proj-airi/stage-shared'
-import type { ExpressionPerformanceSettings, HoldCommand, ItemRenderState, MoodDose, SlotCommand } from '@proj-airi/stage-shared/expression-performance'
+import type { ExpressionPerformanceSettings, HoldCommand, ItemRenderState, MoodDose, SlotCommand, SpeechEvent } from '@proj-airi/stage-shared/expression-performance'
 import type { PerformanceState } from '@proj-airi/stage-shared/performance-state'
 import type { PlacementRect } from '@proj-airi/stage-shared/stage-placement'
 
 import type { Live2DEyeFocusSource, Live2DTouch } from '../../composables/live2d'
-import type { SpeechEvent } from '../../composables/live2d/expression/slots'
 import type { Live2DItemEditor, Live2DModelItemEditor } from '../../composables/live2d/items/editor'
 import type { Live2DStageItem } from '../../composables/live2d/items/layer'
 import type { NaturalChatActivity, NaturalChatTarget } from '../../composables/live2d/natural-chat-input'

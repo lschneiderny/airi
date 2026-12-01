@@ -269,4 +269,15 @@ describe('mmd Natural adapter', () => {
     adapter.advance(1 / 60, input, 104)
     expect(held()).toEqual(null)
   })
+
+  it('drops a hold with an invalid lifetime instead of holding it forever', () => {
+    const { adapter } = fixture()
+    const advance = vi.spyOn(adapter.natural, 'advance')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    adapter.applyHolds([{ emotion: 'happy', strength: 0.7, holdSeconds: Number.NaN, until: 'hold' }], 100)
+    adapter.advance(1 / 60, input, 100)
+    expect(advance.mock.lastCall?.[1]?.heldEmotion).toBeNull()
+    expect(warn).toHaveBeenCalledOnce()
+    warn.mockRestore()
+  })
 })

@@ -12,7 +12,7 @@ import type { IdleOrder, IdleReport } from '@proj-airi/motion-driver-natural/idl
 import type { NaturalEpisode } from '@proj-airi/motion-driver-natural/mood'
 import type { NaturalChatInput } from '@proj-airi/motion-driver-natural/natural-motion'
 import type { NaturalTouchSample } from '@proj-airi/motion-driver-natural/touch-gestures'
-import type { ExpressionPerformanceSettings, HoldCommand, ItemRenderState, MoodDose, PerformanceEmotion, SlotCommand } from '@proj-airi/stage-shared/expression-performance'
+import type { ExpressionPerformanceSettings, HoldCommand, ItemRenderState, MoodDose, PerformanceEmotion, SlotCommand, SpeechEvent } from '@proj-airi/stage-shared/expression-performance'
 import type { PerformanceState } from '@proj-airi/stage-shared/performance-state'
 import type {
   AmbientLightEnvironment,
@@ -26,7 +26,6 @@ import type { Cubism4ModelSettings, Cubism4MotionManager } from 'pixi-live2d-dis
 import type { Live2DFocusTarget, Live2DTouch, PixiLive2DInternalModel } from '../../../composables/live2d'
 import type { CanvasPointerSample } from '../../../composables/live2d/canvas-pointer'
 import type { ArchiveExpressionFile, Model3ExpressionRef } from '../../../composables/live2d/expression-controller'
-import type { SpeechEvent } from '../../../composables/live2d/expression/slots'
 import type { Live2DModelCanvasRect } from '../../../composables/live2d/head-anchor'
 import type { Live2DCoreDrawableParents, Live2DModelItemEditor } from '../../../composables/live2d/items/editor'
 import type { Live2DStageItem } from '../../../composables/live2d/items/layer'
@@ -43,7 +42,7 @@ import { NO_CAPABILITIES } from '@proj-airi/character-mind'
 import { EXPRESSION_TILT_WEIGHT } from '@proj-airi/motion-driver-natural/natural-motion'
 import { NaturalTouchGestures } from '@proj-airi/motion-driver-natural/touch-gestures'
 import { isBeatSyncSupported, listenBeatSyncBeatSignal } from '@proj-airi/stage-shared/beat-sync'
-import { defaultExpressionPerformanceSettings, idleActivityEntries } from '@proj-airi/stage-shared/expression-performance'
+import { defaultExpressionPerformanceSettings, EmotionHoldPerformer, idleActivityEntries, selectManualHold } from '@proj-airi/stage-shared/expression-performance'
 import { ambientLightDefaults, ambientLightNeutralEnvironment, ambientLightPerceptualLevel, wholeWindowRectangle } from '@proj-airi/stage-shared/screen-ambient-light'
 import { screenInwardness } from '@proj-airi/stage-shared/stage-placement'
 import { useTheme } from '@proj-airi/ui'
@@ -91,7 +90,6 @@ import {
   useSettingsLive2d,
 } from '../../../composables/live2d'
 import { activeCanvasPointer } from '../../../composables/live2d/canvas-pointer'
-import { EmotionHoldPerformer, selectManualHold } from '../../../composables/live2d/expression/hold'
 import { useFitModel } from '../../../composables/live2d/fit-model'
 import { live2DCanvasRectToViewport } from '../../../composables/live2d/head-anchor'
 import { drawablesOf, partTreeOf, readPartDisplayNames } from '../../../composables/live2d/items/editor'

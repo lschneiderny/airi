@@ -1,20 +1,9 @@
-import type { CatalogEntry, ExpressionRefusal, SlotCommand } from '@proj-airi/stage-shared/expression-performance'
+import type { CatalogEntry, ExpressionRefusal, SlotCommand, SlotLease, SlotLeases, SlotLeaseSettings, SlotName, SpeechEvent } from '@proj-airi/stage-shared/expression-performance'
 import type { ComputedRef, Ref } from 'vue'
 
 import type { ExpressionComposer } from '../composables/live2d/expression/compose'
-import type { SlotLease, SlotLeaseSettings, SlotName, SpeechEvent } from '../composables/live2d/expression/slots'
 
-import { entrySlots, expandEntry, resolveAlias } from '@proj-airi/stage-shared/expression-performance'
-
-import { applySpeechEvent, createLease, isLeaseExpired, slotNames } from '../composables/live2d/expression/slots'
-
-export type SlotLeases = Record<SlotName, SlotLease | null>
-
-export function emptyLeases(): SlotLeases {
-  return { face: null, effect: null, prop: null }
-}
-
-const speechEvents: readonly SpeechEvent[] = ['clip-start', 'clip-end', 'clip-stopped', 'turn-end']
+import { applySpeechEvent, createLease, entrySlots, expandEntry, isLeaseExpired, resolveAlias, slotNames, speechEvents } from '@proj-airi/stage-shared/expression-performance'
 
 export interface SlotLeaseContext {
   catalog: ComputedRef<CatalogEntry[]>

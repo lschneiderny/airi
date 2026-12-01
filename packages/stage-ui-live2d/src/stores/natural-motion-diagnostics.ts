@@ -1,10 +1,9 @@
 import type { NaturalChatInput } from '@proj-airi/motion-driver-natural/natural-motion'
 import type { PostureHome } from '@proj-airi/motion-driver-natural/posture'
-import type { AffectTrace } from '@proj-airi/stage-shared/expression-performance'
+import type { AffectTrace, EmotionHold } from '@proj-airi/stage-shared/expression-performance'
 import type { AffectTraceFailureCode, AffectTraceRequest, AffectTraceResult } from '@proj-airi/stage-shared/expression-performance/affect-trace-diagnostics'
 import type { ScenarioEvent } from '@proj-airi/stage-shared/motion-scenario'
 
-import type { EmotionHold } from '../composables/live2d/expression/hold'
 import type { LivelinessReport } from '../composables/live2d/natural-motion/liveliness'
 import type { NaturalReviewFlag, NaturalReviewSettings, NaturalReviewVariant } from '../composables/live2d/natural-motion/review'
 import type { NaturalTrace } from '../composables/live2d/natural-motion/trace'
