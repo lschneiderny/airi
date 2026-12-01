@@ -68,7 +68,18 @@ Agent guidance holds only what an agent cannot learn from the code, `package.jso
 ## PRIVATE DATA
 - Do not put private data in code, tests, fixtures, docs, comments, or commit messages. Private data describes a real person, device, or network: names, email addresses, usernames, host names, domains, IP addresses, local paths, device names, tokens, and recorded content. The fork's public repository name is not private.
 - Do not copy values from the user's configuration, logs, traces, or command output into a commit. In examples and tests, use reserved values: `example.com`, `user@example.com`, `192.0.2.0/24`, `198.51.100.0/24`, and `/home/user`.
-- Before committing, search the diff and the commit message for private data. If private data is already pushed, stop and tell the user. Do not rewrite pushed history without approval.
+- The Git hooks and `pnpm verify` run `pnpm private-data`, which finds the local login, host, and Git email, home folders, and mounted volumes. Before committing, search the diff and the commit message for the rest: people's names, including the user's, hosts, addresses, tokens, and recorded content. Write "the user" in plans and docs. If private data is already pushed, stop and tell the user. Do not rewrite pushed history without approval.
+
+## ENFORCED RULES
+Each rule an agent was corrected for, and what catches it. When a correction repeats a rule that only prose states, add a check in the same change and a row here; delete a row once its mistake cannot happen.
+| Rule | Enforced by |
+| --- | --- |
+| No private data in commits | `pnpm private-data` in the pre-commit and commit-msg hooks and `pnpm verify`. Names other than the login are prose only. |
+| Every translation key used in code exists in `en` | `x18n check` in `pnpm verify`; ESLint `airi/no-dynamic-i18n-key` keeps keys readable to it |
+| "Delete all data" reaches every piece of persisted renderer state | `scripts/dev-tools/storage-writes.test.ts`, which `pnpm verify` runs for renderer changes |
+| Pull request bodies carry evidence | `pnpm evidence status` |
+| `pnpm verify --gate` runs only on upstream syncs | `pnpm verify` refuses it elsewhere |
+| Tests wait for the async signal they assert on | Prose only, in [enforce-rules-for-vitest](.agents/skills/enforce-rules-for-vitest/SKILL.md). Six browser test fixes repeat it; no check exists yet. |
 
 ## UNIQUE STYLES
 - Write clear, complete sentences. Use consistent terms and remove filler.
