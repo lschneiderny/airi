@@ -34,7 +34,7 @@ export interface MMDMotionSnapshot {
   driver: 'natural' | 'classic'
   fps: { last: number, mean60s: number }
   timings: Record<string, StageTiming>
-  /** The rig profile; `capabilities` is the body performer's load-time gesture, head-clearance, clasp, hair-tuck and hand-inspect result, null without a performer. */
+  /** The rig profile; `capabilities` is the body performer's load-time gesture, head-clearance, clasp, hair-tuck, hand-inspect and self-touch result, null without a performer. */
   rig: (MMDRigProfile & { capabilities: BodyCapabilities | null }) | null
   /** `held` is the emotion the scene held in the last Natural frame. */
   natural: { events: number, energy: number, headYaw: number, held: EmotionHold | null } | null

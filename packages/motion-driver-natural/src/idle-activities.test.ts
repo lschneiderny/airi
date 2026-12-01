@@ -183,6 +183,14 @@ describe('idle activity layer', () => {
     }
   })
 
+  it.each(['eye-rub', 'cheek-scratch', 'lip-tap'] as const)('holds the gaze ahead while the %s\'s hand is on her face', (kind) => {
+    const { idle, run } = layer(7, { ...neutralDrive, body: true })
+    idle.order(act(kind))
+    run(0.1)
+    const record = idle.record!
+    expect(record.glances).toEqual([{ at: 0, x: 0, y: 0, hold: record.phases[0] + record.phases[1] }])
+  })
+
   it('marks an interrupted behaviour as released before its end, with its fade', () => {
     const { idle, gaze, run, now, reports } = layer(7, { ...neutralDrive, body: true })
     idle.order(act('clasp-hands'))

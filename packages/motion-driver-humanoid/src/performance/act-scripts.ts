@@ -1,19 +1,28 @@
 import type { BodySide } from './channels'
-import type { BodyScriptedKind } from './contracts'
+import type { BodyScriptedKind, BodySelfTouchKind } from './contracts'
 
 import { minJerk } from '../dynamics'
 import { ARM_START, channelIndex } from './channels'
 import { TRUNK_COUNTER_ROLL } from './posture'
 
-/** An arm's offsets from its rest, degrees, by channel of the side's arm block. */
-type ArmOffsets = Partial<Record<'clavElev' | 'clavProt' | 'flex' | 'abduct' | 'twist' | 'elbow' | 'pron' | 'wflex' | 'wdev', number>>
+/**
+ * An arm's offsets from its rest, degrees, by channel of the side's arm block, and `curl`, more curl of the index,
+ * middle, ring and little finger at the knuckle and half of it at the middle joint. The middle joint and the tip cannot
+ * extend past straight (`JOINT_LIMITS`), so a lift carried there would clamp.
+ */
+type ArmOffsets = Partial<Record<'clavElev' | 'clavProt' | 'flex' | 'abduct' | 'twist' | 'elbow' | 'pron' | 'wflex' | 'wdev', number>> & {
+  readonly curl?: readonly [index: number, middle: number, ring: number, little: number]
+}
 
 /**
  * A pose of an act, degrees, relative to her rest and mirrored by the act's side: `roll` and `yaw` turn toward the
  * side (a side of +1, her right, rolls the top of the trunk or head toward her right and turns her face to her right),
- * pitch is forward or down. `lead` is the arm on the act's side, `other` the arm across from it.
+ * pitch is forward or down. `lead` is the arm on the act's side, `other` the arm across from it. `key` is the share of
+ * the way from rest to the lead arm's self-touch key (the arm form of the act's name, as `BodyReach` solves it, hand
+ * shape included), added under `lead`.
  */
 export interface ActPose {
+  readonly key?: number
   readonly trunk?: { readonly lowerPitch?: number, readonly midPitch?: number, readonly upperPitch?: number, readonly roll?: number, readonly yaw?: number }
   readonly head?: { readonly yaw?: number, readonly pitch?: number, readonly roll?: number }
   readonly lead?: ArmOffsets
@@ -64,6 +73,21 @@ const OUTFIT: ActPose = { trunk: { upperPitch: 4, midPitch: 2 }, head: { pitch: 
 const OUTFIT_TURN: ActPose = { trunk: { upperPitch: 4, midPitch: 2, yaw: 10 }, head: { pitch: 6 }, lead: { abduct: 8 }, other: { abduct: 8 } }
 const OUTFIT_BACK: ActPose = { trunk: { upperPitch: 4, midPitch: 2, yaw: -8 }, head: { pitch: 6 }, lead: { abduct: 8 }, other: { abduct: 8 } }
 const OVER_SHOULDER: ActPose = { trunk: { yaw: 18, upperPitch: -1 } }
+/**
+ * Catalogue A's self-touch: the hand goes to its key, the motion plays there, and the hand goes home. Each motion stays
+ * on the surface the key touches: the eye is rubbed and the cheek scratched by the wrist swinging the fingertips
+ * across it in the plane of the palm, the rub slow and wide, the scratch quicker and shorter; the lip tap holds the
+ * index lifted at its knuckle and swings it, so the fingertip comes off the lips and back onto them (the key's wrist is
+ * already near its extension limit); the drum holds every finger lifted and rolls it from the little finger to the
+ * index (a sixth of a turn apart). The rates and sizes are the layer's, under its smoothness bound. The sizes are what
+ * the layer asks for: the wrist's deviation and the fingers reach their followers through the arm's cascade links
+ * (`BodyArms.cascade`), which pass about 40% of a finger's wave at these rates, so the tap and the drum ask for a wave
+ * that much larger than their lift, and the finger's downstroke comes back to the touch.
+ */
+const RUB: ActPose = { key: 1 }
+const TAP: ActPose = { key: 1, lead: { curl: [-5, 0, 0, 0] } }
+const DRUM: ActPose = { key: 1, lead: { curl: [-6, -6, -6, -6] } }
+const DRUM_ROLL = { hz: 2.2, sine: { lead: { curl: [-16, -8, 8, 16] } }, cosine: { lead: { curl: [0, -13.86, -13.86, 0] } } } as const
 
 /**
  * Each scripted kind's phases, one table per variant, as many phases as Natural's table of the same kind and variant
@@ -87,10 +111,20 @@ export const ACT_SCRIPTS: Record<BodyScriptedKind, readonly ActScript[]> = {
   'fly-follow': [{ phases: [{ to: { head: { roll: 3 } } }, { to: { head: { roll: -2 } } }, { to: { head: { roll: 3 } } }, { to: { head: { roll: -2 } } }, { to: REST }] }],
   // Catalogue H: the head shakes side to side (3 Hz, 13 deg), then lifts with the shoulders, awake.
   'head-shake': [{ phases: [{ to: REST, wave: { hz: 3, sine: { head: { yaw: 13 } } } }, { to: { head: { pitch: -6 }, lead: { clavElev: 3 }, other: { clavElev: 3 } } }, { to: REST }] }],
+  'eye-rub': [{ phases: [{ to: RUB }, { to: RUB, wave: { hz: 2, sine: { lead: { wdev: 12 } } } }, { to: REST }] }],
+  'cheek-scratch': [{ phases: [{ to: RUB }, { to: RUB, wave: { hz: 2.5, sine: { lead: { wdev: 10 } } } }, { to: REST }] }],
+  'lip-tap': [{ phases: [{ to: TAP }, { to: TAP, wave: { hz: 2, sine: { lead: { curl: [12, 0, 0, 0] } } } }, { to: REST }] }],
+  'thigh-drum': [{ phases: [{ to: DRUM }, { to: DRUM, wave: DRUM_ROLL }, { to: REST }] }],
 }
 
 export function isScriptedKind(kind: string): kind is BodyScriptedKind {
   return kind in ACT_SCRIPTS
+}
+
+const SELF_TOUCH_KINDS: readonly string[] = ['eye-rub', 'cheek-scratch', 'lip-tap', 'thigh-drum'] satisfies readonly BodySelfTouchKind[]
+
+export function isSelfTouchKind(kind: string): kind is BodySelfTouchKind {
+  return SELF_TOUCH_KINDS.includes(kind)
 }
 
 const c = channelIndex
@@ -103,7 +137,7 @@ const NECK = 0.35
 const ARM_CHANNELS = ['clavElev', 'clavProt', 'flex', 'abduct', 'twist', 'elbow', 'pron', 'wflex', 'wdev'] as const
 
 /** Adds `k` times `pose`, mirrored by `side` (+1 her right), to `out`, degrees by body channel. */
-function addPose(out: Float64Array, pose: ActPose, side: -1 | 1, k: number): void {
+function addPose(out: Float64Array, pose: ActPose, side: -1 | 1, k: number, key: ArrayLike<number> | null): void {
   if (k === 0)
     return
   const { trunk, head, lead, other } = pose
@@ -138,14 +172,24 @@ function addPose(out: Float64Array, pose: ActPose, side: -1 | 1, k: number): voi
       continue
     for (let j = 0; j < ARM_CHANNELS.length; j++)
       out[ARM_START[arm] + j] += k * (offsets[ARM_CHANNELS[j]] ?? 0)
+    // Finger f's three joints follow the thumb's in the block (`writeHandShape`).
+    offsets.curl?.forEach((degrees, f) => {
+      out[ARM_START[arm] + 12 + f * 3] += k * degrees
+      out[ARM_START[arm] + 13 + f * 3] += k * degrees / 2
+    })
+  }
+  if (pose.key && key) {
+    for (let j = 0; j < 26; j++)
+      out[ARM_START[leadSide] + j] += k * pose.key * key[j]
   }
 }
 
 /**
  * Writes the pose of `script`, timed by Natural's `phases`, at `age` seconds after the act's start into `out` (cleared
- * first), degrees by body channel. Before the start and after the last phase it is rest.
+ * first), degrees by body channel. Before the start and after the last phase it is rest. `key` is the lead arm's
+ * self-touch key as offsets from its rest, degrees by channel of its arm block; a pose's `key` share needs it.
  */
-export function scriptPose(script: ActScript, phases: readonly number[], side: -1 | 1, age: number, out: Float64Array): void {
+export function scriptPose(script: ActScript, phases: readonly number[], side: -1 | 1, age: number, out: Float64Array, key: ArrayLike<number> | null = null): void {
   out.fill(0)
   let from = 0
   for (let i = 0; i < script.phases.length; i++) {
@@ -160,14 +204,14 @@ export function scriptPose(script: ActScript, phases: readonly number[], side: -
     const local = age - from
     const u = local / seconds
     const blend = minJerk(u)
-    addPose(out, i === 0 ? REST : script.phases[i - 1].to, side, 1 - blend)
-    addPose(out, phase.to, side, blend)
+    addPose(out, i === 0 ? REST : script.phases[i - 1].to, side, 1 - blend, key)
+    addPose(out, phase.to, side, blend, key)
     if (phase.wave) {
       const envelope = Math.sin(Math.PI * u) ** 2
       const angle = 2 * Math.PI * phase.wave.hz * local
-      addPose(out, phase.wave.sine, side, envelope * Math.sin(angle))
+      addPose(out, phase.wave.sine, side, envelope * Math.sin(angle), key)
       if (phase.wave.cosine)
-        addPose(out, phase.wave.cosine, side, envelope * Math.cos(angle))
+        addPose(out, phase.wave.cosine, side, envelope * Math.cos(angle), key)
     }
     return
   }

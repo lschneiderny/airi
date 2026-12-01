@@ -73,7 +73,19 @@ deterministic motion algorithms for reusable character motion drivers.
   the relaxed followers' inverse, as the stretch's do, on the pose as the
   release fades it. Natural's glances aim the gaze as the look-around's do,
   only while its `idle-act` claim holds. Every table ends at rest, and the
-  host's test checks that each kind has as many phases as Natural times. A
+  host's test checks that each kind has as many phases as Natural times. The
+  self-touch kinds (`BodySelfTouchKind`: eye rub, cheek scratch, lip tap,
+  thigh drum) take the lead hand to the key of the arm form of their name,
+  solved once per side on the act layer's fork of the reach (the index
+  fingertip on the eye, the cheek or the lips, as the thinking hand's; the
+  hanging hand moved in onto the side of the thigh), as a share of the way
+  from rest (`ActPose.key`); their motion is a wave of the wrist or of the
+  finger curls (`curl`) on top. A rig without the act (`selfTouch`: no finger
+  bones, every finger bone for the lip tap and the drum, or the key out of
+  reach) plays nothing, and the face acts fade over 1 s when let go. While the
+  hand is on the face, Natural's `idle-act` claim holds the gaze and the act
+  aims it straight ahead on her body, level, so the head stays where the key
+  was solved. A
   stretch's elbows fold to bring each hand along the straight line from where
   it hangs to where it reaches (Morasso 1981), the far arm 120 ms behind, fed
   through the relaxed arm followers' inverse (`followerInverse` with `used` 0);

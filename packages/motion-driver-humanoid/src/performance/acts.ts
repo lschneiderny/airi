@@ -1,15 +1,17 @@
 import type { BodyChannel, BodySide } from './channels'
-import type { BodyArmForm, BodyFootStep, BodyGazeGoal, BodyGestureHand, BodyIdleAct, BodyIdleKind, BodyScriptedKind } from './contracts'
+import type { BodyArmForm, BodyFootStep, BodyGazeGoal, BodyGestureHand, BodyIdleAct, BodyIdleKind, BodyScriptedKind, BodySelfTouchKind } from './contracts'
+import type { BodyReach } from './reach'
 import type { LayerOutput, PerformanceContext, PerformanceLayer, PerformancePlan } from './stack'
 
 import { minJerk } from '../dynamics'
 import { deriveSeed } from '../noise'
 import { createRandomStream } from '../random'
-import { ACT_SCRIPTS, isScriptedKind, ROLL_SHARES, scriptPose } from './act-scripts'
+import { ACT_SCRIPTS, isScriptedKind, isSelfTouchKind, ROLL_SHARES, scriptPose } from './act-scripts'
 import { armResponse } from './arms'
 import { ARM_START, BODY_CHANNELS, BODY_TICK, CHANNEL_GROUPS, channelIndex, DEG, freeShare, SIDES } from './channels'
 import { path } from './cues'
 import { followerInverse } from './gesture-arms'
+import { writeArmFormHand } from './gesture-forms'
 import { writeHandShape } from './hand-shapes'
 import { TUCK_TILT } from './reach'
 
@@ -36,9 +38,10 @@ const WAKE = { overshoot: 0.15, clavicle: 4, clavicleSeconds: 0.4 } as const
 /**
  * The shortest fade, seconds, of a behaviour let go early, when its form needs longer than Natural's release: a
  * stretch's arms take the stretch's own fall and settle (1.6 s), a side bend's raised arm about its own return (1.2 s),
- * and waking holds until the shoulders' rise has settled.
+ * a hand at the face about its own return (1 s: let go at the reach's fastest, 0.4 s changed a joint's speed by up
+ * to 0.38 deg per tick per tick on Ellen), and waking holds until the shoulders' rise has settled.
  */
-const OWN_RELEASE: Partial<Record<BodyIdleKind, number>> = { 'stretch': 1.6, 'sleep': WAKE.clavicleSeconds + 0.3, 'side-bend': 1.2 }
+const OWN_RELEASE: Partial<Record<BodyIdleKind, number>> = { 'stretch': 1.6, 'sleep': WAKE.clavicleSeconds + 0.3, 'side-bend': 1.2, 'eye-rub': 1, 'cheek-scratch': 1, 'lip-tap': 1 }
 
 /**
  * The phase a bound sway plays at `time`: Natural's while it comes, else the latest one carried on at its rate, so the
@@ -141,6 +144,21 @@ function handLook(context: PerformanceContext, side: BodySide, form: BodyArmForm
   const dy = arm.shoulder.y + y * length - eyes.y
   const dz = arm.shoulder.z + z * length - eyes.z
   return { yaw: Math.atan2(dx, dz), pitch: Math.atan2(-dy, Math.hypot(dx, dz)) }
+}
+
+/**
+ * The self-touch key of `form` on `side` as offsets from the rest arm, degrees by channel of its arm block (the form's
+ * hand shape included), solved on `reach`; null when the arm cannot reach it.
+ */
+function touchKey(context: PerformanceContext, reach: BodyReach, side: BodySide, form: BodySelfTouchKind): Float64Array | null {
+  const start = ARM_START[side]
+  const key = Float64Array.from(context.rest.subarray(start, start + 26))
+  writeArmFormHand(form, side, key)
+  if (!reach.armForm(side, form, key))
+    return null
+  for (let j = 0; j < 26; j++)
+    key[j] = (key[j] - context.rest[start + j]) / DEG
+  return key
 }
 
 /** A side's arm block with 4a's `open` hand shape in its finger channels (9 to 25). */
@@ -308,6 +326,9 @@ export function createActLayer(): PerformanceLayer {
   /** Deep breaths started: a sigh (4e act 1) and a yawn's long inspiration (Provine 1986) take 4c's sigh inhale. */
   let deepBreaths = 0
   let tick = -1
+  /** The act layer's fork of the rig's reach, taken at the first self-touch, and the keys solved on it (`touchKey`). */
+  let touchReach: BodyReach | null = null
+  const keys = new Map<string, Float64Array | null>()
   /** A scripted act's pose a tick before, at and a tick after now (`scriptPose`), degrees by channel. */
   const scripted = [new Float64Array(BODY_CHANNELS.length), new Float64Array(BODY_CHANNELS.length), new Float64Array(BODY_CHANNELS.length)] as const
 
@@ -740,10 +761,25 @@ export function createActLayer(): PerformanceLayer {
         const kind: BodyScriptedKind = a.record.kind
         // Idle variance plan 3.1: one interpreter plays every scripted act's phase table (`act-scripts.ts`).
         const script = ACT_SCRIPTS[kind][a.record.variant] ?? ACT_SCRIPTS[kind][0]
+        // A self-touch act takes its hand to the key of its name. A rig without it (`selfTouch`: no finger bones, or
+        // the key out of reach) plays nothing, as a hand inspect does.
+        let key: Float64Array | null = null
+        if (isSelfTouchKind(kind)) {
+          if (!context.capabilities.selfTouch[kind])
+            break
+          const id = `${sideOf(s)}:${kind}`
+          if (!keys.has(id)) {
+            touchReach ??= context.reach.fork()
+            keys.set(id, touchKey(context, touchReach, sideOf(s), kind))
+          }
+          key = keys.get(id) ?? null
+          if (!key)
+            break
+        }
         const [before, now, after] = scripted
-        scriptPose(script, a.record.phases, s, age - BODY_TICK, before)
-        scriptPose(script, a.record.phases, s, age, now)
-        scriptPose(script, a.record.phases, s, age + BODY_TICK, after)
+        scriptPose(script, a.record.phases, s, age - BODY_TICK, before, key)
+        scriptPose(script, a.record.phases, s, age, now, key)
+        scriptPose(script, a.record.phases, s, age + BODY_TICK, after, key)
         // The release fades the pose itself, so the arms' feed-forward below sees the course they actually take.
         const kept = (at: number) => a.releaseAt === null || at < a.releaseAt ? 1 : 1 - minJerk((at - a.releaseAt) / a.releaseSeconds)
         const [kBefore, kNow, kAfter] = [kept(time - BODY_TICK), kept(time), kept(time + BODY_TICK)]
@@ -762,10 +798,13 @@ export function createActLayer(): PerformanceLayer {
         }
         // Natural's glances aim the eyes as the look-around's do, the latest one started for as long as Natural's `idle-act`
         // claim holds (the arbiter's saccade carries it a little past the phase); a glance that outranks them keeps the
-        // eyes, and the act plays on without the look.
+        // eyes, and the act plays on without the look. A self-touch act's look holds the head straight ahead on her
+        // body, level, where its key was solved, so the face stays on the fingertip whatever she looked at before.
         if (!released && walking === 0 && input.gaze.idleAct) {
           const glance = a.record.glances.findLast(glance => age >= glance.at)
-          if (glance)
+          if (glance && isSelfTouchKind(kind))
+            plan.gaze = { yaw: input.facingYaw, pitch: 0, kind: 'sustained' }
+          else if (glance)
             plan.gaze = { yaw: a.viewerYaw + LOOK.yaw * glance.x, pitch: a.gaze.pitch - LOOK.pitch * glance.y, kind: 'sustained' }
         }
         break
@@ -800,6 +839,8 @@ export function createActLayer(): PerformanceLayer {
       act = null
       playedSeq = null
       arms = null
+      touchReach = null
+      keys.clear()
       planted.left = { out: 0, forward: 0, yaw: 0 }
       planted.right = { out: 0, forward: 0, yaw: 0 }
       steps = NO_STEPS
