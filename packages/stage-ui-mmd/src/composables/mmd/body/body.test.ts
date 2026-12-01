@@ -696,10 +696,11 @@ describe('mmd full-body stages', () => {
 })
 
 describe('idleKindsOutOfReach', () => {
-  it('keeps the hair tuck and the clasp off a rig without their capabilities, and draws them where the rig has them', () => {
-    const able = { gestures: { left: true, right: true }, headClearance: { left: true, right: true }, clasp: true, hairTouch: true }
+  it('keeps the hair tuck, the clasp and the hand inspect off a rig without their capabilities, and draws them where the rig has them', () => {
+    const able = { gestures: { left: true, right: true }, headClearance: { left: true, right: true }, clasp: true, hairTouch: true, handInspect: true }
     expect(idleKindsOutOfReach(able)).toEqual([])
     expect(idleKindsOutOfReach({ ...able, hairTouch: false })).toEqual(['hair-touch'])
+    expect(idleKindsOutOfReach({ ...able, handInspect: false })).toEqual(['hand-inspect'])
     expect(idleKindsOutOfReach({ ...able, clasp: false, hairTouch: false })).toEqual(['clasp-hands', 'hair-touch'])
   })
 })

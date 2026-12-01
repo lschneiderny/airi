@@ -289,7 +289,7 @@ const { seq, behaviour } = motion.idleState
 - The layer is the one idle performer for both renderers. A host that performs
   a whole body (MMD) sets `body: true` in the drive. That unlocks the
   whole-body kinds (`sigh`, `shoulder-roll`, `shift-stance`, `clasp-hands`,
-  `hair-touch`, `heel-rock`, `arm-swing`) and settling in after 120 s of
+  `hair-touch`, `heel-rock`, `arm-swing`, `hand-inspect`) and settling in after 120 s of
   continuous `idle` mode. Without `body` those kinds weigh 0 before the single
   draw, so a Live2D drive draws exactly as before they existed. `shift-stance`
   takes architecture 4e's weight 1.2: the MMD body re-plants a foot.
@@ -301,9 +301,16 @@ const { seq, behaviour } = motion.idleState
   above 0.3, then 0.8; the MMD body rises onto the balls of its feet.
   `hair-touch` takes 4e's weight 0.5 (refractory 300 s): the MMD body tucks
   its hair on a rig whose arms reach the tuck clear of the head (the MMD scene
-  lists it in `unreachable` elsewhere). While
+  lists it in `unreachable` elsewhere). `hand-inspect` (4e act 5, refractory
+  300 s) weighs 0 until the idle variance plan's S2 gives the self-touch acts
+  their drive weights, so only an order from the mind or the motion lab starts
+  it; it lasts 3.2 to 4.4 s, draws the curled or the flat hand as its variant,
+  and asks the gaze arbiter for one `idle-act` glance down toward the hand from
+  0.5 s until 1.1 s before its end. The frame's `gaze.claim` names who holds
+  the running glance, so a host can aim that glance at the hand itself while
+  `idle-act` holds it. While
   she is settled in, nothing that needs her arms, her shoulders or a standing
-  posture is drawn (`stretch`, `peer`, `shoulder-roll`, `arm-swing` and the
+  posture is drawn (`stretch`, `peer`, `shoulder-roll`, `arm-swing`, `hand-inspect` and the
   three above), and a stretch that would follow a long sleep becomes a yawn. The
   sigh, the yawn and the foot re-plant (`shift-stance`) still play, as
   architecture 4f allows; so do the head and

@@ -451,7 +451,7 @@ export class NaturalMotion {
         sway: [...this.headTerms.sway],
       },
       posture: { shiftSeq: this.posture.shiftCount, amplitude: this.posture.amplitudeScale, shiftRate: this.posture.shiftRateScale, activityGain: this.posture.activityGain },
-      gaze: { on: this.petOverride ? 'pet' : this.gaze.onCursor ? 'cursor' : this.onChat ? 'chat' : this.energy.aside ? 'aside' : 'free', saccadeSeq: this.gaze.saccadeCount, saccadeSize: this.gaze.saccadeSize, held: this.gaze.held },
+      gaze: { on: this.petOverride ? 'pet' : this.gaze.onCursor ? 'cursor' : this.onChat ? 'chat' : this.energy.aside ? 'aside' : 'free', saccadeSeq: this.gaze.saccadeCount, saccadeSize: this.gaze.saccadeSize, held: this.gaze.held, claim: this.gaze.claim?.source ?? null },
       breath: { phase: this.breath.phaseRadians, period: this.breath.period * this.breath.periodScale, scale: this.breath.amplitudeScale },
       voice: { speaking: this.voice.speaking, level: this.voice.level, slow: this.emphasis.slowEnvelope, onsetSeq: this.emphasis.onsetCount, emphasis: this.emphasis.latestEmphasis && { ...this.emphasis.latestEmphasis } },
       mood: this.moodState,

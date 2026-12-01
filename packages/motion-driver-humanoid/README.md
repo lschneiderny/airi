@@ -55,7 +55,14 @@ deterministic motion algorithms for reusable character motion drivers.
   where the wrist allows it, then for `hair-sweep` from
   0.9 s, one ear breadth further back, which the arm reaches from the held touch
   without going home, and lets go 0.9 s before the end; the head tilts 4 degrees
-  toward the hand (`TUCK_TILT`). A
+  toward the hand (`TUCK_TILT`). A hand inspect (4e act 5) asks for
+  `nail-curl` (variant 0, the palm up with the fingers curled) or `nail-flat`
+  (variant 1, the hand flat with its back up) from 0.1 s and lets go 1 s before
+  the end. While Natural's own idle glance holds the gaze
+  (`input.gaze.idleAct`), the act aims the gaze at the key's wrist from the
+  eyes (`traits.eyes`, the bind midpoint of the eye bones; the head bone on a
+  rig without them), because the key is only half an arm length away; a higher
+  glance takes the claim and the hand stays up unseen. A
   stretch's elbows fold to bring each hand along the straight line from where
   it hangs to where it reaches (Morasso 1981), the far arm 120 ms behind, fed
   through the relaxed arm followers' inverse (`followerInverse` with `used` 0);
@@ -1140,9 +1147,19 @@ headroom, one whose way in and out keeps the palm turned at least 45 degrees
 away from the viewer goes first (`TUCK_PALM_OUT`), and the sweep's candidates
 come from every back-off step up to the first with a facing one: a sweep a
 little off the hair with the palm along it beats one on the hair that turns
-the palm out. The performer searches the
-clasp's and the tuck's keys when `capabilities.clasp` or `capabilities.hairTouch`
-is first read, once per rig and seeded rest pose, since the rest hang decides
+the palm out. The hand inspect's keys (4e act 5) are a place in the air, not a contact: the
+`face-front` seed is 4e's key, the wrist 0.10 A toward the midline from the
+shoulder joint, 0.30 A below it and 0.45 A in front, with the elbow 30 degrees
+out. `nail-curl` takes 4e's pronation of -60 with the `cup` hand and the wrist
+flexed 15; `nail-flat` turns the palm down (pronation 80) with the `flat` hand
+and the wrist extended 30, so the back of the hand faces her. Both rise 1.3
+times as long as the gesture layer's preparation for their wrist distance
+(`pace`): the key folds the elbow far over a short wrist path, and at the
+plain pace the elbow's acceleration stepped past the act layer's bound.
+`capabilities.handInspect` holds when both arms have finger bones and reach
+both keys. The performer searches the
+clasp's, the tuck's and the hand inspect's keys when `capabilities.clasp`,
+`capabilities.hairTouch` or `capabilities.handInspect` is first read, once per rig and seeded rest pose, since the rest hang decides
 which keys clear the body. The gesture layer's own search, at the first
 request, solves the tuck from the rest clavicles as the clasp's does: from
 the live shoulders, 4 degrees above rest after a shoulder roll, no key cleared

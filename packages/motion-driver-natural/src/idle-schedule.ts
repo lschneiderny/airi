@@ -27,7 +27,7 @@ export const IDLE_WAKE_SECONDS = 1.6
  * Shortest seconds before the same activity is drawn again. The whole-body kinds, appended so the draw order of the
  * others stays, take architecture 4e's refractory of their act.
  */
-const cooldowns: Record<DrawnIdleActivityKind, number> = { 'stretch': 300, 'yawn': 75, 'look-around': 25, 'check-in': 30, 'peer': 25, 'zone-out': 40, 'nod-off': 100, 'sway': 30, 'sigh': 90, 'shoulder-roll': 240, 'shift-stance': 60, 'clasp-hands': 240, 'hair-touch': 300, 'heel-rock': 240, 'arm-swing': 180 }
+const cooldowns: Record<DrawnIdleActivityKind, number> = { 'stretch': 300, 'yawn': 75, 'look-around': 25, 'check-in': 30, 'peer': 25, 'zone-out': 40, 'nod-off': 100, 'sway': 30, 'sigh': 90, 'shoulder-roll': 240, 'shift-stance': 60, 'clasp-hands': 240, 'hair-touch': 300, 'heel-rock': 240, 'arm-swing': 180, 'hand-inspect': 300 }
 
 const drawnKinds = Object.keys(cooldowns) as DrawnIdleActivityKind[]
 
@@ -43,7 +43,7 @@ const recoverySeconds = 300
  * (look-around, check-in, zone-out, nod-off, sway) still play while she is settled: a recorded deviation from 4f's
  * list, because they move nothing the rest posture holds.
  */
-const SETTLED_OUT = ['stretch', 'peer', 'shoulder-roll', 'clasp-hands', 'hair-touch', 'heel-rock', 'arm-swing'] as const satisfies readonly DrawnIdleActivityKind[]
+const SETTLED_OUT = ['stretch', 'peer', 'shoulder-roll', 'clasp-hands', 'hair-touch', 'heel-rock', 'arm-swing', 'hand-inspect'] as const satisfies readonly DrawnIdleActivityKind[]
 
 /** A drive value in [0, 1]; a bad number reads as 0. */
 export function clamp01(value: number) {
@@ -93,6 +93,9 @@ export function idleActivityWeights(drive: NaturalIdleDrive, context: { watching
     'hair-touch': body ? 0.5 : 0,
     'heel-rock': body && finite(drive.valence) > 0.3 ? 0.8 : 0,
     'arm-swing': body ? (lively > 0.2 ? 0.9 : 0.6) : 0,
+    // 4e act 5 (refractory 300 s) weighs 0 until the idle variance plan's S2 adds the drive weights of the self-touch
+    // family; until then only a cue or the mind's order starts it.
+    'hand-inspect': 0,
   }
   if (context.settled) {
     for (const kind of SETTLED_OUT)

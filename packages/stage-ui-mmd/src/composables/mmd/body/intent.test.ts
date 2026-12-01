@@ -41,6 +41,20 @@ describe('mmd body intent mapping', () => {
     expect(sway.roll).toBeCloseTo(-0.3 * span, 12)
   })
 
+  it('tells the performer when her own idle act holds the gaze, and only then', () => {
+    const natural = new NaturalMotion({ seed: 1 })
+    const frame = natural.advance(0)
+    const intent = new MMDBodyIntent()
+    const base = natural.bodyIntent()
+    const idleAct = (claim: typeof base.gaze.claim) => {
+      intent.capture({ intent: { ...base, gaze: { ...base.gaze, claim } }, frame, dt: 1 / 60, gaze: { yaw: 0, pitch: 0, kind: 'sustained' }, viewerYaw: 0, energy: 0.5, stance: 'stand', rest: 'none', dragging: false, owned, armLift: { left: 0, right: 0 }, eyeLimits: { yaw: 0.35, pitch: 0.25 } })
+      return intent.tick({ alpha: 1, facingYaw: 0, allowTurn: false, rootVelocity: { x: 0, y: 0, z: 0 }, gait: null }).gaze.idleAct
+    }
+    expect(idleAct('idle-act')).toBe(true)
+    expect(idleAct('chat-sent')).toBe(false)
+    expect(idleAct(null)).toBe(false)
+  })
+
   it('gives the performer an idle behaviour in its own seconds, with a release only when it was let go early', () => {
     const base = { seq: 3, kind: 'yawn', intentId: null, start: 100, end: 105.5, releasedAt: null, releaseSeconds: 0, side: -1, period: 2, tone: 0, count: 1, variant: 0, keys: [], glances: [] } as const
     expect(bodyIdleAct(base)).toMatchObject({ seq: 3, kind: 'yawn', duration: 5.5, release: null, side: -1 })

@@ -104,6 +104,7 @@ export function restTraits(source: BodyMeshSource): Omit<BodyRigTraits, 'collide
     spineParent: underHips ? 'hips' : 'root',
     neck: at(canonical.neck),
     head: at(canonical.head),
+    eyes: null,
     arms: { left: arm('left'), right: arm('right') },
     feet: { left: foot('left'), right: foot('right') },
     legIk: false,

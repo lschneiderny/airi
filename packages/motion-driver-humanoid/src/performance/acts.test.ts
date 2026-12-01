@@ -40,6 +40,8 @@ const behaviours: readonly { readonly act: BodyIdleAct, readonly releaseAt?: num
   { act: record('hair-touch', 2.6) },
   { act: record('heel-rock', 2.2, { count: 2 }) },
   { act: record('arm-swing', 3, { count: 2 }) },
+  { act: record('hand-inspect', 3.6, { variant: 0, glances: [{ at: 0.5, x: -0.15, y: -0.5, hold: 2 }] }) },
+  { act: record('hand-inspect', 3.6, { variant: 1, glances: [{ at: 0.5, x: -0.15, y: -0.5, hold: 2 }] }) },
 ]
 
 /** One behaviour from `START`; a behaviour let go early carries Natural's release from `releaseAt`. */
@@ -74,7 +76,7 @@ function span(entry: typeof behaviours[number]) {
 }
 
 describe('the act layer', () => {
-  // Nineteen behaviours, each beside a still run, take about 12 s per rig.
+  // Twenty-one behaviours, each beside a still run, take about 13 s per rig.
   it.each(rigs)('plays every behaviour on $name\'s body, from rest and back to it, without a step, and clear of the body', (rig) => {
     const seconds = (entry: typeof behaviours[number]) => START + span(entry) + 4
     for (const entry of behaviours) {
@@ -116,7 +118,7 @@ describe('the act layer', () => {
   // 4e: an act's exit can start from any tick. Each arm behaviour is let go every 0.2 s, and every 0.05 s where a yawn
   // and a hair touch used to finish their reach and spring back.
   it.each(rigs)('lets every arm behaviour go from wherever it is on $name\'s body, eased, at any tick', (rig) => {
-    const arms = behaviours.filter(entry => ['stretch', 'yawn', 'clasp-hands', 'hair-touch', 'arm-swing', 'shoulder-roll'].includes(entry.act.kind))
+    const arms = behaviours.filter(entry => ['stretch', 'yawn', 'clasp-hands', 'hair-touch', 'arm-swing', 'shoulder-roll', 'hand-inspect'].includes(entry.act.kind))
     for (const entry of arms) {
       const instants = Array.from({ length: Math.floor(entry.act.duration / 0.2) }, (_, k) => 0.1 + 0.2 * k)
       if (entry.act.kind === 'yawn')
@@ -383,6 +385,84 @@ describe('the act layer', () => {
     // The head rolls toward the hand: 4 deg shared 0.35 to the neck and 0.65 to the head.
     const roll = (acted.channels[Math.round((START + 1.3) / BODY_TICK) - 1][c('headRoll')] - still.channels[Math.round((START + 1.3) / BODY_TICK) - 1][c('headRoll')]) / DEG
     expect(roll).toBeCloseTo(0.65 * 4, 1)
+  })
+
+  it.each(rigs)('holds $name\'s hand up in front of her with the nails toward her eyes, curled or flat, and looks at it while her idle glance holds the gaze (4e act 5)', (rig) => {
+    const { traits } = rig
+    const D = 3.6
+    const glance = { at: 0.5, x: -0.15, y: -0.5, hold: 2 }
+    const claimEnd = glance.at + glance.hold + 0.15
+    const rest = createBodyPerformer({ traits, seed: 5 }).restChannels()
+    const keys = new BodyReach(traits, rest)
+    const skeleton = new BodySkeleton(traits)
+    const arm = traits.arms.right
+    const length = Math.hypot(arm.upperArm.x, arm.upperArm.y, arm.upperArm.z) + Math.hypot(arm.forearm.x, arm.forearm.y, arm.forearm.z)
+    const start = ARM_START.right
+    for (const variant of [0, 1] as const) {
+      const label = `${rig.name} variant ${variant}`
+      const form = variant === 0 ? 'nail-curl' : 'nail-flat'
+      const key = Float64Array.from(rest.subarray(start, start + 26))
+      expect(keys.armForm('right', form, key), label).toBe(true)
+      const wrist = keys.wrist('right', key)
+      const performer = createBodyPerformer({ traits, seed: 5, layers: createPerformanceLayers({ traits, seed: 5 }) })
+      // Natural's idle glance holds the claim over its window and a short tail past it; the test stretches that tail to
+      // 0.15 s, past Natural's longest saccade, so the look's release is read with margin. Outside it the gaze is her
+      // own, straight ahead.
+      const script = (t: number): BodyPerformanceInput => {
+        const input = playing(record('hand-inspect', D, { variant, glances: [glance] }))(t)
+        const age = t - START
+        return { ...input, gaze: { ...input.gaze, idleAct: age >= glance.at && age < claimEnd } }
+      }
+      let nearest = Infinity
+      let worstLook = 0
+      let palm = 0
+      for (let tick = 0; tick < (START + D + 1) / BODY_TICK; tick++) {
+        const t = tick * BODY_TICK
+        const frame = performer.step(script(t))
+        const age = t - START
+        skeleton.update(frame.channels)
+        const pose = skeleton.arm('right', frame.channels)
+        const hand = [(pose.wrist.x - pose.shoulder.x) / length, (pose.wrist.y - pose.shoulder.y) / length, (pose.wrist.z - pose.shoulder.z) / length]
+        // The hand is at its key from when it arrives until it starts home.
+        if (age >= 1 && age < D - 1)
+          nearest = Math.min(nearest, Math.hypot(hand[0] - wrist[0], hand[1] - wrist[1], hand[2] - wrist[2]))
+        // Once the eyes have landed, the gaze line stays on the hand (from the bind eyes; the head moves a little).
+        if (age >= glance.at + 0.6 && age < claimEnd) {
+          const eyes = traits.eyes!
+          const dx = pose.wrist.x - eyes.x
+          const dy = pose.wrist.y - eyes.y
+          const dz = pose.wrist.z - eyes.z
+          const yaw = Math.atan2(dx, dz)
+          const pitch = Math.atan2(-dy, Math.hypot(dx, dz))
+          worstLook = Math.max(worstLook, Math.hypot(frame.gaze.yaw - yaw, frame.gaze.pitch - pitch) / DEG)
+        }
+        if (Math.abs(age - 1.8) < BODY_TICK / 2) {
+          const toHead = [traits.head.x - pose.wrist.x, traits.head.y - pose.wrist.y, traits.head.z - pose.wrist.z]
+          const norm = Math.hypot(...toHead)
+          // The hand frame's first column points out of the palm: a hanging right hand's points toward her midline.
+          palm = (pose.hand[0] * toHead[0] + pose.hand[3] * toHead[1] + pose.hand[6] * toHead[2]) / norm
+        }
+      }
+      expect(nearest, label).toBeLessThan(0.05)
+      expect(worstLook, label).toBeLessThan(6)
+      // Curled, the palm faces her eyes; flat, the back of the hand does.
+      if (variant === 0)
+        expect(palm, label).toBeGreaterThan(0.5)
+      else
+        expect(palm, label).toBeLessThan(-0.5)
+    }
+  })
+
+  it('leaves the gaze to whatever glance outranks the hand inspect\'s own (4e act 5, the idle-act claim)', () => {
+    const D = 3.6
+    const glance = { at: 0.5, x: -0.15, y: -0.5, hold: 2 }
+    const performer = createBodyPerformer({ traits: chisaTraits, seed: 5, layers: createPerformanceLayers({ traits: chisaTraits, seed: 5 }) })
+    // A chat read holds the claim the whole time: the input gaze stays on the camera and `idleAct` never turns on.
+    const script = playing(record('hand-inspect', D, { glances: [glance] }))
+    let pitch = 0
+    for (let tick = 0; tick < (START + D) / BODY_TICK; tick++)
+      pitch = Math.max(pitch, Math.abs(performer.step(script(tick * BODY_TICK)).gaze.pitch))
+    expect(pitch / DEG).toBeLessThan(2)
   })
 
   it.each(rigs)('raises $name onto the balls of both feet two or three times: toes down 14 degrees, pelvis up 0.012 L, shoulders up 2 at each top (4e act 11)', (rig) => {

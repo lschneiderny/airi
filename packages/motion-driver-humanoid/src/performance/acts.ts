@@ -102,6 +102,11 @@ const CLASP = { reach: 0.1, firstOff: 1.5, lastOff: 1.1, rock: 0.012, rocks: [2,
  * and the tilt; the times are the layer's.
  */
 const TUCK = { reach: 0.1, sweep: 0.9, off: 0.9 } as const
+/**
+ * Architecture 4e act 5, the hand inspect: the hand reaches its key in front of her from 0.1 s and lets go 1 s before the
+ * end, as the hair tuck does (0.9 s), so it is home by the end. The look is Natural's (`BodyIdleAct.glances`).
+ */
+const INSPECT = { reach: 0.1, off: 1 } as const
 /** Architecture 4e act 7's finger flick: `open` for 0.15 s at each forward peak of the swing. */
 const FLICK = 0.15
 const SWING_PEAK = Math.atan(Math.SQRT2) / Math.PI
@@ -117,6 +122,27 @@ const SWING_PUSH_PEAK = Math.sin(2 * Math.PI * SWING_PEAK) * Math.sin(Math.PI * 
  * audit could not tell it from the arms' drift. The sizes are the layer's.
  */
 const SWING = { flex: 12, back: 0.4, elbow: 14, adduct: 4, wrist: 12, trail: 0.06 } as const
+
+/**
+ * Where the eyes look to see the wrist of arm form `form` on `side`, as the gesture layer solves its key: the direction
+ * from the eyes (the head bone on a rig without eye bones) to the key's wrist on the rest trunk, radians from her
+ * facing. Null when the arm cannot reach it. The key is half an arm length away, so the origin matters: aimed from
+ * Chisa's head bone, 0.37 units behind and 0.43 below her eyes, the eyes looked 11 degrees above the wrist.
+ */
+function handLook(context: PerformanceContext, side: BodySide, form: BodyArmForm): { yaw: number, pitch: number } | null {
+  const start = ARM_START[side]
+  const pose = Float64Array.from(context.rest.subarray(start, start + 26))
+  if (!context.reach.armForm(side, form, pose))
+    return null
+  const [x, y, z] = context.reach.wrist(side, pose)
+  const arm = context.traits.arms[side]
+  const length = Math.hypot(arm.upperArm.x, arm.upperArm.y, arm.upperArm.z) + Math.hypot(arm.forearm.x, arm.forearm.y, arm.forearm.z)
+  const eyes = context.traits.eyes ?? context.traits.head
+  const dx = arm.shoulder.x + x * length - eyes.x
+  const dy = arm.shoulder.y + y * length - eyes.y
+  const dz = arm.shoulder.z + z * length - eyes.z
+  return { yaw: Math.atan2(dx, dz), pitch: Math.atan2(-dy, Math.hypot(dx, dz)) }
+}
 
 /** A side's arm block with 4a's `open` hand shape in its finger channels (9 to 25). */
 function openHand(): Float64Array {
@@ -240,6 +266,11 @@ interface Act {
   readonly resting: boolean
   /** A clasp's rock count, drawn at its first tick. */
   rocks?: number
+  /**
+   * A hand inspect's look at its key, radians from her facing (yaw toward her left, pitch down), found at the look's
+   * first tick; null when the arm cannot reach the key.
+   */
+  look?: { yaw: number, pitch: number } | null
   /** A sway that had Natural's beat phase at its first tick plays on it to its end; any other plays its closed form. */
   readonly bound: boolean
   /** A bound sway's latest phase, the tick it came at, and its rate, which carries it on if the phase stops coming. */
@@ -639,6 +670,25 @@ export function createActLayer(): PerformanceLayer {
         else if (age >= TUCK.sweep && age < D - TUCK.off)
           reach('hair-sweep', sideOf(s))
         head(0, 0, TUCK_TILT.degrees * s * trapezoid(age, 0.6, D - 1.5, 0.9), TUCK_TILT.neck)
+        break
+      }
+      case 'hand-inspect': {
+        // 4e act 5: the hand on the side rises to the key in front of her (`face-front`), the nails toward her with the
+        // fingers curled (variant 0) or the hand flat (variant 1), and goes home (`INSPECT`). The eyes follow it only
+        // while her own idle glance holds the gaze: Natural starts and ends that glance, saccade included, and any
+        // higher glance takes it over while the hand stays up. A rig without the act (`handInspect`: no finger bones,
+        // or a key out of reach) keeps its hand hanging and its gaze where Natural puts it, as a hair touch does.
+        if (!context.capabilities.handInspect)
+          break
+        const form = a.record.variant === 0 ? 'nail-curl' : 'nail-flat'
+        const side = sideOf(s)
+        if (age >= INSPECT.reach && age < D - INSPECT.off)
+          reach(form, side)
+        if (!released && walking === 0 && input.gaze.idleAct) {
+          a.look ??= handLook(context, side, form)
+          if (a.look)
+            plan.gaze = { yaw: input.facingYaw + a.look.yaw, pitch: a.look.pitch, kind: 'sustained' }
+        }
         break
       }
       case 'heel-rock': {

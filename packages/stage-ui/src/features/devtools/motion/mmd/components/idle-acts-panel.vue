@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import type { IdleBodyKind } from '@proj-airi/motion-driver-natural/idle-activities'
-
+import { IDLE_BODY_KINDS } from '@proj-airi/motion-driver-natural/idle-activities'
 import { useMMDMotionDiagnostics } from '@proj-airi/stage-ui-mmd/stores'
 import { Button } from '@proj-airi/ui'
 import { storeToRefs } from 'pinia'
@@ -12,7 +11,7 @@ import { useNaturalPerformanceOverride } from '../../../../../stores/natural-per
 
 const prefix = 'tamagotchi.settings.devtools.pages.mmd-motion.idle-acts'
 // The kinds only a body host performs. The Natural motion lab plays the ones Live2D shares.
-const acts: IdleBodyKind[] = ['sigh', 'shoulder-roll', 'shift-stance', 'clasp-hands', 'hair-touch', 'heel-rock', 'arm-swing']
+const acts = IDLE_BODY_KINDS
 
 const { t } = useI18n()
 const override = useNaturalPerformanceOverride()

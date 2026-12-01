@@ -206,6 +206,11 @@ export interface NaturalBodyIntent {
     readonly saccadeSize: number
     /** A glance that outranks travel holds the eyes (`NaturalGazeLayer` `held`); a walking body shows its fixation. */
     readonly held: boolean
+    /**
+     * Who holds the running glance (`NaturalGazeLayer` `claim`), or null while the gaze is her own. A host that plays an
+     * idle act which looks at a moving body part aims the gaze at it only while `idle-act` holds the claim.
+     */
+    readonly claim: GlanceSource | null
   }
   readonly breath: {
     readonly phase: number
