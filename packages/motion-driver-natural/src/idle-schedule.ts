@@ -27,7 +27,7 @@ export const IDLE_WAKE_SECONDS = 1.6
  * Shortest seconds before the same activity is drawn again. The whole-body kinds, appended so the draw order of the
  * others stays, take architecture 4e's refractory of their act.
  */
-const cooldowns: Record<DrawnIdleActivityKind, number> = { 'stretch': 300, 'yawn': 75, 'look-around': 25, 'check-in': 30, 'peer': 25, 'zone-out': 40, 'nod-off': 100, 'sway': 30, 'sigh': 90, 'shoulder-roll': 240, 'shift-stance': 60, 'clasp-hands': 240, 'hair-touch': 300, 'heel-rock': 240, 'arm-swing': 180, 'hand-inspect': 300, 'side-bend': 300, 'neck-stretch': 240, 'shake-out': 180, 'look-up': 90, 'outfit-look': 240, 'shoulder-look': 120, 'fly-follow': 180, 'head-shake': 120, 'eye-rub': 180, 'cheek-scratch': 150, 'lip-tap': 150, 'thigh-drum': 120, 'nape-scratch': 180, 'head-rub': 180 }
+const cooldowns: Record<DrawnIdleActivityKind, number> = { 'stretch': 300, 'yawn': 75, 'look-around': 25, 'check-in': 30, 'peer': 25, 'zone-out': 40, 'nod-off': 100, 'sway': 30, 'sigh': 90, 'shoulder-roll': 240, 'shift-stance': 60, 'clasp-hands': 240, 'hair-touch': 300, 'heel-rock': 240, 'arm-swing': 180, 'hand-inspect': 300, 'side-bend': 300, 'neck-stretch': 240, 'shake-out': 180, 'look-up': 90, 'outfit-look': 240, 'shoulder-look': 120, 'fly-follow': 180, 'head-shake': 120, 'eye-rub': 180, 'cheek-scratch': 150, 'lip-tap': 150, 'thigh-drum': 120, 'nape-scratch': 180, 'head-rub': 180, 'hand-rub': 180, 'hand-wring': 180, 'thumb-twiddle': 180 }
 
 const drawnKinds = Object.keys(cooldowns) as DrawnIdleActivityKind[]
 
@@ -43,7 +43,7 @@ const recoverySeconds = 300
  * (look-around, check-in, zone-out, nod-off, sway) still play while she is settled: a recorded deviation from 4f's
  * list, because they move nothing the rest posture holds.
  */
-const SETTLED_OUT = ['stretch', 'peer', 'shoulder-roll', 'clasp-hands', 'hair-touch', 'heel-rock', 'arm-swing', 'hand-inspect', 'side-bend', 'shake-out', 'outfit-look', 'shoulder-look', 'eye-rub', 'cheek-scratch', 'lip-tap', 'thigh-drum', 'nape-scratch', 'head-rub'] as const satisfies readonly DrawnIdleActivityKind[]
+const SETTLED_OUT = ['stretch', 'peer', 'shoulder-roll', 'clasp-hands', 'hair-touch', 'heel-rock', 'arm-swing', 'hand-inspect', 'side-bend', 'shake-out', 'outfit-look', 'shoulder-look', 'eye-rub', 'cheek-scratch', 'lip-tap', 'thigh-drum', 'nape-scratch', 'head-rub', 'hand-rub', 'hand-wring', 'thumb-twiddle'] as const satisfies readonly DrawnIdleActivityKind[]
 
 /** A drive value in [0, 1]; a bad number reads as 0. */
 export function clamp01(value: number) {
@@ -111,6 +111,9 @@ export function idleActivityWeights(drive: NaturalIdleDrive, context: { watching
     'thigh-drum': body ? 0.25 * (1 + solitude) + 0.3 * tense : 0,
     'nape-scratch': body ? 0.2 + 0.5 * tense : 0,
     'head-rub': body ? 0.15 + 0.4 * tense : 0,
+    'hand-rub': body ? 0.2 + 0.5 * tense : 0,
+    'hand-wring': body ? 0.1 + 0.4 * tense + 0.3 * (1 - warm) : 0,
+    'thumb-twiddle': body ? 0.3 * (1 + 0.6 * solitude) * (1 - 0.5 * tense) : 0,
   }
   if (context.settled) {
     for (const kind of SETTLED_OUT)

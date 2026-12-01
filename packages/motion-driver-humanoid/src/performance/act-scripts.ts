@@ -1,5 +1,5 @@
 import type { BodySide } from './channels'
-import type { BodyScriptedKind, BodySelfTouchKind } from './contracts'
+import type { BodyHandsKind, BodyScriptedKind, BodySelfTouchKind } from './contracts'
 
 import { minJerk } from '../dynamics'
 import { ARM_START, channelIndex } from './channels'
@@ -8,9 +8,10 @@ import { TRUNK_COUNTER_ROLL } from './posture'
 /**
  * An arm's offsets from its rest, degrees, by channel of the side's arm block, and `curl`, more curl of the index,
  * middle, ring and little finger at the knuckle and half of it at the middle joint. The middle joint and the tip cannot
- * extend past straight (`JOINT_LIMITS`), so a lift carried there would clamp.
+ * extend past straight (`JOINT_LIMITS`), so a lift carried there would clamp. `thumb` curls the thumb the same way at
+ * its first two joints, and `opposition` turns it across the palm.
  */
-type ArmOffsets = Partial<Record<'clavElev' | 'clavProt' | 'flex' | 'abduct' | 'twist' | 'elbow' | 'pron' | 'wflex' | 'wdev', number>> & {
+type ArmOffsets = Partial<Record<'clavElev' | 'clavProt' | 'flex' | 'abduct' | 'twist' | 'elbow' | 'pron' | 'wflex' | 'wdev' | 'thumb' | 'opposition', number>> & {
   readonly curl?: readonly [index: number, middle: number, ring: number, little: number]
 }
 
@@ -19,7 +20,7 @@ type ArmOffsets = Partial<Record<'clavElev' | 'clavProt' | 'flex' | 'abduct' | '
  * side (a side of +1, her right, rolls the top of the trunk or head toward her right and turns her face to her right),
  * pitch is forward or down. `lead` is the arm on the act's side, `other` the arm across from it. `key` is the share of
  * the way from rest to the lead arm's self-touch key (the arm form of the act's name, as `BodyReach` solves it, hand
- * shape included), added under `lead`.
+ * shape included), added under `lead`; a hands-together act's key is the two-hand `clasp`, and both arms take it.
  */
 export interface ActPose {
   readonly key?: number
@@ -100,6 +101,23 @@ const DRUM_ROLL = { hz: 2.2, sine: { lead: { curl: [-16, -8, 8, 16] } }, cosine:
 const OFF_HEAD: ActPose = { key: 1, lead: { elbow: -30 } }
 const NAPE_SCRATCH = { hz: 2.2, sine: { lead: { curl: [16, 16, 16, 16] } } } as const
 const HEAD_RUB = { hz: 1.2, sine: { lead: { pron: 14 } }, cosine: { lead: { abduct: 4 } } } as const
+/**
+ * Catalogue A's hands together, at the clasp (the right hand over the left, palm on its back), held 4 deg further
+ * forward at the shoulders: the clasp's lower hand lies on the body's surface, and its palm sampled from the wrist to
+ * the knuckles came 0.009 to 0.016 A inside the body's proxies on the three fixture rigs, which the waves below deepen;
+ * held forward it stays outside them all. The rub bends both elbows together, which slides the hands across each other
+ * along their length (0.04 A each way) with the palms kept together; the wring turns both forearms the same way on each
+ * arm, so the hands twist against each other; the twiddle lifts the thumbs above the clasp and circles them there half
+ * a turn apart. The circle is centred inside the thumb's limits: on the clasp's upper hand the thumb's first joint and
+ * its opposition rest 5 deg from their lower limits (`wrap`), and a circle about them clamped there and stepped the
+ * opposition by 0.4 deg per tick per tick. As for the drum, the thumbs' wave reaches them through the cascade at about
+ * 40%.
+ */
+const CLASPED: ActPose = { key: 1, lead: { flex: 4 }, other: { flex: 4 } }
+const HAND_RUB = { hz: 2, sine: { lead: { elbow: 5 }, other: { elbow: 5 } } } as const
+const HAND_WRING = { hz: 1.1, sine: { lead: { pron: 12 }, other: { pron: 12 } } } as const
+const THUMBS_UP: ActPose = { key: 1, lead: { flex: 4, thumb: 20, opposition: 14 }, other: { flex: 4, thumb: 20, opposition: 14 } }
+const THUMB_TWIDDLE = { hz: 1.4, sine: { lead: { thumb: 16 }, other: { thumb: -16 } }, cosine: { lead: { opposition: 12 }, other: { opposition: -12 } } } as const
 
 /**
  * Each scripted kind's phases, one table per variant, as many phases as Natural's table of the same kind and variant
@@ -129,6 +147,9 @@ export const ACT_SCRIPTS: Record<BodyScriptedKind, readonly ActScript[]> = {
   'thigh-drum': [{ phases: [{ to: DRUM }, { to: DRUM, wave: DRUM_ROLL }, { to: REST }] }],
   'nape-scratch': [{ phases: [{ to: RUB }, { to: RUB, wave: NAPE_SCRATCH }, { to: OFF_HEAD }, { to: REST }] }],
   'head-rub': [{ phases: [{ to: RUB }, { to: RUB, wave: HEAD_RUB }, { to: OFF_HEAD }, { to: REST }] }],
+  'hand-rub': [{ phases: [{ to: CLASPED }, { to: CLASPED, wave: HAND_RUB }, { to: REST }] }],
+  'hand-wring': [{ phases: [{ to: CLASPED }, { to: CLASPED, wave: HAND_WRING }, { to: REST }] }],
+  'thumb-twiddle': [{ phases: [{ to: THUMBS_UP }, { to: THUMBS_UP, wave: THUMB_TWIDDLE }, { to: REST }] }],
 }
 
 export function isScriptedKind(kind: string): kind is BodyScriptedKind {
@@ -141,6 +162,12 @@ export function isSelfTouchKind(kind: string): kind is BodySelfTouchKind {
   return SELF_TOUCH_KINDS.includes(kind)
 }
 
+const HANDS_KINDS: readonly string[] = ['hand-rub', 'hand-wring', 'thumb-twiddle'] satisfies readonly BodyHandsKind[]
+
+export function isHandsKind(kind: string): kind is BodyHandsKind {
+  return HANDS_KINDS.includes(kind)
+}
+
 const c = channelIndex
 /** The posture's weight-chain roll per unit of support (`TRUNK_COUNTER_ROLL`), as shares of a trunk roll. */
 export const ROLL_SHARES = TRUNK_COUNTER_ROLL.map(degrees => degrees / TRUNK_COUNTER_ROLL.reduce((sum, value) => sum + value, 0))
@@ -148,10 +175,13 @@ export const ROLL_SHARES = TRUNK_COUNTER_ROLL.map(degrees => degrees / TRUNK_COU
 const YAW_SHARES = [0.25, 0.35, 0.4] as const
 /** The neck's share of a head pose, as the posture generator splits it. */
 const NECK = 0.35
-const ARM_CHANNELS = ['clavElev', 'clavProt', 'flex', 'abduct', 'twist', 'elbow', 'pron', 'wflex', 'wdev'] as const
+const ARM_CHANNELS = ['clavElev', 'clavProt', 'flex', 'abduct', 'twist', 'elbow', 'pron', 'wflex', 'wdev', 'thumb'] as const
 
-/** Adds `k` times `pose`, mirrored by `side` (+1 her right), to `out`, degrees by body channel. */
-function addPose(out: Float64Array, pose: ActPose, side: -1 | 1, k: number, key: ArrayLike<number> | null): void {
+/**
+ * Adds `k` times `pose`, mirrored by `side` (+1 her right), to `out`, degrees by body channel; `key` is the lead arm's
+ * key and `otherKey` the other arm's, when it has one.
+ */
+function addPose(out: Float64Array, pose: ActPose, side: -1 | 1, k: number, key: ArrayLike<number> | null, otherKey: ArrayLike<number> | null): void {
   if (k === 0)
     return
   const { trunk, head, lead, other } = pose
@@ -184,17 +214,22 @@ function addPose(out: Float64Array, pose: ActPose, side: -1 | 1, k: number, key:
   for (const [arm, offsets] of [[leadSide, lead], [leadSide === 'left' ? 'right' : 'left', other]] as const) {
     if (!offsets)
       continue
+    // The thumb's first joint follows the wrist in the block (`writeHandShape`); its second takes half, as a finger's.
     for (let j = 0; j < ARM_CHANNELS.length; j++)
       out[ARM_START[arm] + j] += k * (offsets[ARM_CHANNELS[j]] ?? 0)
+    out[ARM_START[arm] + 10] += k * (offsets.thumb ?? 0) / 2
+    out[ARM_START[arm] + 25] += k * (offsets.opposition ?? 0)
     // Finger f's three joints follow the thumb's in the block (`writeHandShape`).
     offsets.curl?.forEach((degrees, f) => {
       out[ARM_START[arm] + 12 + f * 3] += k * degrees
       out[ARM_START[arm] + 13 + f * 3] += k * degrees / 2
     })
   }
-  if (pose.key && key) {
-    for (let j = 0; j < 26; j++)
-      out[ARM_START[leadSide] + j] += k * pose.key * key[j]
+  for (const [arm, armKey] of [[leadSide, key], [leadSide === 'left' ? 'right' : 'left', otherKey]] as const) {
+    if (pose.key && armKey) {
+      for (let j = 0; j < 26; j++)
+        out[ARM_START[arm] + j] += k * pose.key * armKey[j]
+    }
   }
 }
 
@@ -203,7 +238,7 @@ function addPose(out: Float64Array, pose: ActPose, side: -1 | 1, k: number, key:
  * first), degrees by body channel. Before the start and after the last phase it is rest. `key` is the lead arm's
  * self-touch key as offsets from its rest, degrees by channel of its arm block; a pose's `key` share needs it.
  */
-export function scriptPose(script: ActScript, phases: readonly number[], side: -1 | 1, age: number, out: Float64Array, key: ArrayLike<number> | null = null): void {
+export function scriptPose(script: ActScript, phases: readonly number[], side: -1 | 1, age: number, out: Float64Array, key: ArrayLike<number> | null = null, otherKey: ArrayLike<number> | null = null): void {
   out.fill(0)
   let from = 0
   for (let i = 0; i < script.phases.length; i++) {
@@ -218,14 +253,14 @@ export function scriptPose(script: ActScript, phases: readonly number[], side: -
     const local = age - from
     const u = local / seconds
     const blend = minJerk(u)
-    addPose(out, i === 0 ? REST : script.phases[i - 1].to, side, 1 - blend, key)
-    addPose(out, phase.to, side, blend, key)
+    addPose(out, i === 0 ? REST : script.phases[i - 1].to, side, 1 - blend, key, otherKey)
+    addPose(out, phase.to, side, blend, key, otherKey)
     if (phase.wave) {
       const envelope = Math.sin(Math.PI * u) ** 2
       const angle = 2 * Math.PI * phase.wave.hz * local
-      addPose(out, phase.wave.sine, side, envelope * Math.sin(angle), key)
+      addPose(out, phase.wave.sine, side, envelope * Math.sin(angle), key, otherKey)
       if (phase.wave.cosine)
-        addPose(out, phase.wave.cosine, side, envelope * Math.cos(angle), key)
+        addPose(out, phase.wave.cosine, side, envelope * Math.cos(angle), key, otherKey)
     }
     return
   }

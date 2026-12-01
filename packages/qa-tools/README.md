@@ -140,8 +140,12 @@ and after a change; it does not replace `idle-drive`, which judges the scheduler
 `idle-self-touch` (idle class, version 3) does the same for the self-touch acts of the idle variance plan (family A):
 a hand inspect at 2, 9, 16 and 23 s (`IDLE_SELF_TOUCH_CUES`), so the seed draws both of its hands, curled and flat,
 then an eye rub, a cheek scratch, a lip tap, a thigh drum, a nape scratch and a head rub twice each, 6 s apart from
-30 s. It uses `qa-cued-acts`, defaults to 102 s, also its cap, and grows as later slices add their acts. Version 1 cued
-only the hand inspects; version 2 added the four acts before the two behind the head.
+30 s. It uses `qa-cued-acts` and defaults to 102 s, also its cap, which fills the time before she settles in. Version 1
+cued only the hand inspects; version 2 added the four acts before the two behind the head.
+
+`idle-hands` (idle class, version 1) does the same for the hands-together acts at the clasp (family A): a hand rub, a
+hand wring and a thumb twiddle twice each, 6.5 s apart from 2 s (`IDLE_HANDS_CUES`). It uses `qa-cued-acts` and
+defaults to 42 s, also its cap.
 
 `idle-scripted` (idle class, version 1) does the same for the acts the performer plays from phase tables (the idle
 variance plan's families C, F and H: side bend, neck stretch, shake out, look up, outfit look, shoulder look, fly
@@ -886,7 +890,7 @@ load and gaze integration tests use `AIRI_QA_MMD_MODEL` when set.
 
 `--model`, `--scenario` and `--out` are required. Scenarios are `idle`,
 `idle-drive`, `music`, `music-beat`, `gaze-shift`, `speak`, `speak-phrases`, `gesture-under-clip`, `emotions`, `walk`,
-`walk-mood-arc`, `touch`, `sleepy-no-clip`, `emotion-bands`, `touch-sides`, `emotion-compose`, `idle-acts`, `idle-self-touch` and `idle-scripted`. Seed defaults to 1;
+`walk-mood-arc`, `touch`, `sleepy-no-clip`, `emotion-bands`, `touch-sides`, `emotion-compose`, `idle-acts`, `idle-self-touch`, `idle-hands` and `idle-scripted`. Seed defaults to 1;
 duration and warm-up default to the scenario's values (10 s warm-up).
 Scored duration is capped at 120 s, except for `walk-mood-arc` (150 s), `emotion-bands` (200 s), `touch-sides` and `emotion-compose` (50 s each) and the idle-class `idle`, `idle-drive`, `music`, `music-beat` and
 `sleepy-no-clip` scenarios, which accept up to 600 s (owner decision O1, goal 4: a ten-minute idle). A

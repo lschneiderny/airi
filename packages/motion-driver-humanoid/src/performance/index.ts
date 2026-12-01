@@ -166,6 +166,13 @@ class BodyPerformer {
         get 'nape-scratch'() { return fullHands && reach.reaches('nape-scratch') },
         get 'head-rub'() { return fingered && reach.reaches('head-rub') },
       },
+      // The hands-together acts hold the clasp; the rub and the wring play in the elbows and forearms, and the twiddle in
+      // the thumbs, so it needs every finger bone.
+      hands: {
+        get 'hand-rub'() { return reach.reaches('clasp') },
+        get 'hand-wring'() { return reach.reaches('clasp') },
+        get 'thumb-twiddle'() { return fullHands && reach.reaches('clasp') },
+      },
     }
     const stack = new PerformanceStack(this.options.layers ?? [])
     const frame: MutableFrame = {

@@ -6,7 +6,7 @@ import type { LayerOutput, PerformanceContext, PerformanceLayer, PerformancePlan
 import { minJerk } from '../dynamics'
 import { deriveSeed } from '../noise'
 import { createRandomStream } from '../random'
-import { ACT_SCRIPTS, isScriptedKind, isSelfTouchKind, ROLL_SHARES, scriptPose } from './act-scripts'
+import { ACT_SCRIPTS, isHandsKind, isScriptedKind, isSelfTouchKind, ROLL_SHARES, scriptPose } from './act-scripts'
 import { armResponse } from './arms'
 import { ARM_START, BODY_CHANNELS, BODY_TICK, CHANNEL_GROUPS, channelIndex, DEG, freeShare, SIDES } from './channels'
 import { path } from './cues'
@@ -41,7 +41,7 @@ const WAKE = { overshoot: 0.15, clavicle: 4, clavicleSeconds: 0.4 } as const
  * a hand at the face about its own return (1 s: let go at the reach's fastest, 0.4 s changed a joint's speed by up
  * to 0.38 deg per tick per tick on Ellen), and waking holds until the shoulders' rise has settled.
  */
-const OWN_RELEASE: Partial<Record<BodyIdleKind, number>> = { 'stretch': 1.6, 'sleep': WAKE.clavicleSeconds + 0.3, 'side-bend': 1.2, 'eye-rub': 1, 'cheek-scratch': 1, 'lip-tap': 1, 'nape-scratch': 1.2, 'head-rub': 1.2 }
+const OWN_RELEASE: Partial<Record<BodyIdleKind, number>> = { 'stretch': 1.6, 'sleep': WAKE.clavicleSeconds + 0.3, 'side-bend': 1.2, 'eye-rub': 1, 'cheek-scratch': 1, 'lip-tap': 1, 'nape-scratch': 1.2, 'head-rub': 1.2, 'hand-rub': 1, 'hand-wring': 1, 'thumb-twiddle': 1 }
 
 /**
  * The phase a bound sway plays at `time`: Natural's while it comes, else the latest one carried on at its rate, so the
@@ -149,10 +149,10 @@ function handLook(context: PerformanceContext, side: BodySide, form: BodyArmForm
 }
 
 /**
- * The self-touch key of `form` on `side`, radians by channel of its arm block (the form's hand shape included), solved
- * on `reach`; null when the arm cannot reach it.
+ * The touch key of `form` on `side`, radians by channel of its arm block (the form's hand shape included), solved on
+ * `reach`; null when the arm cannot reach it.
  */
-function touchKey(context: PerformanceContext, reach: BodyReach, side: BodySide, form: BodySelfTouchKind): Float64Array | null {
+function touchKey(context: PerformanceContext, reach: BodyReach, side: BodySide, form: BodySelfTouchKind | 'clasp'): Float64Array | null {
   const start = ARM_START[side]
   const key = Float64Array.from(context.rest.subarray(start, start + 26))
   writeArmFormHand(form, side, key)
@@ -338,8 +338,9 @@ export function createActLayer(): PerformanceLayer {
   /** The act layer's fork of the rig's reach, taken at the first self-touch, and the keys solved on it (`touchKey`). */
   let touchReach: BodyReach | null = null
   const keys = new Map<string, Float64Array | null>()
-  /** The playing self-touch key's offsets this tick (`touchKeyOffsets`). */
+  /** The playing touch key's offsets this tick (`touchKeyOffsets`), and a hands-together act's other arm's. */
   const keyOffsets = new Float64Array(26)
+  const otherKeyOffsets = new Float64Array(26)
   /** A scripted act's pose a tick before, at and a tick after now (`scriptPose`), degrees by channel. */
   const scripted = [new Float64Array(BODY_CHANNELS.length), new Float64Array(BODY_CHANNELS.length), new Float64Array(BODY_CHANNELS.length)] as const
 
@@ -780,24 +781,35 @@ export function createActLayer(): PerformanceLayer {
         const script = ACT_SCRIPTS[kind][a.record.variant] ?? ACT_SCRIPTS[kind][0]
         // A self-touch act takes its hand to the key of its name. A rig without it (`selfTouch`: no finger bones, or
         // the key out of reach) plays nothing, as a hand inspect does.
+        // A hands-together act takes both arms to the two-hand clasp's keys.
         let key: Float64Array | null = null
-        if (isSelfTouchKind(kind)) {
-          if (!context.capabilities.selfTouch[kind])
-            break
-          const id = `${sideOf(s)}:${kind}`
+        let otherKey: Float64Array | null = null
+        const solvedKey = (side: BodySide, form: BodySelfTouchKind | 'clasp') => {
+          const id = `${side}:${form}`
           if (!keys.has(id)) {
             touchReach ??= context.reach.fork()
-            keys.set(id, touchKey(context, touchReach, sideOf(s), kind))
+            keys.set(id, touchKey(context, touchReach, side, form))
           }
-          const solved = keys.get(id)
+          return keys.get(id) ?? null
+        }
+        if (isSelfTouchKind(kind)) {
+          const solved = context.capabilities.selfTouch[kind] ? solvedKey(sideOf(s), kind) : null
           if (!solved)
             break
           key = touchKeyOffsets(context, sideOf(s), solved, keyOffsets)
         }
+        else if (isHandsKind(kind)) {
+          const other = sideOf(s) === 'left' ? 'right' : 'left'
+          const [lead, across] = context.capabilities.hands[kind] ? [solvedKey(sideOf(s), 'clasp'), solvedKey(other, 'clasp')] : [null, null]
+          if (!lead || !across)
+            break
+          key = touchKeyOffsets(context, sideOf(s), lead, keyOffsets)
+          otherKey = touchKeyOffsets(context, other, across, otherKeyOffsets)
+        }
         const [before, now, after] = scripted
-        scriptPose(script, a.record.phases, s, age - BODY_TICK, before, key)
-        scriptPose(script, a.record.phases, s, age, now, key)
-        scriptPose(script, a.record.phases, s, age + BODY_TICK, after, key)
+        scriptPose(script, a.record.phases, s, age - BODY_TICK, before, key, otherKey)
+        scriptPose(script, a.record.phases, s, age, now, key, otherKey)
+        scriptPose(script, a.record.phases, s, age + BODY_TICK, after, key, otherKey)
         // Behind the head the elbow fades in half the release, so a hand let go opens off the head before the arm
         // lowers, as the way home's via does (`OFF_HEAD`).
         const elbow = kind === 'nape-scratch' || kind === 'head-rub' ? ARM_START[sideOf(s)] + 5 : -1
