@@ -448,6 +448,11 @@ character trace was judged. It is not an independent validation decision.
 The current gate is version 6 (see [Gate](#gate)). The detailed refit notes of
 versions 2 to 5 are in the [body-motion gate ADR](../../docs/ai/adr/2026-11-11-body-motion-quality-gate.md#band-history).
 
+A rebuild from the reference directory must equal the frozen classes, with
+numbers equal to a relative 1e-9: the same clips give results that differ in the
+last digits on another platform (up to 4.6e-12 between the machine that
+fitted versions 1 to 6 and an arm64 Mac).
+
 The counts below describe frozen version 3 and hold for versions 4 and 5.
 `fixtures/motion3d/bands-v3.json`
 records each metric, bound and report-only reason; `bands-v2.json` and
