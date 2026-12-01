@@ -5,6 +5,7 @@ import type { LoadedRun } from './report'
 
 import { LOCOMOTION_MODE_CODES, MOTION_TRACE_CHANNELS } from '@proj-airi/motion-driver-humanoid/motion-trace'
 import { add, conjugate, DEG, dot, HZ, mean, median, multiply, norm, scale, sub } from '@proj-airi/qa-tools/t2-3d/metrics/math'
+import { RUN_RECIPE_DETAIL_KEYS } from '@proj-airi/qa-tools/t2-3d/runner/recipe'
 
 import { jointPositions } from '../metrics/gait'
 import { runs } from '../metrics/segments'
@@ -391,7 +392,8 @@ export function walkStyleReading(run: LoadedRun): WalkStyleReading {
     little: handMean('little'),
   }
   const detail = input.trace.source.detail
-  const overrides = ['walkStyle', 'mood', 'energy'].flatMap(key => detail[key] === undefined ? [] : [`${key} ${String(detail[key])}`]).join('; ') || 'none'
+  // Printed as recorded, with no parse: a run recorded before a style key existed keeps the style it was asked for.
+  const overrides = RUN_RECIPE_DETAIL_KEYS.flatMap(key => detail[key] === undefined ? [] : [`${key} ${String(detail[key])}`]).join('; ') || 'none'
   return {
     dir: run.dir,
     scenario: input.trace.source.scenario.id,
