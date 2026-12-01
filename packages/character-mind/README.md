@@ -14,7 +14,7 @@ const intents = mind.receive({ kind: 'emotion', source: 'act', emotion: 'happy',
 ```
 
 - `step(state, stimuli, nowMs, rng)` is the core. It is a pure function over `MindState`, which is plain JSON. `nowMs` is epoch milliseconds and must not run backwards between calls.
-- `CharacterMind` is the shell. It owns the clock, the random source, and the state, and it never passes the core an earlier time than the last one. It persists nothing itself: the host saves `state.slow` (`MindSlowState`, her pacing memory) and hands it back through the `slow` option or `reset(slow)`, which starts the state over from `initialMindState(slow)` and keeps the random stream and the monotonic clock.
+- `CharacterMind` is the shell. It owns the clock, the random source, and the state, and it never passes the core an earlier time than the last one. It persists nothing itself: the host saves `state.slow` (`MindSlowState`, her pacing memory) and hands it back through the `slow` option or `reset(slow)`, which starts the state over from `initialMindState(slow)` and keeps the random stream and the monotonic clock. `onStep` listeners see every step in order: a step that a listener causes reaches every listener after the step that caused it.
 - `seededRandom(seed)` is the shell's random source: the same seed gives the same draws.
 
 ### Capabilities and refusals
@@ -76,7 +76,7 @@ Widget and plugin turns arrive as `voice-request` stimuli and wait in `MindVoice
 
 `idle.ts` decides when she starts an idle act or an idle errand, which one, when she falls asleep while the user is away, and the stretch or yawn after a long sleep. The rules stay in `@proj-airi/motion-driver-natural/idle-schedule`, the package's one runtime dependency besides `stage-shared`; the mind imports only `/idle-schedule`, `/idle-errands`, and `/cursor-notice`, and types from `/idle-activities`. Natural's performer sends `IdleReport`s in an `idle` stimulus: its `view` (drive, mode, away, blocked, settled, what runs), and the edges `started`, `ended`, `refused`, `errand-started`, and `errand-ended`. `MindState.idle` keeps the view, the schedule, and `activeSeconds`, the mind's clock counted only while the view is `active`.
 
-- Before every stimulus the idle clock catches up to `nowMs` and the schedule runs in pieces that end at its deadlines, so a hazard crossing lands exactly on its deadline and each decision is taken at its own time. `nextIdleWakeAt(idle)` returns the next deadline in epoch milliseconds, or null while no active view reports, while nothing is due, or while an intent waits. The host arms one timer at it and sends `idle-wake`: in the app `useCharacterMindStore`, in the headless MMD runner the frame loop before each advance.
+- Before every stimulus the idle clock catches up to `nowMs` and the schedule runs in pieces that end at its deadlines, so a hazard crossing lands exactly on its deadline and each decision is taken at its own time. `nextIdleWakeAt(idle)` returns the next deadline in epoch milliseconds, or null while no active view reports, while nothing is due, or while an intent waits. `MindHost` arms one wake at it through the scheduler its host gives it and sends `idle-wake`: in the app a timer of `useCharacterMindStore`, in the headless MMD runner the frame loop before each advance.
 - A decided intent waits in `pending` until the performer reports it `started` (or `errand-started`) or `refused`; no other decision is taken meanwhile. A refusal spends the fire.
 - Idle off makes every reported view dormant, and a view with no drive is dormant: it clears the follow-up, the away run, and `pending`, and the policy decides nothing.
 - Each act carries a 32-bit `seed`, drawn after the decision's own draws, from which the performer draws its shape.
@@ -93,7 +93,7 @@ Widget and plugin turns arrive as `voice-request` stimuli and wait in `MindVoice
 
 A **return** is the end of an away span: a `presence` stimulus with `away: false` after one with `away: true`. The mind opens the span at the step's `nowMs` and keeps it in `MindState.presence`. A desktop wake (`wake` set, `unlock` or `resume`) while she is still away keeps the span open; the later return still gets its response. `observe-wake` carries the open span at the wake time as `awayMs`, or null when no span was open, and `observe-return` carries the whole span. The voice channel decides whether she says anything about either.
 
-The body `away` intent reaches the MMD director only under Natural. The conductor seeds a newly attached scene, or one returning to Natural, from `MindState.presence.away`; classic keeps the director away input false. The resolver's mode remains continuous world state.
+The body `away` intent reaches the MMD director only under Natural. `MindHost` seeds a newly attached scene, or one returning to Natural, from `MindState.presence.away`; classic keeps the director away input false. The resolver's mode remains continuous world state.
 
 The `wake` intent is idempotent: the performer ends idle sleep with it and ignores it otherwise, so the mind need not know she sleeps. A desktop wake does not stamp the screen-change refractory, and screen changes while she is away still react.
 
@@ -104,6 +104,27 @@ Every stimulus advances `MindState.seq`. An intent's `cause` is the sequence num
 Every draw comes from `rng`, in the order of the stimuli: one for the jitter of each new emotion episode, one for each spoken touch reaction that reaches its roll, one for the threshold of a gate run restored by promotion, five for each gate fire (and a `no-topic` hold), one that seeds the idle stream, and one that seeds the attention stream. A refused fire keeps its draws spent. `MindState` holds no random source, so a replay needs the same state and the same draws.
 
 `nowMs` reaches `reactionPolicy` as milliseconds and `touchAffect` and `acceptReaction` as seconds (`nowMs / 1000`). Everything in `MindState` but `slow` is fast state: it is not saved, so the pacing of touch doses and spoken reactions, the urge, and its threshold start over with every mind and every reset.
+
+### Hosting the mind
+
+`MindHost` (`host.ts`) hosts one mind for the stages that perform it, in the app (`useCharacterMindStore`) and in the headless MMD runner alike. It reads no framework, clock, or timer of its own: the host passes a `MindWakeScheduler` that arms one wake and returns its cancel.
+
+```ts
+const host = new MindHost(mind, (atMs, wake) => {
+  const timer = setTimeout(wake, Math.max(0, atMs - Date.now()))
+  return () => clearTimeout(timer)
+})
+const handle = host.attach({ capabilities, perform, seed, beat })
+handle.report(idleReports)
+handle.sync({ reseed: true })
+host.reset(slow, [musicStimulus])
+```
+
+- Callers still step the mind with `mind.receive` and perform the intents that answer their own stimulus. The host listens to every step and hands each `cue` to the newest stage and each `idle-act`, `idle-errand`, `settle`, and `refractory` to every stage, whoever caused the step.
+- The mind hears the newest stage's capabilities, only when they differ from `state.performer`, and only its idle reports. While that stage declares no posture the mind hears the dormant view, and when posture returns it hears the stage's latest view. A newer stage that attaches, and a newest stage that detaches, hand the mind the dormant view.
+- `seed` starts a stage from the mind: `away` and `refractories` for a stage with a body, `moodLevel` and `settled` for one with posture. The host seeds at attach, on `sync({ reseed: true })` after a new scene, and when a stage regains a body or posture.
+- `reset(slow, replay)` resets the mind, seeds every stage `settled` and `refractories`, declares the newest capabilities, sends `replay`, re-opens an away span open at the reset, and hands the latest view to the new state.
+- After every step the host arms one wake at `nextIdleWakeAt` and sends `idle-wake` when it fires.
 
 ## Checks
 

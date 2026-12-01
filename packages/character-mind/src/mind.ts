@@ -21,6 +21,9 @@ export class CharacterMind {
   private readonly clock: () => number
   private readonly rng: MindRandom
   private readonly listeners = new Set<(step: MindStep) => void>()
+  /** Steps that listeners have yet to see, oldest first; a listener that steps the mind queues its step here. */
+  private readonly unheard: MindStep[] = []
+  private notifying = false
 
   /** `seed` starts the random source; `clock` returns epoch milliseconds; `slow` is the slow state the host loaded. */
   constructor(options: { seed: number, clock?: () => number, slow?: MindSlowState }) {
@@ -48,8 +51,9 @@ export class CharacterMind {
     this.previousAtMs = atMs
     const { state, intents, refusals } = step(this.current, stimuli, atMs, this.rng)
     this.current = state
-    for (const listener of this.listeners)
-      listener({ atMs, stimuli, intents, refusals, state })
+    this.unheard.push({ atMs, stimuli, intents, refusals, state })
+    if (!this.notifying)
+      this.notify()
 
     return intents
   }
@@ -70,7 +74,25 @@ export class CharacterMind {
     return refractoryRemaining(this.current.refractory, Math.max(this.previousAtMs, this.clock()))
   }
 
-  /** Calls the listener after every step; returns the function that stops it. */
+  /** Hands every listener each step in order, so a step a listener causes reaches them after the step that caused it. */
+  private notify() {
+    this.notifying = true
+    try {
+      for (let next = this.unheard.shift(); next; next = this.unheard.shift()) {
+        for (const listener of this.listeners)
+          listener(next)
+      }
+    }
+    finally {
+      this.notifying = false
+      this.unheard.length = 0
+    }
+  }
+
+  /**
+   * Calls the listener after every step, in step order: a step a listener causes reaches every listener after the step
+   * it answers. Returns the function that stops it.
+   */
   onStep(listener: (step: MindStep) => void): () => void {
     this.listeners.add(listener)
     return () => {

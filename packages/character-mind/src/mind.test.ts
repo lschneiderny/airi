@@ -64,6 +64,19 @@ describe('character mind', () => {
     expect(steps).toHaveLength(1)
   })
 
+  it('hands a step that a listener causes to every listener after the step that caused it', () => {
+    const mind = new CharacterMind({ seed: 41, clock: scriptedClock(1000, 2000) })
+    const heard: string[] = []
+    mind.onStep(({ stimuli }) => {
+      heard.push(`first:${stimuli[0].kind}`)
+      if (stimuli[0].kind === 'performer')
+        mind.receive(happy(0.6))
+    })
+    mind.onStep(({ stimuli }) => heard.push(`second:${stimuli[0].kind}`))
+    mind.receive(performer)
+    expect(heard).toEqual(['first:performer', 'second:performer', 'first:emotion', 'second:emotion'])
+  })
+
   it('starts over from the given slow state at a reset, with a monotonic clock and the same random stream', () => {
     const slow = { pacing: { lastSpokenAtMs: 9_000, unanswered: 1, awaitingSinceMs: 9_000, damp: null, lastOwnDayAtMs: null } }
     const mind = new CharacterMind({ seed: 41, clock: scriptedClock(10_000, 4_000) })
