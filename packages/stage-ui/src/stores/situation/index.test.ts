@@ -1845,6 +1845,27 @@ describe('situation gate loop', () => {
     expect(lastEvaluation().memory.fires).toHaveLength(1)
   })
 
+  it('refuses a line while a notice turn from an earlier leadership still runs', async () => {
+    const { store, chat, leadership } = startQuietLeader()
+    let finish!: (result: ChatUnpromptedResult) => void
+    chat.submitNotice.mockImplementationOnce(() => new Promise<ChatUnpromptedResult>((resolve) => {
+      finish = resolve
+    }))
+    const request = noticeFor(chat)
+    const notice = store.speak(request.turnId, { kind: 'notice', request })
+    expect(chat.submitNotice).toHaveBeenCalledOnce()
+
+    leadership.set(false)
+    leadership.set(true)
+    const { turnId, line } = await protest(store)
+
+    await expect(store.speak(turnId, line)).resolves.toBe('refused')
+    expect(chat.submitReaction).not.toHaveBeenCalled()
+
+    finish({ status: 'spoken', text: 'It finished.' })
+    await expect(notice).resolves.toBe('failed')
+  })
+
   it('evaluates now through the leader, skipping only the timing guards', async () => {
     const { chat, observability } = startQuietLeader()
     const topicKey = offerTopic()
