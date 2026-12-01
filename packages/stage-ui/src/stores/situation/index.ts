@@ -1,4 +1,4 @@
-import type { NoticeRequest, NoticeTarget, VoiceLine, VoiceRequest, VoiceRun, VoiceView } from '@proj-airi/character-mind'
+import type { NoticeRequest, NoticeTarget, VoiceLine, VoiceRequest, VoiceView } from '@proj-airi/character-mind'
 import type { ChatHistoryItem, ChatHookRegistry, TurnRef } from '@proj-airi/core-agent'
 import type {
   AppCategory,
@@ -8,7 +8,6 @@ import type {
   GateSignals,
   Observation,
   ReturnObservation,
-  SavedGateMemory,
   SituationState,
   ThreadState,
   TouchObservation,
@@ -51,7 +50,6 @@ import {
   TOUCH_TOPIC_KEY,
   touchVoiceView,
   unpromptedTopicText,
-  userGateMemoryOf,
   WEB_EXTENSION_SOURCE,
   withoutAppExtension,
 } from '@proj-airi/stage-shared/situation'
@@ -77,6 +75,7 @@ import { DESKTOP_SAMPLE_STALE_MS, startDesktopSensor } from './sensors/desktop'
 import { EXCHANGE_QUIET_MS, startExchangeSensor } from './sensors/exchange'
 import { FOREGROUND_SAMPLE_STALE_VISIBLE_MS, startForegroundSensor } from './sensors/foreground'
 import { startStageSensor } from './sensors/stage'
+import { VoiceRunLink } from './voice-run'
 
 /**
  * How often the leader derives the time-based events (settled app switches, long-session tiers, expiry) and
@@ -138,11 +137,6 @@ function nextLogicalDayEndsAtMs(nowMs: number): number {
 /** Thread topics are consumed only when a gate turn about them is observed speaking, never when addressed. */
 function isThreadTopic(topicKey: string): boolean {
   return topicKey.startsWith('thread:')
-}
-
-/** The user's slice of the gate memory that survives a leader reload: the floor and the ritual day. */
-function savedGateMemory(memory: UrgeGateMemory): SavedGateMemory {
-  return { lastFireAtMs: memory.lastFireAtMs, day: memory.day }
 }
 
 /** The parts of the leader's chat store the gate needs. The chat store hands them over through `observeChat`. */
@@ -207,7 +201,7 @@ interface RunningSensors {
  * chat controls. The user's slice of the gate memory (the floor and the ritual day) and the open threads are restored
  * from `useSituationInnerState` when the gate starts and saved whenever a durable field changes, so a leader reload
  * does not start her from day one; her own pacing is the mind's slow state, saved in the card's character-state
- * record. Each promotion and "Delete all data" starts a new run ({@link VoiceRun}): its id makes the mind restore its
+ * record. Each promotion and "Delete all data" starts a new run ({@link VoiceRunLink}): its id makes the mind restore its
  * gate memory from the run's user slice (the last one a mind published in the run, else the slice saved at the
  * promotion) and its own pacing, so a card switch keeps the user's floor, hourly cap, and ritual day. While the gate
  * runs, every exchange that ends is sent to the thread extractor, which asks the chat model what is still open in the
@@ -265,20 +259,11 @@ export const useSituationStore = defineStore('situation', () => {
   /** The callers of widget requests that have no result yet, by turn id; see {@link requestVoice}. */
   const widgetCallers = new Map<string, (result: ChatUnpromptedResult) => void>()
   /**
-   * The gate run: its id and the user's slice, from the last memory a mind published in it, else the slice saved at
-   * its promotion. Replaced, never mutated, so a view sent to the mind keeps the run it was built in.
+   * The gate run, the leader's connected mind, and the reports it could not receive yet: a user turn, and a touch line
+   * that spoke while this store did not track it. Its last published memory is the read model of the inspector and
+   * the character-state bridge.
    */
-  let run: VoiceRun = { id: 0, user: null }
-  /** The last gate memory the mind published in this run, for the inspector and the character-state bridge. */
-  let gateMemory: UrgeGateMemory | null = null
-  /** The leader's character mind, with the run it last received a tick in; see {@link connect}. */
-  let mind: { send: (stimulus: VoiceStimulus) => void, tickedRun: number | null } | undefined
-  /**
-   * Reports that no mind holding this run's gate memory could receive yet, at most one of each kind: a user turn, and
-   * a touch line that spoke while this store did not track it. They are sent after the tick that restores a mind's
-   * gate memory, and the mind applies each at that moment.
-   */
-  let held: VoiceStimulus[] = []
+  const voiceRun = new VoiceRunLink()
   /** Set while "Evaluate now" runs; {@link publishVoice} fills it with what the mind published in the same call. */
   let evaluation: { decision: UrgeGateDecision | null, memory: UrgeGateMemory | null } | undefined
   /** Open threads of every chat session; the gate filters them by the active session. Rituals live in the gate memory's `day`. */
@@ -400,7 +385,7 @@ export const useSituationStore = defineStore('situation', () => {
         // Speaking to her is being here: presence follows the turn at once, so this turn's own prompt says so.
         sensors?.check(observation.atMs)
         observability.recordUserTurn(observation.atMs)
-        report({ kind: 'user-turn' })
+        voiceRun.report({ kind: 'user-turn' })
       }
     })
     exchangeSensor = startExchangeSensor(chatHooks, {
@@ -433,7 +418,7 @@ export const useSituationStore = defineStore('situation', () => {
           ingest({ kind: 'conversation', who: 'character', origin: 'reaction', atMs: nowMs })
           // A touch line whose turn this store stopped tracking (its leadership ended mid-turn) still spoke: the mind
           // starts the floor and the touch refractory. The chat turn id is the mind's turn id of the line.
-          report({ kind: 'voice-outcome', turnId: context.turnId, outcome: 'spoken' })
+          voiceRun.report({ kind: 'voice-outcome', turnId: context.turnId, outcome: 'spoken' })
         }
         return
       }
@@ -580,12 +565,12 @@ export const useSituationStore = defineStore('situation', () => {
 
   /** Shows the gate memory and the open threads in the devtools Situation inspector at once, and saves them if durable. */
   function publishGateState() {
-    observability.publishUrgeState(gateMemory ?? initialUrgeMemory, threads.threads)
+    observability.publishUrgeState(voiceRun.memory ?? initialUrgeMemory, threads.threads)
     saveInnerState()
   }
 
   function innerStateSnapshot(): string {
-    return JSON.stringify([gateMemory && savedGateMemory(gateMemory), threads.threads, extractedThrough])
+    return JSON.stringify([voiceRun.saved, threads.threads, extractedThrough])
   }
 
   /**
@@ -601,8 +586,7 @@ export const useSituationStore = defineStore('situation', () => {
     if (snapshot === savedSnapshot)
       return
     // Before a mind published a memory in this run, the stored gate slice stays as it is.
-    const gate = gateMemory ? savedGateMemory(gateMemory) : undefined
-    if (innerState.write({ gate, threads: threads.threads, extractedThrough }, leadership))
+    if (innerState.write({ gate: voiceRun.saved, threads: threads.threads, extractedThrough }, leadership))
       savedSnapshot = snapshot
   }
 
@@ -651,7 +635,7 @@ export const useSituationStore = defineStore('situation', () => {
     const nowMs = Date.now()
     threads = pruneThreads(threads, nowMs)
     return {
-      run,
+      run: voiceRun.run,
       situation: current.value,
       threads: { threads },
       local: localTimeFor(nowMs),
@@ -676,26 +660,7 @@ export const useSituationStore = defineStore('situation', () => {
    */
   function voiceTick(forceTiming = false): boolean {
     const controls = chat
-    const connected = mind
-    if (!controls || !connected || gateTicker === undefined)
-      return false
-    connected.send({ kind: 'voice-tick', forceTiming, view: voiceView(controls) })
-    connected.tickedRun = run.id
-    if (held.length > 0 && mind === connected) {
-      const replay = held
-      held = []
-      for (const stimulus of replay)
-        connected.send(stimulus)
-    }
-    return true
-  }
-
-  /** Tells the mind of a report, or holds it until a mind that holds this run's gate memory can receive it. */
-  function report(stimulus: Extract<VoiceStimulus, { kind: 'user-turn' | 'voice-outcome' }>) {
-    if (mind && mind.tickedRun === run.id)
-      mind.send(stimulus)
-    else
-      held = [...held.filter(entry => entry.kind !== stimulus.kind), stimulus]
+    return controls !== undefined && voiceRun.tick(forceTiming, () => voiceView(controls))
   }
 
   /**
@@ -727,12 +692,10 @@ export const useSituationStore = defineStore('situation', () => {
    * at its next widget deadline, so a drop or a cancel is not late by up to {@link GATE_INTERVAL_MS}.
    */
   function publishVoice(update: { runId: number, memory: UrgeGateMemory, decision: UrgeGateDecision | null, wakeAtMs: number | null }) {
-    if (gateTicker === undefined || update.runId !== run.id)
+    if (!voiceRun.accept(update))
       return
     clearTimeout(wakeTimer)
     wakeTimer = update.wakeAtMs === null ? undefined : setTimeout(voiceTick, Math.max(0, update.wakeAtMs - Date.now()))
-    gateMemory = update.memory
-    run = { ...run, user: userGateMemoryOf(update.memory) }
     if (update.decision)
       observability.recordUrgeDecision(update.decision, update.memory)
     // A step that the line started (a user turn during its send) publishes no decision and keeps the evaluation's.
@@ -752,13 +715,11 @@ export const useSituationStore = defineStore('situation', () => {
    */
   function connect(send: (stimulus: VoiceStimulus) => void): () => void {
     failWaitingRequests()
-    const connection: NonNullable<typeof mind> = { send, tickedRun: null }
-    mind = connection
+    const disconnect = voiceRun.connect(send)
     voiceTick()
     return () => {
-      if (mind !== connection)
+      if (!disconnect())
         return
-      mind = undefined
       clearTimeout(wakeTimer)
       wakeTimer = undefined
       failWaitingRequests()
@@ -791,13 +752,13 @@ export const useSituationStore = defineStore('situation', () => {
    */
   function requestVoice(request: VoiceRequest): Promise<ChatUnpromptedResult> {
     const controls = chat
-    const connected = mind
-    if (!leading.value || !controls || !connected || gateTicker === undefined)
+    const connected = voiceRun.mind
+    if (!leading.value || !controls || !connected)
       return Promise.resolve({ status: 'failed', error: 'No character mind can take the request' })
     return new Promise((resolve) => {
       // Registered before the send: a mind that finds a quiet moment speaks the line within the same call.
       widgetCallers.set(request.turnId, resolve)
-      connected.send({ kind: 'voice-request', request, view: voiceView(controls) })
+      connected({ kind: 'voice-request', request, view: voiceView(controls) })
     })
   }
 
@@ -808,12 +769,12 @@ export const useSituationStore = defineStore('situation', () => {
    */
   function requestNotice(request: NoticeRequest): Promise<ChatUnpromptedResult> {
     const controls = chat
-    const connected = mind
-    if (!leading.value || !controls || !connected || gateTicker === undefined)
+    const connected = voiceRun.mind
+    if (!leading.value || !controls || !connected)
       return Promise.resolve({ status: 'failed', error: 'No character mind can take the notice' })
     return new Promise((resolve) => {
       widgetCallers.set(request.turnId, resolve)
-      connected.send({ kind: 'notice-request', request, view: voiceView(controls) })
+      connected({ kind: 'notice-request', request, view: voiceView(controls) })
     })
   }
 
@@ -1089,13 +1050,12 @@ export const useSituationStore = defineStore('situation', () => {
       // A new run: the mind eases in again but restores the user's saved floor and ritual day at its first tick, and
       // the threads stay, so a reload does not greet twice. The hourly cap restarts with each launch.
       const saved = innerState.read(Date.now())
-      run = { id: run.id + 1, user: saved.gate && { ...saved.gate, fires: [] } }
-      gateMemory = null
       threads = { threads: saved.threads }
       extractedThrough = saved.extractedThrough
       savedSnapshot = innerStateSnapshot()
       stopVoiceTurnListener = startVoiceTurnListener()
       gateTicker = setInterval(voiceTick, GATE_INTERVAL_MS)
+      voiceRun.start(saved.gate)
       stopGateEvaluation = observability.serveGateEvaluation(evaluateNow)
       stopThreadExtraction = startThreadExtraction()
       publishGateState()
@@ -1107,6 +1067,7 @@ export const useSituationStore = defineStore('situation', () => {
       saveInnerState()
       clearInterval(gateTicker)
       gateTicker = undefined
+      voiceRun.stop()
       clearTimeout(wakeTimer)
       wakeTimer = undefined
       stopGateEvaluation?.()
@@ -1121,8 +1082,6 @@ export const useSituationStore = defineStore('situation', () => {
       // No line can run any more, so every widget caller is answered now.
       failWaitingRequests()
       savedSnapshot = undefined
-      run = { ...run, user: null }
-      gateMemory = null
       publishGateState()
     }
   }
@@ -1136,7 +1095,7 @@ export const useSituationStore = defineStore('situation', () => {
     innerState.claim(leadership)
     characterBridge = bridgeSituationToCharacter({
       situation: () => current.value,
-      gate: () => gateMemory ?? initialUrgeMemory,
+      gate: () => voiceRun.memory ?? initialUrgeMemory,
       extractedThrough: sessionId => extractedThrough.find(position => position.sessionId === sessionId)?.messageId,
       messages: sessionId => chat?.sessionMessages(sessionId) ?? [],
     })
@@ -1195,7 +1154,7 @@ export const useSituationStore = defineStore('situation', () => {
     current.value = initialSituationState
     seenNotifyTopics.clear()
     lastSpokenUnpromptedTurnId = undefined
-    held = []
+    voiceRun.dropReports()
     foregroundCategory.value = null
   }
 
@@ -1276,8 +1235,7 @@ export const useSituationStore = defineStore('situation', () => {
       savedSnapshot = undefined
       // A new run without the user's slice: the mind restores from promotion and its own pacing at its next tick, and
       // forgetting the character state below resets that pacing.
-      run = { id: run.id + 1, user: null }
-      gateMemory = null
+      voiceRun.forget()
       // Also clears the character state of every card; the bridge's own memory of reach-outs and turns goes with it.
       void characterBridge?.forgetEverything()
     }
