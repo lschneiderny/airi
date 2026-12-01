@@ -1,4 +1,4 @@
-import type { CharacterMind, MindIntent, MindStimulus, VoiceLine } from '@proj-airi/character-mind'
+import type { CharacterMind, MindIntent, MindStep, MindStimulus, VoiceLine } from '@proj-airi/character-mind'
 import type { GateOutcome, ReturnObservation, TouchObservation, TouchVoiceView, UrgeGateDecision, UrgeGateMemory, WakeObservation } from '@proj-airi/stage-shared/situation'
 
 import { errorMessageFrom } from '@moeru/std'
@@ -36,36 +36,43 @@ export interface VoicePort {
 }
 
 /**
- * The voice side of one character mind: every step that may touch the voice state goes through {@link receive}, so
- * the port sees each new gate memory and gate decision, and {@link speak} runs a `speak` intent and returns its
- * outcome to the mind as a `voice-outcome` stimulus with the same `turnId`.
+ * The voice side of one character mind. It listens to every step, whoever stepped the mind: after a step that changed
+ * the voice state it publishes the new gate memory and gate decision, and it runs the step's voice intents. A `speak`
+ * intent's outcome returns to the mind as a `voice-outcome` stimulus with the same `turnId`. The cues around a line are
+ * stage intents, which the mind's host routes.
  */
 export class MindVoice {
-  /** `cue` performs the body around a reach-out or widget line; the conductor checks its complete intent against the declaration. */
+  private readonly stop: () => void
+  /** The voice state after the step before, which the next step's is compared with. */
+  private previous: MindStep['state']['voice']
+
   constructor(
     private readonly mind: CharacterMind,
     private readonly voice: () => VoicePort | undefined,
-    private readonly cue: (cue: Extract<MindIntent, { kind: 'cue' }>) => void,
-  ) {}
+  ) {
+    this.previous = mind.state.voice
+    this.stop = mind.onStep(step => this.follow(step))
+  }
 
-  /** Answers the stimuli in one step, publishes the voice state when the step changed it, and returns the intents. */
-  receive(...stimuli: MindStimulus[]): MindIntent[] {
-    const before = this.mind.state.voice
-    const intents = this.mind.receive(...stimuli)
-    const after = this.mind.state.voice
+  /** Answers one stimulus of the voice port; its intents run like those of any other step. */
+  answer(stimulus: VoiceStimulus): void {
+    this.mind.receive(stimulus)
+  }
+
+  dispose(): void {
+    this.stop()
+  }
+
+  private follow({ intents, state }: MindStep) {
+    const before = this.previous
+    const after = state.voice
+    this.previous = after
     const decision = after.lastGate !== before.lastGate ? after.lastGate : null
     const wakeAtMs = nextVoiceWakeAt(after)
     if (after.gate !== null && after.runId !== null && (after.gate !== before.gate || decision !== null || wakeAtMs !== nextVoiceWakeAt(before)))
       this.voice()?.publishVoice({ runId: after.runId, memory: after.gate, decision, wakeAtMs })
-    return intents
-  }
-
-  /** Answers one stimulus of the voice port and runs its intents in order: cues, lines, cancels, and drops. */
-  answer(stimulus: VoiceStimulus): void {
-    for (const intent of this.receive(stimulus)) {
-      if (intent.kind === 'cue')
-        this.cue(intent)
-      else if (intent.kind === 'speak')
+    for (const intent of intents) {
+      if (intent.kind === 'speak')
         void this.speak(intent)
       else if (intent.kind === 'cancel')
         this.voice()?.cancel(intent.turnId)
@@ -74,7 +81,7 @@ export class MindVoice {
     }
   }
 
-  /** Runs the line and tells the mind what became of it, so its line always settles; a decline may yield a cue. */
+  /** Runs the line and tells the mind what became of it, so its line always settles. */
   async speak(intent: Extract<MindIntent, { kind: 'speak' }>): Promise<void> {
     let outcome: GateOutcome | 'refused' = 'failed'
     try {
@@ -83,9 +90,6 @@ export class MindVoice {
     catch (error) {
       console.error('[mind-voice] Voice line failed:', errorMessageFrom(error) ?? 'unknown error')
     }
-    for (const answer of this.receive({ kind: 'voice-outcome', turnId: intent.turnId, outcome })) {
-      if (answer.kind === 'cue')
-        this.cue(answer)
-    }
+    this.mind.receive({ kind: 'voice-outcome', turnId: intent.turnId, outcome })
   }
 }

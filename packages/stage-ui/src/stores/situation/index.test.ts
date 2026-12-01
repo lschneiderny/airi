@@ -2188,7 +2188,7 @@ describe('situation gate loop', () => {
     const { store, observability, disconnect } = startQuietLeader({ capable: false })
     disconnect()
     const mind = new CharacterMind({ seed: SEED })
-    const voice = new MindVoice(mind, () => store, () => {})
+    const voice = new MindVoice(mind, () => store)
     const runs: VoiceRun[] = []
     store.connect((stimulus) => {
       if (stimulus.kind === 'voice-tick')

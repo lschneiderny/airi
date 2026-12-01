@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { PerformerReport } from '@proj-airi/character-mind'
+import type { MindStageHandle, PerformerReport } from '@proj-airi/character-mind'
 import type { ChatStreamEventContext, SpeechClip, SpeechClipEnd } from '@proj-airi/core-agent'
 import type { Live2DLipSync, Live2DLipSyncOptions } from '@proj-airi/model-driver-lipsync'
 import type { Profile } from '@proj-airi/model-driver-lipsync/shared/wlipsync'
@@ -15,7 +15,6 @@ import type { VrmInteractionTarget } from '@proj-airi/stage-ui-three'
 
 import type { EmotionPayload } from '../../constants/emotions'
 import type { AvatarTouch } from '../../libs/avatar-touch/notify'
-import type { MindStageHandle } from '../../stores/character-mind'
 import type { ChatActivity, ChatComposerReport } from './chat-activity'
 
 import { defineInvokeHandler } from '@moeru/eventa'
@@ -369,8 +368,9 @@ const { conductor: performanceConductor, settings: performanceSettings } = useSt
   // Each scene classifies touches only under its Natural driver and reports them to `performanceConductor.touch`.
   // The leader's situation store records the touch and runs her line; in a follower window it offers no view.
   voice: () => situationStore,
-  // The conductor hands the scene's idle reports to the mind under Natural; only the newest stage's reach it.
-  idleReports: reports => mindStage?.report(reports),
+  // The conductor hands the scene's idle reports and its scene changes to the mind's host; only the newest stage's
+  // reports reach the mind.
+  mindStage: () => mindStage,
 })
 const observability = useSituationObservabilityStore()
 const stopPerformerRefusals = performanceConductor.onRefusal(refusal => observability.recordPerformerRefusal(refusal))
@@ -378,10 +378,8 @@ onUnmounted(stopPerformerRefusals)
 onMounted(() => {
   mindStage = characterMindStore.attachStage({
     capabilities: () => performanceRenderer.value.capabilities,
-    idleCue: cue => performanceConductor.idleCue(cue),
-    idle: intent => performanceConductor.idle(intent),
-    settle: settled => performanceConductor.settle(settled),
-    refractory: remaining => performanceConductor.refractory(remaining),
+    perform: intent => performanceConductor.perform(intent),
+    seed: seed => performanceConductor.applySeed(seed),
     beat: intervalSeconds => performanceConductor.beat(intervalSeconds),
   })
 })
