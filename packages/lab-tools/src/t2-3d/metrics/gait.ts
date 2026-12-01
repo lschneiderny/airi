@@ -1,5 +1,5 @@
 import type { MotionTraceBone } from '@proj-airi/motion-driver-humanoid/motion-trace'
-import type { MetricResult, PreparedTrace, Vec3 } from '@proj-airi/qa-tools/t2-3d/metrics/types'
+import type { MetricResult, PreparedTrace, Span, Vec3 } from '@proj-airi/qa-tools/t2-3d/metrics/types'
 
 import { add, DEG, heading, HZ, laggedCorrelation, mean, median, norm, rotate, sub, unwrap } from '@proj-airi/qa-tools/t2-3d/metrics/math'
 
@@ -24,6 +24,90 @@ export function jointPositions(p: PreparedTrace): Readonly<Partial<Record<Motion
     })
   }
   return positions
+}
+
+export const GAIT_STEPS = {
+  /** Horizontal root speed, L/s, above which she is walking and the path follows her travel; the gate's walkingSpeed applies the same 0.2 to 3D speed. */
+  walkingGroundSpeed: 0.2,
+  /** Low-pass cutoff of the root's ground velocity that sets the path, Hz, as the yaw is low-passed. */
+  pathHz: 0.5,
+  /** Low-pass cutoff of each foot's reach, Hz. */
+  reachHz: 6,
+  /** Frames each way over which a peak's foot must travel to count as a step. */
+  plantedFrames: 30,
+  /** Ground travel, leg lengths, within plantedFrames each way under which a peak is a planted foot, not a step. */
+  plantedTravel: 0.05,
+} as const
+
+export interface GaitFootSteps {
+  /** Fore-aft displacement of the foot from the root along the path, leg lengths, low-passed; indexed as walking is. */
+  readonly reach: readonly number[]
+  /** Heel strikes: in-walking peaks of the reach whose foot moved. */
+  readonly heel: readonly number[]
+  /** Toe-offs: in-walking troughs of the reach whose foot moved. */
+  readonly toe: readonly number[]
+  /** In-walking peaks of a foot that stayed put: not steps; walk-form lists them as short or planted steps not judged. */
+  readonly planted: { readonly heel: readonly number[], readonly toe: readonly number[] }
+}
+
+export interface GaitSteps {
+  readonly walking: readonly boolean[]
+  readonly walkingSpans: readonly Span[]
+  /** Null for a foot whose bone the rig lacks. */
+  readonly feet: Readonly<Record<'left' | 'right', GaitFootSteps | null>>
+}
+
+/**
+ * walk-form's step reading. Walking is horizontal root speed above walkingGroundSpeed: the bob of each stride is not
+ * travel. Each foot's reach is its fore-aft displacement from the root in leg lengths, low-passed at reachHz. Fore-aft
+ * runs along the path, the last direction the root travelled at walkingGroundSpeed: her facing turns away from the path
+ * while she arrives or sets off, and along it a trailing foot's displacement peaks a step early, before the foot rolls
+ * off. The root is the hips, so its world ground velocity is low-passed at pathHz as the yaw is, which leaves out the
+ * sway of each stride; in world axes, so her turning facing does not bend the path. Heel strikes and toe-offs are the
+ * reach's peaks and troughs inside walking; a peak comes before contact. A foot that stays put is not stepping: where
+ * the path turns at a start, a planted foot's reach peaks too, so a peak whose foot travelled under plantedTravel within
+ * plantedFrames each way goes to planted.
+ *
+ * gaitMetrics still reads steps along her facing, with 3D walking speed and no planted filter. Moving the gate onto this
+ * reading changes the gate formula and needs a new gate version and a refit of the bands: an open follow-up.
+ */
+export function gaitSteps(p: PreparedTrace, positions: Readonly<Partial<Record<MotionTraceBone, readonly Vec3[]>>>): GaitSteps {
+  const legLength = p.input.trace.rig.legLength
+  const walking = p.rootVelocity.map(v => Math.hypot(v[0], v[2]) > GAIT_STEPS.walkingGroundSpeed)
+  const walkingSpans = runs(walking)
+  const ground = (axis: 0 | 2) => butterworth(p.rootPosition.slice(1).map((r, i) => (r[axis] - p.rootPosition[i][axis]) * HZ / legLength), GAIT_STEPS.pathHz)
+  const east = ground(0)
+  const north = ground(2)
+  let travelled = p.yaw[0]
+  const path = p.yaw.map((_, i) => {
+    const k = Math.min(i, east.length - 1)
+    if (k >= 0 && Math.hypot(east[k], north[k]) > GAIT_STEPS.walkingGroundSpeed)
+      travelled = Math.atan2(east[k], north[k])
+    return travelled
+  })
+  const foot = (side: 'left' | 'right'): GaitFootSteps | null => {
+    const series = positions[`${side}Foot`]
+    if (!series)
+      return null
+    const reach = butterworth(series.slice(0, walking.length).map((v, i) => heading(sub(v, p.rootPosition[i]), path[i])[2] / legLength), GAIT_STEPS.reachHz)
+    const moved = (i: number) => {
+      const from = Math.max(0, i - GAIT_STEPS.plantedFrames)
+      const to = Math.min(series.length - 1, i + GAIT_STEPS.plantedFrames)
+      let most = 0
+      for (let k = from; k <= to; k++)
+        most = Math.max(most, Math.hypot(series[k][0] - series[from][0], series[k][2] - series[from][2]))
+      return most / legLength >= GAIT_STEPS.plantedTravel
+    }
+    const heelPeaks = peaks(reach, Number.NEGATIVE_INFINITY).filter(i => walking[i])
+    const toePeaks = peaks(reach.map(v => -v), Number.NEGATIVE_INFINITY).filter(i => walking[i])
+    return {
+      reach,
+      heel: heelPeaks.filter(moved),
+      toe: toePeaks.filter(moved),
+      planted: { heel: heelPeaks.filter(i => !moved(i)), toe: toePeaks.filter(i => !moved(i)) },
+    }
+  }
+  return { walking, walkingSpans, feet: { left: foot('left'), right: foot('right') } }
 }
 
 /** S5 specified P95/P5 use linear interpolation of sorted samples, no fitted percentile choice. */

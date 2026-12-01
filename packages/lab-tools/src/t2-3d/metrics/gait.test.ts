@@ -1,10 +1,10 @@
 import type { Vec3 } from '@proj-airi/qa-tools/t2-3d/metrics/types'
 
-import { DEG, multiply } from '@proj-airi/qa-tools/t2-3d/metrics/math'
+import { DEG, median, multiply } from '@proj-airi/qa-tools/t2-3d/metrics/math'
 import { analyticTrace, angleX, angleY } from '@proj-airi/qa-tools/t2-3d/metrics/test-trace'
 import { describe, expect, it } from 'vitest'
 
-import { gaitMetrics, jointPositions } from './gait'
+import { gaitMetrics, gaitSteps, jointPositions } from './gait'
 import { prepareTrace } from './prepare'
 
 describe('kinematic gait measurements', () => {
@@ -59,5 +59,32 @@ describe('kinematic gait measurements', () => {
     const m = gaitMetrics({ ...p, yawRate, worldVelocity: { ...p.worldVelocity, head } }).find(m => m.id === 'gait.headLeadMs')
     expect(m?.samples.length).toBe(10)
     expect(m?.value).toBeCloseTo(200, 6)
+  })
+})
+
+describe('gaitSteps', () => {
+  it('reads each foot\'s reach along the path she travels, not along her facing', () => {
+    // She travels +z at 0.4 L/s while facing a quarter turn off it; the left foot swings 0.3 L fore and aft once a second.
+    const p = prepareTrace(analyticTrace({ seconds: 25, bones: ['hips'], scenario: 'walk', position: t => [0, 0, 0.4 * t], yaw: () => Math.PI / 2 }))
+    const leftFoot: Vec3[] = p.rootPosition.map((r, i) => [r[0], r[1], r[2] + 0.3 * Math.sin(2 * Math.PI * p.times[i])])
+    const foot = gaitSteps(p, { leftFoot }).feet.left
+    const heel = foot?.heel ?? []
+    expect(heel.length).toBeGreaterThanOrEqual(20)
+    for (const [k, i] of heel.slice(1).entries())
+      expect((i - heel[k]) / 60).toBeCloseTo(1, 1)
+    expect(median(heel.map(i => foot?.reach[i] ?? 0))).toBeCloseTo(0.3, 2)
+  })
+
+  it('sets a planted foot\'s peaks apart from its steps', () => {
+    // She walks a narrow loop out and back along z, turning without stopping, while the left foot stays at the origin:
+    // its reach still rises and falls with each U-turn.
+    const lap = 10
+    const p = prepareTrace(analyticTrace({ seconds: 25, bones: ['hips'], scenario: 'walk', position: t => [0.5 * Math.sin(2 * Math.PI * t / lap), 0, 2 * Math.cos(2 * Math.PI * t / lap)] }))
+    const steps = gaitSteps(p, { leftFoot: p.rootPosition.map((): Vec3 => [0, 0, 0]) })
+    expect(steps.walking.every(Boolean)).toBe(true)
+    expect(steps.feet.left?.heel).toEqual([])
+    expect(steps.feet.left?.toe).toEqual([])
+    expect(steps.feet.left?.planted.heel.length).toBeGreaterThan(0)
+    expect(steps.feet.left?.planted.toe.length).toBeGreaterThan(0)
   })
 })

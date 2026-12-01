@@ -7,16 +7,14 @@ import type { LoadedRun, ReportConstant } from './report'
 import { stageGateThresholds } from '@proj-airi/qa-tools/stage/gates'
 import { DEG, heading, HZ, median, norm, rotate, sub, unwrap } from '@proj-airi/qa-tools/t2-3d/metrics/math'
 
-import { butterworth } from '../metrics/filter'
-import { jointPositions } from '../metrics/gait'
-import { peaks, runs } from '../metrics/segments'
+import { GAIT_STEPS, gaitSteps, jointPositions } from '../metrics/gait'
+import { runs } from '../metrics/segments'
 import { caseReport, formatCaseReport, judged, notExercised } from './case-report'
 import { fixed, ReportUsageError, requireSummary } from './report'
 
 const WALK_FORM_VERSION = 6
 
 const C = {
-  walkingSpeed: 0.2,
   minStrides: 10,
   heelPitchDeg: 5.48,
   toePitchDeg: -7.79,
@@ -38,17 +36,15 @@ const C = {
   kneeAtStrikeDeg: 20,
   turnMidSpeed: 0.05,
   turnsUnderWay: 0.8,
-  plantedFrames: 30,
-  plantedTravel: 0.05,
 } as const
 
 const WALK_FORM_CONSTANTS: readonly ReportConstant[] = [
-  { name: 'walking', value: C.walkingSpeed, unit: 'L/s root speed', source: 'gate walk eligibility, metrics/prepare.ts' },
+  { name: 'walking', value: GAIT_STEPS.walkingGroundSpeed, unit: 'L/s root speed', source: 'gate walk eligibility, metrics/prepare.ts' },
   { name: 'strides', value: C.minStrides, unit: 'per foot (max over feet)', source: 'gate gait stride minimum, metrics/gait.ts' },
   { name: 'heel-strike pitch', value: C.heelPitchDeg, unit: 'deg, at least, every heel strike', source: 'plan R2a: 0.5 x bands-v3 walk gait.heelStrikePitchDeg p5 10.95' },
   { name: 'toe-off pitch', value: C.toePitchDeg, unit: 'deg, at most, every toe-off', source: 'plan R2a: 0.5 x bands-v3 walk gait.toeOffPitchDeg p95 -15.57' },
   { name: 'contact window', value: C.contactFrames, unit: '+- frames (133 ms) around each step, read at its most rolled frame', source: 'gait review 3 ruling 5: the step finder samples steps 67 to 133 ms before heel contact' },
-  { name: 'planted foot', value: C.plantedTravel, unit: `L of ground travel within ${C.plantedFrames} frames (0.5 s) each way, under which a peak is a planted foot, not a step`, source: 'a foot planted through a start read as a heel strike at 3 deg where the path turned (13-rig survey, 2026-11-24)' },
+  { name: 'planted foot', value: GAIT_STEPS.plantedTravel, unit: `L of ground travel within ${GAIT_STEPS.plantedFrames} frames (0.5 s) each way, under which a peak is a planted foot, not a step`, source: 'a foot planted through a start read as a heel strike at 3 deg where the path turned (13-rig survey, 2026-11-24)' },
   { name: 'short step', value: C.minReach, unit: 'of the foot\'s median reach for the event, under which a step is not judged', source: 'gait review 3 ruling 5: a closing step is set down near flat beside the other foot; in the labelled base runs closing and planted steps reach 0.00 to 0.09 and full steps 0.57 or more' },
   { name: 'skate', value: stageGateThresholds.walkSkateMax, unit: 'model units, exclusive', source: 'stage-walk-skate, stage/gates.ts' },
   { name: 'feet error', value: stageGateThresholds.walkFeetErrorMax, unit: 'model units, exclusive', source: 'stage-walk-skate, stage/gates.ts' },
@@ -148,28 +144,11 @@ export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
     return { series, q }
   }
   const legLength = input.trace.rig.legLength
-  // Walking is horizontal travel: the bob of each stride is not.
-  const walking = p.rootVelocity.map(v => Math.hypot(v[0], v[2]) > C.walkingSpeed)
-  const walkingSpans = runs(walking)
+  const { walking, walkingSpans, feet } = gaitSteps(p, positions)
   const pitch = (q: readonly (readonly [number, number, number, number])[], i: number) => Math.asin(Math.max(-1, Math.min(1, rotate(q[i], [0, 0, 1])[1]))) * DEG
 
-  // (a) Steps as metrics/gait.ts detects them: peaks of the foot's fore-aft displacement from the root. That frame comes
-  // before contact, so a step is read at its most rolled frame in the contact window; a short step (a closing step, a
-  // planted foot's blip) is not judged. Fore-aft runs along the path, the last direction the root travelled at walking
-  // speed: her facing turns away from the path while she arrives or sets off, and along it a trailing foot's
-  // displacement peaks a step early, before the foot rolls off.
-  // The root is the hips, so its world ground velocity is low-passed as the yaw is, which leaves out the sway of each
-  // stride; in world axes, so her turning facing does not bend the path.
-  const ground = (axis: 0 | 2) => butterworth(p.rootPosition.slice(1).map((r, i) => (r[axis] - p.rootPosition[i][axis]) * HZ / legLength), 0.5)
-  const east = ground(0)
-  const north = ground(2)
-  let travelled = p.yaw[0]
-  const path = p.yaw.map((_, i) => {
-    const k = Math.min(i, east.length - 1)
-    if (k >= 0 && Math.hypot(east[k], north[k]) > C.walkingSpeed)
-      travelled = Math.atan2(east[k], north[k])
-    return travelled
-  })
+  // (a) Steps come from gaitSteps, with a planted foot's peaks set apart. A peak comes before contact, so a step is read
+  // at its most rolled frame in the contact window; a short step (a closing step) or a planted peak is not judged.
   const heel: number[] = []
   const toe: number[] = []
   const flatSteps: { t: number, foot: 'left' | 'right', event: 'heel-strike' | 'toe-off', pitch: number }[] = []
@@ -178,21 +157,11 @@ export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
   const strikes = input.trace.events.flatMap(event => event.kind === 'gait' && event.gait === 'heelStrike' ? [event] : [])
   const strideCounts = SIDES.map((side) => {
     const { series, q } = need(`${side}Foot`)
-    const d = butterworth(series.slice(0, walking.length).map((v, i) => heading(sub(v, p.rootPosition[i]), path[i])[2] / legLength), 6)
-    // A foot that stays put is not stepping: where the path turns at a start, a planted foot's displacement peaks too.
-    // Its peaks count nowhere: not as strides, in the median reach or at the knee.
-    const moved = (i: number) => {
-      const from = Math.max(0, i - C.plantedFrames)
-      const to = Math.min(series.length - 1, i + C.plantedFrames)
-      let most = 0
-      for (let k = from; k <= to; k++)
-        most = Math.max(most, Math.hypot(series[k][0] - series[from][0], series[k][2] - series[from][2]))
-      return most / legLength >= C.plantedTravel
-    }
-    const heelPeaks = peaks(d, Number.NEGATIVE_INFINITY).filter(i => walking[i])
-    const toePeaks = peaks(d.map(v => -v), Number.NEGATIVE_INFINITY).filter(i => walking[i])
-    const heels = heelPeaks.filter(moved)
-    const toes = toePeaks.filter(moved)
+    const foot = feet[side]
+    if (!foot)
+      throw new ReportUsageError(`${run.dir}: walk-form needs the ${side}Foot bone`)
+    // A planted foot's peaks count nowhere: not as strides, in the median reach or at the knee.
+    const { reach: d, heel: heels, toe: toes, planted } = foot
     // Knee flexion at each full heel strike: the angle between the thigh and the shank.
     const hipJoint = need(`${side}UpperLeg`).series
     const kneeJoint = need(`${side}LowerLeg`).series
@@ -216,13 +185,11 @@ export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
       kneeAtStrike.push(Math.acos(Math.max(-1, Math.min(1, cosine))) * DEG)
     }
     const contact = (i: number) => contactFrames(i).map(k => pitch(q, k))
-    const judge = (event: 'heel-strike' | 'toe-off', steps: readonly number[], candidates: readonly number[]) => {
+    const judge = (event: 'heel-strike' | 'toe-off', steps: readonly number[], plantedPeaks: readonly number[]) => {
       const sign = event === 'heel-strike' ? 1 : -1
       const typical = median(steps.map(i => sign * d[i]))
-      for (const i of candidates) {
-        if (!moved(i))
-          shortSteps.push({ t: p.times[i], foot: side, event, reach: steps.length ? sign * d[i] / typical : null })
-      }
+      for (const i of plantedPeaks)
+        shortSteps.push({ t: p.times[i], foot: side, event, reach: steps.length ? sign * d[i] / typical : null })
       for (const i of steps) {
         const reach = sign * d[i] / typical
         if (reach < C.minReach) {
@@ -236,8 +203,8 @@ export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
           flatSteps.push({ t: p.times[i], foot: side, event, pitch: rolled })
       }
     }
-    judge('heel-strike', heels, heelPeaks)
-    judge('toe-off', toes, toePeaks)
+    judge('heel-strike', heels, planted.heel)
+    judge('toe-off', toes, planted.toe)
     return walkingSpans.reduce((n, span) => n + Math.max(0, heels.filter(i => i >= span.start && i < span.end).length - 1), 0)
   })
   const strides = Math.max(...strideCounts)
