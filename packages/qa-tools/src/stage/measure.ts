@@ -15,6 +15,7 @@ import { CdpClient, findDebugTarget, sleep, waitForRemoteDebug } from '@proj-air
 
 import { killTree, listLiveProcesses, runGroupMembers } from '../env/processes'
 import { formatHostLoad, waitForHostQuiet } from '../host-quiet/wait'
+import { refuseIfWorktreeBusy } from '../session/app-session'
 import { closeBrowser, failOnExit, launchStageTamagotchi } from '../t3/launch'
 import { teardownRun, trackTree, waitForRunGroupExit } from '../t3/teardown'
 import { stageMeasureColumns, stageScenarioColumns } from './gates'
@@ -619,8 +620,8 @@ const HOST_QUIET_WAIT_SECONDS = 30 * 60
 
 /**
  * Alternating window/desktop pairs, each run on a fresh launch (`AIRI_STAGE_HOST=<mode>`) of a throwaway copy of
- * `profile`, which must already hold the onboarded profile with the model selected. Each launch first waits for a calm
- * host; a host still busy after the wait records a failure and ends the pairs. `onRun` receives the record after every
+ * `profile`, which must already hold the onboarded profile with the model selected. It refuses to start while the
+ * worktree already runs an Electron session. Each launch first waits for a calm host; a host still busy after the wait records a failure and ends the pairs. `onRun` receives the record after every
  * run, so a broken later run keeps the earlier ones.
  */
 export async function measurePairs(options: {
@@ -636,6 +637,8 @@ export async function measurePairs(options: {
   /** Ends the host wait before a launch, so Ctrl-C does not sit out the 30 minutes. */
   signal?: AbortSignal
 }): Promise<StagePairsRecord> {
+  // Before the first host wait: a teardown kills every Electron process of this worktree, a user's own session included.
+  await refuseIfWorktreeBusy(options.repoRoot, listLiveProcesses, options.selfPids)
   const record: StagePairsRecord = { kind: 'stage-measure-pairs', version: 1, pairs: options.pairs, seconds: options.seconds, profile: options.profile, runs: [], failures: [] }
   const scratch = mkdtempSync(join(tmpdir(), 'airi-qa-stage-'))
   try {
