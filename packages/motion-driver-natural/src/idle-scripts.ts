@@ -7,7 +7,7 @@ import type { RandomStream } from './random'
  * act scripts), phase for phase. Families C, D, F and H of the plan's catalogue that today's channels can play, and
  * family A's self-touch acts with one hand at a place on her body (the eye, the cheek, the lips, the thigh).
  */
-export const IDLE_SCRIPTED_KINDS = ['side-bend', 'neck-stretch', 'shake-out', 'look-up', 'outfit-look', 'shoulder-look', 'fly-follow', 'head-shake', 'eye-rub', 'cheek-scratch', 'lip-tap', 'thigh-drum', 'nape-scratch', 'head-rub'] as const
+export const IDLE_SCRIPTED_KINDS = ['side-bend', 'neck-stretch', 'shake-out', 'look-up', 'outfit-look', 'shoulder-look', 'fly-follow', 'head-shake', 'eye-rub', 'cheek-scratch', 'lip-tap', 'thigh-drum', 'nape-scratch', 'head-rub', 'hand-rub', 'hand-wring', 'thumb-twiddle'] as const
 export type IdleScriptedKind = typeof IDLE_SCRIPTED_KINDS[number]
 
 /**
@@ -25,6 +25,8 @@ interface ScriptPhase {
 
 /** Straight ahead, at the viewer. */
 const AHEAD: ScriptLook = { aside: 0, y: 0 }
+/** Down at her hands clasped in front. */
+const DOWN: ScriptLook = { aside: 0, y: -0.5 }
 
 /**
  * Each kind's phases, one table per variant. The body's script for the same kind and variant has as many phases.
@@ -65,6 +67,11 @@ const SCRIPTS: Record<IdleScriptedKind, readonly (readonly ScriptPhase[])[]> = {
   // under it as it does under a hand on the face.
   'nape-scratch': [[{ seconds: [1, 1.2], look: AHEAD }, { seconds: [1.2, 2], look: AHEAD }, { seconds: [0.4, 0.5], look: AHEAD }, { seconds: [0.9, 1.1] }]],
   'head-rub': [[{ seconds: [1, 1.2], look: AHEAD }, { seconds: [1.4, 2.2], look: AHEAD }, { seconds: [0.4, 0.5], look: AHEAD }, { seconds: [0.9, 1.1] }]],
+  // Catalogue A's hands together: both hands meet low in front at the clasp, rub, wring or twiddle the thumbs, and part.
+  // The twiddle looks down at the thumbs.
+  'hand-rub': [[{ seconds: [0.8, 1] }, { seconds: [2, 3] }, { seconds: [0.8, 1] }]],
+  'hand-wring': [[{ seconds: [0.8, 1] }, { seconds: [2, 3] }, { seconds: [0.8, 1] }]],
+  'thumb-twiddle': [[{ seconds: [0.8, 1], look: DOWN }, { seconds: [2, 3], look: DOWN }, { seconds: [0.8, 1] }]],
 }
 
 export function isIdleScriptedKind(kind: string): kind is IdleScriptedKind {

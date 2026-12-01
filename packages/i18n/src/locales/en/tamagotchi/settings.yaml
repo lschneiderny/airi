@@ -978,6 +978,9 @@ devtools:
           thigh-drum: Drum on her thigh
           nape-scratch: Scratch the back of her neck
           head-rub: Rub the back of her head
+          hand-rub: Rub her hands together
+          hand-wring: Wring her hands
+          thumb-twiddle: Twiddle her thumbs
       director:
         title: Body director
         empty: No director is running. Load an MMD model in the main window.

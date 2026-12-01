@@ -282,9 +282,10 @@ arms reach its anchor, which Chisa's and Ellen's do not, and hair-touch on a rig
 with the `hairTouch` capability, which Chisa has and Ellen and Vivian do not),
 plus, since the idle variance plan's slice S2c, its kinds (hand-inspect,
 side-bend, neck-stretch, shake-out, look-up, outfit-look, shoulder-look,
-fly-follow, head-shake, eye-rub, cheek-scratch, lip-tap, thigh-drum, and since
-S3 nape-scratch and head-rub) on a rig
-whose `selfTouch` and `handInspect` capabilities allow them. Once she has
+fly-follow, head-shake, eye-rub, cheek-scratch, lip-tap, thigh-drum, since
+S3 nape-scratch and head-rub, and since S4a hand-rub, hand-wring and
+thumb-twiddle) on a rig whose `selfTouch`, `hands` and `handInspect`
+capabilities allow them. Once she has
 settled after 120 s, six of the older kinds stay drawable (look-around,
 check-in, zone-out, yawn, sigh, shift-stance) and four of the new ones
 (neck-stretch, look-up, fly-follow, head-shake). Nod-off and sway weigh 0, and

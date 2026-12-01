@@ -261,6 +261,14 @@ export const IDLE_SELF_TOUCH_CUES: readonly (readonly [at: number, act: IdleBeha
 export const IDLE_SCRIPTED_CUES: readonly (readonly [at: number, act: IdleBehaviourKind])[] = (['side-bend', 'neck-stretch', 'shake-out', 'look-up', 'outfit-look', 'shoulder-look', 'fly-follow', 'head-shake', 'neck-stretch', 'shake-out'] as const)
   .map((act, k) => [2 + 6.5 * k, act] as const)
 
+/**
+ * `idle-hands`' cues: the hands-together acts of the idle variance plan (family A, at the clasp), the rub, the wring
+ * and the thumb twiddle twice each, 6.5 s apart from 2 s. The longest draw is 5 s and an act let go fades 0.4 s, so each
+ * ends before the next. They are not in `idle-self-touch`, whose cues already fill the time before she settles in.
+ */
+export const IDLE_HANDS_CUES: readonly (readonly [at: number, act: IdleBehaviourKind])[] = (['hand-rub', 'hand-wring', 'thumb-twiddle', 'hand-rub', 'hand-wring', 'thumb-twiddle'] as const)
+  .map((act, k) => [2 + 6.5 * k, act] as const)
+
 export const motion3dScenarios: readonly Motion3dScenario[] = [
   {
     version: 1,
@@ -576,6 +584,20 @@ export const motion3dScenarios: readonly Motion3dScenario[] = [
       { at: 0, kind: 'activity', mode: 'idle' },
       { at: createRandomStream(seed)() * Math.min(1, seconds), kind: 'marker', label: 'observe-idle-self-touch' },
       ...IDLE_SELF_TOUCH_CUES.map(([at, act]): Motion3dCue => ({ at, kind: 'idle-play', act })),
+    ] satisfies Motion3dCue[]).filter(cue => cue.at < seconds).sort(byTime),
+  },
+  {
+    version: 1,
+    id: 'idle-hands',
+    class: 'idle',
+    warmupSeconds: 10,
+    seconds: 42,
+    maxSeconds: 42,
+    idleDrive: QA_DRIVE_CUED,
+    timeline: (seed, seconds) => ([
+      { at: 0, kind: 'activity', mode: 'idle' },
+      { at: createRandomStream(seed)() * Math.min(1, seconds), kind: 'marker', label: 'observe-idle-hands' },
+      ...IDLE_HANDS_CUES.map(([at, act]): Motion3dCue => ({ at, kind: 'idle-play', act })),
     ] satisfies Motion3dCue[]).filter(cue => cue.at < seconds).sort(byTime),
   },
   {

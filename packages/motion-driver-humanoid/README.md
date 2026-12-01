@@ -96,7 +96,15 @@ deterministic motion algorithms for reusable character motion drivers.
   into the hand; the eyes take the look at once.
   While the hand is on the face or the head, Natural's `idle-act` claim holds the gaze and the act
   aims it straight ahead on her body, level, so the head stays where the key
-  was solved. A
+  was solved. The hands-together kinds (`BodyHandsKind`: hand rub, hand wring,
+  thumb twiddle) take both hands to the two-hand `clasp` keys (`ActPose.key`
+  under both arms), held 4 degrees further forward at the shoulders because the
+  clasp's lower palm lies on the body's surface; the rub bends both elbows
+  together so the hands slide along each other, the wring turns both forearms,
+  and the twiddle circles the thumbs (`thumb`, `opposition`) about a pose
+  centred inside their limits. A rig without the act (`hands`: no clasp, or
+  for the twiddle not every finger bone) plays nothing, and
+  they fade over 1 s when let go. A
   stretch's elbows fold to bring each hand along the straight line from where
   it hangs to where it reaches (Morasso 1981), the far arm 120 ms behind, fed
   through the relaxed arm followers' inverse (`followerInverse` with `used` 0);
