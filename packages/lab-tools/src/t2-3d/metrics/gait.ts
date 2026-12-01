@@ -1,7 +1,7 @@
 import type { MotionTraceBone } from '@proj-airi/motion-driver-humanoid/motion-trace'
 import type { MetricResult, PreparedTrace, Span, Vec3 } from '@proj-airi/qa-tools/t2-3d/metrics/types'
 
-import { add, DEG, heading, HZ, laggedCorrelation, mean, median, norm, rotate, sub, unwrap } from '@proj-airi/qa-tools/t2-3d/metrics/math'
+import { add, DEG, heading, HZ, laggedCorrelation, mean, median, rotate, sub, unwrap } from '@proj-airi/qa-tools/t2-3d/metrics/math'
 
 import { butterworth } from './filter'
 import { jointOnset } from './gaze'
@@ -26,8 +26,9 @@ export function jointPositions(p: PreparedTrace): Readonly<Partial<Record<Motion
   return positions
 }
 
+/** Part of the gate formula since gate version 7: changing a value needs a new gate version and a refit of the bands. */
 export const GAIT_STEPS = {
-  /** Horizontal root speed, L/s, above which she is walking and the path follows her travel; the gate's walkingSpeed applies the same 0.2 to 3D speed. */
+  /** Horizontal root speed, L/s, above which she is walking and the path follows her travel; the gate's walkingSpeed applies the same 0.2 to 3D speed for walk window eligibility. */
   walkingGroundSpeed: 0.2,
   /** Low-pass cutoff of the root's ground velocity that sets the path, Hz, as the yaw is low-passed. */
   pathHz: 0.5,
@@ -58,7 +59,7 @@ export interface GaitSteps {
 }
 
 /**
- * walk-form's step reading. Walking is horizontal root speed above walkingGroundSpeed: the bob of each stride is not
+ * The gate's and walk-form's step reading. Walking is horizontal root speed above walkingGroundSpeed: the bob of each stride is not
  * travel. Each foot's reach is its fore-aft displacement from the root in leg lengths, low-passed at reachHz. Fore-aft
  * runs along the path, the last direction the root travelled at walkingGroundSpeed: her facing turns away from the path
  * while she arrives or sets off, and along it a trailing foot's displacement peaks a step early, before the foot rolls
@@ -68,8 +69,7 @@ export interface GaitSteps {
  * the path turns at a start, a planted foot's reach peaks too, so a peak whose foot travelled under plantedTravel within
  * plantedFrames each way goes to planted.
  *
- * gaitMetrics still reads steps along her facing, with 3D walking speed and no planted filter. Moving the gate onto this
- * reading changes the gate formula and needs a new gate version and a refit of the bands: an open follow-up.
+ * Part of the gate formula since gate version 7: a change here needs a new gate version and a refit of the bands.
  */
 export function gaitSteps(p: PreparedTrace, positions: Readonly<Partial<Record<MotionTraceBone, readonly Vec3[]>>>): GaitSteps {
   const legLength = p.input.trace.rig.legLength
@@ -119,22 +119,14 @@ function percentile(x: readonly number[], fraction: number): number {
 }
 
 /**
- * S5 / 10.4: kinematic heel/toe extrema of F6 ankle displacement, walking speed>.2 leg lengths/s.
+ * S5 / 10.4: heel strikes and toe-offs from gaitSteps (along the path, horizontal walking speed, planted feet left out).
  * twist amplitude=.5*(P95-P5), degrees; chestCounter=Pearson(hips,chest), correlation.
  * armSwingLag=median signed argmax |r| within +/-250ms, ms; foot pitch=asin((Nfoot*Z).y), degrees.
  */
 export function gaitMetrics(p: PreparedTrace): MetricResult[] {
   const positions = jointPositions(p)
-  const walking = p.rootVelocity.map(v => norm(v) > 0.2)
-  const walkingSpans = runs(walking)
-  const steps = (['left', 'right'] as const).map((side) => {
-    const bone = `${side}Foot` as const
-    const position = positions[bone]
-    if (!position)
-      return { side, heel: [], toe: [] }
-    const d = butterworth(position.slice(0, walking.length).map((v, i) => heading(sub(v, p.rootPosition[i]), p.yaw[i])[2] / p.input.trace.rig.legLength), 6)
-    return { side, heel: peaks(d, -Infinity).filter(i => walking[i]), toe: peaks(d.map(v => -v), -Infinity).filter(i => walking[i]) }
-  })
+  const { walking, walkingSpans, feet } = gaitSteps(p, positions)
+  const steps = (['left', 'right'] as const).map(side => ({ side, heel: feet[side]?.heel ?? [], toe: feet[side]?.toe ?? [] }))
   const intervals = steps.map(s => walkingSpans.flatMap((span) => {
     const heel = s.heel.filter(i => i >= span.start && i < span.end)
     return heel.slice(1).map((v, i) => (v - heel[i]) / HZ)

@@ -1,4 +1,4 @@
-# Human-reference bands for mmd-motion-quality v3
+# Human-reference bands for mmd-motion-quality, versions 3 to 7
 
 Frozen bands SHA-256: `c7c03b8f7e8679e601a722f374635425b32781024314b2377bad45aff092b589`.
 Derived on 2026-11-11T22:04:52.759Z from the rule commit `0f52ddd5367c321f19752220cd1bb8aaf1bcdd0a` (recorded as `tool.gitSha`) plus the builder wiring that the freeze commit adds. The freeze commit's validity test rebuilds the classes from the reference clips and requires them to equal this file. Since 2026-12-01 that test compares numbers to a relative 1e-9: rebuilding version 6 on an arm64 Mac from the same clips gave identical statuses, sides, verdicts and strings, but 361 of 3,174 numbers differed in their last digits (at most a relative 4.6e-12) from the file fitted on another machine.
@@ -16,6 +16,26 @@ Only derived statistics are stored in bands-v3.json. No raw motion, model, textu
 The source selection and split were fixed before measurement. Manifest SHA-256: `023f898ad02a2351befe2a38cd8a7c2013fa0d9fc412e623a9cbb49f65a00a91`. All 86 entries were attempted. The unchanged upright-admission rule refuses fitting clip cmu:138_32 (30 of 454 frames, 6.6079 percent, exceed the non-upright allowance of 1 percent). Its identifier, hash, subject and refusal remain in bands context.admission; no manifest entry was removed or moved. All held-out sources admit.
 
 100style:InTheDark_FW (10,245 frames) and 100style:Old_FW (14,949 frames) both ingest after the large-block codec correction. Window-source counts after admission are idle 11 fitting / 3 held-out, talk 16 / 5, and walk 13 / 4. No class uses an 8 s fallback.
+
+## Version 7: gait steps along the path, 2026-12-01
+
+Frozen bands SHA-256: `8fa4f4c157f3aed7a9849b5f4bd5785e2b78262819baf593e0baf25ab701fafc` (`bands-v7.json`). Versions 4 to 6 kept version 3's bands byte for byte apart from `gate.version`. Version 7 refits them with `pnpm lab:motion3d reference` from the same reference directory: the manifest SHA-256 above and all 53 clip hashes the bands record match. `tool.gitSha` names the base commit; the gait change itself is in the freeze commit.
+
+The formula change: `gaitMetrics` reads its walking frames and steps from `gaitSteps` (`metrics/gait.ts`), as the `walk-form` report does. Each foot's reach runs along the path she travels instead of her facing, gait walking is horizontal root speed above 0.2 L/s instead of 3D speed (the bob of each stride is not travel), and a peak of a foot that travelled less than 0.05 L within 30 frames each way is a planted foot, not a step. Walk windows are still eligible by 3D root speed. Along her facing, a foot's reach is a scaled or reversed copy of the true one when her facing turns away from her travel, so heel strikes and toe-offs could swap.
+
+Only the walk `gait.*` bands and the walk held-out values of those metrics moved. Every status, side, held-out verdict, floor, move speed and the gated list are unchanged. The twist and chest-counter bands move too, because the stride frequency that filters the yaw comes from the heel strikes, and because those metrics are taken over the walking frames.
+
+| Walk metric | Side | Version 6 bound | Version 7 bound | Version 6 P50 | Version 7 P50 |
+| --- | --- | --- | --- | --- | --- |
+| `gait.pelvisTwistDeg` | lower | 1.909 | 1.220 | 16.111 | 16.181 |
+| `gait.chestCounter` (atanh) | upper | 2.478 | 2.495 | 1.504 | 1.498 |
+| `gait.armSwingLagMs` | lower | -231.46 | -231.19 | 4.43 | 4.43 |
+| `gait.heelStrikePitchDeg` | lower | 2.889 | 2.491 | 19.020 | 18.956 |
+| `gait.toeOffPitchDeg` | upper | 1.897 | 0.729 | -33.045 | -33.741 |
+
+`gait.headLeadMs` reads turns, not steps, and is unchanged.
+
+Version 7 was fitted on an arm64 Mac, so outside the walk `gait.*` metrics `bands-v7.json` differs from version 6 only by the float noise the rebuild check accepts (see above).
 
 ## Version 3: standing-speaker talk reports and emotion separation from neutral, 2026-11-11
 

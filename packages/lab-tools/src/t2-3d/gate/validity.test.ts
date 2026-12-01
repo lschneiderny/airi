@@ -98,14 +98,21 @@ describe('gate validity with committed bands', () => {
     }
   })
 
-  it('changes only the talk and emotion classes from version 2', async () => {
+  it('changes only the talk and emotion classes and the walk gait metrics from version 2', async () => {
     const v2 = parseBands(JSON.parse(await readFile(resolve(repoRoot, 'packages/lab-tools/fixtures/motion3d/bands-v2.json'), 'utf8')))
-    for (const scenario of ['idle', 'walk', 'gaze', 'react'] as const)
-      expect(bands.classes[scenario], scenario).toEqual(v2.classes[scenario])
+    // Version 7 finds the gait steps along the path, which moves only the walk gait.* bands and held-out values.
+    const withoutGait = (c: typeof bands.classes.walk) => c && {
+      ...c,
+      metrics: Object.fromEntries(Object.entries(c.metrics).filter(([id]) => !id.startsWith('gait.'))),
+      holdout: c.holdout.map(h => ({ ...h, values: h.values && Object.fromEntries(Object.entries(h.values).filter(([id]) => !id.startsWith('gait.'))) })),
+    }
+    for (const scenario of ['idle', 'gaze', 'react'] as const)
+      expect(bandDiffs(bands.classes[scenario], v2.classes[scenario]), scenario).toEqual([])
+    expect(bandDiffs(withoutGait(bands.classes.walk), withoutGait(v2.classes.walk))).toEqual([])
     const talk = bands.classes.talk
     expect(Object.entries(talk?.metrics ?? {}).filter(([, b]) => b.basis === 'fitted' && b.unit === 'clip' && b.status === 'GATED')).toEqual([])
-    expect(talk?.floors).toEqual(v2.classes.talk?.floors)
-    expect(talk?.holdout).toEqual(v2.classes.talk?.holdout)
+    expect(bandDiffs(talk?.floors, v2.classes.talk?.floors)).toEqual([])
+    expect(bandDiffs(talk?.holdout, v2.classes.talk?.holdout)).toEqual([])
   })
 
   it('fails a pooled emotion that copies neutral while the all-pairs separation only reports', () => {
