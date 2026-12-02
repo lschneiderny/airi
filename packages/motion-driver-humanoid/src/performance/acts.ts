@@ -41,7 +41,7 @@ const WAKE = { overshoot: 0.15, clavicle: 4, clavicleSeconds: 0.4 } as const
  * a hand at the face about its own return (1 s: let go at the reach's fastest, 0.4 s changed a joint's speed by up
  * to 0.38 deg per tick per tick on Ellen), and waking holds until the shoulders' rise has settled.
  */
-const OWN_RELEASE: Partial<Record<BodyIdleKind, number>> = { 'stretch': 1.6, 'sleep': WAKE.clavicleSeconds + 0.3, 'side-bend': 1.2, 'eye-rub': 1, 'cheek-scratch': 1, 'lip-tap': 1, 'nape-scratch': 1.2, 'head-rub': 1.2, 'hand-rub': 1, 'hand-wring': 1, 'thumb-twiddle': 1, 'clap': 1, 'push-stretch': 1, 'wrist-glance': 1, 'clasp-hold': 1 }
+const OWN_RELEASE: Partial<Record<BodyIdleKind, number>> = { 'stretch': 1.6, 'sleep': WAKE.clavicleSeconds + 0.3, 'side-bend': 1.2, 'eye-rub': 1, 'cheek-scratch': 1, 'lip-tap': 1, 'nape-scratch': 1.2, 'head-rub': 1.2, 'hand-rub': 1, 'hand-wring': 1, 'thumb-twiddle': 1, 'clap': 1, 'push-stretch': 1, 'wrist-glance': 1, 'clasp-hold': 1, 'hands-on-hips': 1 }
 
 /**
  * The phase a bound sway plays at `time`: Natural's while it comes, else the latest one carried on at its rate, so the
@@ -169,12 +169,14 @@ function touchKey(context: PerformanceContext, reach: BodyReach, side: BodySide,
 
 /**
  * A touch key's offsets this tick, degrees, into `out`: the arm's from the rest arm it was solved on, the hand's from
- * the living hand (`PerformanceContext.hand`), so the hand's life does not show through the key's hand.
+ * the living hand (`PerformanceContext.hand`), so the hand's life does not show through the key's hand. A `held` key
+ * takes the arm's from the living rest too: the arm generator redraws its hanging pose (8 to 12 degrees of pronation),
+ * which carried a hand held on the hip up to 0.12 A off it.
  */
-function touchKeyOffsets(context: PerformanceContext, side: BodySide, key: Float64Array, out: Float64Array): Float64Array {
+function touchKeyOffsets(context: PerformanceContext, side: BodySide, key: Float64Array, out: Float64Array, held = false): Float64Array {
   const start = ARM_START[side]
   for (let j = 0; j < 26; j++)
-    out[j] = (key[j] - (j < 9 ? context.rest : context.hand)[start + j]) / DEG
+    out[j] = (key[j] - (j < 9 && !held ? context.rest : context.hand)[start + j]) / DEG
   return out
 }
 
@@ -824,8 +826,14 @@ export function createActLayer(): PerformanceLayer {
           const [lead, across] = context.capabilities.hands[kind] ? [solvedKey(sideOf(s), form), solvedKey(other, form)] : [null, null]
           if (!lead || !across)
             break
-          key = touchKeyOffsets(context, sideOf(s), lead, keyOffsets)
-          otherKey = touchKeyOffsets(context, other, across, otherKeyOffsets)
+          const held = kind === 'hands-on-hips'
+          key = touchKeyOffsets(context, sideOf(s), lead, keyOffsets, held)
+          // One hand on the hip (its variant 1) leaves the other arm hanging.
+          otherKey = held && a.record.variant === 1 ? null : touchKeyOffsets(context, other, across, otherKeyOffsets, held)
+          // The hip key is solved at rest: a weight shift moves the pelvis under the hand by up to 0.09 A, so hands on
+          // hips stand her square until the way home.
+          if (kind === 'hands-on-hips' && age < D - a.record.phases.at(-1)! && free(['lowerBody', 'upperBody']))
+            plan.support = 0
         }
         else if (kind === 'wrist-glance') {
           const solved = context.capabilities.wristGlance ? solvedKey(sideOf(s), kind) : null

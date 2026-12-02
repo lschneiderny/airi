@@ -20,9 +20,10 @@ export type BodyGestureForm = 'beat' | 'palm-up' | 'press' | 'point' | 'chop' | 
  * Held arm forms the gesture layer performs on a layer's request: an emotion's (4a) or an idle act's (4e). `clasp` is
  * the two-hand contact at 6.3's front-low anchor, requested for `both` hands. `hair-sweep` is the hair tuck's second
  * key, which the arm reaches from a held `hair-touch` without going home. The self-touch forms (`BodySelfTouchKind`)
- * are keys the act layer solves and plays itself; the gesture layer never holds them.
+ * are keys the act layer solves and plays itself; the gesture layer never holds them. `hip` rests one hand on her own
+ * hip.
  */
-export type BodyArmForm = Extract<BodyGestureForm, 'hand-to-chest' | 'thinking-hand'> | 'cover-mouth' | 'hair-touch' | 'hair-sweep' | 'clasp' | 'nail-curl' | 'nail-flat' | BodySelfTouchKind | 'wrist-glance' | 'clap' | 'push-stretch'
+export type BodyArmForm = Extract<BodyGestureForm, 'hand-to-chest' | 'thinking-hand'> | 'cover-mouth' | 'hair-touch' | 'hair-sweep' | 'clasp' | 'nail-curl' | 'nail-flat' | BodySelfTouchKind | 'wrist-glance' | 'clap' | 'push-stretch' | 'hip'
 export type BodyGestureHand = BodySide | 'both'
 export type BodyGesturePhase = 'rest' | 'preparation' | 'stroke' | 'hold' | 'retraction'
 export type BodyReactionKind = 'body-poke' | 'head-poke' | 'pet' | 'drag'
@@ -159,9 +160,10 @@ export type BodySelfTouchKind = 'eye-rub' | 'cheek-scratch' | 'lip-tap' | 'thigh
 /**
  * The scripted kinds whose hands meet in front, both arms at one two-hand key (`HANDS_KEYS`), and play there: the rub,
  * the wring and the twiddle at the `clasp`, the `clap`, the `push-stretch` with the fingers interlaced, and the `clasp-hold`, the clasp held as a
- * posture for 20 to 120 s.
+ * posture for 20 to 120 s. `hands-on-hips` holds each hand at its own `hip` key as a posture, both or (variant 1) the
+ * lead one.
  */
-export type BodyHandsKind = 'hand-rub' | 'hand-wring' | 'thumb-twiddle' | 'clap' | 'push-stretch' | 'clasp-hold'
+export type BodyHandsKind = 'hand-rub' | 'hand-wring' | 'thumb-twiddle' | 'clap' | 'push-stretch' | 'clasp-hold' | 'hands-on-hips'
 
 /**
  * The idle behaviour the one idle scheduler (Natural) started, as the adapter maps it. The act layer plays its own form

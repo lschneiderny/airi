@@ -118,7 +118,15 @@ deterministic motion algorithms for reusable character motion drivers.
   and, in proportion to the weight she carries, takes the pelvis a quarter
   further over the stance foot (the rest's 1.25 gain), drops the free hip 2
   degrees more and counter-tilts the chest 2.5 degrees more, eased over 1.5 s
-  each way; without leg joints the pelvis term is left out. A
+  each way; without leg joints the pelvis term is left out. Since S5c
+  `hands-on-hips` holds both hands, or the lead one (variant 1), at the `hip`
+  arm form, under `hands`: the palm rests on the front of the hip between the
+  hip joint and the crest (ANSUR II's women), elbow out, solved from her side
+  round toward the front until the hand clears the body. The key is solved at
+  rest, so the act stands her square (`plan.support` 0) until the way home, and
+  takes the arm's offsets from the arm generator's living rest, not the rest it
+  was solved on: weight shifts and the redrawn hanging pose carried the hand up
+  to 0.09 and 0.12 arm lengths off the hip. A
   stretch's elbows fold to bring each hand along the straight line from where
   it hangs to where it reaches (Morasso 1981), the far arm 120 ms behind, fed
   through the relaxed arm followers' inverse (`followerInverse` with `used` 0);
