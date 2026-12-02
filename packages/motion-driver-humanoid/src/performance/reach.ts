@@ -5,6 +5,7 @@ import type { FittedBody } from './collision'
 import type { BodyArmForm, BodyRigTraits } from './contracts'
 import type { ReadyOffset, SpeechGestureForm } from './gesture-forms'
 
+import { softLimit } from '../dynamics'
 import { otherShoulderBranch, solveArmKey } from './arm-key'
 import { ARM_START, channelIndex, DEG, JOINT_LIMITS, SIDES } from './channels'
 import { BodyCollision, KEY_HEADROOM } from './collision'
@@ -36,6 +37,18 @@ const ANCHOR = { start: 1, step: 0.005, clearance: 0.01, backOffStep: 0.01, back
  * (`ARM_FORMS`).
  */
 const FRONT_LOW_HEIGHT = (98.01 - 84.54 - 7.82) / (84.54 - 6.27)
+/**
+ * The hand on the hip (`hip`), ANSUR II's women (public female data, means of 1,986, cm): the palm's middle stands one
+ * hand breadth (7.82) under the iliac crest (iliocristale height 99.57), on the pelvis between the crest and the hip
+ * joint, in leg lengths above the hip joints as `FRONT_LOW_HEIGHT` is.
+ */
+const HIP_HEIGHT = (99.57 - 84.54 - 7.82) / (84.54 - 6.27)
+/**
+ * The hip key's search, degrees and arm lengths: the palm comes in toward the hips' axis from `around` forward of her
+ * own side, the side first, and backs off the surface as far as `backOff`. The fingers point `turn` past the surface's
+ * tangent toward the front, round the hip, tilted down by `tilts`; the palm may roll `roll` from facing the axis.
+ */
+const HIP = { around: [0, 15, 30, 45, 60], backOff: 0.03, turn: 20, tilts: [30, 45, 15], roll: 30 * DEG } as const
 /**
  * The hair tuck's anchor on ANSUR II's women (Gordon et al. 2014, NATICK/TR-15/007, female means, cm): head breadth
  * 14.78 (p. 134), the widest span of the head above the ears; tragion to top of head 12.65 (p. 208); ear breadth 3.32
@@ -246,7 +259,7 @@ export class BodyReach {
    *   lies across volumes that move with the lower spine, not with the shoulder. The chin and front-low contacts take
    *   none.
    * - A fingertip form (`tip`) first puts the index fingertip on the face (`fingertip`); the thinking hand takes the
-   *   wrist anchor above only where no such key exists, the self-touch forms none; the clasp solves both hands together (`clasp`), and the hair tuck its two keys (`tuck`).
+   *   wrist anchor above only where no such key exists, the self-touch forms none; the clasp solves both hands together (`clasp`), the hair tuck its two keys (`tuck`), and the hand on the hip its own search (`hip`).
    *
    * False when no step within 0.2 A of the anchor has such a key. Solved and refused forms are kept per side.
    */
@@ -271,7 +284,9 @@ export class BodyReach {
       ? this.tuck(side, form, pose)
       : form === 'clasp'
         ? this.clasp(side, pose)
-        : form === 'clap' || form === 'push-stretch' ? this.pair(side, form, pose) : null
+        : form === 'clap' || form === 'push-stretch'
+          ? this.pair(side, form, pose)
+          : spec.seed === 'hip' ? this.hip(side, pose) : null
     if (special !== null) {
       if (!special)
         this.unreachable.add(`${side}:${form}`)
@@ -426,6 +441,56 @@ export class BodyReach {
     if (best)
       pose.set(best, 2)
     return best !== null
+  }
+
+  /**
+   * The hand on the hip (`HIP`): the palm's middle marches in toward the hips' axis at `HIP_HEIGHT` until it is 0.01 A
+   * from the body, and the wrist turns the hand onto it (`claspKey`). The corrector's hand is the forearm's straight
+   * extension (`HAND_RADIUS`), so where it cannot clear at her side the palm moves forward round the hip. Keys whose
+   * joints all stay inside the soft limits' band (`softLimit`) go first. False without leg joints or a key.
+   */
+  private hip(side: BodySide, pose: ArmPose): boolean {
+    const { traits } = this
+    const legs = traits.legs
+    if (!legs)
+      return false
+    const length = this.lengths[side].upper + this.lengths[side].forearm
+    const sigma = side === 'left' ? 1 : -1
+    const hand = traits.arms[side].handLength
+    const y = (legs.left.hip.y + legs.right.hip.y) / 2 + HIP_HEIGHT * traits.legLength
+    const work = pose.slice()
+    work.set(this.restArms[side].subarray(0, 2))
+    const start = ARM_START[side]
+    const banded = () => [2, 3, 4, 5, 6, 7, 8].every(j => softLimit(work[j], ...JOINT_LIMITS[start + j]) === work[j])
+    for (const band of [true, false]) {
+      for (const around of HIP.around) {
+        const [out, forward] = [sigma * Math.cos(around * DEG), Math.sin(around * DEG)]
+        let surface: number | null = null
+        for (let t = ANCHOR.start * length; t > 0; t -= ANCHOR.step * length) {
+          if (this.collision.distance(traits.hips.x + out * t, y, traits.hips.z + forward * t) <= ANCHOR.clearance * length) {
+            surface = t
+            break
+          }
+        }
+        if (surface === null)
+          continue
+        const yaw = (around + HIP.turn) * DEG
+        for (let back = 0; back <= HIP.backOff + 1e-9; back += ANCHOR.backOffStep) {
+          const at = surface + back * length
+          for (const tilt of HIP.tilts) {
+            const direction = { x: -sigma * Math.sin(yaw) * Math.cos(tilt * DEG), y: -Math.sin(tilt * DEG), z: Math.cos(yaw) * Math.cos(tilt * DEG) }
+            const wrist = { x: traits.hips.x + out * at - hand / 2 * direction.x, y: y - hand / 2 * direction.y, z: traits.hips.z + forward * at - hand / 2 * direction.z }
+            // The palm faces the axis and a little down, onto the top of the pelvis.
+            if (this.claspKey(side, wrist, direction, { x: -out, y: -0.3, z: -forward }, work, 'hip', HIP.roll) && (!band || banded())) {
+              this.solved.set(`${side}:hip`, work.slice(2, 9))
+              pose.set(work.subarray(2, 9), 2)
+              return true
+            }
+          }
+        }
+      }
+    }
+    return false
   }
 
   /**

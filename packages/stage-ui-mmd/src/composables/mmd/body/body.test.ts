@@ -700,7 +700,7 @@ describe('mmd full-body stages', () => {
 describe('idleKindsOutOfReach', () => {
   it('keeps the hair tuck, the clasp, the hand inspect, the wrist glance and each self-touch and hands-together act off a rig without their capabilities, and draws them where the rig has them', () => {
     const selfTouch = { 'eye-rub': true, 'cheek-scratch': true, 'lip-tap': true, 'thigh-drum': true, 'nape-scratch': true, 'head-rub': true }
-    const hands = { 'hand-rub': true, 'hand-wring': true, 'thumb-twiddle': true, 'clap': true, 'push-stretch': true, 'clasp-hold': true }
+    const hands = { 'hand-rub': true, 'hand-wring': true, 'thumb-twiddle': true, 'clap': true, 'push-stretch': true, 'clasp-hold': true, 'hands-on-hips': true }
     const able = { gestures: { left: true, right: true }, headClearance: { left: true, right: true }, clasp: true, hairTouch: true, handInspect: true, selfTouch, hands, wristGlance: true }
     expect(idleKindsOutOfReach(able)).toEqual([])
     expect(idleKindsOutOfReach({ ...able, hairTouch: false })).toEqual(['hair-touch'])
@@ -709,6 +709,7 @@ describe('idleKindsOutOfReach', () => {
     expect(idleKindsOutOfReach({ ...able, clasp: false, hairTouch: false })).toEqual(['clasp-hands', 'hair-touch'])
     expect(idleKindsOutOfReach({ ...able, hands: { ...hands, 'thumb-twiddle': false } })).toEqual(['thumb-twiddle'])
     expect(idleKindsOutOfReach({ ...able, hands: { ...hands, 'clasp-hold': false } })).toEqual(['clasp-hold'])
+    expect(idleKindsOutOfReach({ ...able, hands: { ...hands, 'hands-on-hips': false } })).toEqual(['hands-on-hips'])
     expect(idleKindsOutOfReach({ ...able, hands: { ...hands, 'push-stretch': false }, wristGlance: false })).toEqual(['push-stretch', 'wrist-glance'])
   })
 })

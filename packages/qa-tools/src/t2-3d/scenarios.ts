@@ -273,13 +273,13 @@ export const IDLE_HANDS_CUES: readonly (readonly [at: number, act: IdleBehaviour
 
 /**
  * `idle-postures`' cues (idle variance plan S5): each held posture let go by each thing that ends one. Emotions end the
- * first clasp at 12 s and the first contrapposto at 40 s; the settle (the mind settles her after 120 s of idle, at 110 s
+ * first clasp at 12 s, the first contrapposto at 40 s and the hands on hips from 52 and 66 s at 62 and 76 s; the settle (the mind settles her after 120 s of idle, at 110 s
  * of scored time) ends the clasp from 92 s; speech ends the clasp from 128 s and the contrapposto from 148 s; the
  * second settle, 120 s after that speech, ends the contrapposto from 262 s. The two asked for while she is settled, at
  * 114 and 116 s, are refused, and speech at 118 s stands her up again. A hold lasts at least 20 s after a rise of at
- * most 1 s (the clasp) or 1.5 s (the contrapposto), so each ending lands in its hold.
+ * most 1.1 s (the clasp, the hands on hips) or 1.5 s (the contrapposto), so each ending lands in its hold.
  */
-export const IDLE_POSTURE_PLAYS = [[2, 'clasp-hold'], [30, 'contrapposto'], [92, 'clasp-hold'], [114, 'clasp-hold'], [116, 'contrapposto'], [128, 'clasp-hold'], [148, 'contrapposto'], [262, 'contrapposto']] as const satisfies readonly (readonly [at: number, act: IdleBehaviourKind])[]
+export const IDLE_POSTURE_PLAYS = [[2, 'clasp-hold'], [30, 'contrapposto'], [52, 'hands-on-hips'], [66, 'hands-on-hips'], [92, 'clasp-hold'], [114, 'clasp-hold'], [116, 'contrapposto'], [128, 'clasp-hold'], [148, 'contrapposto'], [262, 'contrapposto']] as const satisfies readonly (readonly [at: number, act: IdleBehaviourKind])[]
 
 export const motion3dScenarios: readonly Motion3dScenario[] = [
   {
@@ -613,7 +613,7 @@ export const motion3dScenarios: readonly Motion3dScenario[] = [
     ] satisfies Motion3dCue[]).filter(cue => cue.at < seconds).sort(byTime),
   },
   {
-    version: 2,
+    version: 3,
     id: 'idle-postures',
     class: 'idle',
     warmupSeconds: 10,
@@ -626,6 +626,8 @@ export const motion3dScenarios: readonly Motion3dScenario[] = [
       ...IDLE_POSTURE_PLAYS.map(([at, act]): Motion3dCue => ({ at, kind: 'idle-play', act })),
       { at: 12, kind: 'emotion', emotion: 'happy', band: 'clear' },
       { at: 40, kind: 'emotion', emotion: 'happy', band: 'clear' },
+      { at: 62, kind: 'emotion', emotion: 'happy', band: 'clear' },
+      { at: 76, kind: 'emotion', emotion: 'happy', band: 'clear' },
       voiceCue(118, 3, [{ at: 1, strength: 0.6 }]),
       voiceCue(138, 3, [{ at: 1, strength: 0.6 }]),
       voiceCue(158, 3, [{ at: 1, strength: 0.6 }]),

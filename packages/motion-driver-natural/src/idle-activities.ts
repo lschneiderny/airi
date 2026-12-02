@@ -36,7 +36,7 @@ export type IdleBehaviourKind = IdleActivityKind | IdleCueKind
  * ends any act, settling in, walking and the user leaving end one too, and a posture is never started then: a posture
  * would outlast the settle, come back after a walk, and hold off sleep.
  */
-const postures: ReadonlySet<IdleBehaviourKind> = new Set<IdleBodyKind>(['clasp-hold', 'contrapposto'])
+const postures: ReadonlySet<IdleBehaviourKind> = new Set<IdleBodyKind>(['clasp-hold', 'contrapposto', 'hands-on-hips'])
 
 /** The voice cues' glances rank with a chat read in the gaze layer, above her own idle acts. */
 const voiceCues: ReadonlySet<IdleBehaviourKind> = new Set<IdleCueKind>(['about-to-speak', 'let-go'])

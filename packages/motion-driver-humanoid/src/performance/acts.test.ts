@@ -7,7 +7,7 @@ import { createRandomStream } from '../random'
 import { ACT_SCRIPTS, HANDS_KEYS } from './act-scripts'
 import { replant } from './acts'
 import { armResponse } from './arms'
-import { ARM_START, BODY_CHANNELS, BODY_TICK, channelIndex, DEG } from './channels'
+import { ARM_START, BODY_CHANNELS, BODY_TICK, channelIndex, DEG, JOINT_LIMITS } from './channels'
 import { BodyCollision } from './collision'
 import { writeArmFormHand } from './gesture-forms'
 import { BodySkeleton, createBodyPerformer } from './index'
@@ -100,6 +100,9 @@ const together: readonly BodyIdleAct[] = [
   // A held posture holds 20 to 120 s; its pose is still for the whole hold, so a short one checks the same contact.
   { ...scripted('clasp-hold', 0, [0.8, 4, 0.8]), side: -1 },
 ]
+
+/** Hands on hips, both (variant 0) and the lead one (1), with a short hold: its pose is still for the whole hold. */
+const onHips: readonly BodyIdleAct[] = [scripted('hands-on-hips', 0, [1, 4, 1]), { ...scripted('hands-on-hips', 1, [1, 4, 1]), side: -1 }]
 
 /** One behaviour from `START`; a behaviour let go early carries Natural's release from `releaseAt`. */
 function playing(act: BodyIdleAct, releaseAt?: number) {
@@ -747,7 +750,7 @@ describe('the scripted acts (idle variance plan 3.1)', () => {
 
   it('has a script for every scripted kind, each ending at rest', () => {
     for (const kind of Object.keys(ACT_SCRIPTS) as BodyScriptedKind[]) {
-      expect(entries.some(e => e.act.kind === kind) || together.some(act => act.kind === kind), kind).toBe(true)
+      expect([...entries.map(e => e.act), ...together, ...onHips].some(act => act.kind === kind), kind).toBe(true)
       for (const script of ACT_SCRIPTS[kind])
         expect(script.phases.at(-1)!.to, kind).toEqual({})
     }
@@ -1212,7 +1215,7 @@ describe('the scripted acts (idle variance plan 3.1)', () => {
 
   it('plays no hands-together act on a rig that cannot clasp, and no twiddle without the thumbs\' bones (hands together)', () => {
     // The named test rigs have no leg joints, so no clasp height (6.3).
-    expect(createBodyPerformer({ traits: chisaTraits, seed: 5 }).step(quietInput(0)).capabilities.hands).toEqual({ 'hand-rub': false, 'hand-wring': false, 'thumb-twiddle': false, 'clap': true, 'push-stretch': true, 'clasp-hold': false })
+    expect(createBodyPerformer({ traits: chisaTraits, seed: 5 }).step(quietInput(0)).capabilities.hands).toEqual({ 'hand-rub': false, 'hand-wring': false, 'thumb-twiddle': false, 'clap': true, 'push-stretch': true, 'clasp-hold': false, 'hands-on-hips': false })
     const act = together[0]
     const seconds = START + act.duration
     const still = run(chisaTraits, quietInput, seconds).channels
@@ -1220,7 +1223,7 @@ describe('the scripted acts (idle variance plan 3.1)', () => {
     expect(Math.max(...acted.map((tick, i) => Math.max(...BODY_CHANNELS.map((_, channel) => Math.abs(tick[channel] - still[i][channel])))))).toBe(0)
     const { traits } = fixtureRigs[0]
     const partial = { ...traits, arms: { left: { ...traits.arms.left, fingers: 'partial' }, right: { ...traits.arms.right, fingers: 'partial' } } } as const
-    expect(createBodyPerformer({ traits: partial, seed: 5 }).step(quietInput(0)).capabilities.hands).toEqual({ 'hand-rub': true, 'hand-wring': true, 'thumb-twiddle': false, 'clap': true, 'push-stretch': true, 'clasp-hold': true })
+    expect(createBodyPerformer({ traits: partial, seed: 5 }).step(quietInput(0)).capabilities.hands).toEqual({ 'hand-rub': true, 'hand-wring': true, 'thumb-twiddle': false, 'clap': true, 'push-stretch': true, 'clasp-hold': true, 'hands-on-hips': true })
   })
 
   it('gives a group a clip owns up, as every act does', () => {
@@ -1260,4 +1263,124 @@ describe('the scripted acts (idle variance plan 3.1)', () => {
       expect(deg(late[index]), `${age} s`).toBeCloseTo(deg(onTime[index + 2]), 3)
     }
   })
+})
+
+describe('the hand on the hip', () => {
+  it.each(fixtureRigs)('rests $name\'s hand on her hip, the palm on the pelvis, the fingers forward and down, the elbow out (hip)', (rig) => {
+    const { traits } = rig
+    const rest = createBodyPerformer({ traits, seed: 5 }).restChannels()
+    const reach = new BodyReach(traits, rest)
+    const skeleton = new BodySkeleton(traits)
+    const collision = new BodyCollision(traits, rest)
+    const legs = traits.legs!
+    const hips = { x: (legs.left.hip.x + legs.right.hip.x) / 2, y: (legs.left.hip.y + legs.right.hip.y) / 2, z: (legs.left.hip.z + legs.right.hip.z) / 2 }
+    // ANSUR II's women: iliocristale height 99.57 cm, trochanterion 84.54, lateral malleolus 6.27.
+    const crest = hips.y + (99.57 - 84.54) / (84.54 - 6.27) * traits.legLength
+    for (const side of ['left', 'right'] as const) {
+      const label = `${rig.name} ${side}`
+      const sigma = side === 'left' ? 1 : -1
+      const arm = traits.arms[side]
+      const length = Math.hypot(arm.upperArm.x, arm.upperArm.y, arm.upperArm.z) + Math.hypot(arm.forearm.x, arm.forearm.y, arm.forearm.z)
+      const pose = Float64Array.from(rest.subarray(ARM_START[side], ARM_START[side] + 26))
+      expect(reach.armForm(side, 'hip', pose), label).toBe(true)
+      const channels = rest.slice()
+      channels.set(pose, ARM_START[side])
+      skeleton.update(channels)
+      const { hand } = skeleton.arm(side, channels)
+      // The hand frame's -y points along the hand and its -sigma x out of the palm.
+      const fingers = { x: -hand[1], y: -hand[4], z: -hand[7] }
+      const normal = { x: -sigma * hand[0], y: -sigma * hand[3], z: -sigma * hand[6] }
+      const palm = { x: hand[9] + arm.handLength / 2 * fingers.x, y: hand[10] + arm.handLength / 2 * fingers.y, z: hand[11] + arm.handLength / 2 * fingers.z }
+      // On her own side of the pelvis, between the hip joints and the crest, on the body's surface and not inside it.
+      expect(sigma * (palm.x - hips.x), label).toBeGreaterThan(0)
+      expect(palm.y, label).toBeGreaterThan(hips.y)
+      expect(palm.y, label).toBeLessThan(crest)
+      const gap = collision.distance(palm.x, palm.y, palm.z) / length
+      expect(gap, label).toBeGreaterThanOrEqual(0)
+      expect(gap, label).toBeLessThan(0.05)
+      const toward = { x: hips.x - palm.x, y: hips.y - palm.y, z: hips.z - palm.z }
+      expect((normal.x * toward.x + normal.y * toward.y + normal.z * toward.z) / Math.hypot(toward.x, toward.y, toward.z), label).toBeGreaterThan(0.5)
+      expect(fingers.z, label).toBeGreaterThan(0)
+      expect(fingers.y, label).toBeLessThan(0)
+      expect(pose[3] / DEG, label).toBeGreaterThan(25)
+      expect(pose[3] / DEG, label).toBeLessThan(70)
+      for (let j = 2; j <= 8; j++) {
+        const [min, max] = JOINT_LIMITS[ARM_START[side] + j]
+        expect(Math.min(pose[j] - min, max - pose[j]) / DEG, `${label} ${BODY_CHANNELS[ARM_START[side] + j]}`).toBeGreaterThanOrEqual(2)
+      }
+    }
+  })
+
+  it.each(fixtureRigs)('puts $name\'s hands on her hips, both or the lead one, holds them still and lets go smoothly at any time (hands on hips)', (rig) => {
+    const { traits } = rig
+    for (const act of onHips) {
+      const label = `${rig.name} variant ${act.variant}`
+      const seconds = START + act.duration + 3
+      const still = run(traits, quietInput, seconds)
+      const acted = run(traits, playing(act), seconds)
+      const diff = (tick: number, channel: number) => (acted.channels[tick][channel] - still.channels[tick][channel]) / DEG
+      let second = 0
+      for (let tick = 2; tick < acted.channels.length; tick++) {
+        for (let channel = 3; channel < BODY_CHANNELS.length; channel++)
+          second = Math.max(second, Math.abs(diff(tick, channel) - 2 * diff(tick - 1, channel) + diff(tick - 2, channel)))
+      }
+      expect(second, label).toBeLessThan(0.25)
+      expect(acted.penetration, label).toBeLessThan(1e-5)
+      expect(acted.collisions, label).toBe(0)
+      expect(acted.corrector, label).toEqual({ capHits: 0, guardScans: 0 })
+      const last = acted.channels.length - 1
+      expect(Math.max(...BODY_CHANNELS.map((_, channel) => channel < 3 ? 0 : Math.abs(diff(last, channel)))), label).toBeLessThan(0.5)
+      // Mid-hold the lead arm (side -1 is her left) is out at the key; the other is too for both hands, and hangs for one.
+      const mid = Math.round((START + act.phases[0] + act.phases[1] / 2) / BODY_TICK) - 1
+      const lead = act.side === -1 ? 'left' : 'right'
+      const other = lead === 'left' ? 'right' : 'left'
+      expect(diff(mid, c(`${lead}Abduct`)), label).toBeGreaterThan(15)
+      expect(diff(mid, c(`${lead}Elbow`)), label).toBeGreaterThan(40)
+      if (act.variant === 0)
+        expect(diff(mid, c(`${other}Elbow`)), label).toBeGreaterThan(40)
+      else
+        expect(Math.abs(diff(mid, c(`${other}Elbow`))), label).toBeLessThan(5)
+      for (let at = 0.1; at < act.duration; at += 0.5) {
+        const gone = run(traits, playing(act, START + at), START + at + 2)
+        let rough = 0
+        for (let tick = 2; tick < gone.channels.length; tick++) {
+          for (let channel = 3; channel < BODY_CHANNELS.length; channel++) {
+            const d = (k: number) => (gone.channels[k][channel] - still.channels[k][channel]) / DEG
+            rough = Math.max(rough, Math.abs(d(tick) - 2 * d(tick - 1) + d(tick - 2)))
+          }
+        }
+        expect(rough, `${label} let go ${at.toFixed(1)} s in`).toBeLessThan(0.25)
+        expect(gone.penetration, `${label} let go ${at.toFixed(1)} s in`).toBeLessThan(1e-5)
+        expect(gone.collisions, `${label} let go ${at.toFixed(1)} s in`).toBe(0)
+        expect(Math.abs(gone.channels.at(-1)![c(`${lead}Elbow`)] - still.channels[gone.channels.length - 1][c(`${lead}Elbow`)]) / DEG, `${label} let go ${at.toFixed(1)} s in, home`).toBeLessThan(1)
+      }
+    }
+  }, 60_000)
+
+  it.each(fixtureRigs)('keeps $name\'s palms on her hips through a long hold while she breathes and sways, after a while idle, standing square (hands on hips)', (rig) => {
+    const { traits } = rig
+    const rest = createBodyPerformer({ traits, seed: 5 }).restChannels()
+    const skeleton = new BodySkeleton(traits)
+    const collision = new BodyCollision(traits, rest)
+    // Half a minute of idle first; the arm generator redraws its hanging pose (at about 67 s for this seed) mid-hold.
+    const from = 30
+    const act = { ...scripted('hands-on-hips', 0, [1, 49, 1]), start: from }
+    const played = run(traits, t => t < from ? idleInput(t) : { ...idleInput(t), idle: act }, from + 50)
+    const gaps: number[] = []
+    for (let i = Math.round((from + 1.5) / BODY_TICK); i < Math.round((from + 49.5) / BODY_TICK); i += 6) {
+      skeleton.update(played.channels[i])
+      collision.prepare(played.channels[i])
+      for (const side of ['left', 'right'] as const) {
+        const arm = traits.arms[side]
+        const { hand } = skeleton.arm(side, played.channels[i])
+        const half = arm.handLength / 2
+        const length = Math.hypot(arm.upperArm.x, arm.upperArm.y, arm.upperArm.z) + Math.hypot(arm.forearm.x, arm.forearm.y, arm.forearm.z)
+        gaps.push(collision.distance(hand[9] - half * hand[1], hand[10] - half * hand[4], hand[11] - half * hand[7]) / length)
+      }
+    }
+    // The palm's middle, arm lengths from the body's proxies; the arm's idle noise and the trunk's sway still move it.
+    // With the key's offsets from the rest arm it went 0.082 to 0.117 off, and with weight shifts 0.070 to 0.091.
+    expect(Math.min(...gaps), rig.name).toBeGreaterThan(-0.015)
+    expect(Math.max(...gaps), rig.name).toBeLessThan(0.08)
+  }, 60_000)
 })
