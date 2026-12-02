@@ -285,7 +285,7 @@ side-bend, neck-stretch, shake-out, look-up, outfit-look, shoulder-look,
 fly-follow, head-shake, eye-rub, cheek-scratch, lip-tap, thigh-drum, since
 S3 nape-scratch and head-rub, since S4a hand-rub, hand-wring and
 thumb-twiddle, since S4b clap, push-stretch and wrist-glance, and since S5a
-the held posture clasp-hold) on a rig whose
+and S5b the held postures clasp-hold and contrapposto) on a rig whose
 `selfTouch`, `hands`, `handInspect` and `wristGlance` capabilities allow them. Once she has
 settled after 120 s, six of the older kinds stay drawable (look-around,
 check-in, zone-out, yawn, sigh, shift-stance) and four of the new ones

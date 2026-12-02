@@ -114,7 +114,11 @@ deterministic motion algorithms for reusable character motion drivers.
   claimed gaze at the key's wrist as the hand inspect does. Since S5a the held
   posture `clasp-hold` takes both hands to the clasp key and holds them still
   for Natural's 20 to 120 s hold while breath and sway play on, under `hands`
-  like the others. A
+  like the others. Since S5b `contrapposto` holds her weight on the drawn leg
+  and, in proportion to the weight she carries, takes the pelvis a quarter
+  further over the stance foot (the rest's 1.25 gain), drops the free hip 2
+  degrees more and counter-tilts the chest 2.5 degrees more, eased over 1.5 s
+  each way; without leg joints the pelvis term is left out. A
   stretch's elbows fold to bring each hand along the straight line from where
   it hangs to where it reaches (Morasso 1981), the far arm 120 ms behind, fed
   through the relaxed arm followers' inverse (`followerInverse` with `used` 0);

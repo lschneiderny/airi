@@ -985,6 +985,7 @@ devtools:
           push-stretch: Push her hands out in a stretch
           wrist-glance: Glance at her wrist
           clasp-hold: Hold her hands clasped
+          contrapposto: Stand with her hip cocked
       director:
         title: Body director
         empty: No director is running. Load an MMD model in the main window.
