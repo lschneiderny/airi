@@ -56,6 +56,14 @@ function groovePhase(a: Act, phase: number | null, time: number): number {
   return phase
 }
 
+/**
+ * S5b's contrapposto (idle variance plan catalogue D), on top of the posture's own weight shift and in proportion to
+ * the weight she carries: the pelvis goes a quarter further over the stance foot (4f's rest gain of 1.25), the free
+ * hip drops 2 degrees more and the chest counter-tilts 2.5 degrees more, so the hip reads cocked. It eases over
+ * Natural's 1.5 s at either end.
+ */
+const CONTRAPPOSTO = { ease: 1.5, lateral: 0.25, hipDrop: 2, counterRoll: 2.5 } as const
+
 function trapezoid(age: number, attack: number, hold: number, release: number): number {
   if (age <= 0 || age >= attack + hold + release)
     return 0
@@ -669,6 +677,19 @@ export function createActLayer(): PerformanceLayer {
         const airborne = a.lift !== null && time < a.lift + REPLANT.seconds
         if (airborne || free(['lowerBody', 'upperBody']))
           plan.support = a.lift !== null && !airborne && !a.resting ? -stance : stance
+        break
+      }
+      case 'contrapposto': {
+        // Her weight stays on the drawn leg (positive support is the right foot) while the hip is cocked over it.
+        if (free(['lowerBody', 'upperBody']))
+          plan.support = s
+        const e = trapezoid(age, CONTRAPPOSTO.ease, D - 2 * CONTRAPPOSTO.ease, CONTRAPPOSTO.ease)
+        const support = Math.max(-1, Math.min(1, context.previous.support)) * e
+        const { feet, legLength, legIk } = context.traits
+        if (legIk)
+          channels[c('pelvisX')] -= w * CONTRAPPOSTO.lateral * 0.38 * Math.abs(feet.left.ankle.x - feet.right.ankle.x) / (2 * legLength) * support
+        add('hipsRoll', -CONTRAPPOSTO.hipDrop * support)
+        trunkRoll(CONTRAPPOSTO.counterRoll * support)
         break
       }
       case 'clasp-hands': {

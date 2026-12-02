@@ -31,6 +31,11 @@ interface ScriptPhase {
  */
 const POSTURE_HOLD = { median: 49, logSd: 0.45, min: 20, max: 120 }
 
+/** A held posture's hold, seconds, drawn from `random`. */
+export function drawPostureHold(random: RandomStream): number {
+  return truncatedLognormal(random, POSTURE_HOLD.median, POSTURE_HOLD.logSd, POSTURE_HOLD.min, POSTURE_HOLD.max)
+}
+
 /** Straight ahead, at the viewer. */
 const AHEAD: ScriptLook = { aside: 0, y: 0 }
 /** Down at her hands clasped in front. */
@@ -115,9 +120,7 @@ export function resolveIdleScript(kind: IdleScriptedKind, side: -1 | 1, random: 
   const variants = SCRIPTS[kind]
   const variant: 0 | 1 = variants.length > 1 && random() >= 0.5 ? 1 : 0
   const table = variants[variant]
-  const phases = table.map(({ seconds }) => seconds === 'posture'
-    ? truncatedLognormal(random, POSTURE_HOLD.median, POSTURE_HOLD.logSd, POSTURE_HOLD.min, POSTURE_HOLD.max)
-    : seconds[0] + (seconds[1] - seconds[0]) * random())
+  const phases = table.map(({ seconds }) => seconds === 'posture' ? drawPostureHold(random) : seconds[0] + (seconds[1] - seconds[0]) * random())
   const glances: { at: number, point: GazePoint, hold: number }[] = []
   let at = 0
   table.forEach((phase, index) => {

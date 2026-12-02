@@ -7,16 +7,16 @@ import type { RandomStream } from './random'
 
 import { beatAt } from './beat-clock'
 import { clamp01, dormantIdleView, finite, IDLE_WAKE_SECONDS, sameIdleDrive } from './idle-schedule'
-import { IDLE_SCRIPTED_KINDS, isIdleScriptedKind, resolveIdleScript } from './idle-scripts'
+import { drawPostureHold, IDLE_SCRIPTED_KINDS, isIdleScriptedKind, resolveIdleScript } from './idle-scripts'
 import { minJerk } from './processes'
 import { createRandomStream } from './random'
 
 /**
  * Acts only a whole body can show (architecture 4e acts 1, 2, 3, 5, 6, 7, 8 and 11, then the scripted kinds of
- * `idle-scripts.ts`). They have no face or head shape here; a host that performs a body plays them, and they are drawn
+ * `idle-scripts.ts`, then the idle variance plan's contrapposto). They have no face or head shape here; a host that performs a body plays them, and they are drawn
  * only when its drive sets `body`.
  */
-export const IDLE_BODY_KINDS = ['sigh', 'shoulder-roll', 'shift-stance', 'clasp-hands', 'hair-touch', 'heel-rock', 'arm-swing', 'hand-inspect', ...IDLE_SCRIPTED_KINDS] as const
+export const IDLE_BODY_KINDS = ['sigh', 'shoulder-roll', 'shift-stance', 'clasp-hands', 'hair-touch', 'heel-rock', 'arm-swing', 'hand-inspect', ...IDLE_SCRIPTED_KINDS, 'contrapposto'] as const
 export type IdleBodyKind = typeof IDLE_BODY_KINDS[number]
 
 export function isIdleBodyKind(kind: IdleBehaviourKind): kind is IdleBodyKind {
@@ -36,7 +36,7 @@ export type IdleBehaviourKind = IdleActivityKind | IdleCueKind
  * ends any act, settling in, walking and the user leaving end one too, and a posture is never started then: a posture
  * would outlast the settle, come back after a walk, and hold off sleep.
  */
-const postures: ReadonlySet<IdleBehaviourKind> = new Set<IdleBodyKind>(['clasp-hold'])
+const postures: ReadonlySet<IdleBehaviourKind> = new Set<IdleBodyKind>(['clasp-hold', 'contrapposto'])
 
 /** The voice cues' glances rank with a chat read in the gaze layer, above her own idle acts. */
 const voiceCues: ReadonlySet<IdleBehaviourKind> = new Set<IdleCueKind>(['about-to-speak', 'let-go'])
@@ -810,6 +810,11 @@ export class NaturalIdleActivities {
         break
       case 'shift-stance':
         clip.end = at + between(1.2, 1.8)
+        break
+      case 'contrapposto':
+        // S5b: her weight goes over in 1.5 s, is held as a posture, and the hip comes back in 1.5 s (`contrapposto` in
+        // the act layer).
+        clip.end = at + 1.5 + drawPostureHold(random) + 1.5
         break
       case 'clasp-hands':
         clip.end = at + between(4, 9)

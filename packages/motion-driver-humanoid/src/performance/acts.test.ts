@@ -44,6 +44,8 @@ const behaviours: readonly { readonly act: BodyIdleAct, readonly releaseAt?: num
   { act: record('sigh', 3.4) },
   { act: record('shoulder-roll', 4.5, { count: 2 }) },
   { act: record('shift-stance', 1.5) },
+  // A held posture holds 20 to 120 s; its pose is still for the whole hold, so a short one checks the same shift.
+  { act: record('contrapposto', 7) },
   { act: record('clasp-hands', 6, { variant: 0 }) },
   { act: record('clasp-hands', 6, { variant: 1 }) },
   { act: record('hair-touch', 2.6) },
@@ -169,6 +171,22 @@ describe('the act layer', () => {
       expect(acted.corrector, label).toEqual({ capHits: 0, guardScans: 0 })
     }
   }, 30_000)
+
+  it.each(fixtureRigs)('cocks $name\'s hip in a contrapposto past the weight shift alone, in proportion to her weight', (rig) => {
+    const { traits } = rig
+    expect(traits.legIk).toBe(true)
+    const act = record('contrapposto', 7, { side: 1 })
+    const held = run(traits, t => ({ ...quietInput(t), posture: { ...quietInput(t).posture, support: t < START ? 0 : 1 } }), START + 5)
+    const cocked = run(traits, playing(act), START + 5)
+    const tick = Math.round((START + 4) / BODY_TICK)
+    const delta = (channel: BodyChannelName) => cocked.channels[tick][BODY_CHANNELS.indexOf(channel)] - held.channels[tick][BODY_CHANNELS.indexOf(channel)]
+    const lateralGain = 0.38 * Math.abs(traits.feet.left.ankle.x - traits.feet.right.ankle.x) / (2 * traits.legLength)
+    // Her weight is on her right foot by then (support 0.95 or more), so each term is near its full size.
+    expect(-delta('pelvisX') / (0.25 * lateralGain)).toBeGreaterThan(0.95)
+    expect(-delta('pelvisX') / (0.25 * lateralGain)).toBeLessThan(1.001)
+    expect(-delta('hipsRoll') / DEG).toBeGreaterThan(1.9)
+    expect((delta('lowerRoll') + delta('midRoll') + delta('upperRoll')) / DEG).toBeGreaterThan(2.35)
+  })
 
   // 4e: an act's exit can start from any tick. Each arm behaviour is let go every 0.2 s, and every 0.05 s where a yawn
   // and a hair touch used to finish their reach and spring back.

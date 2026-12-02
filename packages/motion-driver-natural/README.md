@@ -332,8 +332,10 @@ const { seq, behaviour } = motion.idleState
   architecture 4f allows; so do the head and
   gaze kinds (`look-around`, `check-in`, `zone-out`, `nod-off`, `sway`), a
   recorded deviation from 4f's list.
-- A held posture (`clasp-hold`, the idle variance plan's 3.4) is a scripted
-  kind whose hold phase is drawn lognormal, 20 to 120 s (`POSTURE_HOLD`).
+- A held posture (the idle variance plan's 3.4) holds for a lognormal 20 to
+  120 s (`POSTURE_HOLD`): `clasp-hold` as a scripted kind's hold phase, and
+  `contrapposto`, the hip cocked over one leg, between a 1.5 s shift in and
+  out. Energy raises the contrapposto and tension lowers it.
   Beside what ends any act, the layer ends a posture, with one `ended` report,
   once she is settled in (`NaturalMotion.settle`, from the mind's `settle`
   intent), walks (`traveling`), or the user leaves, and refuses one ordered

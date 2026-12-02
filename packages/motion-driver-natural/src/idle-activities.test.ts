@@ -218,32 +218,40 @@ describe('idle activity layer', () => {
     expect(reports.at(-1)).toEqual({ kind: 'ended', seq: 1, act: 'clasp-hands', how: 'released' })
   })
 
-  it('holds a posture for 20 to 120 s, drawn from the order\'s seed', () => {
-    const holds = [1, 2, 3, 4, 5, 6].map((seed) => {
+  it.each([
+    ['clasp-hold', (record: { phases: readonly number[] }) => record.phases[1]],
+    ['contrapposto', (record: { start: number, end: number }) => record.end - record.start - 3],
+  ] as const)('holds a %s for 20 to 120 s, drawn from the order\'s seed', (kind, holdOf) => {
+    const hold = (seed: number) => {
       const { idle, run } = layer(7, { ...neutralDrive, body: true })
-      idle.order(act('clasp-hold', { seed }))
+      idle.order(act(kind, { seed }))
       run(0.1)
-      return idle.record!.phases[1]
-    })
+      return holdOf(idle.record!)
+    }
+    const holds = [1, 2, 3, 4, 5, 6].map(hold)
     for (const hold of holds)
       expect(hold).toBeGreaterThanOrEqual(20)
     for (const hold of holds)
       expect(hold).toBeLessThanOrEqual(120)
     expect(new Set(holds).size).toBe(holds.length)
-    const again = layer(7, { ...neutralDrive, body: true })
-    again.idle.order(act('clasp-hold', { seed: 1 }))
-    again.run(0.1)
-    expect(again.idle.record!.phases[1]).toBe(holds[0])
+    expect(hold(1)).toBe(holds[0])
   })
 
-  it.each(['settled', 'traveling', 'away'] as const)('ends a held posture once %s, with one ended report, and never starts it again', (flag) => {
+  it.each([
+    ['clasp-hold', 'settled'],
+    ['clasp-hold', 'traveling'],
+    ['clasp-hold', 'away'],
+    ['contrapposto', 'settled'],
+    ['contrapposto', 'traveling'],
+    ['contrapposto', 'away'],
+  ] as const)('ends a %s once %s, with one ended report, and never starts it again', (kind, flag) => {
     const { idle, run, now, reports } = layer(7, { ...neutralDrive, body: true })
-    idle.order(act('clasp-hold'))
+    idle.order(act(kind))
     run(5)
     const ended = () => reports.filter(report => report.kind === 'ended')
-    expect(idle.record).toMatchObject({ kind: 'clasp-hold', releasedAt: null })
+    expect(idle.record).toMatchObject({ kind, releasedAt: null })
     run(now() + 10, { ...idleInput, [flag]: true })
-    expect(ended()).toEqual([{ kind: 'ended', seq: 1, act: 'clasp-hold', how: 'released' }])
+    expect(ended()).toEqual([{ kind: 'ended', seq: 1, act: kind, how: 'released' }])
     run(now() + 130)
     expect(ended()).toHaveLength(1)
     expect(idle.record!.seq).toBe(1)

@@ -148,7 +148,7 @@ export interface BodyGazeGoal {
 }
 
 /** Natural's idle behaviours, which the act layer gives a whole-body form. */
-export type BodyIdleKind = 'stretch' | 'yawn' | 'look-around' | 'check-in' | 'peer' | 'zone-out' | 'nod-off' | 'sway' | 'sleep' | 'about-to-speak' | 'let-go' | 'sigh' | 'shoulder-roll' | 'shift-stance' | 'clasp-hands' | 'hair-touch' | 'heel-rock' | 'arm-swing' | 'hand-inspect' | BodyScriptedKind
+export type BodyIdleKind = 'stretch' | 'yawn' | 'look-around' | 'check-in' | 'peer' | 'zone-out' | 'nod-off' | 'sway' | 'sleep' | 'about-to-speak' | 'let-go' | 'sigh' | 'shoulder-roll' | 'shift-stance' | 'clasp-hands' | 'hair-touch' | 'heel-rock' | 'arm-swing' | 'hand-inspect' | 'contrapposto' | BodyScriptedKind
 
 /** The kinds the act layer plays from a phase table (`act-scripts.ts`) on Natural's timing record. */
 export type BodyScriptedKind = 'side-bend' | 'neck-stretch' | 'shake-out' | 'look-up' | 'outfit-look' | 'shoulder-look' | 'fly-follow' | 'head-shake' | 'wrist-glance' | BodySelfTouchKind | BodyHandsKind
