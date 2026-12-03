@@ -1,9 +1,10 @@
+import type { Pinia } from 'pinia'
 import type { SyncedPiniaRuntime } from 'pinia-plugin-synced'
 
 import type { ChatUnpromptedPayload, ChatUnpromptedResult } from '../../chat'
 
 import { createChatHooks } from '@proj-airi/core-agent'
-import { createPinia, setActivePinia } from 'pinia'
+import { createPinia, disposePinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 
@@ -132,10 +133,12 @@ function leadWithMind() {
 }
 
 describe('dispatchSparkNotifyPerformance', () => {
+  let pinia: Pinia
   let stopVoiceHost: () => void
 
   beforeEach(() => {
-    setActivePinia(createPinia())
+    pinia = createPinia()
+    setActivePinia(pinia)
     vi.stubGlobal('localStorage', new MemoryStorage())
     submittedTurnId = Promise.withResolvers<string>()
     submitUnprompted.mockReset().mockImplementation(async (payload) => {
@@ -149,6 +152,7 @@ describe('dispatchSparkNotifyPerformance', () => {
 
   afterEach(() => {
     endTenures()
+    disposePinia(pinia)
     stopVoiceHost()
     vi.unstubAllGlobals()
   })
