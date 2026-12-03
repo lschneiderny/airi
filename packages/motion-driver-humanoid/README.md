@@ -906,9 +906,9 @@ the generators, so the modulation reaches them one tick (8 ms) later. The
 layer's `tension` is not fed to a generator. A layer's `followerK` is 4c's K
 for the arm followers, read as an offset from its neutral `NEUTRAL_K` (0.40):
 the followers, and every layer that inverts them, take
-`clamp(mood tension + (followerK - 0.40), 0, 1)` (`PerformanceContext.tension`),
-so at the neutral K they read Natural's mood tension exactly. Only the
-clip-free rest (0.2) and doze (0.1) set it.
+`clamp(mood tension + (followerK - 0.40), 0, 1)` (`PerformanceContext.tension`,
+clamped inside `armResponse`), so at the neutral K they read Natural's mood
+tension exactly. Only the clip-free rest (0.2) and doze (0.1) set it.
 
 `createEmotionLayer()` (`src/performance/emotions.ts`) is the additive emotion
 posture layer of architecture 4c. Each emotion

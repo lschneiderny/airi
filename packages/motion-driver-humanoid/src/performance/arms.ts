@@ -117,8 +117,12 @@ function startOffset(j: number): number {
   return j < 9 ? 0.09 : 0.13
 }
 
-/** Follower frequency (Hz) and damping of arm channel `j` at activation `used` and tension `tension` (3a). */
-export function armResponse(j: number, used: number, tension: number): readonly [number, number] {
+/**
+ * Follower frequency (Hz) and damping of arm channel `j` at activation `used` and tension `tension` (3a), clamped to
+ * [0, 1] here so every follower and every inverse of one reads the same response.
+ */
+export function armResponse(j: number, used: number, rawTension: number): readonly [number, number] {
+  const tension = Math.max(0, Math.min(1, rawTension))
   const f0 = j < 9 ? relaxed[j] : 2.5
   const f1 = j < 9 ? active[j] : 4
   const z0 = j < 9 ? damping[j] : 0.6
@@ -129,10 +133,10 @@ export function armResponse(j: number, used: number, tension: number): readonly 
 
 /**
  * Steady ramp lag `zeta / (pi f)` of arm channel `j`'s follower, seconds (3a with r = 0), at activation `used` and mood
- * tension `tension` in [0, 1]. `j` indexes a side's arm block from `ClavElev`.
+ * tension `tension`. `j` indexes a side's arm block from `ClavElev`.
  */
 function armRampLag(j: number, used: number, tension: number): number {
-  const [f, zeta] = armResponse(j, used, Math.max(0, Math.min(1, tension)))
+  const [f, zeta] = armResponse(j, used, tension)
   return Math.max(0.3, zeta) / (Math.PI * f)
 }
 
