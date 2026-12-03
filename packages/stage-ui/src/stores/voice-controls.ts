@@ -15,7 +15,7 @@ const DISCONNECTED: VoiceHostSnapshot = { connected: false, drafts: [] }
  * Windows render host snapshots and send named commands. They do not acquire audio resources.
  *
  * A host whose window crashes sends no disconnected snapshot; the voice room (`useVoiceRoomStore`) sees its lock end, and
- * these controls then drop its snapshot and abort the commands it would never answer.
+ * these controls then drop its snapshot and its voice messages, and abort the commands it would never answer.
  */
 export const useVoiceControlsStore = defineStore('voice-controls', () => {
   const room = useVoiceRoomStore()
@@ -45,10 +45,13 @@ export const useVoiceControlsStore = defineStore('voice-controls', () => {
   })
   // The room also reports a disconnected snapshot here, before this store's own listener stores that snapshot.
   // Synchronous, so a command sent right after a crash already sees the host as gone.
+  // The host's messages go with it: a recording it captured must not keep showing as capturing. A host that connects
+  // again publishes the messages it still holds.
   watch(() => room.hostConnected, (connected) => {
     if (connected)
       return
     snapshot.value = DISCONNECTED
+    messages.value = []
     connection.abort('Voice host detached')
   }, { flush: 'sync' })
   context.emit(voiceRequestSnapshot, undefined)

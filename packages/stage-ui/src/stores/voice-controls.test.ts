@@ -2,7 +2,7 @@ import { defineInvokeHandler } from '@moeru/eventa'
 import { createPinia, disposePinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { getSpeechBusContext, voiceInputCommand, voiceSnapshotChanged } from '../services/speech/bus'
+import { getSpeechBusContext, voiceInputCommand, voiceMessagesChanged, voiceSnapshotChanged } from '../services/speech/bus'
 import { useVoiceControlsStore } from './voice-controls'
 
 const cleanups: (() => void)[] = []
@@ -60,6 +60,19 @@ describe('voice controls', () => {
     await bus.emit(voiceSnapshotChanged, snapshot)
     expect(controls.snapshot.connected).toBe(false)
     await expect(controls.command({ type: 'end', requestId: 'mic' })).rejects.toThrow('Voice host is unavailable')
+  })
+
+  it('drops the voice messages of a host that ends without reporting, so a recording no longer shows as capturing', async () => {
+    const bus = getSpeechBusContext()
+    const host = await holdHostLock()
+    const controls = createControls()
+    bus.emit(voiceSnapshotChanged, { connected: true, hostId: 'host-1', lock: host.lock, drafts: [] })
+    await bus.emit(voiceMessagesChanged, [{ id: 'recording', sessionId: 'session-1', phase: 'capturing' }])
+    expect(controls.messages.map(message => message.phase)).toEqual(['capturing'])
+
+    await host.crash()
+
+    expect(controls.messages).toEqual([])
   })
 
   it('fails the pending command when a new host connection reports before the previous one ends', async () => {
