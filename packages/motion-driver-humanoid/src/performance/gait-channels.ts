@@ -2,7 +2,7 @@ import type { LocomotionFrame } from '../locomotion'
 import type { BodySide } from './channels'
 
 import { GAIT_STYLE_BOUNDS } from '../locomotion/style'
-import { channelIndex, SIDES } from './channels'
+import { channelIndex, NECK_HEAD_SPLIT, SIDES } from './channels'
 import { blendHand, writeHandShape } from './hand-shapes'
 
 const trunk = {
@@ -49,9 +49,9 @@ export function writeGaitChannels(frame: LocomotionFrame, legLength: number, out
   out[trunk.lowerYaw] = body.twist.lower
   out[trunk.midYaw] = body.twist.mid
   out[trunk.upperYaw] = body.twist.upper
-  // The head counter is split between neck and head as the performer splits its own stabilising counter (steadyHead).
-  out[trunk.neckYaw] = 0.35 * body.twist.head
-  out[trunk.headYaw] = 0.65 * body.twist.head
+  // The head counter is split between neck and head as the performer splits its own head rotations.
+  out[trunk.neckYaw] = NECK_HEAD_SPLIT.neck * body.twist.head
+  out[trunk.headYaw] = NECK_HEAD_SPLIT.head * body.twist.head
   out[trunk.upperPitch] = body.chestPitch
   out[trunk.neckPitch] = body.neckPitch
   out[trunk.upperRoll] = body.chestCounterRoll
