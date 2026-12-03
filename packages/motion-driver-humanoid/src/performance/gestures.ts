@@ -423,9 +423,7 @@ class GesturePerformer {
     this.arms.reset()
     for (const side of SIDES) {
       this.accents[side].length = 0
-      // TODO: a reset leaves the stroke watch, so a stroke watched before it can still be reported after it. Clearing it
-      // here changes the report, so it is a change of its own.
-      Object.assign(this.speechArms[side], { waited: 0, floatSign: 1, beatPath: -1, pending: null })
+      Object.assign(this.speechArms[side], { waited: 0, floatSign: 1, beatPath: -1, watch: null, pending: null })
     }
   }
 
