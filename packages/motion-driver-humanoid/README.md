@@ -1305,7 +1305,11 @@ trunk sways, so the gesture layer's path from that arm starts clear. A proxy
 whose scale reaches 0 is left out, since the arm's own sampling radius round
 its centre would still repel the arm. The MMD adapter scales its own copies of
 the bodies by the same factors, which it reads from the performer
-(`colliderFit`), and leaves out the same ones. The fit belongs to the rig's
+(`colliderFit`), and leaves out the same ones. The fit is keyed by each
+`traits.colliders` entry itself, not by its place in the list, so a host looks
+up each copy's scale by the collider it made the copy with, and the order of the
+colliders cannot hand one collider's fit to another. Each collider is fitted
+alone, so a collider object listed twice has one scale and one key. The fit belongs to the rig's
 reach (`BodyReach`), which `bodyReach` makes once per rig and rest pose: the
 corrector starts from its fitted body (`FittedBody`), and each layer that
 solves arm keys solves them on its own fork of it (`PerformanceContext.reach`,

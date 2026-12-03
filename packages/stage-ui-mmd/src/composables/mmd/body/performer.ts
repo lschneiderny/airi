@@ -1,5 +1,5 @@
 import type { TurnStep } from '@proj-airi/motion-driver-humanoid/look-at'
-import type { BodyActFeedback, BodyActId, BodyCapabilities, BodyCueKind, BodyEmotion, BodyFootStep, BodyGestureForm, BodyGestureHand, BodyPerformanceFrame, BodyPerformanceInput, BodyReactionKind, BodyRest, BodyRigTraits, BodySide, PerformanceLayer } from '@proj-airi/motion-driver-humanoid/performance'
+import type { BodyActFeedback, BodyActId, BodyCapabilities, BodyCollider, BodyCueKind, BodyEmotion, BodyFootStep, BodyGestureForm, BodyGestureHand, BodyPerformanceFrame, BodyPerformanceInput, BodyReactionKind, BodyRest, BodyRigTraits, BodySide, PerformanceLayer } from '@proj-airi/motion-driver-humanoid/performance'
 import type { HumanoidFingerBoneName } from '@proj-airi/motion-driver-humanoid/types'
 import type { Bone } from 'three'
 
@@ -702,8 +702,8 @@ export class MMDBodyPerformer {
     return this.core.restChannels()
   }
 
-  /** The scale the core's corrector fitted each of `traits.colliders` to, in its order; 0 for one it leaves out. */
-  colliderFit(): readonly number[] {
+  /** The scale the core's corrector fitted each of `traits.colliders` to, keyed by that collider; 0 for one it leaves out. */
+  colliderFit(): ReadonlyMap<BodyCollider, number> {
     return this.core.colliderFit()
   }
 

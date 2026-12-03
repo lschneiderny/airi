@@ -128,7 +128,7 @@ describe('mmd arm measurement and rest clearance', () => {
 
     // The gate measures each volume at the corrector's fit to that rest: the seed draws the left hang a little inside
     // the solved one, so the volume it leans on gives way by a few percent, and every other volume keeps its size.
-    const whole = body.bodyModel?.colliders ?? []
+    const whole = body.bodyModel?.volumes.map(volume => volume.collider) ?? []
     expect(body.armVolumes).toHaveLength(whole.length)
     const scales = body.armVolumes.map((volume, index) => volume.size[0] / whole[index].size[0])
     expect(scales.filter(scale => scale !== 1)).toHaveLength(1)
@@ -142,7 +142,7 @@ describe('mmd arm measurement and rest clearance', () => {
     const collar = { name: 'collar', bone: '首', position: [0.9, 15.4, 0] as [number, number, number], radius: 1.5, collisionMask: 65535 }
     const fixture = bodyFixture(0, Math.PI, { arms: true, bodies: true, skin: true, extraBodies: [skull, collar] })
     const { body } = fixture
-    const volumes = body.bodyModel?.colliders ?? []
+    const volumes = body.bodyModel?.volumes.map(volume => volume.collider) ?? []
     expect(volumes.length).toBeGreaterThan(4)
     expect(body.bodyModel?.model.volumes.some(volume => volume.bone === 'head' || volume.bone === 'neck')).toBe(false)
     // The performer's colliders: the model's volumes, then the two authored bodies on their canonical bones.
