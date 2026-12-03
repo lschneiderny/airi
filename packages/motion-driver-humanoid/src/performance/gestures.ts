@@ -628,9 +628,8 @@ class GesturePerformer {
   /**
    * At the end of a phrase in continuous speech: a calm speaker may lower the hands (`retractShare`); otherwise the
    * next phrase takes its hands (`nextHands`) to a new place with a new theme. A hand that goes on prepares again from
-   * where it is, a joining hand from its rest, a hand that leaves retracts; the unit goes on without a new marker. A
-   * phrase that hands the thought over to the other hand alone waits for the next stroking onset while that hand
-   * leans (`RISE`).
+   * where it is and a hand that leaves retracts; the unit goes on without a new marker. A phrase that brings in a hand
+   * from rest waits for the next stroking onset while that hand leans (`RISE`).
    */
   private nextPhrase(context: PerformanceContext, now: number): void {
     const unit = this.unit
@@ -663,7 +662,7 @@ class GesturePerformer {
 
   /**
    * Starts `phrase` in the unit: a hand that goes on prepares again from where it is to the new place, a joining hand
-   * prepares from its rest or rises from its lean, and a hand the phrase leaves out retracts.
+   * rises from its lean, and a hand the phrase leaves out retracts. `joining` holds only leaning hands outside the unit.
    */
   private beginPhrase(context: PerformanceContext, now: number, phrase: GesturePhrase, joining: readonly BodySide[]): void {
     const unit = this.unit
@@ -690,11 +689,9 @@ class GesturePerformer {
         // take it, so the stream's draw is kept for the hands that open a unit.
         track.goOn(now, seconds, placed)
       }
-      else if (track.leaning) {
-        track.rise(now, LEAN.share, this.correct())
-      }
       else {
-        track.prepare(now, (0.25 + 0.35 * this.arms.travel(side, track.home, track.ready)) / tempo, true)
+        // A joining hand leaned in when the phrase was drawn (`nextPhrase`), and rises from its lean.
+        track.rise(now, LEAN.share, this.correct())
       }
     }
     unit.sides = sides
