@@ -48,6 +48,17 @@ The planner also reports an entry that disappeared before its timing event.
 Expression reports have `kind: 'entry'` and no stimulus cause; they never feed
 back into a mind policy or change the existing ownership rules.
 
+The conductor keeps stimulus routing and `perform`. Two modules beside it hold the
+rest. `StageDecider` (`composables/performance/stage-decider.ts`) runs the decider
+for one stage: its state and seed, the effective context under the card profile,
+the timing events it derives from playback, its deadline and pause timers, and
+affect recordings. It needs no character mind, so its tests feed it decided
+episodes directly. The conductor reads each face intent from the mind, hands the
+decider the signal, and applies the slots. `useStageTools`
+(`composables/performance/stage-tools.ts`) registers the expression, body, and
+action tools for the exposed set and the offered ports, and builds the expression
+tool port over the conductor.
+
 ## Character mapping weight editor
 
 `services/airi-card-editor` reads and writes card-owned performance weights.
@@ -56,7 +67,7 @@ model matches the stage's replicated catalog. `setAiriCardMappingWeight` copies 
 profile and removes identity overrides without changing other models or imported
 profile fields. The card save path persists
 `extensions.airi.modules.performance.mappingWeights[displayModelId][entryId]`.
-The conductor applies these multipliers through `applyMappingWeights`; zero
+The stage's decider (`StageDecider`) applies these multipliers through `applyMappingWeights`; zero
 disables automatic mapping while keeping manual expression access.
 
 `useStageExpressionCatalogStore` (`stage-expression-catalog`) mirrors a
