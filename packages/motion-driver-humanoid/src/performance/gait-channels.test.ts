@@ -1,8 +1,12 @@
-import { GAIT_STYLE_BOUNDS } from '@proj-airi/motion-driver-humanoid/locomotion'
-import { BODY_CHANNELS, channelIndex, DEFAULT_ARM_REST_POSE, HAND_SHAPES } from '@proj-airi/motion-driver-humanoid/performance'
 import { describe, expect, it } from 'vitest'
 
-import { writeWalkHand } from './locomotion'
+import { createLocomotion } from '../locomotion'
+import { GAIT_STYLE_BOUNDS } from '../locomotion/style'
+import { WALK_URGENCY } from '../types'
+import { DEFAULT_ARM_REST_POSE } from './arms'
+import { BODY_CHANNELS, channelIndex } from './channels'
+import { writeGaitChannels, writeWalkHand } from './gait-channels'
+import { HAND_SHAPES } from './hand-shapes'
 
 const DEG = Math.PI / 180
 
@@ -11,6 +15,23 @@ function walkHand(handCurl: number) {
   writeWalkHand(handCurl, 'right', out)
   return out
 }
+
+describe('writeGaitChannels', () => {
+  it('carries a pelvis shift toward her right onto the channel\'s -X, in leg lengths', () => {
+    const legLength = 10
+    const gait = createLocomotion({
+      traits: { legLength, footBaselineY: 0, hipToAnkleY: 10, bindAnkles: { left: { x: 1, y: 0, z: 0 }, right: { x: -1, y: 0, z: 0 } } },
+      seed: 7,
+    })
+    const anchor = (x: number) => ({ position: { x, y: 0, z: 0 }, yaw: 0 })
+    const idle = gait.step({ now: 0, goalX: null, urgency: WALK_URGENCY, arriveFacing: 0, enabled: false, idleSupport: 0, plantedFeet: { left: anchor(1), right: anchor(-1) } }, 0)
+    const out = new Float64Array(BODY_CHANNELS.length).fill(1)
+    writeGaitChannels({ ...idle, body: { ...idle.body, pelvisLateral: 0.5 } }, legLength, out)
+    expect(out[channelIndex('pelvisX')]).toBeCloseTo(-0.05, 12)
+    // The gait drives no hip pitch; a channel it does not drive is cleared, not left from the last tick.
+    expect(out[channelIndex('hipsPitch')]).toBe(0)
+  })
+})
 
 describe('writeWalkHand', () => {
   it('leaves the rest hand at a hand curl of 1', () => {

@@ -377,7 +377,7 @@ shares. The adapter has six parts:
 
 - `MMDBodyClock` (`body/clock.ts`): one 120 Hz clock. For each tick the
   `locomotion` stage steps the gait, then the performer with that tick's gait
-  frame (`writeGaitChannels` maps it onto `BODY_CHANNELS`). Display-rate inputs
+  frame (the humanoid package's `writeGaitChannels` maps it onto `BODY_CHANNELS`). Display-rate inputs
   are blended linearly across the ticks of a frame, and the stages show the two
   latest ticks blended by the leftover fraction, so a seed moves the same at
   any frame rate.
@@ -502,7 +502,7 @@ its outer joints, lies across the outside of the index and middle fingers. A
 side without a hand bone or two knuckles keeps the uncalibrated write: curls
 about the model Z axis on top of the bind pose and the thumb about `thumbAxis`,
 with spread and opposition unwritten. The gait's arm swing arrives in
-the performer's channels, and so does the walk's hand: `writeWalkHand` turns
+the performer's channels, and so does the walk's hand: the humanoid package's `writeWalkHand` turns
 the gait's hand closure into a blend of the rest hand toward the `open` shape
 or the `fist`. A clip owns the arm and finger bones
 it keys: `registerClip` builds a `ClipBoneMask` once and `body.ownership()`

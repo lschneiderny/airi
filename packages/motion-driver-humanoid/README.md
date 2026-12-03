@@ -320,8 +320,8 @@ for off-centre stances. A leash shortens root travel if a planted ankle would en
 (`GAIT_REACH_SHARE`) from its hip;
 `leashClamps` counts those ticks and stays zero in normal driving. `frame.body` holds
 `GaitBodyChannels` (pelvis translation with positive `pelvisLateral` toward the
-character's right, and torso rotations in radians); the adapter maps them into the
-performer's `gait.channels`, which blends them by `frame.weight`. While `frame.weight > 0`, the gait owns the foot
+character's right, and torso rotations in radians); `writeGaitChannels` from `./performance` maps a whole frame,
+arm swing and hand included, into the performer's `gait.channels`, which blends them by `frame.weight`. While `frame.weight > 0`, the gait owns the foot
 targets: seed it with the contact planner's planted anchors (converted to world),
 and hand `frame.feet` back through `setAnchors` when it returns to idle. Pass
 `frame.root.yaw` to the turn planner as `facingYaw` with `allowTurn: false` while moving.
@@ -367,7 +367,7 @@ stride at a given speed, bounce, foot lift, roll, pelvis twist and list, step wi
 swing, elbow carry (eased so the forearm never rises past 85 degrees from hanging at the front of a wide swing), arm
 hang, trunk lean, head carriage (`frame.body.neckPitch`), the wrist's carriage beyond the rest's
 10 degrees of extension (`armSwing[side].wristFlex`, palmar positive) and the hand's closure (`frame.handCurl`: 1 the
-rest hand; the MMD adapter's `writeWalkHand` blends it into the `open` shape toward the low end of
+rest hand; `writeWalkHand` in `./performance` blends it into the `open` shape toward the low end of
 `GAIT_STYLE_BOUNDS.handCurl` and into the `fist` toward the high end, as offsets from `DEFAULT_ARM_REST_POSE`), the push
 off the trailing foot (`push`: above 1 a deeper toe-off and a quicker swing start, below 1 a slow swing start, never less
 toe-off than the gait's), the knee's give after each strike (`load`, up to a bounce of 2's loading dip) and the chest's
@@ -1009,7 +1009,7 @@ let go slowly after the hand leaves; the far shoulder's drop saturates a degree
 below the rest pose, at the clavicle's limit. Arm terms yield to an arm a gesture
 layer moves; owned groups receive none. Drag is not realised yet.
 
-`gait.channels` is already mapped to this table: pelvis, hips and feet override
+`gait.channels` is already mapped to this table (`writeGaitChannels`): pelvis, hips and feet override
 by gait weight, and torso/arm terms add. `armLift` is a host's per-side override
 of the hang, in radians added to the rig's rest abduction, and 0 otherwise. No gait or clip contract changes here.
 Missing leg IK zeroes pelvis/foot channels and reduces weight rotations.
