@@ -94,6 +94,21 @@ describe('motion3dStage', () => {
     expect(impulse).toHaveBeenCalledOnce()
   })
 
+  it('starts Natural from the mind\'s mood and holds the emotion the mind decides, as the app\'s MMD scene does', () => {
+    let seconds = 0
+    const natural = new MMDNaturalAdapter('qa-1')
+    const setMood = vi.spyOn(natural, 'setMood')
+    const stage = new Motion3dStage({ seed: 1, music: false, natural, clock: () => seconds })
+    expect(setMood).toHaveBeenCalledOnce()
+    const cues = new Motion3dCueDriver(stage, 2, () => {})
+    const advance = vi.spyOn(natural, 'advance')
+    seconds = 10
+    cues.apply({ at: 10, kind: 'emotion', emotion: 'happy', band: 'clear' }, seconds)
+    const input = { performance: cues.performance, energy: 0.5, pep: 0, voice: cues.voice, cursor: null, chat: null, placement: null, emotionStrengths: {}, traveling: false }
+    stage.performer.advanceNatural(1 / 60, input, 10.5)
+    expect(advance.mock.lastCall?.[1].heldEmotion).toMatchObject({ emotion: 'happy' })
+  })
+
   it('answers gesture and chat-unfold cues through the mind', () => {
     const { natural, stage, cues, at } = run()
     const gesture = vi.spyOn(natural.natural, 'gesture')

@@ -36,9 +36,10 @@ export interface Motion3dStageOptions {
  * stage declares its capabilities to the mind and seeds it; a scenario with `music` then tells the mind music plays
  * before the first frame, a stimulus that draws nothing.
  *
- * The scene differs from the app's MMD scene only where the run has no such part: no expression files, hold, speech,
- * or mood seed (a run starts at rest), and no refractory (the run requests no clip or tool, so the mind arms none).
- * The idle wake waits on the motion clock: call `wakeDue` before each frame.
+ * The scene differs from the app's MMD scene only where the run has no such part: no expression files, no clips the
+ * mind can ask for, and no speech turns (a voice cue drives Natural's voice input, not the conductor's speech events).
+ * It holds the emotion the mind decides, starts from the mind's mood, and stamps its refractories. The idle wake waits
+ * on the motion clock: call `wakeDue` before each frame.
  */
 export class Motion3dStage implements Motion3dCueStage {
   readonly mind: CharacterMind
@@ -62,15 +63,17 @@ export class Motion3dStage implements Motion3dCueStage {
     })
     const scene: StagePerformanceScene = {
       setEmotion: episode => performer.setEmotion(episode),
+      // The run has no expression files, so the decider's slot picks show nothing.
       applySlots: () => {},
-      // The runner applies no hold: Natural's input names none.
-      applyHolds: () => {},
-      onSpeech: () => {},
-      setMuted: () => {},
+      applyHolds: (commands, now) => performer.applyHolds(commands, now),
+      onSpeech: (event, turnId, now) => performer.onSpeech(event, turnId, now),
+      setMuted: muted => performer.setMuted(muted),
+      seedMood: level => performer.seedMood(level),
       // As the MMD scene performs it, with the pet hand of the cue in place of the classifier's.
       reactToTouch: intent => performer.reactToTouch(intent),
       attend: intent => performer.attend(intent),
       setAway: away => performer.setAway(away),
+      setRefractory: remaining => performer.setRefractory(remaining),
       setSettled: settled => performer.setSettled(settled),
       natural: () => performer.natural?.natural,
     }
