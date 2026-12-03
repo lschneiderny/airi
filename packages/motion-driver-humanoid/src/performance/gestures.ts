@@ -1,6 +1,6 @@
 import type { ArmKey } from './arm-key'
 import type { BodySide } from './channels'
-import type { BodyGesturePhase, BodyGestureReport, BodyPerformanceInput, BodyRigTraits } from './contracts'
+import type { BodyGestureHand, BodyGesturePhase, BodyGestureReport, BodyPerformanceInput, BodyRigTraits } from './contracts'
 import type { ArmTrack } from './gesture-arms'
 import type { ReadyOffset, SpeechGestureForm } from './gesture-forms'
 import type { GesturePhrase } from './phrases'
@@ -49,13 +49,6 @@ const TIMING = {
   /** Non-dominant hand of a two-hand stroke (4a). */
   lagRange: [0.04, 0.07],
 } as const
-
-/**
- * Seconds over which a prepared arm's wrist-placing joints move from their cascade links to the fed target. The elbow's
- * link still lags a preparation's end by 1.3 to 1.9 degrees and by 0.24 to 0.35 degrees 50 ms later (30 to 90 degrees
- * over 0.35 to 0.5 s at tension 0); a 0.1 s ease takes up that remainder without a step.
- */
-const FED_RAMP = 0.1
 
 /**
  * The default emphasis form's shares (plan 3.1, lead's ruling that energy scales size and selects among forms): palm-up
@@ -222,6 +215,50 @@ interface StrokeAccent {
   readonly lift: number
 }
 
+/**
+ * The stroke being watched on the arm's actual output: its wrist speed peak and last sample, so the report marks the
+ * apex the motion shows (plan 2.1: timing comes from kinematics). `after` is 0.75 of the stroke's planned time: a
+ * minimum-jerk stroke's speed first falls to half its peak at 0.77, so its landing cannot come earlier, while a stroke
+ * that starts with the arm still moving (a recovery's second submovement under way) dips before it.
+ */
+interface StrokeWatch {
+  readonly form: SpeechGestureForm
+  readonly hand: BodyGestureHand
+  peak: number
+  speed: number
+  wrist: readonly [number, number, number] | null
+  readonly until: number
+  readonly after: number
+}
+
+/** A two-hand stroke's second hand, still to come: when it starts, and the lead's form, size, hold and recovery correction. */
+interface PendingStroke {
+  readonly at: number
+  readonly form: SpeechGestureForm
+  readonly size: number
+  readonly hold: number
+  readonly corrected: boolean
+}
+
+/** The speech unit's own record of one arm, beside the arm's phases (`ArmTrack`). */
+interface SpeechArm {
+  /** Seconds of speech the arm has waited at its ready key with no stroke leaving; too long, and it lets go (`RISE`). */
+  waited: number
+  /** The direction of the next elbow float, up (1) or down (-1); it alternates. */
+  floatSign: number
+  /** The `BEAT_PATHS` entry the arm's last beat took; -1 before its first, which takes the form's own path. */
+  beatPath: number
+  watch: StrokeWatch | null
+  pending: PendingStroke | null
+}
+
+/** A started stroke: the form performed, its post-stroke hold, seconds, and whether its recovery is corrected. */
+interface Struck {
+  readonly form: SpeechGestureForm
+  readonly hold: number
+  readonly corrected: boolean
+}
+
 const pose = (): ArmPose => new Float64Array(26)
 const relaxedHand = pose()
 writeHandShape('relaxed', relaxedHand)
@@ -304,6 +341,11 @@ class GesturePerformer {
   readonly arms = new GestureArms()
   /** Each arm's live strokes' torso pulse and head beat (`participate`). */
   private readonly accents: Record<BodySide, StrokeAccent[]> = { left: [], right: [] }
+  private readonly speechArms: Record<BodySide, SpeechArm> = {
+    left: { waited: 0, floatSign: 1, beatPath: -1, watch: null, pending: null },
+    right: { waited: 0, floatSign: 1, beatPath: -1, watch: null, pending: null },
+  }
+
   readonly report: Mutable<BodyGestureReport> = { unitSeq: 0, strokeSeq: 0, form: null, hand: null, phase: 'rest', plannedHit: null }
   /** The body's hold for the current phrase, and the additive output of the gesture body layer. */
   readonly body = new PhrasePose()
@@ -340,9 +382,8 @@ class GesturePerformer {
   private handover: { readonly phrase: GesturePhrase, readonly joining: readonly BodySide[] } | null = null
   private readonly majors: number[] = []
   private readonly formTimes = new Map<SpeechGestureForm, number>()
-  /** The arm followers' tension this tick (`PerformanceContext.tension`), which every segment's feedforward inverts. */
-  private tension = 0
   private readonly scratch = pose()
+  private readonly strokeTo = pose()
 
   constructor(private readonly seed: number) {
     this.random = createRandomStream(deriveSeed(seed, 140))
@@ -380,8 +421,12 @@ class GesturePerformer {
     this.formTimes.clear()
     Object.assign(this.report, { unitSeq: 0, strokeSeq: 0, form: null, hand: null, phase: 'rest', plannedHit: null })
     this.arms.reset()
-    for (const side of SIDES)
+    for (const side of SIDES) {
       this.accents[side].length = 0
+      // TODO: a reset leaves the stroke watch, so a stroke watched before it can still be reported after it. Clearing it
+      // here changes the report, so it is a change of its own.
+      Object.assign(this.speechArms[side], { waited: 0, floatSign: 1, beatPath: -1, pending: null })
+    }
   }
 
   update(context: PerformanceContext): void {
@@ -392,7 +437,6 @@ class GesturePerformer {
     const { input } = context
     const now = context.time
     const voice = input.voice
-    this.tension = context.tension
     const onset = voice.onsetSeq !== this.lastOnset
     const major = onset && voice.emphasis !== null && voice.emphasis.seq !== this.lastEmphasis
     this.lastOnset = voice.onsetSeq
@@ -405,15 +449,18 @@ class GesturePerformer {
     this.quiet = voice.slow < VOICE.quiet ? this.quiet + BODY_TICK : 0
 
     for (const side of SIDES) {
-      if (this.arms.yieldOwned(side, context, now))
+      if (this.arms.yieldOwned(side, context, now)) {
+        this.speechArms[side].pending = null
         this.yieldUnit(side, context, now)
+      }
     }
     this.arms.holdForm(context, now)
 
     // A pause leaves the wait alone: the quiet rule decides whether hands hold through it.
     for (const side of SIDES) {
-      const track = this.arms.tracks[side]
-      track.waited = track.state !== 'ready' && track.state !== 'lean' ? 0 : track.waited + (this.quiet === 0 ? BODY_TICK : 0)
+      const phase = this.arms.tracks[side].phase
+      const arm = this.speechArms[side]
+      arm.waited = phase !== 'ready' && phase !== 'lean' ? 0 : arm.waited + (this.quiet === 0 ? BODY_TICK : 0)
     }
     const unit = this.unit
     if (this.deferred && (!unit.active || unit.retracting || now - this.deferred.at > RISE.defer))
@@ -433,14 +480,14 @@ class GesturePerformer {
       const holding = unit.drive >= TIMING.holdDrive
       // A hand rising into a stroke it owes strokes first (`RISE`); only a performer that may not gesture drops it.
       const owed = this.deferred !== null && this.performable(input)
-      const waited = unit.sides.filter(side => this.arms.tracks[side].waited >= RISE.settle)
+      const waited = unit.sides.filter(side => this.speechArms[side].waited >= RISE.settle)
       if (!owed && (ended || this.quiet >= TIMING.quiet + (holding ? TIMING.quietHold * unit.drive : 0) || capped || waited.length === unit.sides.length || !this.performable(input)))
         this.retract(context, now, ended || !voice.speaking)
       // One hand of two waits while the other strokes alone: it lets go, and the unit goes on with the hand that speaks.
       else if (waited.length)
         this.letGo(context, now, waited)
       // Walking keeps its one endless beat phrase.
-      else if (holding && this.quiet >= TIMING.quiet && this.phrase && Number.isFinite(this.phrase.length) && this.phraseStrokes > 0 && !this.handover && unit.sides.every(side => this.arms.tracks[side].state === 'ready'))
+      else if (holding && this.quiet >= TIMING.quiet && this.phrase && Number.isFinite(this.phrase.length) && this.phraseStrokes > 0 && !this.handover && unit.sides.every(side => this.arms.tracks[side].phase === 'ready'))
         this.nextPhrase(context, now)
     }
     // A unit opened on this tick's onset owes that onset its stroke (`startUnit`).
@@ -453,7 +500,7 @@ class GesturePerformer {
 
     for (const side of SIDES)
       this.step(this.arms.tracks[side], context, now)
-    if (unit.active && unit.sides.every(side => !this.arms.tracks[side].active || this.arms.tracks[side].state === 'form')) {
+    if (unit.active && unit.sides.every(side => !this.arms.tracks[side].active || this.arms.tracks[side].phase === 'form')) {
       unit.active = false
       // Hands that only leaned have not gestured: the next stroking onset may raise them at once.
       if (unit.leaning)
@@ -483,7 +530,7 @@ class GesturePerformer {
       unit.twoHand = false
       // That hand takes the thought on: its wait at the ready key starts again (`RISE`).
       for (const other of unit.sides)
-        this.arms.tracks[other].waited = 0
+        this.speechArms[other].waited = 0
     }
     // A clip taking the unit's last hand ends the unit: a hand leaning in to take the thought over goes home, and the
     // body lets its phrase hold go.
@@ -516,7 +563,7 @@ class GesturePerformer {
     let started: BodySide[] = []
     for (const sides of choices) {
       started = sides.filter((side) => {
-        this.arms.captureHome(this.arms.tracks[side], context)
+        this.arms.tracks[side].takeHome(context.previous.channels)
         return this.placeAt(this.arms.tracks[side], drive, phrase, sides.length === 2, null)
       })
       if (started.length)
@@ -526,14 +573,11 @@ class GesturePerformer {
       return
     for (const side of started) {
       const track = this.arms.tracks[side]
-      this.arms.begin(track, now)
-      if (lean) {
-        this.lean(track, now, gestureTempo(drive))
-        continue
-      }
-      track.prepSeconds = track.transit(track.ready, now, (0.25 + 0.35 * this.arms.travel(side, track.home, track.ready)) / gestureTempo(drive), this.tension, this.correct())
-      track.state = 'preparation'
-      track.phaseEnd = now + track.prepSeconds
+      const seconds = (0.25 + 0.35 * this.arms.travel(side, track.home, track.ready)) / gestureTempo(drive)
+      if (lean)
+        track.lean(now, LEAN.share, seconds)
+      else
+        track.prepare(now, seconds, this.correct())
     }
     this.unit = { active: true, sides: started, twoHand: started.length === 2, drive, start: now, strokes: 0, retracting: false, bySpeech: false, leaning: lean }
     this.handover = null
@@ -551,28 +595,6 @@ class GesturePerformer {
       this.aimBody(context, now, Math.max(...started.map(side => this.arms.tracks[side].prepSeconds)))
     if (onset)
       this.stroke(context, now, major)
-  }
-
-  /** Starts `track`'s preparation to its lean (`LEAN`) from rest, over the time its whole preparation would take. */
-  private lean(track: ArmTrack, now: number, tempo: number): void {
-    const lean = this.scratch
-    for (let j = 0; j < 26; j++)
-      lean[j] = track.home[j] + LEAN.share * (track.ready[j] - track.home[j])
-    const seconds = (0.25 + 0.35 * this.arms.travel(track.side, track.home, track.ready)) / tempo
-    track.phaseEnd = now + track.move(lean, now, seconds, this.tension)
-    track.prepSeconds = seconds
-    track.state = 'preparation'
-    track.leaning = true
-  }
-
-  /**
-   * Takes a leaning arm the rest of the way to its ready key at its whole preparation's pace, in the share of that
-   * preparation's time the lean left. Its `prepSeconds` stay the whole way's, which its retraction scales.
-   */
-  private rise(track: ArmTrack, now: number): void {
-    track.leaning = false
-    track.phaseEnd = now + track.transit(track.ready, now, (1 - LEAN.share) * track.prepSeconds, this.tension, this.correct())
-    track.state = 'preparation'
   }
 
   /**
@@ -598,7 +620,7 @@ class GesturePerformer {
     unit.leaning = false
     for (const side of unit.sides) {
       if (this.arms.tracks[side].leaning)
-        this.rise(this.arms.tracks[side], now)
+        this.arms.tracks[side].rise(now, LEAN.share, this.correct())
     }
     this.aimBody(context, now, Math.max(...unit.sides.map(side => this.arms.tracks[side].phaseEnd - now)))
   }
@@ -625,7 +647,7 @@ class GesturePerformer {
     // stroke; where none solves, the hands that gestured go on.
     const joining = drawn.filter(side => !unit.sides.includes(side)).filter((side) => {
       const track = this.arms.tracks[side]
-      this.arms.captureHome(track, context)
+      track.takeHome(context.previous.channels)
       return this.placeAt(track, unit.drive, phrase, drawn.length === 2, null, null)
     })
     if (!joining.length) {
@@ -633,8 +655,8 @@ class GesturePerformer {
       return
     }
     for (const side of joining) {
-      this.arms.begin(this.arms.tracks[side], now)
-      this.lean(this.arms.tracks[side], now, gestureTempo(unit.drive))
+      const track = this.arms.tracks[side]
+      track.lean(now, LEAN.share, (0.25 + 0.35 * this.arms.travel(side, track.home, track.ready)) / gestureTempo(unit.drive))
     }
     this.handover = { phrase, joining }
   }
@@ -655,30 +677,24 @@ class GesturePerformer {
     for (const side of SIDES) {
       const track = this.arms.tracks[side]
       if (!sides.includes(side)) {
-        if (unit.sides.includes(side) && track.active && track.state !== 'retraction' && track.state !== 'form')
+        if (unit.sides.includes(side) && track.active && track.phase !== 'retraction' && track.phase !== 'form')
           this.retractTrack(track, now)
         continue
       }
       if (unit.sides.includes(side)) {
-        track.pending = null
-        track.settle = false
+        this.speechArms[side].pending = null
         const from = track.planned.slice()
         const placed = this.placeAt(track, unit.drive, phrase, twoHand, from)
         const seconds = placed ? (0.25 + 0.35 * this.arms.travel(side, from, track.ready)) / tempo : TIMING.recovery / tempo
         // A hand carried on into a new phrase homes in on its new place: a corrected transition whenever the followers
         // take it, so the stream's draw is kept for the hands that open a unit.
-        track.prepSeconds = track.transit(track.ready, now, seconds, this.tension, placed)
-        track.state = placed ? 'preparation' : 'recovery'
-        track.phaseEnd = now + track.prepSeconds
+        track.goOn(now, seconds, placed)
       }
       else if (track.leaning) {
-        this.rise(track, now)
+        track.rise(now, LEAN.share, this.correct())
       }
       else {
-        this.arms.begin(track, now)
-        track.prepSeconds = track.transit(track.ready, now, (0.25 + 0.35 * this.arms.travel(side, track.home, track.ready)) / tempo, this.tension, true)
-        track.state = 'preparation'
-        track.phaseEnd = now + track.prepSeconds
+        track.prepare(now, (0.25 + 0.35 * this.arms.travel(side, track.home, track.ready)) / tempo, true)
       }
     }
     unit.sides = sides
@@ -728,8 +744,7 @@ class GesturePerformer {
       writeHandShare(READY_HAND.shape, READY_HAND.share, candidate)
     if (!keys.place(track.side, key, candidate, track.home, via ? { from: via, headroom: wayHeadroom } : undefined))
       return false
-    track.ready.set(candidate)
-    track.readyKey = key
+    track.place(candidate, key)
     return true
   }
 
@@ -791,7 +806,7 @@ class GesturePerformer {
       this.perform(context, now, form, major)
     }
     // A hand is still rising: the stroke leaves as soon as the preparations let it (`RISE`).
-    else if (unit.sides.some(side => this.arms.tracks[side].state === 'preparation')) {
+    else if (unit.sides.some(side => this.arms.tracks[side].phase === 'preparation')) {
       this.deferred = { at: now, form, major: major || (this.deferred?.major ?? false) }
     }
   }
@@ -829,17 +844,18 @@ class GesturePerformer {
     // a two-hand stroke keeps its second hand's lag. A hand that has not stroked since it rose also takes a beat (`RISE`).
     const takes = GESTURE_FORMS[form].hands !== 'one' || (form === 'beat' && lagging.silent)
     const both = unit.twoHand && takes && this.strokeReady(lagging, now, seconds)
-    const performed = this.strokeTrack(leadTrack, context, now, form, size)
-    if (!performed)
+    const struck = this.strokeTrack(leadTrack, context, now, form, size)
+    if (!struck)
       return
+    const performed = struck.form
     // The report names the hands that stroke from the stroke's start: a two-hand unit's one-hand stroke strokes with one.
     this.report.hand = both ? 'both' : lead
     if (both) {
-      if (lagging.active && lagging.state !== 'retraction' && lagging.state !== 'form') {
+      if (lagging.active && lagging.phase !== 'retraction' && lagging.phase !== 'form') {
         const lag = TIMING.lagRange[0] + (TIMING.lagRange[1] - TIMING.lagRange[0]) * this.random()
         // The second hand plays the same stroke (4a), hold included: with a hold of its own it would recover at another
         // time, and the next two-hand stroke would find one hand resting and the other still on its way back.
-        lagging.pending = { at: now + lag, form: performed, size: size * AMPLITUDE.nonDominant, hold: leadTrack.holdSeconds, corrected: leadTrack.recoveryCorrected }
+        this.speechArms[lagging.side].pending = { at: now + lag, form: performed, size: size * AMPLITUDE.nonDominant, hold: struck.hold, corrected: struck.corrected }
       }
     }
     const sign = lead === 'left' ? 1 : -1
@@ -856,7 +872,7 @@ class GesturePerformer {
     if (major)
       this.majors.push(now)
     this.formTimes.set(performed, now)
-    leadTrack.watch = { form: performed, hand: both ? 'both' : lead, peak: 0, speed: 0, wrist: null, until: now + seconds + 0.3, after: now + 0.75 * (leadTrack.phaseEnd - now) }
+    this.speechArms[lead].watch = { form: performed, hand: both ? 'both' : lead, peak: 0, speed: 0, wrist: null, until: now + seconds + 0.3, after: now + 0.75 * (leadTrack.phaseEnd - now) }
   }
 
   /**
@@ -866,22 +882,23 @@ class GesturePerformer {
    */
   private prepared(): boolean {
     const unit = this.unit
-    return !unit.twoHand || !unit.sides.some(side => this.arms.tracks[side].silent) || unit.sides.every(side => this.arms.tracks[side].state !== 'preparation')
+    return !unit.twoHand || !unit.sides.some(side => this.arms.tracks[side].silent) || unit.sides.every(side => this.arms.tracks[side].phase !== 'preparation')
   }
 
   /** A stroke leaves from the ready key, a hold or a recovery; from a preparation only if it would end first. */
   private strokeReady(track: ArmTrack, now: number, seconds: number): boolean {
-    if (track.state === 'ready' || track.state === 'hold' || track.state === 'recovery' || track.state === 'stroke')
+    if (track.phase === 'ready' || track.phase === 'hold' || track.phase === 'recovery' || track.phase === 'stroke')
       return true
-    return track.state === 'preparation' && !track.leaning && track.phaseEnd - now <= seconds
+    return track.phase === 'preparation' && !track.leaning && track.phaseEnd - now <= seconds
   }
 
   /**
-   * Solves and starts one arm's stroke; returns the form performed (a beat when the chosen form has no clear key). The
-   * post-stroke hold and whether the recovery after it is corrected are drawn, or `hold` and `corrected` given when the
-   * stroke is a two-hand stroke's second hand.
+   * Solves and starts one arm's stroke; returns the form performed (a beat when the chosen form has no clear key), its
+   * hold and its recovery's correction, or null. The post-stroke hold and whether the recovery after it is corrected are
+   * drawn, or `hold` and `corrected` given when the stroke is a two-hand stroke's second hand. The solve writes the
+   * hold's drift key into the arm's `drift` in place.
    */
-  private strokeTrack(track: ArmTrack, context: PerformanceContext, now: number, form: SpeechGestureForm, size: number, hold?: number, corrected?: boolean): SpeechGestureForm | null {
+  private strokeTrack(track: ArmTrack, context: PerformanceContext, now: number, form: SpeechGestureForm, size: number, hold?: number, corrected?: boolean): Struck | null {
     const keys = this.arms.keys
     if (!keys)
       return null
@@ -891,7 +908,8 @@ class GesturePerformer {
     const key = track.readyKey ?? keys.readyKey(this.unit.drive)
     // A sinking hand (`SINK`) strokes from where it is: the stroke's key comes down as far as the wrist has, so the beat
     // keeps most of its size. Moved in and back with the wrist as well, the key asked a palm-up stroke's elbow for 4 % more turn.
-    const origin = track.state === 'ready' && track.settle ? track.planned.slice() : track.ready
+    const arm = this.speechArms[track.side]
+    const origin = track.sinking ? track.planned.slice() : track.ready
     // Where no form's lowered key clears the body, the stroke rises to its ready key's.
     const sunk = keys.wrist(track.side, origin)[1] - keys.wrist(track.side, track.ready)[1]
     const bases: ArmKey[] = sunk === 0 ? [key] : [{ ...key, hand: [key.hand[0], key.hand[1] + sunk, key.hand[2]] }, key]
@@ -900,7 +918,7 @@ class GesturePerformer {
       const ready = candidate === 'frame' ? { ...base, hand: [base.hand[0] + 0.1, base.hand[1], base.hand[2]] as const } : base
       const yaw = candidate === 'point' ? this.pointYaw(context.input, track.side) : 0
       // A beat takes the path after its hand's last beat's (`BEAT_PATHS`).
-      const beatPath = (track.beatPath + 1) % BEAT_PATHS.length
+      const beatPath = (arm.beatPath + 1) % BEAT_PATHS.length
       const path = candidate === 'beat' ? BEAT_PATHS[beatPath] : GESTURE_FORMS[candidate].stroke
       // Post-stroke hold: the hand drifts 1.5 % A further along the stroke, so the stroke's end is where the arm ends up.
       // That end is the pose cleared against the proxies; the key lies on the cleared path from the ready key, short of it.
@@ -921,12 +939,11 @@ class GesturePerformer {
       if (!keys.place(track.side, aimed, track.drift, track.planned))
         continue
       if (candidate === 'beat')
-        track.beatPath = beatPath
-      track.silent = false
-      track.settle = false
-      track.key.set(track.drift)
+        arm.beatPath = beatPath
+      const strokeTo = this.strokeTo
+      strokeTo.set(track.drift)
       for (let j = 2; j <= 5; j++)
-        track.key[j] = origin[j] + (track.drift[j] - origin[j]) * size / (size + drift)
+        strokeTo[j] = origin[j] + (track.drift[j] - origin[j]) * size / (size + drift)
       // Through the hold the fingers ease part of the way back toward the ready hand; the recovery opens them fully.
       for (let j = 9; j < 26; j++)
         track.drift[j] += HOLD_SOFTEN * (track.ready[j] - track.drift[j])
@@ -934,17 +951,9 @@ class GesturePerformer {
       const [low, high] = GESTURE_FORMS[candidate].hold
       // A second hand draws as well, so the stream's later choices (forms, hands, lags) do not depend on its hold.
       const drawn = (low + (high - low) * this.random()) / tempo
-      const holdSeconds = hold ?? drawn
-      // 4a: the hit lands at the stroke's duration. Feedforward removes the followers' lag and the fed joints take no
-      // cascade link, so the wrist lands as the profile ends. A stroke the followers cannot take that fast lasts longer
-      // (`move`).
-      const profile = track.move(track.key, now, seconds, this.tension)
-      track.state = 'stroke'
-      track.form = candidate
-      track.phaseEnd = now + profile
-      track.holdSeconds = holdSeconds
-      track.recoveryCorrected = corrected ?? this.correct()
-      return candidate
+      const struck = { form: candidate, hold: hold ?? drawn, corrected: corrected ?? this.correct() }
+      track.stroke(strokeTo, now, seconds, struck.hold, struck.corrected)
+      return struck
     }
     return null
   }
@@ -993,7 +1002,8 @@ class GesturePerformer {
    * stroke that shows no apex in time is not reported.
    */
   private observe(track: ArmTrack, context: PerformanceContext, now: number): void {
-    const watch = track.watch
+    const arm = this.speechArms[track.side]
+    const watch = arm.watch
     if (!watch || !this.arms.keys)
       return
     const start = ARM_START[track.side]
@@ -1008,13 +1018,13 @@ class GesturePerformer {
       this.report.hand = watch.hand
       // The previous frame carried the slowest sample; it was produced one tick before this one.
       this.report.plannedHit = now - 2 * BODY_TICK
-      track.watch = null
+      arm.watch = null
       return
     }
     watch.peak = Math.max(watch.peak, speed)
     watch.speed = speed
     if (now > watch.until)
-      track.watch = null
+      arm.watch = null
   }
 
   /** Lowers `sides`, hands of the unit that waited at their ready keys (`RISE`), and goes on with the others. */
@@ -1041,13 +1051,13 @@ class GesturePerformer {
     unit.bySpeech = bySpeech
     for (const side of unit.sides) {
       const track = this.arms.tracks[side]
-      if (track.active && track.state !== 'retraction' && track.state !== 'form' && track.state !== 'stroke')
+      if (track.active && track.phase !== 'retraction' && track.phase !== 'form' && track.phase !== 'stroke')
         this.retractTrack(track, now)
     }
     // A hand that leaned into the phrase that waited for a stress goes home too.
     for (const side of this.handover?.joining ?? []) {
       const track = this.arms.tracks[side]
-      if (track.active && track.state !== 'retraction' && track.state !== 'form')
+      if (track.active && track.phase !== 'retraction' && track.phase !== 'form')
         this.retractTrack(track, now)
     }
     this.handover = null
@@ -1061,98 +1071,49 @@ class GesturePerformer {
   }
 
   /**
-   * Returns the arm to where it was before the unit, 1.3 x its preparation. Only the paths through the ready key were
-   * cleared: an arm in a stroke or hold first goes back to the ready key along its stroke, over the recovery time, an
-   * arm in its recovery finishes it, and either goes home from there.
-   *
-   * The arm comes to rest at home before its weight ramps out (`settle`, `GestureArms.finish`). The ramp hands the arm
-   * to the hang, whose target the corrector holds out of the body on rigs whose arms rest against it; ramping while the
-   * arm still travelled carried it into that margin moving, and the corrector stopped it in one tick (a velocity step).
+   * Lowers one arm of the unit (`ArmTrack.retract`): a second hand's stroke still to come is dropped, and a hand that has
+   * sunk through its whole wait goes on home in the time its sink had left (`SINK`).
    */
   private retractTrack(track: ArmTrack, now: number): void {
-    track.leaning = false
-    if (track.state === 'stroke' || track.state === 'hold' || track.state === 'recovery') {
-      // A recovery is already the way back to the ready key: it goes on. Restarted as a new segment of full recovery
-      // time, the plan's velocity carried the arm past the key, off the path the key was cleared on.
-      if (track.state !== 'recovery')
-        track.phaseEnd = now + track.transit(track.ready, now, TIMING.recovery / gestureTempo(this.unit.drive), this.tension, this.correct())
-      track.state = 'retraction'
-      track.pending = null
-      track.viaReady = true
-      track.dropAt = Infinity
-      track.exitSeconds = ARM_TIMING.exit
-      return
-    }
-    track.viaReady = false
-    track.pending = null
-    track.exitSeconds = ARM_TIMING.exit
-    // A hand that has sunk through its whole wait goes on home in the time its sink, the current segment, had left (`SINK`).
-    const falling = track.state === 'ready' && track.settle && track.waited >= RISE.settle
-    track.settle = true
-    const seconds = Math.max(ARM_TIMING.exit + BODY_TICK, falling ? track.segment.start + track.segment.durations[2] - now : ARM_TIMING.retractionScale * track.prepSeconds)
-    // A speech unit's home leg may carry a corrective submovement (`transit`).
-    const duration = track.transit(track.home, now, seconds, this.tension, this.correct())
-    track.state = 'retraction'
-    track.phaseEnd = now + duration
-    track.dropAt = track.phaseEnd
+    const arm = this.speechArms[track.side]
+    arm.pending = null
+    track.retract(now, TIMING.recovery / gestureTempo(this.unit.drive), arm.waited >= RISE.settle, () => this.correct())
   }
 
   private step(track: ArmTrack, context: PerformanceContext, now: number): void {
-    if (track.pending && now >= track.pending.at) {
-      const { form, size, hold, corrected } = track.pending
-      track.pending = null
+    const arm = this.speechArms[track.side]
+    if (arm.pending && now >= arm.pending.at) {
+      const { form, size, hold, corrected } = arm.pending
+      arm.pending = null
       this.strokeTrack(track, context, now, form, size, hold, corrected)
     }
-    if (track.state === 'stroke' && now >= track.phaseEnd) {
-      // The hit (4a): the planned profile has ended; the post-stroke hold drifts on from here.
-      track.state = 'hold'
-      track.holdEnd = now + track.move(track.drift, now, track.holdSeconds, this.tension)
-      // A unit that retracted during the stroke lets it land first, so the way back starts from rest on its path.
-      if (this.unit.retracting && this.unit.sides.includes(track.side))
-        this.retractTrack(track, now)
-    }
+    // A unit that retracted during the stroke lets it land first, so the way back starts from rest on its path.
+    if (track.hit(now) && this.unit.retracting && this.unit.sides.includes(track.side))
+      this.retractTrack(track, now)
     this.observe(track, context, now)
     const unit = this.unit
     const lead = unit.twoHand ? this.dominant : unit.sides[0]
     // A phrase ends at its lead's hold end. A second hand still in its stroke would leave its feedforward behind if cut
     // there (a step in its followers' target), so the phrase then plays one stroke more and ends at the next hold.
-    const settled = unit.sides.every(side => this.arms.tracks[side].state === 'hold' || this.arms.tracks[side].state === 'ready')
-    if (track.state === 'hold' && now >= track.holdEnd && unit.active && !unit.retracting && track.side === lead && settled && this.phrase && this.phraseStrokes >= this.phrase.length) {
+    const settled = unit.sides.every(side => this.arms.tracks[side].phase === 'hold' || this.arms.tracks[side].phase === 'ready')
+    if (track.phase === 'hold' && now >= track.phaseEnd && unit.active && !unit.retracting && track.side === lead && settled && this.phrase && this.phraseStrokes >= this.phrase.length) {
       this.nextPhrase(context, now)
     }
-    if (track.state === 'hold' && now >= track.holdEnd) {
+    if (track.phase === 'hold' && now >= track.phaseEnd) {
       // The elbow floats within the phrase's place: each recovery returns to a ready key of its own (`FLOAT`).
       if (this.phrase && unit.active && !unit.retracting) {
         const out = FLOAT.out * (2 * this.phrases() - 1)
-        const lift = track.floatSign * (0.5 + 0.5 * this.phrases())
+        const lift = arm.floatSign * (0.5 + 0.5 * this.phrases())
         const float = { out, up: FLOAT.up * lift, forward: -FLOAT.forward * lift, swivel: FLOAT.swivel * (2 * this.phrases() - 1) }
-        track.floatSign = -track.floatSign
+        arm.floatSign = -arm.floatSign
         this.placeReady(track, unit.drive, addOffsets(this.placeOffset(this.phrase, track.side, unit.twoHand), float), track.planned.slice())
       }
-      track.state = 'recovery'
-      track.phaseEnd = now + track.transit(track.ready, now, TIMING.recovery / gestureTempo(unit.drive), this.tension, track.recoveryCorrected)
+      track.recover(now, TIMING.recovery / gestureTempo(unit.drive))
     }
-    else if ((track.state === 'recovery' || track.state === 'preparation') && now >= track.phaseEnd) {
-      track.state = track.leaning ? 'lean' : 'ready'
-    }
-    // A ready hand sinks toward its hang until a stroke catches it or it lets go (`SINK`), once every channel has
-    // arrived: the long sink would carry a forearm, wrist or finger turn still on its way on for a second.
-    if (track.state === 'ready' && !track.settle && track.arrived(now)) {
-      // `phaseEnd` stays at the arrival: a hand's phase end aims the body's phrase hold.
-      track.move(track.home, now, SINK.seconds, this.tension)
-      track.handWithin(RISE.settle)
-      track.settle = true
-    }
-    const prepared = track.state === 'stroke' || track.state === 'hold' || track.state === 'recovery' || track.state === 'ready'
-    if (!prepared)
-      track.preparedAt = Infinity
-    else if (track.preparedAt === Infinity)
-      track.preparedAt = now
-    track.fed = prepared ? minJerk(Math.min(1, (now - track.preparedAt) / FED_RAMP)) : 0
-    if (track.state === 'retraction' && track.viaReady && now >= track.phaseEnd) {
-      track.state = 'ready'
+    // A ready hand sinks toward its hang until a stroke catches it or it lets go (`SINK`).
+    track.arrive(now, SINK.seconds, RISE.settle)
+    if (track.backAtReady(now))
       this.retractTrack(track, now)
-    }
     this.arms.finish(track, context, now)
     this.participate(track, now, freeShare(context.input.owned.head))
   }
@@ -1184,7 +1145,7 @@ class GesturePerformer {
     if (!this.unit.active)
       return 'rest'
     const lead = this.arms.tracks[this.unit.twoHand ? this.dominant : this.unit.sides[0]]
-    switch (lead.state) {
+    switch (lead.phase) {
       case 'preparation':
       case 'lean':
         return 'preparation'

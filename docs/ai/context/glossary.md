@@ -589,8 +589,8 @@ A chat session bound to an external scene, for example a Discord channel, where 
 
 The key a held arm form settles to while she speaks: for love's hand to chest, lower on the chest with the elbow down and the wrist flexed, so the hand lies on the body. The emotion layer asks for it as a share of her speaking (`armForm.settle`); the [gesture arms](#held-arm-form) solve it once per hold from the key the arm holds, and go on toward it by that share only along a way that keeps a settled key's headroom.
 
-**Code:** `packages/motion-driver-humanoid/src/performance/reach.ts` `BodyReach` (`settledKey`); `packages/motion-driver-humanoid/src/performance/gesture-arms.ts` `GestureArms` (`finish`); `packages/motion-driver-humanoid/src/performance/gesture-forms.ts` `ARM_FORMS` (`settle`), `ArmFormSettle`; `packages/motion-driver-humanoid/src/performance/stack.ts` `MergedPerformancePlan` (`armForm.settle`).
-**Not to be confused with:** the gesture arms' `ArmTrack.settle` flag and `RISE.settle` wait, which are about an arm coming to rest; and the rest layer's settled share, which is the rest posture.
+**Code:** `packages/motion-driver-humanoid/src/performance/reach.ts` `BodyReach` (`settledKey`); `packages/motion-driver-humanoid/src/performance/gesture-arms.ts` `GestureArms` (`finish`), `ArmTrack` (`settleTo`); `packages/motion-driver-humanoid/src/performance/gesture-forms.ts` `ARM_FORMS` (`settle`), `ArmFormSettle`; `packages/motion-driver-humanoid/src/performance/stack.ts` `MergedPerformancePlan` (`armForm.settle`).
+**Not to be confused with:** a ready hand sinking toward its hang and a retracting arm homing (`ArmTrack.sinking`, `ArmTrack.homing`), and the `RISE.settle` wait, which are about an arm coming to rest; and the rest layer's settled share, which is the rest posture.
 **Avoid:** "settle offset" for the request, which is a share, not angles.
 
 ### Situation
