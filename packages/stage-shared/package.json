@@ -26,6 +26,7 @@
     "./character-state": "./src/character-state/index.ts",
     "./chat-request": "./src/chat-request.ts",
     "./conversation-register": "./src/conversation-register/index.ts",
+    "./expression-documents": "./src/expression-documents/index.ts",
     "./expression-performance": "./src/expression-performance/index.ts",
     "./expression-performance/affect-trace-diagnostics": "./src/expression-performance/affect-trace-diagnostics.ts",
     "./global-shortcut": "./src/global-shortcut/index.ts",
