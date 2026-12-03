@@ -1,15 +1,13 @@
 import type { PerformerCapabilities } from '@proj-airi/character-mind'
 import type { BodyLookTarget } from '@proj-airi/motion-driver-humanoid/types'
-import type { FaceBaseline } from '@proj-airi/motion-driver-natural/baseline'
-import type { CueGestureKind } from '@proj-airi/motion-driver-natural/cue-gestures'
-import type { CursorOrder, CursorReport } from '@proj-airi/motion-driver-natural/cursor-notice'
+import type { CursorReport } from '@proj-airi/motion-driver-natural/cursor-notice'
 import type { NaturalEmotionStrengths } from '@proj-airi/motion-driver-natural/emotion-strengths'
 import type { NaturalMotionObserver, NaturalTouchRegion } from '@proj-airi/motion-driver-natural/frame-types'
-import type { IdleBehaviourReport, IdleCueKind, NaturalIdleDrive } from '@proj-airi/motion-driver-natural/idle-activities'
+import type { IdleBehaviourReport, NaturalIdleDrive } from '@proj-airi/motion-driver-natural/idle-activities'
 import type { IdleErrandRecord } from '@proj-airi/motion-driver-natural/idle-errands'
-import type { IdleOrder, IdleReport } from '@proj-airi/motion-driver-natural/idle-schedule'
+import type { IdleReport } from '@proj-airi/motion-driver-natural/idle-schedule'
 import type { NaturalEpisode } from '@proj-airi/motion-driver-natural/mood'
-import type { NaturalChatInput, NaturalChatRead, NaturalMotionFrame, NaturalMotionVoice } from '@proj-airi/motion-driver-natural/natural-motion'
+import type { NaturalChatInput, NaturalMotionFrame, NaturalMotionVoice } from '@proj-airi/motion-driver-natural/natural-motion'
 import type { EmotionHold, ExpressionPerformanceSettings, MoodDose } from '@proj-airi/stage-shared/expression-performance'
 import type { PerformanceState } from '@proj-airi/stage-shared/performance-state'
 import type { PlacementRect } from '@proj-airi/stage-shared/stage-placement'
@@ -82,8 +80,9 @@ export function projectMMDHead(
 }
 
 /**
- * Owns one model's seeded controller and absolute, pre-physics pose overlay. Orders go straight to the controller's
- * inbox, which applies them at the next `advance`.
+ * Owns one model's seeded controller and absolute, pre-physics pose overlay. The stage performer's orders and the
+ * conductor's `NaturalOrders`, which reach `natural` itself, go straight to the controller's inbox, which applies them
+ * at the next `advance`.
  */
 export class MMDNaturalAdapter {
   readonly natural: NaturalMotion
@@ -155,48 +154,14 @@ export class MMDNaturalAdapter {
     this.natural.answerIdleErrand(seq, outcome)
   }
 
-  /** Reach-out body language for the mind's `cue` intent `intentId`, played at the next frame like a cue gesture. */
-  idleCue(kind: IdleCueKind, intentId: string): void {
-    this.natural.idleCue(kind, intentId)
-  }
-
-  /**
-   * Plays what the character mind's idle policy decided, at the next frame. The body performs its own form of an act
-   * from the body intent, so the whole-body kinds show; Natural answers the order in its idle reports.
-   */
-  idle(order: IdleOrder): void {
-    this.natural.idle(order)
-  }
-
   /** The mind's settle: Natural ends a held posture on it and refuses one while it holds. */
   settle(settled: boolean): void {
     this.natural.settle(settled)
   }
 
-  /**
-   * A beat the music detector heard, `intervalSeconds` after its previous beat, handed to Natural's beat clock at the
-   * next frame on this adapter's motion time, so a bound groove plays on it.
-   */
-  beat(intervalSeconds: number): void {
-    this.natural.beat(intervalSeconds)
-  }
-
   /** Calls `listener` with Natural's idle reports for the character mind; returns the function that stops it. */
   onIdleReports(listener: (reports: readonly IdleReport[]) => void): () => void {
     return this.natural.onIdleReports(listener)
-  }
-
-  /**
-   * Plays the cursor episode the character mind drew for a report, at the next frame. Natural drops an order whose
-   * report it no longer awaits.
-   */
-  cursorEpisode(order: CursorOrder): void {
-    this.natural.cursorEpisode(order)
-  }
-
-  /** Reads the chat at the next frame, as the character mind decided for a sent message or an unfolded chat. */
-  chatRead(read: NaturalChatRead): void {
-    this.natural.chatRead(read)
   }
 
   /** Queues one director look request; the next frame supplies its cursor or chat geometry before it starts. */
@@ -224,16 +189,6 @@ export class MMDNaturalAdapter {
     this.natural.poke(region, point.x, point.y, surprise)
   }
 
-  /** Ends a sleep with the gentle wake at the next frame; ignored while she is awake. */
-  wake(): void {
-    this.natural.wake()
-  }
-
-  /** Starts a desktop reaction at the next frame; `wake` also rouses her from sleep with a start. */
-  react(reaction: 'wake' | 'screen-change'): void {
-    this.natural.react(reaction)
-  }
-
   /** The petting hand from the next frame, or `null` to end the pet. */
   setPet(point: { x: number, y: number } | null): void {
     this.pet = point && { ...point }
@@ -243,24 +198,9 @@ export class MMDNaturalAdapter {
     this.natural.impulse(episode)
   }
 
-  /** An ACT cue gesture, played at the next frame like an episode. */
-  gesture(kind: CueGestureKind, count: number): void {
-    this.natural.gesture(kind, count)
-  }
-
-  /** A mood dose the mind decided, a touch's or an emotion episode's; Natural ignores a repeated dose id. */
-  addMood(dose: MoodDose): void {
-    this.natural.addMood(dose)
-  }
-
   /** Seeds Natural's mood with the mind's level on the next frame, before that frame's doses. */
   setMood(level: Omit<MoodDose, 'id'>): void {
     this.natural.setMood(level)
-  }
-
-  /** Sets the resting face target; Natural filters it on its grid and the face mapping reads the result. */
-  setFaceBaseline(baseline: FaceBaseline): void {
-    this.natural.setFaceBaseline(baseline)
   }
 
   setPerformanceSettings(settings: ExpressionPerformanceSettings): void {

@@ -1,7 +1,7 @@
 import process from 'node:process'
 
 import { MOTION_TRACE_CHANNELS } from '@proj-airi/motion-driver-humanoid/motion-trace'
-import { MMDNaturalAdapter } from '@proj-airi/stage-ui-mmd/composables/mmd/natural/adapter'
+import { NaturalMotion } from '@proj-airi/motion-driver-natural/natural-motion'
 import { Quaternion, Vector3 } from 'three'
 import { expect, it, vi } from 'vitest'
 
@@ -61,12 +61,12 @@ it.runIf(process.env.AIRI_QA_MMD_MODEL)('sets a scenario\'s idle drive, names it
   expect(off.detail.acts).toBe('off')
 }, 90_000)
 
-it.runIf(process.env.AIRI_QA_MMD_MODEL)('hands a scenario\'s scripted beats to the MMD adapter at the frame each arrives, and names them in the provenance', async () => {
+it.runIf(process.env.AIRI_QA_MMD_MODEL)('hands a scenario\'s scripted beats to Natural at the frame each arrives, and names them in the provenance', async () => {
   const model = process.env.AIRI_QA_MMD_MODEL
   if (!model)
     throw new Error('AIRI_QA_MMD_MODEL is required')
   const beats = { bpm: 120, jitterSeconds: 0.02 }
-  const sent = vi.spyOn(MMDNaturalAdapter.prototype, 'beat')
+  const sent = vi.spyOn(NaturalMotion.prototype, 'beat')
   try {
     const { trace } = await runMotion3dScenario({
       model,
