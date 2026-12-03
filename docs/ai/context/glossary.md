@@ -387,6 +387,14 @@ Each Electron renderer runs synced Pinia stores. The leader window owns synced a
 **Not to be confused with:** the arm "followers" of the body performer (`packages/motion-driver-humanoid/src/performance/gesture-arms.ts` `followerInverse`), which are lagging joints.
 **Avoid:** "main window" as a synonym for the leader (the desktop stage window can lead), "master and slave".
 
+### Leader tenure
+
+The per-window module that runs the work a window does only while it leads. Its holders are the stores that lead: the character state, the situation, the character mind, the chat store, and the character orchestrator. A term is one leadership period: it starts when the window becomes the leader and ends when the window stops leading or the tenure is disposed. Each term gives every holder a new effect scope, starts the holders in the order the host lists them, and stops them in the reverse order, so a holder can rely on the holders before it for its whole term. The desktop app lists the character state before the situation, which feeds it, and the situation before the mind, which connects to its voice port.
+
+**Code:** `packages/stage-ui/src/libs/pinia/leader-tenure.ts` `LeaderTenure`, `LeaderTenureHolder`; `apps/stage-tamagotchi/src/renderer/App.vue`.
+**Not to be confused with:** the leadership token of tier 2 storage, which a term's writes carry but the tenure does not issue.
+**Avoid:** "leadership listener", "election" for the tenure itself.
+
 ### Lipsync
 
 The mouth writer during speech. On Live2D a final-stage plugin writes `ParamMouthOpenY` absolutely while she speaks, blends back to the motion value over a 200 ms release, holds 0 for a 500 ms handoff, and reports ownership every frame so Natural masks its mouth write. On MMD the `lip-sync` stage writes vowel and mouth morphs on the `lipSync` morph layer, above expressions. The VRM and MMD lip-sync nodes read the played speech through the stage's `connectSpeech` callback.

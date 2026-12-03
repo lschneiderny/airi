@@ -9,6 +9,7 @@ import { nextTick, toRaw } from 'vue'
 
 import { characterStateRepo } from '../../database/repos/character-state.repo'
 import { memoryRepo } from '../../database/repos/memory.repo'
+import { endTenures, holdTenure } from '../../test/leader-tenure'
 import { characterStateContext, useCharacterStateStore } from '../character-state'
 import { useDisplayModelsStore } from '../display-models'
 import { useProviderConfigStore } from '../providers/config'
@@ -141,6 +142,7 @@ describe('airi-card store', () => {
   // A store action makes its Pinia active, so work that outlives a test can change the active Pinia.
   // Read a store after an await through `testPinia`. Production has one Pinia, so this affects only tests.
   afterEach(() => {
+    endTenures()
     disposePinia(testPinia)
     vi.unstubAllGlobals()
   })
@@ -1066,7 +1068,7 @@ describe('airi-card store', () => {
     cardStore.cards.set('x', { ...cardStore.builtInCard, name: 'X' })
     // Card deletion runs in the leader, whose character state store listens for it, so this window leads.
     const characterState = useCharacterStateStore()
-    characterState.initialize(leadershipRuntime(true))
+    holdTenure(leadershipRuntime(true), characterState)
 
     try {
       expect(await cardStore.removeCard('x')).toBe(true)
@@ -1076,7 +1078,7 @@ describe('airi-card store', () => {
       expect(await characterStateRepo.load('y')).not.toBeNull()
     }
     finally {
-      characterState.dispose()
+      endTenures()
     }
   })
 
@@ -1089,7 +1091,7 @@ describe('airi-card store', () => {
     cardStore.cards.set('x', { ...cardStore.builtInCard, name: 'X' })
     await cardStore.activateCard('x')
     const characterState = useCharacterStateStore()
-    characterState.initialize(leadershipRuntime(true))
+    holdTenure(leadershipRuntime(true), characterState)
 
     try {
       await characterState.ready()
@@ -1105,7 +1107,7 @@ describe('airi-card store', () => {
       expect(await characterStateRepo.load('x')).toBeNull()
     }
     finally {
-      characterState.dispose()
+      endTenures()
     }
   })
 
@@ -1116,7 +1118,7 @@ describe('airi-card store', () => {
     await cardStore.initialize()
     cardStore.cards.set('x', { ...cardStore.builtInCard, name: 'X' })
     const characterState = useCharacterStateStore()
-    characterState.initialize(leadershipRuntime(false))
+    holdTenure(leadershipRuntime(false), characterState)
 
     try {
       expect(await cardStore.removeCard('x')).toBe(true)
@@ -1125,7 +1127,7 @@ describe('airi-card store', () => {
       expect(await characterStateRepo.load('x')).not.toBeNull()
     }
     finally {
-      characterState.dispose()
+      endTenures()
     }
   })
 

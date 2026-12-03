@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import { useSituationStore } from '..'
+import { endTenures, holdTenure } from '../../../test/leader-tenure'
 import { useMinecraftStore } from '../../modules/gaming-minecraft'
 import { MINECRAFT_CONTEXT_SOURCE_KEY, minecraftContextText, startMinecraftSensor } from './minecraft'
 
@@ -95,8 +96,8 @@ describe('minecraft sensor', () => {
   })
 
   afterEach(() => {
+    endTenures()
     useMinecraftStore().dispose()
-    useSituationStore().dispose()
     vi.useRealTimers()
   })
 
@@ -112,7 +113,7 @@ describe('minecraft sensor', () => {
 
   it('feeds bot context into the leader situation and clears it when the service leaves', async () => {
     const situation = useSituationStore()
-    situation.initialize(createLeadership(true).runtime)
+    holdTenure(createLeadership(true).runtime, situation)
     const stop = startMinecraftSensor()
     expect(situation.state.contexts).toEqual({})
 
@@ -133,7 +134,7 @@ describe('minecraft sensor', () => {
   it('ingests the current status when this window becomes the leader', async () => {
     const leadership = createLeadership(false)
     const situation = useSituationStore()
-    situation.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, situation)
     const stop = startMinecraftSensor()
 
     emit('context:update', botContext('Building a house.'))
@@ -149,7 +150,7 @@ describe('minecraft sensor', () => {
 
   it('stops feeding after stop while the Minecraft store keeps running', async () => {
     const situation = useSituationStore()
-    situation.initialize(createLeadership(true).runtime)
+    holdTenure(createLeadership(true).runtime, situation)
     const stop = startMinecraftSensor()
     stop()
 

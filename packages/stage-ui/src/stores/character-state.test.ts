@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick } from 'vue'
 
 import { characterStateRepo } from '../database/repos/character-state.repo'
+import { endTenures, holdTenure } from '../test/leader-tenure'
 import { CHARACTER_STATE_ADVANCE_INTERVAL_MS, CHARACTER_STATE_SAVE_DEBOUNCE_MS, characterStateContext, useCharacterStateStore } from './character-state'
 import { useAiriCardStore } from './modules/airi-card'
 
@@ -98,9 +99,9 @@ const stores: Array<ReturnType<typeof useCharacterStateStore>> = []
 function leaderStore() {
   const store = freshStore()
   const leadership = createLeadership(true)
-  store.initialize(leadership.runtime)
+  const tenure = holdTenure(leadership.runtime, store)
   stores.push(store)
-  return { store, leadership }
+  return { store, leadership, tenure }
 }
 
 /** How far a mood sits from the resting disposition, summed over the axes. */
@@ -115,6 +116,7 @@ describe('useCharacterStateStore', () => {
   })
 
   afterEach(() => {
+    endTenures()
     for (const store of stores.splice(0))
       store.dispose()
     vi.restoreAllMocks()
@@ -179,13 +181,13 @@ describe('useCharacterStateStore', () => {
   })
 
   it('restores the record on reload and applies the elapsed decay', async () => {
-    const first = leaderStore().store
+    const { store: first, tenure } = leaderStore()
     await first.ready()
     const event = significant('moment-1', T0)
     await first.apply(event)
     const moodAfterEvent = first.reading!.mood
-    first.dispose()
-    // Disposing saves at once, without waiting for the debounce.
+    tenure.dispose()
+    // The end of the term saves at once, without waiting for the debounce.
     await first.ready()
     expect(await characterStateRepo.load('default')).not.toBeNull()
 
@@ -207,7 +209,7 @@ describe('useCharacterStateStore', () => {
 
   it('ignores a replicated snapshot older than the one it holds', () => {
     const store = freshStore()
-    store.initialize(createLeadership(false).runtime)
+    holdTenure(createLeadership(false).runtime, store)
     stores.push(store)
     const context = characterStateContext(T0)
     const calm = readCharacter(initialCharacterState('default', profile, context), profile, null, context)
@@ -230,7 +232,7 @@ describe('useCharacterStateStore', () => {
     const seeded = initialCharacterState('default', profile, characterStateContext(T0 - HOUR_MS))
     await characterStateRepo.save(seeded)
     const store = freshStore()
-    store.initialize(createLeadership(false).runtime)
+    holdTenure(createLeadership(false).runtime, store)
     stores.push(store)
 
     await expect(store.apply(significant('moment-1', T0))).resolves.toBe(false)
@@ -368,6 +370,7 @@ describe('useCharacterStateStore across windows', () => {
   const runtimes: SyncedPiniaRuntime[] = []
 
   afterEach(async () => {
+    endTenures()
     for (const store of stores.splice(0))
       store.dispose()
     for (const runtime of runtimes.splice(0))
@@ -384,7 +387,7 @@ describe('useCharacterStateStore across windows', () => {
     createApp({}).use(pinia)
     setActivePinia(pinia)
     const store = useCharacterStateStore(pinia)
-    store.initialize(runtime)
+    holdTenure(runtime, store)
     stores.push(store)
     return { runtime, store }
   }

@@ -29,6 +29,7 @@ import { useSituationSettings } from '../../features/situation/settings'
 import { EXTRACTION_MAX_TOKENS } from '../../features/situation/thread-extraction'
 import { chatComposerActivityChangedEvent, getSpeechBusContext, situationForgetRequestedEvent, speechInputUserSpeakingChangedEvent, voiceSnapshotChanged, voiceTurnsChanged } from '../../services/speech/bus'
 import { connectMind } from '../../test/connect-mind'
+import { endTenures, holdTenure } from '../../test/leader-tenure'
 import { characterStateContext, useCharacterStateStore } from '../character-state'
 import { useCharacterNotebookStore } from '../character/notebook'
 import { useSituationObservabilityStore } from '../devtools/situation-observability'
@@ -233,6 +234,7 @@ describe('situation store', () => {
   })
 
   afterEach(() => {
+    endTenures()
     disposeActivePinia()
     vi.useRealTimers()
   })
@@ -250,7 +252,7 @@ describe('situation store', () => {
   it('ingests and ticks only while this window leads', () => {
     const leadership = createLeadership(false)
     const store = useSituationStore()
-    store.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, store)
 
     store.ingest(wake(T0))
     expect(store.leading).toBe(false)
@@ -269,7 +271,7 @@ describe('situation store', () => {
   it('derives settled events from the 1 s ticker without a new observation', () => {
     const leadership = createLeadership(true)
     const store = useSituationStore()
-    store.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, store)
     // The first app ever seen has no switch event, so the test switches away from an earlier app.
     store.ingest(activity('editor', T0))
     vi.advanceTimersByTime(10 * 60 * 1_000)
@@ -285,7 +287,7 @@ describe('situation store', () => {
   it('stops the ticker on demotion and restarts from the initial state on promotion', () => {
     const leadership = createLeadership(true)
     const store = useSituationStore()
-    store.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, store)
     store.ingest(activity('editor', T0))
     store.ingest(activity('game', T0 + 1_000))
 
@@ -308,18 +310,16 @@ describe('situation store', () => {
   it('keeps one ticker when leadership is reported twice', () => {
     const leadership = createLeadership(true)
     const store = useSituationStore()
-    store.initialize(leadership.runtime)
-    store.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, store)
     leadership.set(true)
 
-    expect(leadership.runtime.onLeadershipChange).toHaveBeenCalledOnce()
     expect(vi.getTimerCount()).toBe(1)
   })
 
   it('renders the block for a request and marks its new events as shown', () => {
     const leadership = createLeadership(true)
     const store = useSituationStore()
-    store.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, store)
     store.ingest(wake(T0))
 
     const first = store.renderForRequest(T0 + 1_000)
@@ -334,7 +334,7 @@ describe('situation store', () => {
     const leadership = createLeadership(true)
     const store = useSituationStore()
     const observability = useSituationObservabilityStore()
-    store.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, store)
     store.ingest(wake(T0))
     expect(observability.liveState).toEqual({ leading: true, state: store.state })
 
@@ -354,7 +354,7 @@ describe('situation store', () => {
   it('marks a topic as addressed only in the leader', () => {
     const leadership = createLeadership(true)
     const store = useSituationStore()
-    store.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, store)
     store.ingest(wake(T0))
 
     store.markAddressed('wake')
@@ -369,8 +369,8 @@ describe('situation store', () => {
     const leader = useSituationStore()
     setActivePinia(createPinia())
     const follower = useSituationStore()
-    leader.initialize(leaderWindow.runtime)
-    follower.initialize(followerWindow.runtime)
+    holdTenure(leaderWindow.runtime, leader)
+    holdTenure(followerWindow.runtime, follower)
 
     leader.ingest(wake(T0))
     follower.ingest(wake(T0))
@@ -388,8 +388,8 @@ describe('situation store', () => {
     const leader = useSituationStore()
     setActivePinia(createPinia())
     const follower = useSituationStore()
-    leader.initialize(leaderWindow.runtime)
-    follower.initialize(followerWindow.runtime)
+    holdTenure(leaderWindow.runtime, leader)
+    holdTenure(followerWindow.runtime, follower)
 
     for (const store of [leader, follower]) {
       store.observeReturn(wake(T0))
@@ -404,19 +404,19 @@ describe('situation store', () => {
   it('keeps the situation out of Pinia state, so no plugin can sync or persist it', () => {
     const leadership = createLeadership(true)
     const store = useSituationStore()
-    store.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, store)
     store.ingest(wake(T0))
 
     expect(store.$state).toEqual({})
   })
 
-  it('stops the ticker and the leadership subscription on dispose', () => {
+  it('stops the ticker and the leadership subscription when its tenure ends', () => {
     const leadership = createLeadership(true)
     const store = useSituationStore()
-    store.initialize(leadership.runtime)
+    const tenure = holdTenure(leadership.runtime, store)
     store.ingest(wake(T0))
 
-    store.dispose()
+    tenure.dispose()
     leadership.set(true)
 
     expect(leadership.unsubscribe).toHaveBeenCalledOnce()
@@ -431,7 +431,7 @@ describe('situation store', () => {
     const hooks = createChatHooks()
     store.observeChat(hooks, createChatControls().controls)
     usePerformanceRuntimeState().publish({ exposedActions: [], exposed: [{ label: 'smile', kind: 'face' }], active: [], mood: null })
-    store.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, store)
 
     useDesktopActivityStore().setSnapshot(desktopSample())
     await userTurn(hooks, 'turn-1')
@@ -444,7 +444,7 @@ describe('situation store', () => {
   it('renders the mind\'s wake and return after a 6 min lock next to the presence from an unlocked sample', () => {
     const leadership = createLeadership(true)
     const store = useSituationStore()
-    store.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, store)
     const desktop = useDesktopActivityStore()
 
     desktop.setSnapshot(desktopSample({ locked: true }))
@@ -468,7 +468,7 @@ describe('situation store', () => {
   it('adds no stepped-away topic for a 1 s lock, and adds the stepped-away topic once a lock lasts 5 min', () => {
     const leadership = createLeadership(true)
     const store = useSituationStore()
-    store.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, store)
     const desktop = useDesktopActivityStore()
     const topics = () => store.state.events.map(event => event.topicKey)
 
@@ -492,7 +492,7 @@ describe('situation store', () => {
   it('turns presence unknown from its own ticker when desktop samples stop arriving', () => {
     const leadership = createLeadership(true)
     const store = useSituationStore()
-    store.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, store)
     useDesktopActivityStore().setSnapshot(desktopSample())
 
     vi.advanceTimersByTime(DESKTOP_SAMPLE_STALE_MS)
@@ -509,7 +509,7 @@ describe('situation store', () => {
     const store = useSituationStore()
     const hooks = createChatHooks()
     store.observeChat(hooks, createChatControls().controls)
-    store.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, store)
 
     useDesktopActivityStore().setSnapshot(desktopSample({ locked: true }))
     usePerformanceRuntimeState().publish({ exposedActions: [], exposed: [{ label: 'smile', kind: 'face' }], active: [], mood: null })
@@ -523,7 +523,7 @@ describe('situation store', () => {
     const store = useSituationStore()
     const hooks = createChatHooks()
     store.observeChat(hooks, createChatControls().controls)
-    store.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, store)
     const desktop = useDesktopActivityStore()
     desktop.setSnapshot(desktopSample())
 
@@ -542,7 +542,7 @@ describe('situation store', () => {
   it('starts the conversation sensor when the chat hooks arrive after promotion, and keeps the first hooks', async () => {
     const leadership = createLeadership(true)
     const store = useSituationStore()
-    store.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, store)
     const first = createChatHooks()
     const second = createChatHooks()
 
@@ -561,7 +561,7 @@ describe('situation store', () => {
     const hooks = createChatHooks()
     const chat = createChatControls()
     store.observeChat(hooks, chat.controls)
-    store.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, store)
     const ended = vi.fn()
     store.onExchangeEnd(ended)
 
@@ -583,7 +583,7 @@ describe('situation store', () => {
     const store = useSituationStore()
     const hooks = createChatHooks()
     store.observeChat(hooks, createChatControls().controls)
-    store.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, store)
     const ended = vi.fn()
     store.onExchangeEnd(ended)
 
@@ -600,7 +600,7 @@ describe('situation store', () => {
   it('turns foreground samples into activity and keeps AIRI\'s own app out of it', () => {
     const leadership = createLeadership(true)
     const store = useSituationStore()
-    store.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, store)
     const foreground = useForegroundWindowStore()
 
     foreground.setSample(foregroundSample({ exePath: 'C:\\AIRI\\AIRI.exe', exeName: 'AIRI.exe', title: 'AIRI', ownProcess: true }))
@@ -615,7 +615,7 @@ describe('situation store', () => {
   it('keeps the user\'s foreground category when AIRI\'s own windows come to the front', () => {
     const leadership = createLeadership(true)
     const store = useSituationStore()
-    store.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, store)
     const foreground = useForegroundWindowStore()
     const game = 'D:\\SteamLibrary\\steamapps\\common\\Hades\\Hades.exe'
 
@@ -633,7 +633,7 @@ describe('situation store', () => {
   it('clears the watching category when the producer stops, after 5 s visible or 20 s hidden', () => {
     const leadership = createLeadership(true)
     const store = useSituationStore()
-    store.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, store)
     const game = 'D:\\SteamLibrary\\steamapps\\common\\Hades\\Hades.exe'
 
     // Visible stage: the 5 s limit.
@@ -660,7 +660,7 @@ describe('situation store', () => {
   it('judges foreground staleness by stage visibility from its own ticker', () => {
     const leadership = createLeadership(true)
     const store = useSituationStore()
-    store.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, store)
     useForegroundWindowStore().setSample(foregroundSample())
 
     vi.advanceTimersByTime(FOREGROUND_SAMPLE_STALE_HIDDEN_MS)
@@ -680,7 +680,7 @@ describe('situation store', () => {
   it('names the foreground app and title in the block while foreground sharing is on', () => {
     const leadership = createLeadership(true)
     const store = useSituationStore()
-    store.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, store)
     store.setStageVisible(true)
 
     useForegroundWindowStore().setSample(foregroundSample())
@@ -691,7 +691,7 @@ describe('situation store', () => {
   it('forgets the foreground app, title and category when foreground sharing turns off, and keeps none while it is off', async () => {
     const leadership = createLeadership(true)
     const store = useSituationStore()
-    store.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, store)
     store.setStageVisible(true)
     const foreground = useForegroundWindowStore()
     const game = 'D:\\SteamLibrary\\steamapps\\common\\Hades\\Hades.exe'
@@ -722,7 +722,7 @@ describe('situation store', () => {
   it('reports the foreground app again once foreground sharing is back on', async () => {
     const leadership = createLeadership(true)
     const store = useSituationStore()
-    store.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, store)
     store.setStageVisible(true)
     const settings = useSituationSettings()
     await settings.update({ shareForegroundWindow: false })
@@ -738,7 +738,7 @@ describe('situation store', () => {
   it('forgets the foreground app when the block list changes, and reads an allowed app again', async () => {
     const leadership = createLeadership(true)
     const store = useSituationStore()
-    store.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, store)
     store.setStageVisible(true)
     const foreground = useForegroundWindowStore()
     foreground.setSample(foregroundSample({ title: 'secret plans.txt - Notepad' }))
@@ -757,7 +757,7 @@ describe('situation store', () => {
   it('forgets the foreground app when the host hides more of the desktop, and reads the next app again', () => {
     const leadership = createLeadership(true)
     const store = useSituationStore()
-    store.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, store)
     store.setStageVisible(true)
     const foreground = useForegroundWindowStore()
     foreground.setSample(foregroundSample({ title: 'secret plans.txt - Notepad' }))
@@ -777,7 +777,7 @@ describe('situation store', () => {
   it('forgets a title it holds when window titles stop being shared', async () => {
     const leadership = createLeadership(true)
     const store = useSituationStore()
-    store.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, store)
     store.setStageVisible(true)
     const settings = useSituationSettings()
     const foreground = useForegroundWindowStore()
@@ -795,7 +795,7 @@ describe('situation store', () => {
   it('ignores the web extension while browser sharing is off, and forgets what it already shared', async () => {
     const leadership = createLeadership(true)
     const store = useSituationStore()
-    store.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, store)
     const settings = useSituationSettings()
     // The extension's source keys name its module inside the extension: `<extension id>:<module id>`.
     const browsing = (text: string): ContextObservation => ({ kind: 'context', sourceKey: 'proj-airi:plugin-web-extension:module-a', text, atMs: Date.now() })
@@ -847,7 +847,7 @@ describe('situation gate loop', () => {
   })
 
   afterEach(() => {
-    useSituationStore().dispose()
+    endTenures()
     disposeActivePinia()
     vi.useRealTimers()
     vi.unstubAllGlobals()
@@ -878,7 +878,7 @@ describe('situation gate loop', () => {
     if (options.capable ?? true)
       store.setHostCapabilities({ unprompted: true })
     store.observeChat(hooks, chat.controls)
-    store.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, store)
     const connected = connectMind(store, SEED, options.slow)
     return { store, hooks, chat, leadership, observability: useSituationObservabilityStore(), ...connected }
   }
@@ -1406,7 +1406,7 @@ describe('situation gate loop', () => {
     expect((await observability.inspect()).urge.decision).toBeNull()
     expect(chat.submitUnprompted).not.toHaveBeenCalled()
 
-    useSituationStore().dispose()
+    endTenures()
     setActivePinia(createPinia())
     const follower = startQuietLeader({ leader: false })
     useSituationStore().ingest({ kind: 'notify', sourceKey: 'plugin:qa', eventId: 'follower-1', headline: 'Doorbell', urgency: 'immediate', reminder: false, provenance: { kind: 'plugin' }, atMs: Date.now() })

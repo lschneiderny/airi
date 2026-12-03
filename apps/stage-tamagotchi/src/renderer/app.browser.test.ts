@@ -213,7 +213,6 @@ async function renderStage(routePath: string, search: string) {
   const synced = setupSynced({ leadership: windowContext.leadership })
   pinia.use(synced.pinia)
   let unmount: (() => void | Promise<void>) | undefined
-  let disposeCharacter: (() => void) | undefined
   let disposeChannel: (() => void) | undefined
   let disposeLeader: (() => void) | undefined
   let leader: {
@@ -223,7 +222,6 @@ async function renderStage(routePath: string, search: string) {
   onTestFinished(async () => {
     // Stop component consumers before their transports and Pinia state disappear.
     await unmount?.()
-    disposeCharacter?.()
     disposeChannel?.()
     await nextTick()
     disposePinia(pinia)
@@ -263,15 +261,14 @@ async function renderStage(routePath: string, search: string) {
     leader = { pinia: leaderPinia, runtime: leaderRuntime }
   }
 
-  const initializeCharacter = vi.fn()
+  /** The ids of the stores that started a leader term, in start order. */
+  const leads: string[] = []
   const refreshHomeAssistantTools = vi.fn()
   pinia.use(({ store }) => {
-    if (store.$id === 'character-orchestrator') {
-      store.$onAction(({ name }) => {
-        if (name === 'initialize')
-          initializeCharacter()
-      })
-    }
+    store.$onAction(({ name }) => {
+      if (name === 'lead')
+        leads.push(store.$id)
+    })
     // The leader refreshes these tools at startup. Record when that refresh
     // ends, so a test does not destroy Pinia under it.
     if (store.$id === 'tamagotchi-home-assistant-tools') {
@@ -298,8 +295,8 @@ async function renderStage(routePath: string, search: string) {
         const serverChannel = useModsServerChannelStore()
         channel = serverChannel
         disposeChannel = () => serverChannel.dispose()
-        const character = useCharacterOrchestratorStore()
-        disposeCharacter = () => character.dispose()
+        // The store's setup needs this component's i18n context; App's leader tenure ends its term on unmount.
+        useCharacterOrchestratorStore()
       }
       return () => readyToMount.value ? h(App) : null
     },
@@ -345,7 +342,7 @@ async function renderStage(routePath: string, search: string) {
   return {
     errors,
     getWindowLifecycleState,
-    initializeCharacter,
+    leads,
     leader,
     listProviders: defineInvoke(bridge.main, pluginProtocolListProviders),
     pinia,
@@ -385,7 +382,8 @@ describe('renderer startup', () => {
       }],
     })
     expect(stage.runtime.isLeader()).toBe(true)
-    expect(stage.initializeCharacter).toHaveBeenCalledTimes(1)
+    // The situation feeds the character state, and the mind connects to the situation's voice port.
+    expect(stage.leads).toEqual(['character-state', 'situation', 'character-mind', 'chat', 'character-orchestrator'])
     await expect(stage.listProviders()).resolves.toContainEqual({ name: 'Kokoro TTS' })
     await expect.poll(() => inference.loadModel.mock.calls, { timeout: 5000 }).toHaveLength(1)
     expect(inference.loadModel).toHaveBeenCalledWith('q8', 'wasm', { signal: expect.any(AbortSignal) })
@@ -407,7 +405,7 @@ describe('renderer startup', () => {
     expect(stage.runtime.getLeaderId()).toBe(stage.leader?.runtime.participantId)
     expect(stage.errors).toEqual([])
     expect(stage.getWindowLifecycleState).not.toHaveBeenCalled()
-    expect(stage.initializeCharacter).not.toHaveBeenCalled()
+    expect(stage.leads).toEqual([])
     expect(stage.reports).toEqual([])
     expect(inference.loadModel).not.toHaveBeenCalled()
   }, 15000)
@@ -421,7 +419,7 @@ describe('renderer startup', () => {
     })
     expect(stage.runtime.isLeader()).toBe(false)
     expect(stage.runtime.getLeaderId()).toBe(stage.leader?.runtime.participantId)
-    expect(stage.initializeCharacter).not.toHaveBeenCalled()
+    expect(stage.leads).toEqual([])
     await expect(stage.listProviders()).resolves.toContainEqual({ name: 'Kokoro TTS' })
     await expect.poll(() => inference.loadModel.mock.calls, { timeout: 5000 }).toHaveLength(1)
   }, 15000)

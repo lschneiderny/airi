@@ -24,6 +24,7 @@ import { sparkNotifyCommandSchema, useCharacterOrchestratorStore } from '.'
 import { useCharacterNotebookStore } from '..'
 import { memoryRepo } from '../../../database/repos/memory.repo'
 import { useSituationSettings } from '../../../features/situation/settings'
+import { endTenures, holdTenure } from '../../../test/leader-tenure'
 import { useLLM } from '../../ai/chat-llm/llm'
 import { useChatSessionStore } from '../../chat/session-store'
 import { useMemoryStore } from '../../memory'
@@ -192,7 +193,7 @@ describe('store character-orchestrator', () => {
   })
 
   afterEach(async () => {
-    useSituationStore(pinia).dispose()
+    endTenures()
     vi.useRealTimers()
     useMemoryStore(pinia).enabled = true
     await memoryRepo.clear()
@@ -202,7 +203,7 @@ describe('store character-orchestrator', () => {
     const mockStream = vi.fn()
     mockedStore(useLLM, pinia).stream = mockStream
     const situation = useSituationStore(pinia)
-    situation.initialize(leaderRuntime())
+    holdTenure(leaderRuntime(), situation)
 
     const store = useCharacterOrchestratorStore(pinia)
     const event: WebSocketEventOf<'spark:notify'> = {
@@ -238,7 +239,7 @@ describe('store character-orchestrator', () => {
     const mockStream = vi.fn()
     mockedStore(useLLM, pinia).stream = mockStream
     const situation = useSituationStore(pinia)
-    situation.initialize(leaderRuntime())
+    holdTenure(leaderRuntime(), situation)
     await useSituationSettings(pinia).update({ shareBrowserActivity: false })
 
     const store = useCharacterOrchestratorStore(pinia)
@@ -258,7 +259,7 @@ describe('store character-orchestrator', () => {
 
   it('forwards a notify that a follower window received to the leader, which keeps one observation', async () => {
     const situation = useSituationStore(pinia)
-    situation.initialize(leaderRuntime())
+    holdTenure(leaderRuntime(), situation)
     // The devtools simulator runs in the settings window: a second Pinia whose situation store never leads.
     const followerPinia = createPinia()
     const follower = useCharacterOrchestratorStore(followerPinia)
@@ -285,7 +286,7 @@ describe('store character-orchestrator', () => {
     const mockStream = vi.fn()
     mockedStore(useLLM, pinia).stream = mockStream
     const situation = useSituationStore(pinia)
-    situation.initialize(leaderRuntime())
+    holdTenure(leaderRuntime(), situation)
     const store = useCharacterOrchestratorStore(pinia)
 
     // Wire payloads that break the protocol, parsed the way the server channel parses them.
@@ -306,13 +307,13 @@ describe('store character-orchestrator', () => {
     const mockStream = vi.fn()
     mockedStore(useLLM, pinia).stream = mockStream
     const situation = useSituationStore(pinia)
-    situation.initialize(leaderRuntime())
+    holdTenure(leaderRuntime(), situation)
     const notebook = useCharacterNotebookStore(pinia)
     const task = notebook.scheduleTask({ title: 'Stretch', priority: 'critical', dueAt: Date.now() })
 
     const store = useCharacterOrchestratorStore(pinia)
     // Only the leader renderer ticks, and gaining leadership starts the ticker.
-    store.initialize(leaderRuntime())
+    holdTenure(leaderRuntime(), store)
     await vi.advanceTimersByTimeAsync(store.attentionConfig.tickIntervalMs)
 
     const topicKey = notifyTopicKey(TASK_SCHEDULER_SOURCE, `${task.id}:${task.revision}`)
@@ -353,7 +354,7 @@ describe('store character-orchestrator', () => {
     })
 
     const situation = useSituationStore(pinia)
-    situation.initialize(leaderRuntime())
+    holdTenure(leaderRuntime(), situation)
 
     const store = useCharacterOrchestratorStore(pinia)
     const event: WebSocketEventOf<'spark:notify'> = {
@@ -493,7 +494,7 @@ describe('store character-orchestrator', () => {
     })
     mockedStore(useLLM, pinia).stream = mockStream
     const situation = useSituationStore(pinia)
-    situation.initialize(leaderRuntime())
+    holdTenure(leaderRuntime(), situation)
     const store = useCharacterOrchestratorStore(pinia)
     const event: WebSocketEventOf<'spark:notify'> = {
       type: 'spark:notify',

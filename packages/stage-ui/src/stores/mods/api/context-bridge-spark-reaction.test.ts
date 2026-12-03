@@ -17,6 +17,7 @@ import { ref } from 'vue'
 
 import { chatComposerActivityChangedEvent, getSpeechBusContext, speechInputUserSpeakingChangedEvent, voiceRequestTurns, voiceSnapshotChanged, voiceTurnsChanged } from '../../../services/speech/bus'
 import { connectMind } from '../../../test/connect-mind'
+import { endTenures, holdTenure } from '../../../test/leader-tenure'
 import { useSituationObservabilityStore } from '../../devtools/situation-observability'
 import { COMPOSER_INPUT_RECENT_MS, GATE_INTERVAL_MS, useSituationStore } from '../../situation'
 import { ingestSparkNotify, notifyObservationFrom } from '../../situation/sensors/notify'
@@ -227,8 +228,8 @@ describe('widget spark reactions', () => {
   })
 
   afterEach(() => {
+    endTenures()
     stopVoiceHost()
-    useSituationStore().dispose()
     vi.useRealTimers()
     vi.unstubAllGlobals()
   })
@@ -263,7 +264,7 @@ describe('widget spark reactions', () => {
       extractionSelection: async () => null,
       stream: async () => {},
     })
-    situation.initialize(syncedRuntime(true))
+    holdTenure(syncedRuntime(true), situation)
     const { disconnect } = connectMind(situation, SEED)
     const bridge = useContextBridgeStore()
     bridge.setSparkNotifyHostRole('main')
@@ -649,7 +650,7 @@ describe('widget spark reactions', () => {
   it('never serves a widget request in a follower window', async () => {
     // Only the leader runs a mind. A follower that took a request anyway answers its fallback at once.
     const situation = useSituationStore()
-    situation.initialize(syncedRuntime(false))
+    holdTenure(syncedRuntime(false), situation)
     const bridge = useContextBridgeStore()
     bridge.setSparkNotifyHostRole('main')
     submitUnprompted.mockResolvedValue({ status: 'spoken', text: 'Hi from here.' })

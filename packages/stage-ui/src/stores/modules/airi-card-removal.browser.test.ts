@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp } from 'vue'
 
 import { characterStateRepo } from '../../database/repos/character-state.repo'
+import { endTenures, holdTenure } from '../../test/leader-tenure'
 import { characterStateContext, useCharacterStateStore } from '../character-state'
 import { useAiriCardStore } from './airi-card'
 
@@ -30,7 +31,7 @@ function createWindow(namespace: string, leadership: 'leader-only' | 'follower-o
   piniaInstances.push(pinia)
   const cards = useAiriCardStore(pinia)
   const characterState = useCharacterStateStore(pinia)
-  characterState.initialize(runtime)
+  holdTenure(runtime, characterState)
   characterStates.push(characterState)
   return { runtime, cards, characterState }
 }
@@ -43,6 +44,7 @@ describe('card deletion across windows', () => {
   })
 
   afterEach(async () => {
+    endTenures()
     for (const characterState of characterStates.splice(0))
       characterState.dispose()
     for (const runtime of runtimes.splice(0))

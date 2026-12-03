@@ -17,6 +17,7 @@ import { shallowRef } from 'vue'
 import { characterStateRepo } from '../../database/repos/character-state.repo'
 import { memoryRepo } from '../../database/repos/memory.repo'
 import { connectMind } from '../../test/connect-mind'
+import { endTenures, holdTenure } from '../../test/leader-tenure'
 import { CHARACTER_STATE_SAVE_DEBOUNCE_MS, characterStateContext, useCharacterStateStore } from '../character-state'
 import { useSituationObservabilityStore } from '../devtools/situation-observability'
 import { useSituationStore } from '../situation'
@@ -151,7 +152,6 @@ function poke(atMs: number): TouchObservation {
 async function startLeader(options: { gate?: boolean } = {}) {
   const runtime = leaderRuntime()
   const characterState = useCharacterStateStore()
-  characterState.initialize(runtime)
   const situation = useSituationStore()
   const hooks = createChatHooks()
   const chat = createChatControls()
@@ -168,7 +168,8 @@ async function startLeader(options: { gate?: boolean } = {}) {
     situation.setHostCapabilities({ unprompted: true })
   }
   situation.observeChat(hooks, chat.controls)
-  situation.initialize(runtime)
+  // The situation feeds the character state, so the character state leads first, as in the app.
+  holdTenure(runtime, characterState, situation)
   connectMind(situation, SEED)
   await characterState.ready()
   return { characterState, situation, hooks, chat }
@@ -216,7 +217,7 @@ describe('bridgeSituationToCharacter', () => {
   })
 
   afterEach(() => {
-    useSituationStore().dispose()
+    endTenures()
     useCharacterStateStore().dispose()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
@@ -279,7 +280,7 @@ describe('bridgeSituationToCharacter', () => {
     expect(characterState.reading).toBeNull()
     expect(bridge.urgeFactor()).toBeUndefined()
 
-    characterState.initialize(leaderRuntime())
+    holdTenure(leaderRuntime(), characterState)
     await characterState.ready()
     expect(bridge.urgeFactor()).toBe(characterState.reading!.urgeFactor)
 
@@ -291,7 +292,7 @@ describe('bridgeSituationToCharacter', () => {
 
   it('weighs the second and later unanswered reach-outs alike, and treats urgent lines as no reach-out', async () => {
     const characterState = useCharacterStateStore()
-    characterState.initialize(leaderRuntime())
+    holdTenure(leaderRuntime(), characterState)
     await characterState.ready()
     const situation = shallowRef<SituationState>(initialSituationState)
     let gate: UrgeGateMemory = initialUrgeMemory
@@ -321,7 +322,7 @@ describe('bridgeSituationToCharacter', () => {
 
   it('counts a reply to a ritual reach-out within the reply window as reciprocated', async () => {
     const characterState = useCharacterStateStore()
-    characterState.initialize(leaderRuntime())
+    holdTenure(leaderRuntime(), characterState)
     await characterState.ready()
     const situation = shallowRef<SituationState>(initialSituationState)
     const pending: UrgeGatePending = { topicKey: 'ritual:greeting', firedAtMs: T0, spokenAtMs: T0, category: 'ritual', reasonKind: 'ritual-greeting', doubleTextRoll: 1, doubleTextOffsetMs: 0 }
@@ -338,7 +339,7 @@ describe('bridgeSituationToCharacter', () => {
   })
 
   it('counts the third user turn of the logical day as its one first real exchange, and character speech as interaction', async () => {
-    const { characterState, situation, hooks } = await startLeader()
+    const { characterState, hooks } = await startLeader()
     for (const turn of ['turn-1', 'turn-2', 'turn-3', 'turn-4']) {
       vi.advanceTimersByTime(MINUTE_MS)
       await userTurn(hooks, turn)
@@ -350,7 +351,7 @@ describe('bridgeSituationToCharacter', () => {
 
     // A reloaded window counts the day's turns again; its third turn reuses the day's first real exchange id.
     await vi.advanceTimersByTimeAsync(CHARACTER_STATE_SAVE_DEBOUNCE_MS)
-    situation.dispose()
+    endTenures()
     characterState.dispose()
     setActivePinia(createPinia())
     const reloaded = await startLeader()

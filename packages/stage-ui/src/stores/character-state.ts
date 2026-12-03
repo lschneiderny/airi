@@ -1,7 +1,6 @@
 import type { ChatHookRegistry } from '@proj-airi/core-agent'
 import type { AdvanceContext, CharacterEvent, CharacterProfile, CharacterReading, CharacterStateRecordV1 } from '@proj-airi/stage-shared/character-state'
 import type { CharacterPacingMemory } from '@proj-airi/stage-shared/situation'
-import type { SyncedPiniaRuntime } from 'pinia-plugin-synced'
 
 import { errorMessageFrom } from '@moeru/std'
 import { advance, applyEvent, CharacterProfileSchema, DEFAULT_CHARACTER_PROFILE, initialCharacterState, migrateCharacterState, moodCueBody, parseMoodCue, readCharacter } from '@proj-airi/stage-shared/character-state'
@@ -9,7 +8,7 @@ import { LOGICAL_DAY_ROLLOVER_HOUR, repeatsHeldTitle } from '@proj-airi/stage-sh
 import { isEqual } from 'es-toolkit'
 import { defineStore } from 'pinia'
 import { safeParse } from 'valibot'
-import { computed, shallowRef, watch } from 'vue'
+import { computed, onScopeDispose, shallowRef, watch } from 'vue'
 
 import { characterStateRepo } from '../database/repos/character-state.repo'
 import { localLogicalDayKey } from '../features/situation/inner-state'
@@ -90,7 +89,7 @@ export function characterProfileOf(value: unknown): CharacterProfile {
  * The character's slow state (mood, temperament, relationship) of the active card.
  *
  * Persistence tier 4 (`docs/ai/adr/2026-11-01-persistence-tiers.md`): one IndexedDB record per card in
- * `airi-character-state`, owned by the leader window. On gaining leadership ({@link initialize}) the leader loads the
+ * `airi-character-state`, owned by the leader window. Each leader term ({@link lead}) loads the
  * active card's record through `migrateCharacterState`, brings it forward with `advance`, and every
  * {@link CHARACTER_STATE_ADVANCE_INTERVAL_MS} reads it again. It saves {@link CHARACTER_STATE_SAVE_DEBOUNCE_MS} after
  * each change and when the page hides. An active-card switch saves the old record and loads the new one, and a saved
@@ -131,12 +130,6 @@ export const useCharacterStateStore = defineStore('character-state', () => {
   let queue: Promise<unknown> = Promise.resolve()
   let dirty = false
   let saveTimer: ReturnType<typeof setTimeout> | undefined
-  let ticker: ReturnType<typeof setInterval> | undefined
-  let stopCardWatch: (() => void) | undefined
-  let stopProfileWatch: (() => void) | undefined
-  let stopCardRemoval: (() => void) | undefined
-  let stopHide: (() => void) | undefined
-  let stopLeadershipListener: (() => void) | undefined
   let stopChatHooks: (() => void) | undefined
 
   // Writes only this window's unreplicated copy, so a remote snapshot never produces a proposal.
@@ -411,76 +404,53 @@ export const useCharacterStateStore = defineStore('character-state', () => {
     return queue.then(() => {}, () => {})
   }
 
-  function startLeading() {
-    if (leading.value)
-      return
+  /**
+   * Leads for one term of the window's leader tenure: loads the active card's record and follows card switches,
+   * profile edits, and card removals, advances the record on a ticker, and saves when the page hides. The term's end
+   * queues the final save before a successor's load.
+   */
+  function lead() {
     leading.value = true
     leadership += 1
-    stopCardWatch = watch(() => cards.activeCardId, (cardId) => {
+    watch(() => cards.activeCardId, (cardId) => {
       void activate(cardId)
     }, { immediate: true })
     // The card store replaces the card object on every update, so the getter's value changes with the field.
-    stopProfileWatch = watch(() => cards.cards.get(cards.activeCardId)?.extensions.airi.modules.character, () => {
+    watch(() => cards.cards.get(cards.activeCardId)?.extensions.airi.modules.character, () => {
       void reloadProfile()
     })
     // A deleted card takes its record with it. The card store awaits this before it drops the card, and the call goes
     // straight to the leader queue (`forgetNow`, not the synced `forget` action), like the MOOD cues of `observeChat`.
-    stopCardRemoval = cards.onCardRemoval(cardId => forgetNow(cardId))
-    ticker = setInterval(refresh, CHARACTER_STATE_ADVANCE_INTERVAL_MS)
+    onScopeDispose(cards.onCardRemoval(cardId => forgetNow(cardId)))
+    const ticker = setInterval(refresh, CHARACTER_STATE_ADVANCE_INTERVAL_MS)
+    onScopeDispose(() => clearInterval(ticker))
     if (typeof document !== 'undefined') {
       const onVisibility = () => {
         if (document.visibilityState === 'hidden')
           void flushSave()
       }
       document.addEventListener('visibilitychange', onVisibility)
+      onScopeDispose(() => document.removeEventListener('visibilitychange', onVisibility))
       // Saves before the synced runtime closes, like the other leader hosts.
-      const stopPageHide = onPageHide('release-host', () => void flushSave())
-      stopHide = () => {
-        document.removeEventListener('visibilitychange', onVisibility)
-        stopPageHide()
-      }
+      onScopeDispose(onPageHide('release-host', () => void flushSave()))
     }
+    onScopeDispose(() => {
+      // The final save is queued on the storage lock before a successor's load, so the successor reads it. `ready`
+      // waits for it too.
+      const saving = flushSave()
+      queue = queue.then(() => saving, () => saving)
+      leading.value = false
+      leadership += 1
+      record.value = null
+      profile = DEFAULT_CHARACTER_PROFILE
+      clockOffsetMs.value = 0
+    })
   }
 
-  function stopLeading() {
-    if (!leading.value)
-      return
-    // The final save is queued on the storage lock before a successor's load, so the successor reads it. `ready`
-    // waits for it too.
-    const saving = flushSave()
-    queue = queue.then(() => saving, () => saving)
-    clearInterval(ticker)
-    ticker = undefined
-    stopCardWatch?.()
-    stopCardWatch = undefined
-    stopProfileWatch?.()
-    stopProfileWatch = undefined
-    stopCardRemoval?.()
-    stopCardRemoval = undefined
-    stopHide?.()
-    stopHide = undefined
-    leading.value = false
-    leadership += 1
-    record.value = null
-    profile = DEFAULT_CHARACTER_PROFILE
-    clockOffsetMs.value = 0
-  }
-
-  /**
-   * Binds the store to synchronized leadership. Repeated calls keep the first subscription. The listener runs at once
-   * with the current role, so an initial leader starts loading at once.
-   */
-  function initialize(syncedPinia: SyncedPiniaRuntime) {
-    stopLeadershipListener ??= syncedPinia.onLeadershipChange(isLeader => isLeader ? startLeading() : stopLeading())
-  }
-
-  /** Stops the leadership subscription; a leader saves and stops its ticker. */
+  /** Stops the chat hooks that `observeChat` registered. */
   function dispose() {
-    stopLeadershipListener?.()
-    stopLeadershipListener = undefined
     stopChatHooks?.()
     stopChatHooks = undefined
-    stopLeading()
   }
 
   return {
@@ -505,7 +475,7 @@ export const useCharacterStateStore = defineStore('character-state', () => {
     observeChat,
     recordPacing,
     ready,
-    initialize,
+    lead,
     dispose,
   }
 }, {

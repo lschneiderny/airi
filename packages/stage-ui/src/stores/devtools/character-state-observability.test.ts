@@ -5,6 +5,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { characterStateRepo } from '../../database/repos/character-state.repo'
+import { endTenures, holdTenure } from '../../test/leader-tenure'
 import { useCharacterStateStore } from '../character-state'
 import { useCharacterStateObservabilityStore } from './character-state-observability'
 
@@ -55,7 +56,7 @@ async function window(isLeader: boolean) {
   setActivePinia(createPinia())
   const characterState = useCharacterStateStore()
   const observability = useCharacterStateObservabilityStore()
-  characterState.initialize(leadership(isLeader))
+  holdTenure(leadership(isLeader), characterState)
   // The situation store calls this beside its leadership publish.
   observability.setLeading(isLeader)
   disposers.push(() => {
@@ -73,6 +74,7 @@ describe('character state observability store', () => {
   })
 
   afterEach(() => {
+    endTenures()
     for (const dispose of disposers.splice(0))
       dispose()
     vi.restoreAllMocks()

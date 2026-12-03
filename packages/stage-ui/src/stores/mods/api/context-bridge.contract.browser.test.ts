@@ -14,6 +14,7 @@ import ChatHistory from '../../../components/scenarios/chat/components/history.v
 import { chatAssetsRepo } from '../../../database/repos/chat-assets.repo'
 import { storeChatAsset } from '../../../libs/chat-assets'
 import { connectMind } from '../../../test/connect-mind'
+import { endTenures, holdTenure } from '../../../test/leader-tenure'
 import { CHAT_STREAM_CHANNEL_NAME, CONTEXT_CHANNEL_NAME } from '../../chat/constants'
 import { useConsciousnessStore } from '../../modules/consciousness'
 import { useConsciousnessSettingsStore } from '../../modules/consciousness-settings'
@@ -176,7 +177,7 @@ function initializeSituation(isLeader: boolean) {
     plugin: vi.fn(),
   }
   const situation = useSituationStore(pinia)
-  situation.initialize(runtime)
+  holdTenure(runtime, situation)
   return situation
 }
 
@@ -425,10 +426,10 @@ describe('context bridge contract', () => {
   })
 
   afterEach(async () => {
+    endTenures()
     // A failed assertion skips the test's explicit disposal. Close the bridge
     // before its peers and Pinia scope so later tests cannot receive old hooks.
     await useContextBridgeStore(pinia).dispose()
-    useSituationStore(pinia).dispose()
     useMinecraftStore(pinia).dispose()
     closeTestChannels()
     disposePinia(pinia)

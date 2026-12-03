@@ -1,6 +1,5 @@
 import type { Conversation } from '@proj-airi/core-agent'
 import type { GenerationProvider } from '@proj-airi/provider-inference'
-import type { SyncedPiniaRuntime } from 'pinia-plugin-synced'
 
 import type { LlmStreamOptions } from './ai/chat-llm/llm'
 
@@ -17,6 +16,7 @@ import { createI18n } from 'vue-i18n'
 import { recipesRepo } from '../database/repos/recipes.repo'
 import { CONVERSATION_COMPACT_FLAG } from '../libs/feature-flags'
 import { connectMind } from '../test/connect-mind'
+import { endTenures, holdTenure } from '../test/leader-tenure'
 import { MCP_AGENT_EXECUTION_PROMPT } from '../tools/mcp'
 import { useLLM } from './ai/chat-llm/llm'
 import { useLlmToolsStore } from './ai/chat-llm/tools'
@@ -83,22 +83,12 @@ async function setupChat(reply: (prompt: string, options?: LlmStreamOptions) => 
  */
 function leadMind(pinia: ReturnType<typeof createPinia>) {
   const situation = useSituationStore(pinia)
-  situation.initialize({
-    addRole: () => () => {},
-    dispose: () => {},
-    getLeaderId: () => undefined,
-    getParticipantCount: () => 1,
-    getParticipants: () => [],
-    getRoles: () => [],
-    isLeader: () => true,
-    onCoordinationChange: () => () => {},
+  holdTenure({
     onLeadershipChange: (listener) => {
       listener(true)
       return () => {}
     },
-    participantId: 'fixture-leader',
-    plugin: () => {},
-  })
+  }, situation)
   situation.setHostCapabilities({ unprompted: true })
   situation.setStageVisible(true)
   useDesktopActivityStore(pinia).setSnapshot({ idleSeconds: 0, locked: false, suspendedAtMs: null, resumedAtMs: null, unlockedAtMs: null, systemAudioLevel: null, screenChange: null, sampledAtMs: Date.now() })
@@ -116,10 +106,10 @@ async function waitForNotices(chat: ReturnType<typeof useChatStore>, sessions: R
 }
 
 afterEach(async () => {
+  endTenures()
   vi.restoreAllMocks()
   for (const pinia of pinias.splice(0)) {
     useModsServerChannelStore(pinia).dispose()
-    useSituationStore(pinia).dispose()
     useChatStore(pinia).dispose()
     disposePinia(pinia)
   }
@@ -164,23 +154,15 @@ it.each(['off', 'cleanup', 'delete', 'leadership', 'cancel'] as const)('invalida
   flags.setPreference(CONVERSATION_COMPACT_FLAG.key, true)
   let leadershipChanged: ((leader: boolean) => void) | undefined
   if (change === 'leadership') {
-    const leadership: SyncedPiniaRuntime = {
-      addRole: () => () => {},
-      dispose: () => {},
-      getLeaderId: () => undefined,
-      getParticipantCount: () => 1,
-      getParticipants: () => [],
-      getRoles: () => [],
-      isLeader: () => false,
-      onCoordinationChange: () => () => {},
+    await chat.initialize()
+    // The window leads at once; the test ends the term to drop the compacts.
+    holdTenure({
       onLeadershipChange: (listener) => {
         leadershipChanged = listener
+        listener(true)
         return () => {}
       },
-      participantId: 'fixture',
-      plugin: () => {},
-    }
-    await chat.initialize(leadership)
+    }, chat)
   }
   const a = sessions.activeSessionId
   const sendA = chat.send({ sessionId: a, text: 'Controlled lifecycle A' })

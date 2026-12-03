@@ -5,7 +5,6 @@ import type { ReactionKind, ReasonCategory, ReasonKind } from '@proj-airi/stage-
 import type { PromptSegment } from '@proj-airi/stage-shared/stage-contract'
 import type { TraceSpan } from '@proj-airi/trace-kit'
 import type { Message } from '@xsai/shared-chat'
-import type { SyncedPiniaRuntime } from 'pinia-plugin-synced'
 
 import type { NoticeOptions } from '../features/notice/owner'
 import type { ChatHistoryItem, ChatToolReference, ContextMessage } from '../types/chat'
@@ -486,8 +485,6 @@ export const useChatStore = defineStore('chat', () => {
    */
   const ownedTurnSpans = new Map<string, TraceSpan>()
   const analyticsHooks = createChatAnalyticsHooks()
-  /** Stops the leadership listener that `initialize` starts. The store scope owns it. */
-  let stopLeadershipListener: (() => void) | undefined
   onScopeDispose(dispose)
   // This byte threshold estimates request pressure for compaction; the provider enforces its own context limits.
   const compactBudget = { softLimitBytes: DEFAULT_CONTEXT_SOFT_LIMIT_BYTES, retainRounds: 2 }
@@ -505,30 +502,29 @@ export const useChatStore = defineStore('chat', () => {
       compact.setMode(mode)
   }, { flush: 'sync' })
 
-  /**
-   * Initializes the local session through its leader-routed persistence action, and binds the recovery of background
-   * tasks and tool cards to synchronized leadership.
-   */
-  async function initialize(syncedPinia: SyncedPiniaRuntime) {
-    stopLeadershipListener ??= syncedPinia.onLeadershipChange((isLeader) => {
-      if (!isLeader) {
-        for (const compact of conversationCompacts.values())
-          compact.reset()
-        conversationCompacts.clear()
-        return
-      }
-
-      void interruptOrphanedTasks().catch((error) => {
-        console.warn('[chat] Failed to mark interrupted background tasks:', errorMessageFrom(error))
-      })
-      // The plugin restores the synced state before it reports the promotion, so the old leader's requests are there.
-      toolCards.releaseOrphanedCards()
-    })
-
+  /** Initializes the local session through its leader-routed persistence action. */
+  async function initialize() {
     await chatSession.initialize()
-    // The leadership callback can run before the session index loads, so the leader checks again once it has loaded.
-    if (syncedPinia.isLeader())
-      await interruptOrphanedTasks()
+  }
+
+  /**
+   * Leads for one term of the window's leader tenure: marks the background tasks that no window runs any more as
+   * interrupted, and releases the tool cards of the previous leader. Start the term after `initialize`, so the session
+   * index is loaded. The term's end drops this window's conversation compacts.
+   */
+  function lead() {
+    void interruptOrphanedTasks().catch((error) => {
+      console.warn('[chat] Failed to mark interrupted background tasks:', errorMessageFrom(error))
+    })
+    // The plugin restores the synced state before it reports the promotion, so the old leader's requests are there.
+    toolCards.releaseOrphanedCards()
+    onScopeDispose(resetCompacts)
+  }
+
+  function resetCompacts() {
+    for (const compact of conversationCompacts.values())
+      compact.reset()
+    conversationCompacts.clear()
   }
 
   /**
@@ -633,11 +629,7 @@ export const useChatStore = defineStore('chat', () => {
   /** Stops chat consumers that belong to this window. */
   function dispose() {
     notices.dispose()
-    stopLeadershipListener?.()
-    stopLeadershipListener = undefined
-    for (const compact of conversationCompacts.values())
-      compact.reset()
-    conversationCompacts.clear()
+    resetCompacts()
   }
 
   /** Whether a session is a background task's own space. */
@@ -2288,6 +2280,7 @@ export const useChatStore = defineStore('chat', () => {
     pendingQueuedSendCount,
 
     initialize,
+    lead,
     dispose,
     cleanup,
     deleteMessage,
