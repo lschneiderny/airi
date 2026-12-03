@@ -12,7 +12,7 @@ import { IDLE_ACT_CUES, IDLE_HANDS_CUES, IDLE_POSTURE_PLAYS, IDLE_SCRIPTED_CUES,
 
 describe('motion3d scenario timelines', () => {
   // Default seed-1 counts; gaze count varies with seeded hold/return durations.
-  const counts = { 'idle': 1, 'idle-drive': 1, 'music': 1, 'music-beat': 1, 'gaze-shift': 18, 'speak': 11, 'speak-phrases': 5, 'gesture-under-clip': 9, 'emotions': 13, 'walk': 6, 'walk-mood-arc': 13, 'touch': 10, 'sleepy-no-clip': 4, 'emotion-bands': 22, 'touch-sides': 9, 'emotion-compose': 12, 'idle-acts': 14, 'idle-self-touch': 18, 'idle-hands': 14, 'idle-postures': 21, 'idle-scripted': 12 } as const
+  const counts = { 'idle': 1, 'idle-drive': 1, 'music': 1, 'music-beat': 1, 'gaze-shift': 18, 'speak': 11, 'speak-phrases': 5, 'gesture-under-clip': 9, 'emotions': 13, 'walk': 6, 'walk-mood-arc': 13, 'touch': 10, 'sleepy-no-clip': 5, 'emotion-bands': 22, 'touch-sides': 9, 'emotion-compose': 12, 'idle-acts': 14, 'idle-self-touch': 18, 'idle-hands': 14, 'idle-postures': 21, 'idle-scripted': 12 } as const
   it.each(motion3dScenarios)('replays $id for equal seeds and varies for another seed', (scenario) => {
     const first = scenario.timeline(1, scenario.seconds)
     expect(scenario.timeline(1, scenario.seconds)).toEqual(first)
@@ -72,13 +72,13 @@ describe('motion3d scenario timelines', () => {
     expect(timeline.find(cue => cue.kind === 'mood')?.at).toBe(0)
   })
 
-  it('rests without clips: idle from the start after a 100 s warm-up, away at 40 s and listening at 80 s, recording stance reasons', () => {
+  it('rests without clips: idle from the start after a 100 s warm-up, away at 40 s, back and idle at 80 s, listening at 90 s, recording stance reasons', () => {
     const scenario = motion3dScenarios.find(scenario => scenario.id === 'sleepy-no-clip')
     if (!scenario)
       throw new Error('Missing sleepy-no-clip scenario')
-    expect([scenario.version, scenario.class, scenario.warmupSeconds, scenario.seconds, scenario.maxSeconds, scenario.recordStance]).toEqual([2, 'idle', 100, 120, 600, true])
+    expect([scenario.version, scenario.class, scenario.warmupSeconds, scenario.seconds, scenario.maxSeconds, scenario.recordStance]).toEqual([3, 'idle', 100, 120, 600, true])
     const activity = scenario.timeline(1, 120).flatMap(cue => cue.kind === 'activity' ? [[cue.at, cue.mode, cue.away ?? false]] : [])
-    expect(activity).toEqual([[0, 'idle', false], [40, 'idle', true], [80, 'listening', false]])
+    expect(activity).toEqual([[0, 'idle', false], [40, 'idle', true], [80, 'idle', false], [90, 'listening', false]])
     expect(motion3dScenarios.filter(scenario => scenario.recordStance).map(scenario => scenario.id)).toEqual(['sleepy-no-clip'])
   })
 
