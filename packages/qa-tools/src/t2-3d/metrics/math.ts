@@ -91,8 +91,11 @@ export function principalAxis(x: readonly Vec3[]): Vec3 | null {
   return u
 }
 
-/** P12: window-centred, overlap-normalised correlation; positive lag means b follows a. */
-export function laggedCorrelation(a: readonly number[], b: readonly number[], limit: number): { zero: number, peak: number, lag: number } | null {
+/**
+ * P12: window-centred, overlap-normalised correlation; positive lag means b follows a. The peak is the lag of the largest
+ * |r| by default, or of the largest signed r with `peak: 'positive'`, which never takes an anti-phase lobe for the peak.
+ */
+export function laggedCorrelation(a: readonly number[], b: readonly number[], limit: number, peak: 'absolute' | 'positive' = 'absolute'): { zero: number, peak: number, lag: number } | null {
   const ma = mean(a)
   const mb = mean(b)
   const values: number[] = []
@@ -115,14 +118,15 @@ export function laggedCorrelation(a: readonly number[], b: readonly number[], li
   }
   if (values.every(v => v === 0))
     return null
+  const size = peak === 'absolute' ? Math.abs : (value: number) => value
   let best = limit
   for (let i = 0; i < values.length; i++) {
-    if (Math.abs(values[i]) > Math.abs(values[best]) + 1e-12)
+    if (size(values[i]) > size(values[best]) + 1e-12)
       best = i
   }
-  const l = Math.abs(values[best - 1] ?? values[best])
-  const c = Math.abs(values[best])
-  const r = Math.abs(values[best + 1] ?? values[best])
+  const l = size(values[best - 1] ?? values[best])
+  const c = size(values[best])
+  const r = size(values[best + 1] ?? values[best])
   const curvature = l - 2 * c + r
   const offset = best > 0 && best < values.length - 1 && Math.abs(curvature) > 1e-18 ? 0.5 * (l - r) / curvature : 0
   return { zero: values[limit], peak: values[best], lag: best - limit + offset }

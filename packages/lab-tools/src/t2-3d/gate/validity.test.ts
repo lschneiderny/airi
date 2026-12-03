@@ -98,17 +98,17 @@ describe('gate validity with committed bands', () => {
     }
   })
 
-  it('changes only the talk and emotion classes and the walk gait metrics from version 2', async () => {
+  it('changes only the talk and emotion classes and the walk values from version 2, and no walk status, side or held-out verdict', async () => {
     const v2 = parseBands(JSON.parse(await readFile(resolve(repoRoot, 'packages/lab-tools/fixtures/motion3d/bands-v2.json'), 'utf8')))
-    // Version 7 finds the gait steps along the path, which moves only the walk gait.* bands and held-out values.
-    const withoutGait = (c: typeof bands.classes.walk) => c && {
-      ...c,
-      metrics: Object.fromEntries(Object.entries(c.metrics).filter(([id]) => !id.startsWith('gait.'))),
-      holdout: c.holdout.map(h => ({ ...h, values: h.values && Object.fromEntries(Object.entries(h.values).filter(([id]) => !id.startsWith('gait.'))) })),
+    // Version 7 finds the gait steps along the path, and version 8 places walk windows by horizontal root speed and
+    // searches the arm swing lag wider, which move the walk values only.
+    const judged = (c: typeof bands.classes.walk) => c && {
+      metrics: Object.fromEntries(Object.entries(c.metrics).map(([id, band]) => [id, [band.status, band.side]])),
+      holdout: c.holdout.map(h => [h.group, h.metric, h.verdict]),
     }
     for (const scenario of ['idle', 'gaze', 'react'] as const)
       expect(bandDiffs(bands.classes[scenario], v2.classes[scenario]), scenario).toEqual([])
-    expect(bandDiffs(withoutGait(bands.classes.walk), withoutGait(v2.classes.walk))).toEqual([])
+    expect(judged(bands.classes.walk)).toEqual(judged(v2.classes.walk))
     const talk = bands.classes.talk
     expect(Object.entries(talk?.metrics ?? {}).filter(([, b]) => b.basis === 'fitted' && b.unit === 'clip' && b.status === 'GATED')).toEqual([])
     expect(bandDiffs(talk?.floors, v2.classes.talk?.floors)).toEqual([])

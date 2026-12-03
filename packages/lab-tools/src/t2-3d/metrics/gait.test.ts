@@ -7,33 +7,37 @@ import { describe, expect, it } from 'vitest'
 import { gaitMetrics, gaitSteps, jointPositions } from './gait'
 import { prepareTrace } from './prepare'
 
+/** A 1 Hz synthetic walk whose forearm swings `forearmLag` seconds behind the upper arm. */
+function synthesizedWalk(forearmLag: number) {
+  const bones = ['hips', 'chest', 'head', 'leftUpperArm', 'leftLowerArm', 'leftUpperLeg', 'leftLowerLeg', 'leftFoot'] as const
+  const raw = analyticTrace({
+    seconds: 25,
+    bones,
+    scenario: 'walk',
+    position: t => [0, 0, 0.4 * t],
+    yaw: t => 0.1 * Math.sin(2 * Math.PI * t),
+    world: (b, t) => {
+      const sine = Math.sin(2 * Math.PI * t)
+      const yaw = 0.1 * sine
+      if (b === 'hips' || b === 'head')
+        return angleY(yaw)
+      if (b === 'chest')
+        return angleY(-yaw)
+      if (b === 'leftUpperArm')
+        return multiply(angleY(-yaw), angleX(0.4 * sine))
+      if (b === 'leftLowerArm')
+        return multiply(angleY(-yaw), angleX(0.4 * sine + 0.2 * Math.sin(2 * Math.PI * (t - forearmLag))))
+      if (b === 'leftFoot')
+        return multiply(angleY(yaw), angleX(0.2 * sine))
+      return multiply(angleY(yaw), angleX(0.4 * sine))
+    },
+  })
+  return prepareTrace({ ...raw, trace: { ...raw.trace, rig: { ...raw.trace.rig, restOffsets: bones.map(b => b === 'leftLowerLeg' || b === 'leftFoot' ? [0, -0.5, 0] : [0, 0, 0]) } } })
+}
+
 describe('kinematic gait measurements', () => {
   it('derives foot extrema, pitch and signed arm lag from a synthetic walk', () => {
-    const bones = ['hips', 'chest', 'head', 'leftUpperArm', 'leftLowerArm', 'leftUpperLeg', 'leftLowerLeg', 'leftFoot'] as const
-    const raw = analyticTrace({
-      seconds: 25,
-      bones,
-      scenario: 'walk',
-      position: t => [0, 0, 0.4 * t],
-      yaw: t => 0.1 * Math.sin(2 * Math.PI * t),
-      world: (b, t) => {
-        const sine = Math.sin(2 * Math.PI * t)
-        const yaw = 0.1 * sine
-        if (b === 'hips' || b === 'head')
-          return angleY(yaw)
-        if (b === 'chest')
-          return angleY(-yaw)
-        if (b === 'leftUpperArm')
-          return multiply(angleY(-yaw), angleX(0.4 * sine))
-        if (b === 'leftLowerArm')
-          return multiply(angleY(-yaw), angleX(0.4 * sine + 0.2 * Math.sin(2 * Math.PI * (t - 0.1))))
-        if (b === 'leftFoot')
-          return multiply(angleY(yaw), angleX(0.2 * sine))
-        return multiply(angleY(yaw), angleX(0.4 * sine))
-      },
-    })
-    const p = prepareTrace({ ...raw, trace: { ...raw.trace, rig: { ...raw.trace.rig, restOffsets: bones.map(b => b === 'leftLowerLeg' || b === 'leftFoot' ? [0, -0.5, 0] : [0, 0, 0]) } } })
-    const m = gaitMetrics(p)
+    const m = gaitMetrics(synthesizedWalk(0.1))
     expect(m.find(m => m.id === 'gait.heelStrikePitchDeg')?.value).toBeCloseTo(0.2 * DEG, 1)
     expect(m.find(m => m.id === 'gait.toeOffPitchDeg')?.value).toBeCloseTo(-0.2 * DEG, 1)
     expect(m.find(m => m.id === 'gait.chestCounter')?.value).toBeLessThan(-0.9)
@@ -41,6 +45,12 @@ describe('kinematic gait measurements', () => {
     expect(m.find(m => m.id === 'gait.armSwingLagMs')?.value).toBeLessThan(120)
     expect(m.find(m => m.id === 'gait.pelvisTwistDeg')?.value).toBeGreaterThan(5)
     expect(m.find(m => m.id === 'gait.headLeadMs')?.status).toBe('skipped: insufficient-turns')
+  })
+
+  it('reads a forearm that trails by 0.3 s at its lag, not at the 0.25 s edge of version 7\'s search', () => {
+    const lag = gaitMetrics(synthesizedWalk(0.3)).find(m => m.id === 'gait.armSwingLagMs')?.value
+    expect(lag).toBeGreaterThan(280)
+    expect(lag).toBeLessThan(320)
   })
 
   it('finds strikes along the path she travels while her facing is turned away from it', () => {

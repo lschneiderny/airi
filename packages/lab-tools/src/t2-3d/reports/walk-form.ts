@@ -49,7 +49,7 @@ const WALK_FORM_CONSTANTS: readonly ReportConstant[] = [
   { name: 'skate', value: stageGateThresholds.walkSkateMax, unit: 'model units, exclusive', source: 'stage-walk-skate, stage/gates.ts' },
   { name: 'feet error', value: stageGateThresholds.walkFeetErrorMax, unit: 'model units, exclusive', source: 'stage-walk-skate, stage/gates.ts' },
   { name: 'forearm lag', value: C.minLagMs, unit: 'ms, median over windows, at least', source: 'plan R2c: two 60 Hz frames' },
-  { name: 'lag search', value: C.lagFrames, unit: '+- frames', source: 'gate gait.armSwingLagMs range, metrics/gait.ts' },
+  { name: 'lag search', value: C.lagFrames, unit: '+- frames', source: 'the gate\'s gait.armSwingLagMs range until gate version 8, metrics/gait.ts' },
   { name: 'lag correlation', value: C.minR, unit: 'median signed r, at least', source: 'plan R2c' },
   { name: 'windows', value: C.minWindows, unit: 'walk windows, at least', source: 'gate character window minimum, metrics/result.ts' },
   { name: 'turn window', value: `-${C.turnBefore}..+${C.turnAfter}`, unit: 's around each turning span', source: 'plan R2d' },

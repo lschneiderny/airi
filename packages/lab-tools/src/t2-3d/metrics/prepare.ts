@@ -3,11 +3,12 @@ import type { BoneSeries, PreparedTrace, Quat, Region, Vec3 } from '@proj-airi/q
 import type { DecodedMotionTrace } from '@proj-airi/qa-tools/t2-3d/read-trace'
 
 import { MOTION_TRACE_CHANNELS } from '@proj-airi/motion-driver-humanoid/motion-trace'
-import { conjugate, dot, heading, HZ, mean, multiply, norm, normalize, rotationVector, scale, slerp, sub, yawQuat } from '@proj-airi/qa-tools/t2-3d/metrics/math'
+import { conjugate, dot, heading, HZ, mean, multiply, normalize, rotationVector, scale, slerp, sub, yawQuat } from '@proj-airi/qa-tools/t2-3d/metrics/math'
 import { MotionTraceRefusal } from '@proj-airi/qa-tools/t2-3d/read-trace'
 
 import { CORE, REGIONS } from './bones'
 import { butterworth, filterVectors } from './filter'
+import { GAIT_STEPS } from './gait'
 import { placeWindows, runs, splitSpans } from './segments'
 
 /** P13, rad/s: sqrt(mean_b |O_b|^2), over present bones only. */
@@ -96,8 +97,9 @@ export function prepareTrace(input: DecodedMotionTrace): PreparedTrace {
   const scenario = trace.source.scenario.class
   const reference = trace.source.level === 'reference'
   const eligible = rootVelocity.map((v, i) => {
+    // Gate version 8: walk windows lie where gaitSteps reads walking, horizontal root speed, not the bob of each stride.
     if (scenario === 'walk')
-      return norm(v) > 0.2
+      return Math.hypot(v[0], v[2]) > GAIT_STEPS.walkingGroundSpeed
     if (reference)
       return true
     if (scenario === 'idle')

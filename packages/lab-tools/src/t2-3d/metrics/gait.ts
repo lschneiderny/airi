@@ -26,9 +26,9 @@ export function jointPositions(p: PreparedTrace): Readonly<Partial<Record<Motion
   return positions
 }
 
-/** Part of the gate formula since gate version 7: changing a value needs a new gate version and a refit of the bands. */
+/** Part of the gate formula since gate version 7 (and the walk windows since version 8): changing a value needs a new gate version and a refit of the bands. */
 export const GAIT_STEPS = {
-  /** Horizontal root speed, L/s, above which she is walking and the path follows her travel; the gate's walkingSpeed applies the same 0.2 to 3D speed for walk window eligibility. */
+  /** Horizontal root speed, L/s, above which she is walking and the path follows her travel; walk windows lie there too (gate version 8). */
   walkingGroundSpeed: 0.2,
   /** Low-pass cutoff of the root's ground velocity that sets the path, Hz, as the yaw is low-passed. */
   pathHz: 0.5,
@@ -39,6 +39,14 @@ export const GAIT_STEPS = {
   /** Ground travel, leg lengths, within plantedFrames each way under which a peak is a planted foot, not a step. */
   plantedTravel: 0.05,
 } as const
+
+/**
+ * Frames each way over which `gait.armSwingLagMs` searches the forearm's lag behind the upper arm (gate version 8): half
+ * a second, under half the shortest human stride, so the positive lobe it takes is the nearest one. A walking span
+ * shorter than four times it is not read, so the overlap at the search edge is at least three quarters of the span. Part
+ * of the gate formula: a change needs a new gate version and a refit of the bands.
+ */
+export const ARM_SWING_LAG_FRAMES = 30
 
 export interface GaitFootSteps {
   /** Fore-aft displacement of the foot from the root along the path, leg lengths, low-passed; indexed as walking is. */
@@ -121,7 +129,8 @@ function percentile(x: readonly number[], fraction: number): number {
 /**
  * S5 / 10.4: heel strikes and toe-offs from gaitSteps (along the path, horizontal walking speed, planted feet left out).
  * twist amplitude=.5*(P95-P5), degrees; chestCounter=Pearson(hips,chest), correlation.
- * armSwingLag=median signed argmax |r| within +/-250ms, ms; foot pitch=asin((Nfoot*Z).y), degrees.
+ * armSwingLag=median lag of the largest signed r within +/-500 ms (gate version 8; |r| within +/-250 ms before), ms;
+ * foot pitch=asin((Nfoot*Z).y), degrees.
  */
 export function gaitMetrics(p: PreparedTrace): MetricResult[] {
   const positions = jointPositions(p)
@@ -167,7 +176,7 @@ export function gaitMetrics(p: PreparedTrace): MetricResult[] {
       const upper = p.o6[`${side}UpperArm`]
       const lower = p.o6[`${side}LowerArm`]
       return walkingSpans.flatMap((span) => {
-        const c = upper && lower && span.end - span.start > 30 ? laggedCorrelation(upper.slice(span.start, span.end).map(v => v[0]), lower.slice(span.start, span.end).map(v => v[0]), 15) : null
+        const c = upper && lower && span.end - span.start >= 4 * ARM_SWING_LAG_FRAMES ? laggedCorrelation(upper.slice(span.start, span.end).map(v => v[0]), lower.slice(span.start, span.end).map(v => v[0]), ARM_SWING_LAG_FRAMES, 'positive') : null
         return c ? [c.lag * 1000 / HZ] : []
       })
     })
