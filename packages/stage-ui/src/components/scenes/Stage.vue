@@ -363,6 +363,7 @@ const { conductor: performanceConductor, settings: performanceSettings } = useSt
   mood: () => stageModelRenderer.value === 'mmd' ? mmdSceneRef.value?.getMood() ?? null : live2dSceneRef.value?.getMood() ?? null,
   profile: performanceProfileOf,
   characterReading,
+  idleHabits: () => activeProfile.value.habits,
   mind: characterMind,
   markMoment,
   // Each scene classifies touches only under its Natural driver and reports them to `performanceConductor.touch`.

@@ -145,6 +145,31 @@ describe('card editor character profile', () => {
     expect(saved.extensions.airi.agents).toEqual({ planner: { prompt: 'Plan.' } })
   })
 
+  it('saves idle habits as set, two signature acts in order, and stores none once every value is back to its default', async () => {
+    const cardId = await createCard()
+    const screen = await renderEditor(cardId)
+    const save = () => screen.getByRole('button', { name: t('settings.pages.card.save'), exact: true }).first().click()
+    const pick = async (slot: number, option: string) => {
+      await screen.getByRole('combobox', { name: i18n.global.t(`${KEY}.signature`, { n: slot }) }).click()
+      await screen.getByRole('option', { name: option, exact: true }).click()
+    }
+    const act = (kind: string) => t(`tamagotchi.settings.devtools.pages.mmd-motion.idle-acts.names.${kind}`)
+
+    // The second picker shows once the first holds an act.
+    await expect.element(screen.getByRole('combobox', { name: i18n.global.t(`${KEY}.signature`, { n: 2 }) })).not.toBeInTheDocument()
+    setSlider(t(`${KEY}.habit_families.postures`), 2)
+    await pick(1, act('hands-behind'))
+    await pick(2, act('clap'))
+    await save()
+    await expect.poll(() => savedProfile(cardId)?.habits).toEqual({ families: { postures: 2 }, signature: ['hands-behind', 'clap'] })
+
+    setSlider(t(`${KEY}.habit_families.postures`), 1)
+    await pick(2, t(`${KEY}.signature_none`))
+    await pick(1, t(`${KEY}.signature_none`))
+    await save()
+    await expect.poll(() => savedProfile(cardId) && Object.hasOwn(savedProfile(cardId)!, 'habits')).toBe(false)
+  })
+
   it('shows All for an existing card and saves a turn limit, zero, and All', async () => {
     const cardId = await createCard()
     const screen = await render(CardEditor, { props: { cardId, initialSection: 'settings' }, global: { plugins: [pinia, i18n, router] } })

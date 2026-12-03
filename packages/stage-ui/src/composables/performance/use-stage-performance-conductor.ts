@@ -6,7 +6,7 @@ import type { IdleBehaviourKind, NaturalIdleDrive } from '@proj-airi/motion-driv
 import type { IdleReport } from '@proj-airi/motion-driver-natural/idle-schedule'
 import type { NaturalEpisode } from '@proj-airi/motion-driver-natural/mood'
 import type { NaturalOrders } from '@proj-airi/motion-driver-natural/natural-motion'
-import type { CharacterReading } from '@proj-airi/stage-shared/character-state'
+import type { CharacterReading, IdleHabits } from '@proj-airi/stage-shared/character-state'
 import type { AffectSignal, AffectTrace, CatalogEntry, DeciderContext, ExpressionPerformanceSettings, ExpressionRefusal, HoldCommand, Moment, MoodDose, PerformanceDecision, PerformanceProfile, ReactionEpisode, SlotCommand, TimingEvent } from '@proj-airi/stage-shared/expression-performance'
 import type { AffectTraceRequest } from '@proj-airi/stage-shared/expression-performance/affect-trace-diagnostics'
 import type { PerformanceEvent } from '@proj-airi/stage-shared/performance-state'
@@ -1087,7 +1087,8 @@ export const FACE_BASELINE_SAMPLE_MS = 1000
  * the expression tool executors, and the only window that answers lab affect-trace requests.
  *
  * Every {@link FACE_BASELINE_SAMPLE_MS}, and once at creation, it reads `characterReading` and sends its face baseline
- * and its idle drive to the scene; no reading sends the neutral baseline and a drive that follows only the hour.
+ * and its idle drive, with the active card's `idleHabits`, to the scene; no reading sends the neutral baseline and a
+ * drive that follows only the hour.
  */
 export function useStagePerformanceConductor(options: Pick<StagePerformanceConductorOptions, 'scene' | 'capabilities' | 'profile' | 'mind' | 'markMoment' | 'voice' | 'mindStage'> & {
   renderer: () => string | undefined
@@ -1106,6 +1107,12 @@ export function useStagePerformanceConductor(options: Pick<StagePerformanceCondu
    * @default () => null
    */
   characterReading?: () => CharacterReading | null
+  /**
+   * The active card's idle habits, which the idle drive carries to Natural's weights; `undefined` for none.
+   *
+   * @default () => undefined
+   */
+  idleHabits?: () => IdleHabits | undefined
 }) {
   const performanceSettings = useExpressionPerformanceSettings()
   const behaviorSettings = useCharacterBehaviorSettings()
@@ -1166,10 +1173,12 @@ export function useStagePerformanceConductor(options: Pick<StagePerformanceCondu
   sendFaceBaseline()
   function sendIdleDrive() {
     const now = new Date()
+    const habits = options.idleHabits?.()
     conductor.idleDrive({
       ...idleDriveOf(options.characterReading?.() ?? null, now.getTime(), now.getHours() + now.getMinutes() / 60),
       // The scene narrows this, and the user's setting turns the drive off.
       rate: 1,
+      ...habits && { habits },
     })
   }
   useIntervalFn(sendIdleDrive, FACE_BASELINE_SAMPLE_MS)
