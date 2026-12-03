@@ -4,7 +4,8 @@ import type { MorphLayer } from '../composables/mmd/morph-runtime'
 import type { PmxMorphInfo } from '../utils/expression-catalog/derive'
 
 import { errorMessageFrom } from '@moeru/std'
-import { applySpeechEvent, createLease, defaultExpressionPerformanceSettings, emptyLeases, entrySlots, expandEntry, isAutoEligible, isLeaseExpired, isLlmEligible, mergeCatalog, parseCuratedCatalogDocument, parseRestSet, resolveAlias, slotNames, speechEvents, validateComboDocument } from '@proj-airi/stage-shared/expression-performance'
+import { restOfExisting, useExpressionDocuments, withoutEntries } from '@proj-airi/stage-shared/expression-documents'
+import { applySpeechEvent, createLease, defaultExpressionPerformanceSettings, emptyLeases, entrySlots, expandEntry, isAutoEligible, isLeaseExpired, isLlmEligible, mergeCatalog, parseCuratedCatalogDocument, resolveAlias, slotNames, speechEvents, validateComboDocument } from '@proj-airi/stage-shared/expression-performance'
 import { defineStore } from 'pinia'
 import { computed, markRaw, ref, shallowRef } from 'vue'
 
@@ -91,6 +92,7 @@ function resolveClaims(claims: readonly Claim[], catalog: readonly CatalogEntry[
 
 /** Local to the renderer that owns the MMD model; other windows use snapshots and commands. */
 export const useMMDExpressionStore = defineStore('mmd-expressions', () => {
+  const documents = useExpressionDocuments()
   const modelId = ref('')
   // Both documents are only ever replaced whole, so shallow refs keep their entries plain: the panel snapshot, the claim
   // resolver and the conductor read every entry on each lease change, and deep proxies made each read a tracked access.
@@ -264,51 +266,16 @@ export const useMMDExpressionStore = defineStore('mmd-expressions', () => {
     }
     curated.value = parsed.value
     if (modelId.value)
-      localStorage.setItem(`expression-catalog:${modelId.value}`, JSON.stringify(parsed.value))
+      documents.saveCatalog(modelId.value, parsed.value)
     return true
   }
 
   function persistRestSet() {
     try {
-      localStorage.setItem(`expression-rest:${modelId.value}`, JSON.stringify({ version: 1, active: restSet.value }))
+      documents.saveRest(modelId.value, restSet.value)
     }
     catch (error) {
       console.warn('[mmd-expression-store] Failed to save rest set:', errorMessageFrom(error))
-    }
-  }
-
-  function loadCurated(id: string) {
-    curated.value = { version: 1, overrides: [] }
-    try {
-      const raw = localStorage.getItem(`expression-catalog:${id}`)
-      if (raw === null)
-        return
-      const parsed = parseCuratedCatalogDocument(JSON.parse(raw))
-      if (!parsed.success)
-        throw new Error(JSON.stringify(parsed.issues))
-      curated.value = parsed.value
-    }
-    catch (error) {
-      console.warn('[mmd-expression-store] Invalid curated catalog discarded:', errorMessageFrom(error))
-    }
-  }
-
-  function loadRestSet(id: string) {
-    restSet.value = []
-    try {
-      const raw = localStorage.getItem(`expression-rest:${id}`)
-      if (raw === null)
-        return
-      const parsed = parseRestSet(JSON.parse(raw))
-      if (!parsed.success) {
-        console.warn('[mmd-expression-store] Invalid rest set:', parsed.issues)
-        return
-      }
-      restSet.value = [...new Set(parsed.value.active.map(activeId => resolveAlias(activeId, catalog.value)))]
-        .filter(activeId => catalog.value.some(entry => entry.id === activeId))
-    }
-    catch (error) {
-      console.warn('[mmd-expression-store] Failed to load rest set:', errorMessageFrom(error))
     }
   }
 
@@ -326,9 +293,11 @@ export const useMMDExpressionStore = defineStore('mmd-expressions', () => {
     modelId.value = id
     warnedUnknown.clear()
     leases.value = emptyLeases()
-    loadCurated(id)
+    const stored = documents.load(id)
+    curated.value = stored.catalog
     derived.value = deriveMMDCatalog(morphs)
-    loadRestSet(id)
+    // Unlike Live2D, only catalog entries exist here.
+    restSet.value = restOfExisting(stored.rest ?? [], new Set(catalog.value.map(entry => entry.id)), activeId => resolveAlias(activeId, catalog.value))
     resetAll(now)
   }
 
@@ -380,7 +349,7 @@ export const useMMDExpressionStore = defineStore('mmd-expressions', () => {
       if (leases.value[slot] && !ids.has(leases.value[slot]!.expressionId))
         releaseSlot(slot)
     }
-    const remaining = restSet.value.filter(id => ids.has(id))
+    const remaining = restOfExisting(restSet.value, ids)
     if (remaining.length !== restSet.value.length) {
       restSet.value = remaining
       persistRestSet()
@@ -458,8 +427,13 @@ export const useMMDExpressionStore = defineStore('mmd-expressions', () => {
       reconcile(performance.now() / 1000)
   }
 
+  /**
+   * Removes the combo with the shared cascade, which removes any entry it is given, so only a combo id reaches it. The
+   * rest set then drops every entry that no longer exists.
+   */
   function deleteCombo(id: string) {
-    if (persistCurated({ ...curated.value, combos: (curated.value.combos ?? []).filter(combo => combo.id !== id) })) {
+    const ids = new Set(id.startsWith('combo:') ? [id] : [])
+    if (persistCurated(withoutEntries({ catalog: curated.value, rest: null }, ids).documents.catalog)) {
       removeDeletedClaims()
       reconcile(performance.now() / 1000)
     }
