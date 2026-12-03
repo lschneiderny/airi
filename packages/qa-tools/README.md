@@ -115,10 +115,13 @@ walk-style` measures it; its frames and clips replay it like any scenario.
 Touch is reported only and has no human reference.
 
 Three scenarios serve visual review of the emotion and touch layers and feed no
-gate or report. `emotion-bands` (version 1, emotion class, 200 s, also its cap)
-pulses every emotion but neutral as a clear pulse and, 9 s later, as a strong
+gate or report. `emotion-bands` (version 2, emotion class, 200 s, also its cap)
+pulses every emotion but neutral as a clear pulse and, 18 s later, as a strong
 one, in a seeded order, one pulse every 9 s from 1 s, each labelled
-`s<seed>-<emotion>-<band>`. `touch-sides` (version 1, react class, 50 s, also its
+`s<seed>-<emotion>-<band>`. The next emotion's clear pulse sits between an
+emotion's two pulses, because the runner's mind habituates a new episode of the
+emotion it showed last within 15 s; version 1's strong pulse, 9 s after the
+clear one, came out as a clear episode. `touch-sides` (version 1, react class, 50 s, also its
 cap) pokes the head on her left and on her right, the body on her left, on her
 right and low in the middle, 6 s apart from 1 s, then pets her head on her left
 from 31 s and on her right from 39 s, 4 s each; touch x runs from the viewer's
