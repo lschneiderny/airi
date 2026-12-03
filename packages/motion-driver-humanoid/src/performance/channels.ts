@@ -181,6 +181,12 @@ export function limitChannel(index: number, value: number): number {
   return softLimit(value, min, max)
 }
 
+/**
+ * How the performer shares one head rotation between the neck and head channels: posture's attitude, accent, and sway,
+ * the stabilising counter (`steadyHead`), and the gait's head counter.
+ */
+export const NECK_HEAD_SPLIT = { neck: 0.35, head: 0.65 } as const
+
 /** Contiguous blocks let the stack and FK use numeric buffers without property allocation. */
 export const ARM_START = { left: 21, right: 49 } as const
 export const TORSO_START = [6, 9, 12] as const

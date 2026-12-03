@@ -6,7 +6,7 @@ import { createLagChain } from '../dynamics'
 import { createTurnPlanner } from '../look-at'
 import { BodyArms } from './arms'
 import { BodyBreath } from './breath'
-import { ARM_START, BODY_CHANNELS, BODY_TICK, channelIndex, DEG, limitChannel, SIDES } from './channels'
+import { ARM_START, BODY_CHANNELS, BODY_TICK, channelIndex, DEG, limitChannel, NECK_HEAD_SPLIT, SIDES } from './channels'
 import { BodyCollision, easeBackSwing } from './collision'
 import { BodyRigError } from './contracts'
 import { BodyGaze } from './gaze'
@@ -421,8 +421,8 @@ class BodyPerformer {
       if (axis === 2 && this.state.posture.trunkSwayRoll !== 0)
         trunk -= this.state.posture.trunkSwayRoll
       const steady = this.state.steady[axis].step(-STEADY_GAIN[axis] * trunk)[0]
-      targets[15 + axis] += 0.35 * steady
-      targets[18 + axis] += 0.65 * steady
+      targets[15 + axis] += NECK_HEAD_SPLIT.neck * steady
+      targets[18 + axis] += NECK_HEAD_SPLIT.head * steady
     }
   }
 

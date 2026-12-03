@@ -3,7 +3,7 @@ import type { BodyPerformanceInput, BodyRigTraits } from './contracts'
 import { advanceSecondOrder, createLagChain, secondOrderCoefficients } from '../dynamics'
 import { createActivityGate, createDriftNoise, deriveSeed, gaussian } from '../noise'
 import { createRandomStream } from '../random'
-import { BODY_TICK, channelIndex, DEG } from './channels'
+import { BODY_TICK, channelIndex, DEG, NECK_HEAD_SPLIT } from './channels'
 
 const axes = ['yaw', 'pitch', 'roll'] as const
 const heldTerms = ['pet', 'held'] as const
@@ -248,13 +248,13 @@ export class BodyPosture {
       advanceSecondOrder(this.attitudeNeck[axis], attitude, this.neckCoefficients)
       advanceSecondOrder(this.attitudeHead[axis], attitude, this.headCoefficients)
       advanceSecondOrder(this.accent[axis], accent * headGain, this.accentCoefficients)
-      out[15 + axis] += 0.35 * (this.attitudeNeck[axis].y + this.accent[axis].y)
-      out[18 + axis] += 0.65 * (this.attitudeHead[axis].y + this.accent[axis].y)
+      out[15 + axis] += NECK_HEAD_SPLIT.neck * (this.attitudeNeck[axis].y + this.accent[axis].y)
+      out[18 + axis] += NECK_HEAD_SPLIT.head * (this.attitudeHead[axis].y + this.accent[axis].y)
       // The head takes the roll the trunk did not, so its world tilt is the sway's roll.
       const swayHead = axis === 2 ? pepSway.roll - this.trunkSwayRoll : pepSway[axes[axis]]
       if (swayHead !== 0) {
-        out[15 + axis] += 0.35 * swayHead
-        out[18 + axis] += 0.65 * swayHead
+        out[15 + axis] += NECK_HEAD_SPLIT.neck * swayHead
+        out[18 + axis] += NECK_HEAD_SPLIT.head * swayHead
       }
     }
   }
