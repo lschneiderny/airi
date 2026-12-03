@@ -82,8 +82,11 @@ So the mind decides each episode as in the app: an emotion's jittered
 intensity, its gesture and mood dose, or nothing for a repeat; a poke's
 surprise, dose and attend window; whether a pet is granted; a chat unfold's
 read and approach. The trace records each cue when it is applied, whatever the
-mind answers. The scene has no expression files, holds, speech or mood seed,
-and the runner requests no clip or tool, so no refractory applies.
+mind answers. As in the app, the scene holds the emotion the mind decides with
+an episode, so Natural's hold layer shows it; it starts Natural from the mind's
+mood and stamps the mind's refractories. It has no expression files and no
+speech turns: a `voice` cue drives Natural's voice input, not the conductor's
+speech events. The runner requests no clip or tool, so no refractory is armed.
 
 Cue kinds beyond voice, gaze, emotion, gesture, touch, goal and activity:
 `energy` sets the user energy handed to Natural and the body (0.5 until set),
