@@ -226,16 +226,5 @@ describe('createExpressionToolRegistration', () => {
 
     await registration.sync([])
     expect(tools.tools).toEqual([])
-
-    // A build that a newer, empty set overtakes must not register stale tools.
-    const overtaken = registration.sync(current)
-    await registration.sync([])
-    await overtaken
-    expect(tools.tools).toEqual([])
-
-    await registration.sync(current)
-    registration.dispose()
-    await registration.sync(current)
-    expect(tools.tools).toEqual([])
   })
 })

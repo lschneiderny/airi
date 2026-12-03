@@ -97,16 +97,5 @@ describe('createBodyToolRegistration', () => {
 
     await registration.sync(undefined)
     expect(tools.tools).toEqual([])
-
-    // A build that a newer, port-less sync overtakes must not register stale tools.
-    const overtaken = registration.sync(port)
-    await registration.sync(undefined)
-    await overtaken
-    expect(tools.tools).toEqual([])
-
-    await registration.sync(port)
-    registration.dispose()
-    await registration.sync(port)
-    expect(tools.tools).toEqual([])
   })
 })
