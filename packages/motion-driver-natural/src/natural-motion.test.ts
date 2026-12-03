@@ -1361,6 +1361,35 @@ describe('held Natural composition', () => {
     expect(peak).toBeGreaterThan(0.02)
   })
 
+  it('returns the breath, blink and nod scales to neutral on the first step after held emotions turn off', () => {
+    const settings = { ...defaultExpressionPerformanceSettings, mood: false }
+    const held = new NaturalMotion({ seed: 41 })
+    const control = new NaturalMotion({ seed: 41 })
+    held.setPerformanceSettings(settings)
+    control.setPerformanceSettings({ ...settings, heldEmotions: false })
+    held.advance(0, { heldEmotion: { emotion: 'sleepy', strength: 1 } })
+    control.advance(0)
+    for (let frame = 1; frame <= 240; frame++) {
+      held.advance(frame / 120)
+      control.advance(frame / 120)
+    }
+    expect(held.bodyIntent().breath.period).not.toBe(control.bodyIntent().breath.period)
+    expect(held.blinkIntervalScale).not.toBe(control.blinkIntervalScale)
+
+    held.setPerformanceSettings({ ...settings, heldEmotions: false })
+    let nods = 0
+    for (let frame = 241; frame <= 240 + 20 * 120; frame++) {
+      const voice = { speaking: true, speechActiveOrRecent: true, level: frame % 240 < 42 ? 0.9 : 0 }
+      const heldIntent = (held.advance(frame / 120, { voice }), held.bodyIntent())
+      const controlIntent = (control.advance(frame / 120, { voice }), control.bodyIntent())
+      expect(heldIntent.breath.period).toBe(controlIntent.breath.period)
+      expect(held.blinkIntervalScale).toBe(control.blinkIntervalScale)
+      expect(heldIntent.voice.emphasis).toEqual(controlIntent.voice.emphasis)
+      nods = heldIntent.voice.emphasis?.seq ?? 0
+    }
+    expect(nods).toBeGreaterThan(0)
+  })
+
   it('changes blink timing and gaze destinations while sleepy', () => {
     const motion = new NaturalMotion({ seed: 19092026 })
     const control = new NaturalMotion({ seed: 19092026 })
