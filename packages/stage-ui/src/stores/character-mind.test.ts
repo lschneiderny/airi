@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isReactive, ref, shallowReactive } from 'vue'
 
 import { useCharacterBehaviorSettings } from '../features/character-behavior/settings'
+import { endTenures, holdTenure } from '../test/leader-tenure'
 import { useCharacterMindStore } from './character-mind'
 import { useSituationObservabilityStore } from './devtools/situation-observability'
 
@@ -145,7 +146,7 @@ function flush() {
 
 /** Promotes the store and returns the voice port's send of its connection. */
 async function connected(store: ReturnType<typeof useCharacterMindStore>) {
-  store.initialize(createLeadership(true).runtime)
+  holdTenure(createLeadership(true).runtime, store)
   await flush()
   expect(port.connect).toHaveBeenCalledOnce()
   return port.connect.mock.calls[0][0]
@@ -202,6 +203,7 @@ describe('character mind store', () => {
   })
 
   afterEach(() => {
+    endTenures()
     useCharacterMindStore().dispose()
     vi.useRealTimers()
   })
@@ -277,7 +279,7 @@ describe('character mind store', () => {
   it('hears music only while the window leads, and a demotion stops it', async () => {
     const store = useCharacterMindStore()
     const leadership = createLeadership(false)
-    store.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, store)
     await flush()
     expect(beatSync.listeners.size).toBe(0)
 
@@ -303,7 +305,7 @@ describe('character mind store', () => {
   it('hands each beat to every attached stage while the window leads, and none after a demotion', async () => {
     const store = useCharacterMindStore()
     const leadership = createLeadership(false)
-    store.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, store)
     const older = vi.fn()
     const newer = vi.fn()
     store.attachStage(stage({ beat: older }))
@@ -333,7 +335,7 @@ describe('character mind store', () => {
     port.connect.mockReturnValue(disconnect)
     const leadership = createLeadership(false)
 
-    store.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, store)
     await flush()
     expect(port.connect).not.toHaveBeenCalled()
 
@@ -349,7 +351,7 @@ describe('character mind store', () => {
     const store = useCharacterMindStore()
     const leadership = createLeadership(true)
 
-    store.initialize(leadership.runtime)
+    holdTenure(leadership.runtime, store)
     leadership.set(false)
     await flush()
 
@@ -358,7 +360,7 @@ describe('character mind store', () => {
 
   it('gives a follower a mind that answers its own stage and is not connected', () => {
     const store = useCharacterMindStore()
-    store.initialize(createLeadership(false).runtime)
+    holdTenure(createLeadership(false).runtime, store)
 
     store.mind.receive({ kind: 'touch', gesture: 'poke', region: 'head', point: { x: 0.2, y: -0.4 }, settings: defaultExpressionPerformanceSettings, voice: null })
 

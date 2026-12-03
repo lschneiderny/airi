@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { ArtistrySyncPayload } from '@proj-airi/stage-shared'
+import type { LeaderTenureHolder } from '@proj-airi/stage-ui/libs/pinia'
 
 import { defineInvokeHandler } from '@moeru/eventa'
 import { errorMessageFrom } from '@moeru/std'
@@ -10,7 +11,7 @@ import { ToasterRoot } from '@proj-airi/stage-ui/components'
 import { updateModelAssetStatus, useInferencePreload } from '@proj-airi/stage-ui/composables'
 import { useSituationSettings } from '@proj-airi/stage-ui/features/situation/settings'
 import { copyArrayBuffer } from '@proj-airi/stage-ui/libs/data-transfer'
-import { usePiniaSynced } from '@proj-airi/stage-ui/libs/pinia'
+import { LeaderTenure, usePiniaSynced } from '@proj-airi/stage-ui/libs/pinia'
 import { initializeAnalytics } from '@proj-airi/stage-ui/libs/product-signals'
 import { isSherpawModelBundled, setSherpawModelAssetHost } from '@proj-airi/stage-ui/libs/providers/providers/sherpaw/model-assets'
 import { removeRetiredAccountCredentials } from '@proj-airi/stage-ui/libs/retired-account'
@@ -166,21 +167,21 @@ async function refreshPluginRuntimeTools() {
 
 // Every renderer creates the runtime tool stores for synchronized state. Only
 // the main Stage renderer discovers tools and keeps executors.
-const stopLeadershipListener = syncedPinia.onLeadershipChange((isLeader) => {
-  if (!isLeader)
-    return
-
-  void builtinToolsStore.refresh().catch((error) => {
-    console.warn('[App] Failed to refresh built-in runtime tools:', error)
-  })
-  void mcpToolsStore.refresh().catch((error) => {
-    console.warn('[App] Failed to refresh MCP runtime tools:', error)
-  })
-  void homeAssistantStore.refresh().catch((error) => {
-    console.warn('[App] Failed to refresh Home Assistant tools:', error)
-  })
-  void refreshPluginRuntimeTools()
-})
+const runtimeTools: LeaderTenureHolder = {
+  lead() {
+    void builtinToolsStore.refresh().catch((error) => {
+      console.warn('[App] Failed to refresh built-in runtime tools:', error)
+    })
+    void mcpToolsStore.refresh().catch((error) => {
+      console.warn('[App] Failed to refresh MCP runtime tools:', error)
+    })
+    void homeAssistantStore.refresh().catch((error) => {
+      console.warn('[App] Failed to refresh Home Assistant tools:', error)
+    })
+    void refreshPluginRuntimeTools()
+  },
+}
+let leaderTenure: LeaderTenure | undefined
 
 function createFullStageRuntime() {
   const contextBridgeStore = useContextBridgeStore()
@@ -217,6 +218,17 @@ function createFullStageRuntime() {
   const syncArtistryConfig = useElectronEventaInvoke(artistrySyncConfig)
   const usesGodotStage = !!windowContext.fullscreenHost || initialRoutePath.startsWith('/settings')
   const isWidgetsWindow = initialRoutePath === '/widgets'
+  // Registering a server channel listener connects the channel when it has no client, so the orchestrator leads only
+  // after `initialize` below connected it with the main process's settings.
+  const serverChannelReady = Promise.withResolvers<void>()
+  const characterOrchestrator: LeaderTenureHolder = {
+    lead(term) {
+      void serverChannelReady.promise.then(() => {
+        if (term.active)
+          term.run(() => characterOrchestratorStore.lead())
+      })
+    },
+  }
 
   function syncGodotStageRenderer(state: { state: 'stopped' | 'starting' | 'running' | 'stopping' | 'error' }) {
     if (state.state === 'running') {
@@ -317,6 +329,8 @@ function createFullStageRuntime() {
   })
 
   return {
+    /** The leader work of the full runtime, which starts after the character's. */
+    leaderHolders: isWidgetsWindow ? [] : [characterOrchestrator],
     async initialize() {
       initializeAnalytics()
       removeRetiredAccountCredentials()
@@ -348,9 +362,7 @@ function createFullStageRuntime() {
       // Every full-runtime window registers as a chat-ingestion consumer, but chat turns run in the
       // synced leader. Prefer the leader, so external input and its context updates land where the turn runs.
       contextBridgeStore.initialize({ consumerPriority: windowContext.leadership === 'leader-only' ? 1 : 0 })
-      if (!isWidgetsWindow) {
-        characterOrchestratorStore.initialize(syncedPinia)
-      }
+      serverChannelReady.resolve()
 
       defineInvokeHandler(context.value, pluginProtocolListProviders, async () => listProvidersForPluginHost())
 
@@ -369,7 +381,6 @@ function createFullStageRuntime() {
     dispose() {
       disposed = true
       stopPerfRecordingBridge?.()
-      characterOrchestratorStore.dispose()
       contextBridgeStore.dispose()
     },
   }
@@ -424,14 +435,19 @@ onMounted(async () => {
   // https://github.com/moeru-ai/airi/issues/1658
   await restoreLocale()
 
-  await chatStore.initialize(syncedPinia)
+  await chatStore.initialize()
   // The desktop app is the only host whose leader lets the character speak up on her own.
   situationStore.setHostCapabilities({ unprompted: true })
-  // The situation store feeds the character state, so the character state leads first.
-  characterStateStore.initialize(syncedPinia)
-  situationStore.initialize(syncedPinia)
-  // The mind connects to the situation's voice port once the window leads and the character state is loaded.
-  characterMindStore.initialize(syncedPinia)
+  // Holders start in this order and stop in the reverse order. The situation feeds the character state, and the mind
+  // connects to the situation's voice port once the character state has loaded.
+  leaderTenure = new LeaderTenure(syncedPinia, [
+    characterStateStore,
+    situationStore,
+    characterMindStore,
+    chatStore,
+    runtimeTools,
+    ...fullStageRuntime?.leaderHolders ?? [],
+  ])
 
   await fullStageRuntime?.initialize()
   await chatWindowDisplayModels?.loadDisplayModelsFromIndexedDB()
@@ -449,9 +465,8 @@ watch(themeColorsHueDynamic, () => {
 onUnmounted(() => {
   stopIOTraceHubBridge()
   stopModelAssetStatus()
-  stopLeadershipListener?.()
+  leaderTenure?.dispose()
   characterMindStore.dispose()
-  situationStore.dispose()
   characterStateStore.dispose()
   fullStageRuntime?.dispose()
   void chatStreamView?.dispose()

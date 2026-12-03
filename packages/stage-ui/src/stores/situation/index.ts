@@ -15,7 +15,6 @@ import type {
   UrgeGateMemory,
   WakeObservation,
 } from '@proj-airi/stage-shared/situation'
-import type { SyncedPiniaRuntime } from 'pinia-plugin-synced'
 
 import type { VoicePort, VoiceStimulus } from '../../composables/performance/mind-voice'
 import type { LlmStream, ThreadExtractionSelection } from '../../features/situation/thread-extraction'
@@ -51,7 +50,7 @@ import { useDesktopActivityStore } from '@proj-airi/stage-shared/stores/desktop-
 import { useForegroundWindowStore } from '@proj-airi/stage-shared/stores/foreground-window'
 import { nanoid } from 'nanoid'
 import { defineStore } from 'pinia'
-import { computed, shallowRef, watch } from 'vue'
+import { computed, onScopeDispose, shallowRef, watch } from 'vue'
 
 import { useCharacterBehaviorSettings } from '../../features/character-behavior/settings'
 import { localLogicalDayKey, useSituationInnerState } from '../../features/situation/inner-state'
@@ -170,11 +169,11 @@ interface RunningSensors {
  *
  * The store is intentionally neither synced nor persisted: the leader is the only window that sends chat
  * requests, so it alone folds observations and renders the block. Followers keep the initial state and ignore
- * every call. Leadership comes from {@link initialize}: a promoted window starts from `initialSituationState`
- * with a fresh 1 s advance ticker and its sensors (desktop presence and wake, foreground activity and busy,
- * conversation turns, stage state),
- * and a demoted or disposed window stops the sensors and the ticker and drops its state. Follower windows never
- * register sensors, so their chat hooks and desktop samples produce no observations. The conversation sensor runs
+ * every call. The window's leader tenure runs {@link lead} for each term: a promoted window starts from
+ * `initialSituationState` with a fresh 1 s advance ticker and its sensors (desktop presence and wake, foreground
+ * activity and busy, conversation turns, stage state), and the end of the term stops the sensors and the ticker and
+ * drops its state. Follower windows never register sensors, so their chat hooks and desktop samples produce no
+ * observations. The conversation sensor runs
  * on the hooks that the chat store hands over through {@link observeChat}, and so does the exchange sensor, which the
  * advance ticker checks and which reports finished exchanges through {@link onExchangeEnd}. The composer listener,
  * which feeds the gate's `userTyping` signal, also runs only while the window leads; the gate reads the user's voice
@@ -230,7 +229,6 @@ export const useSituationStore = defineStore('situation', () => {
   const exchangeEndListeners = new Set<(exchange: ChatExchange) => void>()
   let stopNotifyListener: (() => void) | undefined
   let stopForgetListener: (() => void) | undefined
-  let stopLeadershipListener: (() => void) | undefined
   const observability = useSituationObservabilityStore()
   const memoryObservability = useMemoryObservabilityStore()
   const characterStateObservability = useCharacterStateObservabilityStore()
@@ -895,9 +893,12 @@ export const useSituationStore = defineStore('situation', () => {
     }
   }
 
-  function startLeading() {
-    if (leading.value)
-      return
+  /**
+   * Leads for one term of the window's leader tenure: starts the sensors, the conversation, the bus listeners, the
+   * advance ticker, and the gate loop where the host allows it. The term's end stops them all.
+   */
+  function lead() {
+    onScopeDispose(stopLeading)
     current.value = initialSituationState
     leading.value = true
     leadership += 1
@@ -1093,21 +1094,6 @@ export const useSituationStore = defineStore('situation', () => {
     stageVisible.value = visible
   }
 
-  /**
-   * Binds the store to synchronized leadership. Repeated calls keep the first subscription. The leadership listener
-   * runs immediately with the current role, so an initial leader starts at once.
-   */
-  function initialize(syncedPinia: SyncedPiniaRuntime) {
-    stopLeadershipListener ??= syncedPinia.onLeadershipChange(isLeader => isLeader ? startLeading() : stopLeading())
-  }
-
-  /** Stops the leadership subscription, the composer listener, the sensors, and the ticker of this window. */
-  function dispose() {
-    stopLeadershipListener?.()
-    stopLeadershipListener = undefined
-    stopLeading()
-  }
-
   return {
     // Read-only projections. Pinia state stays empty, so no plugin can sync or persist the situation.
     state: computed(() => current.value),
@@ -1135,7 +1121,6 @@ export const useSituationStore = defineStore('situation', () => {
     observeChat,
     setStageVisible,
     setHostCapabilities,
-    initialize,
-    dispose,
+    lead,
   }
 })

@@ -9,6 +9,7 @@ import { ref } from 'vue'
 
 import { getSpeechBusContext, voiceRequestTurns, voiceTurnsChanged } from '../../../services/speech/bus'
 import { connectMind } from '../../../test/connect-mind'
+import { endTenures, holdTenure } from '../../../test/leader-tenure'
 import { useLlmStreamingControlStore } from '../../ai/chat-llm/streaming-control'
 import { useSituationStore } from '../../situation'
 import { useContextBridgeStore } from './context-bridge'
@@ -125,7 +126,7 @@ function leadWithMind() {
     extractionSelection: async () => null,
     stream: async () => {},
   })
-  situation.initialize(leaderRuntime())
+  holdTenure(leaderRuntime(), situation)
   // The gate's seed is irrelevant here: no test ticks long enough for a reach-out.
   connectMind(situation, 1)
 }
@@ -147,8 +148,8 @@ describe('dispatchSparkNotifyPerformance', () => {
   })
 
   afterEach(() => {
+    endTenures()
     stopVoiceHost()
-    useSituationStore().dispose()
     vi.unstubAllGlobals()
   })
 

@@ -1,7 +1,6 @@
 import type { SparkNotifyResponseControl } from '@proj-airi/core-agent/agents/spark-notify'
 import type { WebSocketBaseEvent, WebSocketEventOf, WebSocketEvents } from '@proj-airi/server-sdk'
 import type { NotifyObservation } from '@proj-airi/stage-shared/situation'
-import type { SyncedPiniaRuntime } from 'pinia-plugin-synced'
 
 import { createSparkNotifyAgent } from '@proj-airi/core-agent/agents/spark-notify'
 import { notifyTopicKey } from '@proj-airi/stage-shared/situation'
@@ -67,10 +66,8 @@ export const useCharacterOrchestratorStore = defineStore('character-orchestrator
   const sparkNotifyIds = new Map<string, string>()
 
   let tickTimer: ReturnType<typeof setInterval> | undefined
-  let initialized = false
-  let leadership: SyncedPiniaRuntime | undefined
-  let stopLeadershipListener: (() => void) | undefined
-  const eventUnsubscribes: Array<() => void> = []
+  /** Whether a leader term runs: only the leader handles notifications, so several windows never do the work twice. */
+  let leading = false
   // The agent runs only for the commands of notifies addressed beyond the character. Whether the character speaks
   // about a notify is the situation gate's decision, so this agent has no reaction plugin and its text is ignored.
   const sparkNotifyAgent = createSparkNotifyAgent({
@@ -278,7 +275,7 @@ export const useCharacterOrchestratorStore = defineStore('character-orchestrator
   }
 
   async function tick() {
-    if (!leadership?.isLeader() || processing.value)
+    if (!leading || processing.value)
       return
 
     const now = Date.now()
@@ -331,73 +328,36 @@ export const useCharacterOrchestratorStore = defineStore('character-orchestrator
     return undefined
   }
 
-  // Only the leader renderer handles notifications, so several windows never do the same work twice.
-  function startConsumers() {
-    if (eventUnsubscribes.length)
-      return
-
-    eventUnsubscribes.push(
-      modsServerChannelStore.onEvent('spark:notify', async (event) => {
-        if (!leadership?.isLeader())
-          return
-        try {
-          await handleIncomingSparkNotify(event)
-        }
-        catch (error) {
-          console.warn('Failed to handle spark:notify event:', error)
-        }
-      }),
-    )
-
-    eventUnsubscribes.push(
-      modsServerChannelStore.onEvent('spark:emit', async (event) => {
-        if (!leadership?.isLeader())
-          return
-        try {
-          await handleSparkEmit(event)
-        }
-        catch (error) {
-          console.warn('Failed to handle spark:emit event:', error)
-        }
-      }),
-    )
-
+  /**
+   * Leads for one term of the window's leader tenure: handles the server channel's `spark:notify` and `spark:emit`
+   * events and ticks the notify queue. The term's end stops both.
+   */
+  function lead() {
+    leading = true
+    onScopeDispose(modsServerChannelStore.onEvent('spark:notify', async (event) => {
+      try {
+        await handleIncomingSparkNotify(event)
+      }
+      catch (error) {
+        console.warn('Failed to handle spark:notify event:', error)
+      }
+    }))
+    onScopeDispose(modsServerChannelStore.onEvent('spark:emit', async (event) => {
+      try {
+        await handleSparkEmit(event)
+      }
+      catch (error) {
+        console.warn('Failed to handle spark:emit event:', error)
+      }
+    }))
     startTicker()
-  }
-
-  function stopConsumers() {
-    stopTicker()
-
-    for (const unsubscribe of eventUnsubscribes) {
-      unsubscribe()
-    }
-
-    eventUnsubscribes.length = 0
-  }
-
-  /** Starts background consumers only while this renderer owns synchronized leadership. */
-  function initialize(syncedPinia: SyncedPiniaRuntime) {
-    if (initialized)
-      return
-    initialized = true
-    leadership = syncedPinia
-    stopLeadershipListener = syncedPinia.onLeadershipChange((isLeader) => {
-      if (isLeader)
-        startConsumers()
-      else
-        stopConsumers()
+    onScopeDispose(() => {
+      leading = false
+      stopTicker()
     })
   }
 
-  function dispose() {
-    stopLeadershipListener?.()
-    stopLeadershipListener = undefined
-    stopConsumers()
-    leadership = undefined
-    initialized = false
-  }
-
-  onScopeDispose(dispose)
+  onScopeDispose(stopTicker)
 
   return {
     processing,
@@ -405,10 +365,9 @@ export const useCharacterOrchestratorStore = defineStore('character-orchestrator
     scheduledNotifies,
     attentionConfig,
 
-    initialize,
+    lead,
     startTicker,
     stopTicker,
-    dispose,
 
     handleSparkNotify: handleIncomingSparkNotify,
     handleSparkEmit,

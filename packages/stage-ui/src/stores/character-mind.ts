@@ -1,11 +1,11 @@
 import type { MindStage, MindStageHandle, MindStep } from '@proj-airi/character-mind'
 import type { ReactionDecision } from '@proj-airi/stage-shared/situation'
-import type { SyncedPiniaRuntime } from 'pinia-plugin-synced'
+import type { EffectScope } from 'vue'
 
 import { CharacterMind, MindHost } from '@proj-airi/character-mind'
 import { isBeatSyncSupported, listenBeatSyncBeatSignal } from '@proj-airi/stage-shared/beat-sync'
 import { defineStore } from 'pinia'
-import { markRaw, watch } from 'vue'
+import { markRaw, onScopeDispose, watch } from 'vue'
 
 import { MindMusic } from '../composables/performance/mind-music'
 import { MindVoice } from '../composables/performance/mind-voice'
@@ -112,10 +112,7 @@ export const useCharacterMindStore = defineStore('character-mind', () => {
     () => behaviorSettings.document.chatAttention,
   ], replayBehavior, { immediate: true, flush: 'sync' })
 
-  let stopLeadershipListener: (() => void) | undefined
   let disconnectVoice: (() => void) | undefined
-  /** Bumped at every leadership change, so a promotion that a demotion overtook does not connect. */
-  let leadership = 0
 
   /** Resets the mind to the pacing of the leader's active record and connects it to the gate, which ticks it at once. */
   function loadAndConnect() {
@@ -129,10 +126,15 @@ export const useCharacterMindStore = defineStore('character-mind', () => {
     disconnectVoice = situation.connect(stimulus => voice.answer(stimulus))
   }
 
-  async function startLeading() {
-    const promotion = ++leadership
+  /**
+   * Leads for one term of the window's leader tenure: once the character state's queued work (its first load in the
+   * term) is done, resets the mind and connects it to the gate, and hears music where beat sync works. The term's end
+   * disconnects it, also when the term ends before the load.
+   */
+  async function lead(term: EffectScope) {
+    onScopeDispose(stopLeading)
     await characterState.ready()
-    if (promotion !== leadership || disconnectVoice)
+    if (!term.active)
       return
     loadAndConnect()
     if (isBeatSyncSupported())
@@ -140,7 +142,6 @@ export const useCharacterMindStore = defineStore('character-mind', () => {
   }
 
   function stopLeading() {
-    leadership += 1
     disconnectVoice?.()
     disconnectVoice = undefined
     loaded = null
@@ -170,19 +171,11 @@ export const useCharacterMindStore = defineStore('character-mind', () => {
     }
   }
 
-  /** Binds the mind to leadership: it connects to the gate while the window leads. Repeated calls keep the first. */
-  function initialize(syncedPinia: SyncedPiniaRuntime) {
-    stopLeadershipListener ??= syncedPinia.onLeadershipChange(isLeader => isLeader ? void startLeading() : stopLeading())
-  }
-
-  /** Stops the leadership subscription, disconnects from the gate, and clears the inspector's memory. */
+  /** Stops the capability watches, the mind's host and voice, and clears the inspector's memory. */
   function dispose() {
     for (const stop of capabilityWatches)
       stop()
     capabilityWatches.clear()
-    stopLeadershipListener?.()
-    stopLeadershipListener = undefined
-    stopLeading()
     stopInspector?.()
     stopInspector = undefined
     stopPacing?.()
@@ -195,5 +188,5 @@ export const useCharacterMindStore = defineStore('character-mind', () => {
     observability.publishReactionMemory(null)
   }
 
-  return { mind, attachStage, initialize, dispose }
+  return { mind, attachStage, lead, dispose }
 })

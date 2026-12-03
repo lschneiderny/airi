@@ -25,6 +25,7 @@ import { useHostNoticeSettings } from '../features/host-capabilities/notice-sett
 import { useExpressionPerformanceSettings } from '../features/performance/settings'
 import { useSituationSettings } from '../features/situation/settings'
 import { importData } from '../libs/data-transfer'
+import { LeaderTenure } from '../libs/pinia/leader-tenure'
 import { injectKeyPiniaSynced } from '../libs/pinia/synced-context'
 import { toStoredVoiceprint } from '../libs/voice/voiceprint'
 import { stateRegistry } from '../persistence/state-registry'
@@ -458,8 +459,8 @@ it('empties the character state of every card when all data is deleted', async (
   const { pinia, runtime, maintenance } = mountMaintenance(`maintenance:${crypto.randomUUID()}`, 'leader-only')
   await vi.waitFor(() => expect(runtime.isLeader()).toBe(true))
   const characterState = useCharacterStateStore(pinia)
-  characterState.initialize(runtime)
-  cleanups.push(() => characterState.dispose())
+  const tenure = new LeaderTenure(runtime, [characterState])
+  cleanups.push(() => tenure.dispose())
   await characterState.ready()
   await characterState.importRecord('default', null)
   await characterState.importRecord('another-card', null)
