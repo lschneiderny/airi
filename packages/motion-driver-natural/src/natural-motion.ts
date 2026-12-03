@@ -250,8 +250,6 @@ export class NaturalMotion {
   private readonly gestures: NaturalGestures
   private readonly cueGestures: NaturalCueGestures
   private readonly idleLayer: NaturalIdleActivities
-  /** Whether the previous step wrote an idle breath scale, which the next step without one must undo. */
-  private idleBreathScaled = false
   /** Follows the idle behaviour for the observer. */
   private readonly idleReports = new IdleBehaviourReports()
   /** Idle reports of the current `advance`, delivered once at its end. */
@@ -915,7 +913,7 @@ export class NaturalMotion {
     this.faceBaseline.set(baseline)
   }
 
-  /** The scale on newly drawn blink open intervals from held emotion and the face baseline; 1 when both are neutral. */
+  /** The scale the last step set on newly drawn blink open intervals from held emotion and the face baseline; 1 when both are neutral. */
   get blinkIntervalScale() {
     return this.blink.intervalScale
   }
@@ -931,11 +929,6 @@ export class NaturalMotion {
     this.impulses.setPerformanceSettings(settings.naturalBands, settings.bands)
     this.mood.setPerformanceSettings(settings.moodDynamics)
     this.hold.setSettings(settings.held)
-    if (!settings.heldEmotions) {
-      this.blink.intervalScale = 1
-      this.breath.periodScale = 1
-      this.emphasis.sizeScale = 1
-    }
   }
 
   /**
@@ -1201,6 +1194,8 @@ export class NaturalMotion {
     this.gaze.targetWeights = this.energy.targetWeights
     let emphasisAcceptance = moodScales.emphasisAcceptance
     let blinkInterval = 1
+    let breathPeriod = 1
+    let nodSize = 1
     if (this.performanceSettings.heldEmotions) {
       const mod = this.hold.modulation()
       this.posture.amplitudeScale *= mod.amplitude
@@ -1210,11 +1205,14 @@ export class NaturalMotion {
         this.gaze.targetWeights = { ...this.gaze.targetWeights, desk: this.gaze.targetWeights.desk + mod.deskWeight }
       emphasisAcceptance = Math.max(0, Math.min(1, emphasisAcceptance + mod.nodAcceptance))
       blinkInterval = mod.blinkInterval
-      this.breath.periodScale = mod.breathPeriod
-      this.emphasis.sizeScale = mod.nodSize
+      breathPeriod = mod.breathPeriod
+      nodSize = mod.nodSize
     }
-    // Recomputed from the base every step; scaling the stored value would compound.
+    // Every scale is recomputed from the base every step: scaling a stored value would compound, and a scale kept
+    // from an earlier step would outlive the switch or the idle behaviour that set it.
     this.blink.intervalScale = blinkInterval / (1 + baseline.blinkRateOffset)
+    this.breath.periodScale = breathPeriod * (idle?.breathPeriodScale ?? 1)
+    this.emphasis.sizeScale = nodSize
     if (idle) {
       this.posture.amplitudeScale *= idle.amplitudeScale
       this.posture.shiftRateScale *= idle.shiftRateScale
@@ -1251,11 +1249,6 @@ export class NaturalMotion {
       this.posture.shiftRateScale /= 1 + (attentionHoldScale - 1) * led
     this.attention.share = attentionShare + (1 - attentionShare) * led
     this.attention.wide = led
-    // Outside held emotions the period scale rests at 1, so the idle scale is the whole value there.
-    if (idle || this.idleBreathScaled) {
-      this.breath.periodScale = (this.performanceSettings.heldEmotions ? this.hold.modulation().breathPeriod : 1) * (idle?.breathPeriodScale ?? 1)
-      this.idleBreathScaled = idle !== null
-    }
     // Speech onsets can lead a due posture shift, so detection runs before attention and posture see the shift time.
     const emphasis = this.emphasis.step(step, this.voice.level, emphasisAcceptance)
     this.onsetShifts.update(this.posture, this.emphasis, this.voice.speaking)
