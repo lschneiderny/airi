@@ -53,8 +53,8 @@ const THROUGH = { primary: 0.75, onset: 0.4 } as const
 
 /**
  * The coefficients of an arm follower's inverse, `x = y + lead y' + curvature y''` (3a, r = 0), on channel `j` at
- * mood tension `tension` and activation `used` (1, an override layer's active follower; 0, the relaxed follower
- * under additive layers); damping is the follower's own clamp to [0.3, 1].
+ * mood tension `tension` (clamped to [0, 1], as the follower's) and activation `used` (1, an override layer's active
+ * follower; 0, the relaxed follower under additive layers); damping is the follower's own clamp to [0.3, 1].
  */
 export function followerInverse(j: number, tension: number, used = 1): readonly [lead: number, curvature: number] {
   const [f, zeta] = armResponse(j, used, tension)

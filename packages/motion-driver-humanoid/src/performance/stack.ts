@@ -65,9 +65,9 @@ export interface PerformanceContext {
   readonly time: number
   readonly dt: number
   /**
-   * The arm followers' tension before their clamp to [0, 1]: Natural's mood tension moved by the stack's K from its
-   * neutral (`NEUTRAL_K`), the previous tick's, like the other modulation. Every layer that inverts the followers reads
-   * this, so at the neutral K it is Natural's mood tension exactly.
+   * The arm followers' tension before their clamp to [0, 1], which `armResponse` applies: Natural's mood tension moved by
+   * the stack's K from its neutral (`NEUTRAL_K`), the previous tick's, like the other modulation. Every layer that
+   * inverts the followers reads this, so at the neutral K it is Natural's mood tension exactly.
    */
   readonly tension: number
 }

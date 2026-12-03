@@ -352,7 +352,7 @@ export function createActLayer(): PerformanceLayer {
         releaseSeconds: 0,
         gaze: { yaw: input.gaze.yaw, pitch: input.gaze.pitch, kind: input.gaze.kind },
         viewerYaw: input.viewerYaw,
-        tension: Math.max(0, Math.min(1, context.tension)),
+        tension: context.tension,
         lift: null,
         stance: resting ? (context.previous.support > 0 ? -1 : 1) : record.side,
         resting,
@@ -429,7 +429,6 @@ export function createActLayer(): PerformanceLayer {
         add('upperPitch', -3 * e)
         naturalHead(s * 0.1 * e, 0.45 * e - 0.14 * settle, s * 0.3 * e)
         arms ??= { left: stretchArm(context, 'left'), right: stretchArm(context, 'right') }
-        const tension = Math.max(0, Math.min(1, context.tension))
         for (const side of SIDES) {
           const { rest, fold } = arms[side]
           // The arm away from `s` follows 120 ms later, the two sides' offset of 4e act 2.
@@ -456,7 +455,7 @@ export function createActLayer(): PerformanceLayer {
           for (let i = 0; i < STRETCH_CHANNELS.length; i++) {
             // Under an additive layer the arm's followers are relaxed (3a) and swing past a moving target; the arm gets
             // its offsets through their inverse, as the gesture layer feeds its held forms, so it keeps to its course.
-            const [lead, curvature] = i === 0 ? [0, 0] : followerInverse(STRETCH_CHANNELS[i], tension, 0)
+            const [lead, curvature] = i === 0 ? [0, 0] : followerInverse(STRETCH_CHANNELS[i], context.tension, 0)
             const slope = (after[i] - before[i]) / (2 * BODY_TICK)
             const curve = (after[i] - 2 * now[i] + before[i]) / BODY_TICK ** 2
             channels[ARM_START[side] + STRETCH_CHANNELS[i]] += (1 - walking) * (now[i] + lead * slope + curvature * curve) * DEG
@@ -809,7 +808,6 @@ export function createActLayer(): PerformanceLayer {
         // A keyed act's arms below the clavicles go to the arm form's holder, whose override would replace them here.
         const held = (i: number) => keyed !== null && SIDES.some(side => i - ARM_START[side] >= 2 && i - ARM_START[side] < 26)
         const kept = (at: number, i = -1) => a.releaseAt === null || at < a.releaseAt ? 1 : 1 - minJerk(Math.min(1, (at - a.releaseAt) / ((held(i) ? leave : a.releaseSeconds) * (twist(i) ? 0.5 : 1))))
-        const tension = Math.max(0, Math.min(1, context.tension))
         const out = (i: number) => held(i) ? armOffsets : channels
         for (let i = 0; i < BODY_CHANNELS.length; i++)
           out(i)[i] += (1 - walking) * kept(time, i) * now[i] * DEG
@@ -819,7 +817,7 @@ export function createActLayer(): PerformanceLayer {
           // clavicles have no follower.
           for (let j = 2; j < 9; j++) {
             const i = ARM_START[side] + j
-            const [lead, curvature] = followerInverse(j, tension, keyed ? 1 : 0)
+            const [lead, curvature] = followerInverse(j, context.tension, keyed ? 1 : 0)
             const [x0, x1, x2] = [kept(time - BODY_TICK, i) * before[i], kept(time, i) * now[i], kept(time + BODY_TICK, i) * after[i]]
             out(i)[i] += (1 - walking) * (lead * (x2 - x0) / (2 * BODY_TICK) + curvature * (x2 - 2 * x1 + x0) / BODY_TICK ** 2) * DEG
           }
