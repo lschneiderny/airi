@@ -98,7 +98,38 @@ export const GaitBaselineSchema = strictObject({
   posture: optional(signedUnit),
 }) satisfies GenericSchema<unknown, GaitBaseline>
 
-/** The resting disposition, starting relationship, walking baseline, and pep a character card sets. */
+/** The idle catalogue's families (idle variance plan section 2), whose odds a card's habits set. */
+export const IDLE_HABIT_FAMILIES = ['self-touch', 'clothing', 'upkeep', 'stance', 'postures', 'looking', 'play', 'tired'] as const
+export type IdleHabitFamily = typeof IDLE_HABIT_FAMILIES[number]
+
+/** At most this many signature acts per card. */
+export const IDLE_SIGNATURE_LIMIT = 2
+
+/** The idle habits a card sets: which families she favours, and her signature acts. Read by Natural's idle weights. */
+export interface IdleHabits {
+  /** Each family's odds multiplier in [0, 2]; 1, or absent, keeps Natural's weights. */
+  readonly families?: Readonly<Partial<Record<IdleHabitFamily, number>>>
+  /** Up to `IDLE_SIGNATURE_LIMIT` idle kinds she favours more than any family, by name; Natural ignores unknown names. */
+  readonly signature?: readonly string[]
+}
+
+const odds = pipe(number(), finite(), minValue(0), maxValue(2))
+
+export const IdleHabitsSchema = strictObject({
+  families: optional(strictObject({
+    'self-touch': optional(odds),
+    'clothing': optional(odds),
+    'upkeep': optional(odds),
+    'stance': optional(odds),
+    'postures': optional(odds),
+    'looking': optional(odds),
+    'play': optional(odds),
+    'tired': optional(odds),
+  })),
+  signature: optional(pipe(array(pipe(string(), minLength(1))), maxLength(IDLE_SIGNATURE_LIMIT))),
+}) satisfies GenericSchema<unknown, IdleHabits>
+
+/** The resting disposition, starting relationship, walking baseline, pep and idle habits a character card sets. */
 export interface CharacterProfile {
   /** The mood temperament is anchored to. */
   readonly resting: MoodAxes
@@ -110,6 +141,8 @@ export interface CharacterProfile {
    * with `pepOf`.
    */
   readonly pep?: number
+  /** Her idle habits; Natural's own weights when absent. Edit them with `normalizeHabits`. */
+  readonly habits?: IdleHabits
 }
 
 export const CharacterProfileSchema = strictObject({
@@ -117,6 +150,7 @@ export const CharacterProfileSchema = strictObject({
   startingStage: picklist(['stranger', 'friendly', 'close']),
   gait: optional(GaitBaselineSchema),
   pep: optional(unit),
+  habits: optional(IdleHabitsSchema),
 }) satisfies GenericSchema<unknown, CharacterProfile>
 
 export const DEFAULT_CHARACTER_PROFILE: CharacterProfile = Object.freeze({

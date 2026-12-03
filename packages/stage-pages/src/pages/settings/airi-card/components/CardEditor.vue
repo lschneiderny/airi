@@ -1,15 +1,17 @@
 <script setup lang="ts">
 // 角色卡编辑页的核心表单，路由壳只负责把卡片 ID 和当前分区传进来。
 import type { Card } from '@proj-airi/ccc'
-import type { CharacterProfile, GaitBaseline, GaitBaselinePreset, MoodAxes, StartingStage } from '@proj-airi/stage-shared/character-state'
+import type { IdleBodyKind } from '@proj-airi/motion-driver-natural/idle-activities'
+import type { CharacterProfile, GaitBaseline, GaitBaselinePreset, IdleHabitFamily, IdleHabits, MoodAxes, StartingStage } from '@proj-airi/stage-shared/character-state'
 import type { PerformanceProfile } from '@proj-airi/stage-shared/expression-performance'
 import type { AiriExtension } from '@proj-airi/stage-ui/stores/modules/airi-card'
 import type { VoiceInfo } from '@proj-airi/stage-ui/stores/providers/provider'
 import type { Ref } from 'vue'
 
 import { errorMessageFrom } from '@moeru/std'
+import { IDLE_BODY_KINDS } from '@proj-airi/motion-driver-natural/idle-activities'
 import { isCustomProvidersDisabled } from '@proj-airi/stage-shared'
-import { GAIT_BASELINE_PRESET_NAMES, GAIT_BASELINE_PRESETS, gaitBaselinePresetOf, normalizePep, pepOf, withGaitBaselineValue } from '@proj-airi/stage-shared/character-state'
+import { GAIT_BASELINE_PRESET_NAMES, GAIT_BASELINE_PRESETS, gaitBaselinePresetOf, IDLE_HABIT_FAMILIES, IDLE_SIGNATURE_LIMIT, normalizeHabits, normalizePep, pepOf, withGaitBaselineValue } from '@proj-airi/stage-shared/character-state'
 import { useMMDMotionDiagnostics, walkPreviewGoalX } from '@proj-airi/stage-ui-mmd/stores'
 import { useAnalytics } from '@proj-airi/stage-ui/composables'
 import { useSettingsSearchReveal } from '@proj-airi/stage-ui/composables/use-settings-search'
@@ -178,6 +180,90 @@ function setPep(value: number) {
   const { pep: _previous, ...rest } = selectedCharacter.value
   const pep = normalizePep(value)
   selectedCharacter.value = pep === undefined ? rest : { ...rest, pep }
+}
+
+// Idle habits: each family's odds in [0, 2], 1 the default; a card that keeps every default stores none.
+function setHabits(habits: IdleHabits) {
+  const { habits: _previous, ...rest } = selectedCharacter.value
+  const normalized = normalizeHabits(habits)
+  selectedCharacter.value = normalized ? { ...rest, habits: normalized } : rest
+}
+
+// The slider's step is a tenth; only the edited family is rounded, so the others keep what the card stored.
+function setHabitFamily(family: IdleHabitFamily, value: number) {
+  const habits = selectedCharacter.value.habits
+  setHabits({ ...habits, families: { ...habits?.families, [family]: Math.round(value * 10) / 10 } })
+}
+
+const habitFamilyText: Record<IdleHabitFamily, { label: () => string, help: () => string }> = {
+  'self-touch': { label: () => t('settings.pages.card.character_profile.habit_families.self-touch'), help: () => t('settings.pages.card.character_profile.habit_families.self-touch_help') },
+  'clothing': { label: () => t('settings.pages.card.character_profile.habit_families.clothing'), help: () => t('settings.pages.card.character_profile.habit_families.clothing_help') },
+  'upkeep': { label: () => t('settings.pages.card.character_profile.habit_families.upkeep'), help: () => t('settings.pages.card.character_profile.habit_families.upkeep_help') },
+  'stance': { label: () => t('settings.pages.card.character_profile.habit_families.stance'), help: () => t('settings.pages.card.character_profile.habit_families.stance_help') },
+  'postures': { label: () => t('settings.pages.card.character_profile.habit_families.postures'), help: () => t('settings.pages.card.character_profile.habit_families.postures_help') },
+  'looking': { label: () => t('settings.pages.card.character_profile.habit_families.looking'), help: () => t('settings.pages.card.character_profile.habit_families.looking_help') },
+  'play': { label: () => t('settings.pages.card.character_profile.habit_families.play'), help: () => t('settings.pages.card.character_profile.habit_families.play_help') },
+  'tired': { label: () => t('settings.pages.card.character_profile.habit_families.tired'), help: () => t('settings.pages.card.character_profile.habit_families.tired_help') },
+}
+
+// The signature pickers offer the acts only a body performs, named as the motion devtools name them; Natural ignores
+// a signature it does not know.
+const signatureNames: Record<IdleBodyKind, () => string> = {
+  'sigh': () => t('tamagotchi.settings.devtools.pages.mmd-motion.idle-acts.names.sigh'),
+  'shoulder-roll': () => t('tamagotchi.settings.devtools.pages.mmd-motion.idle-acts.names.shoulder-roll'),
+  'shift-stance': () => t('tamagotchi.settings.devtools.pages.mmd-motion.idle-acts.names.shift-stance'),
+  'clasp-hands': () => t('tamagotchi.settings.devtools.pages.mmd-motion.idle-acts.names.clasp-hands'),
+  'hair-touch': () => t('tamagotchi.settings.devtools.pages.mmd-motion.idle-acts.names.hair-touch'),
+  'heel-rock': () => t('tamagotchi.settings.devtools.pages.mmd-motion.idle-acts.names.heel-rock'),
+  'arm-swing': () => t('tamagotchi.settings.devtools.pages.mmd-motion.idle-acts.names.arm-swing'),
+  'hand-inspect': () => t('tamagotchi.settings.devtools.pages.mmd-motion.idle-acts.names.hand-inspect'),
+  'side-bend': () => t('tamagotchi.settings.devtools.pages.mmd-motion.idle-acts.names.side-bend'),
+  'neck-stretch': () => t('tamagotchi.settings.devtools.pages.mmd-motion.idle-acts.names.neck-stretch'),
+  'shake-out': () => t('tamagotchi.settings.devtools.pages.mmd-motion.idle-acts.names.shake-out'),
+  'look-up': () => t('tamagotchi.settings.devtools.pages.mmd-motion.idle-acts.names.look-up'),
+  'outfit-look': () => t('tamagotchi.settings.devtools.pages.mmd-motion.idle-acts.names.outfit-look'),
+  'shoulder-look': () => t('tamagotchi.settings.devtools.pages.mmd-motion.idle-acts.names.shoulder-look'),
+  'fly-follow': () => t('tamagotchi.settings.devtools.pages.mmd-motion.idle-acts.names.fly-follow'),
+  'head-shake': () => t('tamagotchi.settings.devtools.pages.mmd-motion.idle-acts.names.head-shake'),
+  'eye-rub': () => t('tamagotchi.settings.devtools.pages.mmd-motion.idle-acts.names.eye-rub'),
+  'cheek-scratch': () => t('tamagotchi.settings.devtools.pages.mmd-motion.idle-acts.names.cheek-scratch'),
+  'lip-tap': () => t('tamagotchi.settings.devtools.pages.mmd-motion.idle-acts.names.lip-tap'),
+  'thigh-drum': () => t('tamagotchi.settings.devtools.pages.mmd-motion.idle-acts.names.thigh-drum'),
+  'nape-scratch': () => t('tamagotchi.settings.devtools.pages.mmd-motion.idle-acts.names.nape-scratch'),
+  'head-rub': () => t('tamagotchi.settings.devtools.pages.mmd-motion.idle-acts.names.head-rub'),
+  'hand-rub': () => t('tamagotchi.settings.devtools.pages.mmd-motion.idle-acts.names.hand-rub'),
+  'hand-wring': () => t('tamagotchi.settings.devtools.pages.mmd-motion.idle-acts.names.hand-wring'),
+  'thumb-twiddle': () => t('tamagotchi.settings.devtools.pages.mmd-motion.idle-acts.names.thumb-twiddle'),
+  'clap': () => t('tamagotchi.settings.devtools.pages.mmd-motion.idle-acts.names.clap'),
+  'push-stretch': () => t('tamagotchi.settings.devtools.pages.mmd-motion.idle-acts.names.push-stretch'),
+  'wrist-glance': () => t('tamagotchi.settings.devtools.pages.mmd-motion.idle-acts.names.wrist-glance'),
+  'clasp-hold': () => t('tamagotchi.settings.devtools.pages.mmd-motion.idle-acts.names.clasp-hold'),
+  'hands-on-hips': () => t('tamagotchi.settings.devtools.pages.mmd-motion.idle-acts.names.hands-on-hips'),
+  'hands-behind': () => t('tamagotchi.settings.devtools.pages.mmd-motion.idle-acts.names.hands-behind'),
+  'contrapposto': () => t('tamagotchi.settings.devtools.pages.mmd-motion.idle-acts.names.contrapposto'),
+}
+const noSignatureOptionValue = '__airi-no-signature__'
+// A picker shows once every picker before it holds an act, and leaves out the acts the others hold, so picking never
+// moves or drops another slot's act.
+const signatureSlots = computed(() => Array.from({ length: Math.min(IDLE_SIGNATURE_LIMIT, (selectedCharacter.value.habits?.signature?.length ?? 0) + 1) }, (_, slot) => slot))
+
+function signatureOptions(slot: number) {
+  const taken = selectedCharacter.value.habits?.signature?.filter((_, index) => index !== slot) ?? []
+  return [
+    { value: noSignatureOptionValue, label: t('settings.pages.card.character_profile.signature_none') },
+    ...IDLE_BODY_KINDS.filter(kind => !taken.includes(kind)).map(kind => ({ value: kind, label: signatureNames[kind]() })),
+  ]
+}
+
+function signatureAt(slot: number) {
+  return selectedCharacter.value.habits?.signature?.[slot] ?? noSignatureOptionValue
+}
+
+function setSignature(slot: number, kind: string | undefined) {
+  const habits = selectedCharacter.value.habits
+  const signature = Array.from({ length: IDLE_SIGNATURE_LIMIT }, (_, index) => index === slot ? kind : habits?.signature?.[index])
+    .filter((entry): entry is string => entry !== undefined && entry !== noSignatureOptionValue)
+  setHabits({ ...habits, signature })
 }
 
 // Walking baseline: each value in [-1, 1], the range of `GaitBaselineSchema`; 0 is the neutral walk.
@@ -1223,6 +1309,35 @@ function handleBack() {
                       @click="previewWalk"
                     />
                   </div>
+                  <div :class="['flex flex-col gap-1']">
+                    <h4 :class="['text-sm font-medium']">
+                      {{ t('settings.pages.card.character_profile.habits') }}
+                    </h4>
+                    <p :class="['text-xs text-neutral-500 dark:text-neutral-400']">
+                      {{ t('settings.pages.card.character_profile.habits_help') }}
+                    </p>
+                  </div>
+                  <FieldRange
+                    v-for="family in IDLE_HABIT_FAMILIES"
+                    :key="family"
+                    :model-value="selectedCharacter.habits?.families?.[family] ?? 1"
+                    :min="0"
+                    :max="2"
+                    :step="0.1"
+                    :label="habitFamilyText[family].label()"
+                    :description="habitFamilyText[family].help()"
+                    :format-value="formatRestingValue"
+                    @update:model-value="setHabitFamily(family, $event)"
+                  />
+                  <FieldSelect
+                    v-for="slot in signatureSlots"
+                    :key="slot"
+                    :model-value="signatureAt(slot)"
+                    :label="t('settings.pages.card.character_profile.signature', { n: slot + 1 })"
+                    :description="t('settings.pages.card.character_profile.signature_help')"
+                    :options="signatureOptions(slot)"
+                    @update:model-value="setSignature(slot, $event)"
+                  />
                 </div>
               </section>
 

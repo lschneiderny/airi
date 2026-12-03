@@ -273,7 +273,10 @@ const { seq, behaviour } = motion.idleState
   anew. While it awaits an order it reports no other opportunity.
 - `idleActivityWeights` and `idleActivityRate` in `./idle-schedule`, and
   `idleEnergyOffset` in `./idle-activities`, are the pure rules that turn a
-  drive into odds, pace and an energy offset.
+  drive into odds, pace and an energy offset. A drive's `habits`, the card's
+  idle habits, scale each kind's odds by its family's (`IDLE_HABIT_FAMILY`)
+  and give a signature act three times its odds; without
+  them the odds are the drive's alone.
 - An activity yields within 0.4 s to speech, thinking, listening, touch, an
   emotion, a cue gesture and a noticed cursor.
 - A requested order (`requested: true`, from a preview or scripted QA)
