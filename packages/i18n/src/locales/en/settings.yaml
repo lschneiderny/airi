@@ -1060,6 +1060,28 @@ pages:
       walk_preview: Preview walk
       walk_preview_help: She walks a few steps on the desktop with these values. Nothing is saved.
       walk_preview_unavailable: The preview needs the desktop stage with an MMD model.
+      habits: Idle habits
+      habits_help: 'What she tends to do when nobody talks to her. Each value weighs that kind of idle act against the others: 1 keeps the default, 0 never picks it, 2 doubles its weight. Her mood still changes the odds.'
+      habit_families:
+        self-touch: Self-touch
+        self-touch_help: Touching her face, hair or hands, like checking her nails or rubbing her hands.
+        clothing: Clothing
+        clothing_help: Glancing at her wrist, as at a watch.
+        upkeep: Stretches
+        upkeep_help: Stretching, yawning, sighing and rolling her shoulders or neck.
+        stance: Stance
+        stance_help: Shifting her weight and rocking on her heels.
+        postures: Held postures
+        postures_help: Holding a pose for a minute or two, like hands on hips or behind her back.
+        looking: Looking around
+        looking_help: Looking around, at you, at the ceiling or at her outfit.
+        play: Play
+        play_help: Drumming her fingers, clapping, swinging her arms and swaying to music.
+        tired: Tired
+        tired_help: Nodding off and shaking herself awake.
+      signature: 'Signature act {n}'
+      signature_help: An idle act that is hers. Triples this act's weight. Plays on MMD models only.
+      signature_none: None
     name_asc: Name (A-Z)
     name_desc: Name (Z-A)
     no_cards: No characters yet. Click the button above to import one!

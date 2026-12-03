@@ -65,7 +65,7 @@ export function characterStateContext(nowMs: number): AdvanceContext {
 }
 
 /**
- * The character profile a card field `extensions.airi.modules.character` holds: the value, walking baseline included,
+ * The character profile a card field `extensions.airi.modules.character` holds: the value, walking baseline and idle habits included,
  * when it is a valid profile, otherwise a copy of {@link DEFAULT_CHARACTER_PROFILE}. Always a new, unfrozen object, so
  * a card can store it.
  */
@@ -77,6 +77,12 @@ export function characterProfileOf(value: unknown): CharacterProfile {
     startingStage: profile.startingStage,
     ...profile.gait === undefined ? {} : { gait: { ...profile.gait } },
     ...profile.pep === undefined ? {} : { pep: profile.pep },
+    ...profile.habits === undefined
+      ? {}
+      : { habits: {
+          ...profile.habits.families && { families: { ...profile.habits.families } },
+          ...profile.habits.signature && { signature: [...profile.habits.signature] },
+        } },
   }
 }
 

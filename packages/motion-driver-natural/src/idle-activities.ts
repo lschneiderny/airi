@@ -1,3 +1,5 @@
+import type { IdleHabits } from '@proj-airi/stage-shared/character-state'
+
 import type { BeatClockState } from './beat-clock'
 import type { GazePoint, GlanceSource, NaturalGazeLayer } from './gaze'
 import type { IdleErrandKind, IdleErrandRecord } from './idle-errands'
@@ -78,6 +80,8 @@ export interface NaturalIdleDrive {
    * user allowed clips for idle and `wander` in roam mode (MMD). Absent, none is drawn and the draw is as before.
    */
   errands?: readonly IdleErrandKind[]
+  /** The card's idle habits, which scale each kind's weight by its family and its signature; absent, none do. */
+  habits?: IdleHabits
 }
 
 /**

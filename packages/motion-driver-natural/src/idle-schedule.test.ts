@@ -3,7 +3,7 @@ import type { IdleView } from './idle-schedule'
 
 import { describe, expect, it } from 'vitest'
 
-import { advanceIdleSchedule, applyIdleEdge, dormantIdleView, idleActivityRate, idleActivityWeights, initialIdleSchedule, nextIdleDeadline, sameIdleDrive } from './idle-schedule'
+import { advanceIdleSchedule, applyIdleEdge, dormantIdleView, IDLE_HABIT_FAMILY, idleActivityRate, idleActivityWeights, initialIdleSchedule, nextIdleDeadline, sameIdleDrive } from './idle-schedule'
 import { createRandomStream } from './random'
 
 const dt = 1 / 120
@@ -75,6 +75,22 @@ describe('idle activity odds', () => {
     expect(all['hair-touch']).toBeGreaterThan(0)
     expect([limited['clasp-hands'], limited['hair-touch']]).toEqual([0, 0])
     expect({ ...limited, 'clasp-hands': all['clasp-hands'], 'hair-touch': all['hair-touch'] }).toEqual(all)
+  })
+
+  it('scales each kind by its card\'s family odds and favours its signature acts, keeping the drive\'s weights without habits', () => {
+    const body: NaturalIdleDrive = { ...neutralDrive, body: true, tension: 0.4 }
+    const context = { watching: false, music: false }
+    const plain = idleActivityWeights(body, context)
+    expect(idleActivityWeights({ ...body, habits: {} }, context)).toEqual(plain)
+    const fidgety = idleActivityWeights({ ...body, habits: { families: { 'self-touch': 2, 'postures': 0 } } }, context)
+    const poised = idleActivityWeights({ ...body, habits: { families: { postures: 1.5 }, signature: ['hands-behind', 'no-such-act'] } }, context)
+    for (const kind of Object.keys(plain) as (keyof typeof plain)[]) {
+      const family = IDLE_HABIT_FAMILY[kind]
+      expect(fidgety[kind], kind).toBeCloseTo(plain[kind] * (family === 'self-touch' ? 2 : family === 'postures' ? 0 : 1))
+      expect(poised[kind], kind).toBeCloseTo(plain[kind] * (family === 'postures' ? 1.5 : 1) * (kind === 'hands-behind' ? 3 : 1))
+    }
+    // Unreachable kinds stay out whatever the habits say.
+    expect(idleActivityWeights({ ...body, unreachable: ['hands-behind'], habits: { signature: ['hands-behind'] } }, context)['hands-behind']).toBe(0)
   })
 
   it('starts nothing that needs her arms or a standing posture while she is settled in', () => {
@@ -166,6 +182,8 @@ describe('idle schedule', () => {
     expect(sameIdleDrive({ ...neutralDrive, errands: ['pastime'] }, { ...neutralDrive, errands: ['pastime'] })).toBe(true)
     expect(sameIdleDrive(neutralDrive, { ...neutralDrive, errands: [] })).toBe(false)
     expect(sameIdleDrive(neutralDrive, { ...neutralDrive, rate: 0 })).toBe(false)
+    expect(sameIdleDrive({ ...neutralDrive, habits: { signature: ['clap'] } }, { ...neutralDrive, habits: { signature: ['clap'] } })).toBe(true)
+    expect(sameIdleDrive(neutralDrive, { ...neutralDrive, habits: { families: { play: 2 } } })).toBe(false)
     expect(sameIdleDrive(neutralDrive, null)).toBe(false)
     expect(sameIdleDrive(null, null)).toBe(true)
   })

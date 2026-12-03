@@ -59,7 +59,9 @@ export type Motion3dCue
     | { at: number, kind: 'emotion', emotion: PerformanceEmotion, band: Band, trialId?: string }
     | { at: number, kind: 'placebo', trialId: string }
     | { at: number, kind: 'gesture', gesture: CueGestureKind, count?: number }
-    | { at: number, kind: 'touch', touch: 'poke' | 'pet-start' | 'pet-end', region: 'head' | 'body', x: number, y: number }
+    /** A poke at a region-relative point, x and y from -1 to 1; only the head is petted, and the pet holds its hand at the start's point. */
+    | { at: number, kind: 'touch', touch: 'poke', region: 'head' | 'body', x: number, y: number }
+    | { at: number, kind: 'touch', touch: 'pet-start' | 'pet-end', region: 'head', x: number, y: number }
     | { at: number, kind: 'goal', x: number | null, urgency: number }
     /** Recorded as a `mode` event naming the mode, or `away` while the user is away. */
     | { at: number, kind: 'activity', mode: PerformanceMode, away?: boolean }
@@ -279,7 +281,8 @@ export const IDLE_HANDS_CUES: readonly (readonly [at: number, act: IdleBehaviour
  * second settle, 120 s after that speech, ends the contrapposto from 262 s. The two asked for while she is settled, at
  * 114 and 116 s, are refused, and speech at 118 s stands her up again. A hold lasts at least 20 s after a rise of at
  * most 1.1 s (the clasp, the hands on hips), 1.5 s (the contrapposto) or 1.8 s (the hands behind the back), so each
- * ending lands in its hold.
+ * ending lands in its hold. Since the runner sends emotion cues to its mind, each emotion starts the settling over, so
+ * neither settle comes and nothing is refused; the README says what the run does instead.
  */
 export const IDLE_POSTURE_PLAYS = [[2, 'clasp-hold'], [30, 'contrapposto'], [52, 'hands-on-hips'], [66, 'hands-on-hips'], [92, 'clasp-hold'], [114, 'clasp-hold'], [116, 'contrapposto'], [128, 'clasp-hold'], [148, 'contrapposto'], [200, 'hands-behind'], [262, 'contrapposto']] as const satisfies readonly (readonly [at: number, act: IdleBehaviourKind])[]
 
@@ -670,11 +673,13 @@ export const motion3dScenarios: readonly Motion3dScenario[] = [
   },
   {
     /**
-     * Version 1, for visual review of the emotion postures at two strengths: every emotion but neutral as a clear pulse
-     * and, 9 s later, as a strong one, in a seeded order of emotions, one pulse every 9 s from 1 s, so each pulse holds
-     * and has released before the next. The clear and strong peaks of one emotion sit side by side on a sheet.
+     * Version 2, for visual review of the emotion postures at two strengths: every emotion but neutral as a clear pulse
+     * and, 18 s later, as a strong one, in a seeded order of emotions, one pulse every 9 s from 1 s, so each pulse holds
+     * and has released before the next. The next emotion's clear pulse sits between an emotion's clear and strong
+     * pulses, because the mind habituates a new episode of the emotion it showed last within its habituation window
+     * (15 s): version 1's strong pulse, 9 s after the clear one, became a clear episode.
      */
-    version: 1,
+    version: 2,
     id: 'emotion-bands',
     class: 'emotion',
     warmupSeconds: 10,
@@ -682,13 +687,17 @@ export const motion3dScenarios: readonly Motion3dScenario[] = [
     maxSeconds: 200,
     timeline(seed, seconds) {
       const order = shuffled(PERFORMANCE_EMOTIONS.filter(emotion => emotion !== 'neutral'), createRandomStream(seed))
-      return order.flatMap((emotion, i): Motion3dCue[] => (['clear', 'strong'] as const).map((band, j) => ({
-        at: 1 + (2 * i + j) * EMOTION_BAND_SPACING,
+      const pulses = [
+        ...order.flatMap((emotion, i) => [{ emotion, band: 'clear' as const }, ...(i > 0 ? [{ emotion: order[i - 1], band: 'strong' as const }] : [])]),
+        { emotion: order.at(-1)!, band: 'strong' as const },
+      ]
+      return pulses.map(({ emotion, band }, k): Motion3dCue => ({
+        at: 1 + k * EMOTION_BAND_SPACING,
         kind: 'emotion',
         emotion,
         band,
         trialId: `s${seed}-${emotion}-${band}`,
-      }))).filter(cue => cue.at < Math.min(seconds, 200))
+      })).filter(cue => cue.at < Math.min(seconds, 200))
     },
   },
   {

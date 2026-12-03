@@ -1,3 +1,5 @@
+import type { IdleHabitFamily } from '@proj-airi/stage-shared/character-state'
+
 import type { DrawnIdleActivityKind, IdleActivityKind, IdleBehaviourKind, NaturalIdleDrive } from './idle-activities'
 import type { IdleErrandKind, IdleErrandOutcome } from './idle-errands'
 import type { RandomStream } from './random'
@@ -30,6 +32,56 @@ export const IDLE_WAKE_SECONDS = 1.6
 const cooldowns: Record<DrawnIdleActivityKind, number> = { 'stretch': 300, 'yawn': 75, 'look-around': 25, 'check-in': 30, 'peer': 25, 'zone-out': 40, 'nod-off': 100, 'sway': 30, 'sigh': 90, 'shoulder-roll': 240, 'shift-stance': 60, 'clasp-hands': 240, 'hair-touch': 300, 'heel-rock': 240, 'arm-swing': 180, 'hand-inspect': 300, 'side-bend': 300, 'neck-stretch': 240, 'shake-out': 180, 'look-up': 90, 'outfit-look': 240, 'shoulder-look': 120, 'fly-follow': 180, 'head-shake': 120, 'eye-rub': 180, 'cheek-scratch': 150, 'lip-tap': 150, 'thigh-drum': 120, 'nape-scratch': 180, 'head-rub': 180, 'hand-rub': 180, 'hand-wring': 180, 'thumb-twiddle': 180, 'clap': 240, 'push-stretch': 300, 'wrist-glance': 300, 'clasp-hold': 300, 'contrapposto': 300, 'hands-on-hips': 300, 'hands-behind': 300 }
 
 const drawnKinds = Object.keys(cooldowns) as DrawnIdleActivityKind[]
+
+/**
+ * Each drawn kind's family in the idle variance plan's catalogue (section 2), whose odds a card's habits set. The short
+ * clasp counts with the hands' self-touch; the eye rub, listed under both, with self-touch.
+ */
+export const IDLE_HABIT_FAMILY: Readonly<Record<DrawnIdleActivityKind, IdleHabitFamily>> = {
+  'stretch': 'upkeep',
+  'yawn': 'upkeep',
+  'look-around': 'looking',
+  'check-in': 'looking',
+  'peer': 'looking',
+  'zone-out': 'looking',
+  'nod-off': 'tired',
+  'sway': 'play',
+  'sigh': 'upkeep',
+  'shoulder-roll': 'upkeep',
+  'shift-stance': 'stance',
+  'clasp-hands': 'self-touch',
+  'hair-touch': 'self-touch',
+  'heel-rock': 'stance',
+  'arm-swing': 'play',
+  'hand-inspect': 'self-touch',
+  'side-bend': 'upkeep',
+  'neck-stretch': 'upkeep',
+  'shake-out': 'upkeep',
+  'look-up': 'looking',
+  'outfit-look': 'looking',
+  'shoulder-look': 'looking',
+  'fly-follow': 'looking',
+  'head-shake': 'tired',
+  'eye-rub': 'self-touch',
+  'cheek-scratch': 'self-touch',
+  'lip-tap': 'self-touch',
+  'thigh-drum': 'play',
+  'nape-scratch': 'self-touch',
+  'head-rub': 'self-touch',
+  'hand-rub': 'self-touch',
+  'hand-wring': 'self-touch',
+  'thumb-twiddle': 'self-touch',
+  'clap': 'play',
+  'push-stretch': 'upkeep',
+  'wrist-glance': 'clothing',
+  'clasp-hold': 'postures',
+  'contrapposto': 'postures',
+  'hands-on-hips': 'postures',
+  'hands-behind': 'postures',
+}
+
+/** A signature act's odds against the same act without the habit (idle variance plan 3.5). */
+const IDLE_SIGNATURE_BOOST = 3
 
 /**
  * Seconds over which a kind a body host's character showed regains its full odds, linearly: about 60 s per act (45 s
@@ -126,6 +178,12 @@ export function idleActivityWeights(drive: NaturalIdleDrive, context: { watching
     // S5d's hands behind the back read patient, waiting alone and calm: solitude raises them and tension lowers them.
     'hands-behind': body ? 0.2 * (1 + 0.6 * solitude) * (1 - 0.5 * tense) : 0,
   }
+  // The card's habits scale the drive's weights, so a family she favours still follows her mood.
+  const habits = drive.habits
+  if (habits) {
+    for (const kind of drawnKinds)
+      weights[kind] *= (habits.families?.[IDLE_HABIT_FAMILY[kind]] ?? 1) * (habits.signature?.includes(kind) ? IDLE_SIGNATURE_BOOST : 1)
+  }
   if (context.settled) {
     for (const kind of SETTLED_OUT)
       weights[kind] = 0
@@ -180,7 +238,7 @@ export function sameIdleDrive(a: NaturalIdleDrive | null, b: NaturalIdleDrive | 
   const sameList = (x: readonly string[] | undefined, y: readonly string[] | undefined) => (x ?? []).join() === (y ?? []).join() && (x === undefined) === (y === undefined)
   return a.energy === b.energy && a.valence === b.valence && a.tension === b.tension && a.sleepiness === b.sleepiness
     && a.solitude === b.solitude && a.rate === b.rate && a.body === b.body
-    && sameList(a.unreachable, b.unreachable) && sameList(a.errands, b.errands)
+    && sameList(a.unreachable, b.unreachable) && sameList(a.errands, b.errands) && JSON.stringify(a.habits) === JSON.stringify(b.habits)
 }
 
 /** The memory of the schedule. Plain JSON; every time is in active seconds. */

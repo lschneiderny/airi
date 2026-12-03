@@ -243,13 +243,20 @@ async function renderStage(driver: 'natural' | 'universal' | 'magic') {
     forwardHolds(commands, now)
   }
   const { gestures, moods, baselines } = recordNaturalOrders(exposed)
+  const idleExposed = scene.exposed as { setIdleDrive: NonNullable<StagePerformanceScene['setIdleDrive']> }
+  const forwardIdleDrive = idleExposed.setIdleDrive
+  const idleDrives = shallowRef<Array<Parameters<typeof forwardIdleDrive>[0]>>([])
+  idleExposed.setIdleDrive = (drive) => {
+    idleDrives.value = [...idleDrives.value, drive]
+    forwardIdleDrive(drive)
+  }
   // Recorded synchronously so a repeated group that replaces an equal value is still counted.
   const motionGroups = shallowRef<string[]>([])
   watch(() => params.currentMotion, (motion) => {
     motionGroups.value = [...motionGroups.value, motion.group]
   }, { flush: 'sync' })
 
-  return { params, scene, episodes, holds, gestures, moods, baselines, motionGroups, chatControls, override: useNaturalPerformanceOverride() }
+  return { params, scene, episodes, holds, gestures, moods, baselines, idleDrives, motionGroups, chatControls, override: useNaturalPerformanceOverride() }
 }
 
 /**
@@ -968,6 +975,24 @@ describe('resting face from the replicated character reading', () => {
     vi.advanceTimersByTime(1000)
     expect(baselines.value).toHaveLength(count + 1)
     expect(baselines.value.at(-1)).toEqual(NEUTRAL_FACE_BASELINE)
+  })
+
+  it('sends the active card\'s idle habits with the idle drive each second, and none for a card without them', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'], now: nowMs })
+    const { idleDrives } = await renderStage('natural')
+    const cards = useAiriCardStore()
+    await cards.initialize()
+    const card = cards.cards.get(cards.activeCardId)!
+    const withProfile = (character: object) => ({ ...card, extensions: { ...card.extensions, airi: { ...card.extensions.airi, modules: { ...card.extensions.airi.modules, character } } } })
+    const habits = { families: { postures: 2 }, signature: ['hands-behind'] }
+
+    await cards.updateCard(cards.activeCardId, withProfile({ ...DEFAULT_CHARACTER_PROFILE, habits }))
+    vi.advanceTimersByTime(1000)
+    expect(idleDrives.value.at(-1)?.habits).toEqual(habits)
+
+    await cards.updateCard(cards.activeCardId, withProfile(DEFAULT_CHARACTER_PROFILE))
+    vi.advanceTimersByTime(1000)
+    expect(idleDrives.value.at(-1)).not.toHaveProperty('habits')
   })
 })
 
