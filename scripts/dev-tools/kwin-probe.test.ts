@@ -86,7 +86,8 @@ async function runProbe(args: string[], env: NodeJS.ProcessEnv) {
   }
 }
 
-describe('kwin-probe CLI on a private daemon', () => {
+// The probe drives KWin over D-Bus, which exists only on Linux; macOS dbus-daemon builds also refuse a session bus outside launchd.
+describe.runIf(process.platform === 'linux')('kwin-probe CLI on a private daemon', () => {
   let daemon: ChildProcessWithoutNullStreams
   let address: string
   let directory: string
