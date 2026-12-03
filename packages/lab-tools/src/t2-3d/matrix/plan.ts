@@ -1,3 +1,7 @@
+import type { Motion3dRunRecipe } from '@proj-airi/qa-tools/t2-3d/runner/recipe'
+
+import { Motion3dUsageError, runRecipeArguments, runRecipeFrom } from '@proj-airi/qa-tools/t2-3d/runner/recipe'
+
 import * as v from 'valibot'
 
 const MATRIX_REPORT_COMMANDS = ['gate', 'gaze-order', 'gesture-timing', 'emotion-table', 'cue-body', 'ownership', 'turn', 'pops', 'idle-acts', 'walk-form', 'rest'] as const
@@ -48,9 +52,8 @@ export interface PlannedRun {
   readonly rig: string
   readonly scenario: string
   readonly seed: number
-  readonly seconds?: number
-  readonly warmup?: number
-  readonly acts?: 'on' | 'off'
+  /** The run as `qa:motion3d run` parses it, with the scenario's length and warm-up where the group names none. */
+  readonly recipe: Motion3dRunRecipe
   readonly criterion: string | null
 }
 
@@ -73,17 +76,28 @@ export interface MatrixPlan {
 /** Expands every run group into one run per seed and resolves every report's run references. */
 export function planMatrix(file: MatrixFile): MatrixPlan {
   const refusals: string[] = []
-  const runs = file.runs.flatMap(group => group.seeds.map(seed => ({
-    id: `${group.id}-s${seed}`,
-    group: group.id,
-    rig: group.rig,
-    scenario: group.scenario,
-    seed,
-    ...(group.seconds === undefined ? {} : { seconds: group.seconds }),
-    ...(group.warmup === undefined ? {} : { warmup: group.warmup }),
-    ...(group.acts === undefined ? {} : { acts: group.acts }),
-    criterion: group.criterion ?? null,
-  })))
+  /** Group and run ids of the groups whose recipe `qa:motion3d run` would refuse; their runs are left out and named once. */
+  const refused = new Set<string>()
+  const runs = file.runs.flatMap((group) => {
+    const recipe = (seed: number) => runRecipeFrom({
+      scenario: group.scenario,
+      seed: String(seed),
+      ...(group.seconds === undefined ? {} : { seconds: String(group.seconds) }),
+      ...(group.warmup === undefined ? {} : { warmup: String(group.warmup) }),
+      ...(group.acts === undefined ? {} : { acts: group.acts }),
+    })
+    try {
+      return group.seeds.map(seed => ({ id: `${group.id}-s${seed}`, group: group.id, rig: group.rig, scenario: group.scenario, seed, recipe: recipe(seed), criterion: group.criterion ?? null }))
+    }
+    catch (error) {
+      if (!(error instanceof Motion3dUsageError))
+        throw error
+      for (const id of [group.id, ...group.seeds.map(seed => `${group.id}-s${seed}`)])
+        refused.add(id)
+      refusals.push(`run group ${group.id}: ${error.message}`)
+      return []
+    }
+  })
   const duplicates = (ids: readonly string[]) => [...new Set(ids.filter((id, i) => ids.indexOf(id) !== i))]
   for (const id of duplicates(runs.map(run => run.id)))
     refusals.push(`run id ${id} is declared twice`)
@@ -97,7 +111,7 @@ export function planMatrix(file: MatrixFile): MatrixPlan {
     if (runs.some(run => run.id === ref))
       return [ref]
     const seeds = runs.filter(run => run.group === ref).map(run => run.id)
-    if (!seeds.length)
+    if (!seeds.length && !refused.has(ref))
       refusals.push(`report ${report} names run ${ref}, which the matrix does not declare`)
     return seeds
   }
@@ -140,22 +154,12 @@ export function preflightRefusals(facts: PreflightFacts): string[] {
   return refusals
 }
 
-/** Arguments of `qa:motion3d run` for one planned run; every path is absolute and stays one argument. */
+/**
+ * Arguments of `qa:motion3d run` for one planned run: the model, the recipe as `runRecipeArguments` writes it, and the
+ * output folder, each `--flag=value`, so every path stays one argument and a negative value cannot read as a flag.
+ */
 export function runArguments(run: PlannedRun, model: string, out: string): string[] {
-  return [
-    'run',
-    '--model',
-    model,
-    '--scenario',
-    run.scenario,
-    '--seed',
-    String(run.seed),
-    ...(run.seconds === undefined ? [] : ['--seconds', String(run.seconds)]),
-    ...(run.warmup === undefined ? [] : ['--warmup', String(run.warmup)]),
-    ...(run.acts === undefined ? [] : ['--acts', run.acts]),
-    '--out',
-    out,
-  ]
+  return ['run', `--model=${model}`, ...runRecipeArguments(run.recipe), `--out=${out}`]
 }
 
 /** The leading arguments of a judging command: `gate` runs as itself, every other report as `report <topic>`. */

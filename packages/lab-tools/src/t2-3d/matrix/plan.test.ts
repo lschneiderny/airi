@@ -1,5 +1,8 @@
 import type { MatrixFile } from './plan'
 
+import { parseArgs } from 'node:util'
+
+import { RUN_RECIPE_OPTIONS, runRecipeArguments, runRecipeFrom } from '@proj-airi/qa-tools/t2-3d/runner/recipe'
 import { describe, expect, it } from 'vitest'
 
 import { planMatrix, preflightRefusals, reportArguments, runArguments } from './plan'
@@ -40,9 +43,20 @@ describe('matrix planning', () => {
     ])
   })
 
-  it('keeps a model path with spaces as one run argument', () => {
+  it('writes each run as qa:motion3d run parses it, with the scenario\'s warm-up and a model path with spaces as one argument', () => {
     const [run] = planMatrix(matrix([])).runs
-    expect(runArguments(run, MODEL, '/out/runs/speak-s3')).toEqual(['run', '--model', MODEL, '--scenario', 'speak', '--seed', '3', '--seconds', '60', '--out', '/out/runs/speak-s3'])
+    const argv = runArguments(run, MODEL, '/out dir/runs/speak-s3')
+    expect(argv).toEqual(['run', `--model=${MODEL}`, ...runRecipeArguments(run.recipe), '--out=/out dir/runs/speak-s3'])
+    const { values } = parseArgs({ args: argv.slice(1), options: { ...RUN_RECIPE_OPTIONS, model: { type: 'string' }, out: { type: 'string' } } })
+    expect(values.model).toBe(MODEL)
+    expect(runRecipeFrom(values)).toEqual(runRecipeFrom({ scenario: 'speak', seed: '3', seconds: '60' }))
+  })
+
+  it('refuses a run group that qa:motion3d run would refuse, once, without blaming the reports that name it', () => {
+    const file = matrix([{ id: 'g', command: 'gate', runs: ['walk', 'walk-s1'] }])
+    const plan = planMatrix({ ...file, runs: [...file.runs, { id: 'walk', rig: 'chisa', scenario: 'walk', seeds: [1], seconds: 1e6 }] })
+    expect(plan.refusals).toEqual([expect.stringMatching(/^run group walk: --seconds must be positive/)])
+    expect(planMatrix({ ...file, runs: [{ id: 'walk', rig: 'chisa', scenario: 'no-such-scenario', seeds: [1] }] }).refusals).toHaveLength(1)
   })
 
   it('refuses a report that names an undeclared run, a group on an undeclared rig, a repeated id and a flag the matrix owns', () => {
