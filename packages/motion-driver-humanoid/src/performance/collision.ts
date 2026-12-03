@@ -75,8 +75,12 @@ function scaledCollider(collider: BodyCollider, scale: number): BodyCollider {
 export interface FittedBody {
   /** The colliders the queries test, each scaled to its fit; a collider fitted to nothing is left out. */
   readonly colliders: readonly BodyCollider[]
-  /** One scale per rig collider (`traits.colliders`, or the proxies), in its order; 0 for one left out. */
-  readonly fit: readonly number[]
+  /**
+   * Each rig collider's scale (`traits.colliders`, or the proxies), keyed by the collider object as the traits gave it;
+   * 0 for one left out. A host finds the scale of each of its own copies by the collider it made the copy with, so the
+   * order of `traits.colliders` cannot hand one collider's fit to another.
+   */
+  readonly fit: ReadonlyMap<BodyCollider, number>
   /**
    * The back swing each arm has room for, radians: the largest probed swing at which the arm, swung back from its rest
    * pose, clears every body with the gait's skin to spare, as every shorter swing does. A tail or a wing behind the hips
@@ -168,13 +172,15 @@ function headProbe(query: BodyColliders, traits: BodyRigTraits, side: BodySide, 
  * leans on: the seed draws the hang up to 2 degrees inside the solved one, and a settled key keeps `KEY_HEADROOM`.
  */
 export function fitBody(traits: BodyRigTraits, rest: Float32Array): FittedBody {
-  const query = new BodyColliders(traits, traits.colliders.length ? traits.colliders : proxyColliders(traits))
+  const given = traits.colliders.length ? traits.colliders : proxyColliders(traits)
+  const query = new BodyColliders(traits, given)
   query.prepare(rest)
-  const fit = query.list.map((_, i) => fitToRest(query, i, rest))
-  for (let i = fit.length - 1; i >= 0; i--) {
-    if (fit[i] === 0)
+  const scales = given.map((_, i) => fitToRest(query, i, rest))
+  for (let i = scales.length - 1; i >= 0; i--) {
+    if (scales[i] === 0)
       query.remove(i)
   }
+  const fit = new Map(given.map((collider, i) => [collider, scales[i]]))
   const gestures = { left: false, right: false }
   const headClearance = { left: false, right: false }
   const guard = rest.slice()

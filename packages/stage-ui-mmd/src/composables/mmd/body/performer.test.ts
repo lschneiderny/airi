@@ -19,7 +19,7 @@ function performerOf(fixture: ReturnType<typeof bodyFixture>) {
   const { mmd, rig } = fixture
   const { skeleton, bindMatrix } = mmd.mesh
   const rest = { abduct: DEFAULT_ARM_REST_POSE.abduct, limit: null }
-  const traits = buildBodyRigTraits(mmd.pmx, rig, { volumes: [], rest: { left: rest, right: rest } }, [], { boneInverses: skeleton.boneInverses, bindMatrix })
+  const traits = buildBodyRigTraits(mmd.pmx, rig, { volumes: [], rest: { left: rest, right: rest } }, [], { boneInverses: skeleton.boneInverses, bindMatrix })?.traits
   if (!traits)
     throw new TypeError('The fixture rig must yield body traits')
   return { traits, performer: new MMDBodyPerformer(new MMDBodyPose(mmd, rig), traits, { seed: 1, onEvent: () => {} }) }

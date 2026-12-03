@@ -302,7 +302,7 @@ The character's response to music: an episode of Natural's `sway` idle act, whic
 
 An obstacle of the [body model](#body-model) on the hips or a spine bone, from the hips to the shoulders, or on a thigh: her body, her rigid clothing, and flesh on simulated bones. The performer's corrector keeps the arms out of the hard volumes, and the resting arm always clears them. The head and the neck have no hard volume: there the corrector clears the author's kinematic rigid bodies.
 
-**Code:** `packages/motion-driver-humanoid/src/body-model/contracts.ts` `BodyModel.volumes`; `packages/motion-driver-humanoid/src/performance/contracts.ts` `BodyCollider`.
+**Code:** `packages/motion-driver-humanoid/src/body-model/contracts.ts` `BodyModel.volumes`; `packages/motion-driver-humanoid/src/performance/contracts.ts` `BodyCollider`; the MMD adapter pairs each with the arm gate's copy in `packages/stage-ui-mmd/src/composables/mmd/body/rig-traits.ts` `MMDArmVolume`, and the gate takes each copy's fit by its own volume (`fitMMDArmVolumes`).
 **Not to be confused with:** a touch collider, which is an authored rigid body used as a hit target; and the author's head and neck bodies, which the arms clear beside the hard volumes and which no mesh fit made.
 
 ### Held arm form

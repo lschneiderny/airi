@@ -25,7 +25,7 @@ import { Quaternion, Vector3 } from 'three'
 
 import { fnv1a32 } from '../natural/seed'
 import { buildMMDClipMask, toRigTraits } from '../rig'
-import { buildMMDClothColliders, buildMMDHeadColliders, fitMMDTouchColliders } from '../touch/colliders'
+import { buildMMDClothColliders, buildMMDHeadColliders } from '../touch/colliders'
 import { MMDArms } from './arms'
 import { readMMDBodyModel } from './body-model'
 import { MMDBodyClock } from './clock'
@@ -35,7 +35,7 @@ import { MMDBodyIntent } from './intent'
 import { MMDLocomotion } from './locomotion'
 import { MMDBodyPerformer } from './performer'
 import { MMDBodyPose } from './pose'
-import { buildBodyRigTraits } from './rig-traits'
+import { buildBodyRigTraits, fitMMDArmVolumes } from './rig-traits'
 import { readMMDArmCollisionReport } from './secondary-motion'
 
 export type { MMDBodyRoot, MMDLocomotionGoal } from './locomotion'
@@ -232,17 +232,17 @@ export class MMDBody {
     // kinematic head and neck bodies follow its volumes; the author's simulated bodies are only reported as cloth contact.
     this.bodyModel = readMMDBodyModel(mmd, rig)
     const head = buildMMDHeadColliders(mmd.pmx, skeleton.boneInverses, bindMatrix, rig)
-    this.traits = this.bodyModel ? buildBodyRigTraits(mmd.pmx, rig, this.bodyModel.model, head, { boneInverses: skeleton.boneInverses, bindMatrix }) : null
+    const bodyRig = this.bodyModel ? buildBodyRigTraits(mmd.pmx, rig, { rest: this.bodyModel.model.rest, volumes: this.bodyModel.volumes }, head, { boneInverses: skeleton.boneInverses, bindMatrix }) : null
+    this.traits = bodyRig?.traits ?? null
     const seed = fnv1a32(options.modelKey)
     this.performer = this.traits
       ? new MMDBodyPerformer(this.pose, this.traits, { seed, layers: createPerformanceLayers({ traits: this.traits, seed }), onEvent: event => this.listeners.forEach(listener => listener(event)) })
       : null
-    // The arm gate measures what the performer's corrector clears, in the order of `traits.colliders`: each fitted to
-    // the seed's rest hang, and none fitted to nothing, which the corrector leaves out. The rest hang is the model's, so
-    // the fit finds little among its volumes.
-    const fit = this.performer?.colliderFit() ?? null
-    const gated = [...this.bodyModel?.colliders ?? [], ...head]
-    this.armVolumes = fit ? fitMMDTouchColliders(gated, fit) : gated
+    // The arm gate measures what the corrector clears: each volume at the scale the corrector fitted its own body to the
+    // rest hang, and none fitted to nothing. Without a performer the gate measures them whole.
+    this.armVolumes = this.performer && bodyRig
+      ? fitMMDArmVolumes(bodyRig.volumes, this.performer.colliderFit())
+      : [...this.bodyModel?.volumes.map(volume => volume.collider) ?? [], ...head]
     this.arms = new MMDArms(this.pose, { kinematic: this.armVolumes.filter(collider => collider.region === 'body'), dynamic: buildMMDClothColliders(mmd.pmx, skeleton.boneInverses, bindMatrix, rig) }, this.armVolumes.filter(collider => collider.region === 'head'), this.bodyModel && summariseBodyModel(this.bodyModel.model), () => readMMDArmCollisionReport(mmd)?.status ?? null)
     this.poseStages = [
       // Root motion lands before every bone write and before physics, so the pose and Ammo both see this frame's root.

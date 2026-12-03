@@ -8,6 +8,7 @@ import type { MMDTouchCollider } from '../touch/colliders'
 import { Euler, Matrix4, Quaternion, Vector3 } from 'three'
 
 import { toRigTraits } from '../rig'
+import { scaleMMDTouchCollider } from '../touch/colliders'
 
 type Side = 'left' | 'right'
 
@@ -24,6 +25,23 @@ const fingerJoints = {
 export interface MMDBodyBind {
   readonly boneInverses: readonly Matrix4[]
   readonly bindMatrix: Matrix4
+}
+
+/**
+ * One volume the arms clear, made once in two forms: `body` is the performer's collider (an entry of
+ * `BodyRigTraits.colliders`), and `collider` is the copy the arm gate measures and the collider overlay draws. The
+ * performer reports its fit by `body` (`MMDBodyPerformer.colliderFit`), so `collider` takes its own body's fit
+ * whatever order the performer's colliders come in.
+ */
+export interface MMDArmVolume {
+  readonly body: BodyCollider
+  readonly collider: MMDTouchCollider
+}
+
+/** The performer's rig traits, with the volumes its colliders were made from, in the order of `traits.colliders`. */
+export interface MMDBodyRig {
+  readonly traits: BodyRigTraits
+  readonly volumes: readonly MMDArmVolume[]
 }
 
 interface CanonicalAnchor {
@@ -45,14 +63,15 @@ const sub = (a: Vec3, b: Vec3): Vec3 => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - 
  * its hard volumes, which the arms must clear, and each arm's `restAbduct`, the rest abduction it solved. The model fits
  * no head, so `colliders` are its volumes followed by `headBodies`, the author's kinematic head and neck bodies
  * (`buildMMDHeadColliders`), one entry each and in that order. No other authored rigid body reaches the performer.
+ * `volumes` pairs each of those colliders with the MMD collider it was made with or from.
  */
 export function buildBodyRigTraits(
   pmx: Pick<MMDRigSource, 'bones'>,
   rig: MMDRigProfile,
-  model: Pick<BodyModel, 'volumes' | 'rest'>,
+  model: Pick<BodyModel, 'rest'> & { readonly volumes: readonly MMDArmVolume[] },
   headBodies: readonly MMDTouchCollider[],
   bind: MMDBodyBind,
-): BodyRigTraits | null {
+): MMDBodyRig | null {
   const indexByName = new Map<string, number>()
   pmx.bones.forEach((bone, index) => {
     if (!indexByName.has(bone.name))
@@ -138,7 +157,8 @@ export function buildBodyRigTraits(
       anchors.set(name, anchor)
   }
   rig.spineChain.forEach((link, index) => anchors.set(link.name, { bone: spineBones[index], at: spineChain[index] }))
-  return {
+  const volumes = [...model.volumes, ...headBodies.map(collider => ({ body: toBodyCollider(collider, pmx, anchors, hipsAnchor, bind), collider }))]
+  const traits: BodyRigTraits = {
     legLength,
     hips,
     spineChain,
@@ -153,8 +173,23 @@ export function buildBodyRigTraits(
     eyeYawLimit: neutral.eyeYawLimit,
     eyePitchLimit: neutral.eyePitchLimit,
     // Without both leg chains the corrector never turns a leg volume, so a volume's `leg` tag is ignored there.
-    colliders: [...model.volumes, ...headBodies.map(collider => toBodyCollider(collider, pmx, anchors, hipsAnchor, bind))],
+    colliders: volumes.map(volume => volume.body),
   }
+  return { traits, volumes }
+}
+
+/**
+ * Each volume's collider at the scale the performer's corrector fitted its body to (`MMDBodyPerformer.colliderFit`),
+ * scaled about its own centre, without one fitted to nothing, which the corrector leaves out of every query. A volume
+ * whose body the fit does not know is refused, rather than measured at another body's fit or at none.
+ */
+export function fitMMDArmVolumes(volumes: readonly MMDArmVolume[], fit: ReadonlyMap<BodyCollider, number>): MMDTouchCollider[] {
+  return volumes.flatMap(({ body, collider }) => {
+    const scale = fit.get(body)
+    if (scale === undefined)
+      throw new Error(`The performer has no fit for the arm volume ${collider.name}: its colliders were not made from these volumes`)
+    return scale > 0 ? [scaleMMDTouchCollider(collider, scale)] : []
+  })
 }
 
 /**

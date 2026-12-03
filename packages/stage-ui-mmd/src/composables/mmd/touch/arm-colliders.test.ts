@@ -1,7 +1,7 @@
 import { Matrix4 } from 'three'
 import { describe, expect, it } from 'vitest'
 
-import { buildMMDClothColliders, buildMMDTouchColliders, fitMMDTouchColliders, mmdTouchRegionRoots } from './colliders'
+import { buildMMDClothColliders, buildMMDTouchColliders, mmdTouchRegionRoots } from './colliders'
 
 const names = ['センター', '下半身', '上半身', '上半身2', '首', '頭', '左肩', '左腕', 'スカート', '髪', '袖', '右腕']
 const parents = [-1, 0, 0, 2, 3, 4, 3, 6, 1, 5, 7, 3]
@@ -56,21 +56,5 @@ describe('cloth colliders', () => {
     const names = (radius: number) => buildMMDClothColliders(resize(radius), inverses, new Matrix4(), rig).map(collider => collider.name)
     expect(names(2)).toEqual([])
     expect(names(1.9)).toEqual(['body-スカート'])
-  })
-})
-
-describe('fitted colliders', () => {
-  it('scale each collider about its own centre by the corrector\'s fit, and leave out one fitted to nothing', () => {
-    const collider = (shape: 'sphere' | 'capsule' | 'box', size: [number, number, number]) => ({ name: shape, boneIndex: 2, region: 'body' as const, shape, size, offset: new Matrix4().makeTranslation(1, 2, 3) })
-    const colliders = [collider('sphere', [2, 0, 0]), collider('capsule', [1, 4, 0]), collider('box', [1, 2, 3]), collider('sphere', [1, 0, 0])]
-    const fitted = fitMMDTouchColliders(colliders, [1, 0.5, 0.25, 0])
-
-    expect(fitted).toHaveLength(3)
-    // A collider the rest hang clears stays the same object.
-    expect(fitted[0]).toBe(colliders[0])
-    // The capsule's radius and cylinder height, and the box's half extents; the centre stays.
-    expect(fitted[1]).toEqual({ ...colliders[1], size: [0.5, 2, 0] })
-    expect(fitted[2]).toEqual({ ...colliders[2], size: [0.25, 0.5, 0.75] })
-    expect(fitted[1].offset).toBe(colliders[1].offset)
   })
 })

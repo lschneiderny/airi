@@ -138,8 +138,11 @@ describe('readMMDBodyModel', () => {
     expect(readMMDBodyModel(mmd, rig)).toBe(built)
     if (!built)
       throw new TypeError('The fixture rig must yield a body model')
-    const { model, colliders, source } = built
-    expect(colliders).toHaveLength(model.volumes.length)
+    const { model, volumes, source } = built
+    // Each copy is paired with the volume it was made from.
+    expect(volumes.map(volume => volume.body)).toEqual(model.volumes)
+    volumes.forEach((volume, at) => expect(volume.body).toBe(model.volumes[at]))
+    const colliders = volumes.map(volume => volume.collider)
 
     const index = (name: string) => mmd.pmx.bones.findIndex(entry => entry.name === name)
     const followed = { hips: index('下半身'), spine0: index('上半身'), spine1: index('上半身2'), spine2: -1, spine3: -1, neck: index('首'), head: index('頭') }

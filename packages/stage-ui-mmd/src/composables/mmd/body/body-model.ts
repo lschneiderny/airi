@@ -4,6 +4,7 @@ import type { BufferGeometry, Matrix4 as Matrix4Type } from 'three'
 
 import type { MMDRigProfile } from '../rig'
 import type { MMDTouchCollider } from '../touch/colliders'
+import type { MMDArmVolume } from './rig-traits'
 
 import { PmxObject } from '@moeru/three-mmd'
 import { buildBodyModel } from '@proj-airi/motion-driver-humanoid/body-model'
@@ -215,10 +216,10 @@ export interface MMDBodyModel {
   readonly source: BodyMeshSource
   readonly model: BodyModel
   /**
-   * The model's hard volumes in the form the rendered arm test and the collider overlay pose, one per volume and in
-   * their order: each follows the PMX bone of its canonical bone, or its own leg bone, by a fixed offset.
+   * The model's hard volumes, each with the copy the rendered arm test and the collider overlay pose, in their order:
+   * the copy follows the PMX bone of its canonical bone, or its own leg bone, by a fixed offset.
    */
-  readonly colliders: readonly MMDTouchCollider[]
+  readonly volumes: readonly MMDArmVolume[]
 }
 
 /** The PMX bone a volume follows when posed: its canonical bone, or the leg bone a leg volume turns with. */
@@ -239,16 +240,16 @@ function canonicalBone(bone: BodyBone, canonical: BodyMeshSource['canonical']): 
  * its canonical bone's bind position plus its centre, with its rotation; the offset re-expresses that against the bone
  * it follows, as `buildMMDTouchColliders` does for a rigid body.
  */
-function mmdBodyVolumeColliders(volumes: readonly BodyCollider[], source: BodyMeshSource, mesh: Pick<MMDBodyModelMesh, 'bindMatrix' | 'skeleton'>): MMDTouchCollider[] {
+function mmdBodyVolumes(volumes: readonly BodyCollider[], source: BodyMeshSource, mesh: Pick<MMDBodyModelMesh, 'bindMatrix' | 'skeleton'>): MMDArmVolume[] {
   const rotation = new Quaternion()
-  // One collider a volume, so a scale per volume (`MMDBodyPerformer.colliderFit`) finds its collider by index. A canonical bone is
-  // a bone of the skeleton the source was read from, so it has a bind inverse.
+  // Each copy is paired with its volume, so the scale the performer fits the volume to (`MMDBodyPerformer.colliderFit`)
+  // finds it. A canonical bone is a bone of the skeleton the source was read from, so it has a bind inverse.
   return volumes.map((volume, index) => {
     const boneIndex = volumeBone(volume, source.canonical)
     const anchor = source.bones[canonicalBone(volume.bone, source.canonical)].position
     rotation.setFromEuler(new Euler(volume.rotation.pitch, volume.rotation.yaw, volume.rotation.roll, 'YXZ'))
     const transform = new Matrix4().compose(new Vector3(anchor.x + volume.centre.x, anchor.y + volume.centre.y, anchor.z + volume.centre.z), rotation, new Vector3(1, 1, 1))
-    return {
+    const collider: MMDTouchCollider = {
       name: `body-volume-${index}`,
       boneIndex,
       region: volume.bone === 'head' || volume.bone === 'neck' ? 'head' : 'body',
@@ -256,6 +257,7 @@ function mmdBodyVolumeColliders(volumes: readonly BodyCollider[], source: BodyMe
       size: volume.shape === 'box' ? [volume.halfSize.x, volume.halfSize.y, volume.halfSize.z] : [volume.radius, volume.shape === 'capsule' ? volume.length : 0, 0],
       offset: new Matrix4().copy(mesh.skeleton.boneInverses[boneIndex]).multiply(mesh.bindMatrix).multiply(transform),
     }
+    return { body: volume, collider }
   })
 }
 
@@ -271,7 +273,7 @@ export function readMMDBodyModel(mmd: { readonly pmx: MMDBodyModelSource, readon
     return known
   const source = buildMMDBodyMeshSource(mmd.pmx, mmd.mesh, rig)
   const model = source ? buildBodyModel(source) : null
-  const built = source && model ? { source, model, colliders: mmdBodyVolumeColliders(model.volumes, source, mmd.mesh) } : null
+  const built = source && model ? { source, model, volumes: mmdBodyVolumes(model.volumes, source, mmd.mesh) } : null
   models.set(mmd, built)
   return built
 }

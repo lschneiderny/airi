@@ -1,5 +1,5 @@
 import type { Vec3 } from '../types'
-import type { BodyCapabilities, BodyPerformanceFrame, BodyPerformanceInput, BodyRigTraits } from './contracts'
+import type { BodyCapabilities, BodyCollider, BodyPerformanceFrame, BodyPerformanceInput, BodyRigTraits } from './contracts'
 import type { PerformanceContext, PerformanceLayer } from './stack'
 
 import { createLagChain } from '../dynamics'
@@ -471,10 +471,10 @@ class BodyPerformer {
   }
 
   /**
-   * The scale the corrector fitted each rig collider to (`FittedBody.fit`): one entry per `traits.colliders` entry, in
-   * its order, and 0 for a collider fitted to nothing, which the corrector leaves out.
+   * The scale the corrector fitted each rig collider to (`FittedBody.fit`), keyed by the `traits.colliders` entry
+   * itself, and 0 for a collider fitted to nothing, which the corrector leaves out.
    */
-  colliderFit(): readonly number[] {
+  colliderFit(): ReadonlyMap<BodyCollider, number> {
     return this.state.reach.body.fit
   }
 
