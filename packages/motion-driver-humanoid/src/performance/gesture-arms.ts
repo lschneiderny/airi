@@ -463,12 +463,13 @@ export class ArmTrack {
   }
 
   /**
-   * Brings a held form's arm home, 1.3 x its reach, from wherever its plan is (`release`), so a form let go while it
-   * still reaches goes on without a step; through `via` when one is given, so the hair tuck goes back the way it came.
-   * Its way draws no correction, and the arm comes to rest at home before its weight ramps out (`homing`).
+   * Brings a held form's arm home, over `seconds` or 1.3 x its reach, from wherever its plan is (`release`), so a form
+   * let go while it still reaches goes on without a step; through `via` when one is given, so the hair tuck goes back
+   * the way it came. Its way draws no correction, and the arm comes to rest at home before its weight ramps out
+   * (`homing`).
    */
-  retractForm(now: number, via: ArmPose | null): void {
-    const seconds = Math.max(ARM_TIMING.exit + BODY_TICK, ARM_TIMING.retractionScale * this.preparation)
+  retractForm(now: number, via: ArmPose | null, seconds: number | null = null): void {
+    seconds = Math.max(ARM_TIMING.exit + BODY_TICK, seconds ?? ARM_TIMING.retractionScale * this.preparation)
     this.homeward(now, via ? this.through(via, this.home, now, seconds, true) : this.release(this.home, now, seconds))
   }
 
@@ -801,11 +802,15 @@ export class ArmTrack {
   }
 }
 
-/** The form an arm holds: the form, its key, and its settled key (`BodyReach.settledKey`), null where it has none and undefined until asked. */
+/**
+ * The form an arm holds or brings home: the form, its key, its settled key (`BodyReach.settledKey`), null where it has
+ * none and undefined until asked, and the way home's time the request gave (`armForm.home`), null for 1.3 x the reach.
+ */
 interface FormHold {
   form: BodyArmForm | null
   readonly key: ArmPose
   settledKey: ArmPose | null | undefined
+  home: number | null
 }
 
 /**
@@ -828,8 +833,8 @@ export class GestureArms {
   /** The form the arms hold, and its hand or both. */
   private held: { side: BodyGestureHand, form: BodyArmForm } | null = null
   private readonly forms: Readonly<Record<BodySide, FormHold>> = {
-    left: { form: null, key: pose(), settledKey: undefined },
-    right: { form: null, key: pose(), settledKey: undefined },
+    left: { form: null, key: pose(), settledKey: undefined, home: null },
+    right: { form: null, key: pose(), settledKey: undefined, home: null },
   }
 
   /** The arm followers' tension this tick (`PerformanceContext.tension`), which every segment's feedforward inverts. */
@@ -844,6 +849,7 @@ export class GestureArms {
     for (const side of SIDES) {
       this.tracks[side].reset()
       this.forms[side].form = null
+      this.forms[side].home = null
     }
   }
 
@@ -886,7 +892,8 @@ export class GestureArms {
    * and both arms travel for the longer of their two preparations, so the hands meet together. A request for one side
    * of a held two-hand form lets the other hand go and keeps that one where it is (4e act 6: one hand releases first).
    * A form that follows another (`after`: the hair tuck's sweep) is reached from that form's held key without going
-   * home, and never starts on its own.
+   * home, and never starts on its own. A request's `seconds` and `home` time the reach and the way home; without them
+   * the reach takes the gesture tempo's time for its travel and the way home 1.3 times that.
    */
   holdForm(context: PerformanceContext, now: number): void {
     const request = context.plan.armForm
@@ -927,7 +934,8 @@ export class GestureArms {
       const hold = this.forms[side]
       hold.form = request.form
       hold.settledKey = undefined
-      const seconds = (ARM_FORMS[request.form].pace ?? 1) * (0.25 + 0.35 * travel) / gestureTempo(context.input.energy.level)
+      hold.home = request.home ?? null
+      const seconds = request.seconds ?? (ARM_FORMS[request.form].pace ?? 1) * (0.25 + 0.35 * travel) / gestureTempo(context.input.energy.level)
       // The hair tuck's hand comes up in front of the chest on its way to the temple (`BodyReach.tuckVia`).
       this.tracks[side].reachForm(hold.key, this.tuckVia(side, request.form) ? this.via : null, now, seconds)
     }
@@ -944,9 +952,15 @@ export class GestureArms {
    * Once the arm reaches the form's key, a new segment takes it on toward the form's settled key by the request's
    * settle (`armForm.settle`), so no step starts. It takes each such key only where the way from its own key keeps
    * `KEY_HEADROOM`. Without a settle, or a settled key, the form holds its key.
+   *
+   * An arm that holds a form, or brings it home, carries the motion an act plays on that form (`plan.armOffsets`) on
+   * top of its target. The form is forgotten once the arm rests.
    */
   finish(track: ArmTrack, context: PerformanceContext, now: number): void {
     track.endRetraction(now)
+    const hold = this.forms[track.side]
+    if (!track.active)
+      hold.form = null
     if (track.homing && this.keys) {
       this.scratch.set(track.home)
       this.keys.clearOfBody(track.side, this.scratch, context.previous.channels)
@@ -967,6 +981,12 @@ export class GestureArms {
       }
     }
     track.advance(now)
+    const offsets = context.plan.armOffsets
+    if (offsets && hold.form === offsets.form) {
+      const start = ARM_START[track.side]
+      for (let j = 2; j < 26; j++)
+        track.channels[start + j] += offsets.channels[start + j]
+    }
   }
 
   /** How far the wrist moves between two of `side`'s poses, arm lengths. */
@@ -997,10 +1017,18 @@ export class GestureArms {
     return true
   }
 
-  /** Brings a held form's arm home (`ArmTrack.retractForm`); the hair tuck's way home goes back the way it came. */
+  /**
+   * Brings a held form's arm home (`ArmTrack.retractForm`): the hair tuck's way home goes back the way it came, and a
+   * form with a way off its key (`off`) leaves through it.
+   */
   private retractForm(side: BodySide, now: number): void {
-    const { form } = this.forms[side]
-    this.tracks[side].retractForm(now, form && this.tuckVia(side, form) ? this.via : null)
+    const { form, key, home } = this.forms[side]
+    const off = form ? ARM_FORMS[form].off : undefined
+    if (off) {
+      this.via.set(key)
+      this.via[5] += off.elbow
+    }
+    this.tracks[side].retractForm(now, off || (form && this.tuckVia(side, form)) ? this.via : null, home)
   }
 
   /** The settled key of the form `side` holds, solved from its own held key once per hold (`BodyReach.settledKey`). */

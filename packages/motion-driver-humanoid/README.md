@@ -78,34 +78,43 @@ deterministic motion algorithms for reusable character motion drivers.
   host's test checks that each kind has as many phases as Natural times. The
   self-touch kinds (`BodySelfTouchKind`: eye rub, cheek scratch, lip tap,
   thigh drum, nape scratch, head rub) take the lead hand to the key of the arm
-  form of their name, solved once per side on the act layer's fork of the
-  reach (the index fingertip on the eye, the cheek or the lips, as the thinking
-  hand's; the hanging hand moved in onto the side of the thigh; the fingertips
-  behind the head at the nape or on the back of the head, reached from behind
-  with the elbow up and out and the shoulder on its other branch,
-  `otherShoulderBranch`, abducted past 90 degrees), as a share of the way
-  from rest (`ActPose.key`); their motion is a wave of the wrist or of the
-  finger curls (`curl`) on top. A rig without the act (`selfTouch`: no finger
+  form of their name (the index fingertip on the eye, the cheek or the lips, as
+  the thinking hand's; the hanging hand moved in onto the side of the thigh; the
+  fingertips behind the head at the nape or on the back of the head, reached
+  from behind with the elbow up and out and the shoulder on its other branch,
+  `otherShoulderBranch`, abducted past 90 degrees). The act does not blend
+  toward the key itself: it asks the gesture arms to hold the form
+  (`plan.armForm`, with the seconds of its rise and of its way home, `actKey`),
+  so the hand travels the reach a gesture's does, cleared of the body and fed
+  forward through the active followers, and goes home cleared of the body. A
+  joint-space blend on the act layer's relaxed followers arrived 0.05 to 0.07
+  arm lengths short of the key as the motion began, and stepped the upper arm
+  at the end of the lip tap's rise on the QA rigs. The motion, a wave of the
+  wrist or of the finger curls (`curl`), rides the held key as offsets
+  (`plan.armOffsets`), because the gesture layer's override replaces the act
+  layer's arm channels. A rig without the act (`selfTouch`: no finger
   bones, every finger bone for the lip tap, the drum and the nape scratch, or the key out of
   reach) plays nothing, and the face acts fade over 1 s when let go, the acts
-  behind the head over 1.2 s. Those go home through a via: the elbow opens
-  and lifts the hand off the head before the arm lowers, because the elbow
-  trails its course and a straight way down brought the hand onto the head;
-  let go, their elbow fades in half the release for the same reason, and the
-  head stays ahead until it has (`holdHead`), so a look does not turn the head
-  into the hand; the eyes take the look at once.
+  behind the head over 1.2 s. Those go home over their last two phases through
+  the form's via (`ARM_FORMS[form].off`): the elbow opens 30 degrees and lifts
+  the hand off the head before the arm lowers, because the elbow trails its
+  course and a straight way down brought the hand onto the head, and let go
+  while the hand still rose, the reach's upward speed carried it in. The head
+  stays ahead until the hand is off (`holdHead`), so a look does not turn the
+  head into the hand; the eyes take the look at once.
   While the hand is on the face or the head, Natural's `idle-act` claim holds the gaze and the act
   aims it straight ahead on her body, level, so the head stays where the key
   was solved. The hands-together kinds (`BodyHandsKind`: hand rub, hand wring,
-  thumb twiddle) take both hands to the two-hand `clasp` keys (`ActPose.key`
-  under both arms), held 4 degrees further forward at the shoulders because the
+  thumb twiddle) take both hands to the two-hand `clasp` keys, held by the
+  gesture arms as the self-touch keys are, 4 degrees further forward at the shoulders because the
   clasp's lower palm lies on the body's surface; the rub bends both elbows
   together so the hands slide along each other, the wring turns both forearms,
   and the twiddle circles the thumbs (`thumb`, `opposition`) about a pose
   centred inside their limits. Since S4b two more take both hands to their own
   two-hand key (`HANDS_KEYS`), which `BodyReach` solves for both arms together
   as it does the clasp: the clap, whose palms meet at the midline in front of
-  the chest at the end of its second phase after rising apart, and the push
+  the chest at the end of its second phase after rising apart (the arms reach
+  the key over 1.75 phases, `reach`, and the open hands' offsets close on it), and the push
   stretch, whose hands go out at shoulder height, fingers interlaced and palms
   out, before the shoulders come forward. A rig without the act (`hands`: its
   key out of reach, or for the twiddle not every finger bone) plays nothing,
@@ -123,16 +132,15 @@ deterministic motion algorithms for reusable character motion drivers.
   arm form, under `hands`: the palm rests on the front of the hip between the
   hip joint and the crest (ANSUR II's women), elbow out, solved from her side
   round toward the front until the hand clears the body. The key is solved at
-  rest, so the act stands her square (`plan.support` 0) until the way home, and
-  takes the arm's offsets from the arm generator's living rest, not the rest it
-  was solved on: weight shifts and the redrawn hanging pose carried the hand up
-  to 0.09 and 0.12 arm lengths off the hip. Since S5d `hands-behind` holds
+  rest, so the act stands her square (`plan.support` 0) until the way home. The
+  gesture arms hold the key itself, so weight shifts and the redrawn hanging
+  pose, which carried a key taken as offsets from rest up to 0.09 and 0.12 arm
+  lengths off the hip, do not move the hand. Since S5d `hands-behind` holds
   both hands at the `back-hold` arm form, low on her back near the midline,
   the right hand over the left, the wrist neutral since the hands are hidden
-  from the front, and stands her square and takes its offsets from the living
-  rest as hands on hips does. The hands go in and come out through a via
-  (`BACK_HOLD_VIA`, the forearms turned 30 degrees out and the arms 10 degrees
-  further out), so the elbows swing back before the hands turn in behind her;
+  from the front, and stands her square as hands on hips does. The hands go in
+  and come out through a via (`BACK_HOLD_VIA`, offsets on the held key: the
+  forearms turned 30 degrees out and the arms 10 degrees further out), so the elbows swing back before the hands turn in behind her;
   let go, the forearms turn out in half the release. A
   stretch's elbows fold to bring each hand along the straight line from where
   it hangs to where it reaches (Morasso 1981), the far arm 120 ms behind, fed
@@ -801,8 +809,8 @@ awake and apart from the walk, a hand now and then fidgets: a thumb rub, a curl 
 release, a ripple across the fingers, or a tap. A fidget is one to three
 seconds of texture that claims neither the arm nor the gaze. All of these are
 the rest hand, which a layer that poses the hand replaces. A gesture's hand
-shape is the articulation while it holds. An emotion's hand shape, a self-touch
-key's hand and the arm swing's flick count from the living hand
+shape is the articulation while it holds, and so is the hand of an act's key the
+gesture arms hold. An emotion's hand shape and the arm swing's flick count from the living hand
 (`PerformanceContext.hand`), so the life does not show through them. A small tremor along the synergies
 and each joint rides under every layer, scaled by the arm's activity gate.
 Terms that several arm joints receive at once (breath, weight, gait swing, a
@@ -851,9 +859,11 @@ last tick's channels and support, the posture's support target
 this tick's for a layer after them in stack order, the last tick's before),
 the merged plan, tick and time. Layers never read the frame's diagnostics,
 which are for hosts. Besides support and gaze, a
-plan may request an arm form (`armForm`: hand to chest, the thinking hand or
-the hair touch, for the gesture layer to hold, with an optional `settle` that
-moves the held key by its offsets while the arm holds it), `suppressHeadCue`, which hands the
+plan may request an arm form (`armForm`: hand to chest, the thinking hand, the
+hair touch or an act's key, for the gesture layer to hold, with an optional
+`settle` that moves the held key by its offsets while the arm holds it, and
+optional `seconds` and `home` that time the reach and the way home on an act's
+phases), an act's motion on the held form (`armOffsets`), `suppressHeadCue`, which hands the
 head cue to the cue layer, and `suppressHeadEmphasis`, which hands the speech
 emphasis nod to the gesture layers' head beat. A step may also return its `gesture`, `cue`,
 `emotion` or `reaction` report; the frame's diagnostics carry the latest one

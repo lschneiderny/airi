@@ -1,5 +1,5 @@
 import type { BodySide } from './channels'
-import type { BodyArmForm, BodyHandsKind, BodyScriptedKind, BodySelfTouchKind } from './contracts'
+import type { BodyArmForm, BodyGestureHand, BodyHandsKind, BodyScriptedKind, BodySelfTouchKind } from './contracts'
 
 import { minJerk } from '../dynamics'
 import { ARM_START, channelIndex } from './channels'
@@ -19,12 +19,10 @@ type ArmOffsets = Partial<Record<'clavElev' | 'clavProt' | 'flex' | 'abduct' | '
 /**
  * A pose of an act, degrees, relative to her rest and mirrored by the act's side: `roll` and `yaw` turn toward the
  * side (a side of +1, her right, rolls the top of the trunk or head toward her right and turns her face to her right),
- * pitch is forward or down. `lead` is the arm on the act's side, `other` the arm across from it. `key` is the share of
- * the way from rest to the lead arm's self-touch key (the arm form of the act's name, as `BodyReach` solves it, hand
- * shape included), added under `lead`; a hands-together act's key is the two-hand `clasp`, and both arms take it.
+ * pitch is forward or down. `lead` is the arm on the act's side, `other` the arm across from it. A keyed act's arms
+ * (`actKey`) hold its key from its start to its last phase, and their offsets are from the key, not from rest.
  */
 export interface ActPose {
-  readonly key?: number
   readonly trunk?: { readonly lowerPitch?: number, readonly midPitch?: number, readonly upperPitch?: number, readonly roll?: number, readonly yaw?: number }
   readonly head?: { readonly yaw?: number, readonly pitch?: number, readonly roll?: number }
   readonly lead?: ArmOffsets
@@ -41,9 +39,15 @@ export interface ActPhase {
   readonly wave?: { readonly hz: number, readonly sine: ActPose, readonly cosine?: ActPose }
 }
 
-/** An act as a table of phases (architecture 4e; idle variance plan 3.1). Natural times them (`idle-scripts.ts`). */
+/**
+ * An act as a table of phases (architecture 4e; idle variance plan 3.1). Natural times them (`idle-scripts.ts`). A keyed
+ * act's arm reaches its key over the first `reach` phases (a fraction takes that share of the next phase) and comes
+ * home over the last `home` phases (1 each unless given).
+ */
 export interface ActScript {
   readonly phases: readonly ActPhase[]
+  readonly reach?: number
+  readonly home?: number
 }
 
 const REST: ActPose = {}
@@ -76,30 +80,28 @@ const OUTFIT_TURN: ActPose = { trunk: { upperPitch: 4, midPitch: 2, yaw: 10 }, h
 const OUTFIT_BACK: ActPose = { trunk: { upperPitch: 4, midPitch: 2, yaw: -8 }, head: { pitch: 6 }, lead: { abduct: 8 }, other: { abduct: 8 } }
 const OVER_SHOULDER: ActPose = { trunk: { yaw: 18, upperPitch: -1 } }
 /**
- * Catalogue A's self-touch: the hand goes to its key, the motion plays there, and the hand goes home. Each motion stays
+ * Catalogue A's self-touch: the hand goes to its key (`AT_KEY`), the motion plays there, and the hand goes home. Each motion stays
  * on the surface the key touches: the eye is rubbed and the cheek scratched by the wrist swinging the fingertips
  * across it in the plane of the palm, the rub slow and wide, the scratch quicker and shorter; the lip tap holds the
  * index lifted at its knuckle and swings it, so the fingertip comes off the lips and back onto them (the key's wrist is
  * already near its extension limit); the drum holds every finger lifted and rolls it from the little finger to the
  * index (a sixth of a turn apart). The rates and sizes are the layer's, under its smoothness bound. The sizes are what
  * the layer asks for: the wrist's deviation and the fingers reach their followers through the arm's cascade links
- * (`BodyArms.cascade`), which pass about 40% of a finger's wave at these rates, so the tap and the drum ask for a wave
- * that much larger than their lift, and the finger's downstroke comes back to the touch.
+ * (`BodyArms.cascade`), which on the held key's active followers pass about half of a finger's wave at these rates, so
+ * the tap and the drum ask for a wave about twice their lift (the tap lifts 5 deg and swings 8.5, the drum lifts 8.5 and
+ * rolls 16), and the finger's downstroke comes back to the touch.
  */
-const RUB: ActPose = { key: 1 }
-const TAP: ActPose = { key: 1, lead: { curl: [-5, 0, 0, 0] } }
-const DRUM: ActPose = { key: 1, lead: { curl: [-6, -6, -6, -6] } }
+const AT_KEY: ActPose = {}
+const TAP: ActPose = { lead: { curl: [-5, 0, 0, 0] } }
+const DRUM: ActPose = { lead: { curl: [-8.5, -8.5, -8.5, -8.5] } }
 const DRUM_ROLL = { hz: 2.2, sine: { lead: { curl: [-16, -8, 8, 16] } }, cosine: { lead: { curl: [0, -13.86, -13.86, 0] } } } as const
 /**
  * Behind the head: the fingers scratch the nape together, curling and opening at the drum's rate and size, and the
  * hand rubs the back of the head in small circles, the forearm turning while the upper arm swings in and out. The keys
  * hold the wrist near its flexion limit and the elbow near its own, so the rub's circle is in the forearm and the
- * shoulder, not there. The hand goes home through a via (`OFF_HEAD`): the elbow opens 30 degrees and lifts it off the
- * head first. The elbow trails its course, so on a straight way down it stayed folded while the shoulder lowered and
- * the hand came down onto the back of the head (0.018 A deep on Ellen's left arm, and the clearance corrector stepped
- * the arm); on the way up the same lag keeps the hand away from the head.
+ * shoulder, not there. The hand goes home over the last two phases through the form's via, the elbow opened off the
+ * head first (`ARM_FORMS` `off`).
  */
-const OFF_HEAD: ActPose = { key: 1, lead: { elbow: -30 } }
 const NAPE_SCRATCH = { hz: 2.2, sine: { lead: { curl: [16, 16, 16, 16] } } } as const
 const HEAD_RUB = { hz: 1.2, sine: { lead: { pron: 14 } }, cosine: { lead: { abduct: 4 } } } as const
 /**
@@ -111,26 +113,26 @@ const HEAD_RUB = { hz: 1.2, sine: { lead: { pron: 14 } }, cosine: { lead: { abdu
  * arm, so the hands twist against each other; the twiddle lifts the thumbs above the clasp and circles them there half
  * a turn apart. The circle is centred inside the thumb's limits: on the clasp's upper hand the thumb's first joint and
  * its opposition rest 5 deg from their lower limits (`wrap`), and a circle about them clamped there and stepped the
- * opposition by 0.4 deg per tick per tick. As for the drum, the thumbs' wave reaches them through the cascade at about
- * 40%.
+ * opposition by 0.4 deg per tick per tick. As for the drum, the cascade passes the thumbs only part of their wave.
  */
-const CLASPED: ActPose = { key: 1, lead: { flex: 4 }, other: { flex: 4 } }
+const CLASPED: ActPose = { lead: { flex: 4 }, other: { flex: 4 } }
 const HAND_RUB = { hz: 2, sine: { lead: { elbow: 5 }, other: { elbow: 5 } } } as const
 const HAND_WRING = { hz: 1.1, sine: { lead: { pron: 12 }, other: { pron: 12 } } } as const
-const THUMBS_UP: ActPose = { key: 1, lead: { flex: 4, thumb: 20, opposition: 14 }, other: { flex: 4, thumb: 20, opposition: 14 } }
+const THUMBS_UP: ActPose = { lead: { flex: 4, thumb: 20, opposition: 14 }, other: { flex: 4, thumb: 20, opposition: 14 } }
 const THUMB_TWIDDLE = { hz: 1.4, sine: { lead: { thumb: 16 }, other: { thumb: -16 } }, cosine: { lead: { opposition: 12 }, other: { opposition: -12 } } } as const
 /**
  * Idle variance plan S4b. The clap (catalogue E, a clap of realisation): the hands come up to the `clap` key held apart
  * at the shoulders (`CLAP_OPEN`), meet there palm to palm at the end of the second phase, the beat, rest together a
- * moment and go home. The push stretch (catalogue C): the hands go out to the `push-stretch` key, fingers interlaced
+ * moment and go home. The arms reach the key over the first 1.75 phases (`reach`): a shorter reach let a clap let go
+ * early change a joint's speed by 0.26 to 0.29 deg per tick per tick, over the layer's bound, and a reach over both
+ * phases left the palms 0.028 A apart at the beat. The push stretch (catalogue C): the hands go out to the `push-stretch` key, fingers interlaced
  * and palms out, then the shoulders come forward and the upper back rounds into the stretch (`PUSH_FAR`), which moves
  * both hands together, so they stay interlaced. The wrist glance (catalogue B): the forearm comes up across the front
  * to the `wrist-glance` key, held while the eyes are on the wrist.
  */
-const AT_KEY: ActPose = { key: 1 }
-const BEHIND_VIA: ActPose = { key: 1, lead: BACK_HOLD_VIA, other: BACK_HOLD_VIA }
-const CLAP_OPEN: ActPose = { key: 1, lead: { abduct: 10, elbow: -8 }, other: { abduct: 10, elbow: -8 } }
-const PUSH_FAR: ActPose = { key: 1, trunk: { upperPitch: 3, midPitch: 2 }, head: { pitch: 4 }, lead: { clavProt: 6 }, other: { clavProt: 6 } }
+const BEHIND_VIA: ActPose = { lead: BACK_HOLD_VIA, other: BACK_HOLD_VIA }
+const CLAP_OPEN: ActPose = { lead: { abduct: 10, elbow: -8 }, other: { abduct: 10, elbow: -8 } }
+const PUSH_FAR: ActPose = { trunk: { upperPitch: 3, midPitch: 2 }, head: { pitch: 4 }, lead: { clavProt: 6 }, other: { clavProt: 6 } }
 
 /**
  * Each scripted kind's phases, one table per variant, as many phases as Natural's table of the same kind and variant
@@ -154,16 +156,16 @@ export const ACT_SCRIPTS: Record<BodyScriptedKind, readonly ActScript[]> = {
   'fly-follow': [{ phases: [{ to: { head: { roll: 3 } } }, { to: { head: { roll: -2 } } }, { to: { head: { roll: 3 } } }, { to: { head: { roll: -2 } } }, { to: REST }] }],
   // Catalogue H: the head shakes side to side (3 Hz, 13 deg), then lifts with the shoulders, awake.
   'head-shake': [{ phases: [{ to: REST, wave: { hz: 3, sine: { head: { yaw: 13 } } } }, { to: { head: { pitch: -6 }, lead: { clavElev: 3 }, other: { clavElev: 3 } } }, { to: REST }] }],
-  'eye-rub': [{ phases: [{ to: RUB }, { to: RUB, wave: { hz: 2, sine: { lead: { wdev: 12 } } } }, { to: REST }] }],
-  'cheek-scratch': [{ phases: [{ to: RUB }, { to: RUB, wave: { hz: 2.5, sine: { lead: { wdev: 10 } } } }, { to: REST }] }],
-  'lip-tap': [{ phases: [{ to: TAP }, { to: TAP, wave: { hz: 2, sine: { lead: { curl: [12, 0, 0, 0] } } } }, { to: REST }] }],
+  'eye-rub': [{ phases: [{ to: AT_KEY }, { to: AT_KEY, wave: { hz: 2, sine: { lead: { wdev: 12 } } } }, { to: REST }] }],
+  'cheek-scratch': [{ phases: [{ to: AT_KEY }, { to: AT_KEY, wave: { hz: 2.5, sine: { lead: { wdev: 10 } } } }, { to: REST }] }],
+  'lip-tap': [{ phases: [{ to: TAP }, { to: TAP, wave: { hz: 2, sine: { lead: { curl: [8.5, 0, 0, 0] } } } }, { to: REST }] }],
   'thigh-drum': [{ phases: [{ to: DRUM }, { to: DRUM, wave: DRUM_ROLL }, { to: REST }] }],
-  'nape-scratch': [{ phases: [{ to: RUB }, { to: RUB, wave: NAPE_SCRATCH }, { to: OFF_HEAD }, { to: REST }] }],
-  'head-rub': [{ phases: [{ to: RUB }, { to: RUB, wave: HEAD_RUB }, { to: OFF_HEAD }, { to: REST }] }],
+  'nape-scratch': [{ phases: [{ to: AT_KEY }, { to: AT_KEY, wave: NAPE_SCRATCH }, { to: REST }, { to: REST }], home: 2 }],
+  'head-rub': [{ phases: [{ to: AT_KEY }, { to: AT_KEY, wave: HEAD_RUB }, { to: REST }, { to: REST }], home: 2 }],
   'hand-rub': [{ phases: [{ to: CLASPED }, { to: CLASPED, wave: HAND_RUB }, { to: REST }] }],
   'hand-wring': [{ phases: [{ to: CLASPED }, { to: CLASPED, wave: HAND_WRING }, { to: REST }] }],
   'thumb-twiddle': [{ phases: [{ to: THUMBS_UP }, { to: THUMBS_UP, wave: THUMB_TWIDDLE }, { to: REST }] }],
-  'clap': [{ phases: [{ to: CLAP_OPEN }, { to: AT_KEY }, { to: AT_KEY }, { to: REST }] }],
+  'clap': [{ phases: [{ to: CLAP_OPEN }, { to: AT_KEY }, { to: AT_KEY }, { to: REST }], reach: 1.75 }],
   'push-stretch': [{ phases: [{ to: AT_KEY }, { to: PUSH_FAR }, { to: REST }] }],
   'wrist-glance': [{ phases: [{ to: AT_KEY }, { to: AT_KEY }, { to: REST }] }],
   // S5a's held posture: the clasp, held still for Natural's 20 to 120 s hold while breath and sway play on.
@@ -191,6 +193,19 @@ export function isHandsKind(kind: string): kind is BodyHandsKind {
   return kind in HANDS_KEYS
 }
 
+/**
+ * The arm form a keyed act holds and the hands that hold it, for an act led by `side`: a self-touch act's and the wrist
+ * glance's form of its own name on the lead hand, a hands-together act's two-hand key (`HANDS_KEYS`) on both, or on the
+ * lead hand alone for one hand on the hip (`hands-on-hips` variant 1); null for an act without a key.
+ */
+export function actKey(kind: BodyScriptedKind, side: BodySide, variant: number): { readonly side: BodyGestureHand, readonly form: BodyArmForm } | null {
+  if (isSelfTouchKind(kind) || kind === 'wrist-glance')
+    return { side, form: kind }
+  if (isHandsKind(kind))
+    return { side: kind === 'hands-on-hips' && variant === 1 ? side : 'both', form: HANDS_KEYS[kind] }
+  return null
+}
+
 const c = channelIndex
 /** The posture's weight-chain roll per unit of support (`TRUNK_COUNTER_ROLL`), as shares of a trunk roll. */
 export const ROLL_SHARES = TRUNK_COUNTER_ROLL.map(degrees => degrees / TRUNK_COUNTER_ROLL.reduce((sum, value) => sum + value, 0))
@@ -200,11 +215,8 @@ const YAW_SHARES = [0.25, 0.35, 0.4] as const
 const NECK = 0.35
 const ARM_CHANNELS = ['clavElev', 'clavProt', 'flex', 'abduct', 'twist', 'elbow', 'pron', 'wflex', 'wdev', 'thumb'] as const
 
-/**
- * Adds `k` times `pose`, mirrored by `side` (+1 her right), to `out`, degrees by body channel; `key` is the lead arm's
- * key and `otherKey` the other arm's, when it has one.
- */
-function addPose(out: Float64Array, pose: ActPose, side: -1 | 1, k: number, key: ArrayLike<number> | null, otherKey: ArrayLike<number> | null): void {
+/** Adds `k` times `pose`, mirrored by `side` (+1 her right), to `out`, degrees by body channel. */
+function addPose(out: Float64Array, pose: ActPose, side: -1 | 1, k: number): void {
   if (k === 0)
     return
   const { trunk, head, lead, other } = pose
@@ -248,20 +260,13 @@ function addPose(out: Float64Array, pose: ActPose, side: -1 | 1, k: number, key:
       out[ARM_START[arm] + 13 + f * 3] += k * degrees / 2
     })
   }
-  for (const [arm, armKey] of [[leadSide, key], [leadSide === 'left' ? 'right' : 'left', otherKey]] as const) {
-    if (pose.key && armKey) {
-      for (let j = 0; j < 26; j++)
-        out[ARM_START[arm] + j] += k * pose.key * armKey[j]
-    }
-  }
 }
 
 /**
  * Writes the pose of `script`, timed by Natural's `phases`, at `age` seconds after the act's start into `out` (cleared
- * first), degrees by body channel. Before the start and after the last phase it is rest. `key` is the lead arm's
- * self-touch key as offsets from its rest, degrees by channel of its arm block; a pose's `key` share needs it.
+ * first), degrees by body channel. Before the start and after the last phase it is rest.
  */
-export function scriptPose(script: ActScript, phases: readonly number[], side: -1 | 1, age: number, out: Float64Array, key: ArrayLike<number> | null = null, otherKey: ArrayLike<number> | null = null): void {
+export function scriptPose(script: ActScript, phases: readonly number[], side: -1 | 1, age: number, out: Float64Array): void {
   out.fill(0)
   let from = 0
   for (let i = 0; i < script.phases.length; i++) {
@@ -276,14 +281,14 @@ export function scriptPose(script: ActScript, phases: readonly number[], side: -
     const local = age - from
     const u = local / seconds
     const blend = minJerk(u)
-    addPose(out, i === 0 ? REST : script.phases[i - 1].to, side, 1 - blend, key, otherKey)
-    addPose(out, phase.to, side, blend, key, otherKey)
+    addPose(out, i === 0 ? REST : script.phases[i - 1].to, side, 1 - blend)
+    addPose(out, phase.to, side, blend)
     if (phase.wave) {
       const envelope = Math.sin(Math.PI * u) ** 2
       const angle = 2 * Math.PI * phase.wave.hz * local
-      addPose(out, phase.wave.sine, side, envelope * Math.sin(angle), key, otherKey)
+      addPose(out, phase.wave.sine, side, envelope * Math.sin(angle))
       if (phase.wave.cosine)
-        addPose(out, phase.wave.cosine, side, envelope * Math.cos(angle), key, otherKey)
+        addPose(out, phase.wave.cosine, side, envelope * Math.cos(angle))
     }
     return
   }

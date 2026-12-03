@@ -1,17 +1,15 @@
 import type { BodyChannel, BodySide } from './channels'
 import type { BodyArmForm, BodyFootStep, BodyGazeGoal, BodyGestureHand, BodyIdleAct, BodyIdleKind, BodyScriptedKind } from './contracts'
-import type { BodyReach } from './reach'
 import type { LayerOutput, PerformanceContext, PerformanceLayer, PerformancePlan } from './stack'
 
 import { minJerk } from '../dynamics'
 import { deriveSeed } from '../noise'
 import { createRandomStream } from '../random'
-import { ACT_SCRIPTS, HANDS_KEYS, isHandsKind, isScriptedKind, isSelfTouchKind, ROLL_SHARES, scriptPose } from './act-scripts'
+import { ACT_SCRIPTS, actKey, isHandsKind, isScriptedKind, isSelfTouchKind, ROLL_SHARES, scriptPose } from './act-scripts'
 import { armResponse } from './arms'
 import { ARM_START, BODY_CHANNELS, BODY_TICK, CHANNEL_GROUPS, channelIndex, DEG, freeShare, SIDES } from './channels'
 import { path } from './cues'
 import { followerInverse } from './gesture-arms'
-import { writeArmFormHand } from './gesture-forms'
 import { writeHandShape } from './hand-shapes'
 import { TUCK_TILT } from './reach'
 
@@ -156,30 +154,6 @@ function handLook(context: PerformanceContext, side: BodySide, form: BodyArmForm
   return { yaw: Math.atan2(dx, dz), pitch: Math.atan2(-dy, Math.hypot(dx, dz)) }
 }
 
-/**
- * The touch key of `form` on `side`, radians by channel of its arm block (the form's hand shape included), solved on
- * `reach`; null when the arm cannot reach it.
- */
-function touchKey(context: PerformanceContext, reach: BodyReach, side: BodySide, form: BodyArmForm): Float64Array | null {
-  const start = ARM_START[side]
-  const key = Float64Array.from(context.rest.subarray(start, start + 26))
-  writeArmFormHand(form, side, key)
-  return reach.armForm(side, form, key) ? key : null
-}
-
-/**
- * A touch key's offsets this tick, degrees, into `out`: the arm's from the rest arm it was solved on, the hand's from
- * the living hand (`PerformanceContext.hand`), so the hand's life does not show through the key's hand. A `held` key
- * takes the arm's from the living rest too: the arm generator redraws its hanging pose (8 to 12 degrees of pronation),
- * which carried a hand held on the hip up to 0.12 A off it.
- */
-function touchKeyOffsets(context: PerformanceContext, side: BodySide, key: Float64Array, out: Float64Array, held = false): Float64Array {
-  const start = ARM_START[side]
-  for (let j = 0; j < 26; j++)
-    out[j] = (key[j] - (j < 9 && !held ? context.rest : context.hand)[start + j]) / DEG
-  return out
-}
-
 /** A side's arm block with 4a's `open` hand shape in its finger channels (9 to 25). */
 function openHand(): Float64Array {
   const pose = new Float64Array(26)
@@ -284,6 +258,12 @@ function footStep(foot: BodySide, place: Placement, time: number, context: Perfo
   return { foot, startTime: time, duration: REPLANT.seconds, yaw: place.yaw, lift: REPLANT.lift * L, offset: { x: outward * place.out * L, z: place.forward * L } }
 }
 
+/** Seconds of the first `count` of Natural's `phases`; a fraction takes that share of the next one. */
+function phasesTime(phases: readonly number[], count: number): number {
+  const whole = Math.floor(count)
+  return phases.slice(0, whole).reduce((sum, seconds) => sum + seconds, 0) + (count - whole) * (phases[whole] ?? 0)
+}
+
 /** One behaviour the layer plays; times are performer seconds. */
 interface Act {
   readonly record: BodyIdleAct
@@ -323,7 +303,9 @@ interface Act {
  * - The head of an act is the performer's: Natural's head offsets reach only the frame Live2D draws. A form that keeps
  *   one of main's shapes converts it at the units the MMD body used before (`NATURAL`).
  * - Arms that reach a place go through `plan.armForm`, so the gesture layer solves, clears and retracts them as it does
- *   an emotion's hand; a weight shift goes through `plan.support`; a look goes through `plan.gaze`; a foot re-plant
+ *   an emotion's hand. That covers the self-touch, hands-together and wrist-glance keys (`actKey`): the act's motion at
+ *   the key rides the held key as `plan.armOffsets`, because the gesture layer's override replaces this layer's arm
+ *   channels. A weight shift goes through `plan.support`; a look goes through `plan.gaze`; a foot re-plant
  *   goes out as a `footSteps` entry the host's foot stage plays.
  * - Owned groups receive no term and plan nothing, and a walking gait takes the act away.
  * - Variation inside a form (the doze's nod-off times) comes from a stream seeded by the behaviour's `seq`.
@@ -345,12 +327,8 @@ export function createActLayer(): PerformanceLayer {
   /** Deep breaths started: a sigh (4e act 1) and a yawn's long inspiration (Provine 1986) take 4c's sigh inhale. */
   let deepBreaths = 0
   let tick = -1
-  /** The act layer's fork of the rig's reach, taken at the first self-touch, and the keys solved on it (`touchKey`). */
-  let touchReach: BodyReach | null = null
-  const keys = new Map<string, Float64Array | null>()
-  /** The playing touch key's offsets this tick (`touchKeyOffsets`), and a hands-together act's other arm's. */
-  const keyOffsets = new Float64Array(26)
-  const otherKeyOffsets = new Float64Array(26)
+  /** A keyed act's arm motion on its key this tick (`plan.armOffsets`), radians by body channel. */
+  const armOffsets = new Float64Array(BODY_CHANNELS.length)
   /** A scripted act's pose a tick before, at and a tick after now (`scriptPose`), degrees by channel. */
   const scripted = [new Float64Array(BODY_CHANNELS.length), new Float64Array(BODY_CHANNELS.length), new Float64Array(BODY_CHANNELS.length)] as const
 
@@ -393,6 +371,7 @@ export function createActLayer(): PerformanceLayer {
     if (act && (act.releaseAt === null ? time - act.start >= act.record.duration : time - act.releaseAt >= act.releaseSeconds))
       act = null
     channels.fill(0)
+    armOffsets.fill(0)
     plan = {}
     output.modulation = undefined
     if (act)
@@ -802,67 +781,49 @@ export function createActLayer(): PerformanceLayer {
         const kind: BodyScriptedKind = a.record.kind
         // Idle variance plan 3.1: one interpreter plays every scripted act's phase table (`act-scripts.ts`).
         const script = ACT_SCRIPTS[kind][a.record.variant] ?? ACT_SCRIPTS[kind][0]
-        // A self-touch act and the wrist glance take the hand to the key of its name, a hands-together act both arms to
-        // its two-hand key (`HANDS_KEYS`). A rig without the act (its capability) plays nothing, as a hand inspect does.
-        let key: Float64Array | null = null
-        let otherKey: Float64Array | null = null
-        const solvedKey = (side: BodySide, form: BodyArmForm) => {
-          const id = `${side}:${form}`
-          if (!keys.has(id)) {
-            touchReach ??= context.reach.fork()
-            keys.set(id, touchKey(context, touchReach, side, form))
-          }
-          return keys.get(id) ?? null
-        }
-        if (isSelfTouchKind(kind)) {
-          const solved = context.capabilities.selfTouch[kind] ? solvedKey(sideOf(s), kind) : null
-          if (!solved)
-            break
-          key = touchKeyOffsets(context, sideOf(s), solved, keyOffsets)
-        }
-        else if (isHandsKind(kind)) {
-          const other = sideOf(s) === 'left' ? 'right' : 'left'
-          const form = HANDS_KEYS[kind]
-          const [lead, across] = context.capabilities.hands[kind] ? [solvedKey(sideOf(s), form), solvedKey(other, form)] : [null, null]
-          if (!lead || !across)
-            break
-          const held = kind === 'hands-on-hips' || kind === 'hands-behind'
-          key = touchKeyOffsets(context, sideOf(s), lead, keyOffsets, held)
-          // One hand on the hip (its variant 1) leaves the other arm hanging.
-          otherKey = kind === 'hands-on-hips' && a.record.variant === 1 ? null : touchKeyOffsets(context, other, across, otherKeyOffsets, held)
-          // The hip and back keys are solved at rest: a weight shift moves the pelvis under the hand by up to 0.09 A, so
-          // these postures stand her square until the way home.
-          if (held && age < D - a.record.phases.at(-1)! && free(['lowerBody', 'upperBody']))
-            plan.support = 0
-        }
-        else if (kind === 'wrist-glance') {
-          const solved = context.capabilities.wristGlance ? solvedKey(sideOf(s), kind) : null
-          if (!solved)
-            break
-          key = touchKeyOffsets(context, sideOf(s), solved, keyOffsets)
-        }
+        // A rig without the act (its capability) plays nothing, as a hand inspect does.
+        const capable = isSelfTouchKind(kind) ? context.capabilities.selfTouch[kind] : isHandsKind(kind) ? context.capabilities.hands[kind] : kind !== 'wrist-glance' || context.capabilities.wristGlance
+        if (!capable)
+          break
+        // A keyed act (`actKey`) asks the gesture layer to hold its arm form, so the arm reaches, holds and comes home
+        // on cleared paths through the active followers' inverse, timed by Natural's phases (`ActScript.reach`, `home`).
+        // The pose's arm offsets ride the held key (`plan.armOffsets`).
+        const keyed = actKey(kind, sideOf(s), a.record.variant)
+        const last = a.record.phases.slice(-(script.home ?? 1)).reduce((sum, seconds) => sum + seconds, 0)
+        if (keyed && !released && walking === 0 && age < D - last)
+          plan.armForm = { side: keyed.side, form: keyed.form, seconds: phasesTime(a.record.phases, script.reach ?? 1), home: last }
+        // The hip and back keys are solved at rest: a weight shift moves the pelvis under the hand by up to 0.09 A, so
+        // these postures stand her square until the way home.
+        if ((kind === 'hands-on-hips' || kind === 'hands-behind') && age < D - last && free(['lowerBody', 'upperBody']))
+          plan.support = 0
         const [before, now, after] = scripted
-        scriptPose(script, a.record.phases, s, age - BODY_TICK, before, key, otherKey)
-        scriptPose(script, a.record.phases, s, age, now, key, otherKey)
-        scriptPose(script, a.record.phases, s, age + BODY_TICK, after, key, otherKey)
-        // Behind the head the elbow fades in half the release, so a hand let go opens off the head before the arm
-        // lowers, as the way home's via does (`OFF_HEAD`); behind the back both forearms turn out first, as through
-        // `BACK_HOLD_VIA`.
-        const elbow = kind === 'nape-scratch' || kind === 'head-rub' ? ARM_START[sideOf(s)] + 5 : -1
+        scriptPose(script, a.record.phases, s, age - BODY_TICK, before)
+        scriptPose(script, a.record.phases, s, age, now)
+        scriptPose(script, a.record.phases, s, age + BODY_TICK, after)
+        // Behind the back both forearms turn out first when let go, as through `BACK_HOLD_VIA`.
+        const twist = (i: number) => kind === 'hands-behind' && (i === ARM_START.left + 4 || i === ARM_START.right + 4)
         // The release fades the pose itself, so the arms' feed-forward below sees the course they actually take.
-        const kept = (at: number, i = -1) => a.releaseAt === null || at < a.releaseAt ? 1 : 1 - minJerk(Math.min(1, (at - a.releaseAt) / (a.releaseSeconds * (i === elbow || (kind === 'hands-behind' && (i === ARM_START.left + 4 || i === ARM_START.right + 4)) ? 0.5 : 1))))
+        const kept = (at: number, i = -1) => a.releaseAt === null || at < a.releaseAt ? 1 : 1 - minJerk(Math.min(1, (at - a.releaseAt) / (a.releaseSeconds * (twist(i) ? 0.5 : 1))))
         const tension = Math.max(0, Math.min(1, context.tension))
+        // A keyed act's arms below the clavicles go to the arm form's holder, whose override would replace them here.
+        const out = (i: number) => keyed && SIDES.some(side => i - ARM_START[side] >= 2 && i - ARM_START[side] < 26) ? armOffsets : channels
         for (let i = 0; i < BODY_CHANNELS.length; i++)
-          channels[i] += (1 - walking) * kept(time, i) * now[i] * DEG
+          out(i)[i] += (1 - walking) * kept(time, i) * now[i] * DEG
         for (const side of SIDES) {
-          // Under an additive layer the arm's followers are relaxed (3a); the arm gets its offsets through their inverse,
-          // as the stretch's arms do, so it keeps to its course. The clavicles have no follower.
+          // The arm gets its offsets through its followers' inverse, as the stretch's arms do, so it keeps to its course:
+          // the relaxed followers under an additive layer (3a), the active ones under the held form's override. The
+          // clavicles have no follower.
           for (let j = 2; j < 9; j++) {
             const i = ARM_START[side] + j
-            const [lead, curvature] = followerInverse(j, tension, 0)
+            const [lead, curvature] = followerInverse(j, tension, keyed ? 1 : 0)
             const [x0, x1, x2] = [kept(time - BODY_TICK, i) * before[i], kept(time, i) * now[i], kept(time + BODY_TICK, i) * after[i]]
-            channels[i] += (1 - walking) * (lead * (x2 - x0) / (2 * BODY_TICK) + curvature * (x2 - 2 * x1 + x0) / BODY_TICK ** 2) * DEG
+            out(i)[i] += (1 - walking) * (lead * (x2 - x0) / (2 * BODY_TICK) + curvature * (x2 - 2 * x1 + x0) / BODY_TICK ** 2) * DEG
           }
+        }
+        if (keyed) {
+          for (let i = 0; i < armOffsets.length; i++)
+            armOffsets[i] *= freeShare(input.owned[CHANNEL_GROUPS[i]])
+          plan.armOffsets = { form: keyed.form, channels: armOffsets }
         }
         // Natural's glances aim the eyes as the look-around's do, the latest one started for as long as Natural's `idle-act`
         // claim holds (the arbiter's saccade carries it a little past the phase); a glance that outranks them keeps the
@@ -870,7 +831,7 @@ export function createActLayer(): PerformanceLayer {
         // body, level, where its key was solved, so the face stays on the fingertip whatever she looked at before.
         // Let go behind the head, the head stays ahead while the elbow takes the hand off it, so a look that turns the
         // head does not run the back of the head into the hand; the eyes take the look at once.
-        if (walking === 0 && elbow >= 0 && released && time - (a.releaseAt ?? time) < 0.5 * a.releaseSeconds)
+        if (walking === 0 && (kind === 'nape-scratch' || kind === 'head-rub') && released && time - (a.releaseAt ?? time) < 0.5 * a.releaseSeconds)
           plan.holdHead = true
         if (!released && walking === 0 && input.gaze.idleAct) {
           const glance = a.record.glances.findLast(glance => age >= glance.at)
@@ -914,8 +875,7 @@ export function createActLayer(): PerformanceLayer {
       act = null
       playedSeq = null
       arms = null
-      touchReach = null
-      keys.clear()
+      armOffsets.fill(0)
       planted.left = { out: 0, forward: 0, yaw: 0 }
       planted.right = { out: 0, forward: 0, yaw: 0 }
       steps = NO_STEPS

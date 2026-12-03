@@ -871,11 +871,14 @@ describe('the scripted acts (idle variance plan 3.1)', () => {
         const age = (i + 1) * BODY_TICK - START
         return age >= from && age < until ? [i] : []
       })
-      const nearest = Math.min(...playingTicks.map((i) => {
+      const off = (i: number) => {
         const at = tip(acted[i], side)
         return Math.hypot(at.x - target.x, at.y - target.y, at.z - target.z) / length
-      }))
-      expect(nearest, label).toBeLessThan(0.05)
+      }
+      expect(Math.min(...playingTicks.map(off)), label).toBeLessThan(0.05)
+      // The gesture arms' reach brings the hand to its key by the end of the rise, so the motion starts on the skin, not
+      // in the air while a relaxed arm catches up (a joint-space blend on the act layer arrived 0.05 to 0.07 A short).
+      expect(off(Math.round((START + from) / BODY_TICK) - 1), `${label} at its key when the motion starts`).toBeLessThan(0.04)
       const lags: number[] = []
       const hz = ACT_SCRIPTS[kind][0].phases[1].wave!.hz
       for (const name of motions[kind]) {
@@ -884,10 +887,11 @@ describe('the scripted acts (idle variance plan 3.1)', () => {
         const mean = values.reduce((total, value) => total + value, 0) / values.length
         expect(swings(values.map(value => value - mean), 2), `${label} ${name}`).toBeGreaterThanOrEqual(2)
         if (name !== 'Wdev') {
+          // The held key's hand is the form's own, so the hand's life does not show through it.
           const pose = Float64Array.from(rest.subarray(ARM_START[side], ARM_START[side] + 26))
           writeArmFormHand(kind, side, pose)
           const j = channel - ARM_START[side]
-          expect(Math.abs(Math.max(...values) - (pose[j] - rest[channel]) / DEG), `${label} ${name} downstroke`).toBeLessThan(1.5)
+          expect(Math.abs(Math.max(...playingTicks.map(i => acted[i][channel])) - pose[j]) / DEG, `${label} ${name} downstroke`).toBeLessThan(1.5)
         }
         // The finger's lag at the drum's rate: sin(wt - lag) projects onto cos(wt) as -sin(lag) and onto sin(wt) as cos(lag).
         const [cos, sin] = values.reduce(([re, im], value, k) => [re + (value - mean) * Math.cos(2 * Math.PI * hz * k * BODY_TICK), im + (value - mean) * Math.sin(2 * Math.PI * hz * k * BODY_TICK)], [0, 0])
