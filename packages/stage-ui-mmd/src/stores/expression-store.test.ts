@@ -1,5 +1,8 @@
+import type { ExpressionDocumentStorage, ExpressionDocumentStore } from '@proj-airi/stage-shared/expression-documents'
+
 import type { ExpressionMorphSink } from './expression-store'
 
+import { createMemoryExpressionDocumentStorage, setExpressionDocumentStorage } from '@proj-airi/stage-shared/expression-documents'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isReactive } from 'vue'
@@ -24,19 +27,16 @@ function rounded(calls: SinkCall[]) {
 }
 
 describe('mmd expression store', () => {
-  let storage: Map<string, string>
+  let storage: ExpressionDocumentStorage
+  let documents: ExpressionDocumentStore
   beforeEach(() => {
     setActivePinia(createPinia())
-    storage = new Map()
-    vi.stubGlobal('localStorage', {
-      getItem: (key: string) => storage.get(key) ?? null,
-      setItem: (key: string, value: string) => storage.set(key, value),
-    })
+    storage = createMemoryExpressionDocumentStorage()
+    documents = setExpressionDocumentStorage(storage)
     vi.spyOn(performance, 'now').mockReturnValue(0)
   })
   afterEach(() => {
     vi.restoreAllMocks()
-    vi.unstubAllGlobals()
   })
 
   it('reports missing assets and entries with no slots once, with ids only', () => {
@@ -137,7 +137,7 @@ describe('mmd expression store', () => {
     expect(calls).toEqual([])
   })
 
-  it('round-trips curation and the rest set per model id under the Live2D storage keys', () => {
+  it('round-trips curation and the rest set per model id in the documents Live2D uses', () => {
     const morphs = morphInfos(ellenLikeMorphs)
     const first = useMMDExpressionStore()
     first.registerMorphs('display-model-a', morphs)
@@ -145,9 +145,11 @@ describe('mmd expression store', () => {
     first.applySettingsCommand({ type: 'set-active', id: 'mmd:18:にこり', active: true })
     first.applySettingsCommand({ type: 'save-defaults' })
 
-    expect([...storage.keys()].sort()).toEqual(['expression-catalog:display-model-a', 'expression-rest:display-model-a'])
-    expect(JSON.parse(storage.get('expression-catalog:display-model-a')!)).toEqual({ version: 1, overrides: [{ id: 'mmd:3:笑い', kind: 'effect', exposedToLlm: false }] })
-    expect(JSON.parse(storage.get('expression-rest:display-model-a')!)).toEqual({ version: 1, active: ['mmd:18:にこり'] })
+    expect(storage.modelIds()).toEqual(['display-model-a'])
+    expect(documents.load('display-model-a')).toEqual({
+      catalog: { version: 1, overrides: [{ id: 'mmd:3:笑い', kind: 'effect', exposedToLlm: false }] },
+      rest: ['mmd:18:にこり'],
+    })
 
     setActivePinia(createPinia())
     const second = useMMDExpressionStore()
@@ -159,6 +161,22 @@ describe('mmd expression store', () => {
     expect(second.catalog.find(entry => entry.id === 'mmd:3:笑い')).toMatchObject({ kind: 'effect', exposedToLlm: false })
     expect(second.llmEligibleEntries.some(entry => entry.id === 'mmd:3:笑い')).toBe(false)
     expect(second.settingsSnapshot).toMatchObject({ modelId: 'display-model-a', activeIds: ['mmd:18:にこり'], restIds: ['mmd:18:にこり'] })
+  })
+
+  it('deletes a combo from the catalog, the claims, and the saved resting look', () => {
+    const store = useMMDExpressionStore()
+    store.registerMorphs('display-model-a', morphInfos(ellenLikeMorphs))
+    const id = store.createCombo({ label: 'Bright', members: [{ expressionId: 'mmd:3:笑い', strength: 1 }] })!
+    store.activate(id)
+    store.activate('mmd:18:にこり')
+    store.saveDefaults()
+
+    store.applySettingsCommand({ type: 'delete-combo', id })
+
+    expect(store.catalog.some(entry => entry.id === id)).toBe(false)
+    expect(store.manualActive).toEqual(['mmd:18:にこり'])
+    expect(store.restSet).toEqual(['mmd:18:にこり'])
+    expect(documents.load('display-model-a')).toEqual({ catalog: { version: 1, overrides: [], combos: [] }, rest: ['mmd:18:にこり'] })
   })
 
   // Every speech event that touches a lease re-reads the catalog in the panel snapshot and the expression decision; on
@@ -177,8 +195,8 @@ describe('mmd expression store', () => {
 
   it('discards corrupt stored documents through the schema and keeps working', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    storage.set('expression-catalog:display-model-a', '{not json')
-    storage.set('expression-rest:display-model-a', JSON.stringify({ version: 2, active: ['mmd:3:笑い'] }))
+    storage.write('catalog', 'display-model-a', '{not json')
+    storage.write('rest', 'display-model-a', JSON.stringify({ version: 2, active: ['mmd:3:笑い'] }))
     const store = useMMDExpressionStore()
 
     expect(() => store.registerMorphs('display-model-a', morphInfos(ellenLikeMorphs))).not.toThrow()
@@ -186,13 +204,13 @@ describe('mmd expression store', () => {
     expect(store.restSet).toEqual([])
     expect(warn).toHaveBeenCalledTimes(2)
 
-    storage.set('expression-catalog:display-model-b', JSON.stringify({ version: 1, overrides: [{ id: 'mmd:3:笑い', kind: 'not-a-kind' }] }))
+    storage.write('catalog', 'display-model-b', JSON.stringify({ version: 1, overrides: [{ id: 'mmd:3:笑い', kind: 'not-a-kind' }] }))
     store.registerMorphs('display-model-b', morphInfos(ellenLikeMorphs))
     expect(store.catalog.find(entry => entry.id === 'mmd:3:笑い')?.kind).toBe('face')
 
     store.applySettingsCommand({ type: 'update-entry', id: 'mmd:3:笑い', patch: { group: 'smiles' } })
     store.applySettingsCommand({ type: 'update-entry', id: 'mmd:18:にこり', patch: { group: 'smiles' } })
-    expect(JSON.parse(storage.get('expression-catalog:display-model-b')!).overrides).toHaveLength(2)
+    expect(documents.load('display-model-b').catalog.overrides).toHaveLength(2)
     expect(store.settingsSnapshot.groups).toEqual([{ id: 'smiles', memberIds: ['mmd:3:笑い', 'mmd:18:にこり'] }])
   })
 })

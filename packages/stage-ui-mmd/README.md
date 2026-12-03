@@ -831,7 +831,9 @@ as the Live2D expression store: `modelId`, `settingsSnapshot` (a
 renderer-neutral `ExpressionPanelSnapshot`) and `applySettingsCommand`. It
 satisfies `StageExpressionBackend`. Curation and rest sets persist under
 `expression-catalog:${modelId}` and `expression-rest:${modelId}`, in the Live2D
-document shape. `registerMorphs(modelId, runtime.morphs, runtime)` binds a
+document shape, through `ExpressionDocumentStore` in
+`@proj-airi/stage-shared/expression-documents`. Deleting a combo uses its shared
+cascade. `registerMorphs(modelId, runtime.morphs, runtime)` binds a
 loaded model. `applySlots`, `onSpeech` and `activate` take explicit times in
 seconds, and `update(now)` must run once per frame: it expires leases, advances
 the fades and writes the morph-runtime `expression` layer. A finished release
