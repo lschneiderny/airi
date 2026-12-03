@@ -473,8 +473,10 @@ The ring also records one `idle` event for each idle report of the Natural drive
 
 On Linux, lock QA runs `scripts/linux/fake-screensaver.py` inside the QA display of the app session. It exports `/org/freedesktop/ScreenSaver`, owns `org.freedesktop.ScreenSaver` on the session's private bus, answers `GetActive`, emits `ActiveChanged(true)` `--lock-after` seconds after it starts and `ActiveChanged(false)` `--unlock-after` seconds after it starts, and exits 5 s later: the app drops a signal whose sender name has no owner when it arrives. It prints one JSON line per step. The app's lock source reads it because the private system bus of a QA display has no logind. It exits 2 outside a QA display or when the name already has an owner.
 
+Run it in the display the app runs in. For an `airi-qa` MCP session, set `qa_display` to the `display` that `airi_start` returns (`mcp-` and the server's pid):
+
 ```sh
-pnpm qa:display run --name mcp -- python3 -I packages/qa-tools/scripts/linux/fake-screensaver.py --lock-after 5 --unlock-after 50
+pnpm qa:display run --name "$qa_display" -- python3 -I packages/qa-tools/scripts/linux/fake-screensaver.py --lock-after 5 --unlock-after 50
 ```
 
 The app takes its first `GetActive` answer as the baseline, so leave a few seconds before the lock.
@@ -770,7 +772,7 @@ pnpm -F @proj-airi/qa-tools exec vitest run --project node src/track
 
 The same file also answers widget turns. Its first two entries match the QA headline `QA widget ping`, which a widget turn's trigger message carries as its topic: the first speaks, the second answers `<|SILENT|>`. The quiet-moment entries exclude that headline, so a widget turn never takes them. To get a spoken widget line and then a declined one, call `airi_widget_reaction` with headline `QA widget ping` and read a non-null `text`, then call it again and read `fallback: true`; the `mind` events show `lines` `widget` for both requests and a `voice-outcome` `declined` with `cues` `let-go` for the second.
 
-On Linux outside a QA display, `airi_start` starts `qa:display` session `mcp` and launches the app there; `airi_stop` stops it again. A server that itself runs inside a QA display uses that one. Starting the server costs nothing; the app and the display exist only between `airi_start` and `airi_stop`. Closing the client, SIGINT, and SIGTERM tear a running session down. Each session writes `.temp/qa/<timestamp>-mcp-session/` with `app.log`, `requests.jsonl`, and the screenshots.
+On Linux outside a QA display, `airi_start` starts the server's own `qa:display` session, `mcp-<server pid>`, launches the app there, and returns its name as `display`; `airi_stop`, or a start that fails, stops that session again and no other, so two servers in two worktrees never take down each other's display. A server that crashes leaves its session running; stop it with `pnpm qa:display down --name mcp-<pid>`. A server that itself runs inside a QA display uses that one. Starting the server costs nothing; the app and the display exist only between `airi_start` and `airi_stop`. Closing the client, SIGINT, and SIGTERM tear a running session down. Each session writes `.temp/qa/<timestamp>-mcp-session/` with `app.log`, `requests.jsonl`, and the screenshots.
 
 On 2026-11-09 a stdio client on Linux started a session outside a QA display with the ForBOOTH Live2D directory, sent a message with a scripted ACT reply and received `act`, `turn`, and `tts` events, took a screenshot, evaluated an expression, listed errors, and stopped with a clean teardown that also stopped the `mcp` display.
 

@@ -1,3 +1,5 @@
+import process from 'node:process'
+
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -6,7 +8,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { listLiveProcesses } from '../env/processes'
-import { AppSession } from './session'
+import { AppSession, mcpDisplayName } from './session'
 
 // The session starts its own `qa:display` session only on Linux outside one.
 vi.mock('node:process', async (importOriginal) => {
@@ -34,9 +36,9 @@ afterEach(() => {
   rmSync(repoRoot, { recursive: true, force: true })
 })
 
-/** The `qa:display` subcommands the session ran, in order. */
+/** The `qa:display` subcommands the session ran, in order, each with the display it named. */
 function displayCalls(): string[] {
-  return vi.mocked(execFileSync).mock.calls.map(([, args]) => (args ?? []).find(arg => arg === 'run' || arg === 'down') ?? 'other')
+  return vi.mocked(execFileSync).mock.calls.map(([, args = []]) => `${args.find(arg => arg === 'run' || arg === 'down') ?? 'other'} ${args[args.indexOf('--name') + 1]}`)
 }
 
 describe('appSession start on Linux', () => {
@@ -53,6 +55,25 @@ describe('appSession start on Linux', () => {
     const session = new AppSession(repoRoot)
 
     await expect(session.start({})).rejects.toThrow('already has an Electron session')
-    expect(displayCalls()).toEqual(['run', 'down'])
+    expect(displayCalls()).toEqual([`run mcp-${process.pid}`, `down mcp-${process.pid}`])
+  })
+
+  it('takes its display session down when the display starts but its environment probe fails', async () => {
+    vi.mocked(execFileSync).mockImplementationOnce(() => {
+      throw new Error('probe failed')
+    })
+    const session = new AppSession(repoRoot)
+
+    await expect(session.start({})).rejects.toThrow('probe failed')
+    expect(displayCalls()).toEqual([`run mcp-${process.pid}`, `down mcp-${process.pid}`])
+  })
+})
+
+describe('mcpDisplayName', () => {
+  it('names a display per server process that qa:display accepts, up to the largest Linux pid', () => {
+    expect(mcpDisplayName(1234)).not.toBe(mcpDisplayName(5678))
+    // The session name rule of scripts/dev-tools/qa-display-plan.ts; 4194304 is the Linux pid_max ceiling.
+    for (const pid of [1, 1234, 4_194_304])
+      expect(mcpDisplayName(pid)).toMatch(/^[a-z0-9][a-z0-9-]{0,31}$/)
   })
 })
