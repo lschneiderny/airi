@@ -148,8 +148,8 @@ const FINGERTIP_ROLL = 90 * DEG
  * The fit and `reaches` depend only on the traits and the rest, so one instance serves every performer on them
  * (`bodyReach`). The solved and refused keys it keeps also depend on the poses callers pass, so a layer solves through
  * its own `fork`. The keys cannot all be the rest's instead: the hand to chest must fit the shoulders where they stand,
- * or her settled key does not clear from it while she speaks, and the thinking hand's fingertip search costs tens of
- * milliseconds and jumps between candidates as the shoulders move, so a fork keeps the first key it finds.
+ * or her settled key does not clear from it while she speaks. The fingertip keys, the thinking hand's among them, are
+ * the rest's (`fingertip`), and a fork keeps them because their search costs tens of milliseconds.
  */
 export class BodyReach {
   private readonly skeleton: BodySkeleton
@@ -265,8 +265,10 @@ export class BodyReach {
    *   the settling headroom (`KEY_HEADROOM`): the trunk breathes, sways and bends under the held hand, and its forearm
    *   lies across volumes that move with the lower spine, not with the shoulder. The chin and front-low contacts take
    *   none.
-   * - A fingertip form (`tip`) first puts the index fingertip on the face (`fingertip`); the thinking hand takes the
-   *   wrist anchor above only where no such key exists, the self-touch forms none; the clasp solves both hands together (`clasp`), the hair tuck its two keys (`tuck`), and the hand on the hip its own search (`hip`).
+   * - A fingertip form (`tip`) first puts the index fingertip on the face (`fingertip`), searched from the rest
+   *   clavicles; the thinking hand takes the wrist anchor above only where no such key exists, the self-touch forms
+   *   none; the clasp solves both hands together (`clasp`), the hair tuck its two keys (`tuck`), and the hand on the hip
+   *   its own search (`hip`).
    *
    * False when no step within 0.2 A of the anchor has such a key. Solved and refused forms are kept per side.
    */
@@ -279,9 +281,14 @@ export class BodyReach {
       pose.set(known, 2)
       return true
     }
-    if (spec.tip && this.fingertip(side, form, pose)) {
-      this.solved.set(`${side}:${form}`, pose.slice(2, 9))
-      return true
+    if (spec.tip) {
+      const work = pose.slice()
+      work.set(this.restArms[side].subarray(0, 2))
+      if (this.fingertip(side, form, work)) {
+        pose.set(work.subarray(2, 9), 2)
+        this.solved.set(`${side}:${form}`, pose.slice(2, 9))
+        return true
+      }
     }
     if (spec.tip === 'only') {
       this.unreachable.add(`${side}:${form}`)
@@ -645,9 +652,18 @@ export class BodyReach {
    * toward the head bone or rolled from it by up to `FINGERTIP_ROLL`. A candidate's palm (to half the hand length)
    * clears the proxies by the hand capsule's radius, and its pose and path from rest clear the margin inside the
    * limits; the most upright hand wins. Each back-off step moves the fingertip 0.01 A off the surface, as far as 0.2 A.
-   * Behind the head the elbow swings anywhere round the shoulder-hand ray, and the shoulder takes its other branch
-   * (`otherShoulderBranch`) where the first leaves the limits: an arm raised up and back reads as abduction past 90
-   * degrees inside them. False without such a key.
+   * For the thinking hand, a hand whose fingers point up from the wrist wins over one that points down at a nearer
+   * step, which counts only where no step has one. The first step with any key often holds only a few, edge cases of
+   * the limits and the proxies, and Chisa's thinking hand took one at her rest shoulders: the hand hanging down onto the
+   * chin from an elbow out at shoulder height, the upper arm 49 degrees from the key a step further out. The self-touch
+   * forms keep the first step's key; fingers up first turned Ellen's nape scratch 42 degrees. Behind the head the
+   * elbow swings anywhere round the shoulder-hand ray, and the shoulder takes its other branch (`otherShoulderBranch`)
+   * where the first leaves the limits: an arm raised up and back reads as abduction past 90 degrees inside them. False
+   * without such a key.
+   *
+   * `armForm` passes the rest clavicles. The key's angles do not depend on them, since the fingertip is placed from
+   * the rest shoulder, but its clearance does, so a search from the clavicles of the moment chose between candidates
+   * by where the shoulders stood: 0.4 degrees of clavicle elevation turned her held upper arm by up to 56 degrees.
    */
   private fingertip(side: BodySide, form: BodyArmForm, pose: ArmPose): boolean {
     const spec = ARM_FORMS[form]
@@ -683,59 +699,61 @@ export class BodyReach {
     // Behind the head a key must touch (`BEHIND`): where none does at the anchor, the fingertips try beside it.
     const starts = facing < 0 ? BEHIND.asides.map(offset => out + offset).filter(aside => aside >= 0) : [out]
     const backOff = facing < 0 ? BEHIND.backOff : ANCHOR.backOff
-    for (const start of starts) {
-      let surface: number | null = null
-      // A face narrower than the seed's side offset is touched nearer the midline.
-      for (let aside = start; aside >= -1e-9 && surface === null; aside -= ANCHOR.backOffStep) {
-        seed.x = traits.head.x + sigma * Math.max(0, aside) * length
-        for (let z = seed.z + facing * ANCHOR.start * length; facing * (z - seed.z) > -ANCHOR.start * length; z -= facing * ANCHOR.step * length) {
-          if (this.collision.distance(seed.x, seed.y, z) <= touch) {
-            surface = z
-            break
-          }
-        }
-      }
-      if (surface === null)
-        continue
-      const hand = traits.arms[side].handLength
-      const radius = HAND_RADIUS * this.lengths[side].forearm
-      for (let back = 0; back <= backOff + 1e-9; back += ANCHOR.backOffStep) {
-        const tip = { x: seed.x, y: seed.y, z: surface + facing * back * length }
-        const palm = { x: traits.head.x - tip.x, y: traits.head.y - tip.y, z: traits.head.z - tip.z }
-        let best: Float64Array | null = null
-        let upright = -Infinity
-        for (let i = 0; i < WRIST_DIRECTIONS; i++) {
-        // A Fibonacci sphere from its top down: the most upright hand comes first.
-          const up = 1 - 2 * (i + 0.5) / WRIST_DIRECTIONS
-          const around = Math.sqrt(1 - up * up)
-          const turn = i * Math.PI * (3 - Math.sqrt(5))
-          const direction = { x: around * Math.cos(turn), y: up, z: around * Math.sin(turn) }
-          if (direction.y <= upright)
-            continue
-          const wrist = { x: tip.x - hand * direction.x, y: tip.y - hand * direction.y, z: tip.z - hand * direction.z }
-          // The palm, to the knuckles half a hand from the wrist, clears the proxies by the hand capsule's radius; the
-          // extended index beyond it is thin and ends at the fingertip.
-          let clear = true
-          for (let k = 0; k <= 2 && clear; k++)
-            clear = this.collision.distance(wrist.x + hand * direction.x * k / 4, wrist.y + hand * direction.y * k / 4, wrist.z + hand * direction.z * k / 4) >= radius
-          if (!clear)
-            continue
-          const key: ArmKey = { hand: [sigma * (wrist.x - shoulder.x) / length, (wrist.y - shoulder.y) / length, (wrist.z - shoulder.z) / length], swivel: spec.swivel, pron: 0, wflex: 0, wdev: 0 }
-          // Behind the head the elbow goes up and out, anywhere round the shoulder-hand ray.
-          const [first, last] = facing < 0 ? [-Math.PI, Math.PI - 1e-9] : [spec.swivel, ANCHOR.swivel + 1e-9]
-          for (let swivel = first; swivel <= last; swivel += ANCHOR.swivelStep) {
-            if (!this.solveOnce(side, { ...key, swivel }, pose, facing < 0) || !this.orientHand(side, pose, direction, palm, FINGERTIP_ROLL))
-              continue
-            if (this.limitMargin(side, pose) >= LIMIT_MARGIN && this.deepest(side, pose, this.restArms[side]) === null) {
-              upright = direction.y
-              best = pose.slice(2, 9)
+    for (const lowest of form === 'thinking-hand' ? [0, -Infinity] : [-Infinity]) {
+      for (const start of starts) {
+        let surface: number | null = null
+        // A face narrower than the seed's side offset is touched nearer the midline.
+        for (let aside = start; aside >= -1e-9 && surface === null; aside -= ANCHOR.backOffStep) {
+          seed.x = traits.head.x + sigma * Math.max(0, aside) * length
+          for (let z = seed.z + facing * ANCHOR.start * length; facing * (z - seed.z) > -ANCHOR.start * length; z -= facing * ANCHOR.step * length) {
+            if (this.collision.distance(seed.x, seed.y, z) <= touch) {
+              surface = z
               break
             }
           }
         }
-        if (best) {
-          pose.set(best, 2)
-          return true
+        if (surface === null)
+          continue
+        const hand = traits.arms[side].handLength
+        const radius = HAND_RADIUS * this.lengths[side].forearm
+        for (let back = 0; back <= backOff + 1e-9; back += ANCHOR.backOffStep) {
+          const tip = { x: seed.x, y: seed.y, z: surface + facing * back * length }
+          const palm = { x: traits.head.x - tip.x, y: traits.head.y - tip.y, z: traits.head.z - tip.z }
+          let best: Float64Array | null = null
+          let upright = lowest
+          for (let i = 0; i < WRIST_DIRECTIONS; i++) {
+            // A Fibonacci sphere from its top down: the most upright hand comes first.
+            const up = 1 - 2 * (i + 0.5) / WRIST_DIRECTIONS
+            const around = Math.sqrt(1 - up * up)
+            const turn = i * Math.PI * (3 - Math.sqrt(5))
+            const direction = { x: around * Math.cos(turn), y: up, z: around * Math.sin(turn) }
+            if (direction.y <= upright)
+              continue
+            const wrist = { x: tip.x - hand * direction.x, y: tip.y - hand * direction.y, z: tip.z - hand * direction.z }
+            // The palm, to the knuckles half a hand from the wrist, clears the proxies by the hand capsule's radius; the
+            // extended index beyond it is thin and ends at the fingertip.
+            let clear = true
+            for (let k = 0; k <= 2 && clear; k++)
+              clear = this.collision.distance(wrist.x + hand * direction.x * k / 4, wrist.y + hand * direction.y * k / 4, wrist.z + hand * direction.z * k / 4) >= radius
+            if (!clear)
+              continue
+            const key: ArmKey = { hand: [sigma * (wrist.x - shoulder.x) / length, (wrist.y - shoulder.y) / length, (wrist.z - shoulder.z) / length], swivel: spec.swivel, pron: 0, wflex: 0, wdev: 0 }
+            // Behind the head the elbow goes up and out, anywhere round the shoulder-hand ray.
+            const [first, last] = facing < 0 ? [-Math.PI, Math.PI - 1e-9] : [spec.swivel, ANCHOR.swivel + 1e-9]
+            for (let swivel = first; swivel <= last; swivel += ANCHOR.swivelStep) {
+              if (!this.solveOnce(side, { ...key, swivel }, pose, facing < 0) || !this.orientHand(side, pose, direction, palm, FINGERTIP_ROLL))
+                continue
+              if (this.limitMargin(side, pose) >= LIMIT_MARGIN && this.deepest(side, pose, this.restArms[side]) === null) {
+                upright = direction.y
+                best = pose.slice(2, 9)
+                break
+              }
+            }
+          }
+          if (best) {
+            pose.set(best, 2)
+            return true
+          }
         }
       }
     }
