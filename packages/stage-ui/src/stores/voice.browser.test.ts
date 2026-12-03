@@ -2,14 +2,13 @@ import type { SpeechOutput } from '@proj-airi/core-agent'
 
 import type { VoiceHostSnapshot } from '../services/speech/bus'
 
-import { defineInvoke } from '@moeru/eventa'
 import { Playback } from '@proj-airi/pipelines-audio'
 import { createPinia, disposePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp, defineComponent, h, nextTick } from 'vue'
 import { createI18n } from 'vue-i18n'
 
-import { getSpeechBusContext, speechInputUserSpeakingChangedEvent, voiceInputLevel, voiceLevelMonitor, voiceSnapshotChanged, voiceSpeechCommand } from '../services/speech/bus'
+import { getSpeechBusContext, speechInputUserSpeakingChangedEvent, voiceInputLevel, voiceLevelMonitor, voiceSnapshotChanged } from '../services/speech/bus'
 import { useLlmStreamingControlStore } from './ai/chat-llm/streaming-control'
 import { useChatStore } from './chat'
 import { useHearingStore } from './modules/hearing'
@@ -223,7 +222,7 @@ describe('voice store optional modules', () => {
 // https://github.com/moeru-ai/airi/issues/3153
 // ROOT CAUSE:
 // Cancelling a response also cancels chat generation and tool handlers. Disabling speech now cancels only its producers and playback.
-it.each(['local', 'remote'] as const)('issue #3153: disabling %s speech preserves the chat turn and its tool handlers', async (source) => {
+it('issue #3153: disabling speech preserves the chat turn and its tool handlers', async () => {
   const pinia = createPinia()
   let voice!: ReturnType<typeof useVoiceStore>
   const app = createApp({ setup() {
@@ -241,7 +240,7 @@ it.each(['local', 'remote'] as const)('issue #3153: disabling %s speech preserve
   settings.enabled = true
   const cancelChat = vi.spyOn(useChatStore(pinia), 'cancelTurn')
   const control = useLlmStreamingControlStore(pinia)
-  const turn = { sessionId: 'alice', turnId: `speech-disabled-${source}` }
+  const turn = { sessionId: 'alice', turnId: 'speech-disabled' }
   const generation = control.beginTurn({ turnId: turn.turnId })
   const tool = vi.fn()
   generation.on({ name: 'test.continue', prompt: 'Continue the task.' }, tool)
@@ -259,16 +258,8 @@ it.each(['local', 'remote'] as const)('issue #3153: disabling %s speech preserve
     },
   }
   cleanups.push(voice.connectOutput(() => output))
-  const command = defineInvoke(getSpeechBusContext(), voiceSpeechCommand)
-  const producer = { originId: 'chat-window', producerId: 'answer', turn }
-  if (source === 'local') {
-    voice.startResponse(turn)
-    await voice.getSpeech(turn)!.write('Hello.')
-  }
-  else {
-    await command({ ...producer, type: 'open', purpose: 'answer' })
-    await command({ ...producer, type: 'text', value: 'Hello.' })
-  }
+  voice.startResponse(turn)
+  await voice.getSpeech(turn)!.write('Hello.')
   await expect.poll(() => played.mock.calls.length).toBe(1)
 
   settings.enabled = false
@@ -279,10 +270,7 @@ it.each(['local', 'remote'] as const)('issue #3153: disabling %s speech preserve
   await expect.poll(() => stopped.mock.calls.length).toBe(1)
   await control.dispatchWith('<|CALL ["test.continue"]|>', { turnId: turn.turnId })
   expect(tool).toHaveBeenCalledOnce()
-  if (source === 'local')
-    expect(await voice.getSpeech(turn)!.write('Later text.')).toEqual({ status: 'closed' })
-  else
-    expect(await command({ ...producer, type: 'text', value: 'Later text.' })).toEqual({ status: 'closed' })
+  expect(await voice.getSpeech(turn)!.write('Later text.')).toEqual({ status: 'closed' })
   expect(await voice.finishResponse(turn)).toBe('finished')
   expect(voice.activeTurns).toEqual([])
   expect(cancelChat).not.toHaveBeenCalled()

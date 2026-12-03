@@ -110,23 +110,6 @@ export const voiceInterrupt = defineInvokeEventa<{ status: 'recorded' | 'failed'
   cause: string
 }>('eventa:voice:interrupt')
 
-/** Commands match one source window, producer, session, and turn. A closed producer cannot reopen. */
-export type VoiceSpeechCommand = {
-  /** Keeps producer IDs from different windows separate. */
-  originId: string
-  /** Matches later commands to the producer opened by this source. */
-  producerId: string
-  /** Prevents commands from affecting another conversation turn. */
-  turn: TurnRef
-} & (
-  { type: 'open', purpose: string }
-  | { type: 'text' | 'special', value: string }
-  | { type: 'end' | 'finish' | 'flush' }
-  | { type: 'cancel', reason: string }
-)
-
-export const voiceSpeechCommand = defineInvokeEventa<{ status: 'accepted' | 'closed' | 'finished' | 'cancelled' | 'interrupted' | 'failed' }, VoiceSpeechCommand>('eventa:voice:speech')
-
 /** Editable presentation data crosses windows. Plugin context and audio resources stay in the host. */
 export interface VoiceDraft {
   readonly id: string
