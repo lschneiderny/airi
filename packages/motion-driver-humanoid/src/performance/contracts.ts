@@ -23,7 +23,7 @@ export type BodyGestureForm = 'beat' | 'palm-up' | 'press' | 'point' | 'chop' | 
  * are keys the act layer solves and plays itself; the gesture layer never holds them. `hip` rests one hand on her own
  * hip.
  */
-export type BodyArmForm = Extract<BodyGestureForm, 'hand-to-chest' | 'thinking-hand'> | 'cover-mouth' | 'hair-touch' | 'hair-sweep' | 'clasp' | 'nail-curl' | 'nail-flat' | BodySelfTouchKind | 'wrist-glance' | 'clap' | 'push-stretch' | 'hip'
+export type BodyArmForm = Extract<BodyGestureForm, 'hand-to-chest' | 'thinking-hand'> | 'cover-mouth' | 'hair-touch' | 'hair-sweep' | 'clasp' | 'nail-curl' | 'nail-flat' | BodySelfTouchKind | 'wrist-glance' | 'clap' | 'push-stretch' | 'hip' | 'back-hold'
 export type BodyGestureHand = BodySide | 'both'
 export type BodyGesturePhase = 'rest' | 'preparation' | 'stroke' | 'hold' | 'retraction'
 export type BodyReactionKind = 'body-poke' | 'head-poke' | 'pet' | 'drag'
@@ -161,9 +161,9 @@ export type BodySelfTouchKind = 'eye-rub' | 'cheek-scratch' | 'lip-tap' | 'thigh
  * The scripted kinds whose hands meet in front, both arms at one two-hand key (`HANDS_KEYS`), and play there: the rub,
  * the wring and the twiddle at the `clasp`, the `clap`, the `push-stretch` with the fingers interlaced, and the `clasp-hold`, the clasp held as a
  * posture for 20 to 120 s. `hands-on-hips` holds each hand at its own `hip` key as a posture, both or (variant 1) the
- * lead one.
+ * lead one. `hands-behind` holds both hands behind her back at their `back-hold` keys as a posture.
  */
-export type BodyHandsKind = 'hand-rub' | 'hand-wring' | 'thumb-twiddle' | 'clap' | 'push-stretch' | 'clasp-hold' | 'hands-on-hips'
+export type BodyHandsKind = 'hand-rub' | 'hand-wring' | 'thumb-twiddle' | 'clap' | 'push-stretch' | 'clasp-hold' | 'hands-on-hips' | 'hands-behind'
 
 /**
  * The idle behaviour the one idle scheduler (Natural) started, as the adapter maps it. The act layer plays its own form

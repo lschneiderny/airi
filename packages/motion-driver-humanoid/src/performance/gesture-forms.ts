@@ -129,8 +129,11 @@ export interface ArmFormSettle {
  * `hip` rests one hand on her own hip, the elbow out, the palm on the pelvis under the iliac crest, the fingers round
  * it toward the front and down (`BodyReach.hip`). The wrist turns the hand there, as the clasp's does, so the row's
  * pronation and flexion are unused. Without leg joints there is no crest height and no key.
+ *
+ * `back-hold` holds one hand behind her, low on the back, the elbow bent back (`BodyReach.backHold`). The hand is
+ * hidden from the front, so the wrist stays neutral.
  */
-export const ARM_FORMS: Readonly<Record<BodyArmForm, { readonly shape: HandShape | Readonly<Record<BodySide, HandShape>>, readonly pron: number, readonly wflex: number, readonly swivel: number, readonly short: number, readonly seed: 'chest' | 'chin' | 'front-low' | 'tragion' | 'face-front' | 'eye' | 'cheek' | 'hang' | 'nape' | 'occiput' | 'hip', readonly anchor: { readonly side: number, readonly up: number }, readonly hands: 'one' | 'both', readonly tip?: 'first' | 'only', readonly sweep?: number, readonly after?: BodyArmForm, readonly settle?: ArmFormSettle, readonly pace?: number }>> = {
+export const ARM_FORMS: Readonly<Record<BodyArmForm, { readonly shape: HandShape | Readonly<Record<BodySide, HandShape>>, readonly pron: number, readonly wflex: number, readonly swivel: number, readonly short: number, readonly seed: 'chest' | 'chin' | 'front-low' | 'tragion' | 'face-front' | 'eye' | 'cheek' | 'hang' | 'nape' | 'occiput' | 'hip' | 'lower-back', readonly anchor: { readonly side: number, readonly up: number }, readonly hands: 'one' | 'both', readonly tip?: 'first' | 'only', readonly sweep?: number, readonly after?: BodyArmForm, readonly settle?: ArmFormSettle, readonly pace?: number }>> = {
   'hand-to-chest': { shape: 'relaxed', pron: 75 * DEG, wflex: -10 * DEG, swivel: 25 * DEG, short: 0, seed: 'chest', anchor: { side: 0.05, up: 0.075 }, hands: 'one', settle: { down: [0.08, 0.06, 0.04, 0.02], in: 0.03, wflex: 20 * DEG } },
   'thinking-hand': { shape: 'thinking', pron: 20 * DEG, wflex: -20 * DEG, swivel: 10 * DEG, short: 0.04, seed: 'chin', anchor: { side: 0.1, up: 0 }, hands: 'one', tip: 'first' },
   'cover-mouth': { shape: 'relaxed', pron: 20 * DEG, wflex: -20 * DEG, swivel: 10 * DEG, short: 0.06, seed: 'chin', anchor: { side: 0.08, up: 0 }, hands: 'one' },
@@ -149,7 +152,15 @@ export const ARM_FORMS: Readonly<Record<BodyArmForm, { readonly shape: HandShape
   'push-stretch': { shape: 'flat', pron: 0, wflex: 0, swivel: 10 * DEG, short: 0, seed: 'chest', anchor: { side: 0, up: 0 }, hands: 'both' },
   'wrist-glance': { shape: 'relaxed', pron: 80 * DEG, wflex: 0, swivel: 30 * DEG, short: 0, seed: 'face-front', anchor: { side: -0.1, up: -0.15 }, hands: 'one' },
   'hip': { shape: 'flat', pron: 0, wflex: 0, swivel: 30 * DEG, short: 0, seed: 'hip', anchor: { side: 0, up: 0 }, hands: 'one' },
+  'back-hold': { shape: 'relaxed', pron: 0, wflex: 0, swivel: -120 * DEG, short: 0, seed: 'lower-back', anchor: { side: 0, up: 0 }, hands: 'one' },
 }
+
+/**
+ * The way to and from `back-hold`, degrees from its key: the forearm turned out and the arm out, so the elbow swings
+ * back first and the forearm turns in behind her. Straight from the hanging rest, the hand passed through the side of
+ * her hip and then into her buttocks on the Chisa test rig.
+ */
+export const BACK_HOLD_VIA = { twist: -30, abduct: 10 } as const
 
 /** Whether `form` is a held arm form (`ARM_FORMS`), not a speech gesture's. */
 export function isArmForm(form: SpeechGestureForm | BodyArmForm): form is BodyArmForm {

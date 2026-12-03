@@ -103,6 +103,8 @@ const together: readonly BodyIdleAct[] = [
 
 /** Hands on hips, both (variant 0) and the lead one (1), with a short hold: its pose is still for the whole hold. */
 const onHips: readonly BodyIdleAct[] = [scripted('hands-on-hips', 0, [1, 4, 1]), { ...scripted('hands-on-hips', 1, [1, 4, 1]), side: -1 }]
+/** Hands behind the back, with Natural's shortest rise and way home and a short hold. */
+const behind = scripted('hands-behind', 0, [0.8, 0.6, 4, 0.6, 0.8])
 
 /** One behaviour from `START`; a behaviour let go early carries Natural's release from `releaseAt`. */
 function playing(act: BodyIdleAct, releaseAt?: number) {
@@ -750,7 +752,7 @@ describe('the scripted acts (idle variance plan 3.1)', () => {
 
   it('has a script for every scripted kind, each ending at rest', () => {
     for (const kind of Object.keys(ACT_SCRIPTS) as BodyScriptedKind[]) {
-      expect([...entries.map(e => e.act), ...together, ...onHips].some(act => act.kind === kind), kind).toBe(true)
+      expect([...entries.map(e => e.act), ...together, ...onHips, behind].some(act => act.kind === kind), kind).toBe(true)
       for (const script of ACT_SCRIPTS[kind])
         expect(script.phases.at(-1)!.to, kind).toEqual({})
     }
@@ -1215,7 +1217,7 @@ describe('the scripted acts (idle variance plan 3.1)', () => {
 
   it('plays no hands-together act on a rig that cannot clasp, and no twiddle without the thumbs\' bones (hands together)', () => {
     // The named test rigs have no leg joints, so no clasp height (6.3).
-    expect(createBodyPerformer({ traits: chisaTraits, seed: 5 }).step(quietInput(0)).capabilities.hands).toEqual({ 'hand-rub': false, 'hand-wring': false, 'thumb-twiddle': false, 'clap': true, 'push-stretch': true, 'clasp-hold': false, 'hands-on-hips': false })
+    expect(createBodyPerformer({ traits: chisaTraits, seed: 5 }).step(quietInput(0)).capabilities.hands).toEqual({ 'hand-rub': false, 'hand-wring': false, 'thumb-twiddle': false, 'clap': true, 'push-stretch': true, 'clasp-hold': false, 'hands-on-hips': false, 'hands-behind': false })
     const act = together[0]
     const seconds = START + act.duration
     const still = run(chisaTraits, quietInput, seconds).channels
@@ -1223,7 +1225,7 @@ describe('the scripted acts (idle variance plan 3.1)', () => {
     expect(Math.max(...acted.map((tick, i) => Math.max(...BODY_CHANNELS.map((_, channel) => Math.abs(tick[channel] - still[i][channel])))))).toBe(0)
     const { traits } = fixtureRigs[0]
     const partial = { ...traits, arms: { left: { ...traits.arms.left, fingers: 'partial' }, right: { ...traits.arms.right, fingers: 'partial' } } } as const
-    expect(createBodyPerformer({ traits: partial, seed: 5 }).step(quietInput(0)).capabilities.hands).toEqual({ 'hand-rub': true, 'hand-wring': true, 'thumb-twiddle': false, 'clap': true, 'push-stretch': true, 'clasp-hold': true, 'hands-on-hips': true })
+    expect(createBodyPerformer({ traits: partial, seed: 5 }).step(quietInput(0)).capabilities.hands).toEqual({ 'hand-rub': true, 'hand-wring': true, 'thumb-twiddle': false, 'clap': true, 'push-stretch': true, 'clasp-hold': true, 'hands-on-hips': true, 'hands-behind': true })
   })
 
   it('gives a group a clip owns up, as every act does', () => {
@@ -1265,7 +1267,7 @@ describe('the scripted acts (idle variance plan 3.1)', () => {
   })
 })
 
-describe('the hand on the hip', () => {
+describe('the hands on the hips and behind the back', () => {
   it.each(fixtureRigs)('rests $name\'s hand on her hip, the palm on the pelvis, the fingers forward and down, the elbow out (hip)', (rig) => {
     const { traits } = rig
     const rest = createBodyPerformer({ traits, seed: 5 }).restChannels()
@@ -1382,5 +1384,107 @@ describe('the hand on the hip', () => {
     // With the key's offsets from the rest arm it went 0.082 to 0.117 off, and with weight shifts 0.070 to 0.091.
     expect(Math.min(...gaps), rig.name).toBeGreaterThan(-0.015)
     expect(Math.max(...gaps), rig.name).toBeLessThan(0.08)
+  })
+
+  /** Each hand's samples from the wrist to the fingertip, four, and the arm's length. */
+  const handSamples = (traits: BodyRigTraits, skeleton: BodySkeleton, channels: Float32Array, side: 'left' | 'right') => {
+    const arm = traits.arms[side]
+    const { hand } = skeleton.arm(side, channels)
+    const along = arm.handLength / 3
+    return [0, 1, 2, 3].map(k => [hand[9] - k * along * hand[1], hand[10] - k * along * hand[4], hand[11] - k * along * hand[7]] as const)
+  }
+
+  it.each(fixtureRigs)('holds $name\'s hands behind her back, low, the elbows bent back, clear of the body (back hold)', (rig) => {
+    const { traits } = rig
+    const rest = createBodyPerformer({ traits, seed: 5 }).restChannels()
+    const reach = new BodyReach(traits, rest)
+    const skeleton = new BodySkeleton(traits)
+    const collision = new BodyCollision(traits, rest)
+    const channels = rest.slice()
+    for (const side of ['left', 'right'] as const) {
+      const pose = Float64Array.from(rest.subarray(ARM_START[side], ARM_START[side] + 26))
+      expect(reach.armForm(side, 'back-hold', pose), `${rig.name} ${side}`).toBe(true)
+      expect(pose[2] / DEG, `${rig.name} ${side} flex`).toBeLessThan(-15)
+      for (let j = 2; j <= 8; j++) {
+        const [min, max] = JOINT_LIMITS[ARM_START[side] + j]
+        expect(Math.min(pose[j] - min, max - pose[j]) / DEG, `${rig.name} ${side} ${BODY_CHANNELS[ARM_START[side] + j]}`).toBeGreaterThanOrEqual(2)
+      }
+      channels.set(pose, ARM_START[side])
+    }
+    skeleton.update(channels)
+    collision.prepare(channels)
+    for (const side of ['left', 'right'] as const) {
+      const arm = traits.arms[side]
+      const length = Math.hypot(arm.upperArm.x, arm.upperArm.y, arm.upperArm.z) + Math.hypot(arm.forearm.x, arm.forearm.y, arm.forearm.z)
+      const samples = handSamples(traits, skeleton, channels, side)
+      // Behind her hips, near the midline, and clear of the body.
+      expect(samples[0][2], `${rig.name} ${side}`).toBeLessThan(traits.hips.z)
+      expect(Math.abs(samples[0][0] - traits.hips.x) / length, `${rig.name} ${side}`).toBeLessThan(0.1)
+      for (const [x, y, z] of samples)
+        expect(collision.distance(x, y, z) / length, `${rig.name} ${side}`).toBeGreaterThanOrEqual(0)
+    }
+    // The right hand lies behind the left, as the clasp's lies over it.
+    expect(skeleton.arm('right', channels).hand[11], rig.name).toBeLessThan(skeleton.arm('left', channels).hand[11])
+  })
+
+  it.each(fixtureRigs)('puts $name\'s hands behind her back, holds them and lets go smoothly at any time (hands behind)', (rig) => {
+    const { traits } = rig
+    const act = behind
+    const seconds = START + act.duration + 3
+    const still = run(traits, quietInput, seconds)
+    const acted = run(traits, playing(act), seconds)
+    const diff = (tick: number, channel: number) => (acted.channels[tick][channel] - still.channels[tick][channel]) / DEG
+    let second = 0
+    for (let tick = 2; tick < acted.channels.length; tick++) {
+      for (let channel = 3; channel < BODY_CHANNELS.length; channel++)
+        second = Math.max(second, Math.abs(diff(tick, channel) - 2 * diff(tick - 1, channel) + diff(tick - 2, channel)))
+    }
+    expect(second, rig.name).toBeLessThan(0.25)
+    expect(acted.penetration, rig.name).toBeLessThan(1e-5)
+    expect(acted.collisions, rig.name).toBe(0)
+    expect(acted.corrector, rig.name).toEqual({ capHits: 0, guardScans: 0 })
+    const last = acted.channels.length - 1
+    expect(Math.max(...BODY_CHANNELS.map((_, channel) => channel < 3 ? 0 : Math.abs(diff(last, channel)))), rig.name).toBeLessThan(0.5)
+    const mid = Math.round((START + act.phases[0] + act.phases[1] + act.phases[2] / 2) / BODY_TICK) - 1
+    for (const side of ['left', 'right'] as const) {
+      expect(diff(mid, c(`${side}Flex`)), `${rig.name} ${side}`).toBeLessThan(-15)
+      expect(diff(mid, c(`${side}Elbow`)), `${rig.name} ${side}`).toBeGreaterThan(40)
+    }
+    for (let at = 0.1; at < act.duration; at += 0.5) {
+      const gone = run(traits, playing(act, START + at), START + at + 2.5)
+      let rough = 0
+      for (let tick = 2; tick < gone.channels.length; tick++) {
+        for (let channel = 3; channel < BODY_CHANNELS.length; channel++) {
+          const d = (k: number) => (gone.channels[k][channel] - still.channels[k][channel]) / DEG
+          rough = Math.max(rough, Math.abs(d(tick) - 2 * d(tick - 1) + d(tick - 2)))
+        }
+      }
+      expect(rough, `${rig.name} let go ${at.toFixed(1)} s in`).toBeLessThan(0.25)
+      expect(gone.penetration, `${rig.name} let go ${at.toFixed(1)} s in`).toBeLessThan(1e-5)
+      expect(gone.collisions, `${rig.name} let go ${at.toFixed(1)} s in`).toBe(0)
+      expect(Math.abs(gone.channels.at(-1)![c('rightElbow')] - still.channels[gone.channels.length - 1][c('rightElbow')]) / DEG, `${rig.name} let go ${at.toFixed(1)} s in, home`).toBeLessThan(1)
+    }
+  })
+
+  it.each(fixtureRigs)('keeps $name\'s hands behind her back and clear of it through a long hold while she breathes and sways, after a while idle (hands behind)', (rig) => {
+    const { traits } = rig
+    const rest = createBodyPerformer({ traits, seed: 5 }).restChannels()
+    const skeleton = new BodySkeleton(traits)
+    const collision = new BodyCollision(traits, rest)
+    const from = 30
+    const act = { ...scripted('hands-behind', 0, [0.8, 0.6, 49, 0.6, 0.8]), start: from }
+    const played = run(traits, t => t < from ? idleInput(t) : { ...idleInput(t), idle: act }, from + 50)
+    const gaps: number[] = []
+    for (let i = Math.round((from + 1.5) / BODY_TICK); i < Math.round((from + 49.5) / BODY_TICK); i += 6) {
+      skeleton.update(played.channels[i])
+      collision.prepare(played.channels[i])
+      for (const side of ['left', 'right'] as const) {
+        const arm = traits.arms[side]
+        const length = Math.hypot(arm.upperArm.x, arm.upperArm.y, arm.upperArm.z) + Math.hypot(arm.forearm.x, arm.forearm.y, arm.forearm.z)
+        gaps.push(Math.min(...handSamples(traits, skeleton, played.channels[i], side).map(([x, y, z]) => collision.distance(x, y, z) / length)))
+      }
+    }
+    // The hand's nearest sample, arm lengths from the body's proxies: 0.041 to 0.090 on the fixture rigs.
+    expect(Math.min(...gaps), rig.name).toBeGreaterThan(0)
   })
 })

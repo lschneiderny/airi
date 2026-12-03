@@ -313,7 +313,7 @@ const { seq, behaviour } = motion.idleState
   self-touch kinds `eye-rub`, `cheek-scratch`, `lip-tap`, `thigh-drum`, `nape-scratch`,
   `head-rub`, the hands-together kinds `hand-rub`, `hand-wring`,
   `thumb-twiddle`, `clap` and `push-stretch`, `wrist-glance`, and the held
-  postures `clasp-hold` and `hands-on-hips`) are whole-body
+  postures `clasp-hold`, `hands-on-hips` and `hands-behind`) are whole-body
   kinds timed by a phase table: at the start the layer resolves the act's
   timing record once from the order's seed, its variant and each phase's
   length, takes its end from their sum, and carries the lengths in the record's
@@ -333,11 +333,13 @@ const { seq, behaviour } = motion.idleState
   gaze kinds (`look-around`, `check-in`, `zone-out`, `nod-off`, `sway`), a
   recorded deviation from 4f's list.
 - A held posture (the idle variance plan's 3.4) holds for a lognormal 20 to
-  120 s (`POSTURE_HOLD`): `clasp-hold` and `hands-on-hips` (both hands, or
-  the lead one as its variant 1) as a scripted kind's hold phase, and
+  120 s (`POSTURE_HOLD`): `clasp-hold`, `hands-on-hips` (both hands, or
+  the lead one as its variant 1) and `hands-behind` as a scripted kind's hold
+  phase, and
   `contrapposto`, the hip cocked over one leg, between a 1.5 s shift in and
   out. Energy raises the contrapposto and tension lowers it; energy and
-  tension both raise hands on hips.
+  tension both raise hands on hips; solitude raises hands behind the back and
+  tension lowers them.
   Beside what ends any act, the layer ends a posture, with one `ended` report,
   once she is settled in (`NaturalMotion.settle`, from the mind's `settle`
   intent), walks (`traveling`), or the user leaves, and refuses one ordered

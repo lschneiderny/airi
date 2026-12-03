@@ -176,6 +176,7 @@ class BodyPerformer {
         get 'push-stretch'() { return reach.reaches('push-stretch') },
         get 'clasp-hold'() { return reach.reaches('clasp') },
         get 'hands-on-hips'() { return reach.reaches('hip') },
+        get 'hands-behind'() { return reach.reaches('back-hold') },
       },
       get wristGlance() { return reach.reaches('wrist-glance') },
     }
