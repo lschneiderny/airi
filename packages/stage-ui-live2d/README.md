@@ -498,6 +498,8 @@ Measured over 300 s of idle at pep 0 with `pnpm qa:live2d-rig --idle 300 --hz <r
 
 `Live2DItems`, exported from `packages/stage-ui-live2d/src/components/scenes/live2d/index.ts`, draws the shown stage items beside her model. Each item is an expression catalog entry, so the expression store decides which items show. The layer draws each item between two of her draw segments through the vendored range draw (`drawSegments`) in `patches/pixi-live2d-display.patch`. Animated GIFs advance on item-local time through `gifFrameAt` and do not change her motion clock.
 
+Each item list the layer receives is planned first by `planLive2DItemChanges` (`composables/live2d/items/changes.ts`), a pure function of the shown items' fields and the wanted items. A new file URL, or a new link on a Live2D item, loads the item again. A placement or hide list that changed in value places it again; a fresh copy of an unchanged document changes nothing. Live2D items past `MAX_SHOWN_LIVE2D_ITEMS`, in list order, never load. The layer runs the plan and rebuilds its draw segments only when the plan loads, removes, or places something.
+
 An item's `hides` list sets the listed parts to opacity 0 with `setPartOpacityByIndex` at her `beforeModelUpdate`. The layer captures her part opacities once, in `partBaseline`, when it attaches to her model. A part returns to its baseline once no drawn item lists it, and destroying the layer restores the baseline of each part it hid, unless her model is already destroyed. A linked Live2D item copies her parameters at `beforeModelUpdate` through `Live2DParameterMirror` and applies them at `afterMotionUpdate`. Physics outputs are excluded from that copy.
 
 ## When to use
