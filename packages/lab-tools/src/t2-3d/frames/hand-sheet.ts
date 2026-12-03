@@ -1,8 +1,7 @@
 import type { BodyArmForm, BodyChannel, BodyRigTraits, BodySide, HandShape } from '@proj-airi/motion-driver-humanoid/performance'
 
 import { GAIT_STYLE_BOUNDS } from '@proj-airi/motion-driver-humanoid/locomotion'
-import { addHandShape, ARM_FORMS, BODY_CHANNELS, BODY_EMOTIONS, BodyReach, channelIndex, HAND_SHAPES, limitChannel, writeArmFormHand, writeHandShape } from '@proj-airi/motion-driver-humanoid/performance'
-import { writeWalkHand } from '@proj-airi/stage-ui-mmd/composables/mmd/body'
+import { addHandShape, ARM_FORMS, BODY_CHANNELS, BODY_EMOTIONS, BodyReach, channelIndex, HAND_SHAPES, limitChannel, writeArmFormHand, writeHandShape, writeWalkHand } from '@proj-airi/motion-driver-humanoid/performance'
 
 const DEG = Math.PI / 180
 const SIDES: readonly BodySide[] = ['left', 'right']
