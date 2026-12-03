@@ -3,11 +3,10 @@ import type { MotionTraceBone } from '@proj-airi/motion-driver-humanoid/motion-t
 import type { Quat, Vec3 } from '../metrics'
 import type { LoadedRun } from './report'
 
-import { LOCOMOTION_MODE_CODES, MOTION_TRACE_CHANNELS } from '@proj-airi/motion-driver-humanoid/motion-trace'
 import { add, conjugate, DEG, dot, HZ, mean, median, multiply, norm, scale, sub } from '@proj-airi/qa-tools/t2-3d/metrics/math'
 import { RUN_RECIPE_DETAIL_KEYS } from '@proj-airi/qa-tools/t2-3d/runner/recipe'
 
-import { jointPositions } from '../metrics/gait'
+import { gaitSteps, jointPositions } from '../metrics/gait'
 import { runs } from '../metrics/segments'
 import { fixed, ReportUsageError } from './report'
 
@@ -15,8 +14,6 @@ export const WALK_STYLE_VERSION = 3
 
 /** How steady straight walking is found; the measures are those of the walk style plan, section 1. */
 const S = {
-  /** The locomotion mode channel's `walking` value: starts, stops, turns on the spot and idle are left out. */
-  walkingMode: LOCOMOTION_MODE_CODES.walking,
   /** Half-width of the centred difference that gives the travel heading and speed, frames (1 s in all). */
   travelHalfWindow: 30,
   /** Travel heading rate over the same 1 s, above which a frame turns, deg/s; a step's sway reads under 7. */
@@ -209,8 +206,9 @@ export interface WalkStyleReading {
 }
 
 /**
- * The walk style plan's section 1 measures over steady straight walking: frames the locomotion mode channel reads as
- * walking and the travel heading turns slower than 15 deg/s, trimmed 0.5 s at each end, in spans of at least 3 s.
+ * The walk style plan's section 1 measures over steady straight walking: frames the gate reads as walking (`gaitSteps`:
+ * horizontal root speed above 0.2 L/s) whose travel heading turns slower than 15 deg/s, trimmed 0.5 s at each end, in
+ * spans of at least 3 s.
  * Steps are found per span, as peaks of each foot's forward reach from the hip midpoint along the travel heading.
  */
 export function walkStyleReading(run: LoadedRun): WalkStyleReading {
@@ -265,15 +263,14 @@ export function walkStyleReading(run: LoadedRun): WalkStyleReading {
   const pelvisYaw = lineYaw(J.rhip, J.lhip)
   const shoulderYaw = lineYaw(J.rsh, J.lsh)
 
-  // Steady straight walking.
-  const mode = p.channels[MOTION_TRACE_CHANNELS.indexOf('locomotionMode')]
+  // Steady straight walking: the gate's walking reading (gaitSteps), so a turn on the spot or a standstill is left out.
+  const { walking } = gaitSteps(p, positions)
   const turnRate = (f: number) => {
     const a = Math.max(0, f - w)
     const b = Math.min(n - 1, f + w)
     return Math.abs(travel[b] - travel[a]) * HZ / Math.max(1, b - a)
   }
-  // The mode channel is interpolated onto the scored grid, so it is rounded back to its mode.
-  const steadyFrame = travel.map((_, f) => Math.round(mode[f]) === S.walkingMode && turnRate(f) < S.turnRate)
+  const steadyFrame = travel.map((_, f) => walking[f] === true && turnRate(f) < S.turnRate)
   const trim = Math.round(S.trim * HZ)
   const spans = runs(steadyFrame).map(span => ({ start: span.start + trim, end: span.end - trim })).filter(span => span.end - span.start >= S.minSpan * HZ)
 
