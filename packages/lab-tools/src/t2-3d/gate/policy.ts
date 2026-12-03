@@ -61,7 +61,7 @@ export function metricPolicies(scenario: MotionScenarioClass): MetricPolicy[] {
     for (const [key, side, domain] of [
       ['pelvisTwistDeg', 'lower', [0, null]],
       ['chestCounter', 'upper', [-1, 1]],
-      ['armSwingLagMs', 'lower', [-250, 250]],
+      ['armSwingLagMs', 'lower', [-500, 500]],
       ['heelStrikePitchDeg', 'lower', [-90, 90]],
       ['toeOffPitchDeg', 'upper', [-90, 90]],
       ['headLeadMs', 'lower', [null, null]],

@@ -1,5 +1,5 @@
 import { DOZE_FLOOR_SCALE } from '../metrics/core'
-import { GAIT_STEPS } from '../metrics/gait'
+import { ARM_SWING_LAG_FRAMES, GAIT_STEPS } from '../metrics/gait'
 import { NOT_FROZEN_DIP, STAGE_CHARACTER_HEIGHT_DIP } from '../metrics/not-frozen'
 import { HOLDOUT_VALIDATION } from './holdouts'
 import { declaredBands, metricPolicies } from './policy'
@@ -20,13 +20,17 @@ export const LIMITATION = 'Scores compare motion statistics with bands derived f
  * Version 7 refits the bands and finds the gait steps as walk-form does (`gaitSteps`, `GAIT_STEPS`): each foot's reach
  * runs along the path she travels, not her facing; gait walking is horizontal root speed, without the bob of each stride;
  * and a peak of a foot that stayed planted is not a step. Only the walk `gait.*` bands and their held-out values move.
- * Walk windows are still eligible by 3D root speed (`walkingSpeed`).
+ * Version 8 refits the bands with two walk changes. Walk windows lie where `gaitSteps` reads walking (horizontal root
+ * speed above `GAIT_STEPS.walkingGroundSpeed`), no longer 3D root speed, which counted the bob of each stride. And
+ * `gait.armSwingLagMs` takes the lag of the largest signed r within `ARM_SWING_LAG_FRAMES` (0.5 s) each way, in walking
+ * spans of at least four times that: the largest |r| within 0.25 s read the edge of its search on every product walk,
+ * whose forearm trails by about 0.3 s, and a wider |r| search takes the anti-phase lobe on human walks.
  */
 export const motionQualityGate = {
   id: 'mmd-motion-quality',
-  version: 7,
+  version: 8,
   limitation: LIMITATION,
-  bandsSha256: '8fa4f4c157f3aed7a9849b5f4bd5785e2b78262819baf593e0baf25ab701fafc',
+  bandsSha256: '6b677e8c95f1496aaa25ad16903c246e2d769d14de149d44678cf47d6a28e560',
   refusals: [
     'trace-unreadable',
     'trace-kind',
@@ -154,7 +158,7 @@ export const motionQualityGate = {
     correlationEnergy: 1e-36,
     principalAxisIterations: 64,
     correlationLagFrames: 30,
-    gaitLagFrames: 15,
+    gaitLagFrames: ARM_SWING_LAG_FRAMES,
     minimumRate: 30,
     gapRate: 24,
     maximumGapSeconds: 0.05,
@@ -163,7 +167,6 @@ export const motionQualityGate = {
     timeToleranceSeconds: 1e-6,
     uprightHorizontal: 0.5,
     nonUprightFraction: 0.01,
-    walkingSpeed: 0.2,
     gaitSteps: GAIT_STEPS,
     speakingShare: 0.8,
     activityFloorScale: 0.5,

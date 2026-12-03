@@ -1,4 +1,4 @@
-# Human-reference bands for mmd-motion-quality, versions 3 to 7
+# Human-reference bands for mmd-motion-quality, versions 3 to 8
 
 Frozen bands SHA-256: `c7c03b8f7e8679e601a722f374635425b32781024314b2377bad45aff092b589`.
 Derived on 2026-11-11T22:04:52.759Z from the rule commit `0f52ddd5367c321f19752220cd1bb8aaf1bcdd0a` (recorded as `tool.gitSha`) plus the builder wiring that the freeze commit adds. The freeze commit's validity test rebuilds the classes from the reference clips and requires them to equal this file. Since 2026-12-01 that test compares numbers to a relative 1e-9: rebuilding version 6 on an arm64 Mac from the same clips gave identical statuses, sides, verdicts and strings, but 361 of 3,174 numbers differed in their last digits (at most a relative 4.6e-12) from the file fitted on another machine.
@@ -16,6 +16,21 @@ Only derived statistics are stored in bands-v3.json. No raw motion, model, textu
 The source selection and split were fixed before measurement. Manifest SHA-256: `023f898ad02a2351befe2a38cd8a7c2013fa0d9fc412e623a9cbb49f65a00a91`. All 86 entries were attempted. The unchanged upright-admission rule refuses fitting clip cmu:138_32 (30 of 454 frames, 6.6079 percent, exceed the non-upright allowance of 1 percent). Its identifier, hash, subject and refusal remain in bands context.admission; no manifest entry was removed or moved. All held-out sources admit.
 
 100style:InTheDark_FW (10,245 frames) and 100style:Old_FW (14,949 frames) both ingest after the large-block codec correction. Window-source counts after admission are idle 11 fitting / 3 held-out, talk 16 / 5, and walk 13 / 4. No class uses an 8 s fallback.
+
+## Version 8: walk windows by horizontal speed and a signed arm swing lag, 2026-12-03
+
+Frozen bands SHA-256: `6b677e8c95f1496aaa25ad16903c246e2d769d14de149d44678cf47d6a28e560` (`bands-v8.json`). Version 8 refits the bands with `pnpm lab:motion3d reference` from the same reference directory: the manifest SHA-256 above and every clip hash the bands record match. `tool.gitSha` names the base commit; the formula change itself is in the freeze commit.
+
+The formula changes, both in the walk class:
+
+- Walk windows lie where `gaitSteps` reads walking, horizontal root speed above 0.2 L/s (`GAIT_STEPS.walkingGroundSpeed`), instead of 3D root speed. The bob of each stride no longer counts as travel, so the windows and the gait metrics read the same walking.
+- `gait.armSwingLagMs` takes the lag of the largest signed r between the upper arm's and the forearm's sagittal angular velocity within 30 frames (0.5 s) each way (`ARM_SWING_LAG_FRAMES`), over walking spans of at least 120 frames, instead of the largest |r| within 15 frames over spans of more than 30. Every headless product walk read 250 ms, the edge of the version 7 search: her forearm trails her upper arm by about 0.3 s. Widening the |r| search alone takes the anti-phase lobe on human walks (100STYLE Elated, Rushed and Strutting read -400 to -500 ms at 30 frames), and the signed search reads the in-phase lobe there. Its domain is now [-500, 500] ms.
+
+Only walk values moved: 50 walk band values, 13 floors, the body move speed and 9 held-out values. Outside `gait.armSwingLagMs` the largest moves, from the new windows, are 0.0016 ms on the `chain.neck-head.lagMs` lower bound (0.0291 to 0.0307 ms), 0.0024 on the `chain.chest-neck.zeroLagCorr` P5 (0.0912 to 0.0937), and under 0.7 % of its value on every other one. No status, side, held-out verdict or gated metric changed, and the idle, talk, gaze, emotion and react classes are equal to version 7 within the rebuild check's relative 1e-9.
+
+| Walk metric | Side | Version 7 bound | Version 8 bound | Version 7 P50 | Version 8 P50 |
+| --- | --- | --- | --- | --- | --- |
+| `gait.armSwingLagMs` | lower | -231.19 | -263.66 | 4.43 | 39.66 |
 
 ## Version 7: gait steps along the path, 2026-12-01
 

@@ -116,12 +116,18 @@ version 5's bands byte for byte and measures her sleep apart from her waking:
 no window lies across an `idle:sleep:` marker, and a window she sleeps through
 is measured against half of each activity floor (`DOZE_FLOOR_SCALE`, declared;
 user decision, 2026-11-15: the doze gets its own floors, because the floors are
-fitted on people standing awake). Version 7, the current gate, refits the bands
+fitted on people standing awake). Version 7 refits the bands
 and finds the gait steps as `walk-form` does (`gaitSteps` and `GAIT_STEPS` in
 `metrics/gait.ts`): each foot's reach runs along the path she travels, not her
 facing; gait walking is horizontal root speed, without the bob of each stride;
-and a peak of a foot that stayed planted is not a step. Walk windows are still
-eligible by 3D root speed. Only the walk `gait.*` bands moved. Frozen band files
+and a peak of a foot that stayed planted is not a step. Only the walk `gait.*`
+bands moved. Version 8, the current gate, refits them again with two walk
+changes: walk windows lie where `gaitSteps` reads walking (horizontal root
+speed), not 3D speed, and `gait.armSwingLagMs` takes the lag of the largest
+signed r within 0.5 s each way, in walking spans of at least 2 s, instead of
+the largest |r| within 0.25 s. Every product walk read 0.25 s, the edge of
+that search, because her forearm trails by about 0.3 s; a wider |r| search
+takes the anti-phase lobe on human walks. Only the walk values moved. Frozen band files
 are immutable. Changing a band, detector, formula, window, or gated list requires
 the next version, a new file and SHA-256, in an isolated freeze commit before
 judging runs. A hash mismatch refuses scoring. A failing run never authorizes
