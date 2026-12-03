@@ -1323,7 +1323,8 @@ by whichever performer on the rig asks first.
 Which colliders a pose enters is a query of its own (`BodyColliders`): it
 poses a set of colliders with the trunk and the legs (`prepare`) and measures
 an arm's sampled capsules against them (`measure`, `distance`). The fit, the
-corrector and the [body model](#body-model)'s rest solve all ask it. The rest
+corrector, the reach's key searches and the [body model](#body-model)'s rest
+solve all ask it. The rest
 solve measures the volumes as given, because the fit would shrink what the
 solve opens the arm for; the corrector (`BodyCollision`) always starts from a
 fitted body, and pushes the arm out of what the query reports.

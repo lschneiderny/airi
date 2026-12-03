@@ -8,7 +8,8 @@ import type { ReadyOffset, SpeechGestureForm } from './gesture-forms'
 import { softLimit } from '../dynamics'
 import { otherShoulderBranch, solveArmKey } from './arm-key'
 import { ARM_START, channelIndex, DEG, JOINT_LIMITS, SIDES } from './channels'
-import { BodyCollision, KEY_HEADROOM } from './collision'
+import { BodyColliders } from './colliders'
+import { BodyCollision, fitBody, KEY_HEADROOM } from './collision'
 import { ARM_FORMS, BACK_HOLD_VIA, GESTURE_FORMS, NO_OFFSET } from './gesture-forms'
 import { BodySkeleton } from './skeleton'
 
@@ -153,7 +154,9 @@ const FINGERTIP_ROLL = 90 * DEG
  */
 export class BodyReach {
   private readonly skeleton: BodySkeleton
-  private readonly collision: BodyCollision
+  /** The colliders fitted to the rest, which the performer's corrector starts from. */
+  readonly body: FittedBody
+  private readonly collision: BodyColliders
   private readonly lengths: Record<BodySide, { readonly upper: number, readonly forearm: number }>
   private readonly scratch: Float32Array
   /** Each arm's rest pose, where an arm form's path starts. */
@@ -187,7 +190,11 @@ export class BodyReach {
     rest = rest.slice()
     this.rest = rest
     this.skeleton = new BodySkeleton(traits)
-    this.collision = new BodyCollision(traits, rest, body)
+    this.body = body ?? fitBody(traits, rest)
+    this.collision = new BodyColliders(traits, this.body.colliders)
+    // The corrector's first correction holds the rest's arm joints to their limits and clears the arms, in place, before
+    // the rest poses below are taken from it.
+    this.live = new BodyCollision(traits, rest, this.body)
     this.scratch = rest.slice()
     const lengths = (side: BodySide) => {
       const arm = traits.arms[side]
@@ -196,14 +203,8 @@ export class BodyReach {
     this.lengths = { left: lengths('left'), right: lengths('right') }
     this.restArms = { left: Float64Array.from(rest.subarray(ARM_START.left, ARM_START.left + 26)), right: Float64Array.from(rest.subarray(ARM_START.right, ARM_START.right + 26)) }
     this.collision.prepare(rest)
-    this.live = new BodyCollision(traits, rest.slice(), this.collision.body)
     this.liveChannels = rest.slice()
     this.skeleton.update(rest)
-  }
-
-  /** The colliders fitted to the rest, which the performer's corrector starts from. */
-  get body(): FittedBody {
-    return this.collision.body
   }
 
   /** A reach on the same fitted body with no refused keys yet, for one layer's own solves; it shares the rest keys (`restKeys`). */
