@@ -14,7 +14,8 @@ This personal fork keeps local development workflows, not upstream publishing or
 | `enforce-rules-for-pinia-synced` | Cross-window ownership, replication, and persistence. |
 | `enforce-rules-for-ui-tests` | How to verify UI work, and which UI tests are allowed. |
 | `enforce-rules-for-ui-components` | Pages, panels, lists, forms, borders, and loading, empty, and error states. |
-| `enforce-rules-for-fonts` | Font families, `@font-face`, and font packages. |
+| `enforce-rules-for-visual-design` | Fonts, icons, corner radii, destructive confirmations, and the quiet controls of lists and panels. |
+| `enforce-rules-for-ai-tone` | AI boilerplate in English and Chinese text. |
 | `enforce-rules-for-render-loops` | Motion, reactions, and springs that a render loop samples. |
 | `design-audio-visualizations` | Visuals that react to a microphone or to playback. |
 | `stage-tamagotchi-godot-csharp` | Godot engine C# method and style. |

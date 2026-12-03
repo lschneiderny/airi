@@ -131,12 +131,13 @@ Read the listed file before starting. Skill paths below are under `.agents/skill
 | Tests, bug reproduction, mocks, test import boundaries | [enforce-rules-for-vitest](.agents/skills/enforce-rules-for-vitest/SKILL.md) |
 | Adding, changing, or planning tests or verification for a Vue page, component, or UI flow | [enforce-rules-for-ui-tests](.agents/skills/enforce-rules-for-ui-tests/SKILL.md) |
 | UnoCSS, Vue styles, components, animation, icons, color mode | [enforce-rules-for-unocss](.agents/skills/enforce-rules-for-unocss/SKILL.md) |
-| Setting or changing a font, `font-family`, `@font-face`, or a font package | [enforce-rules-for-fonts](.agents/skills/enforce-rules-for-fonts/SKILL.md) |
+| Setting or changing a font, an icon, or a corner radius; adding a delete confirmation or a search field to a list or panel | [enforce-rules-for-visual-design](.agents/skills/enforce-rules-for-visual-design/SKILL.md) |
 | Building or reviewing a page, panel, list, or form; adding a border, a loading, empty, or error state, or a new component | [enforce-rules-for-ui-components](.agents/skills/enforce-rules-for-ui-components/SKILL.md) |
 | Motion, reactions, animations, or springs that a Pixi, TresJS, or Three render loop samples | [enforce-rules-for-render-loops](.agents/skills/enforce-rules-for-render-loops/SKILL.md) |
 | A visual that reacts to a microphone or to playback | [design-audio-visualizations](.agents/skills/design-audio-visualizations/SKILL.md) |
 | Adding `synced` or changing synced Pinia stores | [enforce-rules-for-pinia-synced](.agents/skills/enforce-rules-for-pinia-synced/SKILL.md) |
-| User-visible strings or glossary terms | [i18n guidance](packages/i18n/AGENTS.md) |
+| User-visible strings or glossary terms | [i18n guidance](packages/i18n/AGENTS.md) and [enforce-rules-for-ai-tone](.agents/skills/enforce-rules-for-ai-tone/SKILL.md) |
+| Documentation, code comments, commit messages, or PR and issue text | [enforce-rules-for-ai-tone](.agents/skills/enforce-rules-for-ai-tone/SKILL.md) |
 | Domain terms in code, docs, or prompts | [Glossary](docs/ai/context/glossary.md) |
 | Body or motion ownership: which layer drives a bone, parameter, or expression | [Body ownership](docs/ai/context/body-ownership.md) |
 | Anything the character does unasked | [Autonomous behavior](docs/ai/context/autonomous-behavior.md) |
@@ -146,7 +147,8 @@ Read the listed file before starting. Skill paths below are under `.agents/skill
 | Server work | [server](server/AGENTS.md), plus [API](server/apps/api/AGENTS.md) or [Auth](server/apps/auth/AGENTS.md) for those apps |
 | Choosing, configuring, or testing a local character model or Ollama setting | [Local character models](docs/ai/context/local-models.md) |
 | Slow/failed chat, speech, audio using saved IO traces | [analyze-io-traces](.agents/skills/analyze-io-traces/SKILL.md) |
-| Continuing AIRI Agent, Computer Use, or AUV execution work | [Agent execution memory](docs/ai/references/agent-execution-memory.md) and [maintenance handoff](docs/ai/handoffs/airi-agent-execution-maintenance.md) |
+| The Agent loop, Compact, or context continuity | [Core Agent README](packages/core-agent/README.md) |
+| Desktop Host approval or request identity | [Host approval](apps/stage-tamagotchi/README.md#host-approval) |
 | Local file upload via browser/Electron chooser or input | [Upload reference](.agents/skills/use-agent-browser-for-airi/references/input-file.md), [agent-browser](.agents/skills/agent-browser/SKILL.md). For Electron, also [agent-browser-electron](.agents/skills/agent-browser-electron/SKILL.md). |
 | Screenshots and visual evidence | [use-vishot](.agents/skills/use-vishot/SKILL.md). Load only the matching runtime and scenario references. |
 | Live2D, VRM, MMD import/rendering in the desktop app | [use-agent-browser-for-airi](.agents/skills/use-agent-browser-for-airi/SKILL.md) |

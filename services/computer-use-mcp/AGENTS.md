@@ -2,7 +2,7 @@
 
 ## CONVENTIONS
 - Keep provider-specific behavior in AIRI or `packages/stage-ui`.
-- Read `terminal-lane-status.md` before terminal work. Update it with terminal behavior changes.
+- Update `README.md` when execution behavior changes.
 - Release gates live in `src/support-matrix.ts`. Only `product-supported` entries establish external support claims.
 
 ## ANTI-PATTERNS

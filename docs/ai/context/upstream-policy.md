@@ -91,7 +91,7 @@ Plan decision D8 restored six rules the fork had dropped by accident. They are i
 
 ## Upstream rules added since the fork point
 
-Decided on 2026-11-18 for upstream `f3e6a244e..b3a6d6071`, and on 2026-11-21 for `b3a6d6071..bd4f30391` (the last two rows). "Adopt" names the fork file that now holds the rule.
+Decided on 2026-11-18 for upstream `f3e6a244e..b3a6d6071`, on 2026-11-21 for `b3a6d6071..bd4f30391` (the row before the last eight), and on 2026-12-02 for `bd4f30391..f38a67111` (the last eight rows). "Adopt" names the fork file that now holds the rule.
 
 | Upstream rule | Decision | Where or why |
 | --- | --- | --- |
@@ -111,20 +111,27 @@ Decided on 2026-11-18 for upstream `f3e6a244e..b3a6d6071`, and on 2026-11-21 for
 | Run the branch tests before a PR; confirm CI tested the PR head | Leave out | No CI; `pnpm verify`, and `pnpm release` before a release |
 | A UI change reviews its browser tests and is verified with stories, Vishot, and `agent-browser` | Adopt | Routing line for `enforce-rules-for-ui-tests`; pointer in the Vitest skill |
 | Do not delete an assertion only to pass; run the related tests on the final commit | Leave out | `testing.md` already forbids weakening tests, and `pnpm verify` runs per commit |
-| Routing: `enforce-rules-for-ui-tests`, `enforce-rules-for-fonts`, `enforce-rules-for-ui-components`, `enforce-rules-for-render-loops`, `design-audio-visualizations` | Adopt | Root TASK ROUTING; the five skills are upstream's bytes |
+| Routing: `enforce-rules-for-ui-tests`, `enforce-rules-for-visual-design` (replaced `enforce-rules-for-fonts`), `enforce-rules-for-ui-components`, `enforce-rules-for-render-loops`, `design-audio-visualizations` | Adopt | Root TASK ROUTING; the five skills are upstream's bytes |
 | Routing: `release-note-writer`; the wider `create-pr` line | Leave out | The skills are deleted |
 | Install-script ban for workspace packages (`62d2f1cf5`) | Nothing to decide | Upstream reverted it in `e677264de` |
 | i18n: run `pnpm i18n:check` after a key change; search the parent key before deleting an unused key; do not edit the baseline | Adopt | `packages/i18n/AGENTS.md` |
 | i18n code review rules for `autofix-ci[bot]` commits | Leave out | No workflows |
 | Server HTTP response conventions (7 rules) | Adopt | `server/AGENTS.md`, taken in step 1.1 |
-| API: `ApiError` from `@proj-airi/http-error-shared`; a Redis Stream publish failure fails the request | Adopt | `server/apps/api/AGENTS.md`, taken in step 1.1 |
+| API: `ApiError` from `@proj-airi/backend-shared/http` (renamed from `http-error-shared`); a Redis Stream publish failure fails the request | Adopt | `server/apps/api/AGENTS.md`, taken in step 1.1 |
 | CONTRIBUTING: `NODE_OPTIONS=--no-experimental-webstorage` for `test:run` on Node 26 | Leave out of guidance | The fork's `vitest.dom-storage.ts` sets the flag |
 | DESIGN: Alert palette, Borders table, loading, empty and error states, fonts, DockButton, TransitionBud | Adopt | `DESIGN.md` took upstream's text in the merge |
 | Copilot instructions change | Leave out | The file is deleted |
 | ESLint: `ts/no-explicit-any` as an error; bans on `@better-fetch/fetch`, `awilix`, `colorjs.io`, `debug`, `localforage` | Adopt in config only | `eslint.config.ts`; lint reports them, so guidance does not repeat them. Four fork tests that prove old `localforage` records still read are exempt |
 | TypeScript skill description and routing text name date, time, and unit helpers | Adopt | Root TASK ROUTING |
-| Routing: continuing AIRI Agent, Computer Use, or AUV execution work reads the agent execution memory and the maintenance handoff (`3aa466f98`) | Adopt | Root TASK ROUTING; the two docs are upstream's bytes |
 | ESLint: the root Oxlint plugin's `flat/recommended` config, with the preset's Oxlint detection off | Adopt in config only | `eslint.config.ts` |
+| Routing: `enforce-rules-for-ai-tone` for user-visible strings, and for documentation, comments, commit messages, and PR and issue text | Adopt | Root TASK ROUTING; the skill is upstream's bytes |
+| Routing: the Agent loop and Compact read the core-agent README; Desktop Host approval reads the stage-tamagotchi README (replaces the agent execution memory row, whose docs upstream deleted) | Adopt | Root TASK ROUTING |
+| Routing: tool exposure reads the stage-ui README; Computer Use execution reads the computer-use-mcp README; formal decisions are in `docs/ai/adr/` | Leave out | Where-to-look pointers; the root policy keeps only required reading |
+| i18n: examine each unused key that a change adds | Adopt | `packages/i18n/AGENTS.md` |
+| i18n: pass a key to a component in a field whose name ends with `Key` | Leave out | The rule depends on upstream's x18n key resolver, which the fork did not take (see x18n key resolver); revisit with the resolver |
+| Server: respond through the `backend-shared/http` helpers, not `c.json`; a `no-restricted-syntax` disable names its reason | Adopt | `server/AGENTS.md` |
+| API: internal calls go only from API to Auth, signed through `backend-shared/internal-auth` | Adopt, condensed | `server/apps/api/AGENTS.md` |
+| computer-use-mcp: the agent collaboration policy and the terminal lane handoff are removed; update `README.md` when execution behavior changes | Adopt | `services/computer-use-mcp/AGENTS.md` |
 
 ## Code and tooling departures
 

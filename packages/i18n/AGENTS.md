@@ -7,6 +7,7 @@ Scope: `packages/i18n/**`, and every string that a user sees.
 - After you add, rename, or delete a key, run `pnpm i18n:check` in the repository root. Fix each error that it reports.
 - Do not edit `.x18n/check-baseline.json` or run `x18n check --update-baseline`. The file is upstream's, and each upstream sync brings its version.
 - Before you delete a key that the check reports as unused, search the code for its parent key. The check cannot follow keys built at runtime.
+- When the check reports a key that your change added as unused, the key is in the wrong file or the code asks for a different key. Fix whichever is wrong.
 
 ## Glossary
 

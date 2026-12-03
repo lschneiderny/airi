@@ -12,11 +12,12 @@
 - Field revisions use a shared algorithm with feature-owned schemas and limits.
 - Product analytics (`product-events.ts`) is a best-effort writer; capture errors never change business flow; no PII or raw prompts.
 - Account cleanup uses idempotent handlers and private Auth calls.
+- Internal HTTP calls go only from API to Auth. The API signs them through `@proj-airi/backend-shared/internal-auth`.
 - Initialize telemetry through `instrumentation.ts` before application modules.
 - Register WebSockets and live transcription before session/body-limit middleware.
 - Liveness avoids external probes. Readiness checks PostgreSQL and Redis, not provider credentials.
 - Rate limits are process-local, not distributed.
-- `ApiError` in `@proj-airi/http-error-shared` owns client error envelopes. Keep upstream bodies and secrets out of gateway details.
+- `ApiError` in `@proj-airi/backend-shared/http` owns client error envelopes. Keep upstream bodies and secrets out of gateway details.
 - A Redis Stream publish failure must fail the request, so the caller retries. Never catch it.
 
 ## Public transport policy
