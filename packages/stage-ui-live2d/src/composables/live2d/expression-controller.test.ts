@@ -1,6 +1,9 @@
+import type { ExpressionDocumentStorage, ExpressionDocumentStore } from '@proj-airi/stage-shared/expression-documents'
+
 import type { Live2DExpressionsContext } from '../../contexts/expressions'
 import type { MotionManagerPluginContext, PixiLive2DInternalModel } from './motion-manager'
 
+import { createMemoryExpressionDocumentStorage, setExpressionDocumentStorage } from '@proj-airi/stage-shared/expression-documents'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { shallowRef } from 'vue'
@@ -12,22 +15,19 @@ import { useMotionUpdatePluginExpression } from './motion-manager'
 
 describe('useExpressionController', () => {
   let now = 0
-  let storage: Map<string, string>
+  let storage: ExpressionDocumentStorage
+  let documents: ExpressionDocumentStore
 
   beforeEach(() => {
     setActivePinia(createPinia())
     now = 0
-    storage = new Map()
-    vi.stubGlobal('localStorage', {
-      getItem: (key: string) => storage.get(key) ?? null,
-      setItem: (key: string, value: string) => storage.set(key, value),
-    })
+    storage = createMemoryExpressionDocumentStorage()
+    documents = setExpressionDocumentStorage(storage)
     vi.spyOn(performance, 'now').mockImplementation(() => now * 1000)
   })
 
   afterEach(() => {
     vi.restoreAllMocks()
-    vi.unstubAllGlobals()
   })
 
   function rig() {
@@ -208,7 +208,7 @@ describe('useExpressionController', () => {
 
   it('forwards the full parameter table and filters exp3 writes from offered free switches', async () => {
     const { controller, store } = rig()
-    storage.set('expression-catalog:model', JSON.stringify({
+    storage.write('catalog', 'model', JSON.stringify({
       version: 1,
       overrides: [],
       customs: [{ id: 'custom:old', label: 'Old switch', kind: 'prop', parameterId: 'driven', delta: 0.5, mappings: [], exposedToLlm: true }],
@@ -285,19 +285,11 @@ describe('useExpressionController', () => {
     store.activate(archive[1].fileName)
     store.resetAll()
     expect(store.manualActive).toEqual([archive[0].fileName])
-    expect(JSON.parse(storage.get('expression-rest:model')!)).toEqual({ version: 1, active: [archive[0].fileName] })
+    expect(documents.load('model').rest).toEqual([archive[0].fileName])
     await controller.initialise('another-model', [], async () => '', archive)
     expect(store.manualActive).toEqual([])
     await controller.initialise('model', [], async () => '', archive)
     expect(store.manualActive).toEqual([archive[0].fileName])
-  })
-
-  it('ignores the old defaults key', async () => {
-    storage.set('expression-defaults:model', JSON.stringify({ Param2: 1 }))
-    const { controller, store } = rig()
-    await controller.initialise('model', [], async () => '', archive)
-    expect(store.restSet).toEqual([])
-    expect(store.manualActive).toEqual([])
   })
 
   it('does not publish an obsolete asynchronous load after a newer registration', async () => {
@@ -315,7 +307,7 @@ describe('useExpressionController', () => {
   })
 
   it.each(['{broken', '{"version":1,"active":[42]}'])('discards invalid stored rest sets: %s', async (raw) => {
-    storage.set('expression-rest:model', raw)
+    storage.write('rest', 'model', raw)
     const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const { controller, store } = rig()
     await controller.initialise('model', [], async () => '', archive)

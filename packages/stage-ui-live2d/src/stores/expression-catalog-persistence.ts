@@ -1,8 +1,9 @@
+import type { ExpressionDocuments, ExpressionDocumentStore } from '@proj-airi/stage-shared/expression-documents'
 import type { CatalogEntry, ComboDocument, CuratedCatalogDocument, CuratedOverride, CustomExpressionDocument, ItemExpressionDocument } from '@proj-airi/stage-shared/expression-performance'
 import type { Ref } from 'vue'
 
-import { errorMessageFrom } from '@moeru/std'
-import { entrySlots, parseCuratedCatalogDocument, parseRestSet, resolveAlias, validateComboDocument } from '@proj-airi/stage-shared/expression-performance'
+import { withoutEntries } from '@proj-airi/stage-shared/expression-documents'
+import { entrySlots, parseCuratedCatalogDocument, resolveAlias, validateComboDocument } from '@proj-airi/stage-shared/expression-performance'
 
 export type CreateComboInput = Pick<ComboDocument, 'label' | 'members'> & Partial<Pick<ComboDocument, 'mappings' | 'area'>> & { emotion?: ComboDocument['mappings'][number]['emotion'] }
 /** `area: null` clears a stored area so the combo falls back to the area derived from its members. */
@@ -19,106 +20,8 @@ export type ItemPatch = Partial<Omit<ItemExpressionDocument, 'id' | 'area'>> & {
 /** A model holds at most this many item entries, so its catalog and the panel stay bounded. */
 export const MAX_MODEL_ITEMS = 32
 
-const catalogKeyPrefix = 'expression-catalog:'
-
-/** Removes item documents whose asset is gone, and their combo memberships; combos left empty go too. */
-/**
- * Drops the given assets' items and their combo members. A combo left without members goes too; its id is in
- * `removedComboIds`, so a caller can drop it from a rest set along with the items.
- */
-function withoutItemAssets(document: CuratedCatalogDocument, assetIds: ReadonlySet<string>) {
-  const removedIds = new Set((document.items ?? []).filter(item => assetIds.has(item.assetId)).map(item => item.id))
-  const removedComboIds = new Set<string>()
-  if (removedIds.size === 0)
-    return { document, removedIds, removedComboIds }
-  const combos = document.combos?.map(combo => ({ ...combo, members: combo.members.filter(member => !removedIds.has(member.expressionId)) }))
-  for (const combo of combos ?? []) {
-    if (combo.members.length === 0)
-      removedComboIds.add(combo.id)
-  }
-  return {
-    document: {
-      ...document,
-      items: document.items!.filter(item => !removedIds.has(item.id)),
-      combos: combos?.filter(combo => combo.members.length > 0),
-    },
-    removedIds,
-    removedComboIds,
-  }
-}
-
-/** The ids of every model with a stored expression catalog, loaded or not. */
-function storedCatalogModelIds(): string[] {
-  const modelIds: string[] = []
-  for (let index = 0; index < localStorage.length; index++) {
-    const key = localStorage.key(index)
-    if (key?.startsWith(catalogKeyPrefix))
-      modelIds.push(key.slice(catalogKeyPrefix.length))
-  }
-  return modelIds
-}
-
-/** The stored catalog of a model, loaded or not; `undefined` when there is none or it fails to parse, which the model's own load discards. */
-function storedCatalogDocument(modelId: string): CuratedCatalogDocument | undefined {
-  try {
-    const parsed = parseCuratedCatalogDocument(JSON.parse(localStorage.getItem(`${catalogKeyPrefix}${modelId}`) ?? 'null'))
-    return parsed.success ? parsed.value : undefined
-  }
-  catch {
-    return undefined
-  }
-}
-
-/** How many models place the library asset, so a removal confirmation can name them. */
-export function countModelsPlacingAsset(assetId: string): number {
-  return storedCatalogModelIds().filter(modelId => storedCatalogDocument(modelId)?.items?.some(item => item.assetId === assetId)).length
-}
-
-/**
- * How many items a model's stored catalog holds. The settings window reads it while the expression system is off,
- * because the stage then disposes its store and its snapshot carries no items.
- */
-export function countStoredItems(modelId: string): number {
-  return modelId ? storedCatalogDocument(modelId)?.items?.length ?? 0 : 0
-}
-
-/**
- * Strips the given library assets from the stored expression documents of every model, loaded or not: their item
- * documents, combo members, combos left empty, and the rest-set entries of both. A document that fails to parse is
- * left for its model's load to discard. Returns the removed item ids by model id.
- */
-export function removeItemsByAsset(assetIds: readonly string[]): Map<string, Set<string>> {
-  const removed = new Map<string, Set<string>>()
-  const assets = new Set(assetIds)
-  for (const modelId of storedCatalogModelIds()) {
-    try {
-      const parsed = parseCuratedCatalogDocument(JSON.parse(localStorage.getItem(`expression-catalog:${modelId}`) ?? 'null'))
-      if (!parsed.success)
-        continue
-      const { document, removedIds, removedComboIds } = withoutItemAssets(parsed.value, assets)
-      if (removedIds.size === 0)
-        continue
-      localStorage.setItem(`expression-catalog:${modelId}`, JSON.stringify(document))
-      removed.set(modelId, removedIds)
-      const gone = (id: string) => removedIds.has(id) || removedComboIds.has(id)
-      const rest = parseRestSet(JSON.parse(localStorage.getItem(`expression-rest:${modelId}`) ?? 'null'))
-      if (rest.success && rest.value.active.some(gone))
-        localStorage.setItem(`expression-rest:${modelId}`, JSON.stringify({ version: 1, active: rest.value.active.filter(id => !gone(id)) }))
-    }
-    catch (error) {
-      console.warn('[expression-store] Failed to remove deleted item assets:', modelId, errorMessageFrom(error))
-    }
-  }
-  return removed
-}
-
-/** Removes a model's expression documents. Its display model is deleted, so it is not on stage and nothing holds them in memory. */
-export function removeExpressionDocuments(modelId: string) {
-  localStorage.removeItem(`expression-catalog:${modelId}`)
-  localStorage.removeItem(`expression-rest:${modelId}`)
-}
-
 export interface CatalogPersistenceContext {
+  documents: ExpressionDocumentStore
   modelId: Ref<string>
   /** The entries the rig itself yields, which an override may name. */
   derived: { readonly value: CatalogEntry[] }
@@ -127,7 +30,7 @@ export interface CatalogPersistenceContext {
 }
 
 export function createCatalogPersistence(context: CatalogPersistenceContext) {
-  const { modelId, derived, curated, catalog } = context
+  const { documents, modelId, derived, curated, catalog } = context
 
   function persistCurated(document: unknown) {
     const parsed = parseCuratedCatalogDocument(document)
@@ -135,7 +38,7 @@ export function createCatalogPersistence(context: CatalogPersistenceContext) {
       throw new Error(JSON.stringify(parsed.issues))
     if (!modelId.value)
       return
-    localStorage.setItem(`expression-catalog:${modelId.value}`, JSON.stringify(parsed.value))
+    documents.saveCatalog(modelId.value, parsed.value)
     curated.value = parsed.value
   }
 
@@ -222,10 +125,6 @@ export function createCatalogPersistence(context: CatalogPersistenceContext) {
       return write({ ...curated.value, combos: curated.value.combos!.map(combo => combo.id === id ? document : combo) })
   }
 
-  function deleteCombo(id: string) {
-    return write({ ...curated.value, combos: (curated.value.combos ?? []).filter(combo => combo.id !== id) })
-  }
-
   function createCustom(input: Omit<CustomExpressionDocument, 'id'>) {
     const id = `custom:${crypto.randomUUID()}`
     if (write({ ...curated.value, customs: [...curated.value.customs ?? [], { ...input, id }] }))
@@ -248,15 +147,6 @@ export function createCatalogPersistence(context: CatalogPersistenceContext) {
           merged.area = area
         return merged
       }),
-    })
-  }
-
-  function deleteCustom(id: string) {
-    return write({
-      ...curated.value,
-      customs: (curated.value.customs ?? []).filter(custom => custom.id !== id),
-      combos: curated.value.combos?.map(combo => ({ ...combo, members: combo.members.filter(member => member.expressionId !== id) }))
-        .filter(combo => combo.members.length > 0),
     })
   }
 
@@ -290,26 +180,15 @@ export function createCatalogPersistence(context: CatalogPersistenceContext) {
     })
   }
 
-  function deleteItem(id: string) {
-    if (!curated.value.items?.some(item => item.id === id))
-      return
-    return write({
-      ...curated.value,
-      items: curated.value.items.filter(item => item.id !== id),
-      combos: curated.value.combos?.map(combo => ({ ...combo, members: combo.members.filter(member => member.expressionId !== id) }))
-        .filter(combo => combo.members.length > 0),
-    })
-  }
-
   /**
-   * Drops the given assets' items, and combos left empty, from the loaded document in memory only;
-   * {@link removeItemsByAsset} already rewrote storage.
+   * Removes entries of any kind with the shared cascade ({@link withoutEntries}) and saves the catalog. Returns the
+   * documents the store now holds, with `rest` cascaded from the given one, or undefined when the catalog was refused.
    */
-  function forgetItemAssets(assetIds: readonly string[]) {
-    const { document, removedIds, removedComboIds } = withoutItemAssets(curated.value, new Set(assetIds))
-    curated.value = document
-    return { removedIds, removedComboIds }
+  function removeEntries(ids: ReadonlySet<string>, rest: readonly string[]): { documents: ExpressionDocuments, removedIds: Set<string> } | undefined {
+    const result = withoutEntries({ catalog: curated.value, rest }, ids)
+    if (write(result.documents.catalog))
+      return result
   }
 
-  return { persistCurated, updateEntry, resetEntry, createCombo, updateCombo, deleteCombo, createCustom, updateCustom, deleteCustom, createItem, updateItem, deleteItem, forgetItemAssets }
+  return { persistCurated, updateEntry, resetEntry, createCombo, updateCombo, createCustom, updateCustom, createItem, updateItem, removeEntries }
 }

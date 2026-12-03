@@ -1,13 +1,15 @@
+import type { ExpressionDocumentStorage, ExpressionDocumentStore } from '@proj-airi/stage-shared/expression-documents'
 import type { ExpressionRefusal, SlotCommand, SpeechEvent } from '@proj-airi/stage-shared/expression-performance'
 
 import type { CreateItemInput } from './expression-catalog-persistence'
 import type { NamedExpressionDefinition } from './expression-store'
 
+import { createMemoryExpressionDocumentStorage, setExpressionDocumentStorage } from '@proj-airi/stage-shared/expression-documents'
 import { defaultExpressionPerformanceSettings } from '@proj-airi/stage-shared/expression-performance'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { MAX_MODEL_ITEMS, removeExpressionDocuments, removeItemsByAsset } from './expression-catalog-persistence'
+import { MAX_MODEL_ITEMS } from './expression-catalog-persistence'
 import { resolve, useExpressionStore } from './expression-store'
 
 const defs: NamedExpressionDefinition[] = ['smile', 'frown', 'glasses'].map((id, index) => ({
@@ -19,19 +21,16 @@ const defs: NamedExpressionDefinition[] = ['smile', 'frown', 'glasses'].map((id,
 }))
 
 describe('curated expression catalog', () => {
-  let storage: Map<string, string>
+  let storage: ExpressionDocumentStorage
+  let documents: ExpressionDocumentStore
   beforeEach(() => {
     setActivePinia(createPinia())
-    storage = new Map()
-    vi.stubGlobal('localStorage', {
-      getItem: (key: string) => storage.get(key) ?? null,
-      setItem: (key: string, value: string) => storage.set(key, value),
-    })
+    storage = createMemoryExpressionDocumentStorage()
+    documents = setExpressionDocumentStorage(storage)
     vi.spyOn(performance, 'now').mockReturnValue(0)
   })
   afterEach(() => {
     vi.restoreAllMocks()
-    vi.unstubAllGlobals()
   })
 
   it('offers the rig\'s animations as entries she can hold, and names the one that shows', () => {
@@ -78,7 +77,7 @@ describe('curated expression catalog', () => {
       name: id,
       parameters: [{ id: 'opaque', value: 1, blend: 'Add' }],
     }))
-    storage.set('expression-catalog:a', JSON.stringify({ version: 1, overrides: [{ id: 'b', keepSeparate: true }] }))
+    storage.write('catalog', 'a', JSON.stringify({ version: 1, overrides: [{ id: 'b', keepSeparate: true }] }))
     const refs = [{ File: 'a', Name: 'Puff Cheeks' }]
     const vtube = { Hotkeys: [{ Action: 'ToggleExpression', File: 'b', Name: '鼓脸' }] }
     const displayInfo = { Parameters: [{ Id: 'opaque', Name: '鼓脸' }] }
@@ -110,7 +109,7 @@ describe('curated expression catalog', () => {
     const store = useExpressionStore()
     store.registerDefinitions('a', defs)
     store.updateEntry('smile', { label: 'Joy', confirmed: true, exposedToLlm: true })
-    expect(JSON.parse(storage.get('expression-catalog:a')!).overrides[0].label).toBe('Joy')
+    expect(documents.load('a').catalog.overrides[0].label).toBe('Joy')
     store.registerDefinitions('b', defs)
     expect(store.catalog[0].label).toBe('smile')
     store.updateEntry('smile', { label: 'Other' })
@@ -142,17 +141,17 @@ describe('curated expression catalog', () => {
     expect(store.catalog.find(entry => entry.id === created.id)).toMatchObject({ label: 'New look', members: [{ expressionId: 'frown', strength: 0.4 }], area: 'eyes' })
     expect(store.restSet).toEqual([created.id])
     expect(store.settingsSnapshot.entries.find(entry => entry.id === created.id)?.active).toBe(true)
-    const document = JSON.parse(storage.get('expression-catalog:a')!)
+    const document = documents.load('a').catalog
     expect(document.version).toBe(1)
     expect(document.combos).toHaveLength(1)
     store.updateEntry('smile', { label: 'Grin' })
     store.resetEntry('smile')
-    expect(JSON.parse(storage.get('expression-catalog:a')!).combos).toEqual(document.combos)
+    expect(documents.load('a').catalog.combos).toEqual(document.combos)
     store.applySettingsCommand({ type: 'delete-combo', id: created.id })
     register()
     expect(store.catalog.some(entry => entry.id === created.id)).toBe(false)
     expect(store.restSet).toEqual([])
-    expect(JSON.parse(storage.get('expression-rest:a')!).active).toEqual([])
+    expect(documents.load('a').rest).toEqual([])
   })
 
   it('persists an area given on combo creation and clears it with area null', () => {
@@ -163,9 +162,9 @@ describe('curated expression catalog', () => {
     const created = store.catalog.find(entry => entry.kind === 'combo')!
     const stored = derivedArea === 'eyes' ? 'mouth' : 'eyes'
     expect(created.area).toBe(stored)
-    expect(JSON.parse(storage.get('expression-catalog:a')!).combos[0].area).toBe(stored)
+    expect(documents.load('a').catalog.combos![0].area).toBe(stored)
     store.applySettingsCommand({ type: 'update-combo', id: created.id, patch: { area: null } })
-    expect(JSON.parse(storage.get('expression-catalog:a')!).combos[0]).not.toHaveProperty('area')
+    expect(documents.load('a').catalog.combos![0]).not.toHaveProperty('area')
     expect(store.catalog.find(entry => entry.id === created.id)!.area).toBe(derivedArea)
   })
 
@@ -177,18 +176,18 @@ describe('curated expression catalog', () => {
     const stored = derivedArea === 'eyes' ? 'mouth' : 'eyes'
     store.applySettingsCommand({ type: 'update-entry', id: 'smile', patch: { area: stored } })
     store.applySettingsCommand({ type: 'update-entry', id: 'smile', patch: { label: 'Grin' } })
-    expect(JSON.parse(storage.get('expression-catalog:a')!).overrides[0]).toMatchObject({ label: 'Grin', area: stored })
+    expect(documents.load('a').catalog.overrides[0]).toMatchObject({ label: 'Grin', area: stored })
     register()
     expect(store.catalog.find(entry => entry.id === 'smile')!.area).toBe(stored)
     store.applySettingsCommand({ type: 'update-entry', id: 'smile', patch: { area: null } })
-    expect(JSON.parse(storage.get('expression-catalog:a')!).overrides[0]).not.toHaveProperty('area')
-    expect(JSON.parse(storage.get('expression-catalog:a')!).overrides[0].label).toBe('Grin')
+    expect(documents.load('a').catalog.overrides[0]).not.toHaveProperty('area')
+    expect(documents.load('a').catalog.overrides[0].label).toBe('Grin')
     register()
     expect(store.catalog.find(entry => entry.id === 'smile')!.area).toBe(derivedArea)
   })
 
   it('loads an overrides-only version-1 document', () => {
-    storage.set('expression-catalog:a', JSON.stringify({ version: 1, overrides: [{ id: 'smile', label: 'Old saved label' }] }))
+    storage.write('catalog', 'a', JSON.stringify({ version: 1, overrides: [{ id: 'smile', label: 'Old saved label' }] }))
     const store = useExpressionStore()
     store.registerDefinitions('a', defs)
     expect(store.catalog[0].label).toBe('Old saved label')
@@ -203,7 +202,7 @@ describe('curated expression catalog', () => {
       expect(() => store.applySettingsCommand({ type: 'create-combo', combo: { label: 'Invalid', members } })).not.toThrow()
     }
     expect(store.catalog.filter(entry => entry.kind === 'combo')).toEqual([])
-    expect(storage.has('expression-catalog:a')).toBe(false)
+    expect(storage.read('catalog', 'a')).toBeNull()
     expect(warn).toHaveBeenCalledTimes(5)
   })
 
@@ -236,7 +235,7 @@ describe('curated expression catalog', () => {
     expect(warn).toHaveBeenCalledOnce()
     register()
     expect(store.catalog.at(-1)).toMatchObject({ id: custom.id, kind: 'prop', mappings: [{ emotion: 'happy', weight: 0.5, minBand: 'clear' }] })
-    expect(JSON.parse(storage.get('expression-catalog:a')!).customs[0]).toMatchObject({ delta: 1.5, mappings: [{ emotion: 'happy', weight: 0.5 }] })
+    expect(documents.load('a').catalog.customs![0]).toMatchObject({ delta: 1.5, mappings: [{ emotion: 'happy', weight: 0.5 }] })
     store.activate(custom.id, 0)
     let value = 0
     store.composer.compose(1.5, () => 0.5, (_, next) => {
@@ -248,7 +247,7 @@ describe('curated expression catalog', () => {
   })
 
   it('places a custom without a stored area in the section its kind belongs to, and lets a stored area win', () => {
-    storage.set('expression-catalog:a', JSON.stringify({
+    storage.write('catalog', 'a', JSON.stringify({
       version: 1,
       overrides: [],
       customs: [
@@ -266,7 +265,7 @@ describe('curated expression catalog', () => {
   })
 
   it('clears a stored custom area with area null and keeps it when the patch has no area key', () => {
-    storage.set('expression-catalog:a', JSON.stringify({
+    storage.write('catalog', 'a', JSON.stringify({
       version: 1,
       overrides: [],
       customs: [{ id: 'custom:Param7', label: 'Earphones', kind: 'outfit', area: 'props', parameterId: 'Param7', delta: 0.7, mappings: [], exposedToLlm: false }],
@@ -277,15 +276,15 @@ describe('curated expression catalog', () => {
     const areaOf = () => store.settingsSnapshot.entries.find(entry => entry.id === 'custom:Param7')?.area
     register()
     store.applySettingsCommand({ type: 'update-custom', id: 'custom:Param7', patch: { label: 'Earphones big' } })
-    expect(JSON.parse(storage.get('expression-catalog:a')!).customs[0].area).toBe('props')
+    expect(documents.load('a').catalog.customs![0].area).toBe('props')
     store.applySettingsCommand({ type: 'update-custom', id: 'custom:Param7', patch: { area: null } })
-    expect(JSON.parse(storage.get('expression-catalog:a')!).customs[0]).not.toHaveProperty('area')
+    expect(documents.load('a').catalog.customs![0]).not.toHaveProperty('area')
     register()
     expect(areaOf()).toBe('outfit-hair')
   })
 
   it('applies a valid persisted custom on a non-free model parameter but skips unknown parameter ids', () => {
-    storage.set('expression-catalog:a', JSON.stringify({
+    storage.write('catalog', 'a', JSON.stringify({
       version: 1,
       overrides: [],
       customs: ['driven', 'missing'].map(parameterId => ({ id: `custom:${parameterId}`, label: parameterId, kind: 'prop', parameterId, delta: 0.7, mappings: [], exposedToLlm: true })),
@@ -308,7 +307,7 @@ describe('curated expression catalog', () => {
   })
 
   it('persists target updates for a custom expression on a non-free parameter', () => {
-    storage.set('expression-catalog:a', JSON.stringify({
+    storage.write('catalog', 'a', JSON.stringify({
       version: 1,
       overrides: [],
       customs: [{ id: 'custom:driven', label: 'Driven', kind: 'prop', parameterId: 'driven', delta: 0.7, mappings: [], exposedToLlm: true }],
@@ -319,11 +318,11 @@ describe('curated expression catalog', () => {
     expect(store.settingsSnapshot.freeParameters).toEqual([])
     store.applySettingsCommand({ type: 'update-custom', id: 'custom:driven', patch: { target: 1 } })
     expect(store.curated.customs?.[0].delta).toBe(0.75)
-    expect(JSON.parse(storage.get('expression-catalog:a')!).customs[0].delta).toBe(0.75)
+    expect(documents.load('a').catalog.customs![0].delta).toBe(0.75)
     register()
     expect(store.definitions.at(-1)?.parameters).toEqual([{ id: 'driven', value: 0.75, blend: 'Add' }])
     store.applySettingsCommand({ type: 'update-custom', id: 'custom:driven', patch: { target: -2 } })
-    expect(JSON.parse(storage.get('expression-catalog:a')!).customs[0].delta).toBe(-0.75)
+    expect(documents.load('a').catalog.customs![0].delta).toBe(-0.75)
   })
 
   it('creates a custom expression using a non-free parameter range and default', () => {
@@ -332,7 +331,7 @@ describe('curated expression catalog', () => {
     store.applySettingsCommand({ type: 'create-custom', custom: { label: 'Driven', parameterId: 'driven', target: 2 } })
     expect(store.settingsSnapshot.freeParameters).toEqual([])
     expect(store.definitions.at(-1)?.parameters).toEqual([{ id: 'driven', value: 0.75, blend: 'Add' }])
-    expect(JSON.parse(storage.get('expression-catalog:a')!).customs[0].delta).toBe(0.75)
+    expect(documents.load('a').catalog.customs![0].delta).toBe(0.75)
   })
 
   it('deletes custom members and empty combos, clearing their saved and active claims', () => {
@@ -352,8 +351,8 @@ describe('curated expression catalog', () => {
     expect(store.catalog.find(entry => entry.id === mixed.id)?.members).toEqual([{ expressionId: 'smile', strength: 1 }])
     expect(store.manualActive).toEqual([])
     expect(store.restSet).toEqual([])
-    expect(JSON.parse(storage.get('expression-catalog:a')!).customs).toEqual([])
-    expect(JSON.parse(storage.get('expression-rest:a')!).active).toEqual([])
+    expect(documents.load('a').catalog.customs).toEqual([])
+    expect(documents.load('a').rest).toEqual([])
     expect(store.settingsSnapshot.freeParameters).toEqual(switches)
   })
 
@@ -454,7 +453,7 @@ describe('curated expression catalog', () => {
   })
 
   it.each(['{broken', '{"version":1,"overrides":[{"id":"smile","kind":"invalid"}]}'])('discards invalid persisted data: %s', (raw) => {
-    storage.set('expression-catalog:a', raw)
+    storage.write('catalog', 'a', raw)
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const store = useExpressionStore()
     store.registerDefinitions('a', defs)
@@ -463,7 +462,7 @@ describe('curated expression catalog', () => {
   })
 
   it('ignores unknown persisted ids and rejects unknown commands and malformed patches atomically', () => {
-    storage.set('expression-catalog:a', JSON.stringify({ version: 1, overrides: [{ id: 'missing', label: 'Unknown' }] }))
+    storage.write('catalog', 'a', JSON.stringify({ version: 1, overrides: [{ id: 'missing', label: 'Unknown' }] }))
     const store = useExpressionStore()
     store.registerDefinitions('a', defs)
     expect(store.catalog.map(entry => entry.label)).toEqual(['smile', 'frown', 'glasses'])
@@ -475,19 +474,13 @@ describe('curated expression catalog', () => {
 })
 
 describe('speech-bound expression slots', () => {
-  let storage: Map<string, string>
   beforeEach(() => {
     setActivePinia(createPinia())
-    storage = new Map()
-    vi.stubGlobal('localStorage', {
-      getItem: (key: string) => storage.get(key) ?? null,
-      setItem: (key: string, value: string) => storage.set(key, value),
-    })
+    setExpressionDocumentStorage(createMemoryExpressionDocumentStorage())
     vi.spyOn(performance, 'now').mockReturnValue(0)
   })
   afterEach(() => {
     vi.restoreAllMocks()
-    vi.unstubAllGlobals()
   })
 
   function slotStore() {
@@ -733,7 +726,7 @@ describe('speech-bound expression slots', () => {
 })
 
 describe('expression claims', () => {
-  let storage: Map<string, string>
+  let storage: ExpressionDocumentStorage
   const claimDefs: NamedExpressionDefinition[] = ['hairA', 'hairB', 'blush', 'smirk', 'sparkle', 'prop'].map((id, index) => ({
     id,
     name: id,
@@ -776,16 +769,13 @@ describe('expression claims', () => {
 
   beforeEach(() => {
     setActivePinia(createPinia())
-    storage = new Map([['expression-catalog:claims', JSON.stringify(document)]])
-    vi.stubGlobal('localStorage', {
-      getItem: (key: string) => storage.get(key) ?? null,
-      setItem: (key: string, value: string) => storage.set(key, value),
-    })
+    storage = createMemoryExpressionDocumentStorage()
+    storage.write('catalog', 'claims', JSON.stringify(document))
+    setExpressionDocumentStorage(storage)
     vi.spyOn(performance, 'now').mockReturnValue(0)
   })
   afterEach(() => {
     vi.restoreAllMocks()
-    vi.unstubAllGlobals()
   })
 
   function fixture() {
@@ -1033,7 +1023,7 @@ describe('expression claims', () => {
   })
 
   it('switching on an entry releases every stacked masking slot combo', () => {
-    storage.set('expression-catalog:claims', JSON.stringify({
+    storage.write('catalog', 'claims', JSON.stringify({
       ...document,
       combos: [...document.combos, combo('hair-effect', [member('hairB'), member('sparkle')])],
     }))
@@ -1114,7 +1104,7 @@ describe('expression claims', () => {
   })
 
   it('loads combo and alias ids from the merged catalog when registering definitions', () => {
-    storage.set('expression-rest:claims', JSON.stringify({ version: 1, active: ['combo:hair', 'old-smirk', 'unknown'] }))
+    storage.write('rest', 'claims', JSON.stringify({ version: 1, active: ['combo:hair', 'old-smirk', 'unknown'] }))
     const aliasDefs = [...claimDefs, { ...claimDefs[3], id: 'old-smirk', name: 'old-smirk' }]
     const { store, targets } = fixture()
     store.registerDefinitions('claims', aliasDefs, [{ File: 'smirk', Name: 'Smirk' }])
@@ -1144,29 +1134,21 @@ describe('expression claims', () => {
 })
 
 describe('stage item entries', () => {
-  let storage: Map<string, string>
+  let storage: ExpressionDocumentStorage
+  let documents: ExpressionDocumentStore
   const placement = { x: 0, y: 0, rotation: 0, scale: 1, flipX: false, anchor: { x: 0.5, y: 0.5 }, layer: { kind: 'front' as const } }
   const itemInput = (assetId: string, label = assetId, kind: CreateItemInput['kind'] = 'prop'): CreateItemInput => ({ assetId, label, kind, mappings: [], placement })
-  const stored = (modelId: string) => JSON.parse(storage.get(`expression-catalog:${modelId}`)!)
+  const stored = (modelId: string) => documents.load(modelId).catalog
   const propLease = (expressionId: string): SlotCommand => ({ slot: 'prop', expressionId, holdSeconds: 10, until: 'hold' })
 
   beforeEach(() => {
     setActivePinia(createPinia())
-    storage = new Map()
-    vi.stubGlobal('localStorage', {
-      getItem: (key: string) => storage.get(key) ?? null,
-      setItem: (key: string, value: string) => storage.set(key, value),
-      removeItem: (key: string) => storage.delete(key),
-      key: (index: number) => [...storage.keys()][index] ?? null,
-      get length() {
-        return storage.size
-      },
-    })
+    storage = createMemoryExpressionDocumentStorage()
+    documents = setExpressionDocumentStorage(storage)
     vi.spyOn(performance, 'now').mockReturnValue(0)
   })
   afterEach(() => {
     vi.restoreAllMocks()
-    vi.unstubAllGlobals()
   })
 
   function setup(modelId = 'a') {
@@ -1185,8 +1167,8 @@ describe('stage item entries', () => {
     expect(id).toMatch(/^item:/)
     expect(stored('a').items).toEqual([{ id, assetId: 'asset-hat', label: 'Hat', kind: 'prop', mappings: [], exposedToLlm: false, placement, hides: [], link: 'none' }])
     store.applySettingsCommand({ type: 'update-item', id, patch: { label: 'Cap', placement: { ...placement, x: 12 } } })
-    expect(stored('a').items[0]).toMatchObject({ label: 'Cap', placement: { x: 12 } })
-    expect(store.settingsSnapshot.items).toEqual([{ document: stored('a').items[0], available: false, shown: false, state: null }])
+    expect(stored('a').items![0]).toMatchObject({ label: 'Cap', placement: { x: 12 } })
+    expect(store.settingsSnapshot.items).toEqual([{ document: stored('a').items![0], available: false, shown: false, state: null }])
     expect(() => structuredClone(store.settingsSnapshot)).not.toThrow()
     store.applySettingsCommand({ type: 'delete-item', id })
     expect(stored('a').items).toEqual([])
@@ -1209,9 +1191,9 @@ describe('stage item entries', () => {
     expect(create(withoutAsset)).toBeUndefined()
     expect(stored('a').items).toHaveLength(MAX_MODEL_ITEMS - 1)
 
-    const before = storage.get('expression-catalog:a')
+    const before = storage.read('catalog', 'a')
     store.updateEntry(ids[1]!, { label: 'Renamed' })
-    expect(storage.get('expression-catalog:a')).toBe(before)
+    expect(storage.read('catalog', 'a')).toBe(before)
     expect(warn).toHaveBeenCalledWith('[expression-store] Use the combo, custom, or item command:', ids[1])
   })
 
@@ -1260,9 +1242,9 @@ describe('stage item entries', () => {
     store.activate(id)
     store.saveDefaults()
     store.applySettingsCommand({ type: 'delete-item', id })
-    expect(stored('a').combos[0].members).toEqual([{ expressionId: 'smile', strength: 1 }])
+    expect(stored('a').combos![0].members).toEqual([{ expressionId: 'smile', strength: 1 }])
     expect(store.restSet).toEqual([])
-    expect(JSON.parse(storage.get('expression-rest:a')!).active).toEqual([])
+    expect(documents.load('a').rest).toEqual([])
   })
 
   it('refuses a seventeenth shown item with item-limit, once per refusal, for switches and leases', () => {
@@ -1317,14 +1299,6 @@ describe('stage item entries', () => {
     expect(store.settingsSnapshot.items?.[0]).toMatchObject({ shown: true, state: 'failed' })
   })
 
-  it('removes both expression documents of a model', () => {
-    storage.set('expression-catalog:gone', '{}')
-    storage.set('expression-rest:gone', '{}')
-    storage.set('expression-catalog:kept', '{}')
-    removeExpressionDocuments('gone')
-    expect([...storage.keys()]).toEqual(['expression-catalog:kept'])
-  })
-
   it('strips removed assets from the stored documents of every model and from the loaded model', () => {
     const { store, create, shown } = setup('a')
     const hat = create(itemInput('asset-hat'))!
@@ -1335,17 +1309,17 @@ describe('stage item entries', () => {
     store.activate(book)
     store.saveDefaults()
     const unloaded = { version: 1, overrides: [], items: [{ ...itemInput('asset-hat'), id: 'item:b-hat', exposedToLlm: false }], combos: [{ id: 'combo:b', label: 'B', members: [{ expressionId: 'item:b-hat', strength: 1 }, { expressionId: 'smile', strength: 1 }], mappings: [], exposedToLlm: false }] }
-    storage.set('expression-catalog:b', JSON.stringify(unloaded))
-    storage.set('expression-rest:b', JSON.stringify({ version: 1, active: ['item:b-hat', 'smile'] }))
+    storage.write('catalog', 'b', JSON.stringify(unloaded))
+    storage.write('rest', 'b', JSON.stringify({ version: 1, active: ['item:b-hat', 'smile'] }))
 
     store.removeItemAssets(['asset-hat'])
 
-    expect(stored('a').items.map((item: { id: string }) => item.id)).toEqual([book])
+    expect(stored('a').items!.map(item => item.id)).toEqual([book])
     expect(stored('a').combos).toEqual([])
-    expect(JSON.parse(storage.get('expression-rest:a')!).active).toEqual([book])
+    expect(documents.load('a').rest).toEqual([book])
     expect(stored('b').items).toEqual([])
-    expect(stored('b').combos[0].members).toEqual([{ expressionId: 'smile', strength: 1 }])
-    expect(JSON.parse(storage.get('expression-rest:b')!).active).toEqual(['smile'])
+    expect(stored('b').combos![0].members).toEqual([{ expressionId: 'smile', strength: 1 }])
+    expect(documents.load('b').rest).toEqual(['smile'])
     expect(store.manualActive).toEqual([book])
     expect(store.restSet).toEqual([book])
     expect(shown()).toEqual([book])
@@ -1356,21 +1330,21 @@ describe('stage item entries', () => {
     const hat = create(itemInput('asset-hat'))!
     store.setAvailableItemAssets(new Set(['asset-hat']))
     store.applySettingsCommand({ type: 'create-combo', combo: { label: 'Hat only', members: [{ expressionId: hat, strength: 1 }] } })
-    const combo = stored('a').combos[0].id as string
+    const combo = stored('a').combos![0].id
     store.activate(combo)
     store.saveDefaults()
     expect(store.restSet).toEqual([combo])
     const unloaded = { version: 1, overrides: [], items: [{ ...itemInput('asset-hat'), id: 'item:b-hat', exposedToLlm: false }], combos: [{ id: 'combo:b', label: 'B', members: [{ expressionId: 'item:b-hat', strength: 1 }], mappings: [], exposedToLlm: false }] }
-    storage.set('expression-catalog:b', JSON.stringify(unloaded))
-    storage.set('expression-rest:b', JSON.stringify({ version: 1, active: ['combo:b', 'smile'] }))
+    storage.write('catalog', 'b', JSON.stringify(unloaded))
+    storage.write('rest', 'b', JSON.stringify({ version: 1, active: ['combo:b', 'smile'] }))
 
     store.removeItemAssets(['asset-hat'])
 
     expect(stored('a').combos).toEqual([])
     expect(store.restSet).toEqual([])
-    expect(JSON.parse(storage.get('expression-rest:a')!).active).toEqual([])
+    expect(documents.load('a').rest).toEqual([])
     expect(stored('b').combos).toEqual([])
-    expect(JSON.parse(storage.get('expression-rest:b')!).active).toEqual(['smile'])
+    expect(documents.load('b').rest).toEqual(['smile'])
   })
 
   it('prunes the loaded model in memory without writing back documents that were already swept', () => {
@@ -1379,14 +1353,27 @@ describe('stage item entries', () => {
     store.setAvailableItemAssets(new Set(['asset-hat']))
     store.activate(hat)
     store.saveDefaults()
-    storage.clear()
+    storage.remove('a')
 
     store.removeItemAssets(['asset-hat'])
 
-    expect([...storage.keys()]).toEqual([])
+    expect(storage.modelIds()).toEqual([])
+    expect(storage.read('rest', 'a')).toBeNull()
     expect(store.restSet).toEqual([])
     expect(shown()).toEqual([])
-    expect(removeItemsByAsset(['asset-hat'])).toEqual(new Map())
+  })
+
+  it('deletes only entries of the command\'s own kind', () => {
+    const { store, create } = setup('a')
+    const hat = create(itemInput('asset-hat'))!
+    store.setAvailableItemAssets(new Set(['asset-hat']))
+    const combo = store.applySettingsCommand({ type: 'create-combo', combo: { label: 'Hat only', members: [{ expressionId: hat, strength: 1 }] } }) as string
+
+    store.applySettingsCommand({ type: 'delete-combo', id: hat })
+    store.applySettingsCommand({ type: 'delete-custom', id: combo })
+
+    expect(stored('a').items!.map(item => item.id)).toEqual([hat])
+    expect(stored('a').combos!.map(entry => entry.id)).toEqual([combo])
   })
 
   it('publishes her model canvas in the panel snapshot only while the scene reports one', () => {

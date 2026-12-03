@@ -4,7 +4,8 @@ import type { StageItemImportRefusal } from '../../../../../stores/stage-item-li
 import type { ExpressionPanelItemCommand, ExpressionPanelSnapshot } from './source'
 
 import { errorMessageFrom } from '@moeru/std'
-import { countModelsPlacingAsset, MAX_MODEL_ITEMS } from '@proj-airi/stage-ui-live2d/stores/expression-catalog-persistence'
+import { useExpressionDocumentReader } from '@proj-airi/stage-shared/expression-documents'
+import { MAX_MODEL_ITEMS } from '@proj-airi/stage-ui-live2d/stores/expression-catalog-persistence'
 import { Alert, Button, Skeleton } from '@proj-airi/ui'
 import { storeToRefs } from 'pinia'
 import { computed, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
@@ -120,8 +121,9 @@ async function importChosen(event: Event) {
 
 // Removal asks first, because it strips the item from every model that places the asset.
 const removing = ref<{ asset: StageItemAsset, models: number } | null>(null)
+const expressionDocuments = useExpressionDocumentReader()
 function askRemove(asset: StageItemAsset) {
-  removing.value = { asset, models: countModelsPlacingAsset(asset.id) }
+  removing.value = { asset, models: expressionDocuments.modelsPlacingAsset(asset.id) }
 }
 async function confirmRemove() {
   const pending = removing.value

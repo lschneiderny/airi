@@ -1,5 +1,8 @@
+import type { ExpressionDocumentStorage } from '@proj-airi/stage-shared/expression-documents'
+
+import { createMemoryExpressionDocumentStorage, setExpressionDocumentStorage } from '@proj-airi/stage-shared/expression-documents'
 import { createPinia, setActivePinia } from 'pinia'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DisplayModelFormat, useDisplayModelsStore } from './display-models'
 
@@ -37,21 +40,14 @@ vi.mock('@proj-airi/stage-ui-tachie/utils/tachie-preview', () => ({ loadTachieMo
 vi.mock('@proj-airi/stage-ui-mmd/utils/mmd-preview', () => ({ loadMMDModelPreview: async () => 'mmd-preview' }))
 
 describe('display models store', () => {
-  // Node has no localStorage; model removal deletes the model's expression documents from it.
-  const local = new Map<string, string>()
+  // Model removal deletes the model's expression documents, which these tests keep in memory.
+  let expressionDocuments: ExpressionDocumentStorage
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
     records.clear()
-    local.clear()
-    vi.stubGlobal('localStorage', {
-      getItem: (key: string) => local.get(key) ?? null,
-      setItem: (key: string, value: string) => local.set(key, value),
-      removeItem: (key: string) => local.delete(key),
-    })
-  })
-  afterEach(() => {
-    vi.unstubAllGlobals()
+    expressionDocuments = createMemoryExpressionDocumentStorage()
+    setExpressionDocumentStorage(expressionDocuments)
   })
 
   it('resolves newly imported display models from memory before IndexedDB', async () => {
@@ -92,15 +88,15 @@ describe('display models store', () => {
 
   it('removes the expression documents of a removed model and keeps those of other models', async () => {
     const store = useDisplayModelsStore()
-    localStorage.setItem('expression-catalog:display-model-local', '{}')
-    localStorage.setItem('expression-rest:display-model-local', '{}')
-    localStorage.setItem('expression-catalog:display-model-other', '{}')
+    expressionDocuments.write('catalog', 'display-model-local', '{}')
+    expressionDocuments.write('rest', 'display-model-local', '{}')
+    expressionDocuments.write('catalog', 'display-model-other', '{}')
 
     await store.removeDisplayModel('display-model-local')
 
-    expect(localStorage.getItem('expression-catalog:display-model-local')).toBeNull()
-    expect(localStorage.getItem('expression-rest:display-model-local')).toBeNull()
-    expect(localStorage.getItem('expression-catalog:display-model-other')).toBe('{}')
+    expect(expressionDocuments.read('catalog', 'display-model-local')).toBeNull()
+    expect(expressionDocuments.read('rest', 'display-model-local')).toBeNull()
+    expect(expressionDocuments.modelIds()).toEqual(['display-model-other'])
   })
 
   it('loads stored models once when several callers initialize at the same time', async () => {

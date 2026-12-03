@@ -7,6 +7,7 @@ import type { ModelSettingsRuntimeSnapshot } from './runtime'
 import en from '@proj-airi/i18n/locales/en'
 
 import { errorMessageFrom } from '@moeru/std'
+import { useExpressionDocuments } from '@proj-airi/stage-shared/expression-documents'
 import { createPinia } from 'pinia'
 import { createSyncedPiniaPlugin } from 'pinia-plugin-synced'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -1096,7 +1097,7 @@ describe('live2D model settings', () => {
       import('./live2d.vue'),
       import('../../../../stores/settings/stage-model'),
     ])
-    localStorage.setItem('expression-catalog:test-model', JSON.stringify({
+    const withHat = JSON.stringify({
       version: 1,
       overrides: [],
       items: [{
@@ -1110,7 +1111,8 @@ describe('live2D model settings', () => {
         hides: [],
         link: 'none',
       }],
-    }))
+    })
+    localStorage.setItem('expression-catalog:test-model', withHat)
     const pinia = createPinia()
     const live2dSettings = useSettingsLive2d(pinia)
     live2dSettings.live2dMotionDriver = 'universal'
@@ -1132,10 +1134,14 @@ describe('live2D model settings', () => {
 
     // ROOT CAUSE:
     //
-    // The hint was a computed of localStorage, which Vue does not track, so it kept showing after the stage window
-    // pruned the last item of a removed asset, until the system was toggled or the model changed.
-    localStorage.setItem('expression-catalog:test-model', JSON.stringify({ version: 1, overrides: [], items: [] }))
-    window.dispatchEvent(new StorageEvent('storage', { key: 'expression-catalog:test-model' }))
+    // The hint was a computed of localStorage, which Vue does not track, so it kept showing after the stage pruned the
+    // last item of a removed asset. A stage in this window writes through the same documents; another window's write
+    // arrives as a storage event.
+    useExpressionDocuments().removeItemAssets(['asset-hat'])
     await expect.element(note).not.toBeInTheDocument()
+
+    localStorage.setItem('expression-catalog:test-model', withHat)
+    window.dispatchEvent(new StorageEvent('storage', { key: 'expression-catalog:test-model' }))
+    await expect.element(note).toBeVisible()
   })
 })
