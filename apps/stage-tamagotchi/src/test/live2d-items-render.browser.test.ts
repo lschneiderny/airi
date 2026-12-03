@@ -624,14 +624,19 @@ describe('live2D stage items render', () => {
     expect(restored).not.toBe(moved)
     expect(segments()).toBe(restored)
 
-    // Placing an item again refreshes the layer, which rebuilds them.
+    // A fresh copy of an unchanged document changes nothing to draw, so the segments stay.
     layer.setItems([veil, { ...dot, document: { ...dot.document, placement: { ...dot.document.placement } } }])
+    expect(segments()).toBe(restored)
+
+    // Moving an item places it again and refreshes the layer, which rebuilds them.
+    const movedDot = { ...dot, document: { ...dot.document, placement: { ...dot.document.placement, x: dot.document.placement.x + 1 } } }
+    layer.setItems([veil, movedDot])
     const refreshed = segments()
     expect(refreshed).not.toBe(restored)
     expect(segments()).toBe(refreshed)
 
     // Hiding an item between frames drops its insert from the next frame's segments.
-    layer.setItems([dot])
+    layer.setItems([movedDot])
     const hidden = segments()
     expect(hidden).not.toBe(refreshed)
     expect(hidden.filter(segment => segment.kind === 'insert')).toHaveLength(1)

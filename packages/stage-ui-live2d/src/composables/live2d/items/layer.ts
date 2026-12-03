@@ -5,6 +5,7 @@ import type { Live2DModel } from 'pixi-live2d-display/cubism4'
 
 import type { Live2DItemDrawSegment, Live2DItemInsertions } from '../../../types/live2d-item-insertions'
 import type { StageItemFormat } from '../../../utils/stage-item-validator'
+import type { Live2DItemFields } from './changes'
 import type { Live2DItemInsertion } from './insertion'
 import type { Live2DCanvasScale, Live2DItemPinResolution } from './pin'
 import type { Live2DItemPose } from './pose'
@@ -14,10 +15,9 @@ import { BaseTexture, Texture } from '@pixi/core'
 import { Container } from '@pixi/display'
 import { Matrix, Point } from '@pixi/math'
 import { Sprite } from '@pixi/sprite'
-import { MAX_SHOWN_LIVE2D_ITEMS } from '@proj-airi/stage-shared/expression-performance'
-import { isEqual } from 'es-toolkit'
 import { Cubism4InternalModel } from 'pixi-live2d-display/cubism4'
 
+import { planLive2DItemChanges } from './changes'
 import { gifFrameAt } from './gif-clock'
 import { Live2DGifTexture } from './gif-texture'
 import { resolveInsertionSegments } from './insertion'
@@ -46,14 +46,10 @@ interface ImageBox {
 /** Longest side of the copy on which an image item's opaque box is measured. */
 const opaqueScanSize = 256
 
-interface ItemRecord {
-  url: string
-  format: StageItemFormat
-  /** Read at touch time; a kind change needs no reload. */
+/** The planner reads its `Live2DItemFields` as they were last loaded or placed. */
+interface ItemRecord extends Live2DItemFields {
+  /** Read at touch time; a kind change needs no reload and no refresh. */
   kind: ItemExpressionDocument['kind']
-  link: ItemExpressionDocument['link']
-  placement: StageItemPlacement
-  hides: readonly string[]
   /** Set once an image or GIF loaded; the sprite is a child of the layer's root. */
   sprite?: Sprite
   gif?: Live2DGifTexture
@@ -163,43 +159,37 @@ export class Live2DItemLayer {
   }
 
   /**
-   * Shows exactly these items. An item whose file URL or parameter link changed
-   * loads again; one whose placement or hide list changed in value is placed
-   * again, re-attaching its pin. Live2D items beyond `MAX_SHOWN_LIVE2D_ITEMS`, in list
-   * order, never load: the expression store refuses them before they get here.
+   * Shows exactly these items, as `planLive2DItemChanges` plans: an item whose file URL or parameter link changed
+   * loads again, and one whose placement or hide list changed in value is placed again, re-attaching its pin. A call
+   * that changes nothing to load, remove, or place leaves the draw segments as they are.
    */
   setItems(items: readonly Live2DStageItem[]) {
-    const wanted = new Map<string, Live2DStageItem>()
-    let live2dItems = 0
+    const changes = planLive2DItemChanges(this.records, items.map(item => ({
+      id: item.document.id,
+      url: item.url,
+      format: item.format,
+      link: item.document.link,
+      placement: item.document.placement,
+      hides: item.document.hides,
+      item,
+    })))
+    for (const id of changes.overCap)
+      console.warn('[live2d-items] Not loading a Live2D item past the limit:', id)
+    for (const id of changes.remove)
+      this.remove(id)
     for (const item of items) {
-      if (item.format === 'live2d-zip' && ++live2dItems > MAX_SHOWN_LIVE2D_ITEMS) {
-        console.warn('[live2d-items] Not loading a Live2D item past the limit:', item.document.id)
-        continue
-      }
-      wanted.set(item.document.id, item)
-    }
-
-    for (const [id, record] of this.records) {
-      const next = wanted.get(id)
-      if (!next || next.url !== record.url || (record.format === 'live2d-zip' && next.document.link !== record.link))
-        this.remove(id)
-    }
-    for (const [id, item] of wanted) {
-      const record = this.records.get(id)
-      if (!record) {
-        this.load(id, item)
-      }
-      else {
+      const record = this.records.get(item.document.id)
+      if (record)
         record.kind = item.document.kind
-        // By value: windows that read items from the runtime snapshot get fresh copies of unchanged documents on every
-        // snapshot, and placing again drops a held pose and blanks the hit tests for a frame.
-        if (!isEqual(record.placement, item.document.placement) || !isEqual(record.hides, item.document.hides)) {
-          record.hides = item.document.hides
-          this.place(record, item.document.placement)
-        }
-      }
     }
-    this.refresh()
+    for (const { shown, wanted } of changes.place) {
+      shown.hides = wanted.hides
+      this.place(shown, wanted.placement)
+    }
+    for (const { id, item } of changes.load)
+      this.load(id, item)
+    if (changes.remove.length > 0 || changes.load.length > 0 || changes.place.length > 0)
+      this.refresh()
   }
 
   /**
