@@ -18,7 +18,7 @@ import { POP_CONSTANTS } from './kinematics'
 import { popEvents, upperBodyPopBones } from './pops'
 import { fixed, markers, ReportUsageError } from './report'
 
-const REST_VERSION = 5
+const REST_VERSION = 6
 
 const C = {
   share: 0.9,
