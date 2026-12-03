@@ -24,6 +24,7 @@ import { storeToRefs } from 'pinia'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, toRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
+import ChatMagnetFrame from '../components/chat-magnet-frame.vue'
 import FullscreenBackdrop from '../components/fullscreen/fullscreen-backdrop.vue'
 import FullscreenOverlay from '../components/fullscreen/fullscreen-overlay.vue'
 import ControlsIslandRoot from '../components/stage-islands/controls-island/controls-island-root.vue'
@@ -35,6 +36,7 @@ import { defaultFullscreenSurface, electronFullscreenExit, electronFullscreenSet
 import { fullscreenHostPages, fullscreenSurfaceOf } from '../components/fullscreen/surfaces'
 import { createMainStageModelSettingsSnapshot } from '../composables/main-stage-model-settings-snapshot'
 import { useModelSettingsRuntimeOwner } from '../composables/model-settings-runtime-owner'
+import { useChatMagnet } from '../composables/use-chat-magnet'
 import { useFullscreenHost } from '../composables/use-fullscreen-host'
 import { provideFullscreenLayout } from '../composables/use-fullscreen-layout'
 import { useScreenAmbientLight } from '../composables/use-screen-ambient-light'
@@ -164,6 +166,7 @@ const isAroundWindowBorderFor250Ms = computed(() => canUseCursor.value && deboun
 // Keep the controls visible until capabilities arrive, as on the original classic page.
 // The edge band keeps the Island visible during resizing.
 const clickThroughAvailable = computed(() => hostCapabilities.status('clickThroughForward')?.kind === 'live')
+const chatMagnet = useChatMagnet()
 
 // The update launcher keeps a new bundle only when it reports healthy, and rolls it back otherwise. This page reports
 // when the stage stops loading, with the model or with the error surface. A page stuck on loading never reports.
@@ -597,6 +600,11 @@ useModelSettingsRuntimeOwner({
           @select-avatar-model="openSettings({ route: '/settings/models' })"
         />
         <HoloCoupon />
+        <!--
+          The line of the chat magnet runs over the character and under the Controls Island. It has no opaque marker: the
+          marker covers the whole box of an element, and this box is the whole window.
+        -->
+        <ChatMagnetFrame v-if="!fullscreenActive" :magnet="chatMagnet" />
         <div v-show="!fullscreenActive">
           <ControlsIslandRoot :frozen="controlsIslandInteractionActive">
             <ControlsIsland
@@ -666,7 +674,7 @@ useModelSettingsRuntimeOwner({
     </div>
   </Transition>
   <WindowResizeBorder
-    :shown="(isAroundWindowBorder || isAroundWindowBorderFor250Ms) && !isLoading && !fullscreenActive"
+    :shown="(isAroundWindowBorder || isAroundWindowBorderFor250Ms) && !isLoading && !fullscreenActive && !chatMagnet.busy.value"
     :class="['rounded-2xl']"
   />
   <!--

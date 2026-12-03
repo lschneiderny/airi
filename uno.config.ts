@@ -174,6 +174,7 @@ export function sharedUnoConfig(options: SharedUnoConfigOptions = {}) {
         scale: 1.2,
         collectionsNodeResolvePath: options.iconCollectionsPath,
         collections: {
+          ...createExternalPackageIconLoader('@proj-airi/airi-icons'),
           ...createExternalPackageIconLoader('@proj-airi/lobe-icons'),
           ...createExternalPackageIconLoader('@proj-airi/iconify-meteocons'),
         },

@@ -69,7 +69,9 @@ const mocks = await vi.hoisted(async () => {
   }
 
   const handlers = new Map<unknown, (payload?: unknown) => unknown>()
-  return { FakeBrowserWindow, handlers, workArea: { x: 0, y: 25, width: 1440, height: 801 } }
+  /** Glides that have started and not finished. A test ends them with `finishGlides`. */
+  const glides = new Set<() => void>()
+  return { FakeBrowserWindow, handlers, glides, workArea: { x: 0, y: 25, width: 1440, height: 801 } }
 })
 
 vi.mock('electron', () => ({
@@ -81,6 +83,18 @@ vi.mock('electron', () => ({
   },
 }))
 vi.mock('std-env', () => ({ isMacOS: false }))
+vi.mock('animejs', () => ({
+  animate: (target: Record<string, number>, options: Record<string, unknown> & { onComplete?: () => void }) => {
+    const finish = () => {
+      mocks.glides.delete(finish)
+      target.x = options.x as number
+      target.y = options.y as number
+      options.onComplete?.()
+    }
+    mocks.glides.add(finish)
+    return { pause: () => mocks.glides.delete(finish) }
+  },
+}))
 vi.mock('../../../../resources/icon.png?asset', () => ({ default: 'icon.png' }))
 vi.mock('@moeru/eventa', async importOriginal => ({
   ...await importOriginal<object>(),
@@ -108,7 +122,8 @@ vi.mock('../../services/electron/coordinates', async importOriginal => ({
   requestKeepAbove: vi.fn(),
 }))
 
-const chatSize = { width: 380, height: 560 }
+/** A saved chat size at the minimum width, so the chat opens at this size. */
+const chatSize = { width: 440, height: 560 }
 const characterSize = { width: 156, height: 558 }
 
 /** An anchor that a test moves by hand, as the stage publishes a new home. */
@@ -134,10 +149,19 @@ function createManualAnchor(initial: Rectangle | null) {
   }
 }
 
+/** Ends every glide that has started, as if its animation had run to the end. */
+function finishGlides() {
+  for (const finish of [...mocks.glides])
+    finish()
+}
+
 /** A character home rectangle standing on the work-area floor, left edge at `x`. */
 function homeAt(x: number): Rectangle {
   return { x, y: mocks.workArea.y + mocks.workArea.height - 8 - characterSize.height, ...characterSize }
 }
+
+/** Chats that a test set up, closed after it so no debounced follow outlives the test. */
+const opened: { close: () => void }[] = []
 
 function setup(anchor: () => ChatAnchor | undefined) {
   const onWindowChange = vi.fn()
@@ -149,10 +173,13 @@ function setup(anchor: () => ChatAnchor | undefined) {
     getPinned: () => true,
     getBounds: () => chatSize,
     saveBounds: () => {},
+    savePlacement: () => {},
     setupChatInvokes: async () => {},
     onFoldedChange: () => {},
+    onMagnetChange: () => {},
     onWindowChange,
   })
+  opened.push(floating)
   return { floating, onWindowChange }
 }
 
@@ -161,6 +188,12 @@ describe('floating chat attached to an anchor', () => {
     mocks.handlers.clear()
     vi.mocked(requestKeepAbove).mockClear()
     Object.assign(getCurrentHostCapabilities(), capabilitiesForHost('windows'))
+  })
+
+  afterEach(() => {
+    for (const floating of opened.splice(0))
+      floating.close()
+    mocks.glides.clear()
   })
 
   it.each(['attached', 'free'] as const)('routes %s chat pinning through the compositor while keeping the default Electron level', async (placement) => {
@@ -174,8 +207,10 @@ describe('floating chat attached to an anchor', () => {
       getPinned: () => true,
       getBounds: () => chatSize,
       saveBounds: () => {},
+      savePlacement: () => {},
       setupChatInvokes: async () => {},
       onFoldedChange: () => {},
+      onMagnetChange: () => {},
       onWindowChange: () => {},
     })
     await floating.open()
@@ -212,7 +247,7 @@ describe('floating chat attached to an anchor', () => {
 
     Object.assign(getCurrentHostCapabilities(), capabilitiesForHost('windows'))
     main.emit('move')
-    expect(setBounds).toHaveBeenCalledWith({ x: 420, y: 258, ...chatSize })
+    expect(setBounds).toHaveBeenCalledWith({ x: 800 - chatSize.width, y: 258, ...chatSize })
     setBounds.mockClear()
     Object.assign(getCurrentHostCapabilities(), capabilitiesForHost('linux-wayland'))
     main.emit('resize')
@@ -283,21 +318,18 @@ describe('floating chat attached to an anchor', () => {
 
     await floating.toggle()
 
-    expect(seen.at(-1)).toMatchObject({ folded: false, relocating: false, window: { shown: true } })
+    expect(seen.at(-1)).toMatchObject({ folded: false, window: { shown: true } })
   })
 
-  it('moves a shown chat to the other side once its content has folded away', async () => {
+  it('glides a shown chat to the other side when the home leaves no room on its side', async () => {
     const manual = createManualAnchor(homeAt(500))
     const { floating } = setup(() => manual.anchor)
     await floating.open()
 
     manual.moveTo(homeAt(100))
-    expect(floating.attentionSnapshot().relocating).toBe(true)
-    mocks.handlers.get(electronChatFloatingContentHidden)!()
+    finishGlides()
 
-    const chat = floating.getOpenWindow()!.getBounds()
-    expect(floating.attentionSnapshot().relocating).toBe(false)
-    expect(chat.x).toBe(100 + characterSize.width)
+    expect(floating.getOpenWindow()!.getBounds().x).toBe(100 + characterSize.width)
   })
 
   it('returns to the left side only with the return margin to spare', async () => {
@@ -307,15 +339,15 @@ describe('floating chat attached to an anchor', () => {
     const sideOf = () => (floating.getOpenWindow()!.getBounds().x < chatSize.width ? 'left' : 'right')
 
     manual.moveTo(homeAt(chatSize.width - 40))
-    mocks.handlers.get(electronChatFloatingContentHidden)!()
+    finishGlides()
     expect(sideOf()).toBe('right')
 
     manual.moveTo(homeAt(chatSize.width + 10))
-    expect(floating.attentionSnapshot().relocating).toBe(false)
+    finishGlides()
     expect(sideOf()).toBe('right')
 
     manual.moveTo(homeAt(chatSize.width + 30))
-    mocks.handlers.get(electronChatFloatingContentHidden)!()
+    finishGlides()
     expect(sideOf()).toBe('left')
   })
 
@@ -332,7 +364,7 @@ describe('floating chat attached to an anchor', () => {
     expect(floating.getOpenWindow()!.getBounds().x).toBe(800 - chatSize.width)
   })
 
-  it('switches anchors on a new placement and stops listening to the old one', async () => {
+  it('reads the anchor again when the chat links again, and stops listening to the old one', async () => {
     const first = createManualAnchor(homeAt(800))
     const second = createManualAnchor(homeAt(1000))
     let current = first.anchor
@@ -341,7 +373,9 @@ describe('floating chat attached to an anchor', () => {
     expect(first.listenerCount()).toBe(1)
 
     current = second.anchor
-    floating.applyPlacement()
+    // The main window covering its display and leaving it links the chat again.
+    floating.setCovered(true)
+    floating.setCovered(false)
 
     expect(first.listenerCount()).toBe(0)
     expect(second.listenerCount()).toBe(1)

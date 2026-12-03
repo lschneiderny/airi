@@ -22,6 +22,7 @@ import {
   electronCenterMainWindow,
   electronChatAttentionTargetChanged,
   electronChatButtonStateChanged,
+  electronChatMagnetChanged,
   electronControlsMenuOpen,
   electronGetChatAttentionTarget,
   electronGetChatButtonState,
@@ -108,6 +109,8 @@ export async function setupMainWindowElectronInvokes(params: {
   defineInvokeHandler(context, electronGetChatAttentionTarget, () => params.chatWindow.getAttentionTarget())
   const stopChatAttentionTarget = params.chatWindow.onAttentionTargetChange(target => context.emit(electronChatAttentionTargetChanged, target))
   onWindowClosed(params.window, stopChatAttentionTarget)
+  const stopChatMagnet = params.chatWindow.onMagnetChange(state => context.emit(electronChatMagnetChanged, state))
+  onWindowClosed(params.window, stopChatMagnet)
   defineInvokeHandler(context, noticeWindowEventa.openWindow, payload => params.noticeWindow.open(payload))
   defineInvokeHandler(context, electronControlsMenuOpen, request => params.controlsMenu.open(request))
 }

@@ -24,6 +24,14 @@ interface ChatHistoryScrollOptions<TMessage> {
   hiddenBefore?: Readonly<Ref<number>>
 }
 
+/** Sub-pixel layout changes, font swaps, and late content growth move the tail by up to this many pixels. */
+const TAIL_TOLERANCE = 24
+
+/** Whether a chat history is at its newest message. */
+export function isChatHistoryAtTail(container: HTMLElement) {
+  return container.scrollTop + container.clientHeight >= container.scrollHeight - TAIL_TOLERANCE
+}
+
 /**
  * Keeps chat history scrolling aligned with the reader's current intent.
  *
@@ -55,11 +63,6 @@ export function useChatHistoryScroll<TMessage>({
 
   const selectionDocument = computed(() => container.value?.ownerDocument)
 
-  const isNearTail = (currentContainer: HTMLElement) => {
-    // NOTICE: This tolerance absorbs sub-pixel layout changes, font swaps, and late content growth.
-    return currentContainer.scrollTop + currentContainer.clientHeight >= currentContainer.scrollHeight - 24
-  }
-
   const findMessageItem = (target: EventTarget | Node | null) => {
     if (!(target instanceof Node))
       return null
@@ -83,7 +86,7 @@ export function useChatHistoryScroll<TMessage>({
     if (!currentContainer)
       return
 
-    isFollowingTail = isNearTail(currentContainer)
+    isFollowingTail = isChatHistoryAtTail(currentContainer)
     if (isFollowingTail) {
       isFollowingConversation = true
       hasUserScrollIntent = false
@@ -130,7 +133,7 @@ export function useChatHistoryScroll<TMessage>({
         didRequestInitialScroll = false
         hasUserScrollIntent = false
         isFollowingConversation = true
-        isFollowingTail = currentContainer ? isNearTail(currentContainer) : true
+        isFollowingTail = currentContainer ? isChatHistoryAtTail(currentContainer) : true
         isPointerOrFocusOnOlderMessage = false
         isSelectionInOlderMessage = false
       }

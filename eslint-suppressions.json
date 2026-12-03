@@ -11,7 +11,7 @@
   },
   "apps/stage-tamagotchi/src/main/services/airi/computer-use/requests.ts": {
     "airi/no-dynamic-i18n-key": {
-      "count": 3
+      "count": 5
     }
   },
   "apps/stage-tamagotchi/src/main/services/airi/io-trace-recording/register.ts": {
@@ -57,6 +57,11 @@
   "apps/stage-tamagotchi/src/main/windows/stage/leave-mmd-notice.ts": {
     "airi/no-dynamic-i18n-key": {
       "count": 5
+    }
+  },
+  "apps/stage-tamagotchi/src/renderer/components/InteractiveArea.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
     }
   },
   "apps/stage-tamagotchi/src/renderer/components/chat-tool-renderers/computer-use-read-image-tool-call-widget.vue": {
@@ -116,7 +121,7 @@
   },
   "apps/stage-tamagotchi/src/renderer/components/context-inspector.vue": {
     "airi/no-dynamic-i18n-key": {
-      "count": 1
+      "count": 3
     }
   },
   "apps/stage-tamagotchi/src/renderer/components/devtools/live2d-ambient-light/diagnostics-colors.vue": {

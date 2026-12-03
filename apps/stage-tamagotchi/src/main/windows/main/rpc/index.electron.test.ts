@@ -77,6 +77,7 @@ async function setup(window: BrowserWindow) {
       onButtonStateChange: vi.fn(() => vi.fn()),
       getAttentionTarget: vi.fn(),
       onAttentionTargetChange: vi.fn(() => vi.fn()),
+      onMagnetChange: vi.fn(() => vi.fn()),
       attachFullscreen: vi.fn(() => vi.fn()),
       setMainWindowCovered: vi.fn(),
       leaveFullscreenMode: vi.fn(),

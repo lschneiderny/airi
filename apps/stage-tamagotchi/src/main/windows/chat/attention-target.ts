@@ -14,8 +14,6 @@ export type ChatWindowSnapshot
     window: { shown: boolean, bounds: ChatBounds } | undefined
     /** The chat button state. A folded chat is hidden or about to hide. */
     folded: boolean
-    /** The chat content is hidden while it moves to the other side of the main window. */
-    relocating: boolean
   }
   | {
     mode: 'legacy'
@@ -34,7 +32,7 @@ export function chatAttentionTargetOf(snapshot: ChatWindowSnapshot): ChatAttenti
   if (!window || !window.shown)
     return hidden
 
-  if (snapshot.mode === 'floating' && (snapshot.folded || snapshot.relocating))
+  if (snapshot.mode === 'floating' && snapshot.folded)
     return hidden
   if (snapshot.mode === 'legacy' && snapshot.window?.minimized)
     return hidden

@@ -97,6 +97,7 @@ These paths were removed. Upstream changes to them are dropped on sync.
 | integrations/satori-bot | Retired 2026-11-16 | The Satori bot |
 | plugins/airi-plugin-bilibili-laplace | Retired 2026-11-16 | The Bilibili LAPLACE plugin |
 | packages/stage-ui/src/components/modules/X.vue | Retired 2026-11-16 | The stage-ui X module (with packages/stage-ui/src/stores/modules/twitter.ts) |
+| integrations/photon-bot | Retired 2026-12-02 | The iMessage bot (with the stage-ui `messaging-photon` module, its store, and its settings page) |
 
 The Retired table is the path list the upstream sync uses to resolve delete-versus-modify conflicts: a retired path stays deleted. The other paths that stay deleted at a sync are in the [upstream policy ledger](./docs/ai/context/upstream-policy.md). The port-back conditions for Kirie and Pocket are in [`docs/ai/context/upstream-watch.md`](./docs/ai/context/upstream-watch.md).
 

@@ -5,7 +5,6 @@ import type { ChatAttentionTarget, ChatFloatingPlacement, ChatWindowMode } from 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
-  electronChatFloatingContentHidden,
   electronChatFloatingMoveTo,
   electronChatWindowDraftSettled,
   electronChatWindowSetPreferences,
@@ -178,7 +177,7 @@ const hidden: ChatAttentionTarget = { visible: false, bounds: null }
  * `placement`. `targets` records every target the main window would receive.
  */
 function setup(mode: ChatWindowMode, placement: ChatFloatingPlacement) {
-  mocks.config = { mode, placement, danmaku: false, pinned: true, floating: { width: 380, height: 560, x: 1200, y: 200 } }
+  mocks.config = { mode, placement, danmaku: false, pinned: true, floating: { width: 440, height: 560, x: 1200, y: 200 } }
   const main = new mocks.FakeBrowserWindow()
   main.bounds = { x: 700, y: 300, width: 450, height: 600 }
   const manager = setupChatWindowManager({
@@ -265,25 +264,7 @@ describe('chat attention target', () => {
 
     await handlerOf(chat, electronChatFloatingMoveTo)({ x: 300, y: 120 })
 
-    expect(targets).toEqual([{ visible: true, bounds: { x: 300, y: 120, width: 380, height: 560 } }])
-  })
-
-  it('hides an attached chat while it moves to the other side of the main window', async () => {
-    const { main, manager, targets } = setup('floating', 'attached')
-    await manager.open()
-    const [chat] = chatWindows()
-    const leftSide = chat.getBounds()
-    targets.length = 0
-
-    // The left side of the work area is too narrow for the chat now.
-    main.setBounds({ ...main.bounds, x: 100 })
-
-    expect(targets).toEqual([hidden])
-
-    await handlerOf(chat, electronChatFloatingContentHidden)()
-
-    expect(chat.getBounds().x).toBeGreaterThan(leftSide.x)
-    expect(targets).toEqual([hidden, { visible: true, bounds: chat.getBounds() }])
+    expect(targets).toEqual([{ visible: true, bounds: { x: 300, y: 120, width: 440, height: 560 } }])
   })
 
   it('points at a shown legacy chat window and not at a minimized one', async () => {

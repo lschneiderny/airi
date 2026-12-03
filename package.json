@@ -72,6 +72,7 @@
     "@iconify/utils": "catalog:",
     "@moeru/eslint-config": "catalog:",
     "@moeru/std": "catalog:",
+    "@proj-airi/airi-icons": "workspace:*",
     "@proj-airi/unocss-preset-chromatic": "catalog:",
     "@types/node": "catalog:",
     "@unocss/eslint-config": "catalog:",
@@ -112,6 +113,7 @@
     "vite-plugin-inspect": "catalog:",
     "vitest": "catalog:vitest",
     "vitest-browser-vue": "catalog:",
+    "vue": "catalog:",
     "yaml": "catalog:"
   },
   "workspaces": [

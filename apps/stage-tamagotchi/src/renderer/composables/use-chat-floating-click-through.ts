@@ -3,18 +3,9 @@ import type { MaybeRefOrGetter } from 'vue'
 import { electron } from '@proj-airi/electron-eventa'
 import { useElectronEventaInvoke, useElectronMouse, useElectronRelativeMouse } from '@proj-airi/electron-vueuse'
 import { useHostCapabilitiesStore } from '@proj-airi/stage-shared/stores/host-capabilities'
+import { paintsBackground } from '@proj-airi/stage-ui/components'
 import { useEventListener, useMutationObserver } from '@vueuse/core'
-import { parse } from 'culori'
 import { computed, nextTick, shallowRef, toValue, watch } from 'vue'
-
-function paintsBackground(style: CSSStyleDeclaration) {
-  if (style.backgroundImage !== 'none')
-    return true
-
-  // culori leaves `alpha` out of opaque colors.
-  const color = parse(style.backgroundColor)
-  return !!color && (color.alpha ?? 1) > 0
-}
 
 /**
  * Whether the page paints anything the user can see at this element.

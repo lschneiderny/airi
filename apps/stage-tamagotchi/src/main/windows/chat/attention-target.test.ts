@@ -8,7 +8,7 @@ import { chatAttentionTargetOf, createChatAttentionTargetFeed } from './attentio
 const bounds = { x: 120, y: 340, width: 380, height: 560 }
 
 function floating(overrides: Partial<Extract<ChatWindowSnapshot, { mode: 'floating' }>> = {}): ChatWindowSnapshot {
-  return { mode: 'floating', window: { shown: true, bounds }, folded: false, relocating: false, ...overrides }
+  return { mode: 'floating', window: { shown: true, bounds }, folded: false, ...overrides }
 }
 
 function legacy(window: Partial<{ shown: boolean, minimized: boolean }> = {}): ChatWindowSnapshot {
@@ -22,10 +22,6 @@ describe('chatAttentionTargetOf', () => {
 
   it('hides a folded floating chat', () => {
     expect(chatAttentionTargetOf(floating({ folded: true }))).toEqual({ visible: false, bounds: null })
-  })
-
-  it('hides a floating chat while it moves to the other side of the main window', () => {
-    expect(chatAttentionTargetOf(floating({ relocating: true }))).toEqual({ visible: false, bounds: null })
   })
 
   it('hides a floating chat whose window is hidden or closed', () => {

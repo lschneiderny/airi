@@ -265,6 +265,7 @@ export function streamResponses(input: {
           projected.unshift({ type: 'message', role: 'system', content: next.systemPrompt })
         return projected
       }
+      const resolvedToolChoice = !next || requestOptions.tools?.length ? toolChoice(callerToolChoice(steps)) : undefined
       if (input.options?.prepareConversation || next) {
         const contextWindowTokens = next ? next.contextWindowTokens : input.options?.contextWindowTokens
         const modelMaxOutputTokens = next ? next.modelMaxOutputTokens : input.options?.modelMaxOutputTokens
@@ -276,6 +277,8 @@ export function streamResponses(input: {
         })
         const projectedRequest = (source: Conversation) => ({
           input: project(source),
+          reasoning: requestOptions.reasoning,
+          tool_choice: resolvedToolChoice,
           tools: requestOptions.tools?.map(tool => tool.type === 'function'
             ? { type: 'function' as const, description: tool.function.description ?? null, name: tool.function.name, parameters: tool.function.parameters, strict: tool.function.strict ?? true }
             : tool),
@@ -302,7 +305,7 @@ export function streamResponses(input: {
       scopes.push(input.scope)
       generation.prepareStep({ input: sdkInput, model: next?.model })
 
-      return { input: current, model: next?.model ?? input.config.model, toolChoice: !next || requestOptions.tools?.length ? toolChoice(callerToolChoice(steps)) : undefined }
+      return { input: current, model: next?.model ?? input.config.model, toolChoice: resolvedToolChoice }
     },
     input: items,
     store: false,

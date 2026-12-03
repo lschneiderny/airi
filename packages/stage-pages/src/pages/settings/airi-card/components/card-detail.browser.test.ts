@@ -60,6 +60,19 @@ describe('card detail', () => {
     return { screen, cardId }
   }
 
+  it('offers the model editor only for the active character', async () => {
+    const { screen, cardId } = await renderDetail()
+    const cards = useAiriCardStore(pinia)
+    expect(cards.activeCardId).not.toBe(cardId)
+    // The editor shows the model of the active character. Another character must not open it and change the chat.
+    expect(screen.getByRole('button', { name: 'Edit model' }).elements()).toHaveLength(0)
+
+    await cards.activateCard(cardId)
+    await screen.getByRole('button', { name: 'Edit model' }).click()
+
+    expect(screen.emitted('model')).toEqual([[cardId]])
+  })
+
   it('backs up only the card own persisted memories and its character state from a fresh store', async () => {
     const global = {
       plugins: [pinia, createI18n({ legacy: false, locale: 'en', messages: { en } })],

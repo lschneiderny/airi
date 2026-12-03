@@ -1,10 +1,10 @@
 import type {} from 'pinia-plugin-synced'
 
 import type { ChatHistoryItem } from '../../types/chat'
-import type { ChatSessionFolder, ChatSessionMeta, ChatSessionRecord, ChatSessionsExport, ChatSessionsIndex, ChatSessionTask, StoredUnpromptedDecline, StoredVoiceInterruption } from '../../types/chat-session'
+import type { ChatSessionMeta, ChatSessionRecord, ChatSessionsExport, ChatSessionsIndex, ChatSessionTask, StoredUnpromptedDecline, StoredVoiceInterruption } from '../../types/chat-session'
 
 import { errorMessageFrom } from '@moeru/std'
-import { cloneDeep, omit } from 'es-toolkit'
+import { cloneDeep } from 'es-toolkit'
 import { nanoid } from 'nanoid'
 import { defineStore, getActivePinia, storeToRefs } from 'pinia'
 import { computed, ref, toRaw, watch } from 'vue'
@@ -15,6 +15,7 @@ import { captureAnalyticsEvent } from '../../libs/product-signals'
 import { useAiriCardStore } from '../modules/airi-card'
 import { characterMembersOfMeta } from './session-members'
 import { mergeLoadedSessionMessages } from './session-message-merge'
+import { summarizeSessionMessages } from './session-summary'
 
 /** Identifies one message that must be removed from a session. */
 export interface DeleteChatMessagePayload {
@@ -151,6 +152,43 @@ export const useChatSessionStore = defineStore('chat-session', () => {
         }
       }
     }
+    void backfillSessionSummaries(index.value)
+  }
+
+  /**
+   * Writes the summary of each session that has none, from its stored record.
+   *
+   * Sessions saved before the summary existed have none, and the conversation list shows only their time. The fill
+   * keeps `updatedAt`, so the order of the list and the sync do not change. A session without a stored record keeps
+   * no summary until its messages save.
+   */
+  async function backfillSessionSummaries(target: ChatSessionsIndex | null) {
+    if (!target)
+      return
+    const missing = Object.values(target.characters)
+      .flatMap(character => Object.values(character.sessions))
+      .filter(meta => meta.summary === undefined)
+    if (missing.length === 0)
+      return
+
+    await enqueuePersist(async () => {
+      let changed = false
+      for (const meta of missing) {
+        const stored = await chatSessionsRepo.getSession(meta.sessionId)
+        if (!stored)
+          continue
+        const summary = summarizeSessionMessages(stored.messages)
+        const filled = { ...cloneDeep(toRaw(meta)), summary }
+        target.characters[meta.characterId].sessions[meta.sessionId] = filled
+        const current = sessionMetas.value[meta.sessionId]
+        if (index.value === target && current && current.summary === undefined)
+          sessionMetas.value[meta.sessionId] = { ...current, summary }
+        await chatSessionsRepo.saveSession(meta.sessionId, { meta: filled, messages: stored.messages })
+        changed = true
+      }
+      if (changed)
+        await chatSessionsRepo.saveIndex(cloneDeep(target))
+    })
   }
 
   function getCharacterIndex(characterId: string) {
@@ -160,11 +198,12 @@ export const useChatSessionStore = defineStore('chat-session', () => {
   }
 
   async function persistIndex() {
-    // The snapshot happens when the save runs, like in the other saves of the queue. A snapshot from the call can be
-    // older than a save that queued before it, and it would overwrite that save.
+    // An account change replaces the index while the save waits in the queue, so the save keeps the index of the call.
+    // The copy happens when the save runs. Thus it also has the changes of the saves that queued before it.
+    const target = index.value
     await enqueuePersist(async () => {
-      if (index.value)
-        await chatSessionsRepo.saveIndex(cloneDeep(index.value))
+      if (target)
+        await chatSessionsRepo.saveIndex(cloneDeep(target))
     })
   }
 
@@ -177,8 +216,10 @@ export const useChatSessionStore = defineStore('chat-session', () => {
       const messages = snapshotMessages(ensureSessionMessageIds(sessionId))
       const now = Date.now()
       // Nested meta fields, such as the bindings, are reactive proxies. IndexedDB cannot clone them, so the record stores a plain copy.
+      // The summary changes with the messages, so each save of the messages writes it.
       const updatedMeta = {
         ...cloneDeep(meta),
+        summary: summarizeSessionMessages(messages),
         updatedAt: now,
       }
 
@@ -209,19 +250,23 @@ export const useChatSessionStore = defineStore('chat-session', () => {
   /**
    * Persists the metadata of several sessions without loading their messages. Each record saves, then the index saves
    * once, so a batch action writes the index one time. A session that another window deleted is skipped.
+   *
+   * Like the index save, the save keeps the state of the account that called it, and it reads that state when it runs.
    */
   async function persistSessionMetas(sessionIds: string[]) {
+    const metas = sessionMetas.value
+    const target = index.value
     await enqueuePersist(async () => {
       const updatedAt = Date.now()
       let changed = false
       for (const sessionId of sessionIds) {
-        const meta = sessionMetas.value[sessionId]
+        const meta = metas[sessionId]
         if (!meta)
           continue
 
         const updatedMeta = { ...cloneDeep(meta), updatedAt }
-        sessionMetas.value[sessionId] = updatedMeta
-        const characterIndex = index.value?.characters[meta.characterId]
+        metas[sessionId] = updatedMeta
+        const characterIndex = target?.characters[meta.characterId]
         if (characterIndex)
           characterIndex.sessions[sessionId] = updatedMeta
         changed = true
@@ -235,8 +280,8 @@ export const useChatSessionStore = defineStore('chat-session', () => {
         }
       }
 
-      if (changed && index.value)
-        await chatSessionsRepo.saveIndex(cloneDeep(index.value))
+      if (changed && target)
+        await chatSessionsRepo.saveIndex(cloneDeep(target))
     })
   }
 
@@ -653,54 +698,6 @@ export const useChatSessionStore = defineStore('chat-session', () => {
         opened[characterId] = openedSessionId
     }
     return opened
-  }
-
-  /** Moves conversations into a folder, or out of their folder with `undefined`. An unknown folder moves nothing. */
-  async function moveSessionsToFolder(sessionIds: string[], folderId: string | undefined) {
-    if (folderId !== undefined && !index.value?.folders?.[folderId])
-      return
-    await updateSessionMetas(sessionIds, meta => ({ ...meta, folderId }))
-  }
-
-  /** Creates a folder of the conversation list and returns its ID. A blank name creates nothing. */
-  async function createFolder(name: string): Promise<string | undefined> {
-    const normalizedName = name.trim()
-    if (!normalizedName)
-      return undefined
-    if (!index.value)
-      index.value = { userId: 'local', characters: {} }
-
-    const folder: ChatSessionFolder = { id: nanoid(), name: normalizedName, createdAt: Date.now() }
-    index.value.folders = { ...index.value.folders, [folder.id]: folder }
-    await persistIndex()
-    return folder.id
-  }
-
-  async function renameFolder(folderId: string, name: string): Promise<boolean> {
-    const folder = index.value?.folders?.[folderId]
-    const normalizedName = name.trim()
-    if (!index.value || !folder || !normalizedName)
-      return false
-
-    index.value.folders = { ...index.value.folders, [folderId]: { ...folder, name: normalizedName } }
-    await persistIndex()
-    return true
-  }
-
-  /**
-   * Deletes a folder. Its conversations stay and return to the conversation list.
-   *
-   * A conversation is in a folder only while the index has the folder, so one save of the index deletes it. The
-   * conversations then drop the folder from their records. A record that still names it is in no folder.
-   */
-  async function deleteFolder(folderId: string) {
-    if (!index.value?.folders?.[folderId])
-      return
-
-    index.value.folders = omit(index.value.folders, [folderId])
-    await persistIndex()
-    const members = Object.values(sessionMetas.value).filter(meta => meta.folderId === folderId).map(meta => meta.sessionId)
-    await updateSessionMetas(members, meta => ({ ...meta, folderId: undefined }))
   }
 
   /**
@@ -1209,6 +1206,7 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     await enqueuePersist(() => chatSessionsRepo.saveIndex(cloneDeep(payload.index)))
 
     for (const [sessionId, record] of Object.entries(payload.sessions)) {
+      record.meta.summary = summarizeSessionMessages(record.messages)
       sessionMetas.value[sessionId] = cloneDeep(record.meta)
       sessionMessages.value[sessionId] = cloneDeep(record.messages)
       ensureGeneration(sessionId)
@@ -1325,10 +1323,6 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     renameSession,
     setSessionPinned,
     setSessionsArchived,
-    moveSessionsToFolder,
-    createFolder,
-    renameFolder,
-    deleteFolder,
     deleteSession,
     deleteSessions,
     ensureCurrentSession,
@@ -1359,10 +1353,6 @@ export const useChatSessionStore = defineStore('chat-session', () => {
       'renameSession',
       'setSessionPinned',
       'setSessionsArchived',
-      'moveSessionsToFolder',
-      'createFolder',
-      'renameFolder',
-      'deleteFolder',
       'resetAllSessions',
       'setSessionTask',
       'deleteHiddenSession',
