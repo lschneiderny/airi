@@ -1,7 +1,7 @@
 import process from 'node:process'
 
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -56,6 +56,24 @@ describe('appSession start on Linux', () => {
 
     await expect(session.start({})).rejects.toThrow('already has an Electron session')
     expect(displayCalls()).toEqual([`run mcp-${process.pid}`, `down mcp-${process.pid}`])
+  })
+
+  it('stops the displays of dead servers, and only those, before it starts its own', async () => {
+    const runtimeDir = join(repoRoot, 'runtime')
+    // 4194304 is the Linux pid_max ceiling, so no process holds it; the parent of this test process is alive.
+    for (const name of ['mcp-4194304', `mcp-${process.ppid}`, `mcp-${process.pid}`, 'qa', 'mcp-other'])
+      mkdirSync(join(runtimeDir, 'airi-qa-display', name), { recursive: true })
+    process.env.XDG_RUNTIME_DIR = runtimeDir
+    vi.mocked(listLiveProcesses).mockResolvedValueOnce([{ pid: 900, parentPid: 1, created: 1, commandLine: `${repoRoot}/node_modules/electron/dist/electron .` }])
+    const session = new AppSession(repoRoot)
+
+    try {
+      await expect(session.start({})).rejects.toThrow('already has an Electron session')
+    }
+    finally {
+      delete process.env.XDG_RUNTIME_DIR
+    }
+    expect(displayCalls()).toEqual(['down mcp-4194304', `run mcp-${process.pid}`, `down mcp-${process.pid}`])
   })
 
   it('takes its display session down when the display starts but its environment probe fails', async () => {

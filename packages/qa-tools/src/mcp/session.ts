@@ -10,10 +10,12 @@ import type { TeardownReport } from '../t3/teardown'
 import process from 'node:process'
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
-import { extname } from 'node:path'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { dirname, extname } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
+import { qaDisplayPaths } from '../../../../scripts/dev-tools/qa-display-plan'
+import { processAlive } from '../../../../scripts/dev-tools/verify-runs'
 import { sendMessage } from '../app/send'
 import { matchExpectations } from '../app/summary'
 import { loadScript, ReplayScript } from '../llm/script'
@@ -61,9 +63,15 @@ export function mcpDisplayName(pid: number): string {
   return `mcp-${pid}`
 }
 
+/** The server pid an `mcpDisplayName` holds, or null for any other display name. */
+function mcpDisplayPid(name: string): number | null {
+  const match = /^mcp-(\d+)$/.exec(name)
+  return match ? Number(match[1]) : null
+}
+
 /**
  * One live app for an agent: a fresh profile seeded with the replay LLM, onboarding completed, and the bridge
- * ready, on the classic window unless `stageHost` asks for the desktop stage. On Linux outside a QA display it starts this server's own `qa:display` session, `mcp-<pid>`, and launches the app there, so the
+ * ready, on the classic window unless `stageHost` asks for the desktop stage. On Linux outside a QA display it stops the `mcp-<pid>` sessions of dead servers, starts this server's own, and launches the app there, so the
  * user's desktop stays undisturbed. The app runs until `stop`.
  */
 /** The answer to `AppSession.widgetReaction`: the reaction text, or `fallback` when she gave none, or no response at all. */
@@ -116,10 +124,39 @@ export class AppSession {
     execFileSync('pnpm', ['--silent', '--dir', this.repoRoot, 'qa:display', 'down', '--name', display], { stdio: 'ignore', timeout: 60_000 })
   }
 
+  /**
+   * Stops the displays that crashed servers left running: each `mcp-<pid>` session whose pid no live process holds.
+   * A live server's display is never stopped. A pid that another process has taken since keeps its display until that
+   * process exits. Best effort: a display that does not stop stays for the next start.
+   */
+  private reapDeadServerDisplays(): void {
+    const runtimeDir = process.env.XDG_RUNTIME_DIR
+    if (!runtimeDir)
+      return
+    let names: string[]
+    try {
+      names = readdirSync(dirname(qaDisplayPaths(mcpDisplayName(process.pid), runtimeDir).dir))
+    }
+    catch {
+      return
+    }
+    for (const name of names) {
+      const pid = mcpDisplayPid(name)
+      if (pid === null || pid === process.pid || processAlive(pid))
+        continue
+      try {
+        this.displayDown(name)
+      }
+      catch {}
+    }
+  }
+
   private async launch(options: StartOptions): Promise<Record<string, unknown>> {
     // Read before the display is taken, so a script that cannot be read leaves the display alone.
     const script = options.script ? await loadScript({ script: options.script }, this.repoRoot) : new ReplayScript([], 'airi_send replies')
     const display = this.ownedDisplay()
+    if (display)
+      this.reapDeadServerDisplays()
     let core: AppSessionCore<CdpClient> | undefined
     try {
       // Inside the try: `qa:display run` can start the session and still fail, which leaves it this server's to stop.
