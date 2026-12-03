@@ -84,6 +84,23 @@ describe('mMDStagePerformer', () => {
     expect(advance.mock.calls.map(([, given]) => given.heldEmotion)).toEqual([{ emotion: 'happy', strength: 0.5 }, null])
   })
 
+  it('advances Natural with the manual toggle\'s preview over the mind\'s hold until the toggle ends', () => {
+    const performer = new MMDStagePerformer()
+    const natural = new MMDNaturalAdapter('model')
+    performer.attachNatural(natural)
+    const advance = vi.spyOn(natural, 'advance')
+    const input = { performance: { mode: 'idle', attention: 'camera', away: false }, energy: 0.5, pep: 0, voice: { speaking: false, speechActiveOrRecent: false, level: 0 }, cursor: null, chat: null, placement: null, emotionStrengths: {}, traveling: false } as const
+    performer.applyHolds([{ emotion: 'happy', strength: 0.5, holdSeconds: 4, until: 'hold' }], 10)
+    performer.setManualHold({ emotion: 'sad', strength: 0.8 })
+    performer.advanceNatural(1 / 60, input, 11)
+    // A model load releases the mind's hold, not the user's toggle.
+    performer.releaseHold(11)
+    performer.advanceNatural(1 / 60, input, 11)
+    performer.setManualHold(null)
+    performer.advanceNatural(1 / 60, input, 12)
+    expect(advance.mock.calls.map(([, given]) => given.heldEmotion)).toEqual([{ emotion: 'sad', strength: 0.8 }, { emotion: 'sad', strength: 0.8 }, null])
+  })
+
   it('asks the host for an unasked clip once per errand and refuses the errand when the host plays none', () => {
     const realise = vi.fn<(errand: IdleErrandRecord) => number | null>(() => null)
     const performer = new MMDStagePerformer(realise)

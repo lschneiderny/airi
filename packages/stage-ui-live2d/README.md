@@ -266,7 +266,7 @@ The character mind decides a hold with each episode, and the conductor passes it
 - An emotion of a speech turn is held while that turn speaks, and then for half of its hold: 2 s, or 4 s for a lingering emotion (sad, sleepy, love, flustered, think). An emotion without a turn, such as a lab pulse, is held for `held.turnlessSeconds` seconds, 4 by default.
 - An explicit expression whose catalog entry maps to an emotion holds that emotion for as long as the expression's own slot lease lasts. Its primary mapping is the one with the highest weight.
 - Neutral, and a clear that names no slot, release the hold.
-- A manual expression toggle in Settings previews the emotion of its primary mapping while it stays on. Saved defaults never hold an emotion.
+- A manual expression toggle in Settings previews the emotion of its primary mapping while it stays on, on Live2D and MMD alike. Saved defaults never hold an emotion.
 
 The held emotion eases in over `held.onsetTau` and out over `held.releaseTau`, and a switch to another emotion glides without a jump.
 While it lasts, Natural adds the emotion's face to brows, eyes, eye smile, mouth form, and cheek, and keeps a head and body posture bias at every band. It also changes blink intervals, breath period, posture amplitude, camera and desk gaze, and the size and frequency of speech nods.

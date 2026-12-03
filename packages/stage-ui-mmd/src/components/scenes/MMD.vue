@@ -47,7 +47,7 @@ import { initialIdleClipHistory, pickIdleClip } from '@proj-airi/motion-driver-h
 import { LOCOMOTION_MODE_CODES } from '@proj-airi/motion-driver-humanoid/motion-trace'
 import { dormantIdleView } from '@proj-airi/motion-driver-natural/idle-schedule'
 import { coverRect } from '@proj-airi/stage-shared'
-import { defaultExpressionPerformanceSettings, Emotion, EMOTION_VALUES } from '@proj-airi/stage-shared/expression-performance'
+import { defaultExpressionPerformanceSettings, Emotion, EMOTION_VALUES, selectManualHold } from '@proj-airi/stage-shared/expression-performance'
 import { screenInwardness } from '@proj-airi/stage-shared/stage-placement'
 import { dipToPlane, worldToDip } from '@proj-airi/stage-shared/stage-world'
 import { Screen } from '@proj-airi/ui'
@@ -310,6 +310,14 @@ function releaseHeldEmotion() {
   stagePerformer.releaseHold(performance.now() / 1000)
 }
 watch(() => props.performanceSettings.slots, slots => stagePerformer.setSlotSettings(slots), { immediate: true })
+// As on Live2D, the preview of the latest manual toggle outranks the mind's hold while it lasts. Saved defaults (the
+// rest set) are not toggles, so they never preview.
+watch(() => selectManualHold({
+  manualActive: expressions.manualActive,
+  restSet: expressions.restSet,
+  catalog: expressions.catalog,
+  intensity: props.performanceSettings.intensity,
+}), hold => stagePerformer.setManualHold(hold), { immediate: true })
 let stopNaturalIdleReports: (() => void) | undefined
 let stopNaturalCursorReports: (() => void) | undefined
 

@@ -251,7 +251,10 @@ The performer keeps them across a model reload and a driver switch, and
 `load()` gives each model a new `MMDStanceDirector`. `MMD.vue` still ends two of
 them itself: it releases the held emotion when a model unloads or loads, so a
 new model never inherits a held face, and its touch reset withdraws the pet hand
-and grant when the touch classifier changes or touch turns off. Each frame the
+and grant when the touch classifier changes or touch turns off. As on Live2D,
+`MMD.vue` hands the performer the preview of the user's latest manual expression
+toggle (`setManualHold`, from `selectManualHold`), which outranks the mind's
+hold while the toggle stays on; a model load does not release it. Each frame the
 host calls `advanceNatural(dt, input, nowSeconds)` from its `natural` stage,
 which adds the held emotion, and, only with body declared, `direct(frame)` with
 its world, clip request, and drag. The frame step stamps the attend window and
