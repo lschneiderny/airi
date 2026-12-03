@@ -359,7 +359,7 @@ describe('co-speech gestures', () => {
       expect(unit).toBeGreaterThanOrEqual(1)
     }
     expect(found).toBeGreaterThanOrEqual(2)
-  }, 60_000)
+  })
 
   it('carries a hand into its next phrase with a second submovement that homes in on the new place', () => {
     const onsets = Array.from({ length: 12 }, (_, i) => ({ at: 1 + 0.75 * i, major: i % 3 === 0 }))
@@ -383,7 +383,7 @@ describe('co-speech gestures', () => {
       }
     }
     expect(checked).toBeGreaterThanOrEqual(2)
-  }, 60_000)
+  })
 
   it('leans the hands on a weak onset after a pause, raises them only for an onset they stroke, and strokes it before lowering them', () => {
     // The first unit lowers its hands in the pause; its refractory has passed by 4.4 s. Speech resumes with a weak
@@ -454,7 +454,7 @@ describe('co-speech gestures', () => {
         }
       }
     }
-  }, 120_000)
+  })
 
   it('carries a thought\'s last accent on into one fall of the hand, with no wait at the ready key', () => {
     // One stroke, then weak onsets: each hand holds, recovers and lets go about a second later. Without posture noise
@@ -507,7 +507,7 @@ describe('co-speech gestures', () => {
       count += raised.length
     }
     expect(count).toBeGreaterThanOrEqual(30)
-  }, 120_000)
+  })
 
   it('keeps a thought in the hand that has it when its last stress ends a phrase, and raises the other hand only on a stress', () => {
     // Audit 4, seed 3 of the speak scenario: a phrase ended on the utterance's last stress and handed the thought to
@@ -528,7 +528,7 @@ describe('co-speech gestures', () => {
     expect(count).toBeGreaterThanOrEqual(48)
     // The thought still passes from hand to hand while it has stresses left.
     expect(handovers).toBeGreaterThanOrEqual(5)
-  }, 120_000)
+  })
 
   it('leaves a phrase to the other hand when the chosen one cannot reach its ready key from where it hangs', () => {
     // Audit 4, speak-phrases 32.1 to 34.1 s: the left hand's centre key did not clear its path from a narrow hang, so
@@ -545,7 +545,7 @@ describe('co-speech gestures', () => {
     }
     expect(hands).toContain('left')
     expect(hands).toContain('right')
-  }, 60_000)
+  })
 
   it('lowers the hands in a pause between phrases and gestures again after it', () => {
     const run = perform({ utterances: [{ start: 0.5, end: 9, energy: 0.85, onsets: [1, 1.9, 2.8, 5.6, 6.5, 7.4].map(at => ({ at })), pauses: [[3.2, 5.2]] }] }, 9)
@@ -575,7 +575,7 @@ describe('co-speech gestures', () => {
       expect(inPause(run(0.45, seed)).map(f => f.gesture.phase), `seed ${seed}`).toContain('retraction')
     }
     expect(moved).toBeGreaterThanOrEqual(2)
-  }, 60_000)
+  })
 
   it('turns the trunk and tilts the head toward a one-handed phrase, lifts that shoulder and settles the other, more when livelier', () => {
     // Seed 3 opens with a one-handed phrase at both energies.
@@ -604,7 +604,7 @@ describe('co-speech gestures', () => {
     }
     expect(lively.turn).toBeGreaterThan(calm.turn)
     expect(lively.lift).toBeGreaterThan(calm.lift)
-  }, 60_000)
+  })
 
   it('eases the body\'s phrase hold out when a walk starts mid-phrase and in when she arrives, and ends the walk\'s phrase on arrival', () => {
     // Seed 3 gestures one-handed, so a standing phrase tilts the head toward the hand; only the phrase hold rolls it.
@@ -656,7 +656,7 @@ describe('co-speech gestures', () => {
       }
     }
     expect(shifted).toBeGreaterThanOrEqual(2)
-  }, 60_000)
+  })
 
   it('gestures seldom and small when calm, often and large when excited, for the same speech', () => {
     const onsets = Array.from({ length: 16 }, (_, i) => ({ at: 1 + 0.8 * i, major: i % 4 === 0, loud: i % 5 === 2 }))
@@ -670,7 +670,7 @@ describe('co-speech gestures', () => {
     }
     expect(strokes(excited).length).toBeGreaterThanOrEqual(2 * strokes(calm).length)
     expect(reach(excited)).toBeGreaterThan(reach(calm))
-  }, 60_000)
+  })
 
   it('moves a beat\'s fingers with the stroke and brings them back with the recovery', () => {
     // A beat closes the hand toward a cup, or in a set phrase opens the half-open hand fully. The index knuckle (channel
@@ -815,7 +815,7 @@ describe('co-speech gestures', () => {
     expect(recovering).toBeGreaterThanOrEqual(5)
     expect(correction.left / BODY_TICK).toBeLessThanOrEqual(15 * DEG)
     expect(correction.right / BODY_TICK).toBeLessThanOrEqual(15 * DEG)
-  }, 120_000)
+  })
 
   it('retracts a stroke cut by the unit\'s cap along its cleared path, without a corrector kick', () => {
     // Six strokes; the sixth starts 50 ms before the 9 s cap, as on the clip scenario's second rig, seed 5. They come
@@ -910,7 +910,7 @@ describe('co-speech gestures', () => {
       }
     }
     expect(exits).toBeGreaterThanOrEqual(12)
-  }, 120_000)
+  })
 
   it.each([['chisa', chisaTraits], ['ellen', ellenTraits]] as const)('hands an emotion arm form back to the hang only once the arm is home on %s\'s real rig', (_, rig) => {
     // The same margin as a speech unit's exit: a form arm still travelling home when its weight starts to fall is
@@ -942,7 +942,7 @@ describe('co-speech gestures', () => {
     }
     expect(presses[0.45]).toBeGreaterThan(0)
     expect(presses[0.85]).toBeGreaterThan(presses[0.45])
-  }, 120_000)
+  })
 
   it('shows every form over 500 seeds of neutral speech, more with the dominant hand, larger at higher energy', () => {
     const forms = new Set<BodyGestureForm>()
@@ -968,7 +968,7 @@ describe('co-speech gestures', () => {
     expect(hands.right).toBeGreaterThan(hands.left)
     const mean = (values: number[]) => values.reduce((s, v) => s + v, 0) / values.length
     expect(mean(travel.high)).toBeGreaterThan(mean(travel.low))
-  }, 120_000)
+  })
 
   it('cuts a chop nearly straight down, apart from a beat\'s forward fall by more than the report\'s 10 deg', () => {
     // A phrase's beats leave from several places and keep its hand, so the chop cannot rely on its hand alone to read
@@ -1058,7 +1058,7 @@ describe('co-speech gestures', () => {
       }
     }
     expect(offers).toBeGreaterThanOrEqual(15)
-  }, 120_000)
+  })
 
   it('sends consecutive beats of a hand along different paths', () => {
     // The speak scenario's peaks; a beat's direction is the wrist's travel over the 0.1 s before its hit. One beat in ten
@@ -1081,7 +1081,7 @@ describe('co-speech gestures', () => {
       }
     }
     expect(pairs).toBeGreaterThanOrEqual(30)
-  }, 120_000)
+  })
 
   it('lands two-hand strokes with the second hand 30 to 90 ms behind, also the first after a hand joins', () => {
     // The gesture-timing rule: each hand's stroke landing (`strokeLandings`) within 200 ms of the stroke's reported apex,
@@ -1115,7 +1115,7 @@ describe('co-speech gestures', () => {
     expect(missed.length / both, missed.join(', ')).toBeLessThanOrEqual(0.02)
     // Strokes after a unit's first are the ones that leave a post-stroke hold.
     expect(later).toBeGreaterThanOrEqual(15)
-  }, 300_000)
+  })
 
   it.each([['chisa', chisaTraits], ['ellen', ellenTraits]] as const)('marks every stroke where it lands, also when it starts while the arm still moves, on %s', (_, rig) => {
     // The speak scenario's peaks come 0.8 to 1.25 s apart, so strokes start during recoveries, corrected ones among
@@ -1137,7 +1137,7 @@ describe('co-speech gestures', () => {
         expect(ratio, `seed ${seed} stroke ${stroke.hit.toFixed(3)}`).toBeLessThanOrEqual(0.5)
       }
     }
-  }, 120_000)
+  })
 
   it('never starts on an owned arm, and yields a claimed arm before the claim reaches half', () => {
     const owned = perform({ utterances: [utterance(0.5, 0.65, peaks(0.5))], owned: () => ({ leftArm: 1, rightArm: 1 }) }, 7)

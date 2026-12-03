@@ -81,7 +81,7 @@ describe('hand life', () => {
     expect(movingShare(closures)).toBeLessThan(0.08)
     expect(movingShare(closures)).toBeGreaterThan(0.002)
     expect(kinds.size).toBeGreaterThan(1)
-  }, 30_000)
+  })
 
   it('moves and fidgets more when tense', () => {
     const calm = [1, 2, 3].map(seed => run(300, idleInput, seed))
@@ -89,7 +89,7 @@ describe('hand life', () => {
     const share = (runs: typeof calm) => runs.reduce((sum, r) => sum + movingShare(r.closures), 0)
     expect(share(tight)).toBeGreaterThan(share(calm))
     expect(tight.reduce((s, r) => s + r.fidgets, 0)).toBeGreaterThan(calm.reduce((s, r) => s + r.fidgets, 0))
-  }, 30_000)
+  })
 
   it('articulates while she speaks and brings the articulation home after', () => {
     // A long idle run, so its hands have made idle moves too.
@@ -103,7 +103,7 @@ describe('hand life', () => {
       const after = talk.apart.slice(Math.round(21.5 / BODY_TICK))
       expect(mean(after), `seed ${seed}`).toBeLessThan(2 * mean(quiet))
     }
-  }, 30_000)
+  })
 
   it('goes home within a second when speech ends, from a move under way or a hold', () => {
     // Twelve seeds end their speech mid-move or mid-hold; each used to keep its articulation for a while.
@@ -156,7 +156,7 @@ describe('hand life', () => {
     }
     expect(run(300, dozing).fidgets).toBe(0)
     expect(run(300, tense).fidgets).toBeGreaterThan(0)
-  }, 30_000)
+  })
 
   it('starts and ends each fidget at the rest hand', () => {
     for (const kind of FIDGET_KINDS) {

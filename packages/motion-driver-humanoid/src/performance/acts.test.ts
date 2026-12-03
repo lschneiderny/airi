@@ -173,7 +173,7 @@ describe('the act layer', () => {
       expect(acted.collisions, label).toBe(0)
       expect(acted.corrector, label).toEqual({ capHits: 0, guardScans: 0 })
     }
-  }, 30_000)
+  })
 
   it.each(fixtureRigs)('cocks $name\'s hip in a contrapposto past the weight shift alone, in proportion to her weight', (rig) => {
     const { traits } = rig
@@ -217,7 +217,7 @@ describe('the act layer', () => {
         expect(acted.collisions, label).toBe(0)
       }
     }
-  }, 120_000)
+  })
 
   // The old path swung straight arms through a mirrored T. A straight elbow reads below about 20 degrees of flexion.
   it.each(rigs)('raises and lowers $name\'s arms through shoulder height with bent elbows, one arm after the other', (rig) => {
@@ -1044,7 +1044,7 @@ describe('the scripted acts (idle variance plan 3.1)', () => {
         expect(swings(values.map(value => value - mean), 2), `${label} ${name}`).toBeGreaterThanOrEqual(2)
       }
     }
-  }, 30_000)
+  })
 
   it('holds her head straight ahead through a face act while her free gaze looks away (self-touch)', () => {
     const act = entry('cheek-scratch')
@@ -1211,7 +1211,7 @@ describe('the scripted acts (idle variance plan 3.1)', () => {
         expect(inside(gone.channels), `${label} let go ${at.toFixed(1)} s in, palm inside the body`).toBe(0)
       }
     }
-  }, 60_000)
+  })
 
   it('plays no hands-together act on a rig that cannot clasp, and no twiddle without the thumbs\' bones (hands together)', () => {
     // The named test rigs have no leg joints, so no clasp height (6.3).
@@ -1355,7 +1355,7 @@ describe('the hand on the hip', () => {
         expect(Math.abs(gone.channels.at(-1)![c(`${lead}Elbow`)] - still.channels[gone.channels.length - 1][c(`${lead}Elbow`)]) / DEG, `${label} let go ${at.toFixed(1)} s in, home`).toBeLessThan(1)
       }
     }
-  }, 60_000)
+  })
 
   it.each(fixtureRigs)('keeps $name\'s palms on her hips through a long hold while she breathes and sways, after a while idle, standing square (hands on hips)', (rig) => {
     const { traits } = rig
@@ -1382,5 +1382,5 @@ describe('the hand on the hip', () => {
     // With the key's offsets from the rest arm it went 0.082 to 0.117 off, and with weight shifts 0.070 to 0.091.
     expect(Math.min(...gaps), rig.name).toBeGreaterThan(-0.015)
     expect(Math.max(...gaps), rig.name).toBeLessThan(0.08)
-  }, 60_000)
+  })
 })
