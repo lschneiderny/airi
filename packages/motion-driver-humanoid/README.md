@@ -853,7 +853,8 @@ Their order is emotion, act, gesture, cue, reaction after base, gaze and gait.
 A layer's optional `plan` may replace support and gaze before the generators;
 its `step` then emits masked additive or override targets, weight, sequence and
 optional additive channels, morph requests, foot-step events and act feedback.
-The stack supplies smooth entry/exit and inertializes sequence changes.
+The stack supplies smooth entry/exit and inertializes sequence changes,
+taking the new target as at rest.
 Mixed override/additive output supports arm gestures with additive torso
 motion. The context exposes full intent, capabilities, initial rest, the
 last tick's channels and support, the posture's support target

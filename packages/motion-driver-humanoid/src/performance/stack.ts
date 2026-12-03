@@ -100,9 +100,8 @@ export interface PerformanceModulation {
 }
 
 export interface LayerOutput {
-  /** BODY_CHANNELS-sized borrowed targets and analytic velocities, radians or L per second. */
+  /** BODY_CHANNELS-sized borrowed targets, radians or L. */
   readonly channels: ArrayLike<number>
-  readonly velocities?: ArrayLike<number>
   /** Desired weight [0,1]; the stack provides minimum-jerk entry and exit. */
   readonly weight: number
   /** Changes on a cut between performances; weight changes alone are not cuts. */
@@ -190,7 +189,6 @@ export class PerformanceStack {
   private readonly inertia = createInertializer(BODY_CHANNELS.length, BODY_TICK)
   private readonly previous = new Float64Array(BODY_CHANNELS.length)
   private readonly velocity = new Float64Array(BODY_CHANNELS.length)
-  private readonly targetVelocity = new Float64Array(BODY_CHANNELS.length)
   private readonly cut = new Uint8Array(BODY_CHANNELS.length)
   private warm = false
 
@@ -244,7 +242,6 @@ export class PerformanceStack {
   step(channels: Float64Array, context: PerformanceContext): void {
     this.activation.fill(0)
     this.fed.fill(0)
-    this.targetVelocity.fill(0)
     this.cut.fill(0)
     this.lidClose = this.mouthOpen = 0
     this.act = null
@@ -275,11 +272,9 @@ export class PerformanceStack {
           this.activation[c] = Math.max(this.activation[c], w)
           if (w > 0)
             this.fed[c] = Math.max(this.fed[c], (output.fed ?? 0) * layer.mask[c])
-          this.targetVelocity[c] += w * ((output.velocities?.[c] ?? 0) - this.targetVelocity[c])
         }
         else {
           channels[c] += w * output.channels[c]
-          this.targetVelocity[c] += w * (output.velocities?.[c] ?? 0)
         }
         if (output.additive)
           channels[c] += weight * output.additive[c]
@@ -332,10 +327,10 @@ export class PerformanceStack {
     this.inertia.step()
     for (let c = 0; c < channels.length; c++) {
       if (this.cut[c] && this.warm) {
-        this.inertia.cut(c, this.previous[c] - channels[c] - this.inertia.positions[c], this.velocity[c] - this.targetVelocity[c] - this.inertia.velocities[c])
+        this.inertia.cut(c, this.previous[c] - channels[c] - this.inertia.positions[c], this.velocity[c] - this.inertia.velocities[c])
       }
       channels[c] += this.inertia.positions[c]
-      this.velocity[c] = this.warm && !this.cut[c] ? (channels[c] - this.previous[c]) / BODY_TICK : this.targetVelocity[c] + this.inertia.velocities[c]
+      this.velocity[c] = this.warm && !this.cut[c] ? (channels[c] - this.previous[c]) / BODY_TICK : this.inertia.velocities[c]
       this.previous[c] = channels[c]
     }
     this.warm = true
