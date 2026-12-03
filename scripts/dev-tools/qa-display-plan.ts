@@ -697,6 +697,37 @@ export function qaDisplayHostPlan(platform: NodeJS.Platform, args: Pick<QaDispla
   return { kind: 'refuse', message: `${args.command} needs a Linux session; on macOS only run and down work.` }
 }
 
+export type QaDisplayUnitState = 'active' | 'stopped' | 'unknown'
+
+/**
+ * The session unit's state from `systemctl --user show --property=ActiveState --value <unit>`. `inactive` and `failed`
+ * are stopped; systemd also answers `inactive` for a unit it never loaded. Every other state, the transitional
+ * `activating`, `deactivating`, and `reloading` included, may still use the session, so it counts as active. A failed
+ * query, such as exit 1 when systemctl cannot reach the user manager, or an empty answer leaves the state unknown.
+ */
+export function qaDisplayUnitState(query: { status: number | null, stdout: string }): QaDisplayUnitState {
+  const state = query.stdout.trim()
+  if (query.status !== 0 || !state)
+    return 'unknown'
+  return state === 'inactive' || state === 'failed' ? 'stopped' : 'active'
+}
+
+/**
+ * What `down` does on Linux. It stops the unit while the unit runs. It removes the session directory whenever one is
+ * there, also when the unit already stopped on its own (a crash, a failed start), so a dead session leaves nothing
+ * behind for the next `down` to find. When systemd cannot say whether the unit runs, it touches nothing, because the
+ * directory may hold a running session's sockets.
+ */
+export function qaDisplayDownPlan(name: string, state: { unit: QaDisplayUnitState, dirExists: boolean }): { stopUnit: boolean, removeDir: boolean, message: string } | { error: string } {
+  if (state.unit === 'unknown')
+    return { error: `systemd could not say whether "${name}" runs, so down left its session as it is.` }
+  if (state.unit === 'active')
+    return { stopUnit: true, removeDir: true, message: `stopped "${name}".` }
+  if (state.dirExists)
+    return { stopUnit: false, removeDir: true, message: `"${name}" was not running; removed the session directory it left behind.` }
+  return { stopUnit: false, removeDir: false, message: `"${name}" is not running.` }
+}
+
 const allowHostSessionFlag = '--allow-host-session'
 
 /** Removes every `--allow-host-session` from a command's arguments and reports whether one was there. */

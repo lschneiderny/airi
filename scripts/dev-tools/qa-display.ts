@@ -12,7 +12,7 @@ import { errorMessageFrom } from '@moeru/std'
 
 import { run } from './lib/exec'
 import { procStat } from './qa-display-guard'
-import { clientEnv, freeX11Display, kglobalShortcutsSeed, locateGlobalAccelDaemon, missingBinaryMessage, parseAudioPids, parseQaDisplayArgs, parseSessionEnv, parseSystemBusPid, pointerCommand, qaDisplayHostPlan, qaDisplayPaths, qaDisplayRunArgs, qaDisplayRunScopeStopArgs, qaDisplayUnitArgs, qaDisplayUsage, requiredBinaries, sessionMountTargets, sessionProcessRunning, shellExports, swayConfig, swayProbeScript, systemBusConfig, wireplumberNoDevicesConf } from './qa-display-plan'
+import { clientEnv, freeX11Display, kglobalShortcutsSeed, locateGlobalAccelDaemon, missingBinaryMessage, parseAudioPids, parseQaDisplayArgs, parseSessionEnv, parseSystemBusPid, pointerCommand, qaDisplayDownPlan, qaDisplayHostPlan, qaDisplayPaths, qaDisplayRunArgs, qaDisplayRunScopeStopArgs, qaDisplayUnitArgs, qaDisplayUnitState, qaDisplayUsage, requiredBinaries, sessionMountTargets, sessionProcessRunning, shellExports, swayConfig, swayProbeScript, systemBusConfig, wireplumberNoDevicesConf } from './qa-display-plan'
 
 const startTimeoutMs = 20_000
 /** Extra startup time for `--private-audio`, whose own waits add up to 20 seconds at most. */
@@ -223,24 +223,29 @@ async function main() {
     case 'up':
       await up(args, false)
       return
-    case 'down':
+    case 'down': {
       systemctl(qaDisplayRunScopeStopArgs(args.name), 'inherit')
-      if (!isActive(paths.unit)) {
-        console.info(`qa:display: "${args.name}" is not running.`)
-        return
-      }
-      systemctl(['stop', paths.unit], 'inherit')
-      {
-        // The unit stop kills its whole cgroup, the forked system bus included; this only confirms it.
+      const query = spawnSync('systemctl', ['--user', 'show', '--property=ActiveState', '--value', paths.unit], { env: systemdEnv(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })
+      const plan = qaDisplayDownPlan(args.name, { unit: qaDisplayUnitState({ status: query.status, stdout: query.stdout ?? '' }), dirExists: existsSync(paths.dir) })
+      if ('error' in plan)
+        fail(plan.error)
+      if (plan.stopUnit) {
+        // A stop that fails leaves the session running, so its directory stays.
+        if (systemctl(['stop', paths.unit], 'inherit').status !== 0)
+          fail(`could not stop ${paths.unit}; its session directory stays. Read its log with: journalctl --user -u ${paths.unit}`)
+        // The unit stop kills its whole cgroup, the forked system bus included; this only confirms it. A unit that
+        // stopped long ago is not checked: its pid file may name a pid another dbus-daemon has taken since.
         const pid = runningSystemBusPid(paths.systemBusPid)
         if (pid !== null) {
           process.kill(pid, 'SIGTERM')
           console.warn(`qa:display: the private system bus (pid ${pid}) outlived the unit stop and was sent SIGTERM.`)
         }
       }
-      removeSessionDir(paths.dir)
-      console.info(`qa:display: stopped "${args.name}".`)
+      if (plan.removeDir)
+        removeSessionDir(paths.dir)
+      console.info(`qa:display: ${plan.message}`)
       return
+    }
     case 'status': {
       const session = isActive(paths.unit) ? readSession(paths.envFile) : null
       if (!session) {

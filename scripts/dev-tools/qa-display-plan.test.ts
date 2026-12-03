@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { clientEnv, freeX11Display, isQaDisplayRunScope, kglobalShortcutsSeed, locateGlobalAccelDaemon, missingBinaryMessage, parseAudioPids, parseQaDisplayArgs, parseSessionEnv, parseSystemBusPid, pointerCommand, qaDisplayGuard, qaDisplayHostPlan, qaDisplayPaths, qaDisplayRunArgs, qaDisplayRunScopeStopArgs, qaDisplayRunScopeUnit, qaDisplayUnitArgs, requiredBinaries, sessionMountTargets, sessionProcessRunning, shellExports, swayConfig, swayProbeScript, systemBusConfig, takeAllowHostSession, wireplumberNoDevicesConf } from './qa-display-plan'
+import { clientEnv, freeX11Display, isQaDisplayRunScope, kglobalShortcutsSeed, locateGlobalAccelDaemon, missingBinaryMessage, parseAudioPids, parseQaDisplayArgs, parseSessionEnv, parseSystemBusPid, pointerCommand, qaDisplayDownPlan, qaDisplayGuard, qaDisplayHostPlan, qaDisplayPaths, qaDisplayRunArgs, qaDisplayRunScopeStopArgs, qaDisplayRunScopeUnit, qaDisplayUnitArgs, qaDisplayUnitState, requiredBinaries, sessionMountTargets, sessionProcessRunning, shellExports, swayConfig, swayProbeScript, systemBusConfig, takeAllowHostSession, wireplumberNoDevicesConf } from './qa-display-plan'
 
 describe('qa display arguments', () => {
   it('defaults to a 1920x1080 headless session named qa without portals or audio', () => {
@@ -487,6 +487,32 @@ describe('qa display on macOS', () => {
 
   it('refuses Windows', () => {
     expect(qaDisplayHostPlan('win32', { command: 'run', argv: ['pnpm', 'qa:bench'] })).toMatchObject({ kind: 'refuse' })
+  })
+})
+
+describe('qa display down', () => {
+  it('reads the unit state from its ActiveState, counting transitional states as active', () => {
+    const states = ['active', 'activating', 'deactivating', 'reloading', 'inactive', 'failed'].map(stdout => qaDisplayUnitState({ status: 0, stdout: `${stdout}\n` }))
+    expect(states).toEqual(['active', 'active', 'active', 'active', 'stopped', 'stopped'])
+    expect(qaDisplayUnitState({ status: 1, stdout: '' })).toBe('unknown')
+    expect(qaDisplayUnitState({ status: 0, stdout: '' })).toBe('unknown')
+    expect(qaDisplayUnitState({ status: null, stdout: '' })).toBe('unknown')
+  })
+
+  it('stops a running unit and removes its session directory', () => {
+    expect(qaDisplayDownPlan('qa', { unit: 'active', dirExists: true })).toEqual({ stopUnit: true, removeDir: true, message: 'stopped "qa".' })
+  })
+
+  it('removes the directory a session left behind when its unit already stopped', () => {
+    expect(qaDisplayDownPlan('mcp-4194304', { unit: 'stopped', dirExists: true })).toEqual({ stopUnit: false, removeDir: true, message: '"mcp-4194304" was not running; removed the session directory it left behind.' })
+  })
+
+  it('has nothing to do without a unit or a directory', () => {
+    expect(qaDisplayDownPlan('qa', { unit: 'stopped', dirExists: false })).toEqual({ stopUnit: false, removeDir: false, message: '"qa" is not running.' })
+  })
+
+  it('keeps the directory when systemd cannot say whether the unit runs', () => {
+    expect(qaDisplayDownPlan('qa', { unit: 'unknown', dirExists: true })).toMatchObject({ error: expect.stringContaining('"qa"') })
   })
 })
 
