@@ -28,7 +28,7 @@ import { createSpeechOutputLevelPlugin } from '../libs/voice/speech-output-level
 import { createVoiceActivityPlugin } from '../libs/voice/voice-activity-plugin'
 import { createVoiceEndJudgePlugin } from '../libs/voice/voice-end-judge-plugin'
 import { createVoiceRephrasePlugin } from '../libs/voice/voice-rephrase-plugin'
-import { getSpeechBusContext, speechInputUserSpeakingChangedEvent, speechOutputLevel, voiceGenerationEnded, voiceGetTurns, voiceHostLockName, voiceInputCommand, voiceInputLevel, voiceInterrupt, voiceLevelMonitor, voiceRequestSnapshot, voiceRequestTurns, voiceSnapshotChanged, voiceSpeechCommand, voiceTurnsChanged } from '../services/speech/bus'
+import { getSpeechBusContext, speechInputUserSpeakingChangedEvent, speechOutputLevel, voiceGenerationEnded, voiceGetTurns, voiceHostLockName, voiceInputCommand, voiceInputLevel, voiceInterrupt, voiceLevelMonitor, voiceRequestSnapshot, voiceRequestTurns, voiceSnapshotChanged, voiceTurnsChanged } from '../services/speech/bus'
 import { SileroVad } from '../workers/vad/silero-vad'
 import { useLlmStreamingControlStore } from './ai/chat-llm/streaming-control'
 import { useAudioContext, useSpeakingStore } from './audio'
@@ -425,10 +425,8 @@ export const useVoiceStore = defineStore('voice', () => {
     }).catch(report)
     controller.replacePlayback(playback)
     const context = getSpeechBusContext()
-    const producers = new Map<string, SpeechStream>()
-    const opened = new Set<string>()
     const stops = [
-      // Disabling speech stops local and remote producers. The response stays open for text generation and tools.
+      // Disabling speech stops each response's playback and speech. The response stays open for text generation and tools.
       watch(() => speechSettings.enabled, (enabled) => {
         if (enabled)
           return
@@ -436,8 +434,6 @@ export const useVoiceStore = defineStore('voice', () => {
           void response.playback.stop({ fadeMs: 0 }).catch(report)
           speech?.cancel('Speech is disabled')
         }
-        for (const speech of producers.values())
-          speech.cancel('Speech is disabled')
       }, { flush: 'sync' }),
       voiceMessages.connect(),
       // The microphone switch ends every input, also dictation in a composer. The input is cancelled, not submitted,
@@ -556,49 +552,6 @@ export const useVoiceStore = defineStore('voice', () => {
         if (detached)
           throw new Error('Voice output host detached')
         return { status }
-      }),
-      defineInvokeHandler(context, voiceSpeechCommand, async (body) => {
-        // The full key isolates a producer from other windows and turns.
-        const key = JSON.stringify([body.originId, body.producerId, body.turn.sessionId, body.turn.turnId])
-        if (body.type === 'open') {
-          if (opened.has(key))
-            return { status: producers.has(key) ? 'accepted' : 'closed' }
-
-          opened.add(key)
-          const speech = getResponse(body.turn).response.openSpeech({ purpose: body.purpose })
-          producers.set(key, speech)
-          void speech.done.then(() => producers.delete(key))
-
-          return { status: 'accepted' }
-        }
-        if (body.type === 'finish' && opened.has(key)) {
-          const status = await finishResponse(body.turn)
-          producers.delete(key)
-          return { status: status ?? 'closed' }
-        }
-
-        const speech = producers.get(key)
-        if (!speech)
-          return { status: 'closed' }
-
-        switch (body.type) {
-          case 'text': return speech.write(body.value)
-          case 'special':
-            speech.special(body.value)
-            break
-          case 'flush':
-            speech.flush()
-            break
-          case 'end':
-            speech.end()
-            break
-          case 'cancel':
-            speech.cancel(body.reason)
-            producers.delete(key)
-            break
-        }
-
-        return { status: 'accepted' }
       }),
     ]
 

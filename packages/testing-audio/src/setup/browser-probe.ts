@@ -243,7 +243,7 @@ export function stubForBrowser(options: BrowserProbeOptions) {
    * only the first snapshot of each request. The envelope is the Eventa BroadcastChannel transport value.
    */
   const captureVoiceSnapshot = (event: MessageEvent<{ eventa?: { id?: string, body?: VoiceHostSnapshot } }>) => {
-    // The bus also carries speech commands, turns, and input levels. Only the host snapshot has input and wake word state.
+    // The bus also carries turns and input levels. Only the host snapshot has input and wake word state.
     if (event.data?.eventa?.id !== options.voiceSnapshotEventId)
       return
     const snapshot = event.data.eventa.body
