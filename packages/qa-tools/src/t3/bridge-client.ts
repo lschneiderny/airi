@@ -105,13 +105,18 @@ export class MotionQaBridgeClient {
     return `(globalThis.__airiMotionQa ? globalThis.__airiMotionQa.dispatch(${JSON.stringify(commandText)}) : JSON.stringify({ ok: false, error: '__airiMotionQa is not installed in this window' }))`
   }
 
-  private static readReply<N extends MotionQaCommandName>(name: N, reply: unknown): MotionQaCommands[N]['result'] {
+  /** The `result` of an `ok: true` reply, unchecked; throws on any other reply. */
+  private static readAnswer(name: MotionQaCommandName, reply: unknown): unknown {
     if (typeof reply !== 'string')
       throw new MotionQaBridgeError(`The ${name} reply is not a JSON string`)
     const parsed = JSON.parse(reply) as { ok?: unknown, result?: unknown, error?: unknown }
     if (parsed.ok !== true)
       throw new MotionQaBridgeError(`The bridge refused ${name}: ${typeof parsed.error === 'string' ? parsed.error : reply}`)
-    const checked = safeParse(resultSchemas[name], parsed.result)
+    return parsed.result
+  }
+
+  private static readReply<N extends MotionQaCommandName>(name: N, reply: unknown): MotionQaCommands[N]['result'] {
+    const checked = safeParse(resultSchemas[name], MotionQaBridgeClient.readAnswer(name, reply))
     if (!checked.success)
       throw new MotionQaBridgeError(`The ${name} result breaks the contract: ${checked.issues.map(issue => issue.message).join('; ')}`)
     return checked.output as MotionQaCommands[N]['result']
@@ -161,6 +166,19 @@ export class MotionQaBridgeClient {
    * or an evaluation that failed during a reload) with exponential backoff; throws after `timeoutMs`.
    */
   async waitForBridge(options: WaitForBridgeOptions): Promise<MotionQaState> {
+    return await this.pollUntilUp(timeoutMs => this.call('state', undefined, timeoutMs), options)
+  }
+
+  /**
+   * Like `waitForBridge`, but any `ok: true` answer to `state` counts, whatever its shape. For a caller that needs only
+   * a live bridge: `qa:bench` measures past commits, whose state contract can predate this one.
+   */
+  async waitForBridgeAnswer(options: WaitForBridgeOptions): Promise<void> {
+    const command = MotionQaBridgeClient.dispatchExpression(MotionQaBridgeClient.commandText('state', undefined))
+    await this.pollUntilUp(async timeoutMs => MotionQaBridgeClient.readAnswer('state', await this.renderer.evaluate<unknown>(command, timeoutMs)), options)
+  }
+
+  private async pollUntilUp<T>(probe: (timeoutMs: number) => Promise<T>, options: WaitForBridgeOptions): Promise<T> {
     const now = options.now ?? Date.now
     const sleep = options.sleep ?? defaultSleep
     const maxDelayMs = options.maxDelayMs ?? 2_000
@@ -172,7 +190,7 @@ export class MotionQaBridgeClient {
       if (remaining <= 0)
         throw new MotionQaBridgeError(`The motion QA bridge did not answer within ${options.timeoutMs}ms (${attempt - 1} attempts; last: ${lastReason})`)
       try {
-        return await this.call('state', undefined, Math.max(1, Math.min(remaining, 10_000)))
+        return await probe(Math.max(1, Math.min(remaining, 10_000)))
       }
       catch (error) {
         lastReason = errorMessageFrom(error) ?? 'unknown error'

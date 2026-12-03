@@ -162,7 +162,8 @@ async function benchLaunch(launch: BenchLaunch, context: LaunchContext): Promise
     const started = await withinMountDeadline((async () => {
       const startedSession = await session.start({
         launch: { env: appLaunchEnv({ perfDir, stageHost: 'window' }) },
-        bridge: { step: 'the motion QA bridge', timeoutMs: MOUNT_TIMEOUT_MS },
+        // The tracker benches past commits, so only a live bridge is required, not this commit's state shape.
+        bridge: { step: 'the motion QA bridge', timeoutMs: MOUNT_TIMEOUT_MS, anyState: true },
       })
       await session.importModel(zip, model.kind)
       return startedSession

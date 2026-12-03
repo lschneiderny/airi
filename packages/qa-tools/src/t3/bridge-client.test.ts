@@ -101,6 +101,28 @@ describe('motionQaBridgeClient', () => {
     expect(clock.sleeps).toEqual([])
   })
 
+  it('waitForBridgeAnswer takes a state of an older contract once the bridge is up', async () => {
+    const clock = fakeClock()
+    const { screenLean: _, ...current } = state
+    const older = { ...current, screenAwareness: true }
+    const strict = new MotionQaBridgeClient(evaluatorFrom([() => JSON.stringify({ ok: true, result: older })]).evaluator)
+    await expect(strict.waitForBridge({ timeoutMs: 5_000 })).rejects.toThrow(/breaks the contract/)
+
+    const client = new MotionQaBridgeClient(evaluatorFrom([
+      () => JSON.stringify({ ok: false, error: 'No stage in this window has registered the motion QA handlers yet' }),
+      () => JSON.stringify({ ok: true, result: older }),
+    ]).evaluator)
+    await expect(client.waitForBridgeAnswer({ timeoutMs: 5_000, now: clock.now, sleep: clock.sleep })).resolves.toBeUndefined()
+    expect(clock.sleeps).toEqual([100])
+  })
+
+  it('waitForBridgeAnswer fails at once on a real refusal', async () => {
+    const clock = fakeClock()
+    const client = new MotionQaBridgeClient(evaluatorFrom([() => JSON.stringify({ ok: false, error: 'state is broken' })]).evaluator)
+    await expect(client.waitForBridgeAnswer({ timeoutMs: 5_000, now: clock.now, sleep: clock.sleep })).rejects.toThrow(/refused state: state is broken/)
+    expect(clock.sleeps).toEqual([])
+  })
+
   it('start returns the renderer start time and settle reads the pending reply', async () => {
     const { evaluator, expressions } = evaluatorFrom([
       () => 1234.5,

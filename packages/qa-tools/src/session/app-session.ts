@@ -187,8 +187,12 @@ export interface AppSessionStartOptions<Stage extends SessionStage> {
   beforeOnboarding?: (connected: { stage: Stage, app: LaunchedApp, targetUrl: string }) => Promise<void>
   /** Defaults to `true`: marks onboarding complete in the fresh profile and reloads the stage. */
   onboarding?: boolean
-  /** Waits for the motion QA bridge; `step` names the wait in the error raised when the app exits during it. */
-  bridge?: { step: string, timeoutMs: number }
+  /**
+   * Waits for the motion QA bridge; `step` names the wait in the error raised when the app exits during it. With
+   * `anyState`, any answer to `state` counts and `initialState` stays `undefined`: for an app built from another commit,
+   * whose state contract can differ from this one.
+   */
+  bridge?: { step: string, timeoutMs: number, anyState?: boolean }
 }
 
 export interface StartedAppSession<Stage extends SessionStage> {
@@ -197,7 +201,7 @@ export interface StartedAppSession<Stage extends SessionStage> {
   browserUrl: string
   targetUrl: string
   bridge: MotionQaBridgeClient
-  /** The bridge's first `state` answer; `undefined` when the start did not wait for the bridge. */
+  /** The bridge's first `state` answer; `undefined` when the start did not wait for the bridge or took any state. */
   initialState?: MotionQaState
 }
 
@@ -358,9 +362,11 @@ export class AppSessionCore<Stage extends SessionStage> {
       await this.bounded(this.deps.completeOnboarding(connected.stage))
     const bridge = new MotionQaBridgeClient(connected.stage)
     this.bridgeClient = bridge
-    const initialState = options.bridge
-      ? await this.whileRunning(options.bridge.step, bridge.waitForBridge({ timeoutMs: options.bridge.timeoutMs }))
-      : undefined
+    let initialState: MotionQaState | undefined
+    if (options.bridge?.anyState)
+      await this.whileRunning(options.bridge.step, bridge.waitForBridgeAnswer({ timeoutMs: options.bridge.timeoutMs }))
+    else if (options.bridge)
+      initialState = await this.whileRunning(options.bridge.step, bridge.waitForBridge({ timeoutMs: options.bridge.timeoutMs }))
     return { app, stage: connected.stage, browserUrl: connected.browserUrl, targetUrl: connected.targetUrl, bridge, initialState }
   }
 
