@@ -14,9 +14,17 @@ export interface MergedPerformancePlan {
   /**
    * `both` holds a two-hand form on both arms; a request for one side of a held two-hand form lets the other hand go.
    * `settle` is how far, from 0 to 1, the arm holding a form that settles (`ARM_FORMS[form].settle`) goes on from the
-   * form's key toward its settled key (`BodyReach.settledKey`).
+   * form's key toward its settled key (`BodyReach.settledKey`). `seconds` times the reach from rest and `home` the way
+   * home once the request ends, each in place of the gesture tempo's time, so an act that Natural times reaches its key
+   * and comes home on Natural's phases.
    */
-  readonly armForm: { readonly side: BodyGestureHand, readonly form: BodyArmForm, readonly settle?: number } | null
+  readonly armForm: { readonly side: BodyGestureHand, readonly form: BodyArmForm, readonly settle?: number, readonly seconds?: number, readonly home?: number } | null
+  /**
+   * An act's motion on the form an arm holds or brings home (`armForm`), radians by body channel: the arm holding
+   * `form`, or bringing it home, adds channels 2 to 25 of its arm block to its target. They are fed forward through
+   * the active followers' inverse already.
+   */
+  readonly armOffsets: { readonly form: BodyArmForm, readonly channels: ArrayLike<number> } | null
   readonly suppressHeadCue: boolean
   readonly suppressHeadEmphasis: boolean
   readonly holdGaze: boolean
@@ -125,8 +133,10 @@ export interface LayerOutput {
 export interface PerformancePlan {
   readonly support?: number
   readonly gaze?: BodyGazeGoal
-  /** An emotion-requested arm form for the gesture layer to perform as a held form; the latest layer wins. */
+  /** An arm form for the gesture layer to perform as a held form, an emotion's or an act's; the latest layer wins. */
   readonly armForm?: MergedPerformancePlan['armForm']
+  /** An act's motion on the arm form it requested; the latest layer wins. */
+  readonly armOffsets?: MergedPerformancePlan['armOffsets']
   /** The cue layer plays the head cue itself, so the head posture drops Natural's cue term; any layer may set it. */
   readonly suppressHeadCue?: boolean
   /** The gesture layers play the speech head beat, so the head posture drops Natural's emphasis term; any layer may set it. */
@@ -160,7 +170,7 @@ export class PerformanceStack {
   readonly activation = new Float64Array(BODY_CHANNELS.length)
   /** Per channel, the fed-forward share of the override that holds it (`LayerOutput.fed`). */
   readonly fed = new Float64Array(BODY_CHANNELS.length)
-  readonly plan: Mutable<MergedPerformancePlan> = { support: null, gaze: null, armForm: null, suppressHeadCue: false, suppressHeadEmphasis: false, holdGaze: false, holdHead: false }
+  readonly plan: Mutable<MergedPerformancePlan> = { support: null, gaze: null, armForm: null, armOffsets: null, suppressHeadCue: false, suppressHeadEmphasis: false, holdGaze: false, holdHead: false }
   readonly gesture: Mutable<BodyGestureReport> & { activation: Record<BodySide, number> } = { unitSeq: 0, strokeSeq: 0, form: null, hand: null, phase: 'rest', plannedHit: null, activation: { left: 0, right: 0 } }
   readonly cue: Mutable<BodyCueReport> = { seq: 0, kind: null }
   readonly emotion: Mutable<BodyEmotionReport> = { seq: 0, emotion: null, phase: null }
@@ -203,6 +213,7 @@ export class PerformanceStack {
     this.plan.support = null
     this.plan.gaze = null
     this.plan.armForm = null
+    this.plan.armOffsets = null
     this.plan.suppressHeadCue = false
     this.plan.suppressHeadEmphasis = false
     this.plan.holdGaze = false
@@ -217,6 +228,8 @@ export class PerformanceStack {
         this.plan.gaze = plan.gaze
       if (plan.armForm !== undefined)
         this.plan.armForm = plan.armForm
+      if (plan.armOffsets !== undefined)
+        this.plan.armOffsets = plan.armOffsets
       if (plan.suppressHeadCue)
         this.plan.suppressHeadCue = true
       if (plan.suppressHeadEmphasis)

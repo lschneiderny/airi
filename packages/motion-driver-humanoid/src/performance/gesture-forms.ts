@@ -110,15 +110,19 @@ export interface ArmFormSettle {
  * path, so both rise 1.3 times as long (`pace`): at 1 the elbow's acceleration changed by 0.29 degrees per tick per
  * tick on Chisa and Ellen, past the act layer's 0.25 bound. An unhurried look at the hand rises slower than a speaking
  * hand anyway. *
- * The self-touch forms (idle variance plan, catalogue A) are keys the act layer solves and plays itself, never held by
- * the gesture layer. Three put the index fingertip on the face, as the thinking hand does, and have no wrist anchor to
+ * The self-touch forms (idle variance plan, catalogue A) are held for the act layer, which plays its motion on them
+ * (`plan.armOffsets`). Three put the index fingertip on the face, as the thinking hand does, and have no wrist anchor to
  * fall back on (`tip: 'only'`): `eye-rub` at the eye on the arm's side (`eye`), `cheek-scratch` on the cheek below it
  * (`cheek`), and `lip-tap` on the lips, 0.02 A above the chin seed at the midline, the seed the covered mouth already
  * takes for the mouth (`chin`). The thinking hand tries the fingertip first (`tip: 'first'`). `thigh-drum` lays the
  * hanging hand on the side of the thigh where it hangs (`hang`): the rest arm's wrist moved in toward the body until
  * the hand meets it, the palm toward it as it hangs. Two reach behind the head with the fingertips, 0.05 A toward the
  * arm's own side, where a hand raised up and back meets the head: `nape-scratch` at the nape (`nape`) and `head-rub` on
- * the back of the head (`occiput`). The hand is relaxed, its fingers a little curled.
+ * the back of the head (`occiput`). The hand is relaxed, its fingers a little curled. Those two go home through a via
+ * (`off`): the elbow opens 30 degrees and lifts the hand off the head before the arm lowers. The elbow trails its
+ * course, so on a straight way down it stayed folded while the shoulder lowered and the hand came down onto the back
+ * of the head (0.018 A deep on Ellen's left arm, and the clearance corrector stepped the arm); let go while the hand
+ * still rose, it carried on into the head.
  *
  * The wrist glance (idle variance plan S4b) holds the forearm up across the front at the hand inspect's place, 0.1 A
  * nearer the midline and 0.15 A lower (`wrist-glance`), the palm down so the back of the wrist faces her eyes, as
@@ -133,7 +137,7 @@ export interface ArmFormSettle {
  * `back-hold` holds one hand behind her, low on the back, the elbow bent back (`BodyReach.backHold`). The hand is
  * hidden from the front, so the wrist stays neutral.
  */
-export const ARM_FORMS: Readonly<Record<BodyArmForm, { readonly shape: HandShape | Readonly<Record<BodySide, HandShape>>, readonly pron: number, readonly wflex: number, readonly swivel: number, readonly short: number, readonly seed: 'chest' | 'chin' | 'front-low' | 'tragion' | 'face-front' | 'eye' | 'cheek' | 'hang' | 'nape' | 'occiput' | 'hip' | 'lower-back', readonly anchor: { readonly side: number, readonly up: number }, readonly hands: 'one' | 'both', readonly tip?: 'first' | 'only', readonly sweep?: number, readonly after?: BodyArmForm, readonly settle?: ArmFormSettle, readonly pace?: number }>> = {
+export const ARM_FORMS: Readonly<Record<BodyArmForm, { readonly shape: HandShape | Readonly<Record<BodySide, HandShape>>, readonly pron: number, readonly wflex: number, readonly swivel: number, readonly short: number, readonly seed: 'chest' | 'chin' | 'front-low' | 'tragion' | 'face-front' | 'eye' | 'cheek' | 'hang' | 'nape' | 'occiput' | 'hip' | 'lower-back', readonly anchor: { readonly side: number, readonly up: number }, readonly hands: 'one' | 'both', readonly tip?: 'first' | 'only', readonly sweep?: number, readonly after?: BodyArmForm, readonly settle?: ArmFormSettle, readonly pace?: number, readonly off?: { readonly elbow: number } }>> = {
   'hand-to-chest': { shape: 'relaxed', pron: 75 * DEG, wflex: -10 * DEG, swivel: 25 * DEG, short: 0, seed: 'chest', anchor: { side: 0.05, up: 0.075 }, hands: 'one', settle: { down: [0.08, 0.06, 0.04, 0.02], in: 0.03, wflex: 20 * DEG } },
   'thinking-hand': { shape: 'thinking', pron: 20 * DEG, wflex: -20 * DEG, swivel: 10 * DEG, short: 0.04, seed: 'chin', anchor: { side: 0.1, up: 0 }, hands: 'one', tip: 'first' },
   'cover-mouth': { shape: 'relaxed', pron: 20 * DEG, wflex: -20 * DEG, swivel: 10 * DEG, short: 0.06, seed: 'chin', anchor: { side: 0.08, up: 0 }, hands: 'one' },
@@ -146,8 +150,8 @@ export const ARM_FORMS: Readonly<Record<BodyArmForm, { readonly shape: HandShape
   'cheek-scratch': { shape: 'thinking', pron: 0, wflex: 0, swivel: 10 * DEG, short: 0, seed: 'cheek', anchor: { side: 0, up: 0 }, hands: 'one', tip: 'only' },
   'lip-tap': { shape: 'thinking', pron: 0, wflex: 0, swivel: 10 * DEG, short: 0, seed: 'chin', anchor: { side: 0, up: 0.02 }, hands: 'one', tip: 'only' },
   'thigh-drum': { shape: 'relaxed', pron: 0, wflex: 0, swivel: 0, short: 0, seed: 'hang', anchor: { side: 0, up: 0 }, hands: 'one' },
-  'nape-scratch': { shape: 'relaxed', pron: 0, wflex: 0, swivel: 10 * DEG, short: 0, seed: 'nape', anchor: { side: 0.05, up: 0 }, hands: 'one', tip: 'only' },
-  'head-rub': { shape: 'relaxed', pron: 0, wflex: 0, swivel: 10 * DEG, short: 0, seed: 'occiput', anchor: { side: 0.05, up: 0 }, hands: 'one', tip: 'only' },
+  'nape-scratch': { shape: 'relaxed', pron: 0, wflex: 0, swivel: 10 * DEG, short: 0, seed: 'nape', anchor: { side: 0.05, up: 0 }, hands: 'one', tip: 'only', off: { elbow: -30 * DEG } },
+  'head-rub': { shape: 'relaxed', pron: 0, wflex: 0, swivel: 10 * DEG, short: 0, seed: 'occiput', anchor: { side: 0.05, up: 0 }, hands: 'one', tip: 'only', off: { elbow: -30 * DEG } },
   'clap': { shape: 'flat', pron: 0, wflex: 0, swivel: 10 * DEG, short: 0, seed: 'chest', anchor: { side: 0, up: 0 }, hands: 'both' },
   'push-stretch': { shape: 'flat', pron: 0, wflex: 0, swivel: 10 * DEG, short: 0, seed: 'chest', anchor: { side: 0, up: 0 }, hands: 'both' },
   'wrist-glance': { shape: 'relaxed', pron: 80 * DEG, wflex: 0, swivel: 30 * DEG, short: 0, seed: 'face-front', anchor: { side: -0.1, up: -0.15 }, hands: 'one' },
