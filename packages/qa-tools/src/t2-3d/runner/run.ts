@@ -1,4 +1,3 @@
-import type { MindStage } from '@proj-airi/character-mind'
 import type { MotionTraceSource, MotionTraceV1 } from '@proj-airi/motion-driver-humanoid/motion-trace'
 import type { NaturalChatInput } from '@proj-airi/motion-driver-natural/natural-motion'
 import type { MMDBodyPoints } from '@proj-airi/stage-ui-mmd/composables/mmd/body/attention'
@@ -15,17 +14,15 @@ import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
 
-import { CharacterMind, idleOrderOf, MindHost } from '@proj-airi/character-mind'
 import { NO_BODY_REFRACTORY, NO_WORLD_BODY_INPUT } from '@proj-airi/motion-driver-humanoid/director'
 import { LOCOMOTION_MODE_CODES, MOTION_TRACE_KIND, MOTION_TRACE_VERSION } from '@proj-airi/motion-driver-humanoid/motion-trace'
-import { deriveSeed } from '@proj-airi/motion-driver-natural/random'
 import { idleKindsOutOfReach, MMDBody } from '@proj-airi/stage-ui-mmd/composables/mmd/body'
 import { resolveBodyTarget } from '@proj-airi/stage-ui-mmd/composables/mmd/body/attention'
 import { MMDBodyPose } from '@proj-airi/stage-ui-mmd/composables/mmd/body/pose'
 import { MMDFramePipeline } from '@proj-airi/stage-ui-mmd/composables/mmd/frame-pipeline'
 import { LAYER_FADE_SECONDS, stepLayerFade } from '@proj-airi/stage-ui-mmd/composables/mmd/layer-fade'
 import { createMMDMotionTraceSampler } from '@proj-airi/stage-ui-mmd/composables/mmd/motion-trace'
-import { MMD_NATURAL_CAPABILITIES, MMDNaturalAdapter } from '@proj-airi/stage-ui-mmd/composables/mmd/natural/adapter'
+import { MMDNaturalAdapter } from '@proj-airi/stage-ui-mmd/composables/mmd/natural/adapter'
 import { readMMDRigProfile } from '@proj-airi/stage-ui-mmd/composables/mmd/rig'
 import { composeMMDStages } from '@proj-airi/stage-ui-mmd/composables/mmd/stage-composition'
 import { directorIdleStates, MMDStanceDirector } from '@proj-airi/stage-ui-mmd/composables/mmd/stance'
@@ -41,46 +38,11 @@ import { loadHeadlessMMD } from './loader'
 import { Motion3dLookTarget } from './look-target'
 import { Motion3dMeasurement } from './measurement'
 import { runRecipeDetail } from './recipe'
+import { Motion3dStage } from './stage'
 
 const motion3dStep = 1 / 60
-/** The layer of the run's seed that seeds the mind. */
-const mindSeedLayer = 0x6D696E64
 /** Production work this level does not run; their stages keep their slots in the shared composition and do nothing. */
 const omitted = ['classic-gaze', 'classic-face', 'lip-sync', 'bone-morphs', 'morphs', 'natural-face', 'touch-colliders', 'overlays', 'clip-layers', 'images', 'render']
-
-/**
- * The run's character mind on the motion clock, hosted for the run's one stage as the app hosts it: attaching the
- * stage declares its capabilities to the mind. A scenario with `music` then tells it music plays before the first
- * frame; the stimulus draws nothing, so the idle stream's seed stays the one the first `idle` report draws. The idle
- * wake waits on the motion clock: call `wakeDue` before each frame.
- */
-export function createRunnerMind(options: Pick<Motion3dRunOptions, 'seed' | 'scenario'>, clock: () => number, stage: MindStage) {
-  const mind = new CharacterMind({ seed: deriveSeed(options.seed, mindSeedLayer), clock })
-  let wake: { atMs: number, fire: () => void } | null = null
-  const host = new MindHost(mind, (atMs, fire) => {
-    const armed = { atMs, fire }
-    wake = armed
-    return () => {
-      if (wake === armed)
-        wake = null
-    }
-  })
-  const handle = host.attach(stage)
-  if (options.scenario.music)
-    mind.receive({ kind: 'music', playing: true })
-  return {
-    mind,
-    handle,
-    /** Sends the idle wake when the motion clock reached it. */
-    wakeDue(nowMs: number) {
-      if (wake === null || wake.atMs > nowMs)
-        return
-      const due = wake
-      wake = null
-      due.fire()
-    },
-  }
-}
 
 /** A run recipe, with the model it loads and the checkout it runs at. */
 export interface Motion3dRunOptions extends Motion3dRunRecipe {
@@ -120,36 +82,10 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
     const natural = new MMDNaturalAdapter(modelKey)
     const idleDrive = options.acts === 'on' ? options.scenario.idleDrive ?? null : null
     let naturalSeconds = 0
-    // The mind decides idle and cursor notice as in the app: Natural's reports go in, and its idle and cursor episode
-    // intents come back as orders at the next frame. Without a drive the idle view stays dormant and the mind decides
-    // no idle act.
-    let bodyAway = false
-    // The mind's last settle intent, which the director realises as she sits or rests.
-    let settled = false
-    // The host routes idle acts, errands, and settles to the stage; cues and refractories play no part in a run.
-    const { mind, handle, wakeDue } = createRunnerMind(options, () => naturalSeconds * 1000, {
-      capabilities: () => MMD_NATURAL_CAPABILITIES,
-      perform: (intent) => {
-        if (intent.kind === 'idle-act' || intent.kind === 'idle-errand')
-          natural.idle(idleOrderOf(intent))
-        else if (intent.kind === 'settle')
-          natural.settle(settled = intent.settled)
-      },
-      seed: (seed) => {
-        bodyAway = seed.away ?? bodyAway
-        natural.settle(settled = seed.settled ?? settled)
-      },
-    })
-    const perform = (intents: ReturnType<CharacterMind['receive']>) => {
-      for (const intent of intents) {
-        if (intent.kind === 'cursor-episode')
-          natural.cursorEpisode({ requestId: intent.requestId, episode: intent.episode })
-        else if (intent.kind === 'away')
-          bodyAway = intent.away
-      }
-    }
-    natural.onIdleReports(reports => handle.report(reports))
-    natural.onCursorReports(reports => reports.forEach(report => perform(mind.receive({ kind: 'cursor', report }))))
+    // The mind decides as in the app: Natural's reports and the scenario's cues go in as stimuli, and the app's
+    // conductor performs every intent on the run's scene. Without a drive the idle view stays dormant and the mind
+    // decides no idle act.
+    const stage = new Motion3dStage({ seed: options.seed, music: options.scenario.music ?? false, natural, clock: () => naturalSeconds })
     const stance = new MMDStanceDirector()
     const sampler = createMMDMotionTraceSampler(mmd, rig, pose)
     sampler.rig.id = modelKey
@@ -164,7 +100,7 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
     // and its weight follows the app's smoothstep layer fade, not three's linear fadeIn.
     let claimFade: LayerFade | null = null
     let claimAmount = 0
-    const cues = new Motion3dCueDriver(natural, rig.legLength ?? 0, event => sampler.recorder.event(event), claimAction && {
+    const cues = new Motion3dCueDriver(stage, rig.legLength ?? 0, event => sampler.recorder.event(event), claimAction && {
       claim: () => pipeline?.enqueue(() => {
         claimAction.reset().setLoop(LoopOnce, 1)
         claimAction.clampWhenFinished = true
@@ -175,7 +111,7 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
       release: () => pipeline?.enqueue(() => {
         claimFade = { from: claimAmount, to: 0, elapsed: 0, duration: LAYER_FADE_SECONDS.upperOut }
       }),
-    }, act => perform(mind.receive({ kind: 'idle-play', act })))
+    })
     if (options.energy !== undefined && options.energy !== null)
       cues.energy = options.energy
     const look = new Motion3dLookTarget(mmd.mesh, pose)
@@ -227,7 +163,7 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
       host: {
         'natural': ({ dt }) => {
           // Before the advance, so an act the wake decides starts in this frame.
-          wakeDue(naturalSeconds * 1000)
+          stage.wakeDue(naturalSeconds * 1000)
           natural.advance(dt, {
             performance: cues.performance,
             energy: cues.energy,
@@ -323,8 +259,8 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
         natural.beat(beats[nextBeat++].intervalSeconds)
       cues.step(naturalSeconds)
       // Scripted presence must still reach stance diagnostics, through the same mind answer as the app.
-      if (cues.performance.away !== mind.state.presence.away)
-        perform(mind.receive({ kind: 'presence', away: cues.performance.away, wake: null }))
+      if (cues.performance.away !== stage.mind.state.presence.away)
+        stage.conductor.desktop([{ kind: 'presence', away: cues.performance.away, wake: null }])
       const target = look.resolve(cues.cursor)
       // The camera sits straight ahead of the head at the scenario's look distance, as the app's camera faces her.
       const camera = look.resolve({ x: 0, y: 0 })?.target ?? null
@@ -343,9 +279,9 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
         slots: {},
         idleMotionName: '',
         isRegistered: () => false,
-        idle: directorIdleStates(settled, natural.bodyFrame.intent.idle.behaviour),
+        idle: directorIdleStates(stage.settled, natural.bodyFrame.intent.idle.behaviour),
         // The runner requests no clip and no tool, so no refractory of the mind ever applies.
-        interaction: { away: bodyAway, attend: { untilMs: null, touchSeq: 0, chatSeq: 0, chatOpenSeq: 0 }, actionRequest: null, actionFeedback: null, refractory: NO_BODY_REFRACTORY, dragging: false },
+        interaction: { away: stage.away, attend: stage.attend(frame * 1000 / 60), actionRequest: null, actionFeedback: null, refractory: NO_BODY_REFRACTORY, dragging: false },
         world: {
           ...NO_WORLD_BODY_INPUT,
           ground: rig.legLength ? { minX: -60 * rig.legLength, maxX: 60 * rig.legLength } : null,

@@ -1,14 +1,11 @@
-import type { MindGestureState, MindMoodState, MindRefractoryState } from '@proj-airi/character-mind'
 import type { MotionTraceEvent } from '@proj-airi/motion-driver-humanoid/motion-trace'
 import type { NaturalChatInput, NaturalMotionVoice } from '@proj-airi/motion-driver-natural/natural-motion'
-import type { ReactionEpisode } from '@proj-airi/stage-shared/expression-performance'
 import type { PerformanceState } from '@proj-airi/stage-shared/performance-state'
-import type { MMDNaturalAdapter } from '@proj-airi/stage-ui-mmd/composables/mmd/natural/adapter'
 import type { MMDStanceWorld } from '@proj-airi/stage-ui-mmd/composables/mmd/stance'
+import type { StagePerformanceConductor } from '@proj-airi/stage-ui/composables/performance/use-stage-performance-conductor'
 
 import type { Motion3dCue, Motion3dMood } from '../scenarios'
 
-import { emotionGesture, initialMindGestureState, initialMindMoodState, initialMindRefractoryState, moodEpisodeDose, pokeSurprise } from '@proj-airi/character-mind'
 import { defaultExpressionPerformanceSettings } from '@proj-airi/stage-shared/expression-performance'
 
 /**
@@ -30,7 +27,22 @@ export interface Motion3dClipControl {
   release: () => void
 }
 
-/** Owns the scenario's mutable performer inputs and labels every applied cue. */
+/** What the cue player hands the run's stage (`Motion3dStage`). */
+export interface Motion3dCueStage {
+  /**
+   * The app conductor's stimulus methods: every emotion, gesture, touch, chat unfold, and idle play reaches the
+   * character mind as in the app, and the conductor's one dispatch performs the mind's answer.
+   */
+  readonly conductor: Pick<StagePerformanceConductor, 'emotion' | 'gesture' | 'touch' | 'chat' | 'idlePlay'>
+  /** Holds the hand of a pet cue, which Natural gets only while the mind grants the pet; null withdraws it. */
+  holdPet: (hand: { x: number, y: number } | null) => void
+}
+
+/**
+ * Owns the scenario's mutable performer inputs and labels every applied cue. Emotion, gesture, touch, chat-unfold and
+ * idle-play cues are stimuli for the run's character mind, sent as the motion lab's devtools would send them; the cue
+ * player decides nothing about them.
+ */
 export class Motion3dCueDriver {
   cursor: { x: number, y: number } | null = null
   /** User energy for Natural and the body; 0.5 until an `energy` cue. */
@@ -46,23 +58,14 @@ export class Motion3dCueDriver {
   private activity: PerformanceState = { mode: 'idle', attention: 'camera', away: false }
   private speech: { cue: Extract<Motion3dCue, { kind: 'voice' }>, start: number, peak: number } | null = null
   private currentVoice: NaturalMotionVoice = { speaking: false, speechActiveOrRecent: false, level: 0 }
-  /**
-   * The runner has no mind, so it keeps the mind's gesture cooldowns itself and asks the mind's pure policy which
-   * gesture an emotion cue plays, on the run's clock. Routing cues through a whole mind would add its intensity jitter.
-   */
-  private gestures: MindGestureState = initialMindGestureState
-  /** The mind's mood, kept for the same reason: each emotion cue doses Natural with the mind's delta, after its episode. */
-  private mood: MindMoodState = initialMindMoodState
-  /** The mind's poke surprise dedupe, kept for the same reason: each poke cue asks the mind's policy on the run's clock. */
-  private refractory: MindRefractoryState = initialMindRefractoryState
+  /** When the pet a `pet-start` cue holds started, on the run's clock. */
+  private petSince: number | null = null
 
   constructor(
-    private readonly adapter: Pick<MMDNaturalAdapter, 'impulse' | 'addMood' | 'gesture' | 'poke' | 'setPet' | 'chatRead'>,
+    private readonly stage: Motion3dCueStage,
     private readonly legLength: number,
     private readonly event: (event: MotionTraceEvent) => void,
     private readonly clip: Motion3dClipControl | null = null,
-    /** Asks the run's character mind to play an idle act by name, as the motion lab's buttons do in the app. */
-    private readonly idlePlay: ((act: Extract<Motion3dCue, { kind: 'idle-play' }>['act']) => void) | null = null,
   ) {}
 
   get voice(): NaturalMotionVoice { return this.currentVoice }
@@ -84,48 +87,36 @@ export class Motion3dCueDriver {
         this.speech = { cue, start: t, peak: 0 }
         this.event({ t, kind: 'marker', label: 'voice-start' })
         return
-      case 'emotion': {
-        const intensity = defaultExpressionPerformanceSettings.intensity[cue.band]
-        const episode: ReactionEpisode = {
-          id: cue.trialId ?? `emotion-${++this.sequence}`,
-          emotion: cue.emotion,
-          nominal: intensity,
-          intensity,
-          band: cue.band,
-          escalation: false,
-        }
-        const decided = emotionGesture(this.gestures, episode, defaultExpressionPerformanceSettings, t)
-        this.gestures = decided.memory
-        this.adapter.impulse(decided.gesture ? { ...episode, gesture: decided.gesture } : episode)
-        const dosed = moodEpisodeDose(this.mood, episode, defaultExpressionPerformanceSettings, false, t * 1000)
-        this.mood = dosed.mood
-        if (dosed.dose)
-          this.adapter.addMood(dosed.dose)
+      case 'emotion':
+        // The band's nominal, which the mind bands and jitters into an episode, or answers with nothing for a repeat.
+        this.stage.conductor.emotion(cue.emotion, defaultExpressionPerformanceSettings.intensity[cue.band], 'devtools')
         this.event({ t, kind: 'emotion', emotion: cue.emotion, band: cue.band, phase: 'pulse', ...(cue.trialId ? { trialId: cue.trialId } : {}) })
         return
-      }
       case 'placebo':
         this.event({ t, kind: 'emotion', emotion: 'neutral', band: 'clear', phase: 'placebo', trialId: cue.trialId })
         return
       case 'gesture':
-        this.adapter.gesture(cue.gesture, cue.count ?? 1)
+        this.stage.conductor.gesture(cue.gesture, cue.count ?? 1, 'devtools')
         this.event({ t, kind: 'gesture', gesture: cue.gesture })
         return
       case 'touch':
         switch (cue.touch) {
-          case 'poke': {
-            const poked = pokeSurprise(this.refractory, t * 1000)
-            this.refractory = poked.state
-            this.adapter.poke(cue.region, { x: cue.x, y: cue.y }, poked.surprise)
+          case 'poke':
+            this.stage.conductor.touch({ gesture: 'poke', region: cue.region, point: { x: cue.x, y: cue.y } })
             break
-          }
           case 'pet-start':
-            this.adapter.setPet({ x: cue.x, y: cue.y })
+            this.petSince = t
+            this.stage.holdPet({ x: cue.x, y: cue.y })
+            this.stage.conductor.touch({ gesture: 'pet-start', region: 'head' })
             break
           case 'pet-end':
-            this.adapter.setPet(null)
+            if (this.petSince === null)
+              throw new TypeError('a pet-end cue needs a pet-start cue before it')
+            this.stage.conductor.touch({ gesture: 'pet-end', region: 'head', durationMs: (t - this.petSince) * 1000 })
+            this.stage.holdPet(null)
+            this.petSince = null
             break
-          default: cue.touch satisfies never
+          default: cue satisfies never
         }
         this.event({ t, kind: 'touch', touch: cue.touch, region: cue.region })
         return
@@ -152,16 +143,14 @@ export class Motion3dCueDriver {
         return
       case 'chat': {
         this.chat = cue.target ? { target: { ...cue.target }, typing: false } : null
-        // The app's mind answers an unfold with a read; the runner has no mind, so it asks the adapter directly.
+        // The mind answers an unfold with a read and an approach to the chat.
         if (cue.target && cue.unfold)
-          this.adapter.chatRead({ cue: 'unfold', words: 0 })
+          this.stage.conductor.chat('unfold')
         this.event({ t, kind: 'marker', label: cue.target ? `chat:show${cue.unfold ? ':unfold' : ''}` : 'chat:hide' })
         return
       }
       case 'idle-play':
-        if (!this.idlePlay)
-          throw new TypeError('idle-play needs the runner\'s character mind')
-        this.idlePlay(cue.act)
+        this.stage.conductor.idlePlay(cue.act)
         this.event({ t, kind: 'marker', label: `play:${cue.act}` })
         return
       case 'clip-claim':

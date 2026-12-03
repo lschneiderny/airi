@@ -1,16 +1,23 @@
 import type { MotionTraceEvent } from '@proj-airi/motion-driver-humanoid/motion-trace'
 
+import type { Motion3dClipControl } from './cues'
+
 import { STROLL_URGENCY, WALK_URGENCY } from '@proj-airi/motion-driver-humanoid/types'
 import { moveStep, restHold } from '@proj-airi/motion-driver-natural/cursor-attention'
 import { expect, it, vi } from 'vitest'
 
 import { Motion3dCueDriver } from './cues'
 
-function boundary() {
-  const adapter = { impulse: vi.fn(), addMood: vi.fn(), gesture: vi.fn(), poke: vi.fn(), setPet: vi.fn(), chatRead: vi.fn() }
+function fakeStage() {
+  const conductor = { emotion: vi.fn(), gesture: vi.fn(), touch: vi.fn(), chat: vi.fn(), idlePlay: vi.fn() }
+  return { conductor, holdPet: vi.fn() }
+}
+
+function boundary(clip: Motion3dClipControl | null = null) {
+  const stage = fakeStage()
   const events: MotionTraceEvent[] = []
-  const driver = new Motion3dCueDriver(adapter, 2, event => events.push(event))
-  return { adapter, events, driver }
+  const driver = new Motion3dCueDriver(stage, 2, event => events.push(event), clip)
+  return { stage, events, driver }
 }
 
 it('maps gaze head widths and clearing to attention and labelled events', () => {
@@ -64,50 +71,45 @@ it('samples voice envelopes at 60 Hz, records peaks when due and ends speech', (
   expect(driver.performance.mode).toBe('idle')
 })
 
-it('sends emotion pulses at their band dose and labels placebo without a pulse', () => {
-  const { adapter, driver, events } = boundary()
+it('sends an emotion cue to the mind at its band\'s nominal, as the motion lab does, and a placebo nowhere', () => {
+  const { stage, driver, events } = boundary()
   driver.apply({ at: 0, kind: 'emotion', emotion: 'angry', band: 'clear', trialId: 'trial' }, 10)
-  // The mind's gesture policy chooses the angry clip from the episode id.
-  expect(adapter.impulse).toHaveBeenCalledWith({ id: 'trial', emotion: 'angry', nominal: 0.6, intensity: 0.6, band: 'clear', escalation: false, gesture: 'shake' })
-  // The mind's mood delta for the episode follows it, on the run's clock.
-  expect(adapter.addMood).toHaveBeenCalledWith(expect.objectContaining({ id: 'trial@10000' }))
-  expect(adapter.addMood.mock.invocationCallOrder[0]).toBeGreaterThan(adapter.impulse.mock.invocationCallOrder[0])
+  expect(stage.conductor.emotion).toHaveBeenCalledExactlyOnceWith('angry', 0.6, 'devtools')
   driver.apply({ at: 12, kind: 'placebo', trialId: 'null' }, 22)
-  expect(adapter.impulse).toHaveBeenCalledTimes(1)
-  expect(adapter.addMood).toHaveBeenCalledTimes(1)
-  expect(events[1]).toMatchObject({ kind: 'emotion', phase: 'placebo', trialId: 'null' })
+  expect(stage.conductor.emotion).toHaveBeenCalledTimes(1)
+  expect(events).toEqual([
+    { t: 10, kind: 'emotion', emotion: 'angry', band: 'clear', phase: 'pulse', trialId: 'trial' },
+    { t: 22, kind: 'emotion', emotion: 'neutral', band: 'clear', phase: 'placebo', trialId: 'null' },
+  ])
 })
 
-it('keeps the mind\'s gesture cooldowns on the run clock', () => {
-  const { adapter, driver } = boundary()
-  driver.apply({ at: 0, kind: 'emotion', emotion: 'happy', band: 'clear' }, 10)
-  driver.apply({ at: 2, kind: 'emotion', emotion: 'happy', band: 'clear' }, 12)
-  driver.apply({ at: 4, kind: 'emotion', emotion: 'happy', band: 'slight' }, 14)
-  driver.apply({ at: 5, kind: 'emotion', emotion: 'happy', band: 'strong' }, 15)
-  // Inside the 4 s laugh cooldown, a slight band, then past the cooldown.
-  expect(adapter.impulse.mock.calls.map(([episode]) => episode.gesture)).toEqual(['laugh', undefined, undefined, 'laugh'])
-})
-
-it('forwards gesture counts to the Natural adapter', () => {
-  const { adapter, driver } = boundary()
+it('sends a gesture cue to the mind with its count', () => {
+  const { stage, driver } = boundary()
   driver.apply({ at: 0, kind: 'gesture', gesture: 'nod', count: 2 }, 0)
-  expect(adapter.gesture).toHaveBeenCalledWith('nod', 2)
+  driver.apply({ at: 1, kind: 'gesture', gesture: 'shake' }, 1)
+  expect(stage.conductor.gesture.mock.calls).toEqual([['nod', 2, 'devtools'], ['shake', 1, 'devtools']])
 })
 
-it('maps poke and pet start/end to their production touch inputs', () => {
-  const { adapter, driver } = boundary()
-  driver.apply({ at: 0, kind: 'touch', touch: 'poke', region: 'body', x: 0.2, y: -0.4 }, 0)
-  driver.apply({ at: 1, kind: 'touch', touch: 'pet-start', region: 'head', x: 0.1, y: 0.3 }, 1)
-  driver.apply({ at: 2, kind: 'touch', touch: 'pet-end', region: 'head', x: 0, y: 0 }, 2)
-  expect(adapter.poke).toHaveBeenCalledWith('body', { x: 0.2, y: -0.4 }, true)
-  expect(adapter.setPet.mock.calls).toEqual([[{ x: 0.1, y: 0.3 }], [null]])
+it('reports pokes and pets to the mind as the stage classifies them, holding the pet hand for the pet\'s span', () => {
+  const { stage, driver, events } = boundary()
+  driver.apply({ at: 0, kind: 'touch', touch: 'poke', region: 'body', x: 0.2, y: -0.4 }, 10)
+  driver.apply({ at: 1, kind: 'touch', touch: 'pet-start', region: 'head', x: 0.1, y: 0.3 }, 11)
+  driver.apply({ at: 5, kind: 'touch', touch: 'pet-end', region: 'head', x: 0, y: 0 }, 15)
+  expect(stage.conductor.touch.mock.calls).toEqual([
+    [{ gesture: 'poke', region: 'body', point: { x: 0.2, y: -0.4 } }],
+    [{ gesture: 'pet-start', region: 'head' }],
+    [{ gesture: 'pet-end', region: 'head', durationMs: 4000 }],
+  ])
+  // The hand is held before the mind may grant the pet, and withdrawn after it answers the end.
+  expect(stage.holdPet.mock.calls).toEqual([[{ x: 0.1, y: 0.3 }], [null]])
+  expect(stage.holdPet.mock.invocationCallOrder[0]).toBeLessThan(stage.conductor.touch.mock.invocationCallOrder[1])
+  expect(stage.holdPet.mock.invocationCallOrder[1]).toBeGreaterThan(stage.conductor.touch.mock.invocationCallOrder[2])
+  expect(events.map(event => event.kind === 'touch' && event.touch)).toEqual(['poke', 'pet-start', 'pet-end'])
 })
 
-it('asks the mind\'s poke dedupe on the run clock, so a poke within 2 s only flinches', () => {
-  const { adapter, driver } = boundary()
-  for (const t of [0, 1.999, 2])
-    driver.apply({ at: t, kind: 'touch', touch: 'poke', region: 'head', x: 0, y: 0 }, t)
-  expect(adapter.poke.mock.calls.map(call => call[2])).toEqual([true, false, true])
+it('refuses a pet end without its start', () => {
+  const { driver } = boundary()
+  expect(() => driver.apply({ at: 0, kind: 'touch', touch: 'pet-end', region: 'head', x: 0, y: 0 }, 0)).toThrow(TypeError)
 })
 
 it('scales goals by leg length and signals cancellation', () => {
@@ -120,35 +122,30 @@ it('scales goals by leg length and signals cancellation', () => {
   expect(events[1]).toEqual({ t: 1, kind: 'goal', x: null, urgency: null })
 })
 
-it('sets energy, shows and hides the chat with an unfold read, and drives the clip with labelled markers', () => {
-  const adapter = { impulse: vi.fn(), addMood: vi.fn(), gesture: vi.fn(), poke: vi.fn(), setPet: vi.fn(), chatRead: vi.fn() }
+it('sets energy, shows and hides the chat with an unfold sent to the mind, and drives the clip with labelled markers', () => {
   const clip = { claim: vi.fn(), release: vi.fn() }
-  const events: MotionTraceEvent[] = []
-  const driver = new Motion3dCueDriver(adapter, 2, event => events.push(event), clip)
+  const { stage, driver, events } = boundary(clip)
   expect(driver.energy).toBe(0.5)
   driver.apply({ at: 0, kind: 'energy', level: 0.85 }, 0)
   driver.apply({ at: 1, kind: 'chat', target: { x: 1, y: -0.5 }, unfold: true }, 1)
   expect(driver.energy).toBe(0.85)
   expect(driver.chat).toEqual({ target: { x: 1, y: -0.5 }, typing: false })
-  expect(adapter.chatRead).toHaveBeenCalledExactlyOnceWith({ cue: 'unfold', words: 0 })
+  expect(stage.conductor.chat).toHaveBeenCalledExactlyOnceWith('unfold')
   driver.apply({ at: 2, kind: 'clip-claim' }, 2)
   driver.apply({ at: 3, kind: 'clip-release' }, 3)
   driver.apply({ at: 4, kind: 'chat', target: null, unfold: false }, 4)
   expect(driver.chat).toBeNull()
+  expect(stage.conductor.chat).toHaveBeenCalledTimes(1)
   expect(clip.claim).toHaveBeenCalledTimes(1)
   expect(clip.release).toHaveBeenCalledTimes(1)
   expect(events.map(event => event.kind === 'marker' ? event.label : event.kind)).toEqual(['energy:0.85', 'chat:show:unfold', 'clip-claim', 'clip-release', 'chat:hide'])
 })
 
-it('asks the mind to play an idle act by name and labels it, and refuses the cue without a mind', () => {
-  const adapter = { impulse: vi.fn(), addMood: vi.fn(), gesture: vi.fn(), poke: vi.fn(), setPet: vi.fn(), chatRead: vi.fn() }
-  const idlePlay = vi.fn()
-  const events: MotionTraceEvent[] = []
-  const driver = new Motion3dCueDriver(adapter, 2, event => events.push(event), null, idlePlay)
+it('asks the mind to play an idle act by name and labels it', () => {
+  const { stage, driver, events } = boundary()
   driver.apply({ at: 3, kind: 'idle-play', act: 'shoulder-roll' }, 3)
-  expect(idlePlay).toHaveBeenCalledExactlyOnceWith('shoulder-roll')
+  expect(stage.conductor.idlePlay).toHaveBeenCalledExactlyOnceWith('shoulder-roll')
   expect(events).toEqual([{ t: 3, kind: 'marker', label: 'play:shoulder-roll' }])
-  expect(() => boundary().driver.apply({ at: 0, kind: 'idle-play', act: 'sigh' }, 0)).toThrow(TypeError)
 })
 
 it('refuses a clip cue without the runner clip', () => {
@@ -156,7 +153,7 @@ it('refuses a clip cue without the runner clip', () => {
   expect(() => driver.apply({ at: 0, kind: 'clip-claim' }, 0)).toThrow(TypeError)
 })
 
-it('sets activity and away, records an away activity as mode away, and records observation markers without adapter calls', () => {
+it('sets activity and away, records an away activity as mode away, and records observation markers without a stimulus', () => {
   const { driver, events } = boundary()
   driver.apply({ at: 0, kind: 'activity', mode: 'watching', away: true }, 0)
   driver.apply({ at: 1, kind: 'marker', label: 'observe' }, 1)
@@ -166,11 +163,11 @@ it('sets activity and away, records an away activity as mode away, and records o
   expect(events).toEqual([{ t: 0, kind: 'mode', mode: 'away' }, { t: 1, kind: 'marker', label: 'observe' }, { t: 2, kind: 'mode', mode: 'listening' }])
 })
 
-it('holds a mood cue for the body without dosing Natural, and labels it', () => {
-  const { adapter, driver, events } = boundary()
+it('holds a mood cue for the body without a stimulus, and labels it', () => {
+  const { stage, driver, events } = boundary()
   expect(driver.bodyMood).toBeNull()
   driver.apply({ at: 0, kind: 'mood', mood: { valence: -0.8, arousal: -0.6, tension: 0.15 } }, 3)
   expect(driver.bodyMood).toEqual({ valence: -0.8, arousal: -0.6, tension: 0.15 })
-  expect(adapter.addMood).not.toHaveBeenCalled()
+  expect(stage.conductor.emotion).not.toHaveBeenCalled()
   expect(events).toEqual([{ t: 3, kind: 'marker', label: 'mood:-0.8,-0.6,0.15' }])
 })
