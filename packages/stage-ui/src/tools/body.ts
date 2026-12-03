@@ -1,5 +1,7 @@
 import type { Tool } from '@xsai/shared-chat'
 
+import type { ExecutableTool, useLlmToolsStore } from '../stores/ai/chat-llm/tools'
+
 import { tool } from '@xsai/tool'
 import { z } from 'zod'
 
@@ -78,4 +80,41 @@ export async function createBodyTools(port: BodyToolPort): Promise<Tool[]> {
       parameters: lookAtParameters,
     }),
   ])
+}
+
+type BodyToolsHost = Pick<ReturnType<typeof useLlmToolsStore>, 'addTools' | 'removeToolsByIds'>
+
+export const bodyToolIds = ['body:come_here', 'body:go_home', 'body:look_at'] as const
+
+/**
+ * Keeps the body tools registered while the active scene offers a body port.
+ *
+ * A missing port removes the tools, a new port replaces them by id, and `dispose` removes them for good.
+ * A build that a newer port overtook is discarded.
+ */
+export function createBodyToolRegistration(host: BodyToolsHost) {
+  let generation = 0
+  let disposed = false
+
+  async function sync(port: BodyToolPort | undefined) {
+    const current = ++generation
+    if (disposed)
+      return
+    if (!port) {
+      host.removeToolsByIds(...bodyToolIds)
+      return
+    }
+    const tools = await createBodyTools(port)
+    if (current !== generation || disposed)
+      return
+    host.addTools(...tools.map(entry => ({ ...entry, id: `body:${entry.function.name}` } satisfies ExecutableTool)))
+  }
+
+  function dispose() {
+    disposed = true
+    generation++
+    host.removeToolsByIds(...bodyToolIds)
+  }
+
+  return { sync, dispose }
 }

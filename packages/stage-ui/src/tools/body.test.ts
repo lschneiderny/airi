@@ -1,8 +1,10 @@
 import type { BodyToolPort, BodyToolResult } from './body'
 
+import { createPinia, setActivePinia } from 'pinia'
 import { describe, expect, it, vi } from 'vitest'
 
-import { createBodyTools } from './body'
+import { useLlmToolsStore } from '../stores/ai/chat-llm/tools'
+import { bodyToolIds, createBodyToolRegistration, createBodyTools } from './body'
 
 function execute(entry: { execute?: unknown } | undefined, input: unknown) {
   if (!entry?.execute)
@@ -69,5 +71,42 @@ describe('createBodyTools', () => {
       expect(answer.error).toEqual(expect.any(String))
     }
     expect(port.lookAt).not.toHaveBeenCalled()
+  })
+})
+
+describe('createBodyToolRegistration', () => {
+  const result = { success: true, state: { position: 'home' as const, moving: false, refractorySeconds: 0 } }
+  const port: BodyToolPort = {
+    state: () => result.state,
+    comeHere: async () => result,
+    goHome: async () => result,
+    lookAt: async () => result,
+  }
+
+  it('registers the body tools by id, replaces them with a new port, and removes them without one', async () => {
+    setActivePinia(createPinia())
+    const tools = useLlmToolsStore()
+    const registration = createBodyToolRegistration(tools)
+
+    await registration.sync(port)
+    expect(tools.tools.map(tool => tool.id)).toEqual([...bodyToolIds])
+    expect(tools.activeTools.map(tool => tool.function.name)).toEqual(['come_here', 'go_home', 'look_at'])
+
+    await registration.sync(port)
+    expect(tools.tools.map(tool => tool.id)).toEqual([...bodyToolIds])
+
+    await registration.sync(undefined)
+    expect(tools.tools).toEqual([])
+
+    // A build that a newer, port-less sync overtakes must not register stale tools.
+    const overtaken = registration.sync(port)
+    await registration.sync(undefined)
+    await overtaken
+    expect(tools.tools).toEqual([])
+
+    await registration.sync(port)
+    registration.dispose()
+    await registration.sync(port)
+    expect(tools.tools).toEqual([])
   })
 })

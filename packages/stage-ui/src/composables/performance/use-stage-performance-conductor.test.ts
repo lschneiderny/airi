@@ -5,7 +5,8 @@ import type { AffectSignal, AffectTrace, CatalogEntry, ExpressionPerformanceSett
 import type { ActionToolPort } from '../../tools/action'
 import type { BodyToolPort } from '../../tools/body'
 import type { VoicePort } from './mind-voice'
-import type { ListedAction, StagePerformanceConductorOptions, StagePerformanceScene } from './use-stage-performance-conductor'
+import type { ListedAction } from './stage-tools'
+import type { StagePerformanceConductorOptions, StagePerformanceScene } from './use-stage-performance-conductor'
 
 import { DANCE_REFRACTORY_MS, MindHost, NO_CAPABILITIES, SETTLE_SECONDS } from '@proj-airi/character-mind'
 import { naturalEmotions } from '@proj-airi/motion-driver-natural/emotions'
@@ -25,8 +26,10 @@ import { usePerformanceRuntimeState } from '../../features/performance/runtime-s
 import { useLlmToolsStore } from '../../stores/ai/chat-llm/tools'
 import { useStageExpressionCatalogStore } from '../../stores/stage-expression-catalog'
 import { naturalMind } from '../../test/natural-mind'
+import { bodyToolIds } from '../../tools/body'
 import { MindVoice } from './mind-voice'
-import { bodyToolIds, createBodyToolRegistration, createExpressionToolPort, createExpressionToolRegistration, expressionToolIds, maxAffectTraceEntries, StagePerformanceConductor, toExposedExpressions, useStagePerformanceConductor } from './use-stage-performance-conductor'
+import { createExpressionToolPort, toExposedExpressions } from './stage-tools'
+import { maxAffectTraceEntries, StagePerformanceConductor, useStagePerformanceConductor } from './use-stage-performance-conductor'
 
 // `createDecider` stays the real factory, wrapped in a spy so the timing tests can replace the
 // next decider with one that reports deadlines, which the picker never does (`mockReturnValueOnce`).
@@ -1945,43 +1948,6 @@ describe('stage performance conductor', () => {
     })
   })
 
-  it('registers the expression tools by id, replaces them when the exposed set changes, and removes them when empty', async () => {
-    setActivePinia(createPinia())
-    const tools = useLlmToolsStore()
-    let current = catalog.filter(item => item.exposedToLlm)
-    const port = {
-      list: () => toExposedExpressions(current).map(item => ({ ...item, active: false })),
-      set: () => ({ success: true }),
-      clear: () => ({ success: true }),
-    }
-    const registration = createExpressionToolRegistration(tools, port)
-    const labelsOf = () => (tools.tools.find(tool => tool.id === 'expression:set_expression')?.function.parameters as { properties: { expression: { enum: string[] } } } | undefined)?.properties.expression.enum
-
-    await registration.sync(toExposedExpressions(current))
-    expect(tools.tools.map(tool => tool.id)).toEqual([...expressionToolIds])
-    expect(tools.activeTools.map(tool => tool.function.name)).toEqual(['set_expression', 'clear_expression', 'list_expressions'])
-    expect(labelsOf()).toEqual(['game'])
-
-    current = [...current, entry('blush', 'face', [], { exposedToLlm: true })]
-    await registration.sync(toExposedExpressions(current))
-    expect(tools.tools.map(tool => tool.id)).toEqual([...expressionToolIds])
-    expect(labelsOf()).toEqual(['game', 'blush'])
-
-    await registration.sync([])
-    expect(tools.tools).toEqual([])
-
-    // A build that a newer, empty set overtakes must not register stale tools.
-    const overtaken = registration.sync(toExposedExpressions(current))
-    await registration.sync([])
-    await overtaken
-    expect(tools.tools).toEqual([])
-
-    await registration.sync(toExposedExpressions(current))
-    registration.dispose()
-    await registration.sync(toExposedExpressions(current))
-    expect(tools.tools).toEqual([])
-  })
-
   describe('body tools', () => {
     const result = { success: true, state: { position: 'home' as const, moving: false, refractorySeconds: 0 } }
     const port: BodyToolPort = {
@@ -1990,33 +1956,6 @@ describe('stage performance conductor', () => {
       goHome: async () => result,
       lookAt: async () => result,
     }
-
-    it('registers the body tools by id, replaces them with a new port, and removes them without one', async () => {
-      setActivePinia(createPinia())
-      const tools = useLlmToolsStore()
-      const registration = createBodyToolRegistration(tools)
-
-      await registration.sync(port)
-      expect(tools.tools.map(tool => tool.id)).toEqual([...bodyToolIds])
-      expect(tools.activeTools.map(tool => tool.function.name)).toEqual(['come_here', 'go_home', 'look_at'])
-
-      await registration.sync(port)
-      expect(tools.tools.map(tool => tool.id)).toEqual([...bodyToolIds])
-
-      await registration.sync(undefined)
-      expect(tools.tools).toEqual([])
-
-      // A build that a newer, port-less sync overtakes must not register stale tools.
-      const overtaken = registration.sync(port)
-      await registration.sync(undefined)
-      await overtaken
-      expect(tools.tools).toEqual([])
-
-      await registration.sync(port)
-      registration.dispose()
-      await registration.sync(port)
-      expect(tools.tools).toEqual([])
-    })
 
     it('exposes the body tools only while the active scene offers a body port', async () => {
       setActivePinia(createPinia())

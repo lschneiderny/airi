@@ -17,7 +17,8 @@ import { effectScope, nextTick, ref } from 'vue'
 import { usePerformanceRuntimeState } from '../features/performance/runtime-state'
 import { useExpressionPerformanceSettings } from '../features/performance/settings'
 import { naturalMind } from '../test/natural-mind'
-import { toExposedExpressions, useStagePerformanceConductor } from './performance/use-stage-performance-conductor'
+import { toExposedExpressions } from './performance/stage-tools'
+import { useStagePerformanceConductor } from './performance/use-stage-performance-conductor'
 import { useStageActionsPrompt, useStageContractPrompt, useStageLiveStatePrompt } from './use-airi-runtime-prompt'
 
 type Translate = (key: string, params?: Record<string, string>) => string
