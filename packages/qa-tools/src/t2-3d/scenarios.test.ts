@@ -8,11 +8,11 @@ import { LAYER_FADE_SECONDS } from '@proj-airi/stage-ui-mmd/composables/mmd/laye
 import { describe, expect, it } from 'vitest'
 
 import { idleDriveDetail, QA_DRIVE_CUED, QA_IDLE_DRIVE } from './idle-drive'
-import { IDLE_ACT_CUES, IDLE_HANDS_CUES, IDLE_POSTURE_PLAYS, IDLE_SCRIPTED_CUES, IDLE_SELF_TOUCH_CUES, motion3dScenarios, scriptBeats } from './scenarios'
+import { IDLE_ACT_CUES, IDLE_HANDS_CUES, IDLE_POSTURE_EMOTIONS, IDLE_POSTURE_PLAYS, IDLE_SCRIPTED_CUES, IDLE_SELF_TOUCH_CUES, motion3dScenarios, scriptBeats } from './scenarios'
 
 describe('motion3d scenario timelines', () => {
   // Default seed-1 counts; gaze count varies with seeded hold/return durations.
-  const counts = { 'idle': 1, 'idle-drive': 1, 'music': 1, 'music-beat': 1, 'gaze-shift': 18, 'speak': 11, 'speak-phrases': 5, 'gesture-under-clip': 9, 'emotions': 13, 'walk': 6, 'walk-mood-arc': 13, 'touch': 10, 'sleepy-no-clip': 5, 'emotion-bands': 22, 'touch-sides': 9, 'emotion-compose': 12, 'idle-acts': 14, 'idle-self-touch': 18, 'idle-hands': 14, 'idle-postures': 21, 'idle-scripted': 12 } as const
+  const counts = { 'idle': 1, 'idle-drive': 1, 'music': 1, 'music-beat': 1, 'gaze-shift': 18, 'speak': 11, 'speak-phrases': 5, 'gesture-under-clip': 9, 'emotions': 13, 'walk': 6, 'walk-mood-arc': 13, 'touch': 10, 'sleepy-no-clip': 5, 'emotion-bands': 22, 'touch-sides': 9, 'emotion-compose': 12, 'idle-acts': 14, 'idle-self-touch': 18, 'idle-hands': 14, 'idle-postures': 22, 'idle-scripted': 12 } as const
   it.each(motion3dScenarios)('replays $id for equal seeds and varies for another seed', (scenario) => {
     const first = scenario.timeline(1, scenario.seconds)
     expect(scenario.timeline(1, scenario.seconds)).toEqual(first)
@@ -117,29 +117,36 @@ describe('motion3d scenario timelines', () => {
     expect(IDLE_HANDS_CUES.at(-1)![0] + 5.6 + 0.4).toBeLessThan(scenario.seconds)
   })
 
-  it('lets each held posture go to an emotion, the settle and speech, each inside its hold, and asks for each while she is settled', () => {
+  it('lets each held posture go to the settle, speech and an emotion, each inside its hold, and asks for two while she is settled', () => {
     const scenario = motion3dScenarios.find(scenario => scenario.id === 'idle-postures')
     if (!scenario)
       throw new Error('Missing idle-postures scenario')
     const cues = scenario.timeline(1, scenario.seconds)
     const at = (kind: Motion3dCue['kind']) => cues.filter(cue => cue.kind === kind).map(cue => cue.at)
     expect(cues.flatMap(cue => cue.kind === 'idle-play' ? [[cue.at, cue.act]] : [])).toEqual(IDLE_POSTURE_PLAYS)
-    // The mind settles her after 120 s of idle, warm-up included, and again 120 s after speech ends. A hold lasts at
-    // least 20 s after its rise.
+    expect(at('emotion')).toEqual(IDLE_POSTURE_EMOTIONS)
+    // The mind settles her after 120 s of idle, warm-up included, and again 120 s after speech ends. Every emotion starts
+    // the count over, so none may come before the second settle. A hold lasts at least 20 s after its rise.
     const rise = { 'clasp-hold': 1, 'contrapposto': 1.5, 'hands-on-hips': 1.1, 'hands-behind': 1.8 } as const
     const voices = at('voice')
     const settles = [120 - scenario.warmupSeconds, voices.at(-1)! + 3 + 120]
-    const ends = [...at('emotion'), settles[0], voices[1], voices[2], settles[1]].sort((a, b) => a - b)
+    expect(Math.min(...IDLE_POSTURE_EMOTIONS)).toBeGreaterThan(settles[1])
+    // The first emotion gets her up; each later one ends the posture before it.
+    const ends = [settles[0], voices[1], voices[2], settles[1], ...IDLE_POSTURE_EMOTIONS.slice(1)]
     const held = IDLE_POSTURE_PLAYS.filter(([play]) => play < settles[0] || play > voices[0])
-    expect(held.map(([, act]) => act)).toEqual(['clasp-hold', 'contrapposto', 'hands-on-hips', 'hands-on-hips', 'clasp-hold', 'clasp-hold', 'contrapposto', 'hands-behind', 'contrapposto'])
+    expect(held.map(([, act]) => act)).toEqual(['clasp-hold', 'clasp-hold', 'contrapposto', 'contrapposto', 'clasp-hold', 'contrapposto', 'hands-on-hips', 'hands-on-hips', 'hands-behind'])
     held.forEach(([play, act], k) => {
       expect(ends[k] - play, `${act} at ${play}`).toBeGreaterThan(rise[act])
       expect(ends[k] - play, `${act} at ${play}`).toBeLessThan(rise[act] + 20)
     })
+    // The mind habituates a repeat of the emotion it showed last within 15 s into an episode without its gesture, which
+    // would leave the posture held; the plays wait out each emotion's 13 s arm posture.
+    IDLE_POSTURE_EMOTIONS.slice(1).forEach((emotion, k) => expect(emotion - IDLE_POSTURE_EMOTIONS[k]).toBeGreaterThan(15))
+    held.filter(([play]) => play > IDLE_POSTURE_EMOTIONS[0]).forEach(([play]) => expect(play - Math.max(...IDLE_POSTURE_EMOTIONS.filter(emotion => emotion < play))).toBeGreaterThan(13))
     // Both kinds are asked for while she is settled, before speech stands her up.
     const refused = IDLE_POSTURE_PLAYS.filter(([play]) => play > settles[0] && play < voices[0])
     expect(refused.map(([, act]) => act)).toEqual(['clasp-hold', 'contrapposto'])
-    expect(settles[1] + 3).toBeLessThan(scenario.seconds)
+    expect(IDLE_POSTURE_EMOTIONS.at(-1)! + 3).toBeLessThan(scenario.seconds)
   })
 
   it('asks for every scripted act in turn, each after the last has ended, and ends before the idle time that settles her in', () => {

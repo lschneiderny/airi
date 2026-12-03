@@ -178,19 +178,19 @@ cued only the hand inspects; version 2 added the four acts before the two behind
 twiddle, a clap, a push stretch and a wrist glance, twice each, 6.5 s apart from 2 s (`IDLE_HANDS_CUES`). It uses
 `qa-cued-acts` and defaults to 80 s, also its cap. Version 1 cued only the three acts at the clasp.
 
-`idle-postures` (idle class, version 4) asks for the held postures (`IDLE_POSTURE_PLAYS`) and ends each one each
-way. Emotions end the held clasp (`clasp-hold`) from 2 s at 12 s, the contrapposto from 30 s at 40 s, the hands on
-hips (`hands-on-hips`) from 52 and 66 s at 62 and 76 s, and the hands behind the back (`hands-behind`) from 200 s at
-210 s, clear of the other emotions' arm postures. Speech ends the clasp from 128 s at 138 s and the contrapposto from
-148 s at 158 s. Each of those postures starts on its play and has one `idle:<kind>:end`, at the step of the cue that
-ends it. The timeline was written for two settles, marked `rest:rest`: one 120 s after the run starts (110 s of scored
-time), which would end the clasp from 92 s and refuse the plays at 114 and 116 s, and one 120 s after the speech at
-158 s (281 s), which would end the contrapposto from 262 s. Since the runner sends its emotion cues to its mind, each
-emotion starts the mind's settling over, as in the app, so neither settle comes: the play at 114 s ends the clasp from
-92 s and starts another, the play at 116 s ends that one and starts the contrapposto, and speech at 118 s ends it; the
-emotion at 210 s puts the second settle past the run's end, so the contrapposto from 262 s holds to the end. No play is
-refused while she is settled. It uses `qa-cued-acts` and defaults to 300 s, also its cap. Version 1 cued only the held
-clasp, version 2 added the contrapposto and version 3 the hands on hips.
+`idle-postures` (idle class, version 5) asks for the held postures (`IDLE_POSTURE_PLAYS`) and ends each one each
+way. The character mind settles her in after 120 s of idle (110 s of scored time) and starts the count over at every
+emotion, so the emotions come last. The first settle, marked `rest:rest`, ends the clasp (`clasp-hold`) from 92 s; the
+plays at 114 and 116 s, asked for while she is settled, are refused, and speech at 118 s stands her up. Speech ends the
+clasp from 128 s at 138 s and the contrapposto from 148 s at 158 s. The second settle, 120 s after that speech ends
+(281 s), ends the contrapposto from 262 s. A happy at 290 s gets her up, and emotions end the clasp from 304 s at 314 s, the
+contrapposto from 328 s at 338 s, the hands on hips (`hands-on-hips`) from 352 and 376 s at 362 and 386 s, and the hands
+behind the back (`hands-behind`) from 400 s at 410 s (`IDLE_POSTURE_EMOTIONS`). Each play waits out the emotion before it
+and its 13 s arm posture, and the emotions are 24 s apart, so the mind never habituates one into an episode without the
+gesture that ends a posture. Each of those postures starts on its play and has one `idle:<kind>:end`, at the step of the
+cue or settle that ends it. It uses `qa-cued-acts` and defaults to 420 s, also its cap. Version 1 cued only the held
+clasp, version 2 added the contrapposto and version 3 the hands on hips. Version 4 cued the emotions first; since each
+emotion starts the mind's settling over, neither settle came and no play was refused, so version 5 moved them last.
 
 `idle-scripted` (idle class, version 1) does the same for the acts the performer plays from phase tables (the idle
 variance plan's families C, F and H: side bend, neck stretch, shake out, look up, outfit look, shoulder look, fly
