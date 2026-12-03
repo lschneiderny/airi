@@ -46,7 +46,7 @@ interface Sleepy {
   readonly drive?: boolean
   /** The scheduler's sleep start, trace s. */
   readonly sleep?: number
-  /** The scheduler's sleep end before the wake cue, trace s; none by default. */
+  /** The scheduler's sleep end, trace s; by default one frame after the user's return, where the run's mind ends it. */
   readonly sleepEnds?: number
   /** The body's doze start, trace s. */
   readonly doze?: number
@@ -54,6 +54,8 @@ interface Sleepy {
   readonly dozeLeaves?: number
   /** The body rests but never dozes. */
   readonly neverDozes?: boolean
+  /** The user returns in idle mode at this trace s, before the listening cue, as in sleepy-no-clip version 3. */
+  readonly returns?: number
 }
 
 /**
@@ -81,6 +83,7 @@ function sleepy(options: Sleepy = {}) {
   const modes: MotionTraceEvent[] = [
     { t: cues.idle, kind: 'mode', mode: 'idle' },
     { t: cues.away, kind: 'mode', mode: 'away' },
+    ...options.returns === undefined ? [] : [{ t: options.returns, kind: 'mode', mode: 'idle' } satisfies MotionTraceEvent],
     { t: cues.wake, kind: 'mode', mode: 'listening' },
   ]
   const rests = [[CUES.onset, 'rest'], ...options.neverDozes ? [] : [[doze, 'doze'] as const], ...options.dozeLeaves === undefined ? [] : [[options.dozeLeaves, 'rest'] as const], [cues.wake, 'none']] as const
@@ -96,7 +99,7 @@ function sleepy(options: Sleepy = {}) {
     ...drive
       ? [
           { t: options.sleep ?? ASLEEP, kind: 'marker', label: 'idle:sleep:start' } satisfies MotionTraceEvent,
-          ...options.sleepEnds === undefined ? [] : [{ t: options.sleepEnds, kind: 'marker', label: 'idle:sleep:end' } satisfies MotionTraceEvent],
+          { t: options.sleepEnds ?? (options.returns ?? cues.wake) + 1 / 60, kind: 'marker', label: 'idle:sleep:end' } satisfies MotionTraceEvent,
         ]
       : [],
     ...options.shiftMarker === undefined ? [] : [{ t: doze + 10, kind: 'marker', label: `gaze-shift:${options.shiftMarker.toFixed(2)}:+0.00:free` } satisfies MotionTraceEvent],
@@ -124,7 +127,7 @@ const DOZE_LINES = ['doze-share', 'doze-unbroken', 'doze-pelvis', 'doze-no-gaze-
 describe('rest report version 5', () => {
   it('s1: passes every judged line for the drive, the rest, a sleep onset 15 s after away, an unbroken doze and the return, and holds the doze head as not judged', () => {
     const report = restReport(sleepy(), bands)
-    expect(statuses(report)).toEqual({ 'drive': 'PASS', 'rest-share': 'PASS', 'sleep-onset': 'PASS', 'doze-share': 'PASS', 'doze-unbroken': 'PASS', 'rest-posture': 'PASS', 'doze-pelvis': 'PASS', 'doze-head': 'NOT-EXERCISED', 'doze-no-gaze-shift': 'PASS', 'returned': 'PASS', 'wake-smooth': 'PASS', 'reasons': 'PASS' })
+    expect(statuses(report)).toEqual({ 'drive': 'PASS', 'rest-share': 'PASS', 'sleep-onset': 'PASS', 'doze-share': 'PASS', 'doze-unbroken': 'PASS', 'sleep-ends-at-return': 'PASS', 'rest-posture': 'PASS', 'doze-pelvis': 'PASS', 'doze-head': 'NOT-EXERCISED', 'doze-no-gaze-shift': 'PASS', 'returned': 'PASS', 'wake-smooth': 'PASS', 'reasons': 'PASS' })
     expect(report.verdict).toBe('FAIL')
   })
 
@@ -141,6 +144,18 @@ describe('rest report version 5', () => {
 
   it('s5: fails a doze that the scheduler ends 10 s before the wake cue', () => {
     expect(statuses(restReport(sleepy({ sleepEnds: CUES.wake - 10 }), bands))['doze-unbroken']).toBe('FAIL')
+  })
+
+  it('ends the doze at the user\'s return before the listening cue: a wake there is no break, a sleep ended before it is', () => {
+    const returned = (sleepEnds: number) => statuses(restReport(sleepy({ returns: CUES.wake - 10, sleepEnds, dozeLeaves: CUES.wake - 10 }), bands))
+    const woken = returned(CUES.wake - 10 + 1 / 60)
+    expect([woken['doze-share'], woken['doze-unbroken'], woken['sleep-ends-at-return'], woken.returned, woken['wake-smooth']]).toEqual(['PASS', 'PASS', 'PASS', 'PASS', 'PASS'])
+    expect(returned(CUES.wake - 15)['doze-unbroken']).toBe('FAIL')
+  })
+
+  it('fails a sleep that outlives the user\'s return until the listening cue, so a wake on the return that does nothing is caught', () => {
+    const s = statuses(restReport(sleepy({ returns: CUES.wake - 10, sleepEnds: CUES.wake + 1 / 60 }), bands))
+    expect([s['sleep-ends-at-return'], s['doze-unbroken']]).toEqual(['FAIL', 'PASS'])
   })
 
   it('s6: fails a body that leaves the doze 2 s before the wake cue, though its doze share passes', () => {
@@ -183,7 +198,7 @@ describe('rest report version 5', () => {
 
   it('s8: fails a run without the fallback and reports what needs a rest or doze frame as not exercised', () => {
     const s = statuses(restReport(sleepy({ fallback: false }), bands))
-    expect(s).toEqual({ 'drive': 'PASS', 'rest-share': 'FAIL', 'sleep-onset': 'PASS', 'doze-share': 'FAIL', 'doze-unbroken': 'NOT-EXERCISED', 'rest-posture': 'NOT-EXERCISED', 'doze-pelvis': 'NOT-EXERCISED', 'doze-head': 'NOT-EXERCISED', 'doze-no-gaze-shift': 'NOT-EXERCISED', 'returned': 'NOT-EXERCISED', 'wake-smooth': 'NOT-EXERCISED', 'reasons': 'FAIL' })
+    expect(s).toEqual({ 'drive': 'PASS', 'rest-share': 'FAIL', 'sleep-onset': 'PASS', 'doze-share': 'FAIL', 'doze-unbroken': 'NOT-EXERCISED', 'sleep-ends-at-return': 'PASS', 'rest-posture': 'NOT-EXERCISED', 'doze-pelvis': 'NOT-EXERCISED', 'doze-head': 'NOT-EXERCISED', 'doze-no-gaze-shift': 'NOT-EXERCISED', 'returned': 'NOT-EXERCISED', 'wake-smooth': 'NOT-EXERCISED', 'reasons': 'FAIL' })
   })
 
   it('refuses a trace without stance markers and one whose rest onset is not before the away cue', () => {
