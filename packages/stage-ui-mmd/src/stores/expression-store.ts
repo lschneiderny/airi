@@ -10,7 +10,7 @@ import { defineStore } from 'pinia'
 import { computed, markRaw, ref, shallowRef } from 'vue'
 
 import { deriveMMDCatalog } from '../utils/expression-catalog/derive'
-import { ExpressionFader } from './expression-slots'
+import { ExpressionFader } from './expression-fader'
 
 /** The morph-runtime seam this store writes; `createMMDMorphRuntime(mmd)` satisfies it. */
 export interface ExpressionMorphSink {
