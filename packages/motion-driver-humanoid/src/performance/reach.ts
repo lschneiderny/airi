@@ -187,7 +187,7 @@ export class BodyReach {
     rest = rest.slice()
     this.rest = rest
     this.skeleton = new BodySkeleton(traits)
-    this.collision = new BodyCollision(traits, rest, body ?? true)
+    this.collision = new BodyCollision(traits, rest, body)
     this.scratch = rest.slice()
     const lengths = (side: BodySide) => {
       const arm = traits.arms[side]

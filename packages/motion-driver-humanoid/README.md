@@ -1293,7 +1293,7 @@ and pendulum already do; the drag returns as the activation falls.
 
 Collision runs after dynamics and limits, using the same lower-half upper-arm
 and extended-forearm sample capsules as the MMD gate, with its clearance margin.
-At load each proxy is fitted to the rest hang (`BodyCollision.fit`): a proxy
+At load each proxy is fitted to the rest hang (`fitBody`): a proxy
 that either rest arm enters, with a settled key's headroom (`KEY_HEADROOM`)
 beyond the margin, shrinks about its own centre, by bisection, to the largest
 scale that both rest arms clear. The rig's own hang is where its arms rest
@@ -1315,9 +1315,13 @@ rest clavicles (the fingertip forms, the hand on the hip, the two-hand keys and
 the hair tuck's pair) are the rig's, and every fork shares them. So a rig is
 fitted once, and each of those keys is searched once, by the capability probe or
 by whichever performer on the rig asks first.
-`new BodyCollision(traits, rest, false)` keeps every proxy as given, for a
-caller that asks where an arm clears a set of volumes, as the
-[body model](#body-model)'s rest solve does.
+Which colliders a pose enters is a query of its own (`BodyColliders`): it
+poses a set of colliders with the trunk and the legs (`prepare`) and measures
+an arm's sampled capsules against them (`measure`, `distance`). The fit, the
+corrector and the [body model](#body-model)'s rest solve all ask it. The rest
+solve measures the volumes as given, because the fit would shrink what the
+solve opens the arm for; the corrector (`BodyCollision`) always starts from a
+fitted body, and pushes the arm out of what the query reports.
 
 The rest hang is a trait of the rig. Each arm rests at `BodyArmTraits.restAbduct`,
 with the default pose's other angles and the seed's offsets: the seeded rest
@@ -1422,7 +1426,7 @@ The rules, in the order the build applies them:
    a wide shoulder shell nor the rim of an armhole holds or lifts an arm. A garment's rest shape is narrowed down to
    the armpit only, because a coat does hang outside the shoulder joints.
 6. The resting arm clears the hard volumes: the solve takes the smallest abduction from the default 12 degrees up to
-   22 at which the performer's own arm test (`BodyCollision.measure`) clears them. A volume no such abduction clears
+   22 at which the performer's own arm test (`BodyColliders.measure`) clears them. A volume no such abduction clears
    shrinks until one does, and `report.adjustments` names it.
 7. Garments add up to `REST_GARMENT_CLEARANCE_MAX` (6 degrees) to bring the arm's capsule clear of their rest
    shapes, and clear of a free-swinging garment by 3 degrees more, because loose cloth settles and sways outside its
@@ -1445,7 +1449,7 @@ The rules, in the order the build applies them:
 
 The model reaches the performer as two rig traits: `volumes` as the first entries of `BodyRigTraits.colliders`, before
 the host's head and neck bodies, and `rest[side].abduct` as each arm's `BodyArmTraits.restAbduct`. The performer then
-rests the arm where the model says, fits its proxies to that rest (`BodyCollision.fit`, which by rule 6 finds among
+rests the arm where the model says, fits its proxies to that rest (`fitBody`, which by rule 6 finds among
 the model's volumes only what the seed's own rest pose leans on), and starts every arm form from it. The rest solve
 measures the volumes unfitted. The MMD adapter of `@proj-airi/stage-ui-mmd` builds both traits, with the author's
 kinematic head and neck bodies after the volumes. The head, the neck, hair, sleeves, what hangs from a leg, the shins

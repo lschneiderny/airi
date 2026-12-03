@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 import { createRandomStream } from '../random'
 import { BODY_CHANNELS, BODY_TICK, channelIndex, DEG, JOINT_LIMITS } from './channels'
-import { BodyCollision, KEY_HEADROOM, proxyColliders } from './collision'
+import { BodyColliders, BodyCollision, KEY_HEADROOM, proxyColliders } from './collision'
 import { createBodyPerformer, createPerformanceLayers } from './index'
 import { channelTrace, chisaTraits, fixtureRigs, idleInput, quietInput } from './performance.test-fixtures'
 import { BodySkeleton } from './skeleton'
@@ -27,8 +27,8 @@ describe('performer invariants', () => {
     for (const name of ['leftFlex', 'leftAbduct', 'rightFlex', 'rightAbduct'] as const)
       expect(rest[c(name)]).toBeCloseTo(natural[c(name)], 6)
     const collision = new BodyCollision(rig, rest)
-    expect(collision.fit.slice(0, -1).every(scale => scale === 1)).toBe(true)
-    expect(collision.fit.at(-1)).toBeLessThan(1)
+    expect(collision.body.fit.slice(0, -1).every(scale => scale === 1)).toBe(true)
+    expect(collision.body.fit.at(-1)).toBeLessThan(1)
     expect(collision.capabilities.gestures).toEqual({ left: true, right: true })
     const flex = channelTrace(performer, 4)[c('leftFlex')]
     expect(Math.max(...flex) - Math.min(...flex)).toBeGreaterThan(0.2 * DEG)
@@ -46,8 +46,8 @@ describe('performer invariants', () => {
     const proxies = proxyColliders(traits)
     const plain = new BodyCollision({ ...traits, colliders: proxies }, rest.slice())
     const collision = new BodyCollision({ ...traits, colliders: [...proxies, ball] }, rest.slice())
-    expect(collision.fit.length).toBe(proxies.length + 1)
-    expect(collision.fit.at(-1)).toBe(0)
+    expect(collision.body.fit.length).toBe(proxies.length + 1)
+    expect(collision.body.fit.at(-1)).toBe(0)
     for (const side of ['left', 'right'] as const)
       expect(collision.measure(side, rest).depth).toBe(0)
     expect(collision.distance(elbow.x, elbow.y, elbow.z)).toBe(plain.distance(elbow.x, elbow.y, elbow.z))
@@ -71,24 +71,25 @@ describe('performer invariants', () => {
     expect(rest[c('leftFlex')]).toBe(natural[c('leftFlex')])
 
     const atDefault = new BodyCollision({ ...traits, colliders }, natural.slice())
-    expect(atDefault.fit.at(-1)).toBeGreaterThan(0)
-    expect(atDefault.fit.at(-1)).toBeLessThan(1)
+    expect(atDefault.body.fit.at(-1)).toBeGreaterThan(0)
+    expect(atDefault.body.fit.at(-1)).toBeLessThan(1)
     // At the rig's own rest the ball keeps its size, so the corrector still keeps an arm out of it.
     const atRigRest = new BodyCollision({ ...wide, colliders }, rest.slice())
-    expect(atRigRest.fit.at(-1)).toBe(1)
+    expect(atRigRest.body.fit.at(-1)).toBe(1)
     expect(atRigRest.measure('left', natural, KEY_HEADROOM).depth).toBeGreaterThan(0)
     expect(atRigRest.measure('left', rest, KEY_HEADROOM).depth).toBe(0)
   })
 
-  it('keeps every proxy as given for a caller that measures them unfitted', () => {
+  it('keeps every collider as given in the query, which fits nothing', () => {
     const natural = createBodyPerformer({ traits, seed: 1 }).restChannels()
     const skeleton = new BodySkeleton(traits)
     skeleton.update(natural)
     const elbow = { ...skeleton.arm('left', natural).elbow }
     const chest = traits.spineChain[traits.spineChain.length - 1]
     const ball: BodyCollider = { bone: 'spine2', shape: 'sphere', radius: 0.5, centre: { x: elbow.x - chest.x, y: elbow.y - chest.y, z: elbow.z - chest.z }, rotation: { yaw: 0, pitch: 0, roll: 0 } }
-    const whole = new BodyCollision({ ...traits, colliders: [ball] }, natural.slice(), false)
-    expect(whole.fit).toEqual([1])
+    const whole = new BodyColliders(traits, [ball])
+    whole.prepare(natural)
+    expect(whole.list).toEqual([ball])
     expect(whole.measure('left', natural).depth).toBeGreaterThan(0.5)
   })
 

@@ -2,7 +2,7 @@ import type { BodyCollider, BodyRigTraits, BodySide } from '../performance'
 import type { BodyMeshSource, BodyModelAdjustment, BodyRestClearance } from './contracts'
 import type { FittedGarment } from './fit'
 
-import { BODY_CHANNELS, BodyCollision, DEFAULT_ARM_REST_POSE } from '../performance'
+import { BODY_CHANNELS, BodyColliders, DEFAULT_ARM_REST_POSE } from '../performance'
 import { ARM_START, DEG, SIDES } from '../performance/channels'
 
 /**
@@ -146,7 +146,7 @@ export interface RestSolution {
 
 /**
  * README rules 6 to 8. The resting arm is the performer's default rest pose, tested by the performer's own arm test
- * (`BodyCollision.measure`), so what the solve clears is what the corrector clears.
+ * (`BodyColliders.measure`), so what the solve clears is what the corrector clears.
  *
  * - Hard volumes: the smallest abduction from the default up to `REST_ABDUCT_MAX` that clears them all with
  *   `REST_CLEARANCE` to spare. When none does, the volume the least obstructed pose is deepest in shrinks, and the scan
@@ -171,14 +171,19 @@ export function solveRest(traits: Omit<BodyRigTraits, 'colliders'>, fitted: read
     channels[abductOf(side)] = abduct
     return channels
   }
-  // Unfitted: the corrector would shrink whatever the default rest touches, which is what this solve opens the arm for.
-  const tester = (colliders: readonly BodyCollider[]) => new BodyCollision({ ...traits, colliders }, restChannels(), false)
+  // The colliders as given: the corrector's fit would shrink whatever the default rest touches, which is what this solve
+  // opens the arm for.
+  const tester = (colliders: readonly BodyCollider[]) => {
+    const query = new BodyColliders(traits, colliders)
+    query.prepare(restChannels())
+    return query
+  }
   const scales = fitted.map(() => 1)
   const blockedBy: Record<BodySide, number | null> = { left: null, right: null }
   const abduct = { left: DEFAULT_ARM_REST_POSE.abduct, right: DEFAULT_ARM_REST_POSE.abduct }
   let volumes: BodyCollider[] = []
   let kept: number[] = []
-  let hard: BodyCollision | null = null
+  let hard: BodyColliders | null = null
   // Every pass either clears both arms or shrinks one volume, and a volume is dropped after `shrinkSteps` steps.
   const shrinkSteps = Math.ceil(Math.log(VOLUME_SCALE_MIN) / Math.log(VOLUME_SHRINK)) + 1
   for (let pass = 0; pass <= fitted.length * shrinkSteps; pass++) {

@@ -108,7 +108,7 @@ export interface BodyArmTraits {
   /**
    * The abduction this arm rests at, radians from a straight-down arm: where the hanging arm clears this rig's body
    * (`BodyModel.rest`), or `DEFAULT_ARM_REST_POSE.abduct` for a rig nobody measured. The rest pose's other angles are
-   * the performer's. The seeded rest pose, the reference the corrector fits its proxies to (`BodyCollision.fit`) and
+   * the performer's. The seeded rest pose, the reference the corrector fits its proxies to (`fitBody`) and
    * the pose every arm form starts from all take it.
    */
   readonly restAbduct: number
