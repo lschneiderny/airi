@@ -72,14 +72,12 @@ const attention: Live2DNaturalMotionAttention = {
   autoBlink: true,
   manualBreathActive: false,
   clipOwnedIds: new Set<string>(),
-  pendingEmotions: [],
   heldEmotion: null,
   emotionStrengths: {},
   cursor: null,
   cursorDismissed: false,
   placement: null,
   chat: null,
-  pendingPokes: [],
   pet: null,
 }
 

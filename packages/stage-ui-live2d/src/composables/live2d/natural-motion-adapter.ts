@@ -66,8 +66,6 @@ export interface Live2DNaturalMotionAttention {
   clipOwnedIds: ReadonlySet<string>
   /** Current expression contribution only, in rig parameter units. Omitted when the host has no expression input. */
   expressionTilt?: { parameterOffsets: ReadonlyMap<string, number>, weight: number }
-  /** Host emotion queue; the adapter empties it on every composition. */
-  pendingEmotions: NaturalEpisode[]
   /** The emotion held on the face now; ignored (never kept) while Natural is inactive. */
   heldEmotion: EmotionHold | null
   /** The model's per-emotion strength multipliers; missing emotions use 1. */
@@ -83,11 +81,6 @@ export interface Live2DNaturalMotionAttention {
    * `null` target. Sent messages and unfolds arrive as `chatRead` calls.
    */
   chat: NaturalChatInput | null
-  /**
-   * Host poke queue, `x` and `y` relative to the touched region's center (-1..1, y down), with the character mind's
-   * `surprise`; emptied like `pendingEmotions`.
-   */
-  pendingPokes: { region: NaturalTouchRegion, x: number, y: number, surprise: boolean }[]
   /** Hand position relative to the head center (-1..1, y down) while the user pets the head, otherwise `null`. */
   pet: { x: number, y: number } | null
 }
@@ -169,8 +162,9 @@ function composeEyelid(base: number, multiplier: number, hint: number, blinkFact
  * written. Posture fades out under manual, spring, or exclusive control; clip-owned
  * posture keeps a 10% residual and clip-owned face channels are skipped.
  *
- * Orders go straight to the Natural controller's inbox, which applies them at the next composition and drops the
- * stale ones while Natural does not drive the model (another driver or an exclusive clip).
+ * Orders, an emotion episode and a poke among them, go straight to the Natural controller's inbox, which applies them
+ * at the next composition and drops the stale ones while Natural does not drive the model (another driver or an
+ * exclusive clip). The attention callback carries only per-frame inputs, the pet hand and the held emotion among them.
  */
 export class Live2DNaturalMotionAdapter {
   private readonly controller: NaturalMotion
@@ -319,6 +313,19 @@ export class Live2DNaturalMotionAdapter {
     this.controller.addMood(dose)
   }
 
+  /** An emotion episode the mind decided, played at the next composition. */
+  impulse(episode: NaturalEpisode) {
+    this.controller.impulse(episode)
+  }
+
+  /**
+   * The mind's poke reaction, played at the next composition. `point` is relative to the touched region's center
+   * (-1..1, y down); `surprise` is the character mind's dedupe.
+   */
+  poke(region: NaturalTouchRegion, point: { x: number, y: number }, surprise: boolean) {
+    this.controller.poke(region, point.x, point.y, surprise)
+  }
+
   /** The controller's orders for the stage to hand it directly; none once the model is gone. */
   orders(): NaturalOrders | undefined {
     return this.disposed ? undefined : this.controller
@@ -463,10 +470,6 @@ export class Live2DNaturalMotionAdapter {
     }
 
     const mouthAllowed = !voice.speaking && !voice.lipSyncOwnsMouth
-    for (const emotion of attention.pendingEmotions.splice(0))
-      this.controller.impulse(emotion)
-    for (const poke of attention.pendingPokes.splice(0))
-      this.controller.poke(poke.region, poke.x, poke.y, poke.surprise)
     let expressionTilt: NaturalExpressionTilt | undefined
     if (active && attention.expressionTilt) {
       const input = attention.expressionTilt
