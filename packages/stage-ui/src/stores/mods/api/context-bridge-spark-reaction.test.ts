@@ -2,6 +2,7 @@ import type { ChatHookRegistry, ChatStreamEventContext } from '@proj-airi/core-a
 import type { WebSocketEventOf } from '@proj-airi/server-sdk'
 import type { DesktopActivitySnapshot } from '@proj-airi/stage-shared/performance-state'
 import type { UrgeGateEvaluation, UrgeGateInput } from '@proj-airi/stage-shared/situation'
+import type { Pinia } from 'pinia'
 import type { SyncedPiniaRuntime } from 'pinia-plugin-synced'
 
 import type { ChatUnpromptedPayload, ChatUnpromptedResult } from '../../chat'
@@ -11,7 +12,7 @@ import { createChatHooks } from '@proj-airi/core-agent'
 import { evaluateUrgeGate, initialUrgeMemory, notifyTopicKey, randomSource } from '@proj-airi/stage-shared/situation'
 import { useDesktopActivityStore } from '@proj-airi/stage-shared/stores/desktop-activity'
 import { useForegroundWindowStore } from '@proj-airi/stage-shared/stores/foreground-window'
-import { createPinia, setActivePinia } from 'pinia'
+import { createPinia, disposePinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 
@@ -211,11 +212,13 @@ describe('widget spark reactions', () => {
   /** The voice turns the audio host reports; any open turn means she is still replying or speaking. */
   let speakingTurns: Array<{ sessionId: string, turnId: string }>
   let stopVoiceHost: () => void
+  let pinia: Pinia
 
   beforeEach(() => {
     vi.useFakeTimers()
     vi.setSystemTime(T0)
-    setActivePinia(createPinia())
+    pinia = createPinia()
+    setActivePinia(pinia)
     vi.stubGlobal('localStorage', new MemoryStorage())
     handleSparkNotify.mockClear()
     sparkNotifyIds.clear()
@@ -229,6 +232,7 @@ describe('widget spark reactions', () => {
 
   afterEach(() => {
     endTenures()
+    disposePinia(pinia)
     stopVoiceHost()
     vi.useRealTimers()
     vi.unstubAllGlobals()

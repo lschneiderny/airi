@@ -1,9 +1,10 @@
+import type { Pinia } from 'pinia'
 import type { SyncedPiniaRuntime } from 'pinia-plugin-synced'
 
 import type { ContextMessage } from '../../../types/chat'
 
 import { ContextUpdateStrategy } from '@proj-airi/server-sdk'
-import { createPinia, setActivePinia } from 'pinia'
+import { createPinia, disposePinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useSituationStore } from '..'
@@ -62,14 +63,18 @@ function visionMessage(text: string, capturedAt: unknown): ContextMessage {
 }
 
 describe('context sensor', () => {
+  let pinia: Pinia
+
   beforeEach(() => {
     vi.useFakeTimers()
     vi.setSystemTime(T0)
-    setActivePinia(createPinia())
+    pinia = createPinia()
+    setActivePinia(pinia)
   })
 
   afterEach(() => {
     endTenures()
+    disposePinia(pinia)
     vi.useRealTimers()
   })
 

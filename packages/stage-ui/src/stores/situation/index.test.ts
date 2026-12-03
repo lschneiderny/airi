@@ -4,6 +4,7 @@ import type { GenerationProvider } from '@proj-airi/provider-inference'
 import type { DesktopActivitySnapshot } from '@proj-airi/stage-shared/performance-state'
 import type { ActivityObservation, ContextObservation, NotifyObservation, Thread, TouchObservation, WakeObservation } from '@proj-airi/stage-shared/situation'
 import type { ForegroundWindowSample } from '@proj-airi/stage-shared/stores/foreground-window'
+import type { Pinia } from 'pinia'
 import type { SyncedPiniaRuntime } from 'pinia-plugin-synced'
 
 import type { SituationChatControls } from '.'
@@ -17,7 +18,7 @@ import { DEFAULT_CHARACTER_PROFILE, initialCharacterState, readCharacter } from 
 import { evaluateUrgeGate, FLOOR_MS, HOUR_MS, initialSituationState, notifyTopicKey, recordUrgeFireOutcome, SETTLE_MS, threadMinAgeMs, TOUCH_TOPIC_KEY, userGateMemoryOf } from '@proj-airi/stage-shared/situation'
 import { useDesktopActivityStore } from '@proj-airi/stage-shared/stores/desktop-activity'
 import { useForegroundWindowStore } from '@proj-airi/stage-shared/stores/foreground-window'
-import { createPinia, disposePinia, getActivePinia, setActivePinia } from 'pinia'
+import { createPinia, disposePinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { GATE_INTERVAL_MS, useSituationStore } from '.'
@@ -219,23 +220,31 @@ function extractionInput(stream: ReturnType<typeof createChatControls>['stream']
   return ''
 }
 
-/** Stops the stores of the test's last Pinia, so its voice room leaves the speech bus. */
-function disposeActivePinia() {
-  const pinia = getActivePinia()
-  if (pinia)
-    disposePinia(pinia)
+/** The Pinia of each window that the test opened. */
+const pinias: Pinia[] = []
+
+/** Opens a window: a new active Pinia, which {@link disposePinias} disposes after the test. */
+function activateNewPinia() {
+  const pinia = createPinia()
+  pinias.push(pinia)
+  setActivePinia(pinia)
+}
+
+/** Stops the stores of every window of the test, so their voice rooms leave the speech bus. */
+function disposePinias() {
+  pinias.splice(0).forEach(pinia => disposePinia(pinia))
 }
 
 describe('situation store', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     vi.setSystemTime(T0)
-    setActivePinia(createPinia())
+    activateNewPinia()
   })
 
   afterEach(() => {
     endTenures()
-    disposeActivePinia()
+    disposePinias()
     vi.useRealTimers()
   })
 
@@ -365,9 +374,9 @@ describe('situation store', () => {
   it('keeps a follower window at the initial state while the leader window folds observations', () => {
     const leaderWindow = createLeadership(true)
     const followerWindow = createLeadership(false)
-    setActivePinia(createPinia())
+    activateNewPinia()
     const leader = useSituationStore()
-    setActivePinia(createPinia())
+    activateNewPinia()
     const follower = useSituationStore()
     holdTenure(leaderWindow.runtime, leader)
     holdTenure(followerWindow.runtime, follower)
@@ -384,9 +393,9 @@ describe('situation store', () => {
   it('records a return the mind decided in the leader, and nothing in a follower', () => {
     const leaderWindow = createLeadership(true)
     const followerWindow = createLeadership(false)
-    setActivePinia(createPinia())
+    activateNewPinia()
     const leader = useSituationStore()
-    setActivePinia(createPinia())
+    activateNewPinia()
     const follower = useSituationStore()
     holdTenure(leaderWindow.runtime, leader)
     holdTenure(followerWindow.runtime, follower)
@@ -838,7 +847,7 @@ describe('situation gate loop', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     vi.setSystemTime(T0)
-    setActivePinia(createPinia())
+    activateNewPinia()
     // Every test starts from empty storage; a reload inside one test shares it, as windows share one origin.
     vi.stubGlobal('localStorage', new MemoryStorage())
     vi.mocked(evaluateUrgeGate).mockClear()
@@ -848,7 +857,7 @@ describe('situation gate loop', () => {
 
   afterEach(() => {
     endTenures()
-    disposeActivePinia()
+    disposePinias()
     vi.useRealTimers()
     vi.unstubAllGlobals()
     vi.unstubAllEnvs()
@@ -1337,7 +1346,7 @@ describe('situation gate loop', () => {
 
     // The reloaded window has its own Pinia but the same localStorage; its mind loads her pacing from the card's record.
     const { slow } = first.mind.state
-    setActivePinia(createPinia())
+    activateNewPinia()
     const reloaded = startQuietLeader({ slow })
     const reloadedExtractions = watchExtractions(reloaded.observability)
     reloaded.chat.stream.mockImplementation(answers('{"threads":[],"events":[]}'))
@@ -1407,7 +1416,7 @@ describe('situation gate loop', () => {
     expect(chat.submitUnprompted).not.toHaveBeenCalled()
 
     endTenures()
-    setActivePinia(createPinia())
+    activateNewPinia()
     const follower = startQuietLeader({ leader: false })
     useSituationStore().ingest({ kind: 'notify', sourceKey: 'plugin:qa', eventId: 'follower-1', headline: 'Doorbell', urgency: 'immediate', reminder: false, provenance: { kind: 'plugin' }, atMs: Date.now() })
     await vi.advanceTimersByTimeAsync(10 * GATE_INTERVAL_MS)
@@ -1965,7 +1974,7 @@ describe('situation gate loop', () => {
 
     // The reloaded window has its own Pinia but the same localStorage; its mind loads her pacing from the card's record.
     const { slow } = first.mind.state
-    setActivePinia(createPinia())
+    activateNewPinia()
     const reloaded = startQuietLeader({ slow })
     await nextGateTick()
 

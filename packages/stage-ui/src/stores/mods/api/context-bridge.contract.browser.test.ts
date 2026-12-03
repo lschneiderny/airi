@@ -1501,9 +1501,8 @@ describe('context bridge contract', () => {
     expect(store.remoteStreamSessionId).toBeUndefined()
 
     streamSender.postMessage({ type: 'assistant-end', message: 'complete answer', sessionId: 'session-2', context })
-    await waitForBroadcastDelivery()
 
-    expect(store.liveRemoteStreamSessionId).toBeUndefined()
+    await vi.waitFor(() => expect(store.liveRemoteStreamSessionId).toBeUndefined())
 
     await store.dispose()
   })

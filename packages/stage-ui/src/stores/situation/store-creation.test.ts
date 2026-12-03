@@ -1,7 +1,7 @@
 import type { SyncedPiniaRuntime } from 'pinia-plugin-synced'
 
-import { createPinia, setActivePinia } from 'pinia'
-import { describe, expect, it, vi } from 'vitest'
+import { createPinia, disposePinia, setActivePinia } from 'pinia'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { endTenures, holdTenure } from '../../test/leader-tenure'
 import { useAiriCardStore } from '../modules/airi-card'
@@ -33,6 +33,7 @@ describe('situation store in a window without an i18n context', () => {
   it('is created and follows without creating the character state store or the card store behind it', () => {
     const pinia = createPinia()
     setActivePinia(pinia)
+    onTestFinished(() => disposePinia(pinia))
 
     const store = useSituationStore()
     store.setHostCapabilities({ unprompted: true })

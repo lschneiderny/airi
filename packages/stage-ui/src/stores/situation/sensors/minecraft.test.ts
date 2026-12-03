@@ -1,7 +1,8 @@
+import type { Pinia } from 'pinia'
 import type { SyncedPiniaRuntime } from 'pinia-plugin-synced'
 
 import { ContextUpdateStrategy } from '@proj-airi/server-sdk'
-import { createPinia, setActivePinia } from 'pinia'
+import { createPinia, disposePinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
@@ -88,16 +89,20 @@ function botContext(text: string) {
 }
 
 describe('minecraft sensor', () => {
+  let pinia: Pinia
+
   beforeEach(() => {
     vi.useFakeTimers()
     vi.setSystemTime(T0)
     listeners.clear()
-    setActivePinia(createPinia())
+    pinia = createPinia()
+    setActivePinia(pinia)
   })
 
   afterEach(() => {
     endTenures()
     useMinecraftStore().dispose()
+    disposePinia(pinia)
     vi.useRealTimers()
   })
 
