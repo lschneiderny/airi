@@ -120,7 +120,7 @@ handle.sync({ reseed: true })
 host.reset(slow, [musicStimulus])
 ```
 
-- Callers still step the mind with `mind.receive` and perform the intents that answer their own stimulus. The host listens to every step and hands each `cue` to the newest stage and each `idle-act`, `idle-errand`, `settle`, and `refractory` to every stage, whoever caused the step.
+- Callers still step the mind with `mind.receive` and perform the intents that answer their own stimulus. The host listens to every step and hands each `cue` to the newest stage and each `idle-act`, `idle-errand`, `settle`, and `refractory` to every stage, whoever caused the step. `MIND_STAGE_ROUTES` is the one list of these kinds and their routes: `MindStageIntent` derives from it, and a caller skips the kinds `isMindStageIntent` names, because the host performs them.
 - The mind hears the newest stage's capabilities, only when they differ from `state.performer`, and only its idle reports. While that stage declares no posture the mind hears the dormant view, and when posture returns it hears the stage's latest view. A newer stage that attaches, and a newest stage that detaches, hand the mind the dormant view.
 - `seed` starts a stage from the mind: `away` and `refractories` for a stage with a body, `moodLevel` and `settled` for one with posture. The host seeds at attach, on `sync({ reseed: true })` after a new scene, and when a stage regains a body or posture.
 - `reset(slow, replay)` resets the mind, seeds every stage `settled` and `refractories`, declares the newest capabilities, sends `replay`, re-opens an away span open at the reset, and hands the latest view to the new state.
