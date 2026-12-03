@@ -712,6 +712,9 @@ describe('idleKindsOutOfReach', () => {
     expect(idleKindsOutOfReach({ ...able, hands: { ...hands, 'hands-on-hips': false } })).toEqual(['hands-on-hips'])
     expect(idleKindsOutOfReach({ ...able, hands: { ...hands, 'hands-behind': false } })).toEqual(['hands-behind'])
     expect(idleKindsOutOfReach({ ...able, hands: { ...hands, 'push-stretch': false }, wristGlance: false })).toEqual(['push-stretch', 'wrist-glance'])
+
+    // A rig without a body performer has no capabilities and performs none of them, so no posture holds the slot unseen.
+    expect(idleKindsOutOfReach(null)).toHaveLength(18)
   })
 })
 
