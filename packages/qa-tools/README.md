@@ -211,10 +211,11 @@ them from the run's seed on a seed layer of their own: one beat in ten missed,
 one extra off-beat in ten, each arrival jittered by up to 20 ms, and each
 interval the exact spacing of the detected beats, as the detector measures it
 on the audio clock. From the first warm-up frame the runner hands each beat to
-`MMDNaturalAdapter.beat` at the frame it arrives, records the scripted tempo as
-`beats` in the trace source detail, and records each `groove-lock` observer
-event as a `groove:lock:<beats per cycle>` marker. The beats draw nothing, so a
-seed draws its sways at the same times as in `music`.
+the conductor's `beat` at the frame it arrives, as the app's stage does,
+records the scripted tempo as `beats` in the trace source detail, and records
+each `groove-lock` observer event as a `groove:lock:<beats per cycle>` marker.
+The beats draw nothing, so a seed draws its sways at the same times as in
+`music`.
 
 `emotions` defaults to 120 s: six clear pulses and two placebos, spaced 12 s
 apart in the first 100 s, then all five cue gestures in seeded order in the last

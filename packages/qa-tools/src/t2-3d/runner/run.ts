@@ -252,9 +252,9 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
       const scoredTime = naturalSeconds - options.warmupSeconds
       while (nextCue < timeline.length && timeline[nextCue].at <= scoredTime + 1e-9)
         cues.apply(timeline[nextCue++], naturalSeconds)
-      // A beat reaches the adapter at the first frame after it arrives, as the stage hands a detected beat on.
+      // A beat reaches the conductor at the first frame after it arrives, as the stage hands a detected beat on.
       while (nextBeat < beats.length && beats[nextBeat].at <= scoredTime + 1e-9)
-        natural.beat(beats[nextBeat++].intervalSeconds)
+        stage.conductor.beat(beats[nextBeat++].intervalSeconds)
       cues.step(naturalSeconds)
       // Scripted presence must still reach stance diagnostics, through the same mind answer as the app.
       if (cues.performance.away !== stage.mind.state.presence.away)
