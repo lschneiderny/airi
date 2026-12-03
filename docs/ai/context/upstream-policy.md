@@ -38,6 +38,7 @@ A sync resolves a change to any of these as deleted.
 | `flake.nix`, `flake.lock`, `nix/**` | No Nix packaging |
 | `apps/stage-tamagotchi/scripts/utils.ts`, `collect-installer-files.ts`, and their tests | Release CI helpers |
 | `plugins/airi-plugin-game-chess` | A stub without source |
+| `renovate.json` | Dependency updates come in through upstream syncs, which merge the catalog per entry; no CI tests bot pull requests (`a94f86b70`) |
 | Account settings pages, account-only routes and pages | Account-free fork (`a291588c0`) |
 | Skills `create-pr`, `release-note-writer`, `upload-github-attachment`, `enforce-rules-for-i18n`, `simple-english`, `web-design-guidelines`, `use-vishot-with-capacitor` | They serve PR publishing, releases, Crowdin, upstream's prose style, or the mobile host |
 | Vendored skills `pinia`, `pnpm`, `tsdown`, `unocss`, `vue`, `vue-best-practices`, `vue-testing-best-practices`, `vueuse-functions` | Generic tutorials; the fork reads installed types and official docs |
