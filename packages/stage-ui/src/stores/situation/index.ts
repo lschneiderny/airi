@@ -9,7 +9,6 @@ import type {
   Observation,
   ReturnObservation,
   SituationState,
-  ThreadState,
   TouchObservation,
   TouchVoiceView,
   UrgeGateDecision,
@@ -19,7 +18,6 @@ import type {
 import type { SyncedPiniaRuntime } from 'pinia-plugin-synced'
 
 import type { VoicePort, VoiceStimulus } from '../../composables/performance/mind-voice'
-import type { ExtractionReadPosition } from '../../features/situation/inner-state'
 import type { LlmStream, ThreadExtractionSelection } from '../../features/situation/thread-extraction'
 import type { SituationForgetRequest } from '../../services/speech/bus'
 import type { SituationBridge } from '../character-state/situation-bridge'
@@ -30,7 +28,6 @@ import type { ChatExchange, ExchangeSensor } from './sensors/exchange'
 
 import { isElectronWindow } from '@proj-airi/stage-shared'
 import {
-  addThreads,
   advanceSituation,
   forgetForeground,
   forgetSource,
@@ -42,8 +39,6 @@ import {
   markShown,
   markAddressed as markSituationAddressed,
   notifyTopicKey,
-  pruneThreads,
-  raiseThread,
   reduceSituation,
   renderSituation,
   TOUCH_TOPIC_KEY,
@@ -75,6 +70,7 @@ import { DESKTOP_SAMPLE_STALE_MS, startDesktopSensor } from './sensors/desktop'
 import { EXCHANGE_QUIET_MS, startExchangeSensor } from './sensors/exchange'
 import { FOREGROUND_SAMPLE_STALE_VISIBLE_MS, startForegroundSensor } from './sensors/foreground'
 import { startStageSensor } from './sensors/stage'
+import { ThreadLedger } from './thread-ledger'
 import { VoiceLineSlot } from './voice-line'
 import { VoiceRunLink } from './voice-run'
 
@@ -107,14 +103,6 @@ export const SEEN_NOTIFY_TOPICS_MAX = 256
 
 /** Every waiting widget or notice caller gets this error when no line can run for it any more. */
 const MIND_GONE_ERROR = 'The character mind that held the request is gone'
-
-const NO_THREADS: ThreadState = Object.freeze({ threads: Object.freeze([]) })
-
-/**
- * How many chat sessions keep their thread extraction read position; the least recently extracted one is dropped
- * first. A dropped session's next extraction reads its newest messages again, within the extraction caps.
- */
-const EXTRACTION_READ_POSITIONS_MAX = 64
 
 /** The local calendar position of `nowMs` in this host's time zone, for rituals and the logical day. */
 function localTimeFor(nowMs: number): GateLocalTime {
@@ -269,12 +257,11 @@ export const useSituationStore = defineStore('situation', () => {
   const voiceRun = new VoiceRunLink()
   /** Set while "Evaluate now" runs; {@link publishVoice} fills it with what the mind published in the same call. */
   let evaluation: { decision: UrgeGateDecision | null, memory: UrgeGateMemory | null } | undefined
-  /** Open threads of every chat session; the gate filters them by the active session. Rituals live in the gate memory's `day`. */
-  let threads: ThreadState = NO_THREADS
-  /** How far thread extraction read each chat session, least recently extracted first. */
-  let extractedThrough: readonly ExtractionReadPosition[] = []
-  /** The durable state last saved, serialized, so an evaluation that changed nothing durable writes nothing. */
-  let savedSnapshot: string | undefined
+  /**
+   * The open threads and the extraction read positions of the running gate, and when they and the gate slice need
+   * saving. Rituals live in the gate memory's `day`.
+   */
+  const threadLedger = new ThreadLedger()
   const innerState = useSituationInnerState()
   let stopGateEvaluation: (() => void) | undefined
   /** Stops thread extraction of the running gate; a late result of an earlier gate run is dropped. */
@@ -421,7 +408,7 @@ export const useSituationStore = defineStore('situation', () => {
       if (slot.open?.chatTurnId === context.turnId && !slot.open.spoken) {
         // A thread is consumed here and only here, so a declined, cancelled, or failed attempt leaves it eligible.
         if (trigger && isThreadTopic(trigger.topicKey))
-          raiseThreadTopic(trigger.topicKey, nowMs)
+          threadLedger.raise(trigger.topicKey, nowMs)
         slot.spoke(context.turnId)
       }
     })
@@ -498,35 +485,17 @@ export const useSituationStore = defineStore('situation', () => {
 
   /** Shows the gate memory and the open threads in the devtools Situation inspector at once, and saves them if durable. */
   function publishGateState() {
-    observability.publishUrgeState(voiceRun.memory ?? initialUrgeMemory, threads.threads)
+    observability.publishUrgeState(voiceRun.memory ?? initialUrgeMemory, threadLedger.state.threads)
     saveInnerState()
   }
 
-  function innerStateSnapshot(): string {
-    return JSON.stringify([voiceRun.saved, threads.threads, extractedThrough])
-  }
-
   /**
-   * Saves the user's slice of the gate memory, the threads, and the extraction read positions while the gate runs, only when one of
-   * their fields changed (a fire, an outcome, a user turn, a day roll, a thread raised or expired, a ritual done, an
-   * extraction read). The leadership token keeps a demoted
-   * window from overwriting its successor's save. A refused write is retried at the next change.
+   * Saves the user's slice of the gate memory, the threads, and the extraction read positions while the gate runs,
+   * only when one of their fields changed (a fire, an outcome, a user turn, a day roll, a thread raised or expired, a
+   * ritual done, an extraction read). The leadership token keeps a demoted window from overwriting its successor's save.
    */
   function saveInnerState() {
-    if (gateTicker === undefined)
-      return
-    const snapshot = innerStateSnapshot()
-    if (snapshot === savedSnapshot)
-      return
-    // Before a mind published a memory in this run, the stored gate slice stays as it is.
-    if (innerState.write({ gate: voiceRun.saved, threads: threads.threads, extractedThrough }, leadership))
-      savedSnapshot = snapshot
-  }
-
-  function raiseThreadTopic(topicKey: string, nowMs: number) {
-    const thread = threads.threads.find(candidate => candidate.topicKey === topicKey)
-    if (thread)
-      threads = pruneThreads(raiseThread(threads, thread.id, nowMs), nowMs)
+    threadLedger.save(voiceRun.saved, patch => innerState.write(patch, leadership))
   }
 
   function isRecent(sampledAtMs: number | null | undefined, nowMs: number, limitMs: number): boolean {
@@ -566,11 +535,10 @@ export const useSituationStore = defineStore('situation', () => {
   /** The mind's view of this moment, which a tick and a widget request carry. Prunes the threads first. */
   function voiceView(controls: SituationChatControls): VoiceView {
     const nowMs = Date.now()
-    threads = pruneThreads(threads, nowMs)
     return {
       run: voiceRun.run,
       situation: current.value,
-      threads: { threads },
+      threads: { threads: threadLedger.prune(nowMs) },
       local: localTimeFor(nowMs),
       sessionId: controls.activeSessionId(),
       signals: gateSignals(controls, nowMs),
@@ -859,20 +827,19 @@ export const useSituationStore = defineStore('situation', () => {
         : Promise.reject(new Error('The chat store has not handed over its controls')),
       selection: async sessionId => await chat?.extractionSelection(sessionId) ?? null,
       messages: sessionId => chat?.sessionMessages(sessionId) ?? [],
-      extractedThrough: sessionId => extractedThrough.find(position => position.sessionId === sessionId)?.messageId,
+      extractedThrough: sessionId => threadLedger.readThrough(sessionId),
       heldTitles: () => heldTitles(current.value),
       onExtractedThrough(sessionId, messageId) {
         if (!active)
           return
-        const others = extractedThrough.filter(position => position.sessionId !== sessionId)
-        extractedThrough = [...others.slice(-(EXTRACTION_READ_POSITIONS_MAX - 1)), { sessionId, messageId }]
+        threadLedger.markRead(sessionId, messageId)
         saveInnerState()
       },
       onThreads(drafts, sessionId) {
         if (!active)
           return
         const nowMs = Date.now()
-        threads = addThreads(threads, drafts, sessionId, nowMs, { dayEndsAtMs: nextLogicalDayEndsAtMs(nowMs) })
+        threadLedger.add(drafts, sessionId, nowMs, nextLogicalDayEndsAtMs(nowMs))
         // Publishes the new threads to the inspector and saves them with the social memory.
         publishGateState()
       },
@@ -900,9 +867,7 @@ export const useSituationStore = defineStore('situation', () => {
       // A new run: the mind eases in again but restores the user's saved floor and ritual day at its first tick, and
       // the threads stay, so a reload does not greet twice. The hourly cap restarts with each launch.
       const saved = innerState.read(Date.now())
-      threads = { threads: saved.threads }
-      extractedThrough = saved.extractedThrough
-      savedSnapshot = innerStateSnapshot()
+      threadLedger.open(saved)
       gateTicker = setInterval(voiceTick, GATE_INTERVAL_MS)
       voiceRun.start(saved.gate)
       stopGateEvaluation = observability.serveGateEvaluation(evaluateNow)
@@ -916,6 +881,7 @@ export const useSituationStore = defineStore('situation', () => {
       saveInnerState()
       clearInterval(gateTicker)
       gateTicker = undefined
+      threadLedger.close()
       voiceRun.stop()
       clearTimeout(wakeTimer)
       wakeTimer = undefined
@@ -923,11 +889,8 @@ export const useSituationStore = defineStore('situation', () => {
       stopGateEvaluation = undefined
       stopThreadExtraction?.()
       stopThreadExtraction = undefined
-      threads = NO_THREADS
-      extractedThrough = []
       // No line can run any more: the open line's result will be dropped, and every caller is answered now.
       slot.end(MIND_GONE_ERROR)
-      savedSnapshot = undefined
       publishGateState()
     }
   }
@@ -942,7 +905,7 @@ export const useSituationStore = defineStore('situation', () => {
     characterBridge = bridgeSituationToCharacter({
       situation: () => current.value,
       gate: () => voiceRun.memory ?? initialUrgeMemory,
-      extractedThrough: sessionId => extractedThrough.find(position => position.sessionId === sessionId)?.messageId,
+      extractedThrough: sessionId => threadLedger.readThrough(sessionId),
       messages: sessionId => chat?.sessionMessages(sessionId) ?? [],
     })
     // Sensors report their current readings at once, so they start after `leading` lets `ingest` through.
@@ -1064,21 +1027,15 @@ export const useSituationStore = defineStore('situation', () => {
   function applyForget(request: SituationForgetRequest) {
     if (!leading.value)
       return
-    if (request.scope === 'sessions') {
-      const deleted = new Set(request.sessionIds)
-      threads = { threads: threads.threads.filter(thread => !deleted.has(thread.sessionId)) }
-      extractedThrough = extractedThrough.filter(position => !deleted.has(position.sessionId))
-    }
-    else {
-      threads = NO_THREADS
-      extractedThrough = []
-    }
+    if (request.scope === 'sessions')
+      threadLedger.forgetSessions(request.sessionIds)
+    else
+      threadLedger.forgetAll({ storageCleared: request.scope === 'everything' })
     if (request.scope === 'everything') {
       current.value = initialSituationState
       seenNotifyTopics.clear()
       observability.forget()
       innerState.reset()
-      savedSnapshot = undefined
       // A new run without the user's slice: the mind restores from promotion and its own pacing at its next tick, and
       // forgetting the character state below resets that pacing.
       voiceRun.forget()
