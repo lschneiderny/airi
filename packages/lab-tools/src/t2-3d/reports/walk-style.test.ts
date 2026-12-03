@@ -57,8 +57,8 @@ const LEAN = -9 * DEG
 const SINE_SPREAD = 2 * Math.sin(0.45 * Math.PI)
 
 /**
- * 1 s of starting (mode 2), then walking at 1 L/s along +z to 20 s, a 90 degree turn under way over 3 s, and walking
- * along +x to 40 s. The thighs swing 25 degrees each way with the knee bent 30 degrees, the pelvis twists 10 degrees
+ * 1 s of stepping on the spot, then walking at 1 L/s along +z to 20 s, a 90 degree turn under way over 3 s, and walking
+ * along +x to 40 s. The trace carries no locomotion mode, as a reference trace does. The thighs swing 25 degrees each way with the knee bent 30 degrees, the pelvis twists 10 degrees
  * each way, the upper arms swing 15 degrees each way with the elbows bent 20 degrees, the spine, chest and upper chest
  * are pitched 9 degrees back, the neck 10 degrees forward, and the hips bob 0.02 L each way twice a stride.
  */
@@ -68,10 +68,10 @@ function walk(detail: MotionTraceSource['detail'] = {}) {
   const position = (t: number): Vec3 => {
     const bob = 0.02 * Math.cos(2 * Math.PI * 2 * STRIDE_HZ * t)
     if (t < 20)
-      return [0, bob, t]
+      return [0, bob, Math.max(0, t - 1)]
     if (t < 23)
-      return [radius * (1 - Math.cos(heading(t))), bob, 20 + radius * Math.sin(heading(t))]
-    return [radius + (t - 23), bob, 20 + radius]
+      return [radius * (1 - Math.cos(heading(t))), bob, 19 + radius * Math.sin(heading(t))]
+    return [radius + (t - 23), bob, 19 + radius]
   }
   const phase = (t: number) => 2 * Math.PI * STRIDE_HZ * t
   const twist = (t: number) => 10 * DEG * Math.sin(phase(t))
@@ -103,7 +103,7 @@ function walk(detail: MotionTraceSource['detail'] = {}) {
     const joints = bone.endsWith('Proximal') ? 1 : bone.endsWith('Intermediate') ? 2 : 3
     return CURL[finger].slice(0, joints).reduce((q, curl) => multiply(q, rotZ(-side * curl * DEG)), hand)
   }
-  const input = analyticTrace({ seconds: 40, bones: BONES, scenario: 'walk', world, position, yaw: t => heading(t) + twist(t), mode: t => t < 1 ? 2 : 3 })
+  const input = analyticTrace({ seconds: 40, bones: BONES, scenario: 'walk', world, position, yaw: t => heading(t) + twist(t) })
   input.trace.rig.restOffsets = input.trace.rig.bones.map(bone => OFFSETS[bone] ?? [0, 0.1, 0])
   input.trace.source.detail = { ...input.trace.source.detail, ...detail }
   return loadedRun(input, null, null)
@@ -112,7 +112,7 @@ function walk(detail: MotionTraceSource['detail'] = {}) {
 describe('walk-style measures', () => {
   const reading = walkStyleReading(walk())
 
-  it('measures steady straight walking only: not the start and not the turn under way', () => {
+  it('measures steady straight walking by root speed, as the gate reads walking: not the steps on the spot and not the turn under way', () => {
     expect(reading.spans).toHaveLength(2)
     expect(reading.spans[0].from).toBeGreaterThan(1)
     expect(reading.spans[0].to).toBeLessThan(20)
