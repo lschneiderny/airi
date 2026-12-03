@@ -15,7 +15,7 @@ import { QA_DRIVE_AWAY, QA_DRIVE_CUED, QA_DRIVE_PRESENT } from './idle-drive'
 
 export interface Motion3dScenario {
   /** Timeline version; a new version changes the cues, so traces of an older version are no longer its reference. */
-  version: 1 | 2 | 3 | 4
+  version: 1 | 2 | 3 | 4 | 5
   id: string
   class: MotionScenarioClass
   /** Simulated and discarded before scoring. */
@@ -274,17 +274,21 @@ export const IDLE_HANDS_CUES: readonly (readonly [at: number, act: IdleBehaviour
   .map((act, k) => [2 + 6.5 * k, act] as const)
 
 /**
- * `idle-postures`' cues (idle variance plan S5): each held posture let go by each thing that ends one. Emotions end the
- * first clasp at 12 s, the first contrapposto at 40 s, the hands on hips from 52 and 66 s at 62 and 76 s, and the hands
- * behind the back from 200 s at 210 s, clear of the other emotions' 13 s arm postures; the settle (the mind settles her after 120 s of idle, at 110 s
- * of scored time) ends the clasp from 92 s; speech ends the clasp from 128 s and the contrapposto from 148 s; the
- * second settle, 120 s after that speech, ends the contrapposto from 262 s. The two asked for while she is settled, at
- * 114 and 116 s, are refused, and speech at 118 s stands her up again. A hold lasts at least 20 s after a rise of at
- * most 1.1 s (the clasp, the hands on hips), 1.5 s (the contrapposto) or 1.8 s (the hands behind the back), so each
- * ending lands in its hold. Since the runner sends emotion cues to its mind, each emotion starts the settling over, so
- * neither settle comes and nothing is refused; the README says what the run does instead.
+ * `idle-postures`' cues (idle variance plan S5): each held posture let go by each thing that ends one. The character
+ * mind settles her after 120 s of idle (110 s of scored time) and starts the count over at every emotion, so the
+ * emotions come last. The first settle ends the clasp from 92 s; the plays at 114 and 116 s, while she is settled, are
+ * refused, and speech at 118 s stands her up again. Speech ends the clasp from 128 s and the contrapposto from 148 s.
+ * The second settle, 120 s after the speech at 158 s ends, ends the contrapposto from 262 s. An emotion at 290 s gets
+ * her up, and from 304 s each of the five postures starts 14 s after an emotion, clear of its 13 s arm posture, and the
+ * next emotion, 10 s after the play, ends it. The emotions are 24 s apart, so the mind never habituates one into an
+ * episode without its gesture, which is what ends a posture. A hold lasts at least 20 s after a rise of at most 1.1 s
+ * (the clasp, the hands on hips), 1.5 s (the contrapposto) or 1.8 s (the hands behind the back), so each ending lands in
+ * its hold.
  */
-export const IDLE_POSTURE_PLAYS = [[2, 'clasp-hold'], [30, 'contrapposto'], [52, 'hands-on-hips'], [66, 'hands-on-hips'], [92, 'clasp-hold'], [114, 'clasp-hold'], [116, 'contrapposto'], [128, 'clasp-hold'], [148, 'contrapposto'], [200, 'hands-behind'], [262, 'contrapposto']] as const satisfies readonly (readonly [at: number, act: IdleBehaviourKind])[]
+export const IDLE_POSTURE_PLAYS = [[92, 'clasp-hold'], [114, 'clasp-hold'], [116, 'contrapposto'], [128, 'clasp-hold'], [148, 'contrapposto'], [262, 'contrapposto'], [304, 'clasp-hold'], [328, 'contrapposto'], [352, 'hands-on-hips'], [376, 'hands-on-hips'], [400, 'hands-behind']] as const satisfies readonly (readonly [at: number, act: IdleBehaviourKind])[]
+
+/** `idle-postures`' emotions: the first gets her up from the second settle, and each later one ends a posture. */
+export const IDLE_POSTURE_EMOTIONS = [290, 314, 338, 362, 386, 410] as const
 
 export const motion3dScenarios: readonly Motion3dScenario[] = [
   {
@@ -621,25 +625,21 @@ export const motion3dScenarios: readonly Motion3dScenario[] = [
     ] satisfies Motion3dCue[]).filter(cue => cue.at < seconds).sort(byTime),
   },
   {
-    version: 4,
+    version: 5,
     id: 'idle-postures',
     class: 'idle',
     warmupSeconds: 10,
-    seconds: 300,
-    maxSeconds: 300,
+    seconds: 420,
+    maxSeconds: 420,
     idleDrive: QA_DRIVE_CUED,
     timeline: (seed, seconds) => ([
       { at: 0, kind: 'activity', mode: 'idle' },
       { at: createRandomStream(seed)() * Math.min(1, seconds), kind: 'marker', label: 'observe-idle-postures' },
       ...IDLE_POSTURE_PLAYS.map(([at, act]): Motion3dCue => ({ at, kind: 'idle-play', act })),
-      { at: 12, kind: 'emotion', emotion: 'happy', band: 'clear' },
-      { at: 40, kind: 'emotion', emotion: 'happy', band: 'clear' },
-      { at: 62, kind: 'emotion', emotion: 'happy', band: 'clear' },
-      { at: 76, kind: 'emotion', emotion: 'happy', band: 'clear' },
       voiceCue(118, 3, [{ at: 1, strength: 0.6 }]),
       voiceCue(138, 3, [{ at: 1, strength: 0.6 }]),
       voiceCue(158, 3, [{ at: 1, strength: 0.6 }]),
-      { at: 210, kind: 'emotion', emotion: 'happy', band: 'clear' },
+      ...IDLE_POSTURE_EMOTIONS.map((at): Motion3dCue => ({ at, kind: 'emotion', emotion: 'happy', band: 'clear' })),
     ] satisfies Motion3dCue[]).filter(cue => cue.at < seconds).sort(byTime),
   },
   {
