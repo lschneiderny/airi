@@ -294,6 +294,7 @@ const actSeconds: Partial<Record<IdleBehaviourKind, (random: () => number) => nu
   'clasp-hold': random => 20 + 100 * random(),
   'contrapposto': random => 23 + 100 * random(),
   'hands-on-hips': random => 21.8 + 100 * random(),
+  'hands-behind': random => 22.4 + 100 * random(),
 }
 
 /**

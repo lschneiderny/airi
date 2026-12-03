@@ -41,7 +41,7 @@ const WAKE = { overshoot: 0.15, clavicle: 4, clavicleSeconds: 0.4 } as const
  * a hand at the face about its own return (1 s: let go at the reach's fastest, 0.4 s changed a joint's speed by up
  * to 0.38 deg per tick per tick on Ellen), and waking holds until the shoulders' rise has settled.
  */
-const OWN_RELEASE: Partial<Record<BodyIdleKind, number>> = { 'stretch': 1.6, 'sleep': WAKE.clavicleSeconds + 0.3, 'side-bend': 1.2, 'eye-rub': 1, 'cheek-scratch': 1, 'lip-tap': 1, 'nape-scratch': 1.2, 'head-rub': 1.2, 'hand-rub': 1, 'hand-wring': 1, 'thumb-twiddle': 1, 'clap': 1, 'push-stretch': 1, 'wrist-glance': 1, 'clasp-hold': 1, 'hands-on-hips': 1 }
+const OWN_RELEASE: Partial<Record<BodyIdleKind, number>> = { 'stretch': 1.6, 'sleep': WAKE.clavicleSeconds + 0.3, 'side-bend': 1.2, 'eye-rub': 1, 'cheek-scratch': 1, 'lip-tap': 1, 'nape-scratch': 1.2, 'head-rub': 1.2, 'hand-rub': 1, 'hand-wring': 1, 'thumb-twiddle': 1, 'clap': 1, 'push-stretch': 1, 'wrist-glance': 1, 'clasp-hold': 1, 'hands-on-hips': 1, 'hands-behind': 1 }
 
 /**
  * The phase a bound sway plays at `time`: Natural's while it comes, else the latest one carried on at its rate, so the
@@ -826,13 +826,13 @@ export function createActLayer(): PerformanceLayer {
           const [lead, across] = context.capabilities.hands[kind] ? [solvedKey(sideOf(s), form), solvedKey(other, form)] : [null, null]
           if (!lead || !across)
             break
-          const held = kind === 'hands-on-hips'
+          const held = kind === 'hands-on-hips' || kind === 'hands-behind'
           key = touchKeyOffsets(context, sideOf(s), lead, keyOffsets, held)
           // One hand on the hip (its variant 1) leaves the other arm hanging.
-          otherKey = held && a.record.variant === 1 ? null : touchKeyOffsets(context, other, across, otherKeyOffsets, held)
-          // The hip key is solved at rest: a weight shift moves the pelvis under the hand by up to 0.09 A, so hands on
-          // hips stand her square until the way home.
-          if (kind === 'hands-on-hips' && age < D - a.record.phases.at(-1)! && free(['lowerBody', 'upperBody']))
+          otherKey = kind === 'hands-on-hips' && a.record.variant === 1 ? null : touchKeyOffsets(context, other, across, otherKeyOffsets, held)
+          // The hip and back keys are solved at rest: a weight shift moves the pelvis under the hand by up to 0.09 A, so
+          // these postures stand her square until the way home.
+          if (held && age < D - a.record.phases.at(-1)! && free(['lowerBody', 'upperBody']))
             plan.support = 0
         }
         else if (kind === 'wrist-glance') {
@@ -846,10 +846,11 @@ export function createActLayer(): PerformanceLayer {
         scriptPose(script, a.record.phases, s, age, now, key, otherKey)
         scriptPose(script, a.record.phases, s, age + BODY_TICK, after, key, otherKey)
         // Behind the head the elbow fades in half the release, so a hand let go opens off the head before the arm
-        // lowers, as the way home's via does (`OFF_HEAD`).
+        // lowers, as the way home's via does (`OFF_HEAD`); behind the back both forearms turn out first, as through
+        // `BACK_HOLD_VIA`.
         const elbow = kind === 'nape-scratch' || kind === 'head-rub' ? ARM_START[sideOf(s)] + 5 : -1
         // The release fades the pose itself, so the arms' feed-forward below sees the course they actually take.
-        const kept = (at: number, i = -1) => a.releaseAt === null || at < a.releaseAt ? 1 : 1 - minJerk(Math.min(1, (at - a.releaseAt) / (a.releaseSeconds * (i === elbow ? 0.5 : 1))))
+        const kept = (at: number, i = -1) => a.releaseAt === null || at < a.releaseAt ? 1 : 1 - minJerk(Math.min(1, (at - a.releaseAt) / (a.releaseSeconds * (i === elbow || (kind === 'hands-behind' && (i === ARM_START.left + 4 || i === ARM_START.right + 4)) ? 0.5 : 1))))
         const tension = Math.max(0, Math.min(1, context.tension))
         for (let i = 0; i < BODY_CHANNELS.length; i++)
           channels[i] += (1 - walking) * kept(time, i) * now[i] * DEG

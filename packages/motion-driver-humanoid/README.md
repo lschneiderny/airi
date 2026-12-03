@@ -126,7 +126,14 @@ deterministic motion algorithms for reusable character motion drivers.
   rest, so the act stands her square (`plan.support` 0) until the way home, and
   takes the arm's offsets from the arm generator's living rest, not the rest it
   was solved on: weight shifts and the redrawn hanging pose carried the hand up
-  to 0.09 and 0.12 arm lengths off the hip. A
+  to 0.09 and 0.12 arm lengths off the hip. Since S5d `hands-behind` holds
+  both hands at the `back-hold` arm form, low on her back near the midline,
+  the right hand over the left, the wrist neutral since the hands are hidden
+  from the front, and stands her square and takes its offsets from the living
+  rest as hands on hips does. The hands go in and come out through a via
+  (`BACK_HOLD_VIA`, the forearms turned 30 degrees out and the arms 10 degrees
+  further out), so the elbows swing back before the hands turn in behind her;
+  let go, the forearms turn out in half the release. A
   stretch's elbows fold to bring each hand along the straight line from where
   it hangs to where it reaches (Morasso 1981), the far arm 120 ms behind, fed
   through the relaxed arm followers' inverse (`followerInverse` with `used` 0);

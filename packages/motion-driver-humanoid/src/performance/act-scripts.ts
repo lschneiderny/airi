@@ -3,6 +3,7 @@ import type { BodyArmForm, BodyHandsKind, BodyScriptedKind, BodySelfTouchKind } 
 
 import { minJerk } from '../dynamics'
 import { ARM_START, channelIndex } from './channels'
+import { BACK_HOLD_VIA } from './gesture-forms'
 import { TRUNK_COUNTER_ROLL } from './posture'
 
 /**
@@ -127,6 +128,7 @@ const THUMB_TWIDDLE = { hz: 1.4, sine: { lead: { thumb: 16 }, other: { thumb: -1
  * to the `wrist-glance` key, held while the eyes are on the wrist.
  */
 const AT_KEY: ActPose = { key: 1 }
+const BEHIND_VIA: ActPose = { key: 1, lead: BACK_HOLD_VIA, other: BACK_HOLD_VIA }
 const CLAP_OPEN: ActPose = { key: 1, lead: { abduct: 10, elbow: -8 }, other: { abduct: 10, elbow: -8 } }
 const PUSH_FAR: ActPose = { key: 1, trunk: { upperPitch: 3, midPitch: 2 }, head: { pitch: 4 }, lead: { clavProt: 6 }, other: { clavProt: 6 } }
 
@@ -168,6 +170,8 @@ export const ACT_SCRIPTS: Record<BodyScriptedKind, readonly ActScript[]> = {
   'clasp-hold': [{ phases: [{ to: CLASPED }, { to: CLASPED }, { to: REST }] }],
   // S5c's held posture: both hands (variant 0) or the lead one (1) at the hip key, held while breath and sway play on.
   'hands-on-hips': [{ phases: [{ to: AT_KEY }, { to: AT_KEY }, { to: REST }] }, { phases: [{ to: AT_KEY }, { to: AT_KEY }, { to: REST }] }],
+  // S5d's held posture: both hands behind the back, in and out through the elbows swung back (`BACK_HOLD_VIA`).
+  'hands-behind': [{ phases: [{ to: BEHIND_VIA }, { to: AT_KEY }, { to: AT_KEY }, { to: BEHIND_VIA }, { to: REST }] }],
 }
 
 export function isScriptedKind(kind: string): kind is BodyScriptedKind {
@@ -181,7 +185,7 @@ export function isSelfTouchKind(kind: string): kind is BodySelfTouchKind {
 }
 
 /** The two-hand key both arms of each hands-together kind take (`BodyReach.armForm`). */
-export const HANDS_KEYS: Readonly<Record<BodyHandsKind, Extract<BodyArmForm, 'clasp' | 'clap' | 'push-stretch' | 'hip'>>> = { 'hand-rub': 'clasp', 'hand-wring': 'clasp', 'thumb-twiddle': 'clasp', 'clap': 'clap', 'push-stretch': 'push-stretch', 'clasp-hold': 'clasp', 'hands-on-hips': 'hip' }
+export const HANDS_KEYS: Readonly<Record<BodyHandsKind, Extract<BodyArmForm, 'clasp' | 'clap' | 'push-stretch' | 'hip' | 'back-hold'>>> = { 'hand-rub': 'clasp', 'hand-wring': 'clasp', 'thumb-twiddle': 'clasp', 'clap': 'clap', 'push-stretch': 'push-stretch', 'clasp-hold': 'clasp', 'hands-on-hips': 'hip', 'hands-behind': 'back-hold' }
 
 export function isHandsKind(kind: string): kind is BodyHandsKind {
   return kind in HANDS_KEYS

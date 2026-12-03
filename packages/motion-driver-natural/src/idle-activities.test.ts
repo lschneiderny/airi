@@ -221,6 +221,7 @@ describe('idle activity layer', () => {
   it.each([
     ['clasp-hold', (record: { phases: readonly number[] }) => record.phases[1]],
     ['hands-on-hips', (record: { phases: readonly number[] }) => record.phases[1]],
+    ['hands-behind', (record: { phases: readonly number[] }) => record.phases[2]],
     ['contrapposto', (record: { start: number, end: number }) => record.end - record.start - 3],
   ] as const)('holds a %s for 20 to 120 s, drawn from the order\'s seed', (kind, holdOf) => {
     const hold = (seed: number) => {
@@ -248,6 +249,9 @@ describe('idle activity layer', () => {
     ['hands-on-hips', 'settled'],
     ['hands-on-hips', 'traveling'],
     ['hands-on-hips', 'away'],
+    ['hands-behind', 'settled'],
+    ['hands-behind', 'traveling'],
+    ['hands-behind', 'away'],
   ] as const)('ends a %s once %s, with one ended report, and never starts it again', (kind, flag) => {
     const { idle, run, now, reports } = layer(7, { ...neutralDrive, body: true })
     idle.order(act(kind))

@@ -987,6 +987,7 @@ devtools:
           clasp-hold: Hold her hands clasped
           contrapposto: Stand with her hip cocked
           hands-on-hips: Put her hands on her hips
+          hands-behind: Hold her hands behind her back
       director:
         title: Body director
         empty: No director is running. Load an MMD model in the main window.

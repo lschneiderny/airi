@@ -9,7 +9,7 @@ import { truncatedLognormal } from './random'
  * act scripts), phase for phase. Families C, D, F and H of the plan's catalogue that today's channels can play, and
  * family A's self-touch acts with one hand at a place on her body (the eye, the cheek, the lips, the thigh).
  */
-export const IDLE_SCRIPTED_KINDS = ['side-bend', 'neck-stretch', 'shake-out', 'look-up', 'outfit-look', 'shoulder-look', 'fly-follow', 'head-shake', 'eye-rub', 'cheek-scratch', 'lip-tap', 'thigh-drum', 'nape-scratch', 'head-rub', 'hand-rub', 'hand-wring', 'thumb-twiddle', 'clap', 'push-stretch', 'wrist-glance', 'clasp-hold', 'hands-on-hips'] as const
+export const IDLE_SCRIPTED_KINDS = ['side-bend', 'neck-stretch', 'shake-out', 'look-up', 'outfit-look', 'shoulder-look', 'fly-follow', 'head-shake', 'eye-rub', 'cheek-scratch', 'lip-tap', 'thigh-drum', 'nape-scratch', 'head-rub', 'hand-rub', 'hand-wring', 'thumb-twiddle', 'clap', 'push-stretch', 'wrist-glance', 'clasp-hold', 'hands-on-hips', 'hands-behind'] as const
 export type IdleScriptedKind = typeof IDLE_SCRIPTED_KINDS[number]
 
 /**
@@ -98,6 +98,8 @@ const SCRIPTS: Record<IdleScriptedKind, readonly (readonly ScriptPhase[])[]> = {
     [{ seconds: [0.9, 1.1] }, { seconds: 'posture' }, { seconds: [0.9, 1.1] }],
     [{ seconds: [0.9, 1.1] }, { seconds: 'posture' }, { seconds: [0.9, 1.1] }],
   ],
+  // S5d, catalogue E: both hands behind the back, held as a posture, in and out through the elbows swung back.
+  'hands-behind': [[{ seconds: [0.8, 1] }, { seconds: [0.6, 0.8] }, { seconds: 'posture' }, { seconds: [0.6, 0.8] }, { seconds: [0.8, 1] }]],
 }
 
 export function isIdleScriptedKind(kind: string): kind is IdleScriptedKind {

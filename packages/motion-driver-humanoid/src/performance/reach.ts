@@ -9,7 +9,7 @@ import { softLimit } from '../dynamics'
 import { otherShoulderBranch, solveArmKey } from './arm-key'
 import { ARM_START, channelIndex, DEG, JOINT_LIMITS, SIDES } from './channels'
 import { BodyCollision, KEY_HEADROOM } from './collision'
-import { ARM_FORMS, GESTURE_FORMS, NO_OFFSET } from './gesture-forms'
+import { ARM_FORMS, BACK_HOLD_VIA, GESTURE_FORMS, NO_OFFSET } from './gesture-forms'
 import { BodySkeleton } from './skeleton'
 
 /** Arm and hand channels of one side: 26 values in `BODY_CHANNELS` order from that side's `ClavElev`. */
@@ -49,6 +49,13 @@ const HIP_HEIGHT = (99.57 - 84.54 - 7.82) / (84.54 - 6.27)
  * tangent toward the front, round the hip, tilted down by `tilts`; the palm may roll `roll` from facing the axis.
  */
 const HIP = { around: [0, 15, 30, 45, 60], backOff: 0.03, turn: 20, tilts: [30, 45, 15], roll: 30 * DEG } as const
+/**
+ * The hands behind the back (`back-hold`), leg lengths above the hip joints, arm lengths and degrees: the wrist low on
+ * her back at `heights`, `across` toward her own side of the midline, backed off the body by up to `backOff`, the
+ * swivels from `swivels[0]` to `swivels[1]`. The shoulder's 35 degree extension limit reaches no higher on the fixture
+ * rigs. The right wrist lies `CLASP.layer` forearms further back, so its hand lies over the left one.
+ */
+const BACK = { heights: [0.03, 0.06], across: [0, 0.05, -0.05], backOff: 0.3, swivels: [-120, 10] } as const
 /**
  * The hair tuck's anchor on ANSUR II's women (Gordon et al. 2014, NATICK/TR-15/007, female means, cm): head breadth
  * 14.78 (p. 134), the widest span of the head above the ears; tragion to top of head 12.65 (p. 208); ear breadth 3.32
@@ -286,7 +293,7 @@ export class BodyReach {
         ? this.clasp(side, pose)
         : form === 'clap' || form === 'push-stretch'
           ? this.pair(side, form, pose)
-          : spec.seed === 'hip' ? this.hip(side, pose) : null
+          : spec.seed === 'hip' ? this.hip(side, pose) : spec.seed === 'lower-back' ? this.backHold(side, pose) : null
     if (special !== null) {
       if (!special)
         this.unreachable.add(`${side}:${form}`)
@@ -490,6 +497,75 @@ export class BodyReach {
         }
       }
     }
+    return false
+  }
+
+  /**
+   * The hands behind the back (`BACK`), solved for both arms together as the clasp is: the wrists stand on a plane
+   * behind the body's surface (the outer of the two wrists' surfaces), the right one a hand's thickness
+   * (`CLASP.layer`) further back so its hand lies behind the left, and both step back together until each arm has a key,
+   * with the wrist neutral, whose path from rest through its via (`BACK_HOLD_VIA`) clears the body; of the swivels at
+   * that distance, the one with the most limit margin. Both keys are kept. False without leg joints or such a pair.
+   */
+  private backHold(side: BodySide, pose: ArmPose): boolean {
+    const { traits } = this
+    const legs = traits.legs
+    if (!legs)
+      return false
+    const keys = { left: pose.slice(), right: pose.slice() }
+    for (const s of SIDES)
+      keys[s].set(this.restArms[s].subarray(0, 2))
+    const length = (this.lengths.left.upper + this.lengths.right.upper + this.lengths.left.forearm + this.lengths.right.forearm) / 2
+    const key = (s: BodySide, x: number, y: number, z: number): boolean => {
+      const shoulder = this.skeleton.arm(s, this.rest).shoulder
+      const sigma = s === 'left' ? 1 : -1
+      const arm = this.lengths[s].upper + this.lengths[s].forearm
+      const hand: [number, number, number] = [sigma * (x - shoulder.x) / arm, (y - shoulder.y) / arm, (z - shoulder.z) / arm]
+      const work = keys[s]
+      let best: Float64Array | null = null
+      let margin = LIMIT_MARGIN
+      for (let swivel = BACK.swivels[0] * DEG; swivel <= BACK.swivels[1] * DEG + 1e-9; swivel += ANCHOR.swivelStep) {
+        if (!this.solveOnce(s, { hand, swivel, pron: 0, wflex: 0, wdev: 0 }, work))
+          continue
+        const inside = this.limitMargin(s, work)
+        const via = work.slice()
+        via[3] += BACK_HOLD_VIA.abduct * DEG
+        via[4] += BACK_HOLD_VIA.twist * DEG
+        if (inside >= margin && this.deepest(s, via, this.restArms[s]) === null && this.deepest(s, work, via) === null) {
+          margin = inside
+          best = work.slice(2, 9)
+        }
+      }
+      if (best)
+        work.set(best, 2)
+      return best !== null
+    }
+    for (const height of BACK.heights) {
+      const y = (legs.left.hip.y + legs.right.hip.y) / 2 + height * traits.legLength
+      for (const across of BACK.across) {
+        const xs = { left: traits.hips.x + across * length, right: traits.hips.x - across * length }
+        const surfaces = SIDES.map((s) => {
+          for (let t = ANCHOR.start * length; t > 0; t -= ANCHOR.step * length) {
+            if (this.collision.distance(xs[s], y, traits.hips.z - t) <= ANCHOR.clearance * length)
+              return t
+          }
+          return null
+        })
+        if (surfaces.includes(null))
+          continue
+        const surface = Math.max(...surfaces as number[])
+        for (let back = 0; back <= BACK.backOff + 1e-9; back += ANCHOR.backOffStep) {
+          const z = traits.hips.z - surface - back * length
+          if (SIDES.every(s => key(s, xs[s], y, z - (s === 'right' ? CLASP.layer * this.lengths.right.forearm : 0)))) {
+            for (const s of SIDES)
+              this.pairs.set(`${s}:back-hold`, keys[s].slice(2, 9))
+            pose.set(keys[side].subarray(2, 9), 2)
+            return true
+          }
+        }
+      }
+    }
+    this.unreachable.add(`${side === 'left' ? 'right' : 'left'}:back-hold`)
     return false
   }
 

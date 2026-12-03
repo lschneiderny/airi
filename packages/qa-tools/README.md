@@ -147,14 +147,17 @@ cued only the hand inspects; version 2 added the four acts before the two behind
 twiddle, a clap, a push stretch and a wrist glance, twice each, 6.5 s apart from 2 s (`IDLE_HANDS_CUES`). It uses
 `qa-cued-acts` and defaults to 80 s, also its cap. Version 1 cued only the three acts at the clasp.
 
-`idle-postures` (idle class, version 2) asks for the held postures (`IDLE_POSTURE_PLAYS`) and ends each one each
-way. Emotions end the held clasp (`clasp-hold`) from 2 s at 12 s and the contrapposto from 30 s at 40 s. The settle the
+`idle-postures` (idle class, version 4) asks for the held postures (`IDLE_POSTURE_PLAYS`) and ends each one each
+way. Emotions end the held clasp (`clasp-hold`) from 2 s at 12 s, the contrapposto from 30 s at 40 s, the hands on
+hips (`hands-on-hips`) from 52 and 66 s at 62 and 76 s, and the hands behind the back (`hands-behind`) from 200 s at
+210 s, clear of the other emotions' arm postures. The settle the
 mind makes after 120 s of idle (110 s of scored time, marked `rest:rest`) ends the clasp from 92 s. Speech ends the
 clasp from 128 s at 138 s and the contrapposto from 148 s at 158 s, and the second settle, 120 s after that speech
 (281 s), ends the contrapposto from 262 s. The plays at 114 and 116 s, while she is settled, are refused, so the trace
 has their `play:` markers and no `idle:<kind>:start`; speech at 118 s stands her up first. Each other posture starts on
 its play and has one `idle:<kind>:end`, at the step of the cue that ends it. It uses `qa-cued-acts` and defaults to
-300 s, also its cap. Version 1 cued only the held clasp.
+300 s, also its cap. Version 1 cued only the held clasp, version 2 added the contrapposto and version 3 the hands on
+hips.
 
 `idle-scripted` (idle class, version 1) does the same for the acts the performer plays from phase tables (the idle
 variance plan's families C, F and H: side bend, neck stretch, shake out, look up, outfit look, shoulder look, fly
