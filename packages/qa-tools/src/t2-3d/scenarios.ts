@@ -673,11 +673,13 @@ export const motion3dScenarios: readonly Motion3dScenario[] = [
   },
   {
     /**
-     * Version 1, for visual review of the emotion postures at two strengths: every emotion but neutral as a clear pulse
-     * and, 9 s later, as a strong one, in a seeded order of emotions, one pulse every 9 s from 1 s, so each pulse holds
-     * and has released before the next. The clear and strong peaks of one emotion sit side by side on a sheet.
+     * Version 2, for visual review of the emotion postures at two strengths: every emotion but neutral as a clear pulse
+     * and, 18 s later, as a strong one, in a seeded order of emotions, one pulse every 9 s from 1 s, so each pulse holds
+     * and has released before the next. The next emotion's clear pulse sits between an emotion's clear and strong
+     * pulses, because the mind habituates a new episode of the emotion it showed last within its habituation window
+     * (15 s): version 1's strong pulse, 9 s after the clear one, became a clear episode.
      */
-    version: 1,
+    version: 2,
     id: 'emotion-bands',
     class: 'emotion',
     warmupSeconds: 10,
@@ -685,13 +687,17 @@ export const motion3dScenarios: readonly Motion3dScenario[] = [
     maxSeconds: 200,
     timeline(seed, seconds) {
       const order = shuffled(PERFORMANCE_EMOTIONS.filter(emotion => emotion !== 'neutral'), createRandomStream(seed))
-      return order.flatMap((emotion, i): Motion3dCue[] => (['clear', 'strong'] as const).map((band, j) => ({
-        at: 1 + (2 * i + j) * EMOTION_BAND_SPACING,
+      const pulses = [
+        ...order.flatMap((emotion, i) => [{ emotion, band: 'clear' as const }, ...(i > 0 ? [{ emotion: order[i - 1], band: 'strong' as const }] : [])]),
+        { emotion: order.at(-1)!, band: 'strong' as const },
+      ]
+      return pulses.map(({ emotion, band }, k): Motion3dCue => ({
+        at: 1 + k * EMOTION_BAND_SPACING,
         kind: 'emotion',
         emotion,
         band,
         trialId: `s${seed}-${emotion}-${band}`,
-      }))).filter(cue => cue.at < Math.min(seconds, 200))
+      })).filter(cue => cue.at < Math.min(seconds, 200))
     },
   },
   {

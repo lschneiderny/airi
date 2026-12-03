@@ -3,7 +3,7 @@ import type { Motion3dCue } from './scenarios'
 import { GOAL_MIN_DWELL_MS } from '@proj-airi/motion-driver-humanoid/director'
 import { WALK_URGENCY } from '@proj-airi/motion-driver-humanoid/types'
 import { IDLE_SCRIPTED_KINDS } from '@proj-airi/motion-driver-natural/idle-scripts'
-import { PERFORMANCE_EMOTIONS } from '@proj-airi/stage-shared/expression-performance'
+import { defaultExpressionPerformanceSettings, PERFORMANCE_EMOTIONS } from '@proj-airi/stage-shared/expression-performance'
 import { LAYER_FADE_SECONDS } from '@proj-airi/stage-ui-mmd/composables/mmd/layer-fade'
 import { describe, expect, it } from 'vitest'
 
@@ -286,6 +286,22 @@ describe('motion3d scenario timelines', () => {
       expect(secondRelease.at).toBeCloseTo(cPeaks[2] + 0.05, 9)
       expect(second.at).toBeGreaterThan(release.at + 1 + LAYER_FADE_SECONDS.upperOut)
       expect(secondRelease.at + 1 + LAYER_FADE_SECONDS.upperOut).toBeLessThan(30)
+    }
+  })
+
+  it('pulses every emotion clear and then strong past the mind\'s habituation, never right after the same emotion', () => {
+    const scenario = motion3dScenarios.find(scenario => scenario.id === 'emotion-bands')
+    if (!scenario)
+      throw new Error('Missing emotion-bands scenario')
+    const { habituationWindow } = defaultExpressionPerformanceSettings.intensity
+    for (const seed of [1, 2, 3]) {
+      const pulses = scenario.timeline(seed, scenario.seconds).flatMap(cue => cue.kind === 'emotion' ? [cue] : [])
+      expect(pulses.map(cue => `${cue.emotion}-${cue.band}`).sort()).toEqual(PERFORMANCE_EMOTIONS.filter(emotion => emotion !== 'neutral').flatMap(emotion => [`${emotion}-clear`, `${emotion}-strong`]).sort())
+      pulses.forEach((cue, k) => {
+        expect(cue.emotion, `${cue.trialId}`).not.toBe(pulses[k - 1]?.emotion)
+        if (cue.band === 'strong')
+          expect(cue.at - pulses.find(other => other.emotion === cue.emotion && other.band === 'clear')!.at, `${cue.trialId}`).toBeGreaterThan(habituationWindow)
+      })
     }
   })
 
