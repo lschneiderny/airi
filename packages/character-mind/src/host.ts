@@ -12,10 +12,25 @@ import { NO_CAPABILITIES } from './capabilities'
 import { nextIdleWakeAt } from './idle'
 
 /**
- * The intents the host hands to stages by their kind, whichever caller's step decided them: idle acts, errands,
- * settles, and refractories go to every attached stage, and a cue around a line goes to the newest.
+ * The intent kinds the host hands to stages, and where each goes, whichever caller's step decided them: idle acts,
+ * errands, settles, and refractories go to every attached stage, and a cue around a line goes to the newest. A caller
+ * that performs the answer to its own stimulus skips these kinds ({@link isMindStageIntent}); the host performs them.
  */
-export type MindStageIntent = Extract<MindIntent, { kind: 'idle-act' | 'idle-errand' | 'settle' | 'refractory' | 'cue' }>
+export const MIND_STAGE_ROUTES = {
+  'idle-act': 'every',
+  'idle-errand': 'every',
+  'settle': 'every',
+  'refractory': 'every',
+  'cue': 'newest',
+} as const satisfies Partial<Record<MindIntent['kind'], 'every' | 'newest'>>
+
+/** The intents the host hands to stages by their kind; see {@link MIND_STAGE_ROUTES}. */
+export type MindStageIntent = Extract<MindIntent, { kind: keyof typeof MIND_STAGE_ROUTES }>
+
+/** Whether the host hands this intent to stages, so the caller whose stimulus it answers must not perform it too. */
+export function isMindStageIntent(intent: MindIntent): intent is MindStageIntent {
+  return Object.hasOwn(MIND_STAGE_ROUTES, intent.kind)
+}
 
 /**
  * What a stage starts from. A stage with a body takes `away` and `refractories`, and one with posture takes
@@ -152,9 +167,11 @@ export class MindHost {
 
   private route({ intents }: MindStep) {
     for (const intent of intents) {
-      if (intent.kind === 'cue')
+      if (!isMindStageIntent(intent))
+        continue
+      if (MIND_STAGE_ROUTES[intent.kind] === 'newest')
         this.stages.at(-1)?.stage.perform(intent)
-      else if (intent.kind === 'idle-act' || intent.kind === 'idle-errand' || intent.kind === 'settle' || intent.kind === 'refractory')
+      else
         // A copy: a stage that detaches while it performs must not skip the next one.
         [...this.stages].forEach(({ stage }) => stage.perform(intent))
     }
