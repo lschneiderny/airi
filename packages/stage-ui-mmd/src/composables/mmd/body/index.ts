@@ -62,28 +62,27 @@ function summariseBodyModel(model: BodyModel): MMDBodyModelSummary {
  * capability, the hair touch without `hairTouch` (both arms reach the tuck's keys, clear of the head, which is 4e
  * act 8's head clearance), the hand inspect without `handInspect` (finger bones, and both of its keys reached), each
  * self-touch act without its `selfTouch` entry (finger bones, and both arms reach its key), each hands-together act
- * without its `hands` entry (both arms reach its two-hand key), and the wrist glance without `wristGlance`. The scene
- * and the headless runner hand Natural the same list, so neither draws an act that would show nothing.
+ * without its `hands` entry (both arms reach its two-hand key), and the wrist glance without `wristGlance`. A rig
+ * without a body performer (`null`) performs none of them. The scene and the headless runner hand Natural the same
+ * list, so neither draws an act that would show nothing.
  */
 export function idleKindsOutOfReach(capabilities: BodyCapabilities | null): readonly IdleBodyKind[] {
-  if (!capabilities)
-    return []
   const kinds: IdleBodyKind[] = []
-  if (!capabilities.clasp)
+  if (!capabilities?.clasp)
     kinds.push('clasp-hands')
-  if (!capabilities.hairTouch)
+  if (!capabilities?.hairTouch)
     kinds.push('hair-touch')
-  if (!capabilities.handInspect)
+  if (!capabilities?.handInspect)
     kinds.push('hand-inspect')
   for (const kind of ['eye-rub', 'cheek-scratch', 'lip-tap', 'thigh-drum', 'nape-scratch', 'head-rub'] as const) {
-    if (!capabilities.selfTouch[kind])
+    if (!capabilities?.selfTouch[kind])
       kinds.push(kind)
   }
   for (const kind of ['hand-rub', 'hand-wring', 'thumb-twiddle', 'clap', 'push-stretch', 'clasp-hold', 'hands-on-hips', 'hands-behind'] as const) {
-    if (!capabilities.hands[kind])
+    if (!capabilities?.hands[kind])
       kinds.push(kind)
   }
-  if (!capabilities.wristGlance)
+  if (!capabilities?.wristGlance)
     kinds.push('wrist-glance')
   return kinds
 }
