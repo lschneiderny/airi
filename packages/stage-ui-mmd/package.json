@@ -32,6 +32,7 @@
     "./composables/mmd/overlay-flags": "./src/composables/mmd/overlay-flags.ts",
     "./composables/mmd/rig": "./src/composables/mmd/rig/index.ts",
     "./composables/mmd/stage-composition": "./src/composables/mmd/stage-composition.ts",
+    "./composables/mmd/stage-performer": "./src/composables/mmd/stage-performer.ts",
     "./composables/mmd/stance": "./src/composables/mmd/stance.ts",
     "./stores": "./src/stores/index.ts",
     "./stores/mmd": "./src/stores/mmd.ts",

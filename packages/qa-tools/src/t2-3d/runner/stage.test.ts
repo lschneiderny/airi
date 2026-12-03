@@ -1,8 +1,20 @@
+import type { MMDStageFrame } from '@proj-airi/stage-ui-mmd/composables/mmd/stage-performer'
+
 import { MMD_NATURAL_CAPABILITIES, MMDNaturalAdapter } from '@proj-airi/stage-ui-mmd/composables/mmd/natural/adapter'
 import { describe, expect, it, vi } from 'vitest'
 
 import { Motion3dCueDriver } from './cues'
 import { Motion3dStage } from './stage'
+
+/** The body half the director reads: she stands at rest, with no gait and no clip. */
+const restingBody: MMDStageFrame['body'] = { directorWorld: { restX: null, locomotionMode: 'idle', clipOwnsRoot: false }, setLocomotionGoal: () => {} }
+
+/** The attend input a director loaded now reads on its frame at `directorMs`; the attend window outlives a model load. */
+function directorAttend(stage: Motion3dStage, directorMs: number) {
+  const update = vi.spyOn(stage.performer.load(), 'update')
+  stage.performer.direct({ directorMs, body: restingBody, performance: { mode: 'idle' }, slots: {}, idleMotionName: '', isRegistered: () => false, actionRequest: null, actionFeedback: null, dragging: false })
+  return update.mock.lastCall?.[0].interaction.attend
+}
 
 /** The run's stage on a fresh adapter, with the cue player that feeds it; `at` moves the motion clock. */
 function run(music = false) {
@@ -45,9 +57,9 @@ describe('motion3dStage', () => {
     ])
     expect(addMood).toHaveBeenCalled()
     expect(addMood.mock.invocationCallOrder[0]).toBeGreaterThan(poke.mock.invocationCallOrder[0])
-    const attend = stage.attend(20_000)
-    expect(attend.touchSeq).toBe(3)
-    expect(attend.untilMs).toBeGreaterThan(20_000)
+    const attend = directorAttend(stage, 20_000)
+    expect(attend?.touchSeq).toBe(3)
+    expect(attend?.untilMs).toBeGreaterThan(20_000)
   })
 
   it('hands Natural the pet hand only while the mind grants the pet', () => {
@@ -90,6 +102,6 @@ describe('motion3dStage', () => {
     cues.apply({ at: 2, kind: 'chat', target: { x: 1, y: -0.5 }, unfold: true }, at(2))
     expect(gesture).toHaveBeenCalledExactlyOnceWith('nod', 2)
     expect(chatRead).toHaveBeenCalledExactlyOnceWith({ cue: 'unfold', words: 0 })
-    expect(stage.attend(3000)).toMatchObject({ chatSeq: 1, chatOpenSeq: 1, untilMs: null })
+    expect(directorAttend(stage, 3000)).toMatchObject({ chatSeq: 1, chatOpenSeq: 1, untilMs: null })
   })
 })

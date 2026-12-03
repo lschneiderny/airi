@@ -14,7 +14,7 @@ import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
 
-import { NO_BODY_REFRACTORY, NO_WORLD_BODY_INPUT } from '@proj-airi/motion-driver-humanoid/director'
+import { NO_WORLD_BODY_INPUT } from '@proj-airi/motion-driver-humanoid/director'
 import { LOCOMOTION_MODE_CODES, MOTION_TRACE_KIND, MOTION_TRACE_VERSION } from '@proj-airi/motion-driver-humanoid/motion-trace'
 import { idleKindsOutOfReach, MMDBody } from '@proj-airi/stage-ui-mmd/composables/mmd/body'
 import { resolveBodyTarget } from '@proj-airi/stage-ui-mmd/composables/mmd/body/attention'
@@ -25,7 +25,6 @@ import { createMMDMotionTraceSampler } from '@proj-airi/stage-ui-mmd/composables
 import { MMDNaturalAdapter } from '@proj-airi/stage-ui-mmd/composables/mmd/natural/adapter'
 import { readMMDRigProfile } from '@proj-airi/stage-ui-mmd/composables/mmd/rig'
 import { composeMMDStages } from '@proj-airi/stage-ui-mmd/composables/mmd/stage-composition'
-import { directorIdleStates, MMDStanceDirector } from '@proj-airi/stage-ui-mmd/composables/mmd/stance'
 import { AnimationMixer, LoopOnce, Matrix4, Quaternion } from 'three'
 
 import * as v from 'valibot'
@@ -86,7 +85,8 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
     // conductor performs every intent on the run's scene. Without a drive the idle view stays dormant and the mind
     // decides no idle act.
     const stage = new Motion3dStage({ seed: options.seed, music: options.scenario.music ?? false, natural, clock: () => naturalSeconds })
-    const stance = new MMDStanceDirector()
+    const { performer } = stage
+    const stance = performer.load()
     const sampler = createMMDMotionTraceSampler(mmd, rig, pose)
     sampler.rig.id = modelKey
     sampler.rig.assetSha256 = loaded.assetSha256
@@ -164,7 +164,7 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
         'natural': ({ dt }) => {
           // Before the advance, so an act the wake decides starts in this frame.
           stage.wakeDue(naturalSeconds * 1000)
-          natural.advance(dt, {
+          performer.advanceNatural(dt, {
             performance: cues.performance,
             energy: cues.energy,
             // Scenarios run the calm default unless the run names a pep.
@@ -175,9 +175,7 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
             placement: null,
             emotionStrengths: {},
             traveling: body.traveling,
-            // The runner applies no hold.
-            heldEmotion: null,
-          })
+          }, naturalSeconds)
           for (const report of natural.idleBehaviours)
             sampler.recorder.event({ t: naturalSeconds, kind: 'marker', label: idleMarkerLabel(report) })
         },
@@ -273,20 +271,23 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
         stance.clearGoal()
         cues.goalCancelled = false
       }
-      stance.update({
-        nowMs: frame * 1000 / 60,
+      // The frame step the app's scene runs: the mind's answers, the director and the body's goal, then Natural's errands.
+      // The runner requests no clip and no tool, reports nothing of its own, and nobody drags her.
+      const directorMs = frame * 1000 / 60
+      performer.direct({
+        directorMs,
+        body,
         performance: cues.performance,
         slots: {},
         idleMotionName: '',
         isRegistered: () => false,
-        idle: directorIdleStates(stage.settled, natural.bodyFrame.intent.idle.behaviour),
-        // The runner requests no clip and no tool, so no refractory of the mind ever applies.
-        interaction: { away: stage.away, attend: stage.attend(frame * 1000 / 60), actionRequest: null, actionFeedback: null, refractory: NO_BODY_REFRACTORY, dragging: false },
+        actionRequest: null,
+        actionFeedback: null,
+        dragging: false,
         world: {
           ...NO_WORLD_BODY_INPUT,
           ground: rig.legLength ? { minX: -60 * rig.legLength, maxX: 60 * rig.legLength } : null,
           rootX: mmd.mesh.position.x,
-          ...body.directorWorld,
           speaking: cues.voice.speaking,
           cursorX: points?.cursor?.x ?? null,
           cursorOnStage: points?.cursor != null,
@@ -295,11 +296,11 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
           seed: options.seed,
         },
       })
+      performer.answerErrands(directorMs)
       if (options.scenario.recordStance && stance.diagnostics.stanceReason !== stanceReason) {
         stanceReason = stance.diagnostics.stanceReason
         sampler.recorder.event({ t: naturalSeconds, kind: 'marker', label: `stance:${stanceReason}` })
       }
-      body.setLocomotionGoal(stance.intent?.locomotion ?? null)
       motionTime = frame === 0 ? 0 : motionTime + motion3dStep
       sampler.inputs.wall = motionTime
       const targetPoint = resolveBodyTarget(points, natural.bodyFrame, 'mouse', stance.intent, cues.performance.attention)?.applyQuaternion(traceBasis)

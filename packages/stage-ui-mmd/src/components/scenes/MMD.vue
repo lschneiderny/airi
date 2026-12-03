@@ -19,7 +19,7 @@ import type { BodyIntent } from '@proj-airi/motion-driver-humanoid/types'
 import type { CursorReport } from '@proj-airi/motion-driver-natural/cursor-notice'
 import type { NaturalEmotionStrengths } from '@proj-airi/motion-driver-natural/emotion-strengths'
 import type { IdleBehaviourReport, NaturalIdleDrive } from '@proj-airi/motion-driver-natural/idle-activities'
-import type { IdleErrandKind } from '@proj-airi/motion-driver-natural/idle-errands'
+import type { IdleErrandKind, IdleErrandRecord } from '@proj-airi/motion-driver-natural/idle-errands'
 import type { IdleReport } from '@proj-airi/motion-driver-natural/idle-schedule'
 import type { NaturalEpisode } from '@proj-airi/motion-driver-natural/mood'
 import type { NaturalOrders } from '@proj-airi/motion-driver-natural/natural-motion'
@@ -33,8 +33,9 @@ import type { GazeOffset, MMDAnimationManager, MorphController } from '../../com
 import type { ActActionDropReason } from '../../composables/mmd/actions/resolve-act-action'
 import type { MMDBodyEvent } from '../../composables/mmd/body'
 import type { MMDOverlayStage } from '../../composables/mmd/overlays'
+import type { MMDHostWorld } from '../../composables/mmd/stage-performer'
 import type { MMDStageExtent, MMDStageWorld } from '../../composables/mmd/stage-world'
-import type { MMDStanceWorld } from '../../composables/mmd/stance'
+import type { MMDStanceDirector } from '../../composables/mmd/stance'
 import type { MMDMotionSnapshot } from '../../stores/motion-diagnostics'
 import type { MMDMotionTraceSource } from '../../stores/motion-trace'
 import type { ResolvedMMDModel } from '../../utils/mmd-loader'
@@ -46,7 +47,7 @@ import { initialIdleClipHistory, pickIdleClip } from '@proj-airi/motion-driver-h
 import { LOCOMOTION_MODE_CODES } from '@proj-airi/motion-driver-humanoid/motion-trace'
 import { dormantIdleView } from '@proj-airi/motion-driver-natural/idle-schedule'
 import { coverRect } from '@proj-airi/stage-shared'
-import { defaultExpressionPerformanceSettings, Emotion, EMOTION_VALUES, EmotionHoldPerformer } from '@proj-airi/stage-shared/expression-performance'
+import { defaultExpressionPerformanceSettings, Emotion, EMOTION_VALUES } from '@proj-airi/stage-shared/expression-performance'
 import { screenInwardness } from '@proj-airi/stage-shared/stage-placement'
 import { dipToPlane, worldToDip } from '@proj-airi/stage-shared/stage-world'
 import { Screen } from '@proj-airi/ui'
@@ -100,8 +101,9 @@ import { MMDOverlays } from '../../composables/mmd/overlays'
 import { readMMDRigProfile } from '../../composables/mmd/rig'
 import { buildMMDClipMask, mmdClipMaskBones } from '../../composables/mmd/rig/clip-mask'
 import { composeMMDStages } from '../../composables/mmd/stage-composition'
+import { MMDStagePerformer } from '../../composables/mmd/stage-performer'
 import { applyStageCamera, applyStageRoot, measureStageExtent, projectCharacterPlacement, rowInputs, stagePixelRatio } from '../../composables/mmd/stage-world'
-import { chatStandX, directorIdleStates, frameClocks, MMDAttendInbox, MMDRefractoryInbox, MMDStanceDirector, wanderErrandAnswer } from '../../composables/mmd/stance'
+import { chatStandX, frameClocks } from '../../composables/mmd/stance'
 import { buildMMDTouchColliders, MMDTouch, mmdTouchRegionRoots } from '../../composables/mmd/touch'
 import { MMDWalkPreview } from '../../composables/mmd/walk-preview'
 import { useMMDClipMetadata } from '../../stores/clip-metadata'
@@ -206,13 +208,11 @@ const { motionDriver, stanceSlots, clipCuration, roamMode } = storeToRefs(perfor
 const naturalSettings = useMMDNaturalSettings()
 const diagnostics = useMMDMotionDiagnostics()
 const expressions = useMMDExpressionStore()
-// The character mind owns every attend cause; the inbox stamps cursor windows on the next director frame.
-const attendInbox = new MMDAttendInbox()
-/** The mind's refractories; it outlives a model reload, so a new director keeps them. */
-const refractoryInbox = new MMDRefractoryInbox()
-let bodyAway = false
-/** The character mind's last `settle` intent, also seeded when this scene attaches; the director sits or rests her on it. */
-let mindSettled = false
+/**
+ * The mind's intents for her body and Natural, and the frame step that drives the director, the Natural adapter and the
+ * body from them, as the headless runner drives them. It outlives a model reload, so a new model keeps what the mind said.
+ */
+const stagePerformer = new MMDStagePerformer(realiseIdleClip)
 // The host reports a drag in progress; the director refuses clips and ends broad ones while it lasts.
 let dragging = false
 const bodyToolPort = new MMDBodyToolPort()
@@ -225,10 +225,6 @@ let sceneIdleSource: NaturalIdleDrive | null = null
 /** The body capabilities `sceneIdleDrive` was built from: a new model changes what she can reach. */
 let sceneIdleCapabilities: MMDBody['capabilities'] = null
 let idleClipHistory: IdleClipHistory = initialIdleClipHistory
-/** Natural's unasked-clip errand the scene asked the director for, and the request seq that carries it. */
-let clipErrand: { seq: number, performSeq: number } | null = null
-/** The latest errand the scene answered, so each one is answered once. */
-let answeredErrandSeq = 0
 /** The request seq of the clip she plays unasked, so its performance can be told from an asked one. */
 let unaskedActionSeq: number | null = null
 let reportedBody: MMDSelfReport | null = null
@@ -241,7 +237,6 @@ let actionFeedback: { seq: number, state: 'finished' | 'failed' } | null = null
 let playedActionSeq: number | null = null
 /** A driver switch replaces the base outside the director; its next frame must reapply the selected stance. */
 let directorBaseApplied = false
-let playedLookSeq = 0
 let layerClip: string | null = null
 /** The card editor's walk preview; one sent before the scene mounted is not replayed. */
 const walkPreview = new MMDWalkPreview()
@@ -304,18 +299,17 @@ let morphs: MorphController | undefined
 let animation: MMDAnimationManager | undefined
 let emote: ReturnType<typeof useMMDEmote> | undefined
 let morphRuntime: ReturnType<typeof createMMDMorphRuntime> | undefined
+/** The stage performer's Natural adapter; `replaceNatural` is its only writer. */
 let natural: MMDNaturalAdapter | undefined
 /**
- * The held emotion, on the conductor's clock. The scene owns it, as Live2D's model does, so a driver switch, which
- * replaces the Natural adapter, keeps it; a model load releases it, so another model never inherits a held face.
+ * The held emotion lives on the stage performer, on the conductor's clock, as Live2D's model keeps it, so a driver
+ * switch, which replaces the Natural adapter, keeps it; a model load releases it, so another model never inherits a
+ * held face.
  */
-const holdPerformer = new EmotionHoldPerformer()
 function releaseHeldEmotion() {
-  holdPerformer.applyHolds([{ emotion: null, strength: 0, holdSeconds: 0, until: 'hold' }], performance.now() / 1000)
+  stagePerformer.releaseHold(performance.now() / 1000)
 }
-watch(() => props.performanceSettings.slots, slots => holdPerformer.setSlotSettings(slots), { immediate: true })
-/** The mind's mood level, read once for each Natural adapter this scene creates; set by the stage's `seedMood`. */
-let moodSource: (() => Omit<MoodDose, 'id'>) | undefined
+watch(() => props.performanceSettings.slots, slots => stagePerformer.setSlotSettings(slots), { immediate: true })
 let stopNaturalIdleReports: (() => void) | undefined
 let stopNaturalCursorReports: (() => void) | undefined
 
@@ -324,9 +318,7 @@ let stopNaturalCursorReports: (() => void) | undefined
  * stops deciding for it and forgets an order it waited on, and then follows the new one's reports.
  */
 function replaceNatural(next: MMDNaturalAdapter | undefined) {
-  if (next && moodSource)
-    next.setMood(moodSource())
-  next?.settle(mindSettled)
+  stagePerformer.attachNatural(next)
   stopNaturalIdleReports?.()
   stopNaturalIdleReports = undefined
   stopNaturalCursorReports?.()
@@ -345,6 +337,7 @@ let body: MMDBody | undefined
 let rig: ReturnType<typeof readMMDRigProfile> | undefined
 let stopMorphOverrides: (() => void) | undefined
 let touch: MMDTouch | undefined
+/** The stage performer's director for the loaded model; `loadModel` and `disposeModel` set it. */
 let stance: MMDStanceDirector | undefined
 // The body director's target points for the current frame, in model units.
 let bodyPoints: ReturnType<typeof resolveBodyPoints> = null
@@ -747,21 +740,23 @@ function renderLoop(now = performance.now()) {
   const clocks = frameClocks(now, diagnostics.directorClockOffsetMs)
   naturalSeconds = clocks.naturalSeconds
   walkBaseline = walkPreview.update(clocks.directorMs, stance?.debugGoal ?? null, body?.traveling ?? false, cardWalkBaseline)
-  if (capabilities.value.body && animation && stance && loadedModelKey) {
+  if (capabilities.value.body && animation && stance && body && loadedModelKey) {
     bodyPoints = motionDriver.value === 'natural' && natural && mesh && camera && canvasRef.value
       ? resolveBodyPoints({ mesh, camera, viewport: canvasRef.value.getBoundingClientRect(), gazeMode: gazeMode.value, calibration: props.stageWorld?.calibration }, natural.bodyFrame)
       : null
-    const base = stance.update({
-      nowMs: clocks.directorMs,
+    // Attend intents and clip requests also apply without a stage world. The step sets the body's locomotion goal.
+    const base = stagePerformer.direct({
+      directorMs: clocks.directorMs,
+      body,
       performance: props.performance,
       slots: stanceSlots.value[loadedModelKey] ?? {},
       idleMotionName: idleMotionName.value,
       isRegistered: name => registeredMotions.has(name),
-      world: props.stageWorld ? directorWorld(props.stageWorld, loadedModelKey) : undefined,
-      // Attend intents and clip requests also apply without a stage world.
       baseEligible: isBaseEligible,
-      idle: naturalIdleStates(),
-      interaction: { away: motionDriver.value === 'natural' && bodyAway, attend: attendInbox.atFrame(clocks.directorMs), actionRequest: pendingAction, actionFeedback, refractory: refractoryInbox.atFrame(clocks.directorMs), dragging },
+      world: props.stageWorld ? directorWorld(props.stageWorld, loadedModelKey) : undefined,
+      actionRequest: pendingAction,
+      actionFeedback,
+      dragging,
     })
     if (base.reports.length > 0)
       emit('bodyReports', base.reports)
@@ -770,16 +765,10 @@ function renderLoop(now = performance.now()) {
       directorBaseApplied = true
     }
     obeyAction()
-    const look = stance.intent?.look
-    if (look && look.seq > playedLookSeq) {
-      playedLookSeq = look.seq
-      if (motionDriver.value === 'natural')
-        natural?.look(look.target, look.holdMs / 1000)
-    }
     // Outside the stage-world block: perform_action answers in the classic window too.
     actionPort.observe({ directorMs: clocks.directorMs, diagnostics: stance.diagnostics })
     reportBody(stance.intent)
-    realiseErrands(clocks.directorMs, stance.intent)
+    stagePerformer.answerErrands(clocks.directorMs)
     if (props.stageWorld) {
       bodyToolPort.observe({
         rootX: stageRootX,
@@ -790,8 +779,6 @@ function renderLoop(now = performance.now()) {
         diagnostics: stance.diagnostics,
       })
     }
-    // Sent every frame: the body drops a goal set while a clip owns the root, so the intent is the only source of truth.
-    body?.setLocomotionGoal(stance.intent?.locomotion ?? null)
   }
   layerClip = animation?.snapshot().layer?.name ?? null
   animation?.update(delta)
@@ -867,8 +854,8 @@ function overlayStage(): MMDOverlayStage | null {
   }
 }
 
-/** The world half of the director input for this frame; only called in stage mode. */
-function directorWorld(world: MMDStageWorld, modelKey: string): MMDStanceWorld {
+/** The scene's half of the director's world for this frame; only called in stage mode. */
+function directorWorld(world: MMDStageWorld, modelKey: string): MMDHostWorld {
   const { calibration } = world
   const placement = props.screenPlacement
   const dipScale = placement ? placement.windowBounds.width / document.documentElement.clientWidth : 0
@@ -893,7 +880,6 @@ function directorWorld(world: MMDStageWorld, modelKey: string): MMDStanceWorld {
     reach: onRow?.reach,
     rootX: stageRootX,
     homeX: world.homeX,
-    ...body?.directorWorld ?? { restX: null, locomotionMode: 'idle', clipOwnsRoot: false },
     speaking: props.nowSpeaking || props.performance.mode === 'talking',
     roamMode: roamMode.value,
     chatX,
@@ -903,7 +889,6 @@ function directorWorld(world: MMDStageWorld, modelKey: string): MMDStanceWorld {
     debugGoal: diagnostics.goalRequest,
     legLength,
     seed: fnv1a32(modelKey),
-    wander: naturalWander(),
   }
 }
 
@@ -955,7 +940,6 @@ function disposeModel() {
   actionFeedback = null
   playedActionSeq = null
   directorBaseApplied = false
-  playedLookSeq = 0
   layerClip = null
   dragging = false
   modelGroup = undefined
@@ -969,11 +953,10 @@ function disposeModel() {
   reportBody(null)
   unaskedActionSeq = null
   idleClipHistory = initialIdleClipHistory
-  clipErrand = null
-  answeredErrandSeq = 0
   replaceNatural(undefined)
   releaseHeldEmotion()
   body = undefined
+  stagePerformer.unload()
   stance = undefined
   rig = undefined
   gaze = undefined
@@ -1097,16 +1080,6 @@ function bodyActivity(intent: BodyIntent | null): MMDSelfReport | null {
   return intent.rest === 'rest' ? { activity: 'rest', phase: 'start' } : null
 }
 
-/**
- * Her long idle states for the director, which realises them (idle agency ADR, amendment of 2026-11-13): the mind's
- * settle and Natural's sleep. Absent while another driver runs, when she neither settles nor sleeps.
- */
-function naturalIdleStates(): { settled: boolean, asleep: boolean } | undefined {
-  if (motionDriver.value !== 'natural' || !natural)
-    return undefined
-  return directorIdleStates(mindSettled, natural.bodyFrame.intent.idle.behaviour)
-}
-
 /** Emits a `self` report when her body starts or stops doing something on its own. */
 function reportBody(intent: BodyIntent | null) {
   const next = bodyActivity(intent)
@@ -1119,53 +1092,18 @@ function reportBody(intent: BodyIntent | null) {
   reportedBody = next
 }
 
-/** Natural's wander errand while it runs, with the stay the mind drew for it, for `world.wander`; null otherwise. */
-function naturalWander(): { seq: number, pick: number, lingerSeconds: number } | null {
-  const errand = motionDriver.value === 'natural' ? natural?.idleErrand : null
-  // The mind draws every wander's stay with the errand, so its hold is set.
-  return errand?.kind === 'wander' && errand.endedAt === null ? { seq: errand.seq, pick: errand.pick, lingerSeconds: errand.holdSeconds ?? 0 } : null
-}
-
 /**
- * Realises the unasked clips and wanders Natural's idle draw starts, and answers each once (idle agency ADR, amendment
- * of 2026-11-14). An unasked clip goes through `requestPerform` with the `idle` source, so the director still decides;
- * a wander reaches the director as `world.wander`, and its answer comes back in the director's diagnostics.
+ * Realises an unasked clip that Natural's idle draw started, for the stage performer, which answers the errand. She plays
+ * one standing, as the quiet body did, through `requestPerform` with the `idle` source, so the director still decides and
+ * refuses one while she is busy. Returns the request seq, or null when she plays none.
  */
-function realiseErrands(directorMs: number, intent: BodyIntent | null) {
-  const errand = motionDriver.value === 'natural' ? natural?.idleErrand ?? null : null
-  if (!natural || !stance || errand === null || errand.endedAt !== null || errand.seq <= answeredErrandSeq)
-    return
-  const adapter = natural
-  const answer = (outcome: 'done' | 'refused') => {
-    answeredErrandSeq = errand.seq
-    clipErrand = null
-    adapter.answerIdleErrand(errand.seq, outcome)
-  }
-  const diagnostics = stance.diagnostics
-  if (errand.kind === 'wander') {
-    // The errand runs through the walk and the stay, and ends when she leaves where it took her.
-    const outcome = wanderErrandAnswer(diagnostics, errand.seq)
-    if (outcome)
-      answer(outcome)
-    return
-  }
-  if (errand.kind !== 'idle-clip')
-    return
-  if (clipErrand?.seq === errand.seq) {
-    // The director answers a request on the frame it reads it; a request that replaced this one also counts as a no.
-    if (diagnostics.lastActionSeq >= clipErrand.performSeq)
-      answer(diagnostics.performing?.seq === clipErrand.performSeq ? 'done' : 'refused')
-    return
-  }
-  // She plays an unasked clip standing, as the quiet body did; the director refuses one while she is busy.
+function realiseIdleClip(errand: IdleErrandRecord, intent: BodyIntent | null, directorMs: number): number | null {
   const clip = intent?.stance === 'stand' ? pickIdleClip(idleClips.value, idleClipHistory, { nowMs: directorMs, pick: errand.pick }) : null
-  if (clip === null || !requestPerform(clip.clipId, { source: 'idle' })) {
-    answer('refused')
-    return
-  }
+  if (clip === null || !requestPerform(clip.clipId, { source: 'idle' }))
+    return null
   idleClipHistory = { lastClipId: clip.clipId, playedAtMs: { ...idleClipHistory.playedAtMs, [clip.clipId]: directorMs } }
   unaskedActionSeq = performSeq
-  clipErrand = { seq: errand.seq, performSeq }
+  return performSeq
 }
 
 /**
@@ -1374,7 +1312,7 @@ async function loadModel(src: string) {
     rig = readMMDRigProfile(resolved.mmd.pmx)
     releaseHeldEmotion()
     replaceNatural(new MMDNaturalAdapter(modelKey))
-    const activeStance = new MMDStanceDirector()
+    const activeStance = stagePerformer.load()
     stance = activeStance
     const activeMesh = mesh
     // The pure morph core copies enumerable x/y/z/w fields. Three's quaternion
@@ -1458,7 +1396,7 @@ async function loadModel(src: string) {
             : null
           natural.setPerformanceSettings(toRaw(props.performanceSettings))
           natural.setIdleDrive(resolveIdleDrive())
-          natural.advance(dt, {
+          stagePerformer.advanceNatural(dt, {
             performance: props.performance,
             energy: props.naturalEnergy ?? naturalSettings.document.energy,
             pep: props.pep,
@@ -1474,8 +1412,7 @@ async function loadModel(src: string) {
                 : mmdScreenInwardness(rect, headX),
             emotionStrengths: naturalSettings.document.emotionStrength[props.modelId ?? ''] ?? defaultEmotionStrengths,
             traveling: activeBody.traveling,
-            heldEmotion: holdPerformer.current(naturalSeconds),
-          })
+          }, naturalSeconds)
           for (const report of natural.idleBehaviours)
             emit('idle', report)
           // Channels must be prepared before bone-morph evaluation. Their surface
@@ -1658,29 +1595,16 @@ watch(() => props.modelSrc, (src) => {
 // Pokes and pets are a Natural reaction, so touch runs only while Natural drives the model.
 const touchActive = computed(() => capabilities.value.posture && !props.paused)
 
-/** Whether the mind's pet runs. The pet hand reaches Natural only meanwhile. */
-let petGranted = false
-
-/** Reports each classified touch, then hands Natural the pet hand the mind granted. Nothing else shows a touch. */
+/**
+ * Reports each classified touch, then holds the classifier's hand out; Natural gets it only while the mind grants the
+ * pet. Nothing else shows a touch.
+ */
 function handleTouchEvents(reports: TouchReport[]) {
   if (!touch)
     return
   for (const report of reports)
     emit('touch', report)
-  natural?.setPet(petGranted ? touch.petHand : null)
-}
-
-/** Performs the mind's touch reaction; its separate attend intent reaches the director. */
-function reactToTouch(intent: TouchReactionIntent) {
-  if (intent.gesture === 'poke') {
-    natural?.poke(intent.region, intent.point, intent.surprise)
-  }
-  else if (intent.phase === 'start') {
-    petGranted = true
-  }
-  else {
-    petGranted = false
-  }
+  stagePerformer.holdPet(touch.petHand)
 }
 
 /** Ends any gesture in progress and withdraws the pet hand. */
@@ -1689,10 +1613,8 @@ function resetTouch(report = true) {
     const reports = touch.reset(performance.now())
     if (report)
       handleTouchEvents(reports)
-    else
-      natural?.setPet(null)
   }
-  petGranted = false
+  stagePerformer.withdrawPet()
 }
 
 // Permission edges withdraw the hand without reporting a pet the mind already closed or never granted.
@@ -1928,44 +1850,39 @@ defineExpose({
   captureFrame,
   setClassicEmotion,
   setEmotion: (episode: NaturalEpisode) => {
-    natural?.impulse(episode)
+    stagePerformer.setEmotion(episode)
     const actionName = emotionActionMap.value[episode.emotion]
     if (actionName && registeredMotions.has(actionName))
       requestPerform(actionName, { source: 'act' })
   },
   applySlots: (commands: SlotCommand[], now: number) => expressions.applySlots(commands, now),
-  applyHolds: (commands: HoldCommand[], now: number) => holdPerformer.applyHolds(commands, now),
+  applyHolds: (commands: HoldCommand[], now: number) => stagePerformer.applyHolds(commands, now),
   /** Natural only: the orders of the current Natural adapter's controller, which the conductor hands it directly. */
   natural: (): NaturalOrders | undefined => natural?.natural,
   /** Natural only: seeds the current and every later Natural adapter from the mind's mood. */
-  seedMood: (source: () => Omit<MoodDose, 'id'>) => {
-    moodSource = source
-    natural?.setMood(source())
-  },
-  reactToTouch,
+  seedMood: (source: () => Omit<MoodDose, 'id'>) => stagePerformer.seedMood(source),
+  /** Natural only: performs the mind's touch reaction; its separate attend intent reaches the director. */
+  reactToTouch: (intent: TouchReactionIntent) => stagePerformer.reactToTouch(intent),
   /** Natural only: counts the mind's attend cause and opens cursor windows on the next director frame. */
-  attend: (intent: AttendIntent) => attendInbox.receive(intent),
+  attend: (intent: AttendIntent) => stagePerformer.attend(intent),
   /** Natural only: the mind's current presence answer, also seeded when this scene attaches. */
-  setAway: (away: boolean) => { bodyAway = away },
+  setAway: (away: boolean) => stagePerformer.setAway(away),
   /** Natural only: the mind's refractories, also seeded when this scene attaches; the director stamps them at the next frame. */
-  setRefractory: (remaining: RefractoryRemaining) => refractoryInbox.receive(remaining),
+  setRefractory: (remaining: RefractoryRemaining) => stagePerformer.setRefractory(remaining),
   /**
    * Natural only: the mind's settle, also seeded when this scene attaches; the director reads it at the next frame, and
    * Natural ends a held posture on it.
    */
-  setSettled: (settled: boolean) => {
-    mindSettled = settled
-    natural?.settle(settled)
-  },
+  setSettled: (settled: boolean) => stagePerformer.setSettled(settled),
   /** The drive of self-directed idle behaviour; the stage sends it again every second. */
   setIdleDrive: (drive: NaturalIdleDrive | null) => { hostIdleDrive = drive },
   onSpeech: (event: SpeechEvent, turnId: string, now: number) => {
     expressions.onSpeech(event, turnId, now)
-    holdPerformer.onSpeech(event, turnId, now)
+    stagePerformer.onSpeech(event, turnId, now)
   },
   setMuted: (muted: boolean) => {
     expressions.setMuted(muted)
-    holdPerformer.setMuted(muted)
+    stagePerformer.setMuted(muted)
   },
   getMood: () => natural?.mood ?? null,
   listMorphs: () => morphs?.availableMorphs ?? [],
