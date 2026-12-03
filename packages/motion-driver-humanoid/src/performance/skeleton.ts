@@ -116,7 +116,7 @@ export class BodySkeleton {
   private readonly weights: Float64Array
   private readonly lengths: Record<BodySide, readonly [number, number]>
 
-  constructor(readonly traits: BodyRigTraits) {
+  constructor(readonly traits: Omit<BodyRigTraits, 'colliders'>) {
     this.weights = spineWeights(traits.spineChain)
     const lengths = (side: BodySide): readonly [number, number] => {
       const arm = traits.arms[side]

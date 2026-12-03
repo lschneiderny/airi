@@ -3,7 +3,7 @@ import type { BodyMeshSource, BodyModel } from './contracts'
 
 import { describe, expect, it } from 'vitest'
 
-import { BODY_CHANNELS, BodyCollision, createBodyPerformer, DEFAULT_ARM_REST_POSE } from '../performance'
+import { BODY_CHANNELS, BodyColliders, BodyCollision, createBodyPerformer, DEFAULT_ARM_REST_POSE } from '../performance'
 import { bareBody } from './body-model.test-fixtures'
 import { buildBodyModel, REST_GARMENT_CLEARANCE_MAX } from './index'
 import { restTraits, solveRest } from './rest'
@@ -18,9 +18,10 @@ function restDepth(source: BodyMeshSource, model: BodyModel, side: BodySide, abd
   for (const start of [BODY_CHANNELS.indexOf('leftClavElev'), BODY_CHANNELS.indexOf('rightClavElev')])
     channels.set([pose.clavElev, pose.clavProt, pose.flex, pose.abduct, pose.twist, pose.elbow, pose.pron, pose.wflex, pose.wdev], start)
   // Unfitted, as the rest solve measures: the corrector's fit would shrink whatever this pose touches.
-  const collision = new BodyCollision({ ...restTraits(source), colliders }, channels.slice(), false)
+  const query = new BodyColliders(restTraits(source), colliders)
+  query.prepare(channels)
   channels[BODY_CHANNELS.indexOf(`${side}Abduct`)] = abduct
-  return collision.measure(side, channels, clearance).depth
+  return query.measure(side, channels, clearance).depth
 }
 
 /** The rig traits a host hands the performer: the source's skeleton with the model's volumes and its rest abduction per arm. */

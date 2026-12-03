@@ -139,7 +139,7 @@ describe('canonical geometry', () => {
     const length = Math.hypot(upperArm.x, upperArm.y, upperArm.z) + Math.hypot(forearm.x, forearm.y, forearm.z)
     const ball = (x: number): BodyCollider => ({ bone: 'hips', shape: 'sphere', radius: 0.4 * length, centre: { x: x - traits.hips.x, y: shoulder.y - traits.hips.y, z: shoulder.z - traits.hips.z }, rotation: { yaw: 0, pitch: 0, roll: 0 } })
     const collision = new BodyCollision({ ...traits, colliders: [ball(shoulder.x), ball(-shoulder.x)] }, rest.slice())
-    expect(collision.fit).toEqual([1, 1])
+    expect(collision.body.fit).toEqual([1, 1])
     const flex = channelIndex('leftFlex')
     let channels = lean
     for (let tick = 1; tick <= 240; tick++) {
@@ -332,7 +332,7 @@ describe('canonical geometry', () => {
     // The rest hang, which the leg bodies leave room around, so they keep their size (`BodyCollision.fit`).
     const channels = createBodyPerformer({ traits: rig, seed: 1 }).restChannels()
     const collision = new BodyCollision(rig, channels)
-    expect(collision.fit).toEqual([1, 1])
+    expect(collision.body.fit).toEqual([1, 1])
     const reach = Math.hypot(ankle.x - hip.x, ankle.y - hip.y, ankle.z - hip.z)
     const thigh = Math.hypot(knee.x - hip.x, knee.y - hip.y, knee.z - hip.z)
     const along = (direction: { y: number, z: number }, length: number) => ({ x: hip.x, y: hip.y + direction.y * length, z: hip.z + direction.z * length })

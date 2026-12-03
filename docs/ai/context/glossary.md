@@ -153,6 +153,14 @@ How an MMD clip plays over the base clip. The base clip is the looping stance or
 **Not to be confused with:** the morph layers of the MMD morph runtime (`packages/stage-ui-mmd/src/composables/mmd/morph-runtime/combine.ts` `MorphLayer`), and Natural's posture layers.
 **Avoid:** "track" or "channel" for a layer.
 
+### Collision query
+
+Which of a rig's body colliders an arm pose enters, and how deep. It poses the colliders with the trunk and, while the gait carries the feet, with the legs, and measures the arm's sampled capsules against them. It moves nothing. Three callers ask it: the [body model](#body-model)'s rest solve, which measures the volumes as given; the fit, which shrinks each collider the rest hang enters (`fitBody`); and the corrector (`BodyCollision`), which pushes an arm out of what it reports and always starts from a fitted body.
+
+**Code:** `packages/motion-driver-humanoid/src/performance/colliders.ts` `BodyColliders`; `packages/motion-driver-humanoid/src/performance/collision.ts` `fitBody`, `BodyCollision`.
+**Not to be confused with:** the corrector, which holds each tick's correction and the guard; and the MMD arm gate (`MMDArms`), which measures the rendered pose against the host's own copies of the bodies.
+**Avoid:** "collision" for the query alone.
+
 ### Combo
 
 A user-defined expression that applies several catalog expressions together, each at its own strength, under one label and id prefixed `combo:`. It can carry emotion mappings and can be exposed to the model like any other expression.

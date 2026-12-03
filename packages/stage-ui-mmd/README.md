@@ -528,7 +528,7 @@ half of the upper arm, because the shoulder joint sits beside the chest volumes 
 abduction the body model solved at load (`BodyModel.rest`, per side), which reaches the performer as a rig trait
 (`BodyArmTraits.restAbduct`): its seeded rest pose, the reference its corrector fits the volumes to and the pose every
 arm form starts from all carry it, and nothing lifts the arms while frames run. The gate measures each volume and each
-head body at the scale the performer's corrector fits it to that rest hang (`BodyCollision.fit`,
+head body at the scale the performer's corrector fits it to that rest hang (`fitBody`,
 `fitMMDTouchColliders`), and leaves out one fitted to nothing, so the gate and the corrector agree on what the arm
 clears. The model's rest solve already clears every hard volume, so among them the fit finds only what the seed's own
 rest pose leans on; a head body that reaches past the shoulders is shrunk until the rest hang clears it. While the gait
