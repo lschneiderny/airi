@@ -545,6 +545,11 @@ async function performModelLoad() {
   const modelSource = modelSrcRef.value
   const modelId = props.modelId
   live2d.beginModelLoad()
+  // A load that a newer source replaced does not report mounted: the source watch queued the newer load behind it.
+  const reportMounted = () => {
+    if (modelSource === modelSrcRef.value)
+      componentState.value = 'mounted'
+  }
 
   if (!pixiApp.value || !pixiApp.value.stage) {
     try {
@@ -554,7 +559,7 @@ async function performModelLoad() {
     }
     catch {
       modelLoading.value = false
-      componentState.value = 'mounted'
+      reportMounted()
       return
     }
   }
@@ -577,14 +582,14 @@ async function performModelLoad() {
   if (!modelSource) {
     console.warn('No Live2D model source provided.')
     modelLoading.value = false
-    componentState.value = 'mounted'
+    reportMounted()
     return
   }
 
   try {
     if (isUnmounted) {
       modelLoading.value = false
-      componentState.value = 'mounted'
+      reportMounted()
       return
     }
 
@@ -972,7 +977,6 @@ async function performModelLoad() {
   }
   finally {
     modelLoading.value = false
-    componentState.value = 'mounted'
     // A load can end after the component unmounted. The unmount hook already disposed the expression controller, and
     // starting it again would run a store action for a stage that is gone.
     if (!isUnmounted) {
@@ -981,6 +985,8 @@ async function performModelLoad() {
         console.warn('[Model.vue] Expression controller initialization failed:', err)
       })
     }
+    // Mounted means ready to perform: an emotion that arrives earlier finds an empty expression catalog and shows no face.
+    reportMounted()
   }
 }
 
@@ -988,8 +994,8 @@ async function performModelLoad() {
  * Initialise the expression controller by reading expression definitions from
  * the model settings (model3.json) and parsing each referenced exp3.json file.
  *
- * This is intentionally fire-and-forget from loadModel so that a failure in
- * expression loading does not prevent the model itself from rendering.
+ * loadModel awaits it before reporting mounted and catches its failure, so a model whose
+ * expressions fail to load still renders and mounts without them.
  */
 async function initExpressionController(internalModel?: PixiLive2DInternalModel, modelId?: string) {
   // Dispose any previous state (handles model reloads)
