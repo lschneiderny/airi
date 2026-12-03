@@ -217,6 +217,12 @@ The [Natural emotion revamp ADR](../../docs/ai/adr/2026-10-19-natural-emotion-re
 
 The `expression-performance/affect-trace-diagnostics` entrypoint holds the Eventa contracts that carry lab affect-trace requests, results, and failure codes between windows (`affectTraceRequestedEvent`, `affectTraceCompletedEvent`, `affectTraceFailedEvent`, `createAffectTraceDiagnosticsContext`). It is separate so the decision entrypoint stays free of a transport and a DOM `BroadcastChannel`.
 
+### Expression documents
+
+The `expression-documents` entrypoint owns each model's expression documents: the curated catalog (`expression-catalog:<id>`) and the rest set (`expression-rest:<id>`). `ExpressionDocumentStore` loads, saves, and removes them on an `ExpressionDocumentStorage` adapter, strips removed library assets from every stored model (`removeItemAssets`), counts stored items, and reports changes from this window and other windows (`subscribe`). The pure transforms `withoutEntries`, `withoutItemAssets`, and `restOfExisting` keep a catalog and its rest set consistent; the renderer that loads a model applies the same transforms to the documents it holds.
+
+Use `useExpressionDocuments()` in the stage window, which writes the documents, and `useExpressionDocumentReader()` in settings code, which only reads them. Tests call `setExpressionDocumentStorage(createMemoryExpressionDocumentStorage())` before they create a store that reads the documents. Do not read or write the keys directly: the cascade and the change notifications live here. [State persistence](../../docs/ai/context/state-persistence.md#named-exceptions) records who may write them.
+
 ### Motion scenario
 
 The `motion-scenario` entrypoint owns the input script that motion QA replays at every level (T1 simulated pipeline, T2 headless rig, T3 rendered app):
