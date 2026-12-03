@@ -2,7 +2,7 @@ import type { BodySide } from './channels'
 import type { BodyArmForm, BodyGestureForm, BodyGestureHand, BodyPerformanceFrame, BodyPerformanceInput, BodyRigTraits } from './contracts'
 import type { PerformanceLayer } from './stack'
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { ARM_NOISE_DEGREES } from './arms'
 import { ARM_START, BODY_TICK, channelIndex, DEG, JOINT_LIMITS, SIDES } from './channels'
@@ -1566,6 +1566,31 @@ describe('co-speech gestures', () => {
       channels.set(held, start)
       skeleton.update(channels)
       expect(-skeleton.arm(side, channels).hand[4], side).toBeGreaterThan(0)
+    }
+  })
+
+  it('searches a fingertip key once per rig: every fork of the reach, and the capability probe, share it', () => {
+    const rest = createBodyPerformer({ traits: chisaTraits, seed: 1 }).restChannels()
+    const reach = new BodyReach(chisaTraits, rest)
+    const search = vi.spyOn(BodyReach.prototype as unknown as { fingertip: () => boolean }, 'fingertip')
+    const pose = () => new Float64Array(rest.subarray(ARM_START.right, ARM_START.right + 26))
+    try {
+      // The capability probe searches both arms; a layer's fork then plays the right arm's key without a search.
+      expect(reach.reaches('eye-rub')).toBe(true)
+      expect(search).toHaveBeenCalledTimes(2)
+      const probed = pose()
+      expect(reach.fork().armForm('right', 'eye-rub', probed)).toBe(true)
+      expect(search).toHaveBeenCalledTimes(2)
+      // A performer made again for the rig forks the same reach, and its first thinking hand is the first one's key.
+      const first = pose()
+      const again = pose()
+      expect(reach.fork().armForm('right', 'thinking-hand', first)).toBe(true)
+      expect(reach.fork().armForm('right', 'thinking-hand', again)).toBe(true)
+      expect(search).toHaveBeenCalledTimes(3)
+      expect(Array.from(again)).toEqual(Array.from(first))
+    }
+    finally {
+      search.mockRestore()
     }
   })
 
