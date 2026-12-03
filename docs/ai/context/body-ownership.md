@@ -26,8 +26,14 @@ The declarations live beside `Live2DNaturalMotionAdapter` and
 `MMDNaturalAdapter`; `permits` in `packages/character-mind/src/capabilities.ts`
 defines the channel contract. Voice always passes because chat realises it.
 
-The conductor checks each mind intent with `permits` against its own scene
-before dispatch. A second stage that cannot realise the newest stage's request
+The conductor performs every mind intent through `perform`, one exhaustive
+switch on the intent kind, which checks it with `permits` against its own scene
+first. The kinds the mind's host routes (`MIND_STAGE_ROUTES` in
+`packages/character-mind/src/host.ts`) reach it from the host; a stimulus method
+performs the rest of its own step. The emotion, expression, and clear stimuli
+are the exception: they check and perform their face intents themselves,
+because the decider needs the stimulus. An undeclared settle or refractory
+drops without a refusal, because the host seeds both when the channel returns. A second stage that cannot realise the newest stage's request
 reports `not-declared-by-stage` through `StagePerformanceConductor.onRefusal`,
 the motion QA mind event, and the reaction inspector. The mind's own refusals
 use `undeclared`. Baselines, idle drives, and beats remain performer inputs.

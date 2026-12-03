@@ -1,4 +1,4 @@
-import type { CharacterMind, MindStageHandle, MindStep, PerformerCapabilities } from '@proj-airi/character-mind'
+import type { CharacterMind, MindIntent, MindStageHandle, MindStep, PerformerCapabilities } from '@proj-airi/character-mind'
 import type { NaturalOrders } from '@proj-airi/motion-driver-natural/natural-motion'
 import type { AffectSignal, AffectTrace, CatalogEntry, ExpressionPerformanceSettings, PerformanceProfile, SlotCommand, TimingEvent } from '@proj-airi/stage-shared/expression-performance'
 
@@ -91,7 +91,51 @@ function attendingScene() {
   return { ...fakeScene(), attend: vi.fn<NonNullable<StagePerformanceScene['attend']>>() }
 }
 
+/** A voice port that records nothing of its own: it answers every observation with `view`. */
+function fakeVoice(view: ReturnType<VoicePort['observeTouch']> = null) {
+  return {
+    observeTouch: vi.fn<VoicePort['observeTouch']>(() => view),
+    speak: vi.fn<VoicePort['speak']>(async () => 'spoken'),
+    observeReturn: vi.fn<VoicePort['observeReturn']>(),
+    cancel: vi.fn<VoicePort['cancel']>(),
+    drop: vi.fn<VoicePort['drop']>(),
+    publishVoice: vi.fn<VoicePort['publishVoice']>(),
+    connect: vi.fn<VoicePort['connect']>(() => () => {}),
+  }
+}
+
 type TestPerformer = 'natural' | 'basic'
+
+const sampleEpisode = { id: 'episode', emotion: 'happy', nominal: 0.8, intensity: 0.8, band: 'clear', escalation: false } as const
+const sampleHold = { emotion: 'happy', strength: 0.8, holdSeconds: 4, until: 'speech' } as const
+
+/** One intent of every kind; the mapped type fails to compile when the mind gains a kind this list lacks. */
+const intentSamples: { [Kind in MindIntent['kind']]: Extract<MindIntent, { kind: Kind }> } = {
+  'touch-reaction': { id: 'touch', cause: 1, channel: 'posture', kind: 'touch-reaction', gesture: 'poke', region: 'head', point: { x: 0, y: 0 }, surprise: true },
+  'mood': { id: 'mood', cause: 1, channel: 'posture', kind: 'mood', dose: { id: 'dose', valence: 0.1, arousal: 0.1, tension: 0 } },
+  'emotion-gesture': { id: 'emotion-gesture', cause: 2, channel: 'posture', kind: 'emotion-gesture', gesture: 'laugh', episodeId: 'episode' },
+  'emotion': { id: 'emotion', cause: 2, channel: 'face', kind: 'emotion', episode: sampleEpisode, hold: sampleHold, reason: 'act' },
+  'entry': { id: 'entry', cause: 3, channel: 'face', kind: 'entry', entryId: 'game', episode: null, hold: null, reason: 'tool' },
+  'release': { id: 'release', cause: 4, channel: 'face', kind: 'release', scope: 'all', hold: null, reason: 'act' },
+  'moment': { id: 'moment', cause: 1, channel: 'face', kind: 'moment', moment: 'poked' },
+  'wake': { id: 'wake', cause: 5, channel: 'posture', kind: 'wake' },
+  'desktop-reaction': { id: 'desktop-reaction', cause: 5, channel: 'posture', kind: 'desktop-reaction', reaction: 'wake' },
+  'speak': { id: 'speak', cause: 6, channel: 'voice', kind: 'speak', turnId: 'turn', line: { kind: 'reaction', reaction: 'poke-protest', eventId: 'event' } },
+  'cancel': { id: 'cancel', cause: 7, channel: 'voice', kind: 'cancel', turnId: 'turn' },
+  'drop': { id: 'drop', cause: 7, channel: 'voice', kind: 'drop', turnId: 'turn' },
+  'cue': { id: 'cue', cause: 6, channel: 'posture', kind: 'cue', cue: 'about-to-speak' },
+  'observe-wake': { id: 'observe-wake', cause: 5, channel: 'voice', kind: 'observe-wake', wakeCause: 'unlock', atMs: 10_000, awayMs: null },
+  'observe-return': { id: 'observe-return', cause: 5, channel: 'voice', kind: 'observe-return', atMs: 10_000, awayMs: 60_000 },
+  'idle-act': { id: 'idle-act', cause: 8, channel: 'posture', kind: 'idle-act', act: 'yawn', seed: 1, requested: false },
+  'settle': { id: 'settle', cause: 8, channel: 'posture', kind: 'settle', settled: true },
+  'idle-errand': { id: 'idle-errand', cause: 8, channel: 'posture', kind: 'idle-errand', errand: 'pastime', pick: 0.5, holdSeconds: 60 },
+  'cursor-episode': { id: 'cursor-episode', cause: 9, channel: 'gaze', kind: 'cursor-episode', requestId: 1, episode: { band: 'near', engaging: true, span: 2, dwell: 1, cooldown: 3 } },
+  'attend': { id: 'attend', cause: 10, channel: 'body', kind: 'attend', target: 'cursor', attendCause: 'drag', windowMs: 60_000 },
+  'refractory': { id: 'refractory', cause: 11, channel: 'body', kind: 'refractory', remaining: { actionMs: 0, danceMs: 0, gesture: null, moveToolMs: 0, lookToolMs: 0 } },
+  'away': { id: 'away', cause: 5, channel: 'body', kind: 'away', away: true },
+  'chat-read': { id: 'chat-read', cause: 12, channel: 'gaze', kind: 'chat-read', cue: 'sent', words: 3 },
+  'gesture': { id: 'gesture', cause: 13, channel: 'posture', kind: 'gesture', gesture: 'nod', count: 1 },
+}
 
 /**
  * A conductor attached to its mind's host as the stage attaches it, after the composable's first `syncScene`, so the
@@ -154,6 +198,66 @@ describe('performer dispatch declarations', () => {
     expect(refusals.mock.calls).toEqual([[{ cause: null, kind: 'entry', entryId: broken.id, reason: 'missing-asset' }]])
     expect(scene.applySlots).not.toHaveBeenCalled()
     expect(scene.setEmotion).not.toHaveBeenCalled()
+  })
+
+  it('performs one sample of every intent kind on a fully declared MMD scene, and leaves face and voice intents to their own paths', () => {
+    const scene = { ...attendingScene(), setAway: vi.fn(), setSettled: vi.fn(), setRefractory: vi.fn() }
+    const markMoment = vi.fn()
+    const voice = fakeVoice()
+    const { conductor, refusals } = createConductor('natural', scene, undefined, undefined, undefined, { markMoment, voice: () => voice })
+    const targets = { ...scene, markMoment, ...voice }
+    const performed = Object.values(intentSamples).map((intent) => {
+      vi.clearAllMocks()
+      conductor.perform(intent)
+      const called = Object.entries(targets).flatMap(([name, target]) => vi.isMockFunction(target) ? target.mock.calls.map(() => name) : [])
+      return [intent.kind, called]
+    })
+
+    // One entry per call, so a kind that dispatched twice would list its target twice.
+    expect(Object.fromEntries(performed)).toEqual({
+      'touch-reaction': ['reactToTouch'],
+      'mood': ['addMood'],
+      'emotion-gesture': [],
+      'emotion': [],
+      'entry': [],
+      'release': [],
+      'moment': ['markMoment'],
+      'wake': ['wake'],
+      'desktop-reaction': ['react'],
+      'speak': [],
+      'cancel': [],
+      'drop': [],
+      'cue': ['idleCue'],
+      'observe-wake': ['observeReturn'],
+      'observe-return': ['observeReturn'],
+      'idle-act': ['idle'],
+      'settle': ['setSettled'],
+      'idle-errand': ['idle'],
+      'cursor-episode': ['cursorEpisode'],
+      'attend': ['attend'],
+      'refractory': ['setRefractory'],
+      'away': ['setAway'],
+      'chat-read': ['chatRead'],
+      'gesture': ['gesture'],
+    })
+    expect(refusals).not.toHaveBeenCalled()
+  })
+
+  it('refuses every undeclared intent but voice, settle, and refractory, and tells the host of each undeclared idle order', () => {
+    const scene = { ...attendingScene(), setAway: vi.fn(), setSettled: vi.fn(), setRefractory: vi.fn() }
+    const handle = { report: vi.fn<MindStageHandle['report']>(), sync: vi.fn<MindStageHandle['sync']>(), detach: vi.fn<MindStageHandle['detach']>() }
+    const refusals = vi.fn()
+    const declined = new StagePerformanceConductor({ scene: () => scene, capabilities: () => NO_CAPABILITIES, settings: () => defaultExpressionPerformanceSettings, catalog: () => catalog, seed: 7, mind: naturalMind({ seed: 7 }), markMoment: vi.fn(), mindStage: () => handle })
+    declined.onRefusal(refusals)
+    for (const intent of Object.values(intentSamples))
+      declined.perform(intent)
+
+    const silent = new Set<MindIntent['kind']>(['speak', 'cancel', 'drop', 'observe-wake', 'observe-return', 'settle', 'refractory'])
+    expect(refusals.mock.calls.map(([refusal]) => refusal.kind)).toEqual(Object.values(intentSamples).map(intent => intent.kind).filter(kind => !silent.has(kind)))
+    expect(refusals.mock.calls.every(([refusal]) => refusal.reason === 'not-declared-by-stage')).toBe(true)
+    // The idle act, then the idle errand: the first sync sees a new scene.
+    expect(handle.sync.mock.calls).toEqual([[{ reseed: true }], [{ reseed: false }]])
+    expect(sceneMocks(scene).filter(mock => mock.mock.calls.length > 0)).toEqual([])
   })
 
   it('reports nothing for a shown expression', () => {
@@ -264,9 +368,9 @@ describe('performer dispatch declarations', () => {
     conductor.cursor([{ requestId: 1, band: 'near', opportunity: 'moved' }])
     conductor.gesture('nod', 1, 'act')
     conductor.gesture('shrug', 1, 'act')
-    conductor.idleCue({ id: 'cue', cause: 20, channel: 'posture', kind: 'cue', cue: 'about-to-speak' })
-    conductor.idle({ id: 'act', cause: 21, channel: 'posture', kind: 'idle-act', act: 'yawn', seed: 1, requested: true })
-    conductor.idle({ id: 'errand', cause: 22, channel: 'posture', kind: 'idle-errand', errand: 'pastime', pick: 0.5, holdSeconds: 60 })
+    conductor.perform({ id: 'cue', cause: 20, channel: 'posture', kind: 'cue', cue: 'about-to-speak' })
+    conductor.perform({ id: 'act', cause: 21, channel: 'posture', kind: 'idle-act', act: 'yawn', seed: 1, requested: true })
+    conductor.perform({ id: 'errand', cause: 22, channel: 'posture', kind: 'idle-errand', errand: 'pastime', pick: 0.5, holdSeconds: 60 })
     conductor.emotion('happy', 0.8, 'act')
     conductor.expression('game', 3, 'act')
     conductor.clearExpression(undefined, 'act')
@@ -780,7 +884,7 @@ describe('stage performance conductor', () => {
 
       driver = 'basic'
       conductor.syncScene()
-      conductor.refractory(mind.refractories())
+      conductor.perform({ id: 'refractory', cause: 0, channel: 'body', kind: 'refractory', remaining: mind.refractories() })
       expect(second.setRefractory).toHaveBeenCalledOnce()
     })
 
@@ -808,7 +912,7 @@ describe('stage performance conductor', () => {
       expect(second.setSettled.mock.calls).toEqual([[true]])
       driver = 'basic'
       conductor.syncScene()
-      conductor.settle(false)
+      conductor.perform({ id: 'settle', cause: 0, channel: 'posture', kind: 'settle', settled: false })
       expect(second.setSettled.mock.calls).toEqual([[true]])
       // The basic driver's dormant view got her up, so posture returns standing.
       driver = 'natural'
@@ -872,18 +976,6 @@ describe('stage performance conductor', () => {
 
   describe('touch, cue gestures, and moodless turns', () => {
     const point = { x: 0.2, y: -0.4 }
-    /** A voice port that records nothing of its own: it answers every observation with `view`. */
-    function fakeVoice(view: ReturnType<VoicePort['observeTouch']> = null) {
-      return {
-        observeTouch: vi.fn<VoicePort['observeTouch']>(() => view),
-        speak: vi.fn<VoicePort['speak']>(async () => 'spoken'),
-        observeReturn: vi.fn<VoicePort['observeReturn']>(),
-        cancel: vi.fn<VoicePort['cancel']>(),
-        drop: vi.fn<VoicePort['drop']>(),
-        publishVoice: vi.fn<VoicePort['publishVoice']>(),
-        connect: vi.fn<VoicePort['connect']>(() => () => {}),
-      }
-    }
 
     it('answers a poke once through the mind: the scene reacts, mood is dosed, and the moment is marked', () => {
       const scene = fakeScene()
@@ -1002,7 +1094,7 @@ describe('stage performance conductor', () => {
         const scene = { ...fakeScene(), setIdleDrive: vi.fn<NonNullable<StagePerformanceScene['setIdleDrive']>>() }
         const { conductor } = createConductor(driver, scene)
         conductor.idleDrive(drive)
-        conductor.idleCue({ id: 'cue-1', cause: 1, kind: 'cue', channel: 'posture', cue: 'about-to-speak' })
+        conductor.perform({ id: 'cue-1', cause: 1, kind: 'cue', channel: 'posture', cue: 'about-to-speak' })
         return [driver, scene.setIdleDrive.mock.calls, scene.idleCue.mock.calls]
       })
 
@@ -1036,7 +1128,7 @@ describe('stage performance conductor', () => {
         const scene = fakeScene()
         const { conductor } = createConductor(driver, scene)
         for (const intent of intents)
-          conductor.idle(intent)
+          conductor.perform(intent)
         return [driver, scene.idle.mock.calls]
       })
 
