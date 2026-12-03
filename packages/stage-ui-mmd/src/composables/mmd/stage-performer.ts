@@ -3,7 +3,7 @@ import type { BodyActionFeedback, BodyActionRequest, BodyDirectorReport } from '
 import type { BodyIntent } from '@proj-airi/motion-driver-humanoid/types'
 import type { IdleErrandRecord } from '@proj-airi/motion-driver-natural/idle-errands'
 import type { NaturalEpisode } from '@proj-airi/motion-driver-natural/mood'
-import type { HoldCommand, MoodDose, SlotLeaseSettings, SpeechEvent } from '@proj-airi/stage-shared/expression-performance'
+import type { EmotionHold, HoldCommand, MoodDose, SlotLeaseSettings, SpeechEvent } from '@proj-airi/stage-shared/expression-performance'
 import type { PerformanceState } from '@proj-airi/stage-shared/performance-state'
 
 import type { MMDBody } from './body'
@@ -149,6 +149,14 @@ export class MMDStagePerformer {
   /** Sets or releases the held emotion on the conductor's clock, in seconds. */
   applyHolds(commands: HoldCommand[], now: number): void {
     this.holds.applyHolds(commands, now)
+  }
+
+  /**
+   * The preview of the user's latest manual expression toggle (`selectManualHold`), or null. It outranks the mind's
+   * hold while it lasts, and a model load does not release it.
+   */
+  setManualHold(hold: EmotionHold | null): void {
+    this.holds.setManual(hold)
   }
 
   /** Releases the held emotion, so a newly loaded model never inherits a held face. */
