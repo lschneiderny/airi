@@ -83,7 +83,7 @@ A Live2D head dance to music. An audio detector reports beats, and a controller 
 
 ### Body director
 
-The pure function that decides what an MMD character's body does next: stance (stand, sit, settle), locomotion goals such as chasing the cursor, visiting, wandering and walking home, and which clip action plays. It takes the mind's attend and away answers, Natural's idle and wander realisations, model or user requests, and the stage world including performance mode. It returns a `BodyIntent` plus memory for the next frame; it is the only part that decides what she does with her whole body.
+The pure function that decides what an MMD character's body does next: stance (stand, sit, sleep), locomotion goals such as chasing the cursor, visiting, wandering and walking home, and which clip action plays. It takes the mind's attend and away answers, Natural's idle and wander realisations, model or user requests, and the stage world including performance mode. It returns a `BodyIntent` plus memory for the next frame; it is the only part that decides what she does with her whole body.
 
 **Code:** `packages/motion-driver-humanoid/src/director/index.ts` `decideBody`, `BodyDirectorInput`, `BodyDirectorMemory`; the MMD host wraps it in `packages/stage-ui-mmd/src/composables/mmd/stance.ts` `MMDStanceDirector`.
 **Not to be confused with:** the performer, which turns the director's intent into bone channels and decides nothing.
@@ -163,7 +163,7 @@ A user-defined expression that applies several catalog expressions together, eac
 
 ### Conductor
 
-The stage-side class that turns stage events (ACT cues, expression tool calls, speech timing, touch, devtools pulses) into stimuli for the character mind and affect signals for the decider, under the active character profile. An emotion, a named expression, and a clear go to the mind first, and the decider then receives what the mind decided. The conductor dispatches both results: the mind's reaction episodes and holds to Natural, the decider's slot commands to the expression performer, while `Stage.vue` owns upstream motion groups. Every mind intent it performs goes through `perform`, one exhaustive switch on the intent kind that first checks `permits` against the scene declaration; a miss emits `not-declared-by-stage` through `onRefusal`, except a settle or refractory, which the host seeds again when the channel returns. The emotion, expression, and clear stimuli perform their face intents themselves, because the decider needs the stimulus. It takes the mind as its `mind` option. Its `voice` option is the voice port (`VoicePort`, with `observeTouch`, `observeReturn`, `speak`, `cancel`, `drop`, `publishVoice`, and `connect`). The conductor does not connect to the port: `useCharacterMindStore` does, and its `MindHost` sends the cues of every line to the newest attached stage, whose conductor performs them through `perform`. Every `speak` intent goes to the voice port's `speak`, whose outcome it returns to the mind with the intent's `turnId`; a `cancel` or `drop` of a widget line goes to the port's `cancel` or `drop`; and every step that changes the voice state or its next widget deadline goes to `publishVoice`. Under Natural it also answers a touch (`touch`): it asks the voice port's `observeTouch` what the mind may see of the touch, sends the mind one `touch` stimulus, and dispatches the intents to the scene (`reactToTouch`, `addMood`), to its `markMoment` option, and to the voice port. Under every driver it sends the performance resolver's events of one call to the mind as one step (`desktop`); it performs the posture intents only under Natural, through `wake` and `react` on the scene's Natural orders (`natural()`), hands the `welcome-back` moment to `markMoment`, and hands the `observe-wake` and `observe-return` voice intents to the voice port's `observeReturn`. Under Natural it hands each idle intent to the scene as an order (`perform`) and the scene's idle reports to the mind (`idleReport`); under another driver the mind hears the dormant idle view. A requested play (`idlePlay`) goes to the mind as an `idle-play` stimulus. It also sends the face baseline and the idle drive to the scene and records affect traces.
+The stage-side class that turns stage events (ACT cues, expression tool calls, speech timing, touch, devtools pulses) into stimuli for the character mind and affect signals for the decider, under the active character profile. An emotion, a named expression, and a clear go to the mind first, and the decider then receives what the mind decided. The conductor dispatches both results: the mind's reaction episodes and holds to Natural, the decider's slot commands to the expression performer, while `Stage.vue` owns upstream motion groups. Every mind intent it performs goes through `perform`, one exhaustive switch on the intent kind that first checks `permits` against the [stage](#stage)'s declaration; a miss emits `not-declared-by-stage` through `onRefusal`, except a settle or refractory, which the host seeds again when the channel returns. The emotion, expression, and clear stimuli perform their face intents themselves, because the decider needs the stimulus. It takes the mind as its `mind` option. Its `voice` option is the voice port (`VoicePort`, with `observeTouch`, `observeReturn`, `speak`, `cancel`, `drop`, `publishVoice`, and `connect`). The conductor does not connect to the port: `useCharacterMindStore` does, and its `MindHost` sends the cues of every line to the newest attached stage, whose conductor performs them through `perform`. Every `speak` intent goes to the voice port's `speak`, whose outcome it returns to the mind with the intent's `turnId`; a `cancel` or `drop` of a widget line goes to the port's `cancel` or `drop`; and every step that changes the voice state or its next widget deadline goes to `publishVoice`. Under Natural it also answers a touch (`touch`): it asks the voice port's `observeTouch` what the mind may see of the touch, sends the mind one `touch` stimulus, and dispatches the intents to the stage (`reactToTouch`, `addMood`), to its `markMoment` option, and to the voice port. Under every driver it sends the performance resolver's events of one call to the mind as one step (`desktop`); it performs the posture intents only under Natural, through `wake` and `react` on the stage's Natural orders (`natural()`), hands the `welcome-back` moment to `markMoment`, and hands the `observe-wake` and `observe-return` voice intents to the voice port's `observeReturn`. Under Natural it hands each idle intent to the stage as an order (`perform`) and the stage's idle reports to the mind (`idleReport`); under another driver the mind hears the dormant idle view. A requested play (`idlePlay`) goes to the mind as an `idle-play` stimulus. It also sends the face baseline and the idle drive to the stage and records affect traces.
 
 **Code:** `packages/stage-ui/src/composables/performance/use-stage-performance-conductor.ts` `StagePerformanceConductor`, `useStagePerformanceConductor`; `packages/stage-ui/src/composables/performance/mind-voice.ts` `VoicePort`, `MindVoice`; `packages/stage-ui/src/stores/character-mind.ts` `useCharacterMindStore`.
 **Not to be confused with:** the character mind, which decides the emotion and the response to a touch; the decider, which is pure and only picks entries; and the body director, which owns the MMD body.
@@ -211,6 +211,14 @@ The input that shapes Natural's idle behavior, set by the host from the slower c
 **Not to be confused with:** the motion driver (Natural, Universal, MAGIC, or classic), which is the setting that chooses the motion system.
 **Avoid:** "idle state", "idle mood".
 
+### Emotion hold
+
+The emotion her face and posture keep showing after a reaction episode, at a strength, either until her speech ends or for its own seconds. The character mind decides it with the episode, as the `hold` of an `emotion` or `entry` intent, and a clear or a neutral emotion releases it. The conductor hands it to the stage's hold performer, which keeps the latest hold, lets a manual expression toggle win while one is set, and resumes the hold when the toggle clears. Natural's hold layer shows it as face offsets and posture modulation.
+
+**Code:** `packages/stage-shared/src/expression-performance/types.ts` `HoldCommand`; `packages/character-mind/src/types.ts` `MindIntent` (`hold` on `emotion`, `entry`, and `release`); `packages/stage-shared/src/expression-performance/hold.ts` `EmotionHoldPerformer`, `EmotionHold`; `packages/motion-driver-natural/src/hold.ts` `NaturalHoldLayer`.
+**Not to be confused with:** a [held arm form](#held-arm-form), which keeps an arm in place; a slot lease, which keeps a picked expression entry on its slot; and the other holds listed under [Conflicting usages](#conflicting-usages).
+**Avoid:** "the mind's hold" or "the hold" without naming it the emotion hold.
+
 ### Emotion impulse and emotion gesture
 
 Natural's motion answer to a reaction episode or a poke. An impulse is additive and decays: a head pulse, a body lean, face hints, and an optional glance, none of which reset posture. An emotion gesture is a short head and body clip for some emotions (laugh, recoil, shake, drop, sway, tilt-in, look-away, nod-off) that ducks continuous posture motion while it plays. The character mind decides which clip an episode plays and keeps its cooldown per kind; Natural draws the clip's side and shape.
@@ -226,6 +234,14 @@ On the character state, `energy` is one of the three mood axes (valence, energy,
 **Code:** `packages/stage-shared/src/character-state/types.ts` `MoodAxes`, `EnergyBucket`; `packages/motion-driver-natural/src/energy.ts` `NaturalPerformanceEnergy`.
 **Not to be confused with:** gesture gain and tempo in `packages/motion-driver-humanoid/src/performance/gesture-forms.ts` (`gestureGain`, `gestureTempo`), which take an energy argument from the performer's input.
 **Avoid:** "arousal" for the character-state axis (Natural's mood uses `arousal`; see Mood).
+
+### Expression documents
+
+A display model's two stored expression records, its curated catalog and its [rest set](#rest-set), kept as one record. One rule keeps the pair consistent: removing catalog entries, or the library assets of stage items, removes them from every combo, drops a combo left with no members, and drops them from the rest set, for the loaded model and for every stored model alike. The stage window writes them; the only other writer removes a deleted display model's documents. Settings code only reads them and hears every change, from its own window or another.
+
+**Code:** `packages/stage-shared/src/expression-documents/index.ts` `ExpressionDocumentStore`, `ExpressionDocumentReader`, `useExpressionDocuments`, `useExpressionDocumentReader`; `packages/stage-shared/src/expression-documents/transforms.ts` `ExpressionDocuments`, `withoutEntries`, `withoutItemAssets`, `restOfExisting`; `packages/stage-shared/src/expression-documents/storage.ts` `ExpressionDocumentStorage`.
+**Not to be confused with:** the expression catalog a loaded model shows, which its expression store derives from the rig and the curated catalog; and the [item library](#item-library), which holds the asset files.
+**Avoid:** "catalog" for the pair.
 
 ### Expression performance
 
@@ -330,6 +346,14 @@ The part of the character mind that decides her idle episodes. It runs the idle 
 **Code:** `packages/character-mind/src/idle.ts` `answerIdle`, `advanceIdle`, `answerIdlePlay`, `idleOrderOf`, `nextIdleWakeAt`, `SETTLE_SECONDS`, `followSettleView`, `interruptSettle`; `packages/character-mind/src/types.ts` `MindIdleState`, `MindIdleIntent`.
 **Not to be confused with:** Natural's idle layer, which performs the orders and draws only their shapes; and the voice policy, which decides lines.
 **Avoid:** "idle scheduler" for the whole policy (the schedule is its pure rules).
+
+### Idle settle
+
+She settles in after a long idle. Once the newest stage's idle view has been in `idle` mode, with a drive that performs a body, for `SETTLE_SECONDS` (120 s) of active idle time, the character mind sends a posture `settle` intent with `settled` true to every attached [stage](#stage). Natural then ends a held posture and refuses new ones, the idle schedule draws from its settled pool, and the MMD body director sits her or rests her at home. A stimulus that claims her, such as a touch, an emotion, a cue gesture, a screen change, a chat, or a wake, gets her up and starts the count over; a view that does not let her settle gets her up and stops the count. A reset seeds every stage unsettled.
+
+**Code:** `packages/character-mind/src/idle.ts` `SETTLE_SECONDS`, `followSettleView`, `interruptSettle`; `packages/character-mind/src/types.ts` `SettleIntent`, `MindIdleState` (`settle`); `packages/character-mind/src/host.ts` `MindStageSeed` (`settled`); `packages/motion-driver-natural/src/natural-motion.ts` `NaturalMotion` (`settle`).
+**Not to be confused with:** a held arm form's settle share toward its [settled key](#settled-key), and music's settle delay; see [Conflicting usages](#conflicting-usages). The director's answer to it is a stance, not a stance named settle.
+**Avoid:** "settle" alone where another meaning could apply.
 
 ### Insertion layer
 
@@ -563,6 +587,14 @@ The abduction at which a resting arm clears the [hard volumes](#hard-volume) and
 **Code:** `packages/motion-driver-humanoid/src/body-model/rest.ts` `solveRest`; `BodyModel.rest`; `packages/motion-driver-humanoid/src/performance/contracts.ts` `BodyArmTraits.restAbduct`.
 **Avoid:** "hang solver", which named the removed runtime solver.
 
+### Rest set
+
+The expression entries a model wears when it loads and after a reset: the resting look a user saves for the model. It is one of the model's [expression documents](#expression-documents), and at load it keeps only the entries that exist then. Until a user saves one, a model starts with none on, except that a Live2D watermark the rig can switch off starts switched off.
+
+**Code:** `packages/stage-shared/src/expression-documents/transforms.ts` `ExpressionDocuments` (`rest`), `restOfExisting`; `packages/stage-shared/src/expression-performance/catalog.ts` `RestSetSchema`; `packages/stage-ui-live2d/src/stores/expression-store.ts` `useExpressionStore` (`restSet`, the `save-defaults` command).
+**Not to be confused with:** the [rest clearance](#rest-clearance) and the MMD body's rest posture, which are about the arms and body; and a [stance](#stance).
+**Avoid:** "defaults" for the saved look, although the command is named `save-defaults`.
+
 ### Return
 
 The end of an away span: the performance resolver's `away` turns false after it was true. The resolver reports it as a `presence` event, and the character mind answers it once, under every driver: a gentle wake from idle sleep, the `welcome-back` moment, and an `observe-return` voice intent. A desktop wake in the same call is part of the same response.
@@ -620,6 +652,14 @@ A `spark:notify` protocol event that tells the character something happened, and
 **Code:** `packages/stage-ui/src/stores/situation/sensors/notify.ts` `ingestSparkNotify`; `packages/core-agent/src/agents/spark-notify/agent.ts` `createSparkNotifyAgent`; used in `packages/stage-ui/src/stores/character/orchestrator/store.ts` `useCharacterOrchestratorStore`; `packages/stage-ui/src/libs/avatar-touch/notify.ts` `toAvatarTouchSparkNotify`.
 **Not to be confused with:** Spark Command (`packages/core-agent/src/agents/spark-command/tools.ts` `createSparkCommandTool`), the outgoing command tool.
 **Avoid:** "push notification", "spark event" without naming notify or command.
+
+### Stage
+
+A mounted renderer that the character mind's host attaches: the Live2D or MMD stage of a window, or the headless MMD runner. A stage declares its [capabilities](#capability), takes the host's seed, and performs the intents the host routes to it: idle acts, errands, settles, and refractories go to every attached stage, and the cues around a line go to the newest. Its conductor performs the answers to the stimuli the stage itself raises. Only the newest stage's capabilities and idle reports reach the mind; when it detaches, the mind hears the next one.
+
+**Code:** `packages/character-mind/src/host.ts` `MindHost` (`attach`), `MindStage`, `MindStageHandle`, `MindStageSeed`, `MIND_STAGE_ROUTES`; `packages/stage-ui/src/composables/performance/use-stage-performance-conductor.ts` `StagePerformanceScene`; `packages/qa-tools/src/t2-3d/runner/stage.ts` `Motion3dStage`.
+**Not to be confused with:** a [stage host](#stage-host), the Electron window mode; a [stage item](#stage-item); and the [performer](#performer), the renderer-side module a stage runs.
+**Avoid:** "scene" for a stage, because a [scene session](#scene-session) is a chat bound to an external scene. Code names such as `StagePerformanceScene` still use the word; see [Conflicting usages](#conflicting-usages).
 
 ### Stage contract
 
@@ -757,3 +797,6 @@ One part of her output with a single owner: gaze, head and posture, face and exp
 - **Expression.** The fork's Live2D expression store (`useExpressionStore`) and upstream's Live2D context expressions (`createLive2D` in `packages/stage-ui-live2d/src/contexts/live2d.ts`), which a card's avatar model enables, both apply expressions to one model. The glossary's expression performer is the fork's store.
 - **Task.** A background task (`ChatSessionTask`) is a recipe run. A notebook task in `useCharacterNotebookStore` is a reminder with a due time. They are unrelated.
 - **Notice and notify.** A notice is a stored chat message about finished background work. A Spark Notify is a protocol event that enters the situation. The host notice settings (`useHostNoticeSettings`) are about a third thing, the banner on missing host signals.
+- **Stage and scene.** The mind's host and this glossary call a mounted renderer a [stage](#stage) (`MindStage`). The conductor calls the same thing a scene (`StagePerformanceScene`), the Vue components that render a model live under `components/scenes/`, and a [scene session](#scene-session) is a chat bound to an external scene such as a Discord channel.
+- **Settle.** The [idle settle](#idle-settle) is the mind settling her in after a long idle (the `settle` intent). A held arm form's settle share moves the arm toward its [settled key](#settled-key), and a ready hand's sinking and a retracting arm's homing (`ArmTrack.sinking`, `ArmTrack.homing`) and the `RISE.settle` wait are about an arm coming to rest. `MUSIC_SETTLE_MS` is how long beats must run before they count as music.
+- **Hold.** The [emotion hold](#emotion-hold) keeps an emotion on her face and posture. A [held arm form](#held-arm-form) keeps an arm in place. A speech phrase holds her body channels while its hands gesture (the phrase hold in `gestures.ts`). A slot lease's `until: 'hold'`, an idle errand's `holdSeconds`, and a chat read's hold are durations, not holds of their own.
