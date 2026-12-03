@@ -59,6 +59,23 @@ describe('voiceLineSlot', () => {
     expect(next.calls).toEqual(['start', 'submit'])
   })
 
+  it('refuses a line that a start effect runs, because the slot already holds the starting line', async () => {
+    const slot = new VoiceLineSlot()
+    const first = heldTurn()
+    const nested = heldTurn()
+    let nestedOutcome: Promise<GateOutcome | 'refused'> | undefined
+
+    void slot.run(openLine('first'), first.submit, {
+      start: () => {
+        nestedOutcome = slot.run(openLine('nested'), nested.submit, nested.effects)
+      },
+    })
+
+    expect(nested.calls).toEqual(['outcome:refused'])
+    expect(slot.open?.chatTurnId).toBe('first')
+    await expect(nestedOutcome).resolves.toBe('refused')
+  })
+
   it('refuses a line while another line\'s turn is pending, before any of its effects but its outcome', async () => {
     const slot = new VoiceLineSlot()
     occupy(slot)

@@ -20,7 +20,7 @@ export interface OpenLine {
 
 /** What a line does around its turn. Each effect runs at most once. */
 export interface LineEffects {
-  /** Runs when the slot accepts the line, before the send. A refused line never runs it. */
+  /** Runs when the slot accepts the line, before the send; the slot is already pending. A refused line never runs it. */
   start?: () => void
   /** Receives what became of the line: `refused`, or the first of spoken, declined, and the turn's result. */
   outcome?: (outcome: GateOutcome | 'refused') => void
@@ -75,8 +75,15 @@ export class VoiceLineSlot {
       this.answer(open.chatTurnId, { status: 'failed', error: LINE_BUSY_ERROR })
       return Promise.resolve('refused')
     }
-    // Before the slot holds the line: an effect that throws must not leave the slot pending for good.
-    effects.start?.()
+    // The slot holds the line from here, so a line that `start` runs is refused. A `start` that throws frees it again.
+    this.#pending = true
+    try {
+      effects.start?.()
+    }
+    catch (error) {
+      this.#pending = false
+      throw error
+    }
     return new Promise((resolve) => {
       let settled = false
       const running: RunningLine = {
@@ -95,7 +102,6 @@ export class VoiceLineSlot {
           resolve('failed')
         },
       }
-      this.#pending = true
       this.#open = running
       void this.#awaitResult(running, submit, effects)
     })
