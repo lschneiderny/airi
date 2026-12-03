@@ -1,5 +1,4 @@
 import type { MindStageHandle } from '@proj-airi/character-mind'
-import type { BodyDirectorInput } from '@proj-airi/motion-driver-humanoid/director'
 import type { MMDNaturalAdapter } from '@proj-airi/stage-ui-mmd/composables/mmd/natural/adapter'
 import type { StagePerformanceScene } from '@proj-airi/stage-ui/composables/performance/use-stage-performance-conductor'
 
@@ -9,7 +8,7 @@ import { CharacterMind, MindHost } from '@proj-airi/character-mind'
 import { deriveSeed } from '@proj-airi/motion-driver-natural/random'
 import { defaultExpressionPerformanceSettings } from '@proj-airi/stage-shared/expression-performance'
 import { MMD_NATURAL_CAPABILITIES } from '@proj-airi/stage-ui-mmd/composables/mmd/natural/adapter'
-import { MMDAttendInbox } from '@proj-airi/stage-ui-mmd/composables/mmd/stance'
+import { MMDStagePerformer } from '@proj-airi/stage-ui-mmd/composables/mmd/stage-performer'
 import { StagePerformanceConductor } from '@proj-airi/stage-ui/composables/performance/use-stage-performance-conductor'
 
 /** The layer of the run's seed that seeds the mind. */
@@ -32,9 +31,10 @@ export interface Motion3dStageOptions {
 /**
  * The run's stage, hosted as the app hosts its MMD stage: one character mind on the motion clock, lent this stage
  * through `MindHost`, and the app's `StagePerformanceConductor`, which steps the mind for every stimulus and performs
- * every intent through its one dispatch (`perform`). The headless MMD Natural adapter and the body director's inputs
- * are the conductor's scene. Attaching the stage declares its capabilities to the mind and seeds it; a scenario with
- * `music` then tells the mind music plays before the first frame, a stimulus that draws nothing.
+ * every intent through its one dispatch (`perform`). The conductor's scene is the scene's own `MMDStagePerformer`,
+ * which keeps the mind's answers and steps the director, the Natural adapter and the body each frame. Attaching the
+ * stage declares its capabilities to the mind and seeds it; a scenario with `music` then tells the mind music plays
+ * before the first frame, a stimulus that draws nothing.
  *
  * The scene differs from the app's MMD scene only where the run has no such part: no expression files, hold, speech,
  * or mood seed (a run starts at rest), and no refractory (the run requests no clip or tool, so the mind arms none).
@@ -43,14 +43,14 @@ export interface Motion3dStageOptions {
 export class Motion3dStage implements Motion3dCueStage {
   readonly mind: CharacterMind
   readonly conductor: StagePerformanceConductor
+  /** What the run performs, as the app's MMD scene performs it. */
+  readonly performer = new MMDStagePerformer()
   private wake: { atMs: number, fire: () => void } | null = null
-  private bodyAway = false
-  private mindSettled = false
-  private petHand: { x: number, y: number } | null = null
-  private readonly attendInbox = new MMDAttendInbox()
 
   constructor(options: Motion3dStageOptions) {
     const { natural, clock } = options
+    const performer = this.performer
+    performer.attachNatural(natural)
     this.mind = new CharacterMind({ seed: deriveSeed(options.seed, mindSeedLayer), clock: () => clock() * 1000 })
     const host = new MindHost(this.mind, (atMs, fire) => {
       const armed = { atMs, fire }
@@ -61,28 +61,18 @@ export class Motion3dStage implements Motion3dCueStage {
       }
     })
     const scene: StagePerformanceScene = {
-      setEmotion: episode => natural.impulse(episode),
+      setEmotion: episode => performer.setEmotion(episode),
       applySlots: () => {},
       // The runner applies no hold: Natural's input names none.
       applyHolds: () => {},
       onSpeech: () => {},
       setMuted: () => {},
       // As the MMD scene performs it, with the pet hand of the cue in place of the classifier's.
-      reactToTouch: (intent) => {
-        if (intent.gesture === 'poke')
-          natural.poke(intent.region, intent.point, intent.surprise)
-        else
-          natural.setPet(intent.phase === 'start' ? this.petHand : null)
-      },
-      attend: intent => this.attendInbox.receive(intent),
-      setAway: (away) => {
-        this.bodyAway = away
-      },
-      setSettled: (settled) => {
-        this.mindSettled = settled
-        natural.settle(settled)
-      },
-      natural: () => natural.natural,
+      reactToTouch: intent => performer.reactToTouch(intent),
+      attend: intent => performer.attend(intent),
+      setAway: away => performer.setAway(away),
+      setSettled: settled => performer.setSettled(settled),
+      natural: () => performer.natural?.natural,
     }
     let handle: MindStageHandle | undefined
     this.conductor = new StagePerformanceConductor({
@@ -109,22 +99,7 @@ export class Motion3dStage implements Motion3dCueStage {
 
   /** Holds the hand of a pet cue; Natural gets it only while the mind grants the pet. */
   holdPet(hand: { x: number, y: number } | null): void {
-    this.petHand = hand && { ...hand }
-  }
-
-  /** The mind's presence answer, which the body director reads as `away`. */
-  get away(): boolean {
-    return this.bodyAway
-  }
-
-  /** The mind's settle, which the body director realises as she sits or rests. */
-  get settled(): boolean {
-    return this.mindSettled
-  }
-
-  /** The director's attend input for the frame at `directorMs`: a window the mind asked for opens on this frame's clock. */
-  attend(directorMs: number): BodyDirectorInput['attend'] {
-    return this.attendInbox.atFrame(directorMs)
+    this.performer.holdPet(hand)
   }
 
   /** Sends the idle wake when the motion clock reached it. */

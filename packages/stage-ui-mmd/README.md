@@ -240,8 +240,31 @@ the same model units as bind offsets and leg length.
 
 The headless composition also imports `MMDBody` from `./composables/mmd/body`,
 `MMDNaturalAdapter` from `./composables/mmd/natural/adapter`,
-`MMDStanceDirector` from `./composables/mmd/stance`, and `composeMMDStages`
+`MMDStagePerformer` from `./composables/mmd/stage-performer`, and `composeMMDStages`
 from `./composables/mmd/stage-composition`.
+
+`MMDStagePerformer` is what an MMD stage performs under the Natural driver, and
+`MMD.vue` and the headless QA runner are its two hosts. It keeps the character
+mind's answers for her body and Natural: the attend causes, the away answer, the
+settle, the refractories, the pet grant, the emotion hold, and the mood seed.
+The performer keeps them across a model reload and a driver switch, and
+`load()` gives each model a new `MMDStanceDirector`. `MMD.vue` still ends two of
+them itself: it releases the held emotion when a model unloads or loads, so a
+new model never inherits a held face, and its touch reset withdraws the pet hand
+and grant when the touch classifier changes or touch turns off. Each frame the
+host calls `advanceNatural(dt, input, nowSeconds)` from its `natural` stage,
+which adds the held emotion, and, only with body declared, `direct(frame)` with
+its world, clip request, and drag. The frame step stamps the attend window and
+refractories on the frame's director clock, adds the body's half of the world
+(`MMDBody` `directorWorld`) and Natural's wander, runs the director, hands a
+requested look to Natural, and sends the locomotion goal to the body. After its
+own reports of the frame the host calls `answerErrands(directorMs)`, which
+answers Natural's idle errands (an unasked clip through the host's realiser,
+which `MMD.vue` passes to the constructor); the scene's self report reads which
+clip is unasked before a new errand changes it. In `MMD.vue` the order is:
+`direct`, the base motion it returns (`setBaseMotion`), the clip action
+(`obeyAction`), the action port, the body report (`reportBody`),
+`answerErrands`, then the body tool port.
 
 For Node composition, import `MMDFramePipeline` from
 `./composables/mmd/frame-pipeline`, `MMDFrameMetrics` from
@@ -698,9 +721,10 @@ region-relative point, and the scene emits it as a `touch` event without showing
 anything. `Stage.vue` hands the report to the character mind, which decides the
 body reaction, the mood dose, and a possible reaction line together, as on
 Live2D. The scene performs the mind's `touch-reaction` intent through its
-exposed `reactToTouch`: a poke calls Natural's `poke`, the pet hand reaches
-Natural only between a pet `start` and its `end`. The mind's separate `attend`
-intent reaches `MMDAttendInbox`: `touch` and `drag` increment `touchSeq`,
+exposed `reactToTouch`, which its `MMDStagePerformer` performs: a poke calls
+Natural's `poke`, and the classifier's pet hand (`holdPet`) reaches Natural only
+between a pet `start` and its `end`. The mind's separate `attend`
+intent reaches the stage performer's `MMDAttendInbox`: `touch` and `drag` increment `touchSeq`,
 `chat-send` and `chat-unfold` increment `chatSeq`, and `chat-unfold` also increments
 `chatOpenSeq` for the approach. Only cursor attends open the cursor window.
 The scene keeps no raw touch, drag-release, sent-message, or unfold counters.

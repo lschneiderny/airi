@@ -72,8 +72,12 @@ with `away`. Each reaches the mind through the app's
 emotion at its band's nominal intensity, a gesture with its count, a poke at its
 region-relative point, and a pet from its start to its end, holding the start
 cue's hand. The conductor performs every intent of the mind's answer through
-its one dispatch (`perform`) on the run's scene (`src/t2-3d/runner/stage.ts`):
-the MMD Natural adapter and the body director's away, settle and attend inputs.
+its one dispatch (`perform`) on the run's scene (`src/t2-3d/runner/stage.ts`),
+the app MMD scene's own `MMDStagePerformer`
+(`@proj-airi/stage-ui-mmd/composables/mmd/stage-performer`). It keeps the mind's
+away, settle and attend answers and the pet grant, and each frame the runner
+calls its `advanceNatural` and its frame step `direct`, as the scene does, with
+the run's world in place of the stage world.
 So the mind decides each episode as in the app: an emotion's jittered
 intensity, its gesture and mood dose, or nothing for a repeat; a poke's
 surprise, dose and attend window; whether a pet is granted; a chat unfold's
@@ -947,7 +951,7 @@ draws every cursor episode: the adapter's cursor reports go to it, and its
 `cursor-episode` intents return to the adapter as orders for the next frame.
 Scripted away edges also reach this mind; the director reads its body `away`
 answer, preserving away-sensitive stance markers such as `sleepy-no-clip`.
-The runner supplies no attend intents. Four scenarios set one,
+Four scenarios set a drive,
 each with the product's documented neutral drive (all mood fields 0, sleepiness 0,
 solitude 0, no music except in `music` and `music-beat`, sleep allowed, rate 1) and the whole-body capability the MMD
 scene declares (`body: true`, rules amendment 9; without it she never settles,
