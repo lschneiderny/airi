@@ -310,9 +310,9 @@ describe('emotion posture layer', () => {
       const yaw: number[] = []
       const reports: BodyPerformanceFrame['diagnostics']['gesture'][] = []
       const recorder: PerformanceLayer = { ...layer, step: (context) => {
-        const gesture = context.previous.diagnostics.gesture
+        const gesture = context.gesture
         reports.push({ ...gesture })
-        const output = layer.step(beats ? context : { ...context, previous: { ...context.previous, diagnostics: { ...context.previous.diagnostics, gesture: { ...gesture, phase: 'hold' } } } })
+        const output = layer.step(beats ? context : { ...context, gesture: { ...gesture, phase: 'hold' } })
         yaw.push(output.channels[c('midYaw')] / DEG)
         return output
       } }

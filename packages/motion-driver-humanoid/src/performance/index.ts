@@ -250,6 +250,8 @@ class BodyPerformer {
       hand: state.arms.rest,
       reach: state.reach,
       previous: frame,
+      shiftTarget: 0,
+      gesture: stack.gesture,
       plan: stack.plan,
       tick: 0,
       time: 0,
@@ -263,6 +265,7 @@ class BodyPerformer {
     const offset = stack.modulation.followerK - NEUTRAL_K
     this.context.tension = input.mood.tension + offset
     state.arms.tensionOffset = offset
+    this.context.shiftTarget = state.posture.target
     stack.prepare(this.context)
     let effective = input
     this.heldSaccade = stack.plan.holdGaze ? this.heldSaccade ?? input.gaze.saccadeSeq : null

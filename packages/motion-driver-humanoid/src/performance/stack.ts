@@ -36,7 +36,22 @@ export interface PerformanceContext {
   readonly hand: Float32Array
   /** The rig's reach fitted to `rest`. A layer that solves arm keys solves them on its own `fork`. */
   readonly reach: BodyReach
-  readonly previous: BodyPerformanceFrame
+  /** The last tick's channels and support, as its frame carried them. */
+  readonly previous: Pick<BodyPerformanceFrame, 'channels' | 'support'>
+  /**
+   * The posture's support target before this tick's generators: the scheduler's latest draw or the latest planned
+   * support. A plan that moves the support resumes from it, not from the frame's support, which a walk's gait moves
+   * from step to step.
+   */
+  readonly shiftTarget: number
+  /**
+   * The latest gesture report a layer returned (`LayerOutput.gesture`), and the largest weight the stack applied
+   * through gesture-order layers to each arm (`activation`). The report changes as each layer that returns one steps,
+   * in stack order, so a plan reads the last tick's and a step reads whatever the layers before it wrote. `activation`
+   * returns to 0 as the stack's step starts and grows as each gesture-order layer steps: a plan reads the last tick's
+   * value, a step before the gesture layers reads 0, and a step after them reads this tick's.
+   */
+  readonly gesture: Readonly<BodyGestureReport> & { readonly activation: Readonly<Record<BodySide, number>> }
   readonly plan: MergedPerformancePlan
   readonly tick: number
   readonly time: number
