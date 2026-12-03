@@ -1040,10 +1040,9 @@ export const useSituationStore = defineStore('situation', () => {
       // A new run without the user's slice: the mind restores from promotion and its own pacing at its next tick, and
       // forgetting the character state below resets that pacing.
       voiceRun.forget()
-      // Also clears the character state of every card; the bridge's own memory of reach-outs and turns goes with it.
-      // Delete all data has already reset the character state, but not this extraction: an extraction that answers in
-      // between applies events from the deleted chats, and this second forget drops them. Resetting once would need
-      // the extraction stopped first.
+      // Clears the character state of every card and the bridge's memory. Delete all data reset the character state
+      // earlier, but an extraction that answered in between may have applied events from the deleted chats; this
+      // second forget drops them.
       void characterBridge?.forgetEverything()
     }
     if (gateTicker !== undefined) {
