@@ -668,7 +668,7 @@ Under a Natural driver, `conductor.touch(report)` answers one touch once, in the
 
 1. For a finished pet and a poke it calls `voice().observeTouch(observation)`, which is `useSituationStore().observeTouch`. The leader folds the `TouchObservation` into the situation and returns a `TouchVoiceView`, or `null` in a follower window and while the urge gate does not run. A pet start is not observed.
 2. It sends the mind one `touch` stimulus with the active card's effective settings and that view.
-3. It dispatches the mind's intents in order: `touch-reaction` to the scene's `reactToTouch`, `mood` to the scene's `addMood`, `moment` to `markMoment` (`useIdleProps().onMoment`, which keeps the chance, the pick, and the entry rest), `speak` to `voice().speak`, and `attend` to the scene's `attend`.
+3. It performs the mind's intents in order through `perform`: `touch-reaction` to the scene's `reactToTouch`, `mood` to the scene's `addMood`, `moment` to `markMoment` (`useIdleProps().onMoment`, which keeps the chance, the pick, and the entry rest), and `attend` to the scene's `attend`. The store's `MindVoice` runs the `speak` from inside the mind's step.
 
 The scene performs only what `reactToTouch` hands it: a poke starts Natural's poke at the reported point, and the pet hand reaches Natural only between a pet `start` and its `end`. The asset decider is not involved, and an affect trace records no touch.
 
