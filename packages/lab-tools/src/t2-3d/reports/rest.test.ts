@@ -124,7 +124,7 @@ function sleepy(options: Sleepy = {}) {
 const statuses = (report: ReturnType<typeof restReport>) => Object.fromEntries(report.requirements.map(r => [r.id, r.status]))
 const DOZE_LINES = ['doze-share', 'doze-unbroken', 'doze-pelvis', 'doze-no-gaze-shift', 'reasons'] as const
 
-describe('rest report version 5', () => {
+describe('rest report version 6', () => {
   it('s1: passes every judged line for the drive, the rest, a sleep onset 15 s after away, an unbroken doze and the return, and holds the doze head as not judged', () => {
     const report = restReport(sleepy(), bands)
     expect(statuses(report)).toEqual({ 'drive': 'PASS', 'rest-share': 'PASS', 'sleep-onset': 'PASS', 'doze-share': 'PASS', 'doze-unbroken': 'PASS', 'sleep-ends-at-return': 'PASS', 'rest-posture': 'PASS', 'doze-pelvis': 'PASS', 'doze-head': 'NOT-EXERCISED', 'doze-no-gaze-shift': 'PASS', 'returned': 'PASS', 'wake-smooth': 'PASS', 'reasons': 'PASS' })
