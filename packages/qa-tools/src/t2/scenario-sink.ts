@@ -1,6 +1,5 @@
 import type { naturalEmotions } from '@proj-airi/motion-driver-natural/emotions'
 import type { NaturalTouchGesture } from '@proj-airi/motion-driver-natural/frame-types'
-import type { NaturalEpisode } from '@proj-airi/motion-driver-natural/mood'
 import type { PostureHome } from '@proj-airi/motion-driver-natural/posture'
 import type { NaturalTouchSample } from '@proj-airi/motion-driver-natural/touch-gestures'
 import type { CatalogEntry, ExpressionPerformanceSettings, SlotCommand, SpeechEvent } from '@proj-airi/stage-shared/expression-performance'
@@ -147,17 +146,16 @@ export function runScenarioSink(input: MotionScenario, options: ScenarioSinkOpti
   const timers = createSimTimers(levelName)
   const holdPerformer = new EmotionHoldPerformer()
   holdPerformer.setSlotSettings(settings.slots)
-  const pendingEmotions: NaturalEpisode[] = []
   const host = options.createHost({ scenario, settings, catalog, home })
 
   try {
-    const pendingPokes: Live2DNaturalMotionAttention['pendingPokes'] = []
     /** Whether the mind's pet runs; the pet hand reaches Natural only meanwhile, as in the stage's Model.vue. */
     let petGranted = false
-    // The scene the stage's Model.vue exposes to the conductor; its Natural orders join it once the adapter exists. A run
-    // starts at rest, so it needs no mood seed.
+    /** The Natural adapter once it exists, as the stage's Model.vue holds it while a model is loaded. */
+    let performer: Live2DNaturalMotionAdapter | undefined
+    // The scene the stage's Model.vue exposes to the conductor. A run starts at rest, so it needs no mood seed.
     const scene: StagePerformanceScene = {
-      setEmotion: (episode) => { pendingEmotions.push(episode) },
+      setEmotion: episode => performer?.impulse(episode),
       applySlots: (commands, now) => host.applySlots(commands, now),
       applyHolds: (commands, now) => holdPerformer.applyHolds(commands, now),
       onSpeech: (event, turnId, now) => {
@@ -170,10 +168,13 @@ export function runScenarioSink(input: MotionScenario, options: ScenarioSinkOpti
       },
       reactToTouch: (intent) => {
         if (intent.gesture === 'poke')
-          pendingPokes.push({ region: intent.region, ...intent.point, surprise: intent.surprise })
+          performer?.poke(intent.region, intent.point, intent.surprise)
         else
           petGranted = intent.phase === 'start'
       },
+      // The mind's orders, such as a touch's or an emotion's mood dose, reach Natural on the frame that starts the
+      // episode, as on the stage.
+      natural: () => performer?.orders(),
     }
     setActivePinia(createPinia())
     const mind = new CharacterMind({ seed: scenario.seed, clock: () => simTime * 1000 })
@@ -239,20 +240,16 @@ export function runScenarioSink(input: MotionScenario, options: ScenarioSinkOpti
       autoBlink: true,
       manualBreathActive: false,
       clipOwnedIds,
-      pendingEmotions,
       heldEmotion: holdPerformer.current(simTime),
       emotionStrengths,
       cursor: cursorAttention ? cursor : null,
       cursorDismissed: !cursorAttention,
       placement,
       chat,
-      pendingPokes,
       pet,
     }), undefined, undefined, { seed: scenario.seed, home, emotionTable: options.emotionTable })
     adapter.setPerformanceSettings(settings)
-    // The mind's orders, such as a touch's or an emotion's mood dose, reach Natural on the frame that starts the episode,
-    // as on the stage.
-    scene.natural = () => adapter.orders()
+    performer = adapter
 
     const recorder = host.recorder
     adapter.natural.setObserver(event => recorder.mark(event.at, 'natural', event))

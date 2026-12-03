@@ -101,14 +101,12 @@ function fixture({ omit = '', fixed = '', physics, profile: editProfile, restore
     manualBreathActive: false,
     clipOwnedIds: new Set<string>() as ReadonlySet<string>,
     expressionTilt: undefined as Live2DNaturalMotionAttention['expressionTilt'],
-    pendingEmotions: [] as Live2DNaturalMotionAttention['pendingEmotions'],
     heldEmotion: null as Live2DNaturalMotionAttention['heldEmotion'],
     emotionStrengths: {} as Live2DNaturalMotionAttention['emotionStrengths'],
     cursor: null as { x: number, y: number } | null,
     cursorDismissed: false,
     placement: null as number | null,
     chat: null as Live2DNaturalMotionAttention['chat'],
-    pendingPokes: [] as Live2DNaturalMotionAttention['pendingPokes'],
     pet: null as { x: number, y: number } | null,
   }
   /** Values the motion update writes every frame, by parameter id. */
@@ -811,7 +809,7 @@ describe('natural motion adapter', () => {
     f.motion.ParamEyeLOpen = 0
     f.motion.ParamEyeROpen = 0
     const episode = { id: 'surprise', emotion: Emotion.Surprise, nominal: 1, intensity: 1, band: 'clear' as const, escalation: false }
-    f.state.pendingEmotions.push(episode)
+    f.adapter.impulse(episode)
     const reference = stream()
     reference.impulse(episode)
     reference.advance(0)
@@ -828,22 +826,20 @@ describe('natural motion adapter', () => {
     f.adapter.dispose()
   })
 
-  it('(h) drops emotions queued while Natural is inactive, and performs each queued one once', () => {
+  it('(h) drops emotions sent while Natural is inactive, and performs each sent one once', () => {
     const f = fixture()
     const events: NaturalMotionEvent[] = []
     f.adapter.natural.setObserver(event => events.push(event))
     const episode = { id: 'happy', emotion: Emotion.Happy, nominal: 0.5, intensity: 0.5, band: 'clear' as const, escalation: false }
-    f.state.pendingEmotions.push(episode)
-    // Emotions queued while Natural is inactive are dropped, not replayed on resume.
+    f.adapter.impulse(episode)
+    // Emotions sent while Natural is inactive are dropped, not replayed on resume.
     f.frame(0)
-    expect(f.state.pendingEmotions).toHaveLength(0)
     f.state.eligible = true
     f.frame(0.1)
     f.frame(0.2)
     expect(events.filter(event => event.kind === 'impulse')).toEqual([])
-    f.state.pendingEmotions.push(episode)
+    f.adapter.impulse(episode)
     f.frame(0.3)
-    expect(f.state.pendingEmotions).toHaveLength(0)
     f.frame(0.4)
     f.frame(0.5)
     expect(events.filter(event => event.kind === 'impulse')).toHaveLength(1)
@@ -897,7 +893,7 @@ describe('natural motion adapter', () => {
     const f = fixture()
     f.state.eligible = true
     f.frame(0)
-    f.state.pendingEmotions.push({ id: 'happy', emotion: Emotion.Happy, nominal: 1, intensity: 1, band: 'strong' as const, escalation: false, gesture: 'laugh' as const })
+    f.adapter.impulse({ id: 'happy', emotion: Emotion.Happy, nominal: 1, intensity: 1, band: 'strong' as const, escalation: false, gesture: 'laugh' as const })
     const smile = Array.from({ length: 4 * 120 }, (_, index) => {
       f.state.heldEmotion = { emotion: Emotion.Happy, strength: 1 }
       const { commanded } = f.frame(0.01 + index / 120)
@@ -918,7 +914,7 @@ describe('natural motion adapter', () => {
       f.state.eligible = true
       const frames = times.map((time, index) => {
         if (queued && index === 1)
-          f.state.pendingEmotions.push(episode)
+          f.adapter.impulse(episode)
         if (queued && index === 2 && strengthAtNext !== undefined)
           f.state.emotionStrengths = { happy: strengthAtNext }
         return f.frame(time).commanded
@@ -1015,22 +1011,20 @@ describe('natural motion adapter', () => {
     f.adapter.dispose()
   })
 
-  it('(i) drops touch from while Natural is inactive, and performs each queued poke once', () => {
+  it('(i) drops touch from while Natural is inactive, and performs each sent poke once', () => {
     const f = fixture()
     const events: NaturalMotionEvent[] = []
     f.adapter.natural.setObserver(event => events.push(event))
-    f.state.pendingPokes.push({ region: 'head', x: 0.5, y: -0.25, surprise: true })
+    f.adapter.poke('head', { x: 0.5, y: -0.25 }, true)
     f.state.pet = { x: 0.2, y: -0.4 }
     // Touch from while Natural is inactive is dropped, not replayed on resume.
     f.frame(0)
-    expect(f.state.pendingPokes).toHaveLength(0)
     f.frame(1)
     expect(events.filter(event => event.kind === 'touch')).toEqual([])
     f.state.eligible = true
-    f.state.pendingPokes.push({ region: 'body', x: -1, y: 0.5, surprise: false })
+    f.adapter.poke('body', { x: -1, y: 0.5 }, false)
     for (let frame = 1; frame <= 120; frame++)
       f.frame(1 + frame / 60)
-    expect(f.state.pendingPokes).toHaveLength(0)
     const touches = events.filter(event => event.kind === 'touch')
     expect(touches.filter(event => event.touch === 'poke')).toMatchObject([{ region: 'body' }])
     expect(touches.map(event => event.touch)).toContain('pet-start')

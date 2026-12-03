@@ -28,7 +28,6 @@ import type { Live2DModelCanvasRect } from '../../../composables/live2d/head-anc
 import type { Live2DCoreDrawableParents, Live2DModelItemEditor } from '../../../composables/live2d/items/editor'
 import type { Live2DStageItem } from '../../../composables/live2d/items/layer'
 import type { NaturalChatActivity, NaturalChatTarget } from '../../../composables/live2d/natural-chat-input'
-import type { Live2DNaturalMotionAttention } from '../../../composables/live2d/natural-motion-adapter'
 import type { PhysicsRigLike } from '../../../composables/live2d/natural-motion/rig-profile'
 import type { Live2DTouchDebugOverlay, Live2DTouchDebugSource } from '../../../composables/live2d/touch-debug'
 import type { Live2DExpressionControl } from '../../../controls/manifest'
@@ -265,10 +264,6 @@ let naturalCaptureObserver: NaturalMotionObserver | null = null
 /** Detaches the running trace capture without answering it; set only while a capture runs. */
 let stopNaturalCapture: (() => void) | undefined
 const localFocus = new Point()
-/** Emotions for the Natural driver; the adapter drains the queue on its next composition. */
-const pendingNaturalEmotions: NaturalEpisode[] = []
-/** Pokes for the Natural driver; the adapter drains the queue like the emotion queue. */
-const pendingNaturalPokes: Live2DNaturalMotionAttention['pendingPokes'] = []
 /** Hand position relative to the head center while the user pets it, read on every composition. */
 let naturalPetHand: { x: number, y: number } | null = null
 /** Whether the mind's pet runs. The hand reaches Natural only meanwhile. */
@@ -755,8 +750,6 @@ async function performModelLoad() {
     // Remove when pixi-live2d-display exposes the parsed physics rig through a public API.
     const readRigProfile = () => readLive2DRigProfile(coreModel.getModel().parameters, internalModel.physics?._physicsRig, (internalModel.settings as { _cdiData?: unknown })._cdiData)
     lipSyncOwnsMouth = false
-    pendingNaturalEmotions.length = 0
-    pendingNaturalPokes.length = 0
     releaseHeldEmotion()
     /** Measured eye anchor and unscaled head width in model canvas px: the cursor unit, which the chat target shares. */
     const eyeUnit = () => {
@@ -812,14 +805,12 @@ async function performModelLoad() {
           manualBreathActive: manualBreathControl.value.active,
           clipOwnedIds: motionManagerUpdate.getClipOwnedIds(),
           expressionTilt: { parameterOffsets: expressionStore.composer.parameterOffsets, weight: EXPRESSION_TILT_WEIGHT },
-          pendingEmotions: pendingNaturalEmotions,
           heldEmotion: holdPerformer.current(holdClock()),
           emotionStrengths: props.naturalEmotionStrength ?? defaultEmotionStrengths,
           cursor,
           cursorDismissed: !props.cursorAttention || props.performance.attention === 'aside',
           placement,
           chat,
-          pendingPokes: pendingNaturalPokes,
           pet: naturalPetGranted ? naturalPetHand : null,
         }
       },
@@ -1783,12 +1774,11 @@ watch(naturalTouchHeadScale, () => {
   touchRegions = undefined
 })
 
-/** Ends any gesture in progress, drops queued pokes, and withdraws the pet hand, for a model swap or disabled touch. */
+/** Ends any gesture in progress and withdraws the pet hand, for a model swap or disabled touch. */
 function resetTouch(timeMs: number, report = true) {
   const reports = touchGestures.reset(timeMs)
   if (report)
     handleTouchEvents(reports)
-  pendingNaturalPokes.length = 0
   naturalPetHand = null
   naturalPetGranted = false
   touchRegions = undefined
@@ -1883,10 +1873,10 @@ function handleTouchEvents(events: NaturalTouchGesture[]) {
   }
 }
 
-/** Performs the mind's reaction: a poke joins Natural's queue, and a pet grants or withdraws the pet hand. */
+/** Performs the mind's reaction: a poke goes to Natural's inbox, and a pet grants or withdraws the pet hand. */
 function reactToTouch(intent: TouchReactionIntent) {
   if (intent.gesture === 'poke')
-    pendingNaturalPokes.push({ region: intent.region, x: intent.point.x, y: intent.point.y, surprise: intent.surprise })
+    naturalMotion?.poke(intent.region, intent.point, intent.surprise)
   else
     naturalPetGranted = intent.phase === 'start'
 }
@@ -2205,7 +2195,7 @@ defineExpose({
   itemEditor,
   headAnchor,
   /** The stage calls this only under Natural; Universal and MAGIC retain motion-group routing. */
-  setEmotion: (episode: NaturalEpisode) => { pendingNaturalEmotions.push(episode) },
+  setEmotion: (episode: NaturalEpisode) => naturalMotion?.impulse(episode),
   /** Natural only: the orders of the running Natural controller, which the conductor hands it directly. */
   natural: () => naturalMotion?.orders(),
   seedMood,
