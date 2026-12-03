@@ -146,10 +146,10 @@ const FINGERTIP_ROLL = 90 * DEG
  * pose or its sampled angle path penetrates the proxies, the hand moves outward in 0.02 A steps, at most eight. A key
  * that stays unreachable, outside the joint limits or inside the proxies is refused. Measured against the rest trunk.
  * The fit and `reaches` depend only on the traits and the rest, so one instance serves every performer on them
- * (`bodyReach`). The solved and refused keys it keeps also depend on the poses callers pass, so a layer solves through
- * its own `fork`. The keys cannot all be the rest's instead: the hand to chest must fit the shoulders where they stand,
- * or her settled key does not clear from it while she speaks. The fingertip keys, the thinking hand's among them, are
- * the rest's (`fingertip`), and a fork keeps them because their search costs tens of milliseconds.
+ * (`bodyReach`). The keys searched from the rest clavicles (`restKeys`) do too, and every fork shares them. The other
+ * keys start from the clavicles a caller passes, and their refusals with them, so a layer solves through its own
+ * `fork`. The keys cannot all be the rest's instead: the hand to chest must fit the shoulders where they stand, or her
+ * settled key does not clear from it while she speaks.
  */
 export class BodyReach {
   private readonly skeleton: BodySkeleton
@@ -168,24 +168,22 @@ export class BodyReach {
   private readonly unreachable = new Set<`${BodySide}:${BodyArmForm}`>()
   /** The head proxies' top over the head bone and their widest span across it, measured at the first hair tuck. */
   private headSize: { readonly top: number, readonly breadth: number } | null | undefined
-  /** The hair tuck's solved keys (arm joints flex to wrist deviation), which depend only on the rig and its rest trunk. */
-  private readonly tucked = new Map<`${BodySide}:${BodyArmForm}`, Float64Array>()
-  /** The fingertip forms' solved keys, the thinking hand's among them (arm joints flex to wrist deviation), searched once per side. */
-  private readonly solved = new Map<`${BodySide}:${BodyArmForm}`, Float64Array>()
   /**
-   * The two-hand keys (`clasp`, `pair`), which start from the rest clavicles and so depend only on the rig and its
-   * rest trunk. A reach shares them with its forks: the act layer plays the keys the capability probe (`reaches`) has
-   * already searched. A fingertip key starts from the clavicles it is given, so it stays per reach.
+   * The solved keys (arm joints flex to wrist deviation) whose search starts from the rest clavicles, whatever pose the
+   * caller passes: the fingertip forms (the thinking hand and the self-touch forms), the hand on the hip, the two-hand
+   * keys (`clasp`, `pair`, `backHold`) and the hair tuck's pair. They depend only on the rig and its rest trunk, so a
+   * reach shares them with its forks: a key the capability probe (`reaches`) or another performer on the same rig has
+   * searched is not searched again. A fingertip search takes tens of milliseconds.
    */
-  private readonly pairs: Map<`${BodySide}:${BodyArmForm}`, Float64Array>
+  private readonly restKeys: Map<`${BodySide}:${BodyArmForm}`, Float64Array>
   /** Whether both arms reach each arm form (`reaches`). */
   private readonly reached = new Map<BodyArmForm, boolean>()
   /** The fork `reaches` solves on, so no posed solve's refusal answers it. */
   private reachProbe: BodyReach | null = null
   private readonly rest: Float32Array
 
-  constructor(private readonly traits: BodyRigTraits, rest: Float32Array, body?: FittedBody, pairs = new Map<`${BodySide}:${BodyArmForm}`, Float64Array>()) {
-    this.pairs = pairs
+  constructor(private readonly traits: BodyRigTraits, rest: Float32Array, body?: FittedBody, restKeys = new Map<`${BodySide}:${BodyArmForm}`, Float64Array>()) {
+    this.restKeys = restKeys
     rest = rest.slice()
     this.rest = rest
     this.skeleton = new BodySkeleton(traits)
@@ -208,9 +206,9 @@ export class BodyReach {
     return this.collision.body
   }
 
-  /** A reach on the same fitted body with no refused keys yet, for one layer's own solves; it shares the two-hand keys. */
+  /** A reach on the same fitted body with no refused keys yet, for one layer's own solves; it shares the rest keys (`restKeys`). */
   fork(): BodyReach {
-    return new BodyReach(this.traits, this.rest, this.body, this.pairs)
+    return new BodyReach(this.traits, this.rest, this.body, this.restKeys)
   }
 
   /** Whether both arms reach `form` from their rest hang, as `armForm` solves it. */
@@ -270,13 +268,14 @@ export class BodyReach {
    *   none; the clasp solves both hands together (`clasp`), the hair tuck its two keys (`tuck`), and the hand on the hip
    *   its own search (`hip`).
    *
-   * False when no step within 0.2 A of the anchor has such a key. Solved and refused forms are kept per side.
+   * False when no step within 0.2 A of the anchor has such a key. Refused forms are kept per side on this reach, and
+   * the keys searched from the rest clavicles on every fork of it (`restKeys`).
    */
   armForm(side: BodySide, form: BodyArmForm, pose: ArmPose): boolean {
     if (this.unreachable.has(`${side}:${form}`))
       return false
     const spec = ARM_FORMS[form]
-    const known = this.solved.get(`${side}:${form}`) ?? this.pairs.get(`${side}:${form}`)
+    const known = this.restKeys.get(`${side}:${form}`)
     if (known) {
       pose.set(known, 2)
       return true
@@ -286,7 +285,7 @@ export class BodyReach {
       work.set(this.restArms[side].subarray(0, 2))
       if (this.fingertip(side, form, work)) {
         pose.set(work.subarray(2, 9), 2)
-        this.solved.set(`${side}:${form}`, pose.slice(2, 9))
+        this.restKeys.set(`${side}:${form}`, pose.slice(2, 9))
         return true
       }
     }
@@ -424,7 +423,7 @@ export class BodyReach {
         }
         if (solved) {
           for (const s of SIDES)
-            this.pairs.set(`${s}:clasp`, keys[s].slice(2, 9))
+            this.restKeys.set(`${s}:clasp`, keys[s].slice(2, 9))
           pose.set(keys[side].subarray(2, 9), 2)
           return true
         }
@@ -496,7 +495,7 @@ export class BodyReach {
             const wrist = { x: traits.hips.x + out * at - hand / 2 * direction.x, y: y - hand / 2 * direction.y, z: traits.hips.z + forward * at - hand / 2 * direction.z }
             // The palm faces the axis and a little down, onto the top of the pelvis.
             if (this.claspKey(side, wrist, direction, { x: -out, y: -0.3, z: -forward }, work, 'hip', HIP.roll) && (!band || banded())) {
-              this.solved.set(`${side}:hip`, work.slice(2, 9))
+              this.restKeys.set(`${side}:hip`, work.slice(2, 9))
               pose.set(work.subarray(2, 9), 2)
               return true
             }
@@ -565,7 +564,7 @@ export class BodyReach {
           const z = traits.hips.z - surface - back * length
           if (SIDES.every(s => key(s, xs[s], y, z - (s === 'right' ? CLASP.layer * this.lengths.right.forearm : 0)))) {
             for (const s of SIDES)
-              this.pairs.set(`${s}:back-hold`, keys[s].slice(2, 9))
+              this.restKeys.set(`${s}:back-hold`, keys[s].slice(2, 9))
             pose.set(keys[side].subarray(2, 9), 2)
             return true
           }
@@ -633,7 +632,7 @@ export class BodyReach {
         })
         if (solved) {
           for (const s of SIDES)
-            this.pairs.set(`${s}:${form}`, keys[s].slice(2, 9))
+            this.restKeys.set(`${s}:${form}`, keys[s].slice(2, 9))
           pose.set(keys[side].subarray(2, 9), 2)
           return true
         }
@@ -821,11 +820,6 @@ export class BodyReach {
    * clasp's are, so they are the rig's and do not depend on where the shoulders stand when the tuck is first asked for.
    */
   private tuck(side: BodySide, form: BodyArmForm, pose: ArmPose): boolean {
-    const known = this.tucked.get(`${side}:${form}`)
-    if (known) {
-      pose.set(known, 2)
-      return true
-    }
     this.headSize ??= this.measureHead()
     if (!this.headSize)
       return false
@@ -841,8 +835,8 @@ export class BodyReach {
     this.collision.prepare(this.rest)
     if (!pair)
       return false
-    this.tucked.set(`${side}:hair-touch`, pair.touch.slice(2, 9))
-    this.tucked.set(`${side}:hair-sweep`, pair.sweep.slice(2, 9))
+    this.restKeys.set(`${side}:hair-touch`, pair.touch.slice(2, 9))
+    this.restKeys.set(`${side}:hair-sweep`, pair.sweep.slice(2, 9))
     pose.set((form === 'hair-sweep' ? pair.sweep : pair.touch).subarray(2, 9), 2)
     return true
   }

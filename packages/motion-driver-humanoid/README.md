@@ -1297,9 +1297,12 @@ the bodies by the same factors, which it reads from the performer
 reach (`BodyReach`), which `bodyReach` makes once per rig and rest pose: the
 corrector starts from its fitted body (`FittedBody`), and each layer that
 solves arm keys solves them on its own fork of it (`PerformanceContext.reach`,
-`BodyReach.fork`). A fork keeps the fit but starts with no solved keys, because
-a key's search reads the caller's pose. So a rig is fitted once, and its clasp
-and hair-tuck capabilities are searched once.
+`BodyReach.fork`). A fork keeps the fit and starts with no refused keys,
+because some keys' searches read the caller's pose. The keys searched from the
+rest clavicles (the fingertip forms, the hand on the hip, the two-hand keys and
+the hair tuck's pair) are the rig's, and every fork shares them. So a rig is
+fitted once, and each of those keys is searched once, by the capability probe or
+by whichever performer on the rig asks first.
 `new BodyCollision(traits, rest, false)` keeps every proxy as given, for a
 caller that asks where an arm clears a set of volumes, as the
 [body model](#body-model)'s rest solve does.
