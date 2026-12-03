@@ -787,11 +787,14 @@ export function createActLayer(): PerformanceLayer {
           break
         // A keyed act (`actKey`) asks the gesture layer to hold its arm form, so the arm reaches, holds and comes home
         // on cleared paths through the active followers' inverse, timed by Natural's phases (`ActScript.reach`, `home`).
-        // The pose's arm offsets ride the held key (`plan.armOffsets`).
+        // The pose's arm offsets ride the held key (`plan.armOffsets`). Let go early, the arm comes home over its last
+        // phases or the act's own release, whichever is shorter (`leave`), and its offsets fade over the same time, so the
+        // arm neither outlasts the act nor rests with offsets on it.
         const keyed = actKey(kind, sideOf(s), a.record.variant)
         const last = a.record.phases.slice(-(script.home ?? 1)).reduce((sum, seconds) => sum + seconds, 0)
+        const leave = Math.min(last, Math.max(EXIT, OWN_RELEASE[kind] ?? 0))
         if (keyed && !released && walking === 0 && age < D - last)
-          plan.armForm = { side: keyed.side, form: keyed.form, seconds: phasesTime(a.record.phases, script.reach ?? 1), home: last }
+          plan.armForm = { side: keyed.side, form: keyed.form, seconds: phasesTime(a.record.phases, script.reach ?? 1), home: age + BODY_TICK < D - last ? leave : last }
         // The hip and back keys are solved at rest: a weight shift moves the pelvis under the hand by up to 0.09 A, so
         // these postures stand her square until the way home.
         if ((kind === 'hands-on-hips' || kind === 'hands-behind') && age < D - last && free(['lowerBody', 'upperBody']))
@@ -803,10 +806,11 @@ export function createActLayer(): PerformanceLayer {
         // Behind the back both forearms turn out first when let go, as through `BACK_HOLD_VIA`.
         const twist = (i: number) => kind === 'hands-behind' && (i === ARM_START.left + 4 || i === ARM_START.right + 4)
         // The release fades the pose itself, so the arms' feed-forward below sees the course they actually take.
-        const kept = (at: number, i = -1) => a.releaseAt === null || at < a.releaseAt ? 1 : 1 - minJerk(Math.min(1, (at - a.releaseAt) / (a.releaseSeconds * (twist(i) ? 0.5 : 1))))
-        const tension = Math.max(0, Math.min(1, context.tension))
         // A keyed act's arms below the clavicles go to the arm form's holder, whose override would replace them here.
-        const out = (i: number) => keyed && SIDES.some(side => i - ARM_START[side] >= 2 && i - ARM_START[side] < 26) ? armOffsets : channels
+        const held = (i: number) => keyed !== null && SIDES.some(side => i - ARM_START[side] >= 2 && i - ARM_START[side] < 26)
+        const kept = (at: number, i = -1) => a.releaseAt === null || at < a.releaseAt ? 1 : 1 - minJerk(Math.min(1, (at - a.releaseAt) / ((held(i) ? leave : a.releaseSeconds) * (twist(i) ? 0.5 : 1))))
+        const tension = Math.max(0, Math.min(1, context.tension))
+        const out = (i: number) => held(i) ? armOffsets : channels
         for (let i = 0; i < BODY_CHANNELS.length; i++)
           out(i)[i] += (1 - walking) * kept(time, i) * now[i] * DEG
         for (const side of SIDES) {

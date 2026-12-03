@@ -92,7 +92,9 @@ deterministic motion algorithms for reusable character motion drivers.
   at the end of the lip tap's rise on the QA rigs. The motion, a wave of the
   wrist or of the finger curls (`curl`), rides the held key as offsets
   (`plan.armOffsets`), because the gesture layer's override replaces the act
-  layer's arm channels. A rig without the act (`selfTouch`: no finger
+  layer's arm channels. Let go early, the arm comes home over its last phases
+  or the act's own release, whichever is shorter, and its offsets fade over
+  the same time, so the arm frees no later than the act does. A rig without the act (`selfTouch`: no finger
   bones, every finger bone for the lip tap, the drum and the nape scratch, or the key out of
   reach) plays nothing, and the face acts fade over 1 s when let go, the acts
   behind the head over 1.2 s. Those go home over their last two phases through
