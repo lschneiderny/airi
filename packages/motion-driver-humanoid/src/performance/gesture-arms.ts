@@ -1,14 +1,13 @@
 import type { ArmKey } from './arm-key'
 import type { BodySide } from './channels'
 import type { BodyArmForm, BodyGestureHand } from './contracts'
-import type { SpeechGestureForm } from './gesture-forms'
 import type { ArmPose, BodyReach } from './reach'
 import type { PerformanceContext } from './stack'
 
 import { minJerk } from '../dynamics'
 import { armResponse } from './arms'
 import { ARM_START, BODY_CHANNELS, BODY_TICK, SIDES } from './channels'
-import { ARM_FORMS, gestureTempo, isArmForm, writeArmFormHand } from './gesture-forms'
+import { ARM_FORMS, gestureTempo, writeArmFormHand } from './gesture-forms'
 import { handOrder, ORDER_PEAK_SLOPE, orderedCurve, orderedShare, orderedSlope } from './hand-shapes'
 
 /** Arm timing both performances share, in seconds. */
@@ -63,7 +62,26 @@ export function followerInverse(j: number, tension: number, used = 1): readonly 
   return [2 * Math.max(0.3, Math.min(1, zeta)) / omega, 1 / omega ** 2]
 }
 
-type TrackState = 'rest' | 'preparation' | 'lean' | 'ready' | 'stroke' | 'hold' | 'recovery' | 'retraction' | 'form'
+/**
+ * Seconds over which a prepared arm's wrist-placing joints move from their cascade links to the fed target. The elbow's
+ * link still lags a preparation's end by 1.3 to 1.9 degrees and by 0.24 to 0.35 degrees 50 ms later (30 to 90 degrees
+ * over 0.35 to 0.5 s at tension 0); a 0.1 s ease takes up that remainder without a step.
+ */
+const FED_RAMP = 0.1
+
+/**
+ * Where an arm is in its performance. A speech unit's arm prepares to its ready key (or only leans toward it, then
+ * waits in `lean`), waits at it in `ready` while it sinks toward its hang, strokes, holds, recovers to its ready key and
+ * retracts home; a held arm form's arm holds its key in `form` from the moment it sets out.
+ */
+export type ArmPhase = 'rest' | 'preparation' | 'lean' | 'ready' | 'stroke' | 'hold' | 'recovery' | 'retraction' | 'form'
+
+/**
+ * A retraction's way: back to the ready key first (`via-ready`: from a stroke, hold or recovery, whose paths were cleared
+ * only through it), home (cleared against the body every tick, the weight ramping out once there), or out at once
+ * because a clip claimed the arm (`claimed`).
+ */
+type RetractionLeg = 'via-ready' | 'home' | 'claimed'
 
 interface Segment {
   readonly from: ArmPose
@@ -99,64 +117,153 @@ const decayCurve = (u: number) => -36 * u + 96 * u ** 2 - 60 * u ** 3
 const carrySlope = (u: number) => u - 4.5 * u ** 2 + 6 * u ** 3 - 2.5 * u ** 4
 const carryCurve = (u: number) => 1 - 9 * u + 18 * u ** 2 - 10 * u ** 3
 
-/** One arm's performance: its targets, its weight request and its motion segment. */
+/**
+ * One arm's performance: its phases, its targets, its weight request and its motion segment. Each phase starts through
+ * a verb here, which sets everything that phase depends on; the performance that holds the arm decides when, and reads
+ * the phase back through the queries. Time-driven ends that need no decision (an arrival, the sink, the hit, a
+ * retraction's end) are the arm's own.
+ */
 export class ArmTrack {
+  /** The layer's override targets, written every tick (`advance`). */
   readonly channels = new Float64Array(BODY_CHANNELS.length)
+  /** The layer's additive output, which the speech unit writes (each stroke's torso pulse and head beat). */
   readonly additive = new Float64Array(BODY_CHANNELS.length)
   readonly mask = new Float64Array(BODY_CHANNELS.length)
-  /** The target the followers receive: the planned motion, fed forward during a stroke. */
-  readonly pose = pose()
-  /** The planned motion and its previous tick; a new segment continues the plan's velocity, never the inverse's. */
-  readonly planned = pose()
-  readonly plannedPrevious = pose()
+  /** Where the arm rested before the performance (`takeHome`); read only. */
   readonly home = pose()
+  /** The ready key a speech unit placed (`place`); read only. */
   readonly ready = pose()
-  /** The key `ready` was solved from: the phrase's place, its float and its set hand turn. */
-  readyKey: ArmKey | null = null
-  /** The direction of the next elbow float, up (1) or down (-1); it alternates. */
-  floatSign = 1
-  /** The `BEAT_PATHS` entry the arm's last beat took; -1 before its first, which takes the form's own path. */
-  beatPath = -1
-  /** Seconds of speech the arm has waited at its ready key with no stroke leaving; too long, and it lets go (`RISE`). */
-  waited = 0
-  /** Whether the arm has risen from rest and not stroked since: a two-hand phrase's beat takes it along (`perform`). */
-  silent = false
-  /** Whether the arm's preparation goes only to its lean (`LEAN`), where it waits in state `lean`. */
-  leaning = false
-  readonly key = pose()
-  /** Where the hair tuck's reach passes between the rest arm and its key (`BodyReach.tuckVia`). */
-  readonly tuckVia = pose()
-  readonly segment: Segment = { from: pose(), velocity: pose(), acceleration: pose(), carried: false, to: pose(), start: 0, durations: pose().fill(1), order: pose() }
-  state: TrackState = 'rest'
-  weight = 0
-  exitSeconds: number = ARM_TIMING.exit
-  /** When the weight request drops: as a retraction ends. */
-  dropAt = Infinity
-  phaseEnd = Infinity
-  holdEnd = Infinity
-  /** The current stroke's post-stroke hold length, seconds, and its drift key, 1.5 % A past the stroke key. */
-  holdSeconds = 0
-  readonly drift = pose()
   /**
-   * The stroke being watched on the arm's actual output: its wrist speed peak and last sample, so the report marks the
-   * apex the motion shows (plan 2.1: timing comes from kinematics). `after` is 0.75 of the stroke's planned time: a
-   * minimum-jerk stroke's speed first falls to half its peak at 0.77, so its landing cannot come earlier, while a stroke
-   * that starts with the arm still moving (a recovery's second submovement under way) dips before it.
+   * Where a stroke's post-stroke hold drifts to, 1.5 % A past the stroke key. The stroke solve writes it in place before
+   * `stroke`, which holds it at the hit.
    */
-  watch: { form: SpeechGestureForm, hand: BodyGestureHand, peak: number, speed: number, wrist: readonly [number, number, number] | null, until: number, after: number } | null = null
-  form: SpeechGestureForm | BodyArmForm | null = null
-  prepSeconds = 0.5
-  pending: { at: number, form: SpeechGestureForm, size: number, hold: number, corrected: boolean } | null = null
-  warm = false
+  readonly drift = pose()
+  /** The target the followers receive: the planned motion, fed forward during a stroke. */
+  private readonly pose = pose()
+  /** The planned motion and its previous tick; a new segment continues the plan's velocity, never the inverse's. */
+  private readonly plannedNow = pose()
+  private readonly plannedPrevious = pose()
+  private readonly segment: Segment = { from: pose(), velocity: pose(), acceleration: pose(), carried: false, to: pose(), start: 0, durations: pose().fill(1), order: pose() }
+  private current: ArmPhase = 'rest'
+  /** When the current phase ends (`phaseEnd`). */
+  private ends = Infinity
+  private leg: RetractionLeg = 'home'
+  /** A ready hand has begun to sink toward its hang (`arrive`); read only in `ready`. */
+  private sunk = false
+  /** A held form's arm has gone on from the form's key to its settled key (`settleTo`); read only in `form`. */
+  private settledForm = false
+  private leans = false
+  private unstroked = false
+  private requested = 0
+  private exit: number = ARM_TIMING.exit
+  /** When the weight request drops: as a retraction ends. */
+  private dropAt = Infinity
+  private preparation = 0.5
+  private holdSeconds = 0
+  /** Whether the recovery after this arm's stroke is corrected: drawn with the stroke, a second hand's taken from the first. */
+  private recoveryCorrected = false
+  private readyKeyValue: ArmKey | null = null
+  private fedShare = 0
+  /** When the preparation ended (the ready key reached, or a stroke cut it), seconds. */
+  private preparedAt = Infinity
+  private warm = false
+  /** A corrected transition's second submovement: its target, when it starts (Infinity while none waits) and its end. */
+  private readonly correctTo = pose()
+  private correctAt = Infinity
+  private correctEnd = Infinity
+  /** Whether the current segment goes to a via pose (`through`), which `aim` leaves in place, not a corrected primary. */
+  private toVia = false
+  private readonly leanTo = pose()
+  private readonly primaryTo = pose()
+  private readonly onsetPose = pose()
+  private readonly releaseFrom = pose()
+  private readonly releaseVelocity = pose()
+  private readonly releaseAcceleration = pose()
 
-  constructor(readonly side: BodySide) {
+  /** `tension`: the arm followers' tension this tick (`PerformanceContext.tension`), which every segment's feedforward inverts. */
+  constructor(readonly side: BodySide, private readonly tension: () => number) {
     // Clavicles stay out: breath and the shoulder keep moving under a gesture.
     for (let j = 2; j < 26; j++)
       this.mask[ARM_START[side] + j] = 1
   }
 
+  get phase(): ArmPhase {
+    return this.current
+  }
+
   get active(): boolean {
-    return this.state !== 'rest'
+    return this.current !== 'rest'
+  }
+
+  /**
+   * When the current phase ends, seconds: a preparation's or recovery's arrival (a ready hand keeps it while it waits
+   * and sinks, so it aims the body's phrase hold), a stroke's hit, a hold's end, a retraction's end. Infinity in `form`.
+   */
+  get phaseEnd(): number {
+    return this.ends
+  }
+
+  /** The arm's last preparation time, seconds: a preparation's whole way, a held form's reach; a retraction scales it. */
+  get prepSeconds(): number {
+    return this.preparation
+  }
+
+  /** The planned motion this tick; read only. */
+  get planned(): ArmPose {
+    return this.plannedNow
+  }
+
+  /** The key `ready` was solved from: the phrase's place, its float and its set hand turn. */
+  get readyKey(): ArmKey | null {
+    return this.readyKeyValue
+  }
+
+  /** Whether the arm has risen from rest and not stroked since: a two-hand phrase's beat takes it along. */
+  get silent(): boolean {
+    return this.unstroked
+  }
+
+  /** Whether the arm's preparation goes only to its lean, where it waits in `lean`, or waits there (`lean`). */
+  get leaning(): boolean {
+    return this.leans
+  }
+
+  /** A hand at its ready key sinking toward its hang (`arrive`): a stroke leaves from where it is. */
+  get sinking(): boolean {
+    return this.current === 'ready' && this.sunk
+  }
+
+  /**
+   * An arm on its way home whose home is cleared against the body every tick (`homeTo`): a ready hand sinking, or a
+   * retraction's home leg, which comes to rest there before its weight ramps out.
+   */
+  get homing(): boolean {
+    return this.sinking || (this.current === 'retraction' && this.leg === 'home')
+  }
+
+  /** A held form's arm that has gone on from the form's key to its settled key (`settleTo`). */
+  get settled(): boolean {
+    return this.current === 'form' && this.settledForm
+  }
+
+  /** The weight the layer requests: 1 from the performance's start until its retraction drops it. */
+  get weight(): number {
+    return this.requested
+  }
+
+  /** The layer weight's exit ramp, seconds: `ARM_TIMING.exit`, or `ARM_TIMING.cancel` when a clip claimed the arm. */
+  get exitSeconds(): number {
+    return this.exit
+  }
+
+  /**
+   * The share of the wrist-placing joints fed past their cascade links (`LayerOutput.fed`): 0 through the preparation,
+   * which keeps the links' proximal-to-distal order as before, then rising over `FED_RAMP` once the arm is prepared,
+   * while the links' lag on the preparation's end has settled to a fraction of a degree; back to 0 at the retraction.
+   * An emotion arm form keeps the links.
+   */
+  get fed(): number {
+    return this.fedShare
   }
 
   /**
@@ -167,48 +274,284 @@ export class ArmTrack {
     return this.correctAt === Infinity && now - BODY_TICK >= this.segment.start + Math.max(...this.segment.durations) - 1e-9
   }
 
+  /** Takes the arm's pose of the previous tick (`previous`, the body's channels) as its home. */
+  takeHome(previous: ArrayLike<number>): void {
+    const start = ARM_START[this.side]
+    for (let j = 0; j < 26; j++)
+      this.home[j] = previous[start + j]
+  }
+
+  /** Sets the ready key a speech unit prepares to, recovers to and strokes from, and the key it was solved from. */
+  place(ready: ArmPose, key: ArmKey): void {
+    this.ready.set(ready)
+    this.readyKeyValue = key
+  }
+
+  /** Starts a speech unit's preparation from rest to the ready key, over `seconds` or as long as its followers need. */
+  prepare(now: number, seconds: number, corrected: boolean): void {
+    this.begin(now)
+    this.preparation = this.transit(this.ready, now, seconds, corrected)
+    this.current = 'preparation'
+    this.ends = now + this.preparation
+  }
+
   /**
-   * The share of the wrist-placing joints fed past their cascade links (`LayerOutput.fed`): 0 through the preparation,
-   * which keeps the links' proximal-to-distal order as before, then rising over `FED_RAMP` once the arm is prepared,
-   * while the links' lag on the preparation's end has settled to a fraction of a degree; back to 0 at the retraction.
-   * An emotion arm form keeps the links.
+   * Starts a preparation from rest that goes only `share` of the way to the ready key, over `seconds`, the time the
+   * whole preparation takes; the arm waits there in `lean` until it rises. `prepSeconds` is the whole way's.
    */
-  fed = 0
-  /** When the preparation ended (the ready key reached, or a stroke cut it), seconds. */
-  preparedAt = Infinity
-  /** A retraction still on its way back to the ready key, from where it goes home on the preparation's cleared path. */
-  viaReady = false
+  lean(now: number, share: number, seconds: number): void {
+    this.begin(now)
+    for (let j = 0; j < 26; j++)
+      this.leanTo[j] = this.home[j] + share * (this.ready[j] - this.home[j])
+    this.ends = now + this.move(this.leanTo, now, seconds)
+    this.preparation = seconds
+    this.current = 'preparation'
+    this.leans = true
+  }
+
   /**
-   * An arm on its way home: a ready arm sinking toward it (`SINK`), or a retracting one, which comes to rest there before
-   * its weight ramps out (`retractTrack`). Home is cleared against the body every tick on the way. An arm holding a form
-   * sets it once it has gone on from the form's key to the settled key its request asks for (`step`).
+   * Takes a leaning arm the rest of the way to its ready key at its whole preparation's pace, in the share of that
+   * preparation's time the lean (`share`) left. Its `prepSeconds` stay the whole way's, which its retraction scales.
    */
-  settle = false
-  /** The settled key of the form this arm holds (`BodyReach.settledKey`): null where it has none, undefined until asked. */
-  settledKey: ArmPose | null | undefined = undefined
-  /** A corrected transition's second submovement: its target, when it starts (Infinity while none waits) and its end. */
-  readonly correctTo = pose()
-  correctAt = Infinity
-  correctEnd = Infinity
-  /** Whether the current segment goes to a via pose (`through`), which `aim` leaves in place, not a corrected primary. */
-  private toVia = false
-  /** Whether the recovery after this arm's stroke is corrected: drawn with the stroke, a second hand's taken from the first. */
-  recoveryCorrected = false
-  private readonly primaryTo = pose()
-  private readonly onsetPose = pose()
-  private readonly releaseFrom = pose()
-  private readonly releaseVelocity = pose()
-  private readonly releaseAcceleration = pose()
+  rise(now: number, share: number, corrected: boolean): void {
+    this.leans = false
+    this.ends = now + this.transit(this.ready, now, (1 - share) * this.preparation, corrected)
+    this.current = 'preparation'
+  }
+
+  /**
+   * Takes a hand that goes on into a new phrase from where it is to its ready key: where its new place solved
+   * (`placed`), a corrected preparation whenever the followers take it, otherwise a plain recovery to the ready key it
+   * kept.
+   */
+  goOn(now: number, seconds: number, placed: boolean): void {
+    this.sunk = false
+    this.preparation = this.transit(this.ready, now, seconds, placed)
+    this.current = placed ? 'preparation' : 'recovery'
+    this.ends = now + this.preparation
+  }
+
+  /**
+   * Starts a stroke to `key` over `seconds`, or as long as its followers need; at its hit the arm holds on to `drift`
+   * over `holdSeconds` (`hit`), and its recovery is corrected by `recoveryCorrected`.
+   */
+  stroke(key: ArmPose, now: number, seconds: number, holdSeconds: number, recoveryCorrected: boolean): void {
+    this.unstroked = false
+    this.sunk = false
+    // 4a: the hit lands at the stroke's duration. Feedforward removes the followers' lag and the fed joints take no
+    // cascade link, so the wrist lands as the profile ends. A stroke the followers cannot take that fast lasts longer
+    // (`move`).
+    this.ends = now + this.move(key, now, seconds)
+    this.current = 'stroke'
+    this.holdSeconds = holdSeconds
+    this.recoveryCorrected = recoveryCorrected
+  }
+
+  /**
+   * The hit (4a): once a stroke's planned profile has ended, the post-stroke hold drifts on from there. Returns whether
+   * the arm hit on this tick.
+   */
+  hit(now: number): boolean {
+    if (this.current !== 'stroke' || now < this.ends)
+      return false
+    this.current = 'hold'
+    this.ends = now + this.move(this.drift, now, this.holdSeconds)
+    return true
+  }
+
+  /** Starts a held arm's recovery to its ready key, over `seconds`, corrected as its stroke drew. */
+  recover(now: number, seconds: number): void {
+    this.current = 'recovery'
+    this.ends = now + this.transit(this.ready, now, seconds, this.recoveryCorrected)
+  }
+
+  /**
+   * A preparation or recovery whose time is up arrives at its ready key, or at its lean. A ready hand sinks toward its
+   * hang over `sinkSeconds`, its hand within `handSeconds`, once every channel has arrived: the long sink would carry a
+   * forearm, wrist or finger turn still on its way on for a second. Its phase end stays at the arrival.
+   */
+  arrive(now: number, sinkSeconds: number, handSeconds: number): void {
+    if ((this.current === 'recovery' || this.current === 'preparation') && now >= this.ends)
+      this.current = this.leans ? 'lean' : 'ready'
+    if (this.current === 'ready' && !this.sunk && this.arrived(now)) {
+      this.move(this.home, now, sinkSeconds)
+      this.handWithin(handSeconds)
+      this.sunk = true
+    }
+  }
+
+  /**
+   * Returns a speech unit's arm to where it was before the unit, 1.3 x its preparation. Only the paths through the
+   * ready key were cleared: an arm in a stroke or hold first goes back to the ready key along its stroke, over
+   * `recoverySeconds`, an arm in its recovery finishes it, and either goes home from there once it is back
+   * (`backAtReady`, then `retract` again). A sinking hand that has waited out its wait (`waitedOut`) goes on home in the
+   * time its sink, the current segment, had left. Each leg draws `correct` once it starts a transition, so a speech
+   * unit's way home may carry a corrective submovement (`transit`).
+   *
+   * The arm comes to rest at home before its weight ramps out (`homing`, `GestureArms.finish`). The ramp hands the arm
+   * to the hang, whose target the corrector holds out of the body on rigs whose arms rest against it; ramping while the
+   * arm still travelled carried it into that margin moving, and the corrector stopped it in one tick (a velocity step).
+   */
+  retract(now: number, recoverySeconds: number, waitedOut: boolean, correct: () => boolean): void {
+    this.leans = false
+    if (this.current === 'stroke' || this.current === 'hold' || this.current === 'recovery') {
+      // A recovery is already the way back to the ready key: it goes on. Restarted as a new segment of full recovery
+      // time, the plan's velocity carried the arm past the key, off the path the key was cleared on.
+      if (this.current !== 'recovery')
+        this.ends = now + this.transit(this.ready, now, recoverySeconds, correct())
+      this.current = 'retraction'
+      this.leg = 'via-ready'
+      this.dropAt = Infinity
+      this.exit = ARM_TIMING.exit
+      return
+    }
+    const falling = this.sinking && waitedOut
+    const seconds = Math.max(ARM_TIMING.exit + BODY_TICK, falling ? this.segment.start + this.segment.durations[2] - now : ARM_TIMING.retractionScale * this.preparation)
+    this.homeward(now, this.transit(this.home, now, seconds, correct()))
+  }
+
+  /** Whether a retraction's way back to the ready key has ended: the arm goes on home from there (`retract`). */
+  backAtReady(now: number): boolean {
+    return this.current === 'retraction' && this.leg === 'via-ready' && now >= this.ends
+  }
+
+  /** A clip claims the arm: its part ends at once, the weight gone within `ARM_TIMING.cancel`. */
+  cancel(now: number): void {
+    this.exit = ARM_TIMING.cancel
+    this.requested = 0
+    this.dropAt = now
+    this.ends = now + ARM_TIMING.cancel
+    this.current = 'retraction'
+    this.leg = 'claimed'
+    this.leans = false
+    this.correctAt = Infinity
+  }
+
+  /**
+   * Starts a held form's reach from rest to `key` over `seconds`, through `via` when one is given (`through`); the arm
+   * holds the form from here.
+   */
+  reachForm(key: ArmPose, via: ArmPose | null, now: number, seconds: number): void {
+    this.begin(now)
+    this.preparation = via ? this.through(via, key, now, seconds, false) : this.move(key, now, seconds)
+    this.current = 'form'
+    this.ends = Infinity
+  }
+
+  /** Moves a held form's arm on to the next form's `key` over `seconds`, from wherever its plan is (`release`). */
+  followOn(key: ArmPose, now: number, seconds: number): void {
+    this.release(key, now, seconds)
+  }
+
+  /** Holds the form's own `key`: the arm goes back to it from a settled key, or keeps aiming it. */
+  holdKey(key: ArmPose): void {
+    this.settledForm = false
+    this.aim(key)
+  }
+
+  /** Goes on to a settled `key` in a new segment, so no step starts, and from then on keeps aiming the settled key it is given. */
+  settleTo(key: ArmPose, now: number): void {
+    if (this.settledForm)
+      this.aim(key)
+    else
+      this.move(key, now, 0)
+    this.settledForm = true
+  }
+
+  /**
+   * Brings a held form's arm home, 1.3 x its reach, from wherever its plan is (`release`), so a form let go while it
+   * still reaches goes on without a step; through `via` when one is given, so the hair tuck goes back the way it came.
+   * Its way draws no correction, and the arm comes to rest at home before its weight ramps out (`homing`).
+   */
+  retractForm(now: number, via: ArmPose | null): void {
+    const seconds = Math.max(ARM_TIMING.exit + BODY_TICK, ARM_TIMING.retractionScale * this.preparation)
+    this.homeward(now, via ? this.through(via, this.home, now, seconds, true) : this.release(this.home, now, seconds))
+  }
+
+  /** Moves the way home's end to `home`, home cleared against the body as it is posed now; only while `homing`. */
+  homeTo(home: ArmPose): void {
+    this.aim(home)
+  }
+
+  /** A retraction's weight drops at its drop time, and the arm rests at the retraction's end. */
+  endRetraction(now: number): void {
+    if (this.current === 'retraction' && now >= this.dropAt)
+      this.requested = 0
+    if (this.current === 'retraction' && now >= this.ends) {
+      this.current = 'rest'
+      this.exit = ARM_TIMING.exit
+    }
+  }
+
+  /** The tick's motion: the fed share for the phase, the plan and its feedforward while the arm performs, and the write. */
+  advance(now: number): void {
+    const prepared = this.current === 'stroke' || this.current === 'hold' || this.current === 'recovery' || this.current === 'ready'
+    if (!prepared)
+      this.preparedAt = Infinity
+    else if (this.preparedAt === Infinity)
+      this.preparedAt = now
+    this.fedShare = prepared ? minJerk(Math.min(1, (now - this.preparedAt) / FED_RAMP)) : 0
+    if (this.active || this.requested > 0)
+      this.follow(now)
+    this.write()
+  }
+
+  reset(): void {
+    this.current = 'rest'
+    this.requested = 0
+    this.exit = ARM_TIMING.exit
+    this.dropAt = this.ends = Infinity
+    this.preparedAt = Infinity
+    this.fedShare = 0
+    this.leg = 'home'
+    this.sunk = false
+    this.settledForm = false
+    this.correctAt = Infinity
+    this.recoveryCorrected = false
+    this.warm = false
+    this.readyKeyValue = null
+    this.unstroked = false
+    this.leans = false
+  }
+
+  /** Starts the performance from home: the target there, the weight requested, the motion not yet warm. */
+  private begin(now: number): void {
+    this.pose.set(this.home)
+    this.plannedNow.set(this.home)
+    this.plannedPrevious.set(this.home)
+    this.warm = false
+    this.sunk = false
+    this.settledForm = false
+    this.segment.start = now
+    this.requested = 1
+    this.exit = ARM_TIMING.exit
+    this.dropAt = Infinity
+    this.unstroked = true
+    this.leans = false
+    // A hand joining at a phrase change may have written its last tick already; its target starts from home this tick.
+    this.write()
+  }
+
+  /** The way home's last stretch, started by a motion of `duration` seconds: the weight drops as it ends. */
+  private homeward(now: number, duration: number): void {
+    this.leans = false
+    this.leg = 'home'
+    this.exit = ARM_TIMING.exit
+    this.current = 'retraction'
+    this.ends = now + duration
+    this.dropAt = this.ends
+  }
 
   /**
    * Starts a motion to `to` from the current target, continuing the plan's velocity (quintic decay of `v0`), and
    * returns its duration: `duration`, or longer when the followers could not take its fed-forward channels in that
    * time. The target stays continuous: the inverse term is zero at both ends of every segment.
    */
-  move(to: ArmPose, now: number, duration: number, tension: number): number {
+  private move(to: ArmPose, now: number, duration: number): number {
+    const tension = this.tension()
     const s = this.segment
     for (let j = 0; j < 26; j++)
-      s.velocity[j] = this.warm ? (this.planned[j] - this.plannedPrevious[j]) / BODY_TICK : 0
+      s.velocity[j] = this.warm ? (this.plannedNow[j] - this.plannedPrevious[j]) / BODY_TICK : 0
     const fed = Math.max(BODY_TICK, duration, this.fedForwardFloor(to, tension, this.pose, s.velocity))
     this.correctAt = Infinity
     this.toVia = false
@@ -227,7 +570,8 @@ export class ArmTrack {
    * goes on without a step. `move` from a reach under way restarted the followers' target without the reach's lead and
    * curvature terms, and the arm sprang off the face (a yawn let go 1.1 s in: 1.35 deg per tick within a tick).
    */
-  release(to: ArmPose, now: number, duration: number, tension: number): number {
+  private release(to: ArmPose, now: number, duration: number): number {
+    const tension = this.tension()
     let carried = false
     for (let j = 0; j < 26; j++) {
       this.planAt(j, now)
@@ -265,7 +609,7 @@ export class ArmTrack {
    * Brings the current segment's hand channels in within `seconds` of its start, or as soon as their followers take
    * them (`schedule`); the arm keeps its own time.
    */
-  handWithin(seconds: number): void {
+  private handWithin(seconds: number): void {
     const s = this.segment
     for (let j = 9; j < 26; j++)
       s.durations[j] = Math.max(Math.min(s.durations[j], seconds), MIN_JERK_PEAK_SLOPE * ORDER_PEAK_SLOPE * Math.abs(s.to[j] - s.from[j]) / FOLLOWER_INPUT_SLOPE)
@@ -299,7 +643,8 @@ export class ArmTrack {
    * transition (`CORRECTION`) when both submovements stay within the follower input slope in their share of that time;
    * otherwise it is plain.
    */
-  transit(to: ArmPose, now: number, duration: number, tension: number, corrected: boolean): number {
+  private transit(to: ArmPose, now: number, duration: number, corrected: boolean): number {
+    const tension = this.tension()
     if (corrected) {
       const total = Math.max(BODY_TICK, duration, this.fedForwardFloor(to, tension))
       const reach = CORRECTION.landing * minJerk(CORRECTION.onset / CORRECTION.primary)
@@ -309,14 +654,14 @@ export class ArmTrack {
       }
       if (this.fedForwardFloor(this.primaryTo, tension) <= CORRECTION.primary * total
         && this.fedForwardFloor(to, tension, this.onsetPose) <= (1 - CORRECTION.onset) * total) {
-        this.move(this.primaryTo, now, CORRECTION.primary * total, tension)
+        this.move(this.primaryTo, now, CORRECTION.primary * total)
         this.correctTo.set(to)
         this.correctAt = now + CORRECTION.onset * total
         this.correctEnd = now + total
         return total
       }
     }
-    return this.move(to, now, duration, tension)
+    return this.move(to, now, duration)
   }
 
   /**
@@ -324,17 +669,18 @@ export class ArmTrack {
    * segment would ask a follower for more than its input slope in its share of that time. `release` starts the first
    * segment from where the plan is, with its velocity and acceleration, as a let-go arm form's way home does.
    */
-  through(via: ArmPose, to: ArmPose, now: number, duration: number, tension: number, release: boolean): number {
+  private through(via: ArmPose, to: ArmPose, now: number, duration: number, release: boolean): number {
+    const tension = this.tension()
     const total = Math.max(BODY_TICK, duration)
     const reach = minJerk(THROUGH.onset / THROUGH.primary)
     for (let j = 0; j < 26; j++)
       this.onsetPose[j] = this.pose[j] + reach * (via[j] - this.pose[j])
     if (this.fedForwardFloor(via, tension) > THROUGH.primary * total || this.fedForwardFloor(to, tension, this.onsetPose) > (1 - THROUGH.onset) * total)
-      return release ? this.release(to, now, duration, tension) : this.move(to, now, duration, tension)
+      return release ? this.release(to, now, duration) : this.move(to, now, duration)
     if (release)
-      this.release(via, now, THROUGH.primary * total, tension)
+      this.release(via, now, THROUGH.primary * total)
     else
-      this.move(via, now, THROUGH.primary * total, tension)
+      this.move(via, now, THROUGH.primary * total)
     this.toVia = true
     this.correctTo.set(to)
     this.correctAt = now + THROUGH.onset * total
@@ -346,7 +692,7 @@ export class ArmTrack {
    * Moves the current transition's end to `to`; a corrected transition's primary keeps aiming its share of the way, and
    * a segment to a via pose keeps its via.
    */
-  aim(to: ArmPose): void {
+  private aim(to: ArmPose): void {
     if (this.correctAt === Infinity) {
       this.segment.to.set(to)
       return
@@ -358,18 +704,20 @@ export class ArmTrack {
       this.segment.to[j] = this.segment.from[j] + CORRECTION.landing * (to[j] - this.segment.from[j])
   }
 
-  advance(now: number, tension: number): void {
+  /** Advances the plan to `now` and its fed-forward target (`pose`). */
+  private follow(now: number): void {
+    const tension = this.tension()
     // A reach through a via goes on from the plan's velocity and acceleration with its followers' target unbroken
     // (`release`); a corrective submovement, as measured, continues the velocity alone.
     if (now >= this.correctAt && this.toVia)
-      this.release(this.correctTo, now, this.correctEnd - now, tension)
+      this.release(this.correctTo, now, this.correctEnd - now)
     else if (now >= this.correctAt)
-      this.move(this.correctTo, now, this.correctEnd - now, tension)
-    this.plannedPrevious.set(this.planned)
+      this.move(this.correctTo, now, this.correctEnd - now)
+    this.plannedPrevious.set(this.plannedNow)
     const s = this.segment
     for (let j = 0; j < 26; j++) {
       const y = this.profile(j, now)
-      this.planned[j] = y
+      this.plannedNow[j] = y
       this.pose[j] = y
       const duration = s.durations[j]
       const u = Math.max(0, Math.min(1, (now - s.start) / duration))
@@ -430,7 +778,7 @@ export class ArmTrack {
   }
 
   /** The planned position of channel `j` at `time` on the current segment. */
-  profile(j: number, time: number): number {
+  private profile(j: number, time: number): number {
     const s = this.segment
     const duration = s.durations[j]
     const u = Math.max(0, Math.min(1, (time - s.start) / duration))
@@ -442,33 +790,18 @@ export class ArmTrack {
     return s.carried ? planned + s.acceleration[j] * duration ** 2 * (u ** 2 / 2 - 1.5 * u ** 3 + 1.5 * u ** 4 - u ** 5 / 2) : planned
   }
 
-  write(): void {
+  private write(): void {
     const start = ARM_START[this.side]
     for (let j = 0; j < 26; j++)
       this.channels[start + j] = this.pose[j]
   }
+}
 
-  reset(): void {
-    this.state = 'rest'
-    this.weight = 0
-    this.exitSeconds = ARM_TIMING.exit
-    this.dropAt = this.phaseEnd = this.holdEnd = Infinity
-    this.form = null
-    this.pending = null
-    this.preparedAt = Infinity
-    this.fed = 0
-    this.viaReady = false
-    this.settle = false
-    this.correctAt = Infinity
-    this.recoveryCorrected = false
-    this.warm = false
-    this.readyKey = null
-    this.floatSign = 1
-    this.beatPath = -1
-    this.waited = 0
-    this.silent = false
-    this.leaning = false
-  }
+/** The form an arm holds: the form, its key, and its settled key (`BodyReach.settledKey`), null where it has none and undefined until asked. */
+interface FormHold {
+  form: BodyArmForm | null
+  readonly key: ArmPose
+  settledKey: ArmPose | null | undefined
 }
 
 /**
@@ -480,24 +813,34 @@ export class ArmTrack {
  * A held form is whole here. A layer only requests it through the merged plan (`plan.armForm`); this module solves its
  * keys on the gesture layers' fork of the reach, takes the arm there (the hair tuck through its via), settles it by the
  * request's share, goes on to a form that follows it (`after`), lets one hand of a two-hand form go first, and brings
- * the arm home. A speech unit drives the tracks it holds itself and lowers them with its own retraction; the way home's
- * last stretch, the weight's exit and each tick's motion are this module's for both (`finish`).
+ * the arm home. A speech unit moves the tracks it holds through their phases itself and lowers them with its own
+ * retraction; the way home's clearance against the body, the weight's exit and each tick's motion are this module's
+ * for both (`finish`).
  */
 export class GestureArms {
-  readonly tracks: Readonly<Record<BodySide, ArmTrack>> = { left: new ArmTrack('left'), right: new ArmTrack('right') }
+  readonly tracks: Readonly<Record<BodySide, ArmTrack>> = { left: new ArmTrack('left', () => this.tension), right: new ArmTrack('right', () => this.tension) }
   /** The gesture layers' fork of the rig's reach, taken on their first tick: both performances solve their keys on it. */
   keys: BodyReach | null = null
   /** The form the arms hold, and its hand or both. */
   private held: { side: BodyGestureHand, form: BodyArmForm } | null = null
+  private readonly forms: Readonly<Record<BodySide, FormHold>> = {
+    left: { form: null, key: pose(), settledKey: undefined },
+    right: { form: null, key: pose(), settledKey: undefined },
+  }
+
   /** The arm followers' tension this tick (`PerformanceContext.tension`), which every segment's feedforward inverts. */
   private tension = 0
+  /** Where the hair tuck's reach passes between the rest arm and its key (`BodyReach.tuckVia`). */
+  private readonly via = pose()
   private readonly scratch = pose()
 
   reset(): void {
     this.keys = null
     this.held = null
-    for (const side of SIDES)
+    for (const side of SIDES) {
       this.tracks[side].reset()
+      this.forms[side].form = null
+    }
   }
 
   /** Takes the tick's reach fork and follower tension; first on every tick. */
@@ -525,16 +868,7 @@ export class GestureArms {
     const owned = Math.max(input.owned[`${side}Arm`], input.owned[`${side}Fingers`])
     if (!track.active || owned === 0 || track.weight === 0)
       return false
-    track.exitSeconds = ARM_TIMING.cancel
-    track.weight = 0
-    track.dropAt = now
-    track.phaseEnd = now + ARM_TIMING.cancel
-    track.state = 'retraction'
-    track.pending = null
-    track.leaning = false
-    track.correctAt = Infinity
-    track.viaReady = false
-    track.settle = false
+    track.cancel(now)
     // A clip taking one hand of a held two-hand form leaves the other holding it.
     if (this.held?.side === 'both')
       this.held = { side: side === 'left' ? 'right' : 'left', form: this.held.form }
@@ -555,8 +889,8 @@ export class GestureArms {
     const held = this.held
     const sidesOf = (hand: BodyGestureHand): readonly BodySide[] => hand === 'both' ? SIDES : [hand]
     if (held && request && held.side === 'both' && request.side !== 'both' && request.form === held.form) {
-      const other = this.tracks[request.side === 'left' ? 'right' : 'left']
-      if (other.state === 'form')
+      const other = request.side === 'left' ? 'right' : 'left'
+      if (this.tracks[other].phase === 'form')
         this.retractForm(other, now)
       this.held = { side: request.side, form: request.form }
     }
@@ -565,9 +899,8 @@ export class GestureArms {
     }
     else if (held && (!request || request.side !== held.side || request.form !== held.form)) {
       for (const side of sidesOf(held.side)) {
-        const track = this.tracks[side]
-        if (track.state === 'form')
-          this.retractForm(track, now)
+        if (this.tracks[side].phase === 'form')
+          this.retractForm(side, now)
       }
       this.held = null
     }
@@ -578,24 +911,21 @@ export class GestureArms {
       return
     for (const side of sides) {
       const track = this.tracks[side]
-      this.captureHome(track, context)
-      track.key.set(track.home)
-      writeArmFormHand(request.form, side, track.key)
-      if (!this.keys.armForm(side, request.form, track.key))
+      const { key } = this.forms[side]
+      track.takeHome(context.previous.channels)
+      key.set(track.home)
+      writeArmFormHand(request.form, side, key)
+      if (!this.keys.armForm(side, request.form, key))
         return
     }
-    const travel = Math.max(...sides.map(side => this.travel(side, this.tracks[side].home, this.tracks[side].key)))
+    const travel = Math.max(...sides.map(side => this.travel(side, this.tracks[side].home, this.forms[side].key)))
     for (const side of sides) {
-      const track = this.tracks[side]
-      this.begin(track, now)
+      const hold = this.forms[side]
+      hold.form = request.form
+      hold.settledKey = undefined
       const seconds = (ARM_FORMS[request.form].pace ?? 1) * (0.25 + 0.35 * travel) / gestureTempo(context.input.energy.level)
       // The hair tuck's hand comes up in front of the chest on its way to the temple (`BodyReach.tuckVia`).
-      track.prepSeconds = this.tuckVia(track, request.form)
-        ? track.through(track.tuckVia, track.key, now, seconds, this.tension, false)
-        : track.move(track.key, now, seconds, this.tension)
-      track.state = 'form'
-      track.form = request.form
-      track.phaseEnd = Infinity
+      this.tracks[side].reachForm(hold.key, this.tuckVia(side, request.form) ? this.via : null, now, seconds)
     }
     this.held = { side: request.side, form: request.form }
   }
@@ -612,65 +942,27 @@ export class GestureArms {
    * `KEY_HEADROOM`. Without a settle, or a settled key, the form holds its key.
    */
   finish(track: ArmTrack, context: PerformanceContext, now: number): void {
-    if (track.state === 'retraction' && now >= track.dropAt)
-      track.weight = 0
-    if (track.state === 'retraction' && now >= track.phaseEnd) {
-      track.state = 'rest'
-      track.form = null
-      track.exitSeconds = ARM_TIMING.exit
-    }
-    if ((track.state === 'retraction' || track.state === 'ready') && track.settle && this.keys) {
+    track.endRetraction(now)
+    if (track.homing && this.keys) {
       this.scratch.set(track.home)
       this.keys.clearOfBody(track.side, this.scratch, context.previous.channels)
-      track.aim(this.scratch)
+      track.homeTo(this.scratch)
     }
     const settle = context.plan.armForm?.settle
-    if (track.state === 'form' && this.keys) {
-      const settled = settle ? this.settledKey(track) : null
+    if (track.phase === 'form' && this.keys) {
+      const { key } = this.forms[track.side]
+      const settled = settle ? this.settledKey(track.side) : null
       if (!settle || !settled) {
-        track.settle = false
-        track.aim(track.key)
+        track.holdKey(key)
       }
       else {
         for (let j = 0; j < 26; j++)
-          this.scratch[j] = track.key[j] + settle * (settled[j] - track.key[j])
-        if ((track.settle || track.arrived(now)) && this.keys.keepsHeadroom(track.side, track.key, this.scratch)) {
-          if (track.settle)
-            track.aim(this.scratch)
-          else
-            track.move(this.scratch, now, 0, this.tension)
-          track.settle = true
-        }
+          this.scratch[j] = key[j] + settle * (settled[j] - key[j])
+        if ((track.settled || track.arrived(now)) && this.keys.keepsHeadroom(track.side, key, this.scratch))
+          track.settleTo(this.scratch, now)
       }
     }
-    if (track.active || track.weight > 0)
-      track.advance(now, this.tension)
-    track.write()
-  }
-
-  /** Starts `track`'s performance from its home: the target there, the weight requested, the motion not yet warm. */
-  begin(track: ArmTrack, now: number): void {
-    track.pose.set(track.home)
-    track.planned.set(track.home)
-    track.plannedPrevious.set(track.home)
-    track.warm = false
-    track.settle = false
-    track.settledKey = undefined
-    track.segment.start = now
-    track.weight = 1
-    track.exitSeconds = ARM_TIMING.exit
-    track.dropAt = Infinity
-    track.silent = true
-    track.leaning = false
-    // A hand joining at a phrase change may have written its last tick already; its target starts from home this tick.
-    track.write()
-  }
-
-  /** Takes the arm's pose of the previous tick as its home. */
-  captureHome(track: ArmTrack, context: PerformanceContext): void {
-    const start = ARM_START[track.side]
-    for (let j = 0; j < 26; j++)
-      track.home[j] = context.previous.channels[start + j]
+    track.advance(now)
   }
 
   /** How far the wrist moves between two of `side`'s poses, arm lengths. */
@@ -686,52 +978,39 @@ export class GestureArms {
   /** Moves a held form's arm on to `form`'s key from wherever its plan is; false when the arm is not holding or the key does not solve. */
   private followOn(side: BodySide, form: BodyArmForm, context: PerformanceContext, now: number): boolean {
     const track = this.tracks[side]
-    if (track.state !== 'form' || !this.keys)
+    if (track.phase !== 'form' || !this.keys)
       return false
-    const key = track.key.slice()
+    const hold = this.forms[side]
+    const key = hold.key.slice()
     writeArmFormHand(form, side, key)
     if (!this.keys.armForm(side, form, key))
       return false
-    const travel = this.travel(side, track.key, key)
-    track.key.set(key)
-    track.settledKey = undefined
-    track.release(track.key, now, (0.25 + 0.35 * travel) / gestureTempo(context.input.energy.level), this.tension)
-    track.form = form
+    const travel = this.travel(side, hold.key, key)
+    hold.key.set(key)
+    hold.settledKey = undefined
+    track.followOn(hold.key, now, (0.25 + 0.35 * travel) / gestureTempo(context.input.energy.level))
+    hold.form = form
     return true
   }
 
-  /**
-   * Brings a held form's arm home, 1.3 x its preparation, from wherever its plan is (`release`), so a form let go
-   * while it still reaches goes on without a step; the hair tuck's way home goes back the way it came. Its way draws
-   * nothing from the speech unit's corrections, and the arm comes to rest at home before its weight ramps out
-   * (`settle`).
-   */
-  private retractForm(track: ArmTrack, now: number): void {
-    track.leaning = false
-    track.viaReady = false
-    track.pending = null
-    track.exitSeconds = ARM_TIMING.exit
-    track.settle = true
-    const seconds = Math.max(ARM_TIMING.exit + BODY_TICK, ARM_TIMING.retractionScale * track.prepSeconds)
-    const duration = track.form && isArmForm(track.form) && this.tuckVia(track, track.form)
-      ? track.through(track.tuckVia, track.home, now, seconds, this.tension, true)
-      : track.release(track.home, now, seconds, this.tension)
-    track.state = 'retraction'
-    track.phaseEnd = now + duration
-    track.dropAt = track.phaseEnd
+  /** Brings a held form's arm home (`ArmTrack.retractForm`); the hair tuck's way home goes back the way it came. */
+  private retractForm(side: BodySide, now: number): void {
+    const { form } = this.forms[side]
+    this.tracks[side].retractForm(now, form && this.tuckVia(side, form) ? this.via : null)
   }
 
-  /** The settled key of the form `track` holds, solved from its own held key once per hold (`BodyReach.settledKey`). */
-  private settledKey(track: ArmTrack): ArmPose | null {
-    if (track.settledKey === undefined) {
+  /** The settled key of the form `side` holds, solved from its own held key once per hold (`BodyReach.settledKey`). */
+  private settledKey(side: BodySide): ArmPose | null {
+    const hold = this.forms[side]
+    if (hold.settledKey === undefined) {
       const settled = pose()
-      track.settledKey = this.keys && track.form && isArmForm(track.form) && this.keys.settledKey(track.side, track.form, track.key, settled) ? settled : null
+      hold.settledKey = this.keys && hold.form && this.keys.settledKey(side, hold.form, hold.key, settled) ? settled : null
     }
-    return track.settledKey
+    return hold.settledKey
   }
 
-  /** Writes the hair tuck's via between `track`'s home and key when `form` is a tuck and its way through clears. */
-  private tuckVia(track: ArmTrack, form: BodyArmForm): boolean {
-    return ARM_FORMS[form].seed === 'tragion' && this.keys !== null && this.keys.tuckVia(track.side, track.home, track.key, track.tuckVia)
+  /** Writes the hair tuck's via between `side`'s home and its form key when `form` is a tuck and its way through clears. */
+  private tuckVia(side: BodySide, form: BodyArmForm): boolean {
+    return ARM_FORMS[form].seed === 'tragion' && this.keys !== null && this.keys.tuckVia(side, this.tracks[side].home, this.forms[side].key, this.via)
   }
 }
