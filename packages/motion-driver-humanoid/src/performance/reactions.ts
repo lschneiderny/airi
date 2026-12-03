@@ -153,7 +153,7 @@ export function createReactionLayer(): PerformanceLayer {
     advanceSecondOrder(flinch.far, flinch.farDelay.step(flinch.guard.y)[0], GUARD.far.response)
     advanceSecondOrder(flinch.look, flinch.region === 'body' && age >= LOOK.delay && age < LOOK.delay + LOOK.hold ? 1 : 0, LOOK.response)
     const k = flinch.scale * flinch.state.y
-    const activation = context.previous.diagnostics.gesture.activation
+    const activation = context.gesture.activation
     const s = flinch.side
     const poked: BodySide = s > 0 ? 'right' : 'left'
     const far: BodySide = s > 0 ? 'left' : 'right'
@@ -246,7 +246,7 @@ export function createReactionLayer(): PerformanceLayer {
     channels[c('lowerRoll')] += 1.5 * giveSide * give * DEG
     channels[c('neckRoll')] += PET_INCLINE.roll * giveSide * give * DEG
     channels[c('neckPitch')] += PET_INCLINE.pitch * give * DEG
-    const activation = context.previous.diagnostics.gesture.activation
+    const activation = context.gesture.activation
     for (const side of SIDES) {
       const start = ARM_START[side]
       // The near shoulder comes up toward the inclined head and rolls in toward the hand; the far one drops. The rest
@@ -278,7 +278,7 @@ export function createReactionLayer(): PerformanceLayer {
       // 4d: the support follows the give toward the petting hand, fully once it is half in, and back to the stance she
       // had: the posture keeps the last planned support until its own next shift.
       if (give > 0 && giveSide !== 0 && owned.lowerBody <= 0.5 && owned.upperBody <= 0.5) {
-        petResume ??= context.previous.diagnostics.shiftTarget
+        petResume ??= context.shiftTarget
         plan.support = petResume + (Math.sign(giveSide) - petResume) * Math.min(1, 2 * give)
       }
       else {

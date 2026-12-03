@@ -846,7 +846,11 @@ optional additive channels, morph requests, foot-step events and act feedback.
 The stack supplies smooth entry/exit and inertializes sequence changes.
 Mixed override/additive output supports arm gestures with additive torso
 motion. The context exposes full intent, capabilities, initial rest, the
-previous frame, the merged plan, tick and time. Besides support and gaze, a
+last tick's channels and support, the posture's support target
+(`shiftTarget`), the gesture layers' report and arm activation (`gesture`,
+this tick's for a layer after them in stack order, the last tick's before),
+the merged plan, tick and time. Layers never read the frame's diagnostics,
+which are for hosts. Besides support and gaze, a
 plan may request an arm form (`armForm`: hand to chest, the thinking hand or
 the hair touch, for the gesture layer to hold, with an optional `settle` that
 moves the held key by its offsets while the arm holds it), `suppressHeadCue`, which hands the

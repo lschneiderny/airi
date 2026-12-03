@@ -571,7 +571,7 @@ export function createEmotionLayer(): EmotionLayer {
         }
         else {
           // The posture's own target, not the support of the frame, which a walk's gait moves from step to step.
-          track.resume ??= context.previous.diagnostics.shiftTarget
+          track.resume ??= context.shiftTarget
           if (track.commanded > strongest) {
             strongest = track.commanded
             support = track.resume + (track.spec.support * track.side - track.resume) * Math.min(1, track.commanded / SUPPORT_FULL)
@@ -600,7 +600,7 @@ export function createEmotionLayer(): EmotionLayer {
       advanceSecondOrder(speech, context.input.voice.speaking ? 1 : 0, SPEECH)
       if (!context.input.voice.speaking && Math.abs(speech.y) < REST && Math.abs(speech.v) < REST)
         speech.y = speech.v = speech.x = 0
-      const { phase, hand } = context.previous.diagnostics.gesture
+      const { phase, hand } = context.gesture
       const stroking = phase === 'stroke'
       if (stroking && !wasStroking) {
         beat.from = beatAt(time)
