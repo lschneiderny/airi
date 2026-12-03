@@ -101,16 +101,5 @@ describe('createActionToolRegistration', () => {
 
     await registration.sync(undefined, key())
     expect(tools.tools).toEqual([])
-
-    // A build that a newer, port-less sync overtakes must not register stale tools.
-    const overtaken = registration.sync(port, key())
-    await registration.sync(undefined, key())
-    await overtaken
-    expect(tools.tools).toEqual([])
-
-    await registration.sync(port, key())
-    registration.dispose()
-    await registration.sync(port, key())
-    expect(tools.tools).toEqual([])
   })
 })

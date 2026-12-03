@@ -1,10 +1,12 @@
 import type { Tool } from '@xsai/shared-chat'
 
 import type { ActiveExpression, ExposedExpression, ExposedExpressionGroup, ExposedExpressionKind } from '../features/performance/runtime-state'
-import type { ExecutableTool, useLlmToolsStore } from '../stores/ai/chat-llm/tools'
+import type { ToolSetHost } from './tool-set-registration'
 
 import { tool } from '@xsai/tool'
 import { z } from 'zod'
+
+import { createToolSetRegistration } from './tool-set-registration'
 
 /** Inclusive bounds of `hold_seconds`. */
 const MIN_HOLD_SECONDS = 1
@@ -98,8 +100,6 @@ export async function createExpressionTools(port: ExpressionToolPort): Promise<T
   ])
 }
 
-type ExpressionToolsHost = Pick<ReturnType<typeof useLlmToolsStore>, 'addTools' | 'removeToolsByIds'>
-
 export const expressionToolIds = ['expression:set_expression', 'expression:clear_expression', 'expression:list_expressions'] as const
 
 /**
@@ -108,32 +108,13 @@ export const expressionToolIds = ['expression:set_expression', 'expression:clear
  * A changed set replaces the three tools by id, an empty set removes them, and `dispose`
  * removes them for good. A build that a newer set overtook is discarded.
  */
-export function createExpressionToolRegistration(host: ExpressionToolsHost, port: ExpressionToolPort) {
-  let generation = 0
-  let disposed = false
-
-  async function sync(exposed: readonly ExposedExpression[]) {
-    const current = ++generation
-    if (disposed)
-      return
-    if (exposed.length === 0) {
-      host.removeToolsByIds(...expressionToolIds)
-      return
-    }
-    // NOTICE: these tools carry no `defaultActive: false` and no `requiresExplicitSelection`;
-    // the shared `activeTools` filter drops both, as noted beside the Home Assistant tools in
-    // apps/stage-tamagotchi/src/renderer/stores/tools/home-assistant.ts.
-    const tools = await createExpressionTools(port)
-    if (current !== generation || disposed)
-      return
-    host.addTools(...tools.map(entry => ({ ...entry, id: `expression:${entry.function.name}` } satisfies ExecutableTool)))
+export function createExpressionToolRegistration(host: ToolSetHost, port: ExpressionToolPort) {
+  // NOTICE: these tools carry no `defaultActive: false` and no `requiresExplicitSelection`;
+  // the shared `activeTools` filter drops both, as noted beside the Home Assistant tools in
+  // apps/stage-tamagotchi/src/renderer/stores/tools/home-assistant.ts.
+  const registration = createToolSetRegistration(host, { prefix: 'expression', ids: expressionToolIds, build: () => createExpressionTools(port) })
+  return {
+    sync: (exposed: readonly ExposedExpression[]) => registration.sync(exposed.length === 0 ? null : exposed),
+    dispose: registration.dispose,
   }
-
-  function dispose() {
-    disposed = true
-    generation++
-    host.removeToolsByIds(...expressionToolIds)
-  }
-
-  return { sync, dispose }
 }

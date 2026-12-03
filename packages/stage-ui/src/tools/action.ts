@@ -1,9 +1,11 @@
 import type { Tool } from '@xsai/shared-chat'
 
-import type { ExecutableTool, useLlmToolsStore } from '../stores/ai/chat-llm/tools'
+import type { ToolSetHost } from './tool-set-registration'
 
 import { tool } from '@xsai/tool'
 import { z } from 'zod'
+
+import { createToolSetRegistration } from './tool-set-registration'
 
 /** The reserved `perform_action` value that ends the running performance; a clip labeled `stop` cannot be named. */
 const STOP = 'stop'
@@ -77,8 +79,6 @@ export async function createActionTools(port: ActionToolPort): Promise<Tool[]> {
   })]
 }
 
-type ActionToolsHost = Pick<ReturnType<typeof useLlmToolsStore>, 'addTools' | 'removeToolsByIds'>
-
 export const actionToolIds = ['action:perform_action'] as const
 
 /**
@@ -88,38 +88,15 @@ export const actionToolIds = ['action:perform_action'] as const
  * registered tool; an empty set or a missing port removes it, and `dispose` removes it for good. A build that a newer
  * sync overtook is discarded.
  */
-export function createActionToolRegistration(host: ActionToolsHost) {
-  let generation = 0
-  let disposed = false
-  let registered: { port: ActionToolPort, exposedKey: string } | null = null
-
-  function remove() {
-    registered = null
-    host.removeToolsByIds(...actionToolIds)
+export function createActionToolRegistration(host: ToolSetHost) {
+  const registration = createToolSetRegistration<{ port: ActionToolPort, exposedKey: string }>(host, {
+    prefix: 'action',
+    ids: actionToolIds,
+    build: ({ port }) => createActionTools(port),
+    reuse: (registered, next) => registered.port === next.port && registered.exposedKey === next.exposedKey,
+  })
+  return {
+    sync: (port: ActionToolPort | undefined, exposedKey: string) => registration.sync(port && port.exposed().length > 0 ? { port, exposedKey } : null),
+    dispose: registration.dispose,
   }
-
-  async function sync(port: ActionToolPort | undefined, exposedKey: string) {
-    const current = ++generation
-    if (disposed)
-      return
-    if (!port || port.exposed().length === 0) {
-      remove()
-      return
-    }
-    if (registered?.port === port && registered.exposedKey === exposedKey)
-      return
-    const tools = await createActionTools(port)
-    if (current !== generation || disposed)
-      return
-    host.addTools(...tools.map(entry => ({ ...entry, id: `action:${entry.function.name}` } satisfies ExecutableTool)))
-    registered = { port, exposedKey }
-  }
-
-  function dispose() {
-    disposed = true
-    generation++
-    remove()
-  }
-
-  return { sync, dispose }
 }
