@@ -13,14 +13,12 @@ import type { PerformanceEvent } from '@proj-airi/stage-shared/performance-state
 import type { TouchObservation } from '@proj-airi/stage-shared/situation'
 
 import type { StageExpressionBackend } from '../../features/performance/expression-backend'
-import type { ActiveExpression, ExposedAction, ExposedExpression, ExposedExpressionGroup, PerformanceMoodSnapshot, PerformerRefusal } from '../../features/performance/runtime-state'
-import type { ExecutableTool } from '../../stores/ai/chat-llm/tools'
-import type { ActionToolPort, ExposedToolAction } from '../../tools/action'
+import type { PerformanceMoodSnapshot, PerformerRefusal } from '../../features/performance/runtime-state'
+import type { ActionToolPort } from '../../tools/action'
 import type { BodyToolPort } from '../../tools/body'
-import type { ExpressionToolPort } from '../../tools/expression'
 import type { VoicePort } from './mind-voice'
+import type { ListedAction } from './stage-tools'
 
-import { errorMessageFrom } from '@moeru/std'
 import { idleOrderOf, isMindStageIntent, permits } from '@proj-airi/character-mind'
 import { SpeechOnsetDetector } from '@proj-airi/motion-driver-natural/speech-emphasis'
 import { faceBaselineOf, idleDriveOf } from '@proj-airi/stage-shared/character-state'
@@ -33,19 +31,14 @@ import { EMOTION_VALUES } from '../../constants/emotions'
 import { useCharacterBehaviorSettings } from '../../features/character-behavior/settings'
 import { usePerformanceRuntimeState } from '../../features/performance/runtime-state'
 import { useExpressionPerformanceSettings } from '../../features/performance/settings'
-import { useLlmToolsStore } from '../../stores/ai/chat-llm/tools'
 import { useStageExpressionCatalogStore } from '../../stores/stage-expression-catalog'
-import { createActionToolRegistration } from '../../tools/action'
-import { createBodyTools } from '../../tools/body'
-import { createExpressionTools } from '../../tools/expression'
+import { activeExpressionsOf, resolveExpressionName, toExposedActions, toExposedExpressions, useStageTools } from './stage-tools'
 
 type SpeechEvent = Extract<AffectSignal, { kind: 'speech' }>['event']
 type Decider = ReturnType<typeof createDecider>
 type DeciderState = ReturnType<Decider['initial']>
 type SlotName = SlotCommand['slot']
 type TimerHandle = ReturnType<typeof setTimeout>
-
-const slotNames: readonly SlotName[] = ['face', 'effect', 'prop']
 
 /** An affect recording keeps at most this many entries; the next one marks it truncated. */
 export const maxAffectTraceEntries = 20_000
@@ -61,44 +54,6 @@ function turnOf(signal: AffectSignal): string | undefined {
   if (signal.kind === 'timing')
     return signal.event.turnId
   return signal.kind === 'deadline' || signal.kind === 'muted' ? undefined : signal.turnId
-}
-
-/** The performer slot each LLM-reachable kind occupies; outfit and system kinds have none. */
-const slotOfKind: Partial<Record<CatalogEntry['kind'], SlotName>> = { face: 'face', effect: 'effect', prop: 'prop' }
-
-/**
- * Resolves an LLM-provided expression name among LLM-eligible entries only: an exact id,
- * else an exact case-insensitive label after trimming. There is no fuzzy matching.
- */
-export function resolveExpressionName(name: string, eligible: readonly CatalogEntry[]): CatalogEntry | undefined {
-  const byId = eligible.find(entry => entry.id === name)
-  if (byId)
-    return byId
-  const wanted = name.trim().toLowerCase()
-  return wanted ? eligible.find(entry => entry.label.trim().toLowerCase() === wanted) : undefined
-}
-
-/** The group the LLM sees an entry in: its slot kind, or `combo` when it spans slots. No group means no exposure. */
-function exposedGroupOf(entry: CatalogEntry): ExposedExpressionGroup | undefined {
-  if (entry.kind === 'combo')
-    return entry.slots?.length ? 'combo' : undefined
-  return slotOfKind[entry.kind]
-}
-
-/** The labels and kinds the LLM may see: exposed face, effect, prop, and combo entries only. */
-export function toExposedExpressions(catalog: readonly CatalogEntry[]): ExposedExpression[] {
-  return catalog.flatMap((entry) => {
-    const kind = exposedGroupOf(entry)
-    return isLlmEligible(entry) && kind ? [{ label: entry.label, kind }] : []
-  })
-}
-
-/** The slots whose lease must hold the entry for it to count as shown: a combo's spanned slots, else its own. */
-function shownSlotsOf(entry: CatalogEntry): SlotName[] {
-  if (entry.kind === 'combo')
-    return entry.slots ?? []
-  const slot = slotOfKind[entry.kind]
-  return slot ? [slot] : []
 }
 
 /** The active renderer's scene surface the conductor dispatches to. */
@@ -920,137 +875,6 @@ export class StagePerformanceConductor {
   }
 }
 
-/** The parts of the LLM tools store the registration uses. */
-type ExpressionToolsHost = Pick<ReturnType<typeof useLlmToolsStore>, 'addTools' | 'removeToolsByIds'>
-
-export const expressionToolIds = ['expression:set_expression', 'expression:clear_expression', 'expression:list_expressions'] as const
-
-/**
- * Keeps the expression tools registered for the current exposed set.
- *
- * A changed set replaces the three tools by id, an empty set removes them, and `dispose`
- * removes them for good. A build that a newer set overtook is discarded.
- */
-export function createExpressionToolRegistration(host: ExpressionToolsHost, port: ExpressionToolPort) {
-  let generation = 0
-  let disposed = false
-
-  async function sync(exposed: readonly ExposedExpression[]) {
-    const current = ++generation
-    if (disposed)
-      return
-    if (exposed.length === 0) {
-      host.removeToolsByIds(...expressionToolIds)
-      return
-    }
-    // NOTICE: these tools carry no `defaultActive: false` and no `requiresExplicitSelection`;
-    // the shared `activeTools` filter drops both, as noted beside the Home Assistant tools in
-    // apps/stage-tamagotchi/src/renderer/stores/tools/home-assistant.ts.
-    const tools = await createExpressionTools(port)
-    if (current !== generation || disposed)
-      return
-    host.addTools(...tools.map(tool => ({ ...tool, id: `expression:${tool.function.name}` } satisfies ExecutableTool)))
-  }
-
-  function dispose() {
-    disposed = true
-    generation++
-    host.removeToolsByIds(...expressionToolIds)
-  }
-
-  return { sync, dispose }
-}
-
-export const bodyToolIds = ['body:come_here', 'body:go_home', 'body:look_at'] as const
-
-/**
- * Keeps the body tools registered while the active scene offers a body port.
- *
- * A missing port removes the tools, a new port replaces them by id, and `dispose` removes them for good.
- * A build that a newer port overtook is discarded.
- */
-export function createBodyToolRegistration(host: ExpressionToolsHost) {
-  let generation = 0
-  let disposed = false
-
-  async function sync(port: BodyToolPort | undefined) {
-    const current = ++generation
-    if (disposed)
-      return
-    if (!port) {
-      host.removeToolsByIds(...bodyToolIds)
-      return
-    }
-    const tools = await createBodyTools(port)
-    if (current !== generation || disposed)
-      return
-    host.addTools(...tools.map(tool => ({ ...tool, id: `body:${tool.function.name}` } satisfies ExecutableTool)))
-  }
-
-  function dispose() {
-    disposed = true
-    generation++
-    host.removeToolsByIds(...bodyToolIds)
-  }
-
-  return { sync, dispose }
-}
-
-/** A labeled clip of the active scene's library as the scene lists it; `kind` is the effective clip kind. */
-export interface ListedAction {
-  label: string
-  kind: string
-  exposed: boolean
-}
-
-const exposedActionKinds = ['gesture', 'action', 'dance'] as const satisfies readonly ExposedAction['kind'][]
-
-/** The clips the LLM may name: exposed gestures, actions, and dances, labels and kinds only. */
-export function toExposedActions(clips: readonly ListedAction[]): ExposedAction[] {
-  return clips.flatMap(({ label, kind, exposed }) => {
-    const exposedKind = exposed ? exposedActionKinds.find(value => value === kind) : undefined
-    return exposedKind ? [{ label, kind: exposedKind }] : []
-  })
-}
-
-/** The expression store surface the tool port reads; leases are the performer's slot occupants. */
-export interface ExpressionToolPerformer {
-  readonly llmEligibleEntries: readonly CatalogEntry[]
-  readonly leases: Readonly<Record<SlotName, { expressionId: string } | null>>
-}
-
-/** Exposed expressions that occupy a slot now. Auto picks of unexposed entries stay hidden. */
-export function activeExpressionsOf(performer: ExpressionToolPerformer): ActiveExpression[] {
-  return slotNames.flatMap((slot) => {
-    const id = performer.leases[slot]?.expressionId
-    const entry = id === undefined ? undefined : performer.llmEligibleEntries.find(candidate => candidate.id === id)
-    return entry ? [{ slot, label: entry.label }] : []
-  })
-}
-
-/** Implements the expression tools over the conductor; results report the performer's real slots. */
-export function createExpressionToolPort(conductor: StagePerformanceConductor, performer: ExpressionToolPerformer): ExpressionToolPort {
-  return {
-    list: () => performer.llmEligibleEntries.flatMap((entry) => {
-      const kind = exposedGroupOf(entry)
-      return kind ? [{ label: entry.label, kind, active: shownSlotsOf(entry).some(slot => performer.leases[slot]?.expressionId === entry.id) }] : []
-    }),
-    set: (name, holdSeconds) => {
-      const entry = conductor.expression(name, holdSeconds, 'tool')
-      if (!entry)
-        return { success: false, error: `"${name}" is not an exposed expression.`, available: toExposedExpressions(performer.llmEligibleEntries).map(item => item.label) }
-      // The performer can refuse a slot, for example to protect a saved default in its group.
-      if (!shownSlotsOf(entry).some(slot => performer.leases[slot]?.expressionId === entry.id))
-        return { success: false, error: `"${entry.label}" cannot be shown now.`, active: activeExpressionsOf(performer) }
-      return { success: true, active: activeExpressionsOf(performer) }
-    },
-    clear: (slot) => {
-      conductor.clearExpression(slot, 'tool')
-      return { success: true, active: activeExpressionsOf(performer) }
-    },
-  }
-}
-
 function roundMood(value: number) {
   return Math.round(value * 10) / 10
 }
@@ -1188,20 +1012,14 @@ export function useStagePerformanceConductor(options: Pick<StagePerformanceCondu
     runtimeState.publish({ exposed: exposed.value, exposedActions: exposedActions.value, active: active.value, mood: mood.value })
   }, { immediate: true })
 
-  const registration = createExpressionToolRegistration(useLlmToolsStore(), createExpressionToolPort(conductor, expressions))
-  watch(() => JSON.stringify(exposed.value), () => {
-    registration.sync(exposed.value).catch(error => console.error('[performance-conductor] Expression tools failed to register:', errorMessageFrom(error)))
-  }, { immediate: true })
-  const bodyRegistration = createBodyToolRegistration(useLlmToolsStore())
-  watch(() => options.capabilities().body ? options.bodyPort?.() : undefined, (port) => {
-    bodyRegistration.sync(port).catch(error => console.error('[performance-conductor] Body tools failed to register:', errorMessageFrom(error)))
-  }, { immediate: true })
-  // The tool enum names actions and dances only; the key changes whenever that set does.
-  const toolActionsKey = computed(() => JSON.stringify(exposedActions.value.filter((entry): entry is ExposedToolAction => entry.kind !== 'gesture')))
-  const actionRegistration = createActionToolRegistration(useLlmToolsStore())
-  watch([() => options.capabilities().body ? options.actionPort?.() : undefined, toolActionsKey], ([port, key]) => {
-    actionRegistration.sync(port, key).catch(error => console.error('[performance-conductor] Action tools failed to register:', errorMessageFrom(error)))
-  }, { immediate: true })
+  useStageTools({
+    stage: conductor,
+    performer: expressions,
+    exposed: () => exposed.value,
+    exposedActions: () => exposedActions.value,
+    bodyPort: () => options.capabilities().body ? options.bodyPort?.() : undefined,
+    actionPort: () => options.capabilities().body ? options.actionPort?.() : undefined,
+  })
   const diagnostics = useNaturalMotionDiagnostics()
   watch(() => diagnostics.affectTraceRequest, (request) => {
     if (request && options.renderer() === 'live2d')
@@ -1210,9 +1028,6 @@ export function useStagePerformanceConductor(options: Pick<StagePerformanceCondu
 
   onScopeDispose(() => {
     catalogMirror.clear(publishedModelId)
-    registration.dispose()
-    bodyRegistration.dispose()
-    actionRegistration.dispose()
     conductor.dispose()
   })
 

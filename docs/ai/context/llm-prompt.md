@@ -57,9 +57,10 @@ The output cap is not a segment. The Consciousness store's `replyMaxTokens(provi
 **Stage capabilities.** `useStagePerformanceConductor` in
 `packages/stage-ui/src/composables/performance/use-stage-performance-conductor.ts`
 publishes `PerformanceRuntimeSnapshot` with no exposed expressions without face
-and no exposed actions without body. The expression tool registration receives
-an empty list without face; body and action registrations receive no port
-without body. Every prompt path reads that replicated runtime state. The c6
+and no exposed actions without body. `useStageTools` in
+`packages/stage-ui/src/composables/performance/stage-tools.ts` gives the
+expression tool registration an empty list without face, and the body and action
+registrations no port without body. Every prompt path reads that replicated runtime state. The c6
 loaded-catalog mirror remains independent, so settings can edit mappings under
 any driver. The fixed stage contract retains its full ACT vocabulary.
 

@@ -1,5 +1,6 @@
 import type { CatalogEntry } from '@proj-airi/stage-shared/expression-performance'
 
+import type { ExposedExpression } from '../features/performance/runtime-state'
 import type { ExpressionToolPort } from './expression'
 
 import { defaultExpressionPerformanceSettings } from '@proj-airi/stage-shared/expression-performance'
@@ -8,9 +9,11 @@ import { MMD_NATURAL_CAPABILITIES } from '@proj-airi/stage-ui-mmd/composables/mm
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { createExpressionToolPort, StagePerformanceConductor } from '../composables/performance/use-stage-performance-conductor'
+import { createExpressionToolPort } from '../composables/performance/stage-tools'
+import { StagePerformanceConductor } from '../composables/performance/use-stage-performance-conductor'
+import { useLlmToolsStore } from '../stores/ai/chat-llm/tools'
 import { naturalMind } from '../test/natural-mind'
-import { createExpressionTools } from './expression'
+import { createExpressionToolRegistration, createExpressionTools, expressionToolIds } from './expression'
 
 type Overrides = Pick<CatalogEntry, 'kind'> & Partial<Pick<CatalogEntry, 'label' | 'exposedToLlm' | 'confirmed'>>
 
@@ -195,5 +198,44 @@ describe('expression tools', () => {
     const result = JSON.parse(await execute(exposed.tools.get('set_expression'), { expression: injectedLabel }))
     expect(result).toEqual({ success: true, active: [{ slot: 'prop', label: injectedLabel }] })
     expect(exposed.store.leases).toEqual({ face: null, effect: null, prop: expect.objectContaining({ expressionId: note }) })
+  })
+})
+
+describe('createExpressionToolRegistration', () => {
+  it('registers the expression tools by id, replaces them when the exposed set changes, and removes them when empty', async () => {
+    setActivePinia(createPinia())
+    const tools = useLlmToolsStore()
+    let current: ExposedExpression[] = [{ label: 'game', kind: 'prop' }]
+    const port = {
+      list: () => current.map(item => ({ ...item, active: false })),
+      set: () => ({ success: true }),
+      clear: () => ({ success: true }),
+    }
+    const registration = createExpressionToolRegistration(tools, port)
+    const labelsOf = () => (tools.tools.find(tool => tool.id === 'expression:set_expression')?.function.parameters as { properties: { expression: { enum: string[] } } } | undefined)?.properties.expression.enum
+
+    await registration.sync(current)
+    expect(tools.tools.map(tool => tool.id)).toEqual([...expressionToolIds])
+    expect(tools.activeTools.map(tool => tool.function.name)).toEqual(['set_expression', 'clear_expression', 'list_expressions'])
+    expect(labelsOf()).toEqual(['game'])
+
+    current = [...current, { label: 'blush', kind: 'face' }]
+    await registration.sync(current)
+    expect(tools.tools.map(tool => tool.id)).toEqual([...expressionToolIds])
+    expect(labelsOf()).toEqual(['game', 'blush'])
+
+    await registration.sync([])
+    expect(tools.tools).toEqual([])
+
+    // A build that a newer, empty set overtakes must not register stale tools.
+    const overtaken = registration.sync(current)
+    await registration.sync([])
+    await overtaken
+    expect(tools.tools).toEqual([])
+
+    await registration.sync(current)
+    registration.dispose()
+    await registration.sync(current)
+    expect(tools.tools).toEqual([])
   })
 })
