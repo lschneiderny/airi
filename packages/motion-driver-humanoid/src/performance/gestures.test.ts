@@ -1530,6 +1530,30 @@ describe('co-speech gestures', () => {
     }
   })
 
+  it.each([['ellen', ellenTraits], ['vivian', fixtureRigs[1].traits], ['chisa', chisaTraits]] as const)('keeps the thinking hand\'s key as the shoulders move, its fingers up from the wrist, on %s', (_, rig) => {
+    const rest = createBodyPerformer({ traits: rig, seed: 1 }).restChannels()
+    const skeleton = new BodySkeleton(rig)
+    for (const side of SIDES) {
+      const start = ARM_START[side]
+      const key = (elevation: number) => {
+        const pose = new Float64Array(rest.subarray(start, start + 26))
+        pose[0] += elevation * DEG
+        writeArmFormHand('thinking-hand', side, pose)
+        expect(new BodyReach(rig, rest).armForm(side, 'thinking-hand', pose), side).toBe(true)
+        return pose
+      }
+      const held = key(0)
+      // Searched from the clavicles of the moment, Chisa's left key turned her upper arm up to 56 degrees between 0.4 degree steps.
+      for (const elevation of [-2, -1.6, -1.2, -0.8, -0.4, 0.4, 0.8, 1.2, 1.6, 2])
+        expect(Array.from(key(elevation).subarray(2, 9)), `${side} ${elevation}`).toEqual(Array.from(held.subarray(2, 9)))
+      // At the rest shoulders Chisa's left hand hung down onto the chin from an elbow out at shoulder height.
+      const channels = rest.slice()
+      channels.set(held, start)
+      skeleton.update(channels)
+      expect(-skeleton.arm(side, channels).hand[4], side).toBeGreaterThan(0)
+    }
+  })
+
   it('reports the clasp capability on a rig whose arms reach the front-low anchor, and not on one whose arms cannot', () => {
     expect(createBodyPerformer({ traits: fixtureRigs[0].traits, seed: 1 }).step(quietInput(0)).capabilities.clasp).toBe(true)
     // Chisa's body proxies leave no clear key at the clasp's height (E/fc/u1/clasp-height/probe-clasp-height.txt).

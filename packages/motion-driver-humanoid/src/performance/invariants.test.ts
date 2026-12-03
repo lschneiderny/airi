@@ -104,7 +104,7 @@ describe('performer invariants', () => {
   })
 
   it('moves a performer as it would alone, whatever an earlier performer on the same rig solved', () => {
-    // The thinking hand's search reads the arm's clavicles, so an angry stance before it changes the key it finds.
+    // An angry stance raises the shoulders before the thinking hand; no key an earlier performer solved may carry it over.
     const held = (emotion: 'angry' | 'think') => (time: number): BodyPerformanceInput => ({ ...idleInput(time), held: { emotion, strength: 1, level: 1, side: 1 } })
     const performer = (rig: typeof chisaTraits) => createBodyPerformer({ traits: rig, seed: 1, layers: createPerformanceLayers({ traits: rig, seed: 1 }) })
     const alone = channelTrace(performer({ ...chisaTraits }), 6, held('think'))

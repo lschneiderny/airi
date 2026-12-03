@@ -1170,7 +1170,12 @@ seed, toward the midline where the face is narrower than the anchor's side
 offset, and the wrist tries a hand length from it in 600 directions, the hand
 turned at the wrist to point there with the palm toward the head or rolled from
 it by up to 90 degrees; the palm clears the proxies by the hand capsule's
-radius, and the most upright hand wins. The elbow's 142 degree limit keeps the
+radius, and the most upright hand wins. A hand whose fingers point up from the
+wrist wins over one that points down nearer the face, which counts only where
+no step has one. The search starts from the rest clavicles, as the hair tuck's
+does, so the key stays the same wherever her shoulders stand when she thinks;
+searched from the shoulders of the moment, a fraction of a degree of clavicle
+elevation could turn the held upper arm by 50 degrees. The elbow's 142 degree limit keeps the
 fingertip a few hundredths of an arm length off the face on the real rigs. A
 rig with no such key takes the wrist anchor. An arm keeps whichever performance
 holds it, and speech uses the other hand.
