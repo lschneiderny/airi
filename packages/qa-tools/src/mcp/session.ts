@@ -53,12 +53,17 @@ interface Live {
   shots: number
 }
 
-/** The QA display this server uses on Linux when it was not itself started inside one. */
-const mcpDisplayName = 'mcp'
+/**
+ * The QA display a server process uses on Linux when it was not itself started inside one. Each server gets its own,
+ * so a second server (another worktree or client) that fails to start or stops never takes down the first one's.
+ */
+export function mcpDisplayName(pid: number): string {
+  return `mcp-${pid}`
+}
 
 /**
  * One live app for an agent: a fresh profile seeded with the replay LLM, onboarding completed, and the bridge
- * ready, on the classic window unless `stageHost` asks for the desktop stage. On Linux outside a QA display it starts `qa:display` session `mcp` and launches the app there, so the
+ * ready, on the classic window unless `stageHost` asks for the desktop stage. On Linux outside a QA display it starts this server's own `qa:display` session, `mcp-<pid>`, and launches the app there, so the
  * user's desktop stays undisturbed. The app runs until `stop`.
  */
 /** The answer to `AppSession.widgetReaction`: the reaction text, or `fallback` when she gave none, or no response at all. */
@@ -94,12 +99,17 @@ export class AppSession {
     }
   }
 
-  private displayEnv(): { env?: NodeJS.ProcessEnv, display?: string } {
-    if (process.platform !== 'linux' || process.env.AIRI_QA_DISPLAY)
-      return {}
-    // `qa:display run` starts the session when needed; the child prints the exact environment a client gets.
-    const output = execFileSync('pnpm', ['--silent', '--dir', this.repoRoot, 'qa:display', 'run', '--name', mcpDisplayName, '--', 'node', '-p', 'JSON.stringify(process.env)'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 })
-    return { env: JSON.parse(output.trim().split('\n').at(-1) ?? '{}') as NodeJS.ProcessEnv, display: mcpDisplayName }
+  /** The QA display this server starts on Linux outside one; none elsewhere. */
+  private ownedDisplay(): string | undefined {
+    return process.platform === 'linux' && !process.env.AIRI_QA_DISPLAY ? mcpDisplayName(process.pid) : undefined
+  }
+
+  /** The environment a client of `display` gets; `qa:display run` starts the session when needed. */
+  private displayEnv(display: string | undefined): NodeJS.ProcessEnv | undefined {
+    if (!display)
+      return undefined
+    const output = execFileSync('pnpm', ['--silent', '--dir', this.repoRoot, 'qa:display', 'run', '--name', display, '--', 'node', '-p', 'JSON.stringify(process.env)'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 })
+    return JSON.parse(output.trim().split('\n').at(-1) ?? '{}') as NodeJS.ProcessEnv
   }
 
   private displayDown(display: string): void {
@@ -109,9 +119,11 @@ export class AppSession {
   private async launch(options: StartOptions): Promise<Record<string, unknown>> {
     // Read before the display is taken, so a script that cannot be read leaves the display alone.
     const script = options.script ? await loadScript({ script: options.script }, this.repoRoot) : new ReplayScript([], 'airi_send replies')
-    const { env: baseEnv, display } = this.displayEnv()
+    const display = this.ownedDisplay()
     let core: AppSessionCore<CdpClient> | undefined
     try {
+      // Inside the try: `qa:display run` can start the session and still fail, which leaves it this server's to stop.
+      const baseEnv = this.displayEnv(display)
       // On Linux the process table is read only inside a QA display session, so the busy check runs after the display
       // exists and with that session's environment.
       core = await AppSessionCore.open({ repoRoot: this.repoRoot, run: { tool: 'mcp', label: 'session' }, replay: { script }, processEnv: baseEnv })
@@ -131,10 +143,15 @@ export class AppSession {
     }
     catch (error) {
       // A partial start still owns processes and the display; release them before reporting the error.
-      if (!this.live && core)
+      if (!this.live && core) {
         await this.teardown({ core, display }).catch(() => {})
-      else if (!this.live && display)
-        this.displayDown(display)
+      }
+      else if (!this.live && display) {
+        try {
+          this.displayDown(display)
+        }
+        catch {}
+      }
       throw error
     }
   }
