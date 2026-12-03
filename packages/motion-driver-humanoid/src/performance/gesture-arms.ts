@@ -438,8 +438,12 @@ export class ArmTrack {
     this.ends = Infinity
   }
 
-  /** Moves a held form's arm on to the next form's `key` over `seconds`, from wherever its plan is (`release`). */
+  /**
+   * Moves a held form's arm on to the next form's `key` over `seconds`, from wherever its plan is (`release`). The new
+   * form starts unsettled, so a settle of its own waits for the arm to arrive at its key.
+   */
   followOn(key: ArmPose, now: number, seconds: number): void {
+    this.settledForm = false
     this.release(key, now, seconds)
   }
 
