@@ -11,7 +11,7 @@ import { MOTION_TRACE_CHANNELS } from '@proj-airi/motion-driver-humanoid/motion-
 import { stageGateThresholds } from '@proj-airi/qa-tools/stage/gates'
 import { IDLE_MARKER, idleDriveDetail, QA_DRIVE_PRESENT } from '@proj-airi/qa-tools/t2-3d/idle-drive'
 import { add, conjugate, DEG, multiply, rotate } from '@proj-airi/qa-tools/t2-3d/metrics/math'
-import { recordedActs } from '@proj-airi/qa-tools/t2-3d/runner/recipe'
+import { recordedActs, RUN_RECIPE_DETAIL_KEYS } from '@proj-airi/qa-tools/t2-3d/runner/recipe'
 import { boolean, number, parseJson, pipe, record, safeParse, string, union } from 'valibot'
 
 import { percentile } from '../gate/bands'
@@ -366,7 +366,10 @@ export interface IdleActsDetail {
   readonly intermittency: readonly { readonly id: string, readonly status: string, readonly value: number | null }[] | null
 }
 
-/** The run and its acts-off companion must be the same model, commit, scenario, seed and length; the companion sets no drive. */
+/**
+ * The run and its acts-off companion must be the same model, commit, scenario, seed and length, and record the same
+ * run knobs apart from acts (walk style, mood, energy, pep), compared as recorded; the companion sets no drive.
+ */
 function checkPairSource(run: LoadedRun, pair: LoadedRun): void {
   const a = run.input.trace
   const b = pair.input.trace
@@ -381,6 +384,9 @@ function checkPairSource(run: LoadedRun, pair: LoadedRun): void {
     refuse('model differs')
   if (a.source.gitSha === null || a.source.gitSha !== b.source.gitSha || a.source.dirty !== false || b.source.dirty !== false)
     refuse('not the same clean commit')
+  const knobs = RUN_RECIPE_DETAIL_KEYS.filter(key => key !== 'acts' && a.source.detail[key] !== b.source.detail[key])
+  if (knobs.length)
+    refuse(`other knobs differ: ${knobs.join(', ')}`)
   if (recordedActs(a.source.detail) === 'off')
     refuse('the run has acts switched off')
   if (recordedActs(b.source.detail) !== 'off')

@@ -93,6 +93,8 @@ interface Body {
   readonly hips?: (t: number) => Vec3
   /** The stored drive values text, replacing the drive's own JSON. */
   readonly driveValues?: string
+  /** Run knobs recorded in the trace source detail besides acts, as `runRecipeDetail` writes them. */
+  readonly knobs?: Readonly<Record<string, string | number>>
   /** Marker labels added as they are, for malformed reports. */
   readonly rawMarkers?: readonly (readonly [number, string])[]
   readonly scoredFrom?: number
@@ -135,7 +137,7 @@ function trace(body: Body): DecodedMotionTrace {
   const input = analyticTrace({ seconds: body.seconds ?? 90, bones: BONES, scenario: body.scenario ?? 'idle', events, world, yaw, position })
   const drive = body.drive === undefined ? (body.actsSwitch ? null : QA_DRIVE_PRESENT) : body.drive
   const named = drive ? { ...idleDriveDetail(drive), ...body.driveValues === undefined ? {} : { idleDriveValues: body.driveValues } } : {}
-  const detail: Record<string, string> = { ...body.actsSwitch ? { acts: body.actsSwitch } : {}, ...named }
+  const detail: Record<string, string | number> = { ...body.actsSwitch ? { acts: body.actsSwitch } : {}, ...body.knobs, ...named }
   const source = { ...input.trace.source, gitSha: body.gitSha ?? 'abc123', detail }
   return { ...input, trace: { ...input.trace, source, scoredFrom: body.scoredFrom ?? 0 } }
 }
@@ -342,6 +344,19 @@ describe('idle-acts report version 7', () => {
     expect(() => report(run, { gitSha: 'def456' })).toThrow(ReportUsageError)
     expect(() => report({ ...run, actsSwitch: 'off' })).toThrow(ReportUsageError)
     expect(() => report({ ...run, scenario: 'talk' })).toThrow(ReportUsageError)
+  })
+
+  it.each([
+    ['a walk style', { walkStyle: '{"stride":1.2}' }, { walkStyle: '{"stride":0.8}' }],
+    ['a mood', { mood: '{"valence":0.5,"arousal":0,"tension":0.2}' }, { mood: '{"valence":-0.5,"arousal":0,"tension":0.2}' }],
+    ['an energy', { energy: 0.2 }, { energy: 0.8 }],
+    ['a pep', { pep: 0.5 }, { pep: 1 }],
+  ] as const)('r1: refuses a pair whose runs record %s on one side only, or a different one', (_, knobs, other) => {
+    const run: Body = { seconds: 5, behaviours: [{ kind: 'peer', at: 1 }] }
+    expect(() => report({ ...run, knobs })).toThrow(/other knobs differ/)
+    expect(() => report(run, { knobs })).toThrow(/other knobs differ/)
+    expect(() => report({ ...run, knobs }, { knobs: other })).toThrow(/other knobs differ/)
+    expect(() => report({ ...run, knobs }, { knobs })).not.toThrow(ReportUsageError)
   })
 
   it.each([
