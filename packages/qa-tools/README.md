@@ -64,11 +64,27 @@ the rig's right shoulder, upper arm, elbow, wrist and finger bones with a raised
 pose and a 0.2 Hz, 3 degree sway, is registered with the body and the frame
 pipeline like an app clip, and plays on the runner's mixer.
 
+The runner hosts one character mind for its stage, as the app does: Natural's
+idle and cursor reports go to it, and so do the `emotion`, `gesture`, `touch`
+and `idle-play` cues, a chat unfold, and the presence of an `activity` cue
+with `away`. Each reaches the mind through the app's
+`StagePerformanceConductor`, as the motion lab's devtools would send it: an
+emotion at its band's nominal intensity, a gesture with its count, a poke at its
+region-relative point, and a pet from its start to its end, holding the start
+cue's hand. The conductor performs every intent of the mind's answer through
+its one dispatch (`perform`) on the run's scene (`src/t2-3d/runner/stage.ts`):
+the MMD Natural adapter and the body director's away, settle and attend inputs.
+So the mind decides each episode as in the app: an emotion's jittered
+intensity, its gesture and mood dose, or nothing for a repeat; a poke's
+surprise, dose and attend window; whether a pet is granted; a chat unfold's
+read and approach. The trace records each cue when it is applied, whatever the
+mind answers. The scene has no expression files, holds, speech or mood seed,
+and the runner requests no clip or tool, so no refractory applies.
+
 Cue kinds beyond voice, gaze, emotion, gesture, touch, goal and activity:
 `energy` sets the user energy handed to Natural and the body (0.5 until set),
 `chat` shows or hides the chat panel (a head-width point, as the gaze cursor)
-and may unfold a reply, which the runner hands the adapter as a chat read
-(`chatRead`), as the app's character mind does, and `clip-claim` and `clip-release` start and end the
+and may unfold a reply, which the runner sends its character mind, and `clip-claim` and `clip-release` start and end the
 runner's clip as the app's upper clip layer, with that layer's smoothstep fade
 (0.25 s in, 0.3 s out, `@proj-airi/stage-ui-mmd/composables/mmd/layer-fade`). Each is labelled in the trace as a `marker`.
 Gaze cursors are three head widths away: x is `3*sin(yaw)`, y is `3*sin(pitch)`;
@@ -150,14 +166,16 @@ twiddle, a clap, a push stretch and a wrist glance, twice each, 6.5 s apart from
 `idle-postures` (idle class, version 4) asks for the held postures (`IDLE_POSTURE_PLAYS`) and ends each one each
 way. Emotions end the held clasp (`clasp-hold`) from 2 s at 12 s, the contrapposto from 30 s at 40 s, the hands on
 hips (`hands-on-hips`) from 52 and 66 s at 62 and 76 s, and the hands behind the back (`hands-behind`) from 200 s at
-210 s, clear of the other emotions' arm postures. The settle the
-mind makes after 120 s of idle (110 s of scored time, marked `rest:rest`) ends the clasp from 92 s. Speech ends the
-clasp from 128 s at 138 s and the contrapposto from 148 s at 158 s, and the second settle, 120 s after that speech
-(281 s), ends the contrapposto from 262 s. The plays at 114 and 116 s, while she is settled, are refused, so the trace
-has their `play:` markers and no `idle:<kind>:start`; speech at 118 s stands her up first. Each other posture starts on
-its play and has one `idle:<kind>:end`, at the step of the cue that ends it. It uses `qa-cued-acts` and defaults to
-300 s, also its cap. Version 1 cued only the held clasp, version 2 added the contrapposto and version 3 the hands on
-hips.
+210 s, clear of the other emotions' arm postures. Speech ends the clasp from 128 s at 138 s and the contrapposto from
+148 s at 158 s. Each of those postures starts on its play and has one `idle:<kind>:end`, at the step of the cue that
+ends it. The timeline was written for two settles, marked `rest:rest`: one 120 s after the run starts (110 s of scored
+time), which would end the clasp from 92 s and refuse the plays at 114 and 116 s, and one 120 s after the speech at
+158 s (281 s), which would end the contrapposto from 262 s. Since the runner sends its emotion cues to its mind, each
+emotion starts the mind's settling over, as in the app, so neither settle comes: the play at 114 s ends the clasp from
+92 s and starts another, the play at 116 s ends that one and starts the contrapposto, and speech at 118 s ends it; the
+emotion at 210 s puts the second settle past the run's end, so the contrapposto from 262 s holds to the end. No play is
+refused while she is settled. It uses `qa-cued-acts` and defaults to 300 s, also its cap. Version 1 cued only the held
+clasp, version 2 added the contrapposto and version 3 the hands on hips.
 
 `idle-scripted` (idle class, version 1) does the same for the acts the performer plays from phase tables (the idle
 variance plan's families C, F and H: side bend, neck stretch, shake out, look up, outfit look, shoulder look, fly
@@ -997,9 +1015,10 @@ CPUs, Node versions or Ammo builds.
 The image boundary returns inert textures and omits image callbacks, toon
 rotation and alpha inspection. This level also omits Classic gaze/face,
 Natural face surfaces, lip-sync, expression bone morphs, surface morphs,
-touch hit-testing, overlays, animation clip layers and rendering. It drives
-touch and speech cues through the existing inputs; it adds no arm gesture
-behavior. It cannot judge skinning, silhouettes, materials, camera framing,
+touch hit-testing, overlays, animation clip layers and rendering. It sends
+touch, emotion, gesture and chat cues to its character mind through the app's
+conductor and speech cues through Natural's voice input; it adds no arm
+gesture behavior. It cannot judge skinning, silhouettes, materials, camera framing,
 window integration or perceived naturalness. Exit codes are 0 completed,
 1 run or determinism failure, 2 invalid arguments or setup refusal, and
 130 interrupted.

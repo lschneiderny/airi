@@ -59,7 +59,9 @@ export type Motion3dCue
     | { at: number, kind: 'emotion', emotion: PerformanceEmotion, band: Band, trialId?: string }
     | { at: number, kind: 'placebo', trialId: string }
     | { at: number, kind: 'gesture', gesture: CueGestureKind, count?: number }
-    | { at: number, kind: 'touch', touch: 'poke' | 'pet-start' | 'pet-end', region: 'head' | 'body', x: number, y: number }
+    /** A poke at a region-relative point, x and y from -1 to 1; only the head is petted, and the pet holds its hand at the start's point. */
+    | { at: number, kind: 'touch', touch: 'poke', region: 'head' | 'body', x: number, y: number }
+    | { at: number, kind: 'touch', touch: 'pet-start' | 'pet-end', region: 'head', x: number, y: number }
     | { at: number, kind: 'goal', x: number | null, urgency: number }
     /** Recorded as a `mode` event naming the mode, or `away` while the user is away. */
     | { at: number, kind: 'activity', mode: PerformanceMode, away?: boolean }
@@ -279,7 +281,8 @@ export const IDLE_HANDS_CUES: readonly (readonly [at: number, act: IdleBehaviour
  * second settle, 120 s after that speech, ends the contrapposto from 262 s. The two asked for while she is settled, at
  * 114 and 116 s, are refused, and speech at 118 s stands her up again. A hold lasts at least 20 s after a rise of at
  * most 1.1 s (the clasp, the hands on hips), 1.5 s (the contrapposto) or 1.8 s (the hands behind the back), so each
- * ending lands in its hold.
+ * ending lands in its hold. Since the runner sends emotion cues to its mind, each emotion starts the settling over, so
+ * neither settle comes and nothing is refused; the README says what the run does instead.
  */
 export const IDLE_POSTURE_PLAYS = [[2, 'clasp-hold'], [30, 'contrapposto'], [52, 'hands-on-hips'], [66, 'hands-on-hips'], [92, 'clasp-hold'], [114, 'clasp-hold'], [116, 'contrapposto'], [128, 'clasp-hold'], [148, 'contrapposto'], [200, 'hands-behind'], [262, 'contrapposto']] as const satisfies readonly (readonly [at: number, act: IdleBehaviourKind])[]
 
