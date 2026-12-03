@@ -1219,6 +1219,28 @@ describe('the scripted acts (idle variance plan 3.1)', () => {
     }
   })
 
+  it('brings a hands-together act\'s arms home over its last phase, or over its own release when let go early (hands together)', () => {
+    const traits = fixtureRigs.find(rig => rig.name === 'ellen')!.traits
+    // The push stretch's way home (1.4 s) is longer than its own release (1 s).
+    const act = scripted('push-stretch', 0, [1.3, 1.5, 1.4])
+    /** Seconds from `from` until neither arm carries a gesture layer's weight. */
+    const freed = (releaseAt: number | undefined, from: number) => {
+      const performer = createBodyPerformer({ traits, seed: 5, layers: createPerformanceLayers({ traits, seed: 5 }) })
+      const script = playing(act, releaseAt)
+      for (let tick = 0; tick * BODY_TICK < from + 3; tick++) {
+        const { activation } = performer.step(script(tick * BODY_TICK)).diagnostics.gesture
+        if (tick * BODY_TICK > from && activation.left === 0 && activation.right === 0)
+          return tick * BODY_TICK - from
+      }
+      return Infinity
+    }
+    // Each is its time home, then the weight's exit: played out, 1.74 s from the last phase's start (1.34 s when the
+    // hold kept the early time); let go during the hold, 1.34 s from the release (1.74 s over the way home), after
+    // which a speech gesture can take either arm.
+    expect(freed(undefined, START + 2.8), 'played out').toBeGreaterThan(1.6)
+    expect(freed(START + 2, START + 2), 'let go').toBeLessThan(1.5)
+  })
+
   it('plays no hands-together act on a rig that cannot clasp, and no twiddle without the thumbs\' bones (hands together)', () => {
     // The named test rigs have no leg joints, so no clasp height (6.3).
     expect(createBodyPerformer({ traits: chisaTraits, seed: 5 }).step(quietInput(0)).capabilities.hands).toEqual({ 'hand-rub': false, 'hand-wring': false, 'thumb-twiddle': false, 'clap': true, 'push-stretch': true, 'clasp-hold': false, 'hands-on-hips': false, 'hands-behind': false })

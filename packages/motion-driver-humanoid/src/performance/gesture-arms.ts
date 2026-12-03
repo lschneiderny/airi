@@ -915,6 +915,11 @@ export class GestureArms {
       }
       this.held = null
     }
+    // The way home is the one the request names when it ends, so a held request may change it.
+    else if (held && request) {
+      for (const side of sidesOf(held.side))
+        this.forms[side].home = request.home ?? null
+    }
     if (!request || this.held || !this.keys || ARM_FORMS[request.form].after)
       return
     const sides = sidesOf(request.side)
