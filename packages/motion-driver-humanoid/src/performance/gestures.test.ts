@@ -313,6 +313,21 @@ describe('co-speech gestures', () => {
       expect(Array.from(withLayers.frames[i].channels)).toEqual(Array.from(without.frames[i].channels))
   })
 
+  it('forgets a stroke it was watching when the performer resets, so silence after the reset reports none', () => {
+    const script: Script = { utterances: [utterance(0.5, 0.7, peaks(0.5))] }
+    const performer = createBodyPerformer({ traits, seed: 1, layers: createGestureLayers({ traits, seed: 1 }) })
+    const state = { onset: 0, emphasis: 0, slow: 0 }
+    let tick = 1
+    // Reset on the first tick a stroke is under way, before its apex is reported.
+    for (; performer.step(speechInput(script, tick * BODY_TICK, state)).diagnostics.gesture.phase !== 'stroke'; tick++)
+      expect(tick * BODY_TICK).toBeLessThan(6)
+    performer.reset()
+    const strokeSeqs = new Set<number>()
+    for (let after = 1; after <= Math.round(2 * tick + 2 / BODY_TICK); after++)
+      strokeSeqs.add(performer.step(speechInput({ utterances: [] }, after * BODY_TICK, state)).diagnostics.gesture.strokeSeq)
+    expect([...strokeSeqs]).toEqual([0])
+  })
+
   it('starts one unit per utterance before its first onset, and none inside the refractory', () => {
     // The third utterance starts after the second's end has lowered the hands (0.3 s after speaking ends), so its
     // onsets fall inside the refractory that the end of speech starts. (A unit its caps lower while speech goes on
