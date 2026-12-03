@@ -551,10 +551,12 @@ export const motion3dScenarios: readonly Motion3dScenario[] = [
     /**
      * Plan C004 (goal 4): no stance clip is ever assigned. The 100 s warm-up puts the director's idle-to-sit time (120 s
      * after load) at 20 s of scenario time, so the clip-free rest fallback has 20 s of idle before the user goes away at
-     * 40 s; input returns as `listening` at 80 s. Only the seeded observation marker depends on the seed. Version 2 sets
-     * the QA idle drive with the user away from 40 s, so the idle scheduler falls asleep 12 to 30 s after the away cue.
+     * 40 s; the user returns at 80 s and input becomes `listening` at 90 s. Only the seeded observation marker depends on
+     * the seed. Version 2 sets the QA idle drive with the user away from 40 s, so the idle scheduler falls asleep 12 to
+     * 30 s after the away cue. Version 3 returns her to idle mode before listening: a return straight into `listening`
+     * released the sleep as a mode that claims her, so the mind's gentle wake on the return found her awake.
      */
-    version: 2,
+    version: 3,
     id: 'sleepy-no-clip',
     class: 'idle',
     warmupSeconds: 100,
@@ -566,7 +568,8 @@ export const motion3dScenarios: readonly Motion3dScenario[] = [
       { at: 0, kind: 'activity', mode: 'idle' },
       { at: createRandomStream(seed)() * Math.min(1, seconds), kind: 'marker', label: 'observe-sleepy' },
       { at: 40, kind: 'activity', mode: 'idle', away: true },
-      { at: 80, kind: 'activity', mode: 'listening' },
+      { at: 80, kind: 'activity', mode: 'idle' },
+      { at: 90, kind: 'activity', mode: 'listening' },
     ] satisfies Motion3dCue[]).filter(cue => cue.at < seconds).sort(byTime),
   },
   {

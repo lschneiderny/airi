@@ -141,12 +141,17 @@ pulsed 3 s into the leg, and back to 0 at 34 s with surprised 3 s into it.
 `sleepy-no-clip` (C004 of goal 4, idle class) assigns no stance clip. Its
 100 s warm-up puts the director's idle-to-sit time, 120 s after load, at 20 s
 of scenario time; the user goes away at 40 s (an `activity` cue with `away`,
-recorded as `mode: away`) and input returns as `listening` at 80 s. It
+recorded as `mode: away`), returns at 80 s with her still in idle mode, and
+input becomes `listening` at 90 s. It
 defaults to 120 s and is the only scenario that records `stance:<reason>`
 markers, one whenever the stance director's reason changes, from the first
 frame (`recordStance`); the other scenarios do not, so their traces are
 unchanged. Version 2 sets the QA idle drive `qa-neutral-day-away`, so the idle
-scheduler falls asleep 12 to 30 s after the away cue and reports it.
+scheduler falls asleep 12 to 30 s after the away cue and reports it. Version 3
+puts 10 s of idle mode between the return and `listening`, so the character
+mind's gentle wake on the return ends the sleep, with its glance at the camera.
+In version 2 the return came as `listening`, a mode that claims her, which
+released the sleep in the same step and left the wake nothing to do.
 
 `idle-drive` (C001 of goal 4, idle class, version 1) is the `idle` timeline with
 the QA idle drive `qa-neutral-day` (neutral mood, daytime, the user present and
@@ -954,15 +959,16 @@ draws every cursor episode: the adapter's cursor reports go to it, and its
 `cursor-episode` intents return to the adapter as orders for the next frame.
 Scripted away edges also reach this mind; the director reads its body `away`
 answer, preserving away-sensitive stance markers such as `sleepy-no-clip`.
-Four scenarios set a drive,
+Nine scenarios set a drive,
 each with the product's documented neutral drive (all mood fields 0, sleepiness 0,
-solitude 0, no music except in `music` and `music-beat`, sleep allowed, rate 1) and the whole-body capability the MMD
+solitude 0, no music except in `music` and `music-beat`, sleep allowed) and the whole-body capability the MMD
 scene declares (`body: true`, rules amendment 9; without it she never settles,
-rests, dozes or draws a whole-body kind): `idle-drive` (`qa-neutral-day`, the
+rests, dozes or draws a whole-body kind). At rate 1: `idle-drive` (`qa-neutral-day`, the
 user present; C001), `music` and `music-beat` (`qa-neutral-day`, the user present with music
-playing) and `sleepy-no-clip` version 2 (`qa-neutral-day-away`, the user
-away at its 40 s cue; C004). Every other scenario sets none and its trace is
-byte-identical to before. `--acts off` (default `on`) sets no idle drive, so the
+playing) and `sleepy-no-clip` (`qa-neutral-day-away`, the user
+away at its 40 s cue; C004). At rate 0, so only the scenario's cued plays start
+an act: `idle-acts`, `idle-self-touch`, `idle-hands`, `idle-postures` and
+`idle-scripted` (`qa-cued-acts`). Every other scenario sets none. `--acts off` (default `on`) sets no idle drive, so the
 idle scheduler stays inert, as the companion that `lab:motion3d report idle-acts --pair`
 compares against; it is recorded as `acts: 'off'` in the trace source detail, and
 `on` records nothing. On a scenario without a drive the switch changes nothing but
