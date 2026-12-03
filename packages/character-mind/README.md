@@ -16,6 +16,7 @@ const intents = mind.receive({ kind: 'emotion', source: 'act', emotion: 'happy',
 - `step(state, stimuli, nowMs, rng)` is the core. It is a pure function over `MindState`, which is plain JSON. `nowMs` is epoch milliseconds and must not run backwards between calls.
 - `CharacterMind` is the shell. It owns the clock, the random source, and the state, and it never passes the core an earlier time than the last one. It persists nothing itself: the host saves `state.slow` (`MindSlowState`, her pacing memory) and hands it back through the `slow` option or `reset(slow)`, which starts the state over from `initialMindState(slow)` and keeps the random stream and the monotonic clock. `onStep` listeners see every step in order: a step that a listener causes reaches every listener after the step that caused it.
 - `seededRandom(seed)` is the shell's random source: the same seed gives the same draws.
+- The package entry exports only what other packages use: the shell, `MindHost`, and the state, stimulus, and intent types and constants they name. `step`, the per-stimulus answers, `initialMindState`, and `seededRandom` stay internal; the package's own tests import them from their modules.
 
 ### Capabilities and refusals
 
