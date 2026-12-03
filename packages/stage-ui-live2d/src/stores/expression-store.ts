@@ -5,7 +5,8 @@ import type { FreeParameter } from '../utils/expression-catalog/free-parameters'
 import type { ComboPatch, CreateComboInput, CreateItemInput, CustomPatch, EntryPatch, ItemPatch } from './expression-catalog-persistence'
 
 import { errorMessageFrom } from '@moeru/std'
-import { customEntryFromDocument, defaultExpressionPerformanceSettings, emptyLeases, expandEntry, isAutoEligible, isLlmEligible, itemEntryFromDocument, MAX_SHOWN_ITEMS, MAX_SHOWN_LIVE2D_ITEMS, mergeCatalog, parseCuratedCatalogDocument, parseRestSet, resolveAlias, slotNames } from '@proj-airi/stage-shared/expression-performance'
+import { restOfExisting, useExpressionDocuments, withoutItemAssets } from '@proj-airi/stage-shared/expression-documents'
+import { customEntryFromDocument, defaultExpressionPerformanceSettings, emptyLeases, expandEntry, isAutoEligible, isLlmEligible, itemEntryFromDocument, MAX_SHOWN_ITEMS, MAX_SHOWN_LIVE2D_ITEMS, mergeCatalog, resolveAlias, slotNames } from '@proj-airi/stage-shared/expression-performance'
 import { createEventHook } from '@vueuse/core'
 import { defineStore } from 'pinia'
 import { computed, markRaw, ref, shallowRef, toRaw } from 'vue'
@@ -13,7 +14,7 @@ import { computed, markRaw, ref, shallowRef, toRaw } from 'vue'
 import { ExpressionComposer } from '../composables/live2d/expression/compose'
 import { suggestArea } from '../utils/expression-catalog/area'
 import { animationFileOf, deriveAnimationEntries, deriveCatalog, suggestKind } from '../utils/expression-catalog/derive'
-import { createCatalogPersistence, removeItemsByAsset } from './expression-catalog-persistence'
+import { createCatalogPersistence } from './expression-catalog-persistence'
 import { createSlotLeases } from './expression-slot-leases'
 
 export interface NamedExpressionDefinition extends ExpressionDefinition {
@@ -120,6 +121,7 @@ export type Live2DExpressionSettingsCommand
 
 /** Local to the renderer that owns the model. Other windows use snapshots and commands. */
 export const useExpressionStore = defineStore('live2d-expressions', () => {
+  const documents = useExpressionDocuments()
   const definitions = ref<NamedExpressionDefinition[]>([])
   const modelId = ref('')
   const restSet = ref<string[]>([])
@@ -267,7 +269,7 @@ export const useExpressionStore = defineStore('live2d-expressions', () => {
       { expressionId, layer: 1, seq: claimSeq + 1 },
     ),
   })
-  const persistence = createCatalogPersistence({ modelId, derived: computed(() => [...derived.value, ...animations.value]), curated, catalog })
+  const persistence = createCatalogPersistence({ documents, modelId, derived: computed(() => [...derived.value, ...animations.value]), curated, catalog })
   function updateEntry(id: string, patch: EntryPatch) {
     persistence.updateEntry(id, patch)
     if (patch.keepSeparate !== undefined)
@@ -334,10 +336,17 @@ export const useExpressionStore = defineStore('live2d-expressions', () => {
     composer.define(definitions.value)
   }
 
-  /** Prune deleted triggers, not the members they masked. Reconciliation restores those members. */
-  function removeDeletedClaims() {
-    // An item whose asset is missing is not in the catalog, but it still exists: keep its claims and rest-set place.
-    const ids = new Set([...catalog.value.map(entry => entry.id), ...(curated.value.items ?? []).map(item => item.id)])
+  /** The entries that exist. An item whose asset is missing is not in the catalog, but it still exists: it keeps its claims and rest-set place. */
+  function existingIds() {
+    return new Set([...catalog.value.map(entry => entry.id), ...(curated.value.items ?? []).map(item => item.id)])
+  }
+
+  /**
+   * Prune deleted triggers, not the members they masked. Reconciliation restores those members. The rest set keeps
+   * only existing entries and is saved once when it is shorter than `savedRest`, the rest set as last saved.
+   */
+  function removeDeletedClaims(savedRest: readonly string[] = restSet.value) {
+    const ids = existingIds()
     manualActive.value = manualActive.value.filter(id => ids.has(id))
     manualSeq.value = Object.fromEntries(Object.entries(manualSeq.value).filter(([id]) => ids.has(id)))
     restSuppressed.value = restSuppressed.value.filter(id => ids.has(id))
@@ -346,11 +355,27 @@ export const useExpressionStore = defineStore('live2d-expressions', () => {
       if (leases.value[slot] && !ids.has(leases.value[slot]!.expressionId))
         leases.value[slot] = null
     }
-    const remaining = restSet.value.filter(id => ids.has(id))
-    if (remaining.length !== restSet.value.length) {
+    const remaining = restOfExisting(restSet.value, ids)
+    if (remaining.length !== restSet.value.length)
       restSet.value = remaining
-      localStorage.setItem(`expression-rest:${modelId.value}`, JSON.stringify({ version: 1, active: remaining }))
-    }
+    if (restSet.value.length !== savedRest.length)
+      documents.saveRest(modelId.value, restSet.value)
+  }
+
+  /**
+   * Removes entries from the loaded catalog with the shared cascade, saves it, and holds the cascaded rest set in
+   * memory. A command passes only ids of its own kind, because the cascade removes any entry it is given. Returns the
+   * rest set as last saved, for {@link removeDeletedClaims}, or undefined when the catalog was refused.
+   */
+  function removeFromCatalog(ids: readonly string[]) {
+    const savedRest = restSet.value
+    const result = persistence.removeEntries(new Set(ids), savedRest)
+    if (!result)
+      return
+    const rest = result.documents.rest ?? []
+    if (rest.length !== savedRest.length)
+      restSet.value = [...rest]
+    return savedRest
   }
 
   function customDelta(parameterId: string, target: number) {
@@ -396,9 +421,10 @@ export const useExpressionStore = defineStore('live2d-expressions', () => {
   }
 
   function deleteCustom(id: string) {
-    if (persistence.deleteCustom(id)) {
+    const savedRest = removeFromCatalog(id.startsWith('custom:') ? [id] : [])
+    if (savedRest) {
       defineExpressions()
-      removeDeletedClaims()
+      removeDeletedClaims(savedRest)
       reconcile()
     }
   }
@@ -416,9 +442,12 @@ export const useExpressionStore = defineStore('live2d-expressions', () => {
   }
 
   function deleteItem(id: string) {
-    if (persistence.deleteItem(id)) {
+    if (!curated.value.items?.some(item => item.id === id))
+      return
+    const savedRest = removeFromCatalog([id])
+    if (savedRest) {
       forgetItemStates([id])
-      removeDeletedClaims()
+      removeDeletedClaims(savedRest)
       reconcile()
     }
   }
@@ -441,16 +470,17 @@ export const useExpressionStore = defineStore('live2d-expressions', () => {
   }
 
   /**
-   * Removes deleted library assets from every model's stored documents, then from the loaded model in memory. Run it
-   * in the stage window only, which writes expression documents. The loaded model's rest set is pruned in memory
-   * first, so a model whose documents were already swept is not written back.
+   * Removes deleted library assets from every model's stored documents, then applies the same transform to the loaded
+   * model's documents in memory, which the sweep already saved. Run it in the stage window only, which writes
+   * expression documents.
    */
   function removeItemAssets(assetIds: readonly string[]) {
-    removeItemsByAsset(assetIds)
-    const { removedIds, removedComboIds } = persistence.forgetItemAssets(assetIds)
+    documents.removeItemAssets(assetIds)
+    const { documents: next, removedIds } = withoutItemAssets({ catalog: curated.value, rest: restSet.value }, new Set(assetIds))
     if (removedIds.size === 0)
       return
-    restSet.value = restSet.value.filter(id => !removedIds.has(id) && !removedComboIds.has(id))
+    curated.value = next.catalog
+    restSet.value = [...next.rest ?? []]
     forgetItemStates(removedIds)
     removeDeletedClaims()
     reconcile()
@@ -486,8 +516,9 @@ export const useExpressionStore = defineStore('live2d-expressions', () => {
   }
 
   function deleteCombo(id: string) {
-    if (persistence.deleteCombo(id)) {
-      removeDeletedClaims()
+    const savedRest = removeFromCatalog(id.startsWith('combo:') ? [id] : [])
+    if (savedRest) {
+      removeDeletedClaims(savedRest)
       reconcile()
     }
   }
@@ -508,41 +539,15 @@ export const useExpressionStore = defineStore('live2d-expressions', () => {
     freeParameters.value = modelFreeParameters.map(parameter => ({ ...parameter }))
     deriveInputs = { defs, model3Refs, vtube, displayInfo }
     rigVtube.value = vtube
-    curated.value = { version: 1, overrides: [] }
     leases.value = emptyLeases()
-    try {
-      const raw = localStorage.getItem(`expression-catalog:${id}`)
-      if (raw !== null) {
-        const parsed = parseCuratedCatalogDocument(JSON.parse(raw))
-        if (!parsed.success)
-          throw new Error(JSON.stringify(parsed.issues))
-        curated.value = parsed.value
-      }
-    }
-    catch (error) {
-      console.warn('[expression-store] Invalid curated catalog discarded:', errorMessageFrom(error))
-    }
+    const stored = documents.load(id)
+    curated.value = stored.catalog
     rederive()
-    restSet.value = []
     defineExpressions()
-    let restSaved = false
-    try {
-      const raw = localStorage.getItem(`expression-rest:${id}`)
-      if (raw !== null) {
-        restSaved = true
-        const parsed = parseRestSet(JSON.parse(raw))
-        if (parsed.success) {
-          restSet.value = [...new Set(parsed.value.active.map(activeId => resolveAlias(activeId, catalog.value)))]
-            .filter(activeId => catalog.value.some(entry => entry.id === activeId) || curated.value.items?.some(item => item.id === activeId))
-        }
-        else {
-          console.warn('[expression-store] Invalid rest set:', parsed.issues)
-        }
-      }
-    }
-    catch (error) {
-      console.warn('[expression-store] Failed to load rest set:', errorMessageFrom(error))
-    }
+    // The rest set names entries of the catalog as it stands now, rig animations included, so the scene reports its
+    // motion files (`setMotionFiles`) before it registers the model.
+    restSet.value = stored.rest ? restOfExisting(stored.rest, existingIds(), activeId => resolveAlias(activeId, catalog.value)) : []
+    const restSaved = stored.rest !== null
     // Until the user saves a resting look, a watermark the rig can switch off starts switched off. Only a switch
     // measured to hide art counts, so a rig whose switch draws its watermark keeps it off.
     if (!restSaved && hidesArt) {
@@ -658,7 +663,7 @@ export const useExpressionStore = defineStore('live2d-expressions', () => {
     restSuppressed.value = []
     reconcile()
     try {
-      localStorage.setItem(`expression-rest:${modelId.value}`, JSON.stringify({ version: 1, active: restSet.value }))
+      documents.saveRest(modelId.value, restSet.value)
     }
     catch (error) {
       console.warn('[expression-store] Failed to save rest set:', errorMessageFrom(error))

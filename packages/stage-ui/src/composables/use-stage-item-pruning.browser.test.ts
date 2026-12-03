@@ -1,5 +1,6 @@
 import type { Pinia } from 'pinia'
 
+import { useExpressionDocuments } from '@proj-airi/stage-shared/expression-documents'
 import { useExpressionStore } from '@proj-airi/stage-ui-live2d/stores/expression-store'
 import { createPinia, disposePinia } from 'pinia'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -35,8 +36,9 @@ describe('useStageItemPruning', () => {
     expressions.setAvailableItemAssets(new Set(['asset-hat', 'asset-book']))
     expressions.activate(hat)
     expressions.saveDefaults()
-    localStorage.setItem('expression-catalog:stored', JSON.stringify({ version: 1, overrides: [], items: [{ id: 'item:stored-hat', assetId: 'asset-hat', label: 'Hat', kind: 'prop', mappings: [], exposedToLlm: false, placement, hides: [], link: 'none' }] }))
-    localStorage.setItem('expression-rest:stored', JSON.stringify({ version: 1, active: ['item:stored-hat'] }))
+    const documents = useExpressionDocuments()
+    documents.saveCatalog('stored', { version: 1, overrides: [], items: [{ id: 'item:stored-hat', assetId: 'asset-hat', label: 'Hat', kind: 'prop', mappings: [], exposedToLlm: false, placement, hides: [], link: 'none' }] })
+    documents.saveRest('stored', ['item:stored-hat'])
 
     // The library reports a removal from another window after it reloads; pruning subscribed first, so it ran by then.
     const reported = new Promise<readonly string[]>(resolve => library.onAssetsRemoved(resolve))
@@ -45,10 +47,9 @@ describe('useStageItemPruning', () => {
     otherWindow.close()
     expect(await reported).toEqual(['asset-hat'])
 
-    expect(JSON.parse(localStorage.getItem('expression-catalog:loaded')!).items.map((item: { id: string }) => item.id)).toEqual([book])
-    expect(JSON.parse(localStorage.getItem('expression-rest:loaded')!).active).toEqual([])
+    expect(documents.load('loaded').catalog.items!.map(item => item.id)).toEqual([book])
+    expect(documents.load('loaded').rest).toEqual([])
     expect(expressions.itemTargets).toEqual([])
-    expect(JSON.parse(localStorage.getItem('expression-catalog:stored')!).items).toEqual([])
-    expect(JSON.parse(localStorage.getItem('expression-rest:stored')!).active).toEqual([])
+    expect(documents.load('stored')).toMatchObject({ catalog: { items: [] }, rest: [] })
   })
 })

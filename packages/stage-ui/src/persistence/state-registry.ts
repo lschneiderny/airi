@@ -160,12 +160,8 @@ export const stateRegistry = defineStateRegistry([
   },
   {
     id: 'expression-documents',
-    owner: 'useExpressionStore, ExpressionDocumentStore',
-    writers: [
-      'packages/stage-ui-live2d/src/stores/expression-store.ts',
-      'packages/stage-ui-live2d/src/stores/expression-catalog-persistence.ts',
-      'packages/stage-shared/src/expression-documents/storage.ts',
-    ],
+    owner: 'ExpressionDocumentStore',
+    writers: ['packages/stage-shared/src/expression-documents/storage.ts'],
     tier: 3,
     exception: 'Expression documents',
     locations: [
