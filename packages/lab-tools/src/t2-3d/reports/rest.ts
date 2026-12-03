@@ -24,6 +24,7 @@ const C = {
   share: 0.9,
   settleSeconds: 30,
   settleSlack: 1 / 30,
+  returnSlack: 1 / 30,
   restHeadDeg: 1.5,
   restTorsoDeg: 1.5,
   pelvisDrop: 0.006,
@@ -43,15 +44,16 @@ function restConstants(bands: MotionBandsFile): readonly ReportConstant[] {
   return [
     { name: 'rest onset', value: IDLE_TO_SIT_MS / 1000, unit: 's after the trace start', source: 'director IDLE_TO_SIT_MS' },
     { name: 'drive', value: QA_DRIVE_AWAY.name, unit: 'the QA drive, the user away at the scenario\'s away cue', source: 'C004; unit M2 rules section 1' },
-    { name: 'state share', value: C.share, unit: 'of the idle span after the rest onset (rest) and of [sleep onset, wake) (doze)', source: 'plan R3a; owner decision "Rest measure: From sleep onset"' },
+    { name: 'state share', value: C.share, unit: 'of the idle span after the rest onset (rest) and of [sleep onset, return) (doze)', source: 'plan R3a; owner decision "Rest measure: From sleep onset"' },
     { name: 'settle bound', value: `${C.settleSeconds} + ${C.settleSlack.toFixed(4)}`, unit: 's from the away cue to the scheduler\'s sleep onset, at most', source: 'sleepDelay.max (idle-activities.ts); two 60 Hz frames for the 120 Hz grid and the per-frame report' },
+    { name: 'return slack', value: C.returnSlack.toFixed(4), unit: 's after the user\'s return, at most, for the scheduler\'s sleep to end', source: 'two 60 Hz frames: the cue applies before its frame, and Natural reports the end at the next step' },
     { name: 'baseline', value: IDLE_TO_SIT_MS / 1000, unit: 's: every frame before the rest onset, warm-up included', source: 'rules.md revision 2, B2 scoring' },
     { name: 'rest head pitch', value: C.restHeadDeg, unit: 'deg nose-down above the baseline mean, rest mean, at least', source: 'half of architecture 4f rest head pitch +3' },
     { name: 'rest torso-lower pitch', value: C.restTorsoDeg, unit: 'deg nose-down above the baseline mean, rest mean, at least', source: 'half of architecture 4f rest torso lower +3' },
     { name: 'doze pelvis drop', value: C.pelvisDrop, unit: 'L below the baseline mean, doze mean, at least', source: 'half of architecture 4f doze pelvis drop 0.012 L' },
     { name: 'return window', value: `${C.returnFrom}..${C.returnTo}`, unit: 's after the listening cue', source: '4f rest ramp 1.5 s + the wake shoulder-roll act at most 4.5 s (4e act 2); plan R3b 10 s' },
     { name: 'return band', value: `P${C.band[0] * 100}..P${C.band[1] * 100}`, unit: 'of the baseline frames, per signal', source: 'idle noise of the standing baseline' },
-    { name: 'wake span', value: C.wakeSeconds, unit: 's after the listening cue', source: 'plan R3b' },
+    { name: 'wake span', value: C.wakeSeconds, unit: 's after the listening cue, from the user\'s return', source: 'plan R3b; sleepy-no-clip version 3 wakes her at the return, before the listening cue' },
     ...Object.entries(POP_CONSTANTS).map(([name, c]) => ({ name: `pop ${name}`, ...c })),
     ...ARMS.map(id => ({ name: id, value: fixed(bands.classes.idle?.metrics[id]?.hi ?? null, 2), unit: 'per minute, at most, over the wake span', source: 'bands-v3 idle hi (plan R3b)' })),
     { name: 'doze gaze shift', value: C.gazeShiftDeg, unit: 'deg: a gaze-shift marker or a head-from-chest yaw change this large inside the doze fails', source: 'the gaze-shift bar, gaze-order.ts CRITERION_DEG; lead decision "no gaze shift while dozing" (4f)' },
@@ -76,7 +78,7 @@ function span(input: DecodedMotionTrace, from: number, to: number): DecodedMotio
 }
 
 export interface RestDetail {
-  readonly cues: { readonly idle: number, readonly away: number, readonly wake: number, readonly onset: number, readonly sleep: number | null }
+  readonly cues: { readonly idle: number, readonly away: number, readonly return: number, readonly wake: number, readonly onset: number, readonly sleep: number | null }
   readonly restShare: number
   readonly dozeShare: number | null
   readonly breaks: readonly string[]
@@ -109,9 +111,12 @@ export function restReport(run: LoadedRun, bands: MotionBandsFile): CaseReport<R
   const modes = trace.events.flatMap(e => e.kind === 'mode' ? [e] : [])
   const idle = modes.find(e => e.mode === 'idle')?.t
   const away = idle === undefined ? undefined : modes.find(e => e.mode === 'away' && e.t > idle)?.t
-  const wake = away === undefined ? undefined : modes.find(e => e.mode === 'listening' && e.t > away)?.t
-  if (idle === undefined || away === undefined || wake === undefined)
-    throw new ReportUsageError(`${run.dir}: rest needs the mode cues idle, away and listening in that order (the sleepy-no-clip scenario)`)
+  // The user's return, the first mode cue after the away cue, ends the doze: the mind wakes her there, or a mode that
+  // claims her releases the sleep. She stands up at the listening cue, which sleepy-no-clip version 2 put at the return.
+  const back = away === undefined ? undefined : modes.find(e => e.mode !== 'away' && e.t > away)?.t
+  const wake = back === undefined ? undefined : modes.find(e => e.mode === 'listening' && e.t >= back)?.t
+  if (idle === undefined || away === undefined || back === undefined || wake === undefined)
+    throw new ReportUsageError(`${run.dir}: rest needs the mode cues idle, away, the return and listening in that order (the sleepy-no-clip scenario)`)
   const onset = input.channels[0] + IDLE_TO_SIT_MS / 1000
   if (onset >= away)
     throw new ReportUsageError(`${run.dir}: the rest onset ${onset.toFixed(2)} s is not before the away cue ${away.toFixed(2)} s; run with the scenario's warm-up`)
@@ -130,19 +135,19 @@ export function restReport(run: LoadedRun, bands: MotionBandsFile): CaseReport<R
   const reasonAt = (t: number) => stance.filter(m => m.t <= t).at(-1)?.parts.join(':') ?? null
   const frames = (from: number, to: number) => p.times.flatMap((t, i) => t >= from && t < to ? [i] : [])
   const idleFrames = frames(onset, away)
-  const dozeSpan = sleep === null ? [] : frames(sleep, wake)
+  const dozeSpan = sleep === null ? [] : frames(sleep, back)
   const share = (list: readonly number[], state: BodyRest) => list.length ? list.filter(i => restAt(p.times[i]) === state).length / list.length : 0
   const restShare = share(idleFrames, 'rest')
   const dozeShare = sleep === null ? null : share(dozeSpan, 'doze')
-  // A break: the scheduler ends that sleep or starts another before the wake cue, or the body leaves doze after entering it.
+  // A break: the scheduler ends that sleep or starts another before the return, or the body leaves doze after entering it.
   // The body clause is vacuous when the body never dozed, so without a scheduler break the line is then not exercised.
   const breaks: string[] = []
   let schedulerBroke = false
   let bodyDozed = false
   if (asleep && sleep !== null) {
-    if (asleep.end !== null && asleep.end < wake)
+    if (asleep.end !== null && asleep.end < back)
       breaks.push(`the scheduler's sleep ended at ${asleep.end.toFixed(3)} s`)
-    breaks.push(...sleeps.filter(span => span.start > sleep && span.start < wake).map(span => `the scheduler started another sleep at ${span.start.toFixed(3)} s`))
+    breaks.push(...sleeps.filter(span => span.start > sleep && span.start < back).map(span => `the scheduler started another sleep at ${span.start.toFixed(3)} s`))
     schedulerBroke = breaks.length > 0
     const dozed = dozeSpan.findIndex(i => restAt(p.times[i]) === 'doze')
     bodyDozed = dozed >= 0
@@ -170,7 +175,7 @@ export function restReport(run: LoadedRun, bands: MotionBandsFile): CaseReport<R
   const baselineFrames = raw(Number.NEGATIVE_INFINITY, onset)
   const baselines = { head: mean(baselineFrames.map(signals.head)), torso: mean(baselineFrames.map(signals.torso)), hips: mean(baselineFrames.map(signals.hips)) }
   const restFrames = raw(onset, away, 'rest')
-  const dozeFrames = sleep === null ? [] : raw(sleep, wake, 'doze')
+  const dozeFrames = sleep === null ? [] : raw(sleep, back, 'doze')
   const posture = restFrames.length
     ? { head: mean(restFrames.map(signals.head)) - baselines.head, torso: mean(restFrames.map(signals.torso)) - baselines.torso }
     : null
@@ -203,7 +208,7 @@ export function restReport(run: LoadedRun, bands: MotionBandsFile): CaseReport<R
   const stood = returned.every(r => r.value >= r.lo && r.value <= r.hi)
   // A velocity sample is stamped at the start of its interval, and the cue is applied before its frame is posed, so the
   // move into the first frame after the cue is stamped one interval before it.
-  const wakeFrom = wake - 1 / HZ
+  const wakeFrom = back - 1 / HZ
   const pops = popEvents(p, upperBodyPopBones, wakeFrom, wake + C.wakeSeconds)
   const wakeMetrics = smoothMetrics(prepareTrace(span(input, wakeFrom, wake + C.wakeSeconds)), idleBands)
   const spikeRates = ARMS.map((id) => {
@@ -211,8 +216,8 @@ export function restReport(run: LoadedRun, bands: MotionBandsFile): CaseReport<R
     return { id, status: metric?.status ?? 'missing', value: metric?.value ?? null, hi: idleBands.metrics[id]?.hi ?? null }
   })
   const smoothArms = spikeRates.every(r => r.status !== 'ok' || (r.value !== null && r.hi !== null && r.value <= r.hi))
-  const wakeRule = `over [wake, wake + ${C.wakeSeconds} s]: 0 upper-body pops and smooth.armL/armR spike rate <= the idle band hi (a SKIPPED rate is not measured)`
-  const returnRule = `over [wake + ${C.returnFrom}, wake + ${C.returnTo}] s the means of head pitch, torso-lower pitch and hips height lie within the baseline's [P${C.band[0] * 100}, P${C.band[1] * 100}]`
+  const wakeRule = `over [return, listening + ${C.wakeSeconds} s]: 0 upper-body pops and smooth.armL/armR spike rate <= the idle band hi (a SKIPPED rate is not measured)`
+  const returnRule = `over [listening + ${C.returnFrom}, listening + ${C.returnTo}] s the means of head pitch, torso-lower pitch and hips height lie within the baseline's [P${C.band[0] * 100}, P${C.band[1] * 100}]`
 
   const reasonIn = (list: readonly number[], reason: string) => list.some(i => reasonAt(p.times[i]) === reason)
   const reasonsSeen = [...new Set(stance.map(m => m.parts.join(':')))]
@@ -220,9 +225,10 @@ export function restReport(run: LoadedRun, bands: MotionBandsFile): CaseReport<R
   const pelvisRule = `over the doze frames, mean hips height >= ${C.pelvisDrop} L below the baseline mean`
   const gazeRule = `over the doze frames from the sleep onset, no gaze-shift marker of ${C.gazeShiftDeg} deg or more and a head-from-chest yaw range under ${C.gazeShiftDeg} deg from ${C.gazeRamp} s after the onset`
   const onsetRule = `the scheduler's first sleep start at or after the away cue comes no later than ${C.settleSeconds} s (+ ${C.settleSlack.toFixed(4)} s) after it`
-  const dozeShareRule = `the body's rest state is doze on >= ${C.share * 100} % of [sleep onset, wake)`
-  const unbrokenRule = 'over [sleep onset, wake): the scheduler neither ends that sleep nor starts another before the wake cue, and the body\'s rest state, once doze, does not leave doze'
-  const reasonsRule = `stance reason ${C.restReason} in [onset, away) and ${C.dozeReason} in [sleep onset, wake)`
+  const dozeShareRule = `the body's rest state is doze on >= ${C.share * 100} % of [sleep onset, return)`
+  const unbrokenRule = 'over [sleep onset, return): the scheduler neither ends that sleep nor starts another before the user\'s return, and the body\'s rest state, once doze, does not leave doze'
+  const endsRule = `the scheduler's sleep ends at the user's return, at most ${C.returnSlack.toFixed(4)} s after it: the mind wakes her there, or a mode that claims her releases the sleep`
+  const reasonsRule = `stance reason ${C.restReason} in [onset, away) and ${C.dozeReason} in [sleep onset, return)`
   const noSleep = 'no sleep onset after the away cue'
   const requirements: CaseRequirement[] = [
     driveRequirement(run, QA_DRIVE_AWAY),
@@ -236,6 +242,9 @@ export function restReport(run: LoadedRun, bands: MotionBandsFile): CaseReport<R
       : !schedulerBroke && !bodyDozed
           ? notExercised('doze-unbroken', unbrokenRule, 'the body never dozed; the scheduler clause alone held')
           : judged('doze-unbroken', unbrokenRule, breaks.join('; ') || 'no break', breaks.length === 0),
+    !asleep
+      ? notExercised('sleep-ends-at-return', endsRule, noSleep)
+      : judged('sleep-ends-at-return', endsRule, asleep.end === null ? 'the sleep never ended' : `the sleep ended ${(asleep.end - back).toFixed(3)} s after the return`, asleep.end !== null && asleep.end >= back && asleep.end - back <= C.returnSlack),
     posture === null
       ? notExercised('rest-posture', restPostureRule, 'no rest frame')
       : judged('rest-posture', restPostureRule, `head ${posture.head.toFixed(2)} deg, torso lower ${posture.torso.toFixed(2)} deg above the baseline`, posture.head >= C.restHeadDeg && posture.torso >= C.restTorsoDeg),
@@ -257,7 +266,7 @@ export function restReport(run: LoadedRun, bands: MotionBandsFile): CaseReport<R
       : judged('reasons', reasonsRule, `reasons seen: ${reasonsSeen.join(', ')}`, reasonIn(idleFrames, C.restReason) && reasonIn(dozeSpan, C.dozeReason)),
   ]
   return caseReport('rest', REST_VERSION, [run.dir], restConstants(bands), requirements, {
-    cues: { idle, away, wake, onset, sleep },
+    cues: { idle, away, return: back, wake, onset, sleep },
     restShare,
     dozeShare,
     breaks,
@@ -276,7 +285,7 @@ export function restReport(run: LoadedRun, bands: MotionBandsFile): CaseReport<R
 export function formatRest(report: CaseReport<RestDetail>): string {
   const d = report.detail
   return formatCaseReport(report, [
-    `cues (trace s): idle ${d.cues.idle.toFixed(3)}, rest onset ${d.cues.onset.toFixed(3)}, away ${d.cues.away.toFixed(3)}, sleep onset ${fixed(d.cues.sleep)}, listening ${d.cues.wake.toFixed(3)}`,
+    `cues (trace s): idle ${d.cues.idle.toFixed(3)}, rest onset ${d.cues.onset.toFixed(3)}, away ${d.cues.away.toFixed(3)}, sleep onset ${fixed(d.cues.sleep)}, return ${d.cues.return.toFixed(3)}, listening ${d.cues.wake.toFixed(3)}`,
     `doze breaks: ${d.breaks.join('; ') || 'none'}`,
     `rest posture above the baseline (deg): ${d.posture ? `head ${d.posture.head.toFixed(2)}, torso lower ${d.posture.torso.toFixed(2)}` : 'no rest frame'}; doze pelvis drop ${fixed(d.pelvisDrop, 4)} L; doze head P90 ${fixed(d.dozeHeadP90, 2)} deg (printed, not judged)`,
     `after the cue (wake + ${C.returnFrom}..${C.returnTo} s): ${d.returned.map(x => `${x.signal} ${x.value.toFixed(4)} in [${x.lo.toFixed(4)}, ${x.hi.toFixed(4)}]`).join(', ')}`,
