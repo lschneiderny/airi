@@ -97,6 +97,16 @@ describe('performer invariants', () => {
       expect(reordered.body.fit.get(collider)).toBe(forward.body.fit.get(collider))
   })
 
+  it('reads the rest the corrector starts from and never writes it', () => {
+    // The left elbow bent past its limit: a constructor that corrected its start clamped it in the caller's buffer.
+    const given = createBodyPerformer({ traits, seed: 1 }).restChannels()
+    given[c('leftElbow')] = JOINT_LIMITS[c('leftElbow')][1] + 20 * DEG
+    const before = given.slice()
+    // eslint-disable-next-line no-new -- the constructor is the call under test.
+    new BodyCollision(traits, given)
+    expect(given).toEqual(before)
+  })
+
   it('keeps every collider as given in the query, which fits nothing', () => {
     const natural = createBodyPerformer({ traits, seed: 1 }).restChannels()
     const skeleton = new BodySkeleton(traits)

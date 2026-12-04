@@ -1327,7 +1327,10 @@ corrector, the reach's key searches and the [body model](#body-model)'s rest
 solve all ask it. The rest
 solve measures the volumes as given, because the fit would shrink what the
 solve opens the arm for; the corrector (`BodyCollision`) always starts from a
-fitted body, and pushes the arm out of what the query reports.
+fitted body, and pushes the arm out of what the query reports. It reads the
+rest pose it starts from and never writes it: the performer limits each rest
+channel (`limitChannel`) before the fit, and the fit clears the rest hang, so
+the rest needs no correction.
 
 The rest hang is a trait of the rig. Each arm rests at `BodyArmTraits.restAbduct`,
 with the default pose's other angles and the seed's offsets: the seeded rest

@@ -192,8 +192,6 @@ export class BodyReach {
     this.skeleton = new BodySkeleton(traits)
     this.body = body ?? fitBody(traits, rest)
     this.collision = new BodyColliders(traits, this.body.colliders)
-    // The corrector's first correction holds the rest's arm joints to their limits and clears the arms, in place, before
-    // the rest poses below are taken from it.
     this.live = new BodyCollision(traits, rest, this.body)
     this.scratch = rest.slice()
     const lengths = (side: BodySide) => {

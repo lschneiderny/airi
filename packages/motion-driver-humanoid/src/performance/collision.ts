@@ -268,8 +268,10 @@ export class BodyCollision {
   private readonly keep: Float64Array
 
   /**
-   * `rest` is the rig's rest pose (the performer's `restChannels`). `body` is the rig's colliders fitted to it: by
-   * default fitted here (`fitBody`); a body another corrector on the same traits and rest was fitted to is taken as it is.
+   * `rest` is the rig's rest pose (the performer's `restChannels`), read and never written: an arm that no pose clears
+   * holds to it until a tick clears, and the colliders start posed for it. `body` is the rig's colliders fitted to it:
+   * by default fitted here (`fitBody`); a body another corrector on the same traits and rest was fitted to is taken as
+   * it is. The fit clears the rest hang with a settled key's headroom, so the rest needs no correction here.
    */
   constructor(private readonly traits: BodyRigTraits, rest: Float32Array, readonly body: FittedBody = fitBody(traits, rest)) {
     const skin = (side: BodySide) => {
@@ -283,16 +285,7 @@ export class BodyCollision {
     this.guard.set(body.guard)
     this.capabilities = body.capabilities
     this.valid.set(rest)
-    this.correct(rest, 0)
-    this.previous.fill(0)
-    this.collisions.count = 0
-    this.collisions.last = null
-    this.corrector.capHits = 0
-    this.corrector.guardScans = 0
-    for (const side of SIDES) {
-      this.guardWeight[side].weight = 0
-      this.guardWeight[side].rate = 0
-    }
+    this.prepare(rest)
   }
 
   /**
