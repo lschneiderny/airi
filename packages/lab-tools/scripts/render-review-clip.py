@@ -51,9 +51,12 @@ def main():
     # MMD Tools places VMD frame n at the current frame plus n.
     scene.frame_set(0)
     bpy.ops.mmd_tools.import_vmd(filepath=vmd, scale=SCALE)
+    # Build the rigid bodies at the pose the simulation starts from. Built at frame 0, they start where the walk began
+    # and the joints drag the hair and cloth after a body that has since walked metres away.
+    start = max(0, first - PREROLL)
+    scene.frame_set(start)
     bpy.ops.mmd_tools.build_rig()
     physics = scene.rigidbody_world is not None and any(obj.rigid_body for obj in bpy.data.objects)
-    start = max(0, first - PREROLL)
     if scene.rigidbody_world:
         scene.rigidbody_world.point_cache.frame_start = start
         scene.rigidbody_world.point_cache.frame_end = last
