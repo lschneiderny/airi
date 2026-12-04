@@ -1219,12 +1219,12 @@ export const stateRegistry = defineStateRegistry([
     locations: [{ area: 'localStorage', key: 'fullscreen/surface-width' }],
   },
   {
-    id: 'openpanel-device-id',
+    id: 'openpanel-device',
     owner: 'the OpenPanel client',
     writers: ['packages/stage-ui/src/libs/product-signals/openpanel.ts'],
     tier: 'plain',
-    exception: 'Session diagnostics',
-    locations: [{ area: 'sessionStorage', key: 'airi:openpanel-device-id' }],
+    upstream: '47f576c26',
+    locations: [{ area: 'localStorage', key: 'airi:openpanel-device' }],
   },
   {
     id: 'trace-source-id',

@@ -1,6 +1,6 @@
 # Upstream policy ledger
 
-This ledger lists every place where the fork does not take upstream `moeru-ai/airi` as shipped: the upstream rule or behavior, the fork's rule or behavior, the reason, and the condition for another look. It is current as of the sync that ended on 2026-11-21 at upstream `bd4f30391`. The fork point is `f3e6a244e`.
+This ledger lists every place where the fork does not take upstream `moeru-ai/airi` as shipped: the upstream rule or behavior, the fork's rule or behavior, the reason, and the condition for another look. It is current as of the sync that ended on 2026-12-04 at upstream `47f576c26`. The fork point is `f3e6a244e`.
 
 Update this ledger in the same sync that changes a row. A departure that has no row here is a bug in the sync.
 
@@ -92,7 +92,7 @@ Plan decision D8 restored six rules the fork had dropped by accident. They are i
 
 ## Upstream rules added since the fork point
 
-Decided on 2026-11-18 for upstream `f3e6a244e..b3a6d6071`, on 2026-11-21 for `b3a6d6071..bd4f30391` (the row before the last eight), and on 2026-12-02 for `bd4f30391..f38a67111` (the last eight rows). "Adopt" names the fork file that now holds the rule.
+Decided on 2026-11-18 for upstream `f3e6a244e..b3a6d6071`, on 2026-11-21 for `b3a6d6071..bd4f30391` (the row before the last eight), and on 2026-12-02 for `bd4f30391..f38a67111` (the last eight rows). The sync of 2026-12-04 for `f38a67111..47f576c26` changed no policy file. "Adopt" names the fork file that now holds the rule.
 
 | Upstream rule | Decision | Where or why |
 | --- | --- | --- |
@@ -157,6 +157,7 @@ Each row is behavior where the merged tree differs from upstream.
 | Update switch | The main service and the launcher each decide; Steam, Flatpak, and Nix installs count as externally updated (`isExternallyUpdatedInstall`) | The launcher alone decides, macOS included; `isUpdaterDisabled` turns updates off for Steam, Flatpak, and Nix installs | The two could disagree about health | Not planned |
 | Error reporting | Sentry reports to upstream's project (#3458) | Off unless the build sets its own DSN, and an unset switch means off | A fork build must not report to upstream. See [Decisions to revisit](#decisions-to-revisit) | When the fork has its own project |
 | Analytics consent persistence | Plain `settings/analytics/enabled`, default true, with the SDK forwarding changes to main | Leader-owned `settings/analytics`, default false. Imports only the fork's explicit old opted-in key; the leader mirrors consent to main on startup, update, and reset independently of any SDK or DSN | Consent needs one authoritative setting and must reset even when no SDK loads. Main retains a derived early-start copy | When upstream supplies an equivalent explicit-consent document |
+| Analytics identity | `connectAnalytics` runs in every window, holds startup events until the account session restore ends, and identifies them with the account id (#3680) | The fork's lifecycle, with no identity hold, no `connectAnalytics`, and no account identity; minimal windows do not connect. Upstream's client and adapters are taken, including the OpenPanel device record that every window shares in localStorage | Account-free fork; the hold waits for a restore that never runs | If accounts are added |
 | Release notes | Read from `moeru-ai/airi` | Read from the fork's repository | The fork publishes its own releases | Not planned |
 | Linux packaging | `pacman` and `AppImage` targets | `deb` and `rpm` | The fork dropped AppImage packaging | Not planned |
 

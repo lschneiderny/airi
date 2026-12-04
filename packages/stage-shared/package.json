@@ -25,6 +25,7 @@
     "./beat-sync": "./src/beat-sync/index.ts",
     "./character-state": "./src/character-state/index.ts",
     "./chat-request": "./src/chat-request.ts",
+    "./computer-use": "./src/computer-use.ts",
     "./conversation-register": "./src/conversation-register/index.ts",
     "./expression-documents": "./src/expression-documents/index.ts",
     "./expression-performance": "./src/expression-performance/index.ts",
