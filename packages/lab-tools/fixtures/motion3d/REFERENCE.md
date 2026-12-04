@@ -1,4 +1,4 @@
-# Human-reference bands for mmd-motion-quality, versions 3 to 8
+# Human-reference bands for mmd-motion-quality, versions 3 to 9
 
 Frozen bands SHA-256: `c7c03b8f7e8679e601a722f374635425b32781024314b2377bad45aff092b589`.
 Derived on 2026-11-11T22:04:52.759Z from the rule commit `0f52ddd5367c321f19752220cd1bb8aaf1bcdd0a` (recorded as `tool.gitSha`) plus the builder wiring that the freeze commit adds. The freeze commit's validity test rebuilds the classes from the reference clips and requires them to equal this file. Since 2026-12-01 that test compares numbers to a relative 1e-9: rebuilding version 6 on an arm64 Mac from the same clips gave identical statuses, sides, verdicts and strings, but 361 of 3,174 numbers differed in their last digits (at most a relative 4.6e-12) from the file fitted on another machine.
@@ -16,6 +16,16 @@ Only derived statistics are stored in bands-v3.json. No raw motion, model, textu
 The source selection and split were fixed before measurement. Manifest SHA-256: `023f898ad02a2351befe2a38cd8a7c2013fa0d9fc412e623a9cbb49f65a00a91`. All 86 entries were attempted. The unchanged upright-admission rule refuses fitting clip cmu:138_32 (30 of 454 frames, 6.6079 percent, exceed the non-upright allowance of 1 percent). Its identifier, hash, subject and refusal remain in bands context.admission; no manifest entry was removed or moved. All held-out sources admit.
 
 100style:InTheDark_FW (10,245 frames) and 100style:Old_FW (14,949 frames) both ingest after the large-block codec correction. Window-source counts after admission are idle 11 fitting / 3 held-out, talk 16 / 5, and walk 13 / 4. No class uses an 8 s fallback.
+
+## Version 9: an upper side on the walk's arm swing lag, 2026-12-04
+
+Frozen bands SHA-256: `32433debba678a06b7401efee84e1b605f303e99c19e3c6ac3ba7b0da32b1ca3` (`bands-v9.json`). Version 9 refits the bands with `pnpm lab:motion3d reference` from the same reference directory: the manifest SHA-256 above and every clip hash the bands record match. `tool.gitSha` names the base commit as built, `38de0ae572`, which a later amend replaced; the freeze commit's parent differs from it only in test pins. The side change itself is in the freeze commit.
+
+`gait.armSwingLagMs` is two-sided. Version 8 bounded it below only, so a product walk whose forearm trailed the upper arm by 290 to 309 ms passed against a human P95 of 93.4 ms. The upper bound is `2 * P95 - P50`, as on every two-sided band: 147.06 ms. One of the four held-out walks reads 151.9 ms and now fails it; one failure leaves the band gated. Nothing else moved: compared with version 8 to a relative 1e-9, only `gate.version`, `builtAt`, `tool.gitSha`, that band's side and upper bound, and that held-out clip's verdict and failed list differ.
+
+| Walk metric | Version 8 side | Version 9 side | Lower bound | Upper bound | P50 | P95 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `gait.armSwingLagMs` | lower | two | -263.66 | 147.06 | 39.66 | 93.36 |
 
 ## Version 8: walk windows by horizontal speed and a signed arm swing lag, 2026-12-03
 

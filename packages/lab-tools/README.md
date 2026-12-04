@@ -121,13 +121,16 @@ and finds the gait steps as `walk-form` does (`gaitSteps` and `GAIT_STEPS` in
 `metrics/gait.ts`): each foot's reach runs along the path she travels, not her
 facing; gait walking is horizontal root speed, without the bob of each stride;
 and a peak of a foot that stayed planted is not a step. Only the walk `gait.*`
-bands moved. Version 8, the current gate, refits them again with two walk
+bands moved. Version 8 refits them again with two walk
 changes: walk windows lie where `gaitSteps` reads walking (horizontal root
 speed), not 3D speed, and `gait.armSwingLagMs` takes the lag of the largest
 signed r within 0.5 s each way, in walking spans of at least 2 s, instead of
 the largest |r| within 0.25 s. Every product walk read 0.25 s, the edge of
 that search, because her forearm trails by about 0.3 s; a wider |r| search
-takes the anti-phase lobe on human walks. Only the walk values moved. Frozen band files
+takes the anti-phase lobe on human walks. Only the walk values moved. Version 9,
+the current gate, bounds `gait.armSwingLagMs` above as well as below, at
+`2 * P95 - P50` (147 ms), so a forearm that trails the upper arm by far more
+than people's fails; only that band and one held-out walk's verdict moved. Frozen band files
 are immutable. Changing a band, detector, formula, window, or gated list requires
 the next version, a new file and SHA-256, in an isolated freeze commit before
 judging runs. A hash mismatch refuses scoring. A failing run never authorizes
