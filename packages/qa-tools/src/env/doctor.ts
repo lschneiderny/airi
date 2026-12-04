@@ -19,7 +19,7 @@ import { parseKwinProbe, runKwinProbe } from '../t3/pointer-kwin'
 import { runMacPointerProbe } from '../t3/pointer-macos'
 import { resolvePnpm, resolveVitestEntry } from './pnpm'
 import { commandLineContainsPath, killOwnedTree, killTree, listLiveProcesses } from './processes'
-import { probeRenderTools } from './render-tools'
+import { H264_ENCODERS, probeRenderTools } from './render-tools'
 
 export type DoctorStatus = 'ok' | 'warn' | 'fail'
 
@@ -315,12 +315,12 @@ function createDoctorChecks(probes: DoctorProbes): DoctorCheck[] {
           fixes.push('Run pnpm qa:setup blender.')
         }
         if (!ffmpeg || !ffmpeg.h264) {
-          problems.push(ffmpeg ? 'ffmpeg has no libopenh264 encoder' : 'ffmpeg is not on PATH')
-          fixes.push('Install an ffmpeg build with libopenh264.')
+          problems.push(ffmpeg ? `ffmpeg has no H.264 encoder (${H264_ENCODERS.join(', ')})` : 'ffmpeg is not on PATH')
+          fixes.push(`Install an ffmpeg build with one of ${H264_ENCODERS.join(', ')}.`)
         }
         // Only rendering review pairs needs these, so a missing tool warns instead of failing the checkout.
         return problems.length === 0
-          ? ok(`Blender ${blender?.version} loads MMD Tools; ffmpeg has libopenh264`)
+          ? ok(`Blender ${blender?.version} loads MMD Tools; ffmpeg encodes H.264 with ${ffmpeg?.h264}`)
           : { status: 'warn', detail: `lab:motion3d review render cannot run: ${problems.join('; ')}`, fix: fixes.join(' ') }
       },
     },

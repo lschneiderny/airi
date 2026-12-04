@@ -42,7 +42,7 @@ function healthyProbes(overrides: Partial<DoctorProbes> = {}): DoctorProbes {
     largestEntry: () => ({ path: '/tmp/.pnpm-store', entries: 106_419 }),
     qaOutput: () => ({ kind: 'link', target: '/store/win32/repo' }),
     probeWritable: () => null,
-    renderTools: async () => ({ blender: { version: '5.3.0', mmdTools: true }, ffmpeg: { h264: true } }),
+    renderTools: async () => ({ blender: { version: '5.3.0', mmdTools: true }, ffmpeg: { h264: 'libopenh264' } }),
     ...overrides,
   }
 }
@@ -200,16 +200,17 @@ describe('runDoctor', () => {
   })
 
   it('review-render warns with the setup command when MMD Tools does not load, and names each missing tool', async () => {
-    const row = async (blender: { version: string, mmdTools: boolean } | null, ffmpeg: { h264: boolean } | null) =>
+    const row = async (blender: { version: string, mmdTools: boolean } | null, ffmpeg: { h264: string | null } | null) =>
       rowOf('review-render', healthyProbes({ renderTools: async () => ({ blender, ffmpeg }) }))
 
-    expect(await row({ version: '5.3.0', mmdTools: false }, { h264: true })).toMatchObject({
+    expect(await row({ version: '5.3.0', mmdTools: false }, { h264: 'libx264' })).toMatchObject({
       status: 'warn',
       detail: 'lab:motion3d review render cannot run: MMD Tools does not load in Blender 5.3.0',
       fix: 'Run pnpm qa:setup blender.',
     })
-    expect((await row(null, { h264: false })).detail).toBe('lab:motion3d review render cannot run: blender is not on PATH; ffmpeg has no libopenh264 encoder')
-    expect((await row({ version: '5.3.0', mmdTools: true }, null))).toMatchObject({ status: 'warn', fix: 'Install an ffmpeg build with libopenh264.' })
+    expect((await row(null, { h264: null })).detail).toBe('lab:motion3d review render cannot run: blender is not on PATH; ffmpeg has no H.264 encoder (libopenh264, libx264, h264_videotoolbox)')
+    expect((await row({ version: '5.3.0', mmdTools: true }, null))).toMatchObject({ status: 'warn', fix: 'Install an ffmpeg build with one of libopenh264, libx264, h264_videotoolbox.' })
+    expect(await row({ version: '5.3.0', mmdTools: true }, { h264: 'h264_videotoolbox' })).toMatchObject({ status: 'ok', detail: expect.stringContaining('h264_videotoolbox') })
   })
 
   it('qa-store warns while QA output is local, fails on a store that does not answer, and warns on a stale link', async () => {

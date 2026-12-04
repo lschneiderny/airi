@@ -22,7 +22,7 @@ import { Motion3dUsageError, recordedKnobs, runRecipeLabels } from '@proj-airi/q
 
 import * as v from 'valibot'
 
-import { activeEvents, CLIP_LIMITS, clipCodec, clipTimes, composeClipFrame, findOnPath, heldLines, isExecutableFile, wrapHeader } from '../frames/clip'
+import { activeEvents, chooseClipCodec, CLIP_LIMITS, clipCodecs, clipTimes, composeClipFrame, findOnPath, heldLines, isExecutableFile, wrapHeader } from '../frames/clip'
 import { CLOSE_UP_SIZE, closeUpBone, closeUpCamera, closeUpFraming, FACING_WINDOW_SECONDS, facingSeries, focusPoint, parseCloseUp } from '../frames/close-up'
 import { eventLabel, frameAt, framesSummarySchema, selectWindows } from '../frames/frames'
 import { frameRigFromMMD } from '../frames/model'
@@ -103,7 +103,7 @@ export function parseClipArguments(args: readonly string[], cwd: string): ClipAr
   if (pose !== 'rerun' && pose !== 'trace')
     throw new ClipRefusal('--pose takes rerun or trace')
   const out = resolve(cwd, values.get('out') ?? '')
-  if (!clipCodec(out))
+  if (!clipCodecs(out).length)
     throw new ClipRefusal('--out must end in .mp4, .webm, .webp or .gif')
   const closeUp = parseCloseUp(values.get('focus'), values.get('span'))
   if (typeof closeUp === 'string')
@@ -144,9 +144,9 @@ export async function clipMotion3d(args: readonly string[], context: Motion3dCli
     const ffmpeg = findOnPath('ffmpeg', process.env.PATH, isExecutableFile)
     if (!ffmpeg)
       throw new ClipRefusal('clip encodes through a system ffmpeg and none is on PATH; install ffmpeg, or use lab:motion3d frames for stills')
-    const codec = clipCodec(options.out)!
-    if (!new RegExp(`\\s${codec.encoder}\\s`).test(execFileSync(ffmpeg, ['-hide_banner', '-encoders'], { encoding: 'utf8' })))
-      throw new ClipRefusal(`${ffmpeg} has no ${codec.encoder} encoder for ${options.out}; try another of .mp4, .webm, .webp, .gif`)
+    const codec = chooseClipCodec(options.out, execFileSync(ffmpeg, ['-hide_banner', '-encoders'], { encoding: 'utf8' }))
+    if (!codec)
+      throw new ClipRefusal(`${ffmpeg} has none of ${clipCodecs(options.out).map(c => c.encoder).join(', ')} for ${options.out}; try another of .mp4, .webm, .webp, .gif`)
     const runs = await Promise.all([options.run, ...(options.compare ? [options.compare] : [])].map(readRun))
     const scenarios = runs.map(run => run.input.trace.source.scenario.id)
     if (new Set(scenarios).size > 1)

@@ -4,6 +4,7 @@ import type { RunRecipeLabel } from '@proj-airi/qa-tools/t2-3d/runner/recipe'
 import { accessSync, constants, statSync } from 'node:fs'
 import { delimiter, extname, join } from 'node:path'
 
+import { firstListedEncoder, H264_ENCODERS } from '@proj-airi/qa-tools/env/render-tools'
 import { ENERGY_MARKER, MOOD_MARKER } from '@proj-airi/qa-tools/t2-3d/runner/cues'
 import { RUN_RECIPE_DETAIL_KEYS } from '@proj-airi/qa-tools/t2-3d/runner/recipe'
 
@@ -12,15 +13,29 @@ import { drawText, GLYPH_HEIGHT, GLYPH_WIDTH } from './font'
 /** What a clip is and is not; printed by the command, written beside the clip and burned into its last line. */
 export const CLIP_LIMITS = 'QA renderer: the posed mesh only, flat grey, no materials, face, lighting, physics-driven hair or cloth. It shows body motion; it is not how she looks in the app.'
 
-/** ffmpeg encoder and arguments per output extension; null for an extension the command does not write. */
-export function clipCodec(out: string): { encoder: string, args: string[] } | null {
-  switch (extname(out).toLowerCase()) {
-    case '.mp4': return { encoder: 'libopenh264', args: ['-c:v', 'libopenh264', '-b:v', '2M', '-pix_fmt', 'yuv420p', '-movflags', '+faststart'] }
-    case '.webm': return { encoder: 'libvpx-vp9', args: ['-c:v', 'libvpx-vp9', '-crf', '32', '-b:v', '0', '-pix_fmt', 'yuv420p'] }
-    case '.webp': return { encoder: 'libwebp_anim', args: ['-c:v', 'libwebp_anim', '-loop', '0', '-quality', '75', '-pix_fmt', 'yuv420p'] }
-    case '.gif': return { encoder: 'gif', args: ['-c:v', 'gif', '-loop', '0'] }
-    default: return null
-  }
+/** An ffmpeg encoder and its output arguments. */
+export interface ClipCodec {
+  readonly encoder: string
+  readonly args: readonly string[]
+}
+
+const CLIP_CODECS: Readonly<Record<string, readonly ClipCodec[]>> = {
+  '.mp4': H264_ENCODERS.map(encoder => ({ encoder, args: ['-c:v', encoder, '-b:v', '2M', '-pix_fmt', 'yuv420p', '-movflags', '+faststart'] })),
+  '.webm': [{ encoder: 'libvpx-vp9', args: ['-c:v', 'libvpx-vp9', '-crf', '32', '-b:v', '0', '-pix_fmt', 'yuv420p'] }],
+  '.webp': [{ encoder: 'libwebp_anim', args: ['-c:v', 'libwebp_anim', '-loop', '0', '-quality', '75', '-pix_fmt', 'yuv420p'] }],
+  '.gif': [{ encoder: 'gif', args: ['-c:v', 'gif', '-loop', '0'] }],
+}
+
+/** The encoders that can write `out`, in order of preference; empty for an extension the command does not write. */
+export function clipCodecs(out: string): readonly ClipCodec[] {
+  return CLIP_CODECS[extname(out).toLowerCase()] ?? []
+}
+
+/** The first of `out`'s encoders that `ffmpeg -encoders` printed in `encoderList`, or null when it has none of them. */
+export function chooseClipCodec(out: string, encoderList: string): ClipCodec | null {
+  const codecs = clipCodecs(out)
+  const encoder = firstListedEncoder(encoderList, codecs.map(codec => codec.encoder))
+  return codecs.find(codec => codec.encoder === encoder) ?? null
 }
 
 /** The first `binary` executable on `path`, or null. `isFile` is injected so the lookup is testable without this machine's PATH. */

@@ -48,7 +48,7 @@ describe('setupCubism', () => {
 })
 
 describe('setupBlender', () => {
-  const tools = (blender: RenderTools['blender']): RenderTools => ({ blender, ffmpeg: { h264: true } })
+  const tools = (blender: RenderTools['blender']): RenderTools => ({ blender, ffmpeg: { h264: 'libopenh264' } })
 
   it('skips the install when MMD Tools already loads', async () => {
     const install = vi.fn(async () => {})

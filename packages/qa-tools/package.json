@@ -12,6 +12,7 @@
   "license": "MIT",
   "exports": {
     "./env/load": "./src/env/load.ts",
+    "./env/render-tools": "./src/env/render-tools.ts",
     "./evidence/run": "./src/evidence/run.ts",
     "./llm/script": "./src/llm/script.ts",
     "./llm/server": "./src/llm/server.ts",
