@@ -198,7 +198,8 @@ describe('sidestep', () => {
     // stance sweeps, and its outgoing step to lead off 0.2 L ahead. Re-pinned when the chest came to nod 2.5 degrees 0.12
     // step after the spine, the head 2.5 degrees 0.2 step after it, and the elbow to trail by 0.17 s. Re-pinned when a
     // reversal's turn came to ramp up over 0.1 of its span and down over 0.5, and to wait for a foot set before the goal.
-    expect(hash.digest('hex')).toBe('ebe2c0a50e4be8f8a6445a249d40f940c77d35aab95f567d9769c24873684a89')
+    // Re-pinned when the elbow came to trail by 0.04 s.
+    expect(hash.digest('hex')).toBe('7844c2b64c2a492876bc70355f26e4630a76f680bca833d2219e1764b9c920ec')
   })
 
   it('finishes a withdrawn pair and settles with both feet planted', () => {
@@ -658,7 +659,7 @@ describe('procedural gait', () => {
     }
   })
 
-  it('arm swing: the forward swing is larger, the elbow follows the shoulder 0.1 s late, and the clavicle protracts', () => {
+  it('arm swing: the forward swing is larger, the elbow follows the shoulder 0.04 s late, and the clavicle protracts', () => {
     const { frames } = scenario('cruise')
     const steady = frames.filter((frame, tick) => tick * dt >= 3 && frame.mode === 'walking')
     const flexion = steady.map(frame => frame.armSwing.left.flexion)
@@ -667,9 +668,9 @@ describe('procedural gait', () => {
     expect(Math.max(...flexion)).toBeGreaterThan(2 * rad + 0.98 * 19.5 * rad)
     expect(Math.min(...flexion)).toBeGreaterThanOrEqual(2 * rad - 15.5 * rad)
     expect(Math.min(...flexion)).toBeLessThan(2 * rad - 0.98 * 15.5 * rad)
-    // The elbow's forward bend peaks when the shoulder's forward swing peaked 0.17 s (20 ticks) earlier. Re-pinned from
-    // 0.03 s: at that lag the posed forearm trailed the upper arm by 67 ms against the reference's 201; and from 0.1 s,
-    // where the forearm still did not carry on after the trunk had turned back.
+    // The elbow's forward bend peaks when the shoulder's forward swing peaked 0.04 s (5 ticks) earlier. Re-pinned from
+    // 0.17 s, which read the anti-phase lobe of the reference lag: with the performer's elbow link and drag on top, the
+    // posed forearm trailed the upper arm by 290 to 309 ms against human walks' 93 ms P95.
     const peaks = (values: readonly number[]) => values.flatMap((value, index) => index > 0 && index < values.length - 1 && value > (values[index - 1] ?? 0) && value >= (values[index + 1] ?? 0) ? [index] : [])
     const shoulder = peaks(flexion)
     const elbow = peaks(steady.map(frame => frame.armSwing.left.elbowFlex))
@@ -677,7 +678,7 @@ describe('procedural gait', () => {
     for (const peak of shoulder) {
       const next = elbow.find(index => index >= peak)
       if (next !== undefined)
-        expect(Math.abs(next - peak - 20)).toBeLessThanOrEqual(1)
+        expect(Math.abs(next - peak - 5)).toBeLessThanOrEqual(1)
     }
     for (const frame of steady) {
       const swing = frame.armSwing.left

@@ -307,14 +307,15 @@ export class BodyArms {
 
   /**
    * `activation` is the stack's override weight per channel; `fed` the share of it a layer feeds forward through the
-   * followers' inverse (`LayerOutput.fed`), which passes the wrist-placing joints' cascade links.
+   * followers' inverse (`LayerOutput.fed`), which passes the wrist-placing joints' cascade links; `unlinked` the part of
+   * each base target that passes its link, the walk's own timed swing (zero elsewhere).
    */
-  follow(input: BodyPerformanceInput, targets: Float64Array, activation: Float64Array, fed: Float64Array): void {
+  follow(input: BodyPerformanceInput, targets: Float64Array, activation: Float64Array, fed: Float64Array, unlinked: Float64Array): void {
     this.tension = Math.max(0, Math.min(1, input.mood.tension + this.tensionOffset))
     for (const side of SIDES) {
       const start = ARM_START[side]
       for (let j = 0; j < 2; j++)
-        targets[start + j] = this.advance(start + j, this.cascade(start + j, targets[start + j], activation, fed), activation[start + j])
+        targets[start + j] = this.advance(start + j, this.cascade(start + j, targets[start + j], activation, fed, unlinked), activation[start + j])
     }
     // Shoulder velocity comes from the followed clavicle, not its unfiltered target.
     this.skeleton.update(targets)
@@ -341,7 +342,7 @@ export class BodyArms {
       previous.z = position.z
       targets[start + 2] += (1 - activation[start + 2]) * (0.85 * pitch + clampDrag(-0.09 * previous.vz / length, 10))
       targets[start + 3] += (1 - activation[start + 3]) * (-sigma * 0.85 * roll + clampDrag(-0.09 * sigma * previous.vx / length, 10))
-      this.followSide(side, targets, activation, fed)
+      this.followSide(side, targets, activation, fed, unlinked, input.gait?.walkForm ? input.gait.weight : 0)
     }
     this.warm = true
   }
@@ -358,20 +359,26 @@ export class BodyArms {
    * 150 ms late). The layer feeds a prepared arm only, so a preparation keeps the links' order. The link's state
    * follows what it passes on, so the joint goes back to the link without a step and the link filters the retraction
    * and a clip's claim. With nothing fed the arithmetic is the link's exactly.
+   *
+   * The walk's elbow swing skips the link (`unlinked`) in the share of the base the layers leave: the gait has timed it
+   * behind the upper arm already, and the link put the forearm a further 45 ms behind. The rest of the target keeps it.
    */
-  private cascade(index: number, target: number, activation: Float64Array, fed: Float64Array): number {
+  private cascade(index: number, target: number, activation: Float64Array, fed: Float64Array, unlinked: Float64Array): number {
     const j = (index - ARM_START.left) % 28
     const upper = index - j + 2
     // An override layer replaced `activation` of the noise along with the base; the joint keeps all of its own noise,
     // so a held gesture pose stays a moving hold (4a: "the 3b noise keeps running under it").
     const blended = (1 - activation[index]) * this.noise[index]
+    // The base's gait swing that skips the link, in the share of the base the layers left.
+    const skipped = (1 - activation[index]) * unlinked[index]
+    target -= skipped
     const own = this.noise[index]
     const delay = armCascadeDelay(j, activation[upper], activation[index], this.tension)
     const link = this.links[index]
     if (delay === 0) {
       link.y = link.x = target - blended
       link.v = 0
-      return activation[index] === 0 ? target : target - blended + own
+      return (activation[index] === 0 ? target : target - blended + own) + skipped
     }
     if (Math.abs(delay - this.linkDelays[index]) > 0.01 * delay) {
       this.linkCoefficients[index] = secondOrderCoefficients({ f: 1 / (Math.PI * delay), zeta: 1, r: 0 }, BODY_TICK)
@@ -386,7 +393,7 @@ export class BodyArms {
       link.y += past * (input - link.y)
       link.v += past * ((input - previous) / BODY_TICK - link.v)
     }
-    return link.y + own
+    return link.y + own + skipped
   }
 
   private advance(index: number, target: number, used: number): number {
@@ -435,15 +442,16 @@ export class BodyArms {
     return j === 8 ? trail * Math.cos(pron) : trail * Math.sin(pron)
   }
 
-  private followSide(side: BodySide, targets: Float64Array, activation: Float64Array, fed: Float64Array): void {
+  private followSide(side: BodySide, targets: Float64Array, activation: Float64Array, fed: Float64Array, unlinked: Float64Array, walking: number): void {
     const start = ARM_START[side]
     for (let j = 2; j < 26; j++) {
       const index = start + j
       let drag = 0
-      // The forearm trails the upper arm's swing in the world (3a drag). The plumb line's counter-rotation of flex
-      // against the trunk pitch is stillness in the world, so it must not swing the forearm.
+      // The forearm trails the upper arm's swing in the world (3a drag), less the trunk pitch: the plumb line's
+      // counter-rotation is stillness. A walk times the elbow itself (`elbowLag`), so the trail yields to it; kept, it
+      // added 49 to 94 ms of lag, growing with the swing (Ellen, 2026-12-04).
       if (j === 5)
-        drag = clampDrag(-0.045 * (this.states[start + 2].v - this.trunkPitchRate), 8)
+        drag = (1 - walking) * clampDrag(-0.045 * (this.states[start + 2].v - this.trunkPitchRate), 8)
       else if (j === 7 || j === 8)
         drag = this.wristTrail(start, j)
       else if (j >= 9 && j < 24)
@@ -452,7 +460,7 @@ export class BodyArms {
       // to a layer's activation, and returns as the activation falls (4a: on retraction the wrist drags).
       if (activation[index] > 0)
         drag *= 1 - activation[index]
-      targets[index] = this.advance(index, this.cascade(index, targets[index], activation, fed) + drag, activation[index])
+      targets[index] = this.advance(index, this.cascade(index, targets[index], activation, fed, unlinked) + drag, activation[index])
     }
   }
 }

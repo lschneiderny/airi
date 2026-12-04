@@ -347,8 +347,10 @@ start or a stop with its own dynamics. `chestCounterYaw` keeps its old meaning f
 `speed / v_ref` at a steady walk). The clavicle takes it at once and protracts 3 degrees with the forward swing
 (`clavProt`); each upper arm takes it 25.9 ms later, the reference walks' median shoulder-to-upper-arm lag (bands-v5
 walk `chain.shoulder-upperArm.lagMs` p50), with flexion `2 deg + (16 deg forward - 12 deg back)` and the forward hand
-moving 3 degrees toward the midline (`abduct`); the elbow takes it 200 ms after its upper arm (the reference's median
-elbow lag) (architecture 5.3 as the drive's target). Each arm's lag drifts on its own stream, so the two arms are not
+moving 3 degrees toward the midline (`abduct`); the elbow takes it 40 ms after its upper arm (`elbowLag`), and the
+performer passes that swing to the elbow's follower without its cascade link or drag, so on the walk scenarios the
+forearm's angular velocity trails the upper arm's by 68 to 74 ms, inside human forward walks' 93 ms P95 (bands-v8 walk
+`gait.armSwingLagMs`) (architecture 5.3 as the drive's target). Each arm's lag drifts on its own stream, so the two arms are not
 mirror copies of one phase and they leave exact antiphase by Mirelman et al. 2015's arm phase coordination index, 1.68 %
 over a one-minute walk (PLoS One 10:e0136043, ages 30 to 40): `variability.armLag` 0.002784 strides per unit of drift,
 solved together with the 1.08 % the stride drift alone gives through unequal half strides. A start, a stop or a halt
@@ -790,7 +792,8 @@ unreachable key returns null. Check its limits and clearance before playback.
 Each arm follower trails its parent through a drag term (architecture 3a).
 The elbow trails the upper arm's swing in the world, its flex rate minus the
 trunk pitch rate, so the plumb line's counter-rotation of the upper arm against
-a pitching trunk (stillness in the world) never swings the forearm. The hand
+a pitching trunk (stillness in the world) never swings the forearm. That trail
+yields to a walk's weight, because the gait times the elbow itself. The hand
 trails the forearm's swing in the world (upper-arm flex rate plus elbow rate
 minus the trunk pitch rate) about the elbow's axis, split between deviation and
 flexion by pronation: it bends back as the forearm swings forward and flops
@@ -824,7 +827,8 @@ layer's key) pass each joint's lag link before its follower, with delay
 clavicle and upper arm, 30 elbow, 60 pronation, 90 wrist, 130 fingers) plus
 the faster distal follower's head start in ramp lag. Shared motion therefore
 reaches the arm from shoulder to fingertip by construction; each joint's own
-noise and its drag bypass the link. The wrist-placing joints (flex, abduct,
+noise and its drag bypass the link, and so does a walk's elbow swing, which
+the gait has already timed behind the upper arm. The wrist-placing joints (flex, abduct,
 twist, elbow) take a layer's target past the link where the layer feeds them
 forward (`LayerOutput.fed`, collected per channel as `PerformanceStack.fed`).
 The gesture layer does so once an arm is prepared, easing in over 0.1 s, and

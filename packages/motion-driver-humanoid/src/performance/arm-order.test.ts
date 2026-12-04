@@ -98,6 +98,21 @@ describe('arm chain order', () => {
     expect(peak('leftElbow')).toBeGreaterThan(peak('leftFlex'))
     expect(peak('leftPron')).toBeGreaterThan(peak('leftElbow'))
   })
+
+  it.each(fixtureRigs)('keeps a walk\'s elbow swing on the gait\'s timing, past its cascade link and drag, on $name', ({ traits }) => {
+    // The gait swings the upper arm and the elbow together at a stride's rate: it has timed them itself.
+    const channels = new Float64Array(BODY_CHANNELS.length)
+    const walking = (time: number) => {
+      const swing = Math.sin(2 * Math.PI * 0.7 * time)
+      channels[channelIndex('leftFlex')] = (2 + 12 * swing) * DEG
+      channels[channelIndex('leftElbow')] = (20 + 12 * swing) * DEG
+      return { ...quietInput(time), gait: { mode: 'walking' as const, walkForm: true, weight: 1, support: 0, channels, ankles: null } }
+    }
+    const traces = channelTrace(createBodyPerformer({ traits, seed: 1 }), 12, walking)
+    const settled = (channel: Parameters<typeof channelIndex>[0]) => traces[channelIndex(channel)].slice(Math.round(4 / BODY_TICK))
+    // The elbow's cascade link alone put it 6 ticks (50 ms) behind, and so did its drag on the upper arm's swing rate.
+    expect(Math.abs(lagOf(settled('leftFlex'), settled('leftElbow')))).toBeLessThanOrEqual(1)
+  })
 })
 
 describe('finger follow-through', () => {

@@ -473,14 +473,15 @@ const swingHeightShare = 0.13
 /** The performer's head-stabilisation latency (`STEADY_LAG` in `performance/index.ts`), seconds. */
 const headCounterLag = 0.08
 /**
- * The elbow's swing lags the shoulder's, seconds, before the performer's followers add their own lag. The human walk
- * reference's median is 200.9 ms (bands-v5 walk `chain.upperArm-lowerArm.lagMs` p50, 100STYLE forward walks); at 0.03 s
- * the posed forearm trailed the upper arm by 67 ms (`walk-form` wrist-lags, reference rig, 2026-11-24) and the arm swung
- * as one stiff piece. At 0.1 s it trailed by 100 to 117 ms and the forearm still did not carry on after the trunk had
- * turned back (independent visual audit, 2026-11-25), and a happy walk's wide swing held the wrist forward at its high
- * point. At 0.17 s the forearm keeps rising after the upper arm has started back.
+ * The elbow's swing lags the upper arm's, seconds: the forearm's whole designed trail, since the performer passes the
+ * walk's elbow swing to its follower without the elbow's cascade link or drag (`GAIT_UNLINKED_JOINTS`). Human forward
+ * walks put the forearm's angular velocity 39.7 ms behind the upper arm's at the median and 93.4 ms at P95 (bands-v8
+ * walk `gait.armSwingLagMs`, 100STYLE). At 0.04 s the walk scenarios read 68 to 74 ms on two rigs, and walk-form's
+ * wrist-lags (the forearm's world swing at least two frames behind the upper arm's) 33 to 50 ms; at 0.02 s it sat on its
+ * bar. The earlier 0.17 s matched bands-v5's `chain.upperArm-lowerArm.lagMs` median, which read the anti-phase lobe, and
+ * with the link and drag on top the forearm trailed by 290 to 309 ms (2026-12-04).
  */
-const elbowLag = 0.17
+const elbowLag = 0.04
 /**
  * The arm's roll (twist and pronation) follows the shoulder by this much, seconds: the elbow's 0.1 s before the elbow
  * came to trail further, so the forearm still turns inward while the arm is forward of the body and out behind it.
