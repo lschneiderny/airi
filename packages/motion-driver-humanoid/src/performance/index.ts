@@ -90,7 +90,7 @@ const GAIT_SHAPED_CHANNELS: ReadonlySet<number> = new Set(SIDES.flatMap(side => 
  * rate, which is near its own resonance, lags a further third to half of a stride. That lag put each arm forward with
  * the leg of its own side (measured on the walk scenario, 2026-11-23: upper arm and same-side ankle peaked together).
  * So the swing reaches the followers through their inverse, as a gesture's planned motion does: the followed arm keeps
- * the gait's timing, and the forearm, wrist and fingers still trail it.
+ * the gait's timing, and the wrist and fingers still trail it.
  */
 /** The arm block index of the abduction channel: the gait's value there is a floor on the arm's hang, not an offset. */
 const ABDUCT_JOINT = 3
@@ -112,6 +112,13 @@ const GAIT_ARM_CHANNELS: readonly (readonly [channel: number, joint: number, sid
     return [channel, channel - ARM_START[side], side] as const
   }),
 )
+/**
+ * The arm block indices of the swung joints whose gait swing also skips its cascade link (`BodyArms.cascade`): the
+ * elbow. The gait times the elbow behind the upper arm (`elbowLag` in the locomotion module) and the upper arm has no
+ * link, so the elbow's link put the forearm a further 45 ms behind (Ellen walk, 2026-12-04). The other swung joints keep
+ * their links, with which their timing was tuned; skipping theirs too moved the forearm's lag by 1 ms.
+ */
+const GAIT_UNLINKED_JOINTS: ReadonlySet<number> = new Set([5])
 
 /** Pure state owner. Each step advances exactly one tick; the host owns accumulation/interpolation. */
 class BodyPerformer {
@@ -235,6 +242,8 @@ class BodyPerformer {
       steady: [0, 1, 2].map(() => createLagChain([STEADY_LAG], BODY_TICK)),
       /** The gait's arm swing of the last two ticks, by `GAIT_ARM_CHANNELS` index, for its rate and curvature. */
       gaitSwing: { warm: false, last: new Float64Array(GAIT_ARM_CHANNELS.length), before: new Float64Array(GAIT_ARM_CHANNELS.length) },
+      /** Per channel, this tick's gait swing that skips its cascade link (`GAIT_UNLINKED_JOINTS`); zero elsewhere. */
+      unlinked: new Float64Array(BODY_CHANNELS.length),
       sighs: 0,
     }
   }
@@ -326,6 +335,7 @@ class BodyPerformer {
         targets[c] += gait.weight * (gait.channels[c] - (lower ? targets[c] : 0))
       }
     }
+    state.unlinked.fill(0)
     if (gait?.walkForm) {
       // The followers' inverse of the swing: x = y + lead y' + curvature y'', from the swing's last three ticks.
       const swing = state.gaitSwing
@@ -348,7 +358,10 @@ class BodyPerformer {
         const second = swing.warm ? swing.before[k] : y
         if (joint === ABDUCT_JOINT || joint === FLEX_JOINT)
           targets[c] += y
-        targets[c] += lead * (y - first) / BODY_TICK + curvature * (y - 2 * first + second) / BODY_TICK ** 2
+        const inverse = lead * (y - first) / BODY_TICK + curvature * (y - 2 * first + second) / BODY_TICK ** 2
+        targets[c] += inverse
+        if (GAIT_UNLINKED_JOINTS.has(joint))
+          state.unlinked[c] = y + inverse
         swing.before[k] = first
         swing.last[k] = y
       })
@@ -362,7 +375,7 @@ class BodyPerformer {
       for (let c = 6; c < 15; c++)
         targets[c] *= 0.8
     }
-    state.arms.follow(effective, targets, stack.activation, stack.fed)
+    state.arms.follow(effective, targets, stack.activation, stack.fed, state.unlinked)
     for (let c = 0; c < targets.length; c++)
       frame.channels[c] = limitChannel(c, targets[c])
     this.degrade(frame.channels)
