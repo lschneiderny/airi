@@ -5,7 +5,7 @@ import { GAIT_STYLE_KEYS, NEUTRAL_GAIT_STYLE } from '@proj-airi/motion-driver-hu
 import { recordedKnobs, runRecipeLabels } from '@proj-airi/qa-tools/t2-3d/runner/recipe'
 import { describe, expect, it } from 'vitest'
 
-import { activeEvents, clipCodec, clipTimes, composeClipFrame, findOnPath, heldLines, wrapHeader } from './clip'
+import { activeEvents, chooseClipCodec, clipCodecs, clipTimes, composeClipFrame, findOnPath, heldLines, wrapHeader } from './clip'
 
 describe('clip', () => {
   it('draws the before run on the left and the after run on the right, at an even size', () => {
@@ -76,8 +76,17 @@ describe('clip', () => {
     expect(findOnPath('ffmpeg', '/opt/a:/opt/b', path => present.has(path))).toBe('/opt/b/ffmpeg')
     expect(findOnPath('ffmpeg', '/opt/a', path => present.has(path))).toBeNull()
     expect(findOnPath('ffmpeg', undefined, () => true)).toBeNull()
-    expect(clipCodec('/x/clip.MP4')?.encoder).toBe('libopenh264')
-    expect(clipCodec('/x/clip.webp')?.encoder).toBe('libwebp_anim')
-    expect(clipCodec('/x/clip.avi')).toBeNull()
+    const all = ' V....D libopenh264 \n V....D libx264 \n V....D h264_videotoolbox \n V....D libwebp_anim \n'
+    expect(chooseClipCodec('/x/clip.MP4', all)?.encoder).toBe('libopenh264')
+    expect(chooseClipCodec('/x/clip.webp', all)?.encoder).toBe('libwebp_anim')
+    expect(chooseClipCodec('/x/clip.avi', all)).toBeNull()
+    expect(clipCodecs('/x/clip.avi')).toEqual([])
+  })
+
+  it('falls back to the H.264 encoder this ffmpeg has, and to none when it has none', () => {
+    const homebrew = ' V....D libx264              libx264 H.264 \n V....D h264_videotoolbox    VideoToolbox H.264 Encoder \n'
+    expect(chooseClipCodec('/x/clip.mp4', homebrew)).toMatchObject({ encoder: 'libx264', args: expect.arrayContaining(['-c:v', 'libx264']) })
+    expect(chooseClipCodec('/x/clip.mp4', ' V....D h264_videotoolbox    VideoToolbox H.264 Encoder \n')?.encoder).toBe('h264_videotoolbox')
+    expect(chooseClipCodec('/x/clip.mp4', ' V....D libx264rgb           libx264 RGB \n')).toBeNull()
   })
 })

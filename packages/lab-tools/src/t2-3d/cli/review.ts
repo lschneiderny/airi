@@ -8,7 +8,7 @@ import type { ReviewPair, ReviewSide, StoredPair } from '../review/pair'
 
 import process from 'node:process'
 
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { createHash, randomInt } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
@@ -20,7 +20,7 @@ import { readTrace } from '@proj-airi/qa-tools/t2-3d/read-trace'
 import * as v from 'valibot'
 
 import { PairwiseServer } from '../../judging/server'
-import { clipCodec, findOnPath, isExecutableFile } from '../frames/clip'
+import { chooseClipCodec, findOnPath, isExecutableFile } from '../frames/clip'
 import { VMD_FPS } from '../frames/vmd'
 import { findPairs, JUDGMENTS_FILE, outcomeOf, PAIR_FILE, REVIEW_DIRECTORY, REVIEW_TAG_IDS, REVIEW_TAGS, REVIEW_VERDICTS, ReviewJudgmentSchema, ReviewPairSchema } from '../review/pair'
 import { readRealismModel, readRunRealism } from './realism'
@@ -101,6 +101,9 @@ async function render(args: readonly string[], context: Motion3dCliContext): Pro
   const ffmpeg = findOnPath('ffmpeg', process.env.PATH, isExecutableFile)
   if (!blender || !ffmpeg)
     throw new ReviewUsageError(`${!blender ? 'blender' : 'ffmpeg'} is not on PATH; pnpm qa:doctor's review-render row says what to install`)
+  const codec = chooseClipCodec('clip.mp4', execFileSync(ffmpeg, ['-hide_banner', '-encoders'], { encoding: 'utf8' }))
+  if (!codec)
+    throw new ReviewUsageError(`${ffmpeg} has no H.264 encoder; pnpm qa:doctor's review-render row says what to install`)
   const runs = { base: resolve(context.cwd, values.base), tip: resolve(context.cwd, values.tip) }
   const model = resolve(context.cwd, values.model)
   const traces: Record<'base' | 'tip', DecodedMotionTrace> = { base: await readTrace(join(runs.base, 'trace.json')), tip: await readTrace(join(runs.tip, 'trace.json')) }
@@ -127,7 +130,6 @@ async function render(args: readonly string[], context: Motion3dCliContext): Pro
 
   const first = Math.round(windowFrom * VMD_FPS)
   const last = Math.round(windowTo * VMD_FPS) - 1
-  const codec = clipCodec('clip.mp4')!
   console.info(`review render ${id}: ${(windowTo - windowFrom).toFixed(1)} s from ${windowFrom.toFixed(1)} s, base and tip in parallel; physics makes this take minutes`)
   // The headless loader's physics module is not safe to start twice at once, so the exports run in turn.
   for (const role of ['base', 'tip'] as const)

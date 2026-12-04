@@ -9,8 +9,23 @@ import { errorMessageFrom } from '@moeru/std'
 export interface RenderTools {
   /** `null` when `blender` is not on PATH or did not answer. */
   blender: { version: string, mmdTools: boolean } | null
-  /** `null` when `ffmpeg` is not on PATH or did not answer. */
-  ffmpeg: { h264: boolean } | null
+  /** `null` when `ffmpeg` is not on PATH or did not answer; `h264` is the encoder an `.mp4` would use, `null` when it has none. */
+  ffmpeg: { h264: string | null } | null
+}
+
+/**
+ * The H.264 encoders an `.mp4` clip or review pair accepts, in order of preference. libopenh264 comes first because the
+ * Linux distributions' ffmpeg builds carry it and not libx264; Homebrew's ffmpeg on macOS has libx264 and VideoToolbox.
+ */
+export const H264_ENCODERS = ['libopenh264', 'libx264', 'h264_videotoolbox'] as const
+
+/**
+ * The first of `candidates` that `ffmpeg -encoders` printed in `encoderList`, or null. Only the name column counts:
+ * `libx264rgb`'s description names libx264.
+ */
+export function firstListedEncoder<T extends string>(encoderList: string, candidates: readonly T[]): T | null {
+  const listed = new Set(encoderList.split('\n').map(line => /^\s*[A-Z.]{6}\s+(\S+)/.exec(line)?.[1]))
+  return candidates.find(encoder => listed.has(encoder)) ?? null
 }
 
 const probeTimeoutMs = 10_000
@@ -43,7 +58,7 @@ export async function probeRenderTools(): Promise<RenderTools> {
     run('blender', ['-b', '-noaudio', '--python-expr', mmdToolsProbe], probeTimeoutMs),
     run('ffmpeg', ['-hide_banner', '-encoders'], probeTimeoutMs),
   ])
-  return { blender: blender === null ? null : parseBlenderProbe(blender), ffmpeg: encoders === null ? null : { h264: /\slibopenh264\s/.test(encoders) } }
+  return { blender: blender === null ? null : parseBlenderProbe(blender), ffmpeg: encoders === null ? null : { h264: firstListedEncoder(encoders, H264_ENCODERS) } }
 }
 
 /** Reads the probe's line from Blender's output; the version can hold a space, as in `4.5.0 LTS`. */
