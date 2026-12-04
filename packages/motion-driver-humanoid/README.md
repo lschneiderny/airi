@@ -725,7 +725,10 @@ out: an arm `x` deep in the skin of thickness `s` is pushed back by
 `x^2 / 4s` up to `x = 2s` and by `x - s` beyond, before the hard projection
 runs. The push starts with zero slope and never leaves the arm inside the
 margin, so a thigh swinging into the hand, or a trunk the walk twists into the
-upper arm, slows it over several ticks instead of stopping it in one. Without
+upper arm, slows it over several ticks instead of stopping it in one. In the
+skin a forearm contact bends the elbow by 0.3 of the clearing turn's flexion
+part, which stays continuous where the turn crosses from flexion to extension;
+the hard projection bends it by 0.3 of the whole turn, signed by flexion. Without
 the gait every proxy keeps the hard projection, which gesture paths are planned
 to graze. Both projections push every contact at once: each asks for its own
 smallest clearing turn, and the step is their mean weighted by each turn's

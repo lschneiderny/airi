@@ -261,6 +261,46 @@ describe('canonical geometry', () => {
     expect(jerk).toBeLessThan(speed / 2)
   })
 
+  it.each(fixtureRigs)('bends the elbow continuously while a walking forearm swings through a contact beside the hip on $name', ({ traits }) => {
+    const legs = traits.legs
+    if (!legs)
+      throw new TypeError('The fixture rigs have leg joints')
+    const rest = createBodyPerformer({ traits, seed: 1 }).restChannels()
+    const pose = (flex: number) => {
+      const channels = rest.slice()
+      channels[channelIndex('leftFlex')] = flex
+      channels[channelIndex('leftElbow')] = 10 * DEG
+      channels[channelIndex('leftAbduct')] = -4 * DEG
+      return channels
+    }
+    // A body beside the hip where the hanging wrist is: its push is mostly abduction, and its flexion part changes sign
+    // as the arm swings from in front of it to behind it.
+    const skeleton = new BodySkeleton(traits)
+    skeleton.update(rest)
+    const wrist = skeleton.arm('left', pose(0)).wrist
+    const { upperArm, forearm } = traits.arms.left
+    const length = Math.hypot(upperArm.x, upperArm.y, upperArm.z) + Math.hypot(forearm.x, forearm.y, forearm.z)
+    const side: BodyCollider = { bone: 'hips', shape: 'sphere', radius: 0.1 * length, centre: { x: wrist.x - 0.1 * length - traits.hips.x, y: wrist.y - traits.hips.y, z: wrist.z - traits.hips.z }, rotation: { yaw: 0, pitch: 0, roll: 0 } }
+    const collision = new BodyCollision({ ...traits, colliders: [...proxyColliders(traits), side] }, rest)
+    const gait = { weight: 1, support: 0, mode: 'walking' as const, walkForm: true, channels: rest, ankles: { left: legs.left.ankle, right: legs.right.ankle } }
+    const elbow = ARM_START.left + 5
+    const output: number[] = []
+    // The arm swings from 12 degrees forward to 12 back at a walking 60 deg/s.
+    for (let tick = 0; tick < 48; tick++) {
+      const channels = pose(12 * DEG - tick * 0.5 * DEG)
+      collision.correct(channels, tick + 1, gait)
+      output.push(channels[elbow])
+    }
+    // The forearm's contact bends the elbow.
+    expect(Math.max(...output) / DEG).toBeGreaterThan(10.2)
+    let jerk = 0
+    for (let t = 2; t < output.length; t++)
+      jerk = Math.max(jerk, Math.abs(output[t] - 2 * output[t - 1] + output[t - 2]))
+    // The whole turn signed by its flexion part reversed the elbow's push in one tick, 0.11 to 0.13 degrees per tick
+    // squared on these rigs; taking the flexion part keeps it near 0.02.
+    expect(jerk / DEG).toBeLessThan(0.05)
+  })
+
   it.each(fixtureRigs)('keeps the push\'s speed continuous when the deepest contact moves from the forearm to the upper arm on $name', ({ traits }) => {
     const legs = traits.legs
     if (!legs)
