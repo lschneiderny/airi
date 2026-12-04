@@ -1,4 +1,4 @@
-import type { QaCompositor, QaDisplayArgs, QaSession } from './qa-display-plan'
+import type { QaCompositor, QaDisplayArgs, QaDisplayDownPlan, QaDisplayPaths, QaDisplayUnitState, QaSession } from './qa-display-plan'
 
 import process from 'node:process'
 
@@ -12,7 +12,7 @@ import { errorMessageFrom } from '@moeru/std'
 
 import { run } from './lib/exec'
 import { procStat } from './qa-display-guard'
-import { clientEnv, freeX11Display, kglobalShortcutsSeed, locateGlobalAccelDaemon, missingBinaryMessage, parseAudioPids, parseQaDisplayArgs, parseSessionEnv, parseSystemBusPid, pointerCommand, qaDisplayDownPlan, qaDisplayHostPlan, qaDisplayPaths, qaDisplayRunArgs, qaDisplayRunScopeStopArgs, qaDisplayUnitArgs, qaDisplayUnitState, qaDisplayUsage, requiredBinaries, sessionMountTargets, sessionProcessRunning, shellExports, swayConfig, swayProbeScript, systemBusConfig, wireplumberNoDevicesConf } from './qa-display-plan'
+import { clientEnv, freeX11Display, kglobalShortcutsSeed, locateGlobalAccelDaemon, missingBinaryMessage, parseAudioPids, parseQaDisplayArgs, parseSessionEnv, parseSystemBusPid, pointerCommand, qaDisplayDownPlan, qaDisplayHostPlan, qaDisplayPaths, qaDisplayRunArgs, qaDisplayRunScopeStopArgs, qaDisplayUnitArgs, qaDisplayUnitState, qaDisplayUpPlan, qaDisplayUsage, requiredBinaries, sessionMountTargets, sessionProcessRunning, shellExports, swayConfig, swayProbeScript, systemBusConfig, wireplumberNoDevicesConf } from './qa-display-plan'
 
 const startTimeoutMs = 20_000
 /** Extra startup time for `--private-audio`, whose own waits add up to 20 seconds at most. */
@@ -53,11 +53,41 @@ function isActive(unit: string): boolean {
   return systemctl(['is-active', '--quiet', unit]).status === 0
 }
 
+/** The unit's `ActiveState`; `unknown` when systemctl cannot answer, unlike `isActive`, which reads that as stopped. */
+function unitState(unit: string): QaDisplayUnitState {
+  const query = spawnSync('systemctl', ['--user', 'show', '--property=ActiveState', '--value', unit], { env: systemdEnv(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })
+  return qaDisplayUnitState({ status: query.status, stdout: query.stdout ?? '' })
+}
+
 /** Lazily unmounts what the session's FUSE helpers left under its directory, then removes the directory. */
 function removeSessionDir(dir: string) {
   for (const target of sessionMountTargets(readFileSync('/proc/self/mountinfo', 'utf8'), dir))
     spawnSync('fusermount3', ['-u', '-z', target], { stdio: 'inherit' })
   rmSync(dir, { recursive: true, force: true })
+}
+
+/**
+ * Carries out a `down` plan: stops the unit, then removes the session directory. Exits 1 and leaves the directory when
+ * systemd cannot say whether the unit runs or the stop fails. `up` uses it too before it starts a new session.
+ */
+function clearSession(paths: QaDisplayPaths, plan: QaDisplayDownPlan): string {
+  if ('error' in plan)
+    fail(plan.error)
+  if (plan.stopUnit) {
+    // A stop that fails leaves the session running, so its directory stays.
+    if (systemctl(['stop', paths.unit], 'inherit').status !== 0)
+      fail(`could not stop ${paths.unit}; its session directory stays. Read its log with: journalctl --user -u ${paths.unit}`)
+    // The unit stop kills its whole cgroup, the forked system bus included; this only confirms it. A unit that
+    // stopped long ago is not checked: its pid file may name a pid another dbus-daemon has taken since.
+    const pid = runningSystemBusPid(paths.systemBusPid)
+    if (pid !== null) {
+      process.kill(pid, 'SIGTERM')
+      console.warn(`qa:display: the private system bus (pid ${pid}) outlived the unit stop and was sent SIGTERM.`)
+    }
+  }
+  if (plan.removeDir)
+    removeSessionDir(paths.dir)
+  return plan.message
 }
 
 function readSession(envFile: string): QaSession | null {
@@ -111,8 +141,12 @@ function globalAccelExecutable(): string | undefined {
 
 async function up(args: Pick<QaDisplayArgs, 'name' | 'width' | 'height' | 'outputs' | 'windowed' | 'compositor' | 'portals' | 'audio'>, quiet: boolean): Promise<QaSession> {
   const paths = qaDisplayPaths(args.name, runtimeDir())
-  const running = isActive(paths.unit) ? readSession(paths.envFile) : null
-  if (running) {
+  const unit = unitState(paths.unit)
+  const running = unit === 'active' ? readSession(paths.envFile) : null
+  const plan = qaDisplayUpPlan(args.name, { unit, sessionReady: running !== null, dirExists: existsSync(paths.dir) })
+  if ('error' in plan)
+    fail(plan.error)
+  if ('reuse' in plan && running) {
     if ((args.compositor && args.compositor !== running.compositor) || (args.portals && !running.portals) || (args.outputs > 1 && args.outputs !== running.outputs) || (args.audio !== 'none' && args.audio !== running.audio))
       fail(`"${args.name}" already runs ${describeSession(running)}. Stop it first with: pnpm qa:display down --name ${args.name}`)
     if (runningSystemBusPid(paths.systemBusPid) === null)
@@ -132,11 +166,10 @@ async function up(args: Pick<QaDisplayArgs, 'name' | 'width' | 'height' | 'outpu
   if (missing)
     failRaw(missing, 1)
 
-  if (isActive(paths.unit))
-    systemctl(['stop', paths.unit], 'inherit')
+  if (!('reuse' in plan))
+    clearSession(paths, plan)
   // A failed unit keeps its name until it is reset, and `--collect` does not cover a failure before the start finishes.
   systemctl(['reset-failed', paths.unit])
-  removeSessionDir(paths.dir)
   mkdirSync(paths.runtime, { recursive: true, mode: 0o700 })
   mkdirSync(paths.data, { recursive: true })
   mkdirSync(paths.config, { recursive: true })
@@ -176,12 +209,12 @@ async function up(args: Pick<QaDisplayArgs, 'name' | 'width' | 'height' | 'outpu
       systemctl(['stop', paths.unit])
       fail(`"${args.name}" did not start: ${reason}. ${logHint}`)
     }
-    if (!isActive(paths.unit))
+    if (unitState(paths.unit) === 'stopped')
       fail(`"${args.name}" exited during startup. ${logHint}`)
     await sleep(200)
   }
-  systemctl(['stop', paths.unit])
-  fail(`"${args.name}" did not become ready within ${timeoutMs / 1000} seconds and was stopped. ${logHint}`)
+  const stopped = systemctl(['stop', paths.unit]).status === 0 ? 'was stopped' : `could not be stopped; stop ${paths.unit} by hand`
+  fail(`"${args.name}" did not become ready within ${timeoutMs / 1000} seconds and ${stopped}. ${logHint}`)
 }
 
 /** The user's runtime directory, also from inside a session, whose own `XDG_RUNTIME_DIR` is private. */
@@ -225,25 +258,8 @@ async function main() {
       return
     case 'down': {
       systemctl(qaDisplayRunScopeStopArgs(args.name), 'inherit')
-      const query = spawnSync('systemctl', ['--user', 'show', '--property=ActiveState', '--value', paths.unit], { env: systemdEnv(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })
-      const plan = qaDisplayDownPlan(args.name, { unit: qaDisplayUnitState({ status: query.status, stdout: query.stdout ?? '' }), dirExists: existsSync(paths.dir) })
-      if ('error' in plan)
-        fail(plan.error)
-      if (plan.stopUnit) {
-        // A stop that fails leaves the session running, so its directory stays.
-        if (systemctl(['stop', paths.unit], 'inherit').status !== 0)
-          fail(`could not stop ${paths.unit}; its session directory stays. Read its log with: journalctl --user -u ${paths.unit}`)
-        // The unit stop kills its whole cgroup, the forked system bus included; this only confirms it. A unit that
-        // stopped long ago is not checked: its pid file may name a pid another dbus-daemon has taken since.
-        const pid = runningSystemBusPid(paths.systemBusPid)
-        if (pid !== null) {
-          process.kill(pid, 'SIGTERM')
-          console.warn(`qa:display: the private system bus (pid ${pid}) outlived the unit stop and was sent SIGTERM.`)
-        }
-      }
-      if (plan.removeDir)
-        removeSessionDir(paths.dir)
-      console.info(`qa:display: ${plan.message}`)
+      const message = clearSession(paths, qaDisplayDownPlan(args.name, { unit: unitState(paths.unit), dirExists: existsSync(paths.dir) }))
+      console.info(`qa:display: ${message}`)
       return
     }
     case 'status': {

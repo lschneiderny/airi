@@ -697,20 +697,25 @@ export function qaDisplayHostPlan(platform: NodeJS.Platform, args: Pick<QaDispla
   return { kind: 'refuse', message: `${args.command} needs a Linux session; on macOS only run and down work.` }
 }
 
-export type QaDisplayUnitState = 'active' | 'stopped' | 'unknown'
+export type QaDisplayUnitState = 'active' | 'changing' | 'stopped' | 'unknown'
 
 /**
  * The session unit's state from `systemctl --user show --property=ActiveState --value <unit>`. `inactive` and `failed`
- * are stopped; systemd also answers `inactive` for a unit it never loaded. Every other state, the transitional
- * `activating`, `deactivating`, and `reloading` included, may still use the session, so it counts as active. A failed
- * query, such as exit 1 when systemctl cannot reach the user manager, or an empty answer leaves the state unknown.
+ * are stopped; systemd also answers `inactive` for a unit it never loaded. `active` and `reloading` are active, the
+ * states `systemctl is-active` accepts. Every other state, such as `activating` and `deactivating`, is changing: it may
+ * still use the session, but `up` must not reuse it. A failed query, such as exit 1 when systemctl cannot reach the user
+ * manager, or an empty answer leaves the state unknown.
  */
 export function qaDisplayUnitState(query: { status: number | null, stdout: string }): QaDisplayUnitState {
   const state = query.stdout.trim()
   if (query.status !== 0 || !state)
     return 'unknown'
-  return state === 'inactive' || state === 'failed' ? 'stopped' : 'active'
+  if (state === 'inactive' || state === 'failed')
+    return 'stopped'
+  return state === 'active' || state === 'reloading' ? 'active' : 'changing'
 }
+
+export type QaDisplayDownPlan = { stopUnit: boolean, removeDir: boolean, message: string } | { error: string }
 
 /**
  * What `down` does on Linux. It stops the unit while the unit runs. It removes the session directory whenever one is
@@ -718,14 +723,25 @@ export function qaDisplayUnitState(query: { status: number | null, stdout: strin
  * behind for the next `down` to find. When systemd cannot say whether the unit runs, it touches nothing, because the
  * directory may hold a running session's sockets.
  */
-export function qaDisplayDownPlan(name: string, state: { unit: QaDisplayUnitState, dirExists: boolean }): { stopUnit: boolean, removeDir: boolean, message: string } | { error: string } {
+export function qaDisplayDownPlan(name: string, state: { unit: QaDisplayUnitState, dirExists: boolean }): QaDisplayDownPlan {
   if (state.unit === 'unknown')
-    return { error: `systemd could not say whether "${name}" runs, so down left its session as it is.` }
-  if (state.unit === 'active')
+    return { error: `systemd could not say whether "${name}" runs, so its session was left as it is.` }
+  if (state.unit === 'active' || state.unit === 'changing')
     return { stopUnit: true, removeDir: true, message: `stopped "${name}".` }
   if (state.dirExists)
     return { stopUnit: false, removeDir: true, message: `"${name}" was not running; removed the session directory it left behind.` }
   return { stopUnit: false, removeDir: false, message: `"${name}" is not running.` }
+}
+
+/**
+ * What `up` does with the session already under its name. It reuses an active unit whose session file is there.
+ * Otherwise it clears the old session as `down` does before it starts a new one, so it also leaves the directory alone
+ * when systemd cannot say whether the unit runs.
+ */
+export function qaDisplayUpPlan(name: string, state: { unit: QaDisplayUnitState, sessionReady: boolean, dirExists: boolean }): { reuse: true } | QaDisplayDownPlan {
+  if (state.unit === 'active' && state.sessionReady)
+    return { reuse: true }
+  return qaDisplayDownPlan(name, state)
 }
 
 const allowHostSessionFlag = '--allow-host-session'

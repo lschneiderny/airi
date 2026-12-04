@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { clientEnv, freeX11Display, isQaDisplayRunScope, kglobalShortcutsSeed, locateGlobalAccelDaemon, missingBinaryMessage, parseAudioPids, parseQaDisplayArgs, parseSessionEnv, parseSystemBusPid, pointerCommand, qaDisplayDownPlan, qaDisplayGuard, qaDisplayHostPlan, qaDisplayPaths, qaDisplayRunArgs, qaDisplayRunScopeStopArgs, qaDisplayRunScopeUnit, qaDisplayUnitArgs, qaDisplayUnitState, requiredBinaries, sessionMountTargets, sessionProcessRunning, shellExports, swayConfig, swayProbeScript, systemBusConfig, takeAllowHostSession, wireplumberNoDevicesConf } from './qa-display-plan'
+import { clientEnv, freeX11Display, isQaDisplayRunScope, kglobalShortcutsSeed, locateGlobalAccelDaemon, missingBinaryMessage, parseAudioPids, parseQaDisplayArgs, parseSessionEnv, parseSystemBusPid, pointerCommand, qaDisplayDownPlan, qaDisplayGuard, qaDisplayHostPlan, qaDisplayPaths, qaDisplayRunArgs, qaDisplayRunScopeStopArgs, qaDisplayRunScopeUnit, qaDisplayUnitArgs, qaDisplayUnitState, qaDisplayUpPlan, requiredBinaries, sessionMountTargets, sessionProcessRunning, shellExports, swayConfig, swayProbeScript, systemBusConfig, takeAllowHostSession, wireplumberNoDevicesConf } from './qa-display-plan'
 
 describe('qa display arguments', () => {
   it('defaults to a 1920x1080 headless session named qa without portals or audio', () => {
@@ -491,9 +491,9 @@ describe('qa display on macOS', () => {
 })
 
 describe('qa display down', () => {
-  it('reads the unit state from its ActiveState, counting transitional states as active', () => {
+  it('reads the unit state from its ActiveState, keeping transitional states apart from active', () => {
     const states = ['active', 'activating', 'deactivating', 'reloading', 'inactive', 'failed'].map(stdout => qaDisplayUnitState({ status: 0, stdout: `${stdout}\n` }))
-    expect(states).toEqual(['active', 'active', 'active', 'active', 'stopped', 'stopped'])
+    expect(states).toEqual(['active', 'changing', 'changing', 'active', 'stopped', 'stopped'])
     expect(qaDisplayUnitState({ status: 1, stdout: '' })).toBe('unknown')
     expect(qaDisplayUnitState({ status: 0, stdout: '' })).toBe('unknown')
     expect(qaDisplayUnitState({ status: null, stdout: '' })).toBe('unknown')
@@ -501,6 +501,7 @@ describe('qa display down', () => {
 
   it('stops a running unit and removes its session directory', () => {
     expect(qaDisplayDownPlan('qa', { unit: 'active', dirExists: true })).toEqual({ stopUnit: true, removeDir: true, message: 'stopped "qa".' })
+    expect(qaDisplayDownPlan('qa', { unit: 'changing', dirExists: true })).toEqual({ stopUnit: true, removeDir: true, message: 'stopped "qa".' })
   })
 
   it('removes the directory a session left behind when its unit already stopped', () => {
@@ -513,6 +514,25 @@ describe('qa display down', () => {
 
   it('keeps the directory when systemd cannot say whether the unit runs', () => {
     expect(qaDisplayDownPlan('qa', { unit: 'unknown', dirExists: true })).toMatchObject({ error: expect.stringContaining('"qa"') })
+  })
+})
+
+describe('qa display up', () => {
+  it('reuses a running unit whose session is ready', () => {
+    expect(qaDisplayUpPlan('qa', { unit: 'active', sessionReady: true, dirExists: true })).toEqual({ reuse: true })
+  })
+
+  it('clears a stopped session as down does before it starts a new one', () => {
+    expect(qaDisplayUpPlan('qa', { unit: 'stopped', sessionReady: false, dirExists: true })).toMatchObject({ stopUnit: false, removeDir: true })
+    expect(qaDisplayUpPlan('qa', { unit: 'active', sessionReady: false, dirExists: true })).toMatchObject({ stopUnit: true, removeDir: true })
+  })
+
+  it('replaces a unit that is shutting down instead of reusing its session', () => {
+    expect(qaDisplayUpPlan('qa', { unit: 'changing', sessionReady: true, dirExists: true })).toMatchObject({ stopUnit: true, removeDir: true })
+  })
+
+  it('keeps the directory when systemd cannot say whether the unit runs', () => {
+    expect(qaDisplayUpPlan('qa', { unit: 'unknown', sessionReady: false, dirExists: true })).toMatchObject({ error: expect.stringContaining('"qa"') })
   })
 })
 
