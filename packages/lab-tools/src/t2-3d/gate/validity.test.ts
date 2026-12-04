@@ -98,17 +98,21 @@ describe('gate validity with committed bands', () => {
     }
   })
 
-  it('changes only the talk and emotion classes and the walk values from version 2, and no walk status, side or held-out verdict', async () => {
+  it('changes only the talk and emotion classes and the walk values from version 2, and of the walk statuses, sides and held-out verdicts only the arm swing lag\'s', async () => {
     const v2 = parseBands(JSON.parse(await readFile(resolve(repoRoot, 'packages/lab-tools/fixtures/motion3d/bands-v2.json'), 'utf8')))
     // Version 7 finds the gait steps along the path, and version 8 places walk windows by horizontal root speed and
-    // searches the arm swing lag wider, which move the walk values only.
+    // searches the arm swing lag wider, which move the walk values only. Version 9 bounds the arm swing lag above too,
+    // which one held-out walk fails.
     const judged = (c: typeof bands.classes.walk) => c && {
-      metrics: Object.fromEntries(Object.entries(c.metrics).map(([id, band]) => [id, [band.status, band.side]])),
-      holdout: c.holdout.map(h => [h.group, h.metric, h.verdict]),
+      metrics: Object.fromEntries(Object.entries(c.metrics).filter(([id]) => id !== 'gait.armSwingLagMs').map(([id, band]) => [id, [band.status, band.side]])),
+      holdout: c.holdout.map(h => [h.group, h.metric, h.failed.filter(id => id !== 'gait.armSwingLagMs').length > 0]),
     }
     for (const scenario of ['idle', 'gaze', 'react'] as const)
       expect(bandDiffs(bands.classes[scenario], v2.classes[scenario]), scenario).toEqual([])
     expect(judged(bands.classes.walk)).toEqual(judged(v2.classes.walk))
+    const lag = bands.classes.walk?.metrics['gait.armSwingLagMs']
+    expect([lag?.status, lag?.side]).toEqual(['GATED', 'two'])
+    expect(bands.classes.walk?.holdout.filter(h => h.failed.includes('gait.armSwingLagMs'))).toHaveLength(1)
     const talk = bands.classes.talk
     expect(Object.entries(talk?.metrics ?? {}).filter(([, b]) => b.basis === 'fitted' && b.unit === 'clip' && b.status === 'GATED')).toEqual([])
     expect(bandDiffs(talk?.floors, v2.classes.talk?.floors)).toEqual([])

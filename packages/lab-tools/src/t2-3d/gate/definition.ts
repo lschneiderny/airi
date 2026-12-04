@@ -25,12 +25,15 @@ export const LIMITATION = 'Scores compare motion statistics with bands derived f
  * `gait.armSwingLagMs` takes the lag of the largest signed r within `ARM_SWING_LAG_FRAMES` (0.5 s) each way, in walking
  * spans of at least four times that: the largest |r| within 0.25 s read the edge of its search on every product walk,
  * whose forearm trails by about 0.3 s, and a wider |r| search takes the anti-phase lobe on human walks.
+ * Version 9 refits the bands with an upper side on `gait.armSwingLagMs`, at `2 * P95 - P50` as every two-sided band: a
+ * forearm that trails the upper arm by far more than people's does fails, as the product's did by 0.3 s before the walk
+ * timed the elbow itself. Only that band's side and bound and one held-out walk's verdict change.
  */
 export const motionQualityGate = {
   id: 'mmd-motion-quality',
-  version: 8,
+  version: 9,
   limitation: LIMITATION,
-  bandsSha256: '6b677e8c95f1496aaa25ad16903c246e2d769d14de149d44678cf47d6a28e560',
+  bandsSha256: '32433debba678a06b7401efee84e1b605f303e99c19e3c6ac3ba7b0da32b1ca3',
   refusals: [
     'trace-unreadable',
     'trace-kind',
@@ -118,7 +121,7 @@ export const motionQualityGate = {
       'dim.core': 'lower',
       'gait.pelvisTwistDeg': 'lower',
       'gait.chestCounter': 'upper',
-      'gait.armSwingLagMs': 'lower',
+      'gait.armSwingLagMs': 'two',
       'gait.heelStrikePitchDeg': 'lower',
       'gait.toeOffPitchDeg': 'upper',
       'gait.headLeadMs': 'lower',
