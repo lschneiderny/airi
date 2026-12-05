@@ -1032,6 +1032,8 @@ Measured on 2026-11-12 on both rigs and every scenario (two timings each), a run
 
 - `trace.json`: shared trace v1, including warm-up, scenario events, source
   revision, asset hash, stages, clock policy and omitted work.
+- `pose.json` and `pose.bin`: the [pose recording](#pose-recording) of the same
+  frames, for a player that shows the run again on the model.
 - `summary.json`: `motion3d-run-summary` v1 with provenance, scored per-stage
   mean/p50/p95/p99/max timings, pose and AIRI p95 sums, per-frame arm
   penetration, cloth contact, foot skate, foot error and contact-point skate
@@ -1082,6 +1084,83 @@ gesture behavior. It cannot judge skinning, silhouettes, materials, camera frami
 window integration or perceived naturalness. Exit codes are 0 completed,
 1 run or determinism failure, 2 invalid arguments or setup refusal, and
 130 interrupted.
+
+### Pose recording
+
+A trace holds the humanoid bones, 53 on the QA rig. That is enough to score a
+run and too little to show it: the twist bones, the grant bones and the other
+helpers that carry skin are missing. The pose recording holds the pose itself,
+so a player can show a stored run on the model with no motion code, also when
+no checkout can run it again. `diff`, the block hash and every score read the
+trace only.
+
+`pose.json` is the header, `PoseRecordingV1` in `src/t2-3d/pose-recording.ts`
+(exported as `@proj-airi/qa-tools/t2-3d/pose-recording`). It names the run
+(scenario, seed, commit), the model's hash, every bone and morph of the model
+in order, the rate, the frame count, the warm-up length, the bones physics
+owns, and the bones and morphs that have a track. `pose.bin` is one block of
+little-endian float32 values:
+
+- The base: the local rotation and position of every bone, then every morph
+  weight, on frame 0.
+- Per frame: the mesh's own rotation and position, because a walk moves the
+  mesh and not a bone, then the values of each track.
+
+A bone gets a rotation track or a position track on the first frame its value
+leaves the base, and a morph gets a track the same way. A bone or a morph
+without a track keeps its base value for the whole run. The frames are the
+trace's frames: 60 a second with the warm-up, frame `n` at `n / 60` s.
+
+Bone values are local. They are read once grants and IK are solved and before
+physics runs, so they are the pose that the run's own physics step read. A
+physics-owned bone (hair, cloth) has no track. A bone that the model evaluates
+after physics (`TransformAfterPhysics` in the PMX; Chisa and Aemeath have 12
+each, on the shoulders and the legs) reaches its rotation only at the end of
+the frame, so those bones have a track of their own, `afterPhysics`.
+
+A player needs no grant or IK solver. For each frame it calls
+`applyPoseFrame(recording, frame, mesh)`, which sets the mesh, every bone that
+physics does not own and the morph weights. It then steps its own physics and
+calls `applyPoseAfterPhysics(recording, frame, mesh)`. `parsePoseRecording(header, bytes)`
+reads the two files and refuses a header and a block that do not fit.
+
+The rate is the runner's 60 Hz and the values are float32, because that
+measures about half of the 10 MB a minute the recording was meant to stay
+near. Measured on 2026-12-05 on the six QA rigs, with `walk` and `idle` at
+their defaults (60 s scored after a 10 s warm-up, 4,200 frames):
+
+| Rig | Bones | Physics-owned | Bones with a rotation track, `walk` / `idle` | MB per minute of frames, `walk` / `idle` | `pose.bin` of the run, `walk` / `idle` |
+| --- | --- | --- | --- | --- | --- |
+| Chisa | 1,117 | 874 | 77 / 74 | 5.36 / 5.18 | 6.28 / 6.08 MB |
+| Aemeath | 915 | 655 | 77 / 74 | 5.36 / 5.18 | 6.28 / 6.07 MB |
+| Ellen | 487 | 274 | 80 / 77 | 4.84 / 4.67 | 5.66 / 5.46 MB |
+| Elysia | 567 | 349 | 80 / 77 | 4.84 / 4.67 | 5.66 / 5.46 MB |
+| Vivian | 479 | 322 | 89 / 86 | 5.36 / 5.18 | 6.26 / 6.06 MB |
+| Carlotta | 620 | 404 | 85 / 82 | 5.13 / 4.95 | 6.00 / 5.80 MB |
+
+Every run also has three position tracks: the groove bone and the two leg IK
+targets. A track for every bone that physics does not own (157 to 260 on these
+rigs) would take 9 to 15 MB a minute for the rotations alone. A 16-bit
+rotation rounds a bone by up to 0.0035 degrees, more than the 0.001 degrees
+the test below holds, and half the rate would make the player interpolate, so
+neither is used.
+
+`src/t2-3d/runner/run.test.ts` records a walk, applies each frame to a freshly
+loaded model and compares every bone that physics does not own with the run's
+own. It needs `AIRI_QA_MMD_MODEL` and runs under `pnpm qa:test:model`. On
+Chisa the largest turn is 0.0000077 degrees and the largest offset 0.0000013
+model units.
+
+Limits:
+
+- The recording has no face. The runner drives no morphs, so every weight is 0
+  and no morph has a track.
+- An after-physics bone that follows a physics bone holds the run's physics in
+  its track, not the player's. None of the six QA rigs has one. Only the
+  rotation of an after-physics bone is recorded.
+- `--verify-determinism` does not compare the recording.
+- The recording of a run with `--captured local` falls under the same rule as
+  its trace: do not publish it.
 
 ### Arm clearance
 
