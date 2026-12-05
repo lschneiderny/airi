@@ -30,10 +30,20 @@ const MIRROR_NEGATED = CAPTURED_CHANNELS.flatMap((channel, c) => channel === 'pe
 export const CAPTURED_SCALE = 1e-4
 
 /** The committed form of a library: every clip's frames as base64 little-endian int16, `CAPTURED_SCALE` per step. */
+/** A capture dataset, with the credit its licence requires. */
+export interface CapturedSource {
+  readonly dataset: string
+  readonly license: string
+  readonly attribution: string
+  readonly url: string
+}
+
 export interface CapturedLibraryFile {
   readonly version: 1
-  /** The capture data the clips were solved from, with the credit its licence requires. */
-  readonly source: { readonly dataset: string, readonly license: string, readonly attribution: string, readonly url: string }
+  /** The capture data the clips were solved from. */
+  readonly source: CapturedSource
+  /** The capture data the idle clips were solved from, when it is not `source`. */
+  readonly idleSource?: CapturedSource
   readonly channels: readonly string[]
   readonly idle: readonly { readonly id: string, readonly hz: number, readonly frames: number, readonly data: string }[]
   /**

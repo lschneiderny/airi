@@ -650,8 +650,9 @@ straight-down arm. The lower trunk is stored twice, from the root (`lower*`)
 and from the hips (`lowerHips*`), because a rig's spine hangs from either. A
 library stores no finger, leg or foot.
 
-`CapturedLibraryFile` is the committed form: the `source` with the credit its
-licence requires, the channel list, the idle clips (`id`, `hz`, `frames`) and
+`CapturedLibraryFile` is the stored form: the `source` with the credit its
+licence requires (and `idleSource` when the idle clips come from another
+capture), the channel list, the idle clips (`id`, `hz`, `frames`) and
 the walk (`samples` a stride, `strides`, and the mean `strideSeconds` and
 `speed` in leg lengths per second). Each stride runs from one left heel strike
 to the next and is periodic, so any stride follows any other. `encodeCaptured`
