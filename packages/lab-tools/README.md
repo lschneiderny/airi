@@ -16,6 +16,7 @@ Every root `lab:*` script runs its entry directly with `node --import tsx`, from
 | `pnpm lab:motion3d review <render\|serve> ...` | Render a base run and a tip run as a blind pair with the model's real look, then judge pairs on a local page. See [Motion review](#motion-review). |
 | `pnpm lab:motion3d fingers <run dir>...` | Read how a run's fingers move beside the ZeroEGGS glove capture. See [Fingers against human hands](#fingers-against-human-hands). |
 | `pnpm lab:motion3d gesture-model <export\|generate> ...` | Build the dataset for a learned co-speech gesture generator, and read a trained one against human talk. See [Gesture model](#gesture-model). |
+| `pnpm lab:motion3d captured build --reference <100STYLE directory> [--out <library.json>]` | Solve 100STYLE takes into the captured motion library the body performer's base plays. See [Captured motion library](#captured-motion-library). |
 | `pnpm lab:model prompt [--locale en] [--card <file>] [--full <fixture.json>] [--exposed-actions <label:kind,...>] [--json]` | Print the application's system prompt; JSON mode includes the prompt and contract hashes and contract version. `--full` adds the tail segments of a fixture file. `--exposed-actions` adds the `actions` segment for the listed clips (see below). |
 | `pnpm lab:model run --scenario <id\|file.json> --base-url <url> --model <id> [--config <name>] [--history raw\|canonical\|accepted] [--reasoning none\|low\|medium\|high] [--api chat-completions\|messages] [--app-request <file> [--max-steps <n>]] [--out <dir>] [--machine-label <label>] [--json]` | Run a scenario against a live OpenAI-compatible chat endpoint and record each reply as a transcript record with its request options and provenance (see [Live runs](#live-runs-m2)). |
 | `pnpm lab:model score <transcripts.jsonl> [--set <id>] [--label <l>] [--example-lines-from <file>] [--exposed-actions <label:kind,...>] [--json]` | Score saved replies through the real chat runtime and stage controller, then write reply, JSON summary, and Markdown summary artifacts. |
@@ -573,6 +574,20 @@ pnpm lab:motion3d gesture-model generate --weights <weights.json> --run <speak r
 ```
 
 A learned co-speech gesture generator for the trunk, head and arms, kept in the lab until it reads closer to human talk than the performer does. `export` writes the ZeroEGGS talk clips of the realism manifest as the trunk's and head's turns and each arm's upper-arm and forearm directions, which move continuously where the arm angles lock, with voice inputs that the app also has at runtime: the lip-sync mouth level (approximated from each recording's loudness) and Natural's speech-onset envelopes. The `uv` script trains a two-layer GRU that reads the voice and its own last pose and predicts a Gaussian over the pose's change, teacher forced with noise on the fed-back pose; it runs on the CPU and is seeded. It stores a check rollout with the weights; `generate` replays it and refuses weights its runtime would compute differently. `generate` drives the model with a stored run's voice level and reads the generated pose with `realism`, so the run and the generator answer the same speech. Weights are not committed. The generator's results and the decision on using it are in the [motion against human data ADR](../../docs/ai/adr/2026-11-30-motion-against-human-data.md).
+
+### Captured motion library
+
+```bash
+pnpm lab:motion3d captured build --reference <100STYLE directory> [--out <library.json>]
+```
+
+`captured build` solves captured human takes into the library that the performer's base plays (`BodyCapturedBase` in [`@proj-airi/motion-driver-humanoid`](../motion-driver-humanoid/README.md#captured-motion)). It is the one `lab:motion3d` command whose output is a runtime asset, and it scores nothing.
+
+- **Input.** `--reference` is a local copy of the 100STYLE dataset: `Frame_Cuts.csv` and one folder a style. The build reads the standing (`ID`) take of twelve styles whose stand is an ordinary one (arms hanging, trunk upright, head within 12 degrees of level; `STANDS` in `src/t2-3d/captured/build.ts`) and the neutral forward walk (`Neutral_FW`).
+- **Solve.** `src/t2-3d/captured/solve.ts` turns each frame into the library's rig-independent channels, the arms through the inverse of the performer's forward kinematics. A stand becomes an idle clip at 15 Hz with the pelvis over the feet. From the walk the build keeps up to eight strides, the straightest first, whose heading turns less than 10 degrees from one left heel strike to the next, resamples each to 48 frames and makes it periodic.
+- **Output.** It writes the library to `--out`, by default `packages/motion-driver-humanoid/src/captured/100style.json`, and prints the clips with their lengths, each channel's mean and range over the first stand and over the walk, and the weight side of each stand, so a rebuilt library can be read before it is committed.
+
+It exits 0 when the library is written, 2 on a usage error, a missing file or a take the build refuses, and 130 on interrupt. The dataset is not committed. The solved library is, under the dataset's CC BY 4.0 licence, with the credit in its `source` field: Ian Mason, Sebastian Starke and Taku Komura, 2022, https://www.ianxmason.com/100style/.
 
 ## Model evaluation
 
