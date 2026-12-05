@@ -120,17 +120,6 @@ describe('performer invariants', () => {
     expect(whole.measure('left', natural).depth).toBeGreaterThan(0.5)
   })
 
-  it('searches the arm forms again for another seed of the same rig, whose rest hang differs', () => {
-    // Bodies beside the thighs, near the rest hands: whether the hair tuck is reachable depends on the seed's rest hang.
-    const ball: BodyCollider = { bone: 'hips', shape: 'sphere', radius: 0.8, centre: { x: 2.4, y: -2, z: 1.4 }, rotation: { yaw: 0, pitch: 0, roll: 0 } }
-    const rig = { ...chisaTraits, colliders: [...chisaTraits.colliders, ball, { ...ball, centre: { ...ball.centre, x: -2.4 } }] }
-    const hairTouch = (traits: typeof rig, seed: number) => createBodyPerformer({ traits, seed }).step(quietInput(0)).capabilities.hairTouch
-    expect(hairTouch({ ...rig }, 3)).toBe(true)
-    expect(hairTouch({ ...rig }, 1)).toBe(false)
-    // One traits object: the second seed must not reuse the first seed's answer.
-    expect([hairTouch(rig, 1), hairTouch(rig, 3)]).toEqual([false, true])
-  })
-
   it('moves a performer as it would alone, whatever an earlier performer on the same rig solved', () => {
     // An angry stance raises the shoulders before the thinking hand; no key an earlier performer solved may carry it over.
     const held = (emotion: 'angry' | 'think') => (time: number): BodyPerformanceInput => ({ ...idleInput(time), held: { emotion, strength: 1, level: 1, side: 1 } })

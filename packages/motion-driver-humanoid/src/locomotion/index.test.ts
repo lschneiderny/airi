@@ -30,7 +30,7 @@ const maxAcceleration = referenceSpeed
 const rad = Math.PI / 180
 const sides = ['left', 'right'] as const
 const pelvisChannels = ['pelvisLateral', 'pelvisDrop', 'pelvisForeAft'] as const
-const angleChannels = ['lowerBodyRoll', 'lowerBodyYaw', 'upperBodyRoll', 'chestCounterRoll', 'spinePitch', 'chestPitch', 'chestCounterYaw'] as const
+const angleChannels = ['lean', 'turnRoll'] as const
 
 interface Pose {
   x: number
@@ -53,7 +53,7 @@ function bindFeet(pose: Pose): Record<Foot, FootAnchor> {
 
 // The structural tests below pin a periodic walk (equal steps, mirrored sides), so they turn the stride variability off;
 // `{}` keeps the product's default.
-const periodic: { variability?: GaitVariability } = { variability: { strideTime: 0, strideLength: 0, armLag: 0 } }
+const periodic: { variability?: GaitVariability } = { variability: { strideTime: 0, strideLength: 0 } }
 
 // Closed loop: each frame's foot targets come back as the next frame's planted anchors.
 function createRun(start: Pose, seed = 7, gaitTraits: GaitTraits = traits, options = periodic) {
@@ -186,20 +186,10 @@ describe('sidestep', () => {
       expect(forwarded.frames).toEqual(ordinary.frames)
       hash.update(JSON.stringify(ordinary.frames, (_, value: unknown) => typeof value === 'number' ? Math.round(value * 1e9) / 1e9 : value))
     }
-    // Ignore last-bit differences in transcendental math across V8 builds and optimization tiers. Re-pinned when the frame
-    // gained `armSwing.wristFlex` and `handCurl` (hand carriage) and then the arm's `twist` and `pronation` (forearm
-    // roll): without those keys the frames hash as before. Re-pinned again when a goal behind her became a reversal
-    // through the stop, a goal during the settle started her at once, the turn lean came to scale with speed, and the gaze
-    // came to lead her facing by at most 40 degrees. Re-pinned when a start from standing came to turn over 2 steps with its
-    // gaze half a step ahead. Re-pinned when the chest came to roll and nod after the pelvis, the head to nod, the elbow
-    // to trail by 0.1 s and the arm's hang floor to fall to 12 and 16 degrees. Re-pinned when a start from standing came
-    // to turn about each stance hip in turn and a walking foot to finish its turn by 0.7 of the swing. Re-pinned when a
-    // reversal came to turn over 2.8 steps at a steady rate, its feet to land within 55 degrees of the facings their
-    // stance sweeps, and its outgoing step to lead off 0.2 L ahead. Re-pinned when the chest came to nod 2.5 degrees 0.12
-    // step after the spine, the head 2.5 degrees 0.2 step after it, and the elbow to trail by 0.17 s. Re-pinned when a
-    // reversal's turn came to ramp up over 0.1 of its span and down over 0.5, and to wait for a foot set before the goal.
-    // Re-pinned when the elbow came to trail by 0.04 s.
-    expect(hash.digest('hex')).toBe('7844c2b64c2a492876bc70355f26e4630a76f680bca833d2219e1764b9c920ec')
+    // Ignore last-bit differences in transcendental math across V8 builds and optimization tiers. Re-pinned when the
+    // frame gave the stride's trunk, head and arms to the captured base and gained `stride` and `style`: the root, the
+    // feet, the pelvis, the support and the events were compared tick by tick with the planner before it and were equal.
+    expect(hash.digest('hex')).toBe('ea8b8d2eeea9c92ce9091b0c0d0a47f82fa9b47f8a57f94ced16ec1e782eaca7')
   })
 
   it('finishes a withdrawn pair and settles with both feet planted', () => {
@@ -395,7 +385,21 @@ describe('procedural gait', () => {
     }
   })
 
-  it('symmetry: steady left and right steps, stances, support and arms mirror each other', () => {
+  it('stride: the stride phase is 0 as the left heel strikes and a half as the right does, and only rises between them', () => {
+    const { frames } = scenario('cruise')
+    const strikes = eventsOf(frames, 'heelStrike').filter(strike => strike.tick * dt >= 3)
+    expect(strikes.length).toBeGreaterThan(8)
+    for (const strike of strikes) {
+      const offset = strike.frame.stride - (strike.foot === 'left' ? 0 : 0.5)
+      expect(Math.abs(offset - Math.round(offset)), strike.foot).toBeLessThan(0.02)
+    }
+    for (let tick = 361; tick < frames.length; tick++) {
+      const step = frames[tick]!.stride - frames[tick - 1]!.stride
+      expect(step - Math.floor(step)).toBeLessThan(0.02)
+    }
+  })
+
+  it('symmetry: steady left and right steps, stances and support mirror each other', () => {
     const { frames } = scenario('cruise')
     const steady = (tick: number) => tick * dt >= 3
     const strikes = eventsOf(frames, 'heelStrike').filter(strike => steady(strike.tick))
@@ -428,19 +432,6 @@ describe('procedural gait', () => {
     const window = frames.filter(frame => frame.phase >= start && frame.phase < start + 4)
     expect(window.length).toBeGreaterThan(200)
     expect(Math.abs(window.reduce((sum, frame) => sum + frame.support, 0) / window.length)).toBeLessThan(1e-3)
-
-    // The arms swing in antiphase from one trunk drive; the forward swing (19.5) is larger than the back swing (15.5), so the two
-    // arms' offsets from 2 degrees, the right one taken at the left's size, sum to a seventh of their difference.
-    for (const name of allScenarios) {
-      for (const frame of scenario(name).frames) {
-        const left = frame.armSwing.left.flexion - 2 * rad
-        const right = (frame.armSwing.right.flexion - 2 * rad) / (1 - 0.219)
-        // Forward 19.5 and back 15.5 with a soft corner of 0.15 between them: the sum of the mirrored arms is that corner.
-        const corner = left + right - Math.abs(left - right) / 8.75
-        expect(corner).toBeLessThanOrEqual(1e-9)
-        expect(corner).toBeGreaterThanOrEqual(-4 * 0.15 * rad - 1e-9)
-      }
-    }
   })
 
   it('alternation: swing feet strictly alternate and one foot is always planted', () => {
@@ -584,225 +575,21 @@ describe('procedural gait', () => {
     expect(flat).toBeGreaterThan(100)
   })
 
-  it('twist: the torso counter-rotates the pelvis up the spine, and the head counters the torso 80 ms late', () => {
-    const { frames } = scenario('cruise')
-    const steady = frames.filter((frame, tick) => tick * dt >= 3 && frame.mode === 'walking')
-    expect(steady.length).toBeGreaterThan(600)
-    const peak = Math.max(...steady.map(frame => Math.abs(frame.body.lowerBodyYaw)))
-    // A full stride at v_ref: 6 degrees of pelvis yaw (architecture 5.2).
-    expect(peak).toBeCloseTo(6 * rad, 3)
-    const torso = (frame: LocomotionFrame) => frame.body.twist.lower + frame.body.twist.mid + frame.body.twist.upper
-    // 0.08 s is 9.6 ticks: interpolate the torso between the frames 9 and 10 ticks earlier.
-    const earlierTorso = (index: number) => {
-      const near = steady[index - 9]
-      const far = steady[index - 10]
-      return near && far ? 0.4 * torso(near) + 0.6 * torso(far) : null
-    }
-    // The head counter is a critically damped link of 80 ms lag fed with minus the torso (architecture 3a): at the
-    // stride frequency it follows minus the torso of 80 ms earlier, a little smaller (0.95 at 0.9 Hz).
-    const pairs = steady.flatMap((frame, index) => {
-      const earlier = earlierTorso(index)
-      return earlier === null ? [] : [[frame.body.twist.head, -earlier] as const]
-    })
-    const mean = (values: readonly number[]) => values.reduce((sum, value) => sum + value, 0) / values.length
-    const heads = pairs.map(([head]) => head)
-    const counters = pairs.map(([, counter]) => counter)
-    const [mh, mc] = [mean(heads), mean(counters)]
-    const covariance = mean(pairs.map(([head, counter]) => (head - mh) * (counter - mc)))
-    const spread = (values: readonly number[], m: number) => Math.sqrt(mean(values.map(value => (value - m) ** 2)))
-    expect(covariance / (spread(heads, mh) * spread(counters, mc))).toBeGreaterThan(0.99)
-    expect(spread(heads, mh) / spread(counters, mc)).toBeGreaterThan(0.9)
-    expect(spread(heads, mh) / spread(counters, mc)).toBeLessThanOrEqual(1)
-    // The torso's counter-rotation runs ahead of the pelvis's twist (walking adults' shoulder girdle reaches its turn
-    // before the pelvis reaches its own): minus the torso matches the pelvis yaw best some 8 to 30 ticks later, and
-    // its size is the segments' shares, 0.6 of the pelvis's.
-    const pelvis = steady.map(frame => frame.body.lowerBodyYaw)
-    const torsos = steady.map(torso)
-    const match = (shift: number) => mean(torsos.slice(0, torsos.length - 60).map((value, index) => -value * (pelvis[index + shift] ?? 0)))
-    let best = 0
-    for (let shift = 0; shift <= 60; shift++) {
-      if (match(shift) > match(best))
-        best = shift
-    }
-    expect(best).toBeGreaterThanOrEqual(8)
-    expect(best).toBeLessThanOrEqual(30)
-    const torsoPeak = Math.max(...torsos.map(Math.abs))
-    expect(torsoPeak).toBeGreaterThan(0.55 * peak)
-    expect(torsoPeak).toBeLessThan(0.62 * peak)
-  })
-
-  it('twist chain: each torso segment and the head answer the segment below, so stopping the drive at once does not snap them', () => {
-    // Architecture 3a: a lag is a critically damped link. Halting the gait near the pelvis yaw's peak stops the drive in
-    // one tick; each segment keeps most of its yaw on that tick and settles, where a sample of the phase drops to zero.
-    const run = createRun({ x: 0, yaw: Math.PI / 2 })
-    let stopAt = Number.POSITIVE_INFINITY
-    run.advance(6, (now) => {
-      const last = run.frames.at(-1)
-      if (stopAt === Number.POSITIVE_INFINITY && now > 4 && last && Math.abs(last.body.lowerBodyYaw) > 0.8 * 6 * rad)
-        stopAt = now
-      return { goalX: 500, arriveFacing: Math.PI / 2, enabled: now < stopAt }
-    })
-    const { frames } = run
-    const halt = frames.findIndex((frame, tick) => tick > 120 && frame.mode === 'idle')
-    expect(halt).toBeGreaterThan(4 * 120)
-    const reads = [
-      (frame: LocomotionFrame) => frame.body.twist.lower,
-      (frame: LocomotionFrame) => frame.body.twist.mid,
-      (frame: LocomotionFrame) => frame.body.twist.upper,
-      (frame: LocomotionFrame) => frame.body.twist.head,
-    ]
-    for (const read of reads) {
-      const before = read(frames[halt - 1] as LocomotionFrame)
-      expect(Math.abs(before)).toBeGreaterThan(0.5 * rad)
-      expect(Math.abs(read(frames[halt] as LocomotionFrame))).toBeGreaterThan(0.5 * Math.abs(before))
-      expect(Math.abs(read(frames.at(-1) as LocomotionFrame))).toBeLessThan(1e-3 * rad)
-    }
-  })
-
-  it('arm swing: the forward swing is larger, the elbow follows the shoulder 0.04 s late, and the clavicle protracts', () => {
-    const { frames } = scenario('cruise')
-    const steady = frames.filter((frame, tick) => tick * dt >= 3 && frame.mode === 'walking')
-    const flexion = steady.map(frame => frame.armSwing.left.flexion)
-    // The trunk's three lag links pass the stride frequency at 0.99 of its size.
-    expect(Math.max(...flexion)).toBeLessThanOrEqual(2 * rad + 19.5 * rad)
-    expect(Math.max(...flexion)).toBeGreaterThan(2 * rad + 0.98 * 19.5 * rad)
-    expect(Math.min(...flexion)).toBeGreaterThanOrEqual(2 * rad - 15.5 * rad)
-    expect(Math.min(...flexion)).toBeLessThan(2 * rad - 0.98 * 15.5 * rad)
-    // The elbow's forward bend peaks when the shoulder's forward swing peaked 0.04 s (5 ticks) earlier. Re-pinned from
-    // 0.17 s, which read the anti-phase lobe of the reference lag: with the performer's elbow link and drag on top, the
-    // posed forearm trailed the upper arm by 290 to 309 ms against human walks' 93 ms P95.
-    const peaks = (values: readonly number[]) => values.flatMap((value, index) => index > 0 && index < values.length - 1 && value > (values[index - 1] ?? 0) && value >= (values[index + 1] ?? 0) ? [index] : [])
-    const shoulder = peaks(flexion)
-    const elbow = peaks(steady.map(frame => frame.armSwing.left.elbowFlex))
-    expect(shoulder.length).toBeGreaterThan(4)
-    for (const peak of shoulder) {
-      const next = elbow.find(index => index >= peak)
-      if (next !== undefined)
-        expect(Math.abs(next - peak - 5)).toBeLessThanOrEqual(1)
-    }
-    for (const frame of steady) {
-      const swing = frame.armSwing.left
-      // Forward of 2 degrees the clavicle protracts; behind it, it retracts. It leads the arm by 26 ms, over which the arm
-      // moves under 3 degrees, so the signs are compared beyond that. The arm's floor on its hang runs from 12 degrees
-      // out at the back of the swing to 16 at the front (re-pinned from 14 and 19 when the arms came closer in).
-      if (Math.abs(swing.flexion - 2 * rad) > 3 * rad)
-        expect(Math.sign(swing.clavProt)).toBe(Math.sign(swing.flexion - 2 * rad))
-      expect(swing.abduct).toBeGreaterThanOrEqual(11.5 * rad)
-      expect(swing.abduct).toBeLessThanOrEqual(16 * rad + 1e-9)
-    }
-  })
-
-  it('upper body: the chest rolls against the pelvis list and nods after the spine, and the head nods after the trunk', () => {
-    const { frames } = scenario('cruise')
-    const steady = frames.filter((frame, tick) => tick * dt >= 3 && frame.mode === 'walking')
-    const range = (read: (frame: LocomotionFrame) => number) => Math.max(...steady.map(read)) - Math.min(...steady.map(read))
-    // The phase, within its step, at which `read` peaks; the mean over the steady steps.
-    const peakPhase = (read: (frame: LocomotionFrame) => number) => {
-      const values = steady.map(read)
-      const peaks = values.flatMap((value, k) => k > 0 && k < values.length - 1 && value > values[k - 1]! && value >= values[k + 1]! ? [steady[k]!.phase] : [])
-      expect(peaks.length).toBeGreaterThan(4)
-      const angle = Math.atan2(peaks.reduce((sum, phase) => sum + Math.sin(2 * Math.PI * phase), 0), peaks.reduce((sum, phase) => sum + Math.cos(2 * Math.PI * phase), 0))
-      return angle / (2 * Math.PI)
-    }
-    const after = (late: number, early: number) => late - early - Math.round(late - early)
-    // The chest takes back 0.35 of the pelvis list, 0.06 step after it.
-    expect(range(frame => frame.body.chestCounterRoll) / range(frame => frame.body.lowerBodyRoll)).toBeCloseTo(0.35, 2)
-    expect(after(peakPhase(frame => frame.body.chestCounterRoll), peakPhase(frame => -frame.body.lowerBodyRoll))).toBeCloseTo(0.06, 2)
-    // The chest nods 2.5 degrees of its own 0.12 step after the spine, and the head 2.5 degrees 0.2 step after the spine.
-    // Re-pinned from 0.06 and 0.12 step, a chest nod of 0.4 of the spine's and a head nod of 1.5 degrees: the profile
-    // repeated step after step.
-    expect(after(peakPhase(frame => frame.body.chestPitch), peakPhase(frame => frame.body.spinePitch))).toBeCloseTo(0.12, 2)
-    expect(after(peakPhase(frame => frame.body.neckPitch), peakPhase(frame => frame.body.spinePitch))).toBeCloseTo(0.2, 2)
-    expect(range(frame => frame.body.chestPitch)).toBeGreaterThan(4.8 * rad)
-    expect(range(frame => frame.body.chestPitch)).toBeLessThan(5.1 * rad)
-    expect(range(frame => frame.body.neckPitch)).toBeGreaterThan(4.8 * rad)
-    expect(range(frame => frame.body.neckPitch)).toBeLessThan(5.1 * rad)
-  })
-
-  it('arm swing: the right arm swings 0.781 of the left, the mean overground asymmetry', () => {
-    const { frames } = scenario('cruise')
-    const steady = frames.filter((frame, tick) => tick * dt >= 3 && frame.mode === 'walking')
-    const range = (side: 'left' | 'right') => {
-      const flexion = steady.map(frame => frame.armSwing[side].flexion)
-      return Math.max(...flexion) - Math.min(...flexion)
-    }
-    expect(range('right') / range('left')).toBeCloseTo(1 - 0.219, 3)
-  })
-
-  it('arm pendulums: each arm follows the shoulder girdle 25.9 ms late on its own drifting lag, so the arms leave antiphase by Mirelman\'s arm PCI', () => {
-    // bands-v5 walk `chain.shoulder-upperArm.lagMs` p50 25.9 ms; Mirelman et al. 2015, ages 30 to 40: arm PCI 1.68 % over
-    // one-minute walks (about 60 strides). A 20 minute walk at the product's default.
-    const run = createRun({ x: 0, yaw: Math.PI / 2 }, 7, traits, {})
-    run.advance(1200, () => ({ goalX: 100000, arriveFacing: Math.PI / 2 }))
-    // Upward zero crossings of a forward swing, interpolated between ticks, while walking after 5 s.
-    const crossings = (read: (frame: LocomotionFrame) => number) => run.frames.flatMap((frame, tick) => {
-      const previous = run.frames[tick - 1]
-      if (!previous || tick * dt < 5 || frame.mode !== 'walking' || previous.mode !== 'walking')
-        return []
-      const [a, b] = [read(previous), read(frame)]
-      return a < 0 && b >= 0 ? [(tick - 1 + a / (a - b)) * dt] : []
-    })
-    const arm = { left: crossings(frame => frame.armSwing.left.flexion - 2 * rad), right: crossings(frame => frame.armSwing.right.flexion - 2 * rad) }
-    const clavicle = crossings(frame => frame.armSwing.left.clavProt)
-    const lags = arm.left.flatMap(time => clavicle.filter(clav => clav <= time).slice(-1).map(clav => time - clav))
-    const mean = (values: readonly number[]) => values.reduce((sum, value) => sum + value, 0) / values.length
-    // phi: where the right arm's crossing falls in the left arm's cycle, degrees; 180 is exact antiphase.
-    const phases = arm.left.slice(1).flatMap((time, index) => {
-      const from = arm.left[index] ?? time
-      return arm.right.filter(right => right >= from && right < time).slice(0, 1).map(right => 360 * (right - from) / (time - from))
-    })
-    const windows = Array.from({ length: Math.floor(phases.length / 60) }, (_, index) => phases.slice(60 * index, 60 * index + 60))
-    const pci = mean(windows.map((window) => {
-      const m = mean(window)
-      const sd = Math.sqrt(window.reduce((sum, value) => sum + (value - m) ** 2, 0) / (window.length - 1))
-      return 100 * sd / m + 100 * mean(window.map(value => Math.abs(value - 180))) / 180
-    }))
-    console.info(`locomotion arm pendulums: lag behind the girdle ${(1000 * mean(lags)).toFixed(2)} ms over ${lags.length} swings, arm PCI ${pci.toFixed(2)} % over ${windows.length} one-minute windows`)
-    expect(windows.length).toBeGreaterThan(12)
-    expect(Math.abs(mean(lags) - 0.0259)).toBeLessThan(0.002)
-    expect(pci).toBeGreaterThan(0.75 * 1.68)
-    expect(pci).toBeLessThan(1.25 * 1.68)
-  })
-
-  it('arm pendulums: a halt leaves each arm on the swing it had and lets the trunk\'s links carry it to rest', () => {
-    // Stopping the drive at once near the left arm's forward peak: the arm keeps its swing on that tick and settles, where
-    // a swing sampled from the leg phase drops to rest in one tick.
-    const run = createRun({ x: 0, yaw: Math.PI / 2 })
-    let stopAt = Number.POSITIVE_INFINITY
-    run.advance(6, (now) => {
-      const last = run.frames.at(-1)
-      if (stopAt === Number.POSITIVE_INFINITY && now > 4 && last && last.armSwing.left.flexion - 2 * rad > 0.8 * 16 * rad)
-        stopAt = now
-      return { goalX: 500, arriveFacing: Math.PI / 2, enabled: now < stopAt }
-    })
-    const { frames } = run
-    const halt = frames.findIndex((frame, tick) => tick > 120 && frame.mode === 'idle')
-    expect(halt).toBeGreaterThan(4 * 120)
-    const swing = (frame: LocomotionFrame | undefined) => (frame?.armSwing.left.flexion ?? 0) - 2 * rad
-    expect(swing(frames[halt - 1])).toBeGreaterThan(0.8 * 16 * rad)
-    expect(swing(frames[halt])).toBeGreaterThan(0.5 * swing(frames[halt - 1]))
-    expect(Math.abs(swing(frames.at(-1)))).toBeLessThan(1e-3 * rad)
-  })
-
-  it('variation streams: the strides and each arm\'s lag draw from their own seeded streams, and the first-foot draw is unchanged', () => {
+  it('variation streams: the strides draw from their own seeded stream, and the first-foot draw is unchanged', () => {
     const walks = (variability: GaitVariability | undefined, seed = 7) => {
       const run = createRun({ x: 0, yaw: Math.PI / 2 }, seed, traits, variability ? { variability } : {})
       // Six walks onward, each departing from a centred stance with no turn, so the seed's own stream picks the first foot.
       run.advance(60, now => ({ goalX: 60 * (1 + Math.floor(now / 10)), arriveFacing: Math.PI / 2 }))
       const strikes = eventsOf(run.frames, 'heelStrike')
       const firstFeet = run.frames.flatMap((frame, tick) => frame.mode === 'starting' && run.frames[tick - 1]?.mode !== 'starting' ? [eventsOf(run.frames.slice(tick), 'liftOff')[0]?.foot] : [])
-      return { strikes: strikes.map(strike => strike.tick).join(), firstFeet: firstFeet.join(), arms: run.frames.map(frame => frame.armSwing.left.flexion.toFixed(9)).join() }
+      return { strikes: strikes.map(strike => strike.tick).join(), firstFeet: firstFeet.join() }
     }
     const product = walks(undefined)
-    const periodicWalk = walks({ strideTime: 0, strideLength: 0, armLag: 0 })
-    const stridesOnly = walks({ strideTime: 0.018, strideLength: 0.039, armLag: 0 })
+    const periodicWalk = walks({ strideTime: 0, strideLength: 0 })
     expect(product.firstFeet.split(',').length).toBeGreaterThanOrEqual(6)
     expect(product.firstFeet).toBe(periodicWalk.firstFeet)
     expect(product.strikes).not.toBe(periodicWalk.strikes)
     expect(walks(undefined, 8).strikes).not.toBe(product.strikes)
-    // The arms' lag streams move no stride.
-    expect(stridesOnly.strikes).toBe(product.strikes)
-    expect(stridesOnly.arms).not.toBe(product.arms)
   })
 
   it('start and stop: the root waits 0.22 s while the weight moves, and the lean overshoots once after arrival', () => {
@@ -814,11 +601,11 @@ describe('procedural gait', () => {
     const preparation = frames.slice(1, moved)
     expect(preparation.every(frame => frame.mode === 'starting' && frame.speed === 0)).toBe(true)
     expect(Math.abs(preparation.at(-1)?.support ?? 0)).toBeGreaterThan(0.25)
-    expect(Math.min(...preparation.map(frame => frame.body.spinePitch))).toBeLessThan(0)
+    expect(Math.min(...preparation.map(frame => frame.body.lean))).toBeLessThan(0)
     expect(eventsOf(preparation, 'liftOff')).toHaveLength(0)
     // After the speed reaches 0 the trunk swings past upright once (the deceleration leans it back) and returns.
     const stopped = frames.findIndex((frame, tick) => tick > moved && frame.speed === 0)
-    const after = frames.slice(stopped).map(frame => frame.body.spinePitch)
+    const after = frames.slice(stopped).map(frame => frame.body.lean)
     const crossings = after.slice(1).filter((value, index) => Math.sign(value) !== Math.sign(after[index] ?? 0) && value !== 0)
     expect(crossings.length).toBeGreaterThanOrEqual(1)
     expect(Math.abs(after.at(-1) ?? 1)).toBeLessThan(0.05 * rad)
@@ -958,10 +745,6 @@ describe('procedural gait', () => {
       ...pelvisChannels.map(channel => [channel, (frame: LocomotionFrame) => frame.weight * frame.body[channel], 0.001 * legLength] as [string, (frame: LocomotionFrame) => number, number]),
       ...angleChannels.map(channel => [channel, (frame: LocomotionFrame) => frame.weight * frame.body[channel], 0.05 * rad] as [string, (frame: LocomotionFrame) => number, number]),
       ['support', frame => frame.support, 0],
-      ...sides.flatMap(side => [
-        [`${side} flexion`, (frame: LocomotionFrame) => frame.weight * frame.armSwing[side].flexion, 0.05 * rad],
-        [`${side} elbowFlex`, (frame: LocomotionFrame) => frame.weight * frame.armSwing[side].elbowFlex, 0.05 * rad],
-      ] as Array<[string, (frame: LocomotionFrame) => number, number]>),
     ]
     const maxStep = (frames: readonly LocomotionFrame[], read: (frame: LocomotionFrame) => number) => {
       let max = 0
@@ -991,20 +774,6 @@ describe('procedural gait', () => {
       expect(maxStep(frames, frame => frame.weight), name).toBeLessThanOrEqual(1.5 * dt / 0.3 + 1e-12)
       expect(frames.some(frame => frame.weight === 1), name).toBe(true)
       expect(frames.at(-1)?.weight, name).toBe(0)
-    }
-  })
-
-  it('arm phase: each arm is furthest back as the foot of its own side strikes, and forward as the other strikes', () => {
-    const { frames } = scenario('cruise')
-    const strikes = eventsOf(frames, 'heelStrike').filter(strike => strike.tick * dt >= 3)
-    expect(strikes.length).toBeGreaterThan(8)
-    for (const strike of strikes) {
-      const own = strike.frame.armSwing[strike.foot].flexion - 2 * rad
-      const other = strike.frame.armSwing[strike.foot === 'left' ? 'right' : 'left'].flexion - 2 * rad
-      // Walking adults' upper arm is at the back of its swing within a twentieth of a stride of its own side's strike:
-      // at the strike itself each arm is past 0.6 of its swing.
-      expect(own).toBeLessThan(-0.6 * 12 * (strike.foot === 'right' ? 1 - 0.219 : 1) * rad)
-      expect(other).toBeGreaterThan(0.6 * 16 * (strike.foot === 'left' ? 1 - 0.219 : 1) * rad)
     }
   })
 
@@ -1049,7 +818,7 @@ describe('procedural gait', () => {
       bindHips: { left: { x: 0.9, y: 11, z: -0.25 }, right: { x: -0.9, y: 11, z: -0.25 } },
       foot: { left: { ankleHeight: 1.3, ballForward: 1.8, heelBack: 0 }, right: { ankleHeight: 1.3, ballForward: 1.8, heelBack: 0 } },
     }
-    const locomotion = createLocomotion({ traits: rig, seed: 7, variability: { strideTime: 0, strideLength: 0, armLag: 0 } })
+    const locomotion = createLocomotion({ traits: rig, seed: 7, variability: { strideTime: 0, strideLength: 0 } })
     locomotion.rebase({ x: 0, yaw: Math.PI / 2 })
     let planted: Record<Foot, FootAnchor> = {
       left: { position: { x: -1, y: 1, z: -1 }, yaw: Math.PI / 2 },
@@ -1337,41 +1106,24 @@ describe('walk style', () => {
   }
   // Steady walking after the start, both sides.
   const steady = (frames: LocomotionFrame[]) => frames.slice(5 * 120)
-  const span = (values: number[]) => Math.max(...values) - Math.min(...values)
 
-  it('sizes the speed, the arm swing, the hip list and the twist by their style values', () => {
-    const neutral = steady(styled({}))
-    const shaped = steady(styled({ speed: 1.2, armSwing: 0.5, pelvisList: 2, pelvisTwist: 1.5 }))
+  it('sizes the speed by its style value', () => {
     const mean = (frames: LocomotionFrame[]) => frames.reduce((sum, frame) => sum + frame.speed, 0) / frames.length
-    expect(mean(shaped) / mean(neutral)).toBeCloseTo(1.2, 1)
-    const flexion = (frames: LocomotionFrame[]) => span(frames.map(frame => frame.armSwing.left.flexion))
-    expect(flexion(steady(styled({ armSwing: 0.5 }))) / flexion(neutral)).toBeCloseTo(0.5, 2)
-    const roll = (frames: LocomotionFrame[]) => span(frames.map(frame => frame.body.lowerBodyRoll))
-    expect(roll(shaped) / roll(neutral)).toBeGreaterThan(1.8)
-    const yaw = (frames: LocomotionFrame[]) => span(frames.map(frame => frame.body.lowerBodyYaw))
-    expect(yaw(shaped) / yaw(neutral)).toBeGreaterThan(1.4)
+    expect(mean(steady(styled({ speed: 1.2 }))) / mean(steady(styled({})))).toBeCloseTo(1.2, 1)
   })
 
-  it('carries the elbow, the head and the trunk by their offsets, and a shorter stride steps faster at the same speed', () => {
+  it('leans the trunk by the style\'s offset, and a shorter stride steps faster at the same speed', () => {
     const neutral = steady(styled({}))
-    const shaped = steady(styled({ elbowCarry: 20 * rad, head: 10 * rad, lean: 6 * rad, stride: 0.8 }))
+    const shaped = steady(styled({ lean: 6 * rad, stride: 0.8 }))
     const mean = (frames: LocomotionFrame[], read: (frame: LocomotionFrame) => number) => frames.reduce((sum, frame) => sum + read(frame), 0) / frames.length
-    expect(mean(shaped, frame => frame.armSwing.left.elbowFlex) - mean(neutral, frame => frame.armSwing.left.elbowFlex)).toBeCloseTo(20 * rad, 1)
-    expect(mean(shaped, frame => frame.body.neckPitch)).toBeCloseTo(7 * rad, 3)
-    expect(mean(shaped, frame => frame.body.spinePitch + frame.body.chestPitch) - mean(neutral, frame => frame.body.spinePitch + frame.body.chestPitch)).toBeCloseTo(6 * rad, 2)
+    expect(mean(shaped, frame => frame.body.lean) - mean(neutral, frame => frame.body.lean)).toBeCloseTo(6 * rad, 2)
     const strikes = (frames: LocomotionFrame[]) => frames.flatMap(frame => frame.events).filter(event => event.kind === 'heelStrike').length
     expect(strikes(shaped) / strikes(neutral)).toBeGreaterThan(1.1)
     expect(mean(shaped, frame => frame.speed) / mean(neutral, frame => frame.speed)).toBeCloseTo(1, 1)
   })
 
-  it('folds the chest with the shoulders rounded, loads the knee after each strike, and pushes the swing off by the style', () => {
+  it('loads the knee after each strike and pushes the swing off by the style', () => {
     const neutral = steady(styled({}))
-    const mean = (frames: LocomotionFrame[], read: (frame: LocomotionFrame) => number) => frames.reduce((sum, frame) => sum + read(frame), 0) / frames.length
-    const folded = steady(styled({ fold: 10 * rad }))
-    expect(mean(folded, frame => frame.body.chestPitch) - mean(neutral, frame => frame.body.chestPitch)).toBeCloseTo(10 * rad, 3)
-    expect(mean(folded, frame => frame.armSwing.left.clavProt) - mean(neutral, frame => frame.armSwing.left.clavProt)).toBeCloseTo(5 * rad, 3)
-    // The head keeps half the fold off its line of sight.
-    expect(mean(folded, frame => frame.body.neckPitch) - mean(neutral, frame => frame.body.neckPitch)).toBeCloseTo(-5 * rad, 2)
     // A full load bends the knee 0.02 L after each strike, as a bounce of 2 does; it peaks a quarter step after the strike,
     // where the bob has already begun to rise, so the pelvis's lowest point sinks by about half of it.
     const deepest = (frames: LocomotionFrame[]) => Math.max(...frames.map(frame => frame.body.pelvisDrop))
@@ -1404,13 +1156,6 @@ describe('walk style', () => {
     expect(springy - dragging).toBeGreaterThan(0.03)
   })
 
-  it('eases a wide, carried swing under the forearm\'s ceiling and leaves the neutral swing alone', () => {
-    const rise = (frames: LocomotionFrame[]) => Math.max(...frames.map(frame => frame.armSwing.left.flexion + frame.armSwing.left.elbowFlex))
-    // Uneased, the carry alone puts this swing's forearm past the ceiling at the front: 37 + 2 + 50 degrees.
-    expect(rise(steady(styled({ armSwing: 1.8, elbowCarry: 50 * rad })))).toBeLessThan(85 * rad)
-    expect(rise(steady(styled({})))).toBeLessThan(60 * rad)
-  })
-
   it('lets a dragging push rise out of the loaded knee slowly, and loads as deep as a brisk one', () => {
     // The pelvis drop a loaded style adds over the same style without load, by the share of the step since the strike.
     const added = (push: number) => {
@@ -1431,33 +1176,6 @@ describe('walk style', () => {
     expect(dragging.get(2)!).toBeCloseTo(brisk.get(2)!, 3)
   })
 
-  it('takes a swing wider than the walk\'s from the shoulder: the forearm rises no higher in front than the neutral walk\'s', () => {
-    const rise = (frames: LocomotionFrame[]) => Math.max(...frames.map(frame => frame.armSwing.left.flexion + frame.armSwing.left.elbowFlex))
-    const flexion = (frames: LocomotionFrame[]) => Math.max(...frames.map(frame => frame.armSwing.left.flexion))
-    const neutral = steady(styled({}))
-    const wide = steady(styled({ armSwing: 1.8 }))
-    // The shoulder still swings 1.8 times as far forward; the elbow gives back what it adds.
-    expect(flexion(wide) - 2 * rad).toBeCloseTo(1.8 * (flexion(neutral) - 2 * rad), 2)
-    expect(rise(wide)).toBeLessThan(rise(neutral) + 2 * rad)
-  })
-
-  it('rolls the arm inward as it swings forward, 7 to 20 degrees within a stride at the neutral style, sized by the swing', () => {
-    const roll = (frame: LocomotionFrame) => frame.armSwing.left.twist + frame.armSwing.left.pronation
-    const neutral = steady(styled({}))
-    // Acted walks roll the forearm 7 to 19 degrees within a stride (arm-hand plan, section 1).
-    expect(span(neutral.map(roll)) / rad).toBeGreaterThan(7)
-    expect(span(neutral.map(roll)) / rad).toBeLessThan(20)
-    // Inward (positive) at the front of the swing, outward behind it.
-    for (const frame of neutral) {
-      const swing = frame.armSwing.left.flexion - 2 * rad
-      if (Math.abs(swing) > 10 * rad)
-        expect(Math.sign(roll(frame))).toBe(Math.sign(swing))
-    }
-    // Pronation turns the hand alone and takes the larger share; the twist swings the bent forearm across the body.
-    expect(span(neutral.map(frame => frame.armSwing.left.pronation))).toBeGreaterThan(span(neutral.map(frame => frame.armSwing.left.twist)))
-    expect(span(steady(styled({ armSwing: 0.5 })).map(roll)) / span(neutral.map(roll))).toBeCloseTo(0.5, 2)
-  })
-
   it('carries the hand by the style while walking and hands it back with the gait weight at the stop', () => {
     const style = { ...NEUTRAL_GAIT_STYLE, wristCarry: 20 * rad, handCurl: 3 }
     const run = createRun(scenarioDefinitions.arrive.start)
@@ -1465,12 +1183,12 @@ describe('walk style', () => {
     const walking = run.frames.filter(frame => frame.mode === 'walking')
     expect(walking.length).toBeGreaterThan(120)
     for (const frame of walking) {
-      expect(frame.armSwing.left.wristFlex).toBeCloseTo(-20 * rad, 6)
+      expect(frame.style.wristCarry).toBeCloseTo(20 * rad, 6)
       expect(frame.handCurl).toBeCloseTo(3, 6)
     }
     // The performer adds each gait channel by the weight, so the weighted carriage is what the hand shows: the weight's
     // smoothstep spreads it over the start and the stop, no tick moving it by more than 5 % of its size.
-    const wrist = run.frames.map(frame => frame.weight * frame.armSwing.right.wristFlex)
+    const wrist = run.frames.map(frame => frame.weight * frame.style.wristCarry)
     const curl = run.frames.map(frame => frame.weight * (frame.handCurl - 1))
     const steps = (values: number[]) => Math.max(...values.slice(1).map((value, index) => Math.abs(value - (values[index] as number))))
     expect(steps(wrist)).toBeLessThan(0.05 * 20 * rad)
@@ -1484,10 +1202,9 @@ describe('walk style', () => {
     const run = createRun(cruise.start)
     run.advance(8, now => ({ ...cruise.drive(), style: now < 5 ? NEUTRAL_GAIT_STYLE : { ...NEUTRAL_GAIT_STYLE, head: 15 * rad, armSwing: 1.6, elbowCarry: 30 * rad } }))
     const steps = (read: (frame: LocomotionFrame) => number) => run.frames.slice(1).map((frame, index) => Math.abs(read(frame) - read(run.frames[index] as LocomotionFrame)))
-    // Re-pinned from 0.3 degrees a tick when the head came to nod with the step: the nod adds up to 0.11 a tick.
-    expect(Math.max(...steps(frame => frame.body.neckPitch))).toBeLessThan(0.4 * rad)
-    // The neck reaches the style's head carriage, give or take the head's nod of 2.5 degrees a step.
-    expect(Math.abs((run.frames.at(-1)?.body.neckPitch ?? 0) - 15 * rad)).toBeLessThanOrEqual(2.5 * rad + 1e-9)
+    expect(Math.max(...steps(frame => frame.style.head))).toBeLessThan(0.3 * rad)
+    expect(Math.max(...steps(frame => frame.style.armSwing))).toBeLessThan(0.02)
+    expect(run.frames.at(-1)?.style.head).toBeCloseTo(15 * rad, 2)
   })
 
   it('keeps easing through the hand-off from a departure turn to the first step', () => {
@@ -1496,7 +1213,7 @@ describe('walk style', () => {
     const run = createRun(start)
     run.advance(4, now => ({ goalX: 500, arriveFacing: Math.PI / 2, style: now < 0.1 ? NEUTRAL_GAIT_STYLE : { ...NEUTRAL_GAIT_STYLE, head: 15 * rad } }))
     expect(run.frames.some(frame => frame.mode === 'turning')).toBe(true)
-    const steps = run.frames.slice(1).map((frame, index) => Math.abs(frame.body.neckPitch * frame.weight - (run.frames[index] as LocomotionFrame).body.neckPitch * (run.frames[index] as LocomotionFrame).weight))
+    const steps = run.frames.slice(1).map((frame, index) => Math.abs(frame.style.head * frame.weight - (run.frames[index] as LocomotionFrame).style.head * (run.frames[index] as LocomotionFrame).weight))
     expect(Math.max(...steps)).toBeLessThan(0.3 * rad)
   })
 

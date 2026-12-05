@@ -1,3 +1,4 @@
+import type { CapturedLibrary } from '@proj-airi/motion-driver-humanoid/captured'
 import type { TurnStep } from '@proj-airi/motion-driver-humanoid/look-at'
 import type { BodyActFeedback, BodyActId, BodyCapabilities, BodyCollider, BodyCueKind, BodyEmotion, BodyFootStep, BodyGestureForm, BodyGestureHand, BodyPerformanceFrame, BodyPerformanceInput, BodyReactionKind, BodyRest, BodyRigTraits, BodySide, PerformanceLayer } from '@proj-airi/motion-driver-humanoid/performance'
 import type { HumanoidFingerBoneName } from '@proj-airi/motion-driver-humanoid/types'
@@ -255,11 +256,11 @@ export class MMDBodyPerformer {
 
   private readonly onEvent: (event: MMDBodyEvent) => void
 
-  constructor(private readonly pose: MMDBodyPose, readonly traits: BodyRigTraits, options: { seed: number, layers?: readonly PerformanceLayer[], onEvent: (event: MMDBodyEvent) => void }) {
+  constructor(private readonly pose: MMDBodyPose, readonly traits: BodyRigTraits, options: { seed: number, layers?: readonly PerformanceLayer[], captured?: CapturedLibrary, onEvent: (event: MMDBodyEvent) => void }) {
     this.onEvent = options.onEvent
     const layers = (options.layers ?? []).map(layer => this.switchable(layer))
     this.layerIds = layers.map(layer => layer.id)
-    this.core = createBodyPerformer({ traits, seed: options.seed, layers })
+    this.core = createBodyPerformer({ traits, seed: options.seed, layers, captured: options.captured })
     const rest = this.core.restChannels()
     this.rest = rest
     this.previous.set(rest)
@@ -714,7 +715,7 @@ export class MMDBodyPerformer {
       tick: this.ticks,
       layers: Object.fromEntries(this.layerIds.map(id => [id, this.disabledLayers.has(id) ? 0 : 1])),
       support: frame?.support ?? 0,
-      shift: { target: frame?.diagnostics.shiftTarget ?? 0, dwellS: frame?.diagnostics.dwell ?? 0 },
+      shift: { target: frame?.diagnostics.shiftTarget ?? 0 },
       breath: { speechLift: frame?.diagnostics.speechLift ?? 0, inhales: frame?.diagnostics.inhales ?? 0 },
       gaze: {
         shiftDeg: this.lastShiftDeg,

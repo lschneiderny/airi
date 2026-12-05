@@ -26,15 +26,15 @@ export interface GaitStyle {
   readonly lift: number
   /** Heel-strike and toe-off pitch as a share of the gait's: a stiff or shuffling walk rolls less. */
   readonly roll: number
-  /** Pelvis yaw at a full stride as a share of the gait's. */
+  /** Pelvis yaw through a stride as a share of the captured stride's (`BodyCapturedBase`). */
   readonly pelvisTwist: number
-  /** Pelvis list (hip drop) as a share of the gait's. */
+  /** Pelvis list (hip drop) as a share of the gait's drop and of the captured stride's roll. */
   readonly pelvisList: number
   /** Step width as a share of the gait's. */
   readonly width: number
-  /** The torso's counter-rotation against the pelvis as a share of the gait's. */
+  /** The torso's counter-rotation against the pelvis as a share of the captured stride's. */
   readonly torsoTwist: number
-  /** Arm swing, shoulder and elbow, as a share of the gait's. */
+  /** Arm swing, shoulder and elbow, as a share of the captured stride's. */
   readonly armSwing: number
   /** Elbow bend carried through the whole swing, radians. */
   readonly elbowCarry: number

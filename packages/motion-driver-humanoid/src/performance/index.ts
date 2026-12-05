@@ -1,4 +1,6 @@
+import type { CapturedLibrary } from '../captured/library'
 import type { Vec3 } from '../types'
+import type { CapturedLife } from './captured-base'
 import type { BodyCapabilities, BodyCollider, BodyPerformanceFrame, BodyPerformanceInput, BodyRigTraits } from './contracts'
 import type { PerformanceContext, PerformanceLayer } from './stack'
 
@@ -6,11 +8,11 @@ import { createLagChain } from '../dynamics'
 import { createTurnPlanner } from '../look-at'
 import { BodyArms } from './arms'
 import { BodyBreath } from './breath'
-import { ARM_START, BODY_CHANNELS, BODY_TICK, channelIndex, DEG, limitChannel, NECK_HEAD_SPLIT, SIDES } from './channels'
+import { BodyCapturedBase } from './captured-base'
+import { ARM_START, BODY_CHANNELS, BODY_TICK, DEG, limitChannel, NECK_HEAD_SPLIT, SIDES } from './channels'
 import { BodyCollision, easeBackSwing } from './collision'
 import { BodyRigError } from './contracts'
 import { BodyGaze } from './gaze'
-import { followerInverse } from './gesture-arms'
 import { BodyPosture } from './posture'
 import { bodyReach } from './reach'
 import { BodySkeleton } from './skeleton'
@@ -21,7 +23,7 @@ export { ACT_SCRIPTS } from './act-scripts'
 export type { ArmAngles, ArmKey, ArmKeyRig } from './arm-key'
 export { solveArmKey } from './arm-key'
 export type { ArmRestPose } from './arms'
-export { ARM_NOISE_DEGREES, DEFAULT_ARM_REST_POSE } from './arms'
+export { DEFAULT_ARM_REST_POSE } from './arms'
 export type { BodyChannel, BodySide } from './channels'
 export { BODY_CHANNELS, BODY_TICK, channelGroup, channelIndex, JOINT_LIMITS, limitChannel } from './channels'
 export { BodyColliders, BodyCollision, colliderDistance, fitBody, proxyColliders } from './collision'
@@ -51,6 +53,11 @@ export interface BodyPerformerOptions {
   readonly seed: number
   /** Performer owns these instances and calls reset on construction and reset. */
   readonly layers?: readonly PerformanceLayer[]
+  /**
+   * The captured motion the body's base plays (`BodyCapturedBase`). Without it the base is the rest pose, which a test
+   * of one layer starts from; a host passes `defaultCapturedLibrary()`.
+   */
+  readonly captured?: CapturedLibrary
 }
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
@@ -82,49 +89,15 @@ const SQUARE_UP_SUPPORT = 0.7
 const VIEWER_GOAL = 8 * DEG
 /** A held gaze's eye residue. */
 const HELD_MICRO = Object.freeze({ yaw: 0, pitch: 0 })
-const GAIT_SHAPED_CHANNELS: ReadonlySet<number> = new Set(SIDES.flatMap(side => [channelIndex(`${side}Abduct`), channelIndex(`${side}Flex`)]))
-
-/**
- * The arm channels the gait swings, each with its index in its side's arm block. The gait already times each joint (the
- * upper arm behind the shoulder girdle, the elbow behind the upper arm), and a relaxed follower driven at the stride
- * rate, which is near its own resonance, lags a further third to half of a stride. That lag put each arm forward with
- * the leg of its own side (measured on the walk scenario, 2026-11-23: upper arm and same-side ankle peaked together).
- * So the swing reaches the followers through their inverse, as a gesture's planned motion does: the followed arm keeps
- * the gait's timing, and the wrist and fingers still trail it.
- */
-/** The arm block index of the abduction channel: the gait's value there is a floor on the arm's hang, not an offset. */
-const ABDUCT_JOINT = 3
-/**
- * How far a walking arm opens beyond its rest hang at least, radians. The rest hang clears the rig's bodies while she
- * stands; a walk sways and lists the hips into the arm and keeps a soft skin around every body, and without this room
- * the arm rode the skin on rigs with a tail, wings or a flared skirt (18 velocity steps a minute on one, 2026-11-23).
- * A clearance probed per rig against the skin asked for up to 10 degrees and held the arms wider still. Once the body
- * proxies were fitted to the rest hang, 6 degrees held walking arms 18 to 25 degrees out on ten rigs against 12 to 15 in
- * walking adults; at 1.5 the same ten rigs walk 40 s with no collision, hold or pop (2026-11-24).
- */
-const GAIT_ARM_CLEARANCE = 1.5 * DEG
-/** The arm block index of the flexion channel, and the gait's constant in it: the back swing is what falls below it. */
-const FLEX_JOINT = 2
-const GAIT_FLEX_REST = 2 * DEG
-const GAIT_ARM_CHANNELS: readonly (readonly [channel: number, joint: number, side: (typeof SIDES)[number]])[] = SIDES.flatMap(side =>
-  (['ClavProt', 'Flex', 'Abduct', 'Twist', 'Elbow', 'Pron'] as const).map((joint) => {
-    const channel = channelIndex(`${side}${joint}`)
-    return [channel, channel - ARM_START[side], side] as const
-  }),
-)
-/**
- * The arm block indices of the swung joints whose gait swing also skips its cascade link (`BodyArms.cascade`): the
- * elbow. The gait times the elbow behind the upper arm (`elbowLag` in the locomotion module) and the upper arm has no
- * link, so the elbow's link put the forearm a further 45 ms behind (Ellen walk, 2026-12-04). The other swung joints keep
- * their links, with which their timing was tuned; skipping theirs too moved the forearm's lag by 1 ms.
- */
-const GAIT_UNLINKED_JOINTS: ReadonlySet<number> = new Set([5])
+/** The channels the gait takes from the stand: the pelvis's offset and each foot's pitch and toe bend. */
+const GAIT_OWNED: ReadonlySet<number> = new Set([0, 1, 2, 47, 48, 75, 76])
 
 /** Pure state owner. Each step advances exactly one tick; the host owns accumulation/interpolation. */
 class BodyPerformer {
   private state
   private context: Mutable<PerformanceContext> | null = null
   private mapped: Mutable<BodyPerformanceInput> | null = null
+  private readonly life: CapturedLife = { rate: 1, amplitude: 1, shift: 1 }
   private readonly plannedPosture: Mutable<BodyPerformanceInput['posture']> = { amplitude: 0, shiftRate: 0, support: null }
   private readonly turnInput = { targetYaw: 0, facingYaw: 0, allowTurn: false, home: false }
   /** The saccade count a held gaze keeps (`PerformancePlan.holdGaze`); null while the gaze is free to move. */
@@ -208,7 +181,6 @@ class BodyPerformer {
       capabilities,
       diagnostics: {
         shiftTarget: 0,
-        dwell: 0,
         speechLift: 0,
         inhales: 0,
         gazeShifts: 0,
@@ -232,7 +204,7 @@ class BodyPerformer {
       reach,
       collision,
       frame,
-      posture: new BodyPosture(traits, seed),
+      posture: new BodyPosture(traits),
       breath: new BodyBreath(),
       gaze: new BodyGaze(seed),
       stack,
@@ -240,10 +212,7 @@ class BodyPerformer {
       turns: createTurnPlanner(),
       targets: new Float64Array(BODY_CHANNELS.length),
       steady: [0, 1, 2].map(() => createLagChain([STEADY_LAG], BODY_TICK)),
-      /** The gait's arm swing of the last two ticks, by `GAIT_ARM_CHANNELS` index, for its rate and curvature. */
-      gaitSwing: { warm: false, last: new Float64Array(GAIT_ARM_CHANNELS.length), before: new Float64Array(GAIT_ARM_CHANNELS.length) },
-      /** Per channel, this tick's gait swing that skips its cascade link (`GAIT_UNLINKED_JOINTS`); zero elsewhere. */
-      unlinked: new Float64Array(BODY_CHANNELS.length),
+      captured: this.options.captured ? new BodyCapturedBase(this.options.captured, traits, seed) : null,
       sighs: 0,
     }
   }
@@ -306,15 +275,12 @@ class BodyPerformer {
       effective = this.mapped
     }
     targets.fill(0)
-    state.posture.gazeShifting = state.gaze.shifting
     // The frame still holds the last tick's turn.
     state.posture.turning = frame.turning
     // The cue layer plays the head cue itself (4b). The emotion modulation (4c) is the previous tick's: the stack runs
     // after the generators, so its tempo, sway, breath depth and sighs reach them one tick later.
     state.posture.suppressHeadCue = stack.plan.suppressHeadCue
     state.posture.suppressHeadEmphasis = stack.plan.suppressHeadEmphasis
-    state.posture.tempo = stack.modulation.tempo
-    state.posture.amplitude = stack.modulation.amplitude
     state.breath.depth = stack.modulation.breath
     if (stack.sighs !== state.sighs) {
       state.sighs = stack.sighs
@@ -323,59 +289,40 @@ class BodyPerformer {
     state.posture.step(effective, targets)
     state.breath.step(effective, targets)
     this.steadyHead(targets)
-    state.arms.generate(effective, targets, state.posture.shoulderSupport, state.posture.shifts)
+    state.arms.generate(effective, targets, state.posture.shoulderSupport)
     state.gaze.holdHead = stack.plan.holdHead
     state.gaze.step(effective, targets)
     const gait = input.gait
     if (gait) {
-      for (let c = 0; c < targets.length; c++) {
-        if (gait.walkForm && GAIT_SHAPED_CHANNELS.has(c))
-          continue
-        const lower = c < 6 || c === 47 || c === 48 || c === 75 || c === 76
-        targets[c] += gait.weight * (gait.channels[c] - (lower ? targets[c] : 0))
-      }
-    }
-    state.unlinked.fill(0)
-    if (gait?.walkForm) {
-      // The followers' inverse of the swing: x = y + lead y' + curvature y'', from the swing's last three ticks.
-      const swing = state.gaitSwing
-      const tension = this.context.tension
-      GAIT_ARM_CHANNELS.forEach(([c, joint, side], k) => {
-        // The arm opens by its walking clearance, or to the gait's angle where that is wider, through a soft corner of 2
-        // degrees, and eases its back swing into the room the rig has behind the hip.
-        const short = gait.channels[c] - targets[c]
-        const room = state.collision.backSwing[side]
-        const swung = gait.channels[c] - GAIT_FLEX_REST
-        const beyond = short - GAIT_ARM_CLEARANCE
-        const shaped = joint === ABDUCT_JOINT
-          ? GAIT_ARM_CLEARANCE + (beyond + Math.sqrt(beyond * beyond + (2 * DEG) ** 2)) / 2
-          : joint === FLEX_JOINT
-            ? GAIT_FLEX_REST + easeBackSwing(swung, room)
-            : gait.channels[c]
-        const y = gait.weight * shaped
-        const [lead, curvature] = followerInverse(joint, tension, 0)
-        const first = swing.warm ? swing.last[k] : y
-        const second = swing.warm ? swing.before[k] : y
-        if (joint === ABDUCT_JOINT || joint === FLEX_JOINT)
-          targets[c] += y
-        const inverse = lead * (y - first) / BODY_TICK + curvature * (y - 2 * first + second) / BODY_TICK ** 2
-        targets[c] += inverse
-        if (GAIT_UNLINKED_JOINTS.has(joint))
-          state.unlinked[c] = y + inverse
-        swing.before[k] = first
-        swing.last[k] = y
-      })
-      swing.warm = true
-    }
-    else {
-      state.gaitSwing.warm = false
+      // The gait plans the pelvis's travel and the feet's pitch over its own steps, which take the stand's place by its
+      // weight; its lean, turn roll and style offsets add to the trunk and arms.
+      for (let c = 0; c < targets.length; c++)
+        targets[c] += gait.weight * (gait.channels[c] - (GAIT_OWNED.has(c) ? targets[c] : 0))
     }
     stack.step(targets, this.context)
     if (traits.spineChain.length === 1) {
       for (let c = 6; c < 15; c++)
         targets[c] *= 0.8
     }
-    state.arms.follow(effective, targets, stack.activation, stack.fed, state.unlinked)
+    state.arms.follow(effective, targets, stack.activation, stack.fed)
+    // The captured base goes on after the followers, which would lag it, and under every layer that overrides a channel.
+    const captured = state.captured
+    // A support that a layer or a turn planned has the pelvis: the captured stand gives its own weight side up to it.
+    const own = 1 - state.posture.planned
+    if (captured) {
+      this.life.rate = stack.modulation.tempo
+      this.life.amplitude = effective.posture.amplitude * stack.modulation.amplitude
+      this.life.shift = effective.posture.shiftRate
+      captured.step(BODY_TICK, gait, this.life)
+      targets[0] += (1 - stack.activation[0]) * own * captured.offset[0]
+      for (let c = 1; c < targets.length; c++)
+        targets[c] += (1 - stack.activation[c]) * captured.offset[c]
+      // An arm's swing behind its rest eases into the room this rig has behind the hip.
+      for (const side of SIDES) {
+        const flex = ARM_START[side] + 2
+        targets[flex] += (1 - stack.activation[flex]) * (easeBackSwing(captured.offset[flex], state.collision.backSwing[side]) - captured.offset[flex])
+      }
+    }
     for (let c = 0; c < targets.length; c++)
       frame.channels[c] = limitChannel(c, targets[c])
     this.degrade(frame.channels)
@@ -384,7 +331,8 @@ class BodyPerformer {
     frame.pelvis.x = frame.channels[0] * traits.legLength
     frame.pelvis.y = frame.channels[1] * traits.legLength
     frame.pelvis.z = frame.channels[2] * traits.legLength
-    frame.support = state.posture.support + (gait ? gait.weight * (gait.support - state.posture.support) : 0)
+    const standing = Math.max(-1, Math.min(1, state.posture.support + own * (captured?.support ?? 0)))
+    frame.support = standing + (gait ? gait.weight * (gait.support - standing) : 0)
     frame.gaze.yaw = state.gaze.line.yaw + 0.3 * effective.gaze.micro.yaw
     frame.gaze.pitch = state.gaze.line.pitch + 0.3 * effective.gaze.micro.pitch
     // The viewer is the body's home (architecture 3e): for a free goal, or one held on the viewer, the feet face her,
@@ -410,7 +358,6 @@ class BodyPerformer {
     frame.act = stack.act
     this.aimEyes(input)
     frame.diagnostics.shiftTarget = state.posture.target
-    frame.diagnostics.dwell = state.posture.dwell
     frame.diagnostics.speechLift = state.breath.speechLift
     frame.diagnostics.inhales = state.breath.inhales
     frame.diagnostics.gazeShifts = state.gaze.shifts
