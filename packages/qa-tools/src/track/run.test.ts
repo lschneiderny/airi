@@ -324,6 +324,15 @@ function seedFinding(trackPath: string, baseline: FindingOpenEvent['baseline'], 
   return open
 }
 
+/** Appends a benched main tip with five clean runs per scenario, as an earlier tick would have. */
+function seedMainTip(fake: { trackPath: string, stateDir: string }, sha: string) {
+  appendTrackEvent(fake.trackPath, { v: 1, t: at(0), event: 'subject', tickId: 'earlier', subject: { kind: 'main', sha }, baseline: null, scenarios: [], outcome: 'benched' })
+  for (const scenario of ['mmd-idle', 'mmd-talk', 'live2d-idle']) {
+    for (let run = 1; run <= 5; run++)
+      appendBenchLine(join(fake.stateDir, 'bench.jsonl'), JSON.stringify(record(sha, scenario, run, at(0) + run, 16, true, false)))
+  }
+}
+
 /** `git merge-base --is-ancestor` exits 1 for "not an ancestor". */
 function notAncestor(): never {
   throw Object.assign(new Error('not an ancestor'), { code: 1 })
@@ -707,7 +716,7 @@ describe('runTick', () => {
     }
 
     expect(await runTick(fake.host, nightly())).toBe(0)
-    expect(fake.sequence()).toEqual(['subject:benched', 'finding-open', 'tick-start', 'discovery', 'subject:benched', 'finding-close', 'tick-end'])
+    expect(fake.sequence()).toEqual(['subject:benched', 'finding-open', 'tick-start', 'discovery', 'subject:benched', 'batch-commented', 'finding-close', 'tick-end'])
     expect(fake.events().at(-2)).toMatchObject({ event: 'finding-close', id: findingId(open), resolution: 'fixed', at: MAIN })
   })
 
@@ -799,7 +808,7 @@ describe('runTick', () => {
     expect(posted.body).toContain('| live2d-idle | p95FrameMsApprox | 16.00 | 20.00 | +4.00 |')
   })
 
-  it('posts a batch comment on each render-loop pull request of the newest batch, also from a tick that benched nothing new', async () => {
+  it('posts a batch comment on each render-loop pull request of a batch, records the batch as done, and skips it after', async () => {
     const PREVIOUS = 'f'.repeat(40)
     const LANDING = '9'.repeat(40)
     const merged = [{ number: 12, mergeCommit: { oid: LANDING } }, { number: 11, mergeCommit: null }]
@@ -811,11 +820,7 @@ describe('runTick', () => {
       return undefined
     }
     const first = fakeHost({ start: at(1), merged, git })
-    appendTrackEvent(first.trackPath, { v: 1, t: at(0), event: 'subject', tickId: 'earlier', subject: { kind: 'main', sha: PREVIOUS }, baseline: null, scenarios: [], outcome: 'benched' })
-    for (const scenario of ['mmd-idle', 'mmd-talk', 'live2d-idle']) {
-      for (let run = 1; run <= 5; run++)
-        appendBenchLine(join(first.stateDir, 'bench.jsonl'), JSON.stringify(record(PREVIOUS, scenario, run, at(0) + run, 16, true, false)))
-    }
+    seedMainTip(first, PREVIOUS)
 
     expect(await runTick(first.host, nightly())).toBe(0)
     const [posted] = first.commentWrites()
@@ -824,21 +829,52 @@ describe('runTick', () => {
     expect(posted.body).toContain(`batch \`${PREVIOUS.slice(0, 12)}..${MAIN.slice(0, 12)}\``)
     expect(posted.body).toContain('| live2d-idle | p95FrameMsApprox | 16.00 | 16.00 | +0.00 |')
     expect(posted.body).toContain(`--subject ${LANDING.slice(0, 12)} --baseline ${PREVIOUS.slice(0, 12)}`)
+    expect(first.events().filter(event => event.event === 'batch-commented')).toEqual([expect.objectContaining({ baselineSha: PREVIOUS, subjectSha: MAIN, prs: [12] })])
 
-    const again = fakeHost({ start: at(2), merged, git, comments: args => args.some(arg => arg.includes('airi-perf-batch')) ? `${JSON.stringify({ id: 51, url: 'https://github.com/example/airi/pull/12#issuecomment-51', body: posted.body })}\n` : '' })
+    const again = fakeHost({ start: at(2), merged, git })
     expect(await runTick(again.host, nightly())).toBe(0)
-    expect(again.sequence().slice(-3)).toEqual(['discovery', 'subject:already-benched', 'tick-end'])
+    expect(again.ghCalls.filter(args => args.includes('merged'))).toEqual([])
     expect(again.commentWrites()).toEqual([])
   })
 
-  it('logs a failed merged pull request query and still finishes the tick', async () => {
-    const PREVIOUS = 'f'.repeat(40)
-    const fake = fakeHost({ start: at(1), merged: new Error('gh: HTTP 502'), git: args => args[0] === 'rev-list' && args[1] === '--first-parent' ? `${'9'.repeat(40)}\n` : args[0] === 'log' && args[1] === '-1' ? '1795000000\n' : undefined })
-    appendTrackEvent(fake.trackPath, { v: 1, t: at(0), event: 'subject', tickId: 'earlier', subject: { kind: 'main', sha: PREVIOUS }, baseline: null, scenarios: [], outcome: 'benched' })
+  it('comments every earlier batch that is not done, oldest first, without benching it again', async () => {
+    const [OLDEST, PREVIOUS, L1, L2] = ['5', 'f', '7', '9'].map(digit => digit.repeat(40))
+    const fake = fakeHost({
+      start: at(1),
+      merged: [{ number: 13, mergeCommit: { oid: L2 } }, { number: 12, mergeCommit: { oid: L1 } }],
+      git: (args) => {
+        if (args[0] === 'rev-list' && args[1] === '--first-parent')
+          return args[3] === `${OLDEST}..${PREVIOUS}` ? `${L1}\n` : `${L2}\n`
+        if (args[0] === 'log' && args[1] === '-1')
+          return '1795000000\n'
+        return undefined
+      },
+    })
+    seedMainTip(fake, OLDEST)
+    seedMainTip(fake, PREVIOUS)
 
     expect(await runTick(fake.host, nightly())).toBe(0)
-    expect(fake.commentWrites()).toEqual([])
-    expect(fake.logged).toEqual([expect.stringContaining('gh: HTTP 502')])
+    expect(fake.benches.every(call => call.sha === MAIN)).toBe(true)
+    expect(fake.commentWrites().map(call => call.write)).toEqual(['create:12', 'create:13'])
+    expect(fake.events().filter(event => event.event === 'batch-commented').map(event => event.event === 'batch-commented' && event.prs)).toEqual([[12], [13]])
+  })
+
+  it('logs a failed merged pull request query, finishes the tick, and retries the batch on the next tick', async () => {
+    const PREVIOUS = 'f'.repeat(40)
+    const LANDING = '9'.repeat(40)
+    const git = (args: readonly string[]) => args[0] === 'rev-list' && args[1] === '--first-parent' ? `${LANDING}\n` : args[0] === 'log' && args[1] === '-1' ? '1795000000\n' : undefined
+    const failed = fakeHost({ start: at(1), merged: new Error('gh: HTTP 502'), git })
+    seedMainTip(failed, PREVIOUS)
+
+    expect(await runTick(failed.host, nightly())).toBe(0)
+    expect(failed.commentWrites()).toEqual([])
+    expect(failed.logged).toEqual([expect.stringContaining('gh: HTTP 502')])
+    expect(failed.events().some(event => event.event === 'batch-commented')).toBe(false)
+
+    const retry = fakeHost({ start: at(2), merged: [{ number: 12, mergeCommit: { oid: LANDING } }], git })
+    expect(await runTick(retry.host, nightly())).toBe(0)
+    expect(retry.commentWrites().map(call => call.write)).toEqual(['create:12'])
+    expect(retry.events().some(event => event.event === 'batch-commented')).toBe(true)
   })
 
   it('posts no perf comment from a tick that runs with AIRI_PERF_TRACK_NOTIFY=0', async () => {

@@ -125,6 +125,8 @@ export const TrackEventSchema = variant('event', [
     by: picklist(['tracker', 'manual']),
   }),
   object({ ...header, event: literal('observed-again'), id: label, tickId: label, subject: subjectRef, baselineSha: sha, difference: signed }),
+  /** Every batch comment of the batch `baselineSha..subjectSha` was written, so later ticks skip the batch. */
+  object({ ...header, event: literal('batch-commented'), tickId: label, baselineSha: sha, subjectSha: sha, prs: array(prNumber) }),
   object({ ...header, event: literal('tick-end'), tickId: label, exitCode: pipe(number(), safeInteger()), durationMs: amount }),
 ])
 
@@ -270,6 +272,7 @@ export function foldFindings(events: readonly TrackEvent[]): TrackFold {
         break
       }
       case 'subject':
+      case 'batch-commented':
         break
     }
   }

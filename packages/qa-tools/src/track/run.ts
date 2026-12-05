@@ -508,27 +508,32 @@ class Tick {
   }
 
   /**
-   * Keeps one batch comment on each render-loop pull request that landed in the newest batch of benched `main`
-   * tips, whether the batch moved or not. A `gh` failure is logged and never fails the tick.
+   * Keeps one batch comment on each render-loop pull request of every batch of benched `main` tips that is not done
+   * yet, whether the batch moved or not, and records a batch as done once all its comments were written. A `gh`
+   * failure is logged, leaves its batch for the next tick, and never fails the tick.
    */
   private async commentOnBatches(): Promise<void> {
-    const batch = benchedBatches(this.events).at(-1)
-    if (!batch)
-      return
-    const range = `${sha7(batch.baseSha)}..${sha7(batch.tipSha)}`
-    let landings: PrLanding[]
-    try {
-      landings = await batchLandings({ batch, repo: TRACK_REPO, git: args => this.git(args), gh: args => this.host.gh(args) })
-    }
-    catch (error) {
-      this.host.log(`batch ${range}: listing its pull requests failed: ${errorMessageFrom(error) ?? 'gh failed'}`)
-      return
-    }
+    const done = new Set(this.events.flatMap(event => event.event === 'batch-commented' ? [`${event.baselineSha}..${event.subjectSha}`] : []))
     const runs = (await readBenchHistory(this.benchPath)).runs
-    const findings = batchFindings(batch, this.events)
-    for (const landing of landings) {
-      const scenarios = batchComparisons(batch, landing.scenarios, runs)
-      await this.writeComment(landing.pr, BATCH_COMMENT_MARKER, renderBatchComment({ batch, landing, landings, scenarios, findings }))
+    for (const batch of benchedBatches(this.events)) {
+      if (done.has(`${batch.baseSha}..${batch.tipSha}`))
+        continue
+      let landings: PrLanding[]
+      try {
+        landings = await batchLandings({ batch, repo: TRACK_REPO, git: args => this.git(args), gh: args => this.host.gh(args) })
+      }
+      catch (error) {
+        this.host.log(`batch ${sha7(batch.baseSha)}..${sha7(batch.tipSha)}: listing its pull requests failed: ${errorMessageFrom(error) ?? 'gh failed'}`)
+        continue
+      }
+      const findings = batchFindings(batch, this.events)
+      let written = true
+      for (const landing of landings) {
+        const scenarios = batchComparisons(batch, landing.scenarios, runs)
+        written = await this.writeComment(landing.pr, BATCH_COMMENT_MARKER, renderBatchComment({ batch, landing, landings, scenarios, findings })) && written
+      }
+      if (written)
+        this.append({ v: 1, t: this.host.now(), event: 'batch-commented', tickId: this.id, baselineSha: batch.baseSha, subjectSha: batch.tipSha, prs: landings.map(landing => landing.pr) })
     }
   }
 
