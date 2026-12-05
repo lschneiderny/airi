@@ -12,9 +12,9 @@ export const TRACK_REPO = 'lschneiderny/airi'
 /** Opens the tracker's one comment per pull request, so a later tick finds it and edits it in place. */
 export const PERF_COMMENT_MARKER = '<!-- airi-perf-track -->'
 
-/** `gh` arguments that print the tracker's comments on `pr` as JSON lines. */
-export function perfCommentQuery(pr: number): string[] {
-  return ['api', '--paginate', `repos/${TRACK_REPO}/issues/${pr}/comments`, '--jq', `.[] | select(.body | startswith("${PERF_COMMENT_MARKER}")) | {id, url: .html_url, body}`]
+/** `gh` arguments that print the tracker's comments on `pr` that open with `marker` as JSON lines. */
+export function perfCommentQuery(pr: number, marker = PERF_COMMENT_MARKER): string[] {
+  return ['api', '--paginate', `repos/${TRACK_REPO}/issues/${pr}/comments`, '--jq', `.[] | select(.body | startswith("${marker}")) | {id, url: .html_url, body}`]
 }
 
 const CommentSchema = object({ id: number(), url: string(), body: string() })

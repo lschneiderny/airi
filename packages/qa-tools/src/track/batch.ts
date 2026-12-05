@@ -1,0 +1,141 @@
+import type { BenchRunRecord } from '@proj-airi/stage-shared/perf/usage'
+
+import type { BenchScenarioId } from '../bench/matrix'
+import type { BenchMarkdownScenario } from '../perf/bench-markdown'
+import type { TrackEvent } from './findings'
+
+import { TZDate } from '@date-fns/tz'
+import { format, subDays } from 'date-fns'
+import { array, nullable, number, object, parse, pipe, safeInteger, string } from 'valibot'
+
+import { compareBenchRefs } from '../perf/bench'
+import { formatBenchMarkdown } from '../perf/bench-markdown'
+import { scenariosForPaths } from './paths'
+import { eligibleRuns } from './plan'
+
+/** Opens the tracker's batch comment on a merged pull request; the open-PR comment keeps its own marker. */
+export const BATCH_COMMENT_MARKER = '<!-- airi-perf-batch -->'
+
+/** The commits between two consecutive benched `main` tips: what landed between two nightly benches. */
+export interface Batch {
+  readonly baseSha: string
+  readonly tipSha: string
+}
+
+/** A merged render-loop pull request in a batch: where it landed on `main`, and the commit before its first one. */
+export interface PrLanding {
+  readonly pr: number
+  readonly sha: string
+  readonly beforeSha: string
+  readonly scenarios: readonly BenchScenarioId[]
+}
+
+/** The batches of the benched `main` tips in the tracker log, oldest first. A deferred or broken night adds no tip. */
+export function benchedBatches(events: readonly TrackEvent[]): Batch[] {
+  const tips: string[] = []
+  for (const event of events) {
+    if (event.event === 'subject' && event.subject.kind === 'main' && (event.outcome === 'benched' || event.outcome === 'already-benched') && !tips.includes(event.subject.sha))
+      tips.push(event.subject.sha)
+  }
+  return tips.slice(1).map((tipSha, index) => ({ baseSha: tips[index], tipSha }))
+}
+
+const MergedSchema = array(object({ number: pipe(number(), safeInteger()), mergeCommit: nullable(object({ oid: string() })) }))
+const lines = (text: string) => text.split('\n').map(line => line.trim()).filter(Boolean)
+
+/**
+ * The render-loop pull requests that landed in `batch`, in landing order. The fork merges by rebase, so a pull
+ * request's merge commit is the last of its rebased commits on `main`, and its commit count says where it starts.
+ */
+export async function batchLandings(input: {
+  readonly batch: Batch
+  readonly repo: string
+  readonly git: (args: readonly string[]) => Promise<string>
+  readonly gh: (args: readonly string[]) => Promise<string>
+}): Promise<PrLanding[]> {
+  const { batch, git, gh } = input
+  const firstParent = lines(await git(['rev-list', '--first-parent', '--reverse', `${batch.baseSha}..${batch.tipSha}`]))
+  if (firstParent.length === 0)
+    return []
+  // GitHub reads the date in UTC; a day earlier than the base commit covers every pull request that landed after it.
+  const since = format(subDays(new TZDate(Number((await git(['log', '-1', '--format=%ct', batch.baseSha])).trim()) * 1000, 'UTC'), 1), 'yyyy-MM-dd')
+  const merged = parse(MergedSchema, JSON.parse(await gh(['pr', 'list', '--repo', input.repo, '--state', 'merged', '--base', 'main', '--search', `merged:>=${since}`, '--json', 'number,mergeCommit', '--limit', '200'])))
+  const landings: (PrLanding & { readonly index: number })[] = []
+  for (const pr of merged) {
+    const landingSha = pr.mergeCommit?.oid
+    const index = landingSha === undefined ? -1 : firstParent.indexOf(landingSha)
+    if (landingSha === undefined || index === -1)
+      continue
+    const commits = Number((await gh(['api', `repos/${input.repo}/pulls/${pr.number}`, '--jq', '.commits'])).trim())
+    const first = index - commits + 1
+    if (!Number.isSafeInteger(commits) || commits < 1 || first < 0)
+      throw new Error(`pr #${pr.number}: ${commits} commits do not fit in ${batch.baseSha.slice(0, 7)}..${batch.tipSha.slice(0, 7)}`)
+    const beforeSha = first === 0 ? batch.baseSha : firstParent[first - 1]
+    const scenarios = scenariosForPaths(lines(await git(['diff', '--name-only', beforeSha, landingSha])))
+    if (scenarios.length > 0)
+      landings.push({ pr: pr.number, sha: landingSha, beforeSha, scenarios, index })
+  }
+  return landings.sort((a, b) => a.index - b.index).map(({ index: _index, ...landing }) => landing)
+}
+
+/**
+ * The batch comparison in each scenario: its base tip against its tip, on the runs of the tip's environment, so an
+ * older batch still compares after the host or model changed. A scenario either side lacks runs for is refused.
+ */
+export function batchComparisons(batch: Batch, scenarios: readonly BenchScenarioId[], runs: readonly BenchRunRecord[]): BenchMarkdownScenario[] {
+  const eligible = eligibleRuns(runs, runs.filter(run => run.sha === batch.tipSha))
+  return scenarios.map((scenario) => {
+    const result = compareBenchRefs({
+      runs: eligible,
+      a: { kind: 'sha', text: batch.baseSha, prefix: batch.baseSha },
+      b: { kind: 'sha', text: batch.tipSha, prefix: batch.tipSha },
+      local: null,
+      scenario,
+      metric: null,
+    })
+    const [compared] = result.ok ? result.scenarios : []
+    return compared ?? { scenario, status: 'refused', refusals: [{ reason: 'no-runs', detail: result.ok ? 'no comparison' : result.message }] }
+  })
+}
+
+/** The findings the tracker opened or observed again on exactly this batch's base and tip. */
+export function batchFindings(batch: Batch, events: readonly TrackEvent[]): string[] {
+  const ids = events.flatMap((event) => {
+    if (event.event === 'finding-open' && event.subject.sha === batch.tipSha && event.baseline.sha === batch.baseSha)
+      return [event.id]
+    if (event.event === 'observed-again' && event.subject.sha === batch.tipSha && event.baselineSha === batch.baseSha)
+      return [event.id]
+    return []
+  })
+  return [...new Set(ids)]
+}
+
+const short = (sha: string) => sha.slice(0, 12)
+
+/**
+ * The batch comment for one merged pull request. It names no tick, so a later tick with the same numbers leaves it
+ * alone.
+ */
+export function renderBatchComment(input: {
+  readonly batch: Batch
+  readonly landing: PrLanding
+  readonly landings: readonly PrLanding[]
+  readonly scenarios: readonly BenchMarkdownScenario[]
+  readonly findings: readonly string[]
+}): string {
+  const { batch, landing } = input
+  const order = input.landings.map(row => row.pr === landing.pr ? `**#${row.pr}**` : `#${row.pr}`).join(', ')
+  const findings = input.findings.filter(id => input.scenarios.some(scenario => id.startsWith(`${scenario.scenario}:`)))
+  return [
+    BATCH_COMMENT_MARKER,
+    '### Perf: nightly batch',
+    '',
+    `This pull request landed in the batch \`${short(batch.baseSha)}..${short(batch.tipSha)}\`, the commits between two nightly benches of \`main\`. Its ${input.landings.length} render-loop pull request${input.landings.length === 1 ? '' : 's'}, in landing order: ${order}. The table compares the two benches in the scenarios this pull request touches, with \`pnpm perf compare --bench\` verdicts.`,
+    '',
+    formatBenchMarkdown(input.scenarios),
+    '',
+    findings.length > 0 ? `Findings on this batch: ${findings.map(id => `\`${id}\``).join(', ')}.` : 'No finding was opened on this batch in these scenarios.',
+    '',
+    `On the tracker machine, \`pnpm perf compare --bench ${short(batch.baseSha)} ${short(batch.tipSha)}\` repeats the comparison, \`pnpm perf:track tick --subject ${short(landing.sha)} --baseline ${short(landing.beforeSha)}\` benches this pull request alone, and \`pnpm perf status\` lists open findings and accepted costs.`,
+  ].join('\n')
+}

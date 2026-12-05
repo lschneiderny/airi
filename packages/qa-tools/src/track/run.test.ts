@@ -114,8 +114,10 @@ function fakeHost(options: {
   bench?: (call: BenchCall) => BenchBehavior
   host?: HostLoad
   prs?: readonly { number: number, headRefOid: string, baseRefName: string, updatedAt: string }[] | Error
-  /** What the perf comment query prints: one JSON line per tracker comment. */
-  comments?: () => string
+  /** What the comment query prints for its arguments: one JSON line per tracker comment. */
+  comments?: (args: readonly string[]) => string
+  /** What the merged pull request query prints, as `gh pr list --json number,mergeCommit` would. */
+  merged?: readonly { number: number, mergeCommit: { oid: string } | null }[] | Error
   dirtyStatus?: string
   revList?: Readonly<Record<string, readonly string[]>>
   pidAlive?: boolean
@@ -135,6 +137,7 @@ function fakeHost(options: {
   const benches: BenchCall[] = []
   const notifications: string[] = []
   const printed: string[] = []
+  const logged: string[] = []
   const gitCalls: string[][] = []
   const ghCalls: (readonly string[])[] = []
   const refs: Record<string, string> = { 'origin/main': MAIN, 'base-ref': BASE, 'head-ref': HEAD }
@@ -191,8 +194,15 @@ function fakeHost(options: {
     git,
     gh: async (args) => {
       ghCalls.push(args)
+      if (args[0] === 'api' && args.includes('.commits'))
+        return '1\n'
       if (args[0] === 'api')
-        return args.includes('--jq') ? options.comments?.() ?? '' : '{}'
+        return args.includes('--jq') ? options.comments?.(args) ?? '' : '{}'
+      if (args.includes('merged')) {
+        if (options.merged instanceof Error)
+          throw options.merged
+        return JSON.stringify(options.merged ?? [])
+      }
       if (options.prs instanceof Error)
         throw options.prs
       return JSON.stringify(options.prs ?? [])
@@ -244,7 +254,7 @@ function fakeHost(options: {
     now: () => clock,
     pidAlive: () => options.pidAlive ?? false,
     print: line => printed.push(line),
-    log: () => {},
+    log: line => logged.push(line),
   }
 
   const trackPath = join(stateDir, 'track.jsonl')
@@ -261,7 +271,7 @@ function fakeHost(options: {
     write: args.includes('PATCH') ? `edit:${args.find(arg => arg.startsWith('repos/'))?.split('/').at(-1)}` : `create:${args.find(arg => arg.startsWith('repos/'))?.split('/').at(-2)}`,
     body: args.find(arg => arg.startsWith('body='))?.slice('body='.length) ?? '',
   }))
-  return { host, main, wt, stateDir, trackPath, spawns, benches, notifications, printed, gitCalls, ghCalls, commentWrites, events, sequence, displayCalls, benchArgs }
+  return { host, main, wt, stateDir, trackPath, spawns, benches, notifications, printed, logged, gitCalls, ghCalls, commentWrites, events, sequence, displayCalls, benchArgs }
 }
 
 function manual(overrides: Partial<TickOptions> = {}): TickOptions {
@@ -787,6 +797,48 @@ describe('runTick', () => {
     expect(await runTick(fake.host, nightly())).toBe(0)
     const [posted] = fake.commentWrites()
     expect(posted.body).toContain('| live2d-idle | p95FrameMsApprox | 16.00 | 20.00 | +4.00 |')
+  })
+
+  it('posts a batch comment on each render-loop pull request of the newest batch, also from a tick that benched nothing new', async () => {
+    const PREVIOUS = 'f'.repeat(40)
+    const LANDING = '9'.repeat(40)
+    const merged = [{ number: 12, mergeCommit: { oid: LANDING } }, { number: 11, mergeCommit: null }]
+    const git = (args: readonly string[]) => {
+      if (args[0] === 'rev-list' && args[1] === '--first-parent')
+        return `${LANDING}\n`
+      if (args[0] === 'log' && args[1] === '-1')
+        return '1795000000\n'
+      return undefined
+    }
+    const first = fakeHost({ start: at(1), merged, git })
+    appendTrackEvent(first.trackPath, { v: 1, t: at(0), event: 'subject', tickId: 'earlier', subject: { kind: 'main', sha: PREVIOUS }, baseline: null, scenarios: [], outcome: 'benched' })
+    for (const scenario of ['mmd-idle', 'mmd-talk', 'live2d-idle']) {
+      for (let run = 1; run <= 5; run++)
+        appendBenchLine(join(first.stateDir, 'bench.jsonl'), JSON.stringify(record(PREVIOUS, scenario, run, at(0) + run, 16, true, false)))
+    }
+
+    expect(await runTick(first.host, nightly())).toBe(0)
+    const [posted] = first.commentWrites()
+    expect(first.commentWrites().map(call => call.write)).toEqual(['create:12'])
+    expect(posted.body).toMatch(/^<!-- airi-perf-batch -->\n/)
+    expect(posted.body).toContain(`batch \`${PREVIOUS.slice(0, 12)}..${MAIN.slice(0, 12)}\``)
+    expect(posted.body).toContain('| live2d-idle | p95FrameMsApprox | 16.00 | 16.00 | +0.00 |')
+    expect(posted.body).toContain(`--subject ${LANDING.slice(0, 12)} --baseline ${PREVIOUS.slice(0, 12)}`)
+
+    const again = fakeHost({ start: at(2), merged, git, comments: args => args.some(arg => arg.includes('airi-perf-batch')) ? `${JSON.stringify({ id: 51, url: 'https://github.com/example/airi/pull/12#issuecomment-51', body: posted.body })}\n` : '' })
+    expect(await runTick(again.host, nightly())).toBe(0)
+    expect(again.sequence().slice(-3)).toEqual(['discovery', 'subject:already-benched', 'tick-end'])
+    expect(again.commentWrites()).toEqual([])
+  })
+
+  it('logs a failed merged pull request query and still finishes the tick', async () => {
+    const PREVIOUS = 'f'.repeat(40)
+    const fake = fakeHost({ start: at(1), merged: new Error('gh: HTTP 502'), git: args => args[0] === 'rev-list' && args[1] === '--first-parent' ? `${'9'.repeat(40)}\n` : args[0] === 'log' && args[1] === '-1' ? '1795000000\n' : undefined })
+    appendTrackEvent(fake.trackPath, { v: 1, t: at(0), event: 'subject', tickId: 'earlier', subject: { kind: 'main', sha: PREVIOUS }, baseline: null, scenarios: [], outcome: 'benched' })
+
+    expect(await runTick(fake.host, nightly())).toBe(0)
+    expect(fake.commentWrites()).toEqual([])
+    expect(fake.logged).toEqual([expect.stringContaining('gh: HTTP 502')])
   })
 
   it('posts no perf comment from a tick that runs with AIRI_PERF_TRACK_NOTIFY=0', async () => {

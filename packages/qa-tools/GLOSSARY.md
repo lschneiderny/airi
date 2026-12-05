@@ -61,6 +61,9 @@ Cost that a benchmark measures over a range of commits and that the cost checks 
 **Baseline**:
 The commit a measurement is compared against: the merge base for a cost check, and the previous benchmarked `main` tip for a benchmark.
 
+**Batch**:
+The commits that landed on `main` between two consecutive benchmarked `main` tips. The benchmark compares the two tips and comments the result on each render-loop pull request in the batch, so a merged pull request's nightly record is its batch's.
+
 **Off**:
 A cost check's verdict that a change's cost crosses the threshold for an obvious problem. A pull request whose cost check is off carries an accepted cost.
 _Avoid_: fail, regression (only a benchmark confirms a regression)
