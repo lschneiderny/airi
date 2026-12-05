@@ -62,6 +62,8 @@ export interface GaitFootSteps {
 export interface GaitSteps {
   readonly walking: readonly boolean[]
   readonly walkingSpans: readonly Span[]
+  /** The direction of travel at each frame, radians of yaw: the path the reaches run along. */
+  readonly path: readonly number[]
   /** Null for a foot whose bone the rig lacks. */
   readonly feet: Readonly<Record<'left' | 'right', GaitFootSteps | null>>
 }
@@ -115,7 +117,7 @@ export function gaitSteps(p: PreparedTrace, positions: Readonly<Partial<Record<M
       planted: { heel: heelPeaks.filter(i => !moved(i)), toe: toePeaks.filter(i => !moved(i)) },
     }
   }
-  return { walking, walkingSpans, feet: { left: foot('left'), right: foot('right') } }
+  return { walking, walkingSpans, path, feet: { left: foot('left'), right: foot('right') } }
 }
 
 /** S5 specified P95/P5 use linear interpolation of sorted samples, no fitted percentile choice. */

@@ -12,8 +12,12 @@ import { formatWalkForm, walkFormReport } from './walk-form'
 
 const BONES: readonly MotionTraceBone[] = [...TEST_BONES, 'leftUpperLeg', 'leftLowerLeg', 'leftFoot', 'rightUpperLeg', 'rightLowerLeg', 'rightFoot']
 const LIMBS = /UpperArm|LowerArm|Hand|UpperLeg|LowerLeg|Foot/
+/** The head joint's height above the spine joint in the test rig: each trunk bone's rest offset is 0.1 L. */
+const HEAD_ABOVE_SPINE = 0.4
 const DEG = Math.PI / 180
 const STRIDE_HZ = 0.9
+const TRUNK: readonly MotionTraceBone[] = ['spine', 'chest', 'upperChest', 'neck']
+const TRUNK_PITCH_DEG = 1.5
 /** Seven 90 degree turns in place, then the 180 degree turn-around: [start, degrees, seconds]. */
 const TURNS: readonly (readonly [number, number, number])[] = [[31, 90, 1], [34, -90, 1], [37, 90, 1], [40, -90, 1], [43, 90, 1], [46, -90, 1], [49, 90, 1], [52, 180, 2]]
 
@@ -44,11 +48,18 @@ interface Walk {
   /** The root's speed while she turns, L/s; 0 turns on the spot. */
   readonly turnSpeed?: number
   readonly hipPivotOffset?: number
+  /** The head's pitch in the world, degrees, at time `t` and stride phase `phase`; by default 0.6 degrees each step, as people's. */
+  readonly headPitchDeg?: (t: number, phase: number) => number
+  /** The trunk above the hips turns this many degrees each way with each stride, and the head turns against `counterTurn` of it. */
+  readonly trunkYaw?: { readonly degrees: number, readonly counterTurn: number }
+  /** The pelvis's height, and how far it rises with each step, in leg lengths; by default 0 and 0.02. */
+  readonly pelvis?: { readonly height: number, readonly rise: number }
 }
 
 /**
  * Walking forward at 1 L/s with legs and arms swinging at 0.9 strides per second, then turns while she drifts on at
- * 0.15 L/s (`turnSpeed`). Limb rest offsets point down, so a segment's sagittal angle is its swing angle.
+ * 0.15 L/s (`turnSpeed`). Limb rest offsets point down, so a segment's sagittal angle is its swing angle. With each step
+ * the pelvis rises 0.02 L and the trunk pitches 1.5 degrees, which carries the head joint 0.0105 L fore and aft.
  */
 function walk(options: Walk = {}) {
   const roll = options.roll ?? { left: [14, -32], right: [14, -32] }
@@ -83,13 +94,18 @@ function walk(options: Walk = {}) {
     const turn = turns.findIndex(([start]) => t >= start - 0.5 && t < start + 1.5)
     return turn < 0 ? 0 : (options.headLead ?? turns.map(() => 0.15))[turn]
   }
+  const step = (t: number) => t < walkSeconds ? Math.sin(2 * phase(t)) : 0
+  const headPitch = options.headPitchDeg ?? ((t: number) => 0.6 * step(t))
+  const trunkYaw = (t: number) => t < walkSeconds ? (options.trunkYaw?.degrees ?? 0) * DEG * Math.sin(phase(t)) : 0
   const world = (bone: MotionTraceBone, t: number): Quat => {
     const yaw = rotY(turnYaw(t))
     const side = bone.startsWith('left') ? 1 : -1
     if (bone === 'hips')
       return rotY(turnYaw(t) + twist(t))
     if (bone === 'head')
-      return rotY(turnYaw(t + leadAt(t)))
+      return multiply(rotY(turnYaw(t + leadAt(t)) + (1 - (options.trunkYaw?.counterTurn ?? 0)) * trunkYaw(t)), rotX(headPitch(t, phase(t)) * DEG))
+    if (TRUNK.includes(bone))
+      return multiply(rotY(turnYaw(t) + trunkYaw(t)), rotX(TRUNK_PITCH_DEG * DEG * step(t)))
     if (bone.endsWith('UpperLeg') || bone.endsWith('LowerLeg'))
       return multiply(yaw, rotX(-0.4 * side * swing(t) * Math.sin(phase(t)) + kneeBend(bone, t)))
     if (bone.endsWith('Foot'))
@@ -107,7 +123,7 @@ function walk(options: Walk = {}) {
     world,
     position: t => [
       (options.hipPivotOffset ?? 0) * Math.sin(turnYaw(t)),
-      0,
+      (options.pelvis?.height ?? 0) + (options.pelvis?.rise ?? 0.02) * step(t),
       Math.min(t, walkSeconds) + (options.turnSpeed ?? 0.15) * Math.max(0, t - walkSeconds) + (options.hipPivotOffset ?? 0) * (Math.cos(turnYaw(t)) - 1),
     ],
     yaw: t => turnYaw(t) + twist(t),
@@ -132,7 +148,7 @@ const SCENARIO_PASS = { 'scenario-walking-span': 'PASS', 'scenario-strides': 'PA
 describe('walk-form report', () => {
   it('passes a walk with its scenario cases that rolls on every step and trails the forearm by 60 ms, and prints each turn\'s head lead', () => {
     const report = walkFormReport(walk())
-    expect(statuses(report)).toEqual({ ...SCENARIO_PASS, 'roll-every-step': 'PASS', 'skate': 'PASS', 'wrist-lags': 'PASS', 'arm-opposition': 'PASS', 'knee-at-strike': 'PASS', 'turns-under-way': 'PASS' })
+    expect(statuses(report)).toEqual({ ...SCENARIO_PASS, 'roll-every-step': 'PASS', 'skate': 'PASS', 'wrist-lags': 'PASS', 'arm-opposition': 'PASS', 'knee-at-strike': 'PASS', 'turns-under-way': 'PASS', 'head-at-step-rate': 'PASS' })
     expect(report.verdict).toBe('PASS')
     expect(report.detail.turns.map(turn => Math.round(turn.rootDeg / 90))).toEqual([1, -1, 1, -1, 1, -1, 1, 2])
     expect(report.detail.turns.every(turn => (turn.leadMs ?? 0) > 100)).toBe(true)
@@ -238,6 +254,61 @@ describe('walk-form report', () => {
     expect(statuses(walkFormReport(walk({ skate: { ankle: 0.3, contact: 0.001 } }))).skate).toBe('PASS')
     expect(statuses(walkFormReport(walk({ skate: { ankle: 0.001, contact: 0.08 } }))).skate).toBe('FAIL')
     expect(statuses(walkFormReport(walk({ skate: { ankle: 0.3, contact: null } }))).skate).toBe('FAIL')
+  })
+
+  it('reads the head at the step rate over the steady stretch, without its first and last stride', () => {
+    const { head } = walkFormReport(walk()).detail
+    expect(head.stretches).toHaveLength(1)
+    expect(head.strides).toBe(Math.floor(30 * STRIDE_HZ) - 3)
+    expect(head.stepRate).toBeCloseTo(2 * STRIDE_HZ, 2)
+    expect(head.pitchDeg).toBeCloseTo(0.6, 2)
+    expect(head.riseShare).toBeCloseTo(1, 2)
+    expect(head.foreAft).toBeCloseTo(HEAD_ABOVE_SPINE * Math.sin(TRUNK_PITCH_DEG * DEG), 4)
+    expect(head.pitchAgainstTrunkDeg).toBeCloseTo(TRUNK_PITCH_DEG - 0.6, 2)
+    expect(head.trunkPitchDeg).toBeCloseTo(TRUNK_PITCH_DEG, 2)
+    expect(head.counterNod).toBeCloseTo((TRUNK_PITCH_DEG - 0.6) / TRUNK_PITCH_DEG, 2)
+  })
+
+  it('fails a head that nods 5 degrees with each step, and reads no nod in one that sways once a stride and sinks through the walk', () => {
+    const nodding = walkFormReport(walk({ headPitchDeg: (_, phase) => 5 * Math.sin(2 * phase) }))
+    expect(statuses(nodding)['head-at-step-rate']).toBe('FAIL')
+    expect(nodding.detail.head.pitchDeg).toBeCloseTo(5, 2)
+    expect(nodding.detail.head.counterNod).toBeCloseTo(-(5 - TRUNK_PITCH_DEG) / TRUNK_PITCH_DEG, 2)
+    const swaying = walkFormReport(walk({ headPitchDeg: (t, phase) => 5 * Math.sin(phase) + t / 3 }))
+    expect(swaying.detail.head.pitchDeg).toBeLessThan(0.05)
+    expect(statuses(swaying)['head-at-step-rate']).toBe('FAIL')
+  })
+
+  it('reads no nod in a head that sways once a stride over the shortest steady stretch, whenever in the stride it sways', () => {
+    for (const sway of [Math.sin, Math.cos]) {
+      const { head } = walkFormReport(walk({ walkSeconds: 5, headPitchDeg: (_, phase) => 5 * sway(phase) })).detail
+      expect(head.strides).toBe(2)
+      expect(head.pitchDeg).toBeLessThan(0.05)
+    }
+  })
+
+  it('reads how much of the trunk\'s yaw the head turns against, with its sign', () => {
+    const against = walkFormReport(walk({ trunkYaw: { degrees: 4, counterTurn: 0.9 } })).detail.head
+    expect(against.trunkYawDeg).toBeCloseTo(4, 1)
+    expect(against.yawDeg).toBeCloseTo(0.4, 1)
+    expect(against.yawAgainstTrunkDeg).toBeCloseTo(3.6, 1)
+    expect(against.counterTurn).toBeCloseTo(0.9, 2)
+    const along = walkFormReport(walk({ trunkYaw: { degrees: 4, counterTurn: -0.5 } })).detail.head
+    expect(along.yawAgainstTrunkDeg).toBeCloseTo(2, 1)
+    expect(along.counterTurn).toBeCloseTo(-0.5, 2)
+  })
+
+  it('reads no rise share against a pelvis that stays at one height', () => {
+    const report = walkFormReport(walk({ pelvis: { height: 1.234, rise: 0 } }))
+    expect(report.detail.head.riseShare).toBeNull()
+    expect(report.detail.head.stretches[0].riseShare).toBeNull()
+    expect(statuses(report)['head-at-step-rate']).toBe('FAIL')
+  })
+
+  it('does not judge the head in a walk too short for a steady stretch', () => {
+    const report = walkFormReport(walk({ walkSeconds: 4 }))
+    expect(statuses(report)['head-at-step-rate']).toBe('NOT-EXERCISED')
+    expect(report.detail.head.stretches).toEqual([])
   })
 
   it('refuses a run that is not walk-class', () => {

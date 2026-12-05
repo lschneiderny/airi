@@ -3,6 +3,7 @@ import type { MotionTraceBone } from '@proj-airi/motion-driver-humanoid/motion-t
 import type { Vec3 } from '../metrics'
 import type { CaseReport, CaseRequirement } from './case-report'
 import type { LoadedRun, ReportConstant } from './report'
+import type { WalkHeadKey, WalkHeadReading } from './walk-head'
 
 import { stageGateThresholds } from '@proj-airi/qa-tools/stage/gates'
 import { DEG, heading, HZ, median, norm, rotate, sub, unwrap } from '@proj-airi/qa-tools/t2-3d/metrics/math'
@@ -11,6 +12,7 @@ import { GAIT_STEPS, gaitSteps, jointPositions } from '../metrics/gait'
 import { runs } from '../metrics/segments'
 import { caseReport, formatCaseReport, judged, notExercised } from './case-report'
 import { fixed, ReportUsageError, requireSummary } from './report'
+import { readWalkHeadBands, WALK_HEAD_JUDGED, WALK_HEAD_KEYS, WALK_HEAD_MEASURES, WALK_HEAD_MIN_STRIDES, walkHead } from './walk-head'
 
 const WALK_FORM_VERSION = 6
 
@@ -38,6 +40,12 @@ const C = {
   turnsUnderWay: 0.8,
 } as const
 
+const HEAD_BANDS = readWalkHeadBands()
+const HEAD_SOURCE = `${HEAD_BANDS.styles.length} capture walks, ${HEAD_BANDS.source.datasets.map(dataset => `${dataset.id} (${dataset.licence})`).join(', ')}, each read over every walking span with its turns left in; fixtures/motion3d/walk-head-v1.json`
+const headValue = (key: WalkHeadKey, value: number | null) => `${fixed(value, WALK_HEAD_MEASURES[key].digits)} ${WALK_HEAD_MEASURES[key].unit}`
+const stretchCount = (head: WalkHeadReading) => `${head.stretches.length} steady ${head.stretches.length === 1 ? 'stretch' : 'stretches'}`
+const headBand = (key: WalkHeadKey) => `${HEAD_BANDS.bands[key].p5.toFixed(WALK_HEAD_MEASURES[key].digits)} to ${HEAD_BANDS.bands[key].p95.toFixed(WALK_HEAD_MEASURES[key].digits)}`
+
 const WALK_FORM_CONSTANTS: readonly ReportConstant[] = [
   { name: 'walking', value: GAIT_STEPS.walkingGroundSpeed, unit: 'L/s root speed', source: 'gate gait steps, gaitSteps in metrics/gait.ts' },
   { name: 'strides', value: C.minStrides, unit: 'per foot (max over feet)', source: 'gate gait stride minimum, metrics/gait.ts' },
@@ -63,6 +71,8 @@ const WALK_FORM_CONSTANTS: readonly ReportConstant[] = [
   { name: 'knee at strike', value: C.kneeAtStrikeDeg, unit: 'deg of knee flexion at heel strike, median over judged strikes, at most', source: 'walking adults 4.0 to 10.4 (P5 to P95 over the same dataset\'s walk clips, three styles); the product read 27 to 29 before 2026-11-23' },
   { name: 'turn mid speed', value: C.turnMidSpeed, unit: 'L/s locomotion root ground speed where a turn is half made, at least', source: 'tells a turn made while stepping from a turn on the spot, no more: walking adults keep 0.69 or more of their walking speed through a quarter turn (P5, same dataset, 190 walk-turn clips)' },
   { name: 'turns under way', value: C.turnsUnderWay, unit: 'share of turns at or above the turn mid speed, at least', source: 'a turn-around may start on the spot before the walk takes it over' },
+  { name: 'steady stretch', value: WALK_HEAD_MIN_STRIDES, unit: 'strides of one foot, at least, in a span of walking frames that do not turn; read without its first and last stride', source: 'spec issue 174, the walk\'s head' },
+  ...WALK_HEAD_JUDGED.map(key => ({ name: WALK_HEAD_MEASURES[key].label, value: headBand(key), unit: `${WALK_HEAD_MEASURES[key].unit}, ${WALK_HEAD_MEASURES[key].measure}`, source: `P5 to P95 of ${HEAD_SOURCE}` })),
 ]
 
 const SIDES = ['left', 'right'] as const
@@ -120,6 +130,8 @@ export interface WalkFormDetail {
   readonly armOpposition: Readonly<Record<'left' | 'right', number | null>>
   /** Knee flexion at each judged heel strike, degrees. */
   readonly kneeAtStrike: readonly number[]
+  /** How the head moves with each step over the steady stretches. */
+  readonly head: WalkHeadReading
 }
 
 /**
@@ -128,7 +140,8 @@ export interface WalkFormDetail {
  * yaw low-passed at 0.5 Hz, so the pelvis twist of each stride is not a turn), and each turn's head lead is printed, not
  * judged. Version 5 adds three lines a walk passed version 4 without: each arm swings against the leg of its own side, the
  * knee is near straight at heel strike, and a turn is made while she steps. Version 6 finds steps along the path, not
- * along her facing.
+ * along her facing. `head-at-step-rate` reads how far the head pitches, rises and travels fore and aft with each step,
+ * against walking people (`walk-head.ts`).
  */
 export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
   const { p, input } = run
@@ -144,7 +157,8 @@ export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
     return { series, q }
   }
   const legLength = input.trace.rig.legLength
-  const { walking, walkingSpans, feet } = gaitSteps(p, positions)
+  const gait = gaitSteps(p, positions)
+  const { walking, walkingSpans, feet } = gait
   const pitch = (q: readonly (readonly [number, number, number, number])[], i: number) => Math.asin(Math.max(-1, Math.min(1, rotate(q[i], [0, 0, 1])[1]))) * DEG
 
   // (a) Steps come from gaitSteps, with a planted foot's peaks set apart. A peak comes before contact, so a step is read
@@ -260,7 +274,8 @@ export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
   // (d) Turns from the travel heading (not the product's mode channel); the head lead is printed for each.
   const travel = p.yaw
   const headYaw = unwrap(need('head').q.map(forwardYaw))
-  const turning = runs(travel.map((yaw, i) => i > 0 && Math.abs(yaw - travel[i - 1]) * HZ > C.turnRate))
+  const turningFrames = travel.map((yaw, i) => i > 0 && Math.abs(yaw - travel[i - 1]) * HZ > C.turnRate)
+  const turning = runs(turningFrames)
   const last = p.times.length - 1
   const speedColumn = column('rootSpeed')
   const turns = turning.map((span) => {
@@ -313,6 +328,16 @@ export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
   const timedTurns = turns.filter(turn => turn.midSpeed !== null)
   const underWay = timedTurns.filter(turn => (turn.midSpeed ?? 0) >= C.turnMidSpeed).length
 
+  // (g) The head with each step, against walking people.
+  const head = walkHead(p, positions, gait, turningFrames)
+  const headRule = `over steady stretches, each at the step rate and inside the P5 to P95 of ${HEAD_BANDS.styles.length} capture walks: ${WALK_HEAD_JUDGED.map(key => `${WALK_HEAD_MEASURES[key].label} ${headBand(key)} ${WALK_HEAD_MEASURES[key].unit}`).join('; ')}`
+  const headSide = (key: WalkHeadKey) => {
+    const value = head[key]
+    if (value === null)
+      return 'not read'
+    return value < HEAD_BANDS.bands[key].p5 ? 'below' : value > HEAD_BANDS.bands[key].p95 ? 'above' : 'inside'
+  }
+
   const requirements: CaseRequirement[] = [
     scenario('scenario-walking-span', `one continuous walking span of at least ${C.walkingSpan} s (W1)`, `longest ${longestWalk.toFixed(2)} s`, longestWalk >= C.walkingSpan),
     scenario('scenario-strides', `at least ${C.minStrides} strides on each foot inside walking spans (W2)`, `${strideCounts.join(' and ')} strides`, fewestStrides >= C.minStrides),
@@ -336,6 +361,9 @@ export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
     timedTurns.length === 0
       ? notExercised('turns-under-way', turnRule, speedColumn < 0 ? 'no rootSpeed column in summary.json' : 'no turn with recorded root speed')
       : judged('turns-under-way', turnRule, `${underWay} of ${timedTurns.length} turns`, underWay / timedTurns.length >= C.turnsUnderWay),
+    head.strides === 0
+      ? notExercised('head-at-step-rate', headRule, `no steady stretch of ${WALK_HEAD_MIN_STRIDES} strides`)
+      : judged('head-at-step-rate', headRule, `${WALK_HEAD_JUDGED.map(key => `${WALK_HEAD_MEASURES[key].label} ${headValue(key, head[key])} (${headSide(key)})`).join('; ')}; ${head.strides} strides in ${stretchCount(head)} at ${fixed(head.stepRate, 2)} steps/s`, WALK_HEAD_JUDGED.every(key => headSide(key) === 'inside')),
   ]
   return caseReport('walk-form', WALK_FORM_VERSION, [run.dir], WALK_FORM_CONSTANTS, requirements, {
     strides,
@@ -351,6 +379,7 @@ export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
     counterCorrelation,
     armOpposition,
     kneeAtStrike,
+    head,
   })
 }
 
@@ -369,5 +398,9 @@ export function formatWalkForm(report: CaseReport<WalkFormDetail>): string {
     ...d.turns.map(turn => `  ${turn.start.toFixed(3)}-${turn.end.toFixed(3)} s\troot ${turn.rootDeg.toFixed(1)} deg\thead ${turn.headDeg.toFixed(1)} deg\tlead ${turn.leadMs === null ? 'no head turn' : `${turn.leadMs.toFixed(1)} ms`}\tmid speed ${turn.midSpeed === null ? '-' : turn.midSpeed.toFixed(2)} L/s`),
     `counter-rotation (informative, expected <= -0.3): corr(pelvis twist, chest-on-pelvis yaw) ${fixed(d.counterCorrelation)}`,
     'limit (measured by the unit M2 review): the travel heading reads a turn 7 to 9 % small (90 deg reads about 82, 180 about 174), so a 140 deg turn-around reads about 133, under the 135 deg turn-around bar; a turn slower than 0.5 rad/s of travel heading is not a turn.',
+    `the head with each step, over ${d.head.strides} strides in ${stretchCount(d.head)}; each reading is the amplitude of one sinusoid of the stride phase, fitted with a mean and a linear drift:`,
+    ...WALK_HEAD_KEYS.map(key => `  ${WALK_HEAD_MEASURES[key].label}: ${headValue(key, d.head[key])}, capture walks ${headBand(key)}${WALK_HEAD_JUDGED.includes(key) ? '' : ' (printed, not judged)'}; ${WALK_HEAD_MEASURES[key].measure}`),
+    ...d.head.stretches.map(stretch => `  ${stretch.start.toFixed(3)}-${stretch.end.toFixed(3)} s\t${stretch.strides} strides of the ${stretch.foot} foot\t${stretch.stepRate.toFixed(3)} steps/s\t${WALK_HEAD_KEYS.map(key => `${key} ${fixed(stretch[key], WALK_HEAD_MEASURES[key].digits)}`).join('\t')}`),
+    `limit: the bands are the spread of one actor's ${HEAD_BANDS.styles.length} styles (${HEAD_SOURCE}), not a target; the head joint is the top of the neck, so a nod does not move it; a head motion that does not repeat with the step is not read.`,
   ])
 }

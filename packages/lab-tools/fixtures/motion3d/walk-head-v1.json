@@ -1,0 +1,297 @@
+{
+  "kind": "walk-head-bands",
+  "version": 1,
+  "source": {
+    "gitSha": "fc89264775ced63b9bd6ae1ccb58a4b9a9f0ed47",
+    "manifestSha256": "5b9340233603c3cc7159b449fbc5b3f4fdd5dec28c0163733427ff79faf57bc0",
+    "datasets": [
+      {
+        "id": "100style-geno",
+        "licence": "CC BY 4.0 (Mason et al., 100STYLE); Geno retarget by Daniel Holden, non-commercial research use",
+        "url": "https://github.com/orangeduck/100style-retarget"
+      }
+    ]
+  },
+  "styles": [
+    {
+      "clip": "100style-geno:Neutral_FW",
+      "strides": 61,
+      "stepRate": 1.43698468786808,
+      "values": {
+        "pitchDeg": 0.699773791077976,
+        "riseShare": 0.9987043890414584,
+        "foreAft": 0.014680022910705113,
+        "pitchAgainstTrunkDeg": 1.0607706877225898,
+        "trunkPitchDeg": 1.7316893431659885,
+        "counterNod": 0.5840566119535515,
+        "yawDeg": 3.883847580264739,
+        "yawAgainstTrunkDeg": 1.2254120197903322,
+        "trunkYawDeg": 4.549865097421665,
+        "counterTurn": 0.19841353887076507
+      }
+    },
+    {
+      "clip": "100style-geno:Angry_FW",
+      "strides": 62,
+      "stepRate": 2.2885266071977854,
+      "values": {
+        "pitchDeg": 0.7267259329947945,
+        "riseShare": 0.9859842325625965,
+        "foreAft": 0.013284366642977967,
+        "pitchAgainstTrunkDeg": 1.6318130408512297,
+        "trunkPitchDeg": 1.1672002154642933,
+        "counterNod": 1.2431331094587272,
+        "yawDeg": 4.168497037840022,
+        "yawAgainstTrunkDeg": 2.5352800554527115,
+        "trunkYawDeg": 4.768987221308818,
+        "counterTurn": 0.4712109106233581
+      }
+    },
+    {
+      "clip": "100style-geno:Depressed_FW",
+      "strides": 81,
+      "stepRate": 1.3406896551724135,
+      "values": {
+        "pitchDeg": 0.665925994927598,
+        "riseShare": 0.9427736586171062,
+        "foreAft": 0.007013561781923117,
+        "pitchAgainstTrunkDeg": 1.2261923587493322,
+        "trunkPitchDeg": 1.0796412488002478,
+        "counterNod": 1.0191125364166114,
+        "yawDeg": 14.768515320673394,
+        "yawAgainstTrunkDeg": 2.243470958848055,
+        "trunkYawDeg": 11.687967822506819,
+        "counterTurn": 0.18755450566424545
+      }
+    },
+    {
+      "clip": "100style-geno:Elated_FW",
+      "strides": 56,
+      "stepRate": 1.7288397221507585,
+      "values": {
+        "pitchDeg": 0.9124748499500859,
+        "riseShare": 1.0287794030036808,
+        "foreAft": 0.020613282436696138,
+        "pitchAgainstTrunkDeg": 2.1839798229786282,
+        "trunkPitchDeg": 2.3576647585108725,
+        "counterNod": 0.8283406090099579,
+        "yawDeg": 2.5005530431032432,
+        "yawAgainstTrunkDeg": 1.4564594737035246,
+        "trunkYawDeg": 2.9833993321090424,
+        "counterTurn": 0.3967918887137107
+      }
+    },
+    {
+      "clip": "100style-geno:Old_FW",
+      "strides": 29,
+      "stepRate": 1.1295034079844213,
+      "values": {
+        "pitchDeg": 0.48838721453816325,
+        "riseShare": 0.7397857087679837,
+        "foreAft": 0.0074006473330735035,
+        "pitchAgainstTrunkDeg": 0.23919029528659264,
+        "trunkPitchDeg": 0.6233526065820476,
+        "counterNod": 0.2182213640661362,
+        "yawDeg": 6.9732795553828355,
+        "yawAgainstTrunkDeg": 0.37487166209438233,
+        "trunkYawDeg": 4.646998548222655,
+        "counterTurn": 0.07756679630192104
+      }
+    },
+    {
+      "clip": "100style-geno:Proud_FW",
+      "strides": 56,
+      "stepRate": 1.5686274509803921,
+      "values": {
+        "pitchDeg": 0.40082686230553805,
+        "riseShare": 0.9946339536773201,
+        "foreAft": 0.019419777937133932,
+        "pitchAgainstTrunkDeg": 1.6945395567826569,
+        "trunkPitchDeg": 1.8942044727094172,
+        "counterNod": 0.8855062814676774,
+        "yawDeg": 4.547258329397671,
+        "yawAgainstTrunkDeg": 1.1097872805124784,
+        "trunkYawDeg": 4.508806479915249,
+        "counterTurn": 0.17518535478773198
+      }
+    },
+    {
+      "clip": "100style-geno:Heavyset_FW",
+      "strides": 65,
+      "stepRate": 1.5684697365775186,
+      "values": {
+        "pitchDeg": 0.4414249469053772,
+        "riseShare": 1.0080916929750572,
+        "foreAft": 0.013180290696475151,
+        "pitchAgainstTrunkDeg": 1.1049190710516101,
+        "trunkPitchDeg": 1.3352398714676306,
+        "counterNod": 0.7604585172156426,
+        "yawDeg": 12.284642362668913,
+        "yawAgainstTrunkDeg": 5.373824035276312,
+        "trunkYawDeg": 17.45182143187438,
+        "counterTurn": 0.29140697031429796
+      }
+    },
+    {
+      "clip": "100style-geno:Followed_FW",
+      "strides": 64,
+      "stepRate": 2.038757632067958,
+      "values": {
+        "pitchDeg": 1.0323014507768669,
+        "riseShare": 1.0071169337220238,
+        "foreAft": 0.012348578028375991,
+        "pitchAgainstTrunkDeg": 1.231628134723495,
+        "trunkPitchDeg": 1.0840860712181166,
+        "counterNod": 1.0334635221122308,
+        "yawDeg": 6.345578532869238,
+        "yawAgainstTrunkDeg": 3.8297447853948676,
+        "trunkYawDeg": 2.8986349574013883,
+        "counterTurn": -1.1704964033061294
+      }
+    },
+    {
+      "clip": "100style-geno:Rushed_FW",
+      "strides": 53,
+      "stepRate": 2.52882703777336,
+      "values": {
+        "pitchDeg": 0.4955468577242528,
+        "riseShare": 0.9751222616326184,
+        "foreAft": 0.015103695910070816,
+        "pitchAgainstTrunkDeg": 1.5355372838756474,
+        "trunkPitchDeg": 1.3430872793144042,
+        "counterNod": 1.0473074600918117,
+        "yawDeg": 3.328851585858165,
+        "yawAgainstTrunkDeg": 4.0027445801662465,
+        "trunkYawDeg": 5.641255711218507,
+        "counterTurn": 0.6025934786857915
+      }
+    },
+    {
+      "clip": "100style-geno:Stiff_FW",
+      "strides": 93,
+      "stepRate": 1.723285978999382,
+      "values": {
+        "pitchDeg": 0.33881127488044593,
+        "riseShare": 0.9653912526379207,
+        "foreAft": 0.015664238679632753,
+        "pitchAgainstTrunkDeg": 1.767144723949499,
+        "trunkPitchDeg": 1.7048053648501988,
+        "counterNod": 1.0215194242996652,
+        "yawDeg": 3.6181146357077147,
+        "yawAgainstTrunkDeg": 1.158276541983809,
+        "trunkYawDeg": 4.274750972426777,
+        "counterTurn": 0.25381319007589576
+      }
+    },
+    {
+      "clip": "100style-geno:Strutting_FW",
+      "strides": 87,
+      "stepRate": 1.5482722823668986,
+      "values": {
+        "pitchDeg": 0.4877322887024875,
+        "riseShare": 1.2089042216009152,
+        "foreAft": 0.014239982131007071,
+        "pitchAgainstTrunkDeg": 1.1518247756905275,
+        "trunkPitchDeg": 1.3321697730300066,
+        "counterNod": 0.8038532742869035,
+        "yawDeg": 2.3282092937217005,
+        "yawAgainstTrunkDeg": 4.50675712692977,
+        "trunkYawDeg": 4.992515008610436,
+        "counterTurn": 0.8571486995867029
+      }
+    },
+    {
+      "clip": "100style-geno:ArmsBySide_FW",
+      "strides": 54,
+      "stepRate": 1.4835164835164836,
+      "values": {
+        "pitchDeg": 0.44197320441195215,
+        "riseShare": 0.9942507571622722,
+        "foreAft": 0.015378666442198277,
+        "pitchAgainstTrunkDeg": 1.0498876154366024,
+        "trunkPitchDeg": 1.4762336213793266,
+        "counterNod": 0.7107040778221867,
+        "yawDeg": 2.653158059899355,
+        "yawAgainstTrunkDeg": 0.4986914323074171,
+        "trunkYawDeg": 2.5614967142893303,
+        "counterTurn": 0.03464457867502657
+      }
+    },
+    {
+      "clip": "100style-geno:InTheDark_FW",
+      "strides": 124,
+      "stepRate": 1.749559082892416,
+      "values": {
+        "pitchDeg": 0.48213312962096644,
+        "riseShare": 1.0139872460295327,
+        "foreAft": 0.011752167761492238,
+        "pitchAgainstTrunkDeg": 1.4191045459573366,
+        "trunkPitchDeg": 1.1500899970958887,
+        "counterNod": 1.1778801160250256,
+        "yawDeg": 2.902160685246254,
+        "yawAgainstTrunkDeg": 1.1528697453601375,
+        "trunkYawDeg": 3.6243290250211846,
+        "counterTurn": 0.25459687606501297
+      }
+    },
+    {
+      "clip": "100style-geno:CrowdAvoidance_FW",
+      "strides": 67,
+      "stepRate": 1.423260754115773,
+      "values": {
+        "pitchDeg": 0.5300248626162019,
+        "riseShare": 0.9873834389468754,
+        "foreAft": 0.010030412326217136,
+        "pitchAgainstTrunkDeg": 1.0770040613098906,
+        "trunkPitchDeg": 1.2327869108919054,
+        "counterNod": 0.8389879573826053,
+        "yawDeg": 9.88659519430226,
+        "yawAgainstTrunkDeg": 2.697792407579022,
+        "trunkYawDeg": 10.727905421348138,
+        "counterTurn": 0.2281428689949272
+      }
+    }
+  ],
+  "bands": {
+    "pitchDeg": {
+      "p5": 0.3791214067067558,
+      "p95": 0.9544141602394591
+    },
+    "riseShare": {
+      "p5": 0.8717278761699133,
+      "p95": 1.0918230895127128
+    },
+    "foreAft": {
+      "p5": 0.007265167390170868,
+      "p95": 0.019837504511980703
+    },
+    "pitchAgainstTrunkDeg": {
+      "p5": 0.766143553384099,
+      "p95": 1.9130370086096942
+    },
+    "trunkPitchDeg": {
+      "p5": 0.9199402240238778,
+      "p95": 2.0564155727399265
+    },
+    "counterNod": {
+      "p5": 0.4560142751929561,
+      "p95": 1.2007186637268212
+    },
+    "yawDeg": {
+      "p5": 2.4402327308197034,
+      "p95": 13.15399789797048
+    },
+    "yawAgainstTrunkDeg": {
+      "p5": 0.45535451273285493,
+      "p95": 4.810230544851059
+    },
+    "trunkYawDeg": {
+      "p5": 2.780636572312168,
+      "p95": 13.705316585785463
+    },
+    "counterTurn": {
+      "p5": -0.38715476501837787,
+      "p95": 0.6916878060011105
+    }
+  }
+}
