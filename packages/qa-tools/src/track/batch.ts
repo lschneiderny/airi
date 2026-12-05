@@ -6,7 +6,7 @@ import type { BenchMarkdownScenario } from '../perf/bench-markdown'
 import type { TrackEvent } from './findings'
 
 import { TZDate } from '@date-fns/tz'
-import { format, subDays } from 'date-fns'
+import { addDays, format } from 'date-fns'
 import { array, nullable, number, object, parse, pipe, safeInteger, string } from 'valibot'
 
 import { costReportLine, parseCostReportLines } from '../cost/report'
@@ -51,6 +51,7 @@ export function benchedBatches(events: readonly TrackEvent[]): Batch[] {
 }
 
 const MergedSchema = array(object({ number: pipe(number(), safeInteger()), mergeCommit: nullable(object({ oid: string() })), body: string() }))
+const MERGED_LIMIT = 500
 const lines = (text: string) => text.split('\n').map(line => line.trim()).filter(Boolean)
 
 /**
@@ -69,9 +70,13 @@ export async function batchLandings(input: {
   const firstParent = lines(await git(['rev-list', '--first-parent', '--reverse', `${batch.baseSha}..${batch.tipSha}`]))
   if (firstParent.length === 0)
     return { prs: [], outside: [] }
-  // GitHub reads the date in UTC; a day earlier than the base commit covers every pull request that landed after it.
-  const since = format(subDays(new TZDate(Number((await git(['log', '-1', '--format=%ct', batch.baseSha])).trim()) * 1000, 'UTC'), 1), 'yyyy-MM-dd')
-  const merged = parse(MergedSchema, JSON.parse(await gh(['pr', 'list', '--repo', input.repo, '--state', 'merged', '--base', 'main', '--search', `merged:>=${since}`, '--json', 'number,mergeCommit,body', '--limit', '200'])))
+  // GitHub reads the dates in UTC; a day around the base and tip commits covers every pull request that landed
+  // between them, and the window keeps newer merges from crowding the batch's own out of the result.
+  const day = async (sha: string, shift: number) => format(addDays(new TZDate(Number((await git(['log', '-1', '--format=%ct', sha])).trim()) * 1000, 'UTC'), shift), 'yyyy-MM-dd')
+  const merged = parse(MergedSchema, JSON.parse(await gh(['pr', 'list', '--repo', input.repo, '--state', 'merged', '--base', 'main', '--search', `merged:${await day(batch.baseSha, -1)}..${await day(batch.tipSha, 1)}`, '--json', 'number,mergeCommit,body', '--limit', String(MERGED_LIMIT)])))
+  // A full page may have left out a pull request of the batch, whose commits would then read as outside landings.
+  if (merged.length >= MERGED_LIMIT)
+    throw new Error(`more than ${MERGED_LIMIT - 1} pull requests merged around ${batch.baseSha.slice(0, 7)}..${batch.tipSha.slice(0, 7)}`)
   const landings: (PrLanding & { readonly index: number })[] = []
   const claimed = new Set<number>()
   for (const pr of merged) {
@@ -86,7 +91,8 @@ export async function batchLandings(input: {
     for (let at = first; at <= index; at++)
       claimed.add(at)
     const beforeSha = first === 0 ? batch.baseSha : firstParent[first - 1]
-    const scenarios = scenariosForPaths(lines(await git(['diff', '--name-only', beforeSha, landingSha])))
+    // Without renames, a move out of a render-loop path still shows its source path.
+    const scenarios = scenariosForPaths(lines(await git(['diff', '--name-only', '--no-renames', beforeSha, landingSha])))
     if (scenarios.length > 0)
       landings.push({ pr: pr.number, sha: landingSha, beforeSha, scenarios, cost: parseCostReportLines(pr.body).at(-1) ?? null, index })
   }
@@ -94,7 +100,7 @@ export async function batchLandings(input: {
   for (const [index, sha] of firstParent.entries()) {
     if (claimed.has(index))
       continue
-    if (touchesRenderLoop(lines(await git(['diff', '--name-only', index === 0 ? batch.baseSha : firstParent[index - 1], sha]))))
+    if (touchesRenderLoop(lines(await git(['diff', '--name-only', '--no-renames', index === 0 ? batch.baseSha : firstParent[index - 1], sha]))))
       outside.push({ sha, subject: (await git(['log', '-1', '--format=%s', sha])).trim() })
   }
   return { prs: landings.sort((a, b) => a.index - b.index).map(({ index: _index, ...landing }) => landing), outside }
@@ -169,7 +175,7 @@ export function renderBatchComment(input: {
     BATCH_COMMENT_MARKER,
     '### Perf: nightly batch',
     '',
-    `This pull request landed in the batch \`${short(batch.baseSha)}..${short(batch.tipSha)}\`, the commits between two nightly benches of \`main\`. Its ${input.landings.length} render-loop pull request${input.landings.length === 1 ? '' : 's'}, in landing order: ${order}. The table compares the two benches in the scenarios this pull request touches, with \`pnpm perf compare --bench\` verdicts.`,
+    `This pull request landed in the batch \`${short(batch.baseSha)}..${short(batch.tipSha)}\`, the commits between two nightly benches of \`main\`. Its ${input.landings.length} render-loop pull request${input.landings.length === 1 ? '' : 's'}, in landing order: ${order}. The table compares the two benches in the scenarios this pull request touches, on the runs of the tip's host and model.`,
     ...(input.outside.length > 0 ? ['', `Also landed in this batch outside a pull request, touching render-loop paths: ${input.outside.map(row => `\`${row.sha.slice(0, 7)}\` ${row.subject}`).join('; ')}.`] : []),
     '',
     formatBenchMarkdown(input.scenarios),
@@ -179,6 +185,6 @@ export function renderBatchComment(input: {
     '',
     findings.length > 0 ? `Findings on this batch: ${findings.map(id => `\`${id}\``).join(', ')}.` : 'No finding was opened on this batch in these scenarios.',
     '',
-    `On the tracker machine, \`pnpm perf compare --bench ${short(batch.baseSha)} ${short(batch.tipSha)}\` repeats the comparison, \`pnpm perf:track tick --subject ${short(landing.sha)} --baseline ${short(landing.beforeSha)}\` benches this pull request alone, and \`pnpm perf status\` lists open findings and accepted costs.`,
+    `On the tracker machine, \`pnpm perf:track tick --subject ${short(landing.sha)} --baseline ${short(landing.beforeSha)}\` benches this pull request alone, and \`pnpm perf status\` lists open findings and accepted costs.`,
   ].join('\n')
 }
