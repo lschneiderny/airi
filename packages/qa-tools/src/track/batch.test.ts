@@ -37,7 +37,7 @@ describe('batchLandings', () => {
     if (args[0] === 'log')
       return args[2] === '--format=%s' ? `subject of ${args[3].slice(0, 1)}\n` : '1795000000\n'
     if (args[0] === 'diff')
-      return paths[`${args[2]} ${args[3]}`] ?? ''
+      return args.includes('--no-renames') ? paths[`${args.at(-2)} ${args.at(-1)}`] ?? '' : 'packages/stage-ui-mmd/src/renamed-target.ts\n'
     throw new Error(`unexpected git ${args.join(' ')}`)
   }
   const merged = [
@@ -59,6 +59,12 @@ describe('batchLandings', () => {
       ],
       outside: [{ sha: DIRECT, subject: 'subject of 3' }],
     })
+  })
+
+  it('refuses a full page of merged pull requests, which may have left out one of the batch', async () => {
+    const full = async (args: readonly string[]) => args[0] === 'api' ? '1\n' : JSON.stringify(Array.from({ length: 500 }, (_, index) => ({ number: index + 100, mergeCommit: null, body: '' })))
+
+    await expect(batchLandings({ batch: { baseSha: A, tipSha: SYNC }, repo: 'example/airi', git, gh: full })).rejects.toThrow('more than 499 pull requests')
   })
 
   it('refuses a commit count that reaches past the batch base', async () => {
