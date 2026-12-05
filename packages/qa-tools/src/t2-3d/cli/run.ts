@@ -8,6 +8,7 @@ import { errorMessageFrom } from '@moeru/std'
 
 import { createRun, readGitStateFromRepo } from '../../evidence/run'
 import { analyseClearanceModel, MMDClearanceRecorder } from '../clearance/mmd'
+import { POSE_RECORDING_FILES } from '../pose-recording'
 import { parseRunArguments } from '../runner/arguments'
 import { hasLocalCapturedLibrary, LOCAL_CAPTURED_LIBRARY_PATH } from '../runner/captured'
 import { Motion3dUsageError } from '../runner/recipe'
@@ -34,7 +35,7 @@ export async function runMotion3d(args: readonly string[], context: Motion3dCliC
     // The measure reads each frame through the read-only hook; the determinism replay runs without it, so a measure that
     // wrote to the run would fail that check.
     const clearance = options.clearance ? new MMDClearanceRecorder(await analyseClearanceModel(options.model), Math.round(options.warmupSeconds * 60)) : null
-    const result = await runMotion3dScenario({ ...input, onFrame: clearance?.onFrame })
+    const result = await runMotion3dScenario({ ...input, onFrame: clearance?.onFrame, recordPose: true })
     const blockHash = (trace: typeof result.trace) => createHash('sha256').update(JSON.stringify([trace.rot, trace.root, trace.channels])).digest('hex')
     const hash = blockHash(result.trace)
     if (options.verifyDeterminism) {
@@ -49,6 +50,12 @@ export async function runMotion3d(args: readonly string[], context: Motion3dCliC
       result.summary.clearance = clearance.finish()
     writeFileSync(run.path('trace.json'), `${JSON.stringify(result.trace)}\n`)
     run.addArtifact('trace.json', 'motion-trace')
+    if (result.pose) {
+      writeFileSync(run.path(POSE_RECORDING_FILES.header), `${JSON.stringify(result.pose.header)}\n`)
+      run.addArtifact(POSE_RECORDING_FILES.header, 'pose-recording')
+      writeFileSync(run.path(POSE_RECORDING_FILES.data), result.pose.data)
+      run.addArtifact(POSE_RECORDING_FILES.data, 'pose-recording-data')
+    }
     writeFileSync(run.path('summary.json'), `${JSON.stringify(result.summary, null, 2)}\n`)
     run.addArtifact('summary.json', 'motion3d-run-summary')
     const { collisions } = result.summary

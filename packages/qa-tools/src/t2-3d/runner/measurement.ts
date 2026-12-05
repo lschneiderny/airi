@@ -66,6 +66,8 @@ const engineStages = new Set(['beforeUpdate', 'restore', 'commands', 'mixer.upda
 /** Captures every scored stage sample; warm-up never contributes to percentiles. */
 export class Motion3dMeasurement extends MMDFrameMetrics {
   scored = false
+  /** Called in every pipeline step once grants and IK are solved and before physics runs: the pose the physics step reads. */
+  onPosed: (() => void) | null = null
   private readonly samples = new Map<string, number[]>()
   private readonly rows: [number, string, number, number, number, number][] = []
   private readonly perFrame: Motion3dRunSummary['perFrame'] = { t_ms: [], penL: [], penR: [], clothL: [], clothR: [] }
@@ -75,6 +77,13 @@ export class Motion3dMeasurement extends MMDFrameMetrics {
   private clipSeen = false
 
   override recordStage(id: string, ms: number): void {
+    // NOTICE:
+    // The end of the `beforePhysics` timing stands in for an observer between the solvers and physics.
+    // Root cause: the pipeline has none, and one would add a branch to the app's render loop.
+    // Source: `MMDFramePipeline.step` in stage-ui-mmd.
+    // Removal condition: the pipeline runs read-only stages before physics.
+    if (id === 'beforePhysics')
+      this.onPosed?.()
     if (!this.scored)
       return
     const samples = this.samples.get(id) ?? []

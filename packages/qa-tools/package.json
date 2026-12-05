@@ -27,6 +27,7 @@
     "./t2-3d/metrics/math": "./src/t2-3d/metrics/math.ts",
     "./t2-3d/metrics/test-trace": "./src/t2-3d/metrics/test-trace.ts",
     "./t2-3d/metrics/types": "./src/t2-3d/metrics/types.ts",
+    "./t2-3d/pose-recording": "./src/t2-3d/pose-recording.ts",
     "./t2-3d/read-trace": "./src/t2-3d/read-trace.ts",
     "./t2-3d/runner/captured": "./src/t2-3d/runner/captured.ts",
     "./t2-3d/runner/cues": "./src/t2-3d/runner/cues.ts",
