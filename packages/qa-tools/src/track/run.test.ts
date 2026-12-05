@@ -116,8 +116,8 @@ function fakeHost(options: {
   prs?: readonly { number: number, headRefOid: string, baseRefName: string, updatedAt: string }[] | Error
   /** What the comment query prints for its arguments: one JSON line per tracker comment. */
   comments?: (args: readonly string[]) => string
-  /** What the merged pull request query prints, as `gh pr list --json number,mergeCommit` would. */
-  merged?: readonly { number: number, mergeCommit: { oid: string } | null }[] | Error
+  /** What the merged pull request query prints, as `gh pr list --json number,mergeCommit,body` would. */
+  merged?: readonly { number: number, mergeCommit: { oid: string } | null, body: string }[] | Error
   dirtyStatus?: string
   revList?: Readonly<Record<string, readonly string[]>>
   pidAlive?: boolean
@@ -811,7 +811,7 @@ describe('runTick', () => {
   it('posts a batch comment on each render-loop pull request of a batch, records the batch as done, and skips it after', async () => {
     const PREVIOUS = 'f'.repeat(40)
     const LANDING = '9'.repeat(40)
-    const merged = [{ number: 12, mergeCommit: { oid: LANDING } }, { number: 11, mergeCommit: null }]
+    const merged = [{ number: 12, mergeCommit: { oid: LANDING }, body: '' }, { number: 11, mergeCommit: null, body: '' }]
     const git = (args: readonly string[]) => {
       if (args[0] === 'rev-list' && args[1] === '--first-parent')
         return `${LANDING}\n`
@@ -841,7 +841,7 @@ describe('runTick', () => {
     const [OLDEST, PREVIOUS, L1, L2] = ['5', 'f', '7', '9'].map(digit => digit.repeat(40))
     const fake = fakeHost({
       start: at(1),
-      merged: [{ number: 13, mergeCommit: { oid: L2 } }, { number: 12, mergeCommit: { oid: L1 } }],
+      merged: [{ number: 13, mergeCommit: { oid: L2 }, body: '' }, { number: 12, mergeCommit: { oid: L1 }, body: '' }],
       git: (args) => {
         if (args[0] === 'rev-list' && args[1] === '--first-parent')
           return args[3] === `${OLDEST}..${PREVIOUS}` ? `${L1}\n` : `${L2}\n`
@@ -871,7 +871,7 @@ describe('runTick', () => {
     expect(failed.logged).toEqual([expect.stringContaining('gh: HTTP 502')])
     expect(failed.events().some(event => event.event === 'batch-commented')).toBe(false)
 
-    const retry = fakeHost({ start: at(2), merged: [{ number: 12, mergeCommit: { oid: LANDING } }], git })
+    const retry = fakeHost({ start: at(2), merged: [{ number: 12, mergeCommit: { oid: LANDING }, body: '' }], git })
     expect(await runTick(retry.host, nightly())).toBe(0)
     expect(retry.commentWrites().map(call => call.write)).toEqual(['create:12'])
     expect(retry.events().some(event => event.event === 'batch-commented')).toBe(true)

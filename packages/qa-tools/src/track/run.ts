@@ -23,7 +23,7 @@ import { formatHostLoad } from '../host-quiet/wait'
 import { compareBenchRefs } from '../perf/bench'
 import { ACCEPTED_COSTS_PATH, AcceptedCostsSchema, gitAcceptancePredicates, introducingCommit } from './accepted-costs'
 import { TrackUsageError } from './args'
-import { BATCH_COMMENT_MARKER, batchComparisons, batchFindings, batchLandings, benchedBatches, renderBatchComment } from './batch'
+import { BATCH_COMMENT_MARKER, batchComparisons, batchFindings, batchLandings, benchedBatches, renderBatchComment, slowerDespiteCostChecks } from './batch'
 import { appendTrackEvent, foldFindings, readTrackEvents } from './findings'
 import { touchesRenderLoop } from './paths'
 import { acceptedCloses, buildFinding, confirmCandidates, confirmSteps, eligibleRuns, fixedCloses, judgeComparison, matchOpen, planSubjects } from './plan'
@@ -527,10 +527,13 @@ class Tick {
       }
       const findings = batchFindings(batch, this.events)
       const { prs: landings, outside } = contents
+      const comparisons = batchComparisons(batch, BENCH_V1.map(row => row.id).filter(id => landings.some(landing => landing.scenarios.includes(id))), runs)
+      const slower = slowerDespiteCostChecks({ landings, outside, comparisons, findings })
+      const byScenario = new Map(comparisons.map(row => [row.scenario, row]))
       let written = true
       for (const landing of landings) {
-        const scenarios = batchComparisons(batch, landing.scenarios, runs)
-        written = await this.writeComment(landing.pr, BATCH_COMMENT_MARKER, renderBatchComment({ batch, landing, landings, outside, scenarios, findings })) && written
+        const scenarios = landing.scenarios.flatMap(id => byScenario.get(id) ?? [])
+        written = await this.writeComment(landing.pr, BATCH_COMMENT_MARKER, renderBatchComment({ batch, landing, landings, outside, scenarios, findings, slowerDespiteCostChecks: slower })) && written
       }
       if (written)
         this.append({ v: 1, t: this.host.now(), event: 'batch-commented', tickId: this.id, baselineSha: batch.baseSha, subjectSha: batch.tipSha, prs: landings.map(landing => landing.pr) })
