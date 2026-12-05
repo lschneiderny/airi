@@ -34,6 +34,11 @@ export interface Motion3dRunKnobs {
   readonly energy?: number | null
   /** The character's pep for the whole run, 0 by default; recorded in the trace source only above 0. */
   readonly pep?: number
+  /**
+   * The captured library her base plays: the built-in one by default, or this checkout's local one
+   * (`LOCAL_CAPTURED_LIBRARY_PATH`), which is recorded in the trace source as `captured: 'local'`.
+   */
+  readonly captured?: 'builtin' | 'local'
 }
 
 /** Everything that decides a headless MMD run's motion besides the model and the checkout. */
@@ -64,6 +69,7 @@ export const RUN_RECIPE_OPTIONS = {
   'mood': { type: 'string' },
   'energy': { type: 'string' },
   'pep': { type: 'string' },
+  'captured': { type: 'string' },
 } as const
 
 export type RunRecipeValues = { readonly [K in keyof typeof RUN_RECIPE_OPTIONS]?: string }
@@ -167,6 +173,9 @@ export function runRecipeFrom(values: RunRecipeValues): Motion3dRunRecipe & Requ
   const acts = (['on', 'off'] as const).find(value => value === (values.acts ?? 'on'))
   if (!acts)
     throw new Motion3dUsageError('--acts must be on or off')
+  const captured = (['builtin', 'local'] as const).find(value => value === (values.captured ?? 'builtin'))
+  if (!captured)
+    throw new Motion3dUsageError('--captured must be builtin or local')
   return {
     scenario,
     seed,
@@ -177,6 +186,7 @@ export function runRecipeFrom(values: RunRecipeValues): Motion3dRunRecipe & Requ
     mood: values.mood === undefined ? null : parseMood(values.mood),
     energy: values.energy === undefined ? null : parseUnit('energy', values.energy),
     pep: values.pep === undefined ? 0 : parseUnit('pep', values.pep),
+    captured,
   }
 }
 
@@ -230,6 +240,11 @@ const RUN_RECIPE_KNOBS: { readonly [K in keyof Motion3dRunKnobs]-?: {
     label: knobs => knobs.pep ? `pep ${knobs.pep}` : null,
     argument: knobs => knobs.pep ? `--pep=${knobs.pep}` : null,
   },
+  captured: {
+    detail: knobs => knobs.captured === 'local' ? 'local' : null,
+    label: knobs => knobs.captured === 'local' ? 'captured local' : null,
+    argument: knobs => knobs.captured === 'local' ? '--captured=local' : null,
+  },
 }
 
 /** The trace source detail keys the knobs record under, in recorded order. */
@@ -246,7 +261,7 @@ export function runRecipeDetail(knobs: Motion3dRunKnobs): Record<string, string 
   return detail
 }
 
-/** The compact label of each knob a run set, in recorded order: `acts off`, `style armSwing, head`, `mood v,a,t`, `energy e`, `pep p`. */
+/** The compact label of each knob a run set, in recorded order: `acts off`, `style armSwing, head`, `mood v,a,t`, `energy e`, `pep p`, `captured local`. */
 export function runRecipeLabels(knobs: Motion3dRunKnobs): RunRecipeLabel[] {
   return RUN_RECIPE_DETAIL_KEYS.flatMap((key) => {
     const text = RUN_RECIPE_KNOBS[key].label(knobs)
@@ -271,6 +286,7 @@ export function recordedKnobs(detail: MotionTraceSource['detail']): Required<Mot
     mood: typeof mood === 'string' ? usage('recorded mood', () => v.parse(recordedMoodSchema, JSON.parse(mood))) : null,
     energy: typeof detail.energy === 'number' ? detail.energy : null,
     pep: typeof detail.pep === 'number' ? detail.pep : 0,
+    captured: detail.captured === 'local' ? 'local' : 'builtin',
   }
 }
 

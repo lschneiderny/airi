@@ -1016,6 +1016,13 @@ detail when set, and each leaves the trace byte-identical when absent. They exis
 `--pep <0-1>` hands Natural that [pep](../../docs/ai/context/glossary.md#pep) for the whole run, where the app hands it
 the active card's; it defaults to 0, the calm Natural. A pep above 0 is recorded in the trace source detail as `pep`,
 so `frames` and `clip` re-run it; 0 records nothing, so `--pep 0` and no option give byte-identical traces.
+`--captured local` plays the local captured library (`packages/motion-driver-humanoid/src/captured/library.local.json`,
+built by [`lab:motion3d captured build`](../lab-tools/README.md#the-local-library-with-relaxed-stands) with
+`--zeroeggs`) where the default, `builtin`, plays the committed one. It is
+recorded in the trace source detail as `captured: 'local'`, so `frames` and `clip` re-run it, and it is refused when the
+checkout has no local library. A development build of the app plays the local library whenever the file exists, so a
+run without the flag on such a checkout prints that it reads the built-in one. The local library is built from capture
+data whose licence forbids sharing what is made from it: do not publish a trace or a clip of a run that played it.
 These flags, with `--scenario`, `--seed`, `--seconds` and `--warmup`, are the run recipe (`src/t2-3d/runner/recipe.ts`,
 exported as `@proj-airi/qa-tools/t2-3d/runner/recipe`). It owns how each one is parsed, recorded in the trace source
 detail, read back from a stored run, and labelled; a new knob goes there, and the runner, `lab:motion3d frames`, `clip`

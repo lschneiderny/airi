@@ -9,6 +9,7 @@ import { errorMessageFrom } from '@moeru/std'
 import { createRun, readGitStateFromRepo } from '../../evidence/run'
 import { analyseClearanceModel, MMDClearanceRecorder } from '../clearance/mmd'
 import { parseRunArguments } from '../runner/arguments'
+import { hasLocalCapturedLibrary, LOCAL_CAPTURED_LIBRARY_PATH } from '../runner/captured'
 import { Motion3dUsageError } from '../runner/recipe'
 import { runMotion3dScenario } from '../runner/run'
 
@@ -18,6 +19,9 @@ export async function runMotion3d(args: readonly string[], context: Motion3dCliC
   try {
     const options = parseRunArguments(args, context.cwd)
     context.signal.throwIfAborted()
+    // A development build of the app plays the local library, so a run that reads the built-in one says so.
+    if (options.captured !== 'local' && hasLocalCapturedLibrary())
+      console.error(`qa:motion3d run: playing the built-in captured library; the app's development build plays ${LOCAL_CAPTURED_LIBRARY_PATH} (--captured local)`)
     const git = readGitStateFromRepo(context.repoRoot)
     run = createRun({
       tool: 'motion3d',
