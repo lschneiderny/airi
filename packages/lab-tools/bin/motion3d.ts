@@ -61,6 +61,7 @@ async function dispatch(command: string | undefined, args: string[], context: Mo
   switch (command) {
     case 'gate': return (await import('../src/t2-3d/cli/gate')).gateMotion3d(args, context)
     case 'reference': return (await import('../src/t2-3d/cli/reference')).referenceMotion3d(args, context)
+    case 'captured': return (await import('../src/t2-3d/cli/captured')).capturedMotion3d(args, context)
     case 'report': {
       const [topic, ...rest] = args
       const report = topic === undefined ? undefined : reportTopics[topic]
@@ -81,7 +82,7 @@ async function dispatch(command: string | undefined, args: string[], context: Mo
     case 'realism': return (await import('../src/t2-3d/cli/realism')).realismMotion3d(args, context)
     case 'gesture-model': return (await import('../src/t2-3d/cli/gesture-model')).gestureModelMotion3d(args, context)
     default:
-      console.error('Usage: lab:motion3d <gate|reference|report <topic>|verdicts|frames|clip|vmd|review|hands|fingers|inject|matrix|realism|gesture-model> [arguments] [--json <verdict file>]\nRuns, diffs, and affected checks are qa:motion3d commands.')
+      console.error('Usage: lab:motion3d <gate|reference|captured|report <topic>|verdicts|frames|clip|vmd|review|hands|fingers|inject|matrix|realism|gesture-model> [arguments] [--json <verdict file>]\nRuns, diffs, and affected checks are qa:motion3d commands.')
       return 2
   }
 }
