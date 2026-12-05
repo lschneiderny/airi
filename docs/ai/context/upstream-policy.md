@@ -15,7 +15,7 @@ At a sync these files keep the fork's version. Review upstream's diff of each on
 | `README.md`, `.github/CONTRIBUTING.md` | |
 | `.agents/skills/README.md` | Holds the fork's notes on upstream skills |
 | Skills `enforce-rules-for-typescript`, `enforce-rules-for-vitest`, `xsai` | Fork rewrites |
-| Fork-only skills: `motion-qa`, `idea`, `triage`, `vault-sync` | No upstream counterpart |
+| Fork-only skills: `motion-qa`, `idea`, `vault-triage`, `vault-sync` | No upstream counterpart |
 | Fork-only skill references: `use-agent-browser-for-airi/references/{input-file,attached-input,detached-input,native-file-chooser,verify-upload}.md`, `use-vishot/references/{airi,electron,input-file,web}.md` | Merged copies of upstream skills the fork deleted |
 | `docs/ai/context/` policy docs that upstream does not have | This ledger, `testing.md`, `upstream-watch.md`, the roadmaps, the glossary, and the domain policy docs |
 | Root `package.json` scripts, the root `vitest.config.ts`, `scripts/dev-tools/**` | The fork's check tooling |

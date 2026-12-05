@@ -1,6 +1,6 @@
 ---
-name: triage
-description: Review the dTuber Obsidian vault inbox (`$DTUBER_VAULT`), including captures in 00 Inbox and bugs or follow-ups that /vault-sync found in the repository, propose an outcome for each note, and apply the approved outcomes. Use when the user runs /triage, or asks to sort, review, file, or clean up vault inbox captures.
+name: vault-triage
+description: Review the dTuber Obsidian vault inbox (`$DTUBER_VAULT`), including captures in 00 Inbox and bugs or follow-ups that /vault-sync found in the repository, propose an outcome for each note, and apply the approved outcomes. Use when the user runs /vault-triage, or asks to sort, review, file, or clean up vault inbox captures.
 ---
 
 # Triage the vault inbox

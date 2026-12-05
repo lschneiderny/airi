@@ -73,7 +73,7 @@ Rules for proposals:
 
 ## 5. Apply what the user approves
 
-- **New items:** write them with the matching template's sections, `status: inbox`, `source: repo`, `found_in: <short HEAD>`, `fixed_in: ""`, and today's `created`. An `area: avatar` item also gets `system` and `renderer`, using the values in the vault's `Home.md` (Areas section). Bugs go in `04 Testing/Bugs`, follow-ups in `03 Development/Follow-ups`. `/triage` reviews them next.
+- **New items:** write them with the matching template's sections, `status: inbox`, `source: repo`, `found_in: <short HEAD>`, `fixed_in: ""`, and today's `created`. An `area: avatar` item also gets `system` and `renderer`, using the values in the vault's `Home.md` (Areas section). Bugs go in `04 Testing/Bugs`, follow-ups in `03 Development/Follow-ups`. `/vault-triage` reviews them next.
 - **Status changes:** set `status` and `fixed_in`, and add one dated line under the note's fix or evidence section saying what changed.
 - **Reference notes:** inspect the source before changing a claim. Update the affected text, then set `inspected` to today, `source_revision` to the full HEAD hash, `source_state` to `working-tree` (or `clean`), and keep `evidence: source-inspection` unless something was run. Leave notes the changes did not touch at their old revision.
 - **Known Limits and Decision Log:** apply the approved rows.
