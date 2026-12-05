@@ -93,6 +93,14 @@ describe('renderBatchComment', () => {
     expect(body).toContain(`--subject ${D.slice(0, 12)} --baseline ${C.slice(0, 12)}`)
     expect(body).toContain('This pull request\'s body has no `pnpm perf:cost check` line.')
     expect(body).not.toContain('outside the headless MMD frame steps')
+    expect(body).not.toContain('were not confirmed')
+  })
+
+  it('says that regression verdicts without a finding were not confirmed', () => {
+    const scenarios = [{ scenario: 'mmd-idle', status: 'compared', comparisons: [{ metric: 'fps', medianA: 50, medianB: 40, difference: -10, practicalFloor: 1, verdict: 'regression', lowConfidence: true, stale: false }] }] as const
+    const body = renderBatchComment({ batch, landing: landings[0], landings, outside: [], scenarios, findings: [], slowerDespiteCostChecks: false })
+
+    expect(body).toContain('No finding was opened on this batch in these scenarios. A finding opens only after fresh alternated runs of both tips confirm a regression, so the regression verdicts above were not confirmed.')
   })
 
   it('quotes the pull request\'s cost check line and says when the batch got slower despite ok cost checks', () => {

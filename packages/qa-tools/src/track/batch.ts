@@ -171,6 +171,7 @@ export function renderBatchComment(input: {
   const { batch, landing } = input
   const order = input.landings.map(row => row.pr === landing.pr ? `**#${row.pr}**` : `#${row.pr}`).join(', ')
   const findings = input.findings.filter(id => input.scenarios.some(scenario => id.startsWith(`${scenario.scenario}:`)))
+  const unconfirmed = input.scenarios.some(scenario => scenario.comparisons?.some(row => row.verdict === 'regression'))
   return [
     BATCH_COMMENT_MARKER,
     '### Perf: nightly batch',
@@ -183,7 +184,7 @@ export function renderBatchComment(input: {
     landing.cost ? `This pull request's cost check: \`${costReportLine(landing.cost)}\`` : 'This pull request\'s body has no `pnpm perf:cost check` line.',
     ...(input.slowerDespiteCostChecks ? ['', 'This batch got slower although every render-loop change in it carried an `ok` cost check, so the cost is likely outside the headless MMD frame steps: GPU, Live2D, CPU or memory.'] : []),
     '',
-    findings.length > 0 ? `Findings on this batch: ${findings.map(id => `\`${id}\``).join(', ')}.` : 'No finding was opened on this batch in these scenarios.',
+    findings.length > 0 ? `Findings on this batch: ${findings.map(id => `\`${id}\``).join(', ')}.` : `No finding was opened on this batch in these scenarios.${unconfirmed ? ' A finding opens only after fresh alternated runs of both tips confirm a regression, so the regression verdicts above were not confirmed.' : ''}`,
     '',
     `On the tracker machine, \`pnpm perf:track tick --subject ${short(landing.sha)} --baseline ${short(landing.beforeSha)}\` benches this pull request alone, and \`pnpm perf status\` lists open findings and accepted costs.`,
   ].join('\n')
