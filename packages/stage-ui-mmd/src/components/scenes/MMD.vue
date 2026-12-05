@@ -89,6 +89,7 @@ import { resolveActAction } from '../../composables/mmd/actions/resolve-act-acti
 import { idleKindsOutOfReach, MMDBody } from '../../composables/mmd/body'
 import { MMDBodyToolPort } from '../../composables/mmd/body-tool-port'
 import { bodyGazePoints, resolveBodyPoints } from '../../composables/mmd/body/attention'
+import { localCapturedLibrary } from '../../composables/mmd/body/local-captured'
 import { MMDBodyPose } from '../../composables/mmd/body/pose'
 import { ARM_SWING_REACH, resolveFrameBounds } from '../../composables/mmd/camera-bounds'
 import { createMMDMorphRuntime } from '../../composables/mmd/morph-runtime'
@@ -1338,6 +1339,7 @@ async function loadModel(src: string) {
     })
     body = new MMDBody(resolved.mmd, rig, {
       modelKey,
+      captured: localCapturedLibrary() ?? undefined,
       input: () => {
         if (!natural || !camera || !canvasRef.value)
           return null

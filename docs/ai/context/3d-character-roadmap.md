@@ -101,6 +101,14 @@ On Chisa at seed 1, `lab:motion3d realism` reads the idle's manner 2.2 times a h
 
 Not met: the stand is still close to symmetric, because the actor stands upright in every standing take, and a rig's arms still hang as wide as its clothes need. Starts, stops and turns cross-fade the stand and the stride. The library holds one neutral walk. Talking has no captured base. Chisa's forearm crosses her jacket for longer in the `peer` act than before. The body motion gate's bands and `walk-form`'s arm lines were fitted to the recipes and have not been refitted. Next: standing takes with real weight shifts, mood walks from the other 100STYLE styles, and captured starts and stops.
 
+## Local captured library (2026-12-05)
+
+Outside the milestone order, the [local captured library ADR](../adr/2026-12-05-local-captured-library.md) adds a relaxed stand with real weight shifts. `lab:motion3d captured build --zeroeggs` solves the relaxed takes of ZeroEGGS into a local library that Git ignores, because that capture's licence (CC BY-NC-ND 4.0) forbids sharing what is made from it. A development build of the app plays the local library when the file exists, and `qa:motion3d run --captured local` plays it headless. A production build and every test play the built-in library. The build keeps the actor's stand and weight shifts and takes the head and the hanging arms from the silent 100STYLE stands, since he speaks and gestures through the takes.
+
+The owner set the goal on 2026-12-05: MMD motion is to be a deeper version of what the Live2D character does. That ranks the work after this one as the talking base, then captured idle acts and emotes, then walk variety, starts and stops.
+
+Not met: an installed release cannot play a local library, which needs a run-time import; the rig stands at its bind stance width; Natural's shift rate does not reach the weight shifts inside a clip; a hanging forearm crosses clothes that are wide at the hip (Chisa's jacket, Ellen's skirt) in more frames than with the built-in stand, which the performer's arm clearance does not see. The owner has not reviewed the stand by eye.
+
 ## Open across milestones
 
 - Beat-matched dance playback (D4) is replaced: the [character mind ADR](../adr/2026-11-17-character-mind-direction.md) treats music as a stimulus that the mind answers with a groove episode, and the [character mind roadmap](character-mind-roadmap.md) tracks that step.
