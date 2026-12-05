@@ -830,7 +830,7 @@ On 2026-11-09 a stdio client on Linux started a session outside a QA display wit
 | T0 | Unit tests cover local contracts and deterministic behavior. | Integration with a rig or a rendered application. |
 | T2 | The real model runs headlessly at a fixed timestep: MMD through `qa:motion3d` (production pipeline, IK, and Ammo physics), Live2D through `qa:live2d-rig` (the ForBOOTH rig, Cubism Core, physics, and pose). | Renderer pixels, complete application behavior, or naturalness. |
 | T3 | The Electron app runs from a fresh profile: `qa:smoke`, `qa:app`, the `airi-qa` MCP server, `qa:host smoke`, `qa:bench`, and `qa:stage`. | Statistical confidence from a single rendered run, or visual naturalness. |
-| T4 | A person reviews rendered images and clips for appearance and naturalness, later, from the [review backlog](../../docs/ai/context/testing.md#motion-feel); it never gates landing. | An automated, reproducible naturalness score. |
+| T4 | A person reviews rendered images and clips for appearance and naturalness, later, in [motion review](../../docs/ai/context/testing.md#motion-review); it never gates landing. | An automated, reproducible naturalness score. |
 
 Scores prove direction, size relative to the recipe, release, and detectability above the rig's idle noise. They do not prove naturalness, which remains Luke's visual call.
 
@@ -1298,7 +1298,7 @@ A parameter trace does not say what a viewer sees: the same head angle moves one
 | `picture.quickReversalsPerMinute` | Direction changes of a part along its main axis that come at most 0.6 s after the previous one, with at least 0.2 % of swing, weighted by area. Ringing physics scores high; a slow sway scores zero. |
 | `channels` | How far each posture channel and breath moves the picture from its minimum to its maximum with the physics settled: the area-weighted `mean` and the `max` of one part. `null` marks a channel the rig's physics owns. |
 
-Compare two runs of one rig, seed, duration, and `--hz`. `--hz` steps the model at another frame rate, which shows whether a rig's physics depends on it. The numbers describe size and jerk, not feel; feel goes to the [review backlog](../../docs/ai/context/testing.md#motion-feel).
+Compare two runs of one rig, seed, duration, and `--hz`. `--hz` steps the model at another frame rate, which shows whether a rig's physics depends on it. The numbers describe size and jerk, not feel; naturalness goes to [motion review](../../docs/ai/context/testing.md#motion-review).
 
 ## Architecture
 
@@ -1320,4 +1320,4 @@ Use this package when a change needs proof: a headless motion run or identity di
 
 ## When not to use
 
-Do not use this package from product code or for ordinary development commands. It does not replace unit tests. For motion quality scores, LLM evaluation, or character-state simulation, use [`@proj-airi/lab-tools`](../lab-tools/README.md); how motion feels is a person's review from the [review backlog](../../docs/ai/context/testing.md#motion-feel).
+Do not use this package from product code or for ordinary development commands. It does not replace unit tests. For motion quality scores, LLM evaluation, or character-state simulation, use [`@proj-airi/lab-tools`](../lab-tools/README.md); how motion feels is a person's judgment in [motion review](../../docs/ai/context/testing.md#motion-review).
