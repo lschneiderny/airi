@@ -5,17 +5,20 @@ import { join, resolve } from 'node:path'
 
 import { errorMessageFrom } from '@moeru/std'
 import { CAPTURED_CHANNELS, CapturedLibraryError, decodeCapturedLibrary } from '@proj-airi/motion-driver-humanoid/captured'
+import { LOCAL_CAPTURED_LIBRARY_PATH } from '@proj-airi/qa-tools/t2-3d/runner/captured'
 
 import { buildCapturedLibrary, CapturedBuildError } from '../captured/build'
 import { ReferenceRefusal } from '../reference/bvh'
 
-const usage = 'Usage: lab:motion3d captured build --reference <100STYLE directory> [--out <library.json>]'
-/** The library the performer plays, relative to the repository root. */
+const usage = 'Usage: lab:motion3d captured build --reference <100STYLE directory> [--zeroeggs <ZeroEGGS retarget bvh directory> | --out <library.json>]'
+/** The built-in library the performer plays, relative to the repository root. */
 export const CAPTURED_LIBRARY_PATH = 'packages/motion-driver-humanoid/src/captured/100style.json'
 
 /**
  * `lab:motion3d captured build`: solves the capture takes into the library the performer's base motion plays
  * (`BodyCapturedBase`) and prints each channel's range, so a rebuilt library can be read before it is committed.
+ * With `--zeroeggs` the stands are that capture's relaxed ones and the library is the local one, which is never
+ * committed (`LOCAL_CAPTURED_LIBRARY_PATH`).
  * Exit 0 when the library is written, 2 on a usage error or a take the build refuses, 130 on interrupt.
  */
 export async function capturedMotion3d(args: readonly string[], context: Motion3dCliContext): Promise<number> {
@@ -27,13 +30,15 @@ export async function capturedMotion3d(args: readonly string[], context: Motion3
     values.set(rest[i].slice(2), rest[i + 1])
   }
   const reference = values.get('reference')
-  if (command !== 'build' || !reference || values.size * 2 !== rest.length || [...values.keys()].some(key => key !== 'reference' && key !== 'out')) {
+  const relaxed = values.get('zeroeggs')
+  // A build with the relaxed stands goes to the ignored local path only: `--out` could name a file that Git tracks.
+  if (command !== 'build' || !reference || values.size * 2 !== rest.length || [...values.keys()].some(key => key !== 'reference' && key !== 'zeroeggs' && key !== 'out') || (relaxed !== undefined && values.has('out'))) {
     console.error(usage)
     return 2
   }
   try {
-    const file = await buildCapturedLibrary(resolve(context.cwd, reference))
-    const out = values.has('out') ? resolve(context.cwd, values.get('out')!) : join(context.repoRoot, CAPTURED_LIBRARY_PATH)
+    const file = await buildCapturedLibrary(resolve(context.cwd, reference), relaxed === undefined ? undefined : resolve(context.cwd, relaxed))
+    const out = relaxed !== undefined ? join(context.repoRoot, LOCAL_CAPTURED_LIBRARY_PATH) : values.has('out') ? resolve(context.cwd, values.get('out')!) : join(context.repoRoot, CAPTURED_LIBRARY_PATH)
     await writeFile(out, `${JSON.stringify(file)}\n`)
     const library = decodeCapturedLibrary(file)
     const degrees = 180 / Math.PI

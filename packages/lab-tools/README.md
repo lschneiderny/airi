@@ -16,7 +16,7 @@ Every root `lab:*` script runs its entry directly with `node --import tsx`, from
 | `pnpm lab:motion3d review <render\|serve> ...` | Render a base run and a tip run as a blind pair with the model's real look, then judge pairs on a local page. See [Motion review](#motion-review). |
 | `pnpm lab:motion3d fingers <run dir>...` | Read how a run's fingers move beside the ZeroEGGS glove capture. See [Fingers against human hands](#fingers-against-human-hands). |
 | `pnpm lab:motion3d gesture-model <export\|generate> ...` | Build the dataset for a learned co-speech gesture generator, and read a trained one against human talk. See [Gesture model](#gesture-model). |
-| `pnpm lab:motion3d captured build --reference <100STYLE directory> [--out <library.json>]` | Solve 100STYLE takes into the captured motion library the body performer's base plays. See [Captured motion library](#captured-motion-library). |
+| `pnpm lab:motion3d captured build --reference <100STYLE directory> [--zeroeggs <ZeroEGGS retarget bvh directory> \| --out <library.json>]` | Solve capture takes into the captured motion library the body performer's base plays: the built-in one from 100STYLE, or with `--zeroeggs` the local one with relaxed stands. See [Captured motion library](#captured-motion-library). |
 | `pnpm lab:model prompt [--locale en] [--card <file>] [--full <fixture.json>] [--exposed-actions <label:kind,...>] [--json]` | Print the application's system prompt; JSON mode includes the prompt and contract hashes and contract version. `--full` adds the tail segments of a fixture file. `--exposed-actions` adds the `actions` segment for the listed clips (see below). |
 | `pnpm lab:model run --scenario <id\|file.json> --base-url <url> --model <id> [--config <name>] [--history raw\|canonical\|accepted] [--reasoning none\|low\|medium\|high] [--api chat-completions\|messages] [--app-request <file> [--max-steps <n>]] [--out <dir>] [--machine-label <label>] [--json]` | Run a scenario against a live OpenAI-compatible chat endpoint and record each reply as a transcript record with its request options and provenance (see [Live runs](#live-runs-m2)). |
 | `pnpm lab:model score <transcripts.jsonl> [--set <id>] [--label <l>] [--example-lines-from <file>] [--exposed-actions <label:kind,...>] [--json]` | Score saved replies through the real chat runtime and stage controller, then write reply, JSON summary, and Markdown summary artifacts. |
@@ -578,7 +578,7 @@ A learned co-speech gesture generator for the trunk, head and arms, kept in the 
 ### Captured motion library
 
 ```bash
-pnpm lab:motion3d captured build --reference <100STYLE directory> [--out <library.json>]
+pnpm lab:motion3d captured build --reference <100STYLE directory> [--zeroeggs <ZeroEGGS retarget bvh directory> | --out <library.json>]
 ```
 
 `captured build` solves captured human takes into the library that the performer's base plays (`BodyCapturedBase` in [`@proj-airi/motion-driver-humanoid`](../motion-driver-humanoid/README.md#captured-motion)). It is the one `lab:motion3d` command whose output is a runtime asset, and it scores nothing.
@@ -588,6 +588,15 @@ pnpm lab:motion3d captured build --reference <100STYLE directory> [--out <librar
 - **Output.** It writes the library to `--out`, by default `packages/motion-driver-humanoid/src/captured/100style.json`, and prints the clips with their lengths, each channel's mean and range over the first stand and over the walk, and the weight side of each stand, so a rebuilt library can be read before it is committed.
 
 It exits 0 when the library is written, 2 on a usage error, a missing file or a take the build refuses, and 130 on interrupt. The dataset is not committed. The solved library is, under the dataset's CC BY 4.0 licence, with the credit in its `source` field: Ian Mason, Sebastian Starke and Taku Komura, 2022, https://www.ianxmason.com/100style/.
+
+#### The local library with relaxed stands
+
+With `--zeroeggs`, the stands come from another capture and the build writes the local library, `packages/motion-driver-humanoid/src/captured/library.local.json`, instead of the built-in one. It takes no `--out`, so its result cannot land in a file that Git tracks. The walk is still the 100STYLE walk.
+
+- **Input.** `--zeroeggs` is a local copy of the `.bvh` files of [ZeroEGGS as retargeted to the Geno skeleton](https://github.com/orangeduck/zeroeggs-retarget) (Ghorbani, Ferstl, Holden, Troje and Carbonneau, 2022; retarget by Daniel Holden). The build reads the five `Relaxed` takes, in which the actor parks his weight over one foot with the free hip dropped and shifts to the other every 10 to 30 s, and the `Still_0` take as the stand that the trunk angles are measured from.
+- **Solve.** Every stretch of at least 12 s through which both feet stay planted becomes an idle clip. The actor speaks and gestures through these takes, so the build keeps only how he stands: a Gaussian low-pass of 0.35 s over the pelvis and the trunk keeps the stand and the weight shifts and removes the beats of his speech, and the head and the arms come from the 100STYLE stands, whose actor is silent with his arms hanging. The head keeps the facing it has in the 100STYLE stand while the chest leans and turns under it. Each shoulder keeps its angle to the vertical, so the arms hang while the chest leans. The 100STYLE stands play one after another above the chest, cross-faded over 1.5 s.
+- **Licence.** ZeroEGGS is licensed CC BY-NC-ND 4.0, which forbids sharing anything made from it. The local library is therefore never committed (Git ignores `*.local.*`), never attached to a pull request, and never part of a production build. Do not publish a clip or a trace of a run that played it. The file's `idleSource` field carries the credit.
+- **Use.** A development build of the app plays the local library when the file exists (`localCapturedLibrary` in `@proj-airi/stage-ui-mmd`), and logs `[mmd] playing the local captured library`. `pnpm qa:motion3d run --captured local` plays it in a headless run. Delete the file to return to the built-in library.
 
 ## Model evaluation
 
