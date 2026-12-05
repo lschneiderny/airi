@@ -14,7 +14,7 @@ import { caseReport, formatCaseReport, judged, notExercised } from './case-repor
 import { fixed, ReportUsageError, requireSummary } from './report'
 import { readWalkHeadBands, WALK_HEAD_JUDGED, WALK_HEAD_KEYS, WALK_HEAD_MEASURES, WALK_HEAD_MIN_STRIDES, walkHead } from './walk-head'
 
-const WALK_FORM_VERSION = 6
+const WALK_FORM_VERSION = 7
 
 const C = {
   minStrides: 10,
@@ -140,8 +140,8 @@ export interface WalkFormDetail {
  * yaw low-passed at 0.5 Hz, so the pelvis twist of each stride is not a turn), and each turn's head lead is printed, not
  * judged. Version 5 adds three lines a walk passed version 4 without: each arm swings against the leg of its own side, the
  * knee is near straight at heel strike, and a turn is made while she steps. Version 6 finds steps along the path, not
- * along her facing. `head-at-step-rate` reads how far the head pitches, rises and travels fore and aft with each step,
- * against walking people (`walk-head.ts`).
+ * along her facing. Version 7 adds `head-at-step-rate`: how far the head pitches, rises and travels fore and aft with
+ * each step, against walking people (`walk-head.ts`).
  */
 export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
   const { p, input } = run
