@@ -508,6 +508,33 @@ Live acceptance so far covers one configuration: on 2026-11-09, on Linux in `qa:
 pnpm -F @proj-airi/qa-tools exec vitest run --project node src/app
 ```
 
+## Cost check
+
+A cost check tells the author of a render-loop change, before the pull request exists, whether the change made a frame obviously slower. It runs on macOS and Linux. The [PR cost check ADR](../../docs/ai/adr/2026-12-04-pr-cost-check.md) records why, and the [QA and performance glossary](GLOSSARY.md) defines its terms.
+
+```bash
+pnpm perf:cost profile               # at the start of a change, before edits
+pnpm perf:cost check [--base <ref>]  # after the final rebase
+```
+
+Both commands refuse uncommitted changes to tracked files and run the MMD model that `AIRI_QA_MMD_MODEL` names in the checkout's `.env.qa`. Each run is a headless `pnpm qa:motion3d run` of the cost scenarios `idle-scripted`, `speak` and `walk`, seed 1, `--seconds 15 --warmup 5`, so one run takes about 20 s.
+
+`profile` runs each scenario once at HEAD and prints each frame step's mean time against the 16.7 ms frame budget. Profiles are cached per commit, model, machine and recipe in `airi-perf/cost/profiles/` in the per-machine state directory (the directory of `bench.jsonl`), so a second session on the same commit prints without running.
+
+`check` compares HEAD with `git merge-base HEAD <ref>` (default `origin/main`; for a stacked pull request, `origin/<parent branch>`). It fetches `origin`, prepares the base checkout, then runs base, tip, tip, base for each scenario and compares the median frame-step means of each side. The base checkout is a detached worktree, `perf-cost-base`, in the directory `pnpm wt new` uses, locked so `pnpm wt gc` leaves it. A new base commit costs an install and a Turbo-cached `build:packages`. One check runs at a time on a machine: a second waits up to 15 minutes for `airi-perf/cost/base.lock`, and a lock whose pid is dead stops the check with the path to remove by hand. An interrupted check (Ctrl-C or SIGTERM) stops its run and releases the lock. A base checkout with changes to tracked files is refused, never reset. A run counts when it writes a summary and exits 0, or exits 1 with arm-hold collisions. Run output goes to `.temp/cost-check/<time>-<pid>/`, and `report.md` there holds the report.
+
+The verdict is `off` when, in any scenario, the summed frame steps rise by at least 1.25x and 0.5 ms, or one frame step rises by at least 1.5x and 0.25 ms; otherwise `ok`. A frame step measured on one side only counts as 0 ms on the other. A scenario whose two sides differ in scenario version, seed, warm-up or frame count is listed as not compared; when none compares, the check exits 1. The report starts with a fixed line that `pnpm evidence status` reads:
+
+```text
+Cost check: <ok|off>, tip <sha> against base <sha> on <platform> <arch>, <CPU model> (pnpm perf:cost check)
+```
+
+Paste the whole report into the pull request body. When it says `off`, reduce the cost or add a line `Accepted cost: <reason>`. Milliseconds compare only within one machine. Exit codes: 0 for a report, `ok` or `off`; 1 when a run breaks, a checkout changes during the check, or the lock is not free in time; 2 for invalid arguments, uncommitted changes, or a missing model.
+
+```bash
+pnpm -F @proj-airi/qa-tools exec vitest run --project node src/cost
+```
+
 ## Perf reports
 
 `pnpm perf` reads the desktop app's perf recording directories and never writes into them. Without `--dir` it reads the defaults for `pnpm dev` and packaged builds: `<config>/@proj-airi/stage-tamagotchi/perf` and `<config>/ai.moeru.airi/perf` (Electron names userData after the package name, which electron-builder sets to `ai.moeru.airi` for packaged builds), where `<config>` is `$XDG_CONFIG_HOME` (default `~/.config`) on Linux, `~/Library/Application Support` on macOS, and `%APPDATA%` on Windows. `--dir <path>` repeats and replaces the defaults; use it for `qa:app --perf-dir` runs and for apps started with `APP_USER_DATA_PATH` or `AIRI_PERF_DIR`.
@@ -1203,7 +1230,7 @@ duration, rig completeness and reference-band policy.
 
 ## PR evidence
 
-`pnpm evidence status [<pr number>] [--base <ref>]` lists the evidence a branch's change needs and whether its open pull request shows it, so a missing screenshot or clip shows up before review instead of during it. It reads the changed paths since the merge base with `--base` (default `main`), working tree included, and the body of the named pull request or of the branch's open one. Run it after filing; it exits 1 while anything is `missing`.
+`pnpm evidence status [<pr number>] [--base <ref>]` lists the evidence a branch's change needs and whether its open pull request shows it, so a missing screenshot or clip shows up before review instead of during it. It reads the changed paths since the merge base with `--base` (default `origin/main`, the same as `pnpm perf:cost check`), working tree included, and the body of the named pull request or of the branch's open one. Run it after filing; it exits 1 while anything is `missing`.
 
 | Need | When | Met by |
 | --- | --- | --- |
@@ -1211,9 +1238,9 @@ duration, rig completeness and reference-band policy.
 | `shots` | A `.vue` or style file under an app or package `src`, stories and tests aside | Two or more images attached to the body |
 | `clip` | Natural, Live2D, or MMD body motion paths, the ones `pnpm verify` lists follow-ups for | A video attached to the body: `pnpm lab:motion3d clip --compare` for MMD |
 | `identity` | MMD body paths, unless `pnpm qa:motion3d affected <merge base> HEAD` prints NOT AFFECTED | A `qa:motion3d diff` summary line (`pairs: ...`) in the body |
-| `perf` | Render-loop paths (`src/track/paths.ts`) | The [perf tracker's PR comment](#pr-comments). Until it exists the need is `pending`, which does not fail `status` |
+| `perf` | Render-loop paths (`src/track/paths.ts`), tests aside | A [cost check](#cost-check) report line whose base is the same merge base and whose tip is HEAD, or an ancestor of HEAD with no render-loop change since. An `off` report also needs an `Accepted cost: <reason>` line |
 
-Attachments count as `gh pr edit --attach` writes them: an image as `![alt](https://github.com/user-attachments/assets/...)`, a video as that URL alone on a line. A body line `Not run (<need>): <reason>`, for any need but `checks`, turns a `missing` or `pending` need into `not-run`.
+Attachments count as `gh pr edit --attach` writes them: an image as `![alt](https://github.com/user-attachments/assets/...)`, a video as that URL alone on a line. A body line `Not run (<need>): <reason>`, for any need but `checks` and `perf`, turns a `missing` need into `not-run`.
 
 Exit codes: 0 nothing missing, 1 something missing, 2 a usage error.
 
