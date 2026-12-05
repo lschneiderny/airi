@@ -4,6 +4,7 @@ import type { BenchScenarioId } from '../bench/matrix'
 import type { HostLoad } from '../host-quiet/wait'
 import type { BenchScenarioAttribution, BenchScenarioComparison, BenchSide } from '../perf/bench'
 import type { AcceptedCost, Git } from './accepted-costs'
+import type { PrLanding } from './batch'
 import type { FindingOpenEvent, TrackEvent } from './findings'
 import type { BenchStep, Candidate, MetricBaseline, SubjectPlan } from './plan'
 
@@ -23,10 +24,11 @@ import { formatHostLoad } from '../host-quiet/wait'
 import { compareBenchRefs } from '../perf/bench'
 import { ACCEPTED_COSTS_PATH, AcceptedCostsSchema, gitAcceptancePredicates, introducingCommit } from './accepted-costs'
 import { TrackUsageError } from './args'
+import { BATCH_COMMENT_MARKER, batchComparisons, batchFindings, batchLandings, benchedBatches, renderBatchComment } from './batch'
 import { appendTrackEvent, foldFindings, readTrackEvents } from './findings'
 import { touchesRenderLoop } from './paths'
 import { acceptedCloses, buildFinding, confirmCandidates, confirmSteps, eligibleRuns, fixedCloses, judgeComparison, matchOpen, planSubjects } from './plan'
-import { parsePerfComments, perfCommentAction, perfCommentQuery, renderPerfComment, TRACK_REPO } from './pr-comment'
+import { parsePerfComments, PERF_COMMENT_MARKER, perfCommentAction, perfCommentQuery, renderPerfComment, TRACK_REPO } from './pr-comment'
 
 /**
  * Every effect a tick has outside its state directory. The state directory itself (`bench.jsonl`, `track.jsonl`,
@@ -321,8 +323,11 @@ class Tick {
     for (const plan of plans)
       await this.runSubject(plan, opened, compared)
     // QA runs set AIRI_PERF_TRACK_NOTIFY=0, so a test tick never posts to a real pull request either.
-    if (host.env.AIRI_PERF_TRACK_NOTIFY !== '0')
+    if (host.env.AIRI_PERF_TRACK_NOTIFY !== '0') {
       await this.commentOnPrs(plans)
+      if (!manual)
+        await this.commentOnBatches()
+    }
 
     await this.closeFindings(acceptedBySubject, predicates, compared)
 
@@ -498,19 +503,51 @@ class Tick {
       }
       if (scenarios.length === 0)
         continue
-      const body = renderPerfComment({ baselineSha: mergeBase.sha, subjectSha: plan.subject.sha, scenarios })
-      try {
-        const action = perfCommentAction(parsePerfComments(await this.host.gh(perfCommentQuery(plan.subject.pr))), body)
-        if (action.kind === 'create')
-          await this.host.gh(['api', `repos/${TRACK_REPO}/issues/${plan.subject.pr}/comments`, '-f', `body=${body}`])
-        else if (action.kind === 'edit')
-          await this.host.gh(['api', '-X', 'PATCH', `repos/${TRACK_REPO}/issues/comments/${action.id}`, '-f', `body=${body}`])
-        if (action.kind !== 'none')
-          this.host.print(`pr #${plan.subject.pr}: perf comment ${action.kind === 'create' ? 'posted' : 'updated'}`)
-      }
-      catch (error) {
-        this.host.log(`pr #${plan.subject.pr}: perf comment failed: ${errorMessageFrom(error) ?? 'gh failed'}`)
-      }
+      await this.writeComment(plan.subject.pr, PERF_COMMENT_MARKER, renderPerfComment({ baselineSha: mergeBase.sha, subjectSha: plan.subject.sha, scenarios }))
+    }
+  }
+
+  /**
+   * Keeps one batch comment on each render-loop pull request that landed in the newest batch of benched `main`
+   * tips, whether the batch moved or not. A `gh` failure is logged and never fails the tick.
+   */
+  private async commentOnBatches(): Promise<void> {
+    const batch = benchedBatches(this.events).at(-1)
+    if (!batch)
+      return
+    const range = `${sha7(batch.baseSha)}..${sha7(batch.tipSha)}`
+    let landings: PrLanding[]
+    try {
+      landings = await batchLandings({ batch, repo: TRACK_REPO, git: args => this.git(args), gh: args => this.host.gh(args) })
+    }
+    catch (error) {
+      this.host.log(`batch ${range}: listing its pull requests failed: ${errorMessageFrom(error) ?? 'gh failed'}`)
+      return
+    }
+    const runs = (await readBenchHistory(this.benchPath)).runs
+    const findings = batchFindings(batch, this.events)
+    for (const landing of landings) {
+      const scenarios = batchComparisons(batch, landing.scenarios, runs)
+      await this.writeComment(landing.pr, BATCH_COMMENT_MARKER, renderBatchComment({ batch, landing, landings, scenarios, findings }))
+    }
+  }
+
+  /** Creates the tracker's comment with `marker` on `pr`, or edits it when its text changed; false when `gh` failed. */
+  private async writeComment(pr: number, marker: string, body: string): Promise<boolean> {
+    const name = marker === BATCH_COMMENT_MARKER ? 'batch comment' : 'perf comment'
+    try {
+      const action = perfCommentAction(parsePerfComments(await this.host.gh(perfCommentQuery(pr, marker))), body)
+      if (action.kind === 'create')
+        await this.host.gh(['api', `repos/${TRACK_REPO}/issues/${pr}/comments`, '-f', `body=${body}`])
+      else if (action.kind === 'edit')
+        await this.host.gh(['api', '-X', 'PATCH', `repos/${TRACK_REPO}/issues/comments/${action.id}`, '-f', `body=${body}`])
+      if (action.kind !== 'none')
+        this.host.print(`pr #${pr}: ${name} ${action.kind === 'create' ? 'posted' : 'updated'}`)
+      return true
+    }
+    catch (error) {
+      this.host.log(`pr #${pr}: ${name} failed: ${errorMessageFrom(error) ?? 'gh failed'}`)
+      return false
     }
   }
 
