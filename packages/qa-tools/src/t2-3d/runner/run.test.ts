@@ -1,13 +1,16 @@
 import process from 'node:process'
 
 import { MOTION_TRACE_CHANNELS } from '@proj-airi/motion-driver-humanoid/motion-trace'
+import { WALK_URGENCY } from '@proj-airi/motion-driver-humanoid/types'
 import { NaturalMotion } from '@proj-airi/motion-driver-natural/natural-motion'
 import { Quaternion, Vector3 } from 'three'
 import { expect, it, vi } from 'vitest'
 
 import { QA_IDLE_DRIVE } from '../idle-drive'
+import { applyPoseAfterPhysics, applyPoseFrame, parsePoseRecording } from '../pose-recording'
 import { parseTrace } from '../read-trace'
 import { scriptBeats } from '../scenarios'
+import { loadHeadlessMMD } from './loader'
 import { runMotion3dScenario } from './run'
 
 it.runIf(process.env.AIRI_QA_MMD_MODEL)('records the stance reason on each change only in a scenario that asks for it', async () => {
@@ -174,5 +177,85 @@ it.runIf(process.env.AIRI_QA_MMD_MODEL)('turns toward six gaze targets with incr
       for (let frame = 0; frame < trace.frames; frame++)
         expect(decoded.channels[frame * MOTION_TRACE_CHANNELS.length + wall]).toBe(decoded.channels[frame * MOTION_TRACE_CHANNELS.length])
     }
+  }
+}, 90_000)
+
+it.runIf(process.env.AIRI_QA_MMD_MODEL)('records a pose that, applied to the loaded model, gives the run\'s pose back within 0.001 degrees', async () => {
+  const model = process.env.AIRI_QA_MMD_MODEL
+  if (!model)
+    throw new Error('AIRI_QA_MMD_MODEL is required')
+  // The run's own pose at the end of each frame: every bone's local and world transform, and the mesh's.
+  const seen: { local: Quaternion[], world: Quaternion[], position: Vector3[], root: Vector3 }[] = []
+  const { trace, pose } = await runMotion3dScenario({
+    model,
+    seed: 1,
+    seconds: 5,
+    warmupSeconds: 1,
+    acts: 'on',
+    git: { gitSha: 'test', dirty: false },
+    signal: new AbortController().signal,
+    scenario: { version: 1, id: 'pose', class: 'walk', seconds: 5, warmupSeconds: 1, timeline: () => [{ at: 0.5, kind: 'goal', x: 8, urgency: WALK_URGENCY }] },
+    recordPose: true,
+    onFrame: (_, mesh) => seen.push({
+      local: mesh.skeleton.bones.map(bone => bone.quaternion.clone()),
+      world: mesh.skeleton.bones.map(bone => bone.getWorldQuaternion(new Quaternion())),
+      position: mesh.skeleton.bones.map(bone => bone.getWorldPosition(new Vector3())),
+      root: mesh.position.clone(),
+    }),
+  })
+  if (!pose)
+    throw new Error('the run returned no pose recording')
+  const recording = parsePoseRecording(JSON.parse(JSON.stringify(pose.header)), pose.data)
+  const { rig, tracks } = recording.header
+  expect(recording.header.frames).toBe(trace.frames)
+  expect(rig.assetSha256).toBe(trace.rig.assetSha256)
+  const loaded = await loadHeadlessMMD(model)
+  try {
+    const { mesh } = loaded.mmd
+    const { bones } = mesh.skeleton
+    const owned = new Set(rig.physicsOwned)
+    const afterPhysics = new Set(tracks.afterPhysics)
+    // The recording poses the bones a trace leaves out: a bone the model turns by a grant has a track.
+    expect(tracks.rotation.some(index => loaded.mmd.pmx.bones[index].appendTransform !== undefined)).toBe(true)
+    // Physics moved the run's physics-owned bones and not the fresh model's, so a bone below one is compared by its local rotation only.
+    const belowPhysics = bones.map((_, index) => {
+      for (let parent = loaded.mmd.pmx.bones[index].parentBoneIndex; parent >= 0; parent = loaded.mmd.pmx.bones[parent].parentBoneIndex) {
+        if (owned.has(parent))
+          return true
+      }
+      return false
+    })
+    // The angle of the rotation between two bone rotations. `Quaternion.angleTo` reads a float32 rotation's length error as up to 0.02 degrees.
+    const turnBetween = (a: Quaternion, b: Quaternion) => {
+      const between = a.clone().conjugate().multiply(b)
+      return 2 * Math.atan2(Math.hypot(between.x, between.y, between.z), Math.abs(between.w))
+    }
+    let turn = 0
+    let offset = 0
+    for (let frame = 0; frame < recording.header.frames; frame++) {
+      applyPoseFrame(recording, frame, mesh)
+      mesh.updateMatrixWorld(true)
+      bones.forEach((bone, index) => {
+        // A bone solved after physics holds its solved rotation at the end of the run's frame; the recording sets that next.
+        if (owned.has(index) || afterPhysics.has(index))
+          return
+        turn = Math.max(turn, turnBetween(bone.quaternion, seen[frame].local[index]))
+        if (belowPhysics[index])
+          return
+        turn = Math.max(turn, turnBetween(bone.getWorldQuaternion(new Quaternion()), seen[frame].world[index]))
+        offset = Math.max(offset, bone.getWorldPosition(new Vector3()).distanceTo(seen[frame].position[index]))
+      })
+      applyPoseAfterPhysics(recording, frame, mesh)
+      for (const index of afterPhysics)
+        turn = Math.max(turn, turnBetween(bones[index].quaternion, seen[frame].local[index]))
+    }
+    process.stdout.write(`POSE_RECORDING ${JSON.stringify({ frames: recording.header.frames, bones: bones.length, physicsOwned: owned.size, rotationTracks: tracks.rotation.length, translationTracks: tracks.translation.length, afterPhysics: afterPhysics.size, bytes: pose.data.byteLength, largestTurnDegrees: turn * 180 / Math.PI, largestOffset: offset, walked: seen[seen.length - 1].root.x })}\n`)
+    // She walked, so the mesh's own motion is part of what came back.
+    expect(Math.abs(seen[seen.length - 1].root.x)).toBeGreaterThan(1)
+    expect(turn * 180 / Math.PI).toBeLessThanOrEqual(0.001)
+    expect(offset).toBeLessThanOrEqual(0.001)
+  }
+  finally {
+    loaded.dispose()
   }
 }, 90_000)

@@ -14,6 +14,7 @@ import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
 
+import { PmxObject } from '@moeru/three-mmd'
 import { NO_WORLD_BODY_INPUT } from '@proj-airi/motion-driver-humanoid/director'
 import { LOCOMOTION_MODE_CODES, MOTION_TRACE_KIND, MOTION_TRACE_VERSION } from '@proj-airi/motion-driver-humanoid/motion-trace'
 import { idleKindsOutOfReach, MMDBody } from '@proj-airi/stage-ui-mmd/composables/mmd/body'
@@ -30,6 +31,7 @@ import { AnimationMixer, LoopOnce, Matrix4, Quaternion } from 'three'
 import * as v from 'valibot'
 
 import { GROOVE_LOCK_MARKER, idleDriveDetail, idleMarkerLabel } from '../idle-drive'
+import { PoseRecorder } from '../pose-recording'
 import { scriptBeats } from '../scenarios'
 import { readLocalCapturedLibrary } from './captured'
 import { CLAIM_CLIP_NAME, CLAIM_TRACE_BONES, Motion3dClaimClip } from './claim-clip'
@@ -51,6 +53,8 @@ export interface Motion3dRunOptions extends Motion3dRunRecipe {
   readonly signal: AbortSignal
   /** Called after each pipeline step with the frame index and the posed mesh; read-only (`lab:motion3d frames` re-runs). */
   readonly onFrame?: (frame: number, mesh: SkinnedMesh) => void
+  /** Also records every frame's pose, warm-up included, and returns it as `pose`. The trace does not change. */
+  readonly recordPose?: boolean
 }
 
 function dependencyVersions() {
@@ -117,6 +121,15 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
       cues.energy = options.energy
     const look = new Motion3dLookTarget(mmd.mesh, pose)
     const metrics = new Motion3dMeasurement()
+    // A PMX bone and its skeleton bone share one index, as the model's own solvers assume.
+    const owned = new Set(rig.physicsOwned)
+    const recorder = options.recordPose
+      ? new PoseRecorder(mmd.mesh, {
+          physicsOwned: mmd.pmx.bones.flatMap((bone, index) => owned.has(bone.name) ? [index] : []),
+          afterPhysics: mmd.pmx.bones.flatMap((bone, index) => (bone.flag & PmxObject.Bone.Flag.TransformAfterPhysics) !== 0 && !owned.has(bone.name) ? [index] : []),
+        })
+      : null
+    metrics.onPosed = recorder && (() => recorder.posed())
     let points: MMDBodyPoints | null = null
     let cursor: { x: number, y: number } | null = null
     const body = new MMDBody(mmd, rig, {
@@ -330,6 +343,7 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
         }
       }
       pipeline.step(motion3dStep)
+      recorder?.stepped()
       options.onFrame?.(frame, mmd.mesh)
       // Gait is evaluated inside the pose stages; channels must describe this frame.
       if (metrics.scored)
@@ -352,7 +366,7 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
       corrector: { ...body.diagnostics.performance?.corrector ?? { capHits: 0, guardScans: 0 }, holds: body.diagnostics.performance?.collision.count ?? 0 },
       clipBones: claim ? CLAIM_TRACE_BONES.map(([, child]) => child) : null,
     })
-    return { trace, summary }
+    return { trace, summary, pose: recorder?.finish({ source, assetSha256: loaded.assetSha256, hz: trace.hz, scoredFrom: trace.scoredFrom }) ?? null }
   }
   finally {
     pipeline?.dispose()
