@@ -21,17 +21,19 @@ describe('benchedBatches', () => {
 })
 
 describe('batchLandings', () => {
-  const [P1, P2, DIRECT, P3, P4] = ['1', '2', '3', '4', '5'].map(sha)
+  const [P1, P2, DIRECT, P3, P4, SYNC] = ['1', '2', '3', '4', '5', '6'].map(sha)
   const paths: Record<string, string> = {
     [`${A} ${P2}`]: 'packages/stage-ui-mmd/src/body.ts\npackages/stage-ui-mmd/src/body.test.ts\n',
     [`${DIRECT} ${P3}`]: 'packages/stage-ui-live2d/src/model.ts\n',
     [`${P3} ${P4}`]: 'docs/ai/context/testing.md\n',
+    [`${P2} ${DIRECT}`]: 'packages/stage-ui-three/src/scene.ts\n',
+    [`${P4} ${SYNC}`]: 'apps/stage-web/src/main.ts\n',
   }
   const git = async (args: readonly string[]) => {
     if (args[0] === 'rev-list')
-      return [P1, P2, DIRECT, P3, P4].join('\n')
+      return [P1, P2, DIRECT, P3, P4, SYNC].join('\n')
     if (args[0] === 'log')
-      return '1795000000\n'
+      return args[2] === '--format=%s' ? `subject of ${args[3].slice(0, 1)}\n` : '1795000000\n'
     if (args[0] === 'diff')
       return paths[`${args[2]} ${args[3]}`] ?? ''
     throw new Error(`unexpected git ${args.join(' ')}`)
@@ -45,17 +47,20 @@ describe('batchLandings', () => {
   ]
   const gh = (counts: Record<string, number>) => async (args: readonly string[]) => args[0] === 'api' ? `${counts[args[1]]}\n` : JSON.stringify(merged)
 
-  it('finds each render-loop pull request\'s landing and the commit before it, in landing order', async () => {
-    const landings = await batchLandings({ batch: { baseSha: A, tipSha: P4 }, repo: 'example/airi', git, gh: gh({ 'repos/example/airi/pulls/1': 2, 'repos/example/airi/pulls/3': 1, 'repos/example/airi/pulls/4': 1 }) })
+  it('finds each render-loop pull request\'s landing and the commit before it, and the render-loop commits outside pull requests', async () => {
+    const landings = await batchLandings({ batch: { baseSha: A, tipSha: SYNC }, repo: 'example/airi', git, gh: gh({ 'repos/example/airi/pulls/1': 2, 'repos/example/airi/pulls/3': 1, 'repos/example/airi/pulls/4': 1 }) })
 
-    expect(landings).toEqual([
-      { pr: 1, sha: P2, beforeSha: A, scenarios: ['mmd-idle', 'mmd-talk'] },
-      { pr: 3, sha: P3, beforeSha: DIRECT, scenarios: ['live2d-idle'] },
-    ])
+    expect(landings).toEqual({
+      prs: [
+        { pr: 1, sha: P2, beforeSha: A, scenarios: ['mmd-idle', 'mmd-talk'] },
+        { pr: 3, sha: P3, beforeSha: DIRECT, scenarios: ['live2d-idle'] },
+      ],
+      outside: [{ sha: DIRECT, subject: 'subject of 3' }],
+    })
   })
 
   it('refuses a commit count that reaches past the batch base', async () => {
-    await expect(batchLandings({ batch: { baseSha: A, tipSha: P4 }, repo: 'example/airi', git, gh: gh({ 'repos/example/airi/pulls/1': 3, 'repos/example/airi/pulls/3': 1, 'repos/example/airi/pulls/4': 1 }) })).rejects.toThrow('pr #1')
+    await expect(batchLandings({ batch: { baseSha: A, tipSha: SYNC }, repo: 'example/airi', git, gh: gh({ 'repos/example/airi/pulls/1': 3, 'repos/example/airi/pulls/3': 1, 'repos/example/airi/pulls/4': 1 }) })).rejects.toThrow('pr #1')
   })
 })
 
@@ -71,10 +76,11 @@ describe('renderBatchComment', () => {
   ]
 
   it('names the batch, the pull request\'s place in it, its scenario\'s findings, and the commands', () => {
-    const body = renderBatchComment({ batch, landing: landings[1], landings, scenarios: [{ scenario: 'live2d-idle', status: 'refused', refusals: [{ reason: 'no-runs', detail: 'fixture' }] }], findings: batchFindings(batch, events) })
+    const body = renderBatchComment({ batch, landing: landings[1], landings, outside: [{ sha: sha('e'), subject: 'chore: merge upstream/main into the fork (9 first-parent commits)' }], scenarios: [{ scenario: 'live2d-idle', status: 'refused', refusals: [{ reason: 'no-runs', detail: 'fixture' }] }], findings: batchFindings(batch, events) })
 
     expect(body).toMatch(/^<!-- airi-perf-batch -->\n/)
     expect(body).toContain('Its 2 render-loop pull requests, in landing order: #7, **#8**.')
+    expect(body).toContain('Also landed in this batch outside a pull request, touching render-loop paths: `eeeeeee` chore: merge upstream/main into the fork (9 first-parent commits).')
     expect(body).toContain('Findings on this batch: `live2d-idle:fps:aaaaaaa..bbbbbbb`.')
     expect(body).toContain(`--subject ${D.slice(0, 12)} --baseline ${C.slice(0, 12)}`)
   })
