@@ -1,6 +1,7 @@
 import type { BenchRunRecord } from '@proj-airi/stage-shared/perf/usage'
 
 import type { BenchScenarioId } from '../bench/matrix'
+import type { CostReportLine } from '../cost/report'
 import type { BenchMarkdownScenario } from '../perf/bench-markdown'
 import type { TrackEvent } from './findings'
 
@@ -8,6 +9,7 @@ import { TZDate } from '@date-fns/tz'
 import { format, subDays } from 'date-fns'
 import { array, nullable, number, object, parse, pipe, safeInteger, string } from 'valibot'
 
+import { costReportLine, parseCostReportLines } from '../cost/report'
 import { compareBenchRefs } from '../perf/bench'
 import { formatBenchMarkdown } from '../perf/bench-markdown'
 import { scenariosForPaths, touchesRenderLoop } from './paths'
@@ -28,6 +30,8 @@ export interface PrLanding {
   readonly sha: string
   readonly beforeSha: string
   readonly scenarios: readonly BenchScenarioId[]
+  /** The last `pnpm perf:cost check` line in the pull request body, or `null` when the body has none. */
+  readonly cost: CostReportLine | null
 }
 
 /** A render-loop change that landed on `main` outside a pull request, such as an upstream sync or a direct commit. */
@@ -46,7 +50,7 @@ export function benchedBatches(events: readonly TrackEvent[]): Batch[] {
   return tips.slice(1).map((tipSha, index) => ({ baseSha: tips[index], tipSha }))
 }
 
-const MergedSchema = array(object({ number: pipe(number(), safeInteger()), mergeCommit: nullable(object({ oid: string() })) }))
+const MergedSchema = array(object({ number: pipe(number(), safeInteger()), mergeCommit: nullable(object({ oid: string() })), body: string() }))
 const lines = (text: string) => text.split('\n').map(line => line.trim()).filter(Boolean)
 
 /**
@@ -67,7 +71,7 @@ export async function batchLandings(input: {
     return { prs: [], outside: [] }
   // GitHub reads the date in UTC; a day earlier than the base commit covers every pull request that landed after it.
   const since = format(subDays(new TZDate(Number((await git(['log', '-1', '--format=%ct', batch.baseSha])).trim()) * 1000, 'UTC'), 1), 'yyyy-MM-dd')
-  const merged = parse(MergedSchema, JSON.parse(await gh(['pr', 'list', '--repo', input.repo, '--state', 'merged', '--base', 'main', '--search', `merged:>=${since}`, '--json', 'number,mergeCommit', '--limit', '200'])))
+  const merged = parse(MergedSchema, JSON.parse(await gh(['pr', 'list', '--repo', input.repo, '--state', 'merged', '--base', 'main', '--search', `merged:>=${since}`, '--json', 'number,mergeCommit,body', '--limit', '200'])))
   const landings: (PrLanding & { readonly index: number })[] = []
   const claimed = new Set<number>()
   for (const pr of merged) {
@@ -84,7 +88,7 @@ export async function batchLandings(input: {
     const beforeSha = first === 0 ? batch.baseSha : firstParent[first - 1]
     const scenarios = scenariosForPaths(lines(await git(['diff', '--name-only', beforeSha, landingSha])))
     if (scenarios.length > 0)
-      landings.push({ pr: pr.number, sha: landingSha, beforeSha, scenarios, index })
+      landings.push({ pr: pr.number, sha: landingSha, beforeSha, scenarios, cost: parseCostReportLines(pr.body).at(-1) ?? null, index })
   }
   const outside: OutsideLanding[] = []
   for (const [index, sha] of firstParent.entries()) {
@@ -128,6 +132,20 @@ export function batchFindings(batch: Batch, events: readonly TrackEvent[]): stri
   return [...new Set(ids)]
 }
 
+/**
+ * Whether a batch got slower although every render-loop change in it carried an `ok` cost check: then the cost lies
+ * where the headless MMD frame steps do not look. A change outside a pull request carries no cost check.
+ */
+export function slowerDespiteCostChecks(input: {
+  readonly landings: readonly PrLanding[]
+  readonly outside: readonly OutsideLanding[]
+  readonly comparisons: readonly BenchMarkdownScenario[]
+  readonly findings: readonly string[]
+}): boolean {
+  const slower = input.findings.length > 0 || input.comparisons.some(scenario => scenario.comparisons?.some(row => row.verdict === 'regression'))
+  return slower && input.landings.length > 0 && input.outside.length === 0 && input.landings.every(landing => landing.cost?.verdict === 'ok')
+}
+
 const short = (sha: string) => sha.slice(0, 12)
 
 /**
@@ -141,6 +159,8 @@ export function renderBatchComment(input: {
   readonly outside: readonly OutsideLanding[]
   readonly scenarios: readonly BenchMarkdownScenario[]
   readonly findings: readonly string[]
+  /** From `slowerDespiteCostChecks` over the whole batch. */
+  readonly slowerDespiteCostChecks: boolean
 }): string {
   const { batch, landing } = input
   const order = input.landings.map(row => row.pr === landing.pr ? `**#${row.pr}**` : `#${row.pr}`).join(', ')
@@ -153,6 +173,9 @@ export function renderBatchComment(input: {
     ...(input.outside.length > 0 ? ['', `Also landed in this batch outside a pull request, touching render-loop paths: ${input.outside.map(row => `\`${row.sha.slice(0, 7)}\` ${row.subject}`).join('; ')}.`] : []),
     '',
     formatBenchMarkdown(input.scenarios),
+    '',
+    landing.cost ? `This pull request's cost check: \`${costReportLine(landing.cost)}\`` : 'This pull request\'s body has no `pnpm perf:cost check` line.',
+    ...(input.slowerDespiteCostChecks ? ['', 'This batch got slower although every render-loop change in it carried an `ok` cost check, so the cost is likely outside the headless MMD frame steps: GPU, Live2D, CPU or memory.'] : []),
     '',
     findings.length > 0 ? `Findings on this batch: ${findings.map(id => `\`${id}\``).join(', ')}.` : 'No finding was opened on this batch in these scenarios.',
     '',

@@ -3,10 +3,12 @@ import type { TrackEvent } from './findings'
 
 import { describe, expect, it } from 'vitest'
 
-import { batchFindings, batchLandings, benchedBatches, renderBatchComment } from './batch'
+import { costReportLine } from '../cost/report'
+import { batchFindings, batchLandings, benchedBatches, renderBatchComment, slowerDespiteCostChecks } from './batch'
 
 const sha = (digit: string) => digit.repeat(40)
 const [A, B, C, D] = ['a', 'b', 'c', 'd'].map(sha)
+const okCost = { verdict: 'ok', tip: C, base: A, machine: 'linux x64, fixture-cpu' } as const
 
 function main(subject: string, outcome: Extract<TrackEvent, { event: 'subject' }>['outcome'], kind: 'main' | 'manual' = 'main'): TrackEvent {
   return { v: 1, t: 1, event: 'subject', tickId: 'tick', subject: { kind, sha: subject }, baseline: null, scenarios: [], outcome }
@@ -39,11 +41,11 @@ describe('batchLandings', () => {
     throw new Error(`unexpected git ${args.join(' ')}`)
   }
   const merged = [
-    { number: 4, mergeCommit: { oid: P4 } },
-    { number: 3, mergeCommit: { oid: P3 } },
-    { number: 2, mergeCommit: { oid: sha('9') } },
-    { number: 1, mergeCommit: { oid: P2 } },
-    { number: 9, mergeCommit: null },
+    { number: 4, mergeCommit: { oid: P4 }, body: '' },
+    { number: 3, mergeCommit: { oid: P3 }, body: 'No cost check yet.' },
+    { number: 2, mergeCommit: { oid: sha('9') }, body: '' },
+    { number: 1, mergeCommit: { oid: P2 }, body: `## Evidence\n\n${costReportLine({ ...okCost, verdict: 'off' })}\n\n${costReportLine(okCost)}\n` },
+    { number: 9, mergeCommit: null, body: '' },
   ]
   const gh = (counts: Record<string, number>) => async (args: readonly string[]) => args[0] === 'api' ? `${counts[args[1]]}\n` : JSON.stringify(merged)
 
@@ -52,8 +54,8 @@ describe('batchLandings', () => {
 
     expect(landings).toEqual({
       prs: [
-        { pr: 1, sha: P2, beforeSha: A, scenarios: ['mmd-idle', 'mmd-talk'] },
-        { pr: 3, sha: P3, beforeSha: DIRECT, scenarios: ['live2d-idle'] },
+        { pr: 1, sha: P2, beforeSha: A, scenarios: ['mmd-idle', 'mmd-talk'], cost: okCost },
+        { pr: 3, sha: P3, beforeSha: DIRECT, scenarios: ['live2d-idle'], cost: null },
       ],
       outside: [{ sha: DIRECT, subject: 'subject of 3' }],
     })
@@ -67,8 +69,8 @@ describe('batchLandings', () => {
 describe('renderBatchComment', () => {
   const batch = { baseSha: A, tipSha: B }
   const landings: PrLanding[] = [
-    { pr: 7, sha: C, beforeSha: A, scenarios: ['mmd-idle'] },
-    { pr: 8, sha: D, beforeSha: C, scenarios: ['live2d-idle'] },
+    { pr: 7, sha: C, beforeSha: A, scenarios: ['mmd-idle'], cost: okCost },
+    { pr: 8, sha: D, beforeSha: C, scenarios: ['live2d-idle'], cost: null },
   ]
   const events: TrackEvent[] = [
     { v: 1, t: 1, event: 'observed-again', id: 'live2d-idle:fps:aaaaaaa..bbbbbbb', tickId: 'tick', subject: { kind: 'main', sha: B }, baselineSha: A, difference: 2 },
@@ -76,12 +78,34 @@ describe('renderBatchComment', () => {
   ]
 
   it('names the batch, the pull request\'s place in it, its scenario\'s findings, and the commands', () => {
-    const body = renderBatchComment({ batch, landing: landings[1], landings, outside: [{ sha: sha('e'), subject: 'chore: merge upstream/main into the fork (9 first-parent commits)' }], scenarios: [{ scenario: 'live2d-idle', status: 'refused', refusals: [{ reason: 'no-runs', detail: 'fixture' }] }], findings: batchFindings(batch, events) })
+    const body = renderBatchComment({ batch, landing: landings[1], landings, outside: [{ sha: sha('e'), subject: 'chore: merge upstream/main into the fork (9 first-parent commits)' }], scenarios: [{ scenario: 'live2d-idle', status: 'refused', refusals: [{ reason: 'no-runs', detail: 'fixture' }] }], findings: batchFindings(batch, events), slowerDespiteCostChecks: false })
 
     expect(body).toMatch(/^<!-- airi-perf-batch -->\n/)
     expect(body).toContain('Its 2 render-loop pull requests, in landing order: #7, **#8**.')
     expect(body).toContain('Also landed in this batch outside a pull request, touching render-loop paths: `eeeeeee` chore: merge upstream/main into the fork (9 first-parent commits).')
     expect(body).toContain('Findings on this batch: `live2d-idle:fps:aaaaaaa..bbbbbbb`.')
     expect(body).toContain(`--subject ${D.slice(0, 12)} --baseline ${C.slice(0, 12)}`)
+    expect(body).toContain('This pull request\'s body has no `pnpm perf:cost check` line.')
+    expect(body).not.toContain('outside the headless MMD frame steps')
+  })
+
+  it('quotes the pull request\'s cost check line and says when the batch got slower despite ok cost checks', () => {
+    const body = renderBatchComment({ batch, landing: landings[0], landings, outside: [], scenarios: [], findings: [], slowerDespiteCostChecks: true })
+
+    expect(body).toContain(`This pull request's cost check: \`${costReportLine(okCost)}\``)
+    expect(body).toContain('so the cost is likely outside the headless MMD frame steps: GPU, Live2D, CPU or memory.')
+  })
+})
+
+describe('slowerDespiteCostChecks', () => {
+  const landing = { pr: 7, sha: C, beforeSha: A, scenarios: ['mmd-idle'], cost: okCost } as const
+  const row = (verdict: 'regression' | 'within-noise') => ({ scenario: 'mmd-idle', status: 'compared', comparisons: [{ metric: 'fps', medianA: 60, medianB: 55, difference: -5, practicalFloor: 1, verdict, lowConfidence: false, stale: false }] }) as const
+
+  it('holds only for a slower batch whose render-loop changes all carried ok cost checks', () => {
+    expect(slowerDespiteCostChecks({ landings: [landing], outside: [], comparisons: [row('regression')], findings: [] })).toBe(true)
+    expect(slowerDespiteCostChecks({ landings: [landing], outside: [], comparisons: [row('within-noise')], findings: ['mmd-idle:fps:aaaaaaa..bbbbbbb'] })).toBe(true)
+    expect(slowerDespiteCostChecks({ landings: [landing], outside: [], comparisons: [row('within-noise')], findings: [] })).toBe(false)
+    expect(slowerDespiteCostChecks({ landings: [landing, { ...landing, pr: 8, cost: null }], outside: [], comparisons: [row('regression')], findings: [] })).toBe(false)
+    expect(slowerDespiteCostChecks({ landings: [landing], outside: [{ sha: D, subject: 'chore: merge upstream/main into the fork' }], comparisons: [row('regression')], findings: [] })).toBe(false)
   })
 })
