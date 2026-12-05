@@ -1,6 +1,6 @@
 ---
 name: motion-qa
-description: Run motion, emotion, or idle QA, including headless MMD gates, the headless Live2D rig, rendered Electron scenarios, and visual review.
+description: Run motion, emotion, or idle QA, including headless MMD checks and motion scores, the headless Live2D rig, rendered Electron scenarios, and motion review.
 ---
 
 # Motion QA
@@ -26,7 +26,7 @@ pnpm qa:stage measure | gate | capture ...
 pnpm qa:host smoke
 ```
 
-Live2D has a headless runner but no statistical gate. `pnpm qa:live2d-rig` runs one emotion trial through the Natural driver on the ForBOOTH rig and Cubism Core in Node and prints the samples, moving channels, trace hash, and speed. Use it to check that a Natural or Live2D motion change still drives the rig; `pnpm verify --gate` runs the rig test through `pnpm qa:test:model` when `AIRI_QA_RIG_FORBOOTH` is set. For a change to Live2D idle motion or physics, run `pnpm qa:live2d-rig --idle 300 --rig <folder>` at the base and the tip on each rig the change targets, and report the head moves per minute, their median size and small share, and the picture's quick reversals; the [qa-tools README](../../../packages/qa-tools/README.md#live2d-idle-on-screen) defines the fields. To show a Live2D change working in the app, use `qa:app` or the `airi-qa` MCP server with a Live2D model. How it feels goes to the [review backlog](../../../docs/ai/context/testing.md#motion-feel) and never blocks landing.
+Live2D has a headless runner but no statistical gate. `pnpm qa:live2d-rig` runs one emotion trial through the Natural driver on the ForBOOTH rig and Cubism Core in Node and prints the samples, moving channels, trace hash, and speed. Use it to check that a Natural or Live2D motion change still drives the rig; `pnpm verify --gate` runs the rig test through `pnpm qa:test:model` when `AIRI_QA_RIG_FORBOOTH` is set. For a change to Live2D idle motion or physics, run `pnpm qa:live2d-rig --idle 300 --rig <folder>` at the base and the tip on each rig the change targets, and report the head moves per minute, their median size and small share, and the picture's quick reversals; the [qa-tools README](../../../packages/qa-tools/README.md#live2d-idle-on-screen) defines the fields. To show a Live2D change working in the app, use `qa:app` or the `airi-qa` MCP server with a Live2D model. Whether it looks natural goes to [motion review](../../../docs/ai/context/testing.md#motion-review) and never blocks landing.
 
 For the MMD desktop stage, `pnpm qa:stage measure` records window/desktop frame-budget pairs and `pnpm qa:stage gate <json>...` judges `stage-walk-skate`, `stage-arm-penetration`, `stage-frame-budget`, `stage-gesture-walk`, and `stage-action-preempt`. `pnpm qa:stage capture --port <cdp port> --scenario idle --seconds 30 --out <dir>` records final MMD bones, shots and a contact sheet; `walk` needs stage mode and `attach` records without cues. Capture requires the Natural MMD driver, established by MMD diagnostics, not the Live2D fields of the motion QA bridge. Run measurements and captures inside the isolated QA display on Linux, with a temporary profile; stop the app and display afterward. A measurement moves the real OS cursor and needs a quiet, undisturbed desktop. See the Stage gates section of the qa-tools README.
 
@@ -63,15 +63,15 @@ Scores do not say which idle motion a reviewer dislikes. For that, use the Motio
 
 Before and after a change to MMD body motion, read the runs with `pnpm lab:motion3d realism <run dir>...` and compare the `manner` group first; the [lab-tools README](../../../packages/lab-tools/README.md#realism-against-human-motion) explains the reading. It informs and never gates, and nothing is tuned to move its numbers. Read the owner's verdicts on earlier review pairs of the same motion too: each `motion-review/<pair>/judgments.jsonl` in the QA store records which side moved better, where they looked, and a note; the [lab-tools README](../../../packages/lab-tools/README.md#motion-review) explains pairs.
 
-After three attempts at one motion that still fail its check or its review note, stop changing constants. Read the run with `realism` and against the reference clips (`pnpm lab:motion3d reference`), write down which features differ from people and why the recipe produces them, and file that as a follow-up in the motion review backlog with the runs, the attempts and the readings. Then move on; the backlog decides what happens next.
+After three attempts at one motion that still fail its check or its review note, stop changing constants. Read the run with `realism` and against the reference clips (`pnpm lab:motion3d reference`), write down which features differ from people and why the recipe produces them, and file that as a review request in motion review, through a vault note, with the runs, the attempts and the readings: a question for a person, not another attempt. Then move on; the person's judgment decides what happens next.
 
 ## Required limitations wording
 
 Every motion QA report and verdict must state:
 
-> Scores prove direction, size relative to the recipe, release, and detectability above the rig's idle noise. They do not prove naturalness, which stays a visual review.
+> Scores prove direction, size relative to the recipe, release, and detectability above the rig's idle noise. They do not prove naturalness, which only motion review judges.
 
-Naturalness remains Luke's visual call. Never retune a gate, scorer constant, or Natural recipe to make a failing run pass; failures are findings.
+Naturalness is a person's call, made in motion review. When you look at frames or a clip yourself, report what you saw as an intent check (the change did or did not do what it meant to do), never as a review of how natural it looks. Never retune a motion score (`lab:motion3d gate` or a report), scorer constant, or Natural recipe to make a failing run pass; failures are findings.
 
 ## Heavy runs
 
