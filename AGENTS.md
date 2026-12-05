@@ -163,3 +163,17 @@ Historical ADRs, audits, and scanner observations are not current runtime accept
 Before porting back a retired project, read `docs/ai/context/upstream-watch.md`.
 Root `pnpm dev*` scripts run through `node scripts/dev.mjs`, which bypasses Windows `.cmd` shims and supports only `&&` chains of plain words.
 Nested `AGENTS.md` and `CLAUDE.md` files are committed, so an agent on any machine gets the same guidance from a fresh clone. Do not add them to `.git/info/exclude`.
+
+## Agent skills
+
+### Issue tracker
+
+GitHub issues on `lschneiderny/airi`, never upstream `moeru-ai/airi`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `docs/ai/context/glossary.md` and `docs/ai/adr/`. See `docs/agents/domain.md`.
