@@ -2,67 +2,51 @@ import type { LocomotionFrame } from '../locomotion'
 import type { BodySide } from './channels'
 
 import { GAIT_STYLE_BOUNDS } from '../locomotion/style'
-import { channelIndex, NECK_HEAD_SPLIT, SIDES } from './channels'
+import { channelIndex, SIDES } from './channels'
 import { blendHand, writeHandShape } from './hand-shapes'
 
 const trunk = {
   pelvisX: channelIndex('pelvisX'),
   pelvisY: channelIndex('pelvisY'),
   pelvisZ: channelIndex('pelvisZ'),
-  hipsYaw: channelIndex('hipsYaw'),
-  hipsRoll: channelIndex('hipsRoll'),
-  lowerYaw: channelIndex('lowerYaw'),
   lowerPitch: channelIndex('lowerPitch'),
   lowerRoll: channelIndex('lowerRoll'),
-  midYaw: channelIndex('midYaw'),
-  upperYaw: channelIndex('upperYaw'),
   upperPitch: channelIndex('upperPitch'),
-  upperRoll: channelIndex('upperRoll'),
-  neckYaw: channelIndex('neckYaw'),
   neckPitch: channelIndex('neckPitch'),
-  headYaw: channelIndex('headYaw'),
 } as const
 
-const swingChannels = {
-  left: { flex: channelIndex('leftFlex'), elbow: channelIndex('leftElbow'), abduct: channelIndex('leftAbduct'), clavProt: channelIndex('leftClavProt'), twist: channelIndex('leftTwist'), pron: channelIndex('leftPron'), wflex: channelIndex('leftWflex'), clavElev: channelIndex('leftClavElev') },
-  right: { flex: channelIndex('rightFlex'), elbow: channelIndex('rightElbow'), abduct: channelIndex('rightAbduct'), clavProt: channelIndex('rightClavProt'), twist: channelIndex('rightTwist'), pron: channelIndex('rightPron'), wflex: channelIndex('rightWflex'), clavElev: channelIndex('rightClavElev') },
+const armChannels = {
+  left: { elbow: channelIndex('leftElbow'), abduct: channelIndex('leftAbduct'), clavProt: channelIndex('leftClavProt'), wflex: channelIndex('leftWflex'), clavElev: channelIndex('leftClavElev') },
+  right: { elbow: channelIndex('rightElbow'), abduct: channelIndex('rightAbduct'), clavProt: channelIndex('rightClavProt'), wflex: channelIndex('rightWflex'), clavElev: channelIndex('rightClavElev') },
 } as const
 
 /**
- * Writes one gait frame into the performer's `BODY_CHANNELS` table (`BodyPerformanceInput.gait.channels`): pelvis in
- * leg lengths, angles in radians, zero for every channel the gait does not drive. The gait models a positive
- * `pelvisLateral` as a shift toward the character's right (-X, `anchorDrop` in the locomotion module), while the
- * channel's +X is the character's left, so the sign flips. The walk's hand curl becomes the hand's offset from the
- * performer's nominal rest hand (`writeWalkHand`).
+ * Writes what the gait itself moves above the feet into the performer's `BODY_CHANNELS` table
+ * (`BodyPerformanceInput.gait.channels`): pelvis in leg lengths, angles in radians, zero elsewhere. The stride's trunk,
+ * head and arms are the captured base's; the gait adds the trunk's lean into the walk and its roll into a turn, and the
+ * walk style's offsets from the neutral carriage (`GaitStyle`: head, fold, elbow carry, arm out, wrist carry).
+ *
+ * The gait models a positive `pelvisLateral` as a shift toward the character's right (-X, `anchorDrop` in the
+ * locomotion module), while the channel's +X is the character's left, so the sign flips. The walk's hand curl becomes
+ * the hand's offset from the performer's nominal rest hand (`writeWalkHand`).
  */
 export function writeGaitChannels(frame: LocomotionFrame, legLength: number, out: Float64Array): void {
   out.fill(0)
-  const { body, armSwing } = frame
+  const { body, style } = frame
   out[trunk.pelvisX] = -body.pelvisLateral / legLength
   out[trunk.pelvisY] = -body.pelvisDrop / legLength
   out[trunk.pelvisZ] = body.pelvisForeAft / legLength
-  out[trunk.hipsYaw] = body.lowerBodyYaw
-  out[trunk.hipsRoll] = body.lowerBodyRoll
-  out[trunk.lowerPitch] = body.spinePitch
-  out[trunk.lowerRoll] = body.upperBodyRoll
-  // The twist runs up the torso chain's three controls; the upper one reaches the top bone on every chain length.
-  out[trunk.lowerYaw] = body.twist.lower
-  out[trunk.midYaw] = body.twist.mid
-  out[trunk.upperYaw] = body.twist.upper
-  // The head counter is split between neck and head as the performer splits its own head rotations.
-  out[trunk.neckYaw] = NECK_HEAD_SPLIT.neck * body.twist.head
-  out[trunk.headYaw] = NECK_HEAD_SPLIT.head * body.twist.head
-  out[trunk.upperPitch] = body.chestPitch
-  out[trunk.neckPitch] = body.neckPitch
-  out[trunk.upperRoll] = body.chestCounterRoll
+  out[trunk.lowerPitch] = 0.6 * body.lean
+  out[trunk.upperPitch] = 0.4 * body.lean + style.fold
+  out[trunk.lowerRoll] = body.turnRoll
+  // The head keeps half of a forward-leaning style's lean off its line of sight.
+  out[trunk.neckPitch] = style.head - 0.5 * (style.lean + style.fold)
   for (const side of SIDES) {
-    out[swingChannels[side].flex] = armSwing[side].flexion
-    out[swingChannels[side].elbow] = armSwing[side].elbowFlex
-    out[swingChannels[side].abduct] = armSwing[side].abduct
-    out[swingChannels[side].clavProt] = armSwing[side].clavProt
-    out[swingChannels[side].twist] = armSwing[side].twist
-    out[swingChannels[side].pron] = armSwing[side].pronation
-    out[swingChannels[side].wflex] = armSwing[side].wristFlex
+    out[armChannels[side].elbow] = style.elbowCarry
+    out[armChannels[side].abduct] = style.armOut
+    // A folded chest rounds the shoulders forward by half its angle.
+    out[armChannels[side].clavProt] = 0.5 * style.fold
+    out[armChannels[side].wflex] = -style.wristCarry
     writeWalkHand(frame.handCurl, side, out)
   }
 }
@@ -84,7 +68,7 @@ export function writeWalkHand(handCurl: number, side: BodySide, out: { [index: n
   const toward = handCurl < 1 ? walkHands.open : walkHands.fist
   const share = Math.min(1, handCurl < 1 ? (1 - handCurl) / (1 - least) : (handCurl - 1) / (most - 1))
   // In the hand's closing order (`blendHand`), so a walking hand partly closed toward the fist leads with its knuckles.
-  const start = swingChannels[side].clavElev
+  const start = armChannels[side].clavElev
   blendHand(walkHands.rest, toward, share, out, 0, 0, start)
   for (let j = 9; j < 26; j++)
     out[start + j] -= walkHands.rest[j]

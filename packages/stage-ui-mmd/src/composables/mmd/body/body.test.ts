@@ -136,11 +136,12 @@ describe('mmd full-body stages', () => {
     const chat = look('chat')
     const away = look('free')
     expect(cursor.kind).toBe('sustained')
-    expect(cursor.yaw).toBeGreaterThan(10)
+    expect(cursor.yaw - away.yaw).toBeGreaterThan(10)
     expect(chat.kind).toBe('sustained')
-    expect(chat.yaw).toBeLessThan(-10)
+    expect(chat.yaw - away.yaw).toBeLessThan(-10)
     expect(away.kind).toBe('free')
-    expect(Math.abs(away.yaw)).toBeLessThan(3)
+    // Free, her head is the captured stand's, which carries it up to 13 degrees off the viewer.
+    expect(Math.abs(away.yaw)).toBeLessThan(15)
   })
 
   it('looks along the walk and leads the arrival turn unless a glance outranks travel', () => {

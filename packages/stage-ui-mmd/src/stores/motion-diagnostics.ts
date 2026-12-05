@@ -138,8 +138,8 @@ export interface MMDMotionSnapshot {
   trace: MMDMotionTraceSnapshot | null
   /**
    * The body performer while the Natural driver runs. `tick` counts 120 Hz ticks since its reset; `layers` maps each
-   * performance layer to 1 on or 0 off; `support` is the weight support, +1 on the right foot; `shift` the scheduled
-   * support target and remaining dwell; `breath` the speech chest lift and phrase inhale count; `gaze` the goal kind,
+   * performance layer to 1 on or 0 off; `support` is the weight support, +1 on the right foot; `shift` the planned
+   * support target; `breath` the speech chest lift and phrase inhale count; `gaze` the goal kind,
    * the last planned shift and the eye, head and trunk angles in degrees with the shift and body blink counts;
    * `correctionDeg` the arm collision correction; `collision` the count of ticks on which an arm had no clear pose and
    * kept its previous one, with the latest side, depth and tick. Appended: `corrector` counts the arm ticks on which the
@@ -151,7 +151,7 @@ export interface MMDMotionSnapshot {
     tick: number
     layers: Record<string, number>
     support: number
-    shift: { target: number, dwellS: number }
+    shift: { target: number }
     breath: { speechLift: number, inhales: number }
     gaze: { kind: 'sustained' | 'free' | 'travel', shiftDeg: number, eyeDeg: number, headDeg: number, trunkDeg: number, shifts: number, blinks: number }
     correctionDeg: { left: number, right: number }

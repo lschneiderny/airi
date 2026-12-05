@@ -1,5 +1,6 @@
 import type { MMD } from '@moeru/three-mmd'
 import type { BodyModel } from '@proj-airi/motion-driver-humanoid/body-model'
+import type { CapturedLibrary } from '@proj-airi/motion-driver-humanoid/captured'
 import type { ClipBoneMask, ClipMaskGroup } from '@proj-airi/motion-driver-humanoid/clip-mask'
 import type { BodyDirectorInput } from '@proj-airi/motion-driver-humanoid/director'
 import type { GaitBaseline, GaitStyle, LocomotionFrame, MutableGaitStyle } from '@proj-airi/motion-driver-humanoid/locomotion'
@@ -18,6 +19,7 @@ import type { MMDBodyModel } from './body-model'
 import type { MMDBodyRoot, MMDLocomotionGoal } from './locomotion'
 import type { MMDBodyEvent, MMDBodyWeights } from './performer'
 
+import { defaultCapturedLibrary } from '@proj-airi/motion-driver-humanoid/captured'
 import { NEUTRAL_GAIT_STYLE, walkStyleFrom } from '@proj-airi/motion-driver-humanoid/locomotion'
 import { BODY_CHANNELS, BODY_TICK, createPerformanceLayers, writeGaitChannels } from '@proj-airi/motion-driver-humanoid/performance'
 import { WALK_URGENCY } from '@proj-airi/motion-driver-humanoid/types'
@@ -187,7 +189,7 @@ export class MMDBody {
   private readonly walkStyle: MutableGaitStyle = { ...NEUTRAL_GAIT_STYLE }
   /** The leg IK's ankle targets of the latest gait tick, mesh-local: the performer's corrector poses the leg bodies from them. */
   private readonly gaitAnkles = { left: { x: 0, y: 0, z: 0 }, right: { x: 0, y: 0, z: 0 } }
-  private readonly gaitInput: { weight: number, support: number, mode: LocomotionFrame['mode'], walkForm: boolean, channels: Float64Array, ankles: Record<'left' | 'right', Vec3> | null } = { weight: 0, support: 0, mode: 'idle', walkForm: false, channels: this.gaitChannels, ankles: null }
+  private readonly gaitInput: { weight: number, support: number, mode: LocomotionFrame['mode'], walkForm: boolean, stride: number, style: GaitStyle, channels: Float64Array, ankles: Record<'left' | 'right', Vec3> | null } = { weight: 0, support: 0, mode: 'idle', walkForm: false, stride: 0, style: NEUTRAL_GAIT_STYLE, channels: this.gaitChannels, ankles: null }
   private gaitEnabled = false
   private rootX = 0
   private rootYaw = 0
@@ -218,7 +220,8 @@ export class MMDBody {
   private readonly scratch = new Vector3()
   private gazeTarget: Vector3 | null = null
 
-  constructor(mmd: MMD, rig: MMDRigProfile, options: { modelKey: string, input: () => MMDBodyInput | null, root?: MMDBodyRoot }) {
+  /** `captured` is the motion her base plays (`BodyCapturedBase`): the built-in library when absent, and null for a body that stands at its rest pose. */
+  constructor(mmd: MMD, rig: MMDRigProfile, options: { modelKey: string, input: () => MMDBodyInput | null, root?: MMDBodyRoot, captured?: CapturedLibrary | null }) {
     this.pose = new MMDBodyPose(mmd, rig)
     this.eyes = new MMDEyes(this.pose)
     this.feet = new MMDFootContact(this.pose)
@@ -236,7 +239,7 @@ export class MMDBody {
     this.traits = bodyRig?.traits ?? null
     const seed = fnv1a32(options.modelKey)
     this.performer = this.traits
-      ? new MMDBodyPerformer(this.pose, this.traits, { seed, layers: createPerformanceLayers({ traits: this.traits, seed }), onEvent: event => this.listeners.forEach(listener => listener(event)) })
+      ? new MMDBodyPerformer(this.pose, this.traits, { seed, layers: createPerformanceLayers({ traits: this.traits, seed }), captured: options.captured === null ? undefined : options.captured ?? defaultCapturedLibrary(), onEvent: event => this.listeners.forEach(listener => listener(event)) })
       : null
     // The arm gate measures what the corrector clears: each volume at the scale the corrector fitted its own body to the
     // rest hang, and none fitted to nothing. Without a performer the gate measures them whole.
@@ -539,6 +542,8 @@ export class MMDBody {
         this.gaitInput.support = frame.support
         this.gaitInput.mode = frame.mode
         this.gaitInput.walkForm = frame.walkForm
+        this.gaitInput.stride = frame.stride
+        this.gaitInput.style = frame.style
         // The foot stage reaches these same targets while the gait weight is above 0 (`feet.apply`, `meshAnkleTarget`).
         this.gaitInput.ankles = this.performer?.traits.legs ? this.gaitAnkles : null
         for (const side of ['left', 'right'] as const) {

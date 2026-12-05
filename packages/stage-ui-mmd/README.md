@@ -376,7 +376,12 @@ local yaw in radians.
 Under the Natural driver the whole body is posed by the pure performer of
 `@proj-airi/motion-driver-humanoid/performance`, seeded with FNV-1a over the
 model key; no stage maps Natural's head and body channels onto bones in fixed
-shares. The adapter has six parts:
+shares. Her stand, her weight shifts and a walking stride's trunk, head and
+arms are captured human motion, which the performer's base plays (see the
+humanoid README's Captured motion section). The `MMDBody` constructor option
+`captured` names the library: the built-in one
+(`defaultCapturedLibrary()`) when absent, and `null` for a body that stands at
+its rest pose, as the test fixture does. The adapter has six parts:
 
 - `MMDBodyClock` (`body/clock.ts`): one 120 Hz clock. For each tick the
   `locomotion` stage steps the gait, then the performer with that tick's gait
@@ -425,8 +430,9 @@ shares. The adapter has six parts:
   for the cursor. Without points the free fixation is taken around the facing.
   The undeflected camera direction (the facing without points) is passed as
   `viewerYaw`, where the feet return while the gaze is free.
-- `MMDBodyPerformer` (`body/performer.ts`): writes the blended channels to
-  bones from `context.clean`. `body-torso` writes the pelvis offset, the hips
+- `MMDBodyPerformer` (`body/performer.ts`): creates the performer, with the
+  library of its `captured` option when it has one, and writes the blended
+  channels to bones from `context.clean`. `body-torso` writes the pelvis offset, the hips
   and the spine chain, spreading the three torso controls with
   `spineWeights` so the chain's total rotation is the same on one to four
   bones. `body-head` applies facing to the center bone, then neck and head.
@@ -504,8 +510,8 @@ across the palm and partly into it, so the fist's thumb, opposed and curled at
 its outer joints, lies across the outside of the index and middle fingers. A
 side without a hand bone or two knuckles keeps the uncalibrated write: curls
 about the model Z axis on top of the bind pose and the thumb about `thumbAxis`,
-with spread and opposition unwritten. The gait's arm swing arrives in
-the performer's channels, and so does the walk's hand: the humanoid package's `writeWalkHand` turns
+with spread and opposition unwritten. The walk's arm swing arrives in
+the performer's channels from its captured base, and the walk's hand from the gait: the humanoid package's `writeWalkHand` turns
 the gait's hand closure into a blend of the rest hand toward the `open` shape
 or the `fist`. A clip owns the arm and finger bones
 it keys: `registerClip` builds a `ClipBoneMask` once and `body.ownership()`
@@ -526,13 +532,13 @@ information only: the centerline overlap with the author's DYNAMIC (physics) bod
 wings, which the simulation resolves; a body wider than 0.65 of the shoulder span is skipped. The test skips the first
 half of the upper arm, because the shoulder joint sits beside the chest volumes by construction. The arms rest at the
 abduction the body model solved at load (`BodyModel.rest`, per side), which reaches the performer as a rig trait
-(`BodyArmTraits.restAbduct`): its seeded rest pose, the reference its corrector fits the volumes to and the pose every
+(`BodyArmTraits.restAbduct`): its rest pose, the reference its corrector fits the volumes to and the pose every
 arm form starts from all carry it, and nothing lifts the arms while frames run. The gate measures each volume and each
 head body at the scale the performer's corrector fits it to that rest hang (`fitBody`,
 `fitMMDArmVolumes`), and leaves out one fitted to nothing, so the gate and the corrector agree on what the arm
 clears. Each volume is made once in two forms (`MMDArmVolume`): the performer's collider and the gate's copy. The
 performer reports the fit by its collider, so each copy takes its own body's scale whatever the order of
-`traits.colliders`, and a copy whose body the fit does not know is refused. The model's rest solve already clears every hard volume, so among them the fit finds only what the seed's own
+`traits.colliders`, and a copy whose body the fit does not know is refused. The model's rest solve already clears every hard volume, so among them the fit finds only what the
 rest pose leans on; a head body that reaches past the shoulders is shrunk until the rest hang clears it. While the gait
 carries the feet the body passes the corrector the ankle targets the foot stage reaches (`meshAnkleTarget`), so it
 sees the model's thigh volumes swing instead of holding them where they hang at bind. `hangDeg` reports the hang in
@@ -609,7 +615,7 @@ running (no model, the Classic driver, or the classic window).
 | `overlays` | The `MMDOverlayFlags` the stage draws. |
 | `ownership` | The body's clip ownership per mask group (`root`, `leftLegIk`, `rightLegIk`, `lowerBody`, `leftArm`, `rightArm`, `leftFingers`, `rightFingers`, `upperBody`, `head`; 0-1) while the Natural driver runs. |
 | `trace { state, frames, bones, seconds, refused }` | Scene recorder state (`idle`, `recording`, `stopped`), sample and bone counts, motion duration, and named refusal; null without a recorder or refusal. |
-| `performance { tick, layers, support, shift { target, dwellS }, breath { speechLift, inhales }, gaze { kind, shiftDeg, eyeDeg, headDeg, trunkDeg, shifts, blinks }, correctionDeg { left, right }, collision { count, last }, corrector { capHits, guardScans }, writeDeviationRad { hips, torso, head, leftArm, rightArm, leftFingers, rightFingers }, gestureActivation { left, right }, arms { deg { left, right }, restDeg { left, right } } }` | The body performer while Natural drives the model: 120 Hz ticks since its reset, each performance layer as 1 on or 0 off, the weight support (+1 on the right foot), the scheduled support target and remaining dwell, the speech chest lift and phrase inhale count, the gaze goal kind with the last planned shift, eye, head and trunk angles in degrees and the shift and body-blink counts, the arm collision correction in degrees, the corrector's cap-hit and guard-scan arm ticks, this frame's largest write deviation from the clean pose per written group in radians, the gesture-layer weight applied to each arm, the nine displayed arm angles per side with their rest values in degrees, and the count of ticks on which an arm kept its previous pose for want of a clear one, with the last one (`side`, `depth`, `tick`). |
+| `performance { tick, layers, support, shift { target }, breath { speechLift, inhales }, gaze { kind, shiftDeg, eyeDeg, headDeg, trunkDeg, shifts, blinks }, correctionDeg { left, right }, collision { count, last }, corrector { capHits, guardScans }, writeDeviationRad { hips, torso, head, leftArm, rightArm, leftFingers, rightFingers }, gestureActivation { left, right }, arms { deg { left, right }, restDeg { left, right } } }` | The body performer while Natural drives the model: 120 Hz ticks since its reset, each performance layer as 1 on or 0 off, the weight support (+1 on the right foot), the planned support target (0 without one), the speech chest lift and phrase inhale count, the gaze goal kind with the last planned shift, eye, head and trunk angles in degrees and the shift and body-blink counts, the arm collision correction in degrees, the corrector's cap-hit and guard-scan arm ticks, this frame's largest write deviation from the clean pose per written group in radians, the gesture-layer weight applied to each arm, the nine displayed arm angles per side with their rest values in degrees, and the count of ticks on which an arm kept its previous pose for want of a clear one, with the last one (`side`, `depth`, `tick`). |
 
 The `director` block carries `MMDStanceDiagnostics` plus `clockOffsetMs` (the
 `advanceDirectorClock` total) and `centerY` (the センター bone's Y in model
