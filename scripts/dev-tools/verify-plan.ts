@@ -135,7 +135,7 @@ const followUpRules: readonly { paths: RegExp, reason: string, checks: string, g
   {
     paths: new RegExp(renderLoopPaths.map(row => row.re.source).join('|')),
     reason: 'render-loop code changed',
-    checks: 'the nightly perf tracker benches this branch once it is pushed with an open PR and comments the comparison there (pnpm perf status shows its findings); to measure before landing, bench base and tip as the perf-qa procedure in packages/qa-tools/README.md#perf-reports says',
+    checks: 'pnpm perf:cost profile at the start of the change, before edits, and pnpm perf:cost check after the final rebase, its report in the PR body with an Accepted cost: <reason> line when it prints off (packages/qa-tools/README.md#cost-check)',
     gateNeeds: [],
   },
   {

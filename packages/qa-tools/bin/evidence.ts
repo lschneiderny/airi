@@ -10,14 +10,15 @@ import { errorMessageFrom } from '@moeru/std'
 import { array, number, object, parse, safeParse, string } from 'valibot'
 
 import { changedFiles, git, gitCommonDir, workingTreeHash } from '../../../scripts/dev-tools/lib/git'
-import { changeNeeds, evidenceRows, formatStatusRows, readBody, verifyAtHead, VerifyRunSchema } from '../src/evidence/pr-evidence'
-import { parsePerfComments, perfCommentCovers, perfCommentQuery, TRACK_REPO } from '../src/track/pr-comment'
+import { changeNeeds, changesRenderLoop, evidenceRows, formatStatusRows, readBody, verifyAtHead, VerifyRunSchema } from '../src/evidence/pr-evidence'
+import { TRACK_REPO } from '../src/track/pr-comment'
 
 const usage = `Usage: pnpm evidence status [<pr number>] [--base <ref>]
 
-  status   list the evidence this branch's change needs since the merge base with --base (default main), and
-           whether the open pull request shows it; exits 1 while anything is missing. A body line
-           "Not run (<shots|clip|identity|perf>): <reason>" stands in for missing evidence.
+  status   list the evidence this branch's change needs since the merge base with --base (default origin/main),
+           and whether the open pull request shows it; exits 1 while anything is missing. A body line
+           "Not run (<shots|clip|identity>): <reason>" stands in for missing evidence. Perf needs a
+           pnpm perf:cost check report against the same merge base.
 `
 
 class UsageError extends Error {}
@@ -76,9 +77,11 @@ function status(base: string, named: number | null): number {
   const needs = changeNeeds(changedFiles(repoRoot, mergeBase).map(file => file.path), () => motionAffected(mergeBase))
   const verify = verifyAtHead(readVerifyLines(), { worktree: repoRoot, head, tree: workingTreeHash(repoRoot) })
   const pr = needs.length > 1 ? pullRequest(branch, named) : null
-  const comment = pr && needs.some(need => need.need === 'perf') ? parsePerfComments(gh(perfCommentQuery(pr.number))).at(-1) : undefined
-  const perfComment = comment && perfCommentCovers(comment.body, head) ? comment.url : null
-  const rows = evidenceRows({ needs, head, verify, body: pr ? readBody(pr.body) : null, perfComment })
+  const tipCovers = (tip: string) => tip === head || (
+    spawnSync('git', ['merge-base', '--is-ancestor', tip, 'HEAD'], { cwd: repoRoot }).status === 0
+    && !changesRenderLoop(git(repoRoot, ['diff', '--name-only', '--no-renames', '-z', tip, 'HEAD']).split('\0').filter(Boolean))
+  )
+  const rows = evidenceRows({ needs, head, verify, body: pr ? readBody(pr.body) : null, mergeBase, tipCovers })
   stdout.write(`${pr ? `pull request #${pr.number}\n` : ''}${formatStatusRows(rows)}\n`)
   return rows.some(row => row.state === 'missing') ? 1 : 0
 }
@@ -102,7 +105,7 @@ function main(args: string[]): number {
   const named = rest.length === 1 ? Number(rest[0]) : null
   if (named !== null && (!Number.isSafeInteger(named) || named <= 0))
     throw new UsageError(`${rest[0]} is not a pull request number`)
-  return status(values.base ?? 'main', named)
+  return status(values.base ?? 'origin/main', named)
 }
 
 try {
