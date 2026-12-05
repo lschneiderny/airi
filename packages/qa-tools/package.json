@@ -28,6 +28,7 @@
     "./t2-3d/metrics/test-trace": "./src/t2-3d/metrics/test-trace.ts",
     "./t2-3d/metrics/types": "./src/t2-3d/metrics/types.ts",
     "./t2-3d/read-trace": "./src/t2-3d/read-trace.ts",
+    "./t2-3d/runner/captured": "./src/t2-3d/runner/captured.ts",
     "./t2-3d/runner/cues": "./src/t2-3d/runner/cues.ts",
     "./t2-3d/runner/loader": "./src/t2-3d/runner/loader.ts",
     "./t2-3d/runner/measurement": "./src/t2-3d/runner/measurement.ts",
