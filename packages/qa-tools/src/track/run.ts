@@ -4,7 +4,6 @@ import type { BenchScenarioId } from '../bench/matrix'
 import type { HostLoad } from '../host-quiet/wait'
 import type { BenchScenarioAttribution, BenchScenarioComparison, BenchSide } from '../perf/bench'
 import type { AcceptedCost, Git } from './accepted-costs'
-import type { PrLanding } from './batch'
 import type { FindingOpenEvent, TrackEvent } from './findings'
 import type { BenchStep, Candidate, MetricBaseline, SubjectPlan } from './plan'
 
@@ -518,19 +517,20 @@ class Tick {
     for (const batch of benchedBatches(this.events)) {
       if (done.has(`${batch.baseSha}..${batch.tipSha}`))
         continue
-      let landings: PrLanding[]
+      let contents: Awaited<ReturnType<typeof batchLandings>>
       try {
-        landings = await batchLandings({ batch, repo: TRACK_REPO, git: args => this.git(args), gh: args => this.host.gh(args) })
+        contents = await batchLandings({ batch, repo: TRACK_REPO, git: args => this.git(args), gh: args => this.host.gh(args) })
       }
       catch (error) {
         this.host.log(`batch ${sha7(batch.baseSha)}..${sha7(batch.tipSha)}: listing its pull requests failed: ${errorMessageFrom(error) ?? 'gh failed'}`)
         continue
       }
       const findings = batchFindings(batch, this.events)
+      const { prs: landings, outside } = contents
       let written = true
       for (const landing of landings) {
         const scenarios = batchComparisons(batch, landing.scenarios, runs)
-        written = await this.writeComment(landing.pr, BATCH_COMMENT_MARKER, renderBatchComment({ batch, landing, landings, scenarios, findings })) && written
+        written = await this.writeComment(landing.pr, BATCH_COMMENT_MARKER, renderBatchComment({ batch, landing, landings, outside, scenarios, findings })) && written
       }
       if (written)
         this.append({ v: 1, t: this.host.now(), event: 'batch-commented', tickId: this.id, baselineSha: batch.baseSha, subjectSha: batch.tipSha, prs: landings.map(landing => landing.pr) })

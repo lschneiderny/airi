@@ -10,7 +10,7 @@ import { array, nullable, number, object, parse, pipe, safeInteger, string } fro
 
 import { compareBenchRefs } from '../perf/bench'
 import { formatBenchMarkdown } from '../perf/bench-markdown'
-import { scenariosForPaths } from './paths'
+import { scenariosForPaths, touchesRenderLoop } from './paths'
 import { eligibleRuns } from './plan'
 
 /** Opens the tracker's batch comment on a merged pull request; the open-PR comment keeps its own marker. */
@@ -30,6 +30,12 @@ export interface PrLanding {
   readonly scenarios: readonly BenchScenarioId[]
 }
 
+/** A render-loop change that landed on `main` outside a pull request, such as an upstream sync or a direct commit. */
+export interface OutsideLanding {
+  readonly sha: string
+  readonly subject: string
+}
+
 /** The batches of the benched `main` tips in the tracker log, oldest first. A deferred or broken night adds no tip. */
 export function benchedBatches(events: readonly TrackEvent[]): Batch[] {
   const tips: string[] = []
@@ -44,23 +50,26 @@ const MergedSchema = array(object({ number: pipe(number(), safeInteger()), merge
 const lines = (text: string) => text.split('\n').map(line => line.trim()).filter(Boolean)
 
 /**
- * The render-loop pull requests that landed in `batch`, in landing order. The fork merges by rebase, so a pull
- * request's merge commit is the last of its rebased commits on `main`, and its commit count says where it starts.
+ * The render-loop pull requests that landed in `batch`, and the render-loop commits of its other first-parent
+ * commits, each in landing order. The fork merges by rebase, so a pull request's merge commit is the last of its
+ * rebased commits on `main`, and its commit count says where it starts. Each other first-parent commit, an upstream
+ * sync merge included, is read against its first parent.
  */
 export async function batchLandings(input: {
   readonly batch: Batch
   readonly repo: string
   readonly git: (args: readonly string[]) => Promise<string>
   readonly gh: (args: readonly string[]) => Promise<string>
-}): Promise<PrLanding[]> {
+}): Promise<{ readonly prs: PrLanding[], readonly outside: OutsideLanding[] }> {
   const { batch, git, gh } = input
   const firstParent = lines(await git(['rev-list', '--first-parent', '--reverse', `${batch.baseSha}..${batch.tipSha}`]))
   if (firstParent.length === 0)
-    return []
+    return { prs: [], outside: [] }
   // GitHub reads the date in UTC; a day earlier than the base commit covers every pull request that landed after it.
   const since = format(subDays(new TZDate(Number((await git(['log', '-1', '--format=%ct', batch.baseSha])).trim()) * 1000, 'UTC'), 1), 'yyyy-MM-dd')
   const merged = parse(MergedSchema, JSON.parse(await gh(['pr', 'list', '--repo', input.repo, '--state', 'merged', '--base', 'main', '--search', `merged:>=${since}`, '--json', 'number,mergeCommit', '--limit', '200'])))
   const landings: (PrLanding & { readonly index: number })[] = []
+  const claimed = new Set<number>()
   for (const pr of merged) {
     const landingSha = pr.mergeCommit?.oid
     const index = landingSha === undefined ? -1 : firstParent.indexOf(landingSha)
@@ -70,12 +79,21 @@ export async function batchLandings(input: {
     const first = index - commits + 1
     if (!Number.isSafeInteger(commits) || commits < 1 || first < 0)
       throw new Error(`pr #${pr.number}: ${commits} commits do not fit in ${batch.baseSha.slice(0, 7)}..${batch.tipSha.slice(0, 7)}`)
+    for (let at = first; at <= index; at++)
+      claimed.add(at)
     const beforeSha = first === 0 ? batch.baseSha : firstParent[first - 1]
     const scenarios = scenariosForPaths(lines(await git(['diff', '--name-only', beforeSha, landingSha])))
     if (scenarios.length > 0)
       landings.push({ pr: pr.number, sha: landingSha, beforeSha, scenarios, index })
   }
-  return landings.sort((a, b) => a.index - b.index).map(({ index: _index, ...landing }) => landing)
+  const outside: OutsideLanding[] = []
+  for (const [index, sha] of firstParent.entries()) {
+    if (claimed.has(index))
+      continue
+    if (touchesRenderLoop(lines(await git(['diff', '--name-only', index === 0 ? batch.baseSha : firstParent[index - 1], sha]))))
+      outside.push({ sha, subject: (await git(['log', '-1', '--format=%s', sha])).trim() })
+  }
+  return { prs: landings.sort((a, b) => a.index - b.index).map(({ index: _index, ...landing }) => landing), outside }
 }
 
 /**
@@ -120,6 +138,7 @@ export function renderBatchComment(input: {
   readonly batch: Batch
   readonly landing: PrLanding
   readonly landings: readonly PrLanding[]
+  readonly outside: readonly OutsideLanding[]
   readonly scenarios: readonly BenchMarkdownScenario[]
   readonly findings: readonly string[]
 }): string {
@@ -131,6 +150,7 @@ export function renderBatchComment(input: {
     '### Perf: nightly batch',
     '',
     `This pull request landed in the batch \`${short(batch.baseSha)}..${short(batch.tipSha)}\`, the commits between two nightly benches of \`main\`. Its ${input.landings.length} render-loop pull request${input.landings.length === 1 ? '' : 's'}, in landing order: ${order}. The table compares the two benches in the scenarios this pull request touches, with \`pnpm perf compare --bench\` verdicts.`,
+    ...(input.outside.length > 0 ? ['', `Also landed in this batch outside a pull request, touching render-loop paths: ${input.outside.map(row => `\`${row.sha.slice(0, 7)}\` ${row.subject}`).join('; ')}.`] : []),
     '',
     formatBenchMarkdown(input.scenarios),
     '',
