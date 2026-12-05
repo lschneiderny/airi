@@ -17,7 +17,7 @@ runs.
 | Arm clearance sweep (`pnpm qa:motion3d clearance`) | By hand, at the base and at the tip, for a change to the body model, the arm rest pose, the arm guard, or the collisions between arms and garments. The tip passes when `--compare` against the base shows no rig newly pierced in `idle-drive` (5 % or more of frames), none with new ticks without a clear arm pose, none resting more than 8 degrees further out, and none with more than 2 points more reversing cloth. The rigs the [body model ADR](../adr/2026-11-25-body-model.md) names as limited stay pierced and are read by eye | Per rig and scenario, in headless MMD runs with physics: how often, how deeply and for how long an arm's centreline passes through her body or clothing below the neck, the upper-arm angle, and cloth jitter; with `--compare`, the change against an earlier sweep. | Sleeve-surface overlap, legs, clip-driven arms, or how the arms look. |
 | Storage write scan (`scripts/dev-tools/storage-writes.test.ts`) | `pnpm verify`, when a renderer source changes | Every storage write site in the renderer source writes a key that a state registry registration owns, from a file among its writers. | Keys built at run time, which `state-registry.browser.test.ts` checks; writes in Web Workers and libraries. |
 | Rendered smoke (`pnpm qa:smoke`) | `pnpm release` runs it before each release; run it by hand when app runtime code changed and you need it sooner | The app starts from a fresh profile with no renderer or main-process error in any window. | Chat, speech, or motion behavior. |
-| Rendered sessions (`pnpm qa:app`, the `airi-qa` MCP server) | A visible change to motion, expression, or speech | A real chat turn in the running app, with events and screenshots that show the change works. Use a Live2D or MMD model that matches the change. | How the motion feels; that is the review backlog's job. |
+| Rendered sessions (`pnpm qa:app`, the `airi-qa` MCP server) | A visible change to motion, expression, or speech | A real chat turn in the running app, with events and screenshots that show the change works. Use a Live2D or MMD model that matches the change. | Whether the motion looks natural; that is [motion review](#motion-review)'s job. |
 
 On Linux, start `qa:smoke`, `qa:app`, `qa:bench`, and every other command
 that opens app windows through `pnpm qa:display run --`. On macOS, the same
@@ -33,22 +33,31 @@ lists the smoke after its summary, and `pnpm release` runs it.
 Rendered sessions are needed only for visible changes. Other app runtime
 changes need the clean-start smoke at the branch gate, not a `qa:app` session.
 
-## Motion feel
+## Motion review
 
-Whether motion, expression, or speech looks and feels right is judged by a
-person, later, from a review backlog. It never gates landing, and an agent
-does not judge it by eye. Deterministic checks still gate: the smoke, the
-model tests, the headless rigs, and identity diffs. `/vault-sync` proposes a
-backlog note for landed commits that changed motion, with the commit range,
-date, changed paths, and the scenarios and seeds to replay, so a later
-complaint can be placed in time and bisected by rendering again.
+A motion change is judged on two questions. Intent asks whether the change
+did what it meant to do; motion checks, motion scores, the change clip a pull
+request carries, and an agent looking at rendered frames answer it. Naturalness
+asks whether the motion looks and feels right; only a person answers it, in
+motion review, later. Motion review never gates landing, and an agent never
+judges naturalness, so an agent's look at a grey mesh records intent and does
+not count as reviewed. The [glossary](glossary.md#motion-review) defines these
+terms.
+
+Motion checks gate: the smoke, the model tests, the headless rigs, and
+identity diffs. `/vault-sync` proposes a motion review note for landed commits
+that changed motion, with the commit range, date, changed paths, and the
+scenarios and seeds to replay, so a later complaint can be placed in time and
+bisected by rendering again.
 For MMD body motion the note also carries blind review pairs that
 `lab:motion3d review render` made from base and tip runs, with the model's
 look, hair and cloth. The owner judges them with `lab:motion3d review serve`
-without running the app, and each verdict lands beside its pair.
-Quality scores from the research tooling in
+without running the app, and each judgment lands beside its pair. Agents read
+those judgments before tuning or designing motion; the
+[motion QA skill](../../../.agents/skills/motion-qa/SKILL.md) says when.
+Motion scores from the research tooling in
 [`@proj-airi/lab-tools`](../../../packages/lab-tools/README.md) (`lab:*`)
-inform that review and tuning; they do not gate either.
+inform tuning and never gate, although `lab:motion3d gate` keeps its name.
 See the [motion QA levels ADR](../adr/2026-10-20-motion-qa-levels.md) for the
 history of the motion levels.
 
@@ -74,8 +83,8 @@ are listed only here.
 | A new storage key | A registration in `stateRegistry`, then `state-registry.browser.test.ts` in the stage-ui browser project and the storage write scan; see [State registry](state-persistence.md#state-registry). |
 | Any change before landing | `pnpm verify`. Do not run `pnpm verify --gate` for a pull request. |
 | App runtime code in the paths above | `pnpm verify`. `pnpm release` runs the smoke. A pull request that touches a render-loop path carries a cost check report, as the performance-sensitive row says. |
-| Natural or Live2D motion | `pnpm qa:test:model`; set `AIRI_QA_RIG_FORBOOTH` in `.env.qa` so it runs the rig test. Feel goes to the [review backlog](#motion-feel). |
-| MMD body motion (`motion-driver-humanoid` performance or locomotion, `stage-ui-mmd` body) | `pnpm qa:test:model` and `pnpm qa:motion3d affected`; keep `AIRI_QA_MMD_MODEL` set in `.env.qa` so it runs the MMD model tests. Unless it prints NOT AFFECTED, run each affected scenario with `pnpm qa:motion3d run`; for every scenario the change must not move, run it at the base and the tip and require `pnpm qa:motion3d diff` to print `IDENTICAL`. To measure quality, score the runs with `lab:motion3d gate` or a topic report; scores inform tuning and do not gate. `pnpm verify` also runs the headless work budget (`src/composables/mmd/work-budget.test.ts` in stage-ui-mmd), which counts frame-pipeline work, not time. To raise a limit, re-measure, then give the entry and the commit body a reason, as the [stage-ui-mmd README](../../../packages/stage-ui-mmd/README.md#headless-work-budget) says. Feel goes to the [review backlog](#motion-feel). |
+| Natural or Live2D motion | `pnpm qa:test:model`; set `AIRI_QA_RIG_FORBOOTH` in `.env.qa` so it runs the rig test. Naturalness goes to [motion review](#motion-review). |
+| MMD body motion (`motion-driver-humanoid` performance or locomotion, `stage-ui-mmd` body) | `pnpm qa:test:model` and `pnpm qa:motion3d affected`; keep `AIRI_QA_MMD_MODEL` set in `.env.qa` so it runs the MMD model tests. Unless it prints NOT AFFECTED, run each affected scenario with `pnpm qa:motion3d run`; for every scenario the change must not move, run it at the base and the tip and require `pnpm qa:motion3d diff` to print `IDENTICAL`. To measure quality, score the runs with `lab:motion3d gate` or a topic report; these are motion scores, which inform tuning and do not gate. `pnpm verify` also runs the headless work budget (`src/composables/mmd/work-budget.test.ts` in stage-ui-mmd), which counts frame-pipeline work, not time. To raise a limit, re-measure, then give the entry and the commit body a reason, as the [stage-ui-mmd README](../../../packages/stage-ui-mmd/README.md#headless-work-budget) says. Naturalness goes to [motion review](#motion-review). |
 | A `lab:motion3d` report rule (`packages/lab-tools/src/t2-3d/reports`) | Labelled cases in a `lab:motion3d inject` labels file, sealed before any scoring, including injected faults that must fail the changed line; the report's version bump in its own commit; every other line of the report unchanged on the identity runs, read from `--json` verdicts or a `lab:motion3d matrix` receipt. |
 | Documentation only | `pnpm verify`, which lints the files and skips typecheck and tests for Markdown. A doc in `docs/ai/context/` still runs its guard test. |
 | Performance-sensitive runtime change (frame loop, stage rendering, host CPU sampling, perf recording) | `pnpm verify`. Before the first edit, run `pnpm perf:cost profile` for the starting profile. After the final rebase, run `pnpm perf:cost check` and paste its report into the PR body; when it says `off`, reduce the cost or add an `Accepted cost: <reason>` line. `pnpm evidence status` checks both. The [cost check section](../../../packages/qa-tools/README.md#cost-check) describes the runs and the verdict. Start a cost check or a bench only when no other CPU-sensitive check is running. The nightly perf tracker and `pnpm perf status` still report findings on benchmarked commits, as the [perf reports section](../../../packages/qa-tools/README.md#perf-reports) says. |

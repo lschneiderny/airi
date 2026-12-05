@@ -97,6 +97,14 @@ What the character knows of her own body, built once at load from the mesh and i
 **Not to be confused with:** the rig profile, which maps the skeleton and holds no surface; the author's rigid bodies, which drive the cloth simulation and still stand for her head and neck; and the avatar model, which is the asset.
 **Avoid:** "collision mesh", "proxy bodies".
 
+### Change clip
+
+The video a pull request carries so a maintainer can see at a glance what a motion change did. For MMD body motion it is `lab:motion3d clip --compare` of the change's base and tip runs, side by side with each side named; for Natural or Live2D motion it is a short recording of the motion. It shows that the change did what it meant to do, never that the motion looks natural.
+
+**Code:** `packages/qa-tools/src/evidence/pr-evidence.ts` `changeNeeds` (the `clip` need); `packages/lab-tools/src/t2-3d/cli/clip.ts` `clipMotion3d` (`--compare`).
+**Not to be confused with:** a review pair (`packages/lab-tools/src/t2-3d/review/pair.ts` `ReviewPair`), which hides which side is which, renders the model's real look, and asks a person whether the motion feels natural; and a [clip](#clip), an imported MMD animation.
+**Avoid:** "review clip", "before and after video".
+
 ### Character-behavior settings
 
 One user-wide synced settings document for idle activities, touch reactions, cursor and chat attention, emotion behavior, and speaking rules. Settings > Behavior edits it. The mind receives the idle, touch, and chat permissions as fast state; renderer realisation and sensor consent keep their own settings documents.
@@ -271,7 +279,7 @@ One piece of simulated geometry of the [body model](#body-model) that hangs from
 A pure check that decides whether the character may speak unprompted now. The hard gate (`hardReason`) holds for suppressors such as do-not-disturb, a hidden stage, an away or unknown presence, stale signals, the user speaking or typing, generation in progress, or a quiet app. The urge gate integrates a hazard over elapsed time, fires when the urge crosses a drawn threshold, picks a reason, and tracks social memory: unanswered messages, damping, double texts, the ritual day, and the last own-day turn. Its memory splits by owner: the user's slice (`UserGateMemory`: the floor's last fire, the hourly cap's fires, and the ritual day) is per user, and her pacing (`CharacterPacingMemory`: last-spoke time, unanswered openings, the reply wait, the damping, the own-day mark) is per character. The reaction policy is a separate gate for spoken touch reactions. The character mind runs both the urge gate and the reaction policy as its [voice policy](#voice-policy), and the situation store ticks it. "Reach-out gate" in comments means the urge gate together with the hard gate.
 
 **Code:** `packages/stage-shared/src/situation/gate.ts` `hardReason`, `GateHardReason`, `GateOutcome`; `packages/stage-shared/src/situation/urge-gate.ts` `evaluateUrgeGate`, `UrgeGateMemory`, `UrgeGateDecision`, `UserGateMemory`, `CharacterPacingMemory`, `restoreGateMemory`; hazard math in `packages/stage-shared/src/situation/urge.ts` `accrue`, `drawThreshold`; run by `packages/character-mind/src/voice.ts` `answerVoiceTick`; ticked by `packages/stage-ui/src/stores/situation/index.ts` `useSituationStore` every `GATE_INTERVAL_MS`.
-**Not to be confused with:** `pnpm verify --gate` in dev tooling, which is unrelated; and the reaction policy (see Reaction).
+**Not to be confused with:** `pnpm verify --gate` in dev tooling, which is unrelated; `lab:motion3d gate`, which is a [motion score](#motion-score) and gates nothing; and the reaction policy (see Reaction).
 **Avoid:** "opportunity gate" (the superseded design; see Conflicting usages), "cooldown".
 
 ### Gaze arbiter
@@ -451,6 +459,13 @@ Two codes use this word. The character-state mood is the slow layer: three axes 
 **Not to be confused with:** temperament, the days-long average that sets the mood baseline; and the performance state's mode.
 **Avoid:** "emotion" for the slow layer (an emotion is one `PerformanceEmotion` of an episode).
 
+### Motion check
+
+A deterministic test of a motion change that gates landing: the model tests, the headless rig runs, the identity diff that requires every scenario the change must not move to print `IDENTICAL` at its base and its tip, the headless work budget, and the arm clearance sweep. A motion check proves what the change did, not whether it looks natural.
+
+**Code:** `packages/qa-tools/src/t2-3d/affected.ts` `decideAffected`; `packages/qa-tools/src/t2-3d/diff.ts` `diffTraces`; `packages/stage-ui-mmd/src/composables/mmd/work-budget.test.ts`; which checks a change needs is in [Testing and QA](testing.md#checks-by-change-type).
+**Not to be confused with:** a [motion score](#motion-score), which measures and never gates; and [motion review](#motion-review), where a person judges naturalness.
+
 ### Motion driver
 
 The setting that chooses which motion system moves a model. Live2D has Natural, Universal, and MAGIC; MMD has Natural and classic. The choice is stored for each display model, and the fork's default is Natural. Natural's idle activities, cursor attention, emotion motion, and touch reactions run only under the Natural driver.
@@ -458,6 +473,24 @@ The setting that chooses which motion system moves a model. Live2D has Natural, 
 **Code:** `packages/stage-ui-live2d/src/composables/live2d/live2d.ts` `Live2DMotionDriver`; `packages/stage-ui-mmd/src/stores/mmd.ts` `MMDMotionDriver`.
 **Not to be confused with:** the idle drive (see Drive), which is Natural's input for idle behavior.
 **Avoid:** "motion mode", "animation driver".
+
+### Motion review
+
+How a person judges whether her motion looks and feels natural, and how that judgment reaches the agents who tune and design motion. A person judges blind [review pairs](#review-pair), each for the whole motion and for the aspects they mark, later and in their own time; nothing waits for a judgment, and it never gates landing. Agents read earlier judgments before tuning a motion and before designing new motion. An agent that cannot make a motion come right files a review request: the runs, its attempts, and where the motion differs from people, as a question for a person instead of another attempt.
+
+Motion review judges naturalness. Intent, whether a change did what it meant to do, is judged by [motion checks](#motion-check), [motion scores](#motion-score), the [change clip](#change-clip), and an agent looking at rendered frames. An agent never judges naturalness, and an agent's look at a grey mesh is not a motion review.
+
+**Code:** `packages/lab-tools/src/t2-3d/cli/review.ts` `reviewMotion3d`; the rules are in [Testing and QA](testing.md#motion-review).
+**Not to be confused with:** the review of a pull request, which judges the change from its evidence; and the Natural motion lab's review flags (`natural-review-flags-*.json`), which mark moments of a Live2D idle on the running model.
+**Avoid:** "motion backlog", "review backlog", "visual review" for a person's judgment of naturalness, and "reviewed" for an agent's look at frames.
+
+### Motion score
+
+A number that research tooling reads from a headless MMD run and compares with a band, a recipe, or human capture: `lab:motion3d gate`, its topic reports, and `realism`. A score measures intent (direction, size relative to the recipe, release, and detectability above the rig's idle noise), informs tuning, and never gates landing. A failing score is a finding, never a reason to retune the scorer.
+
+**Code:** `packages/lab-tools/src/t2-3d/cli/gate.ts` `gateMotion3d`; `packages/lab-tools/src/t2-3d/reports`; `packages/lab-tools/src/t2-3d/cli/realism.ts` `realismMotion3d`.
+**Not to be confused with:** a [motion check](#motion-check), which gates; and the [gate](#gate) of the voice policy.
+**Avoid:** "gate", "quality gate", and "acceptance" for a score; the command keeps the name `gate`.
 
 ### Natural
 
@@ -618,6 +651,13 @@ The end of an away span: the performance resolver's `away` turns false after it 
 **Code:** `packages/stage-shared/src/performance-state/index.ts` `resolvePerformanceState`, `PerformanceEvent`; answered by `packages/character-mind/src/presence.ts` `answerPresence`.
 **Not to be confused with:** a desktop wake, an unlock or resume, which can come while the user is still away; the situation's `returned` event and `welcome-back` ritual, which are the gate's answer to the mind's `observe-return`.
 **Avoid:** "welcome back" for the return itself, "unlock".
+
+### Review pair
+
+Two renders of one scenario, seed, and rig, usually at a change's base and at its tip, shown to a person on random sides with the model's real look, hair, and cloth. The pair names what the change means to do without saying which side has it. A judgment of a pair holds one verdict for the whole motion (tip better, base better, the same, or both wrong), the aspects the judge looked at (arms, hands, trunk, head, legs, timing, hair and cloth), and a note.
+
+**Code:** `packages/lab-tools/src/t2-3d/review/pair.ts` `ReviewPair`, `ReviewJudgment`, `REVIEW_TAGS`, `REVIEW_OUTCOMES`.
+**Not to be confused with:** a [change clip](#change-clip), which names its sides and shows intent to a maintainer.
 
 ### Rig animation
 
@@ -794,14 +834,14 @@ One part of her output with a single owner: gaze, head and posture, face and exp
 
 ## Conflicting usages
 
-- **Gate.** The [situational presence ADR](../adr/2026-10-19-situational-presence.md) describes an "opportunity gate" with `evaluateGate`, `promotionGateMemory`, and `visibilityRegainGateMemory`. That section is superseded: the code exports `evaluateUrgeGate`, `promotionUrgeMemory`, and `visibilityRegainUrgeMemory` from `packages/stage-shared/src/situation/urge-gate.ts`. Comments in `packages/stage-ui/src/stores/situation/index.ts`, `packages/stage-ui/src/stores/situation/sensors/notify.ts`, and `packages/stage-ui/src/features/situation/settings.ts` still say "opportunity gate", and `packages/stage-ui/src/stores/devtools/situation-observability.ts` keeps a devtools function named `evaluateGate` that asks the leader for the urge-gate evaluation.
+- **Gate.** The [situational presence ADR](../adr/2026-10-19-situational-presence.md) describes an "opportunity gate" with `evaluateGate`, `promotionGateMemory`, and `visibilityRegainGateMemory`. That section is superseded: the code exports `evaluateUrgeGate`, `promotionUrgeMemory`, and `visibilityRegainUrgeMemory` from `packages/stage-shared/src/situation/urge-gate.ts`. Comments in `packages/stage-ui/src/stores/situation/index.ts`, `packages/stage-ui/src/stores/situation/sensors/notify.ts`, and `packages/stage-ui/src/features/situation/settings.ts` still say "opportunity gate", and `packages/stage-ui/src/stores/devtools/situation-observability.ts` keeps a devtools function named `evaluateGate` that asks the leader for the urge-gate evaluation. Motion tooling uses "gate" for a [motion score](#motion-score): the command `lab:motion3d gate`, its gate versions, and the [body motion quality gate ADR](../adr/2026-11-11-body-motion-quality-gate.md); none of them gates landing. `pnpm verify --gate` is the upstream-sync check.
 - **Character state layers.** The [layered character state ADR](../adr/2026-11-03-layered-character-state.md) names four layers: moment, mood, temperament, relationship. The stored record `CharacterStateRecordV1` holds three; the moment layer is Natural's `NaturalMood`, which lives in `packages/motion-driver-natural` and is not part of the character state.
 - **Mood.** `MoodState` in `packages/stage-shared/src/character-state/types.ts` (valence, energy, tension; hours) and `NaturalMood` in `packages/motion-driver-natural/src/mood.ts` (valence, arousal, tension; seconds) are different models under the same word.
 - **Energy.** The mood axis `energy` (`MoodAxes`, `NaturalIdleDrive`) and `NaturalPerformanceEnergy` in `packages/motion-driver-natural/src/energy.ts` (mode-driven motion scales plus the user's energy setting) share the word but not the meaning.
 - **Drive.** The [idle agency ADR](../adr/2026-11-12-idle-agency.md) gives `NaturalIdleDrive` eight fields, including a sleep permission the code no longer has. The code has six required fields and adds the optional `body`, `unreachable`, and `errands`. The producer type `IdleDrive` in `packages/stage-shared/src/character-state/types.ts` has only the first five.
 - **Reaction.** `ReactionEpisode` (expression performance), `ReactionKind` (spoken touch reactions), and `BodyReactionKind` (MMD body response) are three unrelated meanings. Name the one you mean.
 - **Performer.** The [expression performance ADR](../adr/2026-10-18-expression-performance.md) calls the Live2D expression store "the Live2D performer". The [whole-body performer ADR](../adr/2026-11-11-whole-body-performer.md) and the code use "performer" for the MMD body synthesizer (`createBodyPerformer`, `MMDBodyPerformer`), and the expression code names only `EmotionHoldPerformer`, which both renderers share.
-- **Clip.** MMD animation clips (`ClipKind`), speech clips (`SpeechClip`), audio playback clips (`PlaybackClip` in `packages/pipelines-audio/src/playback.ts`), and the internal timeline of an idle activity in `NaturalIdleActivities` all use "clip".
+- **Clip.** MMD animation clips (`ClipKind`), speech clips (`SpeechClip`), audio playback clips (`PlaybackClip` in `packages/pipelines-audio/src/playback.ts`), the internal timeline of an idle activity in `NaturalIdleActivities`, and the [change clip](#change-clip) a pull request carries all use "clip".
 - **Live2D clip.** The Live2D code also says "clip" for the playback of an SDK motion group: `getClipOwnedIds` in `packages/stage-ui-live2d/src/composables/live2d/motion-manager.ts` and `clipResidual` in `packages/stage-ui-live2d/src/composables/live2d/natural-motion-adapter.ts`. That is not the glossary Clip, which is an imported MMD animation.
 - **Presence.** The ADR title "situational presence" names the whole feature, while the code's `PresenceState` is only the user's here, idle, away, or unknown reading. The presence bubble and the presence notice are separate UI features.
 - **Host.** "Host" means the platform and desktop session in `HostCapabilities` (`HostId`), the Electron window mode in `StageHostMode`, and a settings-panel injection in `packages/stage-ui/src/components/scenarios/settings/model-settings/desktop-stage.ts` (`DesktopStageHost`).
