@@ -81,8 +81,9 @@ async function dispatch(command: string | undefined, args: string[], context: Mo
     case 'matrix': return (await import('../src/t2-3d/cli/matrix')).matrixMotion3d(args, context)
     case 'realism': return (await import('../src/t2-3d/cli/realism')).realismMotion3d(args, context)
     case 'gesture-model': return (await import('../src/t2-3d/cli/gesture-model')).gestureModelMotion3d(args, context)
+    case 'walk-head': return (await import('../src/t2-3d/cli/walk-head')).walkHeadMotion3d(args, context)
     default:
-      console.error('Usage: lab:motion3d <gate|reference|captured|report <topic>|verdicts|frames|clip|vmd|review|hands|fingers|inject|matrix|realism|gesture-model> [arguments] [--json <verdict file>]\nRuns, diffs, and affected checks are qa:motion3d commands.')
+      console.error('Usage: lab:motion3d <gate|reference|captured|report <topic>|verdicts|frames|clip|vmd|review|hands|fingers|inject|matrix|realism|gesture-model|walk-head> [arguments] [--json <verdict file>]\nRuns, diffs, and affected checks are qa:motion3d commands.')
       return 2
   }
 }
