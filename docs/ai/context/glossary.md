@@ -667,6 +667,13 @@ A looping motion that a Live2D rig's author drew for it, such as eating or sleep
 **Not to be confused with:** an idle motion, which the Universal driver plays from the rig's idle group; an MMD [clip](#clip) played as an `idle-clip` errand; and a [stage item](#stage-item), which is drawn on her and moves none of her parameters.
 **Avoid:** "hotkey animation", "idle clip" for Live2D.
 
+### Scene review
+
+One sitting in which the owner watches a scene whole and says what is worst about it. A scene is one pose recording of a scenario on one rig, such as the stand, the walk or the talk, with a recording of captured human motion on the same rig beside it where one exists. The owner marks the worst thing first: the moment, the body part, and one plain word if one fits. The owner also rates the scene "not there", "close" or "acceptable". The marks of a scene's latest review are the list that agents fix from the top. A scene review is [motion review](#motion-review) of one whole motion, so it never gates landing.
+
+**Code:** `packages/lab-tools/src/t2-3d/review/store.ts` `Scene`, `Mark`, `Rating`, `ReviewStore`; `packages/lab-tools/src/t2-3d/cli/review-scene.ts` `reviewSceneMotion3d`.
+**Not to be confused with:** a [review pair](#review-pair), which shows two runs blind and asks which moves better; a [scene session](#scene-session), which is a chat session; and a Live2D or MMD scene component, which draws the model.
+
 ### Scene session
 
 A chat session bound to an external scene, for example a Discord channel, where the character answers other people. Its replies return as text and never speak on the host. It gets no recipe tools, no reply cards, and no notices. A session without a binding is the owner's own conversation.
