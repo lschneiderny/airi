@@ -618,12 +618,12 @@ It exits 0 when the library is written, 2 on a usage error, a missing file or a 
 
 #### The local library with relaxed stands
 
-With `--zeroeggs`, the stands come from another capture, and `--out` must be a `*.local.*` file, which Git ignores, so the result cannot land in a file that Git tracks. The local library that the hosts read is `packages/motion-driver-humanoid/src/captured/library.local.json`. The walk is still the 100STYLE walk.
+With `--zeroeggs`, the stands come from another capture, and `--out` must be a `*.local.*` file, which Git ignores, so the result cannot land in a file that Git tracks. The local library that a development build of the app reads is `packages/motion-driver-humanoid/src/captured/library.local.json`. The walk is still the 100STYLE walk.
 
 - **Input.** `--zeroeggs` is a local copy of the `.bvh` files of [ZeroEGGS as retargeted to the Geno skeleton](https://github.com/orangeduck/zeroeggs-retarget) (Ghorbani, Ferstl, Holden, Troje and Carbonneau, 2022; retarget by Daniel Holden). The build reads the five `Relaxed` takes, in which the actor parks his weight over one foot with the free hip dropped and shifts to the other every 10 to 30 s, and the `Still_0` take as the stand that the trunk angles are measured from.
 - **Solve.** Every stretch of at least 12 s through which both feet stay planted becomes an idle clip. The actor speaks and gestures through these takes, so the build keeps only how he stands: a Gaussian low-pass of 0.35 s over the pelvis and the trunk keeps the stand and the weight shifts and removes the beats of his speech, and the head and the arms come from the 100STYLE stands, whose actor is silent with his arms hanging. The head keeps the facing it has in the 100STYLE stand while the chest leans and turns under it. Each shoulder keeps its angle to the vertical, so the arms hang while the chest leans. The 100STYLE stands play one after another above the chest, cross-faded over 1.5 s.
 - **Licence.** ZeroEGGS is licensed CC BY-NC-ND 4.0, which forbids sharing anything made from it. The local library is therefore never committed (Git ignores `*.local.*`), never attached to a pull request, and never part of a production build. Do not publish a clip or a trace of a run that played it. The file's `idleSource` field carries the credit.
-- **Use.** A development build of the app plays the local library when the file exists (`localCapturedLibrary` in `@proj-airi/stage-ui-mmd`), and logs `[mmd] playing the local captured library`. `pnpm qa:motion3d run --captured local` plays it in a headless run. Delete the file to return to the built-in library.
+- **Use.** A development build of the app plays the local library when the file exists (`localCapturedLibrary` in `@proj-airi/stage-ui-mmd`), and logs `[mmd] playing the local captured library`. A headless run plays the built-in library. Delete the file to return to the built-in library.
 
 ## Model evaluation
 

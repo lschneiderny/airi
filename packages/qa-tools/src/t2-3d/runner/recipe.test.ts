@@ -18,7 +18,7 @@ const stored = (detail: MotionTraceSource['detail']): MotionTraceSource['detail'
 
 describe('runRecipeFrom', () => {
   it('applies the scenario\'s length and warm-up, seed 1 and every knob at its default', () => {
-    expect(runRecipeFrom({ scenario: 'idle' })).toMatchObject({ seed: 1, seconds: 60, warmupSeconds: 10, acts: 'on', walkStyle: null, mood: null, energy: null, pep: 0, captured: 'builtin' })
+    expect(runRecipeFrom({ scenario: 'idle' })).toMatchObject({ seed: 1, seconds: 60, warmupSeconds: 10, acts: 'on', walkStyle: null, mood: null, energy: null, pep: 0 })
   })
 
   it('takes the acts switch for the idle-acts pair', () => {
@@ -59,7 +59,6 @@ describe('runRecipeFrom', () => {
     ['empty energy', { scenario: 'walk', energy: '' }],
     ['pep out of range', { scenario: 'speak', pep: '1.5' }],
     ['empty pep', { scenario: 'speak', pep: '' }],
-    ['a captured library that is neither', { scenario: 'idle', captured: 'mine' }],
   ])('refuses %s', (_, values) => {
     expect(() => runRecipeFrom(values)).toThrow(Motion3dUsageError)
   })
@@ -68,13 +67,12 @@ describe('runRecipeFrom', () => {
 describe('recorded knobs', () => {
   it('records nothing for every knob at its default, so a run without the flags keeps its trace bytes', () => {
     expect(runRecipeDetail(runRecipeFrom({ scenario: 'walk' }))).toEqual({})
-    expect(runRecipeDetail(runRecipeFrom({ scenario: 'walk', acts: 'on', pep: '0', captured: 'builtin' }))).toEqual({})
+    expect(runRecipeDetail(runRecipeFrom({ scenario: 'walk', acts: 'on', pep: '0' }))).toEqual({})
   })
 
   it('reads back every knob a run recorded', () => {
-    const recipe = runRecipeFrom({ 'scenario': 'walk', 'acts': 'off', 'walk-style': 'armSwing=0.5,head=10', 'mood': '-0.5,0.25,0.75', 'energy': '0', 'pep': '0.5', 'captured': 'local' })
-    const knobs = { acts: recipe.acts, walkStyle: recipe.walkStyle, mood: recipe.mood, energy: recipe.energy, pep: recipe.pep, captured: recipe.captured }
-    expect(knobs.captured).toBe('local')
+    const recipe = runRecipeFrom({ 'scenario': 'walk', 'acts': 'off', 'walk-style': 'armSwing=0.5,head=10', 'mood': '-0.5,0.25,0.75', 'energy': '0', 'pep': '0.5' })
+    const knobs = { acts: recipe.acts, walkStyle: recipe.walkStyle, mood: recipe.mood, energy: recipe.energy, pep: recipe.pep }
     expect(recordedKnobs(stored(runRecipeDetail(recipe)))).toEqual(knobs)
     expect(readRunRecipe(source(stored(runRecipeDetail(recipe))), { id: 'walk', seed: 3, seconds: 20, warmupSeconds: 2 })).toEqual({ ...knobs, scenario: recipe.scenario, seed: 3, seconds: 20, warmupSeconds: 2 })
   })
@@ -100,7 +98,6 @@ describe('runRecipeArguments', () => {
     ['an angle whose degrees `* 180 / Math.PI` would miss by one ulp', runRecipeFrom({ 'scenario': 'walk', 'walk-style': 'head=0.2522507407407249' })],
     ['angles built from degrees', { ...runRecipeFrom({ scenario: 'walk' }), walkStyle: { ...NEUTRAL_GAIT_STYLE, elbowCarry: degrees(33.3), armOut: degrees(-4), fold: degrees(11.25) } }],
     ['pep 0 and energy 0', runRecipeFrom({ scenario: 'speak', pep: '0', energy: '0' })],
-    ['the local captured library', runRecipeFrom({ scenario: 'idle', captured: 'local' })],
   ])('parses back to the recipe it came from: %s', (_, recipe) => {
     const argv = runRecipeArguments(recipe)
     expect(parse(argv)).toEqual(recipe)

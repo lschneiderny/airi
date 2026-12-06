@@ -678,8 +678,7 @@ A checkout can also hold a local library, `src/captured/library.local.json`,
 which Git ignores: the same walk with relaxed stands solved from a capture
 whose licence forbids sharing what is made from it. This package never reads
 it. A host passes it as `captured` in place of the built-in library: a
-development build of the MMD scene does when the file exists, and
-`qa:motion3d run` does under `--captured local`. The
+development build of the MMD scene does when the file exists. The
 [lab-tools README](../lab-tools/README.md#the-local-library-with-relaxed-stands)
 has the build and the rules for the file.
 
