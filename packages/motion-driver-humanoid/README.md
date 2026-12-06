@@ -671,7 +671,7 @@ twelve standing takes at 15 Hz and eight straight neutral walk strides of 48
 samples, each followed by its mirror. It is solved from the 100STYLE dataset
 (Ian Mason, Sebastian Starke and Taku Komura, 2022, CC BY 4.0,
 https://www.ianxmason.com/100style/). Rebuild it with
-`pnpm lab:motion3d captured build --reference <100STYLE directory>`
+`pnpm lab:motion3d captured build --reference <100STYLE directory> --out <file>`
 ([lab-tools README](../lab-tools/README.md)); never edit it by hand.
 
 A checkout can also hold a local library, `src/captured/library.local.json`,
