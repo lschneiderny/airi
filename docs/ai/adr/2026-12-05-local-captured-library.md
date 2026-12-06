@@ -1,7 +1,7 @@
 # Local captured library: relaxed stands from capture data that may not be shared
 
 Date: 2026-12-05
-Status: accepted. On 2026-12-05 the owner set the goal for MMD motion as a deeper version of what the Live2D character does, said that the project is not commercial, and approved a local, uncommitted library for the stand. The owner has not reviewed the result by eye.
+Status: accepted. On 2026-12-05 the owner set the goal for MMD motion as a deeper version of what the Live2D character does, said that the project is not commercial, and approved a local, uncommitted library for the stand. The owner has not reviewed the result by eye. Superseded on 2026-12-05 by [Generated motion](2026-12-05-generated-motion.md).
 
 ## Context
 

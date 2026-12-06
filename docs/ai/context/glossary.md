@@ -613,6 +613,16 @@ A named set of steps, or one question with an action for each answer, that the o
 **Not to be confused with:** long-term memory, which holds facts and not steps; and the toolset prompt, which says how to use a tool.
 **Avoid:** "skill" in prose (the code's `ChatInvokedSkill` is the text a keyword-invoked recipe adds to a message), "macro", "workflow".
 
+### Reference recording
+
+A stored headless MMD run of captured human motion on one rig: a scored trace and a [pose recording](../../../packages/qa-tools/README.md#pose-recording). [Motion review](#motion-review) shows it beside the generated motion of the same scenario and rig, so the owner can see what is missing. It is used in review only. The app does not ship it, and nothing plays it at runtime.
+
+The reference recordings of the walk and the stand were made at `463daef0a`, the last commit whose performer played captured motion, on six rigs. They are in the QA store under `reference-recordings/463daef0a`, never in the repository, and no later checkout can record them again. `lab:motion3d clip --compare --pose trace` poses one from its stored trace. A recording made with a local library stays on the local network and is never attached to a pull request or an issue. Talk has no reference recording.
+
+**Code:** `packages/qa-tools/src/t2-3d/pose-recording.ts` `PoseRecorder`, `parsePoseRecording`; `packages/lab-tools/src/t2-3d/cli/clip.ts` `clipMotion3d` (`--pose trace`). The rule is in the [generated motion ADR](../adr/2026-12-05-generated-motion.md).
+**Not to be confused with:** the reference clips of `lab:motion3d reference`, the human takes that the motion scores' bands are fitted to; and the reference video of `lab:natural`.
+**Avoid:** "captured base", "captured library" for a recording; both name the playback that was removed.
+
 ### Refractory
 
 A time after an episode during which the same kind of episode is refused or plays smaller. Under Natural the character mind holds her refractories once per character, as fast state on its clock: the body director's clip refractories (after an action or a dance, and the repeat window of a gesture clip) and tool refractories (movement and look), the poke surprise dedupe, and the rest of a moment expression entry. Performers report what they stamped and read the refractories back, so a model reload, a driver switch, or a stage remount keeps them, and a card switch clears them. The voice and desktop refractories (a spoken touch reaction, a screen change) were in the mind already.
@@ -821,6 +831,16 @@ A spoken reaction that a plugin or widget asks for with a [Spark Notify](#spark-
 **Code:** `packages/stage-ui/src/stores/mods/api/context-bridge.ts` `useContextBridgeStore` (`performSparkNotifyReaction`); `packages/stage-ui/src/stores/situation/index.ts` `useSituationStore` (`requestVoice`, `cancel`, `drop`); `packages/character-mind/src/voice.ts` `answerVoiceRequest`; `packages/character-mind/src/types.ts` `VoiceRequest`.
 **Not to be confused with:** a reach-out, which the gate fires; a touch reaction; and a notice turn, which speaks outside the mind.
 **Avoid:** "forced turn", "forced reaction".
+
+### Worst first
+
+The order in which the generated motion of a scene (the stand, the walk, the talk) is fixed while the owner rates it "not there". The owner watches the whole motion, with a [reference recording](#reference-recording) beside it where one exists, and marks the worst thing about it: the moment, the body part, and one plain word if one fits. An agent fixes only the top of the scene's list, by refitting that generator to human capture or by changing its form. The owner then watches the whole motion before and after the fix and says whether the fault is gone and whether anything got worse. Each entry of a worst-first list is one GitHub issue.
+
+A generator's hand-tuned constants stay as they are until it reaches the top of a list. From then on its numbers come from a committed fit.
+
+**Code:** none yet. The rule is in the [generated motion ADR](../adr/2026-12-05-generated-motion.md) and its [spec](https://github.com/lschneiderny/airi/issues/174).
+**Not to be confused with:** a [review pair](#review-pair), which asks which of two renders moves better and ranks nothing.
+**Avoid:** judging one aspect, such as an arm swing, while another fault is glaring.
 
 ## Target terms
 
