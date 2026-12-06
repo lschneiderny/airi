@@ -93,6 +93,14 @@ Later readers of the model wait for their milestones: the VRM adapter (M5) fills
 
 Outside the milestone order, the [motion against human data ADR](../adr/2026-11-30-motion-against-human-data.md) reads MMD runs and human clips as the same body channels. `lab:motion3d realism` ranks a run against held-out human takes of its class and names the features that differ; it reports and never gates. `lab:motion3d gesture-model` trains a co-speech gesture generator on ZeroEGGS and stays in the lab. `lab:motion3d vmd` exports a run for review in MMD tools. Open: the first generator reads farther from human talk than the performer, through frame noise and drift, so a generator that predicts poses rather than per-frame changes is next. The performer's `speak` hands sit low and move without the elbow, and its idle stillness differs from people's.
 
+## Return to generated motion (2026-12-05)
+
+Outside the milestone order, the [generated motion ADR](../adr/2026-12-05-generated-motion.md) ends the captured motion base. From 2026-12-04 to 2026-12-05 the performer played human takes solved from 100STYLE under every layer, and a development build could play relaxed stands solved from ZeroEGGS; the two ADRs that record this are superseded. The owner rejected playback of recorded takes at runtime: the app ships no recorded take and plays none, and capture data fits, trains, diagnoses and is the reference in review.
+
+The stand's generators (the weight-shift scheduler, the drift sway, the idle head wander and the arm idle noise) and the gait's writers of the arms, the trunk and the head are back as they were at `42763200d`, so "Idle life" and "Walk" above describe running code. On Chisa, `qa:motion3d diff` of the `idle`, `speak` and `walk` scenarios against that commit prints `IDENTICAL` for every block. `lab:motion3d captured build` still solves capture into the performer's channels, now to a file that `--out` names, for fits. The captured walk and stand survive as [reference recordings](glossary.md#reference-recording) in the QA store, on six rigs.
+
+Next, by the [generated motion spec](https://github.com/lschneiderny/airi/issues/174): each scene is fixed [worst first](glossary.md#worst-first), the walk, then the stand, then the talk. The walk's list starts with its head, which the next section measures. The stand and the talk start on the motion review site. A hand-tuned constant stays until its generator tops a list, and then comes from a committed fit. Done is the owner rating the three scenes acceptable in the running app.
+
 ## The generated walk's head, measured (2026-12-05)
 
 Outside the milestone order, and the first step of the [generated motion spec](https://github.com/lschneiderny/airi/issues/174): `walk-form` version 7 reads how the head moves with each step and judges it against the 14 everyday 100STYLE walks (`head-at-step-rate`, [lab-tools README](../../../packages/lab-tools/README.md#the-walks-head)).
