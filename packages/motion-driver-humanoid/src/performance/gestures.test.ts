@@ -4,7 +4,7 @@ import type { PerformanceLayer } from './stack'
 
 import { describe, expect, it, vi } from 'vitest'
 
-import { NEUTRAL_GAIT_STYLE } from '../locomotion/style'
+import { ARM_NOISE_DEGREES } from './arms'
 import { ARM_START, BODY_TICK, channelIndex, DEG, JOINT_LIMITS, SIDES } from './channels'
 import { BodyCollision, KEY_HEADROOM } from './collision'
 import { GESTURE_FORMS, gestureGain, NO_OFFSET, writeArmFormHand, writeHandShare } from './gesture-forms'
@@ -75,7 +75,7 @@ function speechInput(script: Script, time: number, state: { onset: number, empha
     mood: { ...base.mood, ...script.mood, tension: script.tension ?? base.mood.tension },
     gaze: { ...base.gaze, kind: utterance?.gaze ?? 'free' },
     owned: { ...base.owned, ...script.owned?.(time) },
-    gait: script.walking ? { mode: script.walking(time) ? 'walking' : 'idle', walkForm: script.walking(time), weight: 1, support: 0, stride: 0, style: NEUTRAL_GAIT_STYLE, channels: noGait, ankles: null } : base.gait,
+    gait: script.walking ? { mode: script.walking(time) ? 'walking' : 'idle', walkForm: script.walking(time), weight: 1, support: 0, channels: noGait, ankles: null } : base.gait,
   }
 }
 
@@ -829,9 +829,7 @@ describe('co-speech gestures', () => {
     }
     expect(recovering).toBeGreaterThanOrEqual(5)
     expect(correction.left / BODY_TICK).toBeLessThanOrEqual(15 * DEG)
-    // Re-pinned from 15 when the rest hang lost its seeded offsets: seed 3's right arm meets the corrector at 20 degrees
-    // a second during its unit, the same at every retraction time, so the retraction adds no kick of its own.
-    expect(correction.right / BODY_TICK).toBeLessThanOrEqual(21 * DEG)
+    expect(correction.right / BODY_TICK).toBeLessThanOrEqual(15 * DEG)
   })
 
   it('retracts a stroke cut by the unit\'s cap along its cleared path, without a corrector kick', () => {
@@ -918,10 +916,10 @@ describe('co-speech gestures', () => {
           const handBack = run.frames.findIndex((frame, i) => frame.time > 2.4 && frame.gesture.activation[side] < 1 && run.frames[i - 1].gesture.activation[side] === 1)
           expect(handBack, `seed ${seed}, energy ${energy}, ${side}`).toBeGreaterThan(0)
           exits++
-          // KEY_HEADROOM's settle: 1.9 degrees past a fed-forward key plus the arm's lag behind a trunk still settling.
+          // KEY_HEADROOM's settle: 1.9 degrees past a fed-forward key plus the elbow's 1.2 degree moving-hold noise.
           for (let j = 2; j <= 5; j++) {
             const c = ARM_START[side] + j
-            expect(Math.abs(run.frames[handBack].channels[c] - home[c]), `seed ${seed}, energy ${energy}, ${side} channel ${j}`).toBeLessThanOrEqual(3.6 * DEG)
+            expect(Math.abs(run.frames[handBack].channels[c] - home[c]), `seed ${seed}, energy ${energy}, ${side} channel ${j}`).toBeLessThanOrEqual(3.5 * DEG)
           }
         }
       }
@@ -1387,16 +1385,16 @@ describe('co-speech gestures', () => {
     const side = frames[start].hand === 'left' ? 'left' : 'right'
     // The ready key: the layer's target 0.1 s after the preparation's phase, once a submovement the followers made
     // longer has arrived; the sink (`SINK`) has moved it 0.01 degrees by then. Each arm angle stays between where it
-    // began and the key, within the degrees below: the tolerances the test had while the hang carried idle noise.
+    // began and the key, within its moving-hold noise.
     const prepared = frames.findIndex((frame, i) => i > start && frame.phase !== 'preparation')
     const key = frames[prepared + Math.round(0.1 / BODY_TICK)].targets[`gesture-${side}`]
-    ;([['Flex', 1.1], ['Abduct', 0.8], ['Twist', 1.8], ['Elbow', 1.5]] as const).forEach(([name, tolerance]) => {
+    ;(['Flex', 'Abduct', 'Twist', 'Elbow'] as const).forEach((name, k) => {
       const c = channelIndex(`${side}${name}`)
       const from = frames[start - 1].channels[c]
       let beyond = 0
       for (let i = start; i < frames.length; i++)
         beyond = Math.max(beyond, frames[i].channels[c] - Math.max(from, key[c]), Math.min(from, key[c]) - frames[i].channels[c])
-      expect(beyond / DEG, name).toBeLessThanOrEqual(tolerance)
+      expect(beyond / DEG, name).toBeLessThanOrEqual(ARM_NOISE_DEGREES[2 + k] + 0.3)
     })
   })
 

@@ -1,3 +1,4 @@
+import type { SecondOrderCoefficients, SecondOrderState } from '../dynamics'
 import type { Foot, FootAnchor, TurnStep } from '../foot-contact'
 import type { BodyLocomotionIntent, RigTraits, Vec3 } from '../types'
 import type { GaitStyle, GaitStyleKey, MutableGaitStyle } from './style'
@@ -41,6 +42,8 @@ export interface GaitTraits extends Pick<RigTraits, 'legLength' | 'footBaselineY
 export interface GaitVariability {
   readonly strideTime: number
   readonly strideLength: number
+  /** Size of each arm's own lag drift behind the shoulder girdle, in strides per unit of its drift process. */
+  readonly armLag: number
 }
 
 /**
@@ -48,8 +51,13 @@ export interface GaitVariability {
  * & Kressig 2005, J NeuroEng Rehabil 2:26, n = 49). Drawn independently, they reproduce that study's stride velocity CV
  * of 4.3 %. Each is a subject's SD over the study's 15 m of steady walking, about 11 strides, not the stationary SD of a
  * long walk (`elevenStrideShare`).
+ *
+ * `armLag` 0.002784 strides gives the left and right arms' relative phase Mirelman et al. 2015's arm phase coordination
+ * index, 1.68 % over a one-minute walk (PLoS One 10:e0136043, Table 2, ages 30 to 40, usual walking; 60 strides at their
+ * 1.43 m/s and 70.6 cm steps), together with the 1.08 % the stride drift alone gives it through unequal half strides.
+ * Solved from the drift processes' own statistics; an arm-only term would be 0.003637.
  */
-export const youngAdultStrideVariability: GaitVariability = { strideTime: 0.018, strideLength: 0.039 }
+export const youngAdultStrideVariability: GaitVariability = { strideTime: 0.018, strideLength: 0.039, armLag: 0.002784 }
 
 export interface LocomotionInput {
   /** Seconds on the fixed 120 Hz grid; only stamps events. */
@@ -78,20 +86,24 @@ export interface LocomotionInput {
 }
 
 /**
- * What the gait itself moves of the body above the feet for one tick: pelvis translation in model units (positive
- * `pelvisLateral` toward the character's right, as the reach model in this module assumes), and the trunk's lean and
- * turn roll in radians. The trunk, head and arms of a stride are the captured base's.
+ * The gait's body offsets for one tick: pelvis translation in model units (positive `pelvisLateral` toward the
+ * character's right, as the reach model in this module assumes) and rotations in radians.
  */
 export interface GaitBodyChannels {
   pelvisLateral: number
   pelvisDrop: number
   pelvisForeAft: number
-  /** The trunk's pitch into the walk, radians, positive forward: the style's lean and the lean into a start or a stop. */
-  lean: number
-  /** The trunk's roll into a turn made while walking, radians. */
-  turnRoll: number
+  lowerBodyRoll: number
+  lowerBodyYaw: number
+  upperBodyRoll: number
+  chestCounterRoll: number
+  spinePitch: number
+  chestPitch: number
+  /** The style's head carriage (`GaitStyle.head`), radians, positive down. */
+  neckPitch: number
 }
 
+/** Heel-to-toe roll of one foot (architecture 5.1). `target` stays the planning ankle; the roll is applied on top of it. */
 export interface FootRoll {
   /** Foot pitch in radians about its lateral axis; positive lifts the toes. */
   readonly pitch: number
@@ -99,6 +111,20 @@ export interface FootRoll {
   readonly ankleOffset: readonly [number, number]
   /** The ground point that holds still: the heel after a strike, the whole sole, the ball before lift-off, or none. */
   readonly pivot: 'heel' | 'flat' | 'ball' | 'air'
+}
+
+/**
+ * Architecture 5.2: the pelvis yaw travels up the spine as a counter-rotation, each torso segment at its own lag, and the
+ * head turns back against the torso so it stays on the travel line. Each lag is a link of architecture 3a's lag chain, a
+ * critically damped response to the segment below, so every segment answers a change of stride with its own dynamics.
+ * Yaws in radians, for a torso chain that does not inherit the pelvis yaw.
+ */
+export interface GaitTwist {
+  readonly lower: number
+  readonly mid: number
+  readonly upper: number
+  /** Minus the three torso yaws through a link of 80 ms lag, the reflex latency of head stabilisation. */
+  readonly head: number
 }
 
 export interface LocomotionFoot {
@@ -132,19 +158,26 @@ export interface LocomotionFrame {
   readonly restX: number
   /** Continuous phase, in steps. */
   readonly phase: number
-  /** The walk's stride phase in [0, 1): 0 as the left heel strikes, 0.5 as the right one does. */
-  readonly stride: number
   readonly feet: Record<Foot, LocomotionFoot>
   /** Same sign as WeightShiftOutput.s. */
   readonly support: number
-  readonly body: GaitBodyChannels
+  readonly body: GaitBodyChannels & { readonly chestCounterYaw: number, readonly twist: GaitTwist }
   /** True while the ordinary walk owns the gait, including its fade-out. */
   readonly walkForm: boolean
   /**
-   * The walk style in effect, the neutral one outside the ordinary walk. The gait sizes the stride, the feet and the
-   * pelvis by it; the performer's captured base sizes the trunk, the head and the arms by it (`BodyCapturedBase`).
+   * Architecture 5.3, radians, per arm: shoulder flexion and abduction, elbow flexion, clavicle protraction, the arm's
+   * roll (upper-arm twist and forearm pronation, positive inward) and the wrist's offset from its rest (`wristFlex`,
+   * palmar positive, so the style's carriage is negative).
    */
-  readonly style: GaitStyle
+  readonly armSwing: Record<Foot, {
+    readonly flexion: number
+    readonly elbowFlex: number
+    readonly abduct: number
+    readonly clavProt: number
+    readonly twist: number
+    readonly pronation: number
+    readonly wristFlex: number
+  }>
   /** The hand's closure the walk asks for (`GaitStyle.handCurl`); 1, the rest hand, outside the walk. */
   readonly handCurl: number
   /**
@@ -239,6 +272,7 @@ const sidestepPlanReach = 0.97
 const sidestepHardReach = 0.985
 const sidestepKneeSoftening = 0.02
 const sidestepFloorMargin = 0.01
+const sidestepTorsoTwist = [[-0.25, 0.03], [-0.55, 0.06], [-0.35, 0.09]] as const
 /** After arrival each foot must sit within this fore-aft share of the root, or it takes a closing step. */
 const closingShare = 0.02
 /** Step rate of the closing steps after the root has stopped, steps per second. */
@@ -392,18 +426,111 @@ const swingStartSpeed = 0.45
 /** Stance shares: the foot is flat from 12 % and its heel rises from 62 %. */
 const footFlatAt = 0.16
 const heelOffAt = 0.72
+/** Architecture 5.2: pelvis yaw at a full stride, and each torso segment's share of it (negative: a counter) and lag in steps. */
+const pelvisTwist = 6 * radians
+const torsoTwist = [[-0.13, 0.03], [-0.29, 0.06], [-0.18, 0.09]] as const
+/** Steps by which the torso's counter-rotation and the arm swing run ahead of the pelvis twist. */
+const torsoLead = 0.3
 /** Pelvis list at a full stride, and the steps by which it runs ahead of the lateral sway. */
 const pelvisList = 4.5 * radians
+const listLead = 0.3
 /** The pelvis's forward speed swings by this share of the walking speed about its mean, fastest 0.2 step after a heel strike. */
 const speedRipple = 0.2
 const rippleLag = 0.2
+/**
+ * The trunk's fore-aft nod at a full stride, most forward `nodLag` step after a heel strike, and the chest's share of it
+ * `chestNodLag` steps later still: the upper trunk answers the load the pelvis takes rather than pitching with it as one
+ * block. The trunk pitches twice a stride by a few degrees in walking adults (Thorstensson, Nilsson, Carlson and
+ * Zomlefer 1984, Acta Physiol Scand 121:9); at 1.2 degrees in one piece the chest held the same profile through the
+ * stride (independent visual audit, 2026-11-24), so 2 degrees, the chest 0.06 step behind the spine, judged on stills.
+ * The chest then took 0.4 of the nod, 0.8 degrees, and the profile still repeated step after step (independent visual
+ * audit, 2026-11-25), so the chest now nods `chestNod` of its own, 0.12 step behind the spine: the ribs visibly catch
+ * the load after the pelvis has taken it. Judged on stills; 2 + 2.5 degrees stays within the few degrees of the study.
+ */
+const trunkNod = 2 * radians
+const nodLag = 0.08
+const chestNod = 2.5 * radians
+const chestNodLag = 0.12
+/**
+ * The chest's roll against the pelvis list, as a share of the list, `chestRollLag` steps behind it: the thorax bends
+ * sideways against the pelvis's obliquity in walking (Crosbie, Vachalathiti and Smith 1997, Gait Posture 5:6), so the
+ * spine curves through each step and the shoulders ride nearer level than the hips. The share and lag are judged on
+ * stills: the shoulder line rolled 4 degrees a step against the hips' 9 before (reference rig, walk scenario).
+ */
+const chestCounterShare = 0.35
+const chestRollLag = 0.06
+/**
+ * The head's nod at a full stride, carried by the bounce, `headNodLag` steps behind the trunk's: the head rides the body
+ * a little late instead of holding one pitch. At 1.5 degrees 0.12 step behind, 80 ms at the reference step rate, the
+ * chin did not read as riding the step (independent visual audit, 2026-11-25); 2.5 degrees 0.2 step behind lands it
+ * after the chest's nod, as each link of the trunk answers the one below. Judged on stills; it stays under the trunk's
+ * nod of 4.5 degrees.
+ */
+const headNod = 2.5 * radians
+const headNodLag = 0.2
 /** Swing height at a full stride, in leg lengths. */
 const swingHeightShare = 0.13
+/** The performer's head-stabilisation latency (`STEADY_LAG` in `performance/index.ts`), seconds. */
+const headCounterLag = 0.08
+/**
+ * The elbow's swing lags the upper arm's, seconds: the forearm's whole designed trail, since the performer passes the
+ * walk's elbow swing to its follower without the elbow's cascade link or drag (`GAIT_UNLINKED_JOINTS`). Human forward
+ * walks put the forearm's angular velocity 39.7 ms behind the upper arm's at the median and 93.4 ms at P95 (bands-v8
+ * walk `gait.armSwingLagMs`, 100STYLE). At 0.04 s the walk scenarios read 68 to 74 ms on two rigs, and walk-form's
+ * wrist-lags (the forearm's world swing at least two frames behind the upper arm's) 33 to 50 ms; at 0.02 s it sat on its
+ * bar. The earlier 0.17 s matched bands-v5's `chain.upperArm-lowerArm.lagMs` median, which read the anti-phase lobe, and
+ * with the link and drag on top the forearm trailed by 290 to 309 ms (2026-12-04).
+ */
+const elbowLag = 0.04
+/**
+ * The arm's roll (twist and pronation) follows the shoulder by this much, seconds: the elbow's 0.1 s before the elbow
+ * came to trail further, so the forearm still turns inward while the arm is forward of the body and out behind it.
+ */
+const armRollLag = 0.1
+/**
+ * The right arm's swing as a share of the left's, a fixed trait: adults walking overground at a comfortable pace swing
+ * the left arm more, mean directional arm swing asymmetry index 21.9 (Killeen et al. 2018, Scientific Reports, n = 334,
+ * doi:10.1038/s41598-018-31151-9, https://www.nature.com/articles/s41598-018-31151-9).
+ */
+const rightSwingShare = 1 - 0.219
+/**
+ * The upper arm swings behind the shoulder girdle by the human walk reference's median, 25.9 ms (bands-v5 walk
+ * `chain.shoulder-upperArm.lagMs` p50, n = 24, 100STYLE forward walks). Each arm's lag drifts about it on its own stream.
+ */
+const upperArmLag = 0.0259
+/**
+ * The upper arm's angle out from the chest's vertical at the back and at the front of its swing, degrees: walking adults
+ * hold it 11 to 14 degrees out behind and 13 to 23 in front (same clips). 14 and 19 kept the arm off the body colliders
+ * before the body proxies were fitted to the rest hang; 12 and 16 sit inside the human range and keep it off them on ten rigs
+ * (2026-11-24). It is a floor on the arm's own hang, which
+ * the performer applies: a rig that already stands with its arms wider keeps its own.
+ */
+const armOutBack = 12
+const armOutForward = 16
+/**
+ * The forearm's forward rise (shoulder flexion plus elbow flexion, degrees from hanging) at which the walk starts to ease
+ * the elbow's swing, and the rise it never reaches. Walking adults' fast arms carry the hand forward to about chest
+ * height, not above it; an elbow that swung freely with a wide, carried swing lifted the forearm 123 degrees at the
+ * front, above horizontal, so the hand rose as in a wave (visual review, 2026-11-24). The neutral walk's forearm rises
+ * at most about 58 degrees, under the knee.
+ */
+const forearmRise = { knee: 60, ceiling: 85 } as const
 /**
  * Steps the loading dip's recovery lasts longer at the push's floor than at a push of 1 (`loadingDip`); it still ends
  * at 0.7 of the step, before the next strike, so the knee lands straight.
  */
 const dragRecovery = 0.2
+/**
+ * The arm's roll at a full swing, degrees either way, positive inward at the front of the swing and outward behind it,
+ * timed with the elbow. Acted walks roll the forearm 7 to 19 degrees within a stride (36 in a youthful walk), and about
+ * half the authored MMD walks key the arm twist bone, swinging 13 to 16 degrees either way (arm-hand plan, section 1).
+ * Two thirds go to pronation, which turns the hand alone; a third to the upper arm's twist, which also swings the bent
+ * forearm across the body and toward the hip.
+ */
+const armRollTwist = 2.5
+const armRollPronation = 4.5
+/** Seconds of shoulder-girdle history kept for the arms: the upper arm's lag, the elbow's after it, and drift room. */
+const girdleHistory = 0.5
 /**
  * The stride fluctuations are long-range correlated, not white (Hausdorff et al. 1995, 1996; Terrier, Turner & Schutz
  * 2005): the package's 1/f source (`createDriftNoise`, architecture 3b) stepped in strides, its time constants log-spaced
@@ -422,6 +549,8 @@ const elevenStrideShare = 0.6163
 /** `deriveSeed` indices of the gait seed's stride streams; the seed's own stream stays the first-foot tie-break. */
 const strideTimeStream = 0
 const strideLengthStream = 1
+/** `deriveSeed` indices of each arm's lag drift. */
+const armLagStreams: Record<Foot, number> = { left: 2, right: 3 }
 const sides = ['left', 'right'] as const
 /** Lateral sign: left = -1, right = +1, matching `support`. */
 const footSign: Record<Foot, 1 | -1> = { left: -1, right: 1 }
@@ -563,6 +692,17 @@ interface Walk {
   sidestep?: { readonly goalX: number, readonly rate: number, fromX: number, toX: number, phase: number }
 }
 
+/** One link of the twist's lag chain (architecture 3a): critically damped, `f = 1 / (pi delay)`, steady lag `delay`. */
+interface TwistLink {
+  readonly state: SecondOrderState
+  coefficients: SecondOrderCoefficients | null
+  delay: number
+}
+
+function twistLink(): TwistLink {
+  return { state: { y: 0, v: 0, x: 0 }, coefficients: null, delay: 0 }
+}
+
 /**
  * A turn made while walking: the facing as a function of the gait phase, `from` at `fromPhase` and `to` from `toPhase`,
  * leaving at `startRate` (radians per step) and arriving at rest.
@@ -614,6 +754,16 @@ class Locomotion {
   /** This stride's speed and cadence multipliers: stride time scales by 1 / cadence, stride length by speed / cadence. */
   private speedFactor = 1
   private cadenceFactor = 1
+  private readonly armLagNoise: Record<Foot, ReturnType<typeof createDriftNoise>>
+  /** Each arm's lag drift, in strides. */
+  private readonly armDrift: Record<Foot, number> = { left: 0, right: 0 }
+  /**
+   * The shoulder girdle's swing drive (the upper torso's twist over the full pelvis twist, times the step rate over the
+   * reference rate) on this gait's own clock: each arm samples it at its lag, so both arms answer the trunk.
+   */
+  private readonly girdle = { times: [] as number[], values: [] as number[], clock: 0 }
+  /** The step rate the swing was last scaled by; a halt keeps it, so the swing dies out with the trunk, not in a tick. */
+  private swingRate = referenceRate
   private readonly referenceLength: number
   private readonly referenceSpeed: number
   private readonly maxAcceleration: number
@@ -656,6 +806,8 @@ class Locomotion {
   private rebased = false
   private blend = 0
   private readonly lean = { y: 0, v: 0, x: 0 }
+  /** Lower, mid and upper torso, each following the one below from the pelvis yaw, then the head counter. */
+  private readonly twistLinks: readonly [TwistLink, TwistLink, TwistLink, TwistLink] = [twistLink(), twistLink(), twistLink(), twistLink()]
   private leanCoefficients = secondOrderCoefficients(leanResponse, 0)
   /** This tick's preparation lean, added to the lean target while a walk prepares. */
   private leanBias = 0
@@ -679,6 +831,10 @@ class Locomotion {
     this.random = createRandomStream(seed)
     this.strideTime = createDriftNoise({ seed: deriveSeed(seed, strideTimeStream), ...strideNoise })
     this.strideLength = createDriftNoise({ seed: deriveSeed(seed, strideLengthStream), ...strideNoise })
+    this.armLagNoise = {
+      left: createDriftNoise({ seed: deriveSeed(seed, armLagStreams.left), ...strideNoise }),
+      right: createDriftNoise({ seed: deriveSeed(seed, armLagStreams.right), ...strideNoise }),
+    }
     this.referenceLength = referenceLengthShare * traits.legLength
     this.referenceSpeed = this.referenceLength * referenceRate
     this.maxAcceleration = this.referenceSpeed
@@ -800,6 +956,9 @@ class Locomotion {
     this.rebased = true
     this.blend = 0
     this.lean.y = this.lean.v = this.lean.x = 0
+    for (const link of this.twistLinks)
+      link.state.y = link.state.v = link.state.x = 0
+    this.girdle.times.length = this.girdle.values.length = 0
     this.catches.length = 0
     this.checkFactor = 1
   }
@@ -853,7 +1012,7 @@ class Locomotion {
     if (dt !== this.leanCoefficients.dt)
       this.leanCoefficients = secondOrderCoefficients(leanResponse, dt)
     advanceSecondOrder(this.lean, leanTarget, this.leanCoefficients)
-    const frame = this.frame(mode, events, this.posture ?? this.pelvis(this.speed, this.x))
+    const frame = this.frame(mode, events, this.posture ?? this.pelvis(this.speed, this.x), dt)
     this.posture = null
     return frame
   }
@@ -932,13 +1091,48 @@ class Locomotion {
   /**
    * Advances the stride processes by `strides` and sets the multipliers: stride time ~ exp(sigma_T n_T) and stride
    * length ~ exp(sigma_L n_L) at a steady speed, independent, so the speed varies by both. Each sigma is the source's
-   * 11-stride CV over `elevenStrideShare`.
+   * 11-stride CV over `elevenStrideShare`. Each arm's lag drifts on its own stream at the same pace.
    */
   private vary(strides: number) {
     const time = this.variability.strideTime / elevenStrideShare * this.strideTime.step(strides)
     const length = this.variability.strideLength / elevenStrideShare * this.strideLength.step(strides)
     this.cadenceFactor = Math.exp(-time)
     this.speedFactor = Math.exp(length - time)
+    for (const side of sides)
+      this.armDrift[side] = this.variability.armLag * this.armLagNoise[side].step(strides)
+  }
+
+  /** Appends this tick's shoulder-girdle drive; a zero tick replaces the latest sample instead of adding time. */
+  private recordGirdle(value: number, dt: number) {
+    const girdle = this.girdle
+    if (dt > 0 || girdle.times.length === 0) {
+      girdle.clock += dt
+      girdle.times.push(girdle.clock)
+      girdle.values.push(value)
+    }
+    else {
+      girdle.values[girdle.values.length - 1] = value
+    }
+    while (girdle.times.length > 2 && (girdle.times[1] ?? 0) <= girdle.clock - girdleHistory) {
+      girdle.times.shift()
+      girdle.values.shift()
+    }
+  }
+
+  /** The shoulder-girdle drive `lag` seconds ago, linear between ticks; before the history starts, its first sample. */
+  private girdleAt(lag: number) {
+    const { times, values, clock } = this.girdle
+    const at = clock - lag
+    for (let index = times.length - 1; index > 0; index--) {
+      const from = times[index - 1] ?? at
+      if (from <= at) {
+        const to = times[index] ?? at
+        const a = values[index - 1] ?? 0
+        const b = values[index] ?? 0
+        return to > from ? a + (b - a) * Math.min(1, (at - from) / (to - from)) : b
+      }
+    }
+    return values[0] ?? 0
   }
 
   /**
@@ -1076,10 +1270,8 @@ class Locomotion {
   }
 
   /** +1 while the right foot leads, -1 while the left foot leads. */
-  /** A swing ends on a whole phase: the first foot's on the odd ones, the other foot's on the even ones. */
-  private stride(): number {
-    const strides = (this.phase - (this.leadSign === footSign.left ? 1 : 2)) / 2
-    return strides - Math.floor(strides)
+  private lead(phase: number) {
+    return -this.leadSign * Math.cos(Math.PI * (phase - 0.1))
   }
 
   private pelvis(speed: number, rootX: number) {
@@ -1800,27 +1992,123 @@ class Locomotion {
     return { pitch, ankleOffset: ball(pitch), pivot: 'ball' }
   }
 
-  private frame(mode: LocomotionFrame['mode'], events: readonly GaitEvent[], pelvis: ReturnType<Locomotion['pelvis']>): LocomotionFrame {
+  /** Advances one twist link toward `input` by `dt` (none on a zero tick) and returns its output. */
+  private followTwist(link: TwistLink, input: number, delay: number, dt: number): number {
+    if (dt > 0) {
+      if (!link.coefficients || link.coefficients.dt !== dt || Math.abs(delay - link.delay) > 1e-3 * delay) {
+        link.coefficients = secondOrderCoefficients({ f: 1 / (Math.PI * delay), zeta: 1, r: 0 }, dt)
+        link.delay = delay
+      }
+      advanceSecondOrder(link.state, input, link.coefficients)
+    }
+    return link.state.y
+  }
+
+  private frame(mode: LocomotionFrame['mode'], events: readonly GaitEvent[], pelvis: ReturnType<Locomotion['pelvis']>, dt: number): LocomotionFrame {
     const strideScale = pelvis.length / this.referenceLength
     const support = this.support(this.phase)
+    const twist = pelvisTwist * (this.walkForm ? this.style.pelvisTwist : 1)
+    const lowerBodyYaw = twist * strideScale * this.lead(this.phase)
+    // Architecture 5.2's lags, in steps at the current rate, as links of 3a's lag chain: each torso segment follows the
+    // one below it, and the head counters the torso 80 ms late.
+    const rate = this.stepRate(this.speed)
+    const nodAt = (lag: number) => (this.walkForm ? trunkNod : 0) * Math.min(1, strideScale) * Math.cos(2 * Math.PI * (this.phase - lag))
+    const nod = nodAt(nodLag)
+    const chestNodNow = (this.walkForm ? chestNod : 0) * Math.min(1, strideScale) * Math.cos(2 * Math.PI * (this.phase - nodLag - chestNodLag))
+    const [lowerLink, midLink, upperLink, headLink] = this.twistLinks
+    const [[lowerShare, lowerLag], [midShare, midLag], [upperShare, upperLag]] = this.walkForm ? torsoTwist : sidestepTorsoTwist
+    // The shoulder girdle reaches its counter-rotation before the pelvis reaches its twist, so the chain follows the twist
+    // `torsoLead` steps ahead.
+    const lowerYaw = this.followTwist(lowerLink, twist * strideScale * this.lead(this.phase + (this.walkForm ? torsoLead : 0)), lowerLag / rate, dt)
+    const midYaw = this.followTwist(midLink, lowerYaw, (midLag - lowerLag) / rate, dt)
+    const upperYaw = this.followTwist(upperLink, midYaw, (upperLag - midLag) / rate, dt)
+    const counter = this.walkForm ? this.style.torsoTwist : 1
+    const lower = lowerShare * counter * lowerYaw
+    const mid = midShare * counter * midYaw
+    const upper = upperShare * counter * upperYaw
+    const head = this.followTwist(headLink, -(lower + mid + upper), headCounterLag, dt)
+    // The trunk swings the arms (Pontzer et al. 2009): the shoulder girdle's twist drives the clavicle at once and each arm
+    // at its own drifting lag; the performer's followers are the pendulum. The step-rate ratio keeps the size at
+    // speed / v_ref, and architecture 5.3's shape is the target.
+    if (mode !== 'idle')
+      this.swingRate = rate
+    this.recordGirdle(this.swingRate / (this.walkForm ? referenceRate : sidestepReferenceRate) * upperYaw / twist, dt)
+    // A soft |x|, exact at 1: the swing's forward and back sizes differ, and a hard corner between them steps the arm's
+    // speed.
+    const soft = (value: number) => (Math.sqrt(value * value + 0.15 ** 2) - 0.15) / (Math.sqrt(1 + 0.15 ** 2) - 0.15)
+    const arm = (side: Foot) => {
+      const lag = Math.max(0, upperArmLag + 2 * this.armDrift[side] / this.swingRate)
+      const girdle = footSign[side] * this.girdleAt(0)
+      const swing = footSign[side] * this.girdleAt(lag)
+      const late = footSign[side] * this.girdleAt(lag + (this.walkForm ? elbowLag : 0.2))
+      const rolled = footSign[side] * this.girdleAt(lag + armRollLag)
+      const share = side === 'right' ? rightSwingShare : 1
+      if (!this.walkForm) {
+        const forward = Math.max(0, -swing)
+        const back = Math.max(0, swing)
+        return {
+          flexion: 2 * radians + share * (16 * radians * forward - 12 * radians * back),
+          elbowFlex: 12 * radians + share * (16 * radians * Math.max(0, -late) - 6 * radians * Math.max(0, late)),
+          abduct: -3 * radians * share * forward,
+          clavProt: -3 * radians * share * girdle,
+          twist: 0,
+          pronation: 0,
+          wristFlex: 0,
+        }
+      }
+      // 1 at the front of the swing and 0 at the back.
+      const forward = (soft(swing) - swing) / 2
+      // Walking adults swing the upper arm about 19 degrees forward and 17 to 24 back, and bend the elbow 34 degrees
+      // more at the front, straight at the back; 15.5 back here, since a wider back swing met the body colliders (Bandai Namco Research Motiondataset 2 walk clips, measured 2026-11-23).
+      const size = share * this.style.armSwing
+      const flexion = 2 * radians + size * radians * (-17.5 * swing + 2 * soft(swing))
+      // The elbow's swing eases into the forearm's ceiling, bent as the back swing is (`easeBackSwing`): the same
+      // tanh shape keeps the elbow's speed continuous.
+      const knee = forearmRise.knee * radians
+      const room = (forearmRise.ceiling - forearmRise.knee) * radians
+      // A swing wider than the walk's comes from the shoulder: the elbow's front bend gives back what the wider shoulder
+      // swing adds, so the forearm rises no higher in front than the walk's own: per unit of swing, 19.5 degrees at the
+      // shoulder's front (17.5 + 2 above) and 34 at the elbow's. A happy swing of 1.8 bent the elbow on top and carried
+      // the hand forward at shoulder height (independent visual audit, 2026-11-25).
+      const elbowSize = size <= 1 ? size : Math.max(0, 1 - (size - 1) * 19.5 / 34)
+      const rise = flexion + 2 * radians + this.style.elbowCarry + elbowSize * radians * 17 * (soft(late) - late)
+      return {
+        flexion,
+        elbowFlex: (rise <= knee ? rise : knee + room * Math.tanh((rise - knee) / room)) - flexion,
+        abduct: radians * (armOutBack + (armOutForward - armOutBack) * forward) + this.style.armOut,
+        // A folded chest rounds the shoulders forward by half its angle.
+        clavProt: -3 * radians * share * girdle + 0.5 * this.style.fold,
+        // The arm turns inward as it swings forward and back out behind.
+        twist: -size * radians * armRollTwist * rolled,
+        pronation: -size * radians * armRollPronation * rolled,
+        wristFlex: -this.style.wristCarry,
+      }
+    }
     return {
       mode,
       root: { position: { x: this.x, y: 0, z: this.z }, yaw: this.yaw },
       speed: this.speed,
       restX: this.walk?.sidestep?.toX ?? (this.walk ? this.x + this.walk.direction * brakingDistance(this.speed, this.traits.legLength) : this.x),
       phase: this.phase,
-      stride: this.stride(),
       feet: { left: this.footFrame('left', strideScale), right: this.footFrame('right', strideScale) },
       support,
       body: {
         pelvisLateral: pelvis.lateral,
         pelvisDrop: pelvis.drop,
         pelvisForeAft: pelvis.foreAft,
-        lean: this.lean.y,
-        turnRoll: this.walkForm ? this.turnRoll : 0,
+        lowerBodyRoll: this.walkForm ? -pelvisList * this.style.pelvisList * strideScale * this.support(this.phase + listLead) : -3 * radians * strideScale * support,
+        lowerBodyYaw,
+        upperBodyRoll: 1.5 * radians * strideScale * support + (this.walkForm ? this.turnRoll : 0),
+        chestCounterRoll: this.walkForm ? chestCounterShare * pelvisList * this.style.pelvisList * strideScale * this.support(this.phase + listLead - chestRollLag) : 0,
+        spinePitch: 0.6 * (this.lean.y + nod),
+        chestPitch: 0.4 * this.lean.y + chestNodNow + (this.walkForm ? this.style.fold : 0),
+        // The head keeps half of a forward-leaning style's lean off its line of sight, and nods a little after the trunk.
+        neckPitch: this.walkForm ? this.style.head - 0.5 * (this.style.lean + this.style.fold) + headNod * Math.sqrt(this.style.bounce) * Math.min(1, strideScale) * Math.cos(2 * Math.PI * (this.phase - nodLag - headNodLag)) : 0,
+        chestCounterYaw: -0.5 * lowerBodyYaw,
+        twist: { lower, mid, upper, head },
       },
       walkForm: this.walkForm,
-      style: this.walkForm ? { ...this.style } : NEUTRAL_GAIT_STYLE,
+      armSwing: { left: arm('left'), right: arm('right') },
       handCurl: this.walkForm ? this.style.handCurl : 1,
       lookAhead: this.turn ? this.turnLookAhead(this.turn) : this.yawPlan ? this.planLookAhead(this.yawPlan) : this.walk && this.walk.arrivalFacing === null ? this.yaw + wrap(this.walk.heading - this.yaw) : this.yaw,
       weight: smoothstep(this.blend),

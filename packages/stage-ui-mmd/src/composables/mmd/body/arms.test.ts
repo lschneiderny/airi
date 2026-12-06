@@ -107,12 +107,12 @@ describe('mmd arm measurement and rest clearance', () => {
   })
 
   it('rests the arm where the body model says with rigid geometry round the default rest elbow, and gates on the volumes as the corrector fitted them', () => {
-    const bare = bodyFixture(0, Math.PI, { arms: true, skin: true, captured: null })
+    const bare = bodyFixture(0, Math.PI, { arms: true, skin: true })
     hangs(bare, 60)
     bare.mesh.updateMatrixWorld(true)
     const elbow = bare.mesh.worldToLocal(bare.bone('左ひじ').getWorldPosition(new Vector3()))
     // A tube of rigid mesh round the left elbow of the default hang, which no rest within the model's bound clears.
-    const fixture = bodyFixture(0, Math.PI, { arms: true, captured: null, skin: [{ bone: '上半身2', fromY: elbow.y - 0.3, toY: elbow.y + 0.3, x: elbow.x, halfWidth: 0.3, halfDepth: 0.3 }] })
+    const fixture = bodyFixture(0, Math.PI, { arms: true, skin: [{ bone: '上半身2', fromY: elbow.y - 0.3, toY: elbow.y + 0.3, x: elbow.x, halfWidth: 0.3, halfDepth: 0.3 }] })
     const { body } = fixture
     const rest = body.bodyModel?.model.rest
     // The model opens the left rest and shrinks the volume (README rule 6); the right arm keeps the default hang.

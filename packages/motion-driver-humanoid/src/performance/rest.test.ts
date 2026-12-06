@@ -157,13 +157,14 @@ describe('the rest layer', () => {
     expect(stance * (delta('headRoll') + delta('neckRoll'))).toBeGreaterThan(3)
   })
 
-  it('wakes from a rest back onto both feet, the free heel down, instead of staying on one leg', () => {
-    // No support of Natural's own: once the rest lets its planned support go, her weight comes back between her feet.
+  it('wakes from a rest onto a soft half stance on the leg she rested on, the free heel down, instead of staying on one leg', () => {
+    // The posture's own schedule holds the support she wakes onto: no shifts of its own, no fixed support.
     const frames = run(resting('rest', 2, 20, t => ({ ...quietInput(t), posture: { amplitude: 0, shiftRate: 0, support: null } })), 30)
     const rested = frames[at(18)].support
     expect(Math.abs(rested)).toBeGreaterThan(0.9)
     const woken = frames[at(25)]
-    expect(Math.abs(woken.support)).toBeLessThan(0.1)
+    expect(woken.support * Math.sign(rested)).toBeGreaterThan(0.5)
+    expect(woken.support * Math.sign(rested)).toBeLessThan(0.7)
     // The free foot's heel, lifted while she rested on one leg, is down.
     const free = rested > 0 ? 'leftFootPitch' : 'rightFootPitch'
     expect(frames[at(18)].channels[c(free)] / DEG).toBeLessThan(-3)
