@@ -1,10 +1,12 @@
-import type { CapturedChannel } from '@proj-airi/motion-driver-humanoid/captured'
 import type { MotionTraceBone } from '@proj-airi/motion-driver-humanoid/motion-trace'
 import type { DecodedMotionTrace } from '@proj-airi/qa-tools/t2-3d/read-trace'
 
-import { CAPTURED_CHANNELS } from '@proj-airi/motion-driver-humanoid/captured'
+import type { CapturedChannel } from './library'
+
 import { DEFAULT_ARM_REST_POSE } from '@proj-airi/motion-driver-humanoid/performance'
 import { Euler, Quaternion, Vector3 } from 'three'
+
+import { CAPTURED_CHANNELS } from './library'
 
 const channel = (name: CapturedChannel) => CAPTURED_CHANNELS.indexOf(name)
 const SIDES = ['left', 'right'] as const

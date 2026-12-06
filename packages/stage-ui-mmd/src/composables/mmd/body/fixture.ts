@@ -15,15 +15,14 @@ import { MMDBody } from './index'
  * A-pose arms at 36 degrees below horizontal with thumb and index finger chains (the index has a Carlotta-style `０` metacarpal),
  * `hand` replaces those chains with a whole hand (`FixtureHand`), `twist` adds twist bones (`FixtureTwist`), and `bodies` adds a torso capsule, a hip box
  * and a physics skirt sphere, the author's rigid bodies. `skin` gives the mesh a surface for the body model: hips 1.3 to each side, a trunk 1.1
- * to each side, a head, and each `FixtureShell` given. `captured: null` stands the body at its rest pose, without the
- * captured base's movement.
+ * to each side, a head, and each `FixtureShell` given.
  */
 /** Natural fixates the cursor at `point`; the camera sits ahead of the fixture's head. */
 export function cursorAt(intent: MMDBodyInput['intent'], point: Vector3): Pick<MMDBodyInput, 'intent' | 'points'> {
   return { intent: { ...intent, gaze: { ...intent.gaze, on: 'cursor' } }, points: { cursor: point, chat: null, camera: new Vector3(0, 21, 40) } }
 }
 
-export function bodyFixture(eyeBindYaw = 0, kneeMax = Math.PI, options: { hair?: boolean, arms?: boolean, hand?: FixtureHand, twist?: FixtureTwist, bodies?: boolean, extraBodies?: ExtraBody[], spine?: 1 | 2 | 3 | 4, toes?: boolean, skin?: boolean | FixtureShell[], captured?: null } = {}) {
+export function bodyFixture(eyeBindYaw = 0, kneeMax = Math.PI, options: { hair?: boolean, arms?: boolean, hand?: FixtureHand, twist?: FixtureTwist, bodies?: boolean, extraBodies?: ExtraBody[], spine?: 1 | 2 | 3 | 4, toes?: boolean, skin?: boolean | FixtureShell[] } = {}) {
   const mesh = new SkinnedMesh(new BufferGeometry(), new MeshBasicMaterial())
   const definitions: Array<{ name: string, parent: number, position: [number, number, number], axisLimit?: [number, number, number], append?: { parent: string, ratio: number } }> = [
     { name: 'センター', parent: -1, position: [0, 10, 0] },
@@ -172,7 +171,6 @@ export function bodyFixture(eyeBindYaw = 0, kneeMax = Math.PI, options: { hair?:
   let current = input
   const body = new MMDBody(mmd, rig, {
     modelKey: 'body-test',
-    captured: options.captured,
     input: () => current,
     root: { setPose: (x, yaw) => {
       mesh.position.x = x

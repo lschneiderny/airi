@@ -2,7 +2,7 @@ import type { BodyPerformanceInput } from './contracts'
 
 import { describe, expect, it } from 'vitest'
 
-import { NEUTRAL_GAIT_STYLE } from '../locomotion/style'
+import { BodyArms } from './arms'
 import { BodyBreath } from './breath'
 import { BODY_CHANNELS, BODY_TICK, channelIndex, DEG } from './channels'
 import { createBodyPerformer } from './index'
@@ -13,6 +13,20 @@ const traits = fixtureRigs[0].traits
 const c = channelIndex
 
 describe('posture performance', () => {
+  it('lets the idle head wander a few degrees, and holds it steadier on a sustained target', () => {
+    const wander = (kind: 'free' | 'sustained') => {
+      const performer = createBodyPerformer({ traits, seed: 1 })
+      const trace = channelTrace(performer, 120, t => ({ ...idleInput(t), gaze: { ...idleInput(t).gaze, kind } }))
+      const yaw = trace[c('neckYaw')].map((v, i) => (v + trace[c('headYaw')][i]) * 180 / Math.PI).slice(1200)
+      const mean = yaw.reduce((s, v) => s + v, 0) / yaw.length
+      return Math.sqrt(yaw.reduce((s, v) => s + (v - mean) ** 2, 0) / yaw.length)
+    }
+    const free = wander('free')
+    expect(free).toBeGreaterThan(1.5)
+    expect(free).toBeLessThan(6)
+    expect(wander('sustained')).toBeLessThan(0.5 * free)
+  })
+
   it('steadies the head against a weight shift: about 0.4 of the trunk roll and 0.5 of its yaw remain at the head', () => {
     const performer = createBodyPerformer({ traits, seed: 1 })
     const trace = channelTrace(performer, 6, t => ({ ...quietInput(t), posture: { amplitude: 0, shiftRate: 0, support: t < 0.5 ? 0 : 1 } }))
@@ -124,6 +138,7 @@ describe('posture performance', () => {
     for (const support of [-1, 1]) {
       const stance = support > 0 ? 'right' : 'left'
       const free = support > 0 ? 'left' : 'right'
+      // Each shift also re-settles the arms by a few random degrees (`BodyArms`); the mean over seeds is the contrapposto.
       let bend = 0
       let lag = 0
       const seeds = [1, 2, 3, 4, 5, 6]
@@ -187,6 +202,65 @@ describe('posture performance', () => {
     expect(Math.abs(trace[c('leftFootPitch')].at(-1) ?? 1)).toBe(0)
   })
 
+  it('re-settles each hanging arm by a few degrees at a weight shift, and holds it between shifts', () => {
+    const shifted = new BodyArms(traits, 3)
+    const held = new BodyArms(traits, 3)
+    const a = new Float64Array(BODY_CHANNELS.length)
+    const b = new Float64Array(BODY_CHANNELS.length)
+    const channels = ['leftElbow', 'leftPron', 'leftWflex', 'rightElbow', 'rightPron', 'rightWflex'] as const
+    const difference = () => channels.map(channel => (a[c(channel)] - b[c(channel)]) / DEG)
+    let settled: number[] = []
+    for (let tick = 0; tick < 6 * 120; tick++) {
+      a.fill(0)
+      b.fill(0)
+      // The weight goes over to one side from the second second on, which is the shift.
+      const shoulder = tick < 120 ? 0 : Math.min(1, (tick - 120) / 120)
+      shifted.generate(quietInput(tick / 120), a, shoulder, tick < 120 ? 0 : 1)
+      held.generate(quietInput(tick / 120), b, shoulder, 0)
+      if (tick === 119)
+        expect(Math.max(...difference().map(Math.abs))).toBe(0)
+      if (tick === 4 * 120)
+        settled = difference()
+    }
+    expect(Math.max(...settled.map(Math.abs))).toBeGreaterThan(0.5)
+    expect(Math.max(...settled.map(Math.abs))).toBeLessThanOrEqual(6)
+    const later = difference()
+    settled.forEach((value, k) => expect(Math.abs(later[k] - value)).toBeLessThan(Math.max(1, Math.abs(value) * 0.6)))
+  })
+
+  it('rolls the hips with the lateral sway between weight transfers', () => {
+    const performer = createBodyPerformer({ traits, seed: 1 })
+    const trace = channelTrace(performer, 60, t => ({ ...quietInput(t), posture: { amplitude: 1, shiftRate: 0, support: 0 } }))
+    const pelvis = trace[c('pelvisX')]
+    const roll = trace[c('hipsRoll')]
+    expect(Math.max(...roll) - Math.min(...roll)).toBeGreaterThan(0.1 * Math.PI / 180)
+    // Pelvis toward +X (the left foot) loads the left leg, so the free right hip drops: positive roll.
+    expect(lagOf(pelvis, roll)).toBeGreaterThan(0)
+  })
+
+  it('has aperiodic sway and moving holds over two minutes', () => {
+    const trace = channelTrace(createBodyPerformer({ traits, seed: 1 }), 120, idleInput)
+    const sway = trace[c('pelvisZ')]
+    const mean = sway.reduce((a, b) => a + b, 0) / sway.length
+    const variance = sway.reduce((a, b) => a + (b - mean) ** 2, 0) / sway.length
+    expect(variance).toBeGreaterThan(1e-9)
+    let maxPeak = -1
+    for (let lag = 240; lag <= 3600; lag += 12) {
+      let sum = 0
+      for (let i = lag; i < sway.length; i++)
+        sum += (sway[i] - mean) * (sway[i - lag] - mean)
+      maxPeak = Math.max(maxPeak, sum / ((sway.length - lag) * variance))
+    }
+    expect(maxPeak).toBeLessThan(0.85)
+    const x = trace[c('pelvisX')]
+    const speed = x.slice(1).map((v, i) => Math.hypot(v - x[i], sway[i + 1] - sway[i]))
+    const sorted = [...speed].sort((a, b) => a - b)
+    const threshold = sorted[Math.floor(sorted.length * 0.95)] / 10
+    const holds = speed.filter(v => v < threshold).length / speed.length
+    expect(holds).toBeGreaterThan(0.05)
+    expect(holds).toBeLessThan(0.8)
+  })
+
   it('breath travels from the torso through both clavicles and arms', () => {
     const performer = createBodyPerformer({ traits, seed: 1 })
     const trace = channelTrace(performer, 16, t => ({ ...quietInput(t), breath: idleInput(t).breath }))
@@ -221,16 +295,17 @@ describe('posture performance', () => {
     expect(inhales).toBe(2)
   })
 
-  it('swings a resting arm as a decaying pendulum after a torso yaw impulse', () => {
+  it('resting arms differ and a torso yaw impulse produces a decaying pendulum', () => {
     const performer = createBodyPerformer({ traits, seed: 7 })
     const rest = performer.restChannels()
+    expect(rest[c('leftFlex')]).not.toBe(rest[c('rightFlex')])
     const baseline = createBodyPerformer({ traits, seed: 7 })
     const signal: number[] = []
     for (let i = 0; i < 1200; i++) {
       const input = quietInput(i / 120)
       const channels = new Float32Array(rest.length)
       channels[c('upperYaw')] = i >= 120 && i < 150 ? 0.25 : 0
-      const frame = performer.step({ ...input, gait: { mode: 'idle', walkForm: false, weight: 1, support: 0, stride: 0, style: NEUTRAL_GAIT_STYLE, channels, ankles: null } })
+      const frame = performer.step({ ...input, gait: { mode: 'idle', walkForm: false, weight: 1, support: 0, channels, ankles: null } })
       const reference = baseline.step(input)
       signal.push(frame.channels[c('leftFlex')] - reference.channels[c('leftFlex')])
     }
@@ -243,9 +318,9 @@ describe('posture performance', () => {
 })
 
 describe('posture and breath hooks for the performance layers', () => {
-  type Hooks = Partial<Pick<BodyPosture, 'suppressHeadCue'>>
+  type Hooks = Partial<Pick<BodyPosture, 'suppressHeadCue' | 'tempo' | 'amplitude'>>
   const run = (hooks: Hooks, seconds: number, script: (t: number) => BodyPerformanceInput = idleInput) => {
-    const posture = Object.assign(new BodyPosture(traits), hooks)
+    const posture = Object.assign(new BodyPosture(traits, 1), hooks)
     const trace: { channels: Float64Array, target: number }[] = []
     for (let tick = 0; tick < seconds * 120; tick++) {
       const out = new Float64Array(BODY_CHANNELS.length)
@@ -267,6 +342,16 @@ describe('posture and breath hooks for the performance layers', () => {
     const suppressed = run({ suppressHeadCue: true }, 2, cue)
     expect(suppressed.map(f => [...f.channels])).toEqual(run({}, 2, noCue).map(f => [...f.channels]))
     expect(run({}, 2, cue).at(-1)?.channels[c('headPitch')]).toBeGreaterThan((suppressed.at(-1)?.channels[c('headPitch')] ?? 0) + 2 * DEG)
+  })
+
+  it('scales sway by the emotion amplitude and the shift rate by its tempo, and is exact at 1', () => {
+    const neutral = run({ tempo: 1, amplitude: 1 }, 30)
+    expect(neutral.map(f => [...f.channels])).toEqual(run({}, 30).map(f => [...f.channels]))
+    const half = run({ amplitude: 0.5 }, 30)
+    const sway = (trace: typeof neutral) => Math.max(...trace.map(f => Math.abs(f.channels[c('lowerYaw')])))
+    expect(sway(half) / sway(neutral)).toBeCloseTo(0.5, 6)
+    const firstShift = (trace: typeof neutral) => trace.findIndex(f => f.target !== trace[0].target)
+    expect(firstShift(run({ tempo: 2 }, 30)) / firstShift(neutral)).toBeCloseTo(0.5, 1)
   })
 
   it('scales the breath by the emotion\'s depth and sighs one inhale 1.4 times a phrase inhale', () => {

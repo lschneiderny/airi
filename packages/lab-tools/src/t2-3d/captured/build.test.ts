@@ -1,8 +1,8 @@
-import { CAPTURED_CHANNELS } from '@proj-airi/motion-driver-humanoid/captured'
 import { Euler, Quaternion, Vector3 } from 'three'
 import { describe, expect, it } from 'vitest'
 
 import { carryQuietly, plantedRuns } from './build'
+import { CAPTURED_CHANNELS } from './library'
 
 const COUNT = CAPTURED_CHANNELS.length
 const DEG = Math.PI / 180

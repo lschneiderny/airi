@@ -1,7 +1,7 @@
 # Captured motion base: the stand and the walk's upper body play captured human motion
 
 Date: 2026-12-04
-Status: accepted. On 2026-12-04 the owner asked for a replacement direction for MMD motion, allowed earlier rulings and scores to be overridden for it, and delegated the design. The owner has not reviewed the result by eye.
+Status: accepted. On 2026-12-04 the owner asked for a replacement direction for MMD motion, allowed earlier rulings and scores to be overridden for it, and delegated the design. The owner has not reviewed the result by eye. Superseded on 2026-12-05 by [Generated motion](2026-12-05-generated-motion.md).
 
 ## Context
 
