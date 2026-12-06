@@ -39,7 +39,7 @@ Work that landed after the captured base stays: the pose recording of the headle
 
 ## The captured side after this change
 
-No checkout after this change can run the captured stand or walk. Their only record is the reference recordings in the QA store, made at `463daef0a` on six rigs: the walk and the stand with the built-in library, each as a scored trace and a pose recording, and the stand with a local library. `lab:motion3d clip --compare --pose trace` poses a reference from its stored trace, so a side-by-side clip needs no playback code. `frames`, and `clip` without `--pose trace`, re-run a trace's recipe and refuse a re-run that does not reproduce the trace, so they refuse a reference recording.
+No checkout after this change can run the captured stand or walk. Their only record is the reference recordings in the QA store, made at `463daef0a` on six rigs: the walk and the stand with the built-in library, each as a scored trace and a pose recording, and the stand with a local library. `lab:motion3d clip --compare --pose trace` poses a reference from its stored trace, so a side-by-side clip needs no playback code. `frames`, and `clip` without `--pose trace`, re-run a trace's recipe for the skinned bones that the trace lacks, and refuse a re-run that does not reproduce the trace. `frames` refuses Chisa's reference walk that way.
 
 A recording made with the local library never leaves the local network. It is never attached to a pull request or an issue.
 
