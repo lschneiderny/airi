@@ -29,7 +29,6 @@ const MIRROR_NEGATED = CAPTURED_CHANNELS.flatMap((channel, c) => channel === 'pe
 /** One quantisation step of a stored value: radians, leg lengths or half ankle spacings. */
 export const CAPTURED_SCALE = 1e-4
 
-/** The committed form of a library: every clip's frames as base64 little-endian int16, `CAPTURED_SCALE` per step. */
 /** A capture dataset, with the credit its licence requires. */
 export interface CapturedSource {
   readonly dataset: string
@@ -38,6 +37,7 @@ export interface CapturedSource {
   readonly url: string
 }
 
+/** The stored form of a library: every clip's frames as base64 little-endian int16, `CAPTURED_SCALE` per step. */
 export interface CapturedLibraryFile {
   readonly version: 1
   /** The capture data the clips were solved from. */
@@ -68,8 +68,6 @@ export interface CapturedLibrary {
   readonly idle: readonly CapturedIdleClip[]
   /** `strides` rows of `samples` frames; each stored stride is followed by its mirror image. */
   readonly walk: { readonly samples: number, readonly strides: number, readonly strideSeconds: number, readonly speed: number, readonly values: Float32Array }
-  /** Mean shoulder abduction of the idle clips' stands, radians: the hang the capture's arm swings are measured around. */
-  readonly hangAbduct: number
 }
 
 export class CapturedLibraryError extends Error {
@@ -124,8 +122,6 @@ export function decodeCapturedLibrary(file: CapturedLibraryFile): CapturedLibrar
   if (!file.idle.length)
     throw new CapturedLibraryError('the library has no idle clip')
   const idle: CapturedIdleClip[] = []
-  let abduct = 0
-  let abductCount = 0
   for (const clip of file.idle) {
     if (!(clip.frames >= 4) || !(clip.hz > 0))
       throw new CapturedLibraryError(`idle clip ${clip.id} is too short`)
@@ -139,8 +135,6 @@ export function decodeCapturedLibrary(file: CapturedLibraryFile): CapturedLibrar
         mean[c] += values[f * COUNT + c] / clip.frames
     }
     mirrorCapturedFrame(mean, 0, mirroredMean, 0)
-    abduct += mean[LEFT_ARM + 3] + mean[RIGHT_ARM + 3]
-    abductCount += 2
     idle.push({ id: clip.id, hz: clip.hz, frames: clip.frames, values, mean }, { id: `${clip.id}-mirrored`, hz: clip.hz, frames: clip.frames, values: mirrored, mean: mirroredMean })
   }
   const { samples, strides } = file.walk
@@ -159,6 +153,5 @@ export function decodeCapturedLibrary(file: CapturedLibraryFile): CapturedLibrar
   return {
     idle,
     walk: { samples, strides: strides * 2, strideSeconds: file.walk.strideSeconds, speed: file.walk.speed, values: walk },
-    hangAbduct: abduct / abductCount,
   }
 }
