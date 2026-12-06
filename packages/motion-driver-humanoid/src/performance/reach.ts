@@ -1249,7 +1249,7 @@ const reaches = new WeakMap<BodyRigTraits, Map<string, BodyReach>>()
 /**
  * The reach of `traits` fitted to `rest`, made once per rig and rest pose: the clasp's and the hair tuck's key searches
  * take up to a third of a second on a rig that refuses them, so a performer made again for the same rig, as a reset of
- * the stage makes it, does not search again.
+ * the stage makes it, does not search again, while another seed's rest does.
  */
 export function bodyReach(traits: BodyRigTraits, rest: Float32Array): BodyReach {
   let byRest = reaches.get(traits)

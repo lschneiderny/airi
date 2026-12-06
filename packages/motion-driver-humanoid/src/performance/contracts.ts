@@ -2,7 +2,7 @@ import type { Band, PerformanceEmotion } from '@proj-airi/stage-shared/expressio
 import type { PerformanceMode } from '@proj-airi/stage-shared/performance-state'
 
 import type { ClipMaskGroup } from '../clip-mask'
-import type { GaitStyle, LocomotionFrame } from '../locomotion'
+import type { LocomotionFrame } from '../locomotion'
 import type { TurnStep } from '../look-at'
 import type { RestRelativeRotation, Vec3 } from '../types'
 import type { BodySide } from './channels'
@@ -108,7 +108,7 @@ export interface BodyArmTraits {
   /**
    * The abduction this arm rests at, radians from a straight-down arm: where the hanging arm clears this rig's body
    * (`BodyModel.rest`), or `DEFAULT_ARM_REST_POSE.abduct` for a rig nobody measured. The rest pose's other angles are
-   * the performer's. The rest pose, the reference the corrector fits its proxies to (`fitBody`) and
+   * the performer's. The seeded rest pose, the reference the corrector fits its proxies to (`fitBody`) and
    * the pose every arm form starts from all take it.
    */
   readonly restAbduct: number
@@ -208,7 +208,7 @@ export interface BodyPerformanceInput {
   readonly posture: {
     readonly amplitude: number
     readonly shiftRate: number
-    /** null plans no support, and the captured stand keeps its own weight side; positive support means the RIGHT foot. */
+    /** null releases the scheduler; positive support means the RIGHT foot. */
     readonly support: number | null
   }
   readonly gaze: BodyGazeGoal & {
@@ -260,16 +260,12 @@ export interface BodyPerformanceInput {
   /** Root linear velocity in stance axes, model units/s; never integrated into root position. */
   readonly rootVelocity: Readonly<Vec3>
   readonly owned: Readonly<Record<ClipMaskGroup, number>>
-  /** Null while gait is absent. Channels use BODY_CHANNELS: the pelvis, foot pitch and toe bend override, every other channel adds. */
+  /** Null while gait is absent. Channels use BODY_CHANNELS: lower body overrides, torso/arms add. */
   readonly gait: {
     readonly weight: number
     readonly support: number
     readonly mode: LocomotionFrame['mode']
     readonly walkForm: boolean
-    /** The walk's stride phase (`LocomotionFrame.stride`), which the captured base plays its strides at. */
-    readonly stride: number
-    /** The walk style in effect (`LocomotionFrame.style`), which sizes the captured stride's arm swing and twists. */
-    readonly style: GaitStyle
     readonly channels: ArrayLike<number>
     /**
      * The ankle targets the leg IK reaches this tick (the gait's foot targets with their roll), in the stance frame and
@@ -384,6 +380,7 @@ export interface BodyPerformanceFrame {
   readonly capabilities: BodyCapabilities
   readonly diagnostics: {
     readonly shiftTarget: number
+    readonly dwell: number
     readonly speechLift: number
     readonly inhales: number
     readonly gazeShifts: number

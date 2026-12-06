@@ -25,12 +25,8 @@ deterministic motion algorithms for reusable character motion drivers.
   correction, signed knee pre-bend, body-turn step arcs, and placed-step arcs
   (`planFootPlacement`).
 - `./look-at`: `createTurnPlanner`, the turn-step contracts, and `aimEyes`.
-- `./captured`: `defaultCapturedLibrary`, the built-in library of captured human
-  standing and walking that the performer's base plays, and the library's file
-  format and codec (`decodeCapturedLibrary`, `encodeCaptured`,
-  `mirrorCapturedFrame`).
 - `./locomotion`: `createLocomotion`, a deterministic procedural gait with root
-  motion, planted world foot anchors, and body channels.
+  motion, planted world foot anchors, body channels, and arm swing.
 - `./performance`: `createBodyPerformer`, a pure whole-body performer on a
   120 Hz grid, its rig/input/frame contracts, channels, FK, arm-key solver,
   collision corrector, and extensible `PerformanceLayer` contract. Its act
@@ -139,8 +135,9 @@ deterministic motion algorithms for reusable character motion drivers.
   hip joint and the crest (ANSUR II's women), elbow out, solved from her side
   round toward the front until the hand clears the body. The key is solved at
   rest, so the act stands her square (`plan.support` 0) until the way home. The
-  gesture arms hold the key itself, so weight shifts do not move the hand.
-  Since S5d `hands-behind` holds
+  gesture arms hold the key itself, so weight shifts and the redrawn hanging
+  pose, which carried a key taken as offsets from rest up to 0.09 and 0.12 arm
+  lengths off the hip, do not move the hand. Since S5d `hands-behind` holds
   both hands at the `back-hold` arm form, low on her back near the midline,
   the right hand over the left, the wrist neutral since the hands are hidden
   from the front, and stands her square as hands on hips does. The hands go in
@@ -319,10 +316,10 @@ fluctuations are long-range correlated, not white (Hausdorff et al. 1995 and 199
 Schutz 2005, Hum Mov Sci 24:97). The study's CVs are each subject's SD over its 15 m of steady walking, about 11
 strides; inside so short a window the slow terms barely move, so the process's own SD is the source CV divided by
 0.6163, the expected 11-stride SD of the stride-averaged process (2.92 % and 6.33 %), and an 11-stride window of her walk
-shows the source's 1.8 % and 3.9 %. The streams are `deriveSeed(seed, 0)` and `deriveSeed(seed, 1)`; the seed's own
-stream still only breaks first-foot ties. A stride's time scales the step rate and its length the speed command, with the
+shows the source's 1.8 % and 3.9 %. The streams are `deriveSeed(seed, 0)` and `deriveSeed(seed, 1)`, and each arm's lag drift has its own (`2` left, `3`
+right); the seed's own stream still only breaks first-foot ties. A stride's time scales the step rate and its length the speed command, with the
 cadence law evaluated at the unvaried speed so the two stay independent; the goal is still reached exactly. Pass
-`{ strideTime: 0, strideLength: 0 }` for a periodic walk (the structural tests do).
+`{ strideTime: 0, strideLength: 0, armLag: 0 }` for a periodic walk (the structural tests do).
 
 Planted foot targets are frozen world anchors. Landing targets are re-planned until
 75% of the swing, so the stance stays symmetric about the hip while the speed
@@ -332,17 +329,40 @@ planned stance spans, the true hip joints and each foot's roll, plus a reach flo
 for off-centre stances. A leash shortens root travel if a planted ankle would end farther than 0.993 L
 (`GAIT_REACH_SHARE`) from its hip;
 `leashClamps` counts those ticks and stays zero in normal driving. `frame.body` holds
-`GaitBodyChannels`, what the gait itself moves above the feet: the pelvis translation in model units (positive
-`pelvisLateral` toward the character's right), `lean`, the trunk's pitch into the walk, and `turnRoll`, its roll into
-a turn made while walking, both in radians. The trunk, head and arms of a stride are the performer's captured base's
-(see [Captured motion](#captured-motion)), which plays its strides at `frame.stride`: the stride phase in [0, 1), 0 as
-the left heel strikes and 0.5 as the right one does. `writeGaitChannels` from `./performance` maps a frame into the
-performer's `gait.channels`, which blends them by `frame.weight`: the pelvis translation in leg lengths, the lean
-(0.6 on the lower trunk, 0.4 on the upper), the turn roll on the lower trunk, the style's carriage offsets and the
-walk's hand. While `frame.weight > 0`, the gait owns the foot
+`GaitBodyChannels` (pelvis translation with positive `pelvisLateral` toward the
+character's right, and torso rotations in radians); `writeGaitChannels` from `./performance` maps a whole frame,
+arm swing and hand included, into the performer's `gait.channels`, which blends them by `frame.weight`. While `frame.weight > 0`, the gait owns the foot
 targets: seed it with the contact planner's planted anchors (converted to world),
 and hand `frame.feet` back through `setAnchors` when it returns to idle. Pass
 `frame.root.yaw` to the turn planner as `facingYaw` with `allowTurn: false` while moving.
+`frame.body.lowerBodyYaw` turns the pelvis by `6 deg * strideScale` with the leading leg, and `frame.body.twist`
+carries it up the spine as a counter-rotation (lower, mid and upper torso at -0.25, -0.55 and -0.35 of it, 0.03, 0.06
+and 0.09 steps late) with a head counter of minus the torso's yaw 80 ms later, so the head stays near the travel
+line (architecture 5.2). Each lag is a link of architecture 3a's lag chain, a critically damped response to the
+segment below (`f = 1 / (pi lag)`), so the segments are not samples of one phase: each answers a change of stride, a
+start or a stop with its own dynamics. `chestCounterYaw` keeps its old meaning for other readers.
+`frame.armSwing` swings the arms as pendulums the trunk drives (Pontzer et al. 2009, J Exp Biol 212:523; Meyns, Bruijn
+& Duysens 2013, Gait Posture 38:555), not as copies of the leg phase: the drive is the shoulder girdle's counter-rotation
+(the upper torso's twist link over the full pelvis twist, times the step rate over the reference rate, so its size is
+`speed / v_ref` at a steady walk). The clavicle takes it at once and protracts 3 degrees with the forward swing
+(`clavProt`); each upper arm takes it 25.9 ms later, the reference walks' median shoulder-to-upper-arm lag (bands-v5
+walk `chain.shoulder-upperArm.lagMs` p50), with flexion `2 deg + (16 deg forward - 12 deg back)` and the forward hand
+moving 3 degrees toward the midline (`abduct`); the elbow takes it 40 ms after its upper arm (`elbowLag`), and the
+performer passes that swing to the elbow's follower without its cascade link or drag, so on the walk scenarios the
+forearm's angular velocity trails the upper arm's by 68 to 74 ms, inside human forward walks' 93 ms P95 (bands-v8 walk
+`gait.armSwingLagMs`) (architecture 5.3 as the drive's target). Each arm's lag drifts on its own stream, so the two arms are not
+mirror copies of one phase and they leave exact antiphase by Mirelman et al. 2015's arm phase coordination index, 1.68 %
+over a one-minute walk (PLoS One 10:e0136043, ages 30 to 40): `variability.armLag` 0.002784 strides per unit of drift,
+solved together with the 1.08 % the stride drift alone gives through unequal half strides. A start, a stop or a halt
+reaches the arms through the trunk's links, so a halted walk leaves each arm on its swing and lets it settle instead of
+dropping it in a tick; the performer's followers (architecture 3a) are the pendulum that finishes the motion. The right
+arm swings 0.781 of the left (every swing term times 0.781), the mean left-dominant asymmetry of adults walking
+overground (directional arm swing asymmetry index 21.9, Killeen et al. 2018,
+https://www.nature.com/articles/s41598-018-31151-9). In the ordinary walk the arm also rolls with the elbow's timing,
+inward at the front of its swing and outward behind it, 7 degrees either way at a full stride (`twist` 2.5, `pronation`
+4.5, sized by the style's arm swing): acted walks roll the forearm 7 to 19 degrees within a stride, and about half the
+authored MMD walks key the arm twist bone. The performer feeds the roll through its followers' inverse, as it does the
+other swung joints. The wrist and fingers come from the performer's followers.
 `frame.lookAhead` is the world yaw she is about to face: during a turn it sweeps from the facing the turn starts at to the
 final facing as a minimum-jerk move over every step but the last, so it never steps and leads the body by one step;
 otherwise it is the walk heading. `lookAhead - root.yaw` is the turn the gaze leads by, so a host can aim the gaze there
@@ -354,21 +374,18 @@ strike. `roll.ankleOffset` is the ankle's displacement from `target` as the foot
 point holds still; `target` keeps its meaning. Without `traits.foot`, and in turns, every roll is 0.
 `ballRoll(foot, pitch)` is the same ball-pivot roll for a standing foot the gait does not carry, such as the
 performer's heel raise: a host turns the foot toe-down about its ball by the performer's negative `FootPitch` channel.
-`input.style` (`GaitStyle`, default `NEUTRAL_GAIT_STYLE`) sizes the walk without changing its structure, and three
-readers apply it. The gait applies speed, stride at a given speed, bounce, foot lift, roll, step width, trunk lean, the
-push off the trailing foot (`push`: above 1 a deeper toe-off and a quicker swing start, below 1 a slow swing start,
-never less toe-off than the gait's), the knee's give after each strike (`load`, up to a bounce of 2's loading dip) and
-the hand's closure (`frame.handCurl`: 1 the rest hand; `writeWalkHand` in `./performance` blends it into the `open`
-shape toward the low end of `GAIT_STYLE_BOUNDS.handCurl` and into the `fist` toward the high end, as offsets from
-`DEFAULT_ARM_REST_POSE`). `frame.style` hands the style in effect, the neutral one outside the ordinary walk, to the
-other two. The captured base scales the stride's swing about each channel's mean over the strides: the arm swing sizes
-the shoulders' flexion and protraction and the elbows' bend, the torso twist the trunk's yaw, the pelvis twist the
-hips' yaw and the pelvis list the hips' roll. `writeGaitChannels` adds the offsets from the neutral carriage: elbow
-carry, arm hang (`armOut`), the wrist's carriage beyond the rest's 10 degrees of extension (`wristCarry`), the chest's
-fold (`fold`: chest pitch, the shoulders rounded by half of it) and head carriage (`head`, less half of the lean and
-the fold, so the head keeps half of a forward-leaning style off its line of sight). Like every arm
+`input.style` (`GaitStyle`, default `NEUTRAL_GAIT_STYLE`) sizes the walk without changing its structure: speed,
+stride at a given speed, bounce, foot lift, roll, pelvis twist and list, step width, the torso's counter-twist, arm
+swing, elbow carry (eased so the forearm never rises past 85 degrees from hanging at the front of a wide swing), arm
+hang, trunk lean, head carriage (`frame.body.neckPitch`), the wrist's carriage beyond the rest's
+10 degrees of extension (`armSwing[side].wristFlex`, palmar positive) and the hand's closure (`frame.handCurl`: 1 the
+rest hand; `writeWalkHand` in `./performance` blends it into the `open` shape toward the low end of
+`GAIT_STYLE_BOUNDS.handCurl` and into the `fist` toward the high end, as offsets from `DEFAULT_ARM_REST_POSE`), the push
+off the trailing foot (`push`: above 1 a deeper toe-off and a quicker swing start, below 1 a slow swing start, never less
+toe-off than the gait's), the knee's give after each strike (`load`, up to a bounce of 2's loading dip) and the chest's
+fold (`fold`: chest pitch, the shoulders rounded by half of it, the head keeping half off its line of sight). Like every arm
 term, the hand rides the gait's weight: standing, the hand shape stays the emotion layer's. Ratios are 1 and offsets 0 in the
-neutral style, and `GAIT_STYLE_BOUNDS` holds each value inside the range
+neutral style, which reproduces the refitted walk exactly, and `GAIT_STYLE_BOUNDS` holds each value inside the range
 acted walking styles span. Between walks the style follows its input at once; a walk or a turn under way eases into a
 new one with a 0.5 s time constant, so a change shows within a step or two. A bouncy style bends the knee after each
 heel strike, not at it; a list wider than the gait's lowers the pelvis by how far it raises the stance hip; the style's
@@ -378,6 +395,14 @@ a bob of at most 0.06 L at lift-off. A rig whose ball sits under its ankle (stil
 under 1 and walks with shorter, quicker steps, shorter still when the goal's urgency hurries her, until her top
 cadence slows the walk instead; a rig without `traits.foot` is not limited. `frame.limited` names the
 style values the rig held below the style's ask, and `qa:motion3d run` records each change as a `gait-limit` marker.
+The performer eases each walking arm's back swing into the room the rig has behind the hip (`BodyCollision.backSwing`,
+probed once per rig in 1 degree steps up to 36 degrees): the swing is unchanged to half the room and never passes it,
+so a wide style's swing slows into a tail or a skirt instead of stepping off it. A walking arm opens at least 1.5
+degrees beyond its rest hang, or to the gait's floor of 12 degrees out at the back of the swing and 16 at the front
+where that is wider. The upper body follows the pelvis through each step: the chest rolls against the pelvis list by
+0.35 of it, 0.06 step behind; the spine nods 2 degrees a step and the chest 2.5 degrees of its own 0.12 step after it;
+the head nods 2.5 degrees, scaled by the root of the style's bounce, 0.2 step after the spine; and the elbow trails the
+shoulder by 0.17 s, while the arm's roll keeps 0.1 s.
 `walkStyleFrom({ mood, energy, baseline, urgency })` turns the performer's mood, the host energy, a character's
 `GaitBaseline` (a card's walking baseline, owned by `@proj-airi/stage-shared/character-state`) and the goal's urgency
 into a style (the walk style ADR, `docs/ai/adr/2026-11-23-walk-style.md`); a calm mood at resting tension and energy
@@ -388,7 +413,8 @@ closes it a little. Each mood also shows in the legs and trunk: arousal and glad
 sadness slowly; tension loads the step, most with arousal, and fatigue loads it too, and a push below 1 rises out of
 the loaded knee slowly; sadness folds the chest, narrows and shortens the step, less as arousal rises, fatigue folds it
 a little and gladness opens it. Tension alone lowers the step, but with arousal the foot lifts clear. Tension squares the shoulders to the path and holds the elbow lower, so an angry walk carries it 8 degrees.
-Fatigue bends her from the hips more than at the neck. An urgency above `WALK_URGENCY` leans the trunk forward, up to 6
+Fatigue bends her from the hips more than at the neck. An arm swing wider than the walk's comes from the shoulder: the
+elbow's front bend gives back what the shoulder adds. An urgency above `WALK_URGENCY` leans the trunk forward, up to 6
 degrees more at 1; at or below it, or omitted, the urgency changes no style value.
 
 `rebase` teleports the root, re-plants both feet at the bind ankle offsets, and
@@ -464,8 +490,8 @@ close arrives in place without walking. A goal waits while
 she speaks and is dropped after `PENDING_GOAL_TTL_MS`. Tool requests are
 refused inside the movement or look refractory of the `refractory` input. The
 boundary is fixed: the director chooses goals and never moves the
-root; locomotion integrates the position, gait phase, step targets and root
-yaw, and never chooses a goal.
+root; locomotion integrates the position, gait phase, step targets, arm swing
+and root yaw, and never chooses a goal.
 
 The optional `reach` input lists every ground line she may walk to, for a row of
 displays; `ground` stays the one she stands on. A goal with a destination (the
@@ -629,100 +655,6 @@ streams never change.
 Time steps are finite, nonnegative seconds. A zero tick consumes no draw and
 returns the current value. No step method allocates.
 
-## Captured motion
-
-```ts
-import { defaultCapturedLibrary } from '@proj-airi/motion-driver-humanoid/captured'
-import { createBodyPerformer } from '@proj-airi/motion-driver-humanoid/performance'
-
-const performer = createBodyPerformer({ traits, seed: 7, captured: defaultCapturedLibrary() })
-```
-
-`./captured` holds human standing and walking as data, which the performer's
-base plays. A library is rig-independent. Each frame is one row of
-`CAPTURED_CHANNELS`, 42 values: `pelvisSide`, the pelvis's sideways offset
-from the midpoint of the ankles in half ankle spacings, positive toward the
-character's left, so 1 stands it over the left ankle on any rig; `pelvisY` and
-`pelvisZ` in leg lengths; then radians with the meaning of the performer's
-channel of the same name, the yaw, pitch and roll of the hips, the trunk
-controls, the neck and the head, and each arm's nine joint angles from a
-straight-down arm. The lower trunk is stored twice, from the root (`lower*`)
-and from the hips (`lowerHips*`), because a rig's spine hangs from either. A
-library stores no finger, leg or foot.
-
-`CapturedLibraryFile` is the stored form: the `source` with the credit its
-licence requires (and `idleSource` when the idle clips come from another
-capture), the channel list, the idle clips (`id`, `hz`, `frames`) and
-the walk (`samples` a stride, `strides`, and the mean `strideSeconds` and
-`speed` in leg lengths per second). Each stride runs from one left heel strike
-to the next and is periodic, so any stride follows any other. `encodeCaptured`
-writes a clip's frames as base64 little-endian int16, `CAPTURED_SCALE` (1e-4)
-a step. `decodeCapturedLibrary(file)` returns the `CapturedLibrary` the
-performer plays, and throws `CapturedLibraryError` for another version,
-another channel list, no idle clip, or data that does not match its counts.
-It follows each idle clip and each stride with its mirror image
-(`mirrorCapturedFrame`: the arms swap, and the sideways pelvis offset and every
-trunk yaw and roll change sign), a mirrored stride starting half a stride on,
-at its own left heel strike. `hangAbduct` is the stands' mean shoulder
-abduction.
-
-`defaultCapturedLibrary()` decodes the built-in library, `100style.json`, once:
-twelve standing takes at 15 Hz and eight straight neutral walk strides of 48
-samples, each followed by its mirror. It is solved from the 100STYLE dataset
-(Ian Mason, Sebastian Starke and Taku Komura, 2022, CC BY 4.0,
-https://www.ianxmason.com/100style/). Rebuild it with
-`pnpm lab:motion3d captured build --reference <100STYLE directory> --out <file>`
-([lab-tools README](../lab-tools/README.md)); never edit it by hand.
-
-`BodyCapturedBase` plays a library for the performer, which steps it after the
-arm followers, since they would lag it, and adds its `offset`, the captured
-pose less the rest pose: each channel takes
-`(1 - stack.activation[c]) * offset[c]`, so a layer that overrides a channel
-fades the capture out of it. Without the `captured` option the base is the rest
-pose, which a test of one layer starts from.
-
-Standing, the base plays the stands in spans. A span starts at a random frame
-that leaves at least `IDLE_SPAN` (5 s) and `IDLE_FADE` (1.5 s) to play, at a
-rate within `IDLE_RATE` (0.08) of the capture's, and cross-fades by minimum
-jerk into the next span over `IDLE_FADE` as its clip nears the end. A stand is
-on one foot when its mean `pelvisSide` lies more than `SIDE_CENTRE` (0.08) from
-the middle. With the chance `SHIFT_CHANCE` (0.35) times the shift rate the next
-span is a stand on another foot, and the cross-fade is her weight shift;
-otherwise it is another stand on the same foot. `frame.support` reads the
-stand's side from the captured pelvis, full at `SUPPORT_SIDE` (0.6 half ankle
-spacings). A planned support takes the pelvis from the stand, a centred or a
-partial one too: the captured sideways offset and support are scaled by
-`1 - BodyPosture.planned`, which follows whether a support is planned as the
-weight transfer follows its side.
-
-Under a gait the stand gives the pelvis to the gait by its weight, and the
-share of that weight the ordinary walk owns (`gait.walkForm`) plays the strides
-at `gait.stride`. The next stride, drawn from the seed, fades in over the
-second half of the current one and is whole at the wrap. `gait.style` sizes the
-swing as the locomotion section says. A new goal during a stop restarts the
-gait's stride while the walk still has its weight. The base reads a restart
-from the gait's mode turning to `starting`, or from a stride phase that moves
-by more than `RESTART_STEP` (0.1) in a tick, and blends from the pose it left
-over `RESTART_BLEND` (0.3 s).
-
-`CapturedLife` holds the hooks the performer feeds each tick, each 1 at
-baseline: `rate`, the emotion tempo, scales the stands' playback; `amplitude`,
-Natural's posture amplitude times the emotion's, scales a stand's motion about
-its clip mean; `shift`, Natural's shift rate, scales the chance of a weight
-shift.
-
-On a rig the base drives the pelvis only with leg IK, with `pelvisSide` scaled
-by the rig's half ankle spacing over its leg length. A rig whose spine hangs
-from the hips takes `lowerHips*` for its lower trunk and any other rig `lower*`,
-and a rig without clavicles takes no clavicle channel. Each arm joint is an
-offset from `DEFAULT_ARM_REST_POSE`, and the abduction from the smaller of the
-library's `hangAbduct` and the rig's `restAbduct`: a rig whose hang is wider
-than the capture's keeps it and takes the capture's swing around it, and a
-narrower one takes the capture's abduction. The performer eases each arm's
-swing behind its rest into the room the rig has behind the hip
-(`easeBackSwing`, `BodyCollision.backSwing`). The base draws from
-`deriveSeed(seed, 200)`.
-
 ## Whole-body performance
 
 ```ts
@@ -735,17 +667,13 @@ const frame = performer.step(input)
 // Copy frame.channels before the next step if retaining it for interpolation.
 ```
 
-The performer owns posture, the captured base (her stand, her weight shifts
-and a stride's trunk, head and arms), breath, arm rest and secondary dynamics,
-gaze planning, layer composition, soft limits, and final arm collision
-correction. It never integrates root position, chooses
+The performer owns posture, seeded support transfers, aperiodic sway, breath,
+arm rest and secondary dynamics, gaze planning, layer composition, soft limits,
+and final arm collision correction. It never integrates root position, chooses
 a director goal, reads a clock, writes a bone, or imports Natural. The MMD body
 of `@proj-airi/stage-ui-mmd` poses every bone from it under the Natural driver.
 
-The posture carries only a planned support: a layer's `plan.support`, or a
-turn's. Without one it holds an even stand, and her own weight shifts are the
-captured base's (see [Captured motion](#captured-motion)). A planned support
-transfer stands her in contrapposto through the whole body. The trunk
+A support transfer stands her in contrapposto through the whole body. The trunk
 rolls the shoulder line against the hips, 5.8 degrees per unit of support
 against the hips' 4.5, and the clavicle over the free leg rides up 3 degrees.
 The arms cross with the legs: the arm over the stance leg hangs long, drawn in
@@ -756,14 +684,18 @@ arrived. As the weight leaves a foot, its heel rises up to 6 degrees, toe-down
 about its ball through the foot's `FootPitch` channel, so the free knee bends forward. The lift starts at support
 0.35, deepens at low arousal, and eases down while a turn steps. The heel
 follows in about half a second of its own, so a quick transfer never sets it
-down at the weight's speed, and a lift under 0.1 degrees is left flat.
+down at the weight's speed, and a lift under 0.1 degrees is left flat. Each new
+support target also re-settles the hanging arms. The elbow, the forearm's
+pronation, the wrist and the finger curl find a new hang, drawn per shift and
+per side. The settle follows the shoulder's arrival over the stance and exists
+only while she stands on one leg.
 
 `step` advances exactly `BODY_TICK` (1/120 second), regardless of display rate.
 The adapter supplies interpolated continuous inputs, consumes discrete events
 once, and interpolates the previous and current channel buffers for display.
 The frame, channel array, diagnostics, and turn-event array are borrowed until
 the next `step` or `reset`. `restChannels()` returns an owned, collision-cleared
-snapshot of the initial reference. `reset()` rewinds all streams, timers,
+snapshot of the seed's initial reference. `reset()` rewinds all streams, timers,
 filters, layer state and collision correction; use it on a teleport or rebase.
 
 The complete plain-data contracts are in
@@ -837,7 +769,10 @@ yaw, the trunk's share of the sway roll and the gaze trunk are intent and are
 not cancelled. The trunk carries 0.6
 of that share while the gaze holds a target or travels and all of it for a free
 gaze; a change of gaze kind moves the share through the same lag links as the
-head yaw it scales, so the trunk never steps on it.
+head yaw it scales, so the trunk never steps on it. At idle the head also
+wanders slowly on the performer's own seeded streams (a gated drift, its
+velocity smoothed at 0.25 Hz), scaled by `posture.amplitude` and eased to 0.3
+while the gaze holds a sustained target or shifts.
 
 The channel table contains 77 scalars: pelvis XYZ in leg lengths; hips,
 three torso controls, neck and head in intrinsic YXZ radians; and per side nine
@@ -857,7 +792,8 @@ unreachable key returns null. Check its limits and clearance before playback.
 Each arm follower trails its parent through a drag term (architecture 3a).
 The elbow trails the upper arm's swing in the world, its flex rate minus the
 trunk pitch rate, so the plumb line's counter-rotation of the upper arm against
-a pitching trunk (stillness in the world) never swings the forearm. The hand
+a pitching trunk (stillness in the world) never swings the forearm. That trail
+yields to a walk's weight, because the gait times the elbow itself. The hand
 trails the forearm's swing in the world (upper-arm flex rate plus elbow rate
 minus the trunk pitch rate) about the elbow's axis, split between deviation and
 flexion by pronation: it bends back as the forearm swings forward and flops
@@ -885,14 +821,14 @@ shape is the articulation while it holds, and so is the hand of an act's key the
 gesture arms hold. An emotion's hand shape and the arm swing's flick count from the living hand
 (`PerformanceContext.hand`), so the life does not show through them. A small tremor along the synergies
 and each joint rides under every layer, scaled by the arm's activity gate.
-Terms that several arm joints receive at once (breath, weight, a
+Terms that several arm joints receive at once (breath, weight, gait swing, a
 layer's key) pass each joint's lag link before its follower, with delay
 `s_j + max(0, tau_upper - tau_j)`: architecture 4a's start offsets (0 ms for
 clavicle and upper arm, 30 elbow, 60 pronation, 90 wrist, 130 fingers) plus
 the faster distal follower's head start in ramp lag. Shared motion therefore
-reaches the arm from shoulder to fingertip by construction; a finger's tremor
-and each joint's drag bypass the link, and the captured base's arm motion is
-added after the followers, so it passes neither. The wrist-placing joints (flex, abduct,
+reaches the arm from shoulder to fingertip by construction; each joint's own
+noise and its drag bypass the link, and so does a walk's elbow swing, which
+the gait has already timed behind the upper arm. The wrist-placing joints (flex, abduct,
 twist, elbow) take a layer's target past the link where the layer feeds them
 forward (`LayerOutput.fed`, collected per channel as `PerformanceStack.fed`).
 The gesture layer does so once an arm is prepared, easing in over 0.1 s, and
@@ -970,11 +906,11 @@ cue, touch or arm-form input each stays at weight 0 and the output is
 bit-identical to a performer with no layers. Each tick the performer copies
 `plan.suppressHeadCue` and `plan.suppressHeadEmphasis` to the posture, and feeds the stack's `modulation` (the
 emotion layer's tempo, amplitude and breath depth, blended by that layer's
-weight) to the captured base's `rate` and `amplitude` and the breath's `depth`; each
+weight) to the posture's `tempo` and `amplitude` and the breath's `depth`; each
 sighing onset of a layer with weight calls `sigh()` once, and so does each new
 `deepBreaths` count (the act layer's sigh and yawn, which take 4c's sigh
 inhale). The stack runs after
-the breath, so the modulation reaches it one tick (8 ms) later. The
+the generators, so the modulation reaches them one tick (8 ms) later. The
 layer's `tension` is not fed to a generator. A layer's `followerK` is 4c's K
 for the arm followers, read as an offset from its neutral `NEUTRAL_K` (0.40):
 the followers, and every layer that inverts them, take
@@ -1042,10 +978,11 @@ weight, think and sleepy stand on the side foot and curious half on it, and
 awkward, question, love and flustered retreat onto the far one. The shift is
 full from a clear pulse up; below that the support lies between the emotion's
 side and the stance she had when the emotion first asked for it, so a release
-ends on her own stance. The layer's
+ends on her own stance. (The posture keeps the last planned support until its
+own next shift, 4 to 75 s later.) The layer's
 `modulation` exposes 4c's tempo, amplitude, tension and breath depth for the
-generators, and `sighSeq` counts sighing onsets. The captured base's `rate` and
-`amplitude` (`CapturedLife`) and the breath's `depth` and `sigh()` are the hooks the performer feeds from that modulation; each is exact at its neutral
+generators, and `sighSeq` counts sighing onsets. The posture's `tempo` and
+`amplitude` and the breath's `depth` and `sigh()` are the hooks the performer feeds from that modulation; each is exact at its neutral
 value.
 
 `createCueLayer()` (`src/performance/cues.ts`) realises
@@ -1092,8 +1029,8 @@ let go slowly after the hand leaves; the far shoulder's drop saturates a degree
 below the rest pose, at the clavicle's limit. Arm terms yield to an arm a gesture
 layer moves; owned groups receive none. Drag is not realised yet.
 
-`gait.channels` is already mapped to this table (`writeGaitChannels`): the pelvis translation and each
-foot's pitch and toe bend override by gait weight, and trunk and arm terms add. `armLift` is a host's per-side override
+`gait.channels` is already mapped to this table (`writeGaitChannels`): pelvis, hips and feet override
+by gait weight, and torso/arm terms add. `armLift` is a host's per-side override
 of the hang, in radians added to the rig's rest abduction, and 0 otherwise. No gait or clip contract changes here.
 Missing leg IK zeroes pelvis/foot channels and reduces weight rotations.
 One spine bone receives all controls at reduced amplitude and collapses the
@@ -1339,7 +1276,7 @@ plain pace the elbow's acceleration stepped past the act layer's bound.
 `capabilities.handInspect` holds when both arms have finger bones and reach
 both keys. The performer searches the
 clasp's, the tuck's and the hand inspect's keys when `capabilities.clasp`,
-`capabilities.hairTouch` or `capabilities.handInspect` is first read, once per rig and rest pose, since the rest hang decides
+`capabilities.hairTouch` or `capabilities.handInspect` is first read, once per rig and seeded rest pose, since the rest hang decides
 which keys clear the body. The gesture layer's own search, at the first
 request, solves the tuck from the rest clavicles as the clasp's does: from
 the live shoulders, 4 degrees above rest after a shoulder roll, no key cleared
@@ -1358,9 +1295,9 @@ that is held in space while the feet turn. Any clip
 claim on a performing arm takes it within 90 ms; a two-handed unit then goes
 on one-handed with the arm it still has. Without speech or an arm form
 the layers stay at weight 0 and the output is bit-identical to having none.
-While a layer drives an arm channel, its passive drag yields to the activation,
-as the plumb line and pendulum already do, and so does the captured base's
-share of that channel; both return as the activation falls.
+While a layer drives an arm channel, that channel keeps its own idle noise (a
+moving hold) and its passive drag yields to the activation, as the plumb line
+and pendulum already do; the drag returns as the activation falls.
 
 Collision runs after dynamics and limits, using the same lower-half upper-arm
 and extended-forearm sample capsules as the MMD gate, with its clearance margin.
@@ -1403,16 +1340,16 @@ channel (`limitChannel`) before the fit, and the fit clears the rest hang, so
 the rest needs no correction.
 
 The rest hang is a trait of the rig. Each arm rests at `BodyArmTraits.restAbduct`,
-with the default pose's other angles: the rest
+with the default pose's other angles and the seed's offsets: the seeded rest
 pose, `restChannels()`, the reference the proxies are fitted to and the pose
-every arm form's path starts from all carry it. The captured base moves the
-arm around that hang (see [Captured motion](#captured-motion)). A host that measured the rig
+every arm form's path starts from all carry it. A host that measured the rig
 states where the hanging arm clears its body (the [body model](#body-model)'s
 rest abduction); a rig nobody measured takes `DEFAULT_ARM_REST_POSE.abduct`.
 With a body model's hard volumes as the proxies, the model's rest solve has
 already opened the arm clear of them, so among them the fit shrinks only what
-the rest pose leans on: the fit keeps `KEY_HEADROOM` where the solve keeps 0.03
-of the segment.
+the seed's own rest pose leans on: the seed draws the hang up to 2 degrees inside the
+solved one, and the fit keeps `KEY_HEADROOM` where the solve keeps 0.03 of the
+segment.
 Corrections persist and decay. When gradient steps leave more than half the
 margin (0.015 of a segment), a continuous guard weight moves the arm toward
 the guard pose: it follows the smallest clearing weight (16 samples, because
@@ -1529,7 +1466,7 @@ The rules, in the order the build applies them:
 The model reaches the performer as two rig traits: `volumes` as the first entries of `BodyRigTraits.colliders`, before
 the host's head and neck bodies, and `rest[side].abduct` as each arm's `BodyArmTraits.restAbduct`. The performer then
 rests the arm where the model says, fits its proxies to that rest (`fitBody`, which by rule 6 finds among
-the model's volumes only what the rest pose leans on), and starts every arm form from it. The rest solve
+the model's volumes only what the seed's own rest pose leans on), and starts every arm form from it. The rest solve
 measures the volumes unfitted. The MMD adapter of `@proj-airi/stage-ui-mmd` builds both traits, with the author's
 kinematic head and neck bodies after the volumes. The head, the neck, hair, sleeves, what hangs from a leg, the shins
 and the feet are not fitted.

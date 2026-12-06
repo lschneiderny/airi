@@ -7,7 +7,6 @@ import type { MergedPerformancePlan, PerformanceLayer } from './stack'
 import { defaultExpressionPerformanceSettings, PERFORMANCE_EMOTIONS } from '@proj-airi/stage-shared/expression-performance'
 import { describe, expect, it } from 'vitest'
 
-import { NEUTRAL_GAIT_STYLE } from '../locomotion/style'
 import { ARM_START, BODY_CHANNELS, BODY_TICK, channelGroup, channelIndex, DEG } from './channels'
 import { BODY_EMOTIONS, createEmotionLayer } from './emotions'
 import { createGestureLayers } from './gestures'
@@ -120,7 +119,7 @@ describe('emotion posture layer', () => {
     const channels = new Float64Array(BODY_CHANNELS.length)
     for (let j = 9; j < 26; j++)
       channels[ARM_START.right + j] = 0.5 * (fist[j] - relaxed[j])
-    const walking: Script = t => ({ ...quietInput(t), gait: { mode: 'walking', walkForm: true, weight: 1, support: 0, stride: 0, style: NEUTRAL_GAIT_STYLE, channels, ankles: null } })
+    const walking: Script = t => ({ ...quietInput(t), gait: { mode: 'walking', walkForm: true, weight: 1, support: 0, channels, ankles: null } })
     const trace = channelTrace(createBodyPerformer({ traits, seed: 1, layers: [createEmotionLayer()] }), 4, held('angry', () => 1, 1, walking))
     const knuckle = HAND_SHAPES.fist.fingers[0][0]
     // Added to the walking hand instead, the fist's offset from the rest hand would pass the knuckle's limit. The
@@ -145,7 +144,7 @@ describe('emotion posture layer', () => {
   it('lets the stride absorb an emotion\'s arms after a step, and gives them back when she stands', () => {
     const channels = new Float64Array(BODY_CHANNELS.length)
     // A step every half second; the walk ends at 4 s.
-    const gait = (t: number): BodyPerformanceInput['gait'] => t < 4 ? { mode: 'walking', walkForm: true, weight: 1, support: Math.sin(2 * Math.PI * (t - 0.1)), stride: 0, style: NEUTRAL_GAIT_STYLE, channels, ankles: null } : null
+    const gait = (t: number): BodyPerformanceInput['gait'] => t < 4 ? { mode: 'walking', walkForm: true, weight: 1, support: Math.sin(2 * Math.PI * (t - 0.1)), channels, ankles: null } : null
     const walk = (emotion: PerformanceEmotion): Script => t => ({ ...pulse(emotion, 0.5)(t), gait: gait(t) })
     const out = layerOutput(walk('happy'), 7)
     const abduct = out.map(channels => channels[ARM_START.right + 3])
@@ -164,12 +163,12 @@ describe('emotion posture layer', () => {
 
   it('lets a contact form go once the stride absorbs the emotion', () => {
     const channels = new Float64Array(BODY_CHANNELS.length)
-    const walk: Script = t => ({ ...held('love', () => 1)(t), gait: { mode: 'walking', walkForm: true, weight: 1, support: Math.sin(2 * Math.PI * t), stride: 0, style: NEUTRAL_GAIT_STYLE, channels, ankles: null } })
+    const walk: Script = t => ({ ...held('love', () => 1)(t), gait: { mode: 'walking', walkForm: true, weight: 1, support: Math.sin(2 * Math.PI * t), channels, ankles: null } })
     const forms = armForms(walk, 3)
     expect(forms[Math.round(0.2 * 120)]).toEqual({ side: 'right', form: 'hand-to-chest' })
     expect(forms.at(-1)).toBeNull()
     // The host passes a gait at weight 0 while she stands; standing keeps the form.
-    const stand: Script = t => ({ ...held('love', () => 1)(t), gait: { mode: 'idle', walkForm: false, weight: 0, support: Math.sin(2 * Math.PI * t), stride: 0, style: NEUTRAL_GAIT_STYLE, channels, ankles: null } })
+    const stand: Script = t => ({ ...held('love', () => 1)(t), gait: { mode: 'idle', walkForm: false, weight: 0, support: Math.sin(2 * Math.PI * t), channels, ankles: null } })
     expect(armForms(stand, 3).at(-1)).toEqual({ side: 'right', form: 'hand-to-chest' })
   })
 

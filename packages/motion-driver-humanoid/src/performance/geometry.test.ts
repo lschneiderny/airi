@@ -2,7 +2,6 @@ import type { BodyCollider } from './contracts'
 
 import { describe, expect, it } from 'vitest'
 
-import { NEUTRAL_GAIT_STYLE } from '../locomotion/style'
 import { otherShoulderBranch, solveArmKey } from './arm-key'
 import { ARM_START, BODY_CHANNELS, channelIndex, DEG } from './channels'
 import { BodyCollision, colliderDistance, easeBackSwing, proxyColliders } from './collision'
@@ -242,7 +241,7 @@ describe('canonical geometry', () => {
     const thigh: BodyCollider = { bone: 'hips', shape: 'sphere', radius: 0.5, centre: { x: wrist.x - traits.hips.x, y: wrist.y - traits.hips.y, z: wrist.z - traits.hips.z }, rotation: { yaw: 0, pitch: 0, roll: 0 }, ...(body === 'leg' ? { leg: { side: 'left', segment: 'thigh' } as const } : {}) }
     const rig = { ...traits, colliders: [...proxyColliders(traits), thigh] }
     const collision = new BodyCollision(rig, rest)
-    const gait = { weight: 1, support: 0, mode: 'walking' as const, walkForm: true, stride: 0, style: NEUTRAL_GAIT_STYLE, channels: rest, ankles: { left: legs.left.ankle, right: legs.right.ankle } }
+    const gait = { weight: 1, support: 0, mode: 'walking' as const, walkForm: true, channels: rest, ankles: { left: legs.left.ankle, right: legs.right.ankle } }
     const arm = [2, 3, 4, 5].map(j => ARM_START.left + j)
     // A walking swing speed, 60 deg/s, carries the hanging arm inward from 10 degrees of abduction into the body.
     const speed = 0.5 * DEG
@@ -283,7 +282,7 @@ describe('canonical geometry', () => {
     const length = Math.hypot(upperArm.x, upperArm.y, upperArm.z) + Math.hypot(forearm.x, forearm.y, forearm.z)
     const side: BodyCollider = { bone: 'hips', shape: 'sphere', radius: 0.1 * length, centre: { x: wrist.x - 0.1 * length - traits.hips.x, y: wrist.y - traits.hips.y, z: wrist.z - traits.hips.z }, rotation: { yaw: 0, pitch: 0, roll: 0 } }
     const collision = new BodyCollision({ ...traits, colliders: [...proxyColliders(traits), side] }, rest)
-    const gait = { weight: 1, support: 0, mode: 'walking' as const, walkForm: true, stride: 0, style: NEUTRAL_GAIT_STYLE, channels: rest, ankles: { left: legs.left.ankle, right: legs.right.ankle } }
+    const gait = { weight: 1, support: 0, mode: 'walking' as const, walkForm: true, channels: rest, ankles: { left: legs.left.ankle, right: legs.right.ankle } }
     const elbow = ARM_START.left + 5
     const output: number[] = []
     // The arm swings from 12 degrees forward to 12 back at a walking 60 deg/s.
@@ -326,7 +325,7 @@ describe('canonical geometry', () => {
     const ball = (at: { x: number, y: number, z: number }, radius: number): BodyCollider => ({ bone: 'hips', shape: 'sphere', radius, centre: { x: at.x - traits.hips.x, y: at.y - traits.hips.y, z: at.z - traits.hips.z }, rotation: { yaw: 0, pitch: 0, roll: 0 } })
     const rig = { ...traits, colliders: [...proxyColliders(traits), ball(wrist, 0.24 * length), ball(upper, 0.01 * length)] }
     const collision = new BodyCollision(rig, rest)
-    const gait = { weight: 1, support: 0, mode: 'walking' as const, walkForm: true, stride: 0, style: NEUTRAL_GAIT_STYLE, channels: rest, ankles: { left: legs.left.ankle, right: legs.right.ankle } }
+    const gait = { weight: 1, support: 0, mode: 'walking' as const, walkForm: true, channels: rest, ankles: { left: legs.left.ankle, right: legs.right.ankle } }
     const arm = [2, 3, 4, 5].map(j => ARM_START.left + j)
     const ease = (u: number) => u * u * (3 - 2 * u)
     // The arm swings 34 degrees back into both bodies in 0.4 s, then the elbow bends 40 degrees in 0.83 s, which carries
@@ -377,7 +376,7 @@ describe('canonical geometry', () => {
     const reach = Math.hypot(ankle.x - hip.x, ankle.y - hip.y, ankle.z - hip.z)
     const thigh = Math.hypot(knee.x - hip.x, knee.y - hip.y, knee.z - hip.z)
     const along = (direction: { y: number, z: number }, length: number) => ({ x: hip.x, y: hip.y + direction.y * length, z: hip.z + direction.z * length })
-    const gait = (left: { x: number, y: number, z: number }, weight = 1) => ({ weight, support: 0, mode: 'walking' as const, walkForm: true, stride: 0, style: NEUTRAL_GAIT_STYLE, channels, ankles: { left, right: legs.right.ankle } })
+    const gait = (left: { x: number, y: number, z: number }, weight = 1) => ({ weight, support: 0, mode: 'walking' as const, walkForm: true, channels, ankles: { left, right: legs.right.ankle } })
 
     // The leg swings 30 degrees forward at its bind length: the thigh body leaves its bind place and goes with it. The
     // bind knee is slightly bent, so the thigh lies within about 0.2 units of the hip-to-ankle line it is checked on.
