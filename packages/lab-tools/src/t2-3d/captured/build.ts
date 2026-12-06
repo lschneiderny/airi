@@ -65,7 +65,7 @@ const RELAXED_SOURCE = {
   url: 'https://github.com/orangeduck/zeroeggs-retarget',
 } as const
 /**
- * The takes the actor speaks in a relaxed manner: he parks his weight over one foot for 10 to 30 s with the free hip
+ * The takes the actor speaks in a relaxed manner: she parks her weight over one foot for 10 to 30 s with the free hip
  * dropped, then shifts to the other. The retarget's file of a take is `<take>_x_1_0.bvh`.
  */
 const RELAXED = ['016_Relaxed_0', '017_Relaxed_1', '018_Relaxed_2', '019_Relaxed_3', '020_Relaxed_4'] as const
@@ -199,8 +199,8 @@ function chestOf(values: Float32Array, at: number): Quaternion {
 
 /**
  * A Gaussian low-pass of `seconds` standard deviation over the pelvis and trunk channels, in place. The actor speaks
- * through these takes: it keeps how he stands and shifts his weight, which takes a second or more, and takes off the
- * beats his trunk makes with his speech.
+ * through these takes: it keeps how she stands and shifts her weight, which takes a second or more, and takes off the
+ * beats her trunk makes with her speech.
  */
 function calm(stand: Stand, seconds: number): void {
   const sigma = seconds * IDLE_HZ
@@ -282,8 +282,8 @@ export function carryQuietly(stand: Stand, quiet: Stand): void {
 
 /**
  * The relaxed stands of a local copy of the ZeroEGGS Geno retarget (`directory` holds its `.bvh` files): every stretch
- * of a `RELAXED` take the actor keeps both feet planted through, as an idle clip. He speaks and gestures through them,
- * so each clip keeps his stand and his weight shifts (`calm`) and takes its head and arms from `quiet`, stands of a
+ * of a `RELAXED` take the actor keeps both feet planted through, as an idle clip. She speaks and gestures through them,
+ * so each clip keeps her stand and her weight shifts (`calm`) and takes its head and arms from `quiet`, stands of a
  * silent person, played one after another (`quietTape`, `carryQuietly`).
  */
 async function solveRelaxedStands(directory: string, quiet: readonly Stand[]): Promise<CapturedLibraryFile['idle'][number][]> {
@@ -291,7 +291,7 @@ async function solveRelaxedStands(directory: string, quiet: readonly Stand[]): P
   const still = await read(AT_EASE)
   /** The source frame of a 60 Hz trace frame, by the whole stride the ingest thins a clip with. */
   const source = (clip: BvhClip, frame: number) => frame * Math.round(1 / (CAPTURE_HZ * clip.frameTime))
-  // Without the take's first and last two seconds, where the actor walks on and off his mark.
+  // Without the take's first and last two seconds, where the actor walks on and off her mark.
   const stance = measureNeutralStance(genoTrace(still, source(still, 2 * CAPTURE_HZ), still.rotations.length - source(still, 2 * CAPTURE_HZ)))
   const idle: CapturedLibraryFile['idle'][number][] = []
   for (const take of RELAXED) {
