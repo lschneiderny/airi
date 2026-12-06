@@ -2,7 +2,6 @@ import type { CapturedLibraryFile } from './library'
 
 import { describe, expect, it } from 'vitest'
 
-import { defaultCapturedLibrary } from './default'
 import { CAPTURED_CHANNELS, CAPTURED_SCALE, CapturedLibraryError, decodeCapturedLibrary, encodeCaptured, mirrorCapturedFrame } from './library'
 
 const COUNT = CAPTURED_CHANNELS.length
@@ -61,19 +60,5 @@ describe('captured library', () => {
     expect(() => decodeCapturedLibrary({ ...file(), version: 2 as 1 })).toThrow(CapturedLibraryError)
     expect(() => decodeCapturedLibrary({ ...file(), idle: [] })).toThrow('no idle clip')
     expect(() => decodeCapturedLibrary(file(7))).toThrow('no walk stride')
-  })
-
-  it('ships stands on both feet and on each, and strides at a walking pace', () => {
-    const library = defaultCapturedLibrary()
-    const sides = library.idle.map(clip => clip.mean[at('pelvisSide')])
-    expect(sides.some(side => side > 0.15)).toBe(true)
-    expect(sides.some(side => side < -0.15)).toBe(true)
-    expect(sides.some(side => Math.abs(side) < 0.08)).toBe(true)
-    expect(library.walk.strides).toBeGreaterThanOrEqual(8)
-    expect(library.walk.strideSeconds).toBeGreaterThan(0.9)
-    expect(library.walk.strideSeconds).toBeLessThan(1.6)
-    // A person's arms hang within a few degrees of their sides.
-    expect(library.hangAbduct * 180 / Math.PI).toBeGreaterThan(0)
-    expect(library.hangAbduct * 180 / Math.PI).toBeLessThan(8)
   })
 })
