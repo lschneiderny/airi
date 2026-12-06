@@ -33,7 +33,6 @@ import * as v from 'valibot'
 import { GROOVE_LOCK_MARKER, idleDriveDetail, idleMarkerLabel } from '../idle-drive'
 import { PoseRecorder } from '../pose-recording'
 import { scriptBeats } from '../scenarios'
-import { readLocalCapturedLibrary } from './captured'
 import { CLAIM_CLIP_NAME, CLAIM_TRACE_BONES, Motion3dClaimClip } from './claim-clip'
 import { Motion3dCueDriver } from './cues'
 import { loadHeadlessMMD } from './loader'
@@ -134,7 +133,6 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
     let cursor: { x: number, y: number } | null = null
     const body = new MMDBody(mmd, rig, {
       modelKey,
-      captured: options.captured === 'local' ? readLocalCapturedLibrary() : undefined,
       input: () => {
         // A scenario's `mood` cue replaces `--mood` from its time on.
         const mood = cues.bodyMood ?? options.mood
