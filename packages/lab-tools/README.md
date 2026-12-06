@@ -627,9 +627,9 @@ pnpm lab:motion3d captured build --reference <100STYLE directory> --out <library
 
 - **Input.** `--reference` is a local copy of the 100STYLE dataset: `Frame_Cuts.csv` and one folder a style. The build reads the standing (`ID`) take of twelve styles whose stand is an ordinary one (arms hanging, trunk upright, head within 12 degrees of level; `STANDS` in `src/t2-3d/captured/build.ts`) and the neutral forward walk (`Neutral_FW`).
 - **Solve.** `src/t2-3d/captured/solve.ts` turns each frame into the library's rig-independent channels, the arms through the inverse of the performer's forward kinematics. A stand becomes an idle clip at 15 Hz with the pelvis over the feet. From the walk the build keeps up to eight strides, the straightest first, whose heading turns less than 10 degrees from one left heel strike to the next, resamples each to 48 frames and makes it periodic.
-- **Output.** It writes the library to `--out`, which is required, and prints the clips with their lengths, each channel's mean and range over the first stand and over the walk, and the weight side of each stand, so a rebuilt library can be read before it is committed. The built-in library is `packages/motion-driver-humanoid/src/captured/100style.json`.
+- **Output.** It writes the library to `--out`, which is required, and prints the clips with their lengths, each channel's mean and range over the first stand and over the walk, and the weight side of each stand, so a library can be read before a fit uses it.
 
-It exits 0 when the library is written, 2 on a usage error, a missing file or a take the build refuses, and 130 on interrupt. The dataset is not committed. The solved library is, under the dataset's CC BY 4.0 licence, with the credit in its `source` field: Ian Mason, Sebastian Starke and Taku Komura, 2022, https://www.ianxmason.com/100style/.
+It exits 0 when the library is written, 2 on a usage error, a missing file or a take the build refuses, and 130 on interrupt. Neither the dataset nor a solved library is committed. The dataset's CC BY 4.0 licence permits sharing a library with the credit in its `source` field: Ian Mason, Sebastian Starke and Taku Komura, 2022, https://www.ianxmason.com/100style/.
 
 #### The local library with relaxed stands
 
