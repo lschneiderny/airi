@@ -4,9 +4,9 @@ import { writeFile } from 'node:fs/promises'
 import { basename, resolve } from 'node:path'
 
 import { errorMessageFrom } from '@moeru/std'
-import { CAPTURED_CHANNELS, CapturedLibraryError, decodeCapturedLibrary } from '@proj-airi/motion-driver-humanoid/captured'
 
 import { buildCapturedLibrary, CapturedBuildError } from '../captured/build'
+import { CAPTURED_CHANNELS, CapturedLibraryError, decodeCapturedLibrary } from '../captured/library'
 import { ReferenceRefusal } from '../reference/bvh'
 
 const usage = 'Usage: lab:motion3d captured build --reference <100STYLE directory> --out <library.json> [--zeroeggs <ZeroEGGS retarget bvh directory>]'
