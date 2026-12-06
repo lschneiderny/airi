@@ -608,7 +608,7 @@ A learned co-speech gesture generator for the trunk, head and arms, kept in the 
 pnpm lab:motion3d captured build --reference <100STYLE directory> --out <library.json> [--zeroeggs <ZeroEGGS retarget bvh directory>]
 ```
 
-`captured build` solves captured human takes into a library of stands and walk strides in the body performer's channels (`CAPTURED_CHANNELS` in `@proj-airi/motion-driver-humanoid`). The performer does not play the library. The command scores nothing.
+`captured build` solves captured human takes into a library of stands and walk strides in the body performer's channels (`CAPTURED_CHANNELS` in `src/t2-3d/captured/library.ts`). The performer does not play the library. The command scores nothing.
 
 - **Input.** `--reference` is a local copy of the 100STYLE dataset: `Frame_Cuts.csv` and one folder a style. The build reads the standing (`ID`) take of twelve styles whose stand is an ordinary one (arms hanging, trunk upright, head within 12 degrees of level; `STANDS` in `src/t2-3d/captured/build.ts`) and the neutral forward walk (`Neutral_FW`).
 - **Solve.** `src/t2-3d/captured/solve.ts` turns each frame into the library's rig-independent channels, the arms through the inverse of the performer's forward kinematics. A stand becomes an idle clip at 15 Hz with the pelvis over the feet. From the walk the build keeps up to eight strides, the straightest first, whose heading turns less than 10 degrees from one left heel strike to the next, resamples each to 48 frames and makes it periodic.

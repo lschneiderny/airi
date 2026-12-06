@@ -1,18 +1,18 @@
-import type { CapturedChannel, CapturedLibraryFile } from '@proj-airi/motion-driver-humanoid/captured'
 import type { DecodedMotionTrace } from '@proj-airi/qa-tools/t2-3d/read-trace'
 
 import type { BvhClip } from '../reference/bvh'
+import type { CapturedChannel, CapturedLibraryFile } from './library'
 import type { NeutralStance } from './solve'
 
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { CAPTURED_CHANNELS, encodeCaptured } from '@proj-airi/motion-driver-humanoid/captured'
 import { parseTrace } from '@proj-airi/qa-tools/t2-3d/read-trace'
 import { Euler, Quaternion, Vector3 } from 'three'
 
 import { parseBvh } from '../reference/bvh'
 import { convertBvh } from '../reference/ingest'
+import { CAPTURED_CHANNELS, encodeCaptured } from './library'
 import { CapturedSolver, measureNeutralStance, tracePose } from './solve'
 
 const COUNT = CAPTURED_CHANNELS.length
