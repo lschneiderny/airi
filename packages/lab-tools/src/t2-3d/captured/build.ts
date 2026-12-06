@@ -20,7 +20,7 @@ const channel = (name: CapturedChannel) => CAPTURED_CHANNELS.indexOf(name)
 const DEG = Math.PI / 180
 /** The capture's frame rate, and the rate idle clips are stored at. */
 const CAPTURE_HZ = 60
-/** The rate an idle clip is stored at: a stand moves slower than 2 Hz, and playback interpolates. */
+/** The rate an idle clip is stored at: a stand moves slower than 2 Hz. */
 const IDLE_HZ = 15
 /** Frames one stored walk stride is resampled to. */
 const STRIDE_SAMPLES = 48
@@ -220,7 +220,7 @@ function calm(stand: Stand, seconds: number): void {
 
 /**
  * `frames` frames of the quiet stands played one after another from `first`, each cross-faded into the next over
- * `QUIET_FADE` seconds as the player cross-fades its idle spans. A silent person's arms barely move within one stand;
+ * `QUIET_FADE` seconds. A silent person's arms barely move within one stand;
  * what moves them is the change from one stand to the next.
  */
 function quietTape(quiet: readonly Stand[], first: number, frames: number): Stand {
