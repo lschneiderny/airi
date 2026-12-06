@@ -674,14 +674,6 @@ https://www.ianxmason.com/100style/). Rebuild it with
 `pnpm lab:motion3d captured build --reference <100STYLE directory> --out <file>`
 ([lab-tools README](../lab-tools/README.md)); never edit it by hand.
 
-A checkout can also hold a local library, `src/captured/library.local.json`,
-which Git ignores: the same walk with relaxed stands solved from a capture
-whose licence forbids sharing what is made from it. This package never reads
-it. A host passes it as `captured` in place of the built-in library: a
-development build of the MMD scene does when the file exists. The
-[lab-tools README](../lab-tools/README.md#the-local-library-with-relaxed-stands)
-has the build and the rules for the file.
-
 `BodyCapturedBase` plays a library for the performer, which steps it after the
 arm followers, since they would lag it, and adds its `offset`, the captured
 pose less the rest pose: each channel takes
