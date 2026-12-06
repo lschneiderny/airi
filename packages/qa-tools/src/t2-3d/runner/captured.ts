@@ -25,7 +25,7 @@ export function hasLocalCapturedLibrary(): boolean {
 /** The local captured library; a `Motion3dUsageError` when this checkout has none or it cannot be read. */
 export function readLocalCapturedLibrary(): CapturedLibrary {
   if (!hasLocalCapturedLibrary())
-    throw new Motion3dUsageError(`--captured local needs ${LOCAL_CAPTURED_LIBRARY_PATH}; build it with \`pnpm lab:motion3d captured build --reference <100STYLE directory> --zeroeggs <ZeroEGGS retarget bvh directory>\``)
+    throw new Motion3dUsageError(`--captured local needs ${LOCAL_CAPTURED_LIBRARY_PATH}; build it with \`pnpm lab:motion3d captured build --reference <100STYLE directory> --zeroeggs <ZeroEGGS retarget bvh directory> --out <that path>\``)
   try {
     return decodeCapturedLibrary(JSON.parse(readFileSync(file, 'utf8')) as CapturedLibraryFile)
   }

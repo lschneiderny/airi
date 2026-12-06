@@ -1,24 +1,22 @@
 import type { Motion3dCliContext } from '../../../bin/motion3d'
 
 import { writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { basename, resolve } from 'node:path'
 
 import { errorMessageFrom } from '@moeru/std'
 import { CAPTURED_CHANNELS, CapturedLibraryError, decodeCapturedLibrary } from '@proj-airi/motion-driver-humanoid/captured'
-import { LOCAL_CAPTURED_LIBRARY_PATH } from '@proj-airi/qa-tools/t2-3d/runner/captured'
 
 import { buildCapturedLibrary, CapturedBuildError } from '../captured/build'
 import { ReferenceRefusal } from '../reference/bvh'
 
-const usage = 'Usage: lab:motion3d captured build --reference <100STYLE directory> [--zeroeggs <ZeroEGGS retarget bvh directory> | --out <library.json>]'
-/** The built-in library the performer plays, relative to the repository root. */
-export const CAPTURED_LIBRARY_PATH = 'packages/motion-driver-humanoid/src/captured/100style.json'
+const usage = 'Usage: lab:motion3d captured build --reference <100STYLE directory> --out <library.json> [--zeroeggs <ZeroEGGS retarget bvh directory>]'
 
 /**
- * `lab:motion3d captured build`: solves the capture takes into the library the performer's base motion plays
- * (`BodyCapturedBase`) and prints each channel's range, so a rebuilt library can be read before it is committed.
- * With `--zeroeggs` the stands are that capture's relaxed ones and the library is the local one, which is never
- * committed (`LOCAL_CAPTURED_LIBRARY_PATH`).
+ * `lab:motion3d captured build`: solves the capture takes into the performer's channels, writes them to `--out` as a
+ * captured library file (`CapturedLibraryFile`), and prints each channel's range. It has no default output, so it
+ * writes into no package unless `--out` names a file there.
+ * With `--zeroeggs` the stands are that capture's relaxed ones, whose licence forbids sharing anything made from them,
+ * so `--out` must then be a `*.local.*` name, which Git ignores in this repository.
  * Exit 0 when the library is written, 2 on a usage error or a take the build refuses, 130 on interrupt.
  */
 export async function capturedMotion3d(args: readonly string[], context: Motion3dCliContext): Promise<number> {
@@ -31,14 +29,18 @@ export async function capturedMotion3d(args: readonly string[], context: Motion3
   }
   const reference = values.get('reference')
   const relaxed = values.get('zeroeggs')
-  // A build with the relaxed stands goes to the ignored local path only: `--out` could name a file that Git tracks.
-  if (command !== 'build' || !reference || values.size * 2 !== rest.length || [...values.keys()].some(key => key !== 'reference' && key !== 'zeroeggs' && key !== 'out') || (relaxed !== undefined && values.has('out'))) {
+  const target = values.get('out')
+  if (command !== 'build' || !reference || !target || values.size * 2 !== rest.length || [...values.keys()].some(key => key !== 'reference' && key !== 'zeroeggs' && key !== 'out')) {
     console.error(usage)
+    return 2
+  }
+  if (relaxed !== undefined && !/\.local\./.test(basename(target))) {
+    console.error(`lab:motion3d captured: with --zeroeggs, --out must be a *.local.* file, which Git ignores: ${target}`)
     return 2
   }
   try {
     const file = await buildCapturedLibrary(resolve(context.cwd, reference), relaxed === undefined ? undefined : resolve(context.cwd, relaxed))
-    const out = relaxed !== undefined ? join(context.repoRoot, LOCAL_CAPTURED_LIBRARY_PATH) : values.has('out') ? resolve(context.cwd, values.get('out')!) : join(context.repoRoot, CAPTURED_LIBRARY_PATH)
+    const out = resolve(context.cwd, target)
     await writeFile(out, `${JSON.stringify(file)}\n`)
     const library = decodeCapturedLibrary(file)
     const degrees = 180 / Math.PI
