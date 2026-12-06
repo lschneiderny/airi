@@ -14,6 +14,7 @@ Every root `lab:*` script runs its entry directly with `node --import tsx`, from
 | `pnpm lab:motion3d report <topic> <run dir>...` | Run one criterion report. See [Criterion reports](#criterion-reports-embodied-performance). |
 | `pnpm lab:motion3d realism <run dir>...` | Read runs against human motion of their class, in features any rig shares. See [Realism against human motion](#realism-against-human-motion). |
 | `pnpm lab:motion3d review <render\|serve> ...` | Render a base run and a tip run as a blind pair with the model's real look, then judge pairs on a local page. See [Motion review](#motion-review). |
+| `pnpm lab:motion3d review scene <run dir> [--reference <run dir>]` | Make a scene for the motion review site from a run's pose recording and an optional reference recording. See [Scenes](#scenes). |
 | `pnpm lab:motion3d fingers <run dir>...` | Read how a run's fingers move beside the ZeroEGGS glove capture. See [Fingers against human hands](#fingers-against-human-hands). |
 | `pnpm lab:motion3d gesture-model <export\|generate> ...` | Build the dataset for a learned co-speech gesture generator, and read a trained one against human talk. See [Gesture model](#gesture-model). |
 | `pnpm lab:motion3d captured build --reference <100STYLE directory> [--zeroeggs <ZeroEGGS retarget bvh directory> \| --out <library.json>]` | Solve capture takes into the captured motion library the body performer's base plays: the built-in one from 100STYLE, or with `--zeroeggs` the local one with relaxed stands. See [Captured motion library](#captured-motion-library). |
@@ -576,6 +577,20 @@ Requirements: Blender with the MMD Tools extension installed for that Blender ve
 
 `serve` finds every pair under its roots, by default `AIRI_QA_STORE` (every machine's and checkout's `motion-review` directory) or else `.temp/qa/motion-review`, and serves the unjudged ones on a loopback page. Each pair shows the subject, the base and tip clips on random sides, and a transport: Space plays, `,` and `.` step a frame, `[` and `]` change speed, I and O loop a span, C clears the loop. Pick a verdict (1 left moves better, 2 right, 3 no difference, 4 both look wrong), tag where you looked, add a note (N), and save (Enter) or skip (S). Each verdict is appended to the pair's own `judgments.jsonl` (`airi.motion-review-judgment/v1`, with the side shown on the left and the outcome as `tip-better`, `base-better`, `same` or `both-wrong`) before the page reveals which side was which, with each side's commit and realism reading. A pair with a verdict is not served again. The server accepts writes only from its own page.
 
+#### Scenes
+
+```bash
+pnpm lab:motion3d review scene <run directory> [--reference <run directory>] [--store <motion-review directory>]
+```
+
+A scene is what the owner watches in a [scene review](../../docs/ai/context/glossary.md#scene-review): one run's [pose recording](../qa-tools/README.md#pose-recording), and beside it a reference recording of captured human motion on the same rig where one exists. `scene` copies the `pose.json` and `pose.bin` of the run, and of the reference run when `--reference` names one, into `<store>/<scene id>/` and writes `scene.json` (`airi.motion-review-scene/v1`: the scenario, the model's hash, and each run's commit, seed and directory). `--store` is a directory named `motion-review`, by default `.temp/qa/motion-review`, which is in the QA store when `pnpm qa:setup store` linked it. The scene id ends in a hash of the recordings. The command then prints the scene as the review store reads it back.
+
+It refuses (exit 2) a run directory without a pose recording, a recording that names no model hash, a reference recorded on another rig or of another scenario, a `--store` of another name, and a scene that the directory already holds or that another write has started. The reference may differ in seed and in commit. Any other failure exits 1.
+
+The review store is one interface, `ReviewStore` in `src/t2-3d/review/store.ts`, with two adapters: `FolderReviewStore` in `src/t2-3d/review/folder-store.ts` for the folders, and `MemoryReviewStore` for tests. It lists the scenes of a `motion-review` directory, or of a QA store root, where it reads every machine's and checkout's `motion-review` directory. It serves a scene's four recording files by name, and it appends a mark or a rating to the scene's `review.jsonl`. Appending is its only write. A directory without a `scene.json`, such as a version 1 pair, is not a scene. Two checkouts that made a scene from the same recordings hold it under one id; the store lists it once, with the marks and ratings of both directories.
+
+A mark is a motion time, a body part, an optional word and an optional note, with its session and its order in the session. A rating is "not there", "close" or "acceptable", with the commit of the recording it was given on; the store refuses a rating that names another commit. The schemas (`SceneSchema`, `MarkSchema`, `RatingSchema`) are in `store.ts`, which imports no Node module, so a browser page can import it. The package exports both files as `@proj-airi/lab-tools/t2-3d/review/store` and `@proj-airi/lab-tools/t2-3d/review/folder-store`.
+
 ### Fingers against human hands
 
 ```bash
@@ -901,4 +916,4 @@ Use this package to score motion quality, compare LLMs or prompts, or simulate c
 
 ## When not to use
 
-Do not use this package to prove that a change works before landing; use the deterministic checks in [`@proj-airi/qa-tools`](../qa-tools/README.md). Do not import it from product code. Scores never prove naturalness, which stays a person's review.
+Do not use this package to prove that a change works before landing; use the deterministic checks in [`@proj-airi/qa-tools`](../qa-tools/README.md). Do not import it from product code. Its only exports are the review store's two modules, for the motion review site. Scores never prove naturalness, which stays a person's review.
