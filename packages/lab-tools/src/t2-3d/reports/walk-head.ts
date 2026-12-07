@@ -53,7 +53,7 @@ export interface WalkHeadReading extends WalkHeadValues {
   readonly stepRate: number | null
 }
 
-type Harmonic = readonly [cos: number, sin: number]
+export type Harmonic = readonly [cos: number, sin: number]
 
 /**
  * The components of `x` that repeat once and twice a stride: a least-squares fit of a mean, a linear drift and a
@@ -61,7 +61,7 @@ type Harmonic = readonly [cos: number, sin: number]
  * wanders. The drift keeps a slow move of the head from reading as a step, and fitting both sinusoids together keeps
  * a sway once a stride from reading as one over a short stretch.
  */
-function components(x: readonly number[], phase: readonly number[]): { stride: Harmonic, step: Harmonic } {
+export function strideComponents(x: readonly number[], phase: readonly number[]): { stride: Harmonic, step: Harmonic } {
   const n = x.length
   const basis = phase.map((angle, i) => [1, 2 * i / (n - 1) - 1, Math.cos(angle), Math.sin(angle), Math.cos(2 * angle), Math.sin(2 * angle)])
   const normal = Array.from({ length: 6 }, (_, a) => Array.from({ length: 6 }, (_, b) => basis.reduce((sum, row) => sum + row[a] * row[b], 0)))
@@ -84,7 +84,7 @@ function opposing(relative: Harmonic, own: Harmonic): number | null {
 }
 
 /** The tilt of an orientation's vertical axis toward `forward`, degrees: a turn about the vertical does not move it. */
-function tilt(q: Quat, forward: (up: Vec3) => number): number {
+export function tilt(q: Quat, forward: (up: Vec3) => number): number {
   const up = rotate(q, [0, 1, 0])
   return Math.atan2(forward(up), up[1]) * DEG
 }
@@ -92,6 +92,48 @@ function tilt(q: Quat, forward: (up: Vec3) => number): number {
 function facing(q: Quat): number {
   const forward = rotate(q, [0, 0, 1])
   return Math.atan2(forward[0], forward[2])
+}
+
+export interface SteadyStretch {
+  /** The foot whose heel strikes bound the strides: the one with more of them in the span, the left on a tie. */
+  readonly foot: 'left' | 'right'
+  /** The stretch's frames, from its first heel strike up to its last. */
+  readonly frames: readonly number[]
+  /** The stride phase at each frame, radians: 2 pi a stride, 0 at the first heel strike. */
+  readonly phase: readonly number[]
+  readonly strides: number
+  readonly from: number
+  readonly to: number
+}
+
+/**
+ * The steady stretches of a walk: each span of frames that are walking and not `turning`, at least
+ * `WALK_HEAD_MIN_STRIDES` strides of one foot long, without its first and last stride, so it holds a whole number of
+ * strides. An empty `turning` leaves the turns in.
+ */
+export function steadyStretches(gait: GaitSteps, turning: readonly boolean[]): SteadyStretch[] {
+  const stretches: SteadyStretch[] = []
+  for (const span of runs(gait.walking.map((on, i) => on && !turning[i]))) {
+    const inside = (side: 'left' | 'right') => (gait.feet[side]?.heel ?? []).filter(i => i >= span.start && i < span.end)
+    const left = inside('left')
+    const right = inside('right')
+    const foot = right.length > left.length ? 'right' : 'left'
+    const strikes = foot === 'left' ? left : right
+    if (strikes.length - 1 < WALK_HEAD_MIN_STRIDES)
+      continue
+    const marks = strikes.slice(1, -1)
+    const from = marks[0]
+    const to = marks[marks.length - 1]
+    const frames = Array.from({ length: to - from }, (_, k) => from + k)
+    let stride = 0
+    const phase = frames.map((i) => {
+      while (i >= marks[stride + 1])
+        stride++
+      return 2 * Math.PI * (stride + (i - marks[stride]) / (marks[stride + 1] - marks[stride]))
+    })
+    stretches.push({ foot, frames, phase, strides: marks.length - 1, from, to })
+  }
+  return stretches
 }
 
 const NOT_READ: WalkHeadValues = { pitchDeg: null, riseShare: null, foreAft: null, pitchAgainstTrunkDeg: null, trunkPitchDeg: null, counterNod: null, yawDeg: null, yawAgainstTrunkDeg: null, trunkYawDeg: null, counterTurn: null }
@@ -117,25 +159,8 @@ export function walkHead(p: PreparedTrace, positions: Readonly<Partial<Record<Mo
   const along = (vector: Vec3, i: number) => vector[0] * Math.sin(gait.path[i]) + vector[2] * Math.cos(gait.path[i])
   const stretches: WalkHeadStretch[] = []
   const rises: { head: number, pelvis: number, strides: number }[] = []
-  for (const span of runs(gait.walking.map((on, i) => on && !turning[i]))) {
-    const inside = (side: 'left' | 'right') => (gait.feet[side]?.heel ?? []).filter(i => i >= span.start && i < span.end)
-    const left = inside('left')
-    const right = inside('right')
-    const foot = right.length > left.length ? 'right' : 'left'
-    const strikes = foot === 'left' ? left : right
-    if (strikes.length - 1 < WALK_HEAD_MIN_STRIDES)
-      continue
-    const marks = strikes.slice(1, -1)
-    const from = marks[0]
-    const to = marks[marks.length - 1]
-    const frames = Array.from({ length: to - from }, (_, k) => from + k)
-    let stride = 0
-    const phase = frames.map((i) => {
-      while (i >= marks[stride + 1])
-        stride++
-      return 2 * Math.PI * (stride + (i - marks[stride]) / (marks[stride + 1] - marks[stride]))
-    })
-    const fit = (series: readonly number[]) => components(series, phase)
+  for (const { foot, frames, phase, strides, from, to } of steadyStretches(gait, turning)) {
+    const fit = (series: readonly number[]) => strideComponents(series, phase)
     const step = (series: readonly number[]) => amplitude(fit(series).step)
     const yaw = (orientations: readonly Quat[]) => fit(unwrap(orientations.map(facing)).map(angle => angle * DEG)).stride
     const againstTrunk = trunk ? frames.map(i => multiply(conjugate(trunk[i]), head[i])) : null
@@ -143,7 +168,6 @@ export function walkHead(p: PreparedTrace, positions: Readonly<Partial<Record<Mo
     const pitchAgainstTrunk = againstTrunk ? fit(againstTrunk.map(q => tilt(q, up => up[2]))).step : null
     const trunkYaw = trunk ? yaw(frames.map(i => trunk[i])) : null
     const yawAgainstTrunk = againstTrunk ? yaw(againstTrunk) : null
-    const strides = marks.length - 1
     const headRise = step(frames.map(i => headJoint[i][1] / legLength))
     const pelvisRise = step(frames.map(i => p.rootPosition[i][1] / legLength))
     rises.push({ head: headRise, pelvis: pelvisRise, strides })
