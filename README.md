@@ -48,6 +48,7 @@ Fork features land here, and bugs here are fixed.
 | Path | Status | Meaning |
 | --- | --- | --- |
 | `apps/stage-tamagotchi` | Supported | The desktop app |
+| `apps/motion-review` | Supported | The motion review site, a development tool that plays a scene for a judge |
 | `engines/stage-tamagotchi-godot` | Supported | The VRM stage |
 | `integrations/minecraft` | Supported | The Minecraft bot, module, and situation sensor |
 | `plugins/airi-plugin-web-extension` | Supported | Presence browser activity |

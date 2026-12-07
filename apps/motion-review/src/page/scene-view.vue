@@ -1,0 +1,310 @@
+<script setup lang="ts">
+import type { StoredScene } from '@proj-airi/lab-tools/t2-3d/review/store'
+import type { SkinnedMesh } from 'three'
+
+import type { StageModel } from './stage'
+
+import { errorMessageFrom } from '@moeru/std'
+import { Alert, Button, GhostButton, Range, SelectTab, Skeleton } from '@proj-airi/ui'
+import { useEventListener } from '@vueuse/core'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, useTemplateRef } from 'vue'
+
+import { LONGEST_STEP_SECONDS } from '../player/motion-player'
+import { RemoteMotionPlayer } from '../player/remote-motion-player'
+import { applySkeletonPose } from '../player/skeleton-pose'
+import { sceneTiming, SPEEDS, TransportClock } from '../player/transport'
+import { fetchModelUrl, fetchRecording } from './api'
+import { loadStageModel, ReviewStage } from './stage'
+
+const props = defineProps<{ stored: StoredScene }>()
+
+/** A pose that takes longer than this is a replay of physics after a jump, and the page says so. */
+const SETTLING_AFTER_MS = 200
+
+const scene = computed(() => props.stored.scene)
+const shortCommit = (commit: string | null) => commit?.slice(0, 9) ?? 'no commit'
+/** The sides in the order they are shown. The labels do not wait for the recordings. */
+const sides = computed(() => [
+  { key: 'recording' as const, title: 'Generated', detail: `${shortCommit(scene.value.recording.commit)} · seed ${scene.value.recording.seed ?? 'none'}` },
+  ...scene.value.reference ? [{ key: 'reference' as const, title: 'Reference', detail: `${shortCommit(scene.value.reference.commit)} · captured motion` }] : [],
+])
+
+const canvas = useTemplateRef('canvas')
+const frames = useTemplateRef('frames')
+/** What is being fetched, while the scene loads. */
+const loadingStep = ref<string | undefined>('Reading the recordings')
+const failure = ref<string>()
+const transport = shallowRef<TransportClock>()
+/** True while the sides replay physics after a jump and the picture waits for them. */
+const settling = ref(false)
+
+let stage: ReviewStage | undefined
+let players: { player: RemoteMotionPlayer, mesh: SkinnedMesh, offsetSeconds: number }[] = []
+let animationFrame = 0
+/** How many frames the stage has drawn, so the pose loop knows whether the display has shown its last pose. */
+let drawn = 0
+/** The display's time at the last drawn frame, and the frame time the clock has not taken yet. */
+let lastDrawMs: number | undefined
+let unspentSeconds = 0
+/** Set when the view is gone or loads again, so a load that is still running drops what it fetched. */
+let loadId = 0
+
+const speedOptions = SPEEDS.map((speed, index) => ({ label: `${speed}×`, value: index }))
+const seconds = (time: number) => `${time.toFixed(2)} s`
+
+function closePlayers() {
+  for (const { player } of players)
+    player.close()
+  players = []
+}
+
+async function load() {
+  const id = ++loadId
+  failure.value = undefined
+  transport.value = undefined
+  closePlayers()
+  const models: StageModel[] = []
+  const loading: RemoteMotionPlayer[] = []
+  try {
+    loadingStep.value = 'Reading the recordings'
+    const recordings = await Promise.all(sides.value.map(side => fetchRecording(scene.value.id, side.key)))
+    loadingStep.value = 'Finding the model'
+    const modelUrl = await fetchModelUrl(scene.value.rig.assetSha256)
+    loadingStep.value = 'Loading the model'
+    // One after the other: the second side reads the model the browser has just fetched.
+    for (let index = 0; index < recordings.length; index++)
+      models.push(await loadStageModel(modelUrl))
+    loadingStep.value = 'Starting hair and cloth physics'
+    await Promise.all(recordings.map((recording, index) => {
+      loading.push(new RemoteMotionPlayer())
+      return loading[index].load(modelUrl, recording)
+    }))
+    if (id !== loadId || !canvas.value || !frames.value)
+      throw new Error('The scene was closed while it loaded')
+
+    const timing = sceneTiming(recordings[0].header, recordings[1]?.header)
+    players = loading.map((player, index) => ({ player, mesh: models[index].mesh, offsetSeconds: index === 0 ? 0 : timing.referenceOffsetSeconds }))
+    stage ??= new ReviewStage(canvas.value)
+    stage.setSides(models, frames.value)
+    transport.value = reactive(new TransportClock(timing.span, timing.hz))
+    loadingStep.value = undefined
+    cancelAnimationFrame(animationFrame)
+    animationFrame = requestAnimationFrame(draw)
+    void play(id, transport.value)
+  }
+  catch (error) {
+    for (const model of models)
+      model.dispose()
+    for (const player of loading)
+      player.close()
+    if (id !== loadId)
+      return
+    loadingStep.value = undefined
+    failure.value = errorMessageFrom(error) ?? 'The scene could not be loaded'
+  }
+}
+
+const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+
+/**
+ * The pose loop of one loaded scene. Each turn gives the clock the frame time drawn since the last turn, asks every
+ * side for the clock's time, and puts the poses on the models once all sides have answered, so the sides are never
+ * drawn at two times.
+ *
+ * It does not run once per drawn frame: physics of a heavy model takes about a frame, and a loop tied to the display
+ * would then show every second frame only. A turn that ends after the display has drawn starts the next one at once.
+ */
+async function play(id: number, clock: TransportClock) {
+  unspentSeconds = 0
+  try {
+    while (true) {
+      // Another scene, a reload, or the end of the view ends this loop.
+      if (id !== loadId)
+        return
+      // The player's longest step bounds the tick: a pose that comes late, after a hidden tab or a replay of physics,
+      // plays on from where it stopped. It neither skips ahead nor counts as a seek.
+      clock.tick(Math.min(unspentSeconds, LONGEST_STEP_SECONDS))
+      unspentSeconds = 0
+      const drawnBefore = drawn
+      const slow = setTimeout(() => settling.value = true, SETTLING_AFTER_MS)
+      const poses = await Promise.all(players.map(({ player, offsetSeconds }) => player.pose(clock.timeSeconds + offsetSeconds)))
+        .finally(() => {
+          clearTimeout(slow)
+          settling.value = false
+        })
+      if (id !== loadId)
+        return
+      // Every side takes its pose in one go, between two drawn frames.
+      poses.forEach((pose, index) => pose && applySkeletonPose(players[index].mesh, pose))
+      // A pose nobody has seen yet waits for the display. A hidden tab draws nothing, so the loop rests there too.
+      if (drawn === drawnBefore)
+        await nextFrame()
+    }
+  }
+  catch (error) {
+    if (id !== loadId)
+      return
+    transport.value = undefined
+    failure.value = errorMessageFrom(error) ?? 'The scene stopped playing'
+  }
+}
+
+/** Draws the sides as they are posed now, on every display frame, so the view turns smoothly while a pose is under way. */
+function draw(nowMs: number) {
+  animationFrame = requestAnimationFrame(draw)
+  drawn++
+  unspentSeconds += lastDrawMs === undefined ? 0 : (nowMs - lastDrawMs) / 1000
+  lastDrawMs = nowMs
+  stage?.render()
+}
+
+function resetView() {
+  stage?.resetView()
+}
+
+useEventListener(window, 'keydown', (event: KeyboardEvent) => {
+  const clock = transport.value
+  const target = event.target
+  if (!clock || event.metaKey || event.ctrlKey || event.altKey)
+    return
+  if ((target instanceof HTMLInputElement && target.type !== 'range') || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement)
+    return
+  const actions: Record<string, () => void> = {
+    ' ': () => clock.toggle(),
+    ',': () => clock.step(-1),
+    '.': () => clock.step(1),
+    '[': () => clock.shiftSpeed(-1),
+    ']': () => clock.shiftSpeed(1),
+    'i': () => clock.markLoop('from'),
+    'o': () => clock.markLoop('to'),
+    'c': () => clock.clearLoop(),
+  }
+  const action = actions[event.key.length === 1 ? event.key.toLowerCase() : event.key]
+  if (!action)
+    return
+  event.preventDefault()
+  action()
+})
+
+// A focused button also takes Space as a click when the key comes up, which would toggle playback a second time.
+useEventListener(window, 'keyup', (event: KeyboardEvent) => {
+  if (event.key === ' ' && event.target instanceof HTMLButtonElement)
+    event.preventDefault()
+})
+
+onMounted(load)
+onBeforeUnmount(() => {
+  loadId++
+  cancelAnimationFrame(animationFrame)
+  closePlayers()
+  stage?.dispose()
+})
+</script>
+
+<template>
+  <section :class="['min-h-0 flex flex-col gap-3']">
+    <Alert v-if="failure" tone="danger" title="This scene cannot be shown">
+      {{ failure }}
+      <template #actions>
+        <Button size="sm" color="red" variant="primary" @click="load">
+          Try again
+        </Button>
+      </template>
+    </Alert>
+
+    <div :class="['relative min-h-0 flex-1']">
+      <div
+        :class="['grid h-full min-h-60 gap-3']"
+        :style="{ gridTemplateColumns: `repeat(${sides.length}, minmax(0, 1fr))` }"
+      >
+        <div
+          v-for="side in sides"
+          :key="side.key"
+          ref="frames"
+          :class="['relative overflow-hidden rounded-xl', 'bg-neutral-100 dark:bg-neutral-900']"
+        >
+          <Skeleton v-if="loadingStep" :class="['absolute inset-0']" />
+          <div :class="['pointer-events-none relative z-2 flex items-baseline gap-2 px-4 py-3']">
+            <h2 :class="['text-sm font-medium']">
+              {{ side.title }}
+            </h2>
+            <span :class="['text-xs text-neutral-500 font-mono dark:text-neutral-400']">{{ side.detail }}</span>
+          </div>
+        </div>
+      </div>
+      <!-- One canvas over every side: the stage draws each side into the box of its panel. -->
+      <canvas ref="canvas" :class="['absolute inset-0 z-1 h-full w-full', 'cursor-grab active:cursor-grabbing']" />
+    </div>
+
+    <div :class="['flex flex-wrap items-center gap-2']">
+      <Button
+        :class="['min-w-24']"
+        color="primary"
+        variant="primary"
+        :icon="transport?.playing ? 'i-solar:pause-bold' : 'i-solar:play-bold'"
+        :disabled="!transport"
+        @click="transport?.toggle()"
+      >
+        {{ transport?.playing ? 'Pause' : 'Play' }}
+      </Button>
+      <Button icon="i-solar:alt-arrow-left-linear" aria-label="Previous frame" :disabled="!transport" @click="transport?.step(-1)">
+        Frame
+      </Button>
+      <Button icon="i-solar:alt-arrow-right-linear" aria-label="Next frame" :disabled="!transport" @click="transport?.step(1)">
+        Frame
+      </Button>
+      <SelectTab
+        :model-value="transport?.speed ?? SPEEDS.length - 1"
+        :options="speedOptions"
+        :disabled="!transport"
+        size="sm"
+        tab-space="compact"
+        color="neutral"
+        aria-label="Speed"
+        @update:model-value="(speed: number) => transport && (transport.speed = speed)"
+      />
+      <Range
+        :class="['min-w-40 flex-1']"
+        :model-value="transport?.timeSeconds ?? 0"
+        :min="transport?.span.from ?? 0"
+        :max="transport?.span.to ?? 1"
+        :step="transport ? 1 / transport.hz : 1"
+        :disabled="!transport"
+        aria-label="Position"
+        @update:model-value="(time: number) => transport?.seek(time)"
+      />
+      <span :class="['min-w-44 text-right text-xs text-neutral-500 font-mono tabular-nums dark:text-neutral-400']">
+        <template v-if="transport && settling">Settling hair and cloth…</template>
+        <template v-else-if="transport">{{ seconds(transport.timeSeconds) }} · frame {{ transport.frame }}</template>
+        <template v-else-if="loadingStep">{{ loadingStep }}…</template>
+      </span>
+    </div>
+
+    <div :class="['flex flex-wrap items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400']">
+      <GhostButton size="sm" :disabled="!transport" @click="transport?.markLoop('from')">
+        Loop from here
+      </GhostButton>
+      <GhostButton size="sm" :disabled="!transport" @click="transport?.markLoop('to')">
+        Loop to here
+      </GhostButton>
+      <GhostButton size="sm" :disabled="!transport?.loop" @click="transport?.clearLoop()">
+        Clear the loop
+      </GhostButton>
+      <span v-if="transport?.loop" :class="['font-mono tabular-nums']">
+        Loop {{ seconds(transport.loop.from) }} to {{ seconds(transport.loop.to) }}
+      </span>
+      <GhostButton size="sm" :class="['ml-auto']" :disabled="!transport" @click="resetView">
+        Reset the view
+      </GhostButton>
+    </div>
+
+    <p :class="['text-xs text-neutral-500 dark:text-neutral-400']">
+      Drag a side to turn the view and scroll to zoom; every side turns together. Keys:
+      <kbd :class="['font-mono']">Space</kbd> play,
+      <kbd :class="['font-mono']">, .</kbd> step a frame,
+      <kbd :class="['font-mono']">[ ]</kbd> speed,
+      <kbd :class="['font-mono']">I O</kbd> loop from and to here,
+      <kbd :class="['font-mono']">C</kbd> clear the loop.
+    </p>
+  </section>
+</template>

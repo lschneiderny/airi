@@ -1,0 +1,8 @@
+@import '@proj-airi/ui/main.css';
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
