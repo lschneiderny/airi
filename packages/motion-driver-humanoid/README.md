@@ -400,9 +400,10 @@ probed once per rig in 1 degree steps up to 36 degrees): the swing is unchanged 
 so a wide style's swing slows into a tail or a skirt instead of stepping off it. A walking arm opens at least 1.5
 degrees beyond its rest hang, or to the gait's floor of 12 degrees out at the back of the swing and 16 at the front
 where that is wider. The upper body follows the pelvis through each step: the chest rolls against the pelvis list by
-0.35 of it, 0.06 step behind; the spine nods 2 degrees a step and the chest 2.5 degrees of its own 0.12 step after it;
-the head nods 2.5 degrees, scaled by the root of the style's bounce, 0.2 step after the spine; and the elbow trails the
-shoulder by 0.17 s, while the arm's roll keeps 0.1 s.
+0.35 of it, 0.06 step behind; the trunk's three links, the neck and the head pitch with each step by a fit to the 14
+everyday 100STYLE walks (`WALK_PITCH_FIT`, which a lab-tools test holds equal to `walk-pitch-v1.json`): the three
+links of the trunk 0.24, 0.98 and 0.50 degrees, the neck 0.15, and the head's own link by what leaves the head pitching
+0.49 degrees in the world; and the elbow trails the shoulder by 0.04 s, while the arm's roll keeps 0.1 s.
 `walkStyleFrom({ mood, energy, baseline, urgency })` turns the performer's mood, the host energy, a character's
 `GaitBaseline` (a card's walking baseline, owned by `@proj-airi/stage-shared/character-state`) and the goal's urgency
 into a style (the walk style ADR, `docs/ai/adr/2026-11-23-walk-style.md`); a calm mood at resting tension and energy

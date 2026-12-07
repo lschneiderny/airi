@@ -31,6 +31,18 @@ describe('writeGaitChannels', () => {
     // The gait drives no hip pitch; a channel it does not drive is cleared, not left from the last tick.
     expect(out[channelIndex('hipsPitch')]).toBe(0)
   })
+
+  it('carries the pitch of each of the five links from the trunk to the head onto its own channel', () => {
+    const gait = createLocomotion({
+      traits: { legLength: 10, footBaselineY: 0, hipToAnkleY: 10, bindAnkles: { left: { x: 1, y: 0, z: 0 }, right: { x: -1, y: 0, z: 0 } } },
+      seed: 7,
+    })
+    const anchor = (x: number) => ({ position: { x, y: 0, z: 0 }, yaw: 0 })
+    const idle = gait.step({ now: 0, goalX: null, urgency: WALK_URGENCY, arriveFacing: 0, enabled: false, idleSupport: 0, plantedFeet: { left: anchor(1), right: anchor(-1) } }, 0)
+    const out = new Float64Array(BODY_CHANNELS.length)
+    writeGaitChannels({ ...idle, body: { ...idle.body, spinePitch: 0.01, midPitch: 0.02, chestPitch: 0.03, neckPitch: 0.04, headPitch: 0.05 } }, 10, out)
+    expect((['lowerPitch', 'midPitch', 'upperPitch', 'neckPitch', 'headPitch'] as const).map(channel => out[channelIndex(channel)])).toEqual([0.01, 0.02, 0.03, 0.04, 0.05])
+  })
 })
 
 describe('writeWalkHand', () => {

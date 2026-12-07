@@ -97,10 +97,16 @@ export interface GaitBodyChannels {
   lowerBodyYaw: number
   upperBodyRoll: number
   chestCounterRoll: number
+  /** The lean of speeding up and slowing down, the spine's share, with the lower trunk's pitch with each step (`WALK_PITCH_FIT`). */
   spinePitch: number
+  /** The mid trunk's pitch with each step. */
+  midPitch: number
+  /** The lean's share of the chest and the style's fold, with the upper trunk's pitch with each step. */
   chestPitch: number
-  /** The style's head carriage (`GaitStyle.head`), radians, positive down. */
+  /** The style's head carriage (`GaitStyle.head`), radians, positive down, with the neck's pitch with each step. */
   neckPitch: number
+  /** The head's own pitch with each step: what leaves the head pitching in the world as `WALK_PITCH_FIT.headInWorld`. */
+  headPitch: number
 }
 
 /** Heel-to-toe roll of one foot (architecture 5.1). `target` stays the planning ankle; the roll is applied on top of it. */
@@ -438,19 +444,32 @@ const listLead = 0.3
 const speedRipple = 0.2
 const rippleLag = 0.2
 /**
- * The trunk's fore-aft nod at a full stride, most forward `nodLag` step after a heel strike, and the chest's share of it
- * `chestNodLag` steps later still: the upper trunk answers the load the pelvis takes rather than pitching with it as one
- * block. The trunk pitches twice a stride by a few degrees in walking adults (Thorstensson, Nilsson, Carlson and
- * Zomlefer 1984, Acta Physiol Scand 121:9); at 1.2 degrees in one piece the chest held the same profile through the
- * stride (independent visual audit, 2026-11-24), so 2 degrees, the chest 0.06 step behind the spine, judged on stills.
- * The chest then took 0.4 of the nod, 0.8 degrees, and the profile still repeated step after step (independent visual
- * audit, 2026-11-25), so the chest now nods `chestNod` of its own, 0.12 step behind the spine: the ribs visibly catch
- * the load after the pelvis has taken it. Judged on stills; 2 + 2.5 degrees stays within the few degrees of the study.
+ * The walk's pitch with each step at a full stride: each part pitches `degrees * cos(2 pi (steps - lag))`, positive
+ * forward, where `steps` is whole at a heel strike as the lab reads one (`strikeReadLead`). `lower`, `mid`, `upper` and
+ * `neck` each turn against the link below them. `headInWorld` is the head as a viewer sees it, its tilt toward the
+ * direction of travel. The head's own link takes what the four below leave of it, with the five pitches taken to add
+ * up to that tilt, which holds for a body that neither turns nor rolls: `lab:motion3d walk-pitch` reads headless walks
+ * of two rigs, turns included, as 0.54 and 0.48 degrees against the target of 0.49.
+ *
+ * Fitted to the 14 everyday walks of 100STYLE by `lab:motion3d walk-pitch fit`: each size is the styles' median and
+ * each lag the mean direction of their lags. `packages/lab-tools/fixtures/motion3d/walk-pitch-v1.json` holds the fit
+ * with its spread over the styles and its source, and a lab-tools test holds these numbers equal to it. Change them
+ * only by fitting again.
  */
-const trunkNod = 2 * radians
-const nodLag = 0.08
-const chestNod = 2.5 * radians
-const chestNodLag = 0.12
+export const WALK_PITCH_FIT = {
+  lower: { degrees: 0.243, lag: -0.396 },
+  mid: { degrees: 0.981, lag: -0.094 },
+  upper: { degrees: 0.5, lag: -0.094 },
+  neck: { degrees: 0.151, lag: 0.414 },
+  headInWorld: { degrees: 0.492, lag: -0.153 },
+} as const
+/**
+ * How long before this walk's heel strike the lab reads that strike, in steps. The lab takes a strike where the foot's
+ * reach ahead peaks, and the foot is still coming down then; the fit's lags count from that peak, so the phase is moved
+ * this far to meet them. Measured on headless walks of two rigs by `lab:motion3d walk-pitch <run>`: medians of 0.046 and
+ * 0.045 step over 53 and 56 strikes.
+ */
+const strikeReadLead = 0.045
 /**
  * The chest's roll against the pelvis list, as a share of the list, `chestRollLag` steps behind it: the thorax bends
  * sideways against the pelvis's obliquity in walking (Crosbie, Vachalathiti and Smith 1997, Gait Posture 5:6), so the
@@ -459,15 +478,6 @@ const chestNodLag = 0.12
  */
 const chestCounterShare = 0.35
 const chestRollLag = 0.06
-/**
- * The head's nod at a full stride, carried by the bounce, `headNodLag` steps behind the trunk's: the head rides the body
- * a little late instead of holding one pitch. At 1.5 degrees 0.12 step behind, 80 ms at the reference step rate, the
- * chin did not read as riding the step (independent visual audit, 2026-11-25); 2.5 degrees 0.2 step behind lands it
- * after the chest's nod, as each link of the trunk answers the one below. Judged on stills; it stays under the trunk's
- * nod of 4.5 degrees.
- */
-const headNod = 2.5 * radians
-const headNodLag = 0.2
 /** Swing height at a full stride, in leg lengths. */
 const swingHeightShare = 0.13
 /** The performer's head-stabilisation latency (`STEADY_LAG` in `performance/index.ts`), seconds. */
@@ -479,7 +489,9 @@ const headCounterLag = 0.08
  * walk `gait.armSwingLagMs`, 100STYLE). At 0.04 s the walk scenarios read 68 to 74 ms on two rigs, and walk-form's
  * wrist-lags (the forearm's world swing at least two frames behind the upper arm's) 33 to 50 ms; at 0.02 s it sat on its
  * bar. The earlier 0.17 s matched bands-v5's `chain.upperArm-lowerArm.lagMs` median, which read the anti-phase lobe, and
- * with the link and drag on top the forearm trailed by 290 to 309 ms (2026-12-04).
+ * with the link and drag on top the forearm trailed by 290 to 309 ms (2026-12-04). Those readings came with the trunk's
+ * old nods: with its pitch fitted to capture (`WALK_PITCH_FIT`) the scenarios read 15 to 16 ms and wrist-lags 16.7 ms,
+ * under its bar. Issue 198 fits this lag to capture when the forearm tops the walk's list.
  */
 const elbowLag = 0.04
 /**
@@ -2012,9 +2024,11 @@ class Locomotion {
     // Architecture 5.2's lags, in steps at the current rate, as links of 3a's lag chain: each torso segment follows the
     // one below it, and the head counters the torso 80 ms late.
     const rate = this.stepRate(this.speed)
-    const nodAt = (lag: number) => (this.walkForm ? trunkNod : 0) * Math.min(1, strideScale) * Math.cos(2 * Math.PI * (this.phase - lag))
-    const nod = nodAt(nodLag)
-    const chestNodNow = (this.walkForm ? chestNod : 0) * Math.min(1, strideScale) * Math.cos(2 * Math.PI * (this.phase - nodLag - chestNodLag))
+    const stepPitch = (fit: { readonly degrees: number, readonly lag: number }) => this.walkForm ? fit.degrees * radians * Math.min(1, strideScale) * Math.cos(2 * Math.PI * (this.phase + strikeReadLead - fit.lag)) : 0
+    const lowerPitch = stepPitch(WALK_PITCH_FIT.lower)
+    const midPitch = stepPitch(WALK_PITCH_FIT.mid)
+    const upperPitch = stepPitch(WALK_PITCH_FIT.upper)
+    const neckStepPitch = stepPitch(WALK_PITCH_FIT.neck)
     const [lowerLink, midLink, upperLink, headLink] = this.twistLinks
     const [[lowerShare, lowerLag], [midShare, midLag], [upperShare, upperLag]] = this.walkForm ? torsoTwist : sidestepTorsoTwist
     // The shoulder girdle reaches its counter-rotation before the pelvis reaches its twist, so the chain follows the twist
@@ -2100,10 +2114,12 @@ class Locomotion {
         lowerBodyYaw,
         upperBodyRoll: 1.5 * radians * strideScale * support + (this.walkForm ? this.turnRoll : 0),
         chestCounterRoll: this.walkForm ? chestCounterShare * pelvisList * this.style.pelvisList * strideScale * this.support(this.phase + listLead - chestRollLag) : 0,
-        spinePitch: 0.6 * (this.lean.y + nod),
-        chestPitch: 0.4 * this.lean.y + chestNodNow + (this.walkForm ? this.style.fold : 0),
-        // The head keeps half of a forward-leaning style's lean off its line of sight, and nods a little after the trunk.
-        neckPitch: this.walkForm ? this.style.head - 0.5 * (this.style.lean + this.style.fold) + headNod * Math.sqrt(this.style.bounce) * Math.min(1, strideScale) * Math.cos(2 * Math.PI * (this.phase - nodLag - headNodLag)) : 0,
+        spinePitch: 0.6 * this.lean.y + lowerPitch,
+        midPitch,
+        chestPitch: 0.4 * this.lean.y + upperPitch + (this.walkForm ? this.style.fold : 0),
+        // The head keeps half of a forward-leaning style's lean off its line of sight.
+        neckPitch: (this.walkForm ? this.style.head - 0.5 * (this.style.lean + this.style.fold) : 0) + neckStepPitch,
+        headPitch: stepPitch(WALK_PITCH_FIT.headInWorld) - lowerPitch - midPitch - upperPitch - neckStepPitch,
         chestCounterYaw: -0.5 * lowerBodyYaw,
         twist: { lower, mid, upper, head },
       },

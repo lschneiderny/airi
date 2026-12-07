@@ -107,6 +107,22 @@ Outside the milestone order, and the first step of the [generated motion spec](h
 
 The generated walk at the commit before the captured base fails the line on Chisa and on Ellen. Each capture range below is the P5 to P95 of the 14 walks unless it says otherwise. The head pitches 5.49 and 5.30 degrees with each step where the capture walks pitch 0.38 to 0.95, and it travels 0.0270 and 0.0253 leg lengths fore and aft against the pelvis where they travel 0.0073 to 0.0198. Its rise is inside the band. The cause is the gait's nod on every step, in two parts. The trunk's nod tips the upper chest 3.46 degrees where the capture walks tip it 0.92 to 2.06. The head's own nod then adds to it: the head counter-nod reads -0.52 and -0.51, so in step with the trunk the head pitches a further half of the trunk's pitch in the trunk's direction, where the head in each of the 14 capture walks pitches against the trunk (0.22 to 1.24 of the trunk's pitch over all 14; P5 to P95 0.46 to 1.20). Runs on Chisa with the nods switched off bear this out: without the head's nod the pitch reads 3.38 degrees, without the trunk's two nods 2.46, and without all three 0.09. That last run also shows that the head's counter-turn against the torso's twist does not cause the bob, because the counter-turn still reads 0.91 in it. The counter-turn is stronger than a walking person's, though: the head turns against 0.92 of the upper trunk's yaw where the capture walks turn against -0.39 to 0.69 of it and none of the 14 against more than 0.86, so its facing in the world moves 0.97 degrees a stride where theirs moves 2.44 to 13.15. The shares and the yaws are printed and not judged. [Issue 177](https://github.com/lschneiderny/airi/issues/177) holds the readings, and [issue 181](https://github.com/lschneiderny/airi/issues/181) is the fix.
 
+## The walk's pitch with each step, fitted (2026-12-06)
+
+The first fix of the walk's [worst first](glossary.md#worst-first) list, [issue 181](https://github.com/lschneiderny/airi/issues/181): the gait's three nods, each judged on stills, are replaced by a fit to the 14 everyday 100STYLE walks ([lab-tools README](../../../packages/lab-tools/README.md#the-walks-pitch-with-each-step)). The three links of the trunk and the neck each pitch with the step by the styles' median size at the mean direction of their lags, and the head's own link takes what leaves the head pitching in the world as the styles' median, 0.49 degrees. `fixtures/motion3d/walk-pitch-v1.json` in lab-tools holds the fit with its spread, and a test holds the gait's constants equal to it.
+
+`walk-form`'s `head-at-step-rate` line passes on Chisa and on Ellen, where it failed before:
+
+| Rig | Head pitch, deg: before, after | Head rise: before, after | Head fore-aft, L: before, after |
+| --- | --- | --- | --- |
+| Chisa | 5.49, 0.52 | 0.928, 0.990 | 0.0270, 0.0073 |
+| Ellen | 5.30, 0.53 | 0.884, 0.992 | 0.0253, 0.0075 |
+| Capture, P5 to P95 | 0.38 to 0.95 | 0.872 to 1.092 | 0.0073 to 0.0198 |
+
+The fore-aft travel is at the low edge of its band. The head now pitches against the trunk: the head counter-nod reads 0.65 and 0.64 where it read -0.52 and -0.51, and the capture walks read 0.46 to 1.20. The head's pitch no longer grows with the style's bounce, because the fit holds one size for every style.
+
+The arms hang from the trunk, so they follow the change. The forearm now swings 16.7 ms behind the upper arm on both rigs, where the left swung 33.3 ms behind and the right 50.0, and `walk-form`'s `wrist-lags` line, whose bar is 33 ms, fails. The gait's elbow lag is a constant tuned by hand with the old nods. It stays until the forearm tops the walk's list and is then fitted to capture ([issue 198](https://github.com/lschneiderny/airi/issues/198)).
+
 ## Open across milestones
 
 - Beat-matched dance playback (D4) is replaced: the [character mind ADR](../adr/2026-11-17-character-mind-direction.md) treats music as a stimulus that the mind answers with a groove episode, and the [character mind roadmap](character-mind-roadmap.md) tracks that step.

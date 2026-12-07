@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 
 import { STROLL_URGENCY, WALK_URGENCY } from '../types'
-import { brakingDistance, createLocomotion, NEUTRAL_GAIT_STYLE, SIDESTEP_MAX_LEGS, urgencySpeedShare, walkStyleFrom } from './index'
+import { brakingDistance, createLocomotion, NEUTRAL_GAIT_STYLE, SIDESTEP_MAX_LEGS, urgencySpeedShare, WALK_PITCH_FIT, walkStyleFrom } from './index'
 
 // L = 10 fixture from design notes B.2: the bind hip sits 10 units above each ankle.
 const legLength = 10
@@ -30,7 +30,7 @@ const maxAcceleration = referenceSpeed
 const rad = Math.PI / 180
 const sides = ['left', 'right'] as const
 const pelvisChannels = ['pelvisLateral', 'pelvisDrop', 'pelvisForeAft'] as const
-const angleChannels = ['lowerBodyRoll', 'lowerBodyYaw', 'upperBodyRoll', 'chestCounterRoll', 'spinePitch', 'chestPitch', 'chestCounterYaw'] as const
+const angleChannels = ['lowerBodyRoll', 'lowerBodyYaw', 'upperBodyRoll', 'chestCounterRoll', 'spinePitch', 'midPitch', 'chestPitch', 'headPitch', 'chestCounterYaw'] as const
 
 interface Pose {
   x: number
@@ -198,8 +198,9 @@ describe('sidestep', () => {
     // stance sweeps, and its outgoing step to lead off 0.2 L ahead. Re-pinned when the chest came to nod 2.5 degrees 0.12
     // step after the spine, the head 2.5 degrees 0.2 step after it, and the elbow to trail by 0.17 s. Re-pinned when a
     // reversal's turn came to ramp up over 0.1 of its span and down over 0.5, and to wait for a foot set before the goal.
-    // Re-pinned when the elbow came to trail by 0.04 s.
-    expect(hash.digest('hex')).toBe('7844c2b64c2a492876bc70355f26e4630a76f680bca833d2219e1764b9c920ec')
+    // Re-pinned when the elbow came to trail by 0.04 s. Re-pinned when the trunk, the neck and the head came to pitch
+    // with each step as fitted to capture (`WALK_PITCH_FIT`) and the frame gained `body.midPitch` and `body.headPitch`.
+    expect(hash.digest('hex')).toBe('359a471f60fc3f3f83674ae7c4f42eb88a3f7e110d865ff7697c0443eddf80df')
   })
 
   it('finishes a withdrawn pair and settles with both feet planted', () => {
@@ -692,7 +693,7 @@ describe('procedural gait', () => {
     }
   })
 
-  it('upper body: the chest rolls against the pelvis list and nods after the spine, and the head nods after the trunk', () => {
+  it('upper body: the chest rolls against the pelvis list, and each link pitches with the step as fitted to capture', () => {
     const { frames } = scenario('cruise')
     const steady = frames.filter((frame, tick) => tick * dt >= 3 && frame.mode === 'walking')
     const range = (read: (frame: LocomotionFrame) => number) => Math.max(...steady.map(read)) - Math.min(...steady.map(read))
@@ -708,15 +709,20 @@ describe('procedural gait', () => {
     // The chest takes back 0.35 of the pelvis list, 0.06 step after it.
     expect(range(frame => frame.body.chestCounterRoll) / range(frame => frame.body.lowerBodyRoll)).toBeCloseTo(0.35, 2)
     expect(after(peakPhase(frame => frame.body.chestCounterRoll), peakPhase(frame => -frame.body.lowerBodyRoll))).toBeCloseTo(0.06, 2)
-    // The chest nods 2.5 degrees of its own 0.12 step after the spine, and the head 2.5 degrees 0.2 step after the spine.
-    // Re-pinned from 0.06 and 0.12 step, a chest nod of 0.4 of the spine's and a head nod of 1.5 degrees: the profile
-    // repeated step after step.
-    expect(after(peakPhase(frame => frame.body.chestPitch), peakPhase(frame => frame.body.spinePitch))).toBeCloseTo(0.12, 2)
-    expect(after(peakPhase(frame => frame.body.neckPitch), peakPhase(frame => frame.body.spinePitch))).toBeCloseTo(0.2, 2)
-    expect(range(frame => frame.body.chestPitch)).toBeGreaterThan(4.8 * rad)
-    expect(range(frame => frame.body.chestPitch)).toBeLessThan(5.1 * rad)
-    expect(range(frame => frame.body.neckPitch)).toBeGreaterThan(4.8 * rad)
-    expect(range(frame => frame.body.neckPitch)).toBeLessThan(5.1 * rad)
+    // Each link pitches by its fitted size, most forward its fitted lag after a heel strike as the lab reads one, which
+    // is 0.045 step before the phase's own. The head's own link takes what leaves the five links' pitches adding up to
+    // the head's fitted pitch in the world.
+    const links: Record<keyof typeof WALK_PITCH_FIT, (frame: LocomotionFrame) => number> = {
+      lower: frame => frame.body.spinePitch,
+      mid: frame => frame.body.midPitch,
+      upper: frame => frame.body.chestPitch,
+      neck: frame => frame.body.neckPitch,
+      headInWorld: frame => frame.body.spinePitch + frame.body.midPitch + frame.body.chestPitch + frame.body.neckPitch + frame.body.headPitch,
+    }
+    for (const part of ['lower', 'mid', 'upper', 'neck', 'headInWorld'] as const) {
+      expect(range(links[part]) / 2 / rad, part).toBeCloseTo(WALK_PITCH_FIT[part].degrees, 2)
+      expect(after(peakPhase(links[part]), WALK_PITCH_FIT[part].lag - 0.045), part).toBeCloseTo(0, 2)
+    }
   })
 
   it('arm swing: the right arm swings 0.781 of the left, the mean overground asymmetry', () => {
@@ -1484,10 +1490,9 @@ describe('walk style', () => {
     const run = createRun(cruise.start)
     run.advance(8, now => ({ ...cruise.drive(), style: now < 5 ? NEUTRAL_GAIT_STYLE : { ...NEUTRAL_GAIT_STYLE, head: 15 * rad, armSwing: 1.6, elbowCarry: 30 * rad } }))
     const steps = (read: (frame: LocomotionFrame) => number) => run.frames.slice(1).map((frame, index) => Math.abs(read(frame) - read(run.frames[index] as LocomotionFrame)))
-    // Re-pinned from 0.3 degrees a tick when the head came to nod with the step: the nod adds up to 0.11 a tick.
-    expect(Math.max(...steps(frame => frame.body.neckPitch))).toBeLessThan(0.4 * rad)
-    // The neck reaches the style's head carriage, give or take the head's nod of 2.5 degrees a step.
-    expect(Math.abs((run.frames.at(-1)?.body.neckPitch ?? 0) - 15 * rad)).toBeLessThanOrEqual(2.5 * rad + 1e-9)
+    expect(Math.max(...steps(frame => frame.body.neckPitch))).toBeLessThan(0.3 * rad)
+    // The neck reaches the style's head carriage, give or take its own pitch with the step.
+    expect(Math.abs((run.frames.at(-1)?.body.neckPitch ?? 0) - 15 * rad)).toBeLessThanOrEqual(WALK_PITCH_FIT.neck.degrees * rad + 1e-9)
   })
 
   it('keeps easing through the hand-off from a departure turn to the first step', () => {
