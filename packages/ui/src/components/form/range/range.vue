@@ -36,7 +36,8 @@ const sliderValue = computed({
 
 onMounted(() => updateTrackColor())
 watch(sliderValue, () => updateTrackColor(), { immediate: true })
-watch([scaledMin, scaledMax, scaledStep], () => updateTrackColor(), { immediate: true })
+// After the render: `updateTrackColor` reads the bounds from the input, which holds the old ones until then.
+watch([scaledMin, scaledMax, scaledStep], () => updateTrackColor(), { immediate: true, flush: 'post' })
 
 function updateTrackColor() {
   if (!sliderRef.value) {
