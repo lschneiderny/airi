@@ -133,7 +133,14 @@ interface NameScope {
   /** String constants of the file, and the static string props of the usage. */
   values: ReadonlyMap<string, string>
   helpers: ReadonlyMap<string, TranslationHelper>
+  /** Constant lists of the file, which a `v-for` can loop over. */
+  lists: ReadonlyMap<string, ConstantList>
+  /** The strings that a `v-for` alias, such as `slot`, or a field of it, such as `field.key`, can be in this part of the template. */
+  loops: ReadonlyMap<string, readonly string[]>
 }
+
+/** A constant array of strings, or of objects whose string fields a loop can read. */
+type ConstantList = ReadonlyArray<string | Readonly<Record<string, string>>>
 
 /** A name read from one template expression. */
 interface ReadName {
@@ -476,15 +483,17 @@ function markerOf(keys: string[]) {
   return `'${[...new Set(keys)].join(' ')}'`
 }
 
+const NO_LOOPS: ReadonlyMap<string, readonly string[]> = new Map()
+
 /** The keys that a template literal can build, or `undefined` when a part is not known. */
-function templateKeys(template: TemplateLiteralNode, values: ReadonlyMap<string, string>): string[] | undefined {
+function templateKeys(template: TemplateLiteralNode, values: ReadonlyMap<string, string>, loops = NO_LOOPS): string[] | undefined {
   let keys = ['']
   for (const [index, quasi] of template.quasis.entries()) {
     keys = keys.map(key => key + (quasi.value.cooked ?? quasi.value.raw))
     const part = template.expressions[index]
     if (!part)
       continue
-    const partValues = valuesOf(part, values)
+    const partValues = valuesOf(part, values, loops)
     if (!partValues)
       return undefined
     keys = keys.flatMap(key => partValues.map(value => key + value))
@@ -493,16 +502,21 @@ function templateKeys(template: TemplateLiteralNode, values: ReadonlyMap<string,
 }
 
 /** The strings that a part of a template key can be, or `undefined` when the scan cannot know them. */
-function valuesOf(node: TemplateLiteralNode['expressions'][number], values: ReadonlyMap<string, string>): string[] | undefined {
+function valuesOf(node: TemplateLiteralNode['expressions'][number], values: ReadonlyMap<string, string>, loops: ReadonlyMap<string, readonly string[]>): string[] | undefined {
   if (node.type === 'StringLiteral')
     return [node.value]
   if (node.type === 'Identifier') {
     const value = values.get(node.name)
-    return value === undefined ? undefined : [value]
+    const looped = loops.get(node.name)
+    return value !== undefined ? [value] : looped ? [...looped] : undefined
+  }
+  if (node.type === 'MemberExpression') {
+    const looped = loops.get(chainOf(node)?.join('.') ?? '')
+    return looped ? [...looped] : undefined
   }
   if (node.type === 'ConditionalExpression') {
-    const consequent = valuesOf(node.consequent, values)
-    const alternate = valuesOf(node.alternate, values)
+    const consequent = valuesOf(node.consequent, values, loops)
+    const alternate = valuesOf(node.alternate, values, loops)
     return consequent && alternate ? [...consequent, ...alternate] : undefined
   }
   return undefined
@@ -544,11 +558,13 @@ function readName(expression: Expression, code: string, scope: NameScope): ReadN
     return undefined
 
   if (callee && TRANSLATE.has(callee)) {
-    const keys = argument.type === 'StringLiteral' ? [argument.value] : templateKeys(argument, scope.values)
+    const fixed = argument.type === 'StringLiteral' ? [argument.value] : templateKeys(argument, scope.values)
+    // A row of a `v-for` over a constant list shows one key of the list. The index lists every key, and the marker binds the key expression.
+    const keys = fixed ?? (argument.type === 'TemplateLiteral' ? templateKeys(argument, scope.values, scope.loops) : undefined)
     if (keys && !keys.every(isKey))
       return 'unreadable'
     // A key with a prefix from a prop is known only at runtime, so the marker binds the key expression itself.
-    return { source: source(expression), keys, marker: keys ? markerOf(keys) : source(argument) }
+    return { source: source(expression), keys, marker: fixed ? markerOf(fixed) : source(argument) }
   }
 
   const helper = callee ? scope.helpers.get(callee) : undefined
@@ -626,9 +642,68 @@ function helperOf(fn: Expression | Statement | null | undefined): TranslationHel
   return template?.type === 'TemplateLiteral' ? { param: param.name, template } : undefined
 }
 
-/** Top-level string constants and translation helpers, which template keys can use. */
+/**
+ * A constant array of string literals, or of object literals, such as `[{ key: 'stride', min: -1 }] as const`.
+ * An object keeps only its string fields. Returns `undefined` for anything else.
+ */
+function constantListOf(node: Expression | null | undefined): ConstantList | undefined {
+  if (node?.type === 'TSAsExpression' || node?.type === 'TSSatisfiesExpression' || node?.type === 'ParenthesizedExpression')
+    return constantListOf(node.expression)
+  if (node?.type !== 'ArrayExpression')
+    return undefined
+  const items: Array<string | Record<string, string>> = []
+  for (const element of node.elements) {
+    if (element?.type === 'StringLiteral') {
+      items.push(element.value)
+      continue
+    }
+    if (element?.type !== 'ObjectExpression')
+      return undefined
+    const fields: Record<string, string> = {}
+    for (const property of element.properties) {
+      const name = property.type === 'ObjectProperty' && !property.computed
+        ? property.key.type === 'Identifier' ? property.key.name : property.key.type === 'StringLiteral' ? property.key.value : undefined
+        : undefined
+      if (name && property.type === 'ObjectProperty' && property.value.type === 'StringLiteral')
+        fields[name] = property.value.value
+    }
+    items.push(fields)
+  }
+  return items
+}
+
+/**
+ * The name scope inside an element with `v-for="alias in LIST"`, where `LIST` is a constant list of the file.
+ * The alias of a string list takes each string. The alias of an object list gives each string field that every item has, such as `field.key`.
+ * Any other element keeps the scope it is in.
+ */
+function loopScopeOf(element: TemplateElement, scope: NameScope): NameScope {
+  const loop = element.props.find(prop => prop.name === 'for')
+  const parsed = loop && 'forParseResult' in loop ? loop.forParseResult : undefined
+  const alias = parsed?.value && 'content' in parsed.value ? parsed.value.content : undefined
+  const list = parsed && 'content' in parsed.source ? scope.lists.get(parsed.source.content.trim()) : undefined
+  if (!alias || !/^[A-Z_$][\w$]*$/i.test(alias) || !list?.length)
+    return scope
+
+  const loops = new Map(scope.loops)
+  const [first] = list
+  if (list.every(item => typeof item === 'string')) {
+    loops.set(alias, list)
+  }
+  else if (typeof first === 'object') {
+    for (const field of Object.keys(first)) {
+      const values = list.map(item => typeof item === 'object' ? item[field] : undefined)
+      if (values.every(value => value !== undefined))
+        loops.set(`${alias}.${field}`, values)
+    }
+  }
+  return { ...scope, loops }
+}
+
+/** Top-level string constants, constant lists, and translation helpers, which template keys can use. */
 function scopeOf(program: ScriptProgram) {
   const values = new Map<string, string>()
+  const lists = new Map<string, ConstantList>()
   const helpers = new Map<string, TranslationHelper>()
   for (const statement of program.body) {
     const declaration = statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement
@@ -648,12 +723,15 @@ function scopeOf(program: ScriptProgram) {
         values.set(declarator.id.name, init.value)
       else if (init?.type === 'TemplateLiteral' && init.expressions.length === 0)
         values.set(declarator.id.name, init.quasis[0]?.value.cooked ?? '')
+      const list = constantListOf(init)
+      if (list)
+        lists.set(declarator.id.name, list)
       const helper = helperOf(init)
       if (helper)
         helpers.set(declarator.id.name, helper)
     }
   }
-  return { values, helpers }
+  return { values, lists, helpers }
 }
 
 /**
@@ -934,6 +1012,7 @@ export function createSettingsSearch() {
   async function scriptsOf(descriptor: SFCDescriptor, file: string, usage: ComponentUsage = NO_USAGE) {
     const imports = new Map<string, ImportBinding>()
     const helpers = new Map<string, TranslationHelper>()
+    const lists = new Map<string, ConstantList>()
     const bindings = new Map<string, SourceBinding>()
     let statics: ReadonlyMap<string, unknown> = new Map()
     for (const block of [descriptor.script, descriptor.scriptSetup]) {
@@ -945,12 +1024,14 @@ export function createSettingsSearch() {
       const blockImports = importsOf(program)
       blockImports.forEach((binding, local) => imports.set(local, binding))
       bindingsOf(program, blockImports).forEach((binding, name) => bindings.set(name, binding))
-      scopeOf(program).helpers.forEach((helper, name) => helpers.set(name, helper))
+      const declared = scopeOf(program)
+      declared.helpers.forEach((helper, name) => helpers.set(name, helper))
+      declared.lists.forEach((list, name) => lists.set(name, list))
       statics = await staticsOf(program, { file, statics, imports }, usage)
     }
     const values = new Map([...statics].filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
     const scope: ComponentScope = { file, bindings }
-    return { imports, values, helpers, statics, scope }
+    return { imports, values, helpers, lists, statics, scope }
   }
 
   /**
@@ -1285,8 +1366,8 @@ export function createSettingsSearch() {
       return empty
 
     scannedFiles.add(file)
-    const { imports, values, helpers, statics, scope: valueScope } = await scriptsOf(descriptor, file, usage)
-    const scope: NameScope = { values: new Map([...usage.values, ...values]), helpers }
+    const { imports, values, helpers, lists, statics, scope: valueScope } = await scriptsOf(descriptor, file, usage)
+    const fileScope: NameScope = { values: new Map([...usage.values, ...values]), helpers, lists, loops: NO_LOOPS }
     const context: EvaluationContext = { file, statics, imports }
     const path = new Set(stack).add(file)
     const entries: ScanEntry[] = []
@@ -1302,7 +1383,7 @@ export function createSettingsSearch() {
       return parsed ? evaluate(parsed.expression, context) : UNKNOWN
     }
 
-    const walk = async (children: TemplateChild[], hidden: boolean, conditions: ScanCondition[]) => {
+    const walk = async (children: TemplateChild[], hidden: boolean, conditions: ScanCondition[], outerScope: NameScope) => {
       // The state of a `v-if` chain: a branch already shows, every branch so far is hidden, or the build cannot tell.
       let chain: 'none' | 'taken' | 'open' | 'unknown' = 'none'
       // The tests of the chain so far. A `v-else` branch depends on the values that they read.
@@ -1356,6 +1437,7 @@ export function createSettingsSearch() {
         }
 
         const hidesHere = hidden || hidesContent(element)
+        const scope = loopScopeOf(element, outerScope)
         const binding = element.tagType === 1 ? imports.get(element.tag) ?? imports.get(pascalCase(element.tag)) : undefined
         const child = binding ? await resolveBinding(binding, file) : undefined
         const { names, unreadable } = namesOf(element, scope, child ? await isButtonComponent(child) : false)
@@ -1378,7 +1460,7 @@ export function createSettingsSearch() {
 
         const childScan = child ? await scanComponent(child, usageOf(element), path) : undefined
         if (!childScan) {
-          await walk(element.children, hidesHere, here)
+          await walk(element.children, hidesHere, here, scope)
           continue
         }
         if (!hidesHere) {
@@ -1398,11 +1480,11 @@ export function createSettingsSearch() {
         }
         for (const [slotName, group] of slotGroups) {
           const conditionsOfSlot = (childScan.slotConditions.get(slotName) ?? []).map(slotCondition => ({ gates: [...slotCondition.gates, ...usageGates] }))
-          await walk(group, hidesHere || childScan.slotsHidden, [...here, ...conditionsOfSlot])
+          await walk(group, hidesHere || childScan.slotsHidden, [...here, ...conditionsOfSlot], scope)
         }
       }
     }
-    await walk(root.children, false, [])
+    await walk(root.children, false, [], fileScope)
 
     const scan: ComponentScan = { entries, controls, slotsHidden: slots > 0 && slots === hiddenSlots, marksItems, slotConditions }
     componentScans.set(cacheKey, scan)
@@ -1514,7 +1596,7 @@ export function createSettingsSearch() {
       // Without the usage, a key with a prefix from a prop is known only at runtime. Its marker binds the key expression.
       // A control also carries the marker of the value that it binds, so a setting that depends on the value finds its gate.
       // Controls from a `v-for`, such as the cards of a radio group, give it to their parent: the group is the control, not its first card.
-      const { values, helpers, scope, imports } = await scriptsOf(descriptor, id)
+      const { values, helpers, lists, scope, imports } = await scriptsOf(descriptor, id)
       const markersOf = new Map<TemplateElement, string[]>()
       const add = (element: TemplateElement, markers: string[]) => markersOf.set(element, [...markersOf.get(element) ?? [], ...markers])
       for (const { element, parent } of elementsOf(root.children)) {
@@ -1526,7 +1608,8 @@ export function createSettingsSearch() {
           const binding = element.tagType === 1 ? imports.get(element.tag) ?? imports.get(pascalCase(element.tag)) : undefined
           const child = binding ? await resolveBinding(binding, id) : undefined
           const isButton = child ? await isButtonComponent(child) : false
-          add(element, namesOf(element, { values, helpers }, isButton).names.flatMap(name => name.marker ? [name.marker] : []))
+          // Without loop values, a key from a `v-for` keeps its key expression as the marker, so each row marks its own key.
+          add(element, namesOf(element, { values, helpers, lists, loops: NO_LOOPS }, isButton).names.flatMap(name => name.marker ? [name.marker] : []))
         }
       }
 

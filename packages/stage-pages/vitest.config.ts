@@ -43,18 +43,34 @@ export default defineConfig({
     }),
   ],
   test: {
-    include: ['src/**/*.browser.test.ts'],
-    // Module imports take about 60 s per run, leaving fresh-checkout renders slower than the
-    // default 1 s poll. Use Playwright's 5 s assertion timeout; missing elements still fail.
-    expect: { poll: { timeout: 5_000 } },
-    browser: {
-      enabled: true,
-      headless: true,
-      // The Voiceprint page records from the microphone. Chromium then uses a fake device without a permission prompt.
-      provider: playwright({ launchOptions: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] } }),
-      instances: [
-        { browser: 'chromium' },
-      ],
-    },
+    projects: [
+      {
+        // The build tools under `src/vite` run in Node, and their tests read files.
+        test: {
+          name: 'node',
+          include: ['src/**/*.test.ts'],
+          exclude: ['src/**/*.browser.test.ts', '**/node_modules/**'],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'browser',
+          include: ['src/**/*.browser.test.ts'],
+          // Module imports take about 60 s per run, leaving fresh-checkout renders slower than the
+          // default 1 s poll. Use Playwright's 5 s assertion timeout; missing elements still fail.
+          expect: { poll: { timeout: 5_000 } },
+          browser: {
+            enabled: true,
+            headless: true,
+            // The Voiceprint page records from the microphone. Chromium then uses a fake device without a permission prompt.
+            provider: playwright({ launchOptions: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] } }),
+            instances: [
+              { browser: 'chromium' },
+            ],
+          },
+        },
+      },
+    ],
   },
 })
