@@ -75,6 +75,8 @@ The settings home searches the settings pages, the settings on them, and the run
   - It writes the i18n keys of the names into `meta.searchKeys`, and marks the same elements with `data-settings-search`.
   - A name is `t('key')` in the `label` or `title` prop of a component, a heading, a label, or a legend.
   - A key can use a string constant of the file, a static prop, or a translation helper, such as `tn('enable')`, as its prefix.
+  - Inside `v-for="item in LIST"`, where `LIST` is a constant array of the file, a key can use `item`, or a string field such as `item.key`. The index lists every key of the list, and each row marks its own key.
+  - A production build fails on a name whose key the scan cannot read, such as a loop over runtime data.
 - **Excluded content**:
   - Buttons, notices (`Callout`, `Alert`, `ContainerError`), and overlay content are not settings, so they are not in the index. A button is a component whose template root is a `<button>` or another button component.
   - A branch that the app build never renders, such as a desktop-only row on the web, is not in the index either.
