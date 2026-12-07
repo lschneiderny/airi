@@ -1,0 +1,45 @@
+{
+  "name": "@proj-airi/motion-review",
+  "type": "module",
+  "private": true,
+  "description": "The motion review site: a Node server and a browser page that play a scene",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "start": "vite build && node --import tsx src/server/main.ts",
+    "serve": "node --import tsx src/server/main.ts",
+    "typecheck": "vue-tsc --noEmit",
+    "test:run": "vitest run"
+  },
+  "dependencies": {
+    "@moeru/eventa": "catalog:",
+    "@moeru/std": "catalog:",
+    "@moeru/three-mmd": "catalog:",
+    "@proj-airi/lab-tools": "workspace:^",
+    "@proj-airi/qa-tools": "workspace:^",
+    "@proj-airi/stage-ui-mmd": "workspace:^",
+    "@proj-airi/ui": "workspace:^",
+    "@vueuse/core": "catalog:",
+    "three": "catalog:",
+    "three-stdlib": "catalog:",
+    "valibot": "catalog:",
+    "vue": "catalog:"
+  },
+  "devDependencies": {
+    "@fontsource-variable/dm-sans": "catalog:",
+    "@fontsource/maple-mono": "catalog:",
+    "@iconify-json/mingcute": "catalog:",
+    "@iconify-json/solar": "catalog:",
+    "@iconify-json/svg-spinners": "catalog:",
+    "@types/node": "catalog:",
+    "@types/three": "catalog:",
+    "@unocss/reset": "catalog:",
+    "@vitejs/plugin-vue": "catalog:",
+    "tsx": "catalog:",
+    "unocss": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:vitest",
+    "vue-tsc": "catalog:"
+  }
+}
