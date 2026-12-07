@@ -15,12 +15,14 @@ const trunk = {
   lowerPitch: channelIndex('lowerPitch'),
   lowerRoll: channelIndex('lowerRoll'),
   midYaw: channelIndex('midYaw'),
+  midPitch: channelIndex('midPitch'),
   upperYaw: channelIndex('upperYaw'),
   upperPitch: channelIndex('upperPitch'),
   upperRoll: channelIndex('upperRoll'),
   neckYaw: channelIndex('neckYaw'),
   neckPitch: channelIndex('neckPitch'),
   headYaw: channelIndex('headYaw'),
+  headPitch: channelIndex('headPitch'),
 } as const
 
 const swingChannels = {
@@ -53,7 +55,9 @@ export function writeGaitChannels(frame: LocomotionFrame, legLength: number, out
   out[trunk.neckYaw] = NECK_HEAD_SPLIT.neck * body.twist.head
   out[trunk.headYaw] = NECK_HEAD_SPLIT.head * body.twist.head
   out[trunk.upperPitch] = body.chestPitch
+  out[trunk.midPitch] = body.midPitch
   out[trunk.neckPitch] = body.neckPitch
+  out[trunk.headPitch] = body.headPitch
   out[trunk.upperRoll] = body.chestCounterRoll
   for (const side of SIDES) {
     out[swingChannels[side].flex] = armSwing[side].flexion

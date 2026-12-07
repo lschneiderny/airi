@@ -6,6 +6,7 @@ import process from 'node:process'
 import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { WALK_PITCH_FIT } from '@proj-airi/motion-driver-humanoid/locomotion'
 import { multiply } from '@proj-airi/qa-tools/t2-3d/metrics/math'
 import { analyticTrace, angleX, angleY } from '@proj-airi/qa-tools/t2-3d/metrics/test-trace'
 import { describe, expect, it } from 'vitest'
@@ -18,6 +19,13 @@ import { fitWalkPitch, readWalkPitch, readWalkPitchFit, WALK_PITCH_PARTS } from 
 const manifestPath = fileURLToPath(new URL('../../../fixtures/motion3d/realism-clips.json', import.meta.url))
 const mocapDir = process.env.AIRI_QA_MOCAP_DIR
 const rad = Math.PI / 180
+
+describe('the gait\'s pitch with each step', () => {
+  it('holds the values of the committed fit', () => {
+    const { fit } = readWalkPitchFit()
+    expect(WALK_PITCH_FIT).toEqual(Object.fromEntries(WALK_PITCH_PARTS.map(part => [part, { degrees: fit[part].degrees.value, lag: fit[part].lag.value }])))
+  })
+})
 
 describe('the committed walk pitch fit', () => {
   it('is the fit of the listed styles, one style for each walk clip of the realism manifest', async () => {
