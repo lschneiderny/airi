@@ -1,0 +1,2245 @@
+{
+  "kind": "stand-fit",
+  "version": 1,
+  "source": {
+    "manifestSha256": "5b9340233603c3cc7159b449fbc5b3f4fdd5dec28c0163733427ff79faf57bc0",
+    "datasets": [
+      {
+        "id": "people",
+        "dataset": "StayStill, the idle takes on the capture's own skeleton",
+        "licence": "MIT",
+        "url": "https://zenodo.org/records/18741736",
+        "trust": "The pelvis sideways over the feet: its offset, the time parked, the stays, how often and how fast the weight shifts, and the stance width. Not the hip line, the knees or the feet, which the capture gets wrong. Its trunk, head and arms are not checked against another capture.",
+        "takes": 50,
+        "read": 48,
+        "seconds": 4831
+      },
+      {
+        "id": "relaxed",
+        "dataset": "ZeroEGGS, the Relaxed takes (Geno retarget)",
+        "licence": "CC BY-NC-ND 4.0 (Ghorbani et al., ZeroEGGS); Geno retarget by Daniel Holden, non-commercial research use",
+        "url": "https://github.com/orangeduck/zeroeggs-retarget",
+        "trust": "One actor in five takes: the weight, the hip line, the trunk and the knees. She talks, so her head and hands are no measure of a silent stand.",
+        "takes": 5,
+        "read": 5,
+        "seconds": 618
+      },
+      {
+        "id": "atEase",
+        "dataset": "ZeroEGGS, the Still take (Geno retarget)",
+        "licence": "CC BY-NC-ND 4.0 (Ghorbani et al., ZeroEGGS); Geno retarget by Daniel Holden, non-commercial research use",
+        "url": "https://github.com/orangeduck/zeroeggs-retarget",
+        "trust": "One take: how still a silent stand is. She does not shift her weight in it, so it says nothing of the weight.",
+        "takes": 1,
+        "read": 1,
+        "seconds": 108
+      },
+      {
+        "id": "quiet",
+        "dataset": "100STYLE, the idle takes of the everyday styles (Geno retarget)",
+        "licence": "CC BY 4.0 (Mason et al., 100STYLE); Geno retarget by Daniel Holden, non-commercial research use",
+        "url": "https://github.com/orangeduck/100style-retarget",
+        "trust": "Posture and the motion faster than 1 Hz. The stands are too short for the slower bands and for how the weight shifts.",
+        "takes": 14,
+        "read": 14,
+        "seconds": 187
+      }
+    ]
+  },
+  "bands": {
+    "people": {
+      "stance": {
+        "p5": 0.2107,
+        "p50": 0.3266,
+        "p95": 0.4235,
+        "takes": 48
+      },
+      "parkedShare": {
+        "p5": 0.01019,
+        "p50": 0.3985,
+        "p95": 0.8796,
+        "takes": 48
+      },
+      "parkedSide": {
+        "p5": 0.3976,
+        "p50": 0.592,
+        "p95": 1.001,
+        "takes": 43
+      },
+      "parkedPelvis": {
+        "p5": 0.05776,
+        "p50": 0.09347,
+        "p95": 0.1446,
+        "takes": 43
+      },
+      "shiftsPerMinute": {
+        "p5": 0,
+        "p50": 3.014,
+        "p95": 15.52,
+        "takes": 48
+      },
+      "staySeconds": {
+        "p5": 0.7483,
+        "p50": 1.675,
+        "p95": 9.168,
+        "takes": 44
+      },
+      "legSeconds": {
+        "p5": 1.105,
+        "p50": 4.417,
+        "p95": 13.67,
+        "takes": 44
+      },
+      "crossingSeconds": {
+        "p5": 0.4317,
+        "p50": 0.7,
+        "p95": 1.867,
+        "takes": 39
+      },
+      "travelSeconds": {
+        "p5": 0.6333,
+        "p50": 1.117,
+        "p95": 2.583,
+        "takes": 34
+      },
+      "pelvisDropPerSide": {
+        "p5": 0.003001,
+        "p50": 0.0138,
+        "p95": 0.02549,
+        "takes": 42
+      },
+      "freeHipDrop": {
+        "p5": -3.658,
+        "p50": -1.657,
+        "p95": 0.1036,
+        "takes": 43
+      },
+      "sideHipCorr": {
+        "p5": -0.8899,
+        "p50": -0.6692,
+        "p95": 0.08531,
+        "takes": 48
+      },
+      "shoulderCounter": {
+        "p5": -0.3482,
+        "p50": 1.874,
+        "p95": 5.174,
+        "takes": 43
+      },
+      "trunkToStance": {
+        "p5": 0.2087,
+        "p50": 2.04,
+        "p95": 6.82,
+        "takes": 43
+      },
+      "standingKnee": {
+        "p5": 3.048,
+        "p50": 5.136,
+        "p95": 8.829,
+        "takes": 43
+      },
+      "freeKnee": {
+        "p5": 4.213,
+        "p50": 9.168,
+        "p95": 20.68,
+        "takes": 43
+      },
+      "freeAnkleRise": {
+        "p5": 0.003185,
+        "p50": 0.01596,
+        "p95": 0.02559,
+        "takes": 43
+      },
+      "freeKneeMore": {
+        "p5": -1.657,
+        "p50": 3.562,
+        "p95": 15.03,
+        "takes": 43
+      },
+      "hipsYawAnswer": null,
+      "hipsRollAnswer": null,
+      "lowerYawAnswer": null,
+      "lowerPitchAnswer": null,
+      "lowerRollAnswer": null,
+      "midRollAnswer": null,
+      "upperRollAnswer": null,
+      "chestYawAnswer": null,
+      "chestRollAnswer": null,
+      "neckRollAnswer": null,
+      "headRollAnswer": null,
+      "clavicleLiftAnswer": null,
+      "foreLeanCorr": {
+        "p5": -0.7629,
+        "p50": -0.3108,
+        "p95": 0.1709,
+        "takes": 48
+      },
+      "foreLeanPerPelvis": {
+        "p5": -49.1,
+        "p50": -14.62,
+        "p95": 11.3,
+        "takes": 48
+      },
+      "armOut": {
+        "p5": 1.274,
+        "p50": 8.938,
+        "p95": 22.35,
+        "takes": 48
+      },
+      "armFore": {
+        "p5": -9.778,
+        "p50": 3.842,
+        "p95": 34.19,
+        "takes": 48
+      },
+      "elbow": {
+        "p5": 27.09,
+        "p50": 54.35,
+        "p95": 91.62,
+        "takes": 48
+      },
+      "handOut": {
+        "p5": -0.1749,
+        "p50": 0.04036,
+        "p95": 0.1537,
+        "takes": 48
+      },
+      "handAhead": {
+        "p5": -0.01314,
+        "p50": 0.06185,
+        "p95": 0.1608,
+        "takes": 48
+      },
+      "handsForeCorr": {
+        "p5": -0.4652,
+        "p50": 0.3872,
+        "p95": 0.8728,
+        "takes": 48
+      },
+      "handsSideCorr": {
+        "p5": -0.9214,
+        "p50": -0.2213,
+        "p95": 0.9527,
+        "takes": 48
+      },
+      "breathHz": {
+        "p5": 0.1667,
+        "p50": 0.2333,
+        "p95": 0.3542,
+        "takes": 48
+      },
+      "breathRise": {
+        "p5": 0.0002229,
+        "p50": 0.0007027,
+        "p95": 0.001658,
+        "takes": 48
+      },
+      "pelvisSpeed": {
+        "p5": 0.01949,
+        "p50": 0.04349,
+        "p95": 0.1054,
+        "takes": 48
+      },
+      "trunkSpeed": {
+        "p5": 1.063,
+        "p50": 2.059,
+        "p95": 3.856,
+        "takes": 48
+      },
+      "headSpeed": {
+        "p5": 0.02608,
+        "p50": 0.05415,
+        "p95": 0.1245,
+        "takes": 48
+      },
+      "handSpeed": {
+        "p5": 0.03108,
+        "p50": 0.06788,
+        "p95": 0.1598,
+        "takes": 48
+      },
+      "pelvisChange": {
+        "p5": 1.043,
+        "p50": 1.379,
+        "p95": 2.738,
+        "takes": 26
+      },
+      "headChange": {
+        "p5": 1.054,
+        "p50": 1.286,
+        "p95": 1.924,
+        "takes": 26
+      },
+      "handChange": {
+        "p5": 1.048,
+        "p50": 1.425,
+        "p95": 2.773,
+        "takes": 26
+      },
+      "pelvisSide.slow": {
+        "p5": 0.005634,
+        "p50": 0.03689,
+        "p95": 0.1059,
+        "takes": 39
+      },
+      "pelvisSide.mid": {
+        "p5": 0.007267,
+        "p50": 0.02171,
+        "p95": 0.05381,
+        "takes": 39
+      },
+      "pelvisSide.fast": {
+        "p5": 0.000433,
+        "p50": 0.001304,
+        "p95": 0.003307,
+        "takes": 48
+      },
+      "pelvisFore.slow": {
+        "p5": 0.00702,
+        "p50": 0.01554,
+        "p95": 0.03906,
+        "takes": 39
+      },
+      "pelvisFore.mid": {
+        "p5": 0.00404,
+        "p50": 0.01212,
+        "p95": 0.02059,
+        "takes": 39
+      },
+      "pelvisFore.fast": {
+        "p5": 0.0006775,
+        "p50": 0.001243,
+        "p95": 0.002181,
+        "takes": 48
+      },
+      "pelvisUp.slow": {
+        "p5": 0.0007137,
+        "p50": 0.002189,
+        "p95": 0.007671,
+        "takes": 39
+      },
+      "pelvisUp.mid": {
+        "p5": 0.0005369,
+        "p50": 0.001974,
+        "p95": 0.004196,
+        "takes": 39
+      },
+      "pelvisUp.fast": {
+        "p5": 0.00008787,
+        "p50": 0.0002672,
+        "p95": 0.0005523,
+        "takes": 48
+      },
+      "hipTilt.slow": {
+        "p5": 0.2121,
+        "p50": 0.6066,
+        "p95": 1.68,
+        "takes": 39
+      },
+      "hipTilt.mid": {
+        "p5": 0.2563,
+        "p50": 0.5814,
+        "p95": 0.8131,
+        "takes": 39
+      },
+      "hipTilt.fast": {
+        "p5": 0.0426,
+        "p50": 0.07481,
+        "p95": 0.1275,
+        "takes": 48
+      },
+      "shoulderTilt.slow": {
+        "p5": 0.4548,
+        "p50": 1.439,
+        "p95": 3.244,
+        "takes": 39
+      },
+      "shoulderTilt.mid": {
+        "p5": 0.3582,
+        "p50": 0.8889,
+        "p95": 1.582,
+        "takes": 39
+      },
+      "shoulderTilt.fast": {
+        "p5": 0.04025,
+        "p50": 0.09742,
+        "p95": 0.2008,
+        "takes": 48
+      },
+      "trunkSide.slow": {
+        "p5": 0.4685,
+        "p50": 1.221,
+        "p95": 3.117,
+        "takes": 39
+      },
+      "trunkSide.mid": {
+        "p5": 0.3226,
+        "p50": 0.7823,
+        "p95": 1.292,
+        "takes": 39
+      },
+      "trunkSide.fast": {
+        "p5": 0.03666,
+        "p50": 0.07077,
+        "p95": 0.1341,
+        "takes": 48
+      },
+      "trunkFore.slow": {
+        "p5": 0.4587,
+        "p50": 0.8696,
+        "p95": 1.856,
+        "takes": 39
+      },
+      "trunkFore.mid": {
+        "p5": 0.4194,
+        "p50": 0.7398,
+        "p95": 1.359,
+        "takes": 39
+      },
+      "trunkFore.fast": {
+        "p5": 0.06531,
+        "p50": 0.1126,
+        "p95": 0.1938,
+        "takes": 48
+      },
+      "trunkTwist.slow": {
+        "p5": 0.9922,
+        "p50": 2.294,
+        "p95": 6.137,
+        "takes": 39
+      },
+      "trunkTwist.mid": {
+        "p5": 0.84,
+        "p50": 1.344,
+        "p95": 2.704,
+        "takes": 39
+      },
+      "trunkTwist.fast": {
+        "p5": 0.1318,
+        "p50": 0.2771,
+        "p95": 0.4445,
+        "takes": 48
+      },
+      "lowerPitch.slow": null,
+      "lowerPitch.mid": null,
+      "lowerPitch.fast": null,
+      "shoulderRise.slow": {
+        "p5": 0.0003424,
+        "p50": 0.001025,
+        "p95": 0.002657,
+        "takes": 39
+      },
+      "shoulderRise.mid": {
+        "p5": 0.0002611,
+        "p50": 0.0009098,
+        "p95": 0.001938,
+        "takes": 39
+      },
+      "shoulderRise.fast": {
+        "p5": 0.00004529,
+        "p50": 0.0001349,
+        "p95": 0.0002932,
+        "takes": 48
+      },
+      "headSide.slow": {
+        "p5": 0.009549,
+        "p50": 0.05116,
+        "p95": 0.1363,
+        "takes": 39
+      },
+      "headSide.mid": {
+        "p5": 0.00844,
+        "p50": 0.03227,
+        "p95": 0.0584,
+        "takes": 39
+      },
+      "headSide.fast": {
+        "p5": 0.000659,
+        "p50": 0.001608,
+        "p95": 0.003695,
+        "takes": 48
+      },
+      "headFore.slow": {
+        "p5": 0.01403,
+        "p50": 0.02549,
+        "p95": 0.04537,
+        "takes": 39
+      },
+      "headFore.mid": {
+        "p5": 0.006874,
+        "p50": 0.01623,
+        "p95": 0.02466,
+        "takes": 39
+      },
+      "headFore.fast": {
+        "p5": 0.0006285,
+        "p50": 0.001286,
+        "p95": 0.002197,
+        "takes": 48
+      },
+      "headUp.slow": {
+        "p5": 0.002211,
+        "p50": 0.005549,
+        "p95": 0.01709,
+        "takes": 39
+      },
+      "headUp.mid": {
+        "p5": 0.001597,
+        "p50": 0.004175,
+        "p95": 0.008193,
+        "takes": 39
+      },
+      "headUp.fast": {
+        "p5": 0.0001791,
+        "p50": 0.0005581,
+        "p95": 0.001057,
+        "takes": 48
+      },
+      "headYaw.slow": null,
+      "headYaw.mid": null,
+      "headYaw.fast": null,
+      "headPitch.slow": null,
+      "headPitch.mid": null,
+      "headPitch.fast": null,
+      "headRoll.slow": null,
+      "headRoll.mid": null,
+      "headRoll.fast": null,
+      "hand.slow": {
+        "p5": 0.02018,
+        "p50": 0.07597,
+        "p95": 0.2078,
+        "takes": 39
+      },
+      "hand.mid": {
+        "p5": 0.01192,
+        "p50": 0.04702,
+        "p95": 0.08284,
+        "takes": 39
+      },
+      "hand.fast": {
+        "p5": 0.002835,
+        "p50": 0.006939,
+        "p95": 0.01569,
+        "takes": 48
+      },
+      "handSide.slow": {
+        "p5": 0.00859,
+        "p50": 0.04143,
+        "p95": 0.1392,
+        "takes": 39
+      },
+      "handSide.mid": {
+        "p5": 0.005942,
+        "p50": 0.02268,
+        "p95": 0.04039,
+        "takes": 39
+      },
+      "handSide.fast": {
+        "p5": 0.001169,
+        "p50": 0.003321,
+        "p95": 0.007242,
+        "takes": 48
+      },
+      "handFore.slow": {
+        "p5": 0.01046,
+        "p50": 0.02653,
+        "p95": 0.06413,
+        "takes": 39
+      },
+      "handFore.mid": {
+        "p5": 0.008567,
+        "p50": 0.02051,
+        "p95": 0.03445,
+        "takes": 39
+      },
+      "handFore.fast": {
+        "p5": 0.002306,
+        "p50": 0.004225,
+        "p95": 0.008244,
+        "takes": 48
+      },
+      "handUp.slow": {
+        "p5": 0.003234,
+        "p50": 0.05102,
+        "p95": 0.159,
+        "takes": 39
+      },
+      "handUp.mid": {
+        "p5": 0.003339,
+        "p50": 0.02805,
+        "p95": 0.0693,
+        "takes": 39
+      },
+      "handUp.fast": {
+        "p5": 0.0008858,
+        "p50": 0.003807,
+        "p95": 0.008787,
+        "takes": 48
+      }
+    },
+    "relaxed": {
+      "stance": {
+        "p5": 0.4087,
+        "p50": 0.4219,
+        "p95": 0.4454,
+        "takes": 5
+      },
+      "parkedShare": {
+        "p5": 0.902,
+        "p50": 0.9341,
+        "p95": 0.9495,
+        "takes": 5
+      },
+      "parkedSide": {
+        "p5": 0.8355,
+        "p50": 0.8476,
+        "p95": 0.8703,
+        "takes": 5
+      },
+      "parkedPelvis": {
+        "p5": 0.1775,
+        "p50": 0.1787,
+        "p95": 0.1886,
+        "takes": 5
+      },
+      "shiftsPerMinute": {
+        "p5": 3.937,
+        "p50": 4.405,
+        "p95": 4.904,
+        "takes": 5
+      },
+      "staySeconds": {
+        "p5": 5.187,
+        "p50": 6.017,
+        "p95": 11.59,
+        "takes": 5
+      },
+      "legSeconds": {
+        "p5": 5.75,
+        "p50": 7.6,
+        "p95": 11.6,
+        "takes": 5
+      },
+      "crossingSeconds": {
+        "p5": 0.5533,
+        "p50": 0.6,
+        "p95": 0.6267,
+        "takes": 5
+      },
+      "travelSeconds": {
+        "p5": 1.16,
+        "p50": 1.433,
+        "p95": 1.467,
+        "takes": 5
+      },
+      "pelvisDropPerSide": {
+        "p5": 0.02251,
+        "p50": 0.02427,
+        "p95": 0.03,
+        "takes": 5
+      },
+      "freeHipDrop": {
+        "p5": 6.092,
+        "p50": 6.551,
+        "p95": 7.064,
+        "takes": 5
+      },
+      "sideHipCorr": {
+        "p5": 0.8327,
+        "p50": 0.9652,
+        "p95": 0.9761,
+        "takes": 5
+      },
+      "shoulderCounter": {
+        "p5": 2.236,
+        "p50": 3.501,
+        "p95": 4.476,
+        "takes": 5
+      },
+      "trunkToStance": {
+        "p5": -1.275,
+        "p50": 0.1209,
+        "p95": 0.4943,
+        "takes": 5
+      },
+      "standingKnee": {
+        "p5": 15.92,
+        "p50": 16.78,
+        "p95": 17.69,
+        "takes": 5
+      },
+      "freeKnee": {
+        "p5": 24.06,
+        "p50": 28.8,
+        "p95": 29.69,
+        "takes": 5
+      },
+      "freeAnkleRise": {
+        "p5": 0.005724,
+        "p50": 0.007007,
+        "p95": 0.009359,
+        "takes": 5
+      },
+      "freeKneeMore": {
+        "p5": 8.899,
+        "p50": 11.76,
+        "p95": 13.07,
+        "takes": 5
+      },
+      "hipsYawAnswer": {
+        "p5": -5.218,
+        "p50": -2.519,
+        "p95": -0.2214,
+        "takes": 5
+      },
+      "hipsRollAnswer": {
+        "p5": 7.297,
+        "p50": 9.043,
+        "p95": 9.617,
+        "takes": 5
+      },
+      "lowerYawAnswer": {
+        "p5": -3.683,
+        "p50": -1.124,
+        "p95": 0.7506,
+        "takes": 5
+      },
+      "lowerPitchAnswer": {
+        "p5": 0.2083,
+        "p50": 0.8435,
+        "p95": 1.224,
+        "takes": 5
+      },
+      "lowerRollAnswer": {
+        "p5": 3.1,
+        "p50": 3.787,
+        "p95": 4.793,
+        "takes": 5
+      },
+      "midRollAnswer": {
+        "p5": -6.86,
+        "p50": -6.744,
+        "p95": -4.987,
+        "takes": 5
+      },
+      "upperRollAnswer": {
+        "p5": -3.633,
+        "p50": -3.278,
+        "p95": -3.049,
+        "takes": 5
+      },
+      "chestYawAnswer": {
+        "p5": -1.232,
+        "p50": 0.1322,
+        "p95": 0.5083,
+        "takes": 5
+      },
+      "chestRollAnswer": {
+        "p5": -10.09,
+        "p50": -10.03,
+        "p95": -8.145,
+        "takes": 5
+      },
+      "neckRollAnswer": {
+        "p5": -6.33,
+        "p50": -0.9617,
+        "p95": 1.28,
+        "takes": 5
+      },
+      "headRollAnswer": {
+        "p5": 1.185,
+        "p50": 2.524,
+        "p95": 3.19,
+        "takes": 5
+      },
+      "clavicleLiftAnswer": {
+        "p5": -0.5456,
+        "p50": -0.2178,
+        "p95": 0.3608,
+        "takes": 5
+      },
+      "foreLeanCorr": {
+        "p5": -0.1418,
+        "p50": 0.3422,
+        "p95": 0.5228,
+        "takes": 5
+      },
+      "foreLeanPerPelvis": {
+        "p5": -10.05,
+        "p50": 9.096,
+        "p95": 15.98,
+        "takes": 5
+      },
+      "armOut": {
+        "p5": 23.47,
+        "p50": 26.18,
+        "p95": 26.83,
+        "takes": 5
+      },
+      "armFore": {
+        "p5": 2.889,
+        "p50": 6.853,
+        "p95": 9.85,
+        "takes": 5
+      },
+      "elbow": {
+        "p5": 43.29,
+        "p50": 45.7,
+        "p95": 64.51,
+        "takes": 5
+      },
+      "handOut": {
+        "p5": 0.1808,
+        "p50": 0.2187,
+        "p95": 0.222,
+        "takes": 5
+      },
+      "handAhead": {
+        "p5": 0.1401,
+        "p50": 0.1623,
+        "p95": 0.1827,
+        "takes": 5
+      },
+      "handsForeCorr": {
+        "p5": -0.3412,
+        "p50": 0.0134,
+        "p95": 0.08525,
+        "takes": 5
+      },
+      "handsSideCorr": {
+        "p5": 0.3136,
+        "p50": 0.3871,
+        "p95": 0.7013,
+        "takes": 5
+      },
+      "breathHz": {
+        "p5": 0.17,
+        "p50": 0.2,
+        "p95": 0.2012,
+        "takes": 5
+      },
+      "breathRise": {
+        "p5": 0.002204,
+        "p50": 0.002672,
+        "p95": 0.006357,
+        "takes": 5
+      },
+      "pelvisSpeed": {
+        "p5": 0.041,
+        "p50": 0.04509,
+        "p95": 0.0603,
+        "takes": 5
+      },
+      "trunkSpeed": {
+        "p5": 1.972,
+        "p50": 2.545,
+        "p95": 2.603,
+        "takes": 5
+      },
+      "headSpeed": {
+        "p5": 0.05955,
+        "p50": 0.06041,
+        "p95": 0.07225,
+        "takes": 5
+      },
+      "handSpeed": {
+        "p5": 0.1929,
+        "p50": 0.2369,
+        "p95": 0.2689,
+        "takes": 5
+      },
+      "pelvisChange": {
+        "p5": 1.174,
+        "p50": 1.445,
+        "p95": 1.763,
+        "takes": 5
+      },
+      "headChange": {
+        "p5": 1.064,
+        "p50": 1.433,
+        "p95": 1.635,
+        "takes": 5
+      },
+      "handChange": {
+        "p5": 1.168,
+        "p50": 1.409,
+        "p95": 1.461,
+        "takes": 5
+      },
+      "pelvisSide.slow": {
+        "p5": 0.1164,
+        "p50": 0.1283,
+        "p95": 0.1463,
+        "takes": 5
+      },
+      "pelvisSide.mid": {
+        "p5": 0.02935,
+        "p50": 0.03736,
+        "p95": 0.04278,
+        "takes": 5
+      },
+      "pelvisSide.fast": {
+        "p5": 0.001338,
+        "p50": 0.001483,
+        "p95": 0.001728,
+        "takes": 5
+      },
+      "pelvisFore.slow": {
+        "p5": 0.01628,
+        "p50": 0.03379,
+        "p95": 0.03927,
+        "takes": 5
+      },
+      "pelvisFore.mid": {
+        "p5": 0.01172,
+        "p50": 0.01306,
+        "p95": 0.01598,
+        "takes": 5
+      },
+      "pelvisFore.fast": {
+        "p5": 0.0007662,
+        "p50": 0.0009319,
+        "p95": 0.001105,
+        "takes": 5
+      },
+      "pelvisUp.slow": {
+        "p5": 0.003986,
+        "p50": 0.00613,
+        "p95": 0.007536,
+        "takes": 5
+      },
+      "pelvisUp.mid": {
+        "p5": 0.003972,
+        "p50": 0.004551,
+        "p95": 0.005275,
+        "takes": 5
+      },
+      "pelvisUp.fast": {
+        "p5": 0.0004253,
+        "p50": 0.0005159,
+        "p95": 0.000553,
+        "takes": 5
+      },
+      "hipTilt.slow": {
+        "p5": 4.297,
+        "p50": 5.133,
+        "p95": 5.535,
+        "takes": 5
+      },
+      "hipTilt.mid": {
+        "p5": 1.183,
+        "p50": 1.444,
+        "p95": 1.487,
+        "takes": 5
+      },
+      "hipTilt.fast": {
+        "p5": 0.09833,
+        "p50": 0.1055,
+        "p95": 0.1137,
+        "takes": 5
+      },
+      "shoulderTilt.slow": {
+        "p5": 2.857,
+        "p50": 3.715,
+        "p95": 4.326,
+        "takes": 5
+      },
+      "shoulderTilt.mid": {
+        "p5": 1.459,
+        "p50": 1.696,
+        "p95": 2.197,
+        "takes": 5
+      },
+      "shoulderTilt.fast": {
+        "p5": 0.1763,
+        "p50": 0.1873,
+        "p95": 0.2187,
+        "takes": 5
+      },
+      "trunkSide.slow": {
+        "p5": 0.9802,
+        "p50": 1.486,
+        "p95": 1.723,
+        "takes": 5
+      },
+      "trunkSide.mid": {
+        "p5": 0.842,
+        "p50": 0.8877,
+        "p95": 1.096,
+        "takes": 5
+      },
+      "trunkSide.fast": {
+        "p5": 0.07406,
+        "p50": 0.08803,
+        "p95": 0.09813,
+        "takes": 5
+      },
+      "trunkFore.slow": {
+        "p5": 0.7079,
+        "p50": 0.8554,
+        "p95": 1.241,
+        "takes": 5
+      },
+      "trunkFore.mid": {
+        "p5": 0.5133,
+        "p50": 0.6453,
+        "p95": 0.7963,
+        "takes": 5
+      },
+      "trunkFore.fast": {
+        "p5": 0.08452,
+        "p50": 0.1191,
+        "p95": 0.1374,
+        "takes": 5
+      },
+      "trunkTwist.slow": {
+        "p5": 1.297,
+        "p50": 1.617,
+        "p95": 2.656,
+        "takes": 5
+      },
+      "trunkTwist.mid": {
+        "p5": 1.368,
+        "p50": 1.884,
+        "p95": 2.355,
+        "takes": 5
+      },
+      "trunkTwist.fast": {
+        "p5": 0.2401,
+        "p50": 0.3038,
+        "p95": 0.3686,
+        "takes": 5
+      },
+      "lowerPitch.slow": {
+        "p5": 0.7907,
+        "p50": 0.9014,
+        "p95": 1.338,
+        "takes": 5
+      },
+      "lowerPitch.mid": {
+        "p5": 0.5855,
+        "p50": 0.811,
+        "p95": 0.9474,
+        "takes": 5
+      },
+      "lowerPitch.fast": {
+        "p5": 0.104,
+        "p50": 0.1305,
+        "p95": 0.1588,
+        "takes": 5
+      },
+      "shoulderRise.slow": {
+        "p5": 0.003078,
+        "p50": 0.003938,
+        "p95": 0.01729,
+        "takes": 5
+      },
+      "shoulderRise.mid": {
+        "p5": 0.003006,
+        "p50": 0.00374,
+        "p95": 0.008851,
+        "takes": 5
+      },
+      "shoulderRise.fast": {
+        "p5": 0.0006054,
+        "p50": 0.000662,
+        "p95": 0.0009595,
+        "takes": 5
+      },
+      "headSide.slow": {
+        "p5": 0.1257,
+        "p50": 0.1341,
+        "p95": 0.1517,
+        "takes": 5
+      },
+      "headSide.mid": {
+        "p5": 0.03518,
+        "p50": 0.04355,
+        "p95": 0.04819,
+        "takes": 5
+      },
+      "headSide.fast": {
+        "p5": 0.001862,
+        "p50": 0.001957,
+        "p95": 0.002059,
+        "takes": 5
+      },
+      "headFore.slow": {
+        "p5": 0.02221,
+        "p50": 0.04084,
+        "p95": 0.04558,
+        "takes": 5
+      },
+      "headFore.mid": {
+        "p5": 0.01452,
+        "p50": 0.01532,
+        "p95": 0.01979,
+        "takes": 5
+      },
+      "headFore.fast": {
+        "p5": 0.001185,
+        "p50": 0.0013,
+        "p95": 0.001632,
+        "takes": 5
+      },
+      "headUp.slow": {
+        "p5": 0.005477,
+        "p50": 0.006543,
+        "p95": 0.007296,
+        "takes": 5
+      },
+      "headUp.mid": {
+        "p5": 0.004618,
+        "p50": 0.004828,
+        "p95": 0.006508,
+        "takes": 5
+      },
+      "headUp.fast": {
+        "p5": 0.0006868,
+        "p50": 0.001016,
+        "p95": 0.001259,
+        "takes": 5
+      },
+      "headYaw.slow": {
+        "p5": 6.397,
+        "p50": 8.404,
+        "p95": 10.72,
+        "takes": 5
+      },
+      "headYaw.mid": {
+        "p5": 3.673,
+        "p50": 4.716,
+        "p95": 5.399,
+        "takes": 5
+      },
+      "headYaw.fast": {
+        "p5": 0.4765,
+        "p50": 0.9169,
+        "p95": 1.061,
+        "takes": 5
+      },
+      "headPitch.slow": {
+        "p5": 2.531,
+        "p50": 3.576,
+        "p95": 6.394,
+        "takes": 5
+      },
+      "headPitch.mid": {
+        "p5": 2.438,
+        "p50": 2.923,
+        "p95": 3.963,
+        "takes": 5
+      },
+      "headPitch.fast": {
+        "p5": 0.4346,
+        "p50": 0.7648,
+        "p95": 1.021,
+        "takes": 5
+      },
+      "headRoll.slow": {
+        "p5": 4.549,
+        "p50": 5.912,
+        "p95": 8.451,
+        "takes": 5
+      },
+      "headRoll.mid": {
+        "p5": 3.986,
+        "p50": 5.249,
+        "p95": 6.735,
+        "takes": 5
+      },
+      "headRoll.fast": {
+        "p5": 0.4454,
+        "p50": 0.8485,
+        "p95": 1.008,
+        "takes": 5
+      },
+      "hand.slow": {
+        "p5": 0.1104,
+        "p50": 0.1412,
+        "p95": 0.1977,
+        "takes": 5
+      },
+      "hand.mid": {
+        "p5": 0.1097,
+        "p50": 0.1247,
+        "p95": 0.1599,
+        "takes": 5
+      },
+      "hand.fast": {
+        "p5": 0.01327,
+        "p50": 0.01941,
+        "p95": 0.02039,
+        "takes": 5
+      },
+      "handSide.slow": {
+        "p5": 0.04605,
+        "p50": 0.05857,
+        "p95": 0.09497,
+        "takes": 5
+      },
+      "handSide.mid": {
+        "p5": 0.05438,
+        "p50": 0.05883,
+        "p95": 0.07665,
+        "takes": 5
+      },
+      "handSide.fast": {
+        "p5": 0.007705,
+        "p50": 0.008551,
+        "p95": 0.01223,
+        "takes": 5
+      },
+      "handFore.slow": {
+        "p5": 0.05145,
+        "p50": 0.05914,
+        "p95": 0.06327,
+        "takes": 5
+      },
+      "handFore.mid": {
+        "p5": 0.04747,
+        "p50": 0.05843,
+        "p95": 0.06918,
+        "takes": 5
+      },
+      "handFore.fast": {
+        "p5": 0.006548,
+        "p50": 0.009206,
+        "p95": 0.01051,
+        "takes": 5
+      },
+      "handUp.slow": {
+        "p5": 0.07299,
+        "p50": 0.1119,
+        "p95": 0.162,
+        "takes": 5
+      },
+      "handUp.mid": {
+        "p5": 0.08044,
+        "p50": 0.08946,
+        "p95": 0.1237,
+        "takes": 5
+      },
+      "handUp.fast": {
+        "p5": 0.008134,
+        "p50": 0.01322,
+        "p95": 0.01355,
+        "takes": 5
+      }
+    },
+    "atEase": {
+      "stance": {
+        "p5": 0.4084,
+        "p50": 0.4084,
+        "p95": 0.4084,
+        "takes": 1
+      },
+      "parkedShare": {
+        "p5": 0,
+        "p50": 0,
+        "p95": 0,
+        "takes": 1
+      },
+      "parkedSide": null,
+      "parkedPelvis": null,
+      "shiftsPerMinute": {
+        "p5": 0,
+        "p50": 0,
+        "p95": 0,
+        "takes": 1
+      },
+      "staySeconds": null,
+      "legSeconds": null,
+      "crossingSeconds": null,
+      "travelSeconds": null,
+      "pelvisDropPerSide": null,
+      "freeHipDrop": null,
+      "sideHipCorr": {
+        "p5": 0.9043,
+        "p50": 0.9043,
+        "p95": 0.9043,
+        "takes": 1
+      },
+      "shoulderCounter": null,
+      "trunkToStance": null,
+      "standingKnee": null,
+      "freeKnee": null,
+      "freeAnkleRise": null,
+      "freeKneeMore": null,
+      "hipsYawAnswer": null,
+      "hipsRollAnswer": null,
+      "lowerYawAnswer": null,
+      "lowerPitchAnswer": null,
+      "lowerRollAnswer": null,
+      "midRollAnswer": null,
+      "upperRollAnswer": null,
+      "chestYawAnswer": null,
+      "chestRollAnswer": null,
+      "neckRollAnswer": null,
+      "headRollAnswer": null,
+      "clavicleLiftAnswer": null,
+      "foreLeanCorr": {
+        "p5": 0.5245,
+        "p50": 0.5245,
+        "p95": 0.5245,
+        "takes": 1
+      },
+      "foreLeanPerPelvis": {
+        "p5": 69.83,
+        "p50": 69.83,
+        "p95": 69.83,
+        "takes": 1
+      },
+      "armOut": {
+        "p5": 24.51,
+        "p50": 24.51,
+        "p95": 24.51,
+        "takes": 1
+      },
+      "armFore": {
+        "p5": -2.758,
+        "p50": -2.758,
+        "p95": -2.758,
+        "takes": 1
+      },
+      "elbow": {
+        "p5": 42.61,
+        "p50": 42.61,
+        "p95": 42.61,
+        "takes": 1
+      },
+      "handOut": {
+        "p5": 0.138,
+        "p50": 0.138,
+        "p95": 0.138,
+        "takes": 1
+      },
+      "handAhead": {
+        "p5": 0.1082,
+        "p50": 0.1082,
+        "p95": 0.1082,
+        "takes": 1
+      },
+      "handsForeCorr": {
+        "p5": 0.6076,
+        "p50": 0.6076,
+        "p95": 0.6076,
+        "takes": 1
+      },
+      "handsSideCorr": {
+        "p5": -0.5321,
+        "p50": -0.5321,
+        "p95": -0.5321,
+        "takes": 1
+      },
+      "breathHz": {
+        "p5": 0.2333,
+        "p50": 0.2333,
+        "p95": 0.2333,
+        "takes": 1
+      },
+      "breathRise": {
+        "p5": 0.0004239,
+        "p50": 0.0004239,
+        "p95": 0.0004239,
+        "takes": 1
+      },
+      "pelvisSpeed": {
+        "p5": 0.004474,
+        "p50": 0.004474,
+        "p95": 0.004474,
+        "takes": 1
+      },
+      "trunkSpeed": {
+        "p5": 0.8488,
+        "p50": 0.8488,
+        "p95": 0.8488,
+        "takes": 1
+      },
+      "headSpeed": {
+        "p5": 0.01467,
+        "p50": 0.01467,
+        "p95": 0.01467,
+        "takes": 1
+      },
+      "handSpeed": {
+        "p5": 0.006043,
+        "p50": 0.006043,
+        "p95": 0.006043,
+        "takes": 1
+      },
+      "pelvisChange": {
+        "p5": 1.414,
+        "p50": 1.414,
+        "p95": 1.414,
+        "takes": 1
+      },
+      "headChange": {
+        "p5": 1.401,
+        "p50": 1.401,
+        "p95": 1.401,
+        "takes": 1
+      },
+      "handChange": {
+        "p5": 2.161,
+        "p50": 2.161,
+        "p95": 2.161,
+        "takes": 1
+      },
+      "pelvisSide.slow": {
+        "p5": 0.00545,
+        "p50": 0.00545,
+        "p95": 0.00545,
+        "takes": 1
+      },
+      "pelvisSide.mid": {
+        "p5": 0.00172,
+        "p50": 0.00172,
+        "p95": 0.00172,
+        "takes": 1
+      },
+      "pelvisSide.fast": {
+        "p5": 0.0001143,
+        "p50": 0.0001143,
+        "p95": 0.0001143,
+        "takes": 1
+      },
+      "pelvisFore.slow": {
+        "p5": 0.004666,
+        "p50": 0.004666,
+        "p95": 0.004666,
+        "takes": 1
+      },
+      "pelvisFore.mid": {
+        "p5": 0.002315,
+        "p50": 0.002315,
+        "p95": 0.002315,
+        "takes": 1
+      },
+      "pelvisFore.fast": {
+        "p5": 0.0001314,
+        "p50": 0.0001314,
+        "p95": 0.0001314,
+        "takes": 1
+      },
+      "pelvisUp.slow": {
+        "p5": 0.0006532,
+        "p50": 0.0006532,
+        "p95": 0.0006532,
+        "takes": 1
+      },
+      "pelvisUp.mid": {
+        "p5": 0.0003322,
+        "p50": 0.0003322,
+        "p95": 0.0003322,
+        "takes": 1
+      },
+      "pelvisUp.fast": {
+        "p5": 0.00001774,
+        "p50": 0.00001774,
+        "p95": 0.00001774,
+        "takes": 1
+      },
+      "hipTilt.slow": {
+        "p5": 0.1688,
+        "p50": 0.1688,
+        "p95": 0.1688,
+        "takes": 1
+      },
+      "hipTilt.mid": {
+        "p5": 0.05745,
+        "p50": 0.05745,
+        "p95": 0.05745,
+        "takes": 1
+      },
+      "hipTilt.fast": {
+        "p5": 0.004152,
+        "p50": 0.004152,
+        "p95": 0.004152,
+        "takes": 1
+      },
+      "shoulderTilt.slow": {
+        "p5": 0.2621,
+        "p50": 0.2621,
+        "p95": 0.2621,
+        "takes": 1
+      },
+      "shoulderTilt.mid": {
+        "p5": 0.1708,
+        "p50": 0.1708,
+        "p95": 0.1708,
+        "takes": 1
+      },
+      "shoulderTilt.fast": {
+        "p5": 0.01558,
+        "p50": 0.01558,
+        "p95": 0.01558,
+        "takes": 1
+      },
+      "trunkSide.slow": {
+        "p5": 0.2855,
+        "p50": 0.2855,
+        "p95": 0.2855,
+        "takes": 1
+      },
+      "trunkSide.mid": {
+        "p5": 0.3158,
+        "p50": 0.3158,
+        "p95": 0.3158,
+        "takes": 1
+      },
+      "trunkSide.fast": {
+        "p5": 0.03587,
+        "p50": 0.03587,
+        "p95": 0.03587,
+        "takes": 1
+      },
+      "trunkFore.slow": {
+        "p5": 0.5417,
+        "p50": 0.5417,
+        "p95": 0.5417,
+        "takes": 1
+      },
+      "trunkFore.mid": {
+        "p5": 0.3106,
+        "p50": 0.3106,
+        "p95": 0.3106,
+        "takes": 1
+      },
+      "trunkFore.fast": {
+        "p5": 0.03425,
+        "p50": 0.03425,
+        "p95": 0.03425,
+        "takes": 1
+      },
+      "trunkTwist.slow": {
+        "p5": 0.4262,
+        "p50": 0.4262,
+        "p95": 0.4262,
+        "takes": 1
+      },
+      "trunkTwist.mid": {
+        "p5": 0.1537,
+        "p50": 0.1537,
+        "p95": 0.1537,
+        "takes": 1
+      },
+      "trunkTwist.fast": {
+        "p5": 0.02007,
+        "p50": 0.02007,
+        "p95": 0.02007,
+        "takes": 1
+      },
+      "lowerPitch.slow": {
+        "p5": 0.9401,
+        "p50": 0.9401,
+        "p95": 0.9401,
+        "takes": 1
+      },
+      "lowerPitch.mid": {
+        "p5": 0.5397,
+        "p50": 0.5397,
+        "p95": 0.5397,
+        "takes": 1
+      },
+      "lowerPitch.fast": {
+        "p5": 0.06181,
+        "p50": 0.06181,
+        "p95": 0.06181,
+        "takes": 1
+      },
+      "shoulderRise.slow": {
+        "p5": 0.0007193,
+        "p50": 0.0007193,
+        "p95": 0.0007193,
+        "takes": 1
+      },
+      "shoulderRise.mid": {
+        "p5": 0.0004863,
+        "p50": 0.0004863,
+        "p95": 0.0004863,
+        "takes": 1
+      },
+      "shoulderRise.fast": {
+        "p5": 0.00005433,
+        "p50": 0.00005433,
+        "p95": 0.00005433,
+        "takes": 1
+      },
+      "headSide.slow": {
+        "p5": 0.008246,
+        "p50": 0.008246,
+        "p95": 0.008246,
+        "takes": 1
+      },
+      "headSide.mid": {
+        "p5": 0.005357,
+        "p50": 0.005357,
+        "p95": 0.005357,
+        "takes": 1
+      },
+      "headSide.fast": {
+        "p5": 0.0005029,
+        "p50": 0.0005029,
+        "p95": 0.0005029,
+        "takes": 1
+      },
+      "headFore.slow": {
+        "p5": 0.00975,
+        "p50": 0.00975,
+        "p95": 0.00975,
+        "takes": 1
+      },
+      "headFore.mid": {
+        "p5": 0.005836,
+        "p50": 0.005836,
+        "p95": 0.005836,
+        "takes": 1
+      },
+      "headFore.fast": {
+        "p5": 0.0005044,
+        "p50": 0.0005044,
+        "p95": 0.0005044,
+        "takes": 1
+      },
+      "headUp.slow": {
+        "p5": 0.001047,
+        "p50": 0.001047,
+        "p95": 0.001047,
+        "takes": 1
+      },
+      "headUp.mid": {
+        "p5": 0.0005912,
+        "p50": 0.0005912,
+        "p95": 0.0005912,
+        "takes": 1
+      },
+      "headUp.fast": {
+        "p5": 0.00007042,
+        "p50": 0.00007042,
+        "p95": 0.00007042,
+        "takes": 1
+      },
+      "headYaw.slow": {
+        "p5": 1.15,
+        "p50": 1.15,
+        "p95": 1.15,
+        "takes": 1
+      },
+      "headYaw.mid": {
+        "p5": 0.8685,
+        "p50": 0.8685,
+        "p95": 0.8685,
+        "takes": 1
+      },
+      "headYaw.fast": {
+        "p5": 0.1076,
+        "p50": 0.1076,
+        "p95": 0.1076,
+        "takes": 1
+      },
+      "headPitch.slow": {
+        "p5": 0.7213,
+        "p50": 0.7213,
+        "p95": 0.7213,
+        "takes": 1
+      },
+      "headPitch.mid": {
+        "p5": 0.3903,
+        "p50": 0.3903,
+        "p95": 0.3903,
+        "takes": 1
+      },
+      "headPitch.fast": {
+        "p5": 0.09372,
+        "p50": 0.09372,
+        "p95": 0.09372,
+        "takes": 1
+      },
+      "headRoll.slow": {
+        "p5": 0.5685,
+        "p50": 0.5685,
+        "p95": 0.5685,
+        "takes": 1
+      },
+      "headRoll.mid": {
+        "p5": 0.3969,
+        "p50": 0.3969,
+        "p95": 0.3969,
+        "takes": 1
+      },
+      "headRoll.fast": {
+        "p5": 0.05544,
+        "p50": 0.05544,
+        "p95": 0.05544,
+        "takes": 1
+      },
+      "hand.slow": {
+        "p5": 0.003604,
+        "p50": 0.003604,
+        "p95": 0.003604,
+        "takes": 1
+      },
+      "hand.mid": {
+        "p5": 0.003592,
+        "p50": 0.003592,
+        "p95": 0.003592,
+        "takes": 1
+      },
+      "hand.fast": {
+        "p5": 0.0005379,
+        "p50": 0.0005379,
+        "p95": 0.0005379,
+        "takes": 1
+      },
+      "handSide.slow": {
+        "p5": 0.001995,
+        "p50": 0.001995,
+        "p95": 0.001995,
+        "takes": 1
+      },
+      "handSide.mid": {
+        "p5": 0.002491,
+        "p50": 0.002491,
+        "p95": 0.002491,
+        "takes": 1
+      },
+      "handSide.fast": {
+        "p5": 0.0003342,
+        "p50": 0.0003342,
+        "p95": 0.0003342,
+        "takes": 1
+      },
+      "handFore.slow": {
+        "p5": 0.003112,
+        "p50": 0.003112,
+        "p95": 0.003112,
+        "takes": 1
+      },
+      "handFore.mid": {
+        "p5": 0.001945,
+        "p50": 0.001945,
+        "p95": 0.001945,
+        "takes": 1
+      },
+      "handFore.fast": {
+        "p5": 0.0003618,
+        "p50": 0.0003618,
+        "p95": 0.0003618,
+        "takes": 1
+      },
+      "handUp.slow": {
+        "p5": 0.0006912,
+        "p50": 0.0006912,
+        "p95": 0.0006912,
+        "takes": 1
+      },
+      "handUp.mid": {
+        "p5": 0.0005399,
+        "p50": 0.0005399,
+        "p95": 0.0005399,
+        "takes": 1
+      },
+      "handUp.fast": {
+        "p5": 0.00009823,
+        "p50": 0.00009823,
+        "p95": 0.00009823,
+        "takes": 1
+      }
+    },
+    "quiet": {
+      "stance": {
+        "p5": 0.2337,
+        "p50": 0.2974,
+        "p95": 0.3559,
+        "takes": 14
+      },
+      "parkedShare": {
+        "p5": 0,
+        "p50": 0,
+        "p95": 0.2818,
+        "takes": 14
+      },
+      "parkedSide": {
+        "p5": 0.3249,
+        "p50": 0.3249,
+        "p95": 0.3249,
+        "takes": 1
+      },
+      "parkedPelvis": {
+        "p5": 0.0404,
+        "p50": 0.0404,
+        "p95": 0.0404,
+        "takes": 1
+      },
+      "shiftsPerMinute": {
+        "p5": 0,
+        "p50": 0,
+        "p95": 0,
+        "takes": 14
+      },
+      "staySeconds": {
+        "p5": 2.9,
+        "p50": 2.9,
+        "p95": 2.9,
+        "takes": 1
+      },
+      "legSeconds": null,
+      "crossingSeconds": null,
+      "travelSeconds": null,
+      "pelvisDropPerSide": null,
+      "freeHipDrop": {
+        "p5": 0.08652,
+        "p50": 0.08652,
+        "p95": 0.08652,
+        "takes": 1
+      },
+      "sideHipCorr": {
+        "p5": -0.7827,
+        "p50": -0.4052,
+        "p95": 0.3644,
+        "takes": 14
+      },
+      "shoulderCounter": {
+        "p5": -0.3499,
+        "p50": -0.3499,
+        "p95": -0.3499,
+        "takes": 1
+      },
+      "trunkToStance": {
+        "p5": 0.5963,
+        "p50": 0.5963,
+        "p95": 0.5963,
+        "takes": 1
+      },
+      "standingKnee": {
+        "p5": 5.902,
+        "p50": 5.902,
+        "p95": 5.902,
+        "takes": 1
+      },
+      "freeKnee": {
+        "p5": 4.369,
+        "p50": 4.369,
+        "p95": 4.369,
+        "takes": 1
+      },
+      "freeAnkleRise": {
+        "p5": -0.003699,
+        "p50": -0.003699,
+        "p95": -0.003699,
+        "takes": 1
+      },
+      "freeKneeMore": {
+        "p5": -1.512,
+        "p50": -1.512,
+        "p95": -1.512,
+        "takes": 1
+      },
+      "hipsYawAnswer": null,
+      "hipsRollAnswer": null,
+      "lowerYawAnswer": null,
+      "lowerPitchAnswer": null,
+      "lowerRollAnswer": null,
+      "midRollAnswer": null,
+      "upperRollAnswer": null,
+      "chestYawAnswer": null,
+      "chestRollAnswer": null,
+      "neckRollAnswer": null,
+      "headRollAnswer": null,
+      "clavicleLiftAnswer": null,
+      "foreLeanCorr": {
+        "p5": -0.6444,
+        "p50": -0.02275,
+        "p95": 0.695,
+        "takes": 14
+      },
+      "foreLeanPerPelvis": {
+        "p5": -119,
+        "p50": -5.474,
+        "p95": 86.54,
+        "takes": 14
+      },
+      "armOut": {
+        "p5": 2.054,
+        "p50": 5.142,
+        "p95": 38.65,
+        "takes": 14
+      },
+      "armFore": {
+        "p5": -26.66,
+        "p50": 1.56,
+        "p95": 29.79,
+        "takes": 14
+      },
+      "elbow": {
+        "p5": 2.953,
+        "p50": 6.902,
+        "p95": 68.02,
+        "takes": 14
+      },
+      "handOut": {
+        "p5": 0.01498,
+        "p50": 0.05328,
+        "p95": 0.1384,
+        "takes": 14
+      },
+      "handAhead": {
+        "p5": -0.04777,
+        "p50": 0.04943,
+        "p95": 0.298,
+        "takes": 14
+      },
+      "handsForeCorr": {
+        "p5": -0.7727,
+        "p50": 0.851,
+        "p95": 0.966,
+        "takes": 14
+      },
+      "handsSideCorr": {
+        "p5": -0.8602,
+        "p50": -0.2474,
+        "p95": 0.445,
+        "takes": 14
+      },
+      "breathHz": {
+        "p5": 0.157,
+        "p50": 0.2636,
+        "p95": 0.4599,
+        "takes": 14
+      },
+      "breathRise": {
+        "p5": 0.0003175,
+        "p50": 0.000925,
+        "p95": 0.004427,
+        "takes": 14
+      },
+      "pelvisSpeed": {
+        "p5": 0.004484,
+        "p50": 0.009875,
+        "p95": 0.03011,
+        "takes": 14
+      },
+      "trunkSpeed": {
+        "p5": 0.7362,
+        "p50": 1.375,
+        "p95": 3.859,
+        "takes": 14
+      },
+      "headSpeed": {
+        "p5": 0.01214,
+        "p50": 0.0227,
+        "p95": 0.0652,
+        "takes": 14
+      },
+      "handSpeed": {
+        "p5": 0.006962,
+        "p50": 0.01812,
+        "p95": 0.5145,
+        "takes": 14
+      },
+      "pelvisChange": null,
+      "headChange": null,
+      "handChange": null,
+      "pelvisSide.slow": null,
+      "pelvisSide.mid": null,
+      "pelvisSide.fast": {
+        "p5": 0.00009882,
+        "p50": 0.000145,
+        "p95": 0.0009791,
+        "takes": 14
+      },
+      "pelvisFore.slow": null,
+      "pelvisFore.mid": null,
+      "pelvisFore.fast": {
+        "p5": 0.0001804,
+        "p50": 0.0004073,
+        "p95": 0.0009713,
+        "takes": 14
+      },
+      "pelvisUp.slow": null,
+      "pelvisUp.mid": null,
+      "pelvisUp.fast": {
+        "p5": 0.00001242,
+        "p50": 0.00004647,
+        "p95": 0.0002693,
+        "takes": 14
+      },
+      "hipTilt.slow": null,
+      "hipTilt.mid": null,
+      "hipTilt.fast": {
+        "p5": 0.007608,
+        "p50": 0.02082,
+        "p95": 0.1406,
+        "takes": 14
+      },
+      "shoulderTilt.slow": null,
+      "shoulderTilt.mid": null,
+      "shoulderTilt.fast": {
+        "p5": 0.01944,
+        "p50": 0.03672,
+        "p95": 0.249,
+        "takes": 14
+      },
+      "trunkSide.slow": null,
+      "trunkSide.mid": null,
+      "trunkSide.fast": {
+        "p5": 0.0101,
+        "p50": 0.02132,
+        "p95": 0.1498,
+        "takes": 14
+      },
+      "trunkFore.slow": null,
+      "trunkFore.mid": null,
+      "trunkFore.fast": {
+        "p5": 0.03314,
+        "p50": 0.05739,
+        "p95": 0.1865,
+        "takes": 14
+      },
+      "trunkTwist.slow": null,
+      "trunkTwist.mid": null,
+      "trunkTwist.fast": {
+        "p5": 0.02882,
+        "p50": 0.06144,
+        "p95": 0.4119,
+        "takes": 14
+      },
+      "lowerPitch.slow": null,
+      "lowerPitch.mid": null,
+      "lowerPitch.fast": {
+        "p5": 0.01727,
+        "p50": 0.03264,
+        "p95": 0.1051,
+        "takes": 14
+      },
+      "shoulderRise.slow": null,
+      "shoulderRise.mid": null,
+      "shoulderRise.fast": {
+        "p5": 0.00004146,
+        "p50": 0.0001372,
+        "p95": 0.0008363,
+        "takes": 14
+      },
+      "headSide.slow": null,
+      "headSide.mid": null,
+      "headSide.fast": {
+        "p5": 0.0001705,
+        "p50": 0.0003019,
+        "p95": 0.002186,
+        "takes": 14
+      },
+      "headFore.slow": null,
+      "headFore.mid": null,
+      "headFore.fast": {
+        "p5": 0.0004475,
+        "p50": 0.0007582,
+        "p95": 0.002549,
+        "takes": 14
+      },
+      "headUp.slow": null,
+      "headUp.mid": null,
+      "headUp.fast": {
+        "p5": 0.00003455,
+        "p50": 0.000158,
+        "p95": 0.0006099,
+        "takes": 14
+      },
+      "headYaw.slow": null,
+      "headYaw.mid": null,
+      "headYaw.fast": {
+        "p5": 0.0441,
+        "p50": 0.09442,
+        "p95": 2.325,
+        "takes": 14
+      },
+      "headPitch.slow": null,
+      "headPitch.mid": null,
+      "headPitch.fast": {
+        "p5": 0.07346,
+        "p50": 0.1394,
+        "p95": 0.7432,
+        "takes": 14
+      },
+      "headRoll.slow": null,
+      "headRoll.mid": null,
+      "headRoll.fast": {
+        "p5": 0.04085,
+        "p50": 0.09371,
+        "p95": 1.173,
+        "takes": 14
+      },
+      "hand.slow": null,
+      "hand.mid": null,
+      "hand.fast": {
+        "p5": 0.000607,
+        "p50": 0.001458,
+        "p95": 0.02844,
+        "takes": 14
+      },
+      "handSide.slow": null,
+      "handSide.mid": null,
+      "handSide.fast": {
+        "p5": 0.0003326,
+        "p50": 0.000642,
+        "p95": 0.008599,
+        "takes": 14
+      },
+      "handFore.slow": null,
+      "handFore.mid": null,
+      "handFore.fast": {
+        "p5": 0.0004964,
+        "p50": 0.001334,
+        "p95": 0.02173,
+        "takes": 14
+      },
+      "handUp.slow": null,
+      "handUp.mid": null,
+      "handUp.fast": {
+        "p5": 0.0000257,
+        "p50": 0.0001806,
+        "p95": 0.01668,
+        "takes": 14
+      }
+    }
+  },
+  "weight": {
+    "people": {
+      "stays": 670,
+      "stay": {
+        "p10": 0.4667,
+        "p50": 1.433,
+        "p90": 8.177,
+        "longest": 31.97
+      },
+      "legs": 487,
+      "leg": {
+        "p10": 0.5,
+        "p50": 2.2,
+        "p90": 15.31,
+        "longest": 58.33
+      },
+      "crossings": 509,
+      "crossing": {
+        "p10": 0.4,
+        "p50": 0.7333,
+        "p90": 2.68
+      }
+    },
+    "relaxed": {
+      "stays": 61,
+      "stay": {
+        "p10": 1.8,
+        "p50": 7.733,
+        "p90": 18.37,
+        "longest": 29.23
+      },
+      "legs": 57,
+      "leg": {
+        "p10": 2.14,
+        "p50": 9,
+        "p90": 19.61,
+        "longest": 39.9
+      },
+      "crossings": 48,
+      "crossing": {
+        "p10": 0.4233,
+        "p50": 0.5667,
+        "p90": 1.007
+      }
+    },
+    "atEase": null,
+    "quiet": null
+  },
+  "fit": {
+    "leg": {
+      "source": "relaxed",
+      "median": 10.89,
+      "sigma": 0.5768,
+      "mean": 12.86,
+      "likelySigma": 0.8946,
+      "shortest": 2.14,
+      "longest": 39.9,
+      "legs": 57,
+      "cut": 20
+    },
+    "crossing": {
+      "source": "relaxed",
+      "seconds": {
+        "value": 0.5667,
+        "p5": 0.5533,
+        "p95": 0.6267
+      },
+      "crossings": 48
+    },
+    "offset": {
+      "source": "people",
+      "least": 10.89,
+      "stays": 45,
+      "people": 22,
+      "value": 0.8091,
+      "p5": 0.5278,
+      "p95": 1.063,
+      "own": {
+        "stays": 36,
+        "people": 13,
+        "p5": 0.5954,
+        "p25": 0.9208,
+        "p50": 1,
+        "p75": 1.106,
+        "p95": 1.523
+      }
+    },
+    "pelvis": {
+      "source": "relaxed",
+      "parked": {
+        "value": 0.1787,
+        "p5": 0.1775,
+        "p95": 0.1886
+      }
+    },
+    "answer": {
+      "source": "relaxed",
+      "hipsYaw": {
+        "value": -2.519,
+        "p5": -5.218,
+        "p95": -0.2214
+      },
+      "hipsRoll": {
+        "value": 9.043,
+        "p5": 7.297,
+        "p95": 9.617
+      },
+      "lowerRoll": {
+        "value": 3.787,
+        "p5": 3.1,
+        "p95": 4.793
+      },
+      "midRoll": {
+        "value": -6.744,
+        "p5": -6.86,
+        "p95": -4.987
+      },
+      "upperRoll": {
+        "value": -3.278,
+        "p5": -3.633,
+        "p95": -3.049
+      },
+      "chestYaw": {
+        "value": 0.1322,
+        "p5": -1.232,
+        "p95": 0.5083
+      },
+      "clavicleLift": {
+        "value": -0.2178,
+        "p5": -0.5456,
+        "p95": 0.3608
+      }
+    },
+    "lean": {
+      "source": "atEase",
+      "slowDegrees": 0.9401,
+      "takes": 1
+    }
+  }
+}
