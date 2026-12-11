@@ -16,6 +16,8 @@ Every root `lab:*` script runs its entry directly with `node --import tsx`, from
 | `pnpm lab:motion3d review <render\|serve> ...` | Render a base run and a tip run as a blind pair with the model's real look, then judge pairs on a local page. See [Motion review](#motion-review). |
 | `pnpm lab:motion3d review scene <run dir> [--reference <run dir>]` | Make a scene for the motion review site from a run's pose recording and an optional reference recording. See [Scenes](#scenes). |
 | `pnpm lab:motion3d review findings <scene id>` | Print a scene's marks as findings: each with the generators that can move its body part, its open issue, and what the trace reads around it. See [Findings](#findings). |
+| `pnpm lab:motion3d review fix <run before the fix> <run after the fix> --issue <number>` | Make a fix review for the motion review site from the runs before and after one fix and the issue the fix answers. See [Fix reviews](#fix-reviews). |
+| `pnpm lab:motion3d review answers` | Print each fix review with the owner's answer and what to do with its issue. See [Fix reviews](#fix-reviews). |
 | `pnpm lab:motion3d fingers <run dir>...` | Read how a run's fingers move beside the ZeroEGGS glove capture. See [Fingers against human hands](#fingers-against-human-hands). |
 | `pnpm lab:motion3d gesture-model <export\|generate> ...` | Build the dataset for a learned co-speech gesture generator, and read a trained one against human talk. See [Gesture model](#gesture-model). |
 | `pnpm lab:motion3d captured build --reference <100STYLE directory> --out <library.json> [--zeroeggs <ZeroEGGS retarget bvh directory>]` | Solve capture takes into a captured motion library in the body performer's channels: stands and walk strides from 100STYLE, or with `--zeroeggs` relaxed stands. See [Captured motion library](#captured-motion-library). |
@@ -643,13 +645,45 @@ A scene is what the owner watches in a [scene review](../../docs/ai/context/glos
 
 It refuses (exit 2) a run directory without a pose recording, a recording that names no model hash, a reference recorded on another rig or of another scenario, a `--store` of another name, and a scene that the directory already holds or that another write has started. The reference may differ in seed and in commit. Any other failure exits 1.
 
-The review store is one interface, `ReviewStore` in `src/t2-3d/review/store.ts`, with two adapters: `FolderReviewStore` in `src/t2-3d/review/folder-store.ts` for the folders, and `MemoryReviewStore` for tests. It lists the scenes of a `motion-review` directory, or of a QA store root, where it reads every machine's and checkout's `motion-review` directory. It serves a scene's four recording files by name, and it appends a mark, a rating or a retraction to the scene's `review.jsonl`. Appending is its only write. A directory without a `scene.json`, such as a version 1 pair, is not a scene. Two checkouts that made a scene from the same recordings hold it under one id; the store lists it once, with the marks and ratings of both directories.
+The review store is one interface, `ReviewStore` in `src/t2-3d/review/store.ts`, with two adapters: `FolderReviewStore` in `src/t2-3d/review/folder-store.ts` for the folders, and `MemoryReviewStore` for tests. It lists the scenes and the [fix reviews](#fix-reviews) of a `motion-review` directory, or of a QA store root, where it reads every machine's and checkout's `motion-review` directory. It serves an item's recording files by name, and it appends what the owner says to the item's `review.jsonl`: a mark, a rating or a retraction for a scene. Appending is its only write. A directory with neither a `scene.json` nor a `fix-review.json`, such as a version 1 pair, is not listed. Two checkouts that made an item from the same recordings hold it under one id; the store lists it once, with the entries of both directories.
 
 A [mark](../../docs/ai/context/glossary.md#mark) is a motion time, a body part, an optional word and an optional note, with its session and its order in the session. A session is named by the time it started, so a scene's latest session is the one whose name is the latest time. The session and the order identify a mark. A later mark with the same two revises it, which is how a word or a note is added. A retraction with the same two takes the mark back, and a mark appended after that puts it back. The store refuses a retraction of a mark it does not list. `scenes()` reads a scene's entries oldest first by their `at` and lists each mark as last revised. The marks taken back are in `takenBack`, each as it was last listed, so a page can put one back and gives none of their orders to a new mark.
 
 A [rating](../../docs/ai/context/glossary.md#rating) is "not there", "close" or "acceptable", with the commit of the recording it was given on; the store refuses a rating that names another commit. A rating stays with the scene it was given on. `standingRating(scenes, scene)` reads the rating that counts for a scene: the latest one given on any scene of the same scenario and rig, so a rating carries forward to a later recording and nothing is copied.
 
-The schemas (`SceneSchema`, `MarkSchema`, `RatingSchema`, `RetractionSchema`) are in `store.ts`, which imports no Node module, so a browser page can import it. The package exports both files as `@proj-airi/lab-tools/t2-3d/review/store` and `@proj-airi/lab-tools/t2-3d/review/folder-store`.
+The schemas of both kinds of item and of their entries are in `store.ts`, which imports no Node module, so a browser page can import it. The package exports both files as `@proj-airi/lab-tools/t2-3d/review/store` and `@proj-airi/lab-tools/t2-3d/review/folder-store`.
+
+#### Fix reviews
+
+```bash
+pnpm lab:motion3d review fix <run before the fix> <run after the fix> --issue <number> [--fault <the owner's words>] [--store <motion-review directory>]
+pnpm lab:motion3d review answers [--store <motion-review or QA store directory>]
+```
+
+A [fix review](../../docs/ai/context/glossary.md#fix-review) asks the owner whether one fix removed the fault it answers. `fix` copies the pose recordings of the two runs into `<store>/<fix review id>/` and writes `fix-review.json` (`airi.motion-review-fix/v1`). The [motion review site](../../apps/motion-review/README.md#reviewing-a-fix) shows the two recordings on a left and a right side that have no name until the owner's answer is saved. A hash of the fault as the page states it and the two recordings decides which side shows the recording before the fix, and `fix` stores it as `beforeSide`. The owner cannot foresee it, a reload shows each recording where it was, and a second checkout that makes the same fix review gives it the same sides. The fix review's id ends in the start of that hash and names neither run's commit, because the page shows the id in its address. `--store` works as it does for `scene`.
+
+`--issue` is the number of the issue on `lschneiderny/airi` that the fix answers. `fix` reads its title, body and comments once with `gh issue view` and stores what the page shows, so the site never asks the tracker. The page states the fault in the owner's own words where it has them:
+
+- When the issue's body carries a [finding's key](#findings) for the runs' scenario and rig, the fault is each mark the owner made on that body part that the issue cites: its body or one comment names the mark's scene id and its session, as a filed finding does. The mark is shown with its word and its note. A key names a body part only, so a mark in a scene or a session the issue never cited may describe another fault and is left out.
+- `--fault` quotes the owner's description of the fault, and the page then shows those words and no mark. Use it for an issue that no mark describes, such as one filed before the site took marks, and when the marks the command would show are not all the fault this fix answers. Pass the owner's words, not a summary of the fix.
+- The issue's title is always shown.
+
+`fix` refuses (exit 2) runs that differ in scenario, seed, rig or warm-up, runs that hold the same poses, a run without a pose recording or without a model hash, an issue whose keys all name another scenario or rig, a `--store` of another name, and a fix review that the directory already holds. The same two recordings with the same statement of the fault are the same fix review. With another statement, such as other `--fault` words, they make another one. When `gh` cannot read the issue it exits 1 and writes nothing.
+
+The owner answers two questions. "Is the fault gone?" takes yes, partly or no, and for yes and partly the side on which it is gone. "Did anything get worse?" takes no or yes, and yes needs at least one mark, which names the side where the part looks worse. Because the sides have no name while the owner answers, the answer and the marks name sides, and the store's manifest reads them back into the recordings before and after the fix.
+
+The store keeps these as entries of the fix review's `review.jsonl`:
+
+- A mark is a scene's mark with a `side`. It is revised and taken back as a scene's mark is.
+- An `answer` has `gone`, `goneSide` and `worse`. The store refuses one that says the fault is gone without its side or not gone with one, one that says something got worse while no mark is listed, and one that says nothing got worse while a mark is.
+- An `answer-retraction` takes back the answer that stands. The answer stays in the file. The store refuses a retraction when no answer stands.
+- While an answer stands the store takes nothing but its retraction, so the marks an answer was given with do not change under it. To answer again, the owner takes the answer back first.
+
+`fixReviews()` lists each fix review with its marks, the answer that stands, `revealed` and `blind`. `revealed` is true once any answer was saved, also one taken back since: from then on the owner has seen which side is which. `blind` is true when the answer that stands is the first one ever saved.
+
+`answers` prints every fix review of the store, by default of `AIRI_QA_STORE` or else `.temp/qa/motion-review`: its issue, its two commits, the answer with each side read back into the recording before or after the fix, and what to do with the issue. Only "yes" on the recording after the fix closes an issue. An answer that the fault is gone on the recording before the fix means the fix did not remove it. A mark that is worse on the recording after the fix prints the key its issue carries; a mark that is worse on the recording before the fix is something the fix made better. The command changes no issue. The [motion-qa skill](../../.agents/skills/motion-qa/SKILL.md) says what an agent does with an answer.
+
+`faultOf` and `fixReviewLines` in `src/t2-3d/review/fix-reviews.ts` are the pure functions behind the two commands.
 
 #### Findings
 
