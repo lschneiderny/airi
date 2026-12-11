@@ -14,6 +14,8 @@ import { ReviewSite } from './site'
 const MODEL_BYTES = new TextEncoder().encode('a model file')
 const MODEL_HASH = createHash('sha256').update(MODEL_BYTES).digest('hex')
 const OTHER_HASH = 'b'.repeat(64)
+/** A review session, named by the time it started. */
+const SESSION = '2026-12-06T10:04:00.000Z'
 const RECORDING = new Uint8Array(new Float32Array([0, 0, 0, 1, 0, 0, 0]).buffer)
 
 /** The header of a one-frame recording of `MODEL_HASH`'s rig; a scene reads only its run, scenario and rig. */
@@ -75,7 +77,7 @@ describe('motion review site', () => {
   })
 
   it('lists the store\'s scenes with what the owner said about them', async () => {
-    const mark: Mark = { kind: 'mark', at: '2026-12-06T10:05:00.000Z', session: 's1', order: 1, time: 12.5, part: 'head', word: 'jerky', note: null }
+    const mark: Mark = { kind: 'mark', at: '2026-12-06T10:05:00.000Z', session: SESSION, order: 1, time: 12.5, part: 'head', word: 'jerky', note: null }
     const rating: Rating = { kind: 'rating', at: '2026-12-06T10:06:00.000Z', rating: 'not-there', commit: 'c0ffee00aa' }
     await store.append(scene.id, mark)
     await store.append(scene.id, rating)
@@ -83,7 +85,7 @@ describe('motion review site', () => {
     const response = await get('/api/scenes')
 
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual([{ scene, marks: [mark], ratings: [rating] }] satisfies StoredScene[])
+    expect(await response.json()).toEqual([{ scene, marks: [mark], takenBack: [], ratings: [rating] }] satisfies StoredScene[])
   })
 
   it('serves a scene\'s recording files by name', async () => {

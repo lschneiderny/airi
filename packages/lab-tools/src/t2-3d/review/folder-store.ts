@@ -44,21 +44,8 @@ export class FolderReviewStore implements ReviewStore {
 
   async scenes(): Promise<StoredScene[]> {
     const stored: StoredScene[] = []
-    for (const { dirs, scene } of (await this.find()).values()) {
-      const entries: ReviewEntry[] = []
-      for (const dir of dirs) {
-        const text = await unlessMissing(readFile(join(dir, ENTRIES_FILE), 'utf8')) ?? ''
-        text.split('\n').filter(line => line.trim()).forEach((line, index) => {
-          try {
-            entries.push(v.parse(ReviewEntrySchema, JSON.parse(line)))
-          }
-          catch (error) {
-            throw new Error(`${join(dir, ENTRIES_FILE)} line ${index + 1} is not a mark or a rating`, { cause: error })
-          }
-        })
-      }
-      stored.push(storedScene(scene, entries))
-    }
+    for (const found of (await this.find()).values())
+      stored.push(await this.read(found))
     return stored.sort((a, b) => a.scene.createdAt.localeCompare(b.scene.createdAt))
   }
 
@@ -71,7 +58,24 @@ export class FolderReviewStore implements ReviewStore {
     const found = (await this.find()).get(id)
     if (!found)
       throw new ReviewRefusal(`no scene ${id}`)
-    await appendFile(join(found.dirs[0], ENTRIES_FILE), `${JSON.stringify(parseReviewEntry(found.scene, entry))}\n`)
+    await appendFile(join(found.dirs[0], ENTRIES_FILE), `${JSON.stringify(parseReviewEntry(await this.read(found), entry))}\n`)
+  }
+
+  /** A scene with the entries of every directory that holds it. */
+  private async read({ dirs, scene }: { dirs: string[], scene: Scene }): Promise<StoredScene> {
+    const entries: ReviewEntry[] = []
+    for (const dir of dirs) {
+      const text = await unlessMissing(readFile(join(dir, ENTRIES_FILE), 'utf8')) ?? ''
+      text.split('\n').filter(line => line.trim()).forEach((line, index) => {
+        try {
+          entries.push(v.parse(ReviewEntrySchema, JSON.parse(line)))
+        }
+        catch (error) {
+          throw new Error(`${join(dir, ENTRIES_FILE)} line ${index + 1} is not a mark, a rating or a retraction`, { cause: error })
+        }
+      })
+    }
+    return storedScene(scene, entries)
   }
 
   /** Every scene by id, with the directories that hold it in path order. */

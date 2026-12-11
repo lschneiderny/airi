@@ -9,7 +9,12 @@ import { parsePoseRecording } from '@proj-airi/qa-tools/t2-3d/pose-recording'
 import * as v from 'valibot'
 
 const stateSchema = v.object({ judge: v.string() }) satisfies v.GenericSchema<unknown, SiteState>
-const scenesSchema = v.array(v.object({ scene: SceneSchema, marks: v.array(MarkSchema), ratings: v.array(RatingSchema) })) satisfies v.GenericSchema<unknown, StoredScene[]>
+const scenesSchema = v.array(v.object({
+  scene: SceneSchema,
+  marks: v.array(MarkSchema),
+  takenBack: v.array(MarkSchema),
+  ratings: v.array(RatingSchema),
+})) satisfies v.GenericSchema<unknown, StoredScene[]>
 const modelSchema = v.object({ file: v.string() }) satisfies v.GenericSchema<unknown, ModelLocation>
 const failureSchema = v.object({ error: v.string() })
 
