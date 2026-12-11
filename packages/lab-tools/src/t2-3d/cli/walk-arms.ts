@@ -92,7 +92,7 @@ async function readRuns(dirs: readonly string[], context: Motion3dCliContext): P
       for (const key of WALK_ARM_BAND_KEYS) {
         const share = key === 'change' || key === 'frontShare'
         const kd = share ? 3 : digits
-        console.info(`ARM ${label} ${key}${share ? '' : ` ${unit}`}: left ${read(armStatistic(sides.left, series, key), kd)}, right ${read(armStatistic(sides.right, series, key), kd)}, both ${read(bothArms(sides, series, key), kd)}; capture ${bandText(bands[series][key], kd)}`)
+        console.info(`ARM ${label} ${key}${share ? '' : ` ${unit}${key === 'speed' ? ' a second' : ''}`}: left ${read(armStatistic(sides.left, series, key), kd)}, right ${read(armStatistic(sides.right, series, key), kd)}, both ${read(bothArms(sides, series, key), kd)}; capture ${bandText(bands[series][key], kd)}`)
       }
     }
     for (const [name, series] of [['upper arm swing', 'flex'], ['elbow', 'elbow'], ['clavicle', 'clavicle']] as const) {

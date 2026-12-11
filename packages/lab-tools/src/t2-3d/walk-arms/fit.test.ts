@@ -61,8 +61,8 @@ describe('the committed walk arms fit', () => {
 })
 
 describe('fitWalkArms', () => {
-  const still: ArmSwing = { mean: 0, front: 0, back: 0, stride: 0, step: 0, change: null }
-  const swing = (range: number): ArmSwing => ({ mean: 1, front: 0.6 * range, back: 0.4 * range, stride: range / 2, step: 0, change: 0.1 })
+  const still: ArmSwing = { mean: 0, front: 0, back: 0, stride: 0, step: 0, change: null, speed: 0 }
+  const swing = (range: number): ArmSwing => ({ mean: 1, front: 0.6 * range, back: 0.4 * range, stride: range / 2, step: 0, change: 0.1, speed: range })
   const side = (flex: number, elbow: number, elbowLag: number, forearmLagMs = 20) => ({
     series: { ...Object.fromEntries(WALK_ARM_SERIES.map(series => [series, still])) as Record<WalkArmSeries, ArmSwing>, flex: swing(flex), elbow: swing(elbow), clavicle: swing(flex / 10) },
     elbowLag,
@@ -168,6 +168,8 @@ describe('readWalkArms', () => {
       expect(arm.series.flex.stride, side).toBeCloseTo(SWING * DEG, 2)
       expect(arm.series.flex.step, side).toBeCloseTo(0, 2)
       expect(arm.series.flex.change, side).toBeCloseTo(0, 3)
+      // A sinusoid of one cycle a second: its rate of change is 2 pi times its amplitude, over the square root of two.
+      expect(arm.series.flex.speed, side).toBeCloseTo(2 * Math.PI * SWING * DEG / Math.sqrt(2), 0)
       expect(armStatistic(arm, 'elbow', 'range'), side).toBeCloseTo(BEND * DEG, 2)
       expect(arm.series.elbow.mean, side).toBeCloseTo(BEND / 2 * DEG, 2)
       expect(arm.elbowLag, side).toBeCloseTo(ELBOW_LAG, 3)
