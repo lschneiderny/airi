@@ -1,35 +1,39 @@
 <script setup lang="ts">
-import type { StoredScene } from '@proj-airi/lab-tools/t2-3d/review/store'
+import type { PoseRecording } from '@proj-airi/qa-tools/t2-3d/pose-recording'
 import type { SkinnedMesh } from 'three'
 
 import type { BodyPart } from '../body-parts'
+import type { SideHeading } from './sides'
 import type { StageModel } from './stage'
 
 import { errorMessageFrom } from '@moeru/std'
 import { Alert, Button, GhostButton, Range, SelectTab, Skeleton } from '@proj-airi/ui'
 import { useEventListener } from '@vueuse/core'
-import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { onBeforeUnmount, onMounted, reactive, ref, shallowRef, useTemplateRef, watch } from 'vue'
 
 import { BODY_PART_NAMES, BODY_PARTS } from '../body-parts'
-import { meanPose } from '../player/mean-pose'
 import { LONGEST_STEP_SECONDS } from '../player/motion-player'
 import { RemoteMotionPlayer } from '../player/remote-motion-player'
 import { applySkeletonPose } from '../player/skeleton-pose'
 import { sceneTiming, SPEEDS, TransportClock } from '../player/transport'
-import { fetchModelUrl, fetchRecording } from './api'
+import { fetchModelUrl } from './api'
 import { formatSeconds as seconds } from './format'
 import { shortcutKey } from './shortcut'
 import { loadStageModel, ReviewStage } from './stage'
 
-const props = defineProps<{ stored: StoredScene }>()
-
-const scene = computed(() => props.stored.scene)
-const shortCommit = (commit: string | null) => commit?.slice(0, 9) ?? 'no commit'
-/** The sides in the order they are shown. The labels do not wait for the recordings. */
-const sides = computed(() => [
-  { key: 'recording' as const, title: 'Generated', detail: `${shortCommit(scene.value.recording.commit)} · seed ${scene.value.recording.seed ?? 'none'}` },
-  ...scene.value.reference ? [{ key: 'reference' as const, title: 'Reference', detail: `${shortCommit(scene.value.reference.commit)} · captured motion` }] : [],
-])
+const props = defineProps<{
+  /** The sides in the order they are shown. A heading may change while the view plays; what a side plays does not. */
+  sides: readonly SideHeading[]
+  /** The hash of the model every side poses. */
+  modelHash: string
+  /**
+   * Reads the recording of each side, in the order of `sides`, and the pose a hidden body part holds on every side.
+   * The view calls it when it loads, and again when the owner tries a failed load again.
+   */
+  read: () => Promise<{ recordings: PoseRecording[], held: Float32Array }>
+  /** Whose average pose a hidden part holds, as the line under the view says it: "the generated side". */
+  heldFrom: string
+}>()
 
 const canvas = useTemplateRef('canvas')
 const frames = useTemplateRef('frames')
@@ -76,16 +80,16 @@ async function load() {
   const loading: RemoteMotionPlayer[] = []
   try {
     loadingStep.value = 'Reading the recordings'
-    const recordings = await Promise.all(sides.value.map(side => fetchRecording(scene.value.id, side.key)))
+    // The first side's recording sets the clock, and the others start their scored part with it.
+    const { recordings, held } = await props.read()
     loadingStep.value = 'Finding the model'
-    const modelUrl = await fetchModelUrl(scene.value.rig.assetSha256)
+    const modelUrl = await fetchModelUrl(props.modelHash)
     loadingStep.value = 'Loading the model'
     // One after the other: the second side reads the model the browser has just fetched.
     for (let index = 0; index < recordings.length; index++)
       models.push(await loadStageModel(modelUrl))
     loadingStep.value = 'Starting hair and cloth physics'
-    // A hidden part holds the generated recording's mean pose on every side, so the sides differ only in what moves.
-    const held = meanPose(recordings[0])
+    // A hidden part holds one pose on every side, so the sides differ only in what moves.
     await Promise.all(recordings.map((recording, index) => {
       loading.push(new RemoteMotionPlayer())
       return loading[index].load(modelUrl, recording, held)
@@ -357,7 +361,7 @@ onBeforeUnmount(() => {
     </div>
 
     <p :class="['text-xs text-neutral-500 dark:text-neutral-400']">
-      A part with its motion hidden holds its average pose from the generated side, on every side.
+      A part with its motion hidden holds its average pose from {{ heldFrom }}, on every side.
       Drag a side to turn the view and scroll to zoom; every side turns together. Keys:
       <kbd :class="['font-mono']">Space</kbd> play,
       <kbd :class="['font-mono']">, .</kbd> step a frame,
