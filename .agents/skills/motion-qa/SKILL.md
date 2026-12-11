@@ -1,6 +1,6 @@
 ---
 name: motion-qa
-description: Run motion, emotion, or idle QA, including headless MMD checks and motion scores, the headless Live2D rig, rendered Electron scenarios, motion review, and turning a scene's marks into issues.
+description: Run motion, emotion, or idle QA, including headless MMD checks and motion scores, the headless Live2D rig, rendered Electron scenarios, motion review, turning a scene's marks into issues, and asking the owner whether a fix removed a fault with a fix review.
 ---
 
 # Motion QA
@@ -23,6 +23,8 @@ pnpm lab:motion3d gate <run dir>...
 pnpm lab:motion3d report <topic> <run dir>...
 pnpm lab:motion3d hands --model <pmx> --out <dir>
 pnpm lab:motion3d review findings <scene id> [--store <dir>] [--run <run dir>]
+pnpm lab:motion3d review fix <run before the fix> <run after the fix> --issue <number> [--fault "<the owner's words>"] [--store <dir>]
+pnpm lab:motion3d review answers [--store <dir>]
 pnpm qa:stage measure | gate | capture ...
 pnpm qa:host smoke
 ```
@@ -67,12 +69,25 @@ The owner marks what looks worst in a scene on the motion review site. Each mark
 1. Run `pnpm lab:motion3d review findings <scene id>`. Without an id it lists the store's scenes. The [lab-tools README](../../../packages/lab-tools/README.md#findings) explains each line of a finding.
 2. When it prints `recording trace: none`, pass the run directory of that commit and seed with `--run`. When no such run exists, go on: the findings then have no reading, and each issue says so.
 3. Take the findings in order. For a finding that names an open issue, comment on that issue. For a finding with `issue: none open`, create an issue with the label `needs-triage`. Two findings with the same key share one issue.
-4. Write the comment or the body from the finding: the owner's mark first (the body part, the motion time, the word and the note as the owner gave them), then the scene id, the recording's commit and seed, the session and the place in it (`2 of 5`), then the finding as printed. Leave out the `recording trace` and `reference trace` lines, which are local paths.
+4. Write the comment or the body from the finding: the owner's mark first (the body part, the motion time, the word and the note as the owner gave them), then the scene id, the recording's commit and seed, the session and the place in it (`2 of 5`), then the finding as printed. Leave out the `recording trace` and `reference trace` lines, which are local paths. Write the scene id and the session exactly as printed: a fix review finds the owner's mark by them.
 5. End a new issue's body with the finding's key alone in backticks, for example `motion-review:walk:0123456789ab:head`. The command finds an issue by that key, so an issue without it is filed twice.
 6. Title a new issue with the scenario, the body part and the owner's word, for example `Walk: head looks jerky`. The candidates in a finding are every generator that can move the part. Name one as the cause only after the events and the reading of the window show it.
 7. The command also lists open issues of the same scenario and rig whose body part the session does not mark. Leave them open and name them in your report to the owner.
 
-A mark is filed the first time it is made; it does not wait for a second one. A fix review closes an issue: when the owner answers "yes" to whether the fault is gone, close the issue with a comment that names the fix's commit. "Partly" and "no" leave it open; add the answer as a comment.
+A mark is filed the first time it is made; it does not wait for a second one. A fix review closes its issue, as the next section says.
+
+## Fix reviews
+
+After a fix for an issue that came from the owner's judgment, ask the owner whether the fault is gone with a fix review, not with a side-by-side clip. The motion review site shows the two recordings on sides without names, so the owner cannot judge the wrong side.
+
+1. Run the scenario headless with the same model and seed at the commit before the fix and at the fix's commit, with `pnpm qa:motion3d run`. For the commit before the fix, use a worktree made with `pnpm wt new <name>`.
+2. Run `pnpm lab:motion3d review fix <run before the fix> <run after the fix> --issue <number> --store <the store the owner's site reads>`. When the issue does not carry a `motion-review:` key, or its title does not say what the owner saw, add `--fault` with the owner's words as they gave them. The command refuses runs of two scenarios, seeds, rigs or warm-ups, and runs that hold the same poses. It prints the fault as the page will state it. When that is more or less than the fault this fix answers, make the fix review again with `--fault`, which replaces the marks, and remove the first one's directory while it has no answer.
+3. Tell the owner that a fix review for the issue waits on the site. Never tell the owner which side shows which recording, and do not look it up for them: the page names the sides once the answer is saved.
+4. Run `pnpm lab:motion3d review answers --store <the same store>` to read the answer. It prints what to do with each issue and changes none.
+5. For "yes" on the recording after the fix, close the issue with a comment that names the fix's commit. For "partly", "no", or "gone" on the recording before the fix, leave the issue open and add the answer as a comment.
+6. A mark on the recording after the fix is something the fix made worse. The command prints its key: comment on the open issue with that key or create one, as for a finding. A mark on the recording before the fix is something the fix made better; mention it in the comment.
+
+An answer given after an earlier one was taken back was given with the sides named. Say so in the comment.
 
 ## When a motion will not come right
 
