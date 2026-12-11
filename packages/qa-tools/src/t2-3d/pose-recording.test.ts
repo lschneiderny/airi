@@ -1,7 +1,8 @@
 import { Bone, BufferAttribute, BufferGeometry, Quaternion, Skeleton, SkinnedMesh, Vector3 } from 'three'
 import { describe, expect, it } from 'vitest'
 
-import { applyPoseAfterPhysics, applyPoseFrame, parsePoseRecording, performerSha256, PoseRecorder, PoseRecordingRefusal } from './pose-recording'
+import { performerSha256 } from './performer-digest'
+import { applyPoseAfterPhysics, applyPoseFrame, parsePoseRecording, PoseRecorder, PoseRecordingRefusal } from './pose-recording'
 
 const NAMES = ['center', 'still', 'arm', 'hair', 'adjust']
 const [CENTER, STILL, ARM, HAIR, ADJUST] = [0, 1, 2, 3, 4]
