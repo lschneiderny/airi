@@ -49,6 +49,19 @@ export interface SampleTable {
    * collider on the bone its own chain hangs from, 0 for any other.
    */
   allowance: Float64Array
+  /**
+   * Per sample, its joint group: the connected set of simulated bodies under the author's joints. Samples of different
+   * groups keep apart; samples of one group never touch.
+   */
+  group: Int32Array
+  /**
+   * Per sample, the collision groups of its bodies as bits (one body for a bone's sample, two for a link's) and the
+   * mask they share. Two samples may touch when each one's groups are all in the other's mask.
+   */
+  collisionGroups: Int32Array
+  collisionMask: Int32Array
+  /** Per sample, its centre in the rest pose, three numbers each. Two samples drawn closer than their radii keep that distance. */
+  rest: Float64Array
 }
 
 export const COLLIDER_SPHERE = 0

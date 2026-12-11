@@ -122,7 +122,9 @@ secondary` installs it; the app keeps Bullet and has no switch.
   `report`: the simulated bones, the ignored joints by kind, the dropped bodies
   (simulated, without a valid bone), and the bones held at their drawn
   rotation (under a bone physics moves but the reader does not simulate, or
-  with no direction to swing).
+  with no direction to swing). Every bone and sideways link gets collision
+  samples, with the joint group, collision groups and mask that contact
+  between simulated bodies reads.
 - `createMMDSecondaryPhysics(mmd)` is the service; install it with
   `mmd.setPhysics(() => service)` after the arm collision setup. Each update reads the skeleton into the
   frame inputs, steps the solver and writes the simulated bones' rotations

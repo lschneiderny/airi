@@ -1552,7 +1552,8 @@ solver.step(seconds)
 The secondary solver moves hair, cloth and ornaments. A reader in the renderer package turns the author's physics rig
 into a `SecondaryRig` once at load: particles with an inverse mass (0 for one the skeleton places) and the author's
 linear damping, one segment per simulated bone, links for sideways joints, quad diagonals and forks, collision samples
-on the line between two particles, and spheres, capsules and boxes to collide with. Each frame the reader writes the
+on the line between two particles with their joint group and collision groups and mask, and spheres, capsules and
+boxes to collide with. Each frame the reader writes the
 frame inputs: every particle's position at rest on the current skeleton (`basePosition`) and every collider's pose.
 The outputs are the particle positions and, per segment, the swing that turns the bone from its rest direction on the
 current skeleton to its simulated one. The solver adds no twist and moves no bone head.
@@ -1561,13 +1562,16 @@ current skeleton to its simulated one. The solver adds no twist and moves no bon
   carry and runs every whole substep in it. Each frame input is interpolated by time between the last update and this
   one; a box turns by the shortest arc. At most 8 substeps (`SECONDARY_MAX_SUBSTEPS`) run per update; a longer update
   spans its change of pose with 8 and drops the rest of its time.
-- A substep solves bone length, the joint spring, the joint limit, links, long range attachments, collisions, and bone
-  length again. The last pass moves each bone's end onto its rest length from its head and gives 0.9 of that
+- A substep solves bone length, the joint spring, the joint limit, links, long range attachments, collisions, contact,
+  and bone length again. The last pass moves each bone's end onto its rest length from its head and gives 0.9 of that
   correction back from the head's velocity. Joint limits are soft: a substep takes back
   `SECONDARY_LIMIT_RELAXATION` (16%) of a violation.
 - Long range attachments hold each moving particle within its shortest path through bones and links from the nearest
   particle the skeleton places. They are derived from the tables when the solver is built.
 - Collision candidates are found once per update, within 2 units of the path each collider's centre travels in it.
+- Contact keeps two samples of different joint groups apart when their collision groups and masks let them touch:
+  at least the smaller of their distance in the rest pose and the sum of their radii, shared by inverse mass, with no
+  friction. Contact pairs are found once per update on a hashed grid of the samples, within 0.25 units of reach.
 - `applyHang` writes the rest-sag rule into `segments.restoreCompliance`: a spring toward the rest direction that holds
   the mass below each segment at the hang angle under MMD's gravity of 98 (`REST_SAG_GRAVITY`), or the author's spring
   where that is stiffer. The solver reads the table every substep, so a new hang angle applies without a reset.

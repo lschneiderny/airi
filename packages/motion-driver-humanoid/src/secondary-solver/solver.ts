@@ -14,6 +14,8 @@ export const SECONDARY_MAX_SUBSTEPS = 8
 export const SECONDARY_LIMIT_RELAXATION = 0.16
 /** How far a sample and a collider may still close in within one update and be tested, in model units. */
 const CANDIDATE_MARGIN = 2
+/** How far two samples may still close in within one update and be tested as a contact pair, in model units. */
+const CONTACT_MARGIN = 0.25
 /**
  * The share of a bone end's length correction that its head's velocity gives back. Moving only the end adds velocity
  * the constraint did not earn; this takes it back, as "Fast Simulation of Inextensible Hair and Fur" (Müller, Kim and
@@ -67,6 +69,20 @@ export class SecondarySolver {
   private readonly tetherLength: Float64Array
   /** Per particle, how far the last word on length moved it in this substep. */
   private readonly lengthCorrection: Float64Array
+  /** The contact grid: samples bucketed by cell, rebuilt once per update. Its size is a power of two. */
+  private readonly contactCell: number
+  private readonly bucketStart: Int32Array
+  private readonly bucketSamples: Int32Array
+  private readonly sampleBucket: Int32Array
+  private readonly sampleCentre: Float64Array
+  /** Per sample, how far the skeleton moves it in this update, less the rig's mean move: three numbers each. */
+  private readonly sampleMove: Float64Array
+  /** Contact pairs of this update: two samples each, and the distance they keep. */
+  private contactPairs: Int32Array
+  private contactDistance: Float64Array
+  private contactCount = 0
+  /** Per bucket, the last sample (plus one) that searched it, so a search visits each bucket once. */
+  private readonly bucketStamp: Int32Array
   private gravity: [number, number, number]
   /** Simulated time owed to substeps, seconds; always under one substep between updates. */
   private carry = 0
@@ -106,6 +122,21 @@ export class SecondarySolver {
     this.tetherAnchor = tethers.anchor
     this.tetherLength = tethers.length
     this.lengthCorrection = new Float64Array(n * 3)
+
+    const { samples } = rig
+    const radii = Float64Array.from(samples.radius).sort()
+    this.contactCell = 2 * (radii.length ? radii[radii.length >> 1] : 0) + CONTACT_MARGIN
+    let buckets = 1
+    while (buckets < samples.count * 2)
+      buckets *= 2
+    this.bucketStart = new Int32Array(buckets + 1)
+    this.bucketStamp = new Int32Array(buckets)
+    this.bucketSamples = new Int32Array(samples.count)
+    this.sampleBucket = new Int32Array(samples.count)
+    this.sampleCentre = new Float64Array(samples.count * 3)
+    this.sampleMove = new Float64Array(samples.count * 3)
+    this.contactPairs = new Int32Array(Math.max(samples.count, 16) * 2)
+    this.contactDistance = new Float64Array(Math.max(samples.count, 16))
   }
 
   setGravity(x: number, y: number, z: number): void {
@@ -150,6 +181,7 @@ export class SecondarySolver {
     }
     if (substeps > 0) {
       this.findCandidates()
+      this.findContacts()
       for (let k = 1; k <= substeps; k++) {
         // Where substep k falls between the last update's inputs (0) and this update's (1).
         const at = capped ? k / substeps : (k * SECONDARY_SUBSTEP - carried) / elapsed
@@ -220,6 +252,213 @@ export class SecondarySolver {
     }
   }
 
+  /**
+   * The pairs of samples from different joint groups that may touch and come within reach of each other in this
+   * update, found on a grid of the samples where the last update left them. A sample is taken to move as the skeleton
+   * moves its particles' base positions in this update. Each pair keeps the smaller of its rest distance and the sum of
+   * its radii.
+   */
+  private findContacts(): void {
+    const { samples } = this.rig
+    const count = samples.count
+    const p = this.position
+    const centre = this.sampleCentre
+    const cell = this.contactCell
+    const start = this.bucketStart
+    const mask = start.length - 2
+    start.fill(0)
+    for (let s = 0; s < count; s++) {
+      const a = samples.a[s] * 3
+      const b = samples.b[s] * 3
+      const t = samples.t[s]
+      const s3 = s * 3
+      centre[s3] = p[a] + (p[b] - p[a]) * t
+      centre[s3 + 1] = p[a + 1] + (p[b + 1] - p[a + 1]) * t
+      centre[s3 + 2] = p[a + 2] + (p[b + 2] - p[a + 2]) * t
+      const bucket = cellHash(Math.floor(centre[s3] / cell), Math.floor(centre[s3 + 1] / cell), Math.floor(centre[s3 + 2] / cell)) & mask
+      this.sampleBucket[s] = bucket
+      start[bucket + 1]++
+    }
+    // How the skeleton moves each sample in this update, against the rig's mean move: what one sample can gain on another.
+    const move = this.sampleMove
+    const base = this.basePosition
+    const last = this.lastBase
+    let meanX = 0
+    let meanY = 0
+    let meanZ = 0
+    for (let s = 0; s < count; s++) {
+      const a = samples.a[s] * 3
+      const b = samples.b[s] * 3
+      const t = samples.t[s]
+      const s3 = s * 3
+      for (let axis = 0; axis < 3; axis++)
+        move[s3 + axis] = (base[a + axis] - last[a + axis]) * (1 - t) + (base[b + axis] - last[b + axis]) * t
+      meanX += move[s3]
+      meanY += move[s3 + 1]
+      meanZ += move[s3 + 2]
+    }
+    meanX /= count || 1
+    meanY /= count || 1
+    meanZ /= count || 1
+    let largestMove = 0
+    for (let s = 0; s < count; s++) {
+      const s3 = s * 3
+      move[s3] -= meanX
+      move[s3 + 1] -= meanY
+      move[s3 + 2] -= meanZ
+      largestMove = Math.max(largestMove, Math.hypot(move[s3], move[s3 + 1], move[s3 + 2]))
+    }
+    for (let k = 1; k < start.length; k++)
+      start[k] += start[k - 1]
+    // Fill each bucket in sample order, so the pairs follow the tables only.
+    for (let s = 0; s < count; s++)
+      this.bucketSamples[start[this.sampleBucket[s]]++] = s
+    for (let k = start.length - 1; k > 0; k--)
+      start[k] = start[k - 1]
+    start[0] = 0
+
+    // Each pair is found once, by its sample of the larger radius (the lower index on a tie), which searches as far as
+    // its own radius reaches. Cells are sized for the median sample, so a few large ones search more cells.
+    const stamp = this.bucketStamp
+    stamp.fill(0)
+    const { radius } = samples
+    const bucketSamples = this.bucketSamples
+    this.contactCount = 0
+    for (let i = 0; i < count; i++) {
+      const i3 = i * 3
+      const xi = centre[i3]
+      const yi = centre[i3 + 1]
+      const zi = centre[i3 + 2]
+      const far = 2 * radius[i] + CONTACT_MARGIN + Math.hypot(move[i3], move[i3 + 1], move[i3 + 2]) + largestMove
+      const x0 = Math.floor((xi - far) / cell)
+      const x1 = Math.floor((xi + far) / cell)
+      const y0 = Math.floor((yi - far) / cell)
+      const y1 = Math.floor((yi + far) / cell)
+      const z0 = Math.floor((zi - far) / cell)
+      const z1 = Math.floor((zi + far) / cell)
+      // A cube with more cells than the rig has samples is cheaper to replace with one pass over the samples.
+      if ((x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1) > count) {
+        for (let j = 0; j < count; j++)
+          this.considerContact(i, j)
+        continue
+      }
+      const mark = i + 1
+      for (let cx = x0; cx <= x1; cx++) {
+        for (let cy = y0; cy <= y1; cy++) {
+          for (let cz = z0; cz <= z1; cz++) {
+            const bucket = cellHash(cx, cy, cz) & mask
+            if (stamp[bucket] === mark)
+              continue
+            stamp[bucket] = mark
+            for (let k = start[bucket]; k < start[bucket + 1]; k++)
+              this.considerContact(i, bucketSamples[k])
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Adds the pair when sample `i` is the one that finds it (the larger radius, the lower index on a tie), the two may
+   * touch, and they come within reach while the skeleton moves them through this update.
+   */
+  private considerContact(i: number, j: number): void {
+    const { radius, group, collisionGroups, collisionMask, rest } = this.rig.samples
+    const ri = radius[i]
+    const rj = radius[j]
+    if (rj > ri || (rj === ri && j <= i) || group[j] === group[i])
+      return
+    const bitsI = collisionGroups[i]
+    const bitsJ = collisionGroups[j]
+    if ((bitsI & collisionMask[j]) !== bitsI || (bitsJ & collisionMask[i]) !== bitsJ)
+      return
+    const centre = this.sampleCentre
+    const move = this.sampleMove
+    const i3 = i * 3
+    const j3 = j * 3
+    const reach = ri + rj
+    const near = reach + CONTACT_MARGIN
+    let dx = centre[i3] - centre[j3]
+    let dy = centre[i3 + 1] - centre[j3 + 1]
+    let dz = centre[i3 + 2] - centre[j3 + 2]
+    const ux = move[i3] - move[j3]
+    const uy = move[i3 + 1] - move[j3 + 1]
+    const uz = move[i3 + 2] - move[j3 + 2]
+    const uu = ux * ux + uy * uy + uz * uz
+    if (uu > 0) {
+      const along = Math.min(Math.max(-(dx * ux + dy * uy + dz * uz) / uu, 0), 1)
+      dx += ux * along
+      dy += uy * along
+      dz += uz * along
+    }
+    if (dx * dx + dy * dy + dz * dz >= near * near)
+      return
+    const drawn = Math.hypot(rest[i3] - rest[j3], rest[i3 + 1] - rest[j3 + 1], rest[i3 + 2] - rest[j3 + 2])
+    this.addContact(i, j, Math.min(drawn, reach))
+  }
+
+  private addContact(i: number, j: number, keep: number): void {
+    if (this.contactCount === this.contactDistance.length) {
+      const pairs = new Int32Array(this.contactPairs.length * 2)
+      pairs.set(this.contactPairs)
+      this.contactPairs = pairs
+      const distance = new Float64Array(this.contactDistance.length * 2)
+      distance.set(this.contactDistance)
+      this.contactDistance = distance
+    }
+    this.contactPairs[this.contactCount * 2] = i
+    this.contactPairs[this.contactCount * 2 + 1] = j
+    this.contactDistance[this.contactCount] = keep
+    this.contactCount++
+  }
+
+  /** Pushes each contact pair apart to the distance it keeps, shared by inverse mass. No friction. */
+  private solveContacts(): void {
+    const { samples, inverseMass } = this.rig
+    const p = this.position
+    const pairs = this.contactPairs
+    for (let k = 0; k < this.contactCount; k++) {
+      const i = pairs[k * 2]
+      const j = pairs[k * 2 + 1]
+      const ia = samples.a[i] * 3
+      const ib = samples.b[i] * 3
+      const ja = samples.a[j] * 3
+      const jb = samples.b[j] * 3
+      const ti = samples.t[i]
+      const tj = samples.t[j]
+      const dx = p[ia] + (p[ib] - p[ia]) * ti - p[ja] - (p[jb] - p[ja]) * tj
+      const dy = p[ia + 1] + (p[ib + 1] - p[ia + 1]) * ti - p[ja + 1] - (p[jb + 1] - p[ja + 1]) * tj
+      const dz = p[ia + 2] + (p[ib + 2] - p[ia + 2]) * ti - p[ja + 2] - (p[jb + 2] - p[ja + 2]) * tj
+      const d = Math.hypot(dx, dy, dz)
+      const keep = this.contactDistance[k]
+      if (d >= keep || d < EPSILON)
+        continue
+      const wia = inverseMass[samples.a[i]] * (1 - ti)
+      const wib = inverseMass[samples.b[i]] * ti
+      const wja = inverseMass[samples.a[j]] * (1 - tj)
+      const wjb = inverseMass[samples.b[j]] * tj
+      const share = wia * (1 - ti) + wib * ti + wja * (1 - tj) + wjb * tj
+      if (share === 0)
+        continue
+      const push = (keep - d) / d / share
+      const nx = dx * push
+      const ny = dy * push
+      const nz = dz * push
+      p[ia] += nx * wia
+      p[ia + 1] += ny * wia
+      p[ia + 2] += nz * wia
+      p[ib] += nx * wib
+      p[ib + 1] += ny * wib
+      p[ib + 2] += nz * wib
+      p[ja] -= nx * wja
+      p[ja + 1] -= ny * wja
+      p[ja + 2] -= nz * wja
+      p[jb] -= nx * wjb
+      p[jb + 1] -= ny * wjb
+      p[jb + 2] -= nz * wjb
+    }
+  }
+
   /** One substep at `at` of the way from the last update's inputs to this update's. */
   private substep(at: number): void {
     const { rig } = this
@@ -257,6 +496,7 @@ export class SecondarySolver {
     this.solveLinks()
     this.solveTethers()
     this.solveCollisions()
+    this.solveContacts()
     // The drawn bones cannot stretch, so lengths get the last word.
     this.solveLengths()
 
@@ -725,6 +965,11 @@ export class SecondarySolver {
       }
     }
   }
+}
+
+/** A grid cell's bucket before the mask: a spatial hash of its three integer coordinates. */
+function cellHash(x: number, y: number, z: number): number {
+  return (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) >>> 0
 }
 
 function pointSegmentDistanceSquared(x: number, y: number, z: number, ax: number, ay: number, az: number, bx: number, by: number, bz: number): number {

@@ -39,6 +39,69 @@ function latticeWithCapsule(): RigSketch {
   return { ...sketch, samples, colliders: [{ kind: COLLIDER_CAPSULE, radius: 0.4 }] }
 }
 
+type Vec3 = readonly [number, number, number]
+
+/**
+ * Two chains of three bones, 0.5 long, from placed roots at `rootA` and `rootB` along `directionA` and `directionB`,
+ * with collision samples of radius 0.1 at every bone's middle and end. Chain A's particles are 0 to 3, chain B's 4 to 7.
+ * The chains are in different joint groups unless `oneGroup`.
+ */
+function twoChains(rootA: Vec3, directionA: Vec3, rootB: Vec3, directionB: Vec3, oneGroup = false): RigSketch {
+  const particles: RigSketch['particles'] = []
+  const segments: RigSketch['segments'] = []
+  const samples: NonNullable<RigSketch['samples']> = []
+  ;[[rootA, directionA], [rootB, directionB]].forEach(([root, direction], chain) => {
+    const first = particles.length
+    for (let i = 0; i < 4; i++)
+      particles.push({ at: [root[0] + direction[0] * 0.5 * i, root[1] + direction[1] * 0.5 * i, root[2] + direction[2] * 0.5 * i], mass: i === 0 ? 0 : 1 })
+    for (let i = 0; i < 3; i++) {
+      segments.push({ from: first + i, to: first + i + 1, parent: i === 0 ? -1 : segments.length - 1 })
+      for (const t of [0.5, 1])
+        samples.push({ a: first + i, b: first + i + 1, t, radius: 0.1, colliders: [], group: oneGroup ? 0 : chain })
+    }
+  })
+  return { particles, segments, samples }
+}
+
+/** Writes the base positions of `twoChains`: each chain's rest positions moved by its own offset. */
+function placeChains(solver: SecondarySolver, rest: Float64Array, offsetA: Vec3, offsetB: Vec3): void {
+  for (let i = 0; i < 8; i++) {
+    const offset = i < 4 ? offsetA : offsetB
+    for (let axis = 0; axis < 3; axis++)
+      solver.basePosition[i * 3 + axis] = rest[i * 3 + axis] + offset[axis]
+  }
+}
+
+/** The smallest distance between a sample of chain A and a sample of chain B, less both radii. */
+function chainClearance(solver: SecondarySolver): number {
+  const { samples } = solver.rig
+  const p = solver.position
+  const centre = (s: number) => [0, 1, 2].map(axis => p[samples.a[s] * 3 + axis] + (p[samples.b[s] * 3 + axis] - p[samples.a[s] * 3 + axis]) * samples.t[s])
+  let closest = Infinity
+  for (let i = 0; i < 6; i++) {
+    for (let j = 6; j < 12; j++) {
+      const [x, y, z] = centre(i)
+      const [u, v, w] = centre(j)
+      closest = Math.min(closest, Math.hypot(x - u, y - v, z - w) - samples.radius[i] - samples.radius[j])
+    }
+  }
+  return closest
+}
+
+/** Chain A hangs still; chain B, held level across A's line, sweeps through it from behind in one second. */
+function crossChains(oneGroup = false): { solver: SecondarySolver, worst: number } {
+  const { rig, rest } = buildRig(twoChains([0, 0, 0], [0, -1, 0], [-1, -0.75, -1], [1, 0, 0], oneGroup))
+  applyHang(rig, new Float64Array(rig.segments.restoreCompliance), 8)
+  const solver = new SecondarySolver(rig, { gravity: [0, 0, 0] })
+  let worst = Infinity
+  for (let frame = 1; frame <= 120; frame++) {
+    placeChains(solver, rest, [0, 0, 0], [0, 0, Math.min(frame / 60, 1) * 2])
+    solver.step(1 / 60)
+    worst = Math.min(worst, chainClearance(solver))
+  }
+  return { solver, worst }
+}
+
 function withHang(sketch: RigSketch, degrees = 8): { solver: SecondarySolver, rest: Float64Array } {
   const { rig, rest } = buildRig(sketch)
   applyHang(rig, new Float64Array(rig.segments.restoreCompliance), degrees)
@@ -205,16 +268,20 @@ describe('secondarySolver', () => {
     expect(lifted.position[4]).toBeGreaterThan(1.3 - 0.01)
   })
 
-  it('moves the same at 30, 60 and 144 updates a second', () => {
+  it.each<[string, () => RigSketch, (solver: SecondarySolver, rest: Float64Array, t: number) => void]>([
+    ['a swaying lattice', latticeSketch, (solver, rest, t) => placeRig(solver, rest, sway(t))],
+    // Chain B moves up to chain A and presses on it, so contact acts.
+    ['two chains in contact', () => twoChains([0, 0, 0], [0, -1, 0], [-1, -0.75, -1], [1, 0, 0]), (solver, rest, t) => placeChains(solver, rest, [0, 0, 0], [0, 0, Math.min(t, 1) * 0.9])],
+  ])('moves the same at 30, 60 and 144 updates a second: %s', (_name, sketch, drive) => {
     const rates = [30, 60, 144]
-    const runs = rates.map(() => withHang(latticeSketch()))
+    const runs = rates.map(() => withHang(sketch()))
     let during = 0
     // Every sixth of a second falls on a whole update at all three rates.
     for (let tick = 1; tick <= 18; tick++) {
       runs.forEach(({ solver, rest }, run) => {
         const hz = rates[run]
         for (let frame = (tick - 1) * hz / 6 + 1; frame <= tick * hz / 6; frame++) {
-          placeRig(solver, rest, sway(frame / hz))
+          drive(solver, rest, frame / hz)
           solver.step(1 / hz)
         }
       })
@@ -224,7 +291,12 @@ describe('secondarySolver', () => {
     expect(during).toBeGreaterThan(0)
     expect(during).toBeLessThan(3)
 
-    runs.forEach(({ solver, rest }, run) => hold(solver, rest, 1, rates[run]))
+    runs.forEach(({ solver, rest }, run) => {
+      for (let frame = 1; frame <= rates[run]; frame++) {
+        drive(solver, rest, 3)
+        solver.step(1 / rates[run])
+      }
+    })
 
     expect(largestDifference(runs.map(run => run.solver))).toBeLessThan(0.5)
   })
@@ -285,6 +357,79 @@ describe('secondarySolver', () => {
     }
     const one = run()
     const other = run()
+
+    expect(other.position).toEqual(one.position)
+    expect(other.swing).toEqual(one.swing)
+  })
+})
+
+describe('contact between simulated bodies', () => {
+  it('keeps two chains of different groups apart where their paths cross', () => {
+    // Without contact, chain B passes through chain A.
+    expect(crossChains(true).worst).toBeLessThan(-0.15)
+
+    expect(crossChains().worst).toBeGreaterThan(-0.02)
+  })
+
+  it('meets a chain the skeleton moves into another from past the search margin in one update', () => {
+    const sketch = twoChains([0, 0, 0], [0, -1, 0], [-1, -0.75, -1], [1, 0, 0])
+    // The skeleton places all of chain B, as it places a bone-following sleeve.
+    sketch.particles.slice(4).forEach((particle) => {
+      particle.mass = 0
+    })
+    const { rig, rest } = buildRig(sketch)
+    const solver = new SecondarySolver(rig, { gravity: [0, 0, 0] })
+    hold(solver, rest, 0.5)
+    // At the start of the update chain B is a unit behind chain A; at its end, 0.05 behind.
+    placeChains(solver, rest, [0, 0, 0], [0, 0, 0.95])
+    solver.step(1 / 30)
+
+    expect(chainClearance(solver)).toBeGreaterThan(-0.02)
+  })
+
+  it('does not push two chains resting side by side', () => {
+    const run = (oneGroup: boolean): SecondarySolver => {
+      // 0.3 apart, more than the 0.2 of their radii.
+      const { rig, rest } = buildRig(twoChains([0, 0, 0], [0, -1, 0], [0.3, 0, 0], [0, -1, 0], oneGroup))
+      applyHang(rig, new Float64Array(rig.segments.restoreCompliance), 8)
+      const solver = new SecondarySolver(rig)
+      for (let frame = 0; frame < 120; frame++) {
+        placeChains(solver, rest, [0, 0, 0], [0, 0, 0])
+        solver.step(1 / 60)
+      }
+      return solver
+    }
+
+    expect(run(false).position).toEqual(run(true).position)
+  })
+
+  it('keeps a pair the author drew overlapping at its rest distance, and does not push it at rest', () => {
+    const run = (oneGroup: boolean, gravity: Vec3): SecondarySolver => {
+      // 0.1 apart, less than the 0.2 of their radii. Chain A is locked; chain B leans on it under a sideways gravity.
+      const sketch = twoChains([0, 0, 0], [0, -1, 0], [0.1, 0, 0], [0, -1, 0], oneGroup)
+      sketch.segments.slice(0, 3).forEach((segment) => {
+        segment.limitDegrees = 0
+      })
+      const { rig, rest } = buildRig(sketch)
+      applyHang(rig, new Float64Array(rig.segments.restoreCompliance), 8)
+      const solver = new SecondarySolver(rig, { gravity: [...gravity] })
+      for (let frame = 0; frame < 120; frame++) {
+        placeChains(solver, rest, [0, 0, 0], [0, 0, 0])
+        solver.step(1 / 60)
+      }
+      return solver
+    }
+    const closestOfB = (solver: SecondarySolver): number => chainClearance(solver) + 0.2
+
+    expect(run(false, [0, -98, 0]).position).toEqual(run(true, [0, -98, 0]).position)
+    // Without contact, chain B leans into chain A.
+    expect(closestOfB(run(true, [-98, 0, 0]))).toBeLessThan(0.05)
+    expect(closestOfB(run(false, [-98, 0, 0]))).toBeGreaterThan(0.1 - 0.01)
+  })
+
+  it('gives identical arrays on two runs with contact', () => {
+    const one = crossChains().solver
+    const other = crossChains().solver
 
     expect(other.position).toEqual(one.position)
     expect(other.swing).toEqual(one.swing)
