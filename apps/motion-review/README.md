@@ -6,6 +6,8 @@ The motion review site plays a [scene](../../docs/ai/context/glossary.md#scene-r
 
 The site also plays a [fix review](../../docs/ai/context/glossary.md#fix-review): the recordings before and after one fix on two sides without names, beside the fault the fix answers and two questions about it. See [Reviewing a fix](#reviewing-a-fix).
 
+With `?secondary` in the address, hair and cloth can also be compared between Bullet and the secondary solver. See [Bullet beside the secondary solver](#bullet-beside-the-secondary-solver).
+
 Both sides follow one clock and one camera. Turning or zooming one side turns the other, and the camera follows each model across the floor, so a walk stays in view.
 
 ## Usage
@@ -83,6 +85,20 @@ The sides get their names once the store holds the answer: each heading then say
 "Take back the answer" appends a retraction, as "Take back" does for a mark, and the questions return. The sides stay named, so the next answer is saved as given with the names shown, and `pnpm lab:motion3d review answers` reports it as such. While an answer stands, its marks cannot change.
 
 `fix-review.test.ts` covers the headings, the statement of the fault, which answers are complete, and the sentences of a saved answer.
+
+### Bullet beside the secondary solver
+
+Until the app moves hair and cloth with the [secondary solver](../../docs/ai/context/glossary.md#secondary-solver), the site shows it only when the address asks:
+
+| Address | What it shows |
+| --- | --- |
+| `/?secondary#<scene id>` | The scene's generated recording twice: hair and cloth on Bullet, headed "Bullet", and on the secondary solver, headed "Secondary solver" with its hang setting. The reference is not shown. |
+| `/?secondary&hang=<degrees>#<scene id>` | The same, with another hang setting: how far gravity may bend a joint at rest, 0 to 30 degrees, 8 by default. A value outside the range takes the nearer end. |
+| `/?secondary#<fix review id>` | The fix review with hair and cloth on the secondary solver on both sides. The headings name no backend, so the sides stay unnamed until the answer. |
+
+Without `secondary`, every side runs Bullet, as the app does. The pose recording holds no bone that physics owns, so each side's player runs its own physics, and the option decides which. `MotionPlayer.load` takes the backend as its fourth argument.
+
+The two backends treat a pose alike but for two things. A late frame gives Bullet at most two of its steps, as the app's frame pipeline does, while the solver takes the whole step and caps its own substeps. A jump keeps the shape of Bullet's hair and cloth, as [How a side plays](#how-a-side-plays) says, while the solver's reset puts them at their drawn pose on the new pose, so a jump to one time always shows the same solver pose. A step forward of up to 0.05 s, such as a frame step, plays on under either backend.
 
 ### How a side plays
 

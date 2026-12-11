@@ -188,6 +188,18 @@ describe('motion player', () => {
     expect(asked()).toEqual([{ update: 303, deltaSeconds: 2 / 65 }])
   })
 
+  it('gives the secondary solver a late frame whole, since it caps its own substeps', () => {
+    const player = new MotionPlayer()
+    const { playerModel, asked } = model()
+    player.load(playerModel, record(), undefined, { solver: 'secondary', hangDegrees: 8 })
+    player.pose(5)
+    asked()
+
+    player.pose(5.05)
+
+    expect(asked()).toEqual([{ update: 303, deltaSeconds: expect.closeTo(0.05) }])
+  })
+
   it('shows the last frame for a time after the recording', () => {
     const { player, bones } = loaded()
 
