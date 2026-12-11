@@ -1283,8 +1283,8 @@ anchor, the nearest ancestor the skeleton places.
   second, in degrees per frame, and the bone.
 
 `frames` is the count of measured frames, for gates in a share of the run's
-frames. The block holds no bone stretch: Bullet has no segments to stretch. A
-run without `--secondary` writes the same output as before, and
+frames. Under Bullet the block holds no bone stretch: Bullet has no segments to
+stretch. A run without `--secondary` writes the same output as before, and
 `--verify-determinism` replays without the measure. The rest pose is the bind
 pose from the file, not a settled pose.
 
@@ -1292,6 +1292,25 @@ With `--verify-determinism`, a `--secondary` run also hashes every frame's
 simulated bone rotations, warm-up included, in both runs, fails on a
 mismatch, and writes the digest as `secondary.rotationSha256`. The trace holds
 none of those bones, so its own hash cannot catch a difference there.
+
+`--solver secondary` runs hair and cloth on the secondary solver instead of
+Bullet (`--solver bullet`, the default and what the app runs). The pose stages
+are the same, so the pose recording's rotation, translation and morph tracks
+match a Bullet run of the same recipe; only its after-physics tracks may
+differ. The model copies that `--clearance` and `--secondary` read before the
+run get the same physics service. The run adds a `solver` block to
+`summary.json`: the rig reader's
+`report` (simulated bones, ignored joints by kind, dropped bodies, bones held
+at their drawn rotation) and the service's own `updates` and `substeps`,
+warm-up included. With `--verify-determinism` the replay compares the
+simulated bone rotations by digest, with or without `--secondary`, and writes
+it as `solver.rotationSha256`. With `--secondary` it also adds
+`secondary.boneStretch`, the
+largest share by which a bone's particle distance differs from its rest length
+inside the solver after any scored frame. The trace's `detail` and the
+summary's `provenance` hold `solver: "secondary"`; a Bullet run names no
+solver, as before. `timing.stages["physics.update"]` times the skeleton read, the
+solve and the writeback.
 
 #### Gate sweep and the Bullet baseline
 

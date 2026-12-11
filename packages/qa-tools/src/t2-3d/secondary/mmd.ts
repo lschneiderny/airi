@@ -1,6 +1,7 @@
 import type { MMD } from '@moeru/three-mmd'
 import type { SkinnedMesh } from 'three'
 
+import type { HeadlessMMDSolver } from '../runner/loader'
 import type { Motion3dSecondary, SecondarySource } from './measure'
 
 import { createHash } from 'node:crypto'
@@ -44,9 +45,9 @@ export function readSecondarySource(mmd: MMD): SecondarySource {
   }
 }
 
-/** Reads a model's physics rig from its own copy, so the measured run stays untouched. */
-export async function loadSecondarySource(model: string): Promise<SecondarySource> {
-  const loaded = await loadHeadlessMMD(model)
+/** Reads a model's physics rig from its own copy, so the measured run stays untouched. The copy gets the run's physics service. */
+export async function loadSecondarySource(model: string, solver: HeadlessMMDSolver = 'bullet'): Promise<SecondarySource> {
+  const loaded = await loadHeadlessMMD(model, solver)
   try {
     return readSecondarySource(loaded.mmd)
   }

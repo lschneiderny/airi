@@ -34,13 +34,15 @@ export async function runMotion3d(args: readonly string[], context: Motion3dCliC
     // The measure reads each frame through the read-only hook; the determinism replay runs without it, so a measure that
     // wrote to the run would fail that check.
     const warmupFrames = Math.round(options.warmupSeconds * 60)
-    const clearance = options.clearance ? new MMDClearanceRecorder(await analyseClearanceModel(options.model), warmupFrames) : null
-    const secondarySource = options.secondary ? await loadSecondarySource(options.model) : null
-    const secondary = secondarySource
+    const clearance = options.clearance ? new MMDClearanceRecorder(await analyseClearanceModel(options.model, options.solver), warmupFrames) : null
+    // The determinism replay of a secondary solver run compares the simulated bones too, with or without the measures.
+    const digested = options.verifyDeterminism && (options.secondary || options.solver === 'secondary')
+    const secondarySource = options.secondary || digested ? await loadSecondarySource(options.model, options.solver) : null
+    const secondary = secondarySource && options.secondary
       ? new MMDSecondaryRecorder(secondarySource, warmupFrames, Math.round(options.seconds * 60), options.scenario.timeline(options.seed, options.seconds).some(cue => cue.kind === 'hold'))
       : null
-    // With `--secondary`, the determinism replay also compares the simulated bones, which the trace does not hold.
-    const digests = secondarySource && options.verifyDeterminism ? [new SimulatedRotationDigest(secondarySource), new SimulatedRotationDigest(secondarySource)] : null
+    // The trace does not hold the simulated bones, so the determinism replay compares them by digest.
+    const digests = secondarySource && digested ? [new SimulatedRotationDigest(secondarySource), new SimulatedRotationDigest(secondarySource)] : null
     const recorders = [clearance, secondary, digests?.[0] ?? null].filter(recorder => recorder !== null)
     const onFrame = recorders.length ? (frame: number, mesh: SkinnedMesh) => recorders.forEach(recorder => recorder.onFrame(frame, mesh)) : undefined
     const result = await runMotion3dScenario({ ...input, onFrame, recordPose: true })
@@ -58,8 +60,10 @@ export async function runMotion3d(args: readonly string[], context: Motion3dCliC
     result.summary.provenance.determinismVerified = options.verifyDeterminism
     if (clearance)
       result.summary.clearance = clearance.finish()
+    if (result.summary.solver && digests)
+      result.summary.solver.rotationSha256 = digests[0].digest()
     if (secondary)
-      result.summary.secondary = { ...secondary.finish(), ...digests ? { rotationSha256: digests[0].digest() } : {} }
+      result.summary.secondary = { ...secondary.finish(), ...digests ? { rotationSha256: digests[0].digest() } : {}, ...result.boneStretch !== null ? { boneStretch: result.boneStretch } : {} }
     writeFileSync(run.path('trace.json'), `${JSON.stringify(result.trace)}\n`)
     run.addArtifact('trace.json', 'motion-trace')
     if (result.pose) {
