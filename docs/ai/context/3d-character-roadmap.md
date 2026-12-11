@@ -146,6 +146,33 @@ The top of the trunk and the head are inside the capture walks' range and above 
 
 The legs hang from the pelvis, so they follow the change. The knee is 20.2 degrees bent at heel strike on Chisa and 20.5 on Ellen, where it was 18.3 on both, and `walk-form`'s `knee-at-strike` line, whose bar is 20, fails. Ellen's step, which the leg's reach limits, is 0.589 leg lengths where it was 0.606, at 1.45 steps a second where it was 1.40. The leg plan was built by hand around the old ripple. It stays until the knee tops the walk's list and is then fitted to capture ([issue 207](https://github.com/lschneiderny/airi/issues/207)).
 
+## The walk's arm swing, fitted (2026-12-11)
+
+The third fix of the walk's [worst first](glossary.md#worst-first) list, [issue 202](https://github.com/lschneiderny/airi/issues/202): beside a reference walk the generated arms moved too much. `lab:motion3d walk-arms` reads each arm against the chest, in the world, and as the wrist's path ([lab-tools README](../../../packages/lab-tools/README.md#the-walks-arms)).
+
+The arm's own sizes were the cause: 35 degrees at the upper arm, 34 at the elbow and 6 at the clavicle, set from other clips and by eye. The 14 everyday 100STYLE walks swing the upper arm 11.4 degrees at the median, and the generated swing was above 13 of the 14. The trunk added about 2 degrees of the upper arm's swing in the world. The gait now swings the arms by the styles' medians, with the elbow behind the upper arm by the mean direction of their lags (`WALK_ARM_FIT`), which takes in [issue 198](https://github.com/lschneiderny/airi/issues/198). The upper arm swings as far forward as back, because the styles do not agree on which half is the larger. `fixtures/motion3d/walk-arms-v1.json` in lab-tools holds the fit with its spread, and a test holds the gait's constants equal to it.
+
+The mean of the two arms, each the range of the arm's mean stride. The walks are the `walk` scenario, seed 1, 60 s, headless, read with their turns left in:
+
+| Walk | Upper arm, deg | Elbow, deg | Clavicle, deg | Forearm in the world, deg | Hand fore-aft from the shoulder, arm lengths | Hand in space, L |
+| --- | --- | --- | --- | --- | --- | --- |
+| Chisa, before | 31.7 | 32.3 | 5.29 | 63.2 | 0.713 | 0.411 |
+| Chisa, after | 11.6 | 13.3 | 1.82 | 26.5 | 0.320 | 0.195 |
+| Ellen, before | 30.7 | 31.1 | 5.04 | 61.4 | 0.669 | 0.385 |
+| Ellen, after | 11.4 | 12.8 | 1.71 | 26.2 | 0.301 | 0.181 |
+| Reference walk on Chisa | 14.0 | 8.1 | 2.06 | 20.1 | 0.268 | 0.152 |
+| Capture, median | 11.4 | 13.1 | 1.82 | 30.2 | 0.355 | 0.255 |
+| Capture, P25 to P75 | 7.1 to 19.4 | 5.2 to 51.2 | 1.28 to 3.44 | 10.1 to 62.0 | 0.194 to 0.548 | 0.151 to 0.357 |
+| Capture, P5 to P95 | 2.7 to 43.4 | 2.9 to 87.9 | 0.67 to 4.94 | 4.1 to 120.2 | 0.039 to 0.908 | 0.044 to 0.595 |
+
+The elbow's bend trails the upper arm by 0.033 and 0.030 of a stride on Chisa and 0.034 and 0.033 on Ellen, against the fit's 0.035; it trailed by 0.028 and 0.025 with the 40 ms set by hand.
+
+Outside the capture walks and not fixed here:
+
+- Every stride's swing is nearly the same size. The upper arm's size changes by 0.05 of itself from one stride to the next on Chisa, and the lowest capture walk changes by 0.16. The capture walks hold their turns and too few straight strides to fit a variation from ([issue 230](https://github.com/lschneiderny/airi/issues/230)).
+- The elbow stays straight through the whole back half of the swing: 0.65 of its range lies above its mean, and the capture walks' P5 to P95 is 0.53 to 0.64 ([issue 231](https://github.com/lschneiderny/airi/issues/231)).
+- The arm hangs further out than every capture walk's, 20 and 25 degrees from the chest's side against 4.5 to 24.8, and the wrist travels 0.22 arm lengths sideways against a median of 0.09 (P95 0.37). The rig's own hang and its clearance from the body set these, and the reference walk on the same rigs reads the same hang.
+
 ## Open across milestones
 
 - Beat-matched dance playback (D4) is replaced: the [character mind ADR](../adr/2026-11-17-character-mind-direction.md) treats music as a stimulus that the mind answers with a groove episode, and the [character mind roadmap](character-mind-roadmap.md) tracks that step.

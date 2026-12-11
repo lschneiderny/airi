@@ -448,7 +448,7 @@ export class BodyArms {
       const index = start + j
       let drag = 0
       // The forearm trails the upper arm's swing in the world (3a drag), less the trunk pitch: the plumb line's
-      // counter-rotation is stillness. A walk times the elbow itself (`elbowLag`), so the trail yields to it; kept, it
+      // counter-rotation is stillness. A walk times the elbow itself (`WALK_ARM_FIT.elbowLag`), so the trail yields to it; kept, it
       // added 49 to 94 ms of lag, growing with the swing (Ellen, 2026-12-04).
       if (j === 5)
         drag = (1 - walking) * clampDrag(-0.045 * (this.states[start + 2].v - this.trunkPitchRate), 8)

@@ -346,13 +346,17 @@ start or a stop with its own dynamics. `chestCounterYaw` keeps its old meaning f
 `frame.armSwing` swings the arms as pendulums the trunk drives (Pontzer et al. 2009, J Exp Biol 212:523; Meyns, Bruijn
 & Duysens 2013, Gait Posture 38:555), not as copies of the leg phase: the drive is the shoulder girdle's counter-rotation
 (the upper torso's twist link over the full pelvis twist, times the step rate over the reference rate, so its size is
-`speed / v_ref` at a steady walk). The clavicle takes it at once and protracts 3 degrees with the forward swing
-(`clavProt`); each upper arm takes it 25.9 ms later, the reference walks' median shoulder-to-upper-arm lag (bands-v5
-walk `chain.shoulder-upperArm.lagMs` p50), with flexion `2 deg + (16 deg forward - 12 deg back)` and the forward hand
-moving 3 degrees toward the midline (`abduct`); the elbow takes it 40 ms after its upper arm (`elbowLag`), and the
-performer passes that swing to the elbow's follower without its cascade link or drag, so on the walk scenarios the
-forearm's angular velocity trails the upper arm's by 68 to 74 ms, inside human forward walks' 93 ms P95 (bands-v8 walk
-`gait.armSwingLagMs`) (architecture 5.3 as the drive's target). Each arm's lag drifts on its own stream, so the two arms are not
+`speed / v_ref` at a steady walk). The clavicle takes it at once and protracts with the forward swing (`clavProt`);
+each upper arm takes it 25.9 ms later, the reference walks' median shoulder-to-upper-arm lag (bands-v5 walk
+`chain.shoulder-upperArm.lagMs` p50); the elbow bends after its upper arm, and the performer passes that swing to the
+elbow's follower without its cascade link or drag (architecture 5.3 as the drive's target). In the ordinary walk the
+sizes and the elbow's lag are `WALK_ARM_FIT`, fitted to the 14 everyday walks of 100STYLE and held equal to
+`packages/lab-tools/fixtures/motion3d/walk-arms-v1.json` by a lab-tools test: as the mean of the two arms at a full
+stride, the upper arm swings 11.413 degrees from back to front about its 2 degrees of flexion, as far forward as back;
+the elbow bends 13.062 degrees more at the front of its swing than at the back, 0.035 of a stride after its upper arm;
+and the clavicle turns 1.824 degrees. Before the fit these were 35, 34 and 6 degrees, set from other clips and by eye,
+and the elbow trailed by 40 ms. A sidestep keeps its own sizes: flexion `2 deg + (16 deg forward - 12 deg back)`, the
+clavicle 3 degrees and the forward hand 3 degrees toward the midline (`abduct`). Each arm's lag drifts on its own stream, so the two arms are not
 mirror copies of one phase and they leave exact antiphase by Mirelman et al. 2015's arm phase coordination index, 1.68 %
 over a one-minute walk (PLoS One 10:e0136043, ages 30 to 40): `variability.armLag` 0.002784 strides per unit of drift,
 solved together with the 1.08 % the stride drift alone gives through unequal half strides. A start, a stop or a halt
@@ -360,7 +364,8 @@ reaches the arms through the trunk's links, so a halted walk leaves each arm on 
 dropping it in a tick; the performer's followers (architecture 3a) are the pendulum that finishes the motion. The right
 arm swings 0.781 of the left (every swing term times 0.781), the mean left-dominant asymmetry of adults walking
 overground (directional arm swing asymmetry index 21.9, Killeen et al. 2018,
-https://www.nature.com/articles/s41598-018-31151-9). In the ordinary walk the arm also rolls with the elbow's timing,
+https://www.nature.com/articles/s41598-018-31151-9); the fitted sizes are the two arms' mean, so the left arm takes
+1.123 of them and the right 0.877. In the ordinary walk the arm also rolls with the elbow's timing,
 inward at the front of its swing and outward behind it, 7 degrees either way at a full stride (`twist` 2.5, `pronation`
 4.5, sized by the style's arm swing): acted walks roll the forearm 7 to 19 degrees within a stride, and about half the
 authored MMD walks key the arm twist bone. The performer feeds the roll through its followers' inverse, as it does the

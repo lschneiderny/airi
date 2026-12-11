@@ -114,9 +114,9 @@ const GAIT_ARM_CHANNELS: readonly (readonly [channel: number, joint: number, sid
 )
 /**
  * The arm block indices of the swung joints whose gait swing also skips its cascade link (`BodyArms.cascade`): the
- * elbow. The gait times the elbow behind the upper arm (`elbowLag` in the locomotion module) and the upper arm has no
- * link, so the elbow's link put the forearm a further 45 ms behind (Ellen walk, 2026-12-04). The other swung joints keep
- * their links, with which their timing was tuned; skipping theirs too moved the forearm's lag by 1 ms.
+ * elbow. The gait times the elbow behind the upper arm (`WALK_ARM_FIT.elbowLag` in the locomotion module) and the upper
+ * arm has no link, so the elbow's link put the forearm a further 45 ms behind (Ellen walk, 2026-12-04). The other swung
+ * joints keep their links, with which their timing was tuned; skipping theirs too moved the forearm's lag by 1 ms.
  */
 const GAIT_UNLINKED_JOINTS: ReadonlySet<number> = new Set([5])
 
