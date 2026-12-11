@@ -4,7 +4,6 @@ import type { BodyArmForm, BodyGestureHand, BodyHandsKind, BodyScriptedKind, Bod
 import { minJerk } from '../dynamics'
 import { ARM_START, channelIndex } from './channels'
 import { BACK_HOLD_VIA } from './gesture-forms'
-import { TRUNK_COUNTER_ROLL } from './posture'
 
 /**
  * An arm's offsets from its rest, degrees, by channel of the side's arm block, and `curl`, more curl of the index,
@@ -207,8 +206,12 @@ export function actKey(kind: BodyScriptedKind, side: BodySide, variant: number):
 }
 
 const c = channelIndex
-/** The posture's weight-chain roll per unit of support (`TRUNK_COUNTER_ROLL`), as shares of a trunk roll. */
-export const ROLL_SHARES = TRUNK_COUNTER_ROLL.map(degrees => degrees / TRUNK_COUNTER_ROLL.reduce((sum, value) => sum + value, 0))
+/**
+ * How an act's trunk roll spreads over the lower, mid and upper trunk, most at the waist: the shares the stand's
+ * counter-roll had (3.2, 1.6 and 1.0 degrees) before the stand was fitted to capture (`STAND_FIT`). The acts keep them.
+ */
+const ACT_ROLL_DEGREES = [3.2, 1.6, 1.0] as const
+export const ROLL_SHARES = ACT_ROLL_DEGREES.map(degrees => degrees / ACT_ROLL_DEGREES.reduce((sum, value) => sum + value, 0))
 /** A trunk turn spread up the spine, more at the chest (architecture 4b's yaw shares). */
 const YAW_SHARES = [0.25, 0.35, 0.4] as const
 /** The neck's share of a head pose, as the posture generator splits it. */

@@ -13,6 +13,7 @@ import { writeArmFormHand } from './gesture-forms'
 import { BodySkeleton, createBodyPerformer } from './index'
 import { createPerformanceLayers } from './layers'
 import { chisaTraits, ellenTraits, fixtureRigs, idleInput, quietInput } from './performance.test-fixtures'
+import { UNFITTED_FULL_SUPPORT } from './posture'
 import { BodyReach } from './reach'
 
 const c = channelIndex
@@ -43,7 +44,7 @@ const behaviours: readonly { readonly act: BodyIdleAct, readonly releaseAt?: num
   { act: record('sleep', Infinity), releaseAt: START + 30 },
   { act: record('sigh', 3.4) },
   { act: record('shoulder-roll', 4.5, { count: 2 }) },
-  { act: record('shift-stance', 1.5) },
+  { act: record('shift-stance', 2.5) },
   // A held posture holds 20 to 120 s; its pose is still for the whole hold, so a short one checks the same shift.
   { act: record('contrapposto', 7) },
   { act: record('clasp-hands', 6, { variant: 0 }) },
@@ -185,11 +186,14 @@ describe('the act layer', () => {
     const cocked = run(traits, playing(act), START + 5)
     const tick = Math.round((START + 4) / BODY_TICK)
     const delta = (channel: BodyChannelName) => cocked.channels[tick][BODY_CHANNELS.indexOf(channel)] - held.channels[tick][BODY_CHANNELS.indexOf(channel)]
-    const lateralGain = 0.38 * Math.abs(traits.feet.left.ankle.x - traits.feet.right.ankle.x) / (2 * traits.legLength)
+    // The act's own size, a quarter of the stand's offset before it was fitted.
+    const lateralGain = UNFITTED_FULL_SUPPORT * Math.abs(traits.feet.left.ankle.x - traits.feet.right.ankle.x) / (2 * traits.legLength)
     // Her weight is on her right foot by then (support 0.95 or more), so each term is near its full size.
     expect(-delta('pelvisX') / (0.25 * lateralGain)).toBeGreaterThan(0.95)
     expect(-delta('pelvisX') / (0.25 * lateralGain)).toBeLessThan(1.001)
-    expect(-delta('hipsRoll') / DEG).toBeGreaterThan(1.9)
+    // The fitted stand rolls the hips 7.3 degrees on its own, and their bound of 10 degrees starts to hold at 8, so
+    // the act's 2 degrees more arrive as about 1.7.
+    expect(-delta('hipsRoll') / DEG).toBeGreaterThan(1.6)
     expect((delta('lowerRoll') + delta('midRoll') + delta('upperRoll')) / DEG).toBeGreaterThan(2.35)
   })
 
@@ -236,15 +240,15 @@ describe('the act layer', () => {
     expect(Math.abs(level('left').indexOf(true) - level('right').indexOf(true)) * BODY_TICK).toBeGreaterThan(0.1)
   })
 
-  /** Plays `acts` one after another from `START`, 2.5 s apart; returns each foot step with the support of the tick before it. */
+  /** Plays `acts` one after another from `START`, 3.5 s apart; returns each foot step with the support of the tick before it. */
   function replants(traits: BodyRigTraits, acts: readonly BodyIdleAct[], releaseAfterLift?: number) {
     const performer = createBodyPerformer({ traits, seed: 5, layers: createPerformanceLayers({ traits, seed: 5 }) })
     const steps: { step: BodyFootStep, support: number }[] = []
     const supports: { at: number, support: number }[] = []
     let support = 0
-    for (let tick = 0; tick < (START + 2.5 * acts.length) / BODY_TICK; tick++) {
+    for (let tick = 0; tick < (START + 3.5 * acts.length) / BODY_TICK; tick++) {
       const t = tick * BODY_TICK
-      const index = Math.floor((t - START) / 2.5)
+      const index = Math.floor((t - START) / 3.5)
       const lifted = steps.at(-1)?.step.startTime
       const input = quietInput(t)
       const act = t >= START ? acts[index] : undefined
@@ -261,7 +265,7 @@ describe('the act layer', () => {
   // Re-pinned so the re-plant reads from the front: it lifts higher and sets the foot down at another width and toe-out
   // (it lifted 0.035 L and landed mostly nearer or farther, which only the side view showed).
   it.each(rigs)('re-plants the foot she takes her weight off on $name\'s body: one 0.5 s step lifting 0.045 L to another width, turned out 8 to 12 degrees, landed by the end (4e act 3)', (rig) => {
-    const { steps, supports } = replants(rig.traits, [record('shift-stance', 1.5, { side: 1 })])
+    const { steps, supports } = replants(rig.traits, [record('shift-stance', 2.8, { side: 1 })])
     expect(steps).toHaveLength(1)
     const [{ step, support }] = steps
     // Positive support: the right foot carries, so the left steps once its load is down to 5 %.
@@ -274,9 +278,9 @@ describe('the act layer', () => {
     expect(Math.abs(offset.x) / rig.traits.legLength).toBeGreaterThanOrEqual(0.05 - 1e-9)
     expect(step.yaw / DEG).toBeGreaterThanOrEqual(8)
     expect(step.yaw / DEG).toBeLessThanOrEqual(12)
-    expect(step.startTime + step.duration).toBeLessThanOrEqual(START + 1.5 + 2 * BODY_TICK)
+    expect(step.startTime + step.duration).toBeLessThanOrEqual(START + 2.8 + 2 * BODY_TICK)
     // Landed, her weight goes onto the foot she set down instead of back to a half stance.
-    const landed = supports.filter(entry => entry.at > step.startTime + step.duration && entry.at <= START + 1.5)
+    const landed = supports.filter(entry => entry.at > step.startTime + step.duration && entry.at <= START + 2.8)
     expect(landed[landed.length - 1].support).toBeLessThan(landed[0].support - 0.1)
   })
 
@@ -333,7 +337,7 @@ describe('the act layer', () => {
   })
 
   it('turns each re-planted foot out and back to near straight in turn, so the front view sees its angle change and its steps never add up', () => {
-    const acts = Array.from({ length: 8 }, (_, k) => record('shift-stance', 1.6, { seq: k + 1, side: 1 }))
+    const acts = Array.from({ length: 8 }, (_, k) => record('shift-stance', 2.6, { seq: k + 1, side: 1 }))
     const { steps } = replants(chisaTraits, acts)
     expect(steps).toHaveLength(8)
     let last = 0
@@ -348,7 +352,7 @@ describe('the act layer', () => {
   })
 
   it('keeps her weight on the stance foot until a step let go in the air has landed', () => {
-    const { steps, supports } = replants(chisaTraits, [record('shift-stance', 1.5, { side: 1 })], 0.1)
+    const { steps, supports } = replants(chisaTraits, [record('shift-stance', 2.5, { side: 1 })], 0.1)
     expect(steps).toHaveLength(1)
     const { startTime, duration } = steps[0].step
     const airborne = supports.filter(entry => entry.at > startTime + 0.1 && entry.at < startTime + duration)

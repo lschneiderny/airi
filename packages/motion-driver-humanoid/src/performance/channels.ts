@@ -150,8 +150,20 @@ const armLimits = [
   [-20, 30],
 ] as const
 
+/** The share of the trunk's channels a spine of one bone takes: one bone bends less than three would. */
+export const ONE_BONE_TRUNK_SHARE = 0.8
+
+/**
+ * How far to a side the pelvis goes before its bound starts to hold it back, leg lengths: as far as the relaxed stand
+ * of the capture parks (`fit.pelvis.parked.p95` of `packages/lab-tools/fixtures/motion3d/stand-v1.json`, which a lab
+ * test holds equal to this). The soft limit is free over the inner 0.8 of a bound.
+ */
+export const PELVIS_SIDE_FREE = 0.1886
+
 /** Bounds align with BODY_CHANNELS. Float32 endpoints include the returned buffer's rounding. */
 export const JOINT_LIMITS: readonly (readonly [number, number])[] = BODY_CHANNELS.map((_, index) => {
+  if (index === 0)
+    return [-PELVIS_SIDE_FREE / 0.8, PELVIS_SIDE_FREE / 0.8]
   if (index < 3)
     return [-0.12, 0.12]
   if (index < 21) {

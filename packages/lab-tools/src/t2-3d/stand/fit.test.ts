@@ -4,16 +4,49 @@ import process from 'node:process'
 
 import { fileURLToPath } from 'node:url'
 
+import { createDriftNoise, deriveSeed } from '@proj-airi/motion-driver-humanoid/noise'
+import { DRIFT_SLOW_SHARE, PELVIS_SIDE_FREE, STAND_FIT } from '@proj-airi/motion-driver-humanoid/performance'
 import { describe, expect, it } from 'vitest'
 
 import { readManifest } from '../reference/manifest'
 import { fitLogNormal, fitStand, readStandFit, STAND_LINES, standDatasets, standLines } from './fit'
 import { readStand } from './read'
 import { readStandSources } from './sources'
+import { STAND_HZ } from './take'
 import { stand } from './test-take'
 
 const manifestPath = fileURLToPath(new URL('../../../fixtures/motion3d/realism-clips.json', import.meta.url))
 const mocapDir = process.env.AIRI_QA_MOCAP_DIR
+
+describe('the stand generators', () => {
+  it('hold the values of the committed fit', () => {
+    const { leg, crossing, offset, pelvis, answer, lean } = readStandFit().fit
+    const value = (link: keyof typeof STAND_FIT.answer) => answer[link].value
+    expect(STAND_FIT).toEqual({
+      leg: { median: leg.median, sigma: leg.sigma, shortest: leg.shortest, longest: leg.longest },
+      crossingSeconds: crossing.seconds.value,
+      offset: { median: offset.value, own: { p5: offset.own.p5, p25: offset.own.p25, p50: offset.own.p50, p75: offset.own.p75, p95: offset.own.p95 } },
+      answer: { hipsYaw: value('hipsYaw'), hipsRoll: value('hipsRoll'), lowerRoll: value('lowerRoll'), midRoll: value('midRoll'), upperRoll: value('upperRoll'), chestYaw: value('chestYaw'), clavicleLift: value('clavicleLift') },
+      leanSlowDegrees: lean.slowDegrees,
+    })
+    expect(PELVIS_SIDE_FREE).toBe(pelvis.parked.p95)
+  })
+
+  it('size the lean by the share of a drift that the lab reads slower than 0.1 Hz', () => {
+    // The pelvis rides the drift fore and aft, as the lean does, 0.05 leg lengths for each unit.
+    const shares = [1, 2, 3, 4, 5, 6, 7, 8].map((seed) => {
+      const drift = createDriftNoise({ seed: deriveSeed(seed * 7919, 8) })
+      const values = Float64Array.from({ length: 600 * STAND_HZ }, () => {
+        let value = 0
+        for (let tick = 0; tick < 120 / STAND_HZ; tick++)
+          value = drift.step(1 / 120)
+        return value
+      })
+      return (readStand(stand(600, t => ({ fore: 0.05 * values[Math.round(t * STAND_HZ)] }))).values['pelvisFore.slow'] ?? Number.NaN) / 0.05
+    })
+    expect(shares.reduce((sum, share) => sum + share, 0) / shares.length).toBeCloseTo(DRIFT_SLOW_SHARE, 2)
+  })
+})
 
 describe('the committed stand fit', () => {
   it('names each source with its licence, and holds no line without a band', () => {

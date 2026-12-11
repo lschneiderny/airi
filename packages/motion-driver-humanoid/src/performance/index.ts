@@ -6,7 +6,7 @@ import { createLagChain } from '../dynamics'
 import { createTurnPlanner } from '../look-at'
 import { BodyArms } from './arms'
 import { BodyBreath } from './breath'
-import { ARM_START, BODY_CHANNELS, BODY_TICK, channelIndex, DEG, limitChannel, NECK_HEAD_SPLIT, SIDES } from './channels'
+import { ARM_START, BODY_CHANNELS, BODY_TICK, channelIndex, DEG, limitChannel, NECK_HEAD_SPLIT, ONE_BONE_TRUNK_SHARE, SIDES } from './channels'
 import { BodyCollision, easeBackSwing } from './collision'
 import { BodyRigError } from './contracts'
 import { BodyGaze } from './gaze'
@@ -23,7 +23,7 @@ export { solveArmKey } from './arm-key'
 export type { ArmRestPose } from './arms'
 export { ARM_NOISE_DEGREES, DEFAULT_ARM_REST_POSE } from './arms'
 export type { BodyChannel, BodySide } from './channels'
-export { BODY_CHANNELS, BODY_TICK, channelGroup, channelIndex, JOINT_LIMITS, limitChannel } from './channels'
+export { BODY_CHANNELS, BODY_TICK, channelGroup, channelIndex, JOINT_LIMITS, limitChannel, PELVIS_SIDE_FREE } from './channels'
 export { BodyColliders, BodyCollision, colliderDistance, fitBody, proxyColliders } from './collision'
 export { BodyRigError } from './contracts'
 export type * from './contracts'
@@ -40,6 +40,7 @@ export type { DigitCurl, HandShape, HandShapeSpec } from './hand-shapes'
 export { addHandShape, blendHand, HAND_SHAPES, writeHandShape } from './hand-shapes'
 export type { PerformanceLayerOptions } from './layers'
 export { createPerformanceLayers } from './layers'
+export { DRIFT_SLOW_SHARE, STAND_FIT } from './posture'
 export type { ArmPose } from './reach'
 export { BodyReach, bodyReach } from './reach'
 export type { BodyTransform } from './skeleton'
@@ -323,7 +324,7 @@ class BodyPerformer {
     }
     state.posture.step(effective, targets)
     state.breath.step(effective, targets)
-    this.steadyHead(targets)
+    this.steadyHead(targets, 1 - (input.gait?.weight ?? 0))
     state.arms.generate(effective, targets, state.posture.shoulderSupport, state.posture.shifts)
     state.gaze.holdHead = stack.plan.holdHead
     state.gaze.step(effective, targets)
@@ -374,7 +375,7 @@ class BodyPerformer {
     stack.step(targets, this.context)
     if (traits.spineChain.length === 1) {
       for (let c = 6; c < 15; c++)
-        targets[c] *= 0.8
+        targets[c] *= ONE_BONE_TRUNK_SHARE
     }
     state.arms.follow(effective, targets, stack.activation, stack.fed, state.unlinked)
     for (let c = 0; c < targets.length; c++)
@@ -422,14 +423,15 @@ class BodyPerformer {
   /**
    * The neck and head counter-rotate a share of the trunk's world rotation from posture and breath (sway, transfer,
    * drift, set-point), 80 ms late; the trunk's shares of Natural's head yaw and of pep's sway roll are intent and are
-   * not cancelled.
+   * not cancelled. `hipsShare` is the share of the posture's hips that the gait leaves on the hips' channels: a spine
+   * under the hips turns with that much of them.
    */
-  private steadyHead(targets: Float64Array): void {
+  private steadyHead(targets: Float64Array, hipsShare: number): void {
     const { traits } = this.options
     for (let axis = 0; axis < 3; axis++) {
       let trunk = targets[6 + axis] + targets[9 + axis] + targets[12 + axis]
       if (traits.spineParent === 'hips')
-        trunk += targets[3 + axis]
+        trunk += hipsShare * targets[3 + axis]
       if (axis === 0)
         trunk -= this.state.posture.trunkIntentYaw
       if (axis === 2 && this.state.posture.trunkSwayRoll !== 0)

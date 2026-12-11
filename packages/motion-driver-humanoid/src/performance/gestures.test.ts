@@ -452,7 +452,7 @@ describe('co-speech gestures', () => {
   it('strokes the onset that opens a unit once the hands have risen, instead of letting it pass', () => {
     // A calm speaker's unit opens on a loud onset; the next onset is weak, and speaking ends before another comes.
     for (const seed of [1, 2, 3]) {
-      const run = perform({ utterances: [{ start: 0.5, end: 2.2, energy: 0.3, onsets: [{ at: 1, loud: true }, { at: 1.6, weak: true }] }] }, 5, { seed })
+      const run = perform({ utterances: [{ start: 0.5, end: 2.2, energy: 0.3, onsets: [{ at: 1, loud: true }, { at: 1.7, weak: true }] }] }, 5, { seed })
       const planned = strokes(run)
       expect(planned, `seed ${seed}`).toHaveLength(1)
       expect(planned[0].onset).toBeCloseTo(1, 1)

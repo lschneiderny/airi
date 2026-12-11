@@ -3,7 +3,7 @@ import type { BodyPerformanceInput, BodyRigTraits } from './contracts'
 import { advanceSecondOrder, createLagChain, secondOrderCoefficients } from '../dynamics'
 import { createActivityGate, createDriftNoise, deriveSeed, gaussian } from '../noise'
 import { createRandomStream } from '../random'
-import { BODY_TICK, channelIndex, DEG, NECK_HEAD_SPLIT } from './channels'
+import { BODY_TICK, channelIndex, DEG, NECK_HEAD_SPLIT, ONE_BONE_TRUNK_SHARE } from './channels'
 
 const axes = ['yaw', 'pitch', 'roll'] as const
 const heldTerms = ['pet', 'held'] as const
@@ -21,14 +21,90 @@ const SWAY_TRUNK_SHARE = 1 / 3
 const SWAY_TRUNK_SPLIT = [0.5, 0.3, 0.2] as const
 
 /**
- * The trunk's counter-roll per unit of support at the lower, mid and upper controls, degrees, against the hips' 4.5: the
- * shoulder line tilts against the hips (contrapposto), the shoulder over the stance leg lower. The first sizes (2.4, 0.9
- * and 0.5, 3.8 in all) left the shoulders tilted about 3.5 degrees against 5 at the hips, which the stand-life audit
- * read as barely countering them; with the clavicles' share (`arms.ts`) the shoulders now tilt a little further than
- * the hips the other way (about 7 degrees against 5 on the Chisa test rig). The hips keep their 4.5: a larger roll lifts
- * the stance hip out of a narrow-stanced rig's reach.
+ * The stand as fitted to capture of standing people: a copy of the `fit` of
+ * `packages/lab-tools/fixtures/motion3d/stand-v1.json`, which `pnpm lab:motion3d stand fit` writes and a lab test holds
+ * equal to this. The fixture names each value's source and spread. Offsets are in half ankle spacings: at 1 the pelvis
+ * is over the ankle. Full support, which a layer plans as 1, is the median stay (`FULL_SUPPORT`).
+ *
+ * - `leg`: how long the weight is on one leg between two shifts, seconds: a log-normal's median and deviation, and the
+ *   shortest and longest leg that is drawn.
+ * - `crossingSeconds`: how long a shift takes between the two points at which the lab reads the pelvis as parked
+ *   (`PARKED`).
+ * - `offset`: how far the pelvis parks to a side: the median of long stays, and how one person's stays differ from
+ *   each other, as percentiles of a stay's offset over that person's median, from which a stay's depth is drawn
+ *   (`drawDepth`).
+ * - `answer`: the trunk's answer to the weight, degrees for each half ankle spacing the pelvis is toward the left foot: the hips and the
+ *   lower trunk against the world, the mid and upper links each against the link below, `chestYaw` the yaw of those
+ *   two together, and how much higher the left clavicle is raised than the right.
+ * - `leanSlowDegrees`: the lower trunk's fore-aft pitch slower than 0.1 Hz, root mean square in a 30 s window.
  */
-export const TRUNK_COUNTER_ROLL = [3.2, 1.6, 1.0] as const
+export const STAND_FIT = {
+  leg: { median: 10.89, sigma: 0.5768, shortest: 2.14, longest: 39.9 },
+  crossingSeconds: 0.5667,
+  offset: { median: 0.8091, own: { p5: 0.5954, p25: 0.9208, p50: 1, p75: 1.106, p95: 1.523 } },
+  answer: { hipsYaw: -2.519, hipsRoll: 9.043, lowerRoll: 3.787, midRoll: -6.744, upperRoll: -3.278, chestYaw: 0.1322, clavicleLift: -0.2178 },
+  leanSlowDegrees: 0.9401,
+} as const
+
+/**
+ * The pelvis offset of full support, half ankle spacings: the median of the fitted stays. A layer that plans support 1
+ * stands her as she most often stands, and the scheduler's own stays lie to either side of it.
+ */
+const FULL_SUPPORT = STAND_FIT.offset.median
+/**
+ * The pelvis offset of full support before the stand was fitted, half ankle spacings. What the rest and the
+ * contrapposto act add to the stand was sized against it and keeps that size (`rest.ts`, `acts.ts`): only the stand's
+ * own numbers are fitted.
+ */
+export const UNFITTED_FULL_SUPPORT = 0.38
+/** Beyond this many half ankle spacings to a side the lab reads the pelvis as parked (`STAND_RULES.parked`). */
+const PARKED = 0.3
+/** The weight transfer's shape: how it overshoots and how it starts the other way. Its rate is fitted (`TRANSFER_HZ`). */
+const TRANSFER_SHAPE = { zeta: 0.7, r: -0.45 } as const
+
+/**
+ * The transfer's rate, Hz, at which a shift from the median stay on one foot to the median stay on the other takes
+ * `STAND_FIT.crossingSeconds` between the two parked points: the time the transfer's own follower takes at 1 Hz, which
+ * scales with the rate, over the fitted time.
+ */
+const TRANSFER_HZ = (() => {
+  const coefficients = secondOrderCoefficients({ f: 1, ...TRANSFER_SHAPE }, BODY_TICK)
+  const from = -FULL_SUPPORT
+  const state = { y: from, v: 0, x: from }
+  let left = 0
+  for (let tick = 1; tick * BODY_TICK < 10; tick++) {
+    advanceSecondOrder(state, -from, coefficients)
+    if (state.y <= -PARKED)
+      left = tick
+    else if (state.y >= PARKED)
+      return (tick - left) * BODY_TICK / STAND_FIT.crossingSeconds
+  }
+  throw new Error('the weight transfer never crosses')
+})()
+
+/**
+ * The share of a drift's size that the lab reads slower than 0.1 Hz, root mean square in a 30 s window
+ * (`createDriftNoise`). It is a property of the noise and of how the lab reads a band, measured over eight seeds of ten
+ * minutes, and a lab test holds it. The lean's size is the fitted reading over it.
+ */
+export const DRIFT_SLOW_SHARE = 0.541
+const LEAN_DEGREES = STAND_FIT.leanSlowDegrees / DRIFT_SLOW_SHARE
+
+const DEPTH_KNOTS = [[0.05, STAND_FIT.offset.own.p5], [0.25, STAND_FIT.offset.own.p25], [0.5, STAND_FIT.offset.own.p50], [0.75, STAND_FIT.offset.own.p75], [0.95, STAND_FIT.offset.own.p95]] as const
+
+/**
+ * A stay's depth from a uniform draw, as a share of full support: the quantile at the draw of one person's stays over
+ * that person's median, between the 5th and the 95th percentile, and no deeper than over the ankle.
+ */
+export function drawDepth(draw: number): number {
+  const u = Math.max(DEPTH_KNOTS[0][0], Math.min(DEPTH_KNOTS[DEPTH_KNOTS.length - 1][0], draw))
+  let k = 1
+  while (u > DEPTH_KNOTS[k][0])
+    k++
+  const [u0, q0] = DEPTH_KNOTS[k - 1]
+  const [u1, q1] = DEPTH_KNOTS[k]
+  return Math.min(1 / FULL_SUPPORT, q0 + (q1 - q0) * (u - u0) / (u1 - u0))
+}
 
 /**
  * The free leg of a one-leg stance (contrapposto): as the weight leaves a foot its heel rises, the foot turning toe-down
@@ -55,7 +131,7 @@ const TURN_HEEL = secondOrderCoefficients({ f: 1.5, zeta: 1, r: 0 }, BODY_TICK)
 const HEEL_FOLLOW = secondOrderCoefficients({ f: 2, zeta: 1, r: 0 }, BODY_TICK)
 const HEEL_ONSET = 0.1 * DEG
 const HEEL_FLAT = 1e-6
-/** A turn's weight transfer: settled in about half a second, against the scheduler's second and a half. */
+/** A turn's weight transfer: settled in about half a second, against the scheduler's two and a half. */
 const QUICK = secondOrderCoefficients({ f: 1.6, zeta: 1, r: 0 }, BODY_TICK)
 const leftFootPitch = channelIndex('leftFootPitch')
 const rightFootPitch = channelIndex('rightFootPitch')
@@ -82,7 +158,7 @@ export class BodyPosture {
   shifts = 0
   private readonly random
   private readonly transfer = { y: 0, v: 0, x: 0 }
-  private transferCoefficients = secondOrderCoefficients({ f: 0.55, zeta: 0.7, r: -0.45 }, BODY_TICK)
+  private transferCoefficients = secondOrderCoefficients({ f: TRANSFER_HZ, ...TRANSFER_SHAPE }, BODY_TICK)
   private readonly weight
   // Natural's attitude is a posture intent: a head on a relaxed neck settles into it in about 1.1 s with a 7 %
   // follow-through, so shifts a second apart overlap. The neck (settles in 0.66 s) leads the head.
@@ -125,20 +201,37 @@ export class BodyPosture {
   private readonly withheld = createLagChain([0.25, 0.15], BODY_TICK)
   private readonly gate
   private readonly drift
+  /** The lower trunk's slow fore-aft lean (`STAND_FIT.leanSlowDegrees`). */
+  private readonly lean
   private erect = 0
   private readonly lateralGain: number
+  /**
+   * How far below the hips bone the leg joints sit, leg lengths. The fitted offset is of the leg joints' midpoint, as
+   * the lab reads it, and the hips' roll swings that midpoint toward the stance foot by this times the roll's sine.
+   */
+  private readonly hipHang: number
+  /**
+   * How far to a side of the hips bone each leg joint sits, leg lengths. The hips' roll would lift the standing leg's
+   * joint by this times the roll's sine, and the foot planner checks each leg's reach without the hips' rotation
+   * (`foot-contact`), so the pelvis comes down by that much: she rolls her hips about the leg she stands on.
+   */
+  private readonly hipHalfWidth: number
   private readonly rotationScale: number
 
   constructor(private readonly traits: BodyRigTraits, seed: number) {
-    // Stream 0 schedules support; 1 gates the torso; 2..7 are permanent sway streams.
+    // Stream 0 schedules support; 1 gates the torso; 2..7 are permanent sway streams; 8 is the lean.
     this.random = createRandomStream(deriveSeed(seed, 0))
     this.gate = createActivityGate({ seed: deriveSeed(seed, 1) })
     this.drift = [2, 3, 4, 5, 6, 7].map(index => createDriftNoise({ seed: deriveSeed(seed, index) }))
+    this.lean = createDriftNoise({ seed: deriveSeed(seed, 8) })
     this.wander = [96, 97, 98].map(index => createDriftNoise({ seed: deriveSeed(seed, index) }))
     this.wanderGate = createActivityGate({ seed: deriveSeed(seed, 99), floor: 0 })
     this.weight = createLagChain(traits.spineChain.length === 1 ? [0.04, 0.11, 0.07, 0.05] : [0.04, 0.11, 0.08, 0.08, 0.07, 0.05], BODY_TICK)
-    this.dwell = this.drawDwell()
-    this.lateralGain = 0.38 * Math.abs(traits.feet.left.ankle.x - traits.feet.right.ankle.x) / (2 * traits.legLength)
+    // She starts square and takes her first leg after the shortest fitted one.
+    this.dwell = STAND_FIT.leg.shortest
+    this.lateralGain = FULL_SUPPORT * Math.abs(traits.feet.left.ankle.x - traits.feet.right.ankle.x) / (2 * traits.legLength)
+    this.hipHang = traits.legs ? (traits.hips.y - (traits.legs.left.hip.y + traits.legs.right.hip.y) / 2) / traits.legLength : 0
+    this.hipHalfWidth = traits.legs ? Math.abs(traits.legs.left.hip.x - traits.legs.right.hip.x) / (2 * traits.legLength) : 0
     this.rotationScale = traits.legIk ? 1 : 0.6
   }
 
@@ -151,24 +244,23 @@ export class BodyPosture {
     return Math.max(0, state.y)
   }
 
+  /** The time to the next shift: a fitted leg, and the shift that ends it. */
   private drawDwell(): number {
-    return Math.max(4, Math.min(75, Math.exp(Math.log(12) + 0.7 * gaussian(this.random))))
+    const { median, sigma, shortest, longest } = STAND_FIT.leg
+    return Math.max(shortest, Math.min(longest, median * Math.exp(sigma * gaussian(this.random)))) + STAND_FIT.crossingSeconds
   }
 
   step(input: BodyPerformanceInput, out: Float64Array): void {
     if (input.posture.support === null) {
       this.dwell -= BODY_TICK * input.posture.shiftRate * (1 + 0.6 * Math.max(0, input.mood.arousal)) * this.tempo
       if (this.dwell <= 0) {
-        let next = this.target
-        while (next === this.target) {
-          const draw = this.random()
-          next = draw < 0.55 ? 1 : draw < 0.85 ? 0.5 : 0
-          next *= this.random() < 0.5 ? -1 : 1
-        }
-        this.target = next
+        // Each shift goes to the other foot, as nearly every one of the relaxed stand's does; from square, to either.
+        const depth = drawDepth(this.random())
+        const side = this.random() < 0.5 ? -1 : 1
+        this.target = (this.target === 0 ? side : -Math.sign(this.target)) * depth
         this.shifts++
         this.dwell = this.drawDwell()
-        this.transferCoefficients = secondOrderCoefficients({ f: 0.55 * (1 + 0.25 * input.mood.arousal) * Math.exp(0.2 * gaussian(this.random)), zeta: 0.7, r: -0.45 }, BODY_TICK)
+        this.transferCoefficients = secondOrderCoefficients({ f: TRANSFER_HZ * (1 + 0.25 * input.mood.arousal) * Math.exp(0.2 * gaussian(this.random)), ...TRANSFER_SHAPE }, BODY_TICK)
       }
     }
     else if (input.posture.support !== this.target) {
@@ -186,17 +278,36 @@ export class BodyPosture {
     const sway = this.traits.legIk && this.lateralGain > 0 ? -lateral / this.lateralGain : 0
     const chain = this.weight.step(s + sway)
     const single = this.traits.spineChain.length === 1
-    this.shoulderSupport = chain[single ? 1 : 3]
+    // How she stands on her legs belongs to standing. A walk or a turn carries the pelvis and the hips on the gait's
+    // channels, so the trunk's answer to her weight, the arms' and the lean go out as the gait's weight comes in, and
+    // come back as it eases out after the gait has gone idle.
+    const standing = 1 - (input.gait?.weight ?? 0)
+    this.shoulderSupport = chain[single ? 1 : 3] * standing
     const gain = this.rotationScale
-    out[3] += 3 * DEG * chain[0] * gain
-    out[5] -= 4.5 * DEG * chain[0] * gain
-    out[8] += TRUNK_COUNTER_ROLL[0] * DEG * chain[1] * gain
-    out[11] += TRUNK_COUNTER_ROLL[1] * DEG * chain[single ? 1 : 2] * gain
-    out[14] += TRUNK_COUNTER_ROLL[2] * DEG * chain[single ? 1 : 3] * gain
-    out[9] -= 2 * DEG * chain[single ? 1 : 2] * gain
+    // The fitted answers are on the left foot, and positive support is the right one. The free hip drops, the lower
+    // trunk follows the hips part of the way, and the links above it bend back, so the shoulders tilt against the hips.
+    const { answer } = STAND_FIT
+    // The gait takes the hips' own channels over by its weight, so only the links above them fade here.
+    const hips = FULL_SUPPORT * DEG * gain
+    const turn = hips * standing
+    const hipsRoll = answer.hipsRoll * hips * chain[0]
+    out[3] -= answer.hipsYaw * hips * chain[0]
+    out[5] -= hipsRoll
+    // The fitted lower trunk is against the world. A spine under the hips inherits their roll, so there the channel
+    // takes what is left of it. A clip leaves the hips `1 - owned.lowerBody` of their roll and the trunk
+    // `1 - owned.upperBody` of this channel, so the roll to cancel is the hips' over the trunk's share, and no more than
+    // the whole roll; a spine of one bone takes `ONE_BONE_TRUNK_SHARE` of the channel.
+    const trunkShare = 1 - input.owned.upperBody
+    const hipsShare = trunkShare > 0 ? Math.min(1, (1 - input.owned.lowerBody) / trunkShare) : 0
+    const inherited = this.traits.spineParent === 'hips' ? hipsRoll * hipsShare / (single ? ONE_BONE_TRUNK_SHARE : 1) : 0
+    out[8] -= (answer.lowerRoll * hips * chain[1] - inherited) * standing
+    out[11] -= answer.midRoll * turn * chain[single ? 1 : 2]
+    out[14] -= answer.upperRoll * turn * chain[single ? 1 : 3]
+    out[9] -= answer.chestYaw * turn * chain[single ? 1 : 2]
     if (this.traits.legIk) {
-      out[0] += -this.lateralGain * s + lateral
-      out[1] -= 0.0065 * Math.abs(s)
+      // The pelvis channel moves the hips bone, so it stops short by what the roll swings the leg joints on.
+      out[0] += -(this.lateralGain * s - this.hipHang * Math.sin(hipsRoll)) + lateral
+      out[1] -= 0.0065 * Math.abs(s) + this.hipHalfWidth * Math.abs(Math.sin(hipsRoll))
       out[2] += forward
       // The heel follows the weight as it reaches the pelvis (the chain's first link); positive support is the right foot.
       advanceSecondOrder(this.heelShare, this.turning ? 0 : 1, TURN_HEEL)
@@ -205,6 +316,9 @@ export class BodyPosture {
       out[rightFootPitch] -= this.followHeel(this.heels.right, heel * unloaded(-chain[0]))
     }
     out[7] -= 0.25 * Math.atan2(forward * this.traits.legLength, this.traits.hips.y - this.traits.feet.left.ankle.y)
+    // The lean takes the stand's amplitude and not the torso's gate: the gate moves at every tick, which is nothing on
+    // half a degree of sway and a step in speed on a lean of this size.
+    out[7] += this.lean.step(BODY_TICK) * input.posture.amplitude * this.amplitude * LEAN_DEGREES * DEG * standing
     out[6] += this.drift[2].step(BODY_TICK) * gate * 0.5 * DEG
     out[8] += this.drift[3].step(BODY_TICK) * gate * 0.5 * DEG
     out[12] += this.drift[4].step(BODY_TICK) * gate * 0.4 * DEG

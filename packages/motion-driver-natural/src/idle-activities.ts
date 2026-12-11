@@ -813,7 +813,9 @@ export class NaturalIdleActivities {
         clip.count = random() < 0.5 ? 2 : 1
         break
       case 'shift-stance':
-        clip.end = at + between(1.2, 1.8)
+        // 4e's 1.2 to 1.8 s and a second: the body's weight transfer, fitted to capture of standing people, takes a
+        // second longer to unload the foot that re-plants (`STAND_FIT` in `@proj-airi/motion-driver-humanoid`).
+        clip.end = at + between(2.2, 2.8)
         break
       case 'contrapposto':
         // S5b: her weight goes over in 1.5 s, is held as a posture, and the hip comes back in 1.5 s (`contrapposto` in
