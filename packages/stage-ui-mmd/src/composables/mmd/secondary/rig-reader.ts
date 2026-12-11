@@ -421,31 +421,44 @@ export function readMMDSecondaryRig(source: MMDSecondaryRigSource): MMDSecondary
     ((1 << bodies[a].collisionGroup) & bodies[b].collisionMask) !== 0 && ((1 << bodies[b].collisionGroup) & bodies[a].collisionMask) !== 0
   const touchable = (body: number) => colliderBody.flatMap((collider, index) => touches(body, collider) ? [index] : [])
 
-  // Samples: each bone's end and middle, and evenly spaced points along each sideways link.
-  const samples: { a: number, b: number, t: number, radius: number, candidates: number[], anchors: number[] }[] = []
+  // Joint groups: the connected sets of simulated bodies under the author's joints, as the layer crossing measure reads them.
+  const groupRoot = bodies.map((_, index) => index)
+  const groupOf = (body: number): number => {
+    while (groupRoot[body] !== body) {
+      groupRoot[body] = groupRoot[groupRoot[body]]
+      body = groupRoot[body]
+    }
+    return body
+  }
+  for (const joint of joints) {
+    const a = joint.rigidbodyIndexA
+    const b = joint.rigidbodyIndexB
+    if (bodies[a] && bodies[b] && simulatedBody(a) && simulatedBody(b))
+      groupRoot[groupOf(a)] = groupOf(b)
+  }
+
+  // Samples: each bone's end and middle, and evenly spaced points along each sideways link. They meet colliders and,
+  // across joint groups, each other.
+  const samples: { a: number, b: number, t: number, radius: number, candidates: number[], anchors: number[], bodies: number[] }[] = []
   order.forEach((bone, segment) => {
     if (segments.restLength[segment] <= 0)
       return
     const body = firstBody.get(bone)!
     const candidates = touchable(body)
-    if (!candidates.length)
-      return
     const radius = bodyRadius(bodies[body])
     const anchor = [anchorOf(bone)]
-    samples.push({ a: segments.to[segment], b: segments.to[segment], t: 0, radius, candidates, anchors: anchor })
-    samples.push({ a: segments.from[segment], b: segments.to[segment], t: 0.5, radius, candidates, anchors: anchor })
+    samples.push({ a: segments.to[segment], b: segments.to[segment], t: 0, radius, candidates, anchors: anchor, bodies: [body] })
+    samples.push({ a: segments.from[segment], b: segments.to[segment], t: 0.5, radius, candidates, anchors: anchor, bodies: [body] })
   })
   for (const { a, b, bodyA, bodyB } of sideLinks) {
     // A link sample meets a collider only when both of the link's bodies may touch it.
     const candidates = touchable(bodyA).filter(collider => touches(bodyB, colliderBody[collider]))
-    if (!candidates.length)
-      continue
     const radius = Math.min(bodyRadius(bodies[bodyA]), bodyRadius(bodies[bodyB]))
     const rest = positions[a].distanceTo(positions[b])
     const between = Math.min(Math.max(Math.ceil(rest / Math.max(2 * radius, MIN_LINK_SAMPLE_SPACING)) - 1, 0), MAX_LINK_SAMPLES)
     const sampleAnchors = [anchors[a], anchors[b]]
     for (let k = 1; k <= between; k++)
-      samples.push({ a, b, t: k / (between + 1), radius, candidates, anchors: sampleAnchors })
+      samples.push({ a, b, t: k / (between + 1), radius, candidates, anchors: sampleAnchors, bodies: [bodyA, bodyB] })
   }
   // A sample that rests inside a collider on the bone its chain hangs from may stay as deep as it rests.
   const allowance = samples.flatMap(sample => sample.candidates.map((collider) => {
@@ -482,6 +495,10 @@ export function readMMDSecondaryRig(source: MMDSecondaryRigSource): MMDSecondary
       candidateCount: Int32Array.from(samples, s => s.candidates.length),
       candidates: Int32Array.from(samples.flatMap(s => s.candidates)),
       allowance: Float64Array.from(allowance),
+      group: Int32Array.from(samples, s => groupOf(s.bodies[0])),
+      collisionGroups: Int32Array.from(samples, s => s.bodies.reduce((bits, body) => bits | 1 << bodies[body].collisionGroup, 0)),
+      collisionMask: Int32Array.from(samples, s => s.bodies.reduce((mask, body) => mask & bodies[body].collisionMask, -1)),
+      rest: Float64Array.from(samples.flatMap(s => positions[s.a].clone().lerp(positions[s.b], s.t).toArray())),
     },
     colliders: {
       count: colliderBody.length,

@@ -89,6 +89,31 @@ describe('readMMDSecondaryRig', () => {
     expect(tables.links.compliance[1]).toBe(Infinity)
   })
 
+  it('samples every bone and link for contact, by joint group, with the collision groups and mask of their bodies', () => {
+    const { rig, root } = withRoot()
+    const left = rig.chain(0, root, [-1, 9, 0], 2)
+    const right = rig.chain(0, root, [1, 9, 0], 2)
+    rig.chain(0, root, [3, 9, 0], 1)
+    rig.rigidBodies[right.bodies[1]] = { ...rig.rigidBodies[right.bodies[1]], collisionGroup: 2, collisionMask: 0b0110 }
+    rig.rigidBodies[left.bodies[1]] = { ...rig.rigidBodies[left.bodies[1]], collisionMask: 0b1100 }
+    rig.joint(left.bodies[1], right.bodies[1])
+    const { rig: tables } = rig.read()
+    const { samples } = tables
+    const at = (s: number) => Array.from(samples.rest.slice(s * 3, s * 3 + 3))
+    const bySample = Array.from({ length: samples.count }, (_, s) => ({ x: at(s)[0], group: samples.group[s], bits: samples.collisionGroups[s], mask: samples.collisionMask[s] }))
+
+    // No body touches a collider, yet every bone has its two samples, and the link three between its ends.
+    expect(samples.count).toBe(5 * 2 + 3)
+    // The joints of the lattice make one group of both chains; the lone chain is a group of its own.
+    const lattice = bySample.filter(sample => sample.x < 2)
+    expect(new Set(lattice.map(sample => sample.group)).size).toBe(1)
+    expect(bySample.filter(sample => sample.x === 3).every(sample => sample.group !== lattice[0].group)).toBe(true)
+    // A link sample carries both bodies' groups and only what both masks allow.
+    const link = bySample.filter(sample => sample.x > -1 && sample.x < 1)
+    expect(link).toHaveLength(3)
+    expect(link.every(sample => sample.bits === 0b0110 && sample.mask === 0b0100)).toBe(true)
+  })
+
   it('reads a locked joint as a limit of zero and a free axis as no limit', () => {
     const { rig, root } = withRoot()
     const locked = rig.chain(0, root, [-1, 9, 0], 1)

@@ -8,8 +8,11 @@ export interface RigSketch {
   particles: { at: Vec3, mass: number, damping?: number }[]
   segments: { from: number, to: number, parent: number, limitDegrees?: number, compliance?: number }[]
   links?: { a: number, b: number, slack?: number, compliance?: number }[]
-  /** Each sample may touch every collider it names, at no allowance. */
-  samples?: { a: number, b: number, t: number, radius: number, colliders: number[] }[]
+  /**
+   * Each sample may touch every collider it names, at no allowance. Samples of different joint groups (default 0) keep
+   * apart; every sample may touch every other.
+   */
+  samples?: { a: number, b: number, t: number, radius: number, colliders: number[], group?: number }[]
   colliders?: { kind: ColliderKind, radius?: number, halfExtents?: Vec3 }[]
 }
 
@@ -57,6 +60,10 @@ export function buildRig(sketch: RigSketch): { rig: SecondaryRig, rest: Float64A
       candidateCount: new Int32Array(samples.map(sample => sample.colliders.length)),
       candidates: new Int32Array(candidates),
       allowance: new Float64Array(candidates.length),
+      group: new Int32Array(samples.map(sample => sample.group ?? 0)),
+      collisionGroups: new Int32Array(samples.length).fill(1),
+      collisionMask: new Int32Array(samples.length).fill(-1),
+      rest: new Float64Array(samples.flatMap(sample => [0, 1, 2].map(axis => rest[sample.a * 3 + axis] + (rest[sample.b * 3 + axis] - rest[sample.a * 3 + axis]) * sample.t))),
     },
     colliders: {
       count: colliders.length,

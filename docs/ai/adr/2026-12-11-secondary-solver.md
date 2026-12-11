@@ -16,7 +16,7 @@ Research found no maintained library that builds a lattice from PMX joints, hono
 1. Hair, cloth and ornaments move on the secondary solver, a renderer-neutral particle solver in `@proj-airi/motion-driver-humanoid/secondary-solver`. It reads the author's physics rig through a reader in the MMD stage package and needs no setup per model. Each simulated bone is a segment between two particles; the author's joints become limits, springs and links; particles are pushed out of the author's bone-following bodies.
 2. Bullet is removed by one cutover pull request once the solver passes the gate of the spec on the seven gate rigs: piercing, layer crossing, rest jitter, arm clearance, bone stretch under 5%, an unchanged performer, and a lower `physics.update` cost. Until then the solver is reachable only from a `qa:motion3d` option and a motion review query option. The cutover pull request appends the last commit that runs Bullet to this record, so a later reader can rerun Bullet in a worktree.
 3. The loop is "small steps" (Macklin and others, 2019) with compliant constraints from XPBD (Macklin, Müller and Chentanez, 2016): a fixed substep of 1/240 s and one pass over every constraint a substep. Substeps happen at fixed simulated times with a carry, every frame input is interpolated by time, and at most 8 substeps run an update. A frame longer than 33 ms therefore slows hair and cloth, and the solver trails the frame by less than one substep.
-4. A substep solves bone length, the joint spring, the joint limit, links, long range attachments, collisions, then bone length again.
+4. A substep solves bone length, the joint spring, the joint limit, links, long range attachments, collisions, contact between simulated bodies, then bone length again.
 5. The solver is deterministic: 64-bit positions, no clock, no random number, and no dependence on object order outside its tables.
 
 ### The soft-limit constant
@@ -47,13 +47,25 @@ Bone stretch reached 35% inside the prototype on Chisa's braids. Two measures ho
 - The last length pass moves each bone's end onto its rest length from its head, root to tip, so no stretch is left for a later bone to share. Moving only the end adds velocity the constraint did not earn, so the head's velocity gives back 0.9 of the end's correction, as in "Fast Simulation of Inextensible Hair and Fur" (Müller, Kim and Chentanez, 2012). On a six-bone chain pulled sideways at 40 units a second, this halved the stretch that the rest of the substep leaves (8% against 20% for a mass-weighted pass), and the tip moved no faster.
 - Long range attachments (Kim, Chentanez and Müller, 2012) hold each moving particle within its shortest path through bones and links from the nearest particle the skeleton places. In a one second stall, they cut the stretch the rest of the substep leaves on a six-bone chain from 184% to 36%.
 
+### Contact between simulated bodies
+
+Added with [issue 228](https://github.com/lschneiderny/airi/issues/228). Without contact, layers settled into each other: in the `walk` gate run, layer crossing was 837 of 1,800 frames on Vivian and 1,800 of 1,800 on Chisa, against Bullet's 14 and 31. On Chisa the inner and outer skirts, drawn about 0.4 units apart with radii summing to about 0.2, collapsed onto each other; on Vivian the sleeves swung into the skirt and the back hair sank into it. Bullet keeps them apart by contact, so the cause was missing contact and not a reading rule.
+
+- Contact acts between two collision samples of different joint groups: the connected sets of simulated bodies under the author's joints, as the layer crossing measure reads them. A pair is in contact only when the samples' bodies may touch by groups and masks; a link sample needs both of its bodies allowed.
+- Each sample is a sphere of its radius. A pair keeps at least `min(rest distance, sum of the two radii)`, the rest distance being the pair's distance in the rest pose, so what the author drew overlapping stays that close and comes no closer. The factor on the radii sum stays 1.
+- The correction is shared by inverse mass, with no friction. Contact is solved after the collisions against colliders and before the last length pass.
+- Candidate pairs are found once per update on a hashed grid of the samples where the last update left them, within 0.25 units beyond the radii sum. Cells are sized for the median sample, and each pair is found by its sample of the larger radius. A margin of 0.5 found three times as many pairs on Chisa and raised the solver's cost by a quarter without changing the crossing count.
+
+The bones' samples sit on the line between their particles. The author's bodies need not: on Vivian's hair some sit up to 0.35 units off the bone, so the measures, which read body centres, can see crossing or piercing where the samples are apart.
+
 ### What the solver does not model
 
 - Twist of simulated bones. A swing carries a bone from one direction to another; the solver adds no twist.
 - Translation of simulated bones. PMX modes 1 and 2 are read alike: a simulated bone swings about its head, and its head stays where its parent puts it. A mode 1 body that Bullet lets drift off its parent stays attached.
 - Rotation limits per axis. A hang joint's limit is one cone, the widest of its three axes.
 - Rotation springs per axis, and rotation inertia. A particle has mass only; a joint's rotation spring becomes one spring at the bone's end from the largest of its three values.
-- Contact between simulated bodies. Hair and cloth do not touch each other. A layer-crossing measure blocks the cutover if it is worse than Bullet's, and contact becomes its own slice only then.
+- Contact inside one joint group, and friction between simulated bodies.
+- A body's offset from its bone's line. Collision and contact samples sit on the line between a bone's particles.
 - Garment mesh vertices, wrinkles finer than the author's lattice, and PMX soft bodies.
 - Friction, restitution and angular damping. Linear damping is applied as Bullet applies it.
 - Collision between a fast collider and a particle it passes within one substep. Candidates are searched along the collider's path, but each substep tests where the collider is at that substep's time.
