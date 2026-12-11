@@ -23,9 +23,6 @@ import { loadStageModel, ReviewStage } from './stage'
 
 const props = defineProps<{ stored: StoredScene }>()
 
-/** A pose that takes longer than this is a replay of physics after a jump, and the page says so. */
-const SETTLING_AFTER_MS = 200
-
 const scene = computed(() => props.stored.scene)
 const shortCommit = (commit: string | null) => commit?.slice(0, 9) ?? 'no commit'
 /** The sides in the order they are shown. The labels do not wait for the recordings. */
@@ -40,8 +37,6 @@ const frames = useTemplateRef('frames')
 const loadingStep = ref<string | undefined>('Reading the recordings')
 const failure = ref<string>()
 const transport = shallowRef<TransportClock>()
-/** True while the sides replay physics after a jump and the picture waits for them. */
-const settling = ref(false)
 /** The body parts whose motion is hidden on every side. A change replaces the list, and the pose loop reads it each turn. */
 const hidden = ref<readonly BodyPart[]>([])
 
@@ -137,20 +132,15 @@ async function play(id: number, clock: TransportClock) {
       // Another scene, a reload, or the end of the view ends this loop.
       if (id !== loadId)
         return
-      // The player's longest step bounds the tick: a pose that comes late, after a hidden tab or a replay of physics,
+      // The player's longest step bounds the tick: a pose that comes late, after a hidden tab or a slow physics step,
       // plays on from where it stopped. It neither skips ahead nor counts as a seek.
       clock.tick(Math.min(unspentSeconds, LONGEST_STEP_SECONDS))
       unspentSeconds = 0
       const askedSeconds = clock.timeSeconds
       const drawnBefore = drawn
-      const slow = setTimeout(() => settling.value = true, SETTLING_AFTER_MS)
       // Every side takes the same hidden parts, read once: a change during this turn waits for the next one.
       const parts = hidden.value
       const poses = await Promise.all(players.map(({ player, offsetSeconds }) => player.pose(clock.timeSeconds + offsetSeconds, parts)))
-        .finally(() => {
-          clearTimeout(slow)
-          settling.value = false
-        })
       if (id !== loadId)
         return
       // Every side takes its pose in one go, between two drawn frames.
@@ -183,8 +173,7 @@ defineExpose({
   /** The clock of the loaded scene, for what sits beside the view and moves the time. */
   transport,
   /**
-   * The motion time of the pose on the canvas. It is behind the clock while a pose is worked out, by up to a second or
-   * two when physics is replayed after a jump or a loop's end.
+   * The motion time of the pose on the canvas. It is behind the clock while a pose is worked out, by a frame or two.
    */
   shownSeconds: () => shownSeconds,
 })
@@ -303,8 +292,7 @@ onBeforeUnmount(() => {
         @update:model-value="(time: number) => transport?.seek(time)"
       />
       <span :class="['min-w-44 text-right text-xs text-neutral-500 font-mono tabular-nums dark:text-neutral-400']">
-        <template v-if="transport && settling">Settling hair and cloth…</template>
-        <template v-else-if="transport">{{ seconds(transport.timeSeconds) }} · frame {{ transport.frame }}</template>
+        <template v-if="transport">{{ seconds(transport.timeSeconds) }} · frame {{ transport.frame }}</template>
         <template v-else-if="loadingStep">{{ loadingStep }}…</template>
       </span>
     </div>

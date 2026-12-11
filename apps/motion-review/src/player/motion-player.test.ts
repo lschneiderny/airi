@@ -52,7 +52,10 @@ function record(): PoseRecording {
 /** The recorded frame a bone's turn about x belongs to. */
 const frameOf = (bone: Bone) => Math.round(2 * Math.atan2(Math.abs(bone.quaternion.x), bone.quaternion.w) / ARM_STEP)
 
-/** A model whose physics notes what it was asked and which recorded frame the arm held at that moment. */
+/**
+ * A model whose physics notes what it was asked and which recorded frame the arm held at that moment. A step turns the
+ * hair, as real physics would move it; a reset leaves it where it is.
+ */
 function model() {
   const mesh = rig()
   const { bones } = mesh.skeleton
@@ -83,7 +86,11 @@ function loaded() {
   return { player, ...body }
 }
 
-const updates = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => ({ update: from + index, deltaSeconds: FRAME }))
+/**
+ * What physics is asked on a jump from the pose of frame `from` to that of frame `to`: a reset before the model moves,
+ * a reset after, and one fixed step, which moves nothing because the reset holds every body for it.
+ */
+const jump = (from: number, to: number) => [{ reset: from }, { reset: to }, { update: to, deltaSeconds: 1 / 65 }]
 
 describe('motion player', () => {
   it('shows the recorded pose of a time: the mesh, the posed bones, and the bones solved after physics', () => {
@@ -95,20 +102,18 @@ describe('motion player', () => {
     expect(frameOf(bones[ARM])).toBe(300)
     expect(frameOf(bones[ADJUST])).toBe(300)
     expect(bones[ADJUST].quaternion.x).toBeLessThan(0)
-    // The hair is physics's: the recording does not move it.
-    expect(bones[HAIR].quaternion.x).toBeCloseTo(Math.sin(HAIR_TURN / 2))
   })
 
-  it('resets physics on the first pose and replays the two seconds before it', () => {
+  it('moves the physics bodies onto the first pose with one step, and replays nothing', () => {
     const { player, asked } = loaded()
 
     player.pose(5)
 
-    expect(asked()).toEqual([{ reset: 180 }, ...updates(180, 300)])
+    expect(asked()).toEqual(jump(0, 300))
   })
 
   it('plays on from one time to the next with one physics step of the time between them', () => {
-    const { player, asked } = loaded()
+    const { player, asked, bones } = loaded()
     player.pose(5)
     asked()
 
@@ -118,6 +123,8 @@ describe('motion player', () => {
     const steps = asked()
     expect(steps.map(step => 'update' in step && step.update)).toEqual([301, 301])
     expect(steps.map(step => 'update' in step && step.deltaSeconds)).toEqual([expect.closeTo(FRAME), expect.closeTo(0.25 * FRAME)])
+    // The hair is physics's: the recording does not move it.
+    expect(bones[HAIR].quaternion.x).toBeCloseTo(Math.sin(HAIR_TURN / 2))
   })
 
   it('leaves physics alone while the time stands still', () => {
@@ -130,49 +137,45 @@ describe('motion player', () => {
     expect(asked()).toEqual([])
   })
 
-  it('resets and replays on a jump back, as a loop wrap is', () => {
-    const { player, asked, bones } = loaded()
-    player.pose(8)
-    asked()
-
-    player.pose(4)
-
-    expect(asked()).toEqual([{ reset: 120 }, ...updates(120, 240)])
-    expect(frameOf(bones[ARM])).toBe(240)
-  })
-
-  it('puts the bones physics owns back at rest before the reset of a jump', () => {
-    const { player, playerModel, bones } = loaded()
-    player.pose(5)
-    expect(bones[HAIR].quaternion.x).not.toBe(0)
-    let hairTurnAtReset: number | undefined
-    playerModel.physics!.reset = () => hairTurnAtReset = bones[HAIR].quaternion.x
-
-    player.pose(2)
-
-    expect(hairTurnAtReset).toBe(0)
-  })
-
-  it('resets and replays on a jump forward', () => {
-    const { player, asked } = loaded()
+  it('shows the pose of a seek at once: the bodies move onto it, and physics simulates nothing before it', () => {
+    const { player, asked, bones, mesh } = loaded()
     player.pose(3)
     asked()
 
     player.pose(3.5)
 
-    expect(asked()).toEqual([{ reset: 90 }, ...updates(90, 210)])
+    expect(asked()).toEqual(jump(180, 210))
+    expect(frameOf(bones[ARM])).toBe(210)
+    expect(frameOf(bones[ADJUST])).toBe(210)
+    expect(mesh.position.x).toBe(210)
   })
 
-  it('holds the first frame for the part of the replay the recording does not have', () => {
-    const { player, asked } = loaded()
+  it('plays through a loop wrap without a replay: the pose of the loop start, then one step for each frame', () => {
+    const { player, asked, bones } = loaded()
+    player.pose(8 - FRAME)
+    player.pose(8)
+    asked()
 
-    player.pose(0.5)
+    player.pose(4)
+    player.pose(4 + FRAME)
 
-    const steps = asked()
-    expect(steps).toHaveLength(1 + 121)
-    expect(steps[0]).toEqual({ reset: 0 })
-    expect(steps.slice(1, 92)).toEqual(Array.from({ length: 91 }, () => ({ update: 0, deltaSeconds: FRAME })))
-    expect(steps.slice(92)).toEqual(updates(1, 30))
+    expect(asked()).toEqual([...jump(480, 240), { update: 241, deltaSeconds: expect.closeTo(FRAME) }])
+    expect(frameOf(bones[ARM])).toBe(241)
+  })
+
+  it('keeps hair and cloth as they hang through a jump, and does not put them back at rest', () => {
+    const { player, playerModel, bones } = loaded()
+    player.pose(5)
+    player.pose(5 + FRAME)
+    const hung = bones[HAIR].quaternion.clone()
+    expect(hung.x).not.toBe(0)
+    const hairAtResets: number[] = []
+    playerModel.physics!.reset = () => hairAtResets.push(bones[HAIR].quaternion.x)
+
+    player.pose(2)
+
+    expect(hairAtResets).toEqual([hung.x, hung.x])
+    expect(bones[HAIR].quaternion.equals(hung)).toBe(true)
   })
 
   it('simulates at most two physics steps for one late frame', () => {
@@ -201,7 +204,7 @@ describe('motion player', () => {
     player.load(playerModel, record())
     player.pose(5)
 
-    expect(asked()).toEqual([{ reset: 180 }, ...updates(180, 300)])
+    expect(asked()).toEqual(jump(300, 300))
   })
 
   it('plays a model without physics', () => {
