@@ -267,6 +267,13 @@ The system that decides and plays expressions in response to affect: the express
 **Not to be confused with:** the performance state (the stage's current mode) and the whole-body performer for MMD.
 **Avoid:** "emotion system", "expression engine".
 
+### Finding
+
+A [mark](#mark) joined with what an agent needs to act on it: the generators that can move the marked body part, the open issue for the same scenario, rig and body part, and what the recording's trace reads within a second of the mark, beside the same reading of the [reference recording](#reference-recording). The list of generators names candidates and does not say which one moved the part. A scene's findings are the marks of its latest session, in the session's order; a mark that was taken back is no finding. A finding is printed and never stored. Each one joins the open issue whose body carries its key or opens a new issue, so a [worst-first](#worst-first) list is a set of issues.
+
+**Code:** `packages/lab-tools/src/t2-3d/review/findings.ts` `sceneFindings`, `issueKey`; `packages/lab-tools/src/t2-3d/review/part-reading.ts` `readPart`; `packages/lab-tools/src/t2-3d/review/body-part-generators.ts` `GENERATORS`; `packages/lab-tools/src/t2-3d/cli/review-findings.ts` `reviewFindingsMotion3d`.
+**Not to be confused with:** a code review finding; and a failing [motion score](#motion-score), which this glossary also calls a finding in the plain sense.
+
 ### Garment
 
 One piece of simulated geometry of the [body model](#body-model) that hangs from the hips or the spine: a skirt, a coat, a cape, a bow. Simulated chains that hang from the same bone are one garment when a triangle of the mesh ties them, or when that bone is not the hips or a spine bone. The model keeps its bones, the canonical bone it hangs from, and its rest shape. The arm guard does not treat a garment as an obstacle; the resting arm keeps clear of it within bounds, and the simulator moves it. A free-swinging garment that still holds the resting arm within those bounds is pinched.

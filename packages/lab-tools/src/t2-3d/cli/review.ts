@@ -24,6 +24,7 @@ import { chooseClipCodec, findOnPath, isExecutableFile } from '../frames/clip'
 import { VMD_FPS } from '../frames/vmd'
 import { findPairs, JUDGMENTS_FILE, outcomeOf, PAIR_FILE, REVIEW_DIRECTORY, REVIEW_TAG_IDS, REVIEW_TAGS, REVIEW_VERDICTS, ReviewJudgmentSchema, ReviewPairSchema } from '../review/pair'
 import { readRealismModel, readRunRealism } from './realism'
+import { REVIEW_FINDINGS_USAGE, reviewFindingsMotion3d } from './review-findings'
 import { REVIEW_SCENE_USAGE, reviewSceneMotion3d } from './review-scene'
 import { VmdUsageError, writeRunVmd } from './vmd'
 
@@ -31,6 +32,7 @@ const USAGE = [
   'Usage: lab:motion3d review render --base <run> --tip <run> --model <pmx> --subject <what changed> [--window <from>:<to>] [--out <directory>]',
   '       lab:motion3d review serve [<pair, motion-review or QA store directory>...] [--judge <label>] [--port <n>]',
   `       ${REVIEW_SCENE_USAGE}`,
+  `       ${REVIEW_FINDINGS_USAGE}`,
 ].join('\n')
 
 /** Motion seconds a pair shows when `--window` is not given, from the later of the two runs' scored starts. */
@@ -256,12 +258,15 @@ async function serve(args: readonly string[], context: Motion3dCliContext): Prom
 
 /**
  * `lab:motion3d review`: `render` and `serve` are the blind side-by-side review of a motion change, rendered with the
- * model's materials and physics; `scene` makes a scene for the motion review site.
+ * model's materials and physics; `scene` makes a scene for the motion review site, and `findings` prints a scene's
+ * marks as findings.
  */
 export async function reviewMotion3d(args: readonly string[], context: Motion3dCliContext): Promise<number> {
   const [command, ...rest] = args
   if (command === 'scene')
     return reviewSceneMotion3d(rest, context)
+  if (command === 'findings')
+    return reviewFindingsMotion3d(rest, context)
   try {
     if (command === 'render')
       return await render(rest, context)

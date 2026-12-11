@@ -15,6 +15,7 @@ Every root `lab:*` script runs its entry directly with `node --import tsx`, from
 | `pnpm lab:motion3d realism <run dir>...` | Read runs against human motion of their class, in features any rig shares. See [Realism against human motion](#realism-against-human-motion). |
 | `pnpm lab:motion3d review <render\|serve> ...` | Render a base run and a tip run as a blind pair with the model's real look, then judge pairs on a local page. See [Motion review](#motion-review). |
 | `pnpm lab:motion3d review scene <run dir> [--reference <run dir>]` | Make a scene for the motion review site from a run's pose recording and an optional reference recording. See [Scenes](#scenes). |
+| `pnpm lab:motion3d review findings <scene id>` | Print a scene's marks as findings: each with the generators that can move its body part, its open issue, and what the trace reads around it. See [Findings](#findings). |
 | `pnpm lab:motion3d fingers <run dir>...` | Read how a run's fingers move beside the ZeroEGGS glove capture. See [Fingers against human hands](#fingers-against-human-hands). |
 | `pnpm lab:motion3d gesture-model <export\|generate> ...` | Build the dataset for a learned co-speech gesture generator, and read a trained one against human talk. See [Gesture model](#gesture-model). |
 | `pnpm lab:motion3d captured build --reference <100STYLE directory> --out <library.json> [--zeroeggs <ZeroEGGS retarget bvh directory>]` | Solve capture takes into a captured motion library in the body performer's channels: stands and walk strides from 100STYLE, or with `--zeroeggs` relaxed stands. See [Captured motion library](#captured-motion-library). |
@@ -619,6 +620,37 @@ A [mark](../../docs/ai/context/glossary.md#mark) is a motion time, a body part, 
 A [rating](../../docs/ai/context/glossary.md#rating) is "not there", "close" or "acceptable", with the commit of the recording it was given on; the store refuses a rating that names another commit. A rating stays with the scene it was given on. `standingRating(scenes, scene)` reads the rating that counts for a scene: the latest one given on any scene of the same scenario and rig, so a rating carries forward to a later recording and nothing is copied.
 
 The schemas (`SceneSchema`, `MarkSchema`, `RatingSchema`, `RetractionSchema`) are in `store.ts`, which imports no Node module, so a browser page can import it. The package exports both files as `@proj-airi/lab-tools/t2-3d/review/store` and `@proj-airi/lab-tools/t2-3d/review/folder-store`.
+
+#### Findings
+
+```bash
+pnpm lab:motion3d review findings <scene id> [--store <motion-review or QA store directory>] [--run <run directory>] [--reference <run directory>]
+```
+
+A [finding](../../docs/ai/context/glossary.md#finding) is a mark with what an agent needs to act on it. `findings` prints one for each mark of the scene's latest session, in the session's order, which is the scene's [worst-first](../../docs/ai/context/glossary.md#worst-first) list. The latest session is the one that started last. A mark that was taken back is no finding; the command says how many it left out and which earlier sessions the list replaces. When every mark of the latest session was taken back, the scene's list is empty and the command says so. It reads the store through `ReviewStore`, by default `AIRI_QA_STORE` or else `.temp/qa/motion-review`. Without a scene id, or with one the store does not hold, it lists the store's scenes and exits 2. It writes no file and files no issue.
+
+Each finding has:
+
+- The mark: its place in the list, the body part, the motion time, the word and the note.
+- The open issue for the same scenario, rig and body part, or that none is open. An issue belongs to a finding when its body carries the finding's key, `motion-review:<scenario>:<first 12 characters of the model's hash>:<body part>`, which the command prints. It reads the open issues of the fork with `gh issue list -R lschneiderny/airi`. When `gh` fails it says so and prints the findings without issues. After the findings it lists the open issues of the same scenario and rig whose body part the session does not mark.
+- The body performer's channels that pose the part, and every generator that can move it, each with its file and symbol, in two groups: the generators that pose or place the part, and the ones that only move what it hangs from, such as the breath, which pitches the trunk under the head. The list says what a generator can do. It does not say which one moved the part at the mark; the events below narrow that down.
+- The trace's state at the mark (gait mode, gait weight, speaking), what began before the window and still holds (the gait mode, the goal, an idle act, a held emotion), and every event within a second of the mark: heel strikes and lift-offs, gaze shifts, blinks, cues, gestures.
+- A reading of the part within a second of the mark, from the recording's trace and beside it from the reference recording's trace at the same motion time.
+- The [realism](#realism-against-human-motion) features that read the part, over the 4 s windows that hold the mark, beside the human P5 to P95 of the scene's class. Marks on the hips, the legs and the feet have none: no realism feature reads them.
+
+Before the findings the command quotes the readings of the whole recording that exist for its class and judges nothing again: for a walk the requirement lines of `walk-form`, its head readings beside the capture walks, and `walk-pitch` beside its fit, and for every class with a human model the two `realism` distances.
+
+A reading has one row for each quantity and four columns: the value at the mark, the range over the window, the range of the fast part, and the peak speed per second. The fast part is what a 0.5 s moving average leaves out, which is all of a motion at 2 Hz and a third of one at 1 Hz. The rows are:
+
+- Each bone of the part on three axes of rotation against the bone it hangs from, in degrees: yaw to her left, pitch forward, roll to her right. A turn through 180 degrees reads as the turn it is. The head, the upper trunk, the hips and the feet are also read in the world, against the way she faces over the window.
+- An arm as the performer's flexion, abduction, twist and elbow. A finger as the sum of how far its joints are turned from the rig's rest hand.
+- Each joint of the part and the pelvis on three axes of position in the world, in leg lengths, from its mean place over the window: along her side, up and forward. Nothing is taken out, so a planted foot that slides reads its slide, and while she walks the range along her path is mostly her travel. The fast part holds no steady travel.
+
+Limits. A reading says how the part moved in one window; it does not say that this motion is the fault the owner saw, and it is no verdict. The reference recording is read at the same motion time and need not be in step with the recording, so its ranges and speeds compare and its values at the mark may not. The eyes are not read. A rig's bones that the trace lacks, such as physics-owned ones, have no row.
+
+A scene names the run directory its recording was copied from, on the machine that made it. When that directory is not there, or its trace is of another scenario, rig, commit or seed because the directory was run again, the command says so and prints each finding with its mark, its candidates and its issue, without a reading. `--run` and `--reference` name a run directory to read in its place; the same check applies.
+
+The body parts' channels and the list of generators are `GENERATORS` in `src/t2-3d/review/body-part-generators.ts`. Its test fails when the body performer gains a module that the list does not name, when the performer builds a class of a generator module or `createPerformanceLayers` registers a layer that the list does not cite, when a channel poses no body part, and when a file or a symbol the list cites is gone. It cannot see an existing generator that starts to write another block of channels, or a new writer outside the performer: change the list with the generator. The join is the pure function `sceneFindings` in `src/t2-3d/review/findings.ts`, and the reading is `readPart` in `src/t2-3d/review/part-reading.ts`. The [motion-qa skill](../../.agents/skills/motion-qa/SKILL.md) says how a finding joins or opens an issue.
 
 ### Fingers against human hands
 
