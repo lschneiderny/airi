@@ -22,7 +22,7 @@ const usage = 'Usage: qa:motion3d clearance (--models <dir> | --list <file>) --o
 const MAX_PARALLEL = 3
 const QA_TOOLS = resolve(import.meta.dirname, '..', '..', '..')
 
-class Refusal extends Error {
+export class Refusal extends Error {
   override readonly name = 'Refusal'
 }
 
@@ -99,7 +99,7 @@ async function parseOptions(args: readonly string[], cwd: string): Promise<Optio
 }
 
 /** Runs `qa:motion3d run` in its own Node process, as the root script does, with its output in `log`. */
-function runChild(args: readonly string[], log: string, signal: AbortSignal): Promise<number> {
+export function runChild(args: readonly string[], log: string, signal: AbortSignal): Promise<number> {
   return new Promise((done, fail) => {
     const out = createWriteStream(log)
     const child = spawn(process.execPath, ['--import', 'tsx', join(QA_TOOLS, 'bin', 'motion3d.ts'), 'run', ...args], { cwd: QA_TOOLS, env: { ...process.env, INIT_CWD: QA_TOOLS }, stdio: ['ignore', 'pipe', 'pipe'], signal, killSignal: 'SIGTERM' })
