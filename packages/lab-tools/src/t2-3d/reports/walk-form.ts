@@ -1,6 +1,6 @@
 import type { MotionTraceBone } from '@proj-airi/motion-driver-humanoid/motion-trace'
 
-import type { Vec3 } from '../metrics'
+import type { WalkArmSeries, WalkArmsReading } from '../walk-arms/fit'
 import type { WalkTravelPart, WalkTravelReading } from '../walk-travel/fit'
 import type { CaseReport, CaseRequirement } from './case-report'
 import type { LoadedRun, ReportConstant } from './report'
@@ -11,6 +11,7 @@ import { DEG, heading, HZ, median, norm, rotate, sub, unwrap } from '@proj-airi/
 
 import { GAIT_STEPS, gaitSteps, jointPositions } from '../metrics/gait'
 import { runs } from '../metrics/segments'
+import { ARM_SIDES, armStatistic, bothArms, FOREARM_LAG_FRAMES, forearmLags, medianForearmLag, pearson, readWalkArmsFit, WALK_ARM_JUDGED, WALK_ARM_MEASURES, WALK_ARM_SERIES, walkArms } from '../walk-arms/fit'
 import { readWalkTravelFit, speedShare, WALK_TRAVEL_JUDGED, WALK_TRAVEL_LABELS, WALK_TRAVEL_PARTS, walkTravel } from '../walk-travel/fit'
 import { caseReport, formatCaseReport, judged, notExercised } from './case-report'
 import { fixed, ReportUsageError, requireSummary } from './report'
@@ -24,8 +25,6 @@ const C = {
   toePitchDeg: -7.79,
   contactFrames: 8,
   minReach: 0.25,
-  lagFrames: 15,
-  minLagMs: 33,
   minR: 0.5,
   minWindows: 3,
   turnBefore: 1,
@@ -55,6 +54,15 @@ const travelBand = (part: typeof WALK_TRAVEL_JUDGED[number]) => `${TRAVEL.bands[
 const judgedTravel = (part: WalkTravelPart): part is typeof WALK_TRAVEL_JUDGED[number] => part === 'trunkTop' || part === 'head'
 const lagText = (lag: number) => `${lag < 0 ? '-' : '+'}${Math.abs(lag).toFixed(3)}`
 
+const ARMS = readWalkArmsFit()
+const ARMS_SOURCE = `${ARMS.styles.length} capture walks, ${ARMS.source.datasets.map(dataset => `${dataset.id} (${dataset.licence})`).join(', ')}, each read over every walking span with its turns left in and taken as the mean of its two arms; fixtures/motion3d/walk-arms-v1.json`
+const ARMS_MEASURE = 'the range of the mean stride'
+const armValue = (series: WalkArmSeries, value: number | null) => `${fixed(value, WALK_ARM_MEASURES[series].digits)} ${WALK_ARM_MEASURES[series].unit}`
+/** The middle half of the capture walks, which the arms are judged against, and their P5 to P95, printed beside it. */
+const armBand = (series: WalkArmSeries, from: 'p25' | 'p5' = 'p25') => `${ARMS.bands[series].range[from].toFixed(WALK_ARM_MEASURES[series].digits)} to ${ARMS.bands[series].range[from === 'p25' ? 'p75' : 'p95'].toFixed(WALK_ARM_MEASURES[series].digits)}`
+const armSide = (series: WalkArmSeries, value: number | null) => value === null ? 'not read' : value < ARMS.bands[series].range.p25 ? 'below' : value > ARMS.bands[series].range.p75 ? 'above' : 'inside'
+const forearmLagBand = `${ARMS.bands.forearmLagMs.p5.toFixed(1)} to ${ARMS.bands.forearmLagMs.p95.toFixed(1)}`
+
 const WALK_FORM_CONSTANTS: readonly ReportConstant[] = [
   { name: 'walking', value: GAIT_STEPS.walkingGroundSpeed, unit: 'L/s root speed', source: 'gate gait steps, gaitSteps in metrics/gait.ts' },
   { name: 'strides', value: C.minStrides, unit: 'per foot (max over feet)', source: 'gate gait stride minimum, metrics/gait.ts' },
@@ -65,8 +73,8 @@ const WALK_FORM_CONSTANTS: readonly ReportConstant[] = [
   { name: 'short step', value: C.minReach, unit: 'of the foot\'s median reach for the event, under which a step is not judged', source: 'gait review 3 ruling 5: a closing step is set down near flat beside the other foot; in the labelled base runs closing and planted steps reach 0.00 to 0.09 and full steps 0.57 or more' },
   { name: 'skate', value: stageGateThresholds.walkSkateMax, unit: 'model units, exclusive', source: 'stage-walk-skate, stage/gates.ts' },
   { name: 'feet error', value: stageGateThresholds.walkFeetErrorMax, unit: 'model units, exclusive', source: 'stage-walk-skate, stage/gates.ts' },
-  { name: 'forearm lag', value: C.minLagMs, unit: 'ms, median over windows, at least', source: 'plan R2c: two 60 Hz frames' },
-  { name: 'lag search', value: C.lagFrames, unit: '+- frames', source: 'the gate\'s gait.armSwingLagMs range until gate version 8, metrics/gait.ts' },
+  { name: 'forearm lag', value: forearmLagBand, unit: 'ms, the mean of the two sides\' medians over windows', source: `P5 to P95 of ${ARMS_SOURCE}. Until version 9 the bar was at least 33 ms on each side (plan R2c: two 60 Hz frames), which 11 of the 14 capture walks fail` },
+  { name: 'lag search', value: FOREARM_LAG_FRAMES, unit: '+- frames', source: 'the gate\'s gait.armSwingLagMs range until gate version 8, metrics/gait.ts' },
   { name: 'lag correlation', value: C.minR, unit: 'median signed r, at least', source: 'plan R2c' },
   { name: 'windows', value: C.minWindows, unit: 'walk windows, at least', source: 'gate character window minimum, metrics/result.ts' },
   { name: 'turn window', value: `-${C.turnBefore}..+${C.turnAfter}`, unit: 's around each turning span', source: 'plan R2d' },
@@ -83,26 +91,10 @@ const WALK_FORM_CONSTANTS: readonly ReportConstant[] = [
   { name: 'steady stretch', value: WALK_HEAD_MIN_STRIDES, unit: 'strides of one foot, at least, in a span of walking frames that do not turn; read without its first and last stride', source: 'spec issue 174, the walk\'s head' },
   ...WALK_HEAD_JUDGED.map(key => ({ name: WALK_HEAD_MEASURES[key].label, value: headBand(key), unit: `${WALK_HEAD_MEASURES[key].unit}, ${WALK_HEAD_MEASURES[key].measure}`, source: `P5 to P95 of ${HEAD_SOURCE}` })),
   ...WALK_TRAVEL_JUDGED.map(part => ({ name: `${WALK_TRAVEL_LABELS[part]} travel`, value: travelBand(part), unit: `L, ${TRAVEL_MEASURE}`, source: `P5 to P95 of ${TRAVEL_SOURCE}` })),
+  ...WALK_ARM_JUDGED.map(series => ({ name: WALK_ARM_MEASURES[series].label, value: armBand(series), unit: `${WALK_ARM_MEASURES[series].unit}, ${ARMS_MEASURE} of ${WALK_ARM_MEASURES[series].measure}`, source: `P25 to P75 of ${ARMS_SOURCE}. The middle half and not P5 to P95: a walk whose arms motion review judged to move too much (issue 202) read inside P5 to P95 on four of these five` })),
 ]
 
 const SIDES = ['left', 'right'] as const
-
-function pearson(a: readonly number[], b: readonly number[]): number | null {
-  const n = a.length
-  if (n < 2)
-    return null
-  const ma = a.reduce((s, v) => s + v, 0) / n
-  const mb = b.reduce((s, v) => s + v, 0) / n
-  let ab = 0
-  let aa = 0
-  let bb = 0
-  for (let i = 0; i < n; i++) {
-    ab += (a[i] - ma) * (b[i] - mb)
-    aa += (a[i] - ma) ** 2
-    bb += (b[i] - mb) ** 2
-  }
-  return aa > 0 && bb > 0 ? ab / Math.sqrt(aa * bb) : null
-}
 
 /** Yaw of a world orientation's forward axis about +Y, radians, as `metrics/gait.ts` measures twist. */
 function forwardYaw(q: readonly [number, number, number, number]): number {
@@ -144,6 +136,8 @@ export interface WalkFormDetail {
   readonly head: WalkHeadReading
   /** How far the hips, the trunk and the head travel forward and back with each step, about the body's average progress, over the steady stretches. */
   readonly travel: WalkTravelReading
+  /** How each arm swings over the steady stretches. */
+  readonly arms: WalkArmsReading
 }
 
 /**
@@ -253,38 +247,13 @@ export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
   const feetError = maxOf('feetMaxError')
   const walkedRows = moving.some(row => row[column('mode')] === 'walking')
 
-  // (c) World sagittal swing angles of the upper-arm and forearm segments in the heading frame.
-  const sagittal = (from: readonly Vec3[], to: readonly Vec3[]) => from.map((v, i) => {
-    const h = heading(sub(to[i], v), p.yaw[Math.min(i, p.yaw.length - 1)])
-    return Math.atan2(h[2], -h[1])
-  })
-  const lags = Object.fromEntries(SIDES.map((side) => {
-    const upper = sagittal(need(`${side}UpperArm`).series, need(`${side}LowerArm`).series)
-    const fore = sagittal(need(`${side}LowerArm`).series, need(`${side}Hand`).series)
-    return [side, p.windows.flatMap((w) => {
-      let best: { lag: number, r: number } | null = null
-      for (let k = -C.lagFrames; k <= C.lagFrames; k++) {
-        const a: number[] = []
-        const b: number[] = []
-        for (let t = w.start; t < w.end; t++) {
-          if (t + k >= w.start && t + k < w.end) {
-            a.push(upper[t])
-            b.push(fore[t + k])
-          }
-        }
-        const r = pearson(a, b)
-        if (r !== null && (best === null || r > best.r))
-          best = { lag: k, r }
-      }
-      return best ? [{ start: p.times[w.start], lagMs: best.lag * 1000 / HZ, r: best.r }] : []
-    })]
-  })) as Record<'left' | 'right', { start: number, lagMs: number, r: number }[]>
-  const sideLine = (side: 'left' | 'right') => {
-    const list = lags[side]
-    return list.length ? { lag: median(list.map(l => l.lagMs)), r: median(list.map(l => l.r)) } : null
-  }
-  const sideResults = SIDES.map(side => ({ side, value: sideLine(side) }))
-  const lagRule = `per side, median over walk windows of the forearm swing lag behind the upper arm >= ${C.minLagMs} ms at the lag of maximum signed r, median r >= ${C.minR}`
+  // (c) The forearm's swing behind the upper arm's, each segment's angle in the world along the facing.
+  for (const side of SIDES)
+    (['UpperArm', 'LowerArm', 'Hand'] as const).forEach(bone => need(`${side}${bone}`))
+  const lags = forearmLags(p, positions) ?? { left: [], right: [] }
+  const sideResults = SIDES.map(side => ({ side, value: medianForearmLag(lags[side]) }))
+  const meanLag = sideResults.every(({ value }) => value !== null) ? sideResults.reduce((sum, { value }) => sum + (value?.lagMs ?? 0), 0) / sideResults.length : null
+  const lagRule = `the mean of the two sides' forearm swing lag behind the upper arm, each the median over walk windows at the lag of maximum signed r, inside the P5 to P95 of ${ARMS.styles.length} capture walks, ${forearmLagBand} ms; per side, median r >= ${C.minR}`
 
   // (d) Turns from the travel heading (not the product's mode channel); the head lead is printed for each.
   const travel = p.yaw
@@ -359,6 +328,11 @@ export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
   const travelSide = (size: number, part: typeof WALK_TRAVEL_JUDGED[number]) => size < TRAVEL.bands[part].p5 ? 'below' : size > TRAVEL.bands[part].p95 ? 'above' : 'inside'
   const travelParts = stepTravel.parts
 
+  // (i) The arms' swing, against the middle half of walking people.
+  const arms = walkArms(input, p, positions, gait, turningFrames)
+  const armSides = arms.sides
+  const swingRule = `over steady stretches, the mean of the two arms, each ${ARMS_MEASURE} and inside the middle half (P25 to P75) of ${ARMS.styles.length} capture walks: ${WALK_ARM_JUDGED.map(series => `${WALK_ARM_MEASURES[series].label} ${armBand(series)} ${WALK_ARM_MEASURES[series].unit}`).join('; ')}`
+
   const requirements: CaseRequirement[] = [
     scenario('scenario-walking-span', `one continuous walking span of at least ${C.walkingSpan} s (W1)`, `longest ${longestWalk.toFixed(2)} s`, longestWalk >= C.walkingSpan),
     scenario('scenario-strides', `at least ${C.minStrides} strides on each foot inside walking spans (W2)`, `${strideCounts.join(' and ')} strides`, fewestStrides >= C.minStrides),
@@ -372,7 +346,7 @@ export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
       : judged('skate', `max ${skateField} and max feetMaxError < ${stageGateThresholds.walkSkateMax} over walking, starting and stopping rows`, `max ${skateField} ${skate.toExponential(3)}, max feetMaxError ${feetError.toExponential(3)} over ${moving.length} rows`, skate < stageGateThresholds.walkSkateMax && feetError < stageGateThresholds.walkFeetErrorMax),
     p.windows.length < C.minWindows
       ? notExercised('wrist-lags', lagRule, `${p.windows.length} walk windows, fewer than ${C.minWindows}`)
-      : judged('wrist-lags', lagRule, sideResults.map(({ side, value }) => `${side} ${value ? `${value.lag.toFixed(1)} ms, r ${value.r.toFixed(3)}` : 'no window'}`).join('; '), sideResults.every(({ value }) => value !== null && value.lag >= C.minLagMs && value.r >= C.minR)),
+      : judged('wrist-lags', lagRule, `mean ${fixed(meanLag, 1)} ms; ${sideResults.map(({ side, value }) => `${side} ${value ? `${value.lagMs.toFixed(1)} ms, r ${value.r.toFixed(3)}` : 'no window'}`).join('; ')}`, meanLag !== null && meanLag >= ARMS.bands.forearmLagMs.p5 && meanLag <= ARMS.bands.forearmLagMs.p95 && sideResults.every(({ value }) => value !== null && value.r >= C.minR)),
     strides < C.minStrides
       ? notExercised('arm-opposition', armRule, `${strides} strides on the busier foot, fewer than ${C.minStrides}`)
       : judged('arm-opposition', armRule, SIDES.map(side => `${side} r ${armOpposition[side] === null ? '-' : fixed(armOpposition[side] ?? 0, 3)}`).join('; '), SIDES.every(side => armOpposition[side] !== null && (armOpposition[side] ?? 1) <= C.armOpposition)),
@@ -388,6 +362,9 @@ export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
     travelParts === null
       ? notExercised('travel-at-step-rate', travelRule, `no steady stretch of ${WALK_HEAD_MIN_STRIDES} strides, or no spine, neck or head joint in the trace`)
       : judged('travel-at-step-rate', travelRule, `${WALK_TRAVEL_JUDGED.map(part => `${WALK_TRAVEL_LABELS[part]} ${travelParts[part].legLengths.toFixed(4)} L (${travelSide(travelParts[part].legLengths, part)})`).join('; ')}; hips ${travelParts.hips.legLengths.toFixed(4)} L; ${stepTravel.strides} strides at ${fixed(stepTravel.stepRate, 2)} steps/s`, WALK_TRAVEL_JUDGED.every(part => travelSide(travelParts[part].legLengths, part) === 'inside')),
+    armSides === null
+      ? notExercised('arm-swing', swingRule, `no steady stretch of ${WALK_HEAD_MIN_STRIDES} strides, or no shoulder, arm or trunk bone in the trace`)
+      : judged('arm-swing', swingRule, `${WALK_ARM_JUDGED.map(series => `${WALK_ARM_MEASURES[series].label} ${armValue(series, bothArms(armSides, series, 'range'))} (${armSide(series, bothArms(armSides, series, 'range'))})`).join('; ')}; ${arms.strides} strides at ${fixed(arms.stepRate, 2)} steps/s`, WALK_ARM_JUDGED.every(series => armSide(series, bothArms(armSides, series, 'range')) === 'inside')),
   ]
   return caseReport('walk-form', WALK_FORM_VERSION, [run.dir], WALK_FORM_CONSTANTS, requirements, {
     strides,
@@ -405,12 +382,31 @@ export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
     kneeAtStrike,
     head,
     travel: stepTravel,
+    arms,
   })
 }
 
 /** Each of the head's readings with each step beside the spread of the capture walks, one line a reading. */
 export function walkHeadLines(head: WalkHeadReading): string[] {
   return WALK_HEAD_KEYS.map(key => `  ${WALK_HEAD_MEASURES[key].label}: ${headValue(key, head[key])}, capture walks ${headBand(key)}${WALK_HEAD_JUDGED.includes(key) ? '' : ' (printed, not judged)'}; ${WALK_HEAD_MEASURES[key].measure}`)
+}
+
+/** Each of the arms' readings beside the spread of the capture walks, one line a reading. */
+export function walkArmLines(arms: WalkArmsReading): string[] {
+  const { sides } = arms
+  if (!sides)
+    return ['  not read']
+  const judgedSeries: readonly WalkArmSeries[] = WALK_ARM_JUDGED
+  const change = (series: WalkArmSeries) => `${fixed(bothArms(sides, series, 'change'), 3)} (left ${fixed(sides.left.series[series].change, 3)}, right ${fixed(sides.right.series[series].change, 3)})`
+  return [
+    ...WALK_ARM_SERIES.map((series) => {
+      const { label, digits, measure } = WALK_ARM_MEASURES[series]
+      return `  ${label}: ${armValue(series, bothArms(sides, series, 'range'))} (left ${fixed(armStatistic(sides.left, series, 'range'), digits)}, right ${fixed(armStatistic(sides.right, series, 'range'), digits)}), capture walks' middle half ${armBand(series)}, P5 to P95 ${armBand(series, 'p5')}${judgedSeries.includes(series) ? '' : ' (printed, not judged)'}; ${measure}`
+    }),
+    `  upper arm swing's change from stride to stride, as a share of its size: ${change('flex')}; capture walks ${ARMS.bands.flex.change.p5.toFixed(3)} to ${ARMS.bands.flex.change.p95.toFixed(3)} with their turns left in, which a steady stretch does not hold (printed, not judged)`,
+    `  elbow bend's share of its range above its mean: ${fixed(bothArms(sides, 'elbow', 'frontShare'), 3)}; capture walks ${ARMS.bands.elbow.frontShare.p5.toFixed(3)} to ${ARMS.bands.elbow.frontShare.p95.toFixed(3)} (printed, not judged)`,
+    `  elbow's bend behind the upper arm's swing: ${ARM_SIDES.map(side => `${side} ${lagText(sides[side].elbowLag)}`).join(', ')} of a stride; the capture walks' fit is ${lagText(ARMS.fit.elbowLag.value)} (${lagText(ARMS.fit.elbowLag.p5)} to ${lagText(ARMS.fit.elbowLag.p95)})`,
+  ]
 }
 
 export function formatWalkForm(report: CaseReport<WalkFormDetail>): string {
@@ -439,5 +435,8 @@ export function formatWalkForm(report: CaseReport<WalkFormDetail>): string {
     }),
     `  trunk base as a share of the walking speed: ${d.travel.parts && d.travel.stepLength ? `${speedShare(d.travel.parts.trunkBase.legLengths, d.travel.stepLength).toFixed(3)} at ${lagText(d.travel.parts.trunkBase.lag)}` : 'not read'}; the capture walks' fit is ${TRAVEL.fit.share.value.toFixed(3)} (${TRAVEL.fit.share.p5.toFixed(3)} to ${TRAVEL.fit.share.p95.toFixed(3)}) at ${lagText(TRAVEL.fit.lag.value)} (${lagText(TRAVEL.fit.lag.p5)} to ${lagText(TRAVEL.fit.lag.p95)})`,
     `limit: the bands are the spread of one actor's ${TRAVEL.styles.length} styles (${TRAVEL_SOURCE}), not a target; the trunk's top is the neck joint and the head is the top of the neck; a travel that does not repeat with the step is not read.`,
+    `the arms' swing, over ${d.arms.strides} strides at ${fixed(d.arms.stepRate, 2)} steps/s; each reading is ${ARMS_MEASURE}, the mean of the two arms with the left and the right beside it:`,
+    ...walkArmLines(d.arms),
+    `limit: the bands are the spread of one actor's ${ARMS.styles.length} styles (${ARMS_SOURCE}), not a target, and the styles' outer quarters are acted extremes, so the arms are judged against the middle half; the upper arm's twist and the forearm's pronation are not read; a swing that does not repeat with the stride is read only as the change from stride to stride.`,
   ])
 }
