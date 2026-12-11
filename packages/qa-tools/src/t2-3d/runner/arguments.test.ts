@@ -32,6 +32,7 @@ it.each([
   ['existing output', ['--model', 'model.pmx', '--scenario', 'idle', '--out', '.']],
   ['unknown flag', ['--model', 'model.pmx', '--scenario', 'idle', '--swagger', '--out', 'capture']],
   ['knob out of range', ['--model', 'model.pmx', '--scenario', 'speak', '--pep', '1.5', '--out', 'capture']],
+  ['unknown solver', ['--model', 'model.pmx', '--scenario', 'idle', '--solver', 'ammo', '--out', 'capture']],
 ])('refuses %s with exit 2 before a run starts', async (_, args) => {
   expect(await runMotion3d(args, fixture())).toBe(2)
 })
@@ -48,4 +49,10 @@ it('takes the secondary motion measure only when asked', () => {
   const context = fixture()
   const parse = (extra: string[]) => parseRunArguments(['--model', 'model.pmx', '--scenario', 'settle', '--out', 'capture', ...extra], context.cwd)
   expect([parse([]).secondary, parse(['--secondary']).secondary]).toEqual([false, true])
+})
+
+it('runs Bullet unless the secondary solver is asked for', () => {
+  const context = fixture()
+  const parse = (extra: string[]) => parseRunArguments(['--model', 'model.pmx', '--scenario', 'walk', '--out', 'capture', ...extra], context.cwd)
+  expect([parse([]).solver, parse(['--solver', 'secondary']).solver]).toEqual(['bullet', 'secondary'])
 })

@@ -1,6 +1,7 @@
 import type { ClipMaskGroup } from '@proj-airi/motion-driver-humanoid/clip-mask'
 import type { MotionScenarioClass } from '@proj-airi/motion-driver-humanoid/motion-trace'
 import type { MMDBody, MMDBodyOwnership } from '@proj-airi/stage-ui-mmd/composables/mmd/body'
+import type { MMDSecondaryRigReport } from '@proj-airi/stage-ui-mmd/composables/mmd/secondary'
 
 import type { Motion3dClearance } from '../clearance/measure'
 import type { Motion3dSecondary } from '../secondary/measure'
@@ -58,6 +59,14 @@ export interface Motion3dRunSummary {
   clearance?: Motion3dClearance
   /** Only with `--secondary`: piercing, layer crossing and, in a `settle` run, rest jitter of hair and cloth. */
   secondary?: Motion3dSecondary
+  /** Only with `--solver secondary`: what the rig reader made of the author's physics rig, and the solver's own counts, warm-up included. */
+  solver?: {
+    report: MMDSecondaryRigReport
+    updates: number
+    substeps: number
+    /** Only with `--verify-determinism`: the SHA-256 of every frame's simulated bone rotations, equal in both runs. */
+    rotationSha256?: string
+  }
 }
 
 const OWNED_GROUPS: ClipMaskGroup[] = ['root', 'leftLegIk', 'rightLegIk', 'lowerBody', 'leftArm', 'rightArm', 'leftFingers', 'rightFingers', 'upperBody', 'head']

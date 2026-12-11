@@ -5,6 +5,7 @@ import type { LayerFade } from '@proj-airi/stage-ui-mmd/composables/mmd/layer-fa
 import type { SkinnedMesh } from 'three'
 
 import type { RunGitState } from '../../evidence/run'
+import type { HeadlessMMDSolver } from './loader'
 import type { Motion3dRunRecipe } from './recipe'
 
 import process from 'node:process'
@@ -55,6 +56,8 @@ export interface Motion3dRunOptions extends Motion3dRunRecipe {
   readonly onFrame?: (frame: number, mesh: SkinnedMesh) => void
   /** Also records every frame's pose, warm-up included, and returns it as `pose`. The trace does not change. */
   readonly recordPose?: boolean
+  /** The physics service; default Bullet, as the app runs. */
+  readonly solver?: HeadlessMMDSolver
 }
 
 function dependencyVersions() {
@@ -74,8 +77,11 @@ function dependencyVersions() {
 export async function runMotion3dScenario(options: Motion3dRunOptions) {
   options.signal.throwIfAborted()
   const initializedAt = performance.now()
-  const loaded = await loadHeadlessMMD(options.model)
+  const solver = options.solver ?? 'bullet'
+  const loaded = await loadHeadlessMMD(options.model, solver)
   const { mmd } = loaded
+  /** The largest bone stretch inside the secondary solver after any scored frame. */
+  let boneStretch = 0
   let pipeline: MMDFramePipeline | undefined
   let gaitLimited = ''
   const mixer = new AnimationMixer(mmd.mesh)
@@ -226,6 +232,8 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
       grant: true,
       ik: true,
       physics: true,
+      // Only named off the default, so a Bullet run's trace stays what it was.
+      ...solver === 'secondary' ? { solver } : {},
       physicsAffectsIK: mmd.physics?.affectsIK ?? false,
       scenarioVersion: options.scenario.version,
       textureRequests: loaded.textureRequests,
@@ -351,6 +359,8 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
       recorder?.stepped()
       options.onFrame?.(frame, mmd.mesh)
       // Gait is evaluated inside the pose stages; channels must describe this frame.
+      if (metrics.scored && loaded.secondary)
+        boneStretch = Math.max(boneStretch, loaded.secondary.stats().boneStretch)
       if (metrics.scored)
         metrics.sample(body.diagnostics, body.ownership(), claim && claimAction && claimAction.getEffectiveWeight() > 0 ? claim.expected(claimAction.time, traceBasis) : null)
     }
@@ -371,7 +381,11 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
       corrector: { ...body.diagnostics.performance?.corrector ?? { capHits: 0, guardScans: 0 }, holds: body.diagnostics.performance?.collision.count ?? 0 },
       clipBones: claim ? CLAIM_TRACE_BONES.map(([, child]) => child) : null,
     })
-    return { trace, summary, pose: recorder?.finish({ source, assetSha256: loaded.assetSha256, hz: trace.hz, scoredFrom: trace.scoredFrom }) ?? null }
+    if (loaded.secondary) {
+      const { updates, substeps } = loaded.secondary.stats()
+      summary.solver = { report: loaded.secondary.report, updates, substeps }
+    }
+    return { trace, summary, boneStretch: loaded.secondary ? boneStretch : null, pose: recorder?.finish({ source, assetSha256: loaded.assetSha256, hz: trace.hz, scoredFrom: trace.scoredFrom }) ?? null }
   }
   finally {
     pipeline?.dispose()

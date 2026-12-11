@@ -72,6 +72,8 @@ export interface Motion3dSecondary {
   layerCrossing: Motion3dLayerCrossing | 'no pair'
   /** Only with `--secondary --verify-determinism`: the SHA-256 of every frame's simulated bone rotations, equal in both runs. */
   rotationSha256?: string
+  /** Only with `--solver secondary`: the largest share by which a segment's particle distance differs from its rest length, after any scored frame. Bullet has no segments and reports none. */
+  boneStretch?: number
   /** Only in a `settle` run: the largest turn per frame of any simulated bone in the run's last quarter second, degrees. */
   restJitter?: { degPerFrame: number, bone: string | null }
 }
