@@ -259,6 +259,7 @@ Every root `qa:*` script runs its entry directly with `node --import tsx`, from 
 | `pnpm qa:live2d-rig [--emotion angry] [--band strong] [--seed 1] [--out <trace.json>]` | Run one 10 s emotion trial through the Natural driver on the headless ForBOOTH rig and Cubism Core, and print the samples, moving channels, trace hash, and speed. Set `AIRI_QA_RIG_FORBOOTH`; set `AIRI_QA_CUBISM_CORE` when the core is not at the checkout's default path. See [T2 status](#t2-status). |
 | `pnpm qa:live2d-rig --idle <seconds> [--rig <folder>] [--pep 0] [--hz 60] [--seed 1] [--out <trace.json>]` | Run Natural's idle on a headless Live2D rig with mesh deformation and print how the picture moved, in % of model height. `--rig` measures a rig folder other than ForBOOTH. See [Live2D idle on screen](#live2d-idle-on-screen). |
 | `pnpm qa:motion3d clearance (--models <dir> \| --list <file>) --out <new dir> [--scenarios idle-drive,speak,walk] [--seconds 40] [--seed 1] [--parallel 1-3] [--compare <clearance.json>] [--fail-above <share>]` | Measure how often the arms pass through her body and clothing on every model of a folder or list, and compare two sweeps rig by rig. See [Arm clearance](#arm-clearance). |
+| `pnpm qa:motion3d secondary --list <file> --out <new dir> [--backend bullet] [--parallel 1-2]` | Run the secondary solver's gate runs on every model of a list and write their measures, cost and performer digests. See [Gate sweep and the Bullet baseline](#gate-sweep-and-the-bullet-baseline). |
 | `pnpm qa:host smoke [--xwayland] [--expect-idle verified\|unverified] [--expect-backend <backend>] [--expect-verified <proofs>]` | Launch a temporary Electron profile and compare host signals with the runner's capabilities, then observe idle delivery every 5 seconds for 180 seconds. On Linux, also check the desktop backend and the signals it verifies. |
 | `pnpm qa:smoke [--model <path>] [--stage-host window\|desktop] [--expect-host window\|desktop] [--xwayland] [--electron-arg=<switch>...] [--settle <seconds>] [--allow <json>] [--out <dir>]` | Start the app from a fresh profile and fail on any renderer exception, `console.error`, browser error, or main-process error in any window. See [Clean-start smoke](#clean-start-smoke). |
 | `pnpm qa:app run --model <path> --say <text> [options]` | Run a disposable experience session: replayed chat and speech, real model import, events, and a screenshot. See [App experience sessions](#app-experience-sessions). |
@@ -1291,6 +1292,76 @@ With `--verify-determinism`, a `--secondary` run also hashes every frame's
 simulated bone rotations, warm-up included, in both runs, fails on a
 mismatch, and writes the digest as `secondary.rotationSha256`. The trace holds
 none of those bones, so its own hash cannot catch a difference there.
+
+#### Gate sweep and the Bullet baseline
+
+```bash
+pnpm qa:motion3d secondary --list rigs.tsv --out .temp/qa/secondary-bullet
+```
+
+`qa:motion3d secondary` runs the gate runs of the secondary solver on every
+model of a list (the `--list` format of [Arm clearance](#arm-clearance)):
+`walk`, `idle-drive`, `speak` and `settle`, each with seed 1, 30 s scored after
+a 10 s warm-up and `--secondary`, each in its own process, at most two at a
+time (`--parallel`, default 2). After those it runs `walk` three more times
+without the measures, one at a time, for the cost. `<out>/secondary.json`
+(`motion3d-secondary-sweep` v1) holds the commit, the backend that
+`--backend` names (default `bullet`; the flag only labels the file), the
+system load before and after the cost runs, and per rig:
+
+- per gate run: the exit code, the model's hash, the `secondary` block, and
+  `performerSha256`, the digest of the pose recording's tracks that are read
+  before physics: the mesh's own pose, every bone physics does not own on
+  frame 0, the morph weights, and the rotation, translation and morph tracks.
+  The `afterPhysics` tracks are left out, because they follow the run's own
+  physics (`performerSha256` in `src/t2-3d/pose-recording.ts`);
+- `cost`: the mean and the 95th percentile of the `physics.update` stage time
+  of each cost run, and the median of the three.
+
+The file holds labels and numbers and no path; the runs and their logs stay
+under `<out>`. The exit code is 1 when a run ended without a measure, a
+`settle` run has no rest jitter, a cost run has no `physics.update` timing, or
+a rig's four `walk` runs disagree on the performer digest, and 2 on invalid
+arguments, an existing `--out` or a missing model.
+
+`src/t2-3d/secondary/baseline.json` (`motion3d-secondary-baseline` v1) is the
+baseline the secondary solver's gate compares against: `bullet` is the sweep
+on the seven gate rigs of the secondary solver spec (Vivian, Chisa, Ellen,
+Aemeath, Carlotta, Elysia and Aha, each its main model file without weapon or
+prop files), and `upstreamSpringBone` the same sweep on upstream's spring bone
+backend, for information only. `src/t2-3d/secondary/baseline-clearance.json`
+is the `qa:motion3d clearance` sweep of the same rigs on Bullet, for the
+gate's `--compare`. Both name the commit they were measured on. To reproduce
+them, with a list of the gate rigs labelled `vivian`, `chisa`, `ellen`,
+`aemeath`, `carlotta`, `elysia` and `aha`:
+
+```bash
+pnpm qa:motion3d clearance --list rigs.tsv --out .temp/qa/clearance-bullet --parallel 2
+pnpm qa:motion3d secondary --list rigs.tsv --out .temp/qa/secondary-bullet
+```
+
+The spring bone sweep runs in a worktree (`pnpm wt new <name>`) where the
+pnpm catalog moves `@moeru/three-mmd` and `@moeru/three-mmd-physics-ammo` to
+0.2.0-beta.4, qa-tools depends on `@moeru/three-mmd-physics-springbone`
+0.2.0-beta.4, and `src/t2-3d/runner/loader.ts` calls
+`mmd.setPhysics(MMDSpringBonePhysics)` in place of `initAmmo()` and
+`MMDAmmoPhysics`. That change is never committed. There:
+
+```bash
+pnpm qa:motion3d secondary --list rigs.tsv --out .temp/qa/secondary-springbone --backend springbone
+```
+
+The two sweeps become the baseline file with:
+
+```bash
+jq -n --slurpfile bullet .temp/qa/secondary-bullet/secondary.json --slurpfile spring <worktree>/.temp/qa/secondary-springbone/secondary.json \
+  '{kind: "motion3d-secondary-baseline", version: 1, bullet: $bullet[0], upstreamSpringBone: ($spring[0] + {information: true})}' \
+  > src/t2-3d/secondary/baseline.json
+```
+
+The cost figures in the baseline are a record, not the gate's numbers: they
+were taken while other work ran on the machine (`costLoad`), and the gate
+measures Bullet and the solver back to back on one machine and compares those.
 
 ### Trace format
 
