@@ -17,6 +17,8 @@ import { RemoteMotionPlayer } from '../player/remote-motion-player'
 import { applySkeletonPose } from '../player/skeleton-pose'
 import { sceneTiming, SPEEDS, TransportClock } from '../player/transport'
 import { fetchModelUrl, fetchRecording } from './api'
+import { formatSeconds as seconds } from './format'
+import { shortcutKey } from './shortcut'
 import { loadStageModel, ReviewStage } from './stage'
 
 const props = defineProps<{ stored: StoredScene }>()
@@ -51,11 +53,13 @@ let drawn = 0
 /** The display's time at the last drawn frame, and the frame time the clock has not taken yet. */
 let lastDrawMs: number | undefined
 let unspentSeconds = 0
+/** The motion time of the pose the models hold, and of the pose the last drawn frame showed. */
+let posedSeconds: number | undefined
+let shownSeconds: number | undefined
 /** Set when the view is gone or loads again, so a load that is still running drops what it fetched. */
 let loadId = 0
 
 const speedOptions = SPEEDS.map((speed, index) => ({ label: `${speed}×`, value: index }))
-const seconds = (time: number) => `${time.toFixed(2)} s`
 
 function toggleHidden(part: BodyPart) {
   hidden.value = hidden.value.includes(part) ? hidden.value.filter(other => other !== part) : [...hidden.value, part]
@@ -71,6 +75,7 @@ async function load() {
   const id = ++loadId
   failure.value = undefined
   transport.value = undefined
+  posedSeconds = shownSeconds = undefined
   closePlayers()
   const models: StageModel[] = []
   const loading: RemoteMotionPlayer[] = []
@@ -136,6 +141,7 @@ async function play(id: number, clock: TransportClock) {
       // plays on from where it stopped. It neither skips ahead nor counts as a seek.
       clock.tick(Math.min(unspentSeconds, LONGEST_STEP_SECONDS))
       unspentSeconds = 0
+      const askedSeconds = clock.timeSeconds
       const drawnBefore = drawn
       const slow = setTimeout(() => settling.value = true, SETTLING_AFTER_MS)
       // Every side takes the same hidden parts, read once: a change during this turn waits for the next one.
@@ -149,6 +155,7 @@ async function play(id: number, clock: TransportClock) {
         return
       // Every side takes its pose in one go, between two drawn frames.
       poses.forEach((pose, index) => pose && applySkeletonPose(players[index].mesh, pose))
+      posedSeconds = askedSeconds
       // A pose nobody has seen yet waits for the display. A hidden tab draws nothing, so the loop rests there too.
       if (drawn === drawnBefore)
         await nextFrame()
@@ -169,7 +176,18 @@ function draw(nowMs: number) {
   unspentSeconds += lastDrawMs === undefined ? 0 : (nowMs - lastDrawMs) / 1000
   lastDrawMs = nowMs
   stage?.render()
+  shownSeconds = posedSeconds
 }
+
+defineExpose({
+  /** The clock of the loaded scene, for what sits beside the view and moves the time. */
+  transport,
+  /**
+   * The motion time of the pose on the canvas. It is behind the clock while a pose is worked out, by up to a second or
+   * two when physics is replayed after a jump or a loop's end.
+   */
+  shownSeconds: () => shownSeconds,
+})
 
 function resetView() {
   stage?.resetView()
@@ -177,10 +195,8 @@ function resetView() {
 
 useEventListener(window, 'keydown', (event: KeyboardEvent) => {
   const clock = transport.value
-  const target = event.target
-  if (!clock || event.metaKey || event.ctrlKey || event.altKey)
-    return
-  if ((target instanceof HTMLInputElement && target.type !== 'range') || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement)
+  const key = shortcutKey(event)
+  if (!clock || key === undefined)
     return
   const actions: Record<string, () => void> = {
     ' ': () => clock.toggle(),
@@ -192,7 +208,7 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
     'o': () => clock.markLoop('to'),
     'c': () => clock.clearLoop(),
   }
-  const action = actions[event.key.length === 1 ? event.key.toLowerCase() : event.key]
+  const action = actions[key]
   if (!action)
     return
   event.preventDefault()

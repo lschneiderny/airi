@@ -443,6 +443,15 @@ Markovian Animation Generator with Illusory Conditioning: a Live2D motion driver
 **Not to be confused with:** Natural, which is procedural and rule-based rather than fitted to data.
 **Avoid:** "Magic" in prose (write it in capitals), "AI motion".
 
+### Mark
+
+One thing the owner says looks wrong in a [scene review](#scene-review): a moment of the recording, a body part from a fixed list (head, neck and shoulders, trunk, hips, each arm, each hand, each leg, feet), an optional plain word (stiff, floaty, jerky, sliding, too much, too little, off-balance, clipping) and an optional note. The owner presses one key at the moment and clicks the part; the word and the note can follow. A mark belongs to a review session, which is named by the time it started, and has an order in it, because the owner marks the worst thing first. The marks of a scene's latest session are its [worst-first](#worst-first) list.
+
+The review store only appends. A mark is known by its session and its order: a later mark with the same two revises it, and a retraction takes it back. The store lists each mark as last revised and keeps a mark that was taken back apart from the listed ones, so it can be put back.
+
+**Code:** `packages/lab-tools/src/t2-3d/review/store.ts` `MarkSchema`, `RetractionSchema`, `storedScene`; `apps/motion-review/src/page/review-panel.vue` makes marks; `apps/motion-review/src/body-parts.ts` names the body parts.
+**Not to be confused with:** a review flag of the Natural motion lab (`natural-review-flags-*.json`), which marks a moment of a Live2D idle on the running model.
+
 ### Moment expression
 
 An expression entry that the user tagged for a moment lasting seconds (`welcome-back`, `check-in`, `held-back`, `waking`, `petted`, `poked`, `yawning`, `zoning-out`, `peering`). She shows it as an idle claim for some of those moments: with a 0.6 chance, at most once per entry every 60 s, and for the time in `MOMENT_HOLD_MS` or the length of the idle act, capped at 20 s. Only the Live2D expression store shows moments. `welcome-back`, `poked`, and `petted` come from the character mind's `moment` intent; the others come from Natural's idle reports, which name the mind's intent that started the act, the `let-go` cue, or the sleep. Each moment draws from that intent's seed, so every stage picks the same.
@@ -581,6 +590,12 @@ One named part of the system prompt of a character turn. `composePrompt` sorts t
 **Not to be confused with:** the situation block and the character context, which ride on the last user turn and are not segments; and the audio playback `OverflowPolicy` in `packages/pipelines-audio/src/managers/playback-manager.ts`.
 **Avoid:** "prompt section", "prompt block".
 
+### Rating
+
+How far the owner says a scene is: "not there", "close" or "acceptable". A rating belongs to a scenario and a rig, for example the walk on the primary rig. It records the commit of the recording it was given on. It carries forward to every other recording of that scenario and rig until the owner rates again, so the latest rating is the one that stands. The primary rig's standing rating says how far the scene is. A rating is part of [motion review](#motion-review), so it never gates landing.
+
+**Code:** `packages/lab-tools/src/t2-3d/review/store.ts` `RatingSchema`, `standingRating`; `apps/motion-review/src/page/review-panel.vue` takes a rating.
+
 ### Reach
 
 A rig's reach, fitted to its rest pose: the body colliders fitted once to the rest hang, and the arm keys solved against them, which are the ready and stroke keys, the held arm forms, and the paths between them with their headroom. The fit depends only on the rig traits and the rest pose, so one reach serves the corrector and every performer made again for the same rig. A layer that moves an arm solves its keys on its own fork, which keeps the fit, because some keys' searches also read the caller's pose; the keys searched from the rest clavicles are the rig's, and every fork shares them. Whether the rig can clasp, tuck its hair or inspect its hand (`clasp`, `hairTouch`, `handInspect`) is a question to its reach.
@@ -679,9 +694,9 @@ A looping motion that a Live2D rig's author drew for it, such as eating or sleep
 
 ### Scene review
 
-One sitting in which the owner watches a scene whole and says what is worst about it. A scene is one pose recording of a scenario on one rig, such as the stand, the walk or the talk, with a recording of captured human motion on the same rig beside it where one exists. The owner marks the worst thing first: the moment, the body part, and one plain word if one fits. The owner also rates the scene "not there", "close" or "acceptable". The marks of a scene's latest review are the list that agents fix from the top. A scene review is [motion review](#motion-review) of one whole motion, so it never gates landing.
+One sitting in which the owner watches a scene whole and says what is worst about it. A scene is one pose recording of a scenario on one rig, such as the stand, the walk or the talk, with a recording of captured human motion on the same rig beside it where one exists. The owner [marks](#mark) the worst thing first: the moment, the body part, and one plain word if one fits. The owner also gives the scene a [rating](#rating): "not there", "close" or "acceptable". The marks of a scene's latest review are the list that agents fix from the top. A scene review is [motion review](#motion-review) of one whole motion, so it never gates landing.
 
-**Code:** `packages/lab-tools/src/t2-3d/review/store.ts` `Scene`, `Mark`, `Rating`, `ReviewStore`; `packages/lab-tools/src/t2-3d/cli/review-scene.ts` `reviewSceneMotion3d`; `apps/motion-review` plays a scene.
+**Code:** `packages/lab-tools/src/t2-3d/review/store.ts` `Scene`, `Mark`, `Rating`, `ReviewStore`; `packages/lab-tools/src/t2-3d/cli/review-scene.ts` `reviewSceneMotion3d`; `apps/motion-review` plays a scene and takes its marks and its rating.
 **Not to be confused with:** a [review pair](#review-pair), which shows two runs blind and asks which moves better; a [scene session](#scene-session), which is a chat session; and a Live2D or MMD scene component, which draws the model.
 
 ### Scene session
