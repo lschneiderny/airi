@@ -15,6 +15,7 @@ import { CAPTURED_CHANNELS } from '../captured/library'
 import { CapturedSolver } from '../captured/solve'
 import { percentile } from '../gate/bands'
 import { prepareTrace } from '../metrics'
+import { butterworth } from '../metrics/filter'
 import { gaitSteps, jointPositions } from '../metrics/gait'
 import { inverse } from '../realism/linear'
 import { steadyStretches } from '../reports/walk-head'
@@ -62,6 +63,9 @@ export const WALK_ARM_JUDGED = ['flex', 'elbow', 'clavicle', 'handFore', 'handIn
  * stride to the next, as a share of the mean size: each stride has a gain, its projection on the mean stride, and
  * `change` is the root mean square difference of consecutive strides' gains over the square root of two, which is the
  * gains' deviation when they are independent. It is null without two consecutive strides or a mean stride that moves.
+ * `speed` is the root mean square of the series' rate of change, in its unit a second, with the series low-passed at
+ * `SPEED_CUTOFF_HZ` as the gate low-passes a bone's activity. It takes in everything the series does, where the range
+ * takes in only what repeats, and it grows with the cadence.
  */
 export interface ArmSwing {
   readonly mean: number
@@ -70,8 +74,9 @@ export interface ArmSwing {
   readonly stride: number
   readonly step: number
   readonly change: number | null
+  readonly speed: number
 }
-export const ARM_SWING_KEYS = ['mean', 'front', 'back', 'stride', 'step', 'change'] as const
+export const ARM_SWING_KEYS = ['mean', 'front', 'back', 'stride', 'step', 'change', 'speed'] as const
 /** `range` is the mean stride's range, `front` plus `back`, and `frontShare` the share of it above the mean. */
 export type ArmSwingKey = typeof ARM_SWING_KEYS[number] | 'range' | 'frontShare'
 
@@ -96,6 +101,8 @@ const NOT_READ: WalkArmsReading = { strides: 0, stepRate: null, sides: null }
 
 /** Sinusoids the mean stride is fitted with, from once to four times a stride. */
 const HARMONICS = 4
+/** The low-pass a series' speed is read through, the gate's for a bone's activity (`prepareTrace`). */
+const SPEED_CUTOFF_HZ = 6
 /** A mean stride whose range is at or under this, in the series' unit, is rounding and not motion. */
 const NO_MOTION = 1e-9
 
@@ -143,9 +150,10 @@ interface SeriesSums {
   gain: number
   gains: number
   pairs: number
+  squaredSpeed: number
 }
 
-const emptySums = (): SeriesSums => ({ weight: 0, mean: 0, front: 0, back: 0, stride: 0, step: 0, cos: 0, sin: 0, squaredChange: 0, gain: 0, gains: 0, pairs: 0 })
+const emptySums = (): SeriesSums => ({ weight: 0, mean: 0, front: 0, back: 0, stride: 0, step: 0, cos: 0, sin: 0, squaredChange: 0, gain: 0, gains: 0, pairs: 0, squaredSpeed: 0 })
 
 /** Adds one stretch of one series to its sums. `strideOf[k]` is the stride sample k lies in. */
 function addStretch(sums: SeriesSums, x: readonly number[], phase: readonly number[], strideOf: readonly number[], strides: number): void {
@@ -165,6 +173,11 @@ function addStretch(sums: SeriesSums, x: readonly number[], phase: readonly numb
   sums.step += Math.hypot(cycle.cos[1], cycle.sin[1]) * strides
   sums.cos += cycle.cos[0] * strides
   sums.sin += cycle.sin[0] * strides
+  const smooth = butterworth(x, SPEED_CUTOFF_HZ)
+  let squaredSpeed = 0
+  for (let k = 1; k < smooth.length; k++)
+    squaredSpeed += ((smooth[k] - smooth[k - 1]) * HZ) ** 2
+  sums.squaredSpeed += squaredSpeed / Math.max(1, smooth.length - 1) * strides
   if (front - back <= NO_MOTION)
     return
   // Each stride's gain: the least-squares scale of the mean stride onto that stride's samples, both about their means.
@@ -210,6 +223,7 @@ function swingOf(sums: SeriesSums): ArmSwing {
     stride: sums.stride / sums.weight,
     step: sums.step / sums.weight,
     change: sums.pairs && meanGain > 0 ? Math.sqrt(sums.squaredChange / sums.pairs / 2) / meanGain : null,
+    speed: Math.sqrt(sums.squaredSpeed / sums.weight),
   }
 }
 
@@ -408,7 +422,7 @@ export function medianForearmLag(lags: readonly ForearmLag[]): { lagMs: number, 
 }
 
 const finite = v.pipe(v.number(), v.finite())
-const swing = v.strictObject({ mean: finite, front: finite, back: finite, stride: finite, step: finite, change: v.nullable(finite) })
+const swing = v.strictObject({ mean: finite, front: finite, back: finite, stride: finite, step: finite, change: v.nullable(finite), speed: finite })
 const armSide = v.strictObject({
   series: v.strictObject(Object.fromEntries(WALK_ARM_SERIES.map(series => [series, swing])) as Record<WalkArmSeries, typeof swing>),
   elbowLag: finite,
@@ -418,7 +432,7 @@ const armSide = v.strictObject({
 })
 const spread = v.strictObject({ value: finite, p5: finite, p95: finite })
 const band = v.strictObject({ p5: finite, p25: finite, p50: finite, p75: finite, p95: finite })
-export const WALK_ARM_BAND_KEYS = ['mean', 'range', 'frontShare', 'stride', 'step', 'change'] as const satisfies readonly ArmSwingKey[]
+export const WALK_ARM_BAND_KEYS = ['mean', 'range', 'frontShare', 'stride', 'step', 'change', 'speed'] as const satisfies readonly ArmSwingKey[]
 export type WalkArmBandKey = typeof WALK_ARM_BAND_KEYS[number]
 const seriesBands = v.strictObject(Object.fromEntries(WALK_ARM_BAND_KEYS.map(key => [key, band])) as Record<WalkArmBandKey, typeof band>)
 const walkArmsFitSchema = v.strictObject({

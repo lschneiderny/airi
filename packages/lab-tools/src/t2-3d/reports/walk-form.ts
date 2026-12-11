@@ -404,6 +404,11 @@ export function walkArmLines(arms: WalkArmsReading): string[] {
       return `  ${label}: ${armValue(series, bothArms(sides, series, 'range'))} (left ${fixed(armStatistic(sides.left, series, 'range'), digits)}, right ${fixed(armStatistic(sides.right, series, 'range'), digits)}), capture walks' middle half ${armBand(series)}, P5 to P95 ${armBand(series, 'p5')}${judgedSeries.includes(series) ? '' : ' (printed, not judged)'}; ${measure}`
     }),
     `  upper arm swing's change from stride to stride, as a share of its size: ${change('flex')}; capture walks ${ARMS.bands.flex.change.p5.toFixed(3)} to ${ARMS.bands.flex.change.p95.toFixed(3)} with their turns left in, which a steady stretch does not hold (printed, not judged)`,
+    ...(['flex', 'clavicle'] as const).map((series) => {
+      const { label, unit, digits } = WALK_ARM_MEASURES[series]
+      const band = ARMS.bands[series].speed
+      return `  ${label}'s speed: ${fixed(bothArms(sides, series, 'speed'), digits)} ${unit} a second; capture walks' middle half ${band.p25.toFixed(digits)} to ${band.p75.toFixed(digits)}, median ${band.p50.toFixed(digits)}, at a median ${median(ARMS.styles.map(style => style.stepRate)).toFixed(2)} steps a second; it grows with the cadence and with motion that does not repeat from stride to stride (printed, not judged)`
+    }),
     `  elbow bend's share of its range above its mean: ${fixed(bothArms(sides, 'elbow', 'frontShare'), 3)}; capture walks ${ARMS.bands.elbow.frontShare.p5.toFixed(3)} to ${ARMS.bands.elbow.frontShare.p95.toFixed(3)} (printed, not judged)`,
     `  elbow's bend behind the upper arm's swing: ${ARM_SIDES.map(side => `${side} ${lagText(sides[side].elbowLag)}`).join(', ')} of a stride; the capture walks' fit is ${lagText(ARMS.fit.elbowLag.value)} (${lagText(ARMS.fit.elbowLag.p5)} to ${lagText(ARMS.fit.elbowLag.p95)})`,
   ]

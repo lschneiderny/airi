@@ -227,6 +227,7 @@ describe('walk-form report', () => {
     expect(sides.left.elbowLag).toBeCloseTo(Math.atan2(13 * Math.sin(behind), 13 * Math.cos(behind) - 6) / (2 * Math.PI), 3)
     expect(formatWalkForm(report)).toMatch(/upper arm swing: 1\d\.\d deg \(left 1\d\.\d, right 1\d\.\d\), capture walks' middle half 7\.1 to 19\.4, P5 to P95 2\.7 to 43\.4; /)
     expect(formatWalkForm(report)).toMatch(/upper arm out: .* \(printed, not judged\)/)
+    expect(formatWalkForm(report)).toMatch(/upper arm swing's speed: \d+\.\d deg a second; capture walks' middle half 19\.7 to 46\.1, .* \(printed, not judged\)/)
   })
 
   it('fails arms that swing three times as far as the middle capture walk, and arms that do not swing', () => {
