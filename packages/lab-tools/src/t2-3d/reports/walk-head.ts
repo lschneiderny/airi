@@ -24,7 +24,7 @@ export const WALK_HEAD_JUDGED: readonly WalkHeadKey[] = ['pitchDeg', 'riseShare'
 export const WALK_HEAD_MEASURES: Readonly<Record<WalkHeadKey, { readonly label: string, readonly unit: string, readonly digits: number, readonly measure: string }>> = {
   pitchDeg: { label: 'head pitch', unit: 'deg', digits: 2, measure: 'the tilt of the head\'s vertical axis toward the direction of travel, in the world, at the step rate' },
   riseShare: { label: 'head rise', unit: 'of the pelvis\'s', digits: 3, measure: 'the head joint\'s height at the step rate over the pelvis\'s' },
-  foreAft: { label: 'head fore-aft', unit: 'L', digits: 4, measure: 'the head joint\'s offset from the pelvis along the direction of travel, in leg lengths, at the step rate' },
+  foreAft: { label: 'head fore-aft', unit: 'L', digits: 4, measure: 'the head joint\'s offset from the joint at the base of the trunk (`spine`) along the direction of travel, in leg lengths, at the step rate' },
   pitchAgainstTrunkDeg: { label: 'head pitch against the upper trunk', unit: 'deg', digits: 2, measure: 'the same tilt in the frame of the upper chest (the chest on a rig without one), at the step rate' },
   trunkPitchDeg: { label: 'upper trunk pitch', unit: 'deg', digits: 2, measure: 'the upper chest\'s own tilt toward the direction of travel, in the world, at the step rate' },
   counterNod: { label: 'head counter-nod', unit: 'of the upper trunk\'s pitch', digits: 2, measure: 'the part of the head\'s pitch against the upper trunk that is in step with the trunk\'s own pitch and opposes it, as a share of it, at the step rate: in step with the trunk, 1 cancels the trunk\'s pitch, 0 adds nothing to it, below 0 nods further with it; a pitch a quarter cycle off the trunk\'s is not in it' },
@@ -148,10 +148,16 @@ const NOT_READ: WalkHeadValues = { pitchDeg: null, riseShare: null, foreAft: nul
  * holds a whole number of strides. The pitch is the nod a viewer sees from the side. Positions are joint positions, so
  * the head's is the top of the neck. Over several stretches a statistic is the mean weighted by strides, and the rise
  * share is the ratio of the two mean rises.
+ *
+ * The fore-aft travel is the head's against the joint the lowest trunk link turns about, so it reads what the trunk and
+ * the neck do and not the pelvis. An MMD rig has that joint at the hips. The capture skeleton has it 0.113 leg lengths
+ * above them, where a pelvis that pitches with each step moves it against the hips, and against the hips (bands
+ * version 1) the capture walks read a third more travel than their trunks make.
  */
 export function walkHead(p: PreparedTrace, positions: Readonly<Partial<Record<MotionTraceBone, readonly Vec3[]>>>, gait: GaitSteps, turning: readonly boolean[]): WalkHeadReading {
   const head = p.orientations.head
   const headJoint = positions.head
+  const trunkBase = positions.spine
   const trunk = p.orientations.upperChest ?? p.orientations.chest
   if (!head || !headJoint)
     return { stretches: [], strides: 0, stepRate: null, ...NOT_READ }
@@ -179,7 +185,7 @@ export function walkHead(p: PreparedTrace, positions: Readonly<Partial<Record<Mo
       stepRate: 2 * strides * HZ / (to - from),
       pitchDeg: step(frames.map(i => tilt(head[i], up => along(up, i)))),
       riseShare: pelvisRise > NO_MOTION ? headRise / pelvisRise : null,
-      foreAft: step(frames.map(i => along([headJoint[i][0] - p.rootPosition[i][0], 0, headJoint[i][2] - p.rootPosition[i][2]], i) / legLength)),
+      foreAft: trunkBase ? step(frames.map(i => along([headJoint[i][0] - trunkBase[i][0], 0, headJoint[i][2] - trunkBase[i][2]], i) / legLength)) : null,
       pitchAgainstTrunkDeg: pitchAgainstTrunk ? amplitude(pitchAgainstTrunk) : null,
       trunkPitchDeg: trunkPitch ? amplitude(trunkPitch) : null,
       counterNod: trunkPitch && pitchAgainstTrunk ? opposing(pitchAgainstTrunk, trunkPitch) : null,
@@ -233,7 +239,7 @@ const values = v.strictObject(Object.fromEntries(WALK_HEAD_KEYS.map(key => [key,
 const band = v.strictObject({ p5: finite, p95: finite })
 const walkHeadBandsSchema = v.strictObject({
   kind: v.literal('walk-head-bands'),
-  version: v.literal(1),
+  version: v.literal(2),
   source: v.strictObject({
     gitSha: v.string(),
     manifestSha256: v.string(),
@@ -259,7 +265,7 @@ export function walkHeadBands(styles: readonly WalkHeadStyle[]): WalkHeadBands['
   })) as WalkHeadBands['bands']
 }
 
-export const WALK_HEAD_BANDS_FILE = new URL('../../../fixtures/motion3d/walk-head-v1.json', import.meta.url)
+export const WALK_HEAD_BANDS_FILE = new URL('../../../fixtures/motion3d/walk-head-v2.json', import.meta.url)
 
 export function readWalkHeadBands(file: URL | string = WALK_HEAD_BANDS_FILE): WalkHeadBands {
   return v.parse(walkHeadBandsSchema, JSON.parse(readFileSync(file, 'utf8')))

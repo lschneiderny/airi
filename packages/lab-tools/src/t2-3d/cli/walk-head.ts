@@ -63,7 +63,7 @@ export async function walkHeadMotion3d(args: readonly string[], context: Motion3
     const walkDatasets = new Set(manifest.clips.filter(clip => clip.class === 'walk').map(clip => clip.dataset))
     const bands: WalkHeadBands = {
       kind: 'walk-head-bands',
-      version: 1,
+      version: 2,
       source: { gitSha: stdout.trim(), manifestSha256: sha256(await readFile(manifestPath, 'utf8')), datasets: manifest.datasets.filter(dataset => walkDatasets.has(dataset.id)) },
       ...fitted,
     }

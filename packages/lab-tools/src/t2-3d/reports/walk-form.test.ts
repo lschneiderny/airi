@@ -54,6 +54,8 @@ interface Walk {
   readonly trunkYaw?: { readonly degrees: number, readonly counterTurn: number }
   /** The pelvis's height, and how far it rises with each step, in leg lengths; by default 0 and 0.02. */
   readonly pelvis?: { readonly height: number, readonly rise: number }
+  /** The pelvis pitches this many degrees each way with each step, which carries the spine joint, 0.1 L above it, fore and aft. */
+  readonly pelvisPitchDeg?: number
 }
 
 /**
@@ -101,7 +103,7 @@ function walk(options: Walk = {}) {
     const yaw = rotY(turnYaw(t))
     const side = bone.startsWith('left') ? 1 : -1
     if (bone === 'hips')
-      return rotY(turnYaw(t) + twist(t))
+      return multiply(rotY(turnYaw(t) + twist(t)), rotX((options.pelvisPitchDeg ?? 0) * DEG * step(t)))
     if (bone === 'head')
       return multiply(rotY(turnYaw(t + leadAt(t)) + (1 - (options.trunkYaw?.counterTurn ?? 0)) * trunkYaw(t)), rotX(headPitch(t, phase(t)) * DEG))
     if (TRUNK.includes(bone))
@@ -267,6 +269,11 @@ describe('walk-form report', () => {
     expect(head.pitchAgainstTrunkDeg).toBeCloseTo(TRUNK_PITCH_DEG - 0.6, 2)
     expect(head.trunkPitchDeg).toBeCloseTo(TRUNK_PITCH_DEG, 2)
     expect(head.counterNod).toBeCloseTo((TRUNK_PITCH_DEG - 0.6) / TRUNK_PITCH_DEG, 2)
+  })
+
+  it('reads the head\'s fore-aft travel against the base of the trunk, which a pelvis that pitches with each step moves', () => {
+    const { head } = walkFormReport(walk({ pelvisPitchDeg: 3 })).detail
+    expect(head.foreAft).toBeCloseTo(HEAD_ABOVE_SPINE * Math.sin(TRUNK_PITCH_DEG * DEG), 4)
   })
 
   it('fails a head that nods 5 degrees with each step, and reads no nod in one that sways once a stride and sinks through the walk', () => {
