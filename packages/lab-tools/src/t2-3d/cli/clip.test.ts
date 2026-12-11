@@ -18,10 +18,12 @@ describe('lab:motion3d clip arguments', () => {
     expect(() => parseClipArguments(['run', '--model', 'm.pmx', '--span', '2', '--out', 'c.webm'], '/w')).toThrow(/--focus/)
   })
 
-  it('centres each panel on the hips, or on the body\'s average progress when asked', () => {
+  it('centres each panel on the hips, or on the body\'s average progress or a still place when asked', () => {
     expect(parseClipArguments(['run', '--model', 'm.pmx', '--out', 'c.mp4'], '/w').camera).toBe('hips')
     expect(parseClipArguments(['run', '--model', 'm.pmx', '--camera', 'progress', '--out', 'c.mp4'], '/w').camera).toBe('progress')
-    expect(() => parseClipArguments(['run', '--model', 'm.pmx', '--camera', 'orbit', '--out', 'c.mp4'], '/w')).toThrow(/hips or progress/)
+    expect(parseClipArguments(['run', '--model', 'm.pmx', '--camera', 'still', '--out', 'c.mp4'], '/w').camera).toBe('still')
+    expect(() => parseClipArguments(['run', '--model', 'm.pmx', '--camera', 'orbit', '--out', 'c.mp4'], '/w')).toThrow(/hips, progress or still/)
+    expect(() => parseClipArguments(['run', '--model', 'm.pmx', '--camera', 'still', '--focus', 'rightHand', '--out', 'c.mp4'], '/w')).toThrow(/whole-body/)
     expect(() => parseClipArguments(['run', '--model', 'm.pmx', '--camera', 'progress', '--focus', 'rightHand', '--out', 'c.mp4'], '/w')).toThrow(/whole-body/)
   })
 
