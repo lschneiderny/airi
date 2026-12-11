@@ -111,10 +111,16 @@ The page and the server talk over plain HTTP.
 | `GET /api/scenes` | Every scene with its marks and ratings, as `ReviewStore.scenes()` lists them |
 | `POST /api/scenes/<id>/entries` | Appends the mark, the rating or the retraction in the JSON body, and answers with the scene as the store then lists it. The server sets the entry's `at`. It answers 400 for what the store refuses and 415 for a body that is not `application/json` |
 | `GET /api/scenes/<id>/files/<name>` | One of a scene's four recording files |
+| `GET /api/fix-reviews` | Every fix review with its fault, its marks and its answer. It says which recording each side shows only once an answer has been saved |
+| `POST /api/fix-reviews/<id>/entries` | Appends the mark with its side, the retraction, the answer or the answer's retraction in the JSON body, and answers with the fix review as it is then listed. The answers 400 and 415 are those of a scene's entries |
+| `GET /api/fix-reviews/<id>/files/<side>.pose.json` and `.pose.bin` | The recording that the `left` or the `right` side shows |
+| `GET /api/fix-reviews/<id>/held-pose` | The pose a hidden part holds in a fix review: the mean pose of the recording before the fix, as 32-bit floats |
 | `GET /api/models/<hash>` | The name of the model file with that hash, or 404 |
 | `GET /models/<hash>/<path>` | A file in that model's folder |
 
-The server holds no list of scenes. Every request reads the store, so a scene made while the site runs appears on the next reload.
+The server holds no list of scenes or fix reviews. Every request reads the store, so an item made while the site runs appears on the next reload.
+
+The server keeps the names of a fix review's sides from the page until the store holds an answer. It serves the recordings by side and works out the held pose itself, and `fixReviewView` in `src/fix-review-view.ts` leaves the runs and their commits out of the listing until then. The page gets the names in the server's answer to the saved answer, so it cannot show them earlier.
 
 ### Development
 

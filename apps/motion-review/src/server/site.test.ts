@@ -1,11 +1,15 @@
 import type { Mark, Rating, StoredScene } from '@proj-airi/lab-tools/t2-3d/review/store'
 
+import type { FixReviewView } from '../fix-review-view'
+
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { MemoryReviewStore, sceneOf } from '@proj-airi/lab-tools/t2-3d/review/store'
+import { fixReviewOf, MemoryReviewStore, sceneOf } from '@proj-airi/lab-tools/t2-3d/review/store'
+import { PoseRecorder } from '@proj-airi/qa-tools/t2-3d/pose-recording'
+import { Bone, BufferGeometry, Skeleton, SkinnedMesh } from 'three'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { ModelIndex } from './model-index'
@@ -40,6 +44,40 @@ const scene = sceneOf({
 })
 const headerBytes = new TextEncoder().encode(JSON.stringify(header('c0ffee00aa')))
 
+/** A two-frame recording of a rig with one bone, which stays `height` above its parent. */
+function recordBone(gitSha: string, height: number) {
+  const bone = new Bone()
+  const mesh = new SkinnedMesh(new BufferGeometry())
+  mesh.add(bone)
+  mesh.bind(new Skeleton([bone]))
+  const recorder = new PoseRecorder(mesh, { physicsOwned: [], afterPhysics: [] })
+  for (let frame = 0; frame < 2; frame++) {
+    bone.position.set(frame, height, 0)
+    recorder.posed()
+    recorder.stepped()
+  }
+  const { header, data } = recorder.finish({ source: { scenario: { id: 'walk', class: 'walk', seed: 1 }, gitSha, dirty: false }, assetSha256: MODEL_HASH, hz: 60, scoredFrom: 0 })
+  return { header, data, headerBytes: new TextEncoder().encode(JSON.stringify(header)) }
+}
+
+const beforeFix = recordBone('c0ffee00aa', 1)
+const afterFix = recordBone('f1bed000cc', 3)
+/** A fix review whose recording before the fix is on the right. */
+const fixReview = fixReviewOf({
+  id: 'fix-181-walk-s1-c0ffee00-f1bed000-abc123',
+  createdAt: '2026-12-06T11:00:00.000Z',
+  before: { header: beforeFix.header, run: '/home/user/runs/walk' },
+  after: { header: afterFix.header, run: '/home/user/runs/walk-fixed' },
+  beforeSide: 'right',
+  fault: { issue: { number: 181, title: 'Walk: head looks jerky', url: 'https://example.com/issues/181' }, parts: ['head'], marks: [], words: 'the head bobs like a chicken' },
+})
+const fixFiles = {
+  'before.pose.json': beforeFix.headerBytes,
+  'before.pose.bin': beforeFix.data,
+  'after.pose.json': afterFix.headerBytes,
+  'after.pose.bin': afterFix.data,
+}
+
 let folder: string
 let site: ReviewSite
 let store: MemoryReviewStore
@@ -56,7 +94,7 @@ beforeEach(async () => {
   await writeFile(join(folder, 'page/index.html'), '<!doctype html><title>Motion review</title>')
   await writeFile(join(folder, 'page/assets/page.js'), 'export {}')
 
-  store = new MemoryReviewStore([{ scene, files: { 'recording.pose.json': headerBytes, 'recording.pose.bin': RECORDING } }])
+  store = new MemoryReviewStore([{ scene, files: { 'recording.pose.json': headerBytes, 'recording.pose.bin': RECORDING } }], [{ fixReview, files: fixFiles }])
   site = new ReviewSite({ store, models: new ModelIndex([join(folder, 'models')]), judge: 'owner', page: join(folder, 'page') })
   url = await site.listen(0, '127.0.0.1')
 })
@@ -190,6 +228,101 @@ describe('motion review site', () => {
     const response = await post(`/api/scenes/${scene.id}/entries`, { kind: 'rating', rating: 'close', commit: 'c0ffee00aa' }, 'text/plain')
 
     expect(response.status).toBe(415)
+    expect((await store.scenes())[0].ratings).toEqual([])
+  })
+})
+
+describe('fix reviews on the motion review site', () => {
+  const entries = `/api/fix-reviews/${fixReview.id}/entries`
+  const listed = async (): Promise<FixReviewView> => (await (await get('/api/fix-reviews')).json())[0]
+
+  it('lists a fix review with its fault and without a word on which side is which', async () => {
+    const response = await get('/api/fix-reviews')
+    const text = await response.text()
+
+    expect(JSON.parse(text)).toEqual([{
+      id: fixReview.id,
+      createdAt: fixReview.createdAt,
+      scenario: 'walk',
+      rig: { assetSha256: MODEL_HASH },
+      fault: fixReview.fault,
+      sides: null,
+      marks: [],
+      takenBack: [],
+      answer: null,
+      blind: false,
+    }] satisfies FixReviewView[])
+    for (const told of ['c0ffee00aa', 'f1bed000cc', 'beforeSide', '/home/user/runs'])
+      expect(text).not.toContain(told)
+  })
+
+  it('serves the recordings by side, and the recording before the fix by no other name', async () => {
+    const left = await get(`/api/fix-reviews/${fixReview.id}/files/left.pose.bin`)
+    const right = await get(`/api/fix-reviews/${fixReview.id}/files/right.pose.bin`)
+    const rightHeader = await get(`/api/fix-reviews/${fixReview.id}/files/right.pose.json`)
+
+    expect(new Uint8Array(await left.arrayBuffer())).toEqual(afterFix.data)
+    expect(new Uint8Array(await right.arrayBuffer())).toEqual(beforeFix.data)
+    expect(await rightHeader.json()).toEqual(beforeFix.header)
+    for (const path of [`/api/fix-reviews/${fixReview.id}/files/before.pose.bin`, `/api/fix-reviews/${fixReview.id}/files/fix-review.json`, '/api/fix-reviews/nothing/files/left.pose.bin', `/api/scenes/${fixReview.id}/files/recording.pose.bin`])
+      expect((await get(path)).status, path).toBe(404)
+  })
+
+  it('serves the pose a hidden part holds: the mean pose of the recording before the fix', async () => {
+    const response = await get(`/api/fix-reviews/${fixReview.id}/held-pose`)
+
+    expect(response.status).toBe(200)
+    // One bone: its rotation, then its mean position over the two frames, at the height it has before the fix.
+    expect([...new Float32Array(await response.arrayBuffer())]).toEqual([0, 0, 0, 1, 0.5, 1, 0])
+    expect((await get('/api/fix-reviews/nothing/held-pose')).status).toBe(404)
+  })
+
+  it('names the sides in its answer to the saved answer, and not before', async () => {
+    const mark = { kind: 'mark', session: SESSION, order: 1, time: 3, part: 'left-arm', word: 'stiff', note: null, side: 'left' }
+    const marked: FixReviewView = await (await post(entries, mark)).json()
+    expect(marked.marks).toEqual([{ ...mark, at: expect.any(String) }])
+    expect(marked.sides).toBeNull()
+    expect((await listed()).sides).toBeNull()
+
+    const answered: FixReviewView = await (await post(entries, { kind: 'answer', gone: 'yes', goneSide: 'left', worse: true })).json()
+
+    expect((await store.fixReviews())[0].answer).toEqual({ kind: 'answer', at: expect.any(String), gone: 'yes', goneSide: 'left', worse: true })
+    expect(answered.answer).toEqual((await store.fixReviews())[0].answer)
+    expect(answered.blind).toBe(true)
+    expect(answered.sides).toEqual({
+      left: { recording: 'after', commit: 'f1bed000cc', dirty: false },
+      right: { recording: 'before', commit: 'c0ffee00aa', dirty: false },
+    })
+  })
+
+  it('keeps the sides named once an answer is taken back, and lists the next answer as not blind', async () => {
+    await post(entries, { kind: 'answer', gone: 'no', goneSide: null, worse: false })
+
+    const takenBack: FixReviewView = await (await post(entries, { kind: 'answer-retraction' })).json()
+    expect(takenBack.answer).toBeNull()
+    expect(takenBack.sides?.right.recording).toBe('before')
+
+    const again: FixReviewView = await (await post(entries, { kind: 'answer', gone: 'partly', goneSide: 'left', worse: false })).json()
+    expect(again.answer?.gone).toBe('partly')
+    expect(again.blind).toBe(false)
+  })
+
+  it('appends nothing that the store refuses, and no entry of a scene', async () => {
+    const refused = [
+      await post(entries, { kind: 'answer', gone: 'yes', goneSide: null, worse: false }),
+      await post(entries, { kind: 'answer', gone: 'no', goneSide: null, worse: true }),
+      await post(entries, { kind: 'answer-retraction' }),
+      await post(entries, { kind: 'mark', session: SESSION, order: 1, time: 3, part: 'left-arm', word: null, note: null }),
+      await post(entries, { kind: 'rating', rating: 'close', commit: 'c0ffee00aa' }),
+      await post(`/api/scenes/${fixReview.id}/entries`, { kind: 'rating', rating: 'close', commit: 'c0ffee00aa' }),
+      await post(`/api/fix-reviews/${scene.id}/entries`, { kind: 'answer', gone: 'no', goneSide: null, worse: false }),
+    ]
+
+    for (const response of refused) {
+      expect(response.status).toBe(400)
+      expect(await response.json()).toEqual({ error: expect.any(String) })
+    }
+    expect(await listed()).toMatchObject({ marks: [], answer: null, sides: null })
     expect((await store.scenes())[0].ratings).toEqual([])
   })
 })
