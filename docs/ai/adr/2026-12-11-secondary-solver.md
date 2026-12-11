@@ -1,0 +1,72 @@
+# Secondary solver: hair and cloth without Bullet
+
+Date: 2026-12-11
+Status: accepted. The user approved the [secondary solver spec](https://github.com/lschneiderny/airi/issues/209) on 2026-12-11. The solver landed with [issue 212](https://github.com/lschneiderny/airi/issues/212); the app still runs Bullet until the cutover gate of the spec passes. Current mechanics: the `./secondary-solver` section of the [humanoid motion driver README](../../../packages/motion-driver-humanoid/README.md#secondary-solver). Terms: [secondary motion](../context/glossary.md#secondary-motion), [secondary solver](../context/glossary.md#secondary-solver), [author's physics rig](../context/glossary.md#authors-physics-rig).
+
+## Context
+
+An MMD model's author builds a physics rig of rigid bodies and spring joints for hair, cloth and ornaments. The app runs that rig in Bullet through Ammo. Skirts and gowns pass through the legs, cloth shakes while she stands still, and a long skirt moves like a chain of boxes. Bullet steps hundreds of boxes and capsules a model; one step costs about 10 ms on the main thread, so the frame pipeline allows two steps a frame and drops the rest of the time, and the motion depends on the frame rate.
+
+On a made-up 12 second walk-like motion in Node, Bullet left a simulated body's centre more than 0.05 units deeper inside a body collider than at rest in 193 of 720 frames on Vivian, and on Chisa a bone still turned 34 degrees a frame after 4 seconds of standing still.
+
+Research found no maintained library that builds a lattice from PMX joints, honours PMX modes, groups and limits, and writes bone rotations back. A throwaway prototype on the branch `lschneiderny/chore/cloth-solver-prototype` (commit `da932d760`, never merged) showed a particle solver on the author's own bone lattice at a fraction of Bullet's cost, with no piercing and no rest jitter on the same motion. The user approved its look.
+
+## Decision
+
+1. Hair, cloth and ornaments move on the secondary solver, a renderer-neutral particle solver in `@proj-airi/motion-driver-humanoid/secondary-solver`. It reads the author's physics rig through a reader in the MMD stage package and needs no setup per model. Each simulated bone is a segment between two particles; the author's joints become limits, springs and links; particles are pushed out of the author's bone-following bodies.
+2. Bullet is removed by one cutover pull request once the solver passes the gate of the spec on the seven gate rigs: piercing, layer crossing, rest jitter, arm clearance, bone stretch under 5%, an unchanged performer, and a lower `physics.update` cost. Until then the solver is reachable only from a `qa:motion3d` option and a motion review query option. The cutover pull request appends the last commit that runs Bullet to this record, so a later reader can rerun Bullet in a worktree.
+3. The loop is "small steps" (Macklin and others, 2019) with compliant constraints from XPBD (Macklin, Müller and Chentanez, 2016): a fixed substep of 1/240 s and one pass over every constraint a substep. Substeps happen at fixed simulated times with a carry, every frame input is interpolated by time, and at most 8 substeps run an update. A frame longer than 33 ms therefore slows hair and cloth, and the solver trails the frame by less than one substep.
+4. A substep solves bone length, the joint spring, the joint limit, links, long range attachments, collisions, then bone length again.
+5. The solver is deterministic: 64-bit positions, no clock, no random number, and no dependence on object order outside its tables.
+
+### The soft-limit constant
+
+Joint limits are soft: one substep takes back 16% of a violation (`SECONDARY_LIMIT_RELAXATION`). This is one constant for every model.
+
+The rigs are built on Bullet's soft limits: under Bullet, joints the author locked still bend, and limited joints pass their limits. A hard limit makes those rigs stiffer than their authors drew them. The constant was chosen in the prototype. On 2026-12-11 the prototype's comparison script measured it against Bullet and against hard limits, on the prototype's walk-like motion with the hang at 8 degrees, over the moving part of the motion:
+
+| Rig | Solver | Limited joints pass their limit by, mean | Locked joints bend, mean |
+| --- | --- | --- | --- |
+| Vivian | Bullet | 0.59 degrees | 2.67 degrees |
+| Vivian | 16% a substep | 0.55 degrees | 1.02 degrees |
+| Vivian | hard limits | 0.13 degrees | 1.08 degrees |
+| Chisa | Bullet | 1.92 degrees | 4.70 degrees |
+| Chisa | 16% a substep | 0.33 degrees | 3.25 degrees |
+| Chisa | hard limits | 0.25 degrees | 2.36 degrees |
+
+On both rigs the limited joints pass their limits by more at 16% than with hard limits and by less than under Bullet. On Vivian they pass them about as far as under Bullet, and the locked joints bend about as little as with hard limits. On Chisa the locked joints come most of the way to Bullet's bend; Chisa's limited joints pass their limits far less than under Bullet, where the same rig also turns a bone by 34 degrees a frame at rest, so its Bullet figures include that shaking. A softer constant was not tried. The cutover gate measures piercing and rest jitter with this constant on all seven gate rigs.
+
+### The rest-sag rule
+
+Without a spring toward rest, garments sag to their joint limits and lose the silhouette their author drew. Every segment therefore gets a spring toward its rest direction, stiff enough to carry the mass that hangs below it at a set bend: compliance `restLength × angle / (mass below × 98)`. Where the author's own spring is stiffer, the author's spring wins. The 98 is MMD's standard gravity and does not follow the gravity setting, so lower gravity lifts hair and cloth toward their drawn shape and zero gravity holds them in it. The angle is the hang setting, per model, default 8 degrees; at 0 the rule is off. `applyHang` computes the springs, and a new angle applies in place without a reset.
+
+### Bone stretch
+
+Bone stretch reached 35% inside the prototype on Chisa's braids. Two measures hold it:
+
+- The last length pass moves each bone's end onto its rest length from its head, root to tip, so no stretch is left for a later bone to share. Moving only the end adds velocity the constraint did not earn, so the head's velocity gives back 0.9 of the end's correction, as in "Fast Simulation of Inextensible Hair and Fur" (Müller, Kim and Chentanez, 2012). On a six-bone chain pulled sideways at 40 units a second, this halved the stretch that the rest of the substep leaves (8% against 20% for a mass-weighted pass), and the tip moved no faster.
+- Long range attachments (Kim, Chentanez and Müller, 2012) hold each moving particle within its shortest path through bones and links from the nearest particle the skeleton places. In a one second stall, they cut the stretch the rest of the substep leaves on a six-bone chain from 184% to 36%.
+
+### What the solver does not model
+
+- Twist of simulated bones. A swing carries a bone from one direction to another; the solver adds no twist.
+- Translation of simulated bones. PMX modes 1 and 2 are read alike: a simulated bone swings about its head, and its head stays where its parent puts it. A mode 1 body that Bullet lets drift off its parent stays attached.
+- Rotation limits per axis. A hang joint's limit is one cone, the widest of its three axes.
+- Rotation springs per axis, and rotation inertia. A particle has mass only; a joint's rotation spring becomes one spring at the bone's end from the largest of its three values.
+- Contact between simulated bodies. Hair and cloth do not touch each other. A layer-crossing measure blocks the cutover if it is worse than Bullet's, and contact becomes its own slice only then.
+- Garment mesh vertices, wrinkles finer than the author's lattice, and PMX soft bodies.
+- Friction, restitution and angular damping. Linear damping is applied as Bullet applies it.
+- Collision between a fast collider and a particle it passes within one substep. Candidates are searched along the collider's path, but each substep tests where the collider is at that substep's time.
+
+## Alternatives
+
+- Keep Bullet and tune the rigs. Rejected: every model would need tuning, Bullet's cost stays, and the frame-rate dependence stays.
+- Another rigid-body engine (Jolt, PhysX, Havok, babylon-mmd's Bullet build). Rejected: the same rigid-body chain model pierces the same way.
+- Jolt or Rapier soft bodies. Rejected: no joint limits or angle springs per bone, a second WASM runtime, and Rapier's soft bodies are weeks old.
+- Upstream `@moeru/three-mmd` spring bones. Kept as a baseline only: it has no sideways links, so skirts pierce between chains. Its numbers sit beside Bullet's in the baseline file and gate nothing.
+
+## Consequences
+
+- One substep size and one limit constant for every model; behaviour changes if either changes, so neither is a setting.
+- The user gets one new control, the hang setting, beside gravity. Physics on and off and gravity keep working.
+- Ammo's 1.9 MB bundle leaves the app at the cutover.

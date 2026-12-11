@@ -15,6 +15,7 @@
     "./motion-trace": "./src/motion-trace/index.ts",
     "./noise": "./src/noise/index.ts",
     "./performance": "./src/performance/index.ts",
+    "./secondary-solver": "./src/secondary-solver/index.ts",
     "./types": "./src/types/index.ts"
   },
   "scripts": {

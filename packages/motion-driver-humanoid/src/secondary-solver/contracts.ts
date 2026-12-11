@@ -1,0 +1,87 @@
+/**
+ * One simulated bone: it swings about the particle `from` and points at the particle `to`. Segments are stored parents
+ * first, so one sweep from the first to the last visits every parent before its children.
+ */
+export interface SegmentTable {
+  count: number
+  from: Int32Array
+  to: Int32Array
+  /** The segment of the parent bone, or -1 when the skeleton places `from`. */
+  parent: Int32Array
+  restLength: Float64Array
+  /** The author's joint limit as one cone, radians, measured against where the parent's swing points the bone. */
+  limit: Float64Array
+  /**
+   * The compliance of a spring at the bone's end toward where the parent's swing points it; Infinity for none. The
+   * reader fills it from the author's spring and the rest-sag rule (`applyHang`), and may rewrite it at any time.
+   */
+  restoreCompliance: Float64Array
+}
+
+/**
+ * A distance between two particles that are not a bone's two ends: a sideways joint of a lattice, a diagonal of the
+ * quad two sideways bones span, or a fork.
+ */
+export interface LinkTable {
+  count: number
+  a: Int32Array
+  b: Int32Array
+  rest: Float64Array
+  /** The distance may differ from `rest` by this much before the link turns hard. */
+  slack: Float64Array
+  /** The spring toward `rest` inside the slack; Infinity for none. 0 with no slack is a hard link. */
+  compliance: Float64Array
+}
+
+/** A collision sphere on the line between two particles, at `t` from `a` to `b`. */
+export interface SampleTable {
+  count: number
+  a: Int32Array
+  b: Int32Array
+  t: Float64Array
+  radius: Float64Array
+  /** The colliders this sample may touch are `candidates[candidateStart[s] .. candidateStart[s] + candidateCount[s])`. */
+  candidateStart: Int32Array
+  candidateCount: Int32Array
+  candidates: Int32Array
+  /**
+   * Per candidate entry, how deep the sample may sit inside that collider before it is pushed: its rest depth for a
+   * collider on the bone its own chain hangs from, 0 for any other.
+   */
+  allowance: Float64Array
+}
+
+export const COLLIDER_SPHERE = 0
+export const COLLIDER_CAPSULE = 1
+export const COLLIDER_BOX = 2
+
+export type ColliderKind = typeof COLLIDER_SPHERE | typeof COLLIDER_CAPSULE | typeof COLLIDER_BOX
+
+export interface ColliderTable {
+  count: number
+  kind: Uint8Array
+  /** Sphere and capsule radius. */
+  radius: Float64Array
+  /** Box only: three half extents per collider, along the box's own axes. */
+  halfExtents: Float64Array
+  /** The radius of a sphere about the collider's centre that holds all of it. */
+  boundRadius: Float64Array
+}
+
+/** The tables of one author's physics rig, built once when a model loads. Positions are in model units. */
+export interface SecondaryRig {
+  particleCount: number
+  /** 0 marks a particle the skeleton places. */
+  inverseMass: Float64Array
+  /** The author's linear damping, read as Bullet reads it: the share of velocity lost in one second. */
+  damping: Float64Array
+  segments: SegmentTable
+  links: LinkTable
+  samples: SampleTable
+  colliders: ColliderTable
+}
+
+export interface SecondarySolverOptions {
+  /** Gravity in model units per second squared. Default `[0, -98, 0]`, MMD's standard gravity. */
+  gravity?: readonly [number, number, number]
+}
