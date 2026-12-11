@@ -1,7 +1,7 @@
 # Stage UI MMD
 
 - `MMDBody` registers the performer's layers from `createPerformanceLayers`; do not construct or register layers anywhere else, so the headless runner and the scene perform the same body.
-- Every bone write happens in a pose stage registered on `MMDFramePipeline`, before `mmd.beforePhysics()`. Do not read Ammo internals (`physics.bodies`, btRigidBody).
+- Every bone write happens in a pose stage registered on `MMDFramePipeline`, before `mmd.beforePhysics()`. The one exception is the physics service: between `beforePhysics` and `afterPhysics` it writes the physics-owned bones, and no pose stage writes those. Do not read Ammo internals (`physics.bodies`, btRigidBody).
 - Morph writers set channels on their morph-runtime layer; never write `morphTargetInfluences` directly.
 - Pure, renderer-neutral motion math belongs in `@proj-airi/motion-driver-humanoid` or `@proj-airi/motion-driver-natural`, tested in Node. Do not import `@proj-airi/stage-ui-live2d` from this package.
 - Diagnostics snapshot and command field names are a QA contract; change them together with `src/stores/motion-diagnostics.ts`, its test, and the README. Fields are only appended, unless the change deletes what a field reports and no reader remains; record that removal in the ADR that deletes it (the idle agency ADR removed `nextWanderAtMs`). Recording and frame measurements exclude each other.
