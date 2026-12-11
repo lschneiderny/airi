@@ -41,6 +41,20 @@ side and 10 degrees down shows half a second earlier and unfolds a reply, so
 Natural reads it for the quarter second before she answers, until talking
 ends the read. No emotion pulse is sent.
 
+`talk` (talk, 60 s, version 1) is the scenario talk is measured on. `speak`
+holds a constant level of 0.1 under five 80 ms peaks, which no voice sounds
+like through the app's lip-sync: its level, its silences and its onsets are
+all outside what recorded voices read. `talk` speaks in turns whose mouth
+level is synthesized from facts of recorded voices as the app's lip-sync reads
+them (`TALK_VOICE` in `src/t2-3d/scenarios.ts`): voiced runs and silences of
+measured lengths, and in each run peaks at measured gaps and levels with
+measured dips between them. A turn's length is drawn from the lengths of saved
+model replies (`TALK_TURN_SECONDS`), and 3 to 6 s of listening lie between
+turns. It labels no peak, so `gesture-timing` does not judge it. It sets no
+energy or mood, so `--energy` and `--mood` hold for the whole run, and it
+shows no chat panel. The lab-tools README says how the facts are fitted and
+what the voice is held against.
+
 `speak-phrases` (talk, 60 s, version 1) is for visual review of speech
 gestures; no report judges it. Its utterances have two to four phrases, each
 with two to four labelled peaks 0.55 to 1.0 s apart at strengths of 0.35 to
@@ -980,7 +994,7 @@ needs no GPU. Models and textures remain outside the repository. The optional
 load and gaze integration tests use `AIRI_QA_MMD_MODEL` when set.
 
 `--model`, `--scenario` and `--out` are required. Scenarios are `idle`,
-`idle-drive`, `music`, `music-beat`, `gaze-shift`, `speak`, `speak-phrases`, `gesture-under-clip`, `emotions`, `walk`, `settle`,
+`idle-drive`, `music`, `music-beat`, `gaze-shift`, `speak`, `talk`, `speak-phrases`, `gesture-under-clip`, `emotions`, `walk`, `settle`,
 `walk-mood-arc`, `touch`, `sleepy-no-clip`, `emotion-bands`, `touch-sides`, `emotion-compose`, `idle-acts`, `idle-self-touch`, `idle-hands`, `idle-postures` and `idle-scripted`. Seed defaults to 1;
 duration and warm-up default to the scenario's values (10 s warm-up).
 Scored duration is capped at 120 s, except for `walk-mood-arc` (150 s), `emotion-bands` (200 s), `touch-sides` and `emotion-compose` (50 s each) and the idle-class `idle`, `idle-drive`, `music`, `music-beat` and

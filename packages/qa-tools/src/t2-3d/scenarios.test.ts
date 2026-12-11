@@ -8,11 +8,11 @@ import { LAYER_FADE_SECONDS } from '@proj-airi/stage-ui-mmd/composables/mmd/laye
 import { describe, expect, it } from 'vitest'
 
 import { idleDriveDetail, QA_DRIVE_CUED, QA_IDLE_DRIVE } from './idle-drive'
-import { IDLE_ACT_CUES, IDLE_HANDS_CUES, IDLE_POSTURE_EMOTIONS, IDLE_POSTURE_PLAYS, IDLE_SCRIPTED_CUES, IDLE_SELF_TOUCH_CUES, motion3dScenarios, scriptBeats } from './scenarios'
+import { IDLE_ACT_CUES, IDLE_HANDS_CUES, IDLE_POSTURE_EMOTIONS, IDLE_POSTURE_PLAYS, IDLE_SCRIPTED_CUES, IDLE_SELF_TOUCH_CUES, motion3dScenarios, scriptBeats, TALK_VOICE } from './scenarios'
 
 describe('motion3d scenario timelines', () => {
   // Default seed-1 counts; gaze count varies with seeded hold/return durations.
-  const counts = { 'idle': 1, 'idle-drive': 1, 'music': 1, 'music-beat': 1, 'gaze-shift': 18, 'speak': 11, 'speak-phrases': 5, 'gesture-under-clip': 9, 'emotions': 13, 'walk': 6, 'settle': 3, 'walk-mood-arc': 13, 'touch': 10, 'sleepy-no-clip': 5, 'emotion-bands': 22, 'touch-sides': 9, 'emotion-compose': 12, 'idle-acts': 14, 'idle-self-touch': 18, 'idle-hands': 14, 'idle-postures': 22, 'idle-scripted': 12 } as const
+  const counts = { 'idle': 1, 'idle-drive': 1, 'music': 1, 'music-beat': 1, 'gaze-shift': 18, 'speak': 11, 'speak-phrases': 5, 'talk': 6, 'gesture-under-clip': 9, 'emotions': 13, 'walk': 6, 'settle': 3, 'walk-mood-arc': 13, 'touch': 10, 'sleepy-no-clip': 5, 'emotion-bands': 22, 'touch-sides': 9, 'emotion-compose': 12, 'idle-acts': 14, 'idle-self-touch': 18, 'idle-hands': 14, 'idle-postures': 22, 'idle-scripted': 12 } as const
   it.each(motion3dScenarios)('replays $id for equal seeds and varies for another seed', (scenario) => {
     const first = scenario.timeline(1, scenario.seconds)
     expect(scenario.timeline(1, scenario.seconds)).toEqual(first)
@@ -246,6 +246,40 @@ describe('motion3d scenario timelines', () => {
     expect(shown).toHaveLength(1)
     expect(shown[0]).toMatchObject({ unfold: true })
     expect(voices.filter(voice => voice.at > shown[0].at && voice.at - shown[0].at <= 0.5)).toHaveLength(1)
+  })
+
+  it.each([1, 2, 3])('talks in turns for seed %i: a mouth level that opens and closes inside each turn, 3 to 6 s of listening between turns, and no energy or mood', (seed) => {
+    const scenario = motion3dScenarios.find(scenario => scenario.id === 'talk')
+    if (!scenario)
+      throw new Error('Missing talk scenario')
+    const cues = scenario.timeline(seed, 60)
+    expect(cues.length).toBeGreaterThanOrEqual(1)
+    expect(cues.every(cue => cue.kind === 'voice')).toBe(true)
+    for (const cue of cues) {
+      if (cue.kind !== 'voice')
+        continue
+      expect(cue.seconds).toBeGreaterThanOrEqual(2 - TALK_VOICE.voicedSeconds[0] - TALK_VOICE.silentSeconds[3])
+      expect(cue.at + cue.seconds).toBeLessThanOrEqual(59.5)
+      expect(cue.envelope).toHaveLength(Math.ceil(cue.seconds * 60))
+      expect(cue.emphasis).toEqual([])
+      expect(Math.min(...cue.envelope)).toBeGreaterThanOrEqual(0)
+      // The lip-sync caps the mouth at the highest peak level measured.
+      expect(Math.max(...cue.envelope)).toBeLessThanOrEqual(TALK_VOICE.peakLevel[4])
+      expect(Math.max(...cue.envelope)).toBeGreaterThanOrEqual(TALK_VOICE.peakLevel[0])
+      // No silence inside a turn outlasts the longest one drawn.
+      let silent = 0
+      for (const level of cue.envelope.slice(1)) {
+        silent = level > 0 ? 0 : silent + 1
+        expect(silent / 60).toBeLessThanOrEqual(TALK_VOICE.silentSeconds[3] + 1 / 60)
+      }
+    }
+    cues.slice(1).forEach((cue, i) => {
+      const previous = cues[i]
+      if (cue.kind !== 'voice' || previous.kind !== 'voice')
+        return
+      expect(cue.at - previous.at - previous.seconds).toBeGreaterThanOrEqual(3)
+      expect(cue.at - previous.at - previous.seconds).toBeLessThanOrEqual(6)
+    })
   })
 
   it.each([1, 2, 3])('speaks in phrases for seed %i: two to four phrases an utterance, silent pauses between them, and no energy or mood', (seed) => {
