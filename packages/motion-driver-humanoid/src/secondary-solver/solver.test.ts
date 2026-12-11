@@ -3,7 +3,7 @@ import type { RigSketch, RootPose } from './solver.test-fixtures'
 import { describe, expect, it } from 'vitest'
 
 import { COLLIDER_BOX, COLLIDER_CAPSULE } from './contracts'
-import { applyHang } from './hang'
+import { applyHang, massBelow } from './hang'
 import { SECONDARY_MAX_SUBSTEPS, SecondarySolver } from './solver'
 import { bendDegrees, buildRig, chainSketch, directionDifferenceDegrees, placeRig } from './solver.test-fixtures'
 
@@ -288,5 +288,16 @@ describe('secondarySolver', () => {
 
     expect(other.position).toEqual(one.position)
     expect(other.swing).toEqual(one.swing)
+  })
+})
+
+describe('massBelow', () => {
+  it('counts a particle once when a segment without length shares it as head and end', () => {
+    const { rig } = buildRig({
+      particles: [{ at: [0, 0, 0], mass: 0 }, { at: [0, -1, 0], mass: 1 }, { at: [0, -2, 0], mass: 2 }],
+      segments: [{ from: 0, to: 1, parent: -1 }, { from: 1, to: 1, parent: 0 }, { from: 1, to: 2, parent: 1 }],
+    })
+
+    expect(Array.from(massBelow(rig))).toEqual([3, 2, 2])
   })
 })

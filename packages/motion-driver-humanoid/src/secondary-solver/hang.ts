@@ -27,14 +27,15 @@ export function applyHang(rig: SecondaryRig, authorCompliance: Float64Array, han
 
 /**
  * Per segment, the mass of the moving particles it carries: its end, every particle of the segments below it, and the
- * heads of forked children it holds through links.
+ * heads of forked children it holds through links. Each particle counts once.
  */
 export function massBelow(rig: SecondaryRig): Float64Array {
   const { segments, inverseMass } = rig
   const mass = (particle: number): number => inverseMass[particle] > 0 ? 1 / inverseMass[particle] : 0
   const below = new Float64Array(segments.count)
+  // A segment without length ends on its own head, which the segment above already carries.
   for (let s = 0; s < segments.count; s++)
-    below[s] = mass(segments.to[s])
+    below[s] = segments.from[s] === segments.to[s] ? 0 : mass(segments.to[s])
   // Children come after their parents, so a backward sweep adds every subtree before its parent reads it.
   for (let s = segments.count - 1; s >= 0; s--) {
     const parent = segments.parent[s]
