@@ -8,7 +8,7 @@ import type { StageModel } from './stage'
 import { errorMessageFrom } from '@moeru/std'
 import { Alert, Button, GhostButton, Range, SelectTab, Skeleton } from '@proj-airi/ui'
 import { useEventListener } from '@vueuse/core'
-import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, useTemplateRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, useTemplateRef, watch } from 'vue'
 
 import { BODY_PART_NAMES, BODY_PARTS } from '../body-parts'
 import { meanPose } from '../player/mean-pose'
@@ -115,7 +115,28 @@ async function load() {
   }
 }
 
-const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+/** What the pose loop last asked every side for. */
+let askedSeconds: number | undefined
+let askedParts: readonly BodyPart[] = []
+/**
+ * True when the page holds an input that the pose last asked for lacks and that the next turn can show at once: a seek
+ * or a frame step, or a change of hidden parts on a paused scene. While the scene plays, a change of hidden parts
+ * waits for the next drawn frame, because the part eases over the motion time that frame passes.
+ */
+function inputWaits(clock: TransportClock) {
+  return clock.timeSeconds !== askedSeconds || (!clock.playing && hidden.value !== askedParts)
+}
+
+/** Ends the pose loop's wait for the display, when one is under way. */
+let endWait: (() => void) | undefined
+/** Waits for the next drawn frame, or for an input the next turn can show at once, whichever comes first. */
+function nextFrameOrInput() {
+  return new Promise<void>((resolve) => {
+    endWait = resolve
+    requestAnimationFrame(() => resolve())
+  })
+}
+watch([() => transport.value?.timeSeconds, hidden], () => transport.value && inputWaits(transport.value) && endWait?.(), { flush: 'sync' })
 
 /**
  * The pose loop of one loaded scene. Each turn gives the clock the frame time drawn since the last turn, asks every
@@ -136,19 +157,20 @@ async function play(id: number, clock: TransportClock) {
       // plays on from where it stopped. It neither skips ahead nor counts as a seek.
       clock.tick(Math.min(unspentSeconds, LONGEST_STEP_SECONDS))
       unspentSeconds = 0
-      const askedSeconds = clock.timeSeconds
+      const seconds = askedSeconds = clock.timeSeconds
       const drawnBefore = drawn
       // Every side takes the same hidden parts, read once: a change during this turn waits for the next one.
-      const parts = hidden.value
-      const poses = await Promise.all(players.map(({ player, offsetSeconds }) => player.pose(clock.timeSeconds + offsetSeconds, parts)))
+      const parts = askedParts = hidden.value
+      const poses = await Promise.all(players.map(({ player, offsetSeconds }) => player.pose(seconds + offsetSeconds, parts)))
       if (id !== loadId)
         return
       // Every side takes its pose in one go, between two drawn frames.
       poses.forEach((pose, index) => pose && applySkeletonPose(players[index].mesh, pose))
-      posedSeconds = askedSeconds
-      // A pose nobody has seen yet waits for the display. A hidden tab draws nothing, so the loop rests there too.
-      if (drawn === drawnBefore)
-        await nextFrame()
+      posedSeconds = seconds
+      // A pose nobody has seen yet waits for the display, unless an input came during the turn. A hidden tab draws
+      // nothing, so the loop rests there too.
+      if (drawn === drawnBefore && !inputWaits(clock))
+        await nextFrameOrInput()
     }
   }
   catch (error) {
