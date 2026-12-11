@@ -11,7 +11,9 @@ import { computed, onMounted, ref, useTemplateRef, watch } from 'vue'
 import ReviewPanel from './review-panel.vue'
 import SceneView from './scene-view.vue'
 
-import { appendEntry, fetchScenes, fetchState } from './api'
+import { meanPose } from '../player/mean-pose'
+import { appendEntry, fetchRecording, fetchScenes, fetchState } from './api'
+import { sceneSides } from './sides'
 
 // The page follows the system's light or dark scheme.
 useTheme()
@@ -32,6 +34,22 @@ const options = computed(() => (scenes.value ?? []).toReversed().map(({ scene })
 })))
 const shown = computed(() => scenes.value?.find(({ scene }) => scene.id === sceneId.value))
 const view = useTemplateRef('view')
+
+/** What the player view shows of the scene: its sides, and how to read them. */
+const sceneSource = computed(() => {
+  const scene = shown.value?.scene
+  if (!scene)
+    return undefined
+  const sides = sceneSides(scene)
+  return {
+    sides,
+    /** The scene's recordings, with the pose a hidden part holds: its mean pose in the generated recording. */
+    read: async () => {
+      const recordings = await Promise.all(sides.map(side => fetchRecording(scene.id, side.key)))
+      return { recordings, held: meanPose(recordings[0]) }
+    },
+  }
+})
 
 let lastSave: Promise<unknown> = Promise.resolve()
 
@@ -114,11 +132,18 @@ onMounted(load)
     </Alert>
 
     <div
-      v-if="shown && scenes"
+      v-if="shown && scenes && sceneSource"
       :key="shown.scene.id"
       :class="['min-h-0 flex flex-1 flex-col gap-3 overflow-y-auto', 'lg:flex-row lg:overflow-visible']"
     >
-      <SceneView ref="view" :stored="shown" :class="['min-h-120 min-w-0 flex-1', 'lg:min-h-0']" />
+      <SceneView
+        ref="view"
+        :sides="sceneSource.sides"
+        :model-hash="shown.scene.rig.assetSha256"
+        :read="sceneSource.read"
+        held-from="the generated side"
+        :class="['min-h-120 min-w-0 flex-1', 'lg:min-h-0']"
+      />
       <ReviewPanel
         :stored="shown"
         :standing="standingRating(scenes, shown.scene)"
