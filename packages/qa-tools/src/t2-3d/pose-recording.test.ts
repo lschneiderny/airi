@@ -1,7 +1,7 @@
 import { Bone, BufferAttribute, BufferGeometry, Quaternion, Skeleton, SkinnedMesh, Vector3 } from 'three'
 import { describe, expect, it } from 'vitest'
 
-import { applyPoseAfterPhysics, applyPoseFrame, parsePoseRecording, PoseRecorder, PoseRecordingRefusal } from './pose-recording'
+import { applyPoseAfterPhysics, applyPoseFrame, parsePoseRecording, performerSha256, PoseRecorder, PoseRecordingRefusal } from './pose-recording'
 
 const NAMES = ['center', 'still', 'arm', 'hair', 'adjust']
 const [CENTER, STILL, ARM, HAIR, ADJUST] = [0, 1, 2, 3, 4]
@@ -38,8 +38,11 @@ function angle(a: Quaternion, b: Quaternion): number {
 
 const turn = (frame: number) => new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), 0.1 * frame)
 
-/** A run of four frames: she walks from frame 0, her arm turns from frame 2, physics turns her hair, and `adjust` is solved after physics. */
-function record() {
+/**
+ * A run of four frames: she walks from frame 0, her arm turns from frame 2, physics turns her hair, and `adjust` is solved
+ * after physics. `physics` changes what the physics step does, and `arm` how far the performer turns her arm.
+ */
+function record({ physics = 5, arm = 0 } = {}) {
   const mesh = rig()
   const { bones } = mesh.skeleton
   const recorder = new PoseRecorder(mesh, RIG)
@@ -47,11 +50,11 @@ function record() {
     mesh.position.x = frame
     bones[CENTER].position.y = 0.5 * frame
     if (frame >= 2)
-      bones[ARM].quaternion.copy(turn(frame))
+      bones[ARM].quaternion.copy(turn(frame + arm))
     bones[ADJUST].quaternion.identity()
     recorder.posed()
-    bones[HAIR].quaternion.copy(turn(frame + 5))
-    bones[ADJUST].quaternion.copy(turn(-frame))
+    bones[HAIR].quaternion.copy(turn(frame + physics))
+    bones[ADJUST].quaternion.copy(turn(-frame * physics / 5))
     if (mesh.morphTargetInfluences)
       mesh.morphTargetInfluences[1] = frame === 3 ? 1 : 0
     recorder.stepped()
@@ -110,5 +113,12 @@ describe('pose recording', () => {
     expect(() => parsePoseRecording({ ...header, version: 2 }, data)).toThrow(PoseRecordingRefusal)
     expect(() => applyPoseFrame(recording, FRAMES, rig())).toThrow(PoseRecordingRefusal)
     expect(() => applyPoseFrame(recording, 0, other)).toThrow(PoseRecordingRefusal)
+  })
+
+  it('gives one performer digest whatever physics did, and another when the performer moves differently', () => {
+    const digest = (run: ReturnType<typeof record>) => performerSha256(parsePoseRecording(run.header, run.data))
+
+    expect(digest(record({ physics: 9 }))).toBe(digest(record()))
+    expect(digest(record({ arm: 0.5 }))).not.toBe(digest(record()))
   })
 })
