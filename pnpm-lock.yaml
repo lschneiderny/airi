@@ -1449,6 +1449,9 @@ importers:
       '@proj-airi/lab-tools':
         specifier: workspace:^
         version: link:../../packages/lab-tools
+      '@proj-airi/motion-driver-humanoid':
+        specifier: workspace:^
+        version: link:../../packages/motion-driver-humanoid
       '@proj-airi/qa-tools':
         specifier: workspace:^
         version: link:../../packages/qa-tools

@@ -38,14 +38,24 @@ export const LONGEST_STEP_SECONDS = 0.05
  */
 export const EASE_SECONDS = 0.2
 
+/**
+ * Which physics moves hair and cloth on a side: Bullet, as the app runs it, or the secondary solver with its hang
+ * setting, the degrees gravity may bend a joint at rest.
+ */
+export type PhysicsBackend = { readonly solver: 'bullet' } | SecondaryBackend
+export interface SecondaryBackend { readonly solver: 'secondary', readonly hangDegrees: number }
+
+export const BULLET: PhysicsBackend = { solver: 'bullet' }
+
 /** Ammo's fixed step, as `@moeru/three-mmd-physics-ammo` sets it. An update of this length runs one step. */
 const PHYSICS_STEP_SECONDS = 1 / 65
 
 /**
- * The longest time one physics update simulates. A longer step forward drops the rest, as the app's frame pipeline
- * does (`MMD_PHYSICS_MAX_STEPS_PER_FRAME` in `@proj-airi/stage-ui-mmd`): two of Ammo's fixed steps.
+ * The longest time one Bullet update simulates. A longer step forward drops the rest, as the app's frame pipeline
+ * does (`MMD_PHYSICS_MAX_STEPS_PER_FRAME` in `@proj-airi/stage-ui-mmd`): two of Ammo's fixed steps. The secondary
+ * solver caps its own substeps and takes the whole step.
  */
-const LONGEST_PHYSICS_STEP_SECONDS = 2 * PHYSICS_STEP_SECONDS
+const LONGEST_BULLET_STEP_SECONDS = 2 * PHYSICS_STEP_SECONDS
 
 /** True when two lists name the same body parts, in any order. */
 export function sameParts(a: readonly BodyPart[], b: readonly BodyPart[]): boolean {
@@ -67,6 +77,8 @@ export function sameParts(a: readonly BodyPart[], b: readonly BodyPart[]): boole
  *   and every body is put on its bone without speed. So hair and cloth keep their shape through the jump and go on
  *   from there when the scene plays. Bodies left where they were would be dragged across the floor to a model that
  *   walked.
+ *   The secondary solver keeps no shape through a reset: hair and cloth start again from their drawn pose on the new
+ *   pose, so a jump to one time gives the same pose whatever was shown before.
  *
  * A hidden part's bones hold still: each keeps the rotation and the position the held pose gives it, while the rest of
  * the body plays. The part still moves with what it hangs from. Hair and cloth stay with physics and swing from the
@@ -75,6 +87,7 @@ export function sameParts(a: readonly BodyPart[], b: readonly BodyPart[]): boole
 export class MotionPlayer {
   private model: PlayerModel | undefined
   private recording: PoseRecording | undefined
+  private backend: PhysicsBackend = BULLET
   /** The pose hidden parts hold, as `meanPose` gives it. It is read from the recording when a part is first hidden. */
   private held: Float32Array | undefined
   /** The time of the last pose, or undefined when the next pose is a jump whatever its time. */
@@ -98,13 +111,16 @@ export class MotionPlayer {
    * `held` is the pose a hidden part holds, as `meanPose` gives it for a recording of the same rig. Sides that are
    * compared take the same one, so their hidden parts look alike. Without it, a hidden part holds the mean pose of
    * `recording`. Throws when `held` is of another skeleton.
+   *
+   * `backend` names the physics the model was given. It sets how much of a late step physics simulates.
    */
-  load(model: PlayerModel, recording: PoseRecording, held?: Float32Array): void {
+  load(model: PlayerModel, recording: PoseRecording, held?: Float32Array, backend: PhysicsBackend = BULLET): void {
     if (held && held.length !== model.mesh.skeleton.bones.length * MEAN_POSE_WIDTH)
       throw new Error(`The held pose is of ${held.length / MEAN_POSE_WIDTH} bones, the model has ${model.mesh.skeleton.bones.length}: the two are not the same rig`)
     this.model = model
     this.recording = recording
     this.held = held
+    this.backend = backend
     this.shownSeconds = undefined
     this.hidden = []
     this.holds.clear()
@@ -139,7 +155,8 @@ export class MotionPlayer {
     // The step of a jump moves nothing: a reset holds every body in place for the step after it. It must be a whole
     // fixed step all the same. A shorter update, as slow motion gives, can run no step at all and still release the
     // bodies, and their first real step would then throw them by the length of the jump.
-    this.show(frame, playsOn ? Math.min(stepSeconds, LONGEST_PHYSICS_STEP_SECONDS) : PHYSICS_STEP_SECONDS, !playsOn)
+    const longestStep = this.backend.solver === 'bullet' ? LONGEST_BULLET_STEP_SECONDS : Infinity
+    this.show(frame, playsOn ? Math.min(stepSeconds, longestStep) : PHYSICS_STEP_SECONDS, !playsOn)
     this.shownSeconds = timeSeconds
   }
 

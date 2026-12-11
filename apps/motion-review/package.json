@@ -17,6 +17,7 @@
     "@moeru/std": "catalog:",
     "@moeru/three-mmd": "catalog:",
     "@proj-airi/lab-tools": "workspace:^",
+    "@proj-airi/motion-driver-humanoid": "workspace:^",
     "@proj-airi/qa-tools": "workspace:^",
     "@proj-airi/stage-ui-mmd": "workspace:^",
     "@proj-airi/ui": "workspace:^",

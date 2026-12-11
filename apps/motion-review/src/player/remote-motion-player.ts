@@ -1,6 +1,7 @@
 import type { PoseRecording } from '@proj-airi/qa-tools/t2-3d/pose-recording'
 
 import type { BodyPart } from '../body-parts'
+import type { PhysicsBackend } from './motion-player'
 
 import { defineInvoke } from '@moeru/eventa'
 import { createContext } from '@moeru/eventa/adapters/webworkers'
@@ -42,13 +43,13 @@ export class RemoteMotionPlayer {
   }
 
   /**
-   * Takes the URL of the model file, the recording to show on the model, and the pose a hidden body part holds, as
-   * `MotionPlayer.load` takes it. The next `pose` is a jump.
+   * Takes the URL of the model file, the recording to show on the model, the pose a hidden body part holds, and the
+   * physics that moves hair and cloth, as `MotionPlayer.load` takes them. The next `pose` is a jump.
    */
-  async load(modelUrl: string, recording: PoseRecording, held?: Float32Array): Promise<void> {
+  async load(modelUrl: string, recording: PoseRecording, held?: Float32Array, backend?: PhysicsBackend): Promise<void> {
     this.loaded = false
     this.shownSeconds = undefined
-    await this.answered(this.loadModel({ modelUrl, recording, held }))
+    await this.answered(this.loadModel({ modelUrl, recording, held, backend }))
     this.loaded = true
   }
 
