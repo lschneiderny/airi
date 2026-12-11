@@ -47,7 +47,7 @@ Slow motion shows each recorded frame for longer. It does not blend frames.
 
 ### Marks and the rating
 
-Press `M` at the moment something looks wrong, then click the body part. Playback goes on. A click on a part without `M` marks the time of the click. A mark takes the motion time of the pose on screen, which is behind the clock while "Settling hair and cloth…" shows. The new mark opens in the list, where one of eight words and a note can be added; both are optional. A click on the time of a mark jumps to it, and clears a loop that does not hold that time.
+Press `M` at the moment something looks wrong, then click the body part. Playback goes on. A click on a part without `M` marks the time of the click. A mark takes the motion time of the pose on screen, which is a frame or two behind the clock. The new mark opens in the list, where one of eight words and a note can be added; both are optional. A click on the time of a mark jumps to it, and clears a loop that does not hold that time.
 
 "Take back" strikes a mark through and takes it out of the count. The store keeps it as taken back, so it stays struck through after a reload, and "Put back" returns it.
 
@@ -59,16 +59,22 @@ Each of these is appended to the review store at once, and the store changes not
 
 ### How a side plays
 
-`MotionPlayer` in `src/player/motion-player.ts` has two calls. `load` takes a model and a recording. `pose(t, hidden)` sets the model to motion time `t`, holds the hidden body parts still and steps its physics. The player derives everything else from what it is given:
+`MotionPlayer` in `src/player/motion-player.ts` has two calls. `load` takes a model and a recording. `pose(t, hidden)` sets the model to motion time `t`, holds the hidden body parts still and steps its physics. The player derives everything else from what it is given. No pose takes longer than one physics step, so the picture never waits for hair and cloth:
 
 - A time a little after the last one plays on, with physics stepped by the difference.
-- The same time again changes nothing, so a pause freezes hair and cloth.
-- Any other time is a jump: a step back, a step forward of more than 0.05 s, which is the longest step the page's clock takes while it plays, a loop wrap, or the first pose. The player puts hair and cloth at rest, resets physics and replays the two seconds before the new time, unseen. Where the recording holds less, it holds the first frame for the missing part.
-- Other hidden parts than the last pose had are a jump too, at any time.
+- The same time and the same hidden parts again change nothing, so a pause freezes hair and cloth.
+- Anything else is a jump: a step back, a step forward of more than 0.05 s, which is the longest step the page's clock takes while it plays, a loop wrap, the first pose, or other hidden parts while the time stands still. The model takes the new pose at once, and the physics bodies move with it: each bone that physics owns keeps its pose relative to its parent, and every body is put on its bone without speed. So hair and cloth keep the shape they had and go on from there when the scene plays.
 
-Physics of a heavy model takes most of a frame, so each side runs its player in a Web Worker on a copy of the model without textures (`RemoteMotionPlayer`). The page puts the poses on the drawn models once every side has answered, so the sides are never drawn at two times. A jump costs the time that two seconds of physics take; the page shows "Settling hair and cloth…" until both sides are ready.
+Hair and cloth are therefore not exact right after a jump: they have lost their speed, and their shape is the one of the time left behind. In the QA model's walk they catch up within about a second and a half of playing. The body's pose is exact at once.
 
-A recording's warm-up frames are not played. They feed the replay before the first scored frame. A reference with a longer or shorter warm-up starts its scored part together with the recording's.
+A jump asks physics three things, in this order: a reset before the model moves, a reset after, and one fixed step of 1/65 s. Each guards against a fault measured on the QA model:
+
+- With one reset after the move, Ammo sweeps the bounds of every body that is still dynamic from its old place to its new one. After a seek across the walk's turn every body then overlaps every other, and Ammo aborts with "OOM". The first reset moves nothing and makes the bodies kinematic.
+- A reset holds every body for the next physics update only. In slow motion an update is shorter than Ammo's fixed step and can run no step at all. The bodies are then released while Ammo still has their old place, and the next step throws hair by the length of the jump. The fixed step uses up the hold at once.
+
+Physics of a heavy model takes most of a frame, so each side runs its player in a Web Worker on a copy of the model without textures (`RemoteMotionPlayer`). The page puts the poses on the drawn models once every side has answered, so the sides are never drawn at two times. Every side gets the same time and the same hidden parts in the same turn, so a jump treats the sides alike.
+
+A recording's warm-up frames are not played. A reference with a longer or shorter warm-up starts its scored part together with the recording's.
 
 ### Hiding a body part
 
@@ -91,7 +97,7 @@ The pose a hidden part holds is its mean pose in the generated recording, over t
 
 A part owns the bones it starts at and every bone that hangs from one of them, down to the next part's start. So the twist bones hold with the arm, the fingers with the hand, and the eyes with the head. A bone that follows another through a grant belongs with the bone it follows, wherever it hangs: the D copies of the leg bones, and a model's own helpers, such as a shoulder corrective that follows the upper arm. The neck holds with the head and with the shoulders. センター and グルーブ carry the whole body, and their rotation is the way the body faces, so the hips hold their position only.
 
-Hair and cloth stay with physics. A bone physics moves is never held, and it swings from the held bones as it would in the app. A change of hidden parts resets physics and replays two seconds, as a jump does, so the picture waits about as long.
+Hair and cloth stay with physics. A bone physics moves is never held, and it swings from the held bones as it would in the app. While the scene plays, a part that is hidden or shown eases into its held pose, or back out of it, over 0.2 s of motion time, and physics carries on from where it is: the bones that hair and cloth hang from do not snap. While the scene is paused there is no time to ease over, so the part holds at once and the physics bodies move with it, as on a jump.
 
 A held part ignores what the recording did to keep the body together. With the hips or a leg hidden, the feet no longer stay on the floor.
 
@@ -117,7 +123,7 @@ pnpm -F @proj-airi/motion-review serve   # the server alone, without a build
 pnpm -F @proj-airi/motion-review dev     # the page with hot reload; it sends /api and /models to the server
 ```
 
-The tests cover the server's routes over `MemoryReviewStore`, the clock, the loop, the physics reset rule, the bones of each body part, the mean pose, and the held pose of a hidden part. They draw nothing.
+The tests cover the server's routes over `MemoryReviewStore`, the clock, the loop, what a jump and a hide toggle ask of physics, the bones of each body part, the mean pose, and the held pose of a hidden part. They draw nothing.
 
 ## When to use
 

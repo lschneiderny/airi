@@ -7,7 +7,7 @@ import { Bone, BufferGeometry, Quaternion, Skeleton, SkinnedMesh, Vector3 } from
 import { describe, expect, it } from 'vitest'
 
 import { MEAN_POSE_WIDTH, meanPose } from './mean-pose'
-import { MotionPlayer } from './motion-player'
+import { EASE_SECONDS, MotionPlayer } from './motion-player'
 
 const HZ = 60
 const FRAME = 1 / HZ
@@ -20,6 +20,10 @@ const Y = new Vector3(0, 1, 0)
 const TRUNK_STEP = 0.001
 /** The turn fake physics gives the hair. */
 const HAIR_TURN = 1.5
+/** The frames a part takes to ease into its held pose while the scene plays. */
+const EASE_FRAMES = Math.round(EASE_SECONDS * HZ)
+/** The turn about x that a recording swinging about `middle` gives the neck, the head and the arm on a frame. */
+const recordedTurn = (frame: number, middle = 0.5, swing = 0.4) => middle + swing * Math.sin(frame / 60 * 2 * Math.PI)
 
 /** A trunk with an arm and a neck; on the neck a head, and on the head hair that physics owns and an eye the model solves after physics. */
 function rig(): SkinnedMesh {
@@ -46,7 +50,7 @@ function record(middle: number, swing: number): PoseRecording {
   const { bones } = mesh.skeleton
   const recorder = new PoseRecorder(mesh, { physicsOwned: [HAIR], afterPhysics: [EYE] })
   for (let frame = 0; frame < FRAMES; frame++) {
-    const turn = middle + swing * Math.sin(frame / 60 * 2 * Math.PI)
+    const turn = recordedTurn(frame, middle, swing)
     bones[TRUNK].quaternion.setFromAxisAngle(Y, TRUNK_STEP * frame)
     for (const index of [NECK, HEAD, ARM])
       bones[index].quaternion.setFromAxisAngle(X, turn)
@@ -124,22 +128,75 @@ describe('hidden body parts', () => {
 
   it('leaves hair on a hidden head to physics', () => {
     const { player, bones } = side(generated)
-
     player.pose(3, ['head'])
+
+    player.pose(3 + FRAME, ['head'])
 
     expect(apart(bones[HAIR].quaternion, aboutX(HAIR_TURN))).toBeLessThan(1e-6)
   })
 
-  it('resets physics and replays two seconds when a part is hidden, with the part held from the reset on', () => {
-    const { player, asked } = side(generated)
+  it('eases a part into its held pose while the scene plays, and physics carries on without a reset', () => {
+    const { player, bones, asked } = side(generated)
     player.pose(5)
     asked()
 
-    player.pose(5, ['head'])
+    // A quarter of the way: the head and the eye, which the model solves after physics, have each gone the same share.
+    for (let frame = 1; frame <= EASE_FRAMES / 4; frame++)
+      player.pose(5 + frame * FRAME, ['head'])
+    const share = 0.25 ** 2 * (3 - 2 * 0.25)
+    const turn = recordedTurn(300 + EASE_FRAMES / 4)
+    expect(apart(bones[HEAD].quaternion, aboutX(turn + share * (0.5 - turn)))).toBeLessThan(1e-3)
+    expect(apart(bones[EYE].quaternion, aboutX(-turn + share * (turn - 0.5)))).toBeLessThan(1e-3)
 
+    for (let frame = EASE_FRAMES / 4 + 1; frame <= EASE_FRAMES; frame++)
+      player.pose(5 + frame * FRAME, ['head'])
+    expect(apart(bones[HEAD].quaternion, aboutX(0.5))).toBeLessThan(1e-4)
+    expect(apart(bones[EYE].quaternion, aboutX(-0.5))).toBeLessThan(1e-4)
+
+    expect(asked().map(step => 'reset' in step ? 'reset' : step.update)).toEqual(Array.from({ length: EASE_FRAMES }, (_, index) => 301 + index))
+  })
+
+  it('eases a part back to its recorded motion when it is shown again, without a reset', () => {
+    const { player, bones, asked } = side(generated)
+    player.pose(5, ['head', 'left-arm'])
+    asked()
+
+    player.pose(5 + FRAME, ['left-arm'])
+    expect(apart(bones[HEAD].quaternion, aboutX(0.5))).toBeGreaterThan(1e-4)
+    expect(apart(bones[HEAD].quaternion, aboutX(recordedTurn(301)))).toBeGreaterThan(1e-4)
+    for (let frame = 2; frame <= EASE_FRAMES; frame++)
+      player.pose(5 + frame * FRAME, ['left-arm'])
+
+    expect(apart(bones[HEAD].quaternion, aboutX(recordedTurn(300 + EASE_FRAMES)))).toBeLessThan(1e-4)
+    expect(apart(bones[ARM].quaternion, aboutX(0.5))).toBeLessThan(1e-4)
+    expect(asked().every(step => 'update' in step)).toBe(true)
+  })
+
+  it('holds a part at once when it is hidden while the time stands still, and moves the bodies with it', () => {
+    const { player, bones, asked } = side(generated)
+    player.pose(5)
+    player.pose(5 + FRAME)
+    asked()
+
+    player.pose(5 + FRAME, ['head'])
+
+    expect(apart(bones[HEAD].quaternion, aboutX(0.5))).toBeLessThan(1e-4)
+    // The bodies go onto the held head, so the hair is not torn towards it when the scene plays again.
     const steps = asked()
-    expect(steps.map(step => 'reset' in step ? { reset: step.reset } : { update: step.update })).toEqual([{ reset: 180 }, ...Array.from({ length: 121 }, (_, index) => ({ update: 180 + index }))])
-    expect(Math.max(...steps.map(step => apart(step.head, aboutX(0.5))))).toBeLessThan(1e-4)
+    expect(steps.map(step => 'reset' in step ? 'reset' : 'update')).toEqual(['reset', 'reset', 'update'])
+    expect(apart(steps[0].head, aboutX(recordedTurn(301)))).toBeLessThan(1e-4)
+    expect(apart(steps[1].head, aboutX(0.5))).toBeLessThan(1e-4)
+  })
+
+  it('holds every hidden part at once on a jump', () => {
+    const { player, bones } = side(generated)
+    player.pose(5)
+
+    player.pose(5 + FRAME, ['head'])
+    player.pose(2, ['head', 'left-arm'])
+
+    expect(apart(bones[HEAD].quaternion, aboutX(0.5))).toBeLessThan(1e-4)
+    expect(apart(bones[ARM].quaternion, aboutX(0.5))).toBeLessThan(1e-4)
   })
 
   it('plays on without a reset while the hidden parts stay the same', () => {
@@ -151,19 +208,6 @@ describe('hidden body parts', () => {
     player.pose(5 + FRAME, ['left-arm', 'head'])
 
     expect(asked().map(step => 'update' in step && step.update)).toEqual([301])
-  })
-
-  it('resets again when a part is shown, and plays its recorded motion from then on', () => {
-    const { player, bones, asked } = side(generated)
-    player.pose(5, ['head', 'left-arm'])
-    asked()
-
-    player.pose(5 + FRAME, ['left-arm'])
-
-    expect(asked()[0]).toMatchObject({ reset: 181 })
-    const recorded = aboutX(0.5 + 0.4 * Math.sin(301 / 60 * 2 * Math.PI))
-    expect(apart(bones[HEAD].quaternion, recorded)).toBeLessThan(1e-4)
-    expect(apart(bones[ARM].quaternion, aboutX(0.5))).toBeLessThan(1e-4)
   })
 
   it('shows every part again after a new load', () => {
