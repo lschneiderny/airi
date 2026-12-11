@@ -3,6 +3,7 @@ import type { DecodedMotionTrace } from '@proj-airi/qa-tools/t2-3d/read-trace'
 
 import type { PreparedTrace, Vec3 } from '../metrics'
 import type { GaitSteps } from '../metrics/gait'
+import type { SteadyStretch } from '../reports/walk-head'
 
 import { readFileSync } from 'node:fs'
 
@@ -62,6 +63,36 @@ export interface WalkTravelReading {
 
 const NOT_READ: WalkTravelReading = { strides: 0, stepRate: null, stepLength: null, parts: null }
 
+/** The hips' travel along the path up to each frame, leg lengths: the direction they move in, so a turn is not travel. */
+export function pathProgress(p: PreparedTrace, gait: GaitSteps): number[] {
+  const legLength = p.input.trace.rig.legLength
+  const hips = p.rootPosition
+  const progress = [0]
+  for (let i = 1; i < hips.length; i++)
+    progress.push(progress[i - 1] + ((hips[i][0] - hips[i - 1][0]) * Math.sin(gait.path[i]) + (hips[i][2] - hips[i - 1][2]) * Math.cos(gait.path[i])) / legLength)
+  return progress
+}
+
+/**
+ * How far the hips are ahead of the body's average progress at each frame of a stretch, leg lengths. The average
+ * progress at a frame is the progress averaged over one stride centred on the frame, the stretch's mean stride long,
+ * with the two end frames at half weight when the stride is an even number of frames.
+ */
+export function aboutAverageProgress(progress: readonly number[], stretch: SteadyStretch): number[] {
+  const strideFrames = Math.round((stretch.to - stretch.from) / stretch.strides)
+  const half = Math.floor(strideFrames / 2)
+  return stretch.frames.map((i) => {
+    let sum = 0
+    let weights = 0
+    for (let k = Math.max(0, i - half); k <= Math.min(progress.length - 1, i + half); k++) {
+      const weight = strideFrames % 2 === 0 && Math.abs(k - i) === half ? 0.5 : 1
+      sum += progress[k] * weight
+      weights += weight
+    }
+    return progress[i] - sum / weights
+  })
+}
+
 /**
  * How far each part travels forward and back with each step, about the body's average progress: what a camera that
  * moves with the walk shows, and a camera pinned to the hips hides.
@@ -84,28 +115,12 @@ export function walkTravel(p: PreparedTrace, positions: Readonly<Partial<Record<
   const legLength = p.input.trace.rig.legLength
   const hips = p.rootPosition
   const along = (from: Vec3, to: Vec3, i: number) => ((to[0] - from[0]) * Math.sin(gait.path[i]) + (to[2] - from[2]) * Math.cos(gait.path[i])) / legLength
-  /** The hips' travel along the path up to each frame. */
-  const progress = [0]
-  for (let i = 1; i < hips.length; i++)
-    progress.push(progress[i - 1] + along(hips[i - 1], hips[i], i))
+  const progress = pathProgress(p, gait)
   const sums = WALK_TRAVEL_PARTS.map(() => ({ size: 0, cos: 0, sin: 0 }))
   let travelled = 0
   for (const stretch of stretches) {
     travelled += progress[stretch.to] - progress[stretch.from]
-    const strideFrames = Math.round((stretch.to - stretch.from) / stretch.strides)
-    const half = Math.floor(strideFrames / 2)
-    /** The progress averaged over one stride centred on frame i, the two end frames at half weight when the stride is an even number of frames. */
-    const average = (i: number) => {
-      let sum = 0
-      let weights = 0
-      for (let k = Math.max(0, i - half); k <= Math.min(hips.length - 1, i + half); k++) {
-        const weight = strideFrames % 2 === 0 && Math.abs(k - i) === half ? 0.5 : 1
-        sum += progress[k] * weight
-        weights += weight
-      }
-      return sum / weights
-    }
-    const about = stretch.frames.map(i => progress[i] - average(i))
+    const about = aboutAverageProgress(progress, stretch)
     const series: Record<WalkTravelPart, number[]> = {
       hips: about,
       trunkBase: stretch.frames.map((i, k) => about[k] + along(hips[i], trunkBase[i], i)),
