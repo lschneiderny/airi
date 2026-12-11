@@ -1,0 +1,129 @@
+import { minJerk } from '../dynamics'
+import { deriveSeed } from '../noise'
+import { createRandomStream } from '../random'
+import { DEG } from './channels'
+
+/**
+ * The head's motion while she talks, fitted to capture of a person talking: for the head's yaw (`turn`), pitch (`nod`)
+ * and roll (`tilt`) against the chest, the gain in degrees of the motion in each band of `TALK_HEAD_BANDS`. With these
+ * gains and `TALK_HEAD_VIGOUR` the motion alone reads the capture takes' median in each band, as the lab reads a
+ * talking head.
+ * `lab:motion3d talk fit` writes them to lab-tools' `fixtures/motion3d/talk-v1.json`, and a lab-tools test holds this
+ * copy equal to that file.
+ */
+export const TALK_HEAD_FIT = {
+  turn: { mid: 2.413, fast: 0.436 },
+  nod: { mid: 1.803, fast: 0.367 },
+  tilt: { mid: 1.876, fast: 0.246 },
+} as const
+
+/**
+ * How the head's vigour rises and falls, fitted to the same capture: the whole motion is scaled by a level that moves
+ * from one drawn level to the next every `seconds`. A level is log-normal about 1 with `spread` as the deviation of
+ * its logarithm. With these values the motion alone reads the takes' median variety of the head's speed from second
+ * to second, and their median carry of one second's speed into the next. The fixture and the test are
+ * `TALK_HEAD_FIT`'s.
+ */
+export const TALK_HEAD_VIGOUR = { spread: 0.809, seconds: 1.113 } as const
+
+export const TALK_HEAD_AXES = ['turn', 'nod', 'tilt'] as const
+/** The rates the lab splits a talking head's rotation by, in hertz (`TALK_BANDS` in lab-tools' talk reading). */
+export const TALK_HEAD_BANDS = { mid: [0.5, 2], fast: [2, 6] } as const
+
+/**
+ * The form: in each band of each axis, `count` oscillators of equal size whose rates wander inside the band's middle
+ * `inner` share, on a log scale. Each rate eases toward a drawn rate with time constant `glide` seconds and draws the
+ * next after `cycles[0]` to `cycles[1]` of its cycles, so no stretch repeats and the speed has no step.
+ */
+const FORM = { count: 3, inner: 0.8, glide: 0.5, cycles: [1, 3] } as const
+
+interface Oscillator {
+  phase: number
+  rate: number
+  target: number
+  /** Cycles left before the next rate is drawn. */
+  left: number
+}
+
+/** The standard normal's 95th percentile: a level's draw stays in the middle nine tenths. */
+const NINE_TENTHS = 1.645
+
+export type TalkHeadGains = Readonly<Record<typeof TALK_HEAD_AXES[number], { readonly mid: number, readonly fast: number }>>
+export interface TalkHeadVigour { readonly spread: number, readonly seconds: number }
+
+/**
+ * A talking head's turn, nod and tilt against the chest, in radians, as a seeded pure function of the time it has
+ * been advanced by. At gain 1 it is the fitted motion; the caller scales and gates it.
+ */
+export class TalkHead {
+  /** Turn, nod and tilt at the last `advance`, radians. */
+  readonly value = new Float64Array(TALK_HEAD_AXES.length)
+  private random
+  private levels
+  private oscillators: Oscillator[][][] = []
+  /** The vigour's level moves from `from` to `to`; `at` is how far, 0 to 1. */
+  private level = { from: 1, to: 1, at: 0 }
+
+  /** `gains` are degrees for each axis and band; the lab's fit passes its own gains and vigour to read the form. */
+  constructor(private readonly seed: number, private readonly gains: TalkHeadGains = TALK_HEAD_FIT, private readonly vigour: TalkHeadVigour = TALK_HEAD_VIGOUR) {
+    this.random = createRandomStream(deriveSeed(seed, 144))
+    this.levels = createRandomStream(deriveSeed(seed, 145))
+    this.reset()
+  }
+
+  reset(): void {
+    this.random = createRandomStream(deriveSeed(this.seed, 144))
+    this.levels = createRandomStream(deriveSeed(this.seed, 145))
+    this.level = { from: this.drawLevel(), to: this.drawLevel(), at: 0 }
+    this.value.fill(0)
+    this.oscillators = TALK_HEAD_AXES.map(() => Object.values(TALK_HEAD_BANDS).map(band => Array.from({ length: FORM.count }, () => {
+      const rate = this.draw(band)
+      return { phase: 2 * Math.PI * this.random(), rate, target: this.draw(band), left: this.cycles() }
+    })))
+  }
+
+  private draw([low, high]: readonly [number, number]): number {
+    const margin = (1 - FORM.inner) / 2
+    return low * (high / low) ** (margin + FORM.inner * this.random())
+  }
+
+  private cycles(): number {
+    return FORM.cycles[0] + (FORM.cycles[1] - FORM.cycles[0]) * this.random()
+  }
+
+  private drawLevel(): number {
+    let normal: number
+    do
+      normal = Math.sqrt(-2 * Math.log(1 - this.levels())) * Math.cos(2 * Math.PI * this.levels())
+    while (Math.abs(normal) > NINE_TENTHS)
+    return Math.exp(this.vigour.spread * normal)
+  }
+
+  /** Advances the motion by `dt` seconds. */
+  advance(dt: number): void {
+    const level = this.level
+    level.at += dt / this.vigour.seconds
+    if (level.at >= 1)
+      this.level = { from: level.to, to: this.drawLevel(), at: level.at - 1 }
+    const vigour = this.level.from + (this.level.to - this.level.from) * minJerk(this.level.at)
+    const ease = 1 - Math.exp(-dt / FORM.glide)
+    const bands = Object.values(TALK_HEAD_BANDS)
+    TALK_HEAD_AXES.forEach((axis, a) => {
+      const gains = [this.gains[axis].mid, this.gains[axis].fast]
+      let sum = 0
+      this.oscillators[a].forEach((band, b) => {
+        for (const oscillator of band) {
+          oscillator.rate += (oscillator.target - oscillator.rate) * ease
+          oscillator.phase += 2 * Math.PI * oscillator.rate * dt
+          oscillator.left -= oscillator.rate * dt
+          if (oscillator.left <= 0) {
+            oscillator.target = this.draw(bands[b])
+            oscillator.left = this.cycles()
+          }
+          sum += gains[b] * Math.sin(oscillator.phase)
+        }
+      })
+      this.value[a] = vigour * sum * DEG
+    })
+  }
+}

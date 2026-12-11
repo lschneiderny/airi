@@ -45,6 +45,7 @@ export { BodyReach, bodyReach } from './reach'
 export type { BodyTransform } from './skeleton'
 export { BodySkeleton, spineWeights } from './skeleton'
 export type { LayerOutput, MergedPerformancePlan, PerformanceContext, PerformanceLayer, PerformanceModulation, PerformancePlan } from './stack'
+export { TALK_HEAD_AXES, TALK_HEAD_BANDS, TALK_HEAD_FIT, TALK_HEAD_VIGOUR, TalkHead } from './talk-head'
 
 export interface BodyPerformerOptions {
   readonly traits: BodyRigTraits

@@ -15,6 +15,7 @@ import { ARM_TIMING, CORRECTION, GestureArms } from './gesture-arms'
 import { addOffsets, BEAT_PATHS, GESTURE_FORMS, gestureGain, gestureTempo, NO_OFFSET, writeFormHand, writeHandShare } from './gesture-forms'
 import { writeHandShape } from './hand-shapes'
 import { drawPhrase, GESTURE_PLACES, gestureDrive, nextHands, retractShare } from './phrases'
+import { TalkHead } from './talk-head'
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
 
@@ -350,6 +351,9 @@ class GesturePerformer {
   /** The body's hold for the current phrase, and the additive output of the gesture body layer. */
   readonly body = new PhrasePose()
   readonly bodyAdditive = new Float64Array(BODY_CHANNELS.length)
+  /** The head's own motion while she talks (`TalkHead`), and how far it has eased in, 0 to 1. */
+  private readonly talkHead: TalkHead
+  private talkHeadShare = 0
   /** A weight shift the body layer asks of the posture between thoughts (`SHIFT`). */
   shift: { readonly support: number, readonly until: number } | null = null
   private random
@@ -389,6 +393,7 @@ class GesturePerformer {
     this.random = createRandomStream(deriveSeed(seed, 140))
     this.corrections = createRandomStream(deriveSeed(seed, 141))
     this.phrases = createRandomStream(deriveSeed(seed, 142))
+    this.talkHead = new TalkHead(seed)
     this.reset()
   }
 
@@ -401,6 +406,8 @@ class GesturePerformer {
     this.random = createRandomStream(deriveSeed(this.seed, 140))
     this.corrections = createRandomStream(deriveSeed(this.seed, 141))
     this.phrases = createRandomStream(deriveSeed(this.seed, 142))
+    this.talkHead.reset()
+    this.talkHeadShare = 0
     this.dominant = this.random() < 0.85 ? 'right' : 'left'
     this.tick = -1
     this.unit = { active: false, sides: [], twoHand: false, drive: 0.5, start: 0, strokes: 0, retracting: false, bySpeech: false, leaning: false }
@@ -508,9 +515,33 @@ class GesturePerformer {
     }
     this.body.advance(now)
     this.body.write(this.bodyAdditive, freeShare(input.owned.head))
+    this.moveHead(input)
     if (this.shift && now >= this.shift.until)
       this.shift = null
     this.report.phase = this.phase()
+  }
+
+  /**
+   * Adds the talking head's motion to the body layer's neck and head while she speaks and may gesture. It eases in over
+   * the gesture layers' enter time and out over the arms' exit time, takes the gesture gain of her drive as a stroke's
+   * size does, and takes 0.6 under a gaze that is not free and a clip's share of the head as the head beat does. Silent,
+   * it writes nothing, so the layer's output stays bit-identical to having no head motion.
+   */
+  private moveHead(input: BodyPerformanceInput): void {
+    const talking = input.voice.speaking && this.performable(input)
+    this.talkHeadShare = Math.max(0, Math.min(1, this.talkHeadShare + (talking ? BODY_TICK / TIMING.enter : -BODY_TICK / ARM_TIMING.exit)))
+    const additive = this.bodyAdditive
+    additive[NECK_PITCH - 1] = additive[NECK_PITCH] = additive[HEAD_PITCH - 1] = additive[HEAD_PITCH] = 0
+    if (this.talkHeadShare === 0)
+      return
+    this.talkHead.advance(BODY_TICK)
+    const gain = minJerk(this.talkHeadShare) * gestureGain(gestureDrive(input.energy.level, input.mood)) * freeShare(input.owned.head) * (input.gaze.kind === 'free' ? 1 : HEAD_BEAT.heldGaze)
+    for (let axis = 0; axis < 3; axis++) {
+      const value = gain * this.talkHead.value[axis]
+      // The phrase's hold has written the two rolls; the yaws and pitches are this motion's alone.
+      additive[NECK_PITCH - 1 + axis] += HEAD_BEAT.neckShare * value
+      additive[HEAD_PITCH - 1 + axis] += (1 - HEAD_BEAT.neckShare) * value
+    }
   }
 
   /** Not while listening, sleepy, resting or asleep (4a), and only standing or sitting. */
