@@ -36,12 +36,14 @@ const basicProps = computed(() => ({
   <BasicButton
     v-bind="basicProps"
     :class="[
-      'rounded-lg border-none bg-transparent outline-none',
-      'text-neutral-700 dark:text-neutral-200',
+      'rounded-lg border-none outline-none',
+      // One fill and one text color at a time: two utilities of one property leave the winner to the stylesheet's order.
+      active
+        ? 'bg-primary-500/15 text-primary-800 dark:bg-primary-400/15 dark:text-primary-200'
+        : 'bg-transparent text-neutral-700 dark:text-neutral-200',
       'hover:bg-primary-500/10 hover:text-primary-700 dark:hover:bg-primary-400/10 dark:hover:text-primary-300',
       'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-300',
       'active:bg-primary-500/20 active:text-primary-800 dark:active:text-primary-200',
-      active && 'bg-primary-500/15 text-primary-800 dark:bg-primary-400/15 dark:text-primary-200',
       sizeClasses[size],
     ]"
   >
