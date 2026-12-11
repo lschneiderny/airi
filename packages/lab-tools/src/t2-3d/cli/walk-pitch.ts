@@ -1,6 +1,6 @@
 import type { Motion3dCliContext } from '../../../bin/motion3d'
 import type { ReferenceManifest } from '../reference/manifest'
-import type { WalkPitchFit, WalkPitchStyle } from '../walk-pitch/fit'
+import type { WalkPitchFit, WalkPitchReading, WalkPitchStyle } from '../walk-pitch/fit'
 
 import { readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -41,6 +41,15 @@ export async function fitWalkPitchFromCapture(directory: string, manifest: Refer
 
 const lagText = (lag: number) => `${lag < 0 ? '-' : '+'}${Math.abs(lag).toFixed(3)}`
 
+/** Each part's pitch with each step beside the committed fit of the capture walks, one line a part. */
+export function walkPitchLines(reading: WalkPitchReading): string[] {
+  const { fit } = readWalkPitchFit()
+  return WALK_PITCH_PARTS.map((part) => {
+    const read = reading.parts?.[part]
+    return `PART ${part} read=${read ? `${read.degrees.toFixed(3)} deg at ${lagText(read.lag)}` : 'n/a'} fit=${fit[part].degrees.value.toFixed(3)} deg (${fit[part].degrees.p5.toFixed(3)} to ${fit[part].degrees.p95.toFixed(3)}) at ${lagText(fit[part].lag.value)} (${lagText(fit[part].lag.p5)} to ${lagText(fit[part].lag.p95)})`
+  })
+}
+
 /**
  * `lab:motion3d walk-pitch fit` writes the fit the gait's pitch with each step is held to, from the capture walks.
  * `lab:motion3d walk-pitch <run>` reads a walk run the same way and prints each part beside the fit, with how long
@@ -68,17 +77,13 @@ export async function walkPitchMotion3d(args: readonly string[], context: Motion
 }
 
 async function readRuns(dirs: readonly string[], context: Motion3dCliContext): Promise<number> {
-  const { fit } = readWalkPitchFit()
   for (const dir of dirs) {
     context.signal.throwIfAborted()
     const trace = await readTrace(join(resolve(context.cwd, dir), 'trace.json'))
     const reading = readWalkPitch(trace)
     const lead = strikeReadLead(trace)
     console.info(`RUN ${dir} strides=${reading.strides} steps/s=${reading.stepRate?.toFixed(2) ?? 'n/a'}`)
-    for (const part of WALK_PITCH_PARTS) {
-      const read = reading.parts?.[part]
-      console.info(`PART ${part} read=${read ? `${read.degrees.toFixed(3)} deg at ${lagText(read.lag)}` : 'n/a'} fit=${fit[part].degrees.value.toFixed(3)} deg (${fit[part].degrees.p5.toFixed(3)} to ${fit[part].degrees.p95.toFixed(3)}) at ${lagText(fit[part].lag.value)} (${lagText(fit[part].lag.p5)} to ${lagText(fit[part].lag.p95)})`)
-    }
+    console.info(walkPitchLines(reading).join('\n'))
     console.info(`STRIKE read ${lead ? `${lead.median.toFixed(3)} step before the gait's heel strike (p5 ${lead.p5.toFixed(3)}, p95 ${lead.p95.toFixed(3)}, ${lead.strikes} strikes)` : 'n/a: the trace has no gait events'}`)
   }
   return 0
