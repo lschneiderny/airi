@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { ARM_NOISE_DEGREES } from './arms'
 import { ARM_START, BODY_TICK, channelIndex, DEG, JOINT_LIMITS, SIDES } from './channels'
 import { BodyCollision, KEY_HEADROOM } from './collision'
+import { ARM_TIMING } from './gesture-arms'
 import { GESTURE_FORMS, gestureGain, NO_OFFSET, writeArmFormHand, writeHandShare } from './gesture-forms'
 import { createGestureLayers } from './gestures'
 import { writeHandShape } from './hand-shapes'
@@ -304,6 +305,13 @@ function markedSide(run: Run, stroke: { hit: number, hand: string }, rig: BodyRi
 const utterance = (start: number, energy: number, onsets: Utterance['onsets'], extra: Partial<Utterance> = {}): Utterance => ({ start, end: start + 6, energy, onsets, ...extra })
 const peaks = (start: number, major = true) => [1.0, 2.1, 3.0, 4.2, 5.4].map((at, i) => ({ at: start + at, major: major && i % 2 === 0 }))
 
+/**
+ * The script with a clip holding both arms: no gesture unit opens, so no phrase holds the body and no stroke moves it,
+ * while the talking head (`TalkHead`) moves exactly as in the script's own run. Its run differs from one without gesture
+ * layers only on the neck and head, so subtracting it leaves what the phrases and strokes add there.
+ */
+const armsHeld = (script: Script): Script => ({ ...script, owned: time => ({ ...script.owned?.(time), leftArm: 1, rightArm: 1, leftFingers: 1, rightFingers: 1 }) })
+
 describe('co-speech gestures', () => {
   it('leaves the performer bit-identical when nothing speaks', () => {
     const silent: Script = { utterances: [] }
@@ -593,21 +601,28 @@ describe('co-speech gestures', () => {
   })
 
   it('turns the trunk and tilts the head toward a one-handed phrase, lifts that shoulder and settles the other, more when livelier', () => {
-    // Seed 3 opens with a one-handed phrase at both energies.
-    const measure = (energy: number) => {
-      const script: Script = { utterances: [utterance(0.5, energy, peaks(0.5))], still: true }
-      const run = perform(script, 6.5, { seed: 3 })
-      const still = perform(script, 6.5, { seed: 3, layers: false })
-      const hand = strokes(run)[0].hand as BodySide
-      expect(hand).not.toBe('both')
-      const toward = hand === 'left' ? 1 : -1
-      // The first phrase only: the next may go on with the other hand or both.
-      const first = strokes(run)[0].index
-      const end = run.frames.findIndex((f, i) => i > first && f.gesture.hand !== hand)
-      const held = run.frames.slice(0, end < 0 ? undefined : end).map((f, i) => ({ f, s: still.frames[i] })).filter(({ f }) => f.gesture.phase === 'hold' || f.gesture.phase === 'stroke')
-      const mean = (c: number) => held.reduce((sum, { f, s }) => sum + f.channels[c] - s.channels[c], 0) / held.length
+    const script = (energy: number): Script => ({ utterances: [utterance(0.5, energy, peaks(0.5))], still: true })
+    // The first phrase only, until the next goes on with the other hand or both, or the other hand leans in for it.
+    const firstPhrase = (run: Run) => {
+      const { hand, index } = strokes(run)[0]
       const other: BodySide = hand === 'left' ? 'right' : 'left'
-      return { turn: toward * mean(channelIndex('upperYaw')), tilt: toward * mean(channelIndex('headRoll')), lift: mean(ARM_START[hand]), free: mean(ARM_START[other]) }
+      const end = run.frames.findIndex((f, i) => i > index && (f.gesture.hand !== hand || f.gesture.activation[other] > 0))
+      return { hand, alone: hand !== 'both' && run.frames[index].gesture.activation[other] === 0, frames: run.frames.slice(0, end < 0 ? undefined : end) }
+    }
+    // A seed whose first phrase is one-handed at both energies: the other hand is down as it strokes.
+    const seed = Array.from({ length: 40 }, (_, i) => i + 1).find(candidate => [0.45, 0.85].every(energy => firstPhrase(perform(script(energy), 6.5, { seed: candidate })).alone))
+    expect(seed).toBeDefined()
+    const measure = (energy: number) => {
+      const run = perform(script(energy), 6.5, { seed })
+      // The talking head rolls the head all through the utterance; the phrase's tilt comes on top of it.
+      const still = perform(armsHeld(script(energy)), 6.5, { seed })
+      const { hand, frames } = firstPhrase(run)
+      const side = hand as BodySide
+      const toward = side === 'left' ? 1 : -1
+      const held = frames.map((f, i) => ({ f, s: still.frames[i] })).filter(({ f }) => f.gesture.phase === 'hold' || f.gesture.phase === 'stroke')
+      const mean = (c: number) => held.reduce((sum, { f, s }) => sum + f.channels[c] - s.channels[c], 0) / held.length
+      const other: BodySide = side === 'left' ? 'right' : 'left'
+      return { turn: toward * mean(channelIndex('upperYaw')), tilt: toward * mean(channelIndex('headRoll')), lift: mean(ARM_START[side]), free: mean(ARM_START[other]) }
     }
     const calm = measure(0.45)
     const lively = measure(0.85)
@@ -622,18 +637,28 @@ describe('co-speech gestures', () => {
   })
 
   it('eases the body\'s phrase hold out when a walk starts mid-phrase and in when she arrives, and ends the walk\'s phrase on arrival', () => {
-    // Seed 3 gestures one-handed, so a standing phrase tilts the head toward the hand; only the phrase hold rolls it.
+    // A standing phrase that is one-handed tilts the head toward the hand. The seed is one whose phrase is one-handed
+    // where it is read standing, before the walk and after the arrival.
     const roll = channelIndex('headRoll')
     const speech = (walking: (time: number) => boolean): Script => ({ utterances: [{ start: 0.5, end: 10, energy: 0.65, onsets: Array.from({ length: 9 }, (_, i) => ({ at: 1 + i, major: i % 2 === 0 })) }], still: true, walking })
+    const departs = speech(time => time >= 2.6)
+    const arrives = speech(time => time < 3)
+    const alone = (script: Script, time: number, seed: number) => {
+      const { hand, activation } = perform(script, time, { seed }).frames.at(-1)!.gesture
+      return (hand === 'left' || hand === 'right') && activation[hand === 'left' ? 'right' : 'left'] === 0
+    }
+    const seed = Array.from({ length: 200 }, (_, i) => i + 1).find(candidate => alone(departs, 2.5, candidate) && alone(arrives, 4, candidate))
+    expect(seed).toBeDefined()
     const held = (script: Script) => {
-      const run = perform(script, 7, { seed: 3 })
-      const bare = perform(script, 7, { seed: 3, layers: false })
+      const run = perform(script, 7, { seed })
+      // The talking head rolls the head too, walking or standing; only the phrase hold comes on top of it.
+      const bare = perform(armsHeld(script), 7, { seed })
       return { run, at: (time: number) => Math.abs(run.frames[Math.round(time / BODY_TICK) - 1].channels[roll] - bare.frames[Math.round(time / BODY_TICK) - 1].channels[roll]) }
     }
-    const departing = held(speech(time => time >= 2.6))
+    const departing = held(departs)
     expect(departing.at(2.5)).toBeGreaterThan(1 * DEG)
     expect(departing.at(3.6)).toBeLessThan(0.05 * DEG)
-    const arriving = held(speech(time => time < 3))
+    const arriving = held(arrives)
     expect(arriving.at(2.9)).toBeLessThan(0.05 * DEG)
     expect(arriving.at(4)).toBeGreaterThan(1 * DEG)
     // Standing again, the unit goes on in phrases: its hands prepare for a new one before they lower.
@@ -646,7 +671,8 @@ describe('co-speech gestures', () => {
     const roll = channelIndex('headRoll')
     const script: Script = { utterances: [{ start: 0.5, end: 5.4, energy: 0.5, onsets: [{ at: 1 }, { at: 1.9 }, { at: 4.5, weak: true }], pauses: [[2.3, 4.2]] }], still: true, walking: time => time < 4.8 }
     const run = perform(script, 7, { seed: 3 })
-    const bare = perform(script, 7, { seed: 3, layers: false })
+    // The talking head rolls the head while she speaks; the body's phrase hold would come on top of it.
+    const bare = perform(armsHeld(script), 7, { seed: 3 })
     expect(run.frames.some(frame => frame.time > 4.5 && frame.time < 4.8 && frame.gesture.unitSeq === 2)).toBe(true)
     // Until the hands go home at 5.7 s: the weight shift that follows them (`SHIFT`) tilts the head on its own.
     const held = run.frames.map((frame, k) => Math.abs(frame.channels[roll] - bare.frames[k].channels[roll]))
@@ -1250,7 +1276,8 @@ describe('co-speech gestures', () => {
     for (const facing of [undefined, turning]) {
       const script: Script = { utterances: [utterance(0.5, 0.65, peaks(0.5))], facing }
       const run = perform(script, 9)
-      const silent = perform(script, 9, { layers: false })
+      // The talking head turns, nods and tilts the head all through the utterance; the beats come on top of it.
+      const silent = perform(armsHeld(script), 9)
       const nod = run.frames.map((frame, i) => pitch.reduce((sum, c) => sum + frame.channels[c] - silent.frames[i].channels[c], 0) / DEG)
       added.push(nod)
       for (let i = 0; i < run.frames.length; i++) {
@@ -1279,6 +1306,70 @@ describe('co-speech gestures', () => {
     }
     // The same beat on top of a different gaze pitch: equal to the frame's float32 resolution (about 4e-7 degrees here).
     expect(Math.max(...added[0].map((v, i) => Math.abs(v - added[1][i])))).toBeLessThan(1e-5)
+  })
+
+  describe('talking head', () => {
+    // The neck and head's yaw, pitch and roll (channels 15 to 20), and the body layer's head motion while she talks
+    // (`TalkHead`). A clip holds both arms, so no stroke's head beat and no phrase's tilt is on the head.
+    const head = [15, 16, 17, 18, 19, 20]
+    const speech = (energy: number, extra: Partial<Script> = {}, gaze: Utterance['gaze'] = 'free'): Script => armsHeld({ utterances: [utterance(1, energy, [], { gaze })], still: true, ...extra })
+    const added = (script: Script, seconds: number, seed = 1) => {
+      const run = perform(script, seconds, { seed })
+      const bare = perform(script, seconds, { seed, layers: false })
+      return run.frames.map((frame, i) => head.map(c => frame.channels[c] - bare.frames[i].channels[c]))
+    }
+    // The utterance runs from 1 to 7 s; the motion has eased in after the layers' enter time.
+    const enter = createGestureLayers({ traits, seed: 1 })[0].enterSeconds!
+    const eased = (i: number) => (i + 1) * BODY_TICK > 1 + enter + BODY_TICK && (i + 1) * BODY_TICK < 7
+
+    it('adds nothing to the head while she is silent, and eases it out to nothing within the arms\' exit time once she stops', () => {
+      const script = speech(0.65)
+      const run = perform(script, 9)
+      const bare = perform(script, 9, { layers: false })
+      const still = run.frames.map((frame, i) => head.every(c => Object.is(frame.channels[c], bare.frames[i].channels[c])))
+      expect(run.frames.every((frame, i) => frame.time >= 1 || still[i])).toBe(true)
+      // Moving at first, and from the end of the ease on the same as without gesture layers to the last bit.
+      const gone = still.findLastIndex(same => !same) + 1
+      expect(run.frames[gone].time).toBeLessThanOrEqual(7 + ARM_TIMING.exit + BODY_TICK + 1e-9)
+      expect(still[Math.round((7 + ARM_TIMING.exit / 2) / BODY_TICK) - 1]).toBe(false)
+    })
+
+    it('turns, nods and tilts the head while she speaks, the neck taking 0.35 of each axis', () => {
+      // `HEAD_BEAT.neckShare`, the share a stroke's head beat gives the neck.
+      const neckShare = 0.35
+      const motion = added(speech(0.65), 8)
+      for (let axis = 0; axis < 3; axis++) {
+        const whole = motion.map(frame => frame[axis] + frame[axis + 3])
+        expect(Math.max(...whole.filter((_, i) => eased(i)).map(Math.abs)), `axis ${axis}`).toBeGreaterThan(1 * DEG)
+        expect(Math.max(...motion.map((frame, i) => Math.abs(frame[axis] - neckShare * whole[i]))), `axis ${axis}`).toBeLessThan(1e-6)
+      }
+    })
+
+    it('scales the head\'s motion with her energy as a stroke\'s size', () => {
+      const calm = added(speech(0.5), 7)
+      const lively = added(speech(0.85), 7)
+      // A neutral mood: the drive is the energy.
+      const ratio = gestureGain(0.85) / gestureGain(0.5)
+      for (let i = 0; i < calm.length; i++) {
+        if (eased(i))
+          head.forEach((c, k) => expect(Math.abs(lively[i][k] - ratio * calm[i][k]), `channel ${c} at ${((i + 1) * BODY_TICK).toFixed(3)}`).toBeLessThan(1e-6))
+      }
+      expect(Math.max(...calm.flat().map(Math.abs))).toBeGreaterThan(1 * DEG)
+    })
+
+    it('takes 0.6 of the head\'s motion under a gaze that is not free, and all of it while a clip owns the head', () => {
+      // `HEAD_BEAT.heldGaze`, the share of a stroke's head beat under a held gaze.
+      const heldGaze = 0.6
+      const free = added(speech(0.65), 7)
+      const held = added(speech(0.65, {}, 'sustained'), 7)
+      for (let i = 0; i < free.length; i++) {
+        if (eased(i))
+          head.forEach((c, k) => expect(Math.abs(held[i][k] - heldGaze * free[i][k]), `channel ${c}`).toBeLessThan(1e-6))
+      }
+      expect(Math.max(...held.flat().map(Math.abs))).toBeGreaterThan(0.5 * DEG)
+      const owned = added(speech(0.65, { owned: () => ({ head: 1 }) }), 7)
+      expect(owned.flat().every(value => value === 0)).toBe(true)
+    })
   })
 
   it('drops Natural\'s emphasis nod from the head while a gesture unit performs', () => {

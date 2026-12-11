@@ -1312,6 +1312,27 @@ that is held in space while the feet turn. Any clip
 claim on a performing arm takes it within 90 ms; a two-handed unit then goes
 on one-handed with the arm it still has. Without speech or an arm form
 the layers stay at weight 0 and the output is bit-identical to having none.
+While she speaks and may gesture, the body layer also moves the head on its
+own (`TalkHead` in `performance/talk-head.ts`, MMD only): in each of yaw, pitch
+and roll, three oscillators between 0.5 and 2 Hz and three between 2 and 6 Hz,
+whose rates wander inside the band so no stretch repeats. One level scales
+the whole motion and moves by minimum jerk to a new level every 1.1 s, each
+drawn log-normally about 1 inside its middle nine tenths (0.26 to 3.8), so
+the head is livelier in one second and calmer in the next
+(`TALK_HEAD_VIGOUR`). The six gains (`TALK_HEAD_FIT`, 0.2 to 2.4 degrees) and
+the level's spread and seconds are fitted so the motion alone reads as the
+median of capture of a person talking: in each band of each axis, in how much
+its speed varies from second to second, and in how much of one second's speed
+carries into the next. It is not
+timed to the voice's onsets, because a person's head moves no more after an
+onset than at any other time. It eases in over the layers' enter time and out
+over the arms' exit time, takes the gain of her drive as a stroke's size does,
+takes 0.6 at a gaze that is not free, yields to a clip owning the head as the
+beat does, and is split 0.35 neck and 0.65 head. It adds to the gaze head, the
+stand's head wander, the head beat and the phrase's tilt, and goes on while a
+clip holds both arms or she walks. `lab:motion3d talk fit` writes the fit to
+lab-tools' `fixtures/motion3d/talk-v1.json`, and a lab-tools test holds the
+constants equal to that file.
 While a layer drives an arm channel, that channel keeps its own idle noise (a
 moving hold) and its passive drag yields to the activation, as the plumb line
 and pendulum already do; the drag returns as the activation falls.
