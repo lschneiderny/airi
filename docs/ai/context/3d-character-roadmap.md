@@ -167,6 +167,8 @@ The mean of the two arms, each the range of the arm's mean stride. The walks are
 
 The elbow's bend trails the upper arm by 0.033 and 0.030 of a stride on Chisa and 0.034 and 0.033 on Ellen, against the fit's 0.035; it trailed by 0.028 and 0.025 with the 40 ms set by hand.
 
+`walk-form` version 9 judges the swing over the steady stretches (`arm-swing`): the upper arm, the elbow, the clavicle and the wrist's two travels, each inside the middle half of the capture walks. P5 to P95 would not do, because the walk before the fix reads inside it on four of the five. The walk before the fix fails the line on both rigs, above the middle half on every reading but the elbow, and the fixed walk passes it. Version 9 also takes the bar of `wrist-lags` from capture. The forearm's swing in the world trails the upper arm's by 12.5 ms at the capture walks' median (P5 to P95 -86.9 to 47.5), read as the line reads it, and 11 of the 14 fail the old bar of 33 ms on each side. The fixed walk reads 0.0 and 16.7 ms on Chisa and 16.7 and 16.7 on Ellen, and passes.
+
 Outside the capture walks and not fixed here:
 
 - Every stride's swing is nearly the same size. The upper arm's size changes by 0.05 of itself from one stride to the next on Chisa, and the lowest capture walk changes by 0.16. The capture walks hold their turns and too few straight strides to fit a variation from ([issue 230](https://github.com/lschneiderny/airi/issues/230)).
