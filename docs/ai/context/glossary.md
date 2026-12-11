@@ -282,6 +282,16 @@ A [mark](#mark) joined with what an agent needs to act on it: the generators tha
 **Code:** `packages/lab-tools/src/t2-3d/review/findings.ts` `sceneFindings`, `issueKey`; `packages/lab-tools/src/t2-3d/review/part-reading.ts` `readPart`; `packages/lab-tools/src/t2-3d/review/body-part-generators.ts` `GENERATORS`; `packages/lab-tools/src/t2-3d/cli/review-findings.ts` `reviewFindingsMotion3d`.
 **Not to be confused with:** a code review finding; and a failing [motion score](#motion-score), which this glossary also calls a finding in the plain sense.
 
+
+### Fix review
+
+One sitting in which the owner says whether a fix removed the fault it answers. The motion review site plays the recordings before and after the fix side by side, of the same scenario and seed on the same rig, and states the fault in the owner's own earlier words: the [marks](#mark) on the body part of the fix's issue, or a description quoted when the fix review was made. A hash of the recordings decides which recording is on the left, so the owner cannot foresee it, and the sides have no name while the owner answers. The owner answers two questions: is the fault gone (yes, partly or no, with the side on which it is gone), and did anything get worse (no, or yes with a mark on the side where the part looks worse). The site names the sides once the answer is saved.
+
+"Yes" on the recording after the fix closes the fix's issue. "Partly", "no", and a fault seen gone on the recording before the fix leave it open. A mark that is worse on the recording after the fix is a new entry of the [worst-first](#worst-first) list. An answer can be taken back; an answer given after that is no longer blind, and the store says so.
+
+**Code:** `packages/lab-tools/src/t2-3d/review/store.ts` `FixReviewSchema`, `AnswerSchema`, `storedFixReview`; `packages/lab-tools/src/t2-3d/cli/review-fix.ts` `reviewFixMotion3d`, `reviewAnswersMotion3d`; `apps/motion-review/src/page/fix-review-panel.vue` takes the answer.
+**Not to be confused with:** a [review pair](#review-pair), which shows two runs blind and asks which moves better, without a fault to answer; and a [scene review](#scene-review), which looks for what is worst in one recording.
+
 ### Garment
 
 One piece of simulated geometry of the [body model](#body-model) that hangs from the hips or the spine: a skirt, a coat, a cape, a bow. Simulated chains that hang from the same bone are one garment when a triangle of the mesh ties them, or when that bone is not the hips or a spine bone. The model keeps its bones, the canonical bone it hangs from, and its rest shape. The arm guard does not treat a garment as an obstacle; the resting arm keeps clear of it within bounds, and the simulator moves it. A free-swinging garment that still holds the resting arm within those bounds is pinched.

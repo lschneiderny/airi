@@ -97,12 +97,12 @@ const KEY_PREFIX = 'motion-review'
  * does, so the key names those two and not one recording: the issue lives across recordings until a fix review closes
  * it. The rig is the first 12 characters of the model's hash.
  */
-export function issueKey(scene: Scene, part: BodyPart): string {
+export function issueKey(scene: Pick<Scene, 'scenario' | 'rig'>, part: BodyPart): string {
   return `${KEY_PREFIX}:${scene.scenario}:${scene.rig.assetSha256.slice(0, 12)}:${part}`
 }
 
 /** The keys an issue's body carries. */
-function keysOf(issue: KnownIssue): string[] {
+export function keysOf(issue: Pick<KnownIssue, 'body'>): string[] {
   return issue.body.split(/[^\w:.-]+/).filter(word => word.startsWith(`${KEY_PREFIX}:`))
 }
 

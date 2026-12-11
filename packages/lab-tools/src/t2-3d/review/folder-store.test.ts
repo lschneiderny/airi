@@ -1,4 +1,4 @@
-import type { Mark, Rating } from './store'
+import type { Answer, Fault, Mark, Rating, SideMark } from './store'
 
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { reviewSceneMotion3d } from '../cli/review-scene'
-import { FolderReviewStore, writeScene } from './folder-store'
+import { FolderReviewStore, writeFixReview, writeScene } from './folder-store'
 import { REVIEW_DIRECTORY } from './pair'
 import { poseHeader, TEST_POSE_DATA } from './test-recording'
 
@@ -19,11 +19,11 @@ describe('review store on a folder', () => {
       await rm(root, { recursive: true, force: true })
   })
 
-  async function writeRun(name: string, over: Parameters<typeof poseHeader>[0] = {}): Promise<string> {
+  async function writeRun(name: string, over: Parameters<typeof poseHeader>[0] = {}, data = TEST_POSE_DATA): Promise<string> {
     const run = join(root!, 'runs', name)
     await mkdir(run, { recursive: true })
     await writeFile(join(run, 'pose.json'), JSON.stringify(poseHeader(over)))
-    await writeFile(join(run, 'pose.bin'), TEST_POSE_DATA)
+    await writeFile(join(run, 'pose.bin'), data)
     return run
   }
 
@@ -89,5 +89,59 @@ describe('review store on a folder', () => {
     expect(listed).toHaveLength(1)
     expect(listed[0].marks.map(made => [made.session, made.order]).sort()).toEqual([[before, 1], [after, 1]])
     expect(await readFile(join(checkouts[0], scene.id, 'review.jsonl'), 'utf8')).toContain('"retraction"')
+  })
+
+  it('lists the fix review made from two walk runs beside the scenes, and keeps its marks and its answer', async () => {
+    root = await mkdtemp(join(tmpdir(), 'motion-review-'))
+    const reviewDirectory = join(root, 'store', 'linux', 'main', REVIEW_DIRECTORY)
+    const fault: Fault = { issue: { number: 181, title: 'Walk: head looks jerky', url: 'https://example.com/issues/181' }, parts: ['head'], marks: [], words: 'the head bobs like a chicken' }
+    const before = await writeRun('walk')
+    // The same mesh one unit to the side: other poses of the same scenario, seed and rig.
+    const after = await writeRun('walk-fixed', { gitSha: 'fixed00bb' }, new Uint8Array(new Float32Array([0, 0, 0, 1, 1, 0, 0]).buffer))
+    const unchanged = await writeRun('walk-unchanged', { gitSha: 'fixed00bb' })
+    const otherSeed = await writeRun('walk-seed-2', { gitSha: 'fixed00bb', seed: 2 })
+    const subjects: unknown[] = []
+    const make = (runs: { before: string, after: string }) => writeFixReview(reviewDirectory, runs, (subject) => {
+      subjects.push(subject)
+      return fault
+    }, '2026-01-04T00:00:00.000Z')
+
+    await expect(make({ before, after: otherSeed })).rejects.toThrow(/two seeds/)
+    await expect(make({ before, after: unchanged })).rejects.toThrow(/the same poses/)
+    // A refused pair never asks what its fix answers.
+    expect(subjects).toEqual([])
+    await writeScene(reviewDirectory, { recording: before })
+    const { fixReview } = await make({ before, after })
+    expect(subjects).toEqual([{ scenario: 'walk', rig: { assetSha256: fixReview.rig.assetSha256 } }])
+    // The same two recordings for the same issue are the same fix review.
+    await expect(make({ before, after })).rejects.toThrow(/already holds this fix review/)
+    // The page shows the id, so it names neither run's commit.
+    expect(fixReview.id).toMatch(/^fix-181-walk-s1-[0-9a-f]{8}$/)
+    // Another checkout that makes it draws the same side, and the store lists the two copies as one.
+    const elsewhere = await writeFixReview(join(root, 'store', 'linux', 'other', REVIEW_DIRECTORY), { before, after }, () => fault, '2026-01-04T00:00:00.000Z')
+    expect(elsewhere.fixReview).toEqual(fixReview)
+
+    const store = new FolderReviewStore([join(root, 'store')])
+    expect(await store.scenes()).toHaveLength(1)
+    expect((await store.fixReviews()).map(stored => stored.fixReview)).toEqual([fixReview])
+    expect(fixReview).toMatchObject({ before: { commit: 'c0ffee00aa', run: before }, after: { commit: 'fixed00bb', run: after }, fault })
+    expect(await store.file(fixReview.id, 'before.pose.bin')).toEqual(await readFile(join(before, 'pose.bin')))
+    expect(await store.file(fixReview.id, 'after.pose.bin')).toEqual(await readFile(join(after, 'pose.bin')))
+
+    const mark: SideMark = { kind: 'mark', at: '2026-01-05T00:00:00.000Z', session: '2026-01-04T23:50:00.000Z', order: 1, time: 3, part: 'left-arm', word: 'stiff', note: null, side: 'left' }
+    const answer: Answer = { kind: 'answer', at: '2026-01-05T00:01:00.000Z', gone: 'yes', goneSide: 'left', worse: true }
+    await store.append(fixReview.id, mark)
+    await store.append(fixReview.id, answer)
+
+    const reopened = new FolderReviewStore([reviewDirectory])
+    expect(await reopened.fixReviews()).toEqual([{ fixReview, marks: [mark], takenBack: [], answer, blind: true, revealed: true }])
+
+    // Two entries sent together are checked one after the other: the answer stands, so the mark is refused.
+    const lone = await writeFixReview(reviewDirectory, { before: after, after: before }, () => fault, '2026-01-04T00:00:00.000Z')
+    const together = await Promise.allSettled([
+      reopened.append(lone.fixReview.id, { ...answer, goneSide: null, gone: 'no', worse: false }),
+      reopened.append(lone.fixReview.id, mark),
+    ])
+    expect(together.map(result => result.status)).toEqual(['fulfilled', 'rejected'])
   })
 })

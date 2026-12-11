@@ -1,5 +1,6 @@
-import type { ReviewEntry, ReviewStore, Scene, SceneFile, SceneSource, StoredScene } from './store'
+import type { Fault, FixReview, FixReviewEntry, FixReviewFile, ReviewEntry, ReviewStore, Scene, SceneFile, SceneSource, StoredFixReview, StoredScene } from './store'
 
+import { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import { appendFile, mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
@@ -9,11 +10,15 @@ import { parsePoseRecording, POSE_RECORDING_FILES, PoseRecordingRefusal } from '
 import * as v from 'valibot'
 
 import { REVIEW_DIRECTORY } from './pair'
-import { parseReviewEntry, ReviewEntrySchema, ReviewRefusal, sceneOf, SceneSchema, storedScene } from './store'
+import { FixReviewEntrySchema, fixReviewOf, FixReviewSchema, fixReviewSubject, parseFixReviewEntry, parseReviewEntry, ReviewEntrySchema, ReviewRefusal, sceneOf, SceneSchema, SIDES, storedFixReview, storedScene } from './store'
 
-/** A scene directory's manifest, and the marks and ratings appended to it, one JSON value a line. */
+/** The manifest of a scene's directory and of a fix review's, and what the owner said about either, one JSON value a line. */
 export const SCENE_FILE = 'scene.json'
+export const FIX_REVIEW_FILE = 'fix-review.json'
 export const ENTRIES_FILE = 'review.jsonl'
+
+/** An item of the store with the directories that hold it, in path order. */
+type Found = { dirs: string[] } & ({ scene: Scene } | { fixReview: FixReview })
 
 /** The result of a read, or undefined when the file or directory does not exist. Every other failure is thrown. */
 async function unlessMissing<T>(read: Promise<T>): Promise<T | undefined> {
@@ -34,52 +39,81 @@ async function subdirectories(dir: string): Promise<string[]> {
 
 /**
  * The review store on disk. Each root is a `motion-review` directory or a QA store root, whose
- * `<machine>/<checkout>/motion-review` directories are all read, so a scene made on one machine is reviewed on any.
- * A scene is a directory with a `scene.json`; a directory of that folder without one, such as a version 1 review pair,
- * is not listed. Two checkouts that made a scene from the same recordings hold it under one id: it is listed once, with
- * the marks and ratings of both directories, and what is appended goes to the first directory by path.
+ * `<machine>/<checkout>/motion-review` directories are all read, so an item made on one machine is reviewed on any.
+ * A scene is a directory with a `scene.json` and a fix review one with a `fix-review.json`; a directory of that folder
+ * with neither, such as a version 1 review pair, is not listed. Two checkouts that made an item from the same
+ * recordings hold it under one id: it is listed once, with the entries of both directories, and what is appended goes
+ * to the first directory by path.
  */
 export class FolderReviewStore implements ReviewStore {
+  /** The appends so far. Each is checked against what the store holds, which the append before it changes. */
+  private appended: Promise<void> = Promise.resolve()
+
   constructor(private readonly roots: readonly string[]) {}
 
   async scenes(): Promise<StoredScene[]> {
     const stored: StoredScene[] = []
-    for (const found of (await this.find()).values())
-      stored.push(await this.read(found))
+    for (const found of (await this.find()).values()) {
+      if ('scene' in found)
+        stored.push(storedScene(found.scene, await this.entries(found.dirs, ReviewEntrySchema, 'a mark, a rating or a retraction')))
+    }
     return stored.sort((a, b) => a.scene.createdAt.localeCompare(b.scene.createdAt))
   }
 
-  async file(id: string, name: SceneFile): Promise<Uint8Array | undefined> {
+  async fixReviews(): Promise<StoredFixReview[]> {
+    const stored: StoredFixReview[] = []
+    for (const found of (await this.find()).values()) {
+      if ('fixReview' in found)
+        stored.push(await this.readFixReview(found))
+    }
+    return stored.sort((a, b) => a.fixReview.createdAt.localeCompare(b.fixReview.createdAt))
+  }
+
+  async file(id: string, name: SceneFile | FixReviewFile): Promise<Uint8Array | undefined> {
     const found = (await this.find()).get(id)
     return found && unlessMissing(readFile(join(found.dirs[0], name)))
   }
 
-  async append(id: string, entry: ReviewEntry): Promise<void> {
-    const found = (await this.find()).get(id)
-    if (!found)
-      throw new ReviewRefusal(`no scene ${id}`)
-    await appendFile(join(found.dirs[0], ENTRIES_FILE), `${JSON.stringify(parseReviewEntry(await this.read(found), entry))}\n`)
+  /** Appends one at a time, so two entries sent together are never both checked against the store without the other. */
+  append(id: string, entry: ReviewEntry | FixReviewEntry): Promise<void> {
+    const appended = this.appended.then(() => this.appendChecked(id, entry))
+    this.appended = appended.catch(() => {})
+    return appended
   }
 
-  /** A scene with the entries of every directory that holds it. */
-  private async read({ dirs, scene }: { dirs: string[], scene: Scene }): Promise<StoredScene> {
-    const entries: ReviewEntry[] = []
+  private async appendChecked(id: string, entry: ReviewEntry | FixReviewEntry): Promise<void> {
+    const found = (await this.find()).get(id)
+    if (!found)
+      throw new ReviewRefusal(`no scene or fix review ${id}`)
+    const checked = 'scene' in found
+      ? parseReviewEntry(storedScene(found.scene, await this.entries(found.dirs, ReviewEntrySchema, 'a mark, a rating or a retraction')), entry)
+      : parseFixReviewEntry(await this.readFixReview(found), entry)
+    await appendFile(join(found.dirs[0], ENTRIES_FILE), `${JSON.stringify(checked)}\n`)
+  }
+
+  private async readFixReview(found: { dirs: string[], fixReview: FixReview }): Promise<StoredFixReview> {
+    return storedFixReview(found.fixReview, await this.entries(found.dirs, FixReviewEntrySchema, 'a mark with its side, a retraction, an answer or an answer\'s retraction'))
+  }
+
+  /** The entries of every directory that holds an item, each checked against the item's `schema`. */
+  private async entries<Entry>(dirs: readonly string[], schema: v.GenericSchema<unknown, Entry>, what: string): Promise<Entry[]> {
+    const entries: Entry[] = []
     for (const dir of dirs) {
       const text = await unlessMissing(readFile(join(dir, ENTRIES_FILE), 'utf8')) ?? ''
       text.split('\n').filter(line => line.trim()).forEach((line, index) => {
         try {
-          entries.push(v.parse(ReviewEntrySchema, JSON.parse(line)))
+          entries.push(v.parse(schema, JSON.parse(line)))
         }
         catch (error) {
-          throw new Error(`${join(dir, ENTRIES_FILE)} line ${index + 1} is not a mark, a rating or a retraction`, { cause: error })
+          throw new Error(`${join(dir, ENTRIES_FILE)} line ${index + 1} is not ${what}`, { cause: error })
         }
       })
     }
-    return storedScene(scene, entries)
+    return entries
   }
 
-  /** Every scene by id, with the directories that hold it in path order. */
-  private async find(): Promise<Map<string, { dirs: string[], scene: Scene }>> {
+  /** Every scene and fix review by id, with the directories that hold it in path order. */
+  private async find(): Promise<Map<string, Found>> {
     const reviewDirectories: string[] = []
     for (const root of this.roots) {
       if (basename(root) === REVIEW_DIRECTORY) {
@@ -91,28 +125,36 @@ export class FolderReviewStore implements ReviewStore {
           reviewDirectories.push(join(checkout, REVIEW_DIRECTORY))
       }
     }
-    const found = new Map<string, { dirs: string[], scene: Scene }>()
+    const found = new Map<string, Found>()
     // A caller may name a QA store root and one of its own `motion-review` directories; each is read once.
     for (const reviewDirectory of new Set(reviewDirectories)) {
       for (const dir of await subdirectories(reviewDirectory)) {
-        const text = await unlessMissing(readFile(join(dir, SCENE_FILE), 'utf8'))
-        if (text === undefined)
+        const item = await readManifest(dir, SCENE_FILE, SceneSchema, 'a scene manifest').then(scene => scene && { scene })
+          ?? await readManifest(dir, FIX_REVIEW_FILE, FixReviewSchema, 'a fix review manifest').then(fixReview => fixReview && { fixReview })
+        if (!item)
           continue
-        let scene: Scene
-        try {
-          scene = v.parse(SceneSchema, JSON.parse(text))
-        }
-        catch (error) {
-          throw new Error(`${join(dir, SCENE_FILE)} is not a scene manifest`, { cause: error })
-        }
-        const known = found.get(scene.id)
+        const id = 'scene' in item ? item.scene.id : item.fixReview.id
+        const known = found.get(id)
         if (known)
           known.dirs.push(dir)
         else
-          found.set(scene.id, { dirs: [dir], scene })
+          found.set(id, { dirs: [dir], ...item })
       }
     }
     return found
+  }
+}
+
+/** The manifest `name` of an item's directory, or undefined when the directory has none. */
+async function readManifest<Manifest>(dir: string, name: string, schema: v.GenericSchema<unknown, Manifest>, what: string): Promise<Manifest | undefined> {
+  const text = await unlessMissing(readFile(join(dir, name), 'utf8'))
+  if (text === undefined)
+    return undefined
+  try {
+    return v.parse(schema, JSON.parse(text))
+  }
+  catch (error) {
+    throw new Error(`${join(dir, name)} is not ${what}`, { cause: error })
   }
 }
 
@@ -133,14 +175,46 @@ async function readRunRecording(run: string): Promise<SceneSource & { files: [he
 }
 
 /**
+ * Writes an item's directory in a `motion-review` directory: its recordings, then its manifest. A directory of another
+ * name is refused, because the store reads it as a QA store root and would not list the item. An id that exists is
+ * refused instead of written over.
+ */
+async function writeItem(reviewDirectory: string, id: string, manifest: { name: string, value: unknown }, files: readonly [SceneFile | FixReviewFile, Uint8Array][], what: string): Promise<string> {
+  const dir = join(reviewDirectory, id)
+  await mkdir(reviewDirectory, { recursive: true })
+  // Making the directory claims the id: of two writers of one item, one makes it and the other is refused.
+  try {
+    await mkdir(dir)
+  }
+  catch (error) {
+    if (!(error instanceof Error) || !('code' in error) || error.code !== 'EEXIST')
+      throw error
+    throw new ReviewRefusal(await unlessMissing(readFile(join(dir, manifest.name)))
+      ? `${dir} already holds this ${what}`
+      : `${dir} exists without a ${manifest.name}: another write of this ${what} is running or was interrupted; remove the directory to make the ${what} again`)
+  }
+  // The bytes written are the bytes the caller checked and hashed, not a second read of the run.
+  for (const [name, bytes] of files)
+    await writeFile(join(dir, name), bytes)
+  // The manifest is written last, and renamed into place: a store never lists an item whose recordings are incomplete,
+  // and never reads half a manifest.
+  await writeFile(join(dir, `${manifest.name}.tmp`), `${JSON.stringify(manifest.value, null, 2)}\n`)
+  await rename(join(dir, `${manifest.name}.tmp`), join(dir, manifest.name))
+  return dir
+}
+
+function requireReviewDirectory(reviewDirectory: string): void {
+  if (basename(reviewDirectory) !== REVIEW_DIRECTORY)
+    throw new ReviewRefusal(`${reviewDirectory} is not a ${REVIEW_DIRECTORY} directory; the review store finds scenes and fix reviews only in directories of that name`)
+}
+
+/**
  * Makes a scene in a `motion-review` directory from a run directory and an optional reference run directory, and
  * returns where it is. The scene holds copies of the pose recordings, so it plays when the runs are gone. Its id ends
- * in a hash of the recordings, so making the same scene twice is refused instead of written twice. A directory of
- * another name is refused, because the store reads it as a QA store root and would not list the scene.
+ * in a hash of the recordings, so making the same scene twice is refused instead of written twice.
  */
 export async function writeScene(reviewDirectory: string, runs: { recording: string, reference?: string }, createdAt = new Date().toISOString()): Promise<{ dir: string, scene: Scene }> {
-  if (basename(reviewDirectory) !== REVIEW_DIRECTORY)
-    throw new ReviewRefusal(`${reviewDirectory} is not a ${REVIEW_DIRECTORY} directory; the review store finds scenes only in directories of that name`)
+  requireReviewDirectory(reviewDirectory)
   const recording = await readRunRecording(runs.recording)
   const reference = runs.reference === undefined ? undefined : await readRunRecording(runs.reference)
   const digest = createHash('sha256')
@@ -150,28 +224,49 @@ export async function writeScene(reviewDirectory: string, runs: { recording: str
   const id = [scenario.id, `s${scenario.seed ?? 'none'}`, (gitSha ?? 'no-git').slice(0, 8), digest.digest('hex').slice(0, 6)].join('-')
   const scene = sceneOf({ id, createdAt, recording, reference })
 
-  const dir = join(reviewDirectory, id)
-  await mkdir(reviewDirectory, { recursive: true })
-  // Making the directory claims the id: of two writers of one scene, one makes it and the other is refused.
-  try {
-    await mkdir(dir)
-  }
-  catch (error) {
-    if (!(error instanceof Error) || !('code' in error) || error.code !== 'EEXIST')
-      throw error
-    throw new ReviewRefusal(await unlessMissing(readFile(join(dir, SCENE_FILE)))
-      ? `${dir} already holds this scene`
-      : `${dir} exists without a ${SCENE_FILE}: another write of this scene is running or was interrupted; remove the directory to make the scene again`)
-  }
   const files: [SceneFile, Uint8Array][] = [['recording.pose.json', recording.files[0]], ['recording.pose.bin', recording.files[1]]]
   if (reference)
     files.push(['reference.pose.json', reference.files[0]], ['reference.pose.bin', reference.files[1]])
-  // The bytes written are the bytes checked and hashed above, not a second read of the run.
-  for (const [name, bytes] of files)
-    await writeFile(join(dir, name), bytes)
-  // The manifest is written last, and renamed into place: a store never lists a scene whose recordings are incomplete,
-  // and never reads half a manifest.
-  await writeFile(join(dir, `${SCENE_FILE}.tmp`), `${JSON.stringify(scene, null, 2)}\n`)
-  await rename(join(dir, `${SCENE_FILE}.tmp`), join(dir, SCENE_FILE))
-  return { dir, scene }
+  return { dir: await writeItem(reviewDirectory, id, { name: SCENE_FILE, value: scene }, files, 'scene'), scene }
+}
+
+/**
+ * Makes a fix review in a `motion-review` directory from the run directories before and after one fix, and returns
+ * where it is. It holds copies of both pose recordings. `fault` says what the fix answers, once the runs are known to
+ * show one scenario on one rig. The id names the issue and ends in a hash of the fault and the recordings, so the same
+ * fix review is refused instead of made twice, and one with another statement of the fault is another fix review.
+ * The id says nothing of the runs' commits, because the page shows it. The same hash
+ * decides which side shows the recording before the fix: the owner cannot foresee it, and two checkouts that make the
+ * same fix review give it the same sides, so the store can read their entries as one. Runs that hold the same poses
+ * are refused: the two sides would show one motion.
+ */
+export async function writeFixReview(
+  reviewDirectory: string,
+  runs: { before: string, after: string },
+  fault: (subject: Pick<FixReview, 'scenario' | 'rig'>) => Fault | Promise<Fault>,
+  createdAt = new Date().toISOString(),
+): Promise<{ dir: string, fixReview: FixReview }> {
+  requireReviewDirectory(reviewDirectory)
+  const before = await readRunRecording(runs.before)
+  const after = await readRunRecording(runs.after)
+  const subject = fixReviewSubject(before, after)
+  if (Buffer.from(before.files[1]).equals(after.files[1]))
+    throw new ReviewRefusal(`${runs.before} and ${runs.after} hold the same poses, so the fix changed nothing a review could show`)
+  const answered = await fault(subject)
+  const digest = createHash('sha256').update(JSON.stringify(answered))
+  for (const bytes of [...before.files, ...after.files])
+    digest.update(bytes)
+  const hash = digest.digest()
+  const { seed } = before.header.source.scenario
+  const id = ['fix', answered.issue.number, subject.scenario, `s${seed ?? 'none'}`, hash.toString('hex').slice(0, 8)].join('-')
+  // The side comes from the end of the hash, which the id does not show.
+  const fixReview = fixReviewOf({ id, createdAt, before, after, beforeSide: SIDES[hash[hash.length - 1] % SIDES.length], fault: answered })
+
+  const files: [FixReviewFile, Uint8Array][] = [
+    ['before.pose.json', before.files[0]],
+    ['before.pose.bin', before.files[1]],
+    ['after.pose.json', after.files[0]],
+    ['after.pose.bin', after.files[1]],
+  ]
+  return { dir: await writeItem(reviewDirectory, id, { name: FIX_REVIEW_FILE, value: fixReview }, files, 'fix review'), fixReview }
 }
