@@ -56,7 +56,7 @@ describe('review store on a folder', () => {
     expect(await store.file(scene.id, 'recording.pose.bin')).toEqual(await readFile(join(run, 'pose.bin')))
     expect(await store.file(scene.id, 'reference.pose.json')).toEqual(await readFile(join(reference, 'pose.json')))
 
-    const mark: Mark = { kind: 'mark', at: '2026-01-03T00:00:00.000Z', session: 'first', order: 1, time: 12.5, part: 'head', word: 'too-much', note: null }
+    const mark: Mark = { kind: 'mark', at: '2026-01-03T00:00:00.000Z', session: '2026-01-02T23:50:00.000Z', order: 1, time: 12.5, part: 'head', word: 'too-much', note: null }
     const rating: Rating = { kind: 'rating', at: '2026-01-03T00:10:00.000Z', rating: 'not-there', commit: 'c0ffee00aa' }
     await store.append(scene.id, mark)
     await store.append(scene.id, rating)
@@ -71,16 +71,23 @@ describe('review store on a folder', () => {
     root = await mkdtemp(join(tmpdir(), 'motion-review-'))
     const run = await writeRun('walk')
     const checkouts = ['main', 'other'].map(checkout => join(root!, 'store', 'linux', checkout, REVIEW_DIRECTORY))
-    const mark = (session: string): Mark => ({ kind: 'mark', at: '2026-01-03T00:00:00.000Z', session, order: 1, time: 12.5, part: 'head', word: null, note: null })
+    // Two review sessions, the first held before the second checkout made the scene.
+    const [before, after] = ['2026-01-02T23:50:00.000Z', '2026-01-03T00:04:00.000Z']
+    const mark = (session: string, order = 1): Mark => ({ kind: 'mark', at: '2026-01-03T00:00:00.000Z', session, order, time: 12.5, part: 'head', word: null, note: null })
     const { scene } = await writeScene(checkouts[1], { recording: run })
-    await new FolderReviewStore([checkouts[1]]).append(scene.id, mark('before the second checkout made it'))
+    const first = new FolderReviewStore([checkouts[1]])
+    await first.append(scene.id, mark(before))
+    await first.append(scene.id, mark(before, 2))
     await writeScene(checkouts[0], { recording: run })
 
     const store = new FolderReviewStore([join(root, 'store')])
-    await store.append(scene.id, mark('after'))
+    await store.append(scene.id, mark(after))
+    // The retraction lands in the first directory by path, the mark it takes back is in the other one.
+    await store.append(scene.id, { kind: 'retraction', at: '2026-01-03T00:05:00.000Z', session: before, order: 2 })
     const listed = await store.scenes()
 
     expect(listed).toHaveLength(1)
-    expect(listed[0].marks.map(made => made.session).sort()).toEqual(['after', 'before the second checkout made it'])
+    expect(listed[0].marks.map(made => [made.session, made.order]).sort()).toEqual([[before, 1], [after, 1]])
+    expect(await readFile(join(checkouts[0], scene.id, 'review.jsonl'), 'utf8')).toContain('"retraction"')
   })
 })

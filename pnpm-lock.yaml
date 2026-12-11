@@ -2810,6 +2810,9 @@ importers:
       '@proj-airi/stage-ui-mmd':
         specifier: workspace:^
         version: link:../stage-ui-mmd
+      date-fns:
+        specifier: 'catalog:'
+        version: 4.4.0
       three:
         specifier: 'catalog:'
         version: 0.185.1
