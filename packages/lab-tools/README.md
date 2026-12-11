@@ -21,6 +21,7 @@ Every root `lab:*` script runs its entry directly with `node --import tsx`, from
 | `pnpm lab:motion3d captured build --reference <100STYLE directory> --out <library.json> [--zeroeggs <ZeroEGGS retarget bvh directory>]` | Solve capture takes into a captured motion library in the body performer's channels: stands and walk strides from 100STYLE, or with `--zeroeggs` relaxed stands. See [Captured motion library](#captured-motion-library). |
 | `pnpm lab:motion3d walk-head fit --from <reference directory> --out <new bands.json> [--manifest <clips.json>]` | Fit the bands that `walk-form` judges the head against, from the capture walks. See [The walk's head](#the-walks-head). |
 | `pnpm lab:motion3d walk-pitch fit --from <reference directory> --out <new fit.json> [--manifest <clips.json>]`<br>`pnpm lab:motion3d walk-pitch <walk run>...` | Fit how the trunk, the neck and the head pitch with each step, from the capture walks, or read a walk run the same way beside the fit. See [The walk's pitch with each step](#the-walks-pitch-with-each-step). |
+| `pnpm lab:motion3d walk-travel fit --from <reference directory> --out <new fit.json> [--manifest <clips.json>]`<br>`pnpm lab:motion3d walk-travel <walk run>...` | Fit how far the pelvis travels forward and back with each step, about the body's average progress, from the capture walks, or read a walk run's hips, trunk and head the same way beside the fit. See [The walk's travel with each step](#the-walks-travel-with-each-step). |
 | `pnpm lab:model prompt [--locale en] [--card <file>] [--full <fixture.json>] [--exposed-actions <label:kind,...>] [--json]` | Print the application's system prompt; JSON mode includes the prompt and contract hashes and contract version. `--full` adds the tail segments of a fixture file. `--exposed-actions` adds the `actions` segment for the listed clips (see below). |
 | `pnpm lab:model run --scenario <id\|file.json> --base-url <url> --model <id> [--config <name>] [--history raw\|canonical\|accepted] [--reasoning none\|low\|medium\|high] [--api chat-completions\|messages] [--app-request <file> [--max-steps <n>]] [--out <dir>] [--machine-label <label>] [--json]` | Run a scenario against a live OpenAI-compatible chat endpoint and record each reply as a transcript record with its request options and provenance (see [Live runs](#live-runs-m2)). |
 | `pnpm lab:model score <transcripts.jsonl> [--set <id>] [--label <l>] [--example-lines-from <file>] [--exposed-actions <label:kind,...>] [--json]` | Score saved replies through the real chat runtime and stage controller, then write reply, JSON summary, and Markdown summary artifacts. |
@@ -442,6 +443,33 @@ Limits:
 - The fit is one walk for every style, speed and character: the sizes scale with the stride below a full one and with nothing else.
 - The lags of the lower trunk and of the head in the world agree little across the styles, so those two fitted lags stand for no one style.
 - On a rig with two trunk bones above the pelvis, the solver shares the upper bone's pitch between `mid` and `upper` by halves. A run on such a rig reads the two as equal, and their sum is what compares with the fit.
+
+#### The walk's travel with each step
+
+A walking body does not move forward at one speed: with each step the hips run ahead of the body's average progress and fall behind it. `src/t2-3d/walk-travel/fit.ts` holds the reading and the fit.
+
+- **About the body's average progress.** The hips' progress is their travel along the path, the direction they move in, so a turn is not travel. The average progress at a frame is that progress averaged over one stride centred on the frame, which takes out the walk itself and keeps what repeats within a stride. A part's place is the hips' progress plus the part's offset from the hips along the path. This is what a camera that moves with the walk shows. A view pinned to the hips shows each part against the hips instead, and there a trunk that rides the hips forward and back looks still.
+- **Parts.** `hips` is the trace's root. `trunkBase` is the joint the lowest trunk link turns about (`spine`), `trunkTop` the joint at the top of the trunk (`neck`), and `head` the joint at the top of the neck. A part has a size in leg lengths and a lag in steps: it is furthest forward that long after a heel strike as the lab reads one, the foot's furthest reach ahead. Each is the sinusoid at the step rate, fitted as [the walk's head](#the-walks-head) fits its statistics, over every walking span of four strides or more without its first and last stride and with its turns left in.
+- **Which joint the gait's pelvis follows.** On an MMD rig the hips and the trunk's base are one point at the waist, with the leg joints below it. The capture skeleton has its hips at the leg joints and the trunk's base 0.113 leg lengths above them, and its pelvis pitches about 1.7 degrees with each step, so the trunk's base travels less than the hips (0.0133 L against 0.0166 at the median). A generated pelvis carries the trunk, so the fit is of the trunk's base.
+- **Fit.** Each style of the 14 everyday 100STYLE walks has one vote. The styles' steps differ in length by 2.5 times and the travel follows the step, so the fit is of the share of the walking speed by which the part's forward speed swings: 2 pi times the size over the step length. The share is the median of the styles' shares, and the lag is the mean direction of their lags around the step.
+- **Fixture.** `fixtures/motion3d/walk-travel-v1.json` holds each style's strides, step rate, step length and parts, the fitted share and lag with the styles' P5 and P95 beside them, and the P5 and P95 of the sizes of the trunk's top and the head. It names its datasets with their licences. Only derived statistics are committed. Write it with `pnpm lab:motion3d walk-travel fit --from <reference directory> --out <new fit.json>`. The test in `src/t2-3d/walk-travel/fit.test.ts` holds the fixture equal to a rebuild when `AIRI_QA_MOCAP_DIR` names the reference directory.
+- **Reading a run.** `pnpm lab:motion3d walk-travel <walk run>...` prints each part of a headless walk, the capture walks' range beside the trunk's top and the head, and the share and lag of the trunk's base beside the fit.
+
+| | Value (P5 to P95 of the 14 styles) |
+| --- | --- |
+| Share of the walking speed, at the trunk's base | 0.143 (0.081 to 0.204) |
+| Lag, steps | 0.369 (0.291 to 0.438), agreement 0.956 |
+| Hips, L | median 0.0166 (0.0089 to 0.0226) |
+| Trunk base, L | median 0.0133 (0.0080 to 0.0186) |
+| Trunk top, L | median 0.0069 (0.0013 to 0.0135) |
+| Head, L | median 0.0040 (0.0025 to 0.0129) |
+
+Limits:
+
+- The fit is one share and one lag for every style, speed and character.
+- The capture walks are read with their turns left in, as [the walk's head](#the-walks-head) reads them and for the same reason.
+- The average progress is taken over the stretch's mean stride, so a cadence that wanders within a stretch leaves a little of the walk's own speed in the reading.
+- A travel that does not repeat with the step is not read.
 
 #### Walk style matrix
 

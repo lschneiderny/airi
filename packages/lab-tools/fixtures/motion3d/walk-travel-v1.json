@@ -1,0 +1,375 @@
+{
+  "kind": "walk-travel-fit",
+  "version": 1,
+  "source": {
+    "manifestSha256": "5b9340233603c3cc7159b449fbc5b3f4fdd5dec28c0163733427ff79faf57bc0",
+    "datasets": [
+      {
+        "id": "100style-geno",
+        "licence": "CC BY 4.0 (Mason et al., 100STYLE); Geno retarget by Daniel Holden, non-commercial research use",
+        "url": "https://github.com/orangeduck/100style-retarget"
+      }
+    ]
+  },
+  "styles": [
+    {
+      "clip": "100style-geno:Neutral_FW",
+      "strides": 61,
+      "stepRate": 1.43698468786808,
+      "stepLength": 0.6421035491368718,
+      "parts": {
+        "hips": {
+          "legLengths": 0.018745431803914414,
+          "lag": 0.40265505133987084
+        },
+        "trunkBase": {
+          "legLengths": 0.015775960812001746,
+          "lag": 0.3979003809752176
+        },
+        "trunkTop": {
+          "legLengths": 0.00773926848269694,
+          "lag": 0.399806676470437
+        },
+        "head": {
+          "legLengths": 0.004130855061299673,
+          "lag": 0.4076359043656968
+        }
+      }
+    },
+    {
+      "clip": "100style-geno:Angry_FW",
+      "strides": 62,
+      "stepRate": 2.2885266071977854,
+      "stepLength": 0.7729786338097652,
+      "parts": {
+        "hips": {
+          "legLengths": 0.013405375470979706,
+          "lag": 0.3115213688294829
+        },
+        "trunkBase": {
+          "legLengths": 0.009914055737507105,
+          "lag": 0.3026651345111386
+        },
+        "trunkTop": {
+          "legLengths": 0.0031102913281077236,
+          "lag": 0.3501225026692814
+        },
+        "head": {
+          "legLengths": 0.0016345403559727063,
+          "lag": -0.49116394103760713
+        }
+      }
+    },
+    {
+      "clip": "100style-geno:Depressed_FW",
+      "strides": 81,
+      "stepRate": 1.340689655172414,
+      "stepLength": 0.5583267581633643,
+      "parts": {
+        "hips": {
+          "legLengths": 0.019384907318387375,
+          "lag": 0.3672190014402938
+        },
+        "trunkBase": {
+          "legLengths": 0.017704855759843433,
+          "lag": 0.3692585742599414
+        },
+        "trunkTop": {
+          "legLengths": 0.01453178297784604,
+          "lag": 0.36214903359012574
+        },
+        "head": {
+          "legLengths": 0.012736742758426855,
+          "lag": 0.3534789800485003
+        }
+      }
+    },
+    {
+      "clip": "100style-geno:Elated_FW",
+      "strides": 56,
+      "stepRate": 1.728839722150759,
+      "stepLength": 0.8789718245990875,
+      "parts": {
+        "hips": {
+          "legLengths": 0.022912112543598474,
+          "lag": 0.4259860116813612
+        },
+        "trunkBase": {
+          "legLengths": 0.019320216998628716,
+          "lag": 0.43177678383531
+        },
+        "trunkTop": {
+          "legLengths": 0.010672104586649911,
+          "lag": 0.3250498167378672
+        },
+        "head": {
+          "legLengths": 0.00901487982727826,
+          "lag": 0.2503106004477252
+        }
+      }
+    },
+    {
+      "clip": "100style-geno:Old_FW",
+      "strides": 29,
+      "stepRate": 1.1295034079844206,
+      "stepLength": 0.26637474128434857,
+      "parts": {
+        "hips": {
+          "legLengths": 0.00872356428685193,
+          "lag": 0.44824463968947237
+        },
+        "trunkBase": {
+          "legLengths": 0.00900869824289696,
+          "lag": 0.448881060944224
+        },
+        "trunkTop": {
+          "legLengths": 0.012988221784927314,
+          "lag": -0.4836525474895829
+        },
+        "head": {
+          "legLengths": 0.013294030936598785,
+          "lag": -0.46571107581223703
+        }
+      }
+    },
+    {
+      "clip": "100style-geno:Proud_FW",
+      "strides": 56,
+      "stepRate": 1.5686274509803921,
+      "stepLength": 0.7361410877921243,
+      "parts": {
+        "hips": {
+          "legLengths": 0.022388433298707853,
+          "lag": 0.39505219450644896
+        },
+        "trunkBase": {
+          "legLengths": 0.018261783660324684,
+          "lag": 0.3950039661910697
+        },
+        "trunkTop": {
+          "legLengths": 0.007012067054356639,
+          "lag": 0.3686769793946744
+        },
+        "head": {
+          "legLengths": 0.0034346593448030993,
+          "lag": 0.31862365507185353
+        }
+      }
+    },
+    {
+      "clip": "100style-geno:Heavyset_FW",
+      "strides": 65,
+      "stepRate": 1.5684697365775186,
+      "stepLength": 0.6950159072897137,
+      "parts": {
+        "hips": {
+          "legLengths": 0.0193888286256908,
+          "lag": 0.38428594814415956
+        },
+        "trunkBase": {
+          "legLengths": 0.015810909138497864,
+          "lag": 0.38206439846897855
+        },
+        "trunkTop": {
+          "legLengths": 0.009034517602383427,
+          "lag": 0.3807524089300851
+        },
+        "head": {
+          "legLengths": 0.006289546907624565,
+          "lag": 0.3802148684840072
+        }
+      }
+    },
+    {
+      "clip": "100style-geno:Followed_FW",
+      "strides": 64,
+      "stepRate": 2.038757632067959,
+      "stepLength": 0.6377893968752767,
+      "parts": {
+        "hips": {
+          "legLengths": 0.011919783387558183,
+          "lag": 0.3419612898631063
+        },
+        "trunkBase": {
+          "legLengths": 0.00880180664061957,
+          "lag": 0.32880102493489455
+        },
+        "trunkTop": {
+          "legLengths": 0.0032798491161170834,
+          "lag": 0.20022755674808115
+        },
+        "head": {
+          "legLengths": 0.002967105798519058,
+          "lag": 0.0863894995615404
+        }
+      }
+    },
+    {
+      "clip": "100style-geno:Rushed_FW",
+      "strides": 53,
+      "stepRate": 2.5288270377733597,
+      "stepLength": 0.7770822121150265,
+      "parts": {
+        "hips": {
+          "legLengths": 0.013054396224227783,
+          "lag": 0.2973647666085217
+        },
+        "trunkBase": {
+          "legLengths": 0.010071424576813686,
+          "lag": 0.26808749201160087
+        },
+        "trunkTop": {
+          "legLengths": 0.004958718810840803,
+          "lag": 0.0942989267954468
+        },
+        "head": {
+          "legLengths": 0.005801514703431946,
+          "lag": 0.01657252100063378
+        }
+      }
+    },
+    {
+      "clip": "100style-geno:Stiff_FW",
+      "strides": 93,
+      "stepRate": 1.7232859789993824,
+      "stepLength": 0.41667600707011926,
+      "parts": {
+        "hips": {
+          "legLengths": 0.011881747647339541,
+          "lag": 0.3446863992489614
+        },
+        "trunkBase": {
+          "legLengths": 0.00899689206613097,
+          "lag": 0.3504673020730187
+        },
+        "trunkTop": {
+          "legLengths": 0.0013348842097024162,
+          "lag": -0.1963117195691325
+        },
+        "head": {
+          "legLengths": 0.003906053227382882,
+          "lag": -0.11939182880196214
+        }
+      }
+    },
+    {
+      "clip": "100style-geno:Strutting_FW",
+      "strides": 87,
+      "stepRate": 1.548272282366899,
+      "stepLength": 0.4992576178567468,
+      "parts": {
+        "hips": {
+          "legLengths": 0.014919591869735143,
+          "lag": 0.35354399760846056
+        },
+        "trunkBase": {
+          "legLengths": 0.011437123552075183,
+          "lag": 0.340967097674269
+        },
+        "trunkTop": {
+          "legLengths": 0.004199570640110582,
+          "lag": 0.4354851223013595
+        },
+        "head": {
+          "legLengths": 0.0031427414567013557,
+          "lag": -0.4489005269846628
+        }
+      }
+    },
+    {
+      "clip": "100style-geno:ArmsBySide_FW",
+      "strides": 54,
+      "stepRate": 1.4835164835164836,
+      "stepLength": 0.6422681359322249,
+      "parts": {
+        "hips": {
+          "legLengths": 0.01903132519883249,
+          "lag": 0.3942811203089433
+        },
+        "trunkBase": {
+          "legLengths": 0.015118191442902048,
+          "lag": 0.3894630094871236
+        },
+        "trunkTop": {
+          "legLengths": 0.006803896573593498,
+          "lag": 0.3923905188800618
+        },
+        "head": {
+          "legLengths": 0.0038733129430647893,
+          "lag": 0.3974950154376555
+        }
+      }
+    },
+    {
+      "clip": "100style-geno:InTheDark_FW",
+      "strides": 124,
+      "stepRate": 1.7495590828924161,
+      "stepLength": 0.35613169288326946,
+      "parts": {
+        "hips": {
+          "legLengths": 0.008965700114330502,
+          "lag": 0.35761864590152276
+        },
+        "trunkBase": {
+          "legLengths": 0.006588582869210336,
+          "lag": 0.3479445710403608
+        },
+        "trunkTop": {
+          "legLengths": 0.0011187720154842856,
+          "lag": 0.012791454882253134
+        },
+        "head": {
+          "legLengths": 0.003010676948800791,
+          "lag": -0.07453540177805516
+        }
+      }
+    },
+    {
+      "clip": "100style-geno:CrowdAvoidance_FW",
+      "strides": 67,
+      "stepRate": 1.4232607541157727,
+      "stepLength": 0.5943857354917526,
+      "parts": {
+        "hips": {
+          "legLengths": 0.018253346202355664,
+          "lag": 0.40671987563897877
+        },
+        "trunkBase": {
+          "legLengths": 0.01612207921974011,
+          "lag": 0.4073066292193763
+        },
+        "trunkTop": {
+          "legLengths": 0.010870858804549069,
+          "lag": 0.4093455754062406
+        },
+        "head": {
+          "legLengths": 0.008366726566832223,
+          "lag": 0.41027543503491404
+        }
+      }
+    }
+  ],
+  "fit": {
+    "share": {
+      "value": 0.143,
+      "p5": 0.081,
+      "p95": 0.204
+    },
+    "lag": {
+      "value": 0.369,
+      "p5": 0.291,
+      "p95": 0.438,
+      "agreement": 0.956
+    }
+  },
+  "bands": {
+    "trunkTop": {
+      "p5": 0.0012592449417260705,
+      "p95": 0.013528468202448867
+    },
+    "head": {
+      "p5": 0.002500707893627835,
+      "p95": 0.01293179362078703
+    }
+  }
+}
