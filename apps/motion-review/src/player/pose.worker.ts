@@ -34,15 +34,15 @@ const player = new MotionPlayer()
 let model: MMD | undefined
 const { context } = createContext()
 
-defineInvokeHandler(context, loadPoseWorker, async ({ modelUrl, recording }) => {
+defineInvokeHandler(context, loadPoseWorker, async ({ modelUrl, recording, held }) => {
   model?.dispose()
   model = await loadPosedModel(modelUrl)
-  player.load(model, recording)
+  player.load(model, recording, held)
 })
 
-defineInvokeHandler(context, poseWorkerModel, ({ timeSeconds }) => {
+defineInvokeHandler(context, poseWorkerModel, ({ timeSeconds, hidden }) => {
   if (!model)
     throw new Error('The pose Worker has no model; load one first')
-  player.pose(timeSeconds)
+  player.pose(timeSeconds, hidden)
   return readSkeletonPose(model.mesh)
 })

@@ -1,8 +1,11 @@
 import type { PoseRecording } from '@proj-airi/qa-tools/t2-3d/pose-recording'
 
+import type { BodyPart } from '../body-parts'
+
 import { defineInvoke } from '@moeru/eventa'
 import { createContext } from '@moeru/eventa/adapters/webworkers'
 
+import { sameParts } from './motion-player'
 import { loadPoseWorker, poseWorkerModel } from './pose-worker-events'
 
 /**
@@ -17,8 +20,12 @@ export class RemoteMotionPlayer {
   private readonly loadModel
   private readonly poseModel
   private loaded = false
-  /** The last time shown. The same time again needs no answer from the Worker: its player would change nothing. */
+  /**
+   * The last time shown and the body parts hidden then. The same again needs no answer from the Worker: its player
+   * would change nothing.
+   */
   private shownSeconds: number | undefined
+  private shownHidden: readonly BodyPart[] = []
   /** Why the Worker itself failed, for example because its script did not load. No call is answered after that. */
   private failure: Error | undefined
   /** Rejects the call that is waiting for the Worker. */
@@ -34,25 +41,30 @@ export class RemoteMotionPlayer {
     this.poseModel = defineInvoke(context, poseWorkerModel)
   }
 
-  /** Takes the URL of the model file and the recording to show on the model. The next `pose` is a jump. */
-  async load(modelUrl: string, recording: PoseRecording): Promise<void> {
+  /**
+   * Takes the URL of the model file, the recording to show on the model, and the pose a hidden body part holds, as
+   * `MotionPlayer.load` takes it. The next `pose` is a jump.
+   */
+  async load(modelUrl: string, recording: PoseRecording, held?: Float32Array): Promise<void> {
     this.loaded = false
     this.shownSeconds = undefined
-    await this.answered(this.loadModel({ modelUrl, recording }))
+    await this.answered(this.loadModel({ modelUrl, recording, held }))
     this.loaded = true
   }
 
   /**
-   * Sets the Worker's model to motion time `timeSeconds` on the recording's clock, with its physics stepped to that
-   * time, and answers with its pose for `applySkeletonPose`. The answer is undefined when the time is the one shown.
+   * Sets the Worker's model to motion time `timeSeconds` on the recording's clock, with the `hidden` body parts held
+   * still and its physics stepped to that time, and answers with its pose for `applySkeletonPose`. The answer is
+   * undefined when the time and the hidden parts are the ones shown.
    */
-  async pose(timeSeconds: number): Promise<Float32Array | undefined> {
+  async pose(timeSeconds: number, hidden: readonly BodyPart[] = []): Promise<Float32Array | undefined> {
     if (!this.loaded)
       throw new Error('The player has no model and recording; call load first')
-    if (timeSeconds === this.shownSeconds && !this.failure)
+    if (timeSeconds === this.shownSeconds && sameParts(hidden, this.shownHidden) && !this.failure)
       return undefined
-    const pose = await this.answered(this.poseModel({ timeSeconds }))
+    const pose = await this.answered(this.poseModel({ timeSeconds, hidden: [...hidden] }))
     this.shownSeconds = timeSeconds
+    this.shownHidden = [...hidden]
     return pose
   }
 
