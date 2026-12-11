@@ -24,6 +24,7 @@ Every root `lab:*` script runs its entry directly with `node --import tsx`, from
 | `pnpm lab:motion3d walk-head fit --from <reference directory> --out <new bands.json> [--manifest <clips.json>]` | Fit the bands that `walk-form` judges the head against, from the capture walks. See [The walk's head](#the-walks-head). |
 | `pnpm lab:motion3d walk-pitch fit --from <reference directory> --out <new fit.json> [--manifest <clips.json>]`<br>`pnpm lab:motion3d walk-pitch <walk run>...` | Fit how the trunk, the neck and the head pitch with each step, from the capture walks, or read a walk run the same way beside the fit. See [The walk's pitch with each step](#the-walks-pitch-with-each-step). |
 | `pnpm lab:motion3d walk-travel fit --from <reference directory> --out <new fit.json> [--manifest <clips.json>]`<br>`pnpm lab:motion3d walk-travel <walk run>...` | Fit how far the pelvis travels forward and back with each step, about the body's average progress, from the capture walks, or read a walk run's hips, trunk and head the same way beside the fit. See [The walk's travel with each step](#the-walks-travel-with-each-step). |
+| `pnpm lab:motion3d walk-arms fit --from <reference directory> --out <new fit.json> [--manifest <clips.json>]`<br>`pnpm lab:motion3d walk-arms <walk run>...` | Fit how far the arms swing in a walk, from the capture walks, or read a walk run's arms the same way beside the fit and the capture walks' spread. See [The walk's arms](#the-walks-arms). |
 | `pnpm lab:model prompt [--locale en] [--card <file>] [--full <fixture.json>] [--exposed-actions <label:kind,...>] [--json]` | Print the application's system prompt; JSON mode includes the prompt and contract hashes and contract version. `--full` adds the tail segments of a fixture file. `--exposed-actions` adds the `actions` segment for the listed clips (see below). |
 | `pnpm lab:model run --scenario <id\|file.json> --base-url <url> --model <id> [--config <name>] [--history raw\|canonical\|accepted] [--reasoning none\|low\|medium\|high] [--api chat-completions\|messages] [--app-request <file> [--max-steps <n>]] [--out <dir>] [--machine-label <label>] [--json]` | Run a scenario against a live OpenAI-compatible chat endpoint and record each reply as a transcript record with its request options and provenance (see [Live runs](#live-runs-m2)). |
 | `pnpm lab:model score <transcripts.jsonl> [--set <id>] [--label <l>] [--example-lines-from <file>] [--exposed-actions <label:kind,...>] [--json]` | Score saved replies through the real chat runtime and stage controller, then write reply, JSON summary, and Markdown summary artifacts. |
@@ -474,6 +475,32 @@ Limits:
 - The capture walks are read with their turns left in, as [the walk's head](#the-walks-head) reads them and for the same reason.
 - The average progress is taken over the stretch's mean stride, so a cadence that wanders within a stretch leaves a little of the walk's own speed in the reading.
 - A travel that does not repeat with the step is not read.
+
+#### The walk's arms
+
+The gait swings the arms by a fit to capture (`WALK_ARM_FIT` in `@proj-airi/motion-driver-humanoid/locomotion`). `src/t2-3d/walk-arms/fit.ts` holds the reading and the fit.
+
+- **Against the chest.** The gait writes each arm against the chest, so the fit reads it there: the upper arm's flexion (`flex`), the elbow's bend (`elbow`), the upper arm's angle out from the side (`abduct`) and the clavicle's angle forward of straight out to the side (`clavicle`). The first three come from the lab solver that turns a pose into the performer's channels (`CapturedSolver`). All four are angles between joints' places in the chest's frame and not a bone's own turn, so a capture skeleton that rests in a T pose and an MMD rig that rests in an A pose read alike. The clavicle's mean is how the skeleton is built, so only its swing compares. The capture skeleton's clavicle is 0.82 of its half shoulder width and Chisa's 0.89, so one degree at the clavicle moves the shoulder joint about as far on both.
+- **In the world.** `upperFore`, `upperSide` and `forearmFore` are each segment's angle from straight down, along and across the direction of travel. They hold the trunk's own motion, so the difference between `upperFore` and `flex` is what the trunk adds to the swing a viewer sees.
+- **The wrist's path.** `handFore`, `handSide` and `handRise` are the wrist's offset from the shoulder joint in arm lengths. `handInSpace` is the wrist's place along the direction of travel about the body's average progress, in leg lengths, as [the walk's travel](#the-walks-travel-with-each-step) reads a part: what a camera that moves with the walk shows.
+- **Statistics.** Each series is read over every walking span of four strides or more without its first and last stride, with the stride counted from a heel strike of the arm's own side. Its mean stride is a least-squares fit of a mean, a linear drift and four sinusoids of the stride phase. `range` is how far the mean stride runs from its lowest to its highest, `frontShare` the share of that range above the mean, and `stride` and `step` the sizes of its sinusoids once and twice a stride. `change` is how much the size differs from one stride to the next as a share of the mean size: each stride's size is its projection on the mean stride, and `change` is the root mean square difference of consecutive strides' sizes over the square root of two.
+- **The elbow's lag.** How far the elbow's bend trails the upper arm's swing, in strides: the difference of the two series' sinusoids once a stride.
+- **Fit.** Each style of the 14 everyday 100STYLE walks has one vote, and a style's value is the mean of its two arms. A size is the median of the styles' ranges, and the elbow's lag is the mean direction of their lags around the stride. The styles do not agree on which half of the upper arm's swing is the larger (`frontShare` 0.41 to 0.62, median 0.507), so the gait swings the arm as far forward as back.
+- **Fixture.** `fixtures/motion3d/walk-arms-v1.json` holds each style's strides, step rate and both arms' statistics, the fit with the styles' P5 and P95 beside it, and for each series the P5, P25, median, P75 and P95 of the styles. It names its datasets with their licences. Only derived statistics are committed. Write it with `pnpm lab:motion3d walk-arms fit --from <reference directory> --out <new fit.json>`. The tests in `src/t2-3d/walk-arms/fit.test.ts` hold the fixture equal to the fit of its styles, and equal to a rebuild when `AIRI_QA_MOCAP_DIR` names the reference directory.
+- **Reading a run.** `pnpm lab:motion3d walk-arms <walk run>...` prints every statistic of each arm of a headless walk, with its turns left in as the capture walks are read, beside the capture walks' spread and the fit.
+
+| | Value (P5 to P95 of the 14 styles) |
+| --- | --- |
+| Upper arm swing, degrees from back to front | 11.413 (2.726 to 43.439) |
+| Elbow bend, degrees more at the front than at the back | 13.062 (2.930 to 87.948) |
+| Clavicle, degrees from back to front | 1.824 (0.671 to 4.937) |
+| Elbow's lag behind the upper arm, strides | 0.035 (-0.008 to 0.094), agreement 0.975 |
+
+Limits:
+
+- The styles are one actor's acted walks, and their arms differ far more than their trunks: the upper arm swings 1.5 degrees in the old walk and 72.8 in the elated one. The fit is the middle of that spread, and a walk inside its P5 to P95 can still swing its arms three times as far as the median style.
+- `change` of a capture walk holds its turns, where the arms change size, and a run's steady stretches do not. Three styles with a real swing have consecutive straight strides to read, too few to fit a stride-to-stride variation from.
+- The upper arm's twist and the forearm's pronation depend on the hand's own turn and on the pose a skeleton rests in. They are not read here.
 
 #### Walk style matrix
 

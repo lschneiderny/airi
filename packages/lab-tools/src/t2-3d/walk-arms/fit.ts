@@ -1,0 +1,496 @@
+import type { MotionTraceBone } from '@proj-airi/motion-driver-humanoid/motion-trace'
+import type { DecodedMotionTrace } from '@proj-airi/qa-tools/t2-3d/read-trace'
+
+import type { PreparedTrace, Vec3 } from '../metrics'
+import type { GaitSteps } from '../metrics/gait'
+
+import { readFileSync } from 'node:fs'
+
+import { MOTION_TRACE_CHANNELS } from '@proj-airi/motion-driver-humanoid/motion-trace'
+import { DEG, heading, HZ, median, sub } from '@proj-airi/qa-tools/t2-3d/metrics/math'
+
+import * as v from 'valibot'
+
+import { CAPTURED_CHANNELS } from '../captured/library'
+import { CapturedSolver } from '../captured/solve'
+import { percentile } from '../gate/bands'
+import { prepareTrace } from '../metrics'
+import { gaitSteps, jointPositions } from '../metrics/gait'
+import { inverse } from '../realism/linear'
+import { steadyStretches } from '../reports/walk-head'
+import { aboutAverageProgress, pathProgress } from '../walk-travel/fit'
+
+export const ARM_SIDES = ['left', 'right'] as const
+export type ArmSide = typeof ARM_SIDES[number]
+
+/**
+ * What the reading holds of one arm. The first four are the arm against the chest, as the gait writes it. `flex`,
+ * `elbow` and `abduct` are joint angles of the performer's arm, read through the lab solver that turns a pose into the
+ * performer's channels (`CapturedSolver`). All four come from the joints' places in the chest's frame and not from a
+ * bone's own turn, so a capture walk and a headless run read alike whatever pose their skeletons rest in. The next
+ * three are the arm's segments in the world, as a viewer sees them, with the trunk's own motion in them. The last four
+ * are the wrist's path: against the shoulder in arm lengths, and forward and back about the body's average progress in
+ * leg lengths, which is the path a camera that moves with the walk shows.
+ */
+export const WALK_ARM_SERIES = ['flex', 'elbow', 'clavicle', 'abduct', 'upperFore', 'upperSide', 'forearmFore', 'handFore', 'handSide', 'handRise', 'handInSpace'] as const
+export type WalkArmSeries = typeof WALK_ARM_SERIES[number]
+
+export const WALK_ARM_MEASURES: Readonly<Record<WalkArmSeries, { readonly label: string, readonly unit: string, readonly digits: number, readonly measure: string }>> = {
+  flex: { label: 'upper arm swing', unit: 'deg', digits: 1, measure: 'the upper arm\'s flexion against the chest, positive forward' },
+  elbow: { label: 'elbow bend', unit: 'deg', digits: 1, measure: 'the angle between the upper arm and the forearm, 0 straight' },
+  clavicle: { label: 'shoulder forward', unit: 'deg', digits: 2, measure: 'the clavicle\'s angle forward of straight out to the side, in the chest\'s frame; its mean is how the skeleton is built, so only its swing compares' },
+  abduct: { label: 'upper arm out', unit: 'deg', digits: 1, measure: 'the upper arm\'s angle out from the chest\'s side' },
+  upperFore: { label: 'upper arm fore-aft in the world', unit: 'deg', digits: 1, measure: 'the upper arm\'s angle from straight down along the direction of travel' },
+  upperSide: { label: 'upper arm sideways in the world', unit: 'deg', digits: 1, measure: 'the upper arm\'s angle from straight down across the direction of travel, positive outward' },
+  forearmFore: { label: 'forearm fore-aft in the world', unit: 'deg', digits: 1, measure: 'the forearm\'s angle from straight down along the direction of travel' },
+  handFore: { label: 'hand fore-aft', unit: 'arm lengths', digits: 3, measure: 'the wrist\'s offset from the shoulder joint along the direction of travel' },
+  handSide: { label: 'hand sideways', unit: 'arm lengths', digits: 3, measure: 'the wrist\'s offset from the shoulder joint across the direction of travel, positive outward' },
+  handRise: { label: 'hand height', unit: 'arm lengths', digits: 3, measure: 'the wrist\'s height against the shoulder joint, -1 for a straight arm hanging down' },
+  handInSpace: { label: 'hand in space', unit: 'L', digits: 3, measure: 'the wrist\'s place along the direction of travel about the body\'s average progress, the hips\' progress along the path averaged over one stride around each frame' },
+}
+
+/**
+ * One series over the walk's strides. `front` and `back` are how far the mean stride goes above and below its own mean,
+ * so their sum is the range of the mean stride: what repeats, without a single stride's noise. `stride` and `step` are
+ * the amplitudes of the mean stride's sinusoids once and twice a stride. `change` is how much the size differs from one
+ * stride to the next, as a share of the mean size: each stride has a gain, its projection on the mean stride, and
+ * `change` is the root mean square difference of consecutive strides' gains over the square root of two, which is the
+ * gains' deviation when they are independent. It is null without two consecutive strides or a mean stride that moves.
+ */
+export interface ArmSwing {
+  readonly mean: number
+  readonly front: number
+  readonly back: number
+  readonly stride: number
+  readonly step: number
+  readonly change: number | null
+}
+export const ARM_SWING_KEYS = ['mean', 'front', 'back', 'stride', 'step', 'change'] as const
+/** `range` is the mean stride's range, `front` plus `back`, and `frontShare` the share of it above the mean. */
+export type ArmSwingKey = typeof ARM_SWING_KEYS[number] | 'range' | 'frontShare'
+
+export interface WalkArmSide {
+  readonly series: Readonly<Record<WalkArmSeries, ArmSwing>>
+  /**
+   * How far the elbow's bend trails the upper arm's swing, in strides: the difference of the two series' once-a-stride
+   * sinusoids, positive when the elbow bends after the upper arm comes forward.
+   */
+  readonly elbowLag: number
+}
+
+export interface WalkArmsReading {
+  readonly strides: number
+  /** Steps per second over every stretch together; null without a stretch. */
+  readonly stepRate: number | null
+  /** Null when the trace holds no stretch of enough strides, or lacks an arm joint or a trunk bone. */
+  readonly sides: Readonly<Record<ArmSide, WalkArmSide>> | null
+}
+
+const NOT_READ: WalkArmsReading = { strides: 0, stepRate: null, sides: null }
+
+/** Sinusoids the mean stride is fitted with, from once to four times a stride. */
+const HARMONICS = 4
+/** A mean stride whose range is at or under this, in the series' unit, is rounding and not motion. */
+const NO_MOTION = 1e-9
+
+/**
+ * The mean stride of `x`: a least-squares fit of a mean, a linear drift and `HARMONICS` sinusoids of the stride phase
+ * (radians, 2 pi a stride), as `strideComponents` fits two. `cos[k]` and `sin[k]` belong to k + 1 cycles a stride.
+ */
+function meanStride(x: readonly number[], phase: readonly number[]): { mean: number, cos: number[], sin: number[] } {
+  const n = x.length
+  const width = 2 + 2 * HARMONICS
+  const basis = phase.map((angle, i) => {
+    const row = [1, 2 * i / (n - 1) - 1]
+    for (let k = 1; k <= HARMONICS; k++)
+      row.push(Math.cos(k * angle), Math.sin(k * angle))
+    return row
+  })
+  const normal = Array.from({ length: width }, (_, a) => Array.from({ length: width }, (_, b) => basis.reduce((sum, row) => sum + row[a] * row[b], 0)))
+  const moment = Array.from({ length: width }, (_, a) => basis.reduce((sum, row, i) => sum + row[a] * x[i], 0))
+  const solved = inverse(normal).map(row => row.reduce((sum, value, k) => sum + value * moment[k], 0))
+  return {
+    mean: solved[0],
+    cos: Array.from({ length: HARMONICS }, (_, k) => solved[2 + 2 * k]),
+    sin: Array.from({ length: HARMONICS }, (_, k) => solved[3 + 2 * k]),
+  }
+}
+
+function cycleAt(cycle: { cos: readonly number[], sin: readonly number[] }, angle: number): number {
+  let value = 0
+  for (let k = 0; k < HARMONICS; k++)
+    value += cycle.cos[k] * Math.cos((k + 1) * angle) + cycle.sin[k] * Math.sin((k + 1) * angle)
+  return value
+}
+
+interface SeriesSums {
+  weight: number
+  mean: number
+  front: number
+  back: number
+  stride: number
+  step: number
+  /** The once-a-stride sinusoid summed over the stretches, for the series' lag. */
+  cos: number
+  sin: number
+  squaredChange: number
+  gain: number
+  gains: number
+  pairs: number
+}
+
+const emptySums = (): SeriesSums => ({ weight: 0, mean: 0, front: 0, back: 0, stride: 0, step: 0, cos: 0, sin: 0, squaredChange: 0, gain: 0, gains: 0, pairs: 0 })
+
+/** Adds one stretch of one series to its sums. `strideOf[k]` is the stride sample k lies in. */
+function addStretch(sums: SeriesSums, x: readonly number[], phase: readonly number[], strideOf: readonly number[], strides: number): void {
+  const cycle = meanStride(x, phase)
+  let front = Number.NEGATIVE_INFINITY
+  let back = Number.POSITIVE_INFINITY
+  for (let k = 0; k < 360; k++) {
+    const value = cycleAt(cycle, k * Math.PI / 180)
+    front = Math.max(front, value)
+    back = Math.min(back, value)
+  }
+  sums.weight += strides
+  sums.mean += cycle.mean * strides
+  sums.front += front * strides
+  sums.back += -back * strides
+  sums.stride += Math.hypot(cycle.cos[0], cycle.sin[0]) * strides
+  sums.step += Math.hypot(cycle.cos[1], cycle.sin[1]) * strides
+  sums.cos += cycle.cos[0] * strides
+  sums.sin += cycle.sin[0] * strides
+  if (front - back <= NO_MOTION)
+    return
+  // Each stride's gain: the least-squares scale of the mean stride onto that stride's samples, both about their means.
+  let previous: number | null = null
+  for (let stride = 0, from = 0; stride < strides; stride++) {
+    let to = from
+    while (to < strideOf.length && strideOf[to] === stride)
+      to++
+    let xMean = 0
+    let cMean = 0
+    const shape: number[] = []
+    for (let k = from; k < to; k++) {
+      shape.push(cycleAt(cycle, phase[k]))
+      xMean += x[k] / (to - from)
+      cMean += shape[k - from] / (to - from)
+    }
+    let cross = 0
+    let square = 0
+    for (let k = from; k < to; k++) {
+      cross += (x[k] - xMean) * (shape[k - from] - cMean)
+      square += (shape[k - from] - cMean) ** 2
+    }
+    const gain = square > 0 ? cross / square : null
+    if (gain !== null) {
+      sums.gain += gain
+      sums.gains++
+      if (previous !== null) {
+        sums.squaredChange += (gain - previous) ** 2
+        sums.pairs++
+      }
+    }
+    previous = gain
+    from = to
+  }
+}
+
+function swingOf(sums: SeriesSums): ArmSwing {
+  const meanGain = sums.gains ? sums.gain / sums.gains : 0
+  return {
+    mean: sums.mean / sums.weight,
+    front: sums.front / sums.weight,
+    back: sums.back / sums.weight,
+    stride: sums.stride / sums.weight,
+    step: sums.step / sums.weight,
+    change: sums.pairs && meanGain > 0 ? Math.sqrt(sums.squaredChange / sums.pairs / 2) / meanGain : null,
+  }
+}
+
+const SOLVED: Readonly<Record<'flex' | 'elbow' | 'abduct', 'Flex' | 'Elbow' | 'Abduct'>> = { flex: 'Flex', elbow: 'Elbow', abduct: 'Abduct' }
+
+/**
+ * How each arm moves over a walk's steady stretches (`steadyStretches`; an empty `turning` leaves the turns in). Each
+ * series is read over each stretch with the stride phase counted from a heel strike of the arm's own side, as the lab
+ * reads one, so the two arms read alike. Over several stretches, weighted by strides, a statistic is the mean of the
+ * stretches' statistics, the elbow's lag is taken between the stretches' mean sinusoids, and `change` is over every
+ * pair of consecutive strides.
+ */
+export function walkArms(input: DecodedMotionTrace, p: PreparedTrace, positions: Readonly<Partial<Record<MotionTraceBone, readonly Vec3[]>>>, gait: GaitSteps, turning: readonly boolean[]): WalkArmsReading {
+  const stretches = steadyStretches(gait, turning)
+  const strides = stretches.reduce((sum, stretch) => sum + stretch.strides, 0)
+  const { rig } = input.trace
+  const joints = ARM_SIDES.map(side => ({ shoulder: positions[`${side}UpperArm`], elbow: positions[`${side}LowerArm`], wrist: positions[`${side}Hand`] }))
+  const bone = (name: MotionTraceBone) => rig.bones.indexOf(name)
+  const chest = bone('upperChest') >= 0 ? bone('upperChest') : bone('chest')
+  // The solver reads the trunk it measures the arms against.
+  const solved = (['hips', 'spine', 'chest', 'neck', 'head', 'leftShoulder', 'rightShoulder'] as const).every(name => bone(name) >= 0)
+  if (!strides || !solved || joints.some(joint => !joint.shoulder || !joint.elbow || !joint.wrist))
+    return NOT_READ
+  const legLength = rig.legLength
+  const hips = p.rootPosition
+  const progress = pathProgress(p, gait)
+  // A prepared frame is a recorded frame from `scoredFrom` on; the solver takes the recorded one.
+  const width = MOTION_TRACE_CHANNELS.length
+  const recordedTime = (frame: number) => input.channels[frame * width]
+  let first = 0
+  while (first < input.trace.frames - 1 && recordedTime(first) < input.trace.scoredFrom)
+    first++
+  const solver = new CapturedSolver(input, null)
+  const row = new Float32Array(CAPTURED_CHANNELS.length)
+  const sums = ARM_SIDES.map(() => Object.fromEntries(WALK_ARM_SERIES.map(series => [series, emptySums()])) as Record<WalkArmSeries, SeriesSums>)
+  const segment = (name: MotionTraceBone) => Math.hypot(...rig.restOffsets[bone(name)])
+  const armLength = ARM_SIDES.map(side => segment(`${side}LowerArm`) + segment(`${side}Hand`))
+  for (const stretch of stretches) {
+    const about = aboutAverageProgress(progress, stretch)
+    const series = ARM_SIDES.map(() => Object.fromEntries(WALK_ARM_SERIES.map(name => [name, [] as number[]])) as Record<WalkArmSeries, number[]>)
+    stretch.frames.forEach((frame, k) => {
+      if (Math.abs(recordedTime(first + frame) - p.times[frame]) > 1e-4)
+        throw new Error(`${rig.id} is not recorded at ${HZ} Hz, so its frames cannot be solved one by one`)
+      const path = gait.path[frame]
+      const pose = solver.solve(first + frame, path, row, 0)
+      const toChest = pose.rotations[chest].clone().invert()
+      const along = (vector: Vec3) => vector[0] * Math.sin(path) + vector[2] * Math.cos(path)
+      const leftward = (vector: Vec3) => vector[0] * Math.cos(path) - vector[2] * Math.sin(path)
+      ARM_SIDES.forEach((side, s) => {
+        const outward = side === 'left' ? 1 : -1
+        const shoulder = (joints[s].shoulder as readonly Vec3[])[frame]
+        const elbow = (joints[s].elbow as readonly Vec3[])[frame]
+        const wrist = (joints[s].wrist as readonly Vec3[])[frame]
+        const upper = sub(elbow, shoulder)
+        const forearm = sub(wrist, elbow)
+        const hand = sub(wrist, shoulder)
+        const out = series[s]
+        for (const [name, solved] of Object.entries(SOLVED) as [keyof typeof SOLVED, typeof SOLVED[keyof typeof SOLVED]][])
+          out[name].push(row[CAPTURED_CHANNELS.indexOf(`${side}${solved}`)] * DEG)
+        const clavicle = pose.positions[bone(`${side}UpperArm`)].clone().sub(pose.positions[bone(`${side}Shoulder`)]).applyQuaternion(toChest)
+        out.clavicle.push(Math.atan2(clavicle.z, outward * clavicle.x) * DEG)
+        out.upperFore.push(Math.atan2(along(upper), -upper[1]) * DEG)
+        out.upperSide.push(Math.atan2(outward * leftward(upper), -upper[1]) * DEG)
+        out.forearmFore.push(Math.atan2(along(forearm), -forearm[1]) * DEG)
+        out.handFore.push(along(hand) / armLength[s])
+        out.handSide.push(outward * leftward(hand) / armLength[s])
+        out.handRise.push(hand[1] / armLength[s])
+        out.handInSpace.push(about[k] + along(sub(wrist, hips[frame])) / legLength)
+      })
+    })
+    const strideOf = stretch.phase.map(angle => Math.min(stretch.strides - 1, Math.floor(angle / (2 * Math.PI))))
+    ARM_SIDES.forEach((side, s) => {
+      // The other foot strikes half a stride from this one, near enough for a lag that only places the arm in its stride.
+      const phase = side === stretch.foot ? stretch.phase : stretch.phase.map(angle => angle - Math.PI)
+      for (const name of WALK_ARM_SERIES)
+        addStretch(sums[s][name], series[s][name], phase, strideOf, stretch.strides)
+    })
+  }
+  const sides = Object.fromEntries(ARM_SIDES.map((side, s) => {
+    const lag = (Math.atan2(sums[s].elbow.sin, sums[s].elbow.cos) - Math.atan2(sums[s].flex.sin, sums[s].flex.cos)) / (2 * Math.PI)
+    return [side, {
+      series: Object.fromEntries(WALK_ARM_SERIES.map(name => [name, swingOf(sums[s][name])])) as Record<WalkArmSeries, ArmSwing>,
+      elbowLag: lag - Math.round(lag),
+    }]
+  })) as Record<ArmSide, WalkArmSide>
+  return { strides, stepRate: 2 * strides * HZ / stretches.reduce((sum, stretch) => sum + stretch.to - stretch.from, 0), sides }
+}
+
+export interface WalkArmsWhole extends WalkArmsReading {
+  /** Each side's forearm lag as `wrist-lags` reads it; null without a walk window or an arm joint. */
+  readonly forearmLag: Readonly<Record<ArmSide, { lagMs: number, r: number } | null>>
+}
+
+/**
+ * A trace's arms over every walking span of four strides or more with its turns left in, as a capture walk is read,
+ * with the forearm's lag over its walk windows.
+ */
+export function readWalkArms(input: DecodedMotionTrace): WalkArmsWhole {
+  const p = prepareTrace(input)
+  const positions = jointPositions(p)
+  const lags = forearmLags(p, positions)
+  return {
+    ...walkArms(input, p, positions, gaitSteps(p, positions), []),
+    forearmLag: { left: lags ? medianForearmLag(lags.left) : null, right: lags ? medianForearmLag(lags.right) : null },
+  }
+}
+
+/** One statistic of one series. Null where it is not read: a `change` or a `frontShare` of a series that does not move. */
+export function armStatistic(side: WalkArmSide, series: WalkArmSeries, key: ArmSwingKey): number | null {
+  const swing = side.series[series]
+  if (key === 'range')
+    return swing.front + swing.back
+  if (key === 'frontShare')
+    return swing.front + swing.back > NO_MOTION ? swing.front / (swing.front + swing.back) : null
+  return swing[key]
+}
+
+/** The mean of the two arms' statistic; null when either arm's is not read. */
+export function bothArms(sides: Readonly<Record<ArmSide, WalkArmSide>>, series: WalkArmSeries, key: ArmSwingKey): number | null {
+  const left = armStatistic(sides.left, series, key)
+  const right = armStatistic(sides.right, series, key)
+  return left === null || right === null ? null : (left + right) / 2
+}
+
+export interface ForearmLag {
+  /** Motion time of the window's first frame, seconds. */
+  readonly start: number
+  readonly lagMs: number
+  readonly r: number
+}
+
+/** Frames each way over which the forearm's lag is searched: the gate's `gait.armSwingLagMs` range until gate version 8. */
+export const FOREARM_LAG_FRAMES = 15
+
+/**
+ * How long the forearm's swing trails the upper arm's, per walk window and side, as `walk-form`'s `wrist-lags` line
+ * reads it: each segment's angle from straight down along the facing, in the world, and the lag within
+ * `FOREARM_LAG_FRAMES` at which the two correlate most, with that correlation.
+ */
+export function forearmLags(p: PreparedTrace, positions: Readonly<Partial<Record<MotionTraceBone, readonly Vec3[]>>>): Record<ArmSide, ForearmLag[]> | null {
+  const sagittal = (from: readonly Vec3[], to: readonly Vec3[]) => from.map((joint, i) => {
+    const h = heading(sub(to[i], joint), p.yaw[Math.min(i, p.yaw.length - 1)])
+    return Math.atan2(h[2], -h[1])
+  })
+  const lags: Partial<Record<ArmSide, ForearmLag[]>> = {}
+  for (const side of ARM_SIDES) {
+    const shoulder = positions[`${side}UpperArm`]
+    const elbow = positions[`${side}LowerArm`]
+    const wrist = positions[`${side}Hand`]
+    if (!shoulder || !elbow || !wrist)
+      return null
+    const upper = sagittal(shoulder, elbow)
+    const fore = sagittal(elbow, wrist)
+    lags[side] = p.windows.flatMap((w) => {
+      let best: { lag: number, r: number } | null = null
+      for (let k = -FOREARM_LAG_FRAMES; k <= FOREARM_LAG_FRAMES; k++) {
+        const a: number[] = []
+        const b: number[] = []
+        for (let t = w.start; t < w.end; t++) {
+          if (t + k >= w.start && t + k < w.end) {
+            a.push(upper[t])
+            b.push(fore[t + k])
+          }
+        }
+        const r = pearson(a, b)
+        if (r !== null && (best === null || r > best.r))
+          best = { lag: k, r }
+      }
+      return best ? [{ start: p.times[w.start], lagMs: best.lag * 1000 / HZ, r: best.r }] : []
+    })
+  }
+  return lags as Record<ArmSide, ForearmLag[]>
+}
+
+/** Pearson's r; null for fewer than two samples or a series that does not vary. */
+export function pearson(a: readonly number[], b: readonly number[]): number | null {
+  const n = a.length
+  if (n < 2)
+    return null
+  const ma = a.reduce((s, x) => s + x, 0) / n
+  const mb = b.reduce((s, x) => s + x, 0) / n
+  let ab = 0
+  let aa = 0
+  let bb = 0
+  for (let i = 0; i < n; i++) {
+    ab += (a[i] - ma) * (b[i] - mb)
+    aa += (a[i] - ma) ** 2
+    bb += (b[i] - mb) ** 2
+  }
+  return aa > 0 && bb > 0 ? ab / Math.sqrt(aa * bb) : null
+}
+
+/** One side's forearm lag over a trace's walk windows: the median lag and the median correlation; null without a window. */
+export function medianForearmLag(lags: readonly ForearmLag[]): { lagMs: number, r: number } | null {
+  return lags.length ? { lagMs: median(lags.map(lag => lag.lagMs)), r: median(lags.map(lag => lag.r)) } : null
+}
+
+const finite = v.pipe(v.number(), v.finite())
+const swing = v.strictObject({ mean: finite, front: finite, back: finite, stride: finite, step: finite, change: v.nullable(finite) })
+const armSide = v.strictObject({
+  series: v.strictObject(Object.fromEntries(WALK_ARM_SERIES.map(series => [series, swing])) as Record<WalkArmSeries, typeof swing>),
+  elbowLag: finite,
+  /** The forearm's lag behind the upper arm as `walk-form`'s `wrist-lags` line reads it, with its correlation. */
+  forearmLagMs: finite,
+  forearmLagR: finite,
+})
+const spread = v.strictObject({ value: finite, p5: finite, p95: finite })
+const band = v.strictObject({ p5: finite, p25: finite, p50: finite, p75: finite, p95: finite })
+export const WALK_ARM_BAND_KEYS = ['mean', 'range', 'frontShare', 'stride', 'step', 'change'] as const satisfies readonly ArmSwingKey[]
+export type WalkArmBandKey = typeof WALK_ARM_BAND_KEYS[number]
+const seriesBands = v.strictObject(Object.fromEntries(WALK_ARM_BAND_KEYS.map(key => [key, band])) as Record<WalkArmBandKey, typeof band>)
+const walkArmsFitSchema = v.strictObject({
+  kind: v.literal('walk-arms-fit'),
+  version: v.literal(1),
+  source: v.strictObject({
+    manifestSha256: v.string(),
+    datasets: v.array(v.strictObject({ id: v.string(), licence: v.string(), url: v.string() })),
+  }),
+  /** One capture style each: derived statistics only, never its frames. */
+  styles: v.array(v.strictObject({ clip: v.string(), strides: finite, stepRate: finite, left: armSide, right: armSide })),
+  /**
+   * The arm swing a generator uses, each `value` beside the styles' 5th and 95th percentiles. A style's value is the
+   * mean of its two arms. `swing` is the range of the upper arm's mean stride, `elbow` of the elbow's and `clavicle` of
+   * the clavicle's, all in degrees. `elbowLag` is how far the elbow's bend trails the upper arm's swing, in strides;
+   * its percentiles are of the styles' lags within half a stride of the fitted one, and its `agreement` is 1 when every
+   * style has the same lag and 0 when the lags spread evenly around the stride.
+   */
+  fit: v.strictObject({
+    swing: spread,
+    elbow: spread,
+    clavicle: spread,
+    elbowLag: v.strictObject({ ...spread.entries, agreement: finite }),
+  }),
+  /**
+   * The spread of the styles, a style's value being the mean of its two arms: for each series, the percentiles of its
+   * mean, of the range of its mean stride, of the share of that range above the mean, of its amplitudes once a stride
+   * and once a step, and of its change from stride to stride. `forearmLagMs` is the same spread of the forearm's lag as `wrist-lags` reads it.
+   */
+  bands: v.strictObject({
+    ...Object.fromEntries(WALK_ARM_SERIES.map(series => [series, seriesBands])) as Record<WalkArmSeries, typeof seriesBands>,
+    forearmLagMs: band,
+  }),
+})
+export type WalkArmsFit = v.InferOutput<typeof walkArmsFitSchema>
+export type WalkArmsStyle = WalkArmsFit['styles'][number]
+export type WalkArmsBand = v.InferOutput<typeof band>
+
+/** Fitted values are stored to a thousandth, so the generator's copy is exact. */
+const stored = (value: number) => Math.round(value * 1000) / 1000 + 0
+
+const bandOf = (values: readonly number[]): WalkArmsBand => ({ p5: percentile(values, 0.05), p25: percentile(values, 0.25), p50: percentile(values, 0.5), p75: percentile(values, 0.75), p95: percentile(values, 0.95) })
+
+/**
+ * The fit over the styles, each style one vote and a style's value the mean of its two arms, as the walk's pitch and
+ * travel are fitted: a size is the median of the styles' sizes, and the elbow's lag the mean direction of their lags
+ * around the stride. A style's own lag is the mean direction of its two arms' lags.
+ */
+export function fitWalkArms(styles: readonly WalkArmsStyle[]): Pick<WalkArmsFit, 'fit' | 'bands'> {
+  const both = (series: WalkArmSeries, key: ArmSwingKey) => styles.flatMap((style) => {
+    const value = bothArms(style, series, key)
+    return value === null ? [] : [value]
+  })
+  const size = (values: readonly number[]) => ({ value: stored(percentile(values, 0.5)), p5: stored(percentile(values, 0.05)), p95: stored(percentile(values, 0.95)) })
+  const direction = (turns: readonly number[]) => {
+    const cos = turns.reduce((sum, turn) => sum + Math.cos(turn), 0)
+    const sin = turns.reduce((sum, turn) => sum + Math.sin(turn), 0)
+    return { lag: Math.atan2(sin, cos) / (2 * Math.PI), agreement: Math.hypot(cos, sin) / turns.length }
+  }
+  const styleLags = styles.map(style => direction([2 * Math.PI * style.left.elbowLag, 2 * Math.PI * style.right.elbowLag]).lag)
+  const { lag, agreement } = direction(styleLags.map(styleLag => 2 * Math.PI * styleLag))
+  const around = styleLags.map(styleLag => styleLag - Math.round(styleLag - lag))
+  return {
+    fit: {
+      swing: size(both('flex', 'range')),
+      elbow: size(both('elbow', 'range')),
+      clavicle: size(both('clavicle', 'range')),
+      elbowLag: { value: stored(lag), p5: stored(percentile(around, 0.05)), p95: stored(percentile(around, 0.95)), agreement: stored(agreement) },
+    },
+    bands: {
+      ...Object.fromEntries(WALK_ARM_SERIES.map(series => [series, Object.fromEntries(WALK_ARM_BAND_KEYS.map(key => [key, bandOf(both(series, key))]))])) as Record<WalkArmSeries, Record<WalkArmBandKey, WalkArmsBand>>,
+      forearmLagMs: bandOf(styles.map(style => (style.left.forearmLagMs + style.right.forearmLagMs) / 2)),
+    },
+  }
+}
+
+export const WALK_ARMS_FIT_FILE = new URL('../../../fixtures/motion3d/walk-arms-v1.json', import.meta.url)
+
+export function readWalkArmsFit(file: URL | string = WALK_ARMS_FIT_FILE): WalkArmsFit {
+  return v.parse(walkArmsFitSchema, JSON.parse(readFileSync(file, 'utf8')))
+}
