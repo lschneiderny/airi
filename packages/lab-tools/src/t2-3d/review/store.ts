@@ -6,6 +6,7 @@ import * as v from 'valibot'
 
 /** The body parts a mark can name. Ids are stable: marks store them. */
 export const BODY_PARTS = ['head', 'neck-shoulders', 'trunk', 'hips', 'left-arm', 'right-arm', 'left-hand', 'right-hand', 'left-leg', 'right-leg', 'feet'] as const
+export type BodyPart = typeof BODY_PARTS[number]
 /** The plain words a mark can carry for how the part looks wrong. */
 export const MARK_WORDS = ['stiff', 'floaty', 'jerky', 'sliding', 'too-much', 'too-little', 'off-balance', 'clipping'] as const
 /** How far a scene is, worst first. */
