@@ -1,7 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
-import type { ReviewStore, SceneFile, StoredScene } from '@proj-airi/lab-tools/t2-3d/review/store'
+import type { ReviewStore, SceneFile, StoredFixReview, StoredScene } from '@proj-airi/lab-tools/t2-3d/review/store'
 
+import type { FixReviewView } from '../fix-review-view'
 import type { ModelIndex } from './model-index'
 
 import { Buffer } from 'node:buffer'
@@ -13,9 +14,13 @@ import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 
 import { errorMessageFrom } from '@moeru/std'
-import { ReviewEntrySchema, ReviewRefusal, SCENE_FILES } from '@proj-airi/lab-tools/t2-3d/review/store'
+import { FixReviewEntrySchema, recordingOn, ReviewEntrySchema, ReviewRefusal, SCENE_FILES, SIDES } from '@proj-airi/lab-tools/t2-3d/review/store'
+import { parsePoseRecording } from '@proj-airi/qa-tools/t2-3d/pose-recording'
 
 import * as v from 'valibot'
+
+import { fixReviewView } from '../fix-review-view'
+import { meanPose } from '../player/mean-pose'
 
 /** What the page reads once, before it lists the scenes. */
 export interface SiteState {
@@ -56,9 +61,13 @@ class HttpError extends Error {
 }
 
 /**
- * The motion review site's server: the built page, the scenes of the review store, and the models the scenes name.
- * It holds no listing of its own. Every request reads the store again, so a scene made while it runs shows on the
- * next reload.
+ * The motion review site's server: the built page, the scenes and the fix reviews of the review store, and the models
+ * they name. It holds no listing of its own. Every request reads the store again, so a scene made while it runs shows
+ * on the next reload.
+ *
+ * A fix review reaches the page without the names of its sides: its recordings are served as `left` and `right`, the
+ * pose a hidden part holds is worked out here, and the listing says which side is which only once the store holds an
+ * answer. So the page cannot show the owner a name before the answer is saved.
  *
  * NOTICE:
  * The page talks to this server over plain HTTP, not `@moeru/eventa`.
@@ -98,34 +107,63 @@ export class ReviewSite {
       const { store, judge } = this.options
       const segments = segmentsOf(request.url ?? '/')
       const [first, second, third, fourth, fifth] = segments
-      const entries = first === 'api' && second === 'scenes' && fourth === 'entries' && segments.length === 4
+      const items = first === 'api' && (second === 'scenes' || second === 'fix-reviews') ? second : undefined
+      const entries = items !== undefined && fourth === 'entries' && segments.length === 4
       if (request.method !== (entries ? 'POST' : 'GET'))
         throw new HttpError(405, `This address answers ${entries ? 'POST' : 'GET'} only, not ${request.method}`)
 
       if (entries) {
-        // The site's clock dates every entry, so entries from two devices are read in the order they arrived.
-        const entry = v.safeParse(ReviewEntrySchema, { ...await readEntry(request), at: new Date().toISOString() })
+        const sent = await readEntry(request)
+        // The address names the kind of item, so an entry for a scene is never appended to a fix review of the same id.
+        if (!(items === 'scenes' ? await this.scene(third) : await this.fixReview(third)))
+          throw new HttpError(400, `The review store holds no ${items === 'scenes' ? 'scene' : 'fix review'} ${third}`)
+        // The site's clock dates every entry, so entries from two devices are read in the order they arrived. Nothing
+        // is awaited between the date and the append: the store appends in the order of the dates it reads back by.
+        const entry = v.safeParse(items === 'scenes' ? ReviewEntrySchema : FixReviewEntrySchema, { ...sent, at: new Date().toISOString() })
         if (!entry.success)
-          throw new HttpError(400, `Not a mark, a rating or a retraction: ${v.summarize(entry.issues)}`)
+          throw new HttpError(400, `${items === 'scenes' ? 'Not a mark, a rating or a retraction' : 'Not a mark with its side, a retraction, an answer or an answer\'s retraction'}: ${v.summarize(entry.issues)}`)
         await store.append(third, entry.output)
-        const stored = (await store.scenes()).find(({ scene }) => scene.id === third)
+        const stored = items === 'scenes' ? await this.scene(third) satisfies StoredScene | undefined : await this.fixReview(third).then(found => found && fixReviewView(found)) satisfies FixReviewView | undefined
         if (!stored)
-          throw new Error(`The scene ${third} is gone after an entry was appended to it`)
-        json(200, stored satisfies StoredScene)
+          throw new Error(`${third} is gone after an entry was appended to it`)
+        json(200, stored)
       }
       else if (first === 'api' && second === 'state' && segments.length === 2) {
         json(200, { judge } satisfies SiteState)
       }
-      else if (first === 'api' && second === 'scenes' && segments.length === 2) {
+      else if (items === 'scenes' && segments.length === 2) {
         json(200, await store.scenes())
       }
-      else if (first === 'api' && second === 'scenes' && fourth === 'files' && segments.length === 5) {
+      else if (items === 'scenes' && fourth === 'files' && segments.length === 5) {
         const name = SCENE_FILES.find(file => file === fifth)
         const bytes = name && await store.file(third, name)
         if (!bytes)
           throw new HttpError(404, `The scene ${third} has no file ${fifth}`)
         response.writeHead(200, { 'Content-Type': contentType(name satisfies SceneFile), 'Content-Length': String(bytes.byteLength), 'Cache-Control': 'no-store' })
         response.end(bytes)
+      }
+      else if (items === 'fix-reviews' && segments.length === 2) {
+        json(200, (await store.fixReviews()).map(fixReviewView) satisfies FixReviewView[])
+      }
+      else if (items === 'fix-reviews' && fourth === 'files' && segments.length === 5) {
+        const [, side, extension] = /^(.+)\.pose\.(json|bin)$/.exec(fifth) ?? []
+        const stored = await this.fixReview(third)
+        const shown = SIDES.find(known => known === side)
+        const bytes = stored && shown && await store.file(third, `${recordingOn(stored.fixReview, shown)}.pose.${extension === 'json' ? 'json' : 'bin'}`)
+        if (!bytes)
+          throw new HttpError(404, `The fix review ${third} has no file ${fifth}`)
+        response.writeHead(200, { 'Content-Type': contentType(fifth), 'Content-Length': String(bytes.byteLength), 'Cache-Control': 'no-store' })
+        response.end(bytes)
+      }
+      else if (items === 'fix-reviews' && fourth === 'held-pose' && segments.length === 4) {
+        const [header, block] = await Promise.all([store.file(third, 'before.pose.json'), store.file(third, 'before.pose.bin')])
+        if (!header || !block)
+          throw new HttpError(404, `The fix review ${third} has no recording before the fix`)
+        // A hidden part holds its mean pose of the recording before the fix on both sides. The page cannot work that
+        // out without learning which side shows that recording.
+        const held = meanPose(parsePoseRecording(JSON.parse(Buffer.from(header).toString('utf8')), block))
+        response.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': String(held.byteLength), 'Cache-Control': 'no-store' })
+        response.end(Buffer.from(held.buffer, held.byteOffset, held.byteLength))
       }
       else if (first === 'api' && second === 'models' && segments.length === 3) {
         json(200, { file: basename(await this.model(third)) } satisfies ModelLocation)
@@ -148,6 +186,14 @@ export class ReviewSite {
       const status = error instanceof HttpError ? error.status : error instanceof ReviewRefusal ? 400 : 500
       json(status, { error: errorMessageFrom(error) ?? 'The motion review site failed' })
     }
+  }
+
+  private async scene(id: string): Promise<StoredScene | undefined> {
+    return (await this.options.store.scenes()).find(({ scene }) => scene.id === id)
+  }
+
+  private async fixReview(id: string): Promise<StoredFixReview | undefined> {
+    return (await this.options.store.fixReviews()).find(({ fixReview }) => fixReview.id === id)
   }
 
   private async model(hash: string): Promise<string> {
