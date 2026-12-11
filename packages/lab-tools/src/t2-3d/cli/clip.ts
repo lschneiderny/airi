@@ -16,21 +16,24 @@ import { join, resolve } from 'node:path'
 
 import { errorMessageFrom } from '@moeru/std'
 import { MOTION_TRACE_CHANNELS } from '@proj-airi/motion-driver-humanoid/motion-trace'
+import { HZ, median } from '@proj-airi/qa-tools/t2-3d/metrics/math'
 import { MotionTraceRefusal, readTrace } from '@proj-airi/qa-tools/t2-3d/read-trace'
 import { loadHeadlessMMD } from '@proj-airi/qa-tools/t2-3d/runner/loader'
 import { Motion3dUsageError, recordedKnobs, runRecipeLabels } from '@proj-airi/qa-tools/t2-3d/runner/recipe'
 
 import * as v from 'valibot'
 
-import { activeEvents, chooseClipCodec, CLIP_LIMITS, clipCodecs, clipTimes, composeClipFrame, findOnPath, heldLines, isExecutableFile, wrapHeader } from '../frames/clip'
+import { activeEvents, averageProgress, chooseClipCodec, CLIP_LIMITS, clipCodecs, clipTimes, composeClipFrame, findOnPath, heldLines, isExecutableFile, wrapHeader } from '../frames/clip'
 import { CLOSE_UP_SIZE, closeUpBone, closeUpCamera, closeUpFraming, FACING_WINDOW_SECONDS, facingSeries, focusPoint, parseCloseUp } from '../frames/close-up'
 import { eventLabel, frameAt, framesSummarySchema, selectWindows } from '../frames/frames'
 import { frameRigFromMMD } from '../frames/model'
 import { FramePoseRefusal, neededBones, poseFrame, skin, unposedBones } from '../frames/pose'
 import { dot, framingFor, rasterize, VIEW_CAMERAS } from '../frames/render'
+import { prepareTrace } from '../metrics'
+import { gaitSteps, jointPositions } from '../metrics/gait'
 import { DEFAULT_AFTER_SECONDS, DEFAULT_BEFORE_SECONDS, rerunRun } from './frames'
 
-const usage = 'Usage: lab:motion3d clip <run directory> --model <pmx> [--window <from>:<to> | --around <marker label prefix or event kind> [--before <s>] [--after <s>] [--match <n>]] [--compare <run directory> [--labels <left>,<right>]] [--views front,side] [--focus <traced bone> [--span <model units>]] [--hz <n>] [--pose rerun|trace] --out <file.mp4|.webm|.webp|.gif>'
+const usage = 'Usage: lab:motion3d clip <run directory> --model <pmx> [--window <from>:<to> | --around <marker label prefix or event kind> [--before <s>] [--after <s>] [--match <n>]] [--compare <run directory> [--labels <left>,<right>]] [--views front,side] [--camera hips|progress] [--focus <traced bone> [--span <model units>]] [--hz <n>] [--pose rerun|trace] --out <file.mp4|.webm|.webp|.gif>'
 const PANEL = { width: 270, height: 400 }
 const CHANNELS: readonly string[] = MOTION_TRACE_CHANNELS
 
@@ -47,6 +50,8 @@ export interface ClipArguments {
   readonly out: string
   readonly selection: { kind: 'whole' } | { kind: 'window', from: number, to: number } | { kind: 'around', marker: string, before: number, after: number, match: number }
   readonly views: readonly FrameView[]
+  /** What each panel is centred on: the hips at every frame, or the body's average progress, where the hips' own travel shows. */
+  readonly camera: 'hips' | 'progress'
   readonly hz: number
   readonly pose: 'rerun' | 'trace'
   readonly closeUp: CloseUp | null
@@ -68,7 +73,7 @@ export function parseClipArguments(args: readonly string[], cwd: string): ClipAr
       throw new ClipRefusal(`unexpected argument ${args[i]}`)
     }
   }
-  const unknown = [...values.keys()].filter(key => !['model', 'window', 'around', 'before', 'after', 'match', 'compare', 'labels', 'views', 'focus', 'span', 'hz', 'pose', 'out'].includes(key))
+  const unknown = [...values.keys()].filter(key => !['model', 'window', 'around', 'before', 'after', 'match', 'compare', 'labels', 'views', 'camera', 'focus', 'span', 'hz', 'pose', 'out'].includes(key))
   if (!run || !values.get('model') || !values.get('out') || unknown.length)
     throw new ClipRefusal(unknown.length ? `unknown option --${unknown[0]}` : 'a run directory, --model and --out are required')
   const number = (key: string, fallback: number) => {
@@ -119,7 +124,12 @@ export function parseClipArguments(args: readonly string[], cwd: string): ClipAr
   const closeUp = parseCloseUp(values.get('focus'), values.get('span'))
   if (typeof closeUp === 'string')
     throw new ClipRefusal(closeUp)
-  return { run, compare: values.has('compare') ? resolve(cwd, values.get('compare') ?? '') : null, labels, model: resolve(cwd, values.get('model') ?? ''), out, selection, views, hz, pose, closeUp }
+  const camera = values.get('camera') ?? 'hips'
+  if (camera !== 'hips' && camera !== 'progress')
+    throw new ClipRefusal('--camera takes hips or progress')
+  if (camera === 'progress' && closeUp)
+    throw new ClipRefusal('--camera progress goes with a whole-body clip, not with --focus')
+  return { run, compare: values.has('compare') ? resolve(cwd, values.get('compare') ?? '') : null, labels, model: resolve(cwd, values.get('model') ?? ''), out, selection, views, camera, hz, pose, closeUp }
 }
 
 /**
@@ -128,6 +138,20 @@ export function parseClipArguments(args: readonly string[], cwd: string): ClipAr
  */
 export function sideLabels(sides: number, labels: ClipArguments['labels']): readonly string[] {
   return sides > 1 ? labels ?? ['RUN A', 'RUN B'] : ['RUN']
+}
+
+/**
+ * The seconds of one stride of the run's walk: the median time between one foot's heel strikes inside a walking span, as
+ * the gate reads them, so a pause between two walks is not a stride. One second for a run without two such strikes.
+ */
+function strideSeconds(input: DecodedMotionTrace): number {
+  const p = prepareTrace(input)
+  const { feet, walkingSpans } = gaitSteps(p, jointPositions(p))
+  const strides = walkingSpans.flatMap(span => [feet.left, feet.right].flatMap((foot) => {
+    const heel = (foot?.heel ?? []).filter(frame => frame >= span.start && frame < span.end)
+    return heel.slice(1).map((frame, k) => (frame - heel[k]) / HZ)
+  }))
+  return strides.length ? median(strides) : 1
 }
 
 interface ClipRun {
@@ -224,8 +248,15 @@ export async function clipMotion3d(args: readonly string[], context: Motion3dCli
       const panel = closeUp ? { width: CLOSE_UP_SIZE, height: CLOSE_UP_SIZE } : PANEL
       const framing = framingFor(skin(rig, { rotations: rig.bones.map(bone => bone.bindRotation), positions: rig.bones.map(bone => bone.bindPosition) }), panel.width, panel.height)
       const label = sideLabels(runs.length, options.labels)
+      // Where each panel's centre stands across its view at every frame of the trace.
+      const strides = options.camera === 'progress' ? runs.map(run => strideSeconds(run.input)) : []
+      const centres = runs.map((run, r) => options.views.map((view) => {
+        const hips = Array.from({ length: run.input.trace.frames }, (_, frame) => dot(VIEW_CAMERAS[view].across, [run.input.root[frame * 4], run.input.root[frame * 4 + 1], run.input.root[frame * 4 + 2]]))
+        return options.camera === 'progress' ? averageProgress(hips, Math.round(strides[r] * run.input.trace.hz)) : hips
+      }))
       const footer = [
         `${options.pose === 'trace' ? 'posed from the trace only (untraced twist, physics and accessory bones at bind)' : 'posed from the trace and a reproducing re-run'}; ${options.hz} fps = real time`,
+        ...options.camera === 'progress' ? [`camera follows the body's average progress, the hips averaged over one stride (${strides.map(seconds => seconds.toFixed(2)).join(' and ')} s), so the hips move in the panel`] : [],
         ...closeUp ? [`close-up on ${closeUp.bone}, ${closeUp.span} model units across; views turn with her facing (root yaw over ${FACING_WINDOW_SECONDS} s); side seen from ${closeUp.bone.startsWith('right') ? 'her right' : 'her left'}`] : [],
         CLIP_LIMITS,
       ]
@@ -252,14 +283,13 @@ export async function clipMotion3d(args: readonly string[], context: Motion3dCli
         const focus = closeUp && typeof index === 'number' ? focusPoint(rig, posed, index) : null
         return {
           header: headerAt(r, t),
-          panels: options.views.map((view) => {
+          panels: options.views.map((view, k) => {
             if (closeUp && focus) {
               const camera = closeUpCamera(view, closeUp.bone, facing[r][frame])
               const placed = closeUpFraming(camera, focus, closeUp.span, panel.width)
               return { rgb: rasterize(vertices, rig.triangles, camera, placed.framing, placed.centre) }
             }
-            const camera = VIEW_CAMERAS[view]
-            return { rgb: rasterize(vertices, rig.triangles, camera, framing, dot(camera.across, [run.input.root[frame * 4], run.input.root[frame * 4 + 1], run.input.root[frame * 4 + 2]])) }
+            return { rgb: rasterize(vertices, rig.triangles, VIEW_CAMERAS[view], framing, centres[r][k][frame]) }
           }),
         }
       }), panel.width, panel.height, footer, headerLines)
@@ -295,6 +325,8 @@ export async function clipMotion3d(args: readonly string[], context: Motion3dCli
         views: options.views,
         size: { width: firstFrame.width, height: firstFrame.height },
         pose: options.pose,
+        // Absent with the camera on the hips, so such a clip's record stays what it was.
+        camera: options.camera === 'progress' ? { follows: 'progress', strideSeconds: strides } : undefined,
         // Absent without --focus, so a whole-body clip's record stays what it was.
         closeUp: closeUp ? { bone: closeUp.bone, span: closeUp.span, size: CLOSE_UP_SIZE, facingWindowSeconds: FACING_WINDOW_SECONDS } : undefined,
         runs: runs.map((run, r) => ({ label: label[r], run: run.dir, commit: run.input.trace.source.gitSha, dirty: run.input.trace.source.dirty, scenario: run.input.trace.source.scenario, unposedBones: sources[r].unposed, rerun: sources[r].rerun })),
