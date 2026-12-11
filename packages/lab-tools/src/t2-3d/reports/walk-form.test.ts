@@ -56,6 +56,8 @@ interface Walk {
   readonly pelvis?: { readonly height: number, readonly rise: number }
   /** The pelvis pitches this many degrees each way with each step, which carries the spine joint, 0.1 L above it, fore and aft. */
   readonly pelvisPitchDeg?: number
+  /** The hips run this many leg lengths ahead of their average progress and behind it with each step, in step with the trunk's pitch; by default 0. */
+  readonly hipsTravel?: number
 }
 
 /**
@@ -126,7 +128,7 @@ function walk(options: Walk = {}) {
     position: t => [
       (options.hipPivotOffset ?? 0) * Math.sin(turnYaw(t)),
       (options.pelvis?.height ?? 0) + (options.pelvis?.rise ?? 0.02) * step(t),
-      Math.min(t, walkSeconds) + (options.turnSpeed ?? 0.15) * Math.max(0, t - walkSeconds) + (options.hipPivotOffset ?? 0) * (Math.cos(turnYaw(t)) - 1),
+      Math.min(t, walkSeconds) + (options.hipsTravel ?? 0) * step(t) + (options.turnSpeed ?? 0.15) * Math.max(0, t - walkSeconds) + (options.hipPivotOffset ?? 0) * (Math.cos(turnYaw(t)) - 1),
     ],
     yaw: t => turnYaw(t) + twist(t),
     mode,
@@ -150,7 +152,7 @@ const SCENARIO_PASS = { 'scenario-walking-span': 'PASS', 'scenario-strides': 'PA
 describe('walk-form report', () => {
   it('passes a walk with its scenario cases that rolls on every step and trails the forearm by 60 ms, and prints each turn\'s head lead', () => {
     const report = walkFormReport(walk())
-    expect(statuses(report)).toEqual({ ...SCENARIO_PASS, 'roll-every-step': 'PASS', 'skate': 'PASS', 'wrist-lags': 'PASS', 'arm-opposition': 'PASS', 'knee-at-strike': 'PASS', 'turns-under-way': 'PASS', 'head-at-step-rate': 'PASS' })
+    expect(statuses(report)).toEqual({ ...SCENARIO_PASS, 'roll-every-step': 'PASS', 'skate': 'PASS', 'wrist-lags': 'PASS', 'arm-opposition': 'PASS', 'knee-at-strike': 'PASS', 'turns-under-way': 'PASS', 'head-at-step-rate': 'PASS', 'travel-at-step-rate': 'PASS' })
     expect(report.verdict).toBe('PASS')
     expect(report.detail.turns.map(turn => Math.round(turn.rootDeg / 90))).toEqual([1, -1, 1, -1, 1, -1, 1, 2])
     expect(report.detail.turns.every(turn => (turn.leadMs ?? 0) > 100)).toBe(true)
@@ -316,6 +318,32 @@ describe('walk-form report', () => {
     const report = walkFormReport(walk({ walkSeconds: 4 }))
     expect(statuses(report)['head-at-step-rate']).toBe('NOT-EXERCISED')
     expect(report.detail.head.stretches).toEqual([])
+    expect(statuses(report)['travel-at-step-rate']).toBe('NOT-EXERCISED')
+    expect(report.detail.travel.parts).toBeNull()
+  })
+
+  it('reads the travel of the trunk\'s top and the head about the body\'s average progress', () => {
+    // The hips move at one speed, so only the trunk's pitch carries the joints above it: the neck joint is 0.3 L above
+    // the spine joint and the head joint 0.4 L.
+    const report = walkFormReport(walk())
+    const { parts, stepRate, stepLength } = report.detail.travel
+    expect(stepRate).toBeCloseTo(2 * STRIDE_HZ, 2)
+    expect(stepLength).toBeCloseTo(1 / (2 * STRIDE_HZ), 3)
+    expect(parts?.hips.legLengths).toBeCloseTo(0, 4)
+    expect(parts?.trunkTop.legLengths).toBeCloseTo(0.3 * Math.sin(TRUNK_PITCH_DEG * DEG), 4)
+    expect(parts?.head.legLengths).toBeCloseTo(HEAD_ABOVE_SPINE * Math.sin(TRUNK_PITCH_DEG * DEG), 4)
+    expect(formatWalkForm(report)).toMatch(/trunk top: 0\.007\d L at [+-]\d\.\d{3}, capture walks 0\.0013 to 0\.0135/)
+  })
+
+  it('fails a trunk and a head that ride the hips forward and back, which the head\'s travel against the trunk does not show', () => {
+    const report = walkFormReport(walk({ hipsTravel: 0.02 }))
+    expect(statuses(report)).toMatchObject({ 'travel-at-step-rate': 'FAIL', 'head-at-step-rate': 'PASS' })
+    // The average progress is taken over a whole number of frames, 67 where a stride is 66.7, so it keeps 0.5 % of the travel.
+    expect(report.detail.travel.parts?.hips.legLengths).toBeCloseTo(0.02, 3)
+    expect(report.detail.travel.parts?.trunkTop.legLengths).toBeCloseTo(0.02 + 0.3 * Math.sin(TRUNK_PITCH_DEG * DEG), 3)
+    expect(report.detail.head.foreAft).toBeCloseTo(HEAD_ABOVE_SPINE * Math.sin(TRUNK_PITCH_DEG * DEG), 4)
+    // A trunk that leans back as the hips run ahead takes their travel up.
+    expect(statuses(walkFormReport(walk({ hipsTravel: -0.005 })))['travel-at-step-rate']).toBe('PASS')
   })
 
   it('refuses a run that is not walk-class', () => {

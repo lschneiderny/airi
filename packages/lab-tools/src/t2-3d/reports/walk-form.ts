@@ -1,6 +1,7 @@
 import type { MotionTraceBone } from '@proj-airi/motion-driver-humanoid/motion-trace'
 
 import type { Vec3 } from '../metrics'
+import type { WalkTravelPart, WalkTravelReading } from '../walk-travel/fit'
 import type { CaseReport, CaseRequirement } from './case-report'
 import type { LoadedRun, ReportConstant } from './report'
 import type { WalkHeadKey, WalkHeadReading } from './walk-head'
@@ -10,6 +11,7 @@ import { DEG, heading, HZ, median, norm, rotate, sub, unwrap } from '@proj-airi/
 
 import { GAIT_STEPS, gaitSteps, jointPositions } from '../metrics/gait'
 import { runs } from '../metrics/segments'
+import { readWalkTravelFit, speedShare, WALK_TRAVEL_JUDGED, WALK_TRAVEL_LABELS, WALK_TRAVEL_PARTS, walkTravel } from '../walk-travel/fit'
 import { caseReport, formatCaseReport, judged, notExercised } from './case-report'
 import { fixed, ReportUsageError, requireSummary } from './report'
 import { readWalkHeadBands, WALK_HEAD_JUDGED, WALK_HEAD_KEYS, WALK_HEAD_MEASURES, WALK_HEAD_MIN_STRIDES, walkHead } from './walk-head'
@@ -46,6 +48,13 @@ const headValue = (key: WalkHeadKey, value: number | null) => `${fixed(value, WA
 const stretchCount = (head: WalkHeadReading) => `${head.stretches.length} steady ${head.stretches.length === 1 ? 'stretch' : 'stretches'}`
 const headBand = (key: WalkHeadKey) => `${HEAD_BANDS.bands[key].p5.toFixed(WALK_HEAD_MEASURES[key].digits)} to ${HEAD_BANDS.bands[key].p95.toFixed(WALK_HEAD_MEASURES[key].digits)}`
 
+const TRAVEL = readWalkTravelFit()
+const TRAVEL_SOURCE = `${TRAVEL.styles.length} capture walks, ${TRAVEL.source.datasets.map(dataset => `${dataset.id} (${dataset.licence})`).join(', ')}, each read over every walking span with its turns left in; fixtures/motion3d/walk-travel-v1.json`
+const TRAVEL_MEASURE = 'the joint\'s travel forward and back about the body\'s average progress, the hips\' progress along the path averaged over one stride around each frame, at the step rate'
+const travelBand = (part: typeof WALK_TRAVEL_JUDGED[number]) => `${TRAVEL.bands[part].p5.toFixed(4)} to ${TRAVEL.bands[part].p95.toFixed(4)}`
+const judgedTravel = (part: WalkTravelPart): part is typeof WALK_TRAVEL_JUDGED[number] => part === 'trunkTop' || part === 'head'
+const lagText = (lag: number) => `${lag < 0 ? '-' : '+'}${Math.abs(lag).toFixed(3)}`
+
 const WALK_FORM_CONSTANTS: readonly ReportConstant[] = [
   { name: 'walking', value: GAIT_STEPS.walkingGroundSpeed, unit: 'L/s root speed', source: 'gate gait steps, gaitSteps in metrics/gait.ts' },
   { name: 'strides', value: C.minStrides, unit: 'per foot (max over feet)', source: 'gate gait stride minimum, metrics/gait.ts' },
@@ -73,6 +82,7 @@ const WALK_FORM_CONSTANTS: readonly ReportConstant[] = [
   { name: 'turns under way', value: C.turnsUnderWay, unit: 'share of turns at or above the turn mid speed, at least', source: 'a turn-around may start on the spot before the walk takes it over' },
   { name: 'steady stretch', value: WALK_HEAD_MIN_STRIDES, unit: 'strides of one foot, at least, in a span of walking frames that do not turn; read without its first and last stride', source: 'spec issue 174, the walk\'s head' },
   ...WALK_HEAD_JUDGED.map(key => ({ name: WALK_HEAD_MEASURES[key].label, value: headBand(key), unit: `${WALK_HEAD_MEASURES[key].unit}, ${WALK_HEAD_MEASURES[key].measure}`, source: `P5 to P95 of ${HEAD_SOURCE}` })),
+  ...WALK_TRAVEL_JUDGED.map(part => ({ name: `${WALK_TRAVEL_LABELS[part]} travel`, value: travelBand(part), unit: `L, ${TRAVEL_MEASURE}`, source: `P5 to P95 of ${TRAVEL_SOURCE}` })),
 ]
 
 const SIDES = ['left', 'right'] as const
@@ -132,6 +142,8 @@ export interface WalkFormDetail {
   readonly kneeAtStrike: readonly number[]
   /** How the head moves with each step over the steady stretches. */
   readonly head: WalkHeadReading
+  /** How far the hips, the trunk and the head travel forward and back with each step, about the body's average progress, over the steady stretches. */
+  readonly travel: WalkTravelReading
 }
 
 /**
@@ -338,6 +350,12 @@ export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
     return value < HEAD_BANDS.bands[key].p5 ? 'below' : value > HEAD_BANDS.bands[key].p95 ? 'above' : 'inside'
   }
 
+  // (h) The trunk's top and the head about the body's average progress, against walking people.
+  const stepTravel = walkTravel(p, positions, gait, turningFrames)
+  const travelRule = `over steady stretches, each at the step rate, about the body's average progress and inside the P5 to P95 of ${TRAVEL.styles.length} capture walks: ${WALK_TRAVEL_JUDGED.map(part => `${WALK_TRAVEL_LABELS[part]} travel ${travelBand(part)} L`).join('; ')}`
+  const travelSide = (size: number, part: typeof WALK_TRAVEL_JUDGED[number]) => size < TRAVEL.bands[part].p5 ? 'below' : size > TRAVEL.bands[part].p95 ? 'above' : 'inside'
+  const travelParts = stepTravel.parts
+
   const requirements: CaseRequirement[] = [
     scenario('scenario-walking-span', `one continuous walking span of at least ${C.walkingSpan} s (W1)`, `longest ${longestWalk.toFixed(2)} s`, longestWalk >= C.walkingSpan),
     scenario('scenario-strides', `at least ${C.minStrides} strides on each foot inside walking spans (W2)`, `${strideCounts.join(' and ')} strides`, fewestStrides >= C.minStrides),
@@ -364,6 +382,9 @@ export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
     head.strides === 0
       ? notExercised('head-at-step-rate', headRule, `no steady stretch of ${WALK_HEAD_MIN_STRIDES} strides`)
       : judged('head-at-step-rate', headRule, `${WALK_HEAD_JUDGED.map(key => `${WALK_HEAD_MEASURES[key].label} ${headValue(key, head[key])} (${headSide(key)})`).join('; ')}; ${head.strides} strides in ${stretchCount(head)} at ${fixed(head.stepRate, 2)} steps/s`, WALK_HEAD_JUDGED.every(key => headSide(key) === 'inside')),
+    travelParts === null
+      ? notExercised('travel-at-step-rate', travelRule, `no steady stretch of ${WALK_HEAD_MIN_STRIDES} strides, or no spine, neck or head joint in the trace`)
+      : judged('travel-at-step-rate', travelRule, `${WALK_TRAVEL_JUDGED.map(part => `${WALK_TRAVEL_LABELS[part]} ${travelParts[part].legLengths.toFixed(4)} L (${travelSide(travelParts[part].legLengths, part)})`).join('; ')}; hips ${travelParts.hips.legLengths.toFixed(4)} L; ${stepTravel.strides} strides at ${fixed(stepTravel.stepRate, 2)} steps/s`, WALK_TRAVEL_JUDGED.every(part => travelSide(travelParts[part].legLengths, part) === 'inside')),
   ]
   return caseReport('walk-form', WALK_FORM_VERSION, [run.dir], WALK_FORM_CONSTANTS, requirements, {
     strides,
@@ -380,6 +401,7 @@ export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
     armOpposition,
     kneeAtStrike,
     head,
+    travel: stepTravel,
   })
 }
 
@@ -407,5 +429,12 @@ export function formatWalkForm(report: CaseReport<WalkFormDetail>): string {
     ...walkHeadLines(d.head),
     ...d.head.stretches.map(stretch => `  ${stretch.start.toFixed(3)}-${stretch.end.toFixed(3)} s\t${stretch.strides} strides of the ${stretch.foot} foot\t${stretch.stepRate.toFixed(3)} steps/s\t${WALK_HEAD_KEYS.map(key => `${key} ${fixed(stretch[key], WALK_HEAD_MEASURES[key].digits)}`).join('\t')}`),
     `limit: the bands are the spread of one actor's ${HEAD_BANDS.styles.length} styles (${HEAD_SOURCE}), not a target; the head joint is the top of the neck, so a nod does not move it; a head motion that does not repeat with the step is not read.`,
+    `the travel forward and back with each step, over ${d.travel.strides} strides at ${fixed(d.travel.stepRate, 2)} steps/s with a step of ${fixed(d.travel.stepLength, 3)} L; each reading is ${TRAVEL_MEASURE}, with when it is furthest forward in steps after a heel strike as the report reads one:`,
+    ...WALK_TRAVEL_PARTS.map((part) => {
+      const read = d.travel.parts?.[part]
+      return `  ${WALK_TRAVEL_LABELS[part]}: ${read ? `${read.legLengths.toFixed(4)} L at ${lagText(read.lag)}` : 'not read'}${judgedTravel(part) ? `, capture walks ${travelBand(part)}` : ' (printed, not judged)'}`
+    }),
+    `  trunk base as a share of the walking speed: ${d.travel.parts && d.travel.stepLength ? `${speedShare(d.travel.parts.trunkBase.legLengths, d.travel.stepLength).toFixed(3)} at ${lagText(d.travel.parts.trunkBase.lag)}` : 'not read'}; the capture walks' fit is ${TRAVEL.fit.share.value.toFixed(3)} (${TRAVEL.fit.share.p5.toFixed(3)} to ${TRAVEL.fit.share.p95.toFixed(3)}) at ${lagText(TRAVEL.fit.lag.value)} (${lagText(TRAVEL.fit.lag.p5)} to ${lagText(TRAVEL.fit.lag.p95)})`,
+    `limit: the bands are the spread of one actor's ${TRAVEL.styles.length} styles (${TRAVEL_SOURCE}), not a target; the trunk's top is the neck joint and the head is the top of the neck; a travel that does not repeat with the step is not read.`,
   ])
 }
