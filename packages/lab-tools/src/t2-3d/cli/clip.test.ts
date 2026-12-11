@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { parseClipArguments } from './clip'
+import { parseClipArguments, sideLabels } from './clip'
 
 describe('lab:motion3d clip arguments', () => {
   it('opens a window around an event with default lead-in and follow-through', () => {
@@ -16,5 +16,14 @@ describe('lab:motion3d clip arguments', () => {
     expect(parseClipArguments(['run', '--model', 'm.pmx', '--focus', 'rightHand', '--span', '2.5', '--out', 'c.webm'], '/w').closeUp).toEqual({ bone: 'rightHand', span: 2.5 })
     expect(parseClipArguments(['run', '--model', 'm.pmx', '--out', 'c.webm'], '/w').closeUp).toBeNull()
     expect(() => parseClipArguments(['run', '--model', 'm.pmx', '--span', '2', '--out', 'c.webm'], '/w')).toThrow(/--focus/)
+  })
+
+  it('names the two sides as --labels says, and by nothing that orders them without it', () => {
+    const compare = ['run', '--model', 'm.pmx', '--compare', 'other', '--out', 'c.mp4']
+    expect(sideLabels(2, parseClipArguments([...compare, '--labels', 'generated, reference'], '/w').labels)).toEqual(['generated', 'reference'])
+    expect(sideLabels(2, parseClipArguments(compare, '/w').labels)).toEqual(['RUN A', 'RUN B'])
+    expect(sideLabels(1, null)).toEqual(['RUN'])
+    expect(() => parseClipArguments([...compare, '--labels', 'generated'], '/w')).toThrow(/one name for each side/)
+    expect(() => parseClipArguments(['run', '--model', 'm.pmx', '--labels', 'a,b', '--out', 'c.mp4'], '/w')).toThrow(/--compare/)
   })
 })
