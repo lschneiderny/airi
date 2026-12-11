@@ -93,7 +93,7 @@ describe('fitWalkArms', () => {
 
 describe('readWalkArms', () => {
   interface Arms {
-    /** The upper arm's swing each way, radians, as a share of `swing` in each stride. */
+    /** The upper arm's swing each way, radians, as a share of `swing` in each stride from its own side's heel strike. */
     readonly size?: (stride: number) => number
     /** The upper arm's mean angle forward of straight down, radians. */
     readonly carry?: number
@@ -102,10 +102,13 @@ describe('readWalkArms', () => {
   const BEND = 0.3
   const ELBOW_LAG = 0.05
   const CLAVICLE = 0.03
-  const BONES = ['hips', 'spine', 'chest', 'neck', 'head', 'leftShoulder', 'leftUpperArm', 'leftLowerArm', 'leftHand', 'rightShoulder', 'rightUpperArm', 'rightLowerArm', 'rightHand', 'leftUpperLeg', 'leftLowerLeg', 'leftFoot'] as const satisfies readonly MotionTraceBone[]
-  /** Each arm is furthest forward half a stride after the heel strike of its own side; the left foot strikes at 0.25 s. */
+  const BONES = ['hips', 'spine', 'chest', 'neck', 'head', 'leftShoulder', 'leftUpperArm', 'leftLowerArm', 'leftHand', 'rightShoulder', 'rightUpperArm', 'rightLowerArm', 'rightHand', 'leftUpperLeg', 'leftLowerLeg', 'leftFoot', 'rightUpperLeg', 'rightLowerLeg', 'rightFoot'] as const satisfies readonly MotionTraceBone[]
+  /** The left foot strikes at 0.25 s of each second, and the right `RIGHT_STRIKE` after it: not half a stride. */
+  const RIGHT_STRIKE = 0.6
+  const strike = (sigma: number) => sigma > 0 ? 0.25 : 0.25 + RIGHT_STRIKE
+  /** Each arm is furthest forward half a stride after the left foot's strike or before it, whatever the right foot does. */
   const forward = (sigma: number, t: number) => Math.cos(2 * Math.PI * (t - (sigma > 0 ? 0.75 : 0.25)))
-  const flex = (sigma: number, t: number, arms: Arms) => (arms.carry ?? 0) + SWING * (arms.size?.(Math.floor(t - 0.25)) ?? 1) * forward(sigma, t)
+  const flex = (sigma: number, t: number, arms: Arms) => (arms.carry ?? 0) + SWING * (arms.size?.(Math.floor(t - strike(sigma))) ?? 1) * forward(sigma, t)
   const bend = (sigma: number, t: number) => BEND / 2 * (1 + forward(sigma, t - ELBOW_LAG))
   const clavicle = (sigma: number, t: number) => CLAVICLE * forward(sigma, t)
   /** The wrist's place forward of the hips, leg lengths: the shoulder joint, 0.2 out on a clavicle that turns, then the arm. */
@@ -116,16 +119,17 @@ describe('readWalkArms', () => {
    * lengths long, swings `SWING` each way; each elbow bends from straight to `BEND` and is most bent `ELBOW_LAG` of a
    * stride after its upper arm is furthest forward; each clavicle turns `CLAVICLE` each way with its arm.
    */
-  function walk(arms: Arms = {}): DecodedMotionTrace {
+  function walk(arms: Arms = {}, hz = 60): DecodedMotionTrace {
     const raw = analyticTrace({
       seconds: 25,
+      hz,
       bones: BONES,
       scenario: 'walk',
       position: t => [0, 0, 0.8 * t],
       world: (b, t) => {
         const sigma = b.startsWith('left') ? 1 : -1
         if (b.endsWith('Leg'))
-          return angleX(-0.4 * Math.sin(2 * Math.PI * t))
+          return angleX(-0.4 * Math.sin(2 * Math.PI * (t - strike(sigma) + 0.25)))
         if (b.endsWith('Shoulder'))
           return angleY(-sigma * clavicle(sigma, t))
         if (b.endsWith('UpperArm'))
@@ -140,7 +144,7 @@ describe('readWalkArms', () => {
         return [0, -0.3, 0]
       if (b.endsWith('Hand'))
         return [0, -0.25, 0]
-      return b === 'leftLowerLeg' || b === 'leftFoot' ? [0, -0.5, 0] : b === 'chest' ? [0, 0.5, 0] : [0, 0, 0]
+      return b.endsWith('LowerLeg') || b.endsWith('Foot') ? [0, -0.5, 0] : b === 'chest' ? [0, 0.5, 0] : [0, 0, 0]
     }
     return { ...raw, trace: { ...raw.trace, rig: { ...raw.trace.rig, restOffsets: BONES.map(restOffset) } } }
   }
@@ -203,8 +207,16 @@ describe('readWalkArms', () => {
   it('reads how much the swing\'s size changes from stride to stride', () => {
     // Strides of 1.2 and 0.8 of the swing in turn: each stride's size is 0.4 from the last, over a mean of 1.
     const { sides } = armsOf(walk({ size: stride => stride % 2 ? 1.2 : 0.8 }))
-    expect(sides.left.series.flex.change).toBeCloseTo(0.4 / Math.sqrt(2), 2)
-    expect(armStatistic(sides.left, 'flex', 'range')).toBeCloseTo(2 * SWING * DEG, 1)
+    // Each arm's size steps at its own side's heel strike, and the right foot strikes 0.6 of a stride after the left.
+    // The frame on a strike falls in either stride, so the reading is coarse.
+    for (const side of ARM_SIDES) {
+      expect(sides[side].series.flex.change, side).toBeCloseTo(0.4 / Math.sqrt(2), 1)
+      expect(armStatistic(sides[side], 'flex', 'range'), side).toBeCloseTo(2 * SWING * DEG, 1)
+    }
+  })
+
+  it('reads nothing from a trace that is not recorded at 60 Hz', () => {
+    expect(readWalkArms(walk({}, 30)).sides).toBeNull()
   })
 
   it('reads nothing from a trace without a walking span of four strides', () => {
