@@ -11,6 +11,7 @@ import { ARM_START, BODY_CHANNELS, BODY_TICK, CHANNEL_GROUPS, channelIndex, DEG,
 import { path } from './cues'
 import { followerInverse } from './gesture-arms'
 import { writeHandShape } from './hand-shapes'
+import { UNFITTED_FULL_SUPPORT } from './posture'
 import { TUCK_TILT } from './reach'
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
@@ -56,9 +57,9 @@ function groovePhase(a: Act, phase: number | null, time: number): number {
 
 /**
  * S5b's contrapposto (idle variance plan catalogue D), on top of the posture's own weight shift and in proportion to
- * the weight she carries: the pelvis goes a quarter further over the stance foot (4f's rest gain of 1.25), the free
- * hip drops 2 degrees more and the chest counter-tilts 2.5 degrees more, so the hip reads cocked. It eases over
- * Natural's 1.5 s at either end.
+ * the weight she carries: the pelvis goes further over the stance foot by a quarter of the stand's offset before it was
+ * fitted (4f's rest gain of 1.25, `UNFITTED_FULL_SUPPORT`), the free hip drops 2 degrees more and the chest
+ * counter-tilts 2.5 degrees more, so the hip reads cocked. It eases over Natural's 1.5 s at either end.
  */
 const CONTRAPPOSTO = { ease: 1.5, lateral: 0.25, hipDrop: 2, counterRoll: 2.5 } as const
 
@@ -75,12 +76,14 @@ const raisedCosine = (u: number) => u <= 0 || u >= 1 ? 0 : 0.5 - 0.5 * Math.cos(
 const BOUNCE_PERIOD = 0.3
 
 /**
- * Architecture 4e act 3's re-plant: the free foot lifts once it carries 5 % of her weight (support 0.9) and sets down
- * at a new place (`PLACE`). The first form stepped 0.02 L high in the turn planner's 0.4 s and only turned about the
+ * Architecture 4e act 3's re-plant: the free foot lifts once her weight is 0.9 of the way onto the other one and sets
+ * down at a new place (`PLACE`). The first form stepped 0.02 L high in the turn planner's 0.4 s and only turned about the
  * root, which moved the shoe a few pixels while the knee and head shift caught the eye (stand-life audit); the second
  * lifted 0.035 L over 0.5 s but landed mostly nearer or farther, which only the side view shows. The step now lifts
  * 0.045 L and lands at another width and toe-out, which the front view shows. It keeps its 0.5 s: a short shift-stance
- * (1.2 s) has about that much left once her weight is off the foot, and a step that cannot land by the end is skipped.
+ * has about that much left once her weight is off the foot, and a step that cannot land by the end is skipped. The
+ * fitted weight transfer (`STAND_FIT`) takes 1.9 s from one leg to 0.9 on the other, a second longer than the transfer
+ * before it, and Natural's act is a second longer for it (2.2 to 2.8 s).
  */
 const REPLANT = { unloaded: 0.9, seconds: 0.5, lift: 0.045 } as const
 /**
@@ -667,7 +670,7 @@ export function createActLayer(): PerformanceLayer {
         const support = Math.max(-1, Math.min(1, context.previous.support)) * e
         const { feet, legLength, legIk } = context.traits
         if (legIk)
-          channels[c('pelvisX')] -= w * CONTRAPPOSTO.lateral * 0.38 * Math.abs(feet.left.ankle.x - feet.right.ankle.x) / (2 * legLength) * support
+          channels[c('pelvisX')] -= w * CONTRAPPOSTO.lateral * UNFITTED_FULL_SUPPORT * Math.abs(feet.left.ankle.x - feet.right.ankle.x) / (2 * legLength) * support
         add('hipsRoll', -CONTRAPPOSTO.hipDrop * support)
         trunkRoll(CONTRAPPOSTO.counterRoll * support)
         break

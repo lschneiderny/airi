@@ -8,6 +8,7 @@ import { createRandomStream } from '../random'
 import { ARM_START, BODY_CHANNELS, BODY_TICK, DEG, SIDES } from './channels'
 import { HandLife } from './hand-life'
 import { HAND_SHAPES } from './hand-shapes'
+import { STAND_FIT } from './posture'
 import { BodySkeleton } from './skeleton'
 
 /**
@@ -73,15 +74,15 @@ const SETTLE = { elbow: 3, pron: 6, wflex: 3, curl: 0.1, seconds: 0.6 } as const
  * and slack, drawn in against the hip that juts under it, since the trunk's counter-roll carries that shoulder out over
  * the hip; on the free leg's side the shoulder rides up and that arm is the active one, rolled in a little with the
  * elbow bent and the hand turned in, so the hand comes forward instead of out. The shoulders' share is the free side's
- * clavicle, which follows the shoulder's arrival directly, so the shoulder line tilts against the hips with the trunk;
- * a lowered stance clavicle sank into its joint limit, which stilled the breath that shoulder carries. The rest of the
+ * clavicle, which follows the shoulder's arrival directly; its size is fitted (`STAND_FIT.answer.clavicleLift` at full
+ * support), and in capture it is under a fifth of a degree, so the trunk tilts the shoulder line nearly alone. The rest of the
  * arm follows through a light underdamped follower (`follow`, Hz and damping), so the elbows and hands settle after
  * her weight has arrived. The first pass straightened the stance elbow
  * by 3 degrees and bent the free one by 4.5, which the stand-life audit could not see from the front.
  */
 const CONTRAPPOSTO = {
   stance: { clavElev: 0, abduct: -3, twist: 0, elbow: -4, pron: 0 },
-  free: { clavElev: 3, abduct: -1, twist: 3, elbow: 11, pron: 8 },
+  free: { clavElev: -STAND_FIT.answer.clavicleLift * STAND_FIT.offset.median, abduct: -1, twist: 3, elbow: 11, pron: 8 },
   follow: { f: 0.9, zeta: 0.55 },
 } as const
 /** The arm block indices `CONTRAPPOSTO` moves through its follower: abduction, twist, elbow, pronation. */

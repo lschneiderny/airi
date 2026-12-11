@@ -4,10 +4,10 @@ import { describe, expect, it } from 'vitest'
 
 import { BodyArms } from './arms'
 import { BodyBreath } from './breath'
-import { BODY_CHANNELS, BODY_TICK, channelIndex, DEG } from './channels'
+import { BODY_CHANNELS, BODY_TICK, channelIndex, DEG, ONE_BONE_TRUNK_SHARE } from './channels'
 import { createBodyPerformer } from './index'
 import { channelTrace, fixtureRigs, idleInput, lagOf, peakSpeed, quietInput } from './performance.test-fixtures'
-import { BodyPosture } from './posture'
+import { BodyPosture, drawDepth, STAND_FIT } from './posture'
 
 const traits = fixtureRigs[0].traits
 const c = channelIndex
@@ -114,7 +114,10 @@ describe('posture performance', () => {
       ...quietInput(t),
       posture: { amplitude: 0, shiftRate: 0, support: t < 0.5 ? 0 : 0.8 },
     }))
-    const channels = [trace[c('pelvisX')].map(x => -x), trace[c('lowerRoll')], trace[c('midRoll')], trace[c('upperRoll')]]
+    // The lower trunk rolls with the hips and the links above it roll back (`STAND_FIT.answer`), so each is read toward
+    // where it settles.
+    const toward = (values: number[]) => values.map(value => value * Math.sign(values.at(-1) ?? 0))
+    const channels = [trace[c('pelvisX')], trace[c('lowerRoll')], trace[c('midRoll')], trace[c('upperRoll')]].map(toward)
     for (let i = 1; i < channels.length; i++) {
       expect(peakSpeed(channels[i])).toBeGreaterThan(peakSpeed(channels[i - 1]))
       expect(lagOf(channels[i - 1], channels[i])).toBeGreaterThan(0)
@@ -150,10 +153,14 @@ describe('posture performance', () => {
         }))
         const last = trace[0].length - 1
         const at = (channel: Parameters<typeof c>[0], k = last) => trace[c(channel)][k] / DEG
-        // The trunk rolls the shoulders back past level, further than the hips roll, and the clavicle over the stance
-        // leg drops below the other.
-        expect(Math.abs(at('lowerRoll') + at('midRoll') + at('upperRoll'))).toBeGreaterThan(Math.abs(at('hipsRoll')))
-        expect(at(`${stance}ClavElev`) - at(`${free}ClavElev`)).toBeLessThan(-1.5)
+        // The lower trunk follows the hips part of the way and the links above it roll the shoulders back past level,
+        // not as far as the hips roll; the clavicles add next to nothing (`STAND_FIT.answer`).
+        const shoulders = at('lowerRoll') + at('midRoll') + at('upperRoll')
+        expect(at('lowerRoll') * at('hipsRoll')).toBeGreaterThan(0)
+        expect(shoulders * at('hipsRoll')).toBeLessThan(0)
+        expect(Math.abs(shoulders)).toBeGreaterThan(0.5 * Math.abs(at('hipsRoll')))
+        expect(Math.abs(shoulders)).toBeLessThan(Math.abs(at('hipsRoll')))
+        expect(Math.abs(at(`${stance}ClavElev`) - at(`${free}ClavElev`))).toBeLessThan(0.5)
         bend += at(`${free}Elbow`) - at(`${stance}Elbow`) - (at(`${free}Elbow`, even) - at(`${stance}Elbow`, even))
         const half = (values: number[]) => {
           const moved = values.map(value => Math.abs(value - values[even]))
@@ -228,6 +235,118 @@ describe('posture performance', () => {
     settled.forEach((value, k) => expect(Math.abs(later[k] - value)).toBeLessThan(Math.max(1, Math.abs(value) * 0.6)))
   })
 
+  it('draws a stay\'s depth from one person\'s spread about the median stay, no deeper than over the ankle', () => {
+    const { own, median } = STAND_FIT.offset
+    expect(drawDepth(0.5)).toBe(own.p50)
+    expect(drawDepth(0.25)).toBeCloseTo(own.p25, 9)
+    expect(drawDepth(0)).toBe(own.p5)
+    // The spread's upper end is past the ankle, where the depth stops.
+    expect(own.p95 * median).toBeGreaterThan(1)
+    expect(drawDepth(1) * median).toBeCloseTo(1, 9)
+    for (let draw = 0.01; draw < 1; draw += 0.01)
+      expect(drawDepth(draw)).toBeGreaterThanOrEqual(drawDepth(draw - 0.01))
+  })
+
+  it('schedules each shift to the other foot after a fitted leg, and the first after the shortest one', () => {
+    const posture = new BodyPosture(traits, 3)
+    const out = new Float64Array(BODY_CHANNELS.length)
+    const shifts: { at: number, target: number }[] = []
+    const settled: number[] = []
+    for (let tick = 0; tick < 1200 / BODY_TICK; tick++) {
+      const before = posture.shifts
+      out.fill(0)
+      posture.step(idleInput(tick * BODY_TICK), out)
+      if (posture.shifts !== before) {
+        settled.push(posture.support)
+        shifts.push({ at: tick * BODY_TICK, target: 0 })
+      }
+    }
+    expect(shifts[0].at).toBeCloseTo(STAND_FIT.leg.shortest, 1)
+    // The weight is on one foot when the next shift comes, and each shift takes it to the other.
+    for (let k = 2; k < settled.length; k++)
+      expect(Math.sign(settled[k])).toBe(-Math.sign(settled[k - 1]))
+    const legs = shifts.slice(1).map((shift, k) => shift.at - shifts[k].at - STAND_FIT.crossingSeconds)
+    expect(Math.min(...legs)).toBeGreaterThanOrEqual(STAND_FIT.leg.shortest - 2 * BODY_TICK)
+    expect(Math.max(...legs)).toBeLessThanOrEqual(STAND_FIT.leg.longest + 2 * BODY_TICK)
+    const sorted = [...legs].sort((a, b) => a - b)
+    expect(sorted[Math.floor(sorted.length / 2)]).toBeGreaterThan(0.75 * STAND_FIT.leg.median)
+    expect(sorted[Math.floor(sorted.length / 2)]).toBeLessThan(1.25 * STAND_FIT.leg.median)
+  })
+
+  it('parks the leg joints\' midpoint, not the hips bone, at the fitted offset, and keeps the standing leg\'s joint at its height', () => {
+    // The leg joints sit under the hips bone, so the hips\' roll swings their midpoint toward the stance foot.
+    const { legs } = traits
+    if (!legs)
+      throw new Error('the fixture rig has no leg joints')
+    const hang = (traits.hips.y - (legs.left.hip.y + legs.right.hip.y) / 2) / traits.legLength
+    expect(hang).toBeGreaterThan(0.03)
+    const half = Math.abs(traits.feet.left.ankle.x - traits.feet.right.ankle.x) / (2 * traits.legLength)
+    const settle = (rig: typeof traits) => {
+      const trace = channelTrace(createBodyPerformer({ traits: rig, seed: 1 }), 12, t => ({ ...quietInput(t), posture: { amplitude: 0, shiftRate: 0, support: 1 } }))
+      return { pelvis: trace[c('pelvisX')].at(-1) ?? 0, down: trace[c('pelvisY')].at(-1) ?? 0, roll: trace[c('hipsRoll')].at(-1) ?? 0 }
+    }
+    const jointed = settle(traits)
+    expect(jointed.roll / DEG).toBeCloseTo(-STAND_FIT.answer.hipsRoll * STAND_FIT.offset.median, 3)
+    // The midpoint: the pelvis and what the roll swings it on.
+    expect(jointed.pelvis - hang * Math.sin(-jointed.roll)).toBeCloseTo(-STAND_FIT.offset.median * half, 5)
+    // A rig without leg joints has only its hips bone to place.
+    const unjointed = settle({ ...traits, legs: null })
+    expect(unjointed.pelvis).toBeCloseTo(-STAND_FIT.offset.median * half, 5)
+    // The roll turns about the standing leg's joint: the pelvis comes down by what the roll would lift that joint.
+    const width = Math.abs(legs.left.hip.x - legs.right.hip.x) / (2 * traits.legLength)
+    expect(width).toBeGreaterThan(0.05)
+    expect(unjointed.down - jointed.down).toBeCloseTo(width * Math.sin(-jointed.roll), 5)
+  })
+
+  it('lets the trunk\'s answer to her weight go by the gait\'s weight, whatever the gait\'s mode', () => {
+    // A finished turn reports idle while its weight still eases out, so the mode says nothing of how much stand is left.
+    const settled = (rig: typeof traits, mode: 'idle' | 'walking', weight: number) => {
+      const gait = { mode, walkForm: false, weight, support: 0, channels: new Float64Array(BODY_CHANNELS.length), ankles: null }
+      const trace = channelTrace(createBodyPerformer({ traits: rig, seed: 1 }), 8, t => ({ ...quietInput(t), gait, posture: { amplitude: 0, shiftRate: 0, support: 1 } }))
+      return (channel: Parameters<typeof c>[0]) => (trace[c(channel)].at(-1) ?? 0) / DEG
+    }
+    const trunk = ['lowerRoll', 'midRoll', 'upperRoll'] as const
+    const standing = settled(traits, 'idle', 0)
+    for (const channel of trunk)
+      expect(Math.abs(standing(channel))).toBeGreaterThan(2)
+    const half = settled(traits, 'idle', 0.5)
+    for (const channel of trunk)
+      expect(half(channel)).toBeCloseTo(standing(channel) / 2, 3)
+    for (const mode of ['idle', 'walking'] as const) {
+      const carried = settled(traits, mode, 1)
+      for (const channel of trunk)
+        expect(Math.abs(carried(channel))).toBeLessThan(0.01)
+    }
+    // A spine under the hips turns with the gait's hips then, so the head has no hip roll of the stand's to steady.
+    const under = settled({ ...traits, spineParent: 'hips' }, 'walking', 1)
+    expect(Math.abs(under('neckRoll'))).toBeLessThan(0.01)
+    expect(Math.abs(under('headRoll'))).toBeLessThan(0.01)
+  })
+
+  it('rolls the lower trunk against the world by the fitted answer, whichever bone it hangs from', () => {
+    const settled = (rig: typeof traits, lowerBody = 0, upperBody = 0) => {
+      const trace = channelTrace(createBodyPerformer({ traits: rig, seed: 1 }), 12, (t) => {
+        const quiet = quietInput(t)
+        return { ...quiet, owned: { ...quiet.owned, lowerBody, upperBody }, posture: { amplitude: 0, shiftRate: 0, support: 1 } }
+      })
+      return (channel: Parameters<typeof c>[0]) => (trace[c(channel)].at(-1) ?? 0) / DEG
+    }
+    const world = -STAND_FIT.answer.lowerRoll * STAND_FIT.offset.median
+    // Under the root the channel is the world's roll; under the hips it is what their roll leaves of it.
+    expect(settled(traits)('lowerRoll')).toBeCloseTo(world, 3)
+    const under = settled({ ...traits, spineParent: 'hips' })
+    expect(under('hipsRoll') + under('lowerRoll')).toBeCloseTo(world, 3)
+    expect(Math.sign(under('hipsRoll') + under('lowerRoll') + under('midRoll') + under('upperRoll'))).toBe(-Math.sign(under('hipsRoll')))
+    // A spine of one bone takes 0.8 of the trunk's channels, and its inherited roll is still cancelled whole.
+    const one = settled({ ...traits, spineParent: 'hips', spineChain: [traits.spineChain[0]] })
+    expect(one('hipsRoll') + one('lowerRoll')).toBeCloseTo(ONE_BONE_TRUNK_SHARE * world, 3)
+    // A clip that owns the lower body leaves the hips none of the stand's roll, so the spine inherits none to cancel.
+    expect(settled({ ...traits, spineParent: 'hips' }, 1)('lowerRoll')).toBeCloseTo(world, 3)
+    // A clip half way in on both leaves the hips and the trunk the same half, so the whole roll is still cancelled.
+    const fading = settled({ ...traits, spineParent: 'hips' }, 0.5, 0.5)
+    expect(fading('hipsRoll') + fading('lowerRoll')).toBeCloseTo(world, 3)
+  })
+
   it('rolls the hips with the lateral sway between weight transfers', () => {
     const performer = createBodyPerformer({ traits, seed: 1 })
     const trace = channelTrace(performer, 60, t => ({ ...quietInput(t), posture: { amplitude: 1, shiftRate: 0, support: 0 } }))
@@ -236,6 +355,16 @@ describe('posture performance', () => {
     expect(Math.max(...roll) - Math.min(...roll)).toBeGreaterThan(0.1 * Math.PI / 180)
     // Pelvis toward +X (the left foot) loads the left leg, so the free right hip drops: positive roll.
     expect(lagOf(pelvis, roll)).toBeGreaterThan(0)
+  })
+
+  it('leans the lower trunk fore and aft without a step in its speed', () => {
+    // 60 Hz frames, as the lab's pops report reads them: 30 deg/s between two frames is a pop.
+    const pitch = channelTrace(createBodyPerformer({ traits, seed: 1 }), 120, idleInput)[c('lowerPitch')]
+    let step = 0
+    for (let i = 4; i < pitch.length; i += 2)
+      step = Math.max(step, Math.abs(pitch[i] - 2 * pitch[i - 2] + pitch[i - 4]) * 60)
+    expect(Math.max(...pitch) - Math.min(...pitch)).toBeGreaterThan(2 * Math.PI / 180)
+    expect(step).toBeLessThan(10 * Math.PI / 180)
   })
 
   it('has aperiodic sway and moving holds over two minutes', () => {

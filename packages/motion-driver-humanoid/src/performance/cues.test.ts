@@ -43,7 +43,8 @@ describe('cue gesture layer', () => {
 
   it('moves a channel below the neck for every cue and returns every channel to rest', () => {
     for (const kind of KINDS) {
-      const d = layerEffect(cue(kind), 10)
+      // The lean takes her weight over and back, which settles in the fitted transfer's time.
+      const d = layerEffect(cue(kind), 16)
       expect(Math.max(...belowNeck.map(channel => Math.abs(peak(d[channel])))), kind).toBeGreaterThan(0.5 * DEG)
       expect(Math.max(...d.map(trace => Math.abs(trace.at(-1) ?? 0))), kind).toBeLessThan(1e-3 * DEG)
     }

@@ -6,6 +6,7 @@ import { BODY_TICK, channelIndex, DEG } from './channels'
 import { createBodyPerformer } from './index'
 import { createPerformanceLayers } from './layers'
 import { chisaTraits, fixtureRigs, idleInput, quietInput } from './performance.test-fixtures'
+import { UNFITTED_FULL_SUPPORT } from './posture'
 
 const c = channelIndex
 
@@ -44,21 +45,24 @@ describe('the rest layer', () => {
     expect(Math.abs(lower(at(25)))).toBeLessThan(0.1)
   })
 
-  it('rests deeper on one leg: the pelvis goes 1.25 times as far over the stance foot as the weight alone takes it, and comes back', () => {
+  it('rests deeper on one leg: the pelvis goes a quarter of the unfitted stand\'s offset further over the stance foot than the weight alone takes it, and comes back', () => {
     const still = run(quietInput, 30)
     const rest = run(resting('rest', 2, 20, quietInput), 30)
-    // The posture's lateral gain (`posture.ts`): the pelvis moves this many leg lengths per unit of support.
-    const gain = 0.38 * Math.abs(chisaTraits.feet.left.ankle.x - chisaTraits.feet.right.ankle.x) / (2 * chisaTraits.legLength)
-    const pelvis = (k: number) => rest[k].channels[c('pelvisX')] - still[k].channels[c('pelvisX')]
-    expect(pelvis(at(15)) / (-gain * rest[at(15)].support)).toBeCloseTo(1.25, 2)
-    expect(Math.abs(pelvis(at(28)))).toBeLessThan(0.001)
+    // Her weight alone, on the leg she rests on.
+    const side = Math.sign(rest[at(15)].support)
+    const held = run(t => ({ ...quietInput(t), posture: { ...quietInput(t).posture, support: t >= 2 && t < 20 ? side : 0 } }), 30)
+    // The pelvis moves this many leg lengths per half ankle spacing.
+    const half = Math.abs(chisaTraits.feet.left.ankle.x - chisaTraits.feet.right.ankle.x) / (2 * chisaTraits.legLength)
+    const deeper = rest[at(15)].channels[c('pelvisX')] - held[at(15)].channels[c('pelvisX')]
+    expect(deeper / (-half * rest[at(15)].support)).toBeCloseTo(0.25 * UNFITTED_FULL_SUPPORT, 3)
+    expect(Math.abs(rest[at(28)].channels[c('pelvisX')] - still[at(28)].channels[c('pelvisX')])).toBeLessThan(0.001)
   })
 
   it('changes legs through a foot re-plant while she rests, and rests on the new leg after it (4f, 4e act 3)', () => {
     const before = run(resting('rest', 2, 30, quietInput), 10)
     const stance = Math.sign(before[at(9)].support)
     // Natural draws the act's side; resting, the act takes her weight to the other leg whichever side it drew.
-    const act: BodyIdleAct = { seq: 1, kind: 'shift-stance', start: 10, duration: 1.5, release: null, side: stance > 0 ? 1 : -1, period: 2, count: 1, variant: 0, keys: [], glances: [], phases: [] }
+    const act: BodyIdleAct = { seq: 1, kind: 'shift-stance', start: 10, duration: 2.5, release: null, side: stance > 0 ? 1 : -1, period: 2, count: 1, variant: 0, keys: [], glances: [], phases: [] }
     const script = (t: number) => {
       const input = resting('rest', 2, 30, quietInput)(t)
       return t >= 10 ? { ...input, idle: act } : input

@@ -295,7 +295,10 @@ const { seq, behaviour } = motion.idleState
   `hair-touch`, `heel-rock`, `arm-swing`, `hand-inspect`) and settling in after 120 s of
   continuous `idle` mode. Without `body` those kinds weigh 0 before the single
   draw, so a Live2D drive draws exactly as before they existed. `shift-stance`
-  takes architecture 4e's weight 1.2: the MMD body re-plants a foot.
+  takes architecture 4e's weight 1.2: the MMD body re-plants a foot. It lasts
+  2.2 to 2.8 s, 4e's 1.2 to 1.8 s and a second, because the body's weight
+  transfer, fitted to capture of standing people, takes a second longer to
+  unload the foot that re-plants.
   `clasp-hands` takes 4e's weight 0.7: the MMD body clasps both hands at the
   front-low anchor and rocks. A host lists the whole-body kinds its body cannot
   perform in the drive's `unreachable` (the MMD scene: the clasp on a rig whose

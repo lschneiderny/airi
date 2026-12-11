@@ -6,6 +6,7 @@ import { minJerk } from '../dynamics'
 import { createDriftNoise, deriveSeed, gaussian } from '../noise'
 import { createRandomStream } from '../random'
 import { ARM_START, BODY_CHANNELS, BODY_TICK, CHANNEL_GROUPS, channelIndex, DEG, freeShare, SIDES } from './channels'
+import { UNFITTED_FULL_SUPPORT } from './posture'
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
 
@@ -17,7 +18,8 @@ const c = channelIndex
  * pelvis drops 0.012 L and the torso lower +3; the head sinks to +18 over 4 to 9 s, recovers in 0.35 s with a 3 deg
  * overshoot up, settles, then pauses 9 to 25 s (lognormal); breath depth 1.5, sway 1.5, tempo 0.5. 4b's nod shares
  * split the head (0.7) and neck (0.3), and the torso mid follows at 0.12. The rest's pelvis lateral gain is 1.25: the
- * pelvis goes a quarter further over the stance foot than the posture takes it for the support it carries.
+ * pelvis goes further over the stance foot than the posture takes it for the support it carries, by a quarter of the
+ * stand's offset before it was fitted (`UNFITTED_FULL_SUPPORT`).
  *
  * The hands are clasped low in front (the gesture layer's two-hand `clasp` at 6.3's front-low anchor, act 6's) or
  * hang, chosen per rest by the seed, one in two; a rig whose arms cannot reach the anchor keeps them hanging (6.3). A
@@ -183,10 +185,11 @@ export function createRestLayer(options: RestLayerOptions): PerformanceLayer {
       channels[c('neckRoll')] = 0.35 * toward * settled.headRoll * DEG
       for (const arm of SIDES)
         settleArm(arm, REST.clavicle, settled, !clasped)
-      // The posture's lateral gain (`posture.ts`), scaled to 4f's 1.25 by the remaining quarter.
+      // 4f's quarter further over the stance foot, a quarter of the stand's offset before it was fitted
+      // (`UNFITTED_FULL_SUPPORT`).
       const { feet, legLength } = context.traits
       if (legIk)
-        channels[c('pelvisX')] = -(REST.lateralGain - 1) * 0.38 * Math.abs(feet.left.ankle.x - feet.right.ankle.x) / (2 * legLength) * support
+        channels[c('pelvisX')] = -(REST.lateralGain - 1) * UNFITTED_FULL_SUPPORT * Math.abs(feet.left.ankle.x - feet.right.ankle.x) / (2 * legLength) * support
       if (state === 'rest' && free('lowerBody') && free('upperBody'))
         plan.support = side
       if (state === 'rest' && clasped)
