@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The motion review site plays a [scene](../../docs/ai/context/glossary.md#scene-review) for one judge on the local network. A Node server reads scenes from the review store, and a browser page shows the generated recording and its reference recording side by side on the model, with the model's real look and live hair and cloth physics.
+The motion review site plays a [scene](../../docs/ai/context/glossary.md#scene-review) for one judge on the local network. A Node server reads scenes from the review store, and a browser page shows the generated recording and its reference recording side by side on the model, with the model's real look and live hair and cloth physics. Beside the scene, the judge [marks](../../docs/ai/context/glossary.md#mark) what looks wrong and gives the scene a [rating](../../docs/ai/context/glossary.md#rating).
 
 Both sides follow one clock and one camera. Turning or zooming one side turns the other, and the camera follows each model across the floor, so a walk stays in view.
 
@@ -40,8 +40,22 @@ The site has no sign-in. Anyone who can reach the address can read the scenes an
 | `[` and `]` | Slower or faster: 0.25, 0.5 or 1 times real time |
 | `I` and `O` | Start or end the loop at the current time |
 | `C` | Clear the loop |
+| `M` | Mark this moment; a click on a body part then makes the mark |
+| `Esc` | Drop the marked moment before a part is clicked |
 
 Slow motion shows each recorded frame for longer. It does not blend frames.
+
+### Marks and the rating
+
+Press `M` at the moment something looks wrong, then click the body part. Playback goes on. A click on a part without `M` marks the time of the click. A mark takes the motion time of the pose on screen, which is behind the clock while "Settling hair and cloth…" shows. The new mark opens in the list, where one of eight words and a note can be added; both are optional. A click on the time of a mark jumps to it, and clears a loop that does not hold that time.
+
+"Take back" strikes a mark through and takes it out of the count. The store keeps it as taken back, so it stays struck through after a reload, and "Put back" returns it.
+
+The list groups marks by review session. The first mark a browser tab makes on a scene starts a session, and a reload of the tab keeps it. "Start a new review" ends it, and "Continue" on the scene's latest review takes that one up again. The latest session is the scene's worst-first list.
+
+A rating carries forward: the one that stands for the scenario and the model is the latest one, whichever recording it was given on. The rating control shows it when it was given on the recording on screen. Otherwise the control is empty and the line under it names the rating that stands and its recording, and any choice rates the recording on screen.
+
+Each of these is appended to the review store at once, and the store changes nothing it holds. A word, a note and "Put back" append the mark again, and "Take back" appends a retraction. The [lab-tools README](../../packages/lab-tools/README.md#scenes) describes how the store reads them. `marking.test.ts` covers how the page groups and orders marks.
 
 ### How a side plays
 

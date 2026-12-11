@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import type { StoredScene } from '@proj-airi/lab-tools/t2-3d/review/store'
 
-import { errorMessageFrom } from '@moeru/std'
-import { Alert, Button, Select, Skeleton, useTheme } from '@proj-airi/ui'
-import { computed, onMounted, ref, watch } from 'vue'
+import type { NewReviewEntry } from './api'
 
+import { errorMessageFrom } from '@moeru/std'
+import { standingRating } from '@proj-airi/lab-tools/t2-3d/review/store'
+import { Alert, Button, Select, Skeleton, useTheme } from '@proj-airi/ui'
+import { computed, onMounted, ref, useTemplateRef, watch } from 'vue'
+
+import ReviewPanel from './review-panel.vue'
 import SceneView from './scene-view.vue'
 
-import { fetchScenes, fetchState } from './api'
+import { appendEntry, fetchScenes, fetchState } from './api'
 
 // The page follows the system's light or dark scheme.
 useTheme()
@@ -27,6 +31,31 @@ const options = computed(() => (scenes.value ?? []).toReversed().map(({ scene })
   description: scene.reference ? `Beside the reference of ${shortCommit(scene.reference.commit)}` : 'No reference',
 })))
 const shown = computed(() => scenes.value?.find(({ scene }) => scene.id === sceneId.value))
+const view = useTemplateRef('view')
+
+let lastSave: Promise<unknown> = Promise.resolve()
+
+/**
+ * Appends what the owner said about a scene and takes the scene as the store then lists it. Saves run one after the
+ * other, and `make` builds its entry from the scene as the list holds it when its turn comes. The queue is here and not
+ * in the scene's panel: the panel is gone once the owner opens another scene, and the entries that still wait would be
+ * built from what it last saw, so a second mark would take the order of the first. Resolves to false when `make` built
+ * no entry.
+ */
+function save(id: string, make: (stored: StoredScene) => NewReviewEntry | undefined): Promise<boolean> {
+  const turn = lastSave.then(async () => {
+    const known = scenes.value?.find(({ scene }) => scene.id === id)
+    const entry = known && make(known)
+    if (!entry)
+      return false
+    const stored = await appendEntry(id, entry)
+    scenes.value = scenes.value?.map(other => other.scene.id === id ? stored : other)
+    return true
+  })
+  // A save that fails does not stop the ones after it.
+  lastSave = turn.catch(() => {})
+  return turn
+}
 
 async function load() {
   loading.value = true
@@ -84,7 +113,21 @@ onMounted(load)
       </template>
     </Alert>
 
-    <SceneView v-if="shown" :key="shown.scene.id" :stored="shown" :class="['min-h-0 flex-1']" />
+    <div
+      v-if="shown && scenes"
+      :key="shown.scene.id"
+      :class="['min-h-0 flex flex-1 flex-col gap-3 overflow-y-auto', 'lg:flex-row lg:overflow-visible']"
+    >
+      <SceneView ref="view" :stored="shown" :class="['min-h-120 min-w-0 flex-1', 'lg:min-h-0']" />
+      <ReviewPanel
+        :stored="shown"
+        :standing="standingRating(scenes, shown.scene)"
+        :clock="view?.transport"
+        :shown-seconds="view?.shownSeconds"
+        :save="save"
+        :class="['shrink-0', 'lg:w-80']"
+      />
+    </div>
 
     <!-- The first load keeps the place of a scene: two sides and the transport row. -->
     <div v-else-if="loading" :class="['min-h-0 flex flex-1 flex-col gap-3']" aria-busy="true">
