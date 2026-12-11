@@ -383,6 +383,11 @@ export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
   })
 }
 
+/** Each of the head's readings with each step beside the spread of the capture walks, one line a reading. */
+export function walkHeadLines(head: WalkHeadReading): string[] {
+  return WALK_HEAD_KEYS.map(key => `  ${WALK_HEAD_MEASURES[key].label}: ${headValue(key, head[key])}, capture walks ${headBand(key)}${WALK_HEAD_JUDGED.includes(key) ? '' : ' (printed, not judged)'}; ${WALK_HEAD_MEASURES[key].measure}`)
+}
+
 export function formatWalkForm(report: CaseReport<WalkFormDetail>): string {
   const d = report.detail
   const range = (x: readonly number[]) => x.length ? `min ${Math.min(...x).toFixed(2)}, median ${median(x).toFixed(2)}, max ${Math.max(...x).toFixed(2)} deg (${x.length})` : 'none'
@@ -399,7 +404,7 @@ export function formatWalkForm(report: CaseReport<WalkFormDetail>): string {
     `counter-rotation (informative, expected <= -0.3): corr(pelvis twist, chest-on-pelvis yaw) ${fixed(d.counterCorrelation)}`,
     'limit (measured by the unit M2 review): the travel heading reads a turn 7 to 9 % small (90 deg reads about 82, 180 about 174), so a 140 deg turn-around reads about 133, under the 135 deg turn-around bar; a turn slower than 0.5 rad/s of travel heading is not a turn.',
     `the head with each step, over ${d.head.strides} strides in ${stretchCount(d.head)}; each reading is the amplitude of one sinusoid of the stride phase, fitted with a mean and a linear drift:`,
-    ...WALK_HEAD_KEYS.map(key => `  ${WALK_HEAD_MEASURES[key].label}: ${headValue(key, d.head[key])}, capture walks ${headBand(key)}${WALK_HEAD_JUDGED.includes(key) ? '' : ' (printed, not judged)'}; ${WALK_HEAD_MEASURES[key].measure}`),
+    ...walkHeadLines(d.head),
     ...d.head.stretches.map(stretch => `  ${stretch.start.toFixed(3)}-${stretch.end.toFixed(3)} s\t${stretch.strides} strides of the ${stretch.foot} foot\t${stretch.stepRate.toFixed(3)} steps/s\t${WALK_HEAD_KEYS.map(key => `${key} ${fixed(stretch[key], WALK_HEAD_MEASURES[key].digits)}`).join('\t')}`),
     `limit: the bands are the spread of one actor's ${HEAD_BANDS.styles.length} styles (${HEAD_SOURCE}), not a target; the head joint is the top of the neck, so a nod does not move it; a head motion that does not repeat with the step is not read.`,
   ])

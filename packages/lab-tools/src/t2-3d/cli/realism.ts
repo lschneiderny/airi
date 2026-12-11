@@ -109,14 +109,20 @@ export function formatRealism(title: string, reading: RealismReading): string {
   return `${lines.join('\n')}\n`
 }
 
-/** Reads a fitted model file; one fitted with another feature set or version is refused, never read with this one. */
-/** A run's reading against the human class its scenario belongs to; null when no human class covers the scenario. */
-export function readRunRealism(model: RealismModel, input: DecodedMotionTrace): { class: string, reading: RealismReading } | null {
+/** The human class a run's scenario belongs to with its fitted model; null when no human class covers the scenario. */
+export function realismClassOf(model: RealismModel, input: DecodedMotionTrace): { class: string, model: ClassModel } | null {
   const name = CLASS_OF_SCENARIO[input.trace.source.scenario.class]
   const classModel = name === undefined ? undefined : model.classes[name]
-  return name && classModel ? { class: name, reading: readRealism(classModel, featureWindows(poseFromTrace(input))) } : null
+  return name && classModel ? { class: name, model: classModel } : null
 }
 
+/** A run's reading against the human class its scenario belongs to; null when no human class covers the scenario. */
+export function readRunRealism(model: RealismModel, input: DecodedMotionTrace): { class: string, reading: RealismReading } | null {
+  const found = realismClassOf(model, input)
+  return found && { class: found.class, reading: readRealism(found.model, featureWindows(poseFromTrace(input))) }
+}
+
+/** Reads a fitted model file; one fitted with another feature set or version is refused, never read with this one. */
 export async function readRealismModel(path: string): Promise<RealismModel> {
   const model = JSON.parse(await readFile(path, 'utf8')) as RealismModel
   if (model.kind !== 'realism-model' || model.version !== REALISM_MODEL_VERSION || model.features.join() !== FEATURES.map(f => f.id).join())
