@@ -1314,7 +1314,7 @@ system load before and after the cost runs, and per rig:
   before physics: the mesh's own pose, every bone physics does not own on
   frame 0, the morph weights, and the rotation, translation and morph tracks.
   The `afterPhysics` tracks are left out, because they follow the run's own
-  physics (`performerSha256` in `src/t2-3d/pose-recording.ts`);
+  physics (`performerSha256` in `src/t2-3d/performer-digest.ts`);
 - `cost`: the mean and the 95th percentile of the `physics.update` stage time
   of each cost run, and the median of the three.
 

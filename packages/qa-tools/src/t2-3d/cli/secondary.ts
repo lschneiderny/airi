@@ -12,7 +12,8 @@ import { errorMessageFrom } from '@moeru/std'
 
 import { readGitStateFromRepo } from '../../evidence/run'
 import { modelsFromList } from '../clearance/results'
-import { parsePoseRecording, performerSha256, POSE_RECORDING_FILES } from '../pose-recording'
+import { performerSha256 } from '../performer-digest'
+import { parsePoseRecording, POSE_RECORDING_FILES } from '../pose-recording'
 import { COST_RUNS, COST_SCENARIO, formatSweep, GATE_RUN, GATE_SCENARIOS, secondaryCostRun, secondaryRigRow, secondaryRunRow, sweepFailures } from '../secondary/sweep'
 import { Refusal, runChild } from './clearance'
 
