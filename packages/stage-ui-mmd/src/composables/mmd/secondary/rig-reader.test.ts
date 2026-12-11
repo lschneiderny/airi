@@ -1,0 +1,212 @@
+import type { MMDSecondaryRigSource } from './rig-reader'
+
+import { describe, expect, it } from 'vitest'
+
+import { readMMDSecondaryRig } from './rig-reader'
+
+type Vec3 = [number, number, number]
+type Body = MMDSecondaryRigSource['rigidBodies'][number]
+type Joint = MMDSecondaryRigSource['joints'][number]
+
+/** A hand-built rig in the shape the loader gives: a root bone at the origin and the bones and bodies a test adds. */
+class RigBuilder {
+  readonly bones: { position: Vec3, parentBoneIndex: number, tailPosition: number | Vec3 }[] = [{ position: [0, 10, 0], parentBoneIndex: -1, tailPosition: -1 }]
+  readonly rigidBodies: Body[] = []
+  readonly joints: Joint[] = []
+
+  bone(parent: number, position: Vec3, tailPosition: number | Vec3 = -1): number {
+    this.bones.push({ position, parentBoneIndex: parent, tailPosition })
+    return this.bones.length - 1
+  }
+
+  body(bone: number, position: Vec3, options: Partial<Body> = {}): number {
+    this.rigidBodies.push({ boneIndex: bone, physicsMode: 1, shapeType: 0, shapeSize: [0.2, 0, 0], shapePosition: position, shapeRotation: [0, 0, 0], mass: 1, linearDamping: 0.5, collisionGroup: 1, collisionMask: 0, ...options })
+    return this.rigidBodies.length - 1
+  }
+
+  joint(a: number, b: number, options: Partial<Joint> = {}): void {
+    this.joints.push({ rigidbodyIndexA: a, rigidbodyIndexB: b, positionMin: [0, 0, 0], positionMax: [0, 0, 0], rotationMin: [-0.5, -0.5, -0.5], rotationMax: [0.5, 0.5, 0.5], springPosition: [0, 0, 0], springRotation: [0, 0, 0], ...options })
+  }
+
+  /** A chain of `length` simulated bones hanging down from `parent`'s follow body, starting at `top`. */
+  chain(parent: number, anchorBody: number, top: Vec3, length: number): { bones: number[], bodies: number[] } {
+    const bones: number[] = []
+    const bodies: number[] = []
+    let previousBone = parent
+    let previousBody = anchorBody
+    for (let k = 0; k < length; k++) {
+      const bone = this.bone(previousBone, [top[0], top[1] - k, top[2]])
+      const body = this.body(bone, [top[0], top[1] - k - 0.5, top[2]])
+      this.joint(previousBody, body)
+      bones.push(bone)
+      bodies.push(body)
+      previousBone = bone
+      previousBody = body
+    }
+    return { bones, bodies }
+  }
+
+  read() {
+    return readMMDSecondaryRig(this)
+  }
+}
+
+function withRoot(): { rig: RigBuilder, root: number } {
+  const rig = new RigBuilder()
+  return { rig, root: rig.body(0, [0, 10, 0], { physicsMode: 0, collisionMask: 0 }) }
+}
+
+describe('readMMDSecondaryRig', () => {
+  it('hangs one chain from the skeleton, one segment per bone, with its mass at each bone\'s end', () => {
+    const { rig, root } = withRoot()
+    rig.chain(0, root, [0, 9, 0], 3)
+    const { rig: tables, report } = rig.read()
+
+    expect(report).toMatchObject({ simulatedBones: 3, droppedBodies: 0, drawnBones: 0 })
+    expect(Object.values(report.ignoredJoints).every(count => count === 0)).toBe(true)
+    // The chain's head is placed by the skeleton, every other particle moves.
+    expect(Array.from(tables.segments.from, particle => tables.inverseMass[particle])).toEqual([0, 1, 1])
+    expect(Array.from(tables.segments.parent)).toEqual([-1, 0, 1])
+    // The last bone points at twice its body's centre: one unit down.
+    expect(Array.from(tables.segments.restLength)).toEqual([1, 1, 1])
+    expect(Array.from(tables.segments.limit)).toEqual([0.5, 0.5, 0.5])
+  })
+
+  it('ties two chains of a lattice with the sideways joint between them, and its diagonals', () => {
+    const { rig, root } = withRoot()
+    const left = rig.chain(0, root, [-1, 9, 0], 2)
+    const right = rig.chain(0, root, [1, 9, 0], 2)
+    rig.joint(left.bodies[1], right.bodies[1], { positionMin: [-0.1, 0, 0], positionMax: [0.1, 0, 0], rotationMin: [-0.2, 0, 0], rotationMax: [0.2, 0, 0], springPosition: [50, 0, 0] })
+    const { rig: tables, report } = rig.read()
+
+    expect(report.simulatedBones).toBe(4)
+    // The sideways link with its slack and spring, then the two diagonals of the quad.
+    expect(tables.links.count).toBe(3)
+    expect(tables.links.rest[0]).toBeCloseTo(2, 9)
+    expect(tables.links.slack[0]).toBeCloseTo(0.1, 9)
+    expect(tables.links.compliance[0]).toBeCloseTo(1 / 50, 9)
+    expect(tables.links.slack[1]).toBeCloseTo(0.1 + Math.sin(0.2), 9)
+    expect(tables.links.compliance[1]).toBe(Infinity)
+  })
+
+  it('reads a locked joint as a limit of zero and a free axis as no limit', () => {
+    const { rig, root } = withRoot()
+    const locked = rig.chain(0, root, [-1, 9, 0], 1)
+    const free = rig.chain(0, root, [1, 9, 0], 1)
+    rig.joints[0] = { ...rig.joints[0], rotationMin: [0, 0, 0], rotationMax: [0, 0, 0] }
+    rig.joints[1] = { ...rig.joints[1], rotationMin: [1, 0, 0], rotationMax: [-1, 0, 0] }
+    const { rig: tables, segmentBone } = rig.read()
+
+    expect(tables.segments.limit[Array.from(segmentBone).indexOf(locked.bones[0])]).toBe(0)
+    expect(tables.segments.limit[Array.from(segmentBone).indexOf(free.bones[0])]).toBe(Math.PI)
+  })
+
+  it('holds each further child of a fork with two hard links and shares the parent\'s mass between the children', () => {
+    const { rig, root } = withRoot()
+    const stem = rig.chain(0, root, [0, 9, 0], 1)
+    for (const x of [-0.5, 0.5]) {
+      const bone = rig.bone(stem.bones[0], [x, 8, 0])
+      rig.joint(stem.bodies[0], rig.body(bone, [x, 7.5, 0]))
+    }
+    const { rig: tables, report } = rig.read()
+
+    expect(report.simulatedBones).toBe(3)
+    expect(tables.links.count).toBe(2)
+    expect(Array.from(tables.links.slack)).toEqual([0, 0])
+    expect(Array.from(tables.links.compliance)).toEqual([0, 0])
+    const heads = [tables.segments.from[1], tables.segments.from[2]]
+    expect(heads.map(particle => 1 / tables.inverseMass[particle])).toEqual([0.5, 0.5])
+  })
+
+  it('lets a body that starts inside its anchor\'s collider stay as deep as it rests, and no deeper inside another', () => {
+    const { rig } = withRoot()
+    const torso = rig.body(0, [0, 9, 0], { physicsMode: 0, shapeSize: [1, 0, 0], collisionGroup: 0, collisionMask: 0xFFFF })
+    const arm = rig.bone(0, [3, 9, 0])
+    rig.body(arm, [0, 8.5, 0], { physicsMode: 0, shapeSize: [1, 0, 0], collisionGroup: 0, collisionMask: 0xFFFF })
+    const bone = rig.bone(0, [0, 9.5, 0])
+    rig.joint(torso, rig.body(bone, [0, 9, 0], { collisionMask: 0xFFFF }))
+    const { rig: tables } = rig.read()
+    const { samples, colliders } = tables
+
+    expect(colliders.count).toBe(2)
+    // The end sample rests 0.5 below the torso's centre: 0.7 inside it, and 1.2 inside the other collider.
+    const end = 0
+    const entries = Array.from({ length: samples.candidateCount[end] }, (_, k) => samples.candidateStart[end] + k)
+    const allowance = new Map(entries.map(entry => [samples.candidates[entry], samples.allowance[entry]]))
+    expect(allowance.get(0)).toBeCloseTo(0.7, 9)
+    expect(allowance.get(1)).toBe(0)
+  })
+
+  it('points an end body centred on its bone\'s head at the bone\'s tail, or along the body\'s Y axis without one', () => {
+    const { rig, root } = withRoot()
+    const withTail = rig.bone(0, [-1, 9, 0], [0, -2, 0])
+    rig.joint(root, rig.body(withTail, [-1, 9, 0]))
+    const withoutTail = rig.bone(0, [1, 9, 0])
+    rig.joint(root, rig.body(withoutTail, [1, 9, 0], { shapeType: 2, shapeSize: [0.2, 1, 0] }))
+    const { rig: tables, report, segmentBone } = rig.read()
+    const length = (bone: number) => tables.segments.restLength[Array.from(segmentBone).indexOf(bone)]
+
+    expect(report.drawnBones).toBe(0)
+    expect(length(withTail)).toBeCloseTo(2, 9)
+    // A capsule's lever: half its height plus its radius.
+    expect(length(withoutTail)).toBeCloseTo(0.7, 9)
+  })
+
+  it('counts one joint of each ignored kind, and drops a body without a bone', () => {
+    const { rig, root } = withRoot()
+    const chain = rig.chain(0, root, [0, 9, 0], 3)
+    const other = rig.chain(0, root, [2, 9, 0], 1)
+    const further = rig.body(chain.bones[1], [0, 7.5, 0.2])
+    // In order: second-hang, ancestor, simulated-parent-to-follow, further-child, sideways-further, same-bone.
+    rig.joint(root, chain.bodies[0])
+    rig.joint(chain.bodies[0], chain.bodies[2])
+    rig.joint(root, chain.bodies[1])
+    rig.joint(chain.bodies[0], further)
+    rig.joint(other.bodies[0], further)
+    rig.joint(chain.bodies[1], further)
+    // A loose sideways joint, and a body without a bone with its joint.
+    rig.joint(other.bodies[0], chain.bodies[0], { positionMin: [-6, 0, 0], positionMax: [6, 0, 0] })
+    rig.joint(chain.bodies[2], rig.body(99, [0, 0, 0]))
+    const { report } = rig.read()
+
+    expect(report.droppedBodies).toBe(1)
+    expect(report.ignoredJoints).toEqual({
+      'second-hang': 1,
+      'ancestor': 1,
+      'simulated-parent-to-follow': 1,
+      'further-child': 1,
+      'sideways-further': 1,
+      'same-bone': 1,
+      'loose-sideways': 1,
+    })
+  })
+
+  it('counts a joint with a further body by its child end', () => {
+    const { rig, root } = withRoot()
+    const chain = rig.chain(0, root, [0, 9, 0], 3)
+    const elsewhere = rig.body(rig.bone(0, [5, 10, 0]), [5, 10, 0], { physicsMode: 0 })
+    const further = rig.body(chain.bones[0], [0, 8.5, 0.2])
+    // From an unrelated bone-following body to the further body, and from the third bone to the further body above it.
+    rig.joint(elsewhere, further)
+    rig.joint(further, chain.bodies[2])
+    const { report } = rig.read()
+
+    expect(report.ignoredJoints).toMatchObject({ 'further-child': 1, 'ancestor': 1, 'sideways-further': 0 })
+  })
+
+  it('counts a bone without length as drawn, and hangs the bone below it from its head', () => {
+    const { rig, root } = withRoot()
+    const chain = rig.chain(0, root, [0, 9, 0], 1)
+    const zero = rig.bone(chain.bones[0], [0, 8, 0])
+    const zeroBody = rig.body(zero, [0, 8, 0])
+    rig.joint(chain.bodies[0], zeroBody)
+    const below = rig.bone(zero, [0, 8, 0])
+    rig.joint(zeroBody, rig.body(below, [0, 7.5, 0]))
+    const { rig: tables, report, segmentBone } = rig.read()
+    const segment = (bone: number) => Array.from(segmentBone).indexOf(bone)
+
+    expect(report).toMatchObject({ simulatedBones: 2, drawnBones: 1 })
+    expect(tables.segments.restLength[segment(zero)]).toBe(0)
+    expect(tables.segments.from[segment(below)]).toBe(tables.segments.to[segment(chain.bones[0])])
+  })
+})

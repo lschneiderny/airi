@@ -1,0 +1,507 @@
+import type { PmxObject } from '@moeru/three-mmd'
+import type { SecondaryRig } from '@proj-airi/motion-driver-humanoid/secondary-solver'
+
+import { COLLIDER_BOX, COLLIDER_CAPSULE, COLLIDER_SPHERE } from '@proj-airi/motion-driver-humanoid/secondary-solver'
+import { Euler, Matrix4, Quaternion, Vector3 } from 'three'
+
+/** PMX physics mode 0: the body follows its bone. Modes 1 and 2 are simulated and read alike. */
+const FOLLOW_BONE = 0
+const SHAPE_SPHERE = 0
+const SHAPE_BOX = 1
+/** A body centre or a bone end this close to the bone's head gives the bone no direction. */
+const ON_HEAD = 1e-3
+/** A sideways joint that lets its bodies part by more than this is no link. */
+const FREE_LINK_SLACK = 5
+/** Link samples sit at least this far apart, and a link has at most `MAX_LINK_SAMPLES` of them. */
+const MIN_LINK_SAMPLE_SPACING = 0.6
+const MAX_LINK_SAMPLES = 4
+
+type Vec3 = readonly [number, number, number]
+
+/** The parts of a loaded PMX the reader reads. `mmd.pmx` satisfies it; values are post-parse, as the loader gives them. */
+export interface MMDSecondaryRigSource {
+  readonly bones: readonly Pick<PmxObject.Bone, 'position' | 'parentBoneIndex' | 'tailPosition'>[]
+  readonly rigidBodies: readonly Pick<PmxObject.RigidBody, 'boneIndex' | 'physicsMode' | 'shapeType' | 'shapeSize' | 'shapePosition' | 'shapeRotation' | 'mass' | 'linearDamping' | 'collisionGroup' | 'collisionMask'>[]
+  readonly joints: readonly Pick<PmxObject.Joint, 'rigidbodyIndexA' | 'rigidbodyIndexB' | 'positionMin' | 'positionMax' | 'rotationMin' | 'rotationMax' | 'springPosition' | 'springRotation'>[]
+}
+
+/** Joints the reader leaves out, by why. */
+export type MMDIgnoredJointKind
+  /** A second joint that would hang a bone that is already hung. */
+  = | 'second-hang'
+  /** A joint between a bone and one of its ancestors that is not its hang joint. */
+    | 'ancestor'
+  /** A joint from a simulated body whose parent bone is simulated to a bone-following body. */
+    | 'simulated-parent-to-follow'
+  /** A joint whose child end is a bone's further body. */
+    | 'further-child'
+  /** A sideways joint with a further body at either end. */
+    | 'sideways-further'
+  /** A joint between two bodies of one bone. */
+    | 'same-bone'
+  /** A sideways joint that lets its bodies part by more than 5 units, or has a free position axis. */
+    | 'loose-sideways'
+
+const MMD_IGNORED_JOINT_KINDS: readonly MMDIgnoredJointKind[] = ['second-hang', 'ancestor', 'simulated-parent-to-follow', 'further-child', 'sideways-further', 'same-bone', 'loose-sideways']
+
+/** What the reader made of one author's physics rig. */
+export interface MMDSecondaryRigReport {
+  /** Bones the solver swings: one segment each. */
+  simulatedBones: number
+  ignoredJoints: Record<MMDIgnoredJointKind, number>
+  /** Simulated bodies without a valid bone index, dropped with their joints. */
+  droppedBodies: number
+  /**
+   * Bones with a simulated body that keep their drawn rotation: under a bone the reader cannot simulate, or with no
+   * direction to swing.
+   */
+  drawnBones: number
+}
+
+/** The tables of the solver, and what the service needs to fill its frame inputs and write bones back. */
+export interface MMDSecondaryRigTables {
+  rig: SecondaryRig
+  /** The springs of the author's hang joints, per segment; Infinity for none. `applyHang` reads them. */
+  authorCompliance: Float64Array
+  /** Per segment, the bone it swings, parents first. */
+  segmentBone: Int32Array
+  /**
+   * Per particle, the bone that carries it when hair and cloth are at rest: the nearest ancestor the skeleton places,
+   * or -1 for the model's root.
+   */
+  particleAnchor: Int32Array
+  /** Per particle, where it is at rest, in model space. */
+  restPosition: Float64Array
+  /** Per collider, the bone-following body it is. */
+  colliderBody: Int32Array
+  /** Bones with a simulated body that the service holds at their drawn rotation. */
+  drawnBones: Int32Array
+  report: MMDSecondaryRigReport
+}
+
+/** The widest turn a joint allows on any axis, or PI when an axis is free (its lower limit above its upper). */
+function widestLimit(min: Vec3, max: Vec3): number {
+  let widest = 0
+  for (let axis = 0; axis < 3; axis++) {
+    if (min[axis] > max[axis])
+      return Infinity
+    widest = Math.max(widest, Math.abs(min[axis]), Math.abs(max[axis]))
+  }
+  return widest
+}
+
+/** The model-space transform of a body at rest, as Bullet's adapter places it: its position and its YXZ rotation. */
+export function mmdBodyRestMatrix(body: Pick<PmxObject.RigidBody, 'shapePosition' | 'shapeRotation'>): Matrix4 {
+  const [x, y, z] = body.shapeRotation
+  return new Matrix4().compose(new Vector3(...body.shapePosition), new Quaternion().setFromEuler(new Euler(x, y, z, 'YXZ')), new Vector3(1, 1, 1))
+}
+
+/** A body's radius for collision: a box's smallest half extent. */
+function bodyRadius(body: MMDSecondaryRigSource['rigidBodies'][number]): number {
+  return body.shapeType === SHAPE_BOX ? Math.min(...body.shapeSize) : body.shapeSize[0]
+}
+
+/**
+ * How deep a sphere of `radius` at `point` sits inside a collider at `matrix`, as the solver measures it: positive
+ * inside.
+ */
+function depthIn(body: MMDSecondaryRigSource['rigidBodies'][number], matrix: Matrix4, point: Vector3, radius: number): number {
+  const local = point.clone().applyMatrix4(matrix.clone().invert())
+  if (body.shapeType === SHAPE_BOX) {
+    let outside = 0
+    let room = Infinity
+    for (let axis = 0; axis < 3; axis++) {
+      const past = Math.abs(local.getComponent(axis)) - body.shapeSize[axis]
+      if (past > 0)
+        outside += past * past
+      else
+        room = Math.min(room, -past)
+    }
+    return outside > 0 ? radius - Math.sqrt(outside) : room + radius
+  }
+  const half = body.shapeType === SHAPE_SPHERE ? 0 : body.shapeSize[1] / 2
+  const along = Math.min(Math.max(local.y, -half), half)
+  return body.shapeSize[0] + radius - Math.hypot(local.x, local.y - along, local.z)
+}
+
+/**
+ * Reads an author's physics rig into the secondary solver's tables once, when the model loads. The rules are the
+ * "Reading the author's physics rig" section of the secondary solver spec (issue 209); the ADR
+ * `docs/ai/adr/2026-12-11-secondary-solver.md` records what the solver does not model. Groups and masks are read as
+ * they are, so the arm separation must run first.
+ */
+export function readMMDSecondaryRig(source: MMDSecondaryRigSource): MMDSecondaryRigTables {
+  const { bones, rigidBodies: bodies, joints } = source
+  const validBone = (bone: number) => bone >= 0 && bone < bones.length
+  const parentOf = (bone: number) => validBone(bones[bone].parentBoneIndex) ? bones[bone].parentBoneIndex : -1
+  const isAncestor = (ancestor: number, bone: number) => {
+    for (let parent = parentOf(bone); parent >= 0; parent = parentOf(parent)) {
+      if (parent === ancestor)
+        return true
+    }
+    return false
+  }
+  const report: MMDSecondaryRigReport = {
+    simulatedBones: 0,
+    ignoredJoints: Object.fromEntries(MMD_IGNORED_JOINT_KINDS.map(kind => [kind, 0])) as Record<MMDIgnoredJointKind, number>,
+    droppedBodies: 0,
+    drawnBones: 0,
+  }
+
+  // Bodies: the first simulated body of a bone represents it; further bodies add their mass.
+  const firstBody = new Map<number, number>()
+  const boneMass = new Map<number, number>()
+  const simulatedBody = (body: number) => bodies[body].physicsMode !== FOLLOW_BONE && validBone(bodies[body].boneIndex)
+  bodies.forEach((body, index) => {
+    if (body.physicsMode === FOLLOW_BONE)
+      return
+    if (!validBone(body.boneIndex)) {
+      report.droppedBodies++
+      return
+    }
+    if (!firstBody.has(body.boneIndex))
+      firstBody.set(body.boneIndex, index)
+    boneMass.set(body.boneIndex, (boneMass.get(body.boneIndex) ?? 0) + Math.max(body.mass, 0))
+  })
+  const isFirst = (body: number) => simulatedBody(body) && firstBody.get(bodies[body].boneIndex) === body
+
+  // A bone is simulated when it has a simulated body and the skeleton places its parent, or its parent is simulated.
+  // A simulated body under a bone that physics moves but the reader does not simulate keeps its drawn rotation.
+  const moved = new Map<number, boolean>()
+  const isMoved = (bone: number): boolean => {
+    if (bone < 0)
+      return false
+    let value = moved.get(bone)
+    if (value === undefined) {
+      value = firstBody.has(bone) || isMoved(parentOf(bone))
+      moved.set(bone, value)
+    }
+    return value
+  }
+  const simulated = new Set<number>()
+  const drawn: number[] = []
+  // Bone indices may name a parent after its child, so settle parents first by depth.
+  const depth = (bone: number) => {
+    let count = 0
+    for (let parent = parentOf(bone); parent >= 0; parent = parentOf(parent))
+      count++
+    return count
+  }
+  const candidates = [...firstBody.keys()].sort((a, b) => depth(a) - depth(b) || a - b)
+  for (const bone of candidates) {
+    const parent = parentOf(bone)
+    if (simulated.has(parent) || !isMoved(parent))
+      simulated.add(bone)
+    else
+      drawn.push(bone)
+  }
+  const children = new Map<number, number[]>()
+  for (const bone of candidates) {
+    if (!simulated.has(bone))
+      continue
+    const parent = parentOf(bone)
+    if (simulated.has(parent))
+      children.set(parent, [...children.get(parent) ?? [], bone])
+  }
+  for (const list of children.values())
+    list.sort((a, b) => a - b)
+  /** The nearest ancestor the skeleton places. */
+  const anchorOf = (bone: number) => {
+    let parent = parentOf(bone)
+    while (parent >= 0 && simulated.has(parent))
+      parent = parentOf(parent)
+    return parent
+  }
+
+  // Where each simulated bone points, in model space.
+  const head = (bone: number) => new Vector3(...bones[bone].position)
+  const pointsAt = (bone: number): Vector3 => {
+    const first = children.get(bone)?.[0]
+    if (first !== undefined)
+      return head(first)
+    const from = head(bone)
+    const body = bodies[firstBody.get(bone)!]
+    const centre = new Vector3(...body.shapePosition)
+    if (centre.distanceTo(from) > ON_HEAD)
+      return from.clone().addScaledVector(centre.sub(from), 2)
+    const tail = bones[bone].tailPosition
+    // A tail offset is in the file's handedness; the loader flips only positions, so z flips here.
+    const end = typeof tail === 'number'
+      ? validBone(tail) ? head(tail) : null
+      : from.clone().add(new Vector3(tail[0], tail[1], -tail[2]))
+    if (end && end.distanceTo(from) > ON_HEAD)
+      return end
+    const lever = body.shapeType === SHAPE_SPHERE
+      ? body.shapeSize[0]
+      : body.shapeType === SHAPE_BOX ? body.shapeSize[1] : body.shapeSize[1] / 2 + body.shapeSize[0]
+    const axis = new Vector3(0, 1, 0).applyQuaternion(new Quaternion().setFromEuler(new Euler(body.shapeRotation[0], body.shapeRotation[1], body.shapeRotation[2], 'YXZ')))
+    return from.addScaledVector(axis, lever)
+  }
+
+  // Particles: every simulated bone's head, and the end of a bone without a simulated child. A bone's mass and damping
+  // sit at its end, shared evenly between its children's heads.
+  const positions: Vector3[] = []
+  const mass: number[] = []
+  const damping: number[] = []
+  const anchors: number[] = []
+  const headOf = new Map<number, number>()
+  const endOf = new Map<number, number>()
+  const order = candidates.filter(bone => simulated.has(bone))
+  const placed = new Set<number>()
+  const particle = (at: Vector3, anchor: number) => {
+    positions.push(at)
+    mass.push(0)
+    damping.push(0)
+    anchors.push(anchor)
+    return positions.length - 1
+  }
+  const boneMassOf = (bone: number) => {
+    const total = boneMass.get(bone) ?? 0
+    return total > 0 ? total : 1
+  }
+  for (const bone of order) {
+    const parent = parentOf(bone)
+    const anchor = anchorOf(bone)
+    const siblings = simulated.has(parent) ? children.get(parent)! : null
+    // The first child's head is the parent's end, unless the parent has no length; then the parent's head serves.
+    let index: number
+    if (siblings && siblings[0] === bone)
+      index = endOf.get(parent)!
+    else
+      index = particle(head(bone), anchor)
+    if (!siblings)
+      placed.add(index)
+    headOf.set(bone, index)
+    // A head the skeleton places stays placed, even when a zero-length parent hands it on.
+    if (siblings && !placed.has(index)) {
+      mass[index] += boneMassOf(parent) / siblings.length
+      damping[index] = bodies[firstBody.get(parent)!].linearDamping
+    }
+    const kids = children.get(bone)
+    const end = pointsAt(bone)
+    if (end.distanceTo(head(bone)) <= ON_HEAD) {
+      // No direction: the bone keeps its drawn rotation, and what hangs below it hangs from its head.
+      endOf.set(bone, index)
+      report.drawnBones++
+    }
+    else if (kids) {
+      endOf.set(bone, particle(end, anchor))
+    }
+    else {
+      const tail = particle(end, anchor)
+      mass[tail] = boneMassOf(bone)
+      damping[tail] = bodies[firstBody.get(bone)!].linearDamping
+      endOf.set(bone, tail)
+    }
+  }
+  // A bone without direction is a segment that keeps its drawn rotation, so it counts as drawn, not as simulated.
+  report.simulatedBones = order.length - report.drawnBones
+  report.drawnBones += drawn.length
+
+  const segmentOf = new Map(order.map((bone, segment) => [bone, segment]))
+  const count = order.length
+  const segments = {
+    count,
+    from: Int32Array.from(order, bone => headOf.get(bone)!),
+    to: Int32Array.from(order, bone => endOf.get(bone)!),
+    parent: Int32Array.from(order, bone => segmentOf.get(parentOf(bone)) ?? -1),
+    restLength: new Float64Array(count),
+    limit: new Float64Array(count).fill(Math.PI),
+    restoreCompliance: new Float64Array(count).fill(Infinity),
+  }
+  for (let s = 0; s < count; s++)
+    segments.restLength[s] = positions[segments.from[s]].distanceTo(positions[segments.to[s]])
+  const authorCompliance = new Float64Array(count).fill(Infinity)
+
+  // Joints.
+  const links: { a: number, b: number, rest: number, slack: number, compliance: number }[] = []
+  const link = (a: number, b: number, slack: number, compliance: number) => {
+    if (a !== b)
+      links.push({ a, b, rest: positions[a].distanceTo(positions[b]), slack, compliance })
+  }
+  // Forks: each further child's head is held by its parent's head and the first child's head.
+  for (const [bone, kids] of children) {
+    for (const kid of kids.slice(1)) {
+      link(headOf.get(bone)!, headOf.get(kid)!, 0, 0)
+      link(headOf.get(kids[0])!, headOf.get(kid)!, 0, 0)
+    }
+  }
+  const hung = new Set<number>()
+  const sideLinks: { a: number, b: number, bodyA: number, bodyB: number }[] = []
+  /** Whether `other` may hang the simulated bone of first body `child`. */
+  const hangs = (child: number, other: number) => {
+    const bone = bodies[child].boneIndex
+    if (!simulated.has(bone) || !isFirst(child))
+      return false
+    const parent = parentOf(bone)
+    return bodies[other].boneIndex === parent || (!firstBody.has(parent) && !simulatedBody(other))
+  }
+  for (const joint of joints) {
+    const a = joint.rigidbodyIndexA
+    const b = joint.rigidbodyIndexB
+    if (!bodies[a] || !bodies[b] || !validBone(bodies[a].boneIndex) || !validBone(bodies[b].boneIndex))
+      continue
+    const boneA = bodies[a].boneIndex
+    const boneB = bodies[b].boneIndex
+    if (!simulatedBody(a) && !simulatedBody(b))
+      continue
+    if (boneA === boneB) {
+      report.ignoredJoints['same-bone']++
+      continue
+    }
+    // The hang joint: B on A first, as authors build chains, then A on B.
+    const child = hangs(b, a) ? b : hangs(a, b) ? a : -1
+    if (child >= 0) {
+      const bone = bodies[child].boneIndex
+      if (hung.has(bone)) {
+        report.ignoredJoints['second-hang']++
+        continue
+      }
+      hung.add(bone)
+      const segment = segmentOf.get(bone)!
+      const limit = widestLimit(joint.rotationMin, joint.rotationMax)
+      segments.limit[segment] = Math.min(limit, Math.PI)
+      const spring = Math.max(...joint.springRotation)
+      if (spring > 0)
+        authorCompliance[segment] = segments.restLength[segment] ** 2 / spring
+      continue
+    }
+    const sideways = !isAncestor(boneA, boneB) && !isAncestor(boneB, boneA)
+    const further = (body: number) => simulatedBody(body) && !isFirst(body)
+    if (further(a) || further(b)) {
+      // The child end is the simulated end against a bone-following body, or the end on the descendant bone.
+      const childEnd = !simulatedBody(a) ? b : !simulatedBody(b) ? a : isAncestor(boneA, boneB) ? b : isAncestor(boneB, boneA) ? a : -1
+      report.ignoredJoints[childEnd < 0 ? 'sideways-further' : further(childEnd) ? 'further-child' : 'ancestor']++
+      continue
+    }
+    if (!simulatedBody(a) || !simulatedBody(b)) {
+      // Not a hang joint, so the simulated bone's parent is simulated (or the reader holds the bone drawn).
+      report.ignoredJoints['simulated-parent-to-follow']++
+      continue
+    }
+    if (!sideways) {
+      report.ignoredJoints.ancestor++
+      continue
+    }
+    if (!simulated.has(boneA) || !simulated.has(boneB))
+      continue
+    const slack = widestLimit(joint.positionMin, joint.positionMax)
+    if (slack > FREE_LINK_SLACK) {
+      report.ignoredJoints['loose-sideways']++
+      continue
+    }
+    const spring = Math.max(...joint.springPosition)
+    const endA = endOf.get(boneA)!
+    const endB = endOf.get(boneB)!
+    link(endA, endB, slack, spring > 0 ? 1 / spring : slack > 0 ? Infinity : 0)
+    // The joint also limits how far its bodies turn against each other: the diagonals of the quad the bones span.
+    const turn = widestLimit(joint.rotationMin, joint.rotationMax)
+    if (turn < Math.PI / 2) {
+      const reach = Math.max(segments.restLength[segmentOf.get(boneA)!], segments.restLength[segmentOf.get(boneB)!])
+      const play = slack + reach * Math.sin(turn)
+      link(headOf.get(boneA)!, endB, play, Infinity)
+      link(headOf.get(boneB)!, endA, play, Infinity)
+    }
+    if (endA !== endB)
+      sideLinks.push({ a: endA, b: endB, bodyA: a, bodyB: b })
+  }
+
+  // Colliders: bone-following bodies with a volume and a non-zero mask.
+  const colliderBody: number[] = []
+  bodies.forEach((body, index) => {
+    if (body.physicsMode !== FOLLOW_BONE || !validBone(body.boneIndex) || body.collisionMask === 0)
+      return
+    const [x, y, z] = body.shapeSize
+    const flat = body.shapeType === SHAPE_SPHERE ? x <= 0 : body.shapeType === SHAPE_BOX ? x <= 0 || y <= 0 || z <= 0 : x <= 0
+    if (!flat)
+      colliderBody.push(index)
+  })
+  const colliderMatrix = colliderBody.map(body => mmdBodyRestMatrix(bodies[body]))
+  const touches = (a: number, b: number) =>
+    ((1 << bodies[a].collisionGroup) & bodies[b].collisionMask) !== 0 && ((1 << bodies[b].collisionGroup) & bodies[a].collisionMask) !== 0
+  const touchable = (body: number) => colliderBody.flatMap((collider, index) => touches(body, collider) ? [index] : [])
+
+  // Samples: each bone's end and middle, and evenly spaced points along each sideways link.
+  const samples: { a: number, b: number, t: number, radius: number, candidates: number[], anchors: number[] }[] = []
+  order.forEach((bone, segment) => {
+    if (segments.restLength[segment] <= 0)
+      return
+    const body = firstBody.get(bone)!
+    const candidates = touchable(body)
+    if (!candidates.length)
+      return
+    const radius = bodyRadius(bodies[body])
+    const anchor = [anchorOf(bone)]
+    samples.push({ a: segments.to[segment], b: segments.to[segment], t: 0, radius, candidates, anchors: anchor })
+    samples.push({ a: segments.from[segment], b: segments.to[segment], t: 0.5, radius, candidates, anchors: anchor })
+  })
+  for (const { a, b, bodyA, bodyB } of sideLinks) {
+    // A link sample meets a collider only when both of the link's bodies may touch it.
+    const candidates = touchable(bodyA).filter(collider => touches(bodyB, colliderBody[collider]))
+    if (!candidates.length)
+      continue
+    const radius = Math.min(bodyRadius(bodies[bodyA]), bodyRadius(bodies[bodyB]))
+    const rest = positions[a].distanceTo(positions[b])
+    const between = Math.min(Math.max(Math.ceil(rest / Math.max(2 * radius, MIN_LINK_SAMPLE_SPACING)) - 1, 0), MAX_LINK_SAMPLES)
+    const sampleAnchors = [anchors[a], anchors[b]]
+    for (let k = 1; k <= between; k++)
+      samples.push({ a, b, t: k / (between + 1), radius, candidates, anchors: sampleAnchors })
+  }
+  // A sample that rests inside a collider on the bone its chain hangs from may stay as deep as it rests.
+  const allowance = samples.flatMap(sample => sample.candidates.map((collider) => {
+    if (!sample.anchors.includes(bodies[colliderBody[collider]].boneIndex))
+      return 0
+    const at = positions[sample.a].clone().lerp(positions[sample.b], sample.t)
+    const depth = depthIn(bodies[colliderBody[collider]], colliderMatrix[collider], at, sample.radius)
+    return Math.max(depth, 0)
+  }))
+  const candidateStart = new Int32Array(samples.length)
+  for (let s = 1; s < samples.length; s++)
+    candidateStart[s] = candidateStart[s - 1] + samples[s - 1].candidates.length
+
+  const rig: SecondaryRig = {
+    particleCount: positions.length,
+    inverseMass: Float64Array.from(mass, value => value > 0 ? 1 / value : 0),
+    damping: Float64Array.from(damping),
+    segments,
+    links: {
+      count: links.length,
+      a: Int32Array.from(links, l => l.a),
+      b: Int32Array.from(links, l => l.b),
+      rest: Float64Array.from(links, l => l.rest),
+      slack: Float64Array.from(links, l => l.slack),
+      compliance: Float64Array.from(links, l => l.compliance),
+    },
+    samples: {
+      count: samples.length,
+      a: Int32Array.from(samples, s => s.a),
+      b: Int32Array.from(samples, s => s.b),
+      t: Float64Array.from(samples, s => s.t),
+      radius: Float64Array.from(samples, s => s.radius),
+      candidateStart,
+      candidateCount: Int32Array.from(samples, s => s.candidates.length),
+      candidates: Int32Array.from(samples.flatMap(s => s.candidates)),
+      allowance: Float64Array.from(allowance),
+    },
+    colliders: {
+      count: colliderBody.length,
+      kind: Uint8Array.from(colliderBody, body => bodies[body].shapeType === SHAPE_SPHERE ? COLLIDER_SPHERE : bodies[body].shapeType === SHAPE_BOX ? COLLIDER_BOX : COLLIDER_CAPSULE),
+      radius: Float64Array.from(colliderBody, body => bodies[body].shapeType === SHAPE_BOX ? 0 : bodies[body].shapeSize[0]),
+      halfExtents: Float64Array.from(colliderBody.flatMap(body => bodies[body].shapeSize)),
+      boundRadius: Float64Array.from(colliderBody, (body) => {
+        const [x, y, z] = bodies[body].shapeSize
+        return bodies[body].shapeType === SHAPE_SPHERE ? x : bodies[body].shapeType === SHAPE_BOX ? Math.hypot(x, y, z) : x + y / 2
+      }),
+    },
+  }
+  return {
+    rig,
+    authorCompliance,
+    segmentBone: Int32Array.from(order),
+    particleAnchor: Int32Array.from(anchors),
+    restPosition: Float64Array.from(positions.flatMap(position => position.toArray())),
+    colliderBody: Int32Array.from(colliderBody),
+    drawnBones: Int32Array.from(drawn),
+    report,
+  }
+}
