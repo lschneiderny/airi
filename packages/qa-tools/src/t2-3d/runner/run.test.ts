@@ -1,5 +1,6 @@
 import process from 'node:process'
 
+import { PmxObject } from '@moeru/three-mmd'
 import { MOTION_TRACE_CHANNELS } from '@proj-airi/motion-driver-humanoid/motion-trace'
 import { WALK_URGENCY } from '@proj-airi/motion-driver-humanoid/types'
 import { NaturalMotion } from '@proj-airi/motion-driver-natural/natural-motion'
@@ -258,4 +259,38 @@ it.runIf(process.env.AIRI_QA_MMD_MODEL)('records a pose that, applied to the loa
   finally {
     loaded.dispose()
   }
+}, 90_000)
+
+it.runIf(process.env.AIRI_QA_MMD_MODEL)('holds every bone physics does not drive, and her place, from a hold cue on while the simulated bones still move', async () => {
+  const model = process.env.AIRI_QA_MMD_MODEL
+  if (!model)
+    throw new Error('AIRI_QA_MMD_MODEL is required')
+  const { mmd, dispose } = await loadHeadlessMMD(model)
+  const simulated = new Set(mmd.pmx.rigidBodies.flatMap(body => body.physicsMode !== 0 && body.boneIndex >= 0 ? [body.boneIndex] : []))
+  // A bone transformed after physics may follow a simulated bone, so the hold does not promise it stands still.
+  const held = mmd.pmx.bones.flatMap((bone, i) => simulated.has(i) || (bone.flag & PmxObject.Bone.Flag.TransformAfterPhysics) !== 0 ? [] : [i])
+  dispose()
+  const frames: { held: number[], simulated: number[] }[] = []
+  await runMotion3dScenario({
+    model,
+    seed: 1,
+    seconds: 3,
+    warmupSeconds: 0,
+    acts: 'on',
+    git: { gitSha: 'test', dirty: false },
+    signal: new AbortController().signal,
+    scenario: { version: 1, id: 'hold', class: 'walk', seconds: 3, warmupSeconds: 0, timeline: () => [{ at: 0.1, kind: 'goal', x: 5, urgency: WALK_URGENCY }, { at: 1, kind: 'hold' }] },
+    onFrame: (frame, mesh) => {
+      const bones = mesh.skeleton.bones
+      frames[frame] = {
+        held: [mesh.position.x, mesh.quaternion.y, ...held.flatMap(i => [...bones[i].position.toArray(), ...bones[i].quaternion.toArray()])],
+        simulated: [...simulated].flatMap(i => bones[i].quaternion.toArray()),
+      }
+    },
+  })
+  // The hold starts at frame 60 and holds from the next frame on.
+  expect(frames[59].held).not.toEqual(frames[0].held)
+  for (let frame = 61; frame < 180; frame++)
+    expect(frames[frame].held).toEqual(frames[60].held)
+  expect(frames[61].simulated).not.toEqual(frames[179].simulated)
 }, 90_000)

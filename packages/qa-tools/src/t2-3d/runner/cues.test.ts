@@ -171,3 +171,11 @@ it('holds a mood cue for the body without a stimulus, and labels it', () => {
   expect(stage.conductor.emotion).not.toHaveBeenCalled()
   expect(events).toEqual([{ t: 3, kind: 'marker', label: 'mood:-0.8,-0.6,0.15' }])
 })
+
+it('holds the skeleton from a hold cue on and marks it', () => {
+  const { driver, events } = boundary()
+  expect(driver.holding).toBe(false)
+  driver.apply({ at: 26, kind: 'hold' }, 36)
+  expect(driver.holding).toBe(true)
+  expect(events).toEqual([{ t: 36, kind: 'marker', label: 'hold' }])
+})

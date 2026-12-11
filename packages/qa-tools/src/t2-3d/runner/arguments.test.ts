@@ -43,3 +43,9 @@ it('takes the clearance measure, and refuses it for a scenario in which a clip c
   expect(parse('gesture-under-clip', []).clearance).toBe(false)
   expect(() => parse('gesture-under-clip', ['--clearance'])).toThrow('clip-driven arms')
 })
+
+it('takes the secondary motion measure only when asked', () => {
+  const context = fixture()
+  const parse = (extra: string[]) => parseRunArguments(['--model', 'model.pmx', '--scenario', 'settle', '--out', 'capture', ...extra], context.cwd)
+  expect([parse([]).secondary, parse(['--secondary']).secondary]).toEqual([false, true])
+})

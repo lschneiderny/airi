@@ -12,7 +12,7 @@ import { IDLE_ACT_CUES, IDLE_HANDS_CUES, IDLE_POSTURE_EMOTIONS, IDLE_POSTURE_PLA
 
 describe('motion3d scenario timelines', () => {
   // Default seed-1 counts; gaze count varies with seeded hold/return durations.
-  const counts = { 'idle': 1, 'idle-drive': 1, 'music': 1, 'music-beat': 1, 'gaze-shift': 18, 'speak': 11, 'speak-phrases': 5, 'gesture-under-clip': 9, 'emotions': 13, 'walk': 6, 'walk-mood-arc': 13, 'touch': 10, 'sleepy-no-clip': 5, 'emotion-bands': 22, 'touch-sides': 9, 'emotion-compose': 12, 'idle-acts': 14, 'idle-self-touch': 18, 'idle-hands': 14, 'idle-postures': 22, 'idle-scripted': 12 } as const
+  const counts = { 'idle': 1, 'idle-drive': 1, 'music': 1, 'music-beat': 1, 'gaze-shift': 18, 'speak': 11, 'speak-phrases': 5, 'gesture-under-clip': 9, 'emotions': 13, 'walk': 6, 'settle': 3, 'walk-mood-arc': 13, 'touch': 10, 'sleepy-no-clip': 5, 'emotion-bands': 22, 'touch-sides': 9, 'emotion-compose': 12, 'idle-acts': 14, 'idle-self-touch': 18, 'idle-hands': 14, 'idle-postures': 22, 'idle-scripted': 12 } as const
   it.each(motion3dScenarios)('replays $id for equal seeds and varies for another seed', (scenario) => {
     const first = scenario.timeline(1, scenario.seconds)
     expect(scenario.timeline(1, scenario.seconds)).toEqual(first)
@@ -58,6 +58,20 @@ describe('motion3d scenario timelines', () => {
       expect(goals.map(goal => [goal.at, goal.x, goal.urgency])).toEqual([[0.5, 19.5, WALK_URGENCY], [28, 8, WALK_URGENCY], [33, 19, WALK_URGENCY], [45, 16, WALK_URGENCY], [54.5, 19, WALK_URGENCY], [64, 16, WALK_URGENCY]])
       goals.slice(1).forEach((goal, i) => expect(goal.at - goals[i].at).toBeGreaterThanOrEqual(GOAL_MIN_DWELL_MS / 1000))
     }
+  })
+
+  it('settles after the walk: walk\'s cues before the hold, then a hold for the last 4 s', () => {
+    const scenario = motion3dScenarios.find(scenario => scenario.id === 'settle')
+    if (!scenario)
+      throw new Error('Missing settle scenario')
+    expect([scenario.version, scenario.class, scenario.seconds, scenario.warmupSeconds]).toEqual([1, 'walk', 30, 10])
+    const walk = motion3dScenarios.find(scenario => scenario.id === 'walk')!
+    for (const seconds of [30, 60]) {
+      const cues = scenario.timeline(1, seconds)
+      expect(cues.at(-1)).toEqual({ at: seconds - 4, kind: 'hold' })
+      expect(cues.slice(0, -1)).toEqual(walk.timeline(1, seconds).filter(cue => cue.at < seconds - 4))
+    }
+    expect(scenario.timeline(1, 3).filter(cue => cue.kind === 'hold')).toEqual([{ at: 0, kind: 'hold' }])
   })
 
   it('walks the mood arc out and back every 30 s, changing the mood or energy halfway through a leg', () => {

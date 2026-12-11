@@ -35,6 +35,7 @@ import { PoseRecorder } from '../pose-recording'
 import { scriptBeats } from '../scenarios'
 import { CLAIM_CLIP_NAME, CLAIM_TRACE_BONES, Motion3dClaimClip } from './claim-clip'
 import { Motion3dCueDriver } from './cues'
+import { Motion3dHold } from './hold'
 import { loadHeadlessMMD } from './loader'
 import { Motion3dLookTarget } from './look-target'
 import { Motion3dMeasurement } from './measurement'
@@ -122,9 +123,10 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
     const metrics = new Motion3dMeasurement()
     // A PMX bone and its skeleton bone share one index, as the model's own solvers assume.
     const owned = new Set(rig.physicsOwned)
+    const physicsOwned = mmd.pmx.bones.flatMap((bone, index) => owned.has(bone.name) ? [index] : [])
     const recorder = options.recordPose
       ? new PoseRecorder(mmd.mesh, {
-          physicsOwned: mmd.pmx.bones.flatMap((bone, index) => owned.has(bone.name) ? [index] : []),
+          physicsOwned,
           afterPhysics: mmd.pmx.bones.flatMap((bone, index) => (bone.flag & PmxObject.Bone.Flag.TransformAfterPhysics) !== 0 && !owned.has(bone.name) ? [index] : []),
         })
       : null
@@ -208,6 +210,11 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
         },
       },
     })
+    // A scenario with a `hold` cue gets the hold stage after every pose stage; the stage lists of other scenarios stay as they were.
+    if (timeline.some(cue => cue.kind === 'hold')) {
+      const hold = new Motion3dHold(mmd.mesh, new Set(physicsOwned))
+      stages.pose.push({ id: 'hold', run: () => hold.run(cues.holding) })
+    }
     pipeline = new MMDFramePipeline({ mmd, mixer, metrics, poseStages: stages.pose, surfaceStages: stages.surface })
     if (claim)
       pipeline.registerClip(CLAIM_CLIP_NAME, claim.clip)

@@ -111,6 +111,13 @@ and stops keep every turn: 8 turns in 60 s (the gate's `gait.headLeadMs` needs
 8 turn episodes), which `walk-form` checks at report time. Only a seeded
 `observe-walk` marker depends on the seed. Versions 1 and 2 are no longer
 selectable; `qa:stage capture --scenario walk` replays the same version 3 goals.
+`settle` (version 1, walk class) defaults to 30 s: `walk`'s cues before the
+hold, then a `hold` cue 4 s before the end. From the hold on, the runner's
+`hold` pose stage, last in the pose stages and present only in a scenario with
+a `hold` cue, keeps every bone that no simulated body owns, and her place on
+the ground, where the hold found them, so only hair and cloth still move. The
+hold stops her wherever the walk has her. A `settle` run with `--secondary`
+reports rest jitter; see [Secondary motion](#secondary-motion).
 `walk-mood-arc` (version 1, walk class, for visual review of walk styles) defaults
 to 150 s, also its cap: `walk`'s long first leg, 0 to +19.5 leg lengths, walked
 out and back once every 30 s at walk pace, while `mood` cues (the mood the body
@@ -972,7 +979,7 @@ needs no GPU. Models and textures remain outside the repository. The optional
 load and gaze integration tests use `AIRI_QA_MMD_MODEL` when set.
 
 `--model`, `--scenario` and `--out` are required. Scenarios are `idle`,
-`idle-drive`, `music`, `music-beat`, `gaze-shift`, `speak`, `speak-phrases`, `gesture-under-clip`, `emotions`, `walk`,
+`idle-drive`, `music`, `music-beat`, `gaze-shift`, `speak`, `speak-phrases`, `gesture-under-clip`, `emotions`, `walk`, `settle`,
 `walk-mood-arc`, `touch`, `sleepy-no-clip`, `emotion-bands`, `touch-sides`, `emotion-compose`, `idle-acts`, `idle-self-touch`, `idle-hands`, `idle-postures` and `idle-scripted`. Seed defaults to 1;
 duration and warm-up default to the scenario's values (10 s warm-up).
 Scored duration is capped at 120 s, except for `walk-mood-arc` (150 s), `emotion-bands` (200 s), `touch-sides` and `emotion-compose` (50 s each) and the idle-class `idle`, `idle-drive`, `music`, `music-beat` and
@@ -1044,7 +1051,8 @@ Measured on 2026-11-12 on both rigs and every scenario (two timings each), a run
   synthetic claim clip: per scored frame, its analytic rotation of the right
   upper arm, lower arm and hand relative to their trace parents, in the trace
   basis, or null while it has no weight). With `--clearance` it also carries
-  `clearance`; see [Arm clearance](#arm-clearance).
+  `clearance`; see [Arm clearance](#arm-clearance). With `--secondary` it also
+  carries `secondary`; see [Secondary motion](#secondary-motion).
 - `run.json`: the standard QA manifest with command, environment, source
   revision, artifact hashes and result.
 
@@ -1235,6 +1243,54 @@ with `--fail-above <share>`, when a rig's `idle-drive` pierced share exceeds
 the share; 2 on invalid arguments, an existing `--out`, a missing model or an
 unreadable `--compare` file, and 130 when interrupted. Each run costs about
 1 GB and one core, and a 40 s run with its 10 s warm-up takes about a minute.
+
+### Secondary motion
+
+```bash
+pnpm qa:motion3d run --model "/models/rig.pmx" --scenario settle --seconds 30 --out .temp/qa/settle-secondary --secondary
+```
+
+`--secondary` measures how hair, cloth and ornaments behave, whoever simulated
+them, and adds a `secondary` block to `summary.json`. The module is
+`src/t2-3d/secondary/`. Before the run it loads a second copy of the model and
+reads the author's physics rig, groups and masks after the loader's arm
+collision setup. During the run it reads every scored frame (60 Hz) through the
+runner's read-only `onFrame` hook. It reads bones only, never the physics
+runtime: each rigid body sits where its bone's skinning matrix puts the body's
+bind transform. A simulated bone is a bone with a simulated body (PMX mode 1 or
+2), and its first body in file order stands for it. A chain hangs from its
+anchor, the nearest ancestor the skeleton places.
+
+- `piercing`: a pair is a simulated bone's first body and a bone-following body
+  with a volume and a non-zero mask that it may touch by groups and masks. The
+  depth is how far the simulated body's centre is inside the collider's
+  surface. For a collider on the chain's anchor only the depth beyond the rest
+  pose's depth counts; for every other collider all of it counts. A frame is
+  pierced when any pair is deeper than 0.05 units. Two classes by anchor:
+  `headHung` (the rig profile's head bone or below it) and `bodyHung`. Each
+  reports `pairs`, `piercedFrames`, the `deepest` depth and its pair by body
+  name, or `"no pair"` when the rig has no pair in the class.
+- `layerCrossing`: joint groups are the sets of simulated bodies the author's
+  joints connect; a joint to a bone-following body connects nothing. A pair is
+  two first bodies from different groups that may touch by groups and masks.
+  A pair crosses in a frame when its centres are closer than half the sum of
+  their radii (a box's radius is its smallest half extent) and were not that
+  close in the rest pose. It reports `pairs`, `crossedFrames`, and the
+  `closest` pair in any frame as a share of its radii sum, or `"no pair"`.
+- `restJitter`, only in a run with a `hold` cue (`settle`): the largest turn
+  of any simulated bone between consecutive frames in the run's last quarter
+  second, in degrees per frame, and the bone.
+
+`frames` is the count of measured frames, for gates in a share of the run's
+frames. The block holds no bone stretch: Bullet has no segments to stretch. A
+run without `--secondary` writes the same output as before, and
+`--verify-determinism` replays without the measure. The rest pose is the bind
+pose from the file, not a settled pose.
+
+With `--verify-determinism`, a `--secondary` run also hashes every frame's
+simulated bone rotations, warm-up included, in both runs, fails on a
+mismatch, and writes the digest as `secondary.rotationSha256`. The trace holds
+none of those bones, so its own hash cannot catch a difference there.
 
 ### Trace format
 
