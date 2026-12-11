@@ -52,9 +52,9 @@ The span in which she attends to her user after an interaction, and the only tim
 
 ### Author's physics rig
 
-The rigid bodies and joints a model's author built into an MMD file: bone-following bodies that stand for her body, simulated bodies on hair, cloth and ornaments, and spring joints between them, with collision groups and masks. Today Bullet (Ammo) runs it.
+The rigid bodies and joints a model's author built into an MMD file: bone-following bodies that stand for her body, simulated bodies on hair, cloth and ornaments, and spring joints between them, with limits, springs, and collision groups and masks. Today Bullet (Ammo) runs it; the [secondary solver](#secondary-solver) reads it into its tables.
 
-**Code:** `mmd.pmx.rigidBodies` and `mmd.pmx.joints`; `pnpm qa:motion3d run --secondary` reads it in `packages/qa-tools/src/t2-3d/secondary/mmd.ts` `readSecondarySource`.
+**Code:** `mmd.pmx.rigidBodies` and `mmd.pmx.joints`; `pnpm qa:motion3d run --secondary` reads it in `packages/qa-tools/src/t2-3d/secondary/mmd.ts` `readSecondarySource`; the solver's tables are `packages/motion-driver-humanoid/src/secondary-solver/contracts.ts` `SecondaryRig`.
 **Not to be confused with:** the body model, which takes only some facts from it; the rig profile, which maps the skeleton.
 **Avoid:** "physics engine", "physics model".
 
@@ -726,9 +726,17 @@ A chat session bound to an external scene, for example a Discord channel, where 
 
 What hair, cloth, tails and ornaments do in response to her movement and gravity: drape, swing, trail and settle. On an MMD model it comes from the author's physics rig. `pnpm qa:motion3d run --secondary` measures it: piercing, layer crossing and rest jitter.
 
-**Code:** `packages/qa-tools/src/t2-3d/secondary/measure.ts` `SecondaryMotionMeasure`; the arm collision setup in `packages/stage-ui-mmd/src/composables/mmd/body/secondary-motion.ts`.
-**Not to be confused with:** the performer's motion, which drives the skeleton the secondary motion hangs from.
+**Code:** `packages/qa-tools/src/t2-3d/secondary/measure.ts` `SecondaryMotionMeasure`; the arm collision setup in `packages/stage-ui-mmd/src/composables/mmd/body/secondary-motion.ts`; the [secondary solver](#secondary-solver) that will compute it.
+**Not to be confused with:** the performer's motion, which drives the skeleton the secondary motion hangs from; and the scalar secondary dynamics of `@proj-airi/motion-driver-humanoid/dynamics`, which smooth her own channels.
 **Avoid:** "physics" for the motion itself, "jiggle".
+
+### Secondary solver
+
+The particle solver that computes [secondary motion](#secondary-motion) from the [author's physics rig](#authors-physics-rig). Each simulated bone is a segment between two particles; the author's joints become soft cone limits, springs and links; particles are pushed out of the author's bone-following bodies. It steps fixed substeps of 1/240 s with a carry, so the motion does not depend on the frame rate, and the rest-sag rule (`applyHang`) holds garments near their drawn shape. It is renderer-neutral and deterministic. The app still runs Bullet until the cutover of the [secondary solver ADR](../adr/2026-12-11-secondary-solver.md).
+
+**Code:** `packages/motion-driver-humanoid/src/secondary-solver/solver.ts` `SecondarySolver`; `packages/motion-driver-humanoid/src/secondary-solver/hang.ts` `applyHang`.
+**Not to be confused with:** Bullet (Ammo), the rigid-body runtime it replaces; and the arm guard's collision corrector, which keeps her own arms out of her body.
+**Avoid:** "physics engine", "cloth simulator".
 
 ### Settled key
 

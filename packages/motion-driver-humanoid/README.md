@@ -164,6 +164,8 @@ deterministic motion algorithms for reusable character motion drivers.
   Samples outside recording are inert; starting again discards the old capture.
   Drain is non-destructive and supports arbitrary ranges across 600-frame chunks;
   only the first range includes the header (with total frames) and sorted events.
+- `./secondary-solver`: `SecondarySolver`, the particle solver for hair, cloth and ornaments on the author's physics
+  rig, its table contracts (`SecondaryRig`), and `applyHang`, the rest-sag rule.
 - `./types`: canonical humanoid and finger bones, rig traits, positions, rotations (with `rotationToMatrix` and `mirrorRotation`), and body intents.
 
 ## Usage
@@ -1471,6 +1473,50 @@ the model's volumes only what the seed's own rest pose leans on), and starts eve
 measures the volumes unfitted. The MMD adapter of `@proj-airi/stage-ui-mmd` builds both traits, with the author's
 kinematic head and neck bodies after the volumes. The head, the neck, hair, sleeves, what hangs from a leg, the shins
 and the feet are not fitted.
+
+## Secondary solver
+
+```ts
+import { applyHang, SecondarySolver } from '@proj-airi/motion-driver-humanoid/secondary-solver'
+
+applyHang(rig, authorCompliance, hangDegrees)
+const solver = new SecondarySolver(rig, { gravity: [0, -98, 0] })
+// Each frame: write the skeleton's pose, then step.
+solver.basePosition.set(restOnCurrentSkeleton)
+solver.colliderA.set(colliderCentres)
+solver.step(seconds)
+// Read `solver.swing` per segment and write the bone rotations, parents first.
+```
+
+The secondary solver moves hair, cloth and ornaments. A reader in the renderer package turns the author's physics rig
+into a `SecondaryRig` once at load: particles with an inverse mass (0 for one the skeleton places) and the author's
+linear damping, one segment per simulated bone, links for sideways joints, quad diagonals and forks, collision samples
+on the line between two particles, and spheres, capsules and boxes to collide with. Each frame the reader writes the
+frame inputs: every particle's position at rest on the current skeleton (`basePosition`) and every collider's pose.
+The outputs are the particle positions and, per segment, the swing that turns the bone from its rest direction on the
+current skeleton to its simulated one. The solver adds no twist and moves no bone head.
+
+- It steps fixed substeps of 1/240 s (`SECONDARY_SUBSTEP`) at fixed simulated times. An update adds its seconds to a
+  carry and runs every whole substep in it. Each frame input is interpolated by time between the last update and this
+  one; a box turns by the shortest arc. At most 8 substeps (`SECONDARY_MAX_SUBSTEPS`) run per update; a longer update
+  spans its change of pose with 8 and drops the rest of its time.
+- A substep solves bone length, the joint spring, the joint limit, links, long range attachments, collisions, and bone
+  length again. The last pass moves each bone's end onto its rest length from its head and gives 0.9 of that
+  correction back from the head's velocity. Joint limits are soft: a substep takes back
+  `SECONDARY_LIMIT_RELAXATION` (16%) of a violation.
+- Long range attachments hold each moving particle within its shortest path through bones and links from the nearest
+  particle the skeleton places. They are derived from the tables when the solver is built.
+- Collision candidates are found once per update, within 2 units of the path each collider's centre travels in it.
+- `applyHang` writes the rest-sag rule into `segments.restoreCompliance`: a spring toward the rest direction that holds
+  the mass below each segment at the hang angle under MMD's gravity of 98 (`REST_SAG_GRAVITY`), or the author's spring
+  where that is stiffer. The solver reads the table every substep, so a new hang angle applies without a reset.
+- `reset()` puts every particle at its base position and every swing at identity, and clears velocities, the carry
+  and the last frame inputs. The first `step` resets by itself.
+- `boneStretch()` reports the largest share by which a segment's length differs from its rest length.
+
+The solver uses `Float64Array` positions, no clock and no randomness, so two runs give identical arrays. The
+[secondary solver ADR](../../docs/ai/adr/2026-12-11-secondary-solver.md) records why it replaces Bullet and what it
+does not model.
 
 ## Checks
 
