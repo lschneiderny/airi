@@ -440,9 +440,6 @@ const torsoLead = 0.3
 /** Pelvis list at a full stride, and the steps by which it runs ahead of the lateral sway. */
 const pelvisList = 4.5 * radians
 const listLead = 0.3
-/** The pelvis's forward speed swings by this share of the walking speed about its mean, fastest 0.2 step after a heel strike. */
-const speedRipple = 0.2
-const rippleLag = 0.2
 /**
  * The walk's pitch with each step at a full stride: each part pitches `degrees * cos(2 pi (steps - lag))`, positive
  * forward, where `steps` is whole at a heel strike as the lab reads one (`strikeReadLead`). `lower`, `mid`, `upper` and
@@ -470,6 +467,23 @@ export const WALK_PITCH_FIT = {
  * 0.045 step over 53 and 56 strikes.
  */
 const strikeReadLead = 0.045
+/**
+ * The pelvis's travel forward and back with each step, about the walk's average progress: its forward speed swings by
+ * `share` of the walking speed about its mean, and it is furthest forward `lag` steps after a heel strike as the lab
+ * reads one (`strikeReadLead`).
+ *
+ * Fitted to the 14 everyday walks of 100STYLE by `lab:motion3d walk-travel fit`, at the joint the lowest trunk link
+ * turns about, which is where an MMD rig's pelvis carries the trunk: the share is the styles' median and the lag the
+ * mean direction of their lags. `packages/lab-tools/fixtures/motion3d/walk-travel-v1.json` holds the fit with its
+ * spread over the styles and its source, and a lab-tools test holds these numbers equal to it. Change them only by
+ * fitting again.
+ */
+export const WALK_TRAVEL_FIT = { share: 0.143, lag: 0.369 } as const
+
+/** How far the pelvis is ahead of its average progress, model units, at `phase` of a walk whose steps are `length` long. */
+function pelvisTravel(length: number, phase: number): number {
+  return WALK_TRAVEL_FIT.share * length / (2 * Math.PI) * Math.cos(2 * Math.PI * (phase + strikeReadLead - WALK_TRAVEL_FIT.lag))
+}
 /**
  * The chest's roll against the pelvis list, as a share of the list, `chestRollLag` steps behind it: the thorax bends
  * sideways against the pelvis's obliquity in walking (Crosbie, Vachalathiti and Smith 1997, Gait Posture 5:6), so the
@@ -1224,17 +1238,15 @@ class Locomotion {
     const shape = (phase: number) => (1 + Math.cos(2 * Math.PI * (phase - 0.1))) / 2
     const drop = (foreAft: number, up: number) => standing - up - Math.sqrt(Math.max(0, reach ** 2 - foreAft ** 2 - this.lateralError ** 2))
     const length = strideScale * this.referenceLength
-    const ripple = speedRipple * length / (2 * Math.PI)
-    // At the strike the foot stands on its heel, toes up: the ankle is behind and above its planning target, and the
-    // pelvis is at the back of its fore-aft swing.
+    // At the strike the foot stands on its heel, toes up: the ankle is behind and above its planning target.
     const foot = this.traits.foot
     const strike = heelStrikePitch * this.style.roll * Math.min(1, strideScale)
     const [forward, up] = foot ? pivotOffset((foot.left.heelBack + foot.right.heelBack) / 2, (foot.left.ankleHeight + foot.right.ankleHeight) / 2, strike) : [0, 0]
     const hipAhead = this.hipLine - this.stanceCentre(halfSpan)
-    const front = drop(Math.max(0, halfSpan - hipAhead + forward - ripple * Math.sin(-2 * Math.PI * rippleLag)), up) / shape(0)
+    const front = drop(Math.max(0, halfSpan - hipAhead + forward - pelvisTravel(length, 0)), up) / shape(0)
     // The trailing foot is flat until its heel rises, `heelOffAt` of its stance after it landed `halfSpan` ahead.
     const flatUntil = heelOffAt * (1 + doubleSupport)
-    const behind = flatUntil * length - halfSpan + hipAhead + ripple * Math.sin(2 * Math.PI * (flatUntil - rippleLag))
+    const behind = flatUntil * length - halfSpan + hipAhead + pelvisTravel(length, flatUntil)
     const rear = drop(Math.max(0, behind), 0) / shape(flatUntil)
     // At lift-off, a full stance behind, the trailing foot stands on its ball at the toe-off pitch, which carries the ankle
     // forward and up: a ball far ahead of the ankle lifts it, one under the ankle (a stiletto) hardly does. The reach floor
@@ -1245,7 +1257,7 @@ class Locomotion {
     const stance = 1 + doubleSupport
     const toeOff = toeOffPitch * this.style.roll * Math.max(1, this.style.push) * Math.min(1, strideScale)
     const [ballAhead, ballUp] = foot ? pivotOffset(-(foot.left.ballForward + foot.right.ballForward) / 2, (foot.left.ankleHeight + foot.right.ankleHeight) / 2, -toeOff) : [0, 0]
-    const lift = drop(Math.max(0, stance * length - halfSpan + hipAhead + ripple * Math.sin(2 * Math.PI * (stance - rippleLag)) - ballAhead), ballUp) / shape(stance)
+    const lift = drop(Math.max(0, stance * length - halfSpan + hipAhead + pelvisTravel(length, stance) - ballAhead), ballUp) / shape(stance)
     return Math.max(0, front, rear, lift)
   }
 
@@ -1292,7 +1304,7 @@ class Locomotion {
     const lateral = swayShare * this.traits.legLength * swayScale * this.support(this.phase)
     const bobDrop = (this.walkForm ? this.softening : sidestepKneeSoftening) * this.traits.legLength + this.bob * (1 + Math.cos(2 * Math.PI * (this.phase - 0.1))) / 2
       + (this.walkForm && this.walk ? this.loadingDip(length / this.referenceLength) : 0)
-    const foreAft = this.walkForm ? speedRipple * length / (2 * Math.PI) * Math.sin(2 * Math.PI * (this.phase - rippleLag)) : 0
+    const foreAft = this.walkForm ? pelvisTravel(length, this.phase) : 0
     const required = Math.min(bobDrop + (this.walkForm ? floorMarginShare : sidestepFloorMargin) * this.traits.legLength, this.requiredDrop(rootX + (this.walk?.direction ?? 1) * foreAft, lateral, length / this.referenceLength))
     return { length, lateral, foreAft, drop: Math.max(bobDrop, required) }
   }

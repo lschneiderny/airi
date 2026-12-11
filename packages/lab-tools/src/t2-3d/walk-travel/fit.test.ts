@@ -7,6 +7,7 @@ import process from 'node:process'
 import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { WALK_TRAVEL_FIT } from '@proj-airi/motion-driver-humanoid/locomotion'
 import { analyticTrace, angleX } from '@proj-airi/qa-tools/t2-3d/metrics/test-trace'
 import { describe, expect, it } from 'vitest'
 
@@ -16,6 +17,13 @@ import { fitWalkTravel, readWalkTravel, readWalkTravelFit, speedShare, WALK_TRAV
 
 const manifestPath = fileURLToPath(new URL('../../../fixtures/motion3d/realism-clips.json', import.meta.url))
 const mocapDir = process.env.AIRI_QA_MOCAP_DIR
+
+describe('the gait\'s pelvis travel with each step', () => {
+  it('holds the values of the committed fit', () => {
+    const { fit } = readWalkTravelFit()
+    expect(WALK_TRAVEL_FIT).toEqual({ share: fit.share.value, lag: fit.lag.value })
+  })
+})
 
 describe('the committed walk travel fit', () => {
   it('is the fit of the listed styles, one style for each walk clip of the realism manifest', async () => {

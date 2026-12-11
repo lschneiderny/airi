@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 
 import { STROLL_URGENCY, WALK_URGENCY } from '../types'
-import { brakingDistance, createLocomotion, NEUTRAL_GAIT_STYLE, SIDESTEP_MAX_LEGS, urgencySpeedShare, WALK_PITCH_FIT, walkStyleFrom } from './index'
+import { brakingDistance, createLocomotion, NEUTRAL_GAIT_STYLE, SIDESTEP_MAX_LEGS, urgencySpeedShare, WALK_PITCH_FIT, WALK_TRAVEL_FIT, walkStyleFrom } from './index'
 
 // L = 10 fixture from design notes B.2: the bind hip sits 10 units above each ankle.
 const legLength = 10
@@ -200,7 +200,8 @@ describe('sidestep', () => {
     // reversal's turn came to ramp up over 0.1 of its span and down over 0.5, and to wait for a foot set before the goal.
     // Re-pinned when the elbow came to trail by 0.04 s. Re-pinned when the trunk, the neck and the head came to pitch
     // with each step as fitted to capture (`WALK_PITCH_FIT`) and the frame gained `body.midPitch` and `body.headPitch`.
-    expect(hash.digest('hex')).toBe('359a471f60fc3f3f83674ae7c4f42eb88a3f7e110d865ff7697c0443eddf80df')
+    // Re-pinned when the pelvis came to travel forward and back with each step as fitted to capture (`WALK_TRAVEL_FIT`).
+    expect(hash.digest('hex')).toBe('7d644fa172de063531265fc8369e09a5e1aa4ab5bd582f6caa11d2004becafac')
   })
 
   it('finishes a withdrawn pair and settles with both feet planted', () => {
@@ -693,7 +694,7 @@ describe('procedural gait', () => {
     }
   })
 
-  it('upper body: the chest rolls against the pelvis list, and each link pitches with the step as fitted to capture', () => {
+  it('upper body: the chest rolls against the pelvis list, and the pelvis travels and each link pitches with the step as fitted to capture', () => {
     const { frames } = scenario('cruise')
     const steady = frames.filter((frame, tick) => tick * dt >= 3 && frame.mode === 'walking')
     const range = (read: (frame: LocomotionFrame) => number) => Math.max(...steady.map(read)) - Math.min(...steady.map(read))
@@ -723,6 +724,12 @@ describe('procedural gait', () => {
       expect(range(links[part]) / 2 / rad, part).toBeCloseTo(WALK_PITCH_FIT[part].degrees, 2)
       expect(after(peakPhase(links[part]), WALK_PITCH_FIT[part].lag - 0.045), part).toBeCloseTo(0, 2)
     }
+    // The pelvis is furthest ahead of its average progress its fitted lag after that strike, and its forward speed
+    // swings by the fitted share of the walking speed: the travel is that share of the step length over 2 pi.
+    expect(after(peakPhase(frame => frame.body.pelvisForeAft), WALK_TRAVEL_FIT.lag - 0.045)).toBeCloseTo(0, 2)
+    const steps = steady.reduce((sum, frame, k) => k ? sum + after(frame.phase, steady[k - 1]!.phase) : 0, 0)
+    const stepLength = Math.hypot(steady.at(-1)!.root.position.x - steady[0]!.root.position.x, steady.at(-1)!.root.position.z - steady[0]!.root.position.z) / steps
+    expect(range(frame => frame.body.pelvisForeAft) / 2 / (stepLength / (2 * Math.PI))).toBeCloseTo(WALK_TRAVEL_FIT.share, 2)
   })
 
   it('arm swing: the right arm swings 0.781 of the left, the mean overground asymmetry', () => {

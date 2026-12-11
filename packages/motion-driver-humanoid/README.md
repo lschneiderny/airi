@@ -401,7 +401,10 @@ The performer eases each walking arm's back swing into the room the rig has behi
 probed once per rig in 1 degree steps up to 36 degrees): the swing is unchanged to half the room and never passes it,
 so a wide style's swing slows into a tail or a skirt instead of stepping off it. A walking arm opens at least 1.5
 degrees beyond its rest hang, or to the gait's floor of 12 degrees out at the back of the swing and 16 at the front
-where that is wider. The upper body follows the pelvis through each step: the chest rolls against the pelvis list by
+where that is wider. The pelvis travels forward and back with each step about the walk's average progress by a fit to the same walks
+(`WALK_TRAVEL_FIT`, which a lab-tools test holds equal to `walk-travel-v1.json`): its forward speed swings by 0.143 of
+the walking speed, and it is furthest forward 0.369 step after the heel strike. The upper body follows the pelvis
+through each step: the chest rolls against the pelvis list by
 0.35 of it, 0.06 step behind; the trunk's three links, the neck and the head pitch with each step by a fit to the 14
 everyday 100STYLE walks (`WALK_PITCH_FIT`, which a lab-tools test holds equal to `walk-pitch-v1.json`): the three
 links of the trunk 0.24, 0.98 and 0.50 degrees, the neck 0.15, and the head's own link by what leaves the head pitching
