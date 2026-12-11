@@ -1,9 +1,10 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
-import type { ReviewStore, SceneFile } from '@proj-airi/lab-tools/t2-3d/review/store'
+import type { ReviewStore, SceneFile, StoredScene } from '@proj-airi/lab-tools/t2-3d/review/store'
 
 import type { ModelIndex } from './model-index'
 
+import { Buffer } from 'node:buffer'
 import { once } from 'node:events'
 import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
@@ -12,7 +13,9 @@ import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 
 import { errorMessageFrom } from '@moeru/std'
-import { SCENE_FILES } from '@proj-airi/lab-tools/t2-3d/review/store'
+import { ReviewEntrySchema, ReviewRefusal, SCENE_FILES } from '@proj-airi/lab-tools/t2-3d/review/store'
+
+import * as v from 'valibot'
 
 /** What the page reads once, before it lists the scenes. */
 export interface SiteState {
@@ -43,6 +46,9 @@ const CONTENT_TYPES: Record<string, string> = {
   '.woff2': 'font/woff2',
 }
 
+/** The longest body of an entry the site reads. A mark with a long note is a few hundred bytes. */
+const ENTRY_LIMIT_BYTES = 64 * 1024
+
 class HttpError extends Error {
   constructor(readonly status: number, message: string) {
     super(message)
@@ -56,8 +62,8 @@ class HttpError extends Error {
  *
  * NOTICE:
  * The page talks to this server over plain HTTP, not `@moeru/eventa`.
- * Spec #174 sets this exception to the root rule: a browser on the network fetches files and, from ticket 184, posts
- * what the judge says, as `lab:motion3d review serve` does (`packages/lab-tools/src/judging/server.ts`).
+ * Spec #174 sets this exception to the root rule: a browser on the network fetches files and posts what the judge
+ * says, as `lab:motion3d review serve` does (`packages/lab-tools/src/judging/server.ts`).
  * Remove it only if the site moves into the app, where the eventa contracts are.
  */
 export class ReviewSite {
@@ -89,13 +95,25 @@ export class ReviewSite {
       response.end(JSON.stringify(value))
     }
     try {
-      if (request.method !== 'GET')
-        throw new HttpError(405, `The site answers GET only, not ${request.method}`)
       const { store, judge } = this.options
       const segments = segmentsOf(request.url ?? '/')
       const [first, second, third, fourth, fifth] = segments
+      const entries = first === 'api' && second === 'scenes' && fourth === 'entries' && segments.length === 4
+      if (request.method !== (entries ? 'POST' : 'GET'))
+        throw new HttpError(405, `This address answers ${entries ? 'POST' : 'GET'} only, not ${request.method}`)
 
-      if (first === 'api' && second === 'state' && segments.length === 2) {
+      if (entries) {
+        // The site's clock dates every entry, so entries from two devices are read in the order they arrived.
+        const entry = v.safeParse(ReviewEntrySchema, { ...await readEntry(request), at: new Date().toISOString() })
+        if (!entry.success)
+          throw new HttpError(400, `Not a mark, a rating or a retraction: ${v.summarize(entry.issues)}`)
+        await store.append(third, entry.output)
+        const stored = (await store.scenes()).find(({ scene }) => scene.id === third)
+        if (!stored)
+          throw new Error(`The scene ${third} is gone after an entry was appended to it`)
+        json(200, stored satisfies StoredScene)
+      }
+      else if (first === 'api' && second === 'state' && segments.length === 2) {
         json(200, { judge } satisfies SiteState)
       }
       else if (first === 'api' && second === 'scenes' && segments.length === 2) {
@@ -126,7 +144,9 @@ export class ReviewSite {
         response.destroy()
         return
       }
-      json(error instanceof HttpError ? error.status : 500, { error: errorMessageFrom(error) ?? 'The motion review site failed' })
+      // The store refuses what cannot be appended: an unknown scene, a rating on another commit, a mark that is not listed.
+      const status = error instanceof HttpError ? error.status : error instanceof ReviewRefusal ? 400 : 500
+      json(status, { error: errorMessageFrom(error) ?? 'The motion review site failed' })
     }
   }
 
@@ -158,6 +178,33 @@ function within(root: string, segments: readonly string[]): string {
   if (!file.startsWith(resolve(root) + sep))
     throw new HttpError(404, 'No such file')
   return file
+}
+
+/**
+ * The JSON object a request carries. Only `application/json` is read: a page of another site cannot send that type
+ * without asking first, and this server never says yes, so no other site can append in the judge's name.
+ */
+async function readEntry(request: IncomingMessage): Promise<Record<string, unknown>> {
+  if (!/^application\/json\b/i.test(request.headers['content-type'] ?? ''))
+    throw new HttpError(415, 'Send the entry as application/json')
+  const chunks: Buffer[] = []
+  let sizeBytes = 0
+  for await (const chunk of request) {
+    sizeBytes += chunk.length
+    if (sizeBytes > ENTRY_LIMIT_BYTES)
+      throw new HttpError(413, `An entry is at most ${ENTRY_LIMIT_BYTES} bytes`)
+    chunks.push(chunk)
+  }
+  let body: unknown
+  try {
+    body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  }
+  catch {
+    throw new HttpError(400, 'The entry is not JSON')
+  }
+  if (typeof body !== 'object' || body === null || Array.isArray(body))
+    throw new HttpError(400, 'The entry is not a JSON object')
+  return { ...body }
 }
 
 function contentType(file: string): string {
