@@ -1,6 +1,6 @@
 ---
 name: motion-qa
-description: Run motion, emotion, or idle QA, including headless MMD checks and motion scores, the headless Live2D rig, rendered Electron scenarios, and motion review.
+description: Run motion, emotion, or idle QA, including headless MMD checks and motion scores, the headless Live2D rig, rendered Electron scenarios, motion review, and turning a scene's marks into issues.
 ---
 
 # Motion QA
@@ -22,6 +22,7 @@ pnpm qa:motion3d clearance (--models <dir> | --list <file>) --out <dir> [--compa
 pnpm lab:motion3d gate <run dir>...
 pnpm lab:motion3d report <topic> <run dir>...
 pnpm lab:motion3d hands --model <pmx> --out <dir>
+pnpm lab:motion3d review findings <scene id> [--store <dir>] [--run <run dir>]
 pnpm qa:stage measure | gate | capture ...
 pnpm qa:host smoke
 ```
@@ -58,6 +59,20 @@ Run `pnpm qa:host smoke` to compare a temporary Electron app's capability snapsh
 ## Finding the motion that looks wrong
 
 Scores do not say which idle motion a reviewer dislikes. For that, use the Motion review section of the Natural motion lab ([stage-ui-live2d README](../../../packages/stage-ui-live2d/README.md#motion-review)): it mutes or solos each idle layer on the running model, captions what drives the head and the eyes, and records flagged moments with the 10 s that led up to them. Ask the user for the downloaded `natural-review-flags-*.json` before proposing a change to idle motion. Never run a capture or a gate with the review gains changed.
+
+## From marks to issues
+
+The owner marks what looks worst in a scene on the motion review site. Each mark of the scene's latest session becomes one issue on `lschneiderny/airi`, so the scene's worst-first list is its open issues. You are done when every finding the command prints has one open issue that carries its key, and that issue holds the finding's place in the session.
+
+1. Run `pnpm lab:motion3d review findings <scene id>`. Without an id it lists the store's scenes. The [lab-tools README](../../../packages/lab-tools/README.md#findings) explains each line of a finding.
+2. When it prints `recording trace: none`, pass the run directory of that commit and seed with `--run`. When no such run exists, go on: the findings then have no reading, and each issue says so.
+3. Take the findings in order. For a finding that names an open issue, comment on that issue. For a finding with `issue: none open`, create an issue with the label `needs-triage`. Two findings with the same key share one issue.
+4. Write the comment or the body from the finding: the owner's mark first (the body part, the motion time, the word and the note as the owner gave them), then the scene id, the recording's commit and seed, the session and the place in it (`2 of 5`), then the finding as printed. Leave out the `recording trace` and `reference trace` lines, which are local paths.
+5. End a new issue's body with the finding's key alone in backticks, for example `motion-review:walk:0123456789ab:head`. The command finds an issue by that key, so an issue without it is filed twice.
+6. Title a new issue with the scenario, the body part and the owner's word, for example `Walk: head looks jerky`. The candidates in a finding are every generator that can move the part. Name one as the cause only after the events and the reading of the window show it.
+7. The command also lists open issues of the same scenario and rig whose body part the session does not mark. Leave them open and name them in your report to the owner.
+
+A mark is filed the first time it is made; it does not wait for a second one. A fix review closes an issue: when the owner answers "yes" to whether the fault is gone, close the issue with a comment that names the fix's commit. "Partly" and "no" leave it open; add the answer as a comment.
 
 ## When a motion will not come right
 
