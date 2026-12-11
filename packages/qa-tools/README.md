@@ -1351,12 +1351,14 @@ pnpm catalog moves `@moeru/three-mmd` and `@moeru/three-mmd-physics-ammo` to
 pnpm qa:motion3d secondary --list rigs.tsv --out .temp/qa/secondary-springbone --backend springbone
 ```
 
-The two sweeps become the baseline file with:
+From the repository root, with `WORKTREE` set to the spring bone worktree, the
+sweeps become the two committed files:
 
 ```bash
-jq -n --slurpfile bullet .temp/qa/secondary-bullet/secondary.json --slurpfile spring <worktree>/.temp/qa/secondary-springbone/secondary.json \
+jq -n --slurpfile bullet .temp/qa/secondary-bullet/secondary.json --slurpfile spring "$WORKTREE/.temp/qa/secondary-springbone/secondary.json" \
   '{kind: "motion3d-secondary-baseline", version: 1, bullet: $bullet[0], upstreamSpringBone: ($spring[0] + {information: true})}' \
-  > src/t2-3d/secondary/baseline.json
+  > packages/qa-tools/src/t2-3d/secondary/baseline.json
+cp .temp/qa/clearance-bullet/clearance.json packages/qa-tools/src/t2-3d/secondary/baseline-clearance.json
 ```
 
 The cost figures in the baseline are a record, not the gate's numbers: they
