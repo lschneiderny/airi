@@ -74,7 +74,9 @@
         "$TURBO_ROOT$/scripts/dev-tools/vitest-isolate-host-session.ts",
         "$TURBO_ROOT$/packages/core-agent/src/**",
         "$TURBO_ROOT$/packages/stage-shared/src/stage-contract/**",
-        "$TURBO_ROOT$/packages/pipelines-audio/src/llm-streaming-control/**"
+        "$TURBO_ROOT$/packages/pipelines-audio/src/llm-streaming-control/**",
+        "$TURBO_ROOT$/packages/motion-driver-humanoid/src/**",
+        "$TURBO_ROOT$/packages/stage-ui-mmd/src/composables/mmd/body/**"
       ]
     },
     "@proj-airi/qa-tools#test:run": {
