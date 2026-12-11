@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 
 import { STROLL_URGENCY, WALK_URGENCY } from '../types'
-import { brakingDistance, createLocomotion, NEUTRAL_GAIT_STYLE, SIDESTEP_MAX_LEGS, urgencySpeedShare, WALK_PITCH_FIT, WALK_TRAVEL_FIT, walkStyleFrom } from './index'
+import { brakingDistance, createLocomotion, NEUTRAL_GAIT_STYLE, SIDESTEP_MAX_LEGS, urgencySpeedShare, WALK_ARM_FIT, WALK_PITCH_FIT, WALK_TRAVEL_FIT, walkStyleFrom } from './index'
 
 // L = 10 fixture from design notes B.2: the bind hip sits 10 units above each ankle.
 const legLength = 10
@@ -201,7 +201,8 @@ describe('sidestep', () => {
     // Re-pinned when the elbow came to trail by 0.04 s. Re-pinned when the trunk, the neck and the head came to pitch
     // with each step as fitted to capture (`WALK_PITCH_FIT`) and the frame gained `body.midPitch` and `body.headPitch`.
     // Re-pinned when the pelvis came to travel forward and back with each step as fitted to capture (`WALK_TRAVEL_FIT`).
-    expect(hash.digest('hex')).toBe('7d644fa172de063531265fc8369e09a5e1aa4ab5bd582f6caa11d2004becafac')
+    // Re-pinned when the arms came to swing as fitted to capture (`WALK_ARM_FIT`).
+    expect(hash.digest('hex')).toBe('e244806d8c13a5812253777bfde6900ca3434b5ff5572c746c519f43a55cee06')
   })
 
   it('finishes a withdrawn pair and settles with both feet planted', () => {
@@ -431,16 +432,13 @@ describe('procedural gait', () => {
     expect(window.length).toBeGreaterThan(200)
     expect(Math.abs(window.reduce((sum, frame) => sum + frame.support, 0) / window.length)).toBeLessThan(1e-3)
 
-    // The arms swing in antiphase from one trunk drive; the forward swing (19.5) is larger than the back swing (15.5), so the two
-    // arms' offsets from 2 degrees, the right one taken at the left's size, sum to a seventh of their difference.
+    // The arms swing in antiphase from one trunk drive, each as far forward of 2 degrees as back: the two arms' offsets
+    // from it, the right one taken at the left's size, cancel.
     for (const name of allScenarios) {
       for (const frame of scenario(name).frames) {
         const left = frame.armSwing.left.flexion - 2 * rad
         const right = (frame.armSwing.right.flexion - 2 * rad) / (1 - 0.219)
-        // Forward 19.5 and back 15.5 with a soft corner of 0.15 between them: the sum of the mirrored arms is that corner.
-        const corner = left + right - Math.abs(left - right) / 8.75
-        expect(corner).toBeLessThanOrEqual(1e-9)
-        expect(corner).toBeGreaterThanOrEqual(-4 * 0.15 * rad - 1e-9)
+        expect(Math.abs(left + right)).toBeLessThanOrEqual(1e-9)
       }
     }
   })
@@ -661,33 +659,36 @@ describe('procedural gait', () => {
     }
   })
 
-  it('arm swing: the forward swing is larger, the elbow follows the shoulder 0.04 s late, and the clavicle protracts', () => {
+  it('arm swing: the two arms\' sizes and the elbow\'s lag are the fit to capture, and the clavicle protracts', () => {
     const { frames } = scenario('cruise')
     const steady = frames.filter((frame, tick) => tick * dt >= 3 && frame.mode === 'walking')
+    const range = (read: (frame: LocomotionFrame) => number) => Math.max(...steady.map(read)) - Math.min(...steady.map(read))
+    const both = (read: (swing: LocomotionFrame['armSwing']['left']) => number) => (range(frame => read(frame.armSwing.left)) + range(frame => read(frame.armSwing.right))) / 2
+    // The trunk's three lag links pass the stride frequency at 0.99 of its size, and this walk is a full stride.
+    for (const [size, fitted] of [[both(swing => swing.flexion), WALK_ARM_FIT.swing], [both(swing => swing.elbowFlex), WALK_ARM_FIT.elbow], [both(swing => swing.clavProt), WALK_ARM_FIT.clavicle]] as const) {
+      expect(size).toBeLessThanOrEqual(fitted * rad)
+      expect(size).toBeGreaterThan(0.98 * fitted * rad)
+    }
     const flexion = steady.map(frame => frame.armSwing.left.flexion)
-    // The trunk's three lag links pass the stride frequency at 0.99 of its size.
-    expect(Math.max(...flexion)).toBeLessThanOrEqual(2 * rad + 19.5 * rad)
-    expect(Math.max(...flexion)).toBeGreaterThan(2 * rad + 0.98 * 19.5 * rad)
-    expect(Math.min(...flexion)).toBeGreaterThanOrEqual(2 * rad - 15.5 * rad)
-    expect(Math.min(...flexion)).toBeLessThan(2 * rad - 0.98 * 15.5 * rad)
-    // The elbow's forward bend peaks when the shoulder's forward swing peaked 0.04 s (5 ticks) earlier. Re-pinned from
-    // 0.17 s, which read the anti-phase lobe of the reference lag: with the performer's elbow link and drag on top, the
-    // posed forearm trailed the upper arm by 290 to 309 ms against human walks' 93 ms P95.
+    // Each arm swings as far forward of its 2 degrees as back.
+    expect(Math.max(...flexion) - 2 * rad).toBeCloseTo(2 * rad - Math.min(...flexion), 6)
+    // The elbow's forward bend peaks `elbowLag` of a stride after the shoulder's forward swing peaked, to a tick.
     const peaks = (values: readonly number[]) => values.flatMap((value, index) => index > 0 && index < values.length - 1 && value > (values[index - 1] ?? 0) && value >= (values[index + 1] ?? 0) ? [index] : [])
     const shoulder = peaks(flexion)
     const elbow = peaks(steady.map(frame => frame.armSwing.left.elbowFlex))
     expect(shoulder.length).toBeGreaterThan(4)
+    const stride = ((shoulder.at(-1) ?? 0) - (shoulder[0] ?? 0)) / (shoulder.length - 1)
     for (const peak of shoulder) {
       const next = elbow.find(index => index >= peak)
       if (next !== undefined)
-        expect(Math.abs(next - peak - 5)).toBeLessThanOrEqual(1)
+        expect(Math.abs(next - peak - WALK_ARM_FIT.elbowLag * stride)).toBeLessThanOrEqual(1)
     }
     for (const frame of steady) {
       const swing = frame.armSwing.left
       // Forward of 2 degrees the clavicle protracts; behind it, it retracts. It leads the arm by 26 ms, over which the arm
-      // moves under 3 degrees, so the signs are compared beyond that. The arm's floor on its hang runs from 12 degrees
-      // out at the back of the swing to 16 at the front (re-pinned from 14 and 19 when the arms came closer in).
-      if (Math.abs(swing.flexion - 2 * rad) > 3 * rad)
+      // moves under 1 degree, so the signs are compared beyond that. Its hang's floor runs from 12 degrees out
+      // at the back to 16 in front.
+      if (Math.abs(swing.flexion - 2 * rad) > 1 * rad)
         expect(Math.sign(swing.clavProt)).toBe(Math.sign(swing.flexion - 2 * rad))
       expect(swing.abduct).toBeGreaterThanOrEqual(11.5 * rad)
       expect(swing.abduct).toBeLessThanOrEqual(16 * rad + 1e-9)
@@ -781,10 +782,12 @@ describe('procedural gait', () => {
     // Stopping the drive at once near the left arm's forward peak: the arm keeps its swing on that tick and settles, where
     // a swing sampled from the leg phase drops to rest in one tick.
     const run = createRun({ x: 0, yaw: Math.PI / 2 })
+    // The left arm's forward swing: half its swing, at its share of the two arms' mean.
+    const leftForward = WALK_ARM_FIT.swing / 2 / (1 - 0.219 / 2) * rad
     let stopAt = Number.POSITIVE_INFINITY
     run.advance(6, (now) => {
       const last = run.frames.at(-1)
-      if (stopAt === Number.POSITIVE_INFINITY && now > 4 && last && last.armSwing.left.flexion - 2 * rad > 0.8 * 16 * rad)
+      if (stopAt === Number.POSITIVE_INFINITY && now > 4 && last && last.armSwing.left.flexion - 2 * rad > 0.8 * leftForward)
         stopAt = now
       return { goalX: 500, arriveFacing: Math.PI / 2, enabled: now < stopAt }
     })
@@ -792,7 +795,7 @@ describe('procedural gait', () => {
     const halt = frames.findIndex((frame, tick) => tick > 120 && frame.mode === 'idle')
     expect(halt).toBeGreaterThan(4 * 120)
     const swing = (frame: LocomotionFrame | undefined) => (frame?.armSwing.left.flexion ?? 0) - 2 * rad
-    expect(swing(frames[halt - 1])).toBeGreaterThan(0.8 * 16 * rad)
+    expect(swing(frames[halt - 1])).toBeGreaterThan(0.8 * leftForward)
     expect(swing(frames[halt])).toBeGreaterThan(0.5 * swing(frames[halt - 1]))
     expect(Math.abs(swing(frames.at(-1)))).toBeLessThan(1e-3 * rad)
   })
@@ -1016,8 +1019,9 @@ describe('procedural gait', () => {
       const other = strike.frame.armSwing[strike.foot === 'left' ? 'right' : 'left'].flexion - 2 * rad
       // Walking adults' upper arm is at the back of its swing within a twentieth of a stride of its own side's strike:
       // at the strike itself each arm is past 0.6 of its swing.
-      expect(own).toBeLessThan(-0.6 * 12 * (strike.foot === 'right' ? 1 - 0.219 : 1) * rad)
-      expect(other).toBeGreaterThan(0.6 * 16 * (strike.foot === 'left' ? 1 - 0.219 : 1) * rad)
+      const half = (side: 'left' | 'right') => WALK_ARM_FIT.swing / 2 * (side === 'right' ? 1 - 0.219 : 1) / (1 - 0.219 / 2) * rad
+      expect(own).toBeLessThan(-0.6 * half(strike.foot))
+      expect(other).toBeGreaterThan(0.6 * half(strike.foot === 'left' ? 'right' : 'left'))
     }
   })
 
@@ -1463,7 +1467,7 @@ describe('walk style', () => {
     // Inward (positive) at the front of the swing, outward behind it.
     for (const frame of neutral) {
       const swing = frame.armSwing.left.flexion - 2 * rad
-      if (Math.abs(swing) > 10 * rad)
+      if (Math.abs(swing) > 4 * rad)
         expect(Math.sign(roll(frame))).toBe(Math.sign(swing))
     }
     // Pronation turns the hand alone and takes the larger share; the twist swings the bent forearm across the body.

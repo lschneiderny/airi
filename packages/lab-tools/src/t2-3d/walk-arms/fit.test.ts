@@ -8,6 +8,7 @@ import process from 'node:process'
 import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { WALK_ARM_FIT } from '@proj-airi/motion-driver-humanoid/locomotion'
 import { analyticTrace, angleX, angleY } from '@proj-airi/qa-tools/t2-3d/metrics/test-trace'
 import { describe, expect, it } from 'vitest'
 
@@ -18,6 +19,13 @@ import { ARM_SIDES, ARM_SWING_KEYS, armStatistic, bothArms, fitWalkArms, readWal
 const manifestPath = fileURLToPath(new URL('../../../fixtures/motion3d/realism-clips.json', import.meta.url))
 const mocapDir = process.env.AIRI_QA_MOCAP_DIR
 const DEG = 180 / Math.PI
+
+describe('the gait\'s arm swing', () => {
+  it('holds the values of the committed fit', () => {
+    const { fit } = readWalkArmsFit()
+    expect(WALK_ARM_FIT).toEqual({ swing: fit.swing.value, elbow: fit.elbow.value, clavicle: fit.clavicle.value, elbowLag: fit.elbowLag.value })
+  })
+})
 
 describe('the committed walk arms fit', () => {
   it('is the fit of the listed styles, one style for each walk clip of the realism manifest', async () => {
