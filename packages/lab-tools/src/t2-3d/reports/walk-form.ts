@@ -365,7 +365,7 @@ export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
       ? notExercised('travel-at-step-rate', travelRule, `no steady stretch of ${WALK_HEAD_MIN_STRIDES} strides, or no spine, neck or head joint in the trace`)
       : judged('travel-at-step-rate', travelRule, `${WALK_TRAVEL_JUDGED.map(part => `${WALK_TRAVEL_LABELS[part]} ${travelParts[part].legLengths.toFixed(4)} L (${travelSide(travelParts[part].legLengths, part)})`).join('; ')}; hips ${travelParts.hips.legLengths.toFixed(4)} L; ${stepTravel.strides} strides at ${fixed(stepTravel.stepRate, 2)} steps/s`, WALK_TRAVEL_JUDGED.every(part => travelSide(travelParts[part].legLengths, part) === 'inside')),
     armSides === null
-      ? notExercised('arm-swing', swingRule, `no steady stretch of ${WALK_HEAD_MIN_STRIDES} strides, or no shoulder, arm or trunk bone in the trace`)
+      ? notExercised('arm-swing', swingRule, input.trace.hz === HZ ? `no steady stretch of ${WALK_HEAD_MIN_STRIDES} strides, or no shoulder, arm or trunk bone in the trace` : `the trace is recorded at ${input.trace.hz} Hz and the arms are read at ${HZ}`)
       : judged('arm-swing', swingRule, `${WALK_ARM_JUDGED.map(series => `${WALK_ARM_MEASURES[series].label} ${armValue(series, bothArms(armSides, series, 'range'))} (${armSide(series, bothArms(armSides, series, 'range'))})`).join('; ')}; ${arms.strides} strides at ${fixed(arms.stepRate, 2)} steps/s`, WALK_ARM_JUDGED.every(series => armSide(series, bothArms(armSides, series, 'range')) === 'inside')),
   ]
   return caseReport('walk-form', WALK_FORM_VERSION, [run.dir], WALK_FORM_CONSTANTS, requirements, {

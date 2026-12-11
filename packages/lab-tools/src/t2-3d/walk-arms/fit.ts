@@ -93,7 +93,7 @@ export interface WalkArmsReading {
   readonly strides: number
   /** Steps per second over every stretch together; null without a stretch. */
   readonly stepRate: number | null
-  /** Null when the trace holds no stretch of enough strides, or lacks an arm joint or a trunk bone. */
+  /** Null when the trace holds no stretch of enough strides, lacks an arm joint or a trunk bone, or is not at 60 Hz. */
   readonly sides: Readonly<Record<ArmSide, WalkArmSide>> | null
 }
 
@@ -155,8 +155,11 @@ interface SeriesSums {
 
 const emptySums = (): SeriesSums => ({ weight: 0, mean: 0, front: 0, back: 0, stride: 0, step: 0, cos: 0, sin: 0, squaredChange: 0, gain: 0, gains: 0, pairs: 0, squaredSpeed: 0 })
 
-/** Adds one stretch of one series to its sums. `strideOf[k]` is the stride sample k lies in. */
-function addStretch(sums: SeriesSums, x: readonly number[], phase: readonly number[], strideOf: readonly number[], strides: number): void {
+/**
+ * Adds one stretch of one series to its sums. `marks` are the samples at which the arm's own side strikes its heel:
+ * each pair of consecutive ones bounds a stride whose size `change` compares with the next.
+ */
+function addStretch(sums: SeriesSums, x: readonly number[], phase: readonly number[], strides: number, marks: readonly number[]): void {
   const cycle = meanStride(x, phase)
   let front = Number.NEGATIVE_INFINITY
   let back = Number.POSITIVE_INFINITY
@@ -182,10 +185,9 @@ function addStretch(sums: SeriesSums, x: readonly number[], phase: readonly numb
     return
   // Each stride's gain: the least-squares scale of the mean stride onto that stride's samples, both about their means.
   let previous: number | null = null
-  for (let stride = 0, from = 0; stride < strides; stride++) {
-    let to = from
-    while (to < strideOf.length && strideOf[to] === stride)
-      to++
+  for (let stride = 0; stride + 1 < marks.length; stride++) {
+    const from = marks[stride]
+    const to = marks[stride + 1]
     let xMean = 0
     let cMean = 0
     const shape: number[] = []
@@ -210,7 +212,6 @@ function addStretch(sums: SeriesSums, x: readonly number[], phase: readonly numb
       }
     }
     previous = gain
-    from = to
   }
 }
 
@@ -234,7 +235,8 @@ const SOLVED: Readonly<Record<'flex' | 'elbow' | 'abduct', 'Flex' | 'Elbow' | 'A
  * series is read over each stretch with the stride phase counted from a heel strike of the arm's own side, as the lab
  * reads one, so the two arms read alike. Over several stretches, weighted by strides, a statistic is the mean of the
  * stretches' statistics, the elbow's lag is taken between the stretches' mean sinusoids, and `change` is over every
- * pair of consecutive strides.
+ * pair of consecutive strides between heel strikes of the arm's own side. A trace that is not recorded at 60 Hz is not read: the solver
+ * takes recorded frames one by one.
  */
 export function walkArms(input: DecodedMotionTrace, p: PreparedTrace, positions: Readonly<Partial<Record<MotionTraceBone, readonly Vec3[]>>>, gait: GaitSteps, turning: readonly boolean[]): WalkArmsReading {
   const stretches = steadyStretches(gait, turning)
@@ -245,7 +247,7 @@ export function walkArms(input: DecodedMotionTrace, p: PreparedTrace, positions:
   const chest = bone('upperChest') >= 0 ? bone('upperChest') : bone('chest')
   // The solver reads the trunk it measures the arms against.
   const solved = (['hips', 'spine', 'chest', 'neck', 'head', 'leftShoulder', 'rightShoulder'] as const).every(name => bone(name) >= 0)
-  if (!strides || !solved || joints.some(joint => !joint.shoulder || !joint.elbow || !joint.wrist))
+  if (!strides || !solved || input.trace.hz !== HZ || joints.some(joint => !joint.shoulder || !joint.elbow || !joint.wrist))
     return NOT_READ
   const legLength = rig.legLength
   const hips = p.rootPosition
@@ -294,12 +296,12 @@ export function walkArms(input: DecodedMotionTrace, p: PreparedTrace, positions:
         out.handInSpace.push(about[k] + along(sub(wrist, hips[frame])) / legLength)
       })
     })
-    const strideOf = stretch.phase.map(angle => Math.min(stretch.strides - 1, Math.floor(angle / (2 * Math.PI))))
     ARM_SIDES.forEach((side, s) => {
       // The other foot strikes half a stride from this one, near enough for a lag that only places the arm in its stride.
       const phase = side === stretch.foot ? stretch.phase : stretch.phase.map(angle => angle - Math.PI)
+      const marks = (gait.feet[side]?.heel ?? []).filter(frame => frame >= stretch.from && frame <= stretch.to).map(frame => frame - stretch.from)
       for (const name of WALK_ARM_SERIES)
-        addStretch(sums[s][name], series[s][name], phase, strideOf, stretch.strides)
+        addStretch(sums[s][name], series[s][name], phase, stretch.strides, marks)
     })
   }
   const sides = Object.fromEntries(ARM_SIDES.map((side, s) => {
