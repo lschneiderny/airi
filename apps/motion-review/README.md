@@ -45,15 +45,41 @@ Slow motion shows each recorded frame for longer. It does not blend frames.
 
 ### How a side plays
 
-`MotionPlayer` in `src/player/motion-player.ts` has two calls. `load` takes a model and a recording. `pose(t)` sets the model to motion time `t` and steps its physics. The player derives everything else from the times it is given:
+`MotionPlayer` in `src/player/motion-player.ts` has two calls. `load` takes a model and a recording. `pose(t, hidden)` sets the model to motion time `t`, holds the hidden body parts still and steps its physics. The player derives everything else from what it is given:
 
 - A time a little after the last one plays on, with physics stepped by the difference.
 - The same time again changes nothing, so a pause freezes hair and cloth.
 - Any other time is a jump: a step back, a step forward of more than 0.05 s, which is the longest step the page's clock takes while it plays, a loop wrap, or the first pose. The player puts hair and cloth at rest, resets physics and replays the two seconds before the new time, unseen. Where the recording holds less, it holds the first frame for the missing part.
+- Other hidden parts than the last pose had are a jump too, at any time.
 
 Physics of a heavy model takes most of a frame, so each side runs its player in a Web Worker on a copy of the model without textures (`RemoteMotionPlayer`). The page puts the poses on the drawn models once every side has answered, so the sides are never drawn at two times. A jump costs the time that two seconds of physics take; the page shows "Settling hair and cloth…" until both sides are ready.
 
 A recording's warm-up frames are not played. They feed the replay before the first scored frame. A reference with a longer or shorter warm-up starts its scored part together with the recording's.
+
+### Hiding a body part
+
+"Hide the motion of" holds a body part still on every side, so a fault in one part no longer covers the rest. Several parts can be hidden at once. A hidden part's button shows it again, and "Show all" shows every part. The model keeps its whole mesh: each bone of a hidden part keeps one local rotation and position, and the part still moves with what it hangs from. A head held still rides on a trunk that walks.
+
+The pose a hidden part holds is its mean pose in the generated recording, over the scored frames, and every side holds that same pose. A bone's mean position is the mean of its positions. Its mean rotation is the rotation nearest to the rotations of all frames: the unit quaternion with the largest sum of squared dot products with theirs, which is the main eigenvector of the sum of their outer products (Markley and others, "Averaging Quaternions", 2007). A quaternion and its negative count as the one rotation they are. `meanPose` in `src/player/mean-pose.ts` computes it, and `load` takes it as a third argument.
+
+`bodyPartBones` in `src/player/body-part-bones.ts` decides which bones a part owns on any MMD rig:
+
+| Part | Starts at |
+| --- | --- |
+| Head | 首, 頭 |
+| Neck and shoulders | 首, 左肩P, 左肩, 右肩P, 右肩 |
+| Trunk | 上半身 |
+| Hips | 下半身, and the position of センター and グルーブ |
+| Left arm, right arm | 左腕, 右腕 |
+| Left hand, right hand | 左手首, 右手首 |
+| Left leg, right leg | 左足, 右足 |
+| Feet | 左足首, 右足首 |
+
+A part owns the bones it starts at and every bone that hangs from one of them, down to the next part's start. So the twist bones hold with the arm, the fingers with the hand, and the eyes with the head. A bone that follows another through a grant belongs with the bone it follows, wherever it hangs: the D copies of the leg bones, and a model's own helpers, such as a shoulder corrective that follows the upper arm. The neck holds with the head and with the shoulders. センター and グルーブ carry the whole body, and their rotation is the way the body faces, so the hips hold their position only.
+
+Hair and cloth stay with physics. A bone physics moves is never held, and it swings from the held bones as it would in the app. A change of hidden parts resets physics and replays two seconds, as a jump does, so the picture waits about as long.
+
+A held part ignores what the recording did to keep the body together. With the hips or a leg hidden, the feet no longer stay on the floor.
 
 ### Server routes
 
@@ -76,7 +102,7 @@ pnpm -F @proj-airi/motion-review serve   # the server alone, without a build
 pnpm -F @proj-airi/motion-review dev     # the page with hot reload; it sends /api and /models to the server
 ```
 
-The tests cover the server's routes over `MemoryReviewStore`, the clock, the loop, and the physics reset rule. They draw nothing.
+The tests cover the server's routes over `MemoryReviewStore`, the clock, the loop, the physics reset rule, the bones of each body part, the mean pose, and the held pose of a hidden part. They draw nothing.
 
 ## When to use
 

@@ -2,6 +2,7 @@
 import type { StoredScene } from '@proj-airi/lab-tools/t2-3d/review/store'
 import type { SkinnedMesh } from 'three'
 
+import type { BodyPart } from '../body-parts'
 import type { StageModel } from './stage'
 
 import { errorMessageFrom } from '@moeru/std'
@@ -9,6 +10,8 @@ import { Alert, Button, GhostButton, Range, SelectTab, Skeleton } from '@proj-ai
 import { useEventListener } from '@vueuse/core'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, useTemplateRef } from 'vue'
 
+import { BODY_PART_NAMES, BODY_PARTS } from '../body-parts'
+import { meanPose } from '../player/mean-pose'
 import { LONGEST_STEP_SECONDS } from '../player/motion-player'
 import { RemoteMotionPlayer } from '../player/remote-motion-player'
 import { applySkeletonPose } from '../player/skeleton-pose'
@@ -37,6 +40,8 @@ const failure = ref<string>()
 const transport = shallowRef<TransportClock>()
 /** True while the sides replay physics after a jump and the picture waits for them. */
 const settling = ref(false)
+/** The body parts whose motion is hidden on every side. A change replaces the list, and the pose loop reads it each turn. */
+const hidden = ref<readonly BodyPart[]>([])
 
 let stage: ReviewStage | undefined
 let players: { player: RemoteMotionPlayer, mesh: SkinnedMesh, offsetSeconds: number }[] = []
@@ -51,6 +56,10 @@ let loadId = 0
 
 const speedOptions = SPEEDS.map((speed, index) => ({ label: `${speed}×`, value: index }))
 const seconds = (time: number) => `${time.toFixed(2)} s`
+
+function toggleHidden(part: BodyPart) {
+  hidden.value = hidden.value.includes(part) ? hidden.value.filter(other => other !== part) : [...hidden.value, part]
+}
 
 function closePlayers() {
   for (const { player } of players)
@@ -75,9 +84,11 @@ async function load() {
     for (let index = 0; index < recordings.length; index++)
       models.push(await loadStageModel(modelUrl))
     loadingStep.value = 'Starting hair and cloth physics'
+    // A hidden part holds the generated recording's mean pose on every side, so the sides differ only in what moves.
+    const held = meanPose(recordings[0])
     await Promise.all(recordings.map((recording, index) => {
       loading.push(new RemoteMotionPlayer())
-      return loading[index].load(modelUrl, recording)
+      return loading[index].load(modelUrl, recording, held)
     }))
     if (id !== loadId || !canvas.value || !frames.value)
       throw new Error('The scene was closed while it loaded')
@@ -127,7 +138,9 @@ async function play(id: number, clock: TransportClock) {
       unspentSeconds = 0
       const drawnBefore = drawn
       const slow = setTimeout(() => settling.value = true, SETTLING_AFTER_MS)
-      const poses = await Promise.all(players.map(({ player, offsetSeconds }) => player.pose(clock.timeSeconds + offsetSeconds)))
+      // Every side takes the same hidden parts, read once: a change during this turn waits for the next one.
+      const parts = hidden.value
+      const poses = await Promise.all(players.map(({ player, offsetSeconds }) => player.pose(clock.timeSeconds + offsetSeconds, parts)))
         .finally(() => {
           clearTimeout(slow)
           settling.value = false
@@ -298,7 +311,27 @@ onBeforeUnmount(() => {
       </GhostButton>
     </div>
 
+    <div :class="['flex flex-wrap items-center gap-1 text-xs text-neutral-500 dark:text-neutral-400']">
+      <span :class="['mr-1']">Hide the motion of</span>
+      <GhostButton
+        v-for="part in BODY_PARTS"
+        :key="part"
+        size="sm"
+        :icon="hidden.includes(part) ? 'i-solar:eye-closed-linear' : 'i-solar:eye-linear'"
+        :active="hidden.includes(part)"
+        :aria-pressed="hidden.includes(part)"
+        :disabled="!transport"
+        @click="toggleHidden(part)"
+      >
+        {{ BODY_PART_NAMES[part] }}
+      </GhostButton>
+      <GhostButton size="sm" :class="['ml-auto']" :disabled="!hidden.length" @click="hidden = []">
+        Show all
+      </GhostButton>
+    </div>
+
     <p :class="['text-xs text-neutral-500 dark:text-neutral-400']">
+      A part with its motion hidden holds its average pose from the generated side, on every side.
       Drag a side to turn the view and scroll to zoom; every side turns together. Keys:
       <kbd :class="['font-mono']">Space</kbd> play,
       <kbd :class="['font-mono']">, .</kbd> step a frame,
