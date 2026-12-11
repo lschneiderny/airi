@@ -2,7 +2,7 @@ import type { Mark } from '@proj-airi/lab-tools/t2-3d/review/store'
 
 import { describe, expect, it } from 'vitest'
 
-import { nextOrder, reviewSessions } from './marking'
+import { allRows, nextOrder, reviewSessions } from './marking'
 
 const MONDAY = '2026-12-07T18:00:00.000Z'
 const FRIDAY = '2026-12-11T18:00:00.000Z'
@@ -39,5 +39,13 @@ describe('nextOrder', () => {
     const [session] = reviewSessions([mark(FRIDAY, 1)], [mark(FRIDAY, 2)])
 
     expect(nextOrder(session)).toBe(3)
+  })
+})
+
+describe('allRows', () => {
+  it('lists the marks of every session in the order they were made, and numbers the listed ones through', () => {
+    const rows = allRows(reviewSessions([mark(FRIDAY, 1), mark(MONDAY, 1), mark(MONDAY, 3)], [mark(MONDAY, 2)]))
+
+    expect(rows.map(row => [row.mark.session, row.mark.order, row.place])).toEqual([[MONDAY, 1, 1], [MONDAY, 2, undefined], [MONDAY, 3, 2], [FRIDAY, 1, 3]])
   })
 })

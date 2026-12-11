@@ -1,38 +1,54 @@
 <script setup lang="ts">
 import type { StoredScene } from '@proj-airi/lab-tools/t2-3d/review/store'
+import type { Ref } from 'vue'
 
-import type { NewReviewEntry } from './api'
+import type { FixReviewView } from '../fix-review-view'
 
 import { errorMessageFrom } from '@moeru/std'
-import { standingRating } from '@proj-airi/lab-tools/t2-3d/review/store'
+import { SIDES, standingRating } from '@proj-airi/lab-tools/t2-3d/review/store'
 import { Alert, Button, Select, Skeleton, useTheme } from '@proj-airi/ui'
+import { compareDesc } from 'date-fns'
 import { computed, onMounted, ref, useTemplateRef, watch } from 'vue'
 
+import FixReviewPanel from './fix-review-panel.vue'
 import ReviewPanel from './review-panel.vue'
 import SceneView from './scene-view.vue'
 
 import { meanPose } from '../player/mean-pose'
-import { appendEntry, fetchRecording, fetchScenes, fetchState } from './api'
+import { appendEntry, appendFixReviewEntry, fetchFixReviewRecording, fetchFixReviews, fetchHeldPose, fetchRecording, fetchScenes, fetchState } from './api'
+import { fixReviewSides } from './fix-review'
 import { sceneSides } from './sides'
 
 // The page follows the system's light or dark scheme.
 useTheme()
 
 const scenes = ref<StoredScene[]>()
+const fixReviews = ref<FixReviewView[]>()
 const judge = ref<string>()
 const failure = ref<string>()
 const loading = ref(false)
-/** The scene shown. The address keeps it, so a reload or a bookmark opens the same scene. */
-const sceneId = ref(decodeURIComponent(window.location.hash.slice(1)))
+/** The scene or the fix review shown. The address keeps it, so a reload or a bookmark opens the same one. */
+const itemId = ref(decodeURIComponent(window.location.hash.slice(1)))
 
 const shortCommit = (commit: string | null) => commit?.slice(0, 9) ?? 'no commit'
 
-const options = computed(() => (scenes.value ?? []).toReversed().map(({ scene }) => ({
-  value: scene.id,
-  label: `${scene.scenario} · seed ${scene.recording.seed ?? 'none'} · ${shortCommit(scene.recording.commit)}`,
-  description: scene.reference ? `Beside the reference of ${shortCommit(scene.reference.commit)}` : 'No reference',
-})))
-const shown = computed(() => scenes.value?.find(({ scene }) => scene.id === sceneId.value))
+/** Every scene and fix review, the newest first. A fix review's line names no commit: that would name its sides. */
+const options = computed(() => [
+  ...(scenes.value ?? []).map(({ scene }) => ({
+    createdAt: scene.createdAt,
+    value: scene.id,
+    label: `${scene.scenario} · seed ${scene.recording.seed ?? 'none'} · ${shortCommit(scene.recording.commit)}`,
+    description: scene.reference ? `Beside the reference of ${shortCommit(scene.reference.commit)}` : 'No reference',
+  })),
+  ...(fixReviews.value ?? []).map(fixReview => ({
+    createdAt: fixReview.createdAt,
+    value: fixReview.id,
+    label: `Fix review · ${fixReview.scenario} · issue ${fixReview.fault.issue.number}`,
+    description: `${fixReview.fault.issue.title} · ${fixReview.answer ? 'answered' : 'not answered yet'}`,
+  })),
+].sort((a, b) => compareDesc(a.createdAt, b.createdAt)))
+const shown = computed(() => scenes.value?.find(({ scene }) => scene.id === itemId.value))
+const shownFixReview = computed(() => fixReviews.value?.find(fixReview => fixReview.id === itemId.value))
 const view = useTemplateRef('view')
 
 /** What the player view shows of the scene: its sides, and how to read them. */
@@ -51,50 +67,71 @@ const sceneSource = computed(() => {
   }
 })
 
+/** The id of the fix review shown. It stays the same value while the fix review's listing changes with each save. */
+const shownFixReviewId = computed(() => shownFixReview.value?.id)
+/**
+ * How the player view reads the fix review shown: the recording of each side, and the pose a hidden part holds, which
+ * is its mean pose in the recording before the fix. The server gives both without saying which side is which.
+ */
+const fixReviewRead = computed(() => {
+  const id = shownFixReviewId.value
+  if (id === undefined)
+    return undefined
+  return async () => {
+    const [recordings, held] = await Promise.all([Promise.all(SIDES.map(side => fetchFixReviewRecording(id, side))), fetchHeldPose(id)])
+    return { recordings, held }
+  }
+})
+
 let lastSave: Promise<unknown> = Promise.resolve()
 
 /**
- * Appends what the owner said about a scene and takes the scene as the store then lists it. Saves run one after the
- * other, and `make` builds its entry from the scene as the list holds it when its turn comes. The queue is here and not
- * in the scene's panel: the panel is gone once the owner opens another scene, and the entries that still wait would be
- * built from what it last saw, so a second mark would take the order of the first. Resolves to false when `make` built
- * no entry.
+ * Makes the save of one kind of item: it appends what the owner said about an item and takes the item as the store
+ * then lists it. Saves of every kind run one after the other, and `make` builds its entry from the item as the list
+ * holds it when its turn comes. The queue is here and not in the item's panel: the panel is gone once the owner opens
+ * another item, and the entries that still wait would be built from what it last saw, so a second mark would take the
+ * order of the first. A save resolves to false when `make` built no entry.
  */
-function save(id: string, make: (stored: StoredScene) => NewReviewEntry | undefined): Promise<boolean> {
-  const turn = lastSave.then(async () => {
-    const known = scenes.value?.find(({ scene }) => scene.id === id)
-    const entry = known && make(known)
-    if (!entry)
-      return false
-    const stored = await appendEntry(id, entry)
-    scenes.value = scenes.value?.map(other => other.scene.id === id ? stored : other)
-    return true
-  })
-  // A save that fails does not stop the ones after it.
-  lastSave = turn.catch(() => {})
-  return turn
+function saveTo<Item, Entry>(items: Ref<Item[] | undefined>, idOf: (item: Item) => string, append: (id: string, entry: Entry) => Promise<Item>) {
+  return (id: string, make: (item: Item) => Entry | undefined): Promise<boolean> => {
+    const turn = lastSave.then(async () => {
+      const known = items.value?.find(item => idOf(item) === id)
+      const entry = known && make(known)
+      if (!entry)
+        return false
+      const stored = await append(id, entry)
+      items.value = items.value?.map(other => idOf(other) === id ? stored : other)
+      return true
+    })
+    // A save that fails does not stop the ones after it.
+    lastSave = turn.catch(() => {})
+    return turn
+  }
 }
+const save = saveTo(scenes, stored => stored.scene.id, appendEntry)
+const saveFixReview = saveTo(fixReviews, fixReview => fixReview.id, appendFixReviewEntry)
 
 async function load() {
   loading.value = true
   failure.value = undefined
   try {
-    const [state, list] = await Promise.all([fetchState(), fetchScenes()])
+    const [state, list, fixes] = await Promise.all([fetchState(), fetchScenes(), fetchFixReviews()])
     judge.value = state.judge
     scenes.value = list
-    // Without a scene named by the address, the newest one opens.
-    if (!list.some(({ scene }) => scene.id === sceneId.value))
-      sceneId.value = list.at(-1)?.scene.id ?? ''
+    fixReviews.value = fixes
+    // Without an item named by the address, the newest one opens.
+    if (!options.value.some(option => option.value === itemId.value))
+      itemId.value = options.value.at(0)?.value ?? ''
   }
   catch (error) {
-    failure.value = errorMessageFrom(error) ?? 'The scenes could not be read'
+    failure.value = errorMessageFrom(error) ?? 'The review store could not be read'
   }
   finally {
     loading.value = false
   }
 }
 
-watch(sceneId, id => window.history.replaceState(null, '', id ? `#${encodeURIComponent(id)}` : window.location.pathname))
+watch(itemId, id => window.history.replaceState(null, '', id ? `#${encodeURIComponent(id)}` : window.location.pathname))
 onMounted(load)
 </script>
 
@@ -111,9 +148,9 @@ onMounted(load)
       </h1>
       <div v-if="options.length" :class="['w-80 max-w-full']">
         <Select
-          v-model="sceneId"
+          v-model="itemId"
           :options="options"
-          placeholder="Choose a scene"
+          placeholder="Choose a scene or a fix review"
           :content-min-width="320"
         />
       </div>
@@ -122,7 +159,7 @@ onMounted(load)
       </span>
     </header>
 
-    <Alert v-if="failure" tone="danger" title="The scenes could not be read">
+    <Alert v-if="failure" tone="danger" title="The review store could not be read">
       {{ failure }}
       <template #actions>
         <Button size="sm" color="red" variant="primary" :loading="loading" @click="load">
@@ -154,6 +191,28 @@ onMounted(load)
       />
     </div>
 
+    <div
+      v-else-if="shownFixReview && fixReviewRead"
+      :key="shownFixReview.id"
+      :class="['min-h-0 flex flex-1 flex-col gap-3 overflow-y-auto', 'lg:flex-row lg:overflow-visible']"
+    >
+      <SceneView
+        ref="view"
+        :sides="fixReviewSides(shownFixReview)"
+        :model-hash="shownFixReview.rig.assetSha256"
+        :read="fixReviewRead"
+        held-from="the recording before the fix"
+        :class="['min-h-120 min-w-0 flex-1', 'lg:min-h-0']"
+      />
+      <FixReviewPanel
+        :view="shownFixReview"
+        :clock="view?.transport"
+        :shown-seconds="view?.shownSeconds"
+        :save="saveFixReview"
+        :class="['shrink-0', 'lg:w-80']"
+      />
+    </div>
+
     <!-- The first load keeps the place of a scene: two sides and the transport row. -->
     <div v-else-if="loading" :class="['min-h-0 flex flex-1 flex-col gap-3']" aria-busy="true">
       <div :class="['grid grid-cols-2 min-h-0 flex-1 gap-3']">
@@ -164,13 +223,13 @@ onMounted(load)
     </div>
 
     <div
-      v-else-if="scenes && !scenes.length"
+      v-else-if="scenes && fixReviews && !options.length"
       :class="[
         'rounded-xl p-6',
         'bg-neutral-50 text-sm text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300',
       ]"
     >
-      The review store holds no scene yet. Make one from a run with
+      The review store holds no scene and no fix review yet. Make a scene from a run with
       <code :class="['font-mono text-xs']">pnpm lab:motion3d review scene &lt;run directory&gt;</code>,
       then reload this page.
     </div>

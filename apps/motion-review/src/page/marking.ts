@@ -46,3 +46,12 @@ export function reviewSessions(marks: readonly Mark[], takenBack: readonly Mark[
 export function nextOrder(session: ReviewSession | undefined): number {
   return Math.max(0, ...(session?.rows ?? []).map(row => row.mark.order)) + 1
 }
+
+/**
+ * Every mark of an item in one list, in the order the owner made them, whatever session each was made in. A fix
+ * review lists its marks so: all of them count for its answer, and no session replaces another.
+ */
+export function allRows(sessions: readonly ReviewSession[]): ReviewRow[] {
+  let place = 0
+  return sessions.toReversed().flatMap(known => known.rows).map(row => ({ mark: row.mark, place: row.place === undefined ? undefined : ++place }))
+}
