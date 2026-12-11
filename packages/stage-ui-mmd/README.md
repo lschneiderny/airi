@@ -109,6 +109,28 @@ initialized only after a live MMD model is mounted. That package bundles
 plain JavaScript (wasm2js); it loads no WebAssembly module. One fixed physics
 step costs about 10 ms of main-thread time for a full model.
 
+### Secondary solver service
+
+`./composables/mmd/secondary` runs a model's hair and cloth on the
+[secondary solver](../../docs/ai/adr/2026-12-11-secondary-solver.md) in the
+physics slot Ammo fills. Until the cutover only `qa:motion3d run --solver
+secondary` installs it; the app keeps Bullet and has no switch.
+
+- `readMMDSecondaryRig(pmx)` reads the author's physics rig once, after the arm
+  collision setup, into the solver's tables. It follows the reading rules of
+  the [spec](https://github.com/lschneiderny/airi/issues/209) and returns a
+  `report`: the simulated bones, the ignored joints by kind, the dropped bodies
+  (simulated, without a valid bone), and the bones held at their drawn
+  rotation (under a bone physics moves but the reader does not simulate, or
+  with no direction to swing).
+- `createMMDSecondaryPhysics(mmd)` is the service; install it with
+  `mmd.setPhysics(() => service)` after the arm collision setup. Each update reads the skeleton into the
+  frame inputs, steps the solver and writes the simulated bones' rotations
+  back, parents first; it writes no position. `reset()` writes every simulated
+  bone's drawn rotation on the current skeleton itself. `stats()` counts its
+  updates and substeps and gives the last bone stretch. The hang setting is a
+  factory option, default 8 degrees.
+
 ## Headless work budget
 
 `src/composables/mmd/work-budget.test.ts` measures **counts, not time**. It runs
