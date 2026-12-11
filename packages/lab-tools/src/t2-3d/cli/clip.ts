@@ -30,7 +30,7 @@ import { FramePoseRefusal, neededBones, poseFrame, skin, unposedBones } from '..
 import { dot, framingFor, rasterize, VIEW_CAMERAS } from '../frames/render'
 import { DEFAULT_AFTER_SECONDS, DEFAULT_BEFORE_SECONDS, rerunRun } from './frames'
 
-const usage = 'Usage: lab:motion3d clip <run directory> --model <pmx> [--window <from>:<to> | --around <marker label prefix or event kind> [--before <s>] [--after <s>] [--match <n>]] [--compare <run directory>] [--views front,side] [--focus <traced bone> [--span <model units>]] [--hz <n>] [--pose rerun|trace] --out <file.mp4|.webm|.webp|.gif>'
+const usage = 'Usage: lab:motion3d clip <run directory> --model <pmx> [--window <from>:<to> | --around <marker label prefix or event kind> [--before <s>] [--after <s>] [--match <n>]] [--compare <run directory> [--labels <left>,<right>]] [--views front,side] [--focus <traced bone> [--span <model units>]] [--hz <n>] [--pose rerun|trace] --out <file.mp4|.webm|.webp|.gif>'
 const PANEL = { width: 270, height: 400 }
 const CHANNELS: readonly string[] = MOTION_TRACE_CHANNELS
 
@@ -41,6 +41,8 @@ class ClipRefusal extends Error {
 export interface ClipArguments {
   readonly run: string
   readonly compare: string | null
+  /** What `--labels` names the two sides of a `--compare` clip; null without it. */
+  readonly labels: readonly [string, string] | null
   readonly model: string
   readonly out: string
   readonly selection: { kind: 'whole' } | { kind: 'window', from: number, to: number } | { kind: 'around', marker: string, before: number, after: number, match: number }
@@ -66,7 +68,7 @@ export function parseClipArguments(args: readonly string[], cwd: string): ClipAr
       throw new ClipRefusal(`unexpected argument ${args[i]}`)
     }
   }
-  const unknown = [...values.keys()].filter(key => !['model', 'window', 'around', 'before', 'after', 'match', 'compare', 'views', 'focus', 'span', 'hz', 'pose', 'out'].includes(key))
+  const unknown = [...values.keys()].filter(key => !['model', 'window', 'around', 'before', 'after', 'match', 'compare', 'labels', 'views', 'focus', 'span', 'hz', 'pose', 'out'].includes(key))
   if (!run || !values.get('model') || !values.get('out') || unknown.length)
     throw new ClipRefusal(unknown.length ? `unknown option --${unknown[0]}` : 'a run directory, --model and --out are required')
   const number = (key: string, fallback: number) => {
@@ -92,6 +94,15 @@ export function parseClipArguments(args: readonly string[], cwd: string): ClipAr
       throw new ClipRefusal('--match takes a positive integer')
     selection = { kind: 'around', marker: values.get('around') ?? '', before: number('before', DEFAULT_BEFORE_SECONDS), after: number('after', DEFAULT_AFTER_SECONDS), match }
   }
+  let labels: ClipArguments['labels'] = null
+  if (values.has('labels')) {
+    const [left, right, ...more] = (values.get('labels') ?? '').split(',').map(label => label.trim())
+    if (!values.has('compare'))
+      throw new ClipRefusal('--labels goes with --compare')
+    if (!left || !right || more.length)
+      throw new ClipRefusal('--labels takes <left>,<right>: one name for each side')
+    labels = [left, right]
+  }
   const hz = number('hz', 30)
   if (hz <= 0 || hz > 60)
     throw new ClipRefusal('--hz must be above 0 and at most 60')
@@ -108,7 +119,15 @@ export function parseClipArguments(args: readonly string[], cwd: string): ClipAr
   const closeUp = parseCloseUp(values.get('focus'), values.get('span'))
   if (typeof closeUp === 'string')
     throw new ClipRefusal(closeUp)
-  return { run, compare: values.has('compare') ? resolve(cwd, values.get('compare') ?? '') : null, model: resolve(cwd, values.get('model') ?? ''), out, selection, views, hz, pose, closeUp }
+  return { run, compare: values.has('compare') ? resolve(cwd, values.get('compare') ?? '') : null, labels, model: resolve(cwd, values.get('model') ?? ''), out, selection, views, hz, pose, closeUp }
+}
+
+/**
+ * The name burned into each side's header. Two sides without `--labels` get names that say nothing about them: a clip
+ * also sets a generated walk beside a reference, and "before" and "after" there read as a verdict on the wrong side.
+ */
+export function sideLabels(sides: number, labels: ClipArguments['labels']): readonly string[] {
+  return sides > 1 ? labels ?? ['RUN A', 'RUN B'] : ['RUN']
 }
 
 interface ClipRun {
@@ -204,7 +223,7 @@ export async function clipMotion3d(args: readonly string[], context: Motion3dCli
       const facing = closeUp ? runs.map(run => facingSeries(run.input)) : []
       const panel = closeUp ? { width: CLOSE_UP_SIZE, height: CLOSE_UP_SIZE } : PANEL
       const framing = framingFor(skin(rig, { rotations: rig.bones.map(bone => bone.bindRotation), positions: rig.bones.map(bone => bone.bindPosition) }), panel.width, panel.height)
-      const label = runs.length > 1 ? ['BEFORE', 'AFTER'] : ['RUN']
+      const label = sideLabels(runs.length, options.labels)
       const footer = [
         `${options.pose === 'trace' ? 'posed from the trace only (untraced twist, physics and accessory bones at bind)' : 'posed from the trace and a reproducing re-run'}; ${options.hz} fps = real time`,
         ...closeUp ? [`close-up on ${closeUp.bone}, ${closeUp.span} model units across; views turn with her facing (root yaw over ${FACING_WINDOW_SECONDS} s); side seen from ${closeUp.bone.startsWith('right') ? 'her right' : 'her left'}`] : [],
