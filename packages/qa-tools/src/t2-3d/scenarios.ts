@@ -89,6 +89,109 @@ export type Motion3dCue
     | { at: number, kind: 'hold' }
 
 /**
+ * Facts of a spoken voice as the app's lip-sync level hands it to the body. A voiced run is a stretch with the mouth
+ * open and a silence a stretch with it closed; a peak is a local maximum of the level inside a voiced run, `dipShare`
+ * the lowest level between two peaks as a share of the lower one, `dipWidth` the share of the time between two peaks
+ * the level is under halfway down that dip, and `dipWithGap` the rank correlation of a dip's share with the time
+ * between its peaks. Each row holds the 5th, 25th, 50th, 75th and 95th percentile and `dipWidth` the median.
+ * `lab:motion3d talk voice-fit` reads them from recorded voices and writes them to lab-tools'
+ * `fixtures/motion3d/talk-voice-v1.json`; a lab-tools test holds this copy equal to that file.
+ */
+export const TALK_VOICE = {
+  voicedSeconds: [0.217, 0.733, 1.25, 2.267, 5.25],
+  silentSeconds: [0.033, 0.15, 0.383, 0.883, 5.299],
+  peakGapSeconds: [0.117, 0.183, 0.25, 0.317, 0.5],
+  peakLevel: [0.392, 0.576, 0.653, 0.689, 0.7],
+  dipShare: [0.264, 0.562, 0.722, 0.833, 0.918],
+  dipWidth: 0.357,
+  dipWithGap: -0.548,
+} as const
+
+/**
+ * A spoken turn's length in seconds at the same five percentiles: the word counts of the 1,193 saved model replies
+ * under lab-tools' `model-eval/sets` (6, 13, 22, 41 and 128 words) at 2.5 words a second, a usual speaking rate that
+ * is not measured on the app's voice.
+ */
+export const TALK_TURN_SECONDS = [2.4, 5.2, 8.8, 16.4, 51.2] as const
+
+/**
+ * The power of a cosine dip that spends `TALK_VOICE.dipWidth` of the time between two peaks under halfway down: a
+ * cosine dip spends half of it there, and a measured dip is narrower.
+ */
+const TALK_DIP_SHAPE = Math.log(0.5) / Math.log((1 - Math.cos(Math.PI * (1 - TALK_VOICE.dipWidth))) / 2)
+
+/** The shares of a distribution `TALK_VOICE` holds a value for. */
+const TALK_SHARES = [0.05, 0.25, 0.5, 0.75, 0.95]
+
+/**
+ * A draw from a row of `TALK_VOICE`: the value at a seeded share between `from` and `to`, straight lines between the
+ * row's percentiles, so no draw leaves the middle nine tenths of what was measured.
+ */
+function drawTalk(row: readonly number[], random: RandomStream, from = 0.05, to = 0.95): number {
+  return talkValue(row, from + (to - from) * random())
+}
+
+/** The value of a row of `TALK_VOICE` at a share of its distribution. */
+function talkValue(row: readonly number[], share: number): number {
+  const upper = Math.max(1, TALK_SHARES.findIndex(at => at >= share))
+  const span = (share - TALK_SHARES[upper - 1]) / (TALK_SHARES[upper] - TALK_SHARES[upper - 1])
+  return row[upper - 1] + (row[upper] - row[upper - 1]) * span
+}
+
+/**
+ * A voice cue that sounds like a spoken turn of about `target` seconds: voiced runs with silences between them, and in
+ * each run peaks a drawn gap apart at drawn levels, the level falling between two peaks to a drawn share of the lower.
+ * The level eases between those points on half a cosine, and from and to a closed mouth at a run's ends. Silences are
+ * drawn up to their 75th percentile: the longer ones measured are a speaker's pauses for thought, which a synthesized
+ * reply does not make. It labels no peak, so it records no `emphasis` event.
+ */
+function talkVoiceCue(at: number, target: number, random: RandomStream): Extract<Motion3dCue, { kind: 'voice' }> {
+  /** The level's peaks in seconds from the cue, each with the level the dip after it falls to; a run's last has none. */
+  const runs: { start: number, end: number, peaks: { t: number, level: number, dip: number }[] }[] = []
+  let t = 0
+  for (;;) {
+    const end = t + Math.min(drawTalk(TALK_VOICE.voicedSeconds, random), target - t)
+    const peaks = [{ t: t + Math.min(end - t, drawTalk(TALK_VOICE.peakGapSeconds, random)) / 2, level: drawTalk(TALK_VOICE.peakLevel, random), dip: 0 }]
+    for (;;) {
+      const last = peaks[peaks.length - 1]
+      const share = 0.05 + 0.9 * random()
+      const gap = talkValue(TALK_VOICE.peakGapSeconds, share)
+      if (last.t + gap > end - TALK_VOICE.peakGapSeconds[0] / 2)
+        break
+      const level = drawTalk(TALK_VOICE.peakLevel, random)
+      // A long gap goes with a deep dip: the dip takes the gap's share from the other end this often, so the two have the measured rank correlation.
+      const dip = random() < -TALK_VOICE.dipWithGap ? talkValue(TALK_VOICE.dipShare, 1 - share) : drawTalk(TALK_VOICE.dipShare, random)
+      last.dip = Math.min(last.level, level) * dip
+      peaks.push({ t: last.t + gap, level, dip: 0 })
+    }
+    runs.push({ start: t, end, peaks })
+    const silence = drawTalk(TALK_VOICE.silentSeconds, random, 0.05, 0.75)
+    t = end
+    if (target - end - silence < TALK_VOICE.voicedSeconds[0])
+      break
+    t += silence
+  }
+  const ease = (phase: number) => (1 - Math.cos(Math.PI * Math.max(0, Math.min(1, phase)))) / 2
+  const envelope = Array.from({ length: Math.ceil(t * 60) }, (_, frame) => {
+    const now = frame / 60
+    const run = runs.find(run => now >= run.start && now < run.end)
+    if (!run)
+      return 0
+    const next = run.peaks.findIndex(peak => peak.t > now)
+    if (next === 0)
+      return run.peaks[0].level * ease((now - run.start) / (run.peaks[0].t - run.start))
+    const from = run.peaks[next < 0 ? run.peaks.length - 1 : next - 1]
+    if (next < 0)
+      return from.level * (1 - ease((now - from.t) / (run.end - from.t)))
+    const to = run.peaks[next]
+    const phase = (now - from.t) / (to.t - from.t)
+    // From one peak to the next on half a cosine, less a dip that is `TALK_DIP_SHAPE` narrower than a cosine's.
+    return from.level + (to.level - from.level) * ease(phase) - ((from.level + to.level) / 2 - from.dip) * ((1 - Math.cos(2 * Math.PI * phase)) / 2) ** TALK_DIP_SHAPE
+  })
+  return { at, kind: 'voice', seconds: t, envelope, emphasis: [] }
+}
+
+/**
  * Plan 2.2 peaks: the first 0.6 to 1.0 s into the utterance, then seeded gaps of 0.9 to 1.5 s, so no two are closer
  * than 0.9 s and no stroke period is imposed; strengths 0.35 to 0.95.
  */
@@ -413,6 +516,33 @@ export const motion3dScenarios: readonly Motion3dScenario[] = [
           cues.push({ at: at - 0.5, kind: 'chat', target: chat, unfold: true }, { at: at + 8, kind: 'chat', target: null, unfold: false })
         return at + 8 <= duration ? cues : []
       }).flat().sort(byTime)
+    },
+  },
+  {
+    /**
+     * Version 1, the scenario talk is measured on: spoken turns whose voice level is like the app's lip-sync level of
+     * a voice (`TALK_VOICE`), with 3 to 6 s of listening between turns. A turn that would pass the end of the run is
+     * cut to end half a second before it, and dropped under two seconds. It sets no energy or mood, so `--energy` and
+     * `--mood` hold for the whole run, and it shows no chat panel.
+     */
+    version: 1,
+    id: 'talk',
+    class: 'talk',
+    warmupSeconds: 10,
+    seconds: 60,
+    timeline(seed, seconds) {
+      const random = createRandomStream(seed)
+      const duration = Math.min(seconds, 120)
+      const cues: Motion3dCue[] = []
+      let at = 1 + random()
+      for (;;) {
+        const target = Math.min(drawTalk(TALK_TURN_SECONDS, random), duration - 0.5 - at)
+        if (target < 2)
+          return cues
+        const cue = talkVoiceCue(at, target, random)
+        cues.push(cue)
+        at += cue.seconds + 3 + 3 * random()
+      }
     },
   },
   {
