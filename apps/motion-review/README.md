@@ -29,7 +29,7 @@ AIRI_MOTION_REVIEW_MODELS=/home/user/models pnpm -F @proj-airi/motion-review sta
 
 A recording names its model by the hash of the model file. The server looks for a `.pmx` or `.pmd` file with that hash under the model folders and serves that file and the files beside it, so the model's textures must be in the model's folder or below it. No model is copied into the store.
 
-The site has no sign-in. Anyone who can reach the address can read the scenes and the model files, so listen only on a network you trust.
+The site has no sign-in. Anyone who can reach the address can read the scenes and the model files and can append marks and ratings, so listen only on a network you trust.
 
 ### Keys
 
@@ -83,15 +83,16 @@ A held part ignores what the recording did to keep the body together. With the h
 
 ### Server routes
 
-The page and the server talk over plain HTTP. Every route is a `GET`.
+The page and the server talk over plain HTTP.
 
 | Route | Answer |
 | --- | --- |
-| `/api/state` | The judge's label |
-| `/api/scenes` | Every scene with its marks and ratings, as `ReviewStore.scenes()` lists them |
-| `/api/scenes/<id>/files/<name>` | One of a scene's four recording files |
-| `/api/models/<hash>` | The name of the model file with that hash, or 404 |
-| `/models/<hash>/<path>` | A file in that model's folder |
+| `GET /api/state` | The judge's label |
+| `GET /api/scenes` | Every scene with its marks and ratings, as `ReviewStore.scenes()` lists them |
+| `POST /api/scenes/<id>/entries` | Appends the mark, the rating or the retraction in the JSON body, and answers with the scene as the store then lists it. The server sets the entry's `at`. It answers 400 for what the store refuses and 415 for a body that is not `application/json` |
+| `GET /api/scenes/<id>/files/<name>` | One of a scene's four recording files |
+| `GET /api/models/<hash>` | The name of the model file with that hash, or 404 |
+| `GET /models/<hash>/<path>` | A file in that model's folder |
 
 The server holds no list of scenes. Every request reads the store, so a scene made while the site runs appears on the next reload.
 

@@ -67,6 +67,9 @@ afterEach(async () => {
 })
 
 const get = (path: string) => fetch(new URL(path, url))
+function post(path: string, body: unknown, contentType = 'application/json') {
+  return fetch(new URL(path, url), { method: 'POST', headers: { 'Content-Type': contentType }, body: JSON.stringify(body) })
+}
 
 describe('motion review site', () => {
   it('names the judge', async () => {
@@ -141,10 +144,53 @@ describe('motion review site', () => {
     expect((await get('/assets/missing.js')).status).toBe(404)
   })
 
-  it('refuses a request that is not a GET', async () => {
-    const response = await fetch(new URL('/api/scenes', url), { method: 'POST', body: '{}' })
+  it('refuses a POST to a reading address and a GET of the address that appends', async () => {
+    expect((await fetch(new URL('/api/scenes', url), { method: 'POST', body: '{}' })).status).toBe(405)
+    expect((await get(`/api/scenes/${scene.id}/entries`)).status).toBe(405)
+  })
 
-    expect(response.status).toBe(405)
+  it('appends a mark, a revision of it, a rating and a retraction, dates each, and answers with the scene', async () => {
+    const entries = `/api/scenes/${scene.id}/entries`
+    const made = { kind: 'mark', session: SESSION, order: 1, time: 12.5, part: 'head', word: null, note: null }
+
+    const marked: StoredScene = await (await post(entries, made)).json()
+    // What the page sends as the time is not kept: the site's clock dates the entry.
+    const revised: StoredScene = await (await post(entries, { ...made, word: 'jerky', note: 'on every step', at: '1999-01-01T00:00:00.000Z' })).json()
+    const rated: StoredScene = await (await post(entries, { kind: 'rating', rating: 'close', commit: 'c0ffee00aa' })).json()
+    const retracted = await post(entries, { kind: 'retraction', session: SESSION, order: 1 })
+
+    expect(marked.marks).toEqual([{ ...made, at: expect.any(String) }])
+    expect(revised.marks).toEqual([{ ...made, word: 'jerky', note: 'on every step', at: expect.any(String) }])
+    expect(Date.parse(revised.marks[0].at)).toBeGreaterThanOrEqual(Date.parse(marked.marks[0].at))
+    expect(rated.ratings).toEqual([{ kind: 'rating', rating: 'close', commit: 'c0ffee00aa', at: expect.any(String) }])
+    expect(retracted.status).toBe(200)
+    const takenBack = { scene, marks: [], takenBack: revised.marks, ratings: rated.ratings } satisfies StoredScene
+    expect(await retracted.json()).toEqual(takenBack)
+    expect(await store.scenes()).toEqual([takenBack])
+  })
+
+  it('appends nothing that the store refuses or that is not an entry', async () => {
+    const entries = `/api/scenes/${scene.id}/entries`
+    const refused = [
+      await post(entries, { kind: 'rating', rating: 'close', commit: 'decade00bb' }),
+      await post(entries, { kind: 'retraction', session: SESSION, order: 1 }),
+      await post(entries, { kind: 'mark', session: SESSION, order: 1, time: 12.5, part: 'tail', word: null, note: null }),
+      await post(entries, ['not', 'an', 'object']),
+      await post('/api/scenes/nothing/entries', { kind: 'rating', rating: 'close', commit: 'c0ffee00aa' }),
+    ]
+
+    for (const response of refused) {
+      expect(response.status).toBe(400)
+      expect(await response.json()).toEqual({ error: expect.any(String) })
+    }
+    expect(await store.scenes()).toEqual([{ scene, marks: [], takenBack: [], ratings: [] }])
+  })
+
+  it('reads an entry only as JSON, so a form on another site cannot append', async () => {
+    const response = await post(`/api/scenes/${scene.id}/entries`, { kind: 'rating', rating: 'close', commit: 'c0ffee00aa' }, 'text/plain')
+
+    expect(response.status).toBe(415)
+    expect((await store.scenes())[0].ratings).toEqual([])
   })
 })
 
