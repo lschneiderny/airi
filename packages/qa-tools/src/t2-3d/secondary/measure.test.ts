@@ -1,0 +1,136 @@
+import type { SecondaryBody, SecondarySource } from './measure'
+
+import { describe, expect, it } from 'vitest'
+
+import { SecondaryMotionMeasure } from './measure'
+
+const ALL = 0xFFFF
+
+function at(x: number, y: number, z: number): number[] {
+  return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1]
+}
+
+function body(name: string, bone: number, mode: number, shape: number, size: [number, number, number], position: [number, number, number], mask = ALL): SecondaryBody {
+  return { name, bone, mode, shape, size, group: 0, mask, rest: at(...position) }
+}
+
+/** Each bone's skinning matrix: the bind pose, with the given bones moved by a translation. */
+function pose(bones: number, moved: Record<number, [number, number, number]> = {}) {
+  const skin = new Float64Array(bones * 16)
+  for (let i = 0; i < bones; i++)
+    skin.set(at(...moved[i] ?? [0, 0, 0]), i * 16)
+  return { skin }
+}
+
+/**
+ * A made-up rig: a skirt bone hangs from the hips, whose sphere holds the skirt's body at rest; a leg capsule on its own
+ * bone beside it; and a hair bone under the head whose body touches nothing.
+ */
+const BONES = [
+  { name: 'root', parent: -1 },
+  { name: 'hips', parent: 0 },
+  { name: 'leg', parent: 1 },
+  { name: 'skirt', parent: 1 },
+  { name: 'head', parent: 0 },
+  { name: 'hair', parent: 4 },
+]
+const piercingRig: SecondarySource = {
+  bones: BONES,
+  bodies: [
+    body('hips', 1, 0, 0, [2, 0, 0], [0, 10, 0]),
+    body('leg', 2, 0, 2, [0.5, 4, 0], [1, 7, 0]),
+    body('skirt', 3, 1, 0, [0.3, 0, 0], [0, 9, 0]),
+    body('hair', 5, 1, 0, [0.3, 0, 0], [0, 15, -1], 0),
+  ],
+  // A joint to a bone-following body: the skirt still hangs from the hips by the skeleton.
+  joints: [{ a: 0, b: 2 }],
+  head: 4,
+}
+
+describe('piercing', () => {
+  it('does not report a body resting inside its anchor\'s collider', () => {
+    const measure = new SecondaryMotionMeasure(piercingRig, null)
+    for (let frame = 0; frame < 3; frame++)
+      measure.sample(frame, pose(BONES.length))
+    expect(measure.finish().piercing.bodyHung).toEqual({ pairs: 2, piercedFrames: 0, deepest: 0, deepestPair: null })
+  })
+
+  it('reports a body pushed into a collider that is not on its anchor at its full depth', () => {
+    // At rest the skirt's body already sits 0.1 inside the leg capsule, which is not on its anchor, so all of it counts.
+    const measure = new SecondaryMotionMeasure({ ...piercingRig, bodies: piercingRig.bodies.map(body => body.name === 'leg' ? { ...body, rest: at(0.4, 9, 0) } : body) }, null)
+    measure.sample(0, pose(BONES.length))
+    // The skirt's body moves onto the leg capsule's axis, 0.5 inside its surface.
+    measure.sample(1, pose(BONES.length, { 3: [0.4, 0, 0] }))
+    const { bodyHung } = measure.finish().piercing
+    expect(bodyHung).toMatchObject({ piercedFrames: 2, deepestPair: { body: 'skirt', collider: 'leg' } })
+    expect(bodyHung !== 'no pair' && bodyHung.deepest).toBeCloseTo(0.5, 12)
+  })
+
+  it('reports "no pair" for a class without pairs', () => {
+    const measure = new SecondaryMotionMeasure(piercingRig, null)
+    measure.sample(0, pose(BONES.length))
+    expect(measure.finish().piercing.headHung).toBe('no pair')
+  })
+})
+
+/** Two unjoined chains side by side under the hips, 2 units apart, each body 0.3 in radius. */
+const crossingRig: SecondarySource = {
+  bones: [{ name: 'root', parent: -1 }, { name: 'hips', parent: 0 }, { name: 'left', parent: 1 }, { name: 'right', parent: 1 }],
+  bodies: [
+    body('left', 2, 1, 0, [0.3, 0, 0], [-1, 8, 0]),
+    body('right', 3, 1, 0, [0.3, 0, 0], [1, 8, 0]),
+  ],
+  joints: [],
+  head: null,
+}
+
+describe('layer crossing', () => {
+  it('does not report two chains resting side by side', () => {
+    const measure = new SecondaryMotionMeasure(crossingRig, null)
+    for (let frame = 0; frame < 3; frame++)
+      measure.sample(frame, pose(4))
+    expect(measure.finish().layerCrossing).toEqual({ pairs: 1, crossedFrames: 0, closest: { share: 2 / 0.6, bodies: ['left', 'right'] } })
+  })
+
+  it('reports one chain driven through another', () => {
+    const measure = new SecondaryMotionMeasure(crossingRig, null)
+    measure.sample(0, pose(4))
+    measure.sample(1, pose(4, { 2: [1.9, 0, 0] }))
+    measure.sample(2, pose(4, { 2: [4, 0, 0] }))
+    const crossing = measure.finish().layerCrossing
+    expect(crossing).toMatchObject({ pairs: 1, crossedFrames: 1 })
+    expect(crossing !== 'no pair' && crossing.closest.share).toBeCloseTo(0.1 / 0.6, 12)
+  })
+
+  it('counts a pair already that close at rest for the closest pair, never as crossing', () => {
+    const measure = new SecondaryMotionMeasure({ ...crossingRig, bodies: [crossingRig.bodies[0], { ...crossingRig.bodies[1], rest: at(-0.8, 8, 0) }] }, null)
+    measure.sample(0, pose(4))
+    const crossing = measure.finish().layerCrossing
+    expect(crossing).toMatchObject({ pairs: 1, crossedFrames: 0 })
+    expect(crossing !== 'no pair' && crossing.closest.share).toBeCloseTo(0.2 / 0.6, 12)
+  })
+
+  it('has no pair between chains the author joined', () => {
+    const measure = new SecondaryMotionMeasure({ ...crossingRig, joints: [{ a: 0, b: 1 }] }, null)
+    measure.sample(0, pose(4))
+    expect(measure.finish().layerCrossing).toBe('no pair')
+  })
+})
+
+describe('rest jitter', () => {
+  it('reports the largest turn per frame of a simulated bone inside the window, and nothing without one', () => {
+    const turned = (degrees: number) => {
+      const r = degrees * Math.PI / 180
+      const skin = pose(4).skin
+      skin.set([Math.cos(r), Math.sin(r), 0, 0, -Math.sin(r), Math.cos(r), 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], 3 * 16)
+      return { skin }
+    }
+    const measure = new SecondaryMotionMeasure(crossingRig, 3)
+    // A 10 degree swing before the window does not count; inside it the bone turns 0.5 then 0.25 degrees.
+    ;[0, 10, 10, 10.5, 10.75].forEach((degrees, frame) => measure.sample(frame, turned(degrees)))
+    const { restJitter } = measure.finish()
+    expect(restJitter?.bone).toBe('right')
+    expect(restJitter?.degPerFrame).toBeCloseTo(0.5, 6)
+    expect(new SecondaryMotionMeasure(crossingRig, null).finish().restJitter).toBeUndefined()
+  })
+})

@@ -82,6 +82,11 @@ export type Motion3dCue
     | { at: number, kind: 'clip-claim' | 'clip-release' }
     /** The run's character mind is asked to play this idle act, as the motion lab's buttons ask it (recorded as `play:<act>`). */
     | { at: number, kind: 'idle-play', act: IdleBehaviourKind }
+    /**
+     * From here to the end of the run the runner holds every bone the skeleton places, and her place on the ground,
+     * where they are, so only the simulated bones still move (recorded as a `hold` marker).
+     */
+    | { at: number, kind: 'hold' }
 
 /**
  * Plan 2.2 peaks: the first 0.6 to 1.0 s into the utterance, then seeded gaps of 0.9 to 1.5 s, so no two are closer
@@ -289,6 +294,14 @@ export const IDLE_POSTURE_PLAYS = [[92, 'clasp-hold'], [114, 'clasp-hold'], [116
 
 /** `idle-postures`' emotions: the first gets her up from the second settle, and each later one ends a posture. */
 export const IDLE_POSTURE_EMOTIONS = [290, 314, 338, 362, 386, 410] as const
+
+const walkTimeline: Motion3dScenario['timeline'] = (seed, seconds) => [
+  { at: createRandomStream(seed)() * Math.min(1, seconds), kind: 'marker', label: 'observe-walk' } satisfies Motion3dCue,
+  ...WALK_GOALS.map(([at, x]): Motion3dCue => ({ at, kind: 'goal', x, urgency: WALK_URGENCY })),
+].filter(cue => cue.at < Math.min(seconds, 120)).sort(byTime)
+
+/** The `settle` scenario's hold: the last seconds of the run, in which only the simulated bones move. */
+export const SETTLE_HOLD_SECONDS = 4
 
 export const motion3dScenarios: readonly Motion3dScenario[] = [
   {
@@ -533,10 +546,23 @@ export const motion3dScenarios: readonly Motion3dScenario[] = [
     class: 'walk',
     warmupSeconds: 10,
     seconds: 60,
-    timeline: (seed, seconds) => [
-      { at: createRandomStream(seed)() * Math.min(1, seconds), kind: 'marker', label: 'observe-walk' } satisfies Motion3dCue,
-      ...WALK_GOALS.map(([at, x]): Motion3dCue => ({ at, kind: 'goal', x, urgency: WALK_URGENCY })),
-    ].filter(cue => cue.at < Math.min(seconds, 120)).sort(byTime),
+    timeline: walkTimeline,
+  },
+  {
+    /**
+     * Version 1, the secondary motion `settle` scenario: the `walk` cues that come before the hold, then the skeleton
+     * outside the simulated bones holds still for the last 4 s, so hair and cloth come to rest and a run reports their
+     * rest jitter. The hold stops her wherever the walk has her.
+     */
+    version: 1,
+    id: 'settle',
+    class: 'walk',
+    warmupSeconds: 10,
+    seconds: 30,
+    timeline: (seed, seconds) => {
+      const hold = Math.max(0, seconds - SETTLE_HOLD_SECONDS)
+      return [...walkTimeline(seed, seconds).filter(cue => cue.at < hold), { at: hold, kind: 'hold' } satisfies Motion3dCue]
+    },
   },
   {
     version: 1,

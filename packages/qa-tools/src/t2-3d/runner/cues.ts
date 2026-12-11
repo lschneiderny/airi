@@ -54,6 +54,8 @@ export class Motion3dCueDriver {
   private held: { readonly cursor: { readonly x: number, readonly y: number }, readonly since: number } | null = null
   debugGoal: MMDStanceWorld['debugGoal'] = null
   goalCancelled = false
+  /** Set by a `hold` cue: the runner holds every bone the skeleton places, and her place, from then on. */
+  holding = false
   private sequence = 0
   private activity: PerformanceState = { mode: 'idle', attention: 'camera', away: false }
   private speech: { cue: Extract<Motion3dCue, { kind: 'voice' }>, start: number, peak: number } | null = null
@@ -162,6 +164,10 @@ export class Motion3dCueDriver {
         else
           this.clip.release()
         this.event({ t, kind: 'marker', label: cue.kind })
+        return
+      case 'hold':
+        this.holding = true
+        this.event({ t, kind: 'marker', label: 'hold' })
         return
       default:
         cue satisfies never

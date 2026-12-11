@@ -18,6 +18,7 @@ export function parseRunArguments(args: readonly string[], cwd: string) {
         'out': { type: 'string' },
         'verify-determinism': { type: 'boolean', default: false },
         'clearance': { type: 'boolean', default: false },
+        'secondary': { type: 'boolean', default: false },
       },
       strict: true,
       allowPositionals: false,
@@ -36,7 +37,7 @@ export function parseRunArguments(args: readonly string[], cwd: string) {
       throw new Motion3dUsageError(`--out already exists: ${out}`)
     if (values.clearance && clipClaimsAnArm(recipe.scenario, recipe.seed, recipe.seconds))
       throw new Motion3dUsageError(`--clearance does not judge clip-driven arms, and a clip claims an arm in ${recipe.scenario.id}`)
-    return { ...recipe, model, out, verifyDeterminism: values['verify-determinism'], clearance: values.clearance }
+    return { ...recipe, model, out, verifyDeterminism: values['verify-determinism'], clearance: values.clearance, secondary: values.secondary }
   }
   catch (error) {
     if (error instanceof Motion3dUsageError)

@@ -50,6 +50,14 @@ The span in which she attends to her user after an interaction, and the only tim
 **Not to be confused with:** [cursor attention](#cursor-attention), which decides whether she notices the cursor with her gaze; and `BodyIntent.look`, a model-requested glance realised by Natural's gaze arbiter.
 **Avoid:** "chase window" for the span (the chase is the director's walk inside it).
 
+### Author's physics rig
+
+The rigid bodies and joints a model's author built into an MMD file: bone-following bodies that stand for her body, simulated bodies on hair, cloth and ornaments, and spring joints between them, with collision groups and masks. Today Bullet (Ammo) runs it.
+
+**Code:** `mmd.pmx.rigidBodies` and `mmd.pmx.joints`; `pnpm qa:motion3d run --secondary` reads it in `packages/qa-tools/src/t2-3d/secondary/mmd.ts` `readSecondarySource`.
+**Not to be confused with:** the body model, which takes only some facts from it; the rig profile, which maps the skeleton.
+**Avoid:** "physics engine", "physics model".
+
 ### Avatar model
 
 A character card's reference to one display model, with the card's own configuration for it, such as which Live2D expressions and motions the card enables. A card holds a list of avatar models and names a default. The selected avatar model is runtime state; the card is its only durable owner.
@@ -713,6 +721,14 @@ A chat session bound to an external scene, for example a Discord channel, where 
 **Code:** `packages/stage-ui/src/types/chat-session.ts` `ChatSessionMeta` (field `bindings`); `packages/stage-ui/src/stores/chat.ts` `useChatStore` (`isOwnerSession`); `packages/core-agent/src/runtime/chat-orchestrator-runtime.ts` `createChatOrchestratorRuntime` (send option `scene`).
 **Not to be confused with:** a Live2D or MMD scene component, which draws the model; and a background task's session, which is the owner's and has no binding.
 **Avoid:** "channel session", "group chat" (a session holds one character today).
+
+### Secondary motion
+
+What hair, cloth, tails and ornaments do in response to her movement and gravity: drape, swing, trail and settle. On an MMD model it comes from the author's physics rig. `pnpm qa:motion3d run --secondary` measures it: piercing, layer crossing and rest jitter.
+
+**Code:** `packages/qa-tools/src/t2-3d/secondary/measure.ts` `SecondaryMotionMeasure`; the arm collision setup in `packages/stage-ui-mmd/src/composables/mmd/body/secondary-motion.ts`.
+**Not to be confused with:** the performer's motion, which drives the skeleton the secondary motion hangs from.
+**Avoid:** "physics" for the motion itself, "jiggle".
 
 ### Settled key
 
