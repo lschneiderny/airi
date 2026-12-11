@@ -41,7 +41,7 @@ const C = {
 } as const
 
 const HEAD_BANDS = readWalkHeadBands()
-const HEAD_SOURCE = `${HEAD_BANDS.styles.length} capture walks, ${HEAD_BANDS.source.datasets.map(dataset => `${dataset.id} (${dataset.licence})`).join(', ')}, each read over every walking span with its turns left in; fixtures/motion3d/walk-head-v1.json`
+const HEAD_SOURCE = `${HEAD_BANDS.styles.length} capture walks, ${HEAD_BANDS.source.datasets.map(dataset => `${dataset.id} (${dataset.licence})`).join(', ')}, each read over every walking span with its turns left in; fixtures/motion3d/walk-head-v2.json`
 const headValue = (key: WalkHeadKey, value: number | null) => `${fixed(value, WALK_HEAD_MEASURES[key].digits)} ${WALK_HEAD_MEASURES[key].unit}`
 const stretchCount = (head: WalkHeadReading) => `${head.stretches.length} steady ${head.stretches.length === 1 ? 'stretch' : 'stretches'}`
 const headBand = (key: WalkHeadKey) => `${HEAD_BANDS.bands[key].p5.toFixed(WALK_HEAD_MEASURES[key].digits)} to ${HEAD_BANDS.bands[key].p95.toFixed(WALK_HEAD_MEASURES[key].digits)}`
