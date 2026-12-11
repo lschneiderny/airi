@@ -18,6 +18,13 @@ describe('lab:motion3d clip arguments', () => {
     expect(() => parseClipArguments(['run', '--model', 'm.pmx', '--span', '2', '--out', 'c.webm'], '/w')).toThrow(/--focus/)
   })
 
+  it('centres each panel on the hips, or on the body\'s average progress when asked', () => {
+    expect(parseClipArguments(['run', '--model', 'm.pmx', '--out', 'c.mp4'], '/w').camera).toBe('hips')
+    expect(parseClipArguments(['run', '--model', 'm.pmx', '--camera', 'progress', '--out', 'c.mp4'], '/w').camera).toBe('progress')
+    expect(() => parseClipArguments(['run', '--model', 'm.pmx', '--camera', 'orbit', '--out', 'c.mp4'], '/w')).toThrow(/hips or progress/)
+    expect(() => parseClipArguments(['run', '--model', 'm.pmx', '--camera', 'progress', '--focus', 'rightHand', '--out', 'c.mp4'], '/w')).toThrow(/whole-body/)
+  })
+
   it('names the two sides as --labels says, and by nothing that orders them without it', () => {
     const compare = ['run', '--model', 'm.pmx', '--compare', 'other', '--out', 'c.mp4']
     expect(sideLabels(2, parseClipArguments([...compare, '--labels', 'generated, reference'], '/w').labels)).toEqual(['generated', 'reference'])

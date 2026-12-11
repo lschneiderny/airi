@@ -5,7 +5,7 @@ import { GAIT_STYLE_KEYS, NEUTRAL_GAIT_STYLE } from '@proj-airi/motion-driver-hu
 import { recordedKnobs, runRecipeLabels } from '@proj-airi/qa-tools/t2-3d/runner/recipe'
 import { describe, expect, it } from 'vitest'
 
-import { activeEvents, chooseClipCodec, clipCodecs, clipTimes, composeClipFrame, findOnPath, heldLines, wrapHeader } from './clip'
+import { activeEvents, averageProgress, chooseClipCodec, clipCodecs, clipTimes, composeClipFrame, findOnPath, heldLines, wrapHeader } from './clip'
 
 describe('clip', () => {
   it('draws the before run on the left and the after run on the right, at an even size', () => {
@@ -15,6 +15,24 @@ describe('clip', () => {
     expect(frame.width % 2 + frame.height % 2).toBe(0)
     expect(pixelAt(5)).toBe(10)
     expect(pixelAt(frame.width - 5)).toBe(200)
+  })
+
+  it('follows a walk\'s average progress, so the travel of each step stays in the panel', () => {
+    // A walk of 0.01 a frame whose hips run 0.02 ahead and behind twice in each stride of 40 frames.
+    const hips = Array.from({ length: 400 }, (_, i) => 0.01 * i + 0.02 * Math.cos(2 * Math.PI * i / 20))
+    for (const [i, centre] of averageProgress(hips, 40).entries()) {
+      if (i >= 20 && i < 380)
+        expect(hips[i] - centre).toBeCloseTo(0.02 * Math.cos(2 * Math.PI * i / 20), 9)
+    }
+    // An odd window is a whole number of frames each way.
+    expect(averageProgress([0, 3, 0, 3, 0], 3)).toEqual([0, 1, 2, 1, 0])
+  })
+
+  it('narrows the average toward each end of the run, where a full window would leave the walk behind', () => {
+    const steady = Array.from({ length: 100 }, (_, i) => 0.01 * i)
+    const centres = averageProgress(steady, 40)
+    for (const [i, centre] of centres.entries())
+      expect(centre).toBeCloseTo(steady[i], 9)
   })
 
   it('samples motion time at the playback rate, so the clip plays in real time', () => {

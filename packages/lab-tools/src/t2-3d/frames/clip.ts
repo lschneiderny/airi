@@ -90,6 +90,24 @@ export function activeEvents(events: readonly MotionTraceEvent[], t: number, lab
   return events.filter(event => event.t <= t + 1e-9 && event.t > t - holdSeconds).sort((a, b) => b.t - a.t).map(event => `${event.t.toFixed(2)} ${label(event)}`)
 }
 
+/**
+ * Where a camera that follows the body's average progress stands at each frame: `places` averaged over `window` frames
+ * centred on the frame, the two end frames at half weight when `window` is even. A window of one stride takes the
+ * travel of each step out of a walk and keeps the walk. Nearer than half a window to either end, the average is over
+ * as many frames as lie on both sides, so the camera does not fall behind a walk there.
+ */
+export function averageProgress(places: readonly number[], window: number): number[] {
+  const half = Math.floor(window / 2)
+  return places.map((_, i) => {
+    const reach = Math.min(half, i, places.length - 1 - i)
+    const halved = reach === half && window % 2 === 0
+    let sum = 0
+    for (let k = i - reach; k <= i + reach; k++)
+      sum += places[k] * (halved && Math.abs(k - i) === half ? 0.5 : 1)
+    return sum / (2 * reach + (halved ? 0 : 1))
+  })
+}
+
 export interface ClipPanel {
   readonly rgb: Uint8Array
 }
