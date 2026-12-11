@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Mark, Retraction } from '@proj-airi/lab-tools/t2-3d/review/store'
+import type { Mark, Retraction, Side } from '@proj-airi/lab-tools/t2-3d/review/store'
 
 import type { BodyPart } from '../body-parts'
 import type { TransportClock } from '../player/transport'
@@ -13,16 +13,16 @@ import { computed, ref } from 'vue'
 
 import { BODY_PART_NAMES } from '../body-parts'
 import { formatSeconds } from './format'
-import { nextOrder, reviewSessions, sameMark } from './marking'
+import { allRows, nextOrder, reviewSessions, sameMark } from './marking'
 import { WORD_NAMES } from './review-names'
 import { shortcutKey } from './shortcut'
 
 const props = defineProps<{
-  /** The scene the marks belong to. It names the tab's review session. */
+  /** The scene or the fix review the marks belong to. It names the tab's review session. */
   itemId: string
   /** The item's marks as the store lists them, and the ones taken back. */
-  marks: readonly Mark[]
-  takenBack: readonly Mark[]
+  marks: readonly PanelMark[]
+  takenBack: readonly PanelMark[]
   /** The item's clock, once it plays. */
   clock: TransportClock | undefined
   /** The motion time of the pose on the canvas, which is the time a mark takes. */
@@ -32,16 +32,25 @@ const props = defineProps<{
    * the store lists them when the entry's turn comes, which may be later than what this panel last saw.
    */
   save: (make: MakeEntry) => Promise<boolean>
+  /**
+   * Set for a fix review, whose marks each name a side. `names` is what a row calls each side, and `chosen` the side
+   * a new mark names; no mark can be made until one is chosen. The marks of every session are then one list.
+   */
+  sides?: { names: Readonly<Record<Side, string>>, chosen: Side | undefined }
+  /** True when the marks can be read and no longer changed. */
+  readonly?: boolean
 }>()
 
+/** A scene's mark, or a fix review's, which also names a side. */
+type PanelMark = Mark & { side?: Side }
 type MarkKey = Pick<Mark, 'session' | 'order'>
 /** The item's marks as the store lists them. */
 interface ListedMarks {
-  marks: readonly Mark[]
-  takenBack: readonly Mark[]
+  marks: readonly PanelMark[]
+  takenBack: readonly PanelMark[]
 }
 /** Builds a mark or a retraction from the marks as the store lists them at its turn, or nothing when none is left to append. */
-type MakeEntry = (listed: ListedMarks) => Omit<Mark, 'at'> | Omit<Retraction, 'at'> | undefined
+type MakeEntry = (listed: ListedMarks) => Omit<PanelMark, 'at'> | Omit<Retraction, 'at'> | undefined
 
 /**
  * The parts laid out as a body that faces the viewer, on a grid of six columns. The character's right side is on the
@@ -79,20 +88,33 @@ const failure = ref<string>()
 
 const sessions = computed(() => reviewSessions(props.marks, props.takenBack))
 const current = computed(() => sessions.value.find(known => known.session === session.value))
-/** This review first, with or without marks, then the earlier ones, the latest first. */
-const groups = computed(() => [
-  { key: 'current', title: 'This review', rows: current.value?.rows ?? [], continues: undefined },
-  ...sessions.value.filter(known => known !== current.value).map((known, index) => ({
-    key: known.session,
-    title: `Review of ${dateTime(known.session)}`,
-    rows: known.rows,
-    // Only the scene's latest review can be taken up again, and only before this one has a mark: the latest session
-    // is the scene's worst-first list.
-    continues: !current.value && index === 0 ? known.session : undefined,
-  })),
-])
+/**
+ * A scene's marks by review: this review first, with or without marks, then the earlier ones, the latest first. A fix
+ * review's marks are one list.
+ */
+const groups = computed(() => props.sides
+  ? [{ key: 'all', title: 'Marked as worse', rows: allRows(sessions.value), continues: undefined }]
+  : [
+      { key: 'current', title: 'This review', rows: current.value?.rows ?? [], continues: undefined },
+      ...sessions.value.filter(known => known !== current.value).map((known, index) => ({
+        key: known.session,
+        title: `Review of ${dateTime(known.session)}`,
+        rows: known.rows,
+        // Only the scene's latest review can be taken up again, and only before this one has a mark: the latest
+        // session is the scene's worst-first list.
+        continues: !current.value && index === 0 ? known.session : undefined,
+      })),
+    ])
+/** False while a new mark would lack what it needs: a clock to take its time from, and in a fix review its side. */
+const canMark = computed(() => props.clock !== undefined && (!props.sides || props.sides.chosen !== undefined))
 
-const summary = (mark: Mark) => [BODY_PART_NAMES[mark.part], ...mark.word ? [WORD_NAMES[mark.word]] : []].join(' · ')
+function summary(mark: PanelMark) {
+  return [
+    ...props.sides && mark.side ? [props.sides.names[mark.side]] : [],
+    BODY_PART_NAMES[mark.part],
+    ...mark.word ? [WORD_NAMES[mark.word]] : [],
+  ].join(' · ')
+}
 const isOpen = (mark: MarkKey) => open.value !== undefined && sameMark(open.value, mark)
 const listed = (key: MarkKey, from: ListedMarks = props) => from.marks.find(mark => sameMark(mark, key))
 
@@ -132,14 +154,15 @@ const seenSeconds = (clock: TransportClock) => props.shownSeconds?.() ?? clock.t
 
 /** Keeps the time on the canvas as the moment of the next mark. Playback goes on. */
 function startMark() {
-  if (props.clock)
+  if (props.clock && canMark.value)
     pendingTime.value = seenSeconds(props.clock)
 }
 
 /** Makes a mark on `part` at the moment the key marked, or at the time on the canvas when no key was pressed first. */
 async function markPart(part: BodyPart) {
-  if (!props.clock)
+  if (!props.clock || !canMark.value)
     return
+  const side = props.sides?.chosen
   const time = pendingTime.value ?? seenSeconds(props.clock)
   // The session is named now and not when the save's turn comes: by then the owner may have opened another scene, and
   // the name would no longer reach the tab's storage.
@@ -149,7 +172,7 @@ async function markPart(part: BodyPart) {
   const saved = await append((stored) => {
     const marked = reviewSessions(stored.marks, stored.takenBack).find(known => known.session === name)
     made = { session: name, order: nextOrder(marked) }
-    return { kind: 'mark', ...made, time, part, word: null, note: null }
+    return { kind: 'mark', ...made, time, part, word: null, note: null, ...side ? { side } : {} }
   })
   if (!saved || !made)
     return
@@ -200,7 +223,9 @@ function goTo(clock: TransportClock, time: number) {
 
 useEventListener(window, 'keydown', (event: KeyboardEvent) => {
   const key = shortcutKey(event)
-  if (key === 'm' && props.clock && !event.repeat) {
+  if (props.readonly)
+    return
+  if (key === 'm' && canMark.value && !event.repeat) {
     event.preventDefault()
     startMark()
   }
@@ -212,20 +237,23 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
 
 <template>
   <div :class="['min-h-0 flex flex-col gap-3']">
-    <section :class="['flex flex-col gap-2']">
+    <section v-if="!readonly" :class="['flex flex-col gap-2']">
       <div :class="['min-h-9 flex items-center gap-2']">
         <Button
           size="sm"
           color="primary"
           variant="primary"
           icon="i-solar:flag-bold"
-          :disabled="!clock"
+          :disabled="!canMark"
           @click="startMark"
         >
           Mark
         </Button>
         <p :class="['min-w-0 flex-1 text-xs text-neutral-500 dark:text-neutral-400']" aria-live="polite">
-          <template v-if="pendingTime === undefined">
+          <template v-if="sides && sides.chosen === undefined">
+            Choose the side first.
+          </template>
+          <template v-else-if="pendingTime === undefined">
             Press <kbd :class="['font-mono']">M</kbd> when something looks wrong, then click the part.
           </template>
           <template v-else>
@@ -243,7 +271,7 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
           size="sm"
           :color="pendingTime === undefined ? 'neutral' : 'primary'"
           :class="[cell.cell, 'px-1!']"
-          :disabled="!clock"
+          :disabled="!canMark"
           @click="markPart(cell.id)"
         >
           {{ BODY_PART_NAMES[cell.id] }}
@@ -286,12 +314,12 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
               'bg-neutral-50 text-xs text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300',
             ]"
           >
-            No marks yet. Mark the worst thing first.
+            {{ sides ? 'No marks yet.' : 'No marks yet. Mark the worst thing first.' }}
           </p>
           <ol v-else :class="['flex flex-col gap-1.5']">
             <li
-              v-for="row in group.rows"
-              :key="row.mark.order"
+              v-for="row in readonly ? group.rows.filter(row => row.place !== undefined) : group.rows"
+              :key="`${row.mark.session}/${row.mark.order}`"
               :class="['rounded-xl p-1.5', 'bg-neutral-50 dark:bg-neutral-900']"
             >
               <div :class="['flex items-center gap-1']">
@@ -307,7 +335,10 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
                 >
                   {{ formatSeconds(row.mark.time) }}
                 </GhostButton>
-                <template v-if="row.place === undefined">
+                <span v-if="readonly" :class="['min-w-0 flex-1 truncate px-2 text-xs']">
+                  {{ summary(row.mark) }}
+                </span>
+                <template v-else-if="row.place === undefined">
                   <span :class="['min-w-0 flex-1 truncate px-2 text-xs text-neutral-500 line-through dark:text-neutral-400']">
                     {{ summary(row.mark) }}
                   </span>
@@ -326,7 +357,7 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
                   <span :class="['truncate']">{{ summary(row.mark) }}</span>
                 </GhostButton>
               </div>
-              <div v-if="row.place !== undefined && isOpen(row.mark)" :class="['flex flex-col gap-2 pb-1 pl-6 pr-1 pt-1.5']">
+              <div v-if="!readonly && row.place !== undefined && isOpen(row.mark)" :class="['flex flex-col gap-2 pb-1 pl-6 pr-1 pt-1.5']">
                 <div :class="['flex flex-wrap gap-1']" role="group" aria-label="How it looks wrong">
                   <Button
                     v-for="word in MARK_WORDS"

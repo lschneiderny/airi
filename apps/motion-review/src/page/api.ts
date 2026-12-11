@@ -1,12 +1,15 @@
-import type { ReviewEntry, StoredScene } from '@proj-airi/lab-tools/t2-3d/review/store'
+import type { FixReviewEntry, ReviewEntry, Side, StoredScene } from '@proj-airi/lab-tools/t2-3d/review/store'
 import type { PoseRecording } from '@proj-airi/qa-tools/t2-3d/pose-recording'
 
+import type { FixReviewView } from '../fix-review-view'
 import type { ModelLocation, SiteState } from '../server/site'
 
 import { MarkSchema, RatingSchema, SceneSchema } from '@proj-airi/lab-tools/t2-3d/review/store'
 import { parsePoseRecording } from '@proj-airi/qa-tools/t2-3d/pose-recording'
 
 import * as v from 'valibot'
+
+import { FixReviewViewSchema } from '../fix-review-view'
 
 const stateSchema = v.object({ judge: v.string() }) satisfies v.GenericSchema<unknown, SiteState>
 const storedSceneSchema = v.object({
@@ -21,6 +24,8 @@ const failureSchema = v.object({ error: v.string() })
 type WithoutTime<Entry> = Entry extends unknown ? Omit<Entry, 'at'> : never
 /** A mark, a rating or a retraction as the page sends it. The server dates it. */
 export type NewReviewEntry = WithoutTime<ReviewEntry>
+/** What the owner says about a fix review, as the page sends it. */
+export type NewFixReviewEntry = WithoutTime<FixReviewEntry>
 
 /** A response of the site's server. A refusal is thrown with the reason the server gave. */
 async function get(path: string, init?: RequestInit): Promise<Response> {
@@ -44,21 +49,47 @@ export async function fetchScenes(): Promise<StoredScene[]> {
   return v.parse(v.array(storedSceneSchema), await (await get('/api/scenes')).json())
 }
 
-/** Appends what the owner said about a scene to the review store, and returns the scene as the store now lists it. */
-export async function appendEntry(sceneId: string, entry: NewReviewEntry): Promise<StoredScene> {
-  const response = await get(`/api/scenes/${encodeURIComponent(sceneId)}/entries`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(entry),
-  })
-  return v.parse(storedSceneSchema, await response.json())
+/** Every fix review of the review store, oldest first. None names its sides before it has an answer. */
+export async function fetchFixReviews(): Promise<FixReviewView[]> {
+  return v.parse(v.array(FixReviewViewSchema), await (await get('/api/fix-reviews')).json())
 }
 
-/** One side of a scene: its pose recording, read and checked. */
-export async function fetchRecording(sceneId: string, side: 'recording' | 'reference'): Promise<PoseRecording> {
-  const file = (extension: 'json' | 'bin') => get(`/api/scenes/${encodeURIComponent(sceneId)}/files/${side}.pose.${extension}`)
-  const [header, block] = await Promise.all([file('json'), file('bin')])
+function post(path: string, entry: unknown): Promise<Response> {
+  return get(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(entry) })
+}
+
+/** Appends what the owner said about a scene to the review store, and returns the scene as the store now lists it. */
+export async function appendEntry(sceneId: string, entry: NewReviewEntry): Promise<StoredScene> {
+  return v.parse(storedSceneSchema, await (await post(`/api/scenes/${encodeURIComponent(sceneId)}/entries`, entry)).json())
+}
+
+/**
+ * Appends what the owner said about a fix review, and returns the fix review as the store now lists it. After an
+ * answer, that is the first time the page learns which side shows which recording.
+ */
+export async function appendFixReviewEntry(id: string, entry: NewFixReviewEntry): Promise<FixReviewView> {
+  return v.parse(FixReviewViewSchema, await (await post(`/api/fix-reviews/${encodeURIComponent(id)}/entries`, entry)).json())
+}
+
+/** A pose recording from its two files under `path`, read and checked. */
+async function recording(path: string): Promise<PoseRecording> {
+  const [header, block] = await Promise.all([get(`${path}.pose.json`), get(`${path}.pose.bin`)])
   return parsePoseRecording(await header.json(), new Uint8Array(await block.arrayBuffer()))
+}
+
+/** One side of a scene: its pose recording. */
+export function fetchRecording(sceneId: string, side: 'recording' | 'reference'): Promise<PoseRecording> {
+  return recording(`/api/scenes/${encodeURIComponent(sceneId)}/files/${side}`)
+}
+
+/** The pose recording that one side of a fix review shows. */
+export function fetchFixReviewRecording(id: string, side: Side): Promise<PoseRecording> {
+  return recording(`/api/fix-reviews/${encodeURIComponent(id)}/files/${side}`)
+}
+
+/** The pose a hidden body part holds on both sides of a fix review, as `meanPose` lays it out. */
+export async function fetchHeldPose(id: string): Promise<Float32Array> {
+  return new Float32Array(await (await get(`/api/fix-reviews/${encodeURIComponent(id)}/held-pose`)).arrayBuffer())
 }
 
 /** The URL of the model file a recording names by hash. Its textures load from beside it. */

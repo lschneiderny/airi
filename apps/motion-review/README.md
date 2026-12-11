@@ -4,6 +4,8 @@
 
 The motion review site plays a [scene](../../docs/ai/context/glossary.md#scene-review) for one judge on the local network. A Node server reads scenes from the review store, and a browser page shows the generated recording and its reference recording side by side on the model, with the model's real look and live hair and cloth physics. Beside the scene, the judge [marks](../../docs/ai/context/glossary.md#mark) what looks wrong and gives the scene a [rating](../../docs/ai/context/glossary.md#rating).
 
+The site also plays a [fix review](../../docs/ai/context/glossary.md#fix-review): the recordings before and after one fix on two sides without names, beside the fault the fix answers and two questions about it. See [Reviewing a fix](#reviewing-a-fix).
+
 Both sides follow one clock and one camera. Turning or zooming one side turns the other, and the camera follows each model across the floor, so a walk stays in view.
 
 ## Usage
@@ -15,7 +17,7 @@ pnpm lab:motion3d review scene <run directory> --reference <reference run direct
 AIRI_MOTION_REVIEW_MODELS=/home/user/models pnpm -F @proj-airi/motion-review start
 ```
 
-`start` builds the page and serves it with the scenes. It prints the address to open.
+`start` builds the page and serves it with the scenes and the fix reviews. It prints the address to open. `pnpm lab:motion3d review fix` makes a fix review, as [Reviewing a fix](#reviewing-a-fix) describes.
 
 `scene` writes to this checkout's `.temp/qa/motion-review` unless `--store` names another `motion-review` directory. The site reads `AIRI_QA_STORE` when it is set. If `pnpm qa:setup store` has not linked `.temp/qa` into that store, the two differ and the new scene does not appear: pass one directory to both, as `--store <directory>` and `AIRI_QA_STORE=<directory>`.
 
@@ -29,7 +31,7 @@ AIRI_MOTION_REVIEW_MODELS=/home/user/models pnpm -F @proj-airi/motion-review sta
 
 A recording names its model by the hash of the model file. The server looks for a `.pmx` or `.pmd` file with that hash under the model folders and serves that file and the files beside it, so the model's textures must be in the model's folder or below it. No model is copied into the store.
 
-The site has no sign-in. Anyone who can reach the address can read the scenes and the model files and can append marks and ratings, so listen only on a network you trust.
+The site has no sign-in. Anyone who can reach the address can read the scenes, the fix reviews and the model files and can append marks, ratings and answers, so listen only on a network you trust.
 
 ### Keys
 
@@ -57,6 +59,31 @@ A rating carries forward: the one that stands for the scenario and the model is 
 
 Each of these is appended to the review store at once, and the store changes nothing it holds. A word, a note and "Put back" append the mark again, and "Take back" appends a retraction. The [lab-tools README](../../packages/lab-tools/README.md#scenes) describes how the store reads them. `marking.test.ts` covers how the page groups and orders marks.
 
+### Reviewing a fix
+
+Make a fix review from the run before the fix, the run after it and the issue the fix answers:
+
+```bash
+pnpm lab:motion3d review fix <run before the fix> <run after the fix> --issue <number> --fault "<the owner's words>"
+```
+
+The [lab-tools README](../../packages/lab-tools/README.md#fix-reviews) describes the command, what it refuses and what the store keeps. The fix review appears in the page's list as "Fix review", with its scenario and its issue.
+
+The two recordings play on a side called "Left" and a side called "Right". A hash of the recordings decided which side shows the recording before the fix when the fix review was made, and the page does not know it. Beside the sides, the page states the fault the fix answers in the owner's own words as far as the store has them: the words given with `--fault`, or else the marks on the issue's body part that the issue cites, with their word and note. The issue's title follows.
+
+The page asks two questions:
+
+- "Is the fault gone?" takes yes, partly or no. Yes and partly also take the side on which it is gone, because the page cannot tell the owner which side to judge.
+- "Did anything get worse?" takes no or yes. Yes shows the marks panel of a scene. Choose the side where it looks worse, then mark the body part as on a scene: `M`, a click on the part, and an optional word and note. Each mark names its side.
+
+"Save the answer" appends the answer to the review store. It is disabled while the answer is incomplete, and the line under it says what is missing. "Yes, something got worse" needs a mark, and "no" needs every mark taken back.
+
+The sides get their names once the store holds the answer: each heading then says "before the fix" or "after the fix" with the commit of its run, and "Your answer" reads the sides back into the recordings. An answer "gone" on the side that turned out to show the recording before the fix says so: the fix did not remove the fault.
+
+"Take back the answer" appends a retraction, as "Take back" does for a mark, and the questions return. The sides stay named, so the next answer is saved as given with the names shown, and `pnpm lab:motion3d review answers` reports it as such. While an answer stands, its marks cannot change.
+
+`fix-review.test.ts` covers the headings, the statement of the fault, which answers are complete, and the sentences of a saved answer.
+
 ### How a side plays
 
 `MotionPlayer` in `src/player/motion-player.ts` has two calls. `load` takes a model and a recording. `pose(t, hidden)` sets the model to motion time `t`, holds the hidden body parts still and steps its physics. The player derives everything else from what it is given. No pose takes longer than one physics step, so the picture never waits for hair and cloth:
@@ -80,7 +107,7 @@ A recording's warm-up frames are not played. A reference with a longer or shorte
 
 "Hide the motion of" holds a body part still on every side, so a fault in one part no longer covers the rest. Several parts can be hidden at once. A hidden part's button shows it again, and "Show all" shows every part. The model keeps its whole mesh: each bone of a hidden part keeps one local rotation and position, and the part still moves with what it hangs from. A head held still rides on a trunk that walks.
 
-The pose a hidden part holds is its mean pose in the generated recording, over the scored frames, and every side holds that same pose. A bone's mean position is the mean of its positions. Its mean rotation is the rotation nearest to the rotations of all frames: the unit quaternion with the largest sum of squared dot products with theirs, which is the main eigenvector of the sum of their outer products (Markley and others, "Averaging Quaternions", 2007). A quaternion and its negative count as the one rotation they are. `meanPose` in `src/player/mean-pose.ts` computes it, and `load` takes it as a third argument.
+The pose a hidden part holds is its mean pose in the generated recording, over the scored frames, and every side holds that same pose. In a fix review it is the mean pose in the recording before the fix, on both sides. The server computes it, so the page does not learn which side that recording is on. A bone's mean position is the mean of its positions. Its mean rotation is the rotation nearest to the rotations of all frames: the unit quaternion with the largest sum of squared dot products with theirs, which is the main eigenvector of the sum of their outer products (Markley and others, "Averaging Quaternions", 2007). A quaternion and its negative count as the one rotation they are. `meanPose` in `src/player/mean-pose.ts` computes it, and `load` takes it as a third argument.
 
 `bodyPartBones` in `src/player/body-part-bones.ts` decides which bones a part owns on any MMD rig:
 
@@ -120,7 +147,7 @@ The page and the server talk over plain HTTP.
 
 The server holds no list of scenes or fix reviews. Every request reads the store, so an item made while the site runs appears on the next reload.
 
-The server keeps the names of a fix review's sides from the page until the store holds an answer. It serves the recordings by side and works out the held pose itself, and `fixReviewView` in `src/fix-review-view.ts` leaves the runs and their commits out of the listing until then. The page gets the names in the server's answer to the saved answer, so it cannot show them earlier.
+The server keeps the names of a fix review's sides from the page until the store holds an answer. It serves the recordings by side and works out the held pose itself, and `fixReviewView` in `src/fix-review-view.ts` leaves the runs and their commits out of the listing until then. The page gets the names in the server's answer to the saved answer, so it cannot show them earlier. This keeps the names off the page, not out of the browser: each recording's header holds the commit of its run, and the held pose matches the mean pose of one of the two recordings. The page shows neither.
 
 ### Development
 
@@ -129,16 +156,17 @@ pnpm -F @proj-airi/motion-review serve   # the server alone, without a build
 pnpm -F @proj-airi/motion-review dev     # the page with hot reload; it sends /api and /models to the server
 ```
 
-The tests cover the server's routes over `MemoryReviewStore`, the clock, the loop, what a jump and a hide toggle ask of physics, the bones of each body part, the mean pose, and the held pose of a hidden part. They draw nothing.
+The tests cover the server's routes over `MemoryReviewStore`, what the page shows of a fix review, the clock, the loop, what a jump and a hide toggle ask of physics, the bones of each body part, the mean pose, and the held pose of a hidden part. They draw nothing.
 
 ## When to use
 
 - To watch a scene whole and compare generated motion with captured motion on the same model.
 - To check hair and cloth as the app would move them, which a grey headless render cannot show.
+- To ask the owner whether one fix removed the fault it answers, without telling them which recording is which.
 
 ## When not to use
 
 - Do not use it to prove a change before landing. Motion checks gate; a person's review never does. See [Testing and QA](../../docs/ai/context/testing.md#motion-review).
-- Do not use it to judge blind pairs of two runs. `pnpm lab:motion3d review serve` does that.
+- Do not use it to compare two runs that no fix and no issue connect. `pnpm lab:motion3d review serve` judges blind pairs of any two runs.
 - Do not serve it on a public network. It has no sign-in.
 - Do not import it from product code.
