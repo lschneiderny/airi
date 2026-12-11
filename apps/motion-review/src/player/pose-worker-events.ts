@@ -6,6 +6,10 @@ import { defineInvokeEventa } from '@moeru/eventa'
 export interface PoseWorkerLoad {
   readonly modelUrl: string
   readonly recording: PoseRecording
+  /** PROTOTYPE: which solver moves hair and cloth on this side. Ammo when absent. */
+  readonly solver?: 'ammo' | 'prototype'
+  /** PROTOTYPE: the particle solver's variants, from the page's address. */
+  readonly solverOptions?: { restSagDegrees?: number, limitRelaxation?: number }
 }
 
 /** Loads the model with its physics and gives it to the Worker's `MotionPlayer`. A second load replaces the first. */

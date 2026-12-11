@@ -24,10 +24,26 @@ const SETTLING_AFTER_MS = 200
 const scene = computed(() => props.stored.scene)
 const shortCommit = (commit: string | null) => commit?.slice(0, 9) ?? 'no commit'
 /** The sides in the order they are shown. The labels do not wait for the recordings. */
-const sides = computed(() => [
+const allSides = computed(() => [
   { key: 'recording' as const, title: 'Generated', detail: `${shortCommit(scene.value.recording.commit)} · seed ${scene.value.recording.seed ?? 'none'}` },
   ...scene.value.reference ? [{ key: 'reference' as const, title: 'Reference', detail: `${shortCommit(scene.value.reference.commit)} · captured motion` }] : [],
 ])
+// PROTOTYPE: with `?prototype` in the address, both sides play the generated recording, the left on Ammo and the
+// right on the particle solver.
+// `?prototype&sag=8` adds the rest-sag rule at 8 degrees; `?prototype=both&sag=8` shows the prototype without the
+// rule on the left in place of Ammo.
+const query = new URLSearchParams(location.search)
+const prototype = query.has('prototype')
+const sag = Number(query.get('sag') ?? 0)
+const relax = query.has('relax') ? Number(query.get('relax')) : undefined
+const sides = computed(() => prototype
+  ? [
+      query.get('prototype') === 'both'
+        ? { key: 'recording' as const, title: 'Prototype: author rig only', detail: 'no rest-sag rule', solver: 'prototype' as const, solverOptions: { limitRelaxation: relax } }
+        : { key: 'recording' as const, title: 'Today: Bullet rigid bodies', detail: 'Ammo, as the app runs it', solver: 'ammo' as const, solverOptions: {} },
+      { key: 'recording' as const, title: 'Prototype: particle solver', detail: sag ? `rest sag held to ${sag} degrees` : 'author rig only', solver: 'prototype' as const, solverOptions: { restSagDegrees: sag, limitRelaxation: relax } },
+    ]
+  : allSides.value)
 
 const canvas = useTemplateRef('canvas')
 const frames = useTemplateRef('frames')
@@ -77,7 +93,8 @@ async function load() {
     loadingStep.value = 'Starting hair and cloth physics'
     await Promise.all(recordings.map((recording, index) => {
       loading.push(new RemoteMotionPlayer())
-      return loading[index].load(modelUrl, recording)
+      const side = sides.value[index]
+      return 'solver' in side ? loading[index].load(modelUrl, recording, side.solver, side.solverOptions) : loading[index].load(modelUrl, recording)
     }))
     if (id !== loadId || !canvas.value || !frames.value)
       throw new Error('The scene was closed while it loaded')

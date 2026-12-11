@@ -1,5 +1,7 @@
 import type { PoseRecording } from '@proj-airi/qa-tools/t2-3d/pose-recording'
 
+import type { PoseWorkerLoad } from './pose-worker-events'
+
 import { defineInvoke } from '@moeru/eventa'
 import { createContext } from '@moeru/eventa/adapters/webworkers'
 
@@ -35,10 +37,10 @@ export class RemoteMotionPlayer {
   }
 
   /** Takes the URL of the model file and the recording to show on the model. The next `pose` is a jump. */
-  async load(modelUrl: string, recording: PoseRecording): Promise<void> {
+  async load(modelUrl: string, recording: PoseRecording, solver?: 'ammo' | 'prototype', solverOptions?: PoseWorkerLoad['solverOptions']): Promise<void> {
     this.loaded = false
     this.shownSeconds = undefined
-    await this.answered(this.loadModel({ modelUrl, recording }))
+    await this.answered(this.loadModel({ modelUrl, recording, solver, solverOptions }))
     this.loaded = true
   }
 
