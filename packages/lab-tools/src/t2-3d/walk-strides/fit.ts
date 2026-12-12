@@ -52,8 +52,8 @@ export const WALK_STRIDE_SWINGS = WALK_STRIDE_PARTS.filter((part): part is WalkS
 export const WALK_STRIDE_VARIED = ['upperArm', 'elbow', 'clavicle', 'chest', 'travel'] as const satisfies readonly WalkStrideSwing[]
 
 /**
- * The palm's two turns with each stride. `walk-strides` prints them beside the capture walks; `walk-form` does not
- * judge them.
+ * The palm's two turns with each stride, which the gait also varies from stride to stride on draws of their own
+ * (`WALK_STRIDE_FIT`). `walk-strides` prints them beside the capture walks; `walk-form` does not judge them.
  */
 export const WALK_STRIDE_TURNS = ['armTurn', 'forearmTurn'] as const satisfies readonly WalkStrideSwing[]
 

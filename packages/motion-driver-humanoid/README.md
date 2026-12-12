@@ -325,11 +325,11 @@ exactly. One walk of 2 minutes holds too few strides to judge the carry, so
 `walk-form` reports it and `pnpm lab:motion3d walk-strides <run>...` pools several runs.
 
 The walk's form differs from stride to stride too (`variability.form`, 1 by default). Each arm's upper arm swing, elbow
-bend and clavicle turn, the chest's pitch with each step and the pelvis's travel forward and back draw a size and a
-timing at every heel strike, each on a stream of its own from `deriveSeed(seed, 4)` on (`StrideForm`,
+bend and clavicle turn, the palm's two turns, the chest's pitch with each step and the pelvis's travel forward and back
+draw a size and a timing at every heel strike, each on a stream of its own from `deriveSeed(seed, 4)` on (`StrideForm`,
 `locomotion/stride-form.ts`). Their spreads, and how much of its difference a stride carries into the next, are
 `WALK_STRIDE_FIT`, fitted to the 14 everyday walks of 100STYLE over consecutive strides on the same curve at the same
-speed and held equal to `packages/lab-tools/fixtures/motion3d/walk-strides-v1.json` by a lab-tools test; change them
+speed and held equal to `packages/lab-tools/fixtures/motion3d/walk-strides-v2.json` by a lab-tools test; change them
 only by fitting again (`pnpm lab:motion3d walk-strides fit`). A size is log-normal with a mean of 1, and each draw eases
 from one heel strike to the next, so no part steps. Strides that peak at different times average to a smaller mean
 stride, as capture strides do, so each swing takes the factor that keeps its mean stride at its fitted size
@@ -393,8 +393,12 @@ https://www.nature.com/articles/s41598-018-31151-9); the fitted sizes are the tw
 1.123 of them and the right 0.877. In the ordinary walk the palm also turns with each stride as
 capture walks' does (`WALK_HAND_FIT`, fitted to 26 capture walks of six people): the forearm turns 2.201 degrees either
 way, 0.174 stride after the hand is furthest forward, and the upper arm 6.1 degrees, 0.487 stride after it, both
-times the arm's swing share and the upper arm's own stride draw, so a stride's palm turn varies with its swing and adds
-no variation of its own. Before issue 282 the arm rolled 2.5 and 4.5 degrees with the elbow's timing, set by hand, and the
+times the arm's swing share. Each turn draws its own size and timing at every heel strike (`StrideForm`,
+`WALK_STRIDE_FIT.armTurn` and `forearmTurn`), as the capture walks' turns go their own way from the arm's swing. Until
+issue 294 both took the upper arm's draw, so one signal moved the upper arm and, through the twist bone of an MMD rig,
+the forearm: the gate read them in lockstep. On the rigs the swing alone turns the palm 4.5 to 4.8 degrees at the
+upper arm's lag, and the twist's drive adds about its own size on top, so the palm turns more than the fit; its size
+stays inside capture's band. Before issue 282 the arm rolled 2.5 and 4.5 degrees with the elbow's timing, set by hand, and the
 palm turned about a quarter of capture's. It turns about a palm that faces backward of the thigh: the walk turns
 the forearm in by `WALK_HAND_FIT.palmBack`, 21.446 degrees, fitted to 26 capture walks of six people and held equal to
 `packages/lab-tools/fixtures/motion3d/walk-hands-v2.json` by a lab-tools test; change it only by fitting again

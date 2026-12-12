@@ -6,8 +6,9 @@ import { createRandomStream } from '../random'
 
 /**
  * How much the walk's form differs from one stride to the next, as a stride reads: `upperArm`, `elbow` and `clavicle`
- * are the arm's swing, the elbow's bend and the clavicle's turn forward, `chest` the chest's pitch with each step and
- * `travel` the pelvis's travel forward and back with each step.
+ * are the arm's swing, the elbow's bend and the clavicle's turn forward, `armTurn` and `forearmTurn` the upper arm's
+ * twist and the forearm's roll that turn the palm with each stride (`WALK_HAND_FIT`), `chest` the chest's pitch with
+ * each step and `travel` the pelvis's travel forward and back with each step.
  *
  * - `change`: the root mean square difference between two consecutive strides over the square root of two. A size's
  *   is a share of the size; a timing's is in strides, of where in the stride the part peaks.
@@ -16,9 +17,13 @@ import { createRandomStream } from '../random'
  *
  * Fitted to the 14 everyday walks of 100STYLE by `lab:motion3d walk-strides fit`, over consecutive strides of one foot
  * between which the path keeps its curve and its speed: each `change` is the styles' median and each `carry` is read
- * from every style's steady runs of three strides together. `packages/lab-tools/fixtures/motion3d/walk-strides-v1.json`
+ * from every style's steady runs of three strides together. `packages/lab-tools/fixtures/motion3d/walk-strides-v2.json`
  * holds the fit with its spread over the styles and its source, and a lab-tools test holds these numbers equal to it.
  * Change them only by fitting again.
+
+ *
+ * The palm's two turns draw their own size and timing: in the capture walks they go their own way from the upper
+ * arm's swing, which they followed exactly before (issue 294).
  *
  * The fit also reads the stride's own time and length (`WALK_PACE_FIT`); the thigh's swing, which follows the legs'
  * plan; the clavicle's rise, which rides the arm's swing; and the head, which the performer steadies (issue 271).
@@ -27,6 +32,8 @@ export const WALK_STRIDE_FIT = {
   upperArm: { size: { change: 0.279, carry: 0.378 }, timing: { change: 0.04, carry: 0.509 } },
   elbow: { size: { change: 0.239, carry: 0.422 }, timing: { change: 0.046, carry: 0.215 } },
   clavicle: { size: { change: 0.338, carry: -0.09 }, timing: { change: 0.097, carry: 0.387 } },
+  armTurn: { size: { change: 0.413, carry: 0.249 }, timing: { change: 0.111, carry: 0.268 } },
+  forearmTurn: { size: { change: 0.459, carry: 0.206 }, timing: { change: 0.117, carry: 0.318 } },
   chest: { size: { change: 0.169, carry: 0.205 }, timing: { change: 0.017, carry: 0.068 } },
   travel: { size: { change: 0.151, carry: 0.234 }, timing: { change: 0.013, carry: 0.34 } },
 } as const
@@ -185,7 +192,7 @@ const paceStreams = { time: 0, length: 1 } as const
 export class StrideForm {
   private step: number | null = null
   private readonly draws: StepDraw[] = []
-  readonly arms: Readonly<Record<Foot, Readonly<Record<'upperArm' | 'elbow' | 'clavicle', Swing>>>>
+  readonly arms: Readonly<Record<Foot, Readonly<Record<'upperArm' | 'elbow' | 'clavicle' | 'armTurn' | 'forearmTurn', Swing>>>>
   readonly chest: Swing
   readonly travel: Swing
   /** The logarithm of this step's time and of its length, as shares of the cadence law's: 0 for a walk without variation. */
@@ -209,11 +216,15 @@ export class StrideForm {
     )
     // The arm swings once a stride; the chest pitches and the pelvis travels with each step.
     const arm = () => ({ upperArm: swing('upperArm', 1), elbow: swing('elbow', 1), clavicle: swing('clavicle', 1) })
-    this.arms = { left: arm(), right: arm() }
+    const left = arm()
+    const right = arm()
     this.chest = swing('chest', 2)
     this.travel = swing('travel', 2)
     this.time = draw(WALK_PACE_FIT.time, logNormal, paceShare, paceStreams.time)
     this.length = draw(WALK_PACE_FIT.length, logNormal, paceShare, paceStreams.length)
+    // The palm's turns come last, so the streams before them draw as they did before the turns had their own.
+    const turns = () => ({ armTurn: swing('armTurn', 1), forearmTurn: swing('forearmTurn', 1) })
+    this.arms = { left: { ...left, ...turns() }, right: { ...right, ...turns() } }
   }
 
   /** Brings every draw to `steps`, the gait's count of steps, whole at a heel strike. */
