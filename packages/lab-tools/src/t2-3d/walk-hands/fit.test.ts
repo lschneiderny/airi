@@ -25,7 +25,8 @@ const DEG = 180 / Math.PI
 
 describe('the gait\'s walking hand', () => {
   it('holds the values of the committed fit', () => {
-    expect(WALK_HAND_FIT).toEqual({ palmBack: readWalkHandsFit().fit.palmBack.value })
+    const { palmBack, turns } = readWalkHandsFit().fit
+    expect(WALK_HAND_FIT).toEqual({ palmBack: palmBack.value, forearmTurn: turns.forearm.size.value, forearmLag: turns.forearm.lag.value, armTurn: turns.arm.size.value, armLag: turns.arm.lag.value })
   })
 })
 

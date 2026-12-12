@@ -208,8 +208,9 @@ describe('sidestep', () => {
     // turn toe-up from where the fit puts its most toe-down. Re-pinned when the walking arm took its form from the fit
     // to capture: the elbow's two sinusoids, the clavicle's rise (`armSwing.clavElev`) and the share of the chest's
     // pitch with each step that the upper arm takes out (`armSwing.nodCounter`). Re-pinned when the walking palm came to
-    // face backward of the thigh as fitted to capture (`WALK_HAND_FIT`).
-    expect(hash.digest('hex')).toBe('e23727488886942f236b0b324c0a03d3eaee9db9bf7b901ca7dbb9a78b863cdd')
+    // face backward of the thigh as fitted to capture (`WALK_HAND_FIT`). Re-pinned when the walking palm came to turn
+    // with each stride as fitted to capture (`WALK_HAND_FIT`).
+    expect(hash.digest('hex')).toBe('9d4bbdcfec80aacda2583f53143bfe0a99871a7ae9b4f30228e46f1f37177d98')
   })
 
   it('finishes a withdrawn pair and settles with both feet planted', () => {
@@ -1538,22 +1539,39 @@ describe('walk style', () => {
     expect(rise(wide)).toBeLessThan(rise(neutral) + 2 * rad)
   })
 
-  it('rolls the arm inward as it swings forward, 7 to 20 degrees within a stride at the neutral style, sized by the swing', () => {
-    // The roll about the walking palm, which faces backward of the thigh by the fit to capture.
-    const roll = (frame: LocomotionFrame) => frame.armSwing.left.twist + frame.armSwing.left.pronation - WALK_HAND_FIT.palmBack * rad
-    const neutral = steady(styled({}))
-    // Acted walks roll the forearm 7 to 19 degrees within a stride (arm-hand plan, section 1).
-    expect(span(neutral.map(roll)) / rad).toBeGreaterThan(7)
-    expect(span(neutral.map(roll)) / rad).toBeLessThan(20)
-    // Inward (positive) at the front of the swing, outward behind it.
-    for (const frame of neutral) {
-      const swing = frame.armSwing.left.flexion - 2 * rad
-      if (Math.abs(swing) > 4 * rad)
-        expect(Math.sign(roll(frame))).toBe(Math.sign(swing))
+  it('turns the palm with each stride as the fit to capture does, about its fitted facing, sized by the swing', () => {
+    // Each channel's sinusoid once a stride, as a phasor against the stride's angle: the left foot's stride is two steps.
+    const phasor = (frames: LocomotionFrame[], read: (frame: LocomotionFrame) => number) => {
+      const turns = frames.map(frame => Math.PI * frame.phase)
+      const mean = frames.reduce((sum, frame) => sum + read(frame), 0) / frames.length
+      const cos = 2 * frames.reduce((sum, frame, k) => sum + (read(frame) - mean) * Math.cos(turns[k]!), 0) / frames.length
+      const sin = 2 * frames.reduce((sum, frame, k) => sum + (read(frame) - mean) * Math.sin(turns[k]!), 0) / frames.length
+      return { size: Math.hypot(cos, sin), at: Math.atan2(sin, cos) / (2 * Math.PI) }
     }
-    // Pronation turns the hand alone and takes the larger share; the twist swings the bent forearm across the body.
-    expect(span(neutral.map(frame => frame.armSwing.left.pronation))).toBeGreaterThan(span(neutral.map(frame => frame.armSwing.left.twist)))
-    expect(span(steady(styled({ armSwing: 0.5 })).map(roll)) / span(neutral.map(roll))).toBeCloseTo(0.5, 2)
+    // Whole strides of steady walking, so a sinusoid once a stride averages to nothing.
+    const whole = (frames: LocomotionFrame[]) => frames.filter(frame => frame.phase < frames[0]!.phase + 2 * Math.floor((frames.at(-1)!.phase - frames[0]!.phase) / 2))
+    const neutral = whole(steady(styled({})))
+    // The swing forward, against which each turn is timed.
+    const forward = phasor(neutral, frame => frame.armSwing.left.flexion)
+    const after = (at: number) => {
+      const lag = at - forward.at
+      return lag - Math.round(lag)
+    }
+    const pronation = phasor(neutral, frame => frame.armSwing.left.pronation)
+    const twist = phasor(neutral, frame => frame.armSwing.left.twist)
+    // A turn's size over the swing's is the fit's, whatever the drive's own size, within a tenth: a turn timed away from
+    // the drive takes the drive's rate as its quarter-stride partner, which reads the trunk's filtered drive a little
+    // short of its size.
+    for (const [turn, fitted] of [[pronation, WALK_HAND_FIT.forearmTurn], [twist, WALK_HAND_FIT.armTurn]] as const) {
+      expect(turn.size / forward.size / (fitted / (WALK_ARM_FIT.swing / 2))).toBeGreaterThan(0.9)
+      expect(turn.size / forward.size / (fitted / (WALK_ARM_FIT.swing / 2))).toBeLessThan(1.1)
+    }
+    expect(Math.abs(after(pronation.at) - WALK_HAND_FIT.forearmLag)).toBeLessThan(0.01)
+    expect(Math.abs(after(twist.at) - (WALK_HAND_FIT.armLag - Math.round(WALK_HAND_FIT.armLag)))).toBeLessThan(0.01)
+    // The palm's mean facing stays the fitted one.
+    const meanPronation = neutral.reduce((sum, frame) => sum + frame.armSwing.left.pronation, 0) / neutral.length
+    expect(Math.abs(meanPronation / rad - WALK_HAND_FIT.palmBack)).toBeLessThan(0.1)
+    expect(span(steady(styled({ armSwing: 0.5 })).map(frame => frame.armSwing.left.pronation)) / span(neutral.map(frame => frame.armSwing.left.pronation))).toBeCloseTo(0.5, 2)
   })
 
   it('carries the hand by the style while walking and hands it back with the gait weight at the stop', () => {

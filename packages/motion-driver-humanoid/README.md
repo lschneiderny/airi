@@ -390,14 +390,16 @@ dropping it in a tick; the performer's followers (architecture 3a) are the pendu
 arm swings 0.781 of the left (every swing term times 0.781), the mean left-dominant asymmetry of adults walking
 overground (directional arm swing asymmetry index 21.9, Killeen et al. 2018,
 https://www.nature.com/articles/s41598-018-31151-9); the fitted sizes are the two arms' mean, so the left arm takes
-1.123 of them and the right 0.877. In the ordinary walk the arm also rolls with the elbow's timing,
-inward at the front of its swing and outward behind it, 7 degrees either way at a full stride (`twist` 2.5, `pronation`
-4.5, sized by the style's arm swing): acted walks roll the forearm 7 to 19 degrees within a stride, and about half the
-authored MMD walks key the arm twist bone. The roll turns about a palm that faces backward of the thigh: the walk turns
+1.123 of them and the right 0.877. In the ordinary walk the palm also turns with each stride as
+capture walks' does (`WALK_HAND_FIT`, fitted to 26 capture walks of six people): the forearm turns 2.201 degrees either
+way, 0.174 stride after the hand is furthest forward, and the upper arm 6.1 degrees, 0.487 stride after it, both
+times the arm's swing share and the upper arm's own stride draw, so a stride's palm turn varies with its swing and adds
+no variation of its own. Before issue 282 the arm rolled 2.5 and 4.5 degrees with the elbow's timing, set by hand, and the
+palm turned about a quarter of capture's. It turns about a palm that faces backward of the thigh: the walk turns
 the forearm in by `WALK_HAND_FIT.palmBack`, 21.446 degrees, fitted to 26 capture walks of six people and held equal to
 `packages/lab-tools/fixtures/motion3d/walk-hands-v2.json` by a lab-tools test; change it only by fitting again
 (`pnpm lab:motion3d walk-hands fit`). Before the fit the walk held the rest's palm to the thigh. The performer feeds the
-roll through its followers' inverse, as it does the other swung joints. The wrist and fingers come from the performer's
+turn through its followers' inverse, as it does the other swung joints. The wrist and fingers come from the performer's
 followers.
 `frame.lookAhead` is the world yaw she is about to face: during a turn it sweeps from the facing the turn starts at to the
 final facing as a minimum-jerk move over every step but the last, so it never steps and leads the body by one step;
@@ -442,7 +444,7 @@ through each step: the chest rolls against the pelvis list by
 0.35 of it, 0.06 step behind; the trunk's three links, the neck and the head pitch with each step by a fit to the 14
 everyday 100STYLE walks (`WALK_PITCH_FIT`, which a lab-tools test holds equal to `walk-pitch-v1.json`): the three
 links of the trunk 0.24, 0.98 and 0.50 degrees, the neck 0.15, and the head's own link by what leaves the head pitching
-0.49 degrees in the world; and the elbow trails the shoulder by 0.04 s, while the arm's roll keeps 0.1 s.
+0.49 degrees in the world; and the elbow trails the shoulder by 0.04 s.
 `walkStyleFrom({ mood, energy, baseline, urgency })` turns the performer's mood, the host energy, a character's
 `GaitBaseline` (a card's walking baseline, owned by `@proj-airi/stage-shared/character-state`) and the goal's urgency
 into a style (the walk style ADR, `docs/ai/adr/2026-11-23-walk-style.md`); a calm mood at resting tension and energy
