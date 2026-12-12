@@ -97,6 +97,21 @@ export class SecondarySolver {
   private readonly carriedReach: Float64Array
   /** A carried sample's place, from `placeCarried`. */
   private readonly carried = new Float64Array(3)
+  /**
+   * Per sample, the bend whose row gives the sheet's normal at it, or -1 for a sample off every sheet: the bend at its
+   * end particle, else at its head, else one its end or head is a neighbour in.
+   */
+  private readonly sampleBend: Int32Array
+  /** A sheet's normal, from `sheetNormal`. */
+  private readonly normal = new Float64Array(3)
+  /**
+   * Per contact pair, the side it keeps: 1 or -1 for the side of the second sample on the first's sheet, 2 or -2 for
+   * the side of the first on the second's, 0 when neither is on a sheet.
+   */
+  private contactSide: Int8Array
+  /** The last update's contact pairs and their sides, in an open hash on the pair `i * samples + j`; -1 is empty. Its size is a power of two. */
+  private sideKeys: Int32Array
+  private sideValues: Int8Array
 
   constructor(readonly rig: SecondaryRig, options: SecondarySolverOptions = {}) {
     const n = rig.particleCount
@@ -151,6 +166,13 @@ export class SecondarySolver {
     this.sampleMove = new Float64Array(samples.count * 3)
     this.contactPairs = new Int32Array(Math.max(samples.count, 16) * 2)
     this.contactDistance = new Float64Array(Math.max(samples.count, 16))
+    this.contactSide = new Int8Array(this.contactDistance.length)
+    let sides = 1
+    while (sides < this.contactDistance.length * 2)
+      sides *= 2
+    this.sideKeys = new Int32Array(sides).fill(-1)
+    this.sideValues = new Int8Array(this.sideKeys.length)
+    this.sampleBend = sheetBends(rig)
   }
 
   setGravity(x: number, y: number, z: number): void {
@@ -175,6 +197,7 @@ export class SecondarySolver {
     this.position.set(this.basePosition)
     this.previous.set(this.basePosition)
     this.velocity.fill(0)
+    this.sideKeys.fill(-1)
     this.rememberInputs()
     this.carry = 0
     this.started = true
@@ -206,6 +229,7 @@ export class SecondarySolver {
     if (substeps > 0) {
       this.findCandidates()
       this.findContacts()
+      this.keepContactSides()
       for (let k = 1; k <= substeps; k++) {
         // Where substep k falls between the last update's inputs (0) and this update's (1).
         const at = capped ? k / substeps : (k * SECONDARY_SUBSTEP - carried) / elapsed
@@ -437,6 +461,9 @@ export class SecondarySolver {
       const distance = new Float64Array(this.contactDistance.length * 2)
       distance.set(this.contactDistance)
       this.contactDistance = distance
+      const side = new Int8Array(distance.length)
+      side.set(this.contactSide)
+      this.contactSide = side
     }
     this.contactPairs[this.contactCount * 2] = i
     this.contactPairs[this.contactCount * 2 + 1] = j
@@ -444,7 +471,93 @@ export class SecondarySolver {
     this.contactCount++
   }
 
-  /** Pushes each contact pair apart to the distance it keeps, shared by inverse mass. No friction. */
+  /**
+   * Gives each contact pair the side it keeps: the side it kept in the last update, or for a new pair the side one
+   * sample is on now across the other's sheet. Then remembers this update's pairs for the next.
+   */
+  private keepContactSides(): void {
+    const count = this.rig.samples.count
+    const centre = this.sampleCentre
+    const pairs = this.contactPairs
+    let keys = this.sideKeys
+    let mask = keys.length - 1
+    for (let k = 0; k < this.contactCount; k++) {
+      const i = pairs[k * 2]
+      const j = pairs[k * 2 + 1]
+      const key = i * count + j
+      let slot = (Math.imul(key, 0x9E3779B1) >>> 0) & mask
+      while (keys[slot] !== -1 && keys[slot] !== key)
+        slot = (slot + 1) & mask
+      if (keys[slot] === key) {
+        this.contactSide[k] = this.sideValues[slot]
+        continue
+      }
+      // Only a sheet against something that is not a sheet: two layers of cloth may lie through each other where the
+      // author drew them so, and each one's samples would then keep the other's on both its sides.
+      const onSheetI = this.sampleBend[i] >= 0
+      const onSheetJ = this.sampleBend[j] >= 0
+      const own = onSheetI === onSheetJ ? -1 : onSheetI ? i : j
+      this.contactSide[k] = 0
+      if (own < 0 || !this.sheetNormal(this.sampleBend[own]))
+        continue
+      const other = own === i ? j : i
+      const n = this.normal
+      const o3 = own * 3
+      const t3 = other * 3
+      const side = (centre[t3] - centre[o3]) * n[0] + (centre[t3 + 1] - centre[o3 + 1]) * n[1] + (centre[t3 + 2] - centre[o3 + 2]) * n[2] < 0 ? -1 : 1
+      this.contactSide[k] = own === i ? side : 2 * side
+    }
+    if (keys.length < this.contactCount * 2) {
+      let size = keys.length
+      while (size < this.contactCount * 2)
+        size *= 2
+      this.sideKeys = keys = new Int32Array(size)
+      this.sideValues = new Int8Array(size)
+      mask = size - 1
+    }
+    keys.fill(-1)
+    for (let k = 0; k < this.contactCount; k++) {
+      const key = pairs[k * 2] * count + pairs[k * 2 + 1]
+      let slot = (Math.imul(key, 0x9E3779B1) >>> 0) & mask
+      while (keys[slot] !== -1)
+        slot = (slot + 1) & mask
+      keys[slot] = key
+      this.sideValues[slot] = this.contactSide[k]
+    }
+  }
+
+  /** Writes the unit normal of a bend's row at its middle particle into `normal`, as `solveBends` measures it; false when it has none. */
+  private sheetNormal(bend: number): boolean {
+    const { bends, segments } = this.rig
+    const p = this.position
+    const a = bends.a[bend] * 3
+    const c = bends.c[bend] * 3
+    const s = bends.segment[bend]
+    const h = segments.from[s] * 3
+    const t = segments.to[s] * 3
+    const ux = p[c] - p[a]
+    const uy = p[c + 1] - p[a + 1]
+    const uz = p[c + 2] - p[a + 2]
+    const dx = p[t] - p[h]
+    const dy = p[t + 1] - p[h + 1]
+    const dz = p[t + 2] - p[h + 2]
+    const nx = uy * dz - uz * dy
+    const ny = uz * dx - ux * dz
+    const nz = ux * dy - uy * dx
+    const n = Math.hypot(nx, ny, nz)
+    if (n < EPSILON)
+      return false
+    this.normal[0] = nx / n
+    this.normal[1] = ny / n
+    this.normal[2] = nz / n
+    return true
+  }
+
+  /**
+   * Pushes each contact pair apart to the distance it keeps, along the line between them, shared by inverse mass. No
+   * friction. A pair of a sheet's sample and a sample off every sheet keeps the side it met on: pushed along the line
+   * alone, a sheet's samples part to both sides of a sample that has come between them, and hold it there.
+   */
   private solveContacts(): void {
     const { samples, inverseMass } = this.rig
     const p = this.position
@@ -472,10 +585,36 @@ export class SecondarySolver {
       const share = wia * (1 - ti) + wib * ti + wja * (1 - tj) + wjb * tj
       if (share === 0)
         continue
-      const push = (keep - d) / d / share
-      const nx = dx * push
-      const ny = dy * push
-      const nz = dz * push
+      // Pushed apart along the line between them, to where the second sample would stand on the side the pair keeps: a
+      // sample that has come to the other side across a sheet goes back the way it came, to the mirror of where it is.
+      let ux = dx
+      let uy = dy
+      let uz = dz
+      const side = this.contactSide[k]
+      const own = side === 1 || side === -1 ? i : j
+      if (side !== 0 && this.sheetNormal(this.sampleBend[own])) {
+        // w: the direction the first sample keeps from the second.
+        const sign = own === i ? -side : side / 2
+        const along = (dx * this.normal[0] + dy * this.normal[1] + dz * this.normal[2]) * sign
+        // The side counts in full where the other sample stands right across the sheet's sample and fades out to one
+        // radius beside it: on a curved sheet a sample resting beside another stands behind its plane, not through it.
+        const beside = Math.sqrt(Math.max(d * d - along * along, 0))
+        const weight = 1 - beside / samples.radius[own]
+        if (along < 0 && weight > 0) {
+          ux -= 2 * along * weight * this.normal[0] * sign
+          uy -= 2 * along * weight * this.normal[1] * sign
+          uz -= 2 * along * weight * this.normal[2] * sign
+        }
+      }
+      // The pair moves from `d` apart to `u` scaled to the distance it keeps, shared by inverse mass.
+      const scale = keep / d
+      ux = ux * scale - dx
+      uy = uy * scale - dy
+      uz = uz * scale - dz
+      const push = 1 / share
+      const nx = ux * push
+      const ny = uy * push
+      const nz = uz * push
       p[ia] += nx * wia
       p[ia + 1] += ny * wia
       p[ia + 2] += nz * wia
@@ -1327,4 +1466,30 @@ function longRangeAttachments(rig: SecondaryRig): { anchor: Int32Array, length: 
       anchor[i] = -1
   }
   return { anchor, length }
+}
+
+/**
+ * Per sample, the bend that gives the sheet's normal at it, or -1: the bend at the sample's end particle, else at its
+ * head, else one its end or head is a neighbour in. A carried sample is on its segment's sheet.
+ */
+function sheetBends(rig: SecondaryRig): Int32Array {
+  const { bends, samples, segments } = rig
+  const middle = new Int32Array(rig.particleCount).fill(-1)
+  const neighbour = new Int32Array(rig.particleCount).fill(-1)
+  for (let k = 0; k < bends.count; k++) {
+    middle[bends.b[k]] = k
+    if (neighbour[bends.a[k]] < 0)
+      neighbour[bends.a[k]] = k
+    if (neighbour[bends.c[k]] < 0)
+      neighbour[bends.c[k]] = k
+  }
+  const bendAt = (particle: number): number => middle[particle] >= 0 ? middle[particle] : neighbour[particle]
+  const result = new Int32Array(samples.count).fill(-1)
+  for (let k = 0; k < samples.count; k++) {
+    const carrier = samples.carrier[k]
+    const end = carrier >= 0 ? segments.to[carrier] : samples.b[k]
+    const head = carrier >= 0 ? segments.from[carrier] : samples.a[k]
+    result[k] = middle[end] >= 0 ? middle[end] : middle[head] >= 0 ? middle[head] : bendAt(end) >= 0 ? bendAt(end) : bendAt(head)
+  }
+  return result
 }

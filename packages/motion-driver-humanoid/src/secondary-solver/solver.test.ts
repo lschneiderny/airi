@@ -506,6 +506,42 @@ describe('contact between simulated bodies', () => {
     expect(closestOfB(run(false, [-98, 0, 0]))).toBeGreaterThan(0.1 - 0.01)
   })
 
+  it('sends a sample that the skeleton moves through a sheet back to the side it met the sheet on', () => {
+    // The lattice with a sample on every bone's end, and a sample the skeleton places, in contact with column 1's end on
+    // row 2 from in front. In one substep the skeleton moves it to just behind that sample.
+    const run = (sheet: boolean): { probe: number, cloth: number } => {
+      const sketch = latticeSketch()
+      const index = (column: number, row: number): number => column * 4 + row
+      if (sheet)
+        sketch.bends = [1, 2, 3].map(row => ({ a: index(0, row), b: index(1, row), c: index(2, row), segment: row - 1 + 3, low: -1, high: 1 }))
+      const probe = sketch.particles.length
+      sketch.particles.push({ at: [0, -2, 0.55], mass: 0 })
+      sketch.samples = [
+        ...sketch.segments.map(segment => ({ a: segment.from, b: segment.to, t: 1, radius: 0.3, colliders: [] })),
+        { a: probe, b: probe, t: 0, radius: 0.3, colliders: [], group: 1 },
+      ]
+      const { rig, rest } = buildRig(sketch)
+      const solver = new SecondarySolver(rig, { gravity: [0, 0, 0] })
+      // Read four frames after the move, before the lattice's joints bring it back toward its drawn place.
+      for (let frame = 0; frame < 34; frame++) {
+        placeRig(solver, rest, STILL)
+        if (frame >= 30)
+          solver.basePosition[probe * 3 + 2] = -0.35
+        // The move happens within one substep.
+        solver.step(frame === 30 ? SECONDARY_SUBSTEP : 1 / 60)
+      }
+      const z = (particle: number): number => solver.position[particle * 3 + 2]
+      return { probe: z(probe), cloth: z(index(1, 2)) }
+    }
+
+    // Pushed along the line between them, the cloth stays where the probe came through to, in front of it.
+    const line = run(false)
+    expect(line.cloth).toBeGreaterThan(line.probe + 0.5)
+    // As a sheet it keeps the side it met: the cloth goes behind the probe.
+    const sheet = run(true)
+    expect(sheet.cloth).toBeLessThan(sheet.probe - 0.5)
+  })
+
   /** The largest turn of any bone's swing in one frame over the last `scored` of `frames` frames at 60 a second, degrees. */
   function largestTurn(solver: SecondarySolver, rest: Float64Array, frames: number, scored = 1, pose: (frame: number) => RootPose = () => STILL): number {
     let previous = Float64Array.from(solver.swing)
