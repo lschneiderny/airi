@@ -191,9 +191,9 @@ describe('the act layer', () => {
     // Her weight is on her right foot by then (support 0.95 or more), so each term is near its full size.
     expect(-delta('pelvisX') / (0.25 * lateralGain)).toBeGreaterThan(0.95)
     expect(-delta('pelvisX') / (0.25 * lateralGain)).toBeLessThan(1.001)
-    // The fitted stand rolls the hips 7.3 degrees on its own, and their bound of 10 degrees starts to hold at 8, so
-    // the act's 2 degrees more arrive as about 1.7.
-    expect(-delta('hipsRoll') / DEG).toBeGreaterThan(1.6)
+    // The fitted stand rolls the hips 7.3 degrees on its own, and their bound leaves free as far as capture rolls them
+    // (`HIPS_ROLL_FREE`), so the act's 2 degrees more arrive whole.
+    expect(-delta('hipsRoll') / DEG).toBeCloseTo(2, 1)
     expect((delta('lowerRoll') + delta('midRoll') + delta('upperRoll')) / DEG).toBeGreaterThan(2.35)
   })
 

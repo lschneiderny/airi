@@ -9,13 +9,14 @@ import { parseTrace } from '@proj-airi/qa-tools/t2-3d/read-trace'
 
 import { parseBvh } from '../reference/bvh'
 import { convertBvh } from '../reference/ingest'
+import { ingestSpeakerTake, SPEAKERS, speakerTakeName, speakerTakes } from '../talk/capture'
 import { frameStepSpeeds, JITTER_JOINTS, readStand } from './read'
 import { STAYSTILL_JOINTS, takeFromBvh, takeFromTrace } from './take'
 
 /**
  * The capture a stand is compared with, by what each is: `people` are fifty people who wait, markerless capture;
  * `relaxed` is one actor who stands relaxed and talks, optical capture; `atEase` is the same actor standing silent with
- * her arms hanging; `quiet` are the stands before the walks of an inertial-suit capture, a few seconds to half a minute
+ * her arms hanging; `speakers` are thirty people who stand and talk, optical capture; `quiet` are the stands before the walks of an inertial-suit capture, a few seconds to half a minute
  * each. `trust` says what each may be read for.
  */
 export const STAND_SOURCES = {
@@ -36,6 +37,12 @@ export const STAND_SOURCES = {
     licence: 'CC BY-NC-ND 4.0 (Ghorbani et al., ZeroEGGS); Geno retarget by Daniel Holden, non-commercial research use',
     url: 'https://github.com/orangeduck/zeroeggs-retarget',
     trust: 'One take: how still a silent stand is. She does not shift her weight in it, so it says nothing of the weight.',
+  },
+  speakers: {
+    dataset: 'BEAT, the English speech takes of thirty speakers (Liu et al.), on BEAT\'s own skeleton',
+    licence: 'Apache-2.0',
+    url: 'https://github.com/PantoMatrix/BEAT',
+    trust: 'Thirty speakers who stand and talk to a camera, optical capture, read only where both feet stay planted for 12 s or more: the weight between utterances (which foot she favours, the stays and the returns within a leg) and the pelvis\'s drift. They talk and gesture, so their trunk, head and hands are no measure of a silent stand.',
   },
   quiet: {
     dataset: '100STYLE, the idle takes of the everyday styles (Geno retarget)',
@@ -136,7 +143,14 @@ export async function readStandSources(directory: string, manifest: ReferenceMan
     const ranges = marks.get(id) ?? []
     people.push(readStand(take, { ceiling, marked: frame => ranges.some(([from, to]) => frame >= from && frame <= to) }))
   }
-  if (!quiet.length || !people.length)
-    throw new Error('the reference directory holds no quiet stand or no StayStill idle take')
-  return { readings: { people, relaxed: relaxed.map(take => readStand(take)), atEase: [readStand(atEase)], quiet }, ceiling }
+  const speakers: StandReading[] = []
+  for (let speaker = 1; speaker <= SPEAKERS.count; speaker++) {
+    for (const take of await speakerTakes(directory, speaker)) {
+      signal.throwIfAborted()
+      speakers.push(readStand(takeFromTrace(parseTrace(await ingestSpeakerTake(directory, take)), speakerTakeName(take))))
+    }
+  }
+  if (!quiet.length || !people.length || !speakers.length)
+    throw new Error('the reference directory holds no quiet stand, no StayStill idle take or no BEAT speech take')
+  return { readings: { people, relaxed: relaxed.map(take => readStand(take)), atEase: [readStand(atEase)], speakers, quiet }, ceiling }
 }

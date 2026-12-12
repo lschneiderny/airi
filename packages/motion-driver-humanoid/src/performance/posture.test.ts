@@ -247,30 +247,36 @@ describe('posture performance', () => {
       expect(drawDepth(draw)).toBeGreaterThanOrEqual(drawDepth(draw - 0.01))
   })
 
-  it('schedules each shift to the other foot after a fitted leg, and the first after the shortest one', () => {
+  it('schedules each shift to the other foot after a fitted leg, longer on the foot she favours, and the first to it after the shortest one', () => {
     const posture = new BodyPosture(traits, 3)
     const out = new Float64Array(BODY_CHANNELS.length)
     const shifts: { at: number, target: number }[] = []
-    const settled: number[] = []
-    for (let tick = 0; tick < 1200 / BODY_TICK; tick++) {
+    for (let tick = 0; tick < 2400 / BODY_TICK; tick++) {
       const before = posture.shifts
       out.fill(0)
       posture.step(idleInput(tick * BODY_TICK), out)
-      if (posture.shifts !== before) {
-        settled.push(posture.support)
-        shifts.push({ at: tick * BODY_TICK, target: 0 })
-      }
+      if (posture.shifts !== before)
+        shifts.push({ at: tick * BODY_TICK, target: posture.target })
     }
     expect(shifts[0].at).toBeCloseTo(STAND_FIT.leg.shortest, 1)
-    // The weight is on one foot when the next shift comes, and each shift takes it to the other.
-    for (let k = 2; k < settled.length; k++)
-      expect(Math.sign(settled[k])).toBe(-Math.sign(settled[k - 1]))
-    const legs = shifts.slice(1).map((shift, k) => shift.at - shifts[k].at - STAND_FIT.crossingSeconds)
-    expect(Math.min(...legs)).toBeGreaterThanOrEqual(STAND_FIT.leg.shortest - 2 * BODY_TICK)
-    expect(Math.max(...legs)).toBeLessThanOrEqual(STAND_FIT.leg.longest + 2 * BODY_TICK)
-    const sorted = [...legs].sort((a, b) => a - b)
-    expect(sorted[Math.floor(sorted.length / 2)]).toBeGreaterThan(0.75 * STAND_FIT.leg.median)
-    expect(sorted[Math.floor(sorted.length / 2)]).toBeLessThan(1.25 * STAND_FIT.leg.median)
+    expect(Math.sign(shifts[0].target)).toBe(posture.home)
+    // Each shift takes her weight to the other foot.
+    for (let k = 1; k < shifts.length; k++)
+      expect(Math.sign(shifts[k].target)).toBe(-Math.sign(shifts[k - 1].target))
+    const legs = shifts.slice(1).map((shift, k) => ({ home: Math.sign(shifts[k].target) === posture.home, seconds: shift.at - shifts[k].at - STAND_FIT.crossingSeconds }))
+    expect(Math.min(...legs.map(leg => leg.seconds))).toBeGreaterThanOrEqual(STAND_FIT.leg.shortest - 2 * BODY_TICK)
+    expect(Math.max(...legs.map(leg => leg.seconds))).toBeLessThanOrEqual(STAND_FIT.leg.longest + 2 * BODY_TICK)
+    for (const side of ['home', 'off'] as const) {
+      const sorted = legs.filter(leg => leg.home === (side === 'home')).map(leg => leg.seconds).sort((a, b) => a - b)
+      const median = sorted[Math.floor(sorted.length / 2)]
+      expect(median, side).toBeGreaterThan(0.8 * STAND_FIT.leg[side].median)
+      expect(median, side).toBeLessThan(1.2 * STAND_FIT.leg[side].median)
+    }
+  })
+
+  it('favours one foot or the other by the seed', () => {
+    const homes = new Set(Array.from({ length: 16 }, (_, seed) => new BodyPosture(traits, seed).home))
+    expect([...homes].sort()).toEqual([-1, 1])
   })
 
   it('parks the leg joints\' midpoint, not the hips bone, at the fitted offset, and keeps the standing leg\'s joint at its height', () => {
@@ -321,6 +327,28 @@ describe('posture performance', () => {
     const under = settled({ ...traits, spineParent: 'hips' }, 'walking', 1)
     expect(Math.abs(under('neckRoll'))).toBeLessThan(0.01)
     expect(Math.abs(under('headRoll'))).toBeLessThan(0.01)
+  })
+
+  it('lets the trunk\'s answer to the drift fore and aft go under the gait\'s weight, as the lean does', () => {
+    // With the stand's amplitude at zero there is no drift and no lean: under a whole gait the trunk must take the same.
+    // The pelvis channel is left to the performer, which hands it to the gait by the gait's weight.
+    const pitch = (amplitude: number, weight: number) => {
+      const posture = new BodyPosture(traits, 3)
+      const gait = { mode: 'walking' as const, walkForm: false, weight, support: 0, channels: new Float64Array(BODY_CHANNELS.length), ankles: null }
+      const out = new Float64Array(BODY_CHANNELS.length)
+      const fore: number[] = []
+      for (let tick = 0; tick < 30 / BODY_TICK; tick++) {
+        out.fill(0)
+        const input = idleInput(tick * BODY_TICK)
+        posture.step({ ...input, gait, posture: { ...input.posture, amplitude } }, out)
+        fore.push(out[c('lowerPitch')])
+      }
+      return fore
+    }
+    const drifting = pitch(1, 0)
+    const still = pitch(0, 0)
+    expect(Math.max(...drifting.map((value, i) => Math.abs(value - still[i])))).toBeGreaterThan(0.001)
+    expect(pitch(1, 1)).toEqual(pitch(0, 1))
   })
 
   it('rolls the lower trunk against the world by the fitted answer, whichever bone it hangs from', () => {
