@@ -521,8 +521,9 @@ export const motion3dScenarios: readonly Motion3dScenario[] = [
   {
     /**
      * Version 1, the scenario talk is measured on: spoken turns whose voice level is like the app's lip-sync level of
-     * a voice (`TALK_VOICE`), with 3 to 6 s of listening between turns. A turn that would pass the end of the run is
-     * cut to end half a second before it, and dropped under two seconds. It sets no energy or mood, so `--energy` and
+     * a voice (`TALK_VOICE`), with 3 to 6 s of silence between turns. It sends no activity cue, so between turns she
+     * is in idle mode, not listening. A turn that would pass the end of the run is cut to end half a second before it,
+     * and dropped under two seconds. It sets no energy or mood, so `--energy` and
      * `--mood` hold for the whole run, and it shows no chat panel.
      */
     version: 1,
