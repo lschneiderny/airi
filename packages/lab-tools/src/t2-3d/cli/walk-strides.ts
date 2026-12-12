@@ -11,7 +11,7 @@ import { parseTrace, readTrace } from '@proj-airi/qa-tools/t2-3d/read-trace'
 import { sha256 } from '../gate/load'
 import { ingestClip } from '../reference/ingest'
 import { readManifest } from '../reference/manifest'
-import { carryRead, fitWalkStrides, readWalkStrides, readWalkStridesFit, WALK_PACE_KEYS, WALK_PACE_MEASURES, WALK_STRIDE_LABELS, WALK_STRIDE_PARTS, WALK_STRIDE_SWINGS, WALK_STRIDE_TOGETHER_KEYS, WALK_STRIDE_TOGETHER_LABELS } from '../walk-strides/fit'
+import { addTravelPace, carryRead, fitWalkStrides, readWalkStrides, readWalkStridesFit, travelNetChange, WALK_PACE_KEYS, WALK_PACE_MEASURES, WALK_STRIDE_LABELS, WALK_STRIDE_PARTS, WALK_STRIDE_SWINGS, WALK_STRIDE_TOGETHER_KEYS, WALK_STRIDE_TOGETHER_LABELS, WALK_TRAVEL_PACE } from '../walk-strides/fit'
 
 const USAGE = 'Usage: lab:motion3d walk-strides fit --from <reference directory> --out <new fit.json> [--manifest <clips.json>]\n       lab:motion3d walk-strides <walk run directory>...'
 
@@ -82,6 +82,8 @@ function printReading(reading: WalkStridesReading, { fit, bands }: Pick<WalkStri
     const timing = reading.timing[part]
     console.info(`TIMING ${WALK_STRIDE_LABELS[part]} strides: change ${timing.change.toFixed(3)} (${sideOf(timing.change, bands.timing[part])}), carry ${carry(timing)}; capture ${bandText(bands.timing[part])}, carry ${signed(fit.timing[part].carry.value)} (${signed(fit.timing[part].carry.p5)} to ${signed(fit.timing[part].carry.p95)})`)
   }
+  const net = travelNetChange(reading.travelPace, fit.travelNet.coefficients)
+  console.info(`NET pelvis travel's size change net of its pace, by capture's coefficients: ${net.toFixed(3)} of ${reading.size.travel.change.toFixed(3)} over ${reading.travelPace.n} pairs; capture ${fit.travelNet.change.value.toFixed(3)} (${fit.travelNet.change.p5.toFixed(3)} to ${fit.travelNet.change.p95.toFixed(3)})`)
   for (const name of WALK_STRIDE_TOGETHER_KEYS) {
     const { size, timing } = reading.together[name]
     const band = bands.together[name]
@@ -106,6 +108,8 @@ function printPooled(readings: readonly WalkStridesReading[], { fit }: Pick<Walk
     line(`SIZE ${WALK_STRIDE_LABELS[part]}`, reading => reading.size[part], fit.size[part].carry)
   for (const part of WALK_STRIDE_SWINGS)
     line(`TIMING ${WALK_STRIDE_LABELS[part]}`, reading => reading.timing[part], fit.timing[part].carry)
+  const sums = addTravelPace(readings.map(reading => reading.travelPace))
+  console.info(`POOLED pelvis travel's size change net of its pace, by capture's coefficients: ${travelNetChange(sums, fit.travelNet.coefficients).toFixed(3)} over ${sums.n} pairs; capture ${fit.travelNet.change.value.toFixed(3)} (${fit.travelNet.change.p5.toFixed(3)} to ${fit.travelNet.change.p95.toFixed(3)})`)
 }
 
 async function readRuns(dirs: readonly string[], context: Motion3dCliContext): Promise<number> {
@@ -132,7 +136,7 @@ async function writeFit(from: string, out: string, manifestOption: string | unde
   const walkDatasets = new Set(manifest.clips.filter(clip => clip.class === 'walk').map(clip => clip.dataset))
   const file: WalkStridesFit = {
     kind: 'walk-strides-fit',
-    version: 1,
+    version: 2,
     source: { manifestSha256: sha256(await readFile(manifestPath, 'utf8')), datasets: manifest.datasets.filter(dataset => walkDatasets.has(dataset.id)) },
     ...fitted,
   }
@@ -150,6 +154,8 @@ async function writeFit(from: string, out: string, manifestOption: string | unde
     console.info(`FIT size of ${WALK_STRIDE_LABELS[part]}: change ${fit.size[part].change.value.toFixed(3)} (p5 ${fit.size[part].change.p5.toFixed(3)}, p95 ${fit.size[part].change.p95.toFixed(3)}), carry ${signed(fit.size[part].carry.value)} (${signed(fit.size[part].carry.p5)} to ${signed(fit.size[part].carry.p95)})`)
   for (const part of WALK_STRIDE_SWINGS)
     console.info(`FIT timing of ${WALK_STRIDE_LABELS[part]}, strides: change ${fit.timing[part].change.value.toFixed(3)} (p5 ${fit.timing[part].change.p5.toFixed(3)}, p95 ${fit.timing[part].change.p95.toFixed(3)}), carry ${signed(fit.timing[part].carry.value)} (${signed(fit.timing[part].carry.p5)} to ${signed(fit.timing[part].carry.p95)})`)
+  const net = fit.travelNet
+  console.info(`FIT pelvis travel's size change net of its pace: ${net.change.value.toFixed(3)} (p5 ${net.change.p5.toFixed(3)}, p95 ${net.change.p95.toFixed(3)}); the pace explains ${net.explained.toFixed(3)} of its mean square; coefficients ${WALK_TRAVEL_PACE.map((name, i) => `${name} ${net.coefficients[i].toFixed(3)}`).join(', ')}`)
   for (const name of WALK_STRIDE_TOGETHER_KEYS)
     console.info(`BAND ${WALK_STRIDE_TOGETHER_LABELS[name]} together: size ${signed(bands.together[name].size.p5)} to ${signed(bands.together[name].size.p95)}, median ${signed(bands.together[name].size.p50)}; timing ${signed(bands.together[name].timing.p5)} to ${signed(bands.together[name].timing.p95)}, median ${signed(bands.together[name].timing.p50)}`)
   console.info(`FIT ${out} sha256=${sha256(bytes)}`)

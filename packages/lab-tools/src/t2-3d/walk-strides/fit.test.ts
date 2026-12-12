@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest'
 
 import { fitWalkStridesFromCapture } from '../cli/walk-strides'
 import { readManifest } from '../reference/manifest'
-import { carryOf, carryRead, fitWalkStrides, readWalkStridesFit, strideStatistics, WALK_PACE_KEYS, WALK_STRIDE_PARTS, WALK_STRIDE_SWINGS, WALK_STRIDE_TOGETHER_KEYS, WALK_STRIDE_VARIED } from './fit'
+import { carryOf, carryRead, fitWalkStrides, readWalkStridesFit, strideStatistics, WALK_PACE_KEYS, WALK_STRIDE_PARTS, WALK_STRIDE_SWINGS, WALK_STRIDE_TOGETHER_KEYS, WALK_STRIDE_VARIED, WALK_TRAVEL_PACE } from './fit'
 
 const manifestPath = fileURLToPath(new URL('../../../fixtures/motion3d/realism-clips.json', import.meta.url))
 const mocapDir = process.env.AIRI_QA_MOCAP_DIR
@@ -51,6 +51,7 @@ describe('the committed walk strides fit', () => {
         expect(style.size[part].change, `${style.clip} size ${part}`).toBeCloseTo(stored.size[part].change, 9)
       for (const part of WALK_STRIDE_SWINGS)
         expect(style.timing[part].change, `${style.clip} timing ${part}`).toBeCloseTo(stored.timing[part].change, 9)
+      expect([style.travelPace.n, style.travelPace.yy], `${style.clip} travel's pace`).toEqual([stored.travelPace.n, expect.closeTo(stored.travelPace.yy, 9)])
     }
     expect(rebuilt.fit).toEqual(committed.fit)
   }, 300000)
@@ -60,7 +61,7 @@ describe('the committed walk strides fit', () => {
 function stride(index: number, size: Partial<Record<WalkStridePart, number>>, at: Partial<Record<WalkStridePart, number>> = {}, turn = 0, side: LegSide = 'left'): WalkStride {
   const sizes = { ...Object.fromEntries([...WALK_STRIDE_PARTS, 'otherUpperArm'].map(part => [part, 1])), time: 1, length: 1, ...size } as WalkStride['size']
   const ats = { ...Object.fromEntries([...WALK_STRIDE_PARTS, 'otherUpperArm'].map(part => [part, 0])), ...at } as WalkStride['at']
-  return { span: 0, side, index, speed: sizes.length / sizes.time, turn, size: sizes, at: ats }
+  return { span: 0, side, index, speed: sizes.length / sizes.time, turn, size: sizes, at: ats, steps: null }
 }
 
 describe('strideStatistics', () => {
@@ -125,8 +126,12 @@ describe('fitWalkStrides', () => {
       size: Object.fromEntries(WALK_STRIDE_PARTS.map(part => [part, spread(change)])) as WalkStridesStyle['size'],
       timing: Object.fromEntries(WALK_STRIDE_SWINGS.map(part => [part, spread(change / 10)])) as WalkStridesStyle['timing'],
       together: Object.fromEntries(WALK_STRIDE_TOGETHER_KEYS.map(key => [key, { size: 0, timing: 0 }])) as WalkStridesStyle['together'],
+      // Ten pairs whose travel differs by the stride time's difference, plus a part of its own whose change is `change`.
+      travelPace: { xx: WALK_TRAVEL_PACE.map((_, i) => WALK_TRAVEL_PACE.map((_, j) => i === j ? 10 : 0)), xy: WALK_TRAVEL_PACE.map((_, i) => i === 0 ? 10 : 0), yy: 10 + 20 * change ** 2, n: 10 },
     })
     const { fit, bands } = fitWalkStrides([style(0.1), style(0.2234), style(0.4)])
+    expect(fit.travelNet.coefficients).toEqual([1, 0, 0, 0, 0, 0])
+    expect(fit.travelNet.change.value).toBe(0.223)
     expect(fit.size.upperArm.change.value).toBe(0.223)
     expect(fit.size.upperArm.carry).toEqual({ value: 0.3, p5: 0.3, p95: 0.3 })
     expect(fit.timing.chest.change.value).toBe(0.022)
