@@ -106,35 +106,56 @@ describe('readMMDSecondaryRig', () => {
     expect(tables.links.lengthen[0]).toBeCloseTo(Math.hypot(2.3, 0.3, 0.3) - 2, 9)
   })
 
-  it('bends a row of sideways joints that limit turning only as far as they allow, on its own side', () => {
+  /**
+   * A sheet of chains two bones long, hanging from `tops`, with the same sideways joint between chains `i` and `j` at
+   * both rows, listed in the order given.
+   */
+  function sheet(tops: readonly Vec3[], joints: readonly (readonly [number, number, Partial<Joint>])[]) {
     const { rig, root } = withRoot()
-    // Three chains on an arc, so the middle one's end sits outside the line between its neighbours' ends.
-    const chains = [[-1, 9, 0.5], [0, 9, 1], [1, 9, 0.5]].map(top => rig.chain(0, root, top as Vec3, 1))
-    rig.joint(chains[0].bodies[0], chains[1].bodies[0], { rotationMin: [-0.2, -0.2, 0], rotationMax: [0.2, 0.2, 0] })
-    rig.joint(chains[1].bodies[0], chains[2].bodies[0], { rotationMin: [-0.1, -0.1, 0], rotationMax: [0.1, 0.1, 0] })
-    // A joint free to turn bends nothing.
-    rig.chain(0, root, [2, 9, 0], 1)
-    rig.joint(chains[2].bodies[0], rig.rigidBodies.length - 1, { rotationMin: [-2, -2, -2], rotationMax: [2, 2, 2] })
-    const { rig: tables } = rig.read()
+    const chains = tops.map(top => rig.chain(0, root, top, 2))
+    for (let row = 0; row < 2; row++) {
+      for (const [i, j, options] of joints)
+        rig.joint(chains[i].bodies[row], chains[j].bodies[row], options)
+    }
+    const read = rig.read()
+    const tables = read.rig
+    const end = (chain: number, row: number) => tables.segments.to[[...read.segmentBone].indexOf(chains[chain].bones[row])]
+    return { tables, end }
+  }
+  const turning = (limit: number): Partial<Joint> => ({ rotationMin: [-limit, -limit, 0], rotationMax: [limit, limit, 0] })
 
-    // Links 0 and 3 join the ends; 1, 2, 4 and 5 are the quads' diagonals; 6 is the free joint's.
-    const ends = [tables.links.a[0], tables.links.b[0], tables.links.b[3]]
-    expect(tables.bends.count).toBe(1)
-    expect([tables.bends.a[0], tables.bends.b[0], tables.bends.c[0]]).toEqual(ends)
-    // The middle end rests 0.5 off the line between the others; the range opens and closes the corner by 0.3, both
-    // limits together, and keeps the side it rests on.
-    const [low, high] = [tables.bends.low[0], tables.bends.high[0]].map(Math.abs).sort((x, y) => x - y)
-    expect(Math.sign(tables.bends.low[0])).toBe(Math.sign(tables.bends.high[0]))
-    expect(low).toBeLessThan(0.5)
-    expect(high).toBeGreaterThan(0.5)
+  it('bends a sheet\'s rows of sideways joints that limit turning only as far as they allow, on their own side', () => {
+    // Three chains on an arc, so the middle one's ends sit outside the line between their neighbours' ends.
+    const { tables, end } = sheet([[-1, 9, 0.5], [0, 9, 1], [1, 9, 0.5]], [[0, 1, turning(0.2)], [1, 2, turning(0.1)]])
+
+    expect(tables.bends.count).toBe(2)
+    for (let row = 0; row < 2; row++) {
+      const k = [...tables.bends.b].indexOf(end(1, row))
+      expect([tables.bends.a[k], tables.bends.c[k]].sort()).toEqual([end(0, row), end(2, row)].sort())
+      // The middle end rests 0.5 off the line between the others; the range opens and closes the corner by 0.3, both
+      // limits together, and keeps the side it rests on.
+      const [low, high] = [tables.bends.low[k], tables.bends.high[k]].map(Math.abs).sort((x, y) => x - y)
+      expect(Math.sign(tables.bends.low[k])).toBe(Math.sign(tables.bends.high[k]))
+      expect(low).toBeLessThan(0.5)
+      expect(high).toBeGreaterThan(0.5)
+    }
+  })
+
+  it('bends neither a joint free to turn nor a row that does not repeat down a sheet', () => {
+    const { rig, root } = withRoot()
+    // A lone row of three chains one bone long, such as a braid's strands tied at one depth.
+    const lone = [[-1, 9, 0.5], [0, 9, 1], [1, 9, 0.5]].map(top => rig.chain(0, root, top as Vec3, 1))
+    rig.joint(lone[0].bodies[0], lone[1].bodies[0], turning(0.2))
+    rig.joint(lone[1].bodies[0], lone[2].bodies[0], turning(0.2))
+    expect(rig.read().rig.bends.count).toBe(0)
+
+    const free = sheet([[-1, 9, 0.5], [0, 9, 1], [1, 9, 0.5]], [[0, 1, turning(0.2)], [1, 2, { rotationMin: [-2, -2, -2], rotationMax: [2, 2, 2] }]])
+    expect(free.tables.bends.count).toBe(0)
   })
 
   it('turns a row\'s corner by both of its joints\' limits together', () => {
     const range = (limits: readonly [number, number]) => {
-      const { rig, root } = withRoot()
-      const chains = [[-1, 9, 0.5], [0, 9, 1], [1, 9, 0.5]].map(top => rig.chain(0, root, top as Vec3, 1))
-      limits.forEach((limit, i) => rig.joint(chains[i].bodies[0], chains[i + 1].bodies[0], { rotationMin: [-limit, -limit, 0], rotationMax: [limit, limit, 0] }))
-      const { bends } = rig.read().rig
+      const { bends } = sheet([[-1, 9, 0.5], [0, 9, 1], [1, 9, 0.5]], [[0, 1, turning(limits[0])], [1, 2, turning(limits[1])]]).tables
       return [bends.low[0], bends.high[0]]
     }
 
@@ -146,14 +167,10 @@ describe('readMMDSecondaryRig', () => {
   })
 
   it('lets a nearly straight row bend only as far as straight, not through to the other side', () => {
-    const { rig, root } = withRoot()
     // A corner of about 170 degrees that its joints may open by 0.5 rad, well past straight.
-    const chains = [[-1, 9, 0], [0, 9, 0.09], [1, 9, 0]].map(top => rig.chain(0, root, top as Vec3, 1))
-    rig.joint(chains[0].bodies[0], chains[1].bodies[0], { rotationMin: [-0.5, -0.5, 0], rotationMax: [0.5, 0.5, 0] })
-    rig.joint(chains[1].bodies[0], chains[2].bodies[0], { rotationMin: [-0.5, -0.5, 0], rotationMax: [0.5, 0.5, 0] })
-    const { rig: tables } = rig.read()
+    const { tables } = sheet([[-1, 9, 0], [0, 9, 0.09], [1, 9, 0]], [[0, 1, turning(0.5)], [1, 2, turning(0.5)]])
 
-    expect(tables.bends.count).toBe(1)
+    expect(tables.bends.count).toBe(2)
     const [low, high] = [tables.bends.low[0], tables.bends.high[0]].map(Math.abs).sort((x, y) => x - y)
     expect(tables.bends.low[0] * tables.bends.high[0]).toBeGreaterThanOrEqual(0)
     expect(low).toBeCloseTo(0, 9)
@@ -163,14 +180,10 @@ describe('readMMDSecondaryRig', () => {
   it('lets a row drawn straight bend to either side, whatever order its joints are listed in', () => {
     // Exactly straight, and off the line by less than the reader tells apart from straight.
     for (const [reversed, offset] of [[false, 0], [true, 0], [false, 5e-7], [true, 5e-7]] as const) {
-      const { rig, root } = withRoot()
-      const chains = [[-1, 9, 0], [0, 9, offset], [1, 9, 0]].map(top => rig.chain(0, root, top as Vec3, 1))
-      const pairs = [[0, 1], [1, 2]]
-      for (const [a, b] of reversed ? pairs.toReversed() : pairs)
-        rig.joint(chains[a].bodies[0], chains[b].bodies[0], { rotationMin: [-0.5, -0.5, 0], rotationMax: [0.5, 0.5, 0] })
-      const { rig: tables } = rig.read()
+      const pairs = [[0, 1, turning(0.5)], [1, 2, turning(0.5)]] as const
+      const { tables } = sheet([[-1, 9, 0], [0, 9, offset], [1, 9, 0]], reversed ? pairs.toReversed() : pairs)
 
-      expect(tables.bends.count).toBe(1)
+      expect(tables.bends.count).toBe(2)
       expect(tables.bends.high[0]).toBeGreaterThan(0)
       expect(tables.bends.low[0]).toBeCloseTo(-tables.bends.high[0], 9)
     }
