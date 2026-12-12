@@ -212,11 +212,36 @@ const doubleSupport = 2 * stanceShare - 1
 /** Landing targets follow the predicted root until this swing progress, then freeze. */
 const replanUntil = 0.75
 /**
- * The share of a leg's length the bob plans a planted ankle to stand from its hip. At 0.988 the knee read 20 to 22
- * degrees at recorded heel strikes on two rigs (walking adults 4 to 10); 0.990 reads 18.5 and keeps the leash idle.
+ * The walking leg's plan. `reach` is how far the leg is stretched at a heel strike as the lab reads one, the distance
+ * from the leg joint to the ankle as a share of the thigh's and the shank's lengths together. `hangAt` is the share of
+ * a stride, counted from that strike of the leg's own foot, at which the swinging foot is most toe-down: from there it
+ * turns toe-up for the next strike.
+ *
+ * Fitted to the 14 everyday walks of 100STYLE by `lab:motion3d walk-legs fit`: each value is the styles' median, a
+ * style's value being the mean of its two legs. `packages/lab-tools/fixtures/motion3d/walk-legs-v1.json` holds the fit
+ * with its spread over the styles and its source, and a lab-tools test holds these numbers equal to it. Change them
+ * only by fitting again.
  */
-const planReach = 0.990
+export const WALK_LEG_FIT = { reach: 0.998, hangAt: 0.702 } as const
+/**
+ * The share of a leg's length past which a rig's leg IK misses its target (13-rig survey, natural walk refit ADR). On
+ * two rigs the feet's largest miss stayed at 0.008 and 0.002 of the gate's unit up to here, and read 0.032 and 0.030
+ * with the limit at 0.998.
+ */
 const hardReach = 0.993
+/**
+ * How far inside the rig's limit the plan stays. The plan does not hold the pelvis's list and twist, so a planted
+ * ankle ends up to 0.00012 L further from its hip than planned (the `journey` scenario of the unit tests, with the
+ * plan at the limit). One thousandth, the precision a fit is stored to, keeps the leash idle.
+ */
+const reachMargin = 0.001
+/**
+ * The share of a leg's length the bob plans a planted ankle to stand from its hip at a heel strike: the fit's reach,
+ * as far as the rig's leg can hold it. Capture's legs are straighter at the strike than a rig's IK holds, so every
+ * rig plans at its limit less the margin. The bob follows from it, and so does `stepLimit`: a rig whose reach limits
+ * its step takes the longer step the further reach allows.
+ */
+const planReach = Math.min(WALK_LEG_FIT.reach, hardReach - reachMargin)
 /** The share of a leg's length the gait lets a planted ankle stand from its hip: the leash's limit. */
 export const GAIT_REACH_SHARE = hardReach
 const kneeSoftening = 0.012
@@ -423,7 +448,7 @@ const gaitTick = 1 / 120
 /** Architecture 5.1: heel-strike and toe-off pitch at a full stride, scaled by min(1, strideScale). */
 const heelStrikePitch = 20 * radians
 const toeOffPitch = 28 * radians
-/** The toe-down pitch a swinging foot hangs at behind the knee, reached 30 % into the swing. */
+/** The toe-down pitch a swinging foot hangs at behind the knee, reached `swingHangAt` into the swing. */
 const swingHangPitch = 36 * radians
 /** Share of a walking swing by which the foot has turned to its landing facing (`sampleSwing`); judged on the stills. */
 const swingTurnBy = 0.7
@@ -464,9 +489,16 @@ export const WALK_PITCH_FIT = {
  * How long before this walk's heel strike the lab reads that strike, in steps. The lab takes a strike where the foot's
  * reach ahead peaks, and the foot is still coming down then; the fit's lags count from that peak, so the phase is moved
  * this far to meet them. Measured on headless walks of two rigs by `lab:motion3d walk-pitch <run>`: medians of 0.046 and
- * 0.045 step over 53 and 56 strikes.
+ * 0.045 step over 53 and 56 strikes. With the leg's plan fitted (`WALK_LEG_FIT`) both read 0.047, which is a tenth of
+ * a recorded frame from this value and inside the reading's spread (P5 0.019, P95 0.070), so it stays.
  */
 const strikeReadLead = 0.045
+/**
+ * The swing progress at which the foot is most toe-down: `WALK_LEG_FIT.hangAt` of a stride after the foot's own heel
+ * strike as the lab reads one. A stride is two steps, the foot leaves the floor `1 + doubleSupport` steps after its
+ * strike, and its swing lasts the rest.
+ */
+const swingHangAt = (2 * WALK_LEG_FIT.hangAt - strikeReadLead - (1 + doubleSupport)) / (1 - doubleSupport)
 /**
  * The pelvis's travel forward and back with each step, about the walk's average progress: its forward speed swings by
  * `share` of the walking speed about its mean, and it is furthest forward `lag` steps after a heel strike as the lab
@@ -2016,9 +2048,9 @@ class Locomotion {
     const ball = (pitch: number) => pivotOffset(-foot.ballForward, foot.ankleHeight, pitch)
     if (swing) {
       const w = swing.progress
-      // The foot hangs toe-down behind the knee until 45 % of the swing, then turns toe-up for the strike.
+      // The foot goes on toe-down behind the knee until `swingHangAt`, then turns toe-up for the strike.
       const hang = swingHangPitch * scale
-      const pitch = w < 0.45 ? swing.liftPitch - (hang + swing.liftPitch) * minJerk(Math.min(1, w / 0.3)) : -hang + (hang + strike) * minJerk((w - 0.45) / 0.55)
+      const pitch = w < swingHangAt ? swing.liftPitch - (hang + swing.liftPitch) * minJerk(w / swingHangAt) : -hang + (hang + strike) * minJerk((w - swingHangAt) / (1 - swingHangAt))
       // The swing's own path starts at the rolled ankle (`Swing.liftUp`), so only the strike's offset is added here.
       return { pitch, ankleOffset: scaleOffset(heel(Math.max(0, pitch)), minJerk((w - 0.7) / 0.3)), pivot: 'air' }
     }

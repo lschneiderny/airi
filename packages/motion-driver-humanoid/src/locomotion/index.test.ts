@@ -201,8 +201,10 @@ describe('sidestep', () => {
     // Re-pinned when the elbow came to trail by 0.04 s. Re-pinned when the trunk, the neck and the head came to pitch
     // with each step as fitted to capture (`WALK_PITCH_FIT`) and the frame gained `body.midPitch` and `body.headPitch`.
     // Re-pinned when the pelvis came to travel forward and back with each step as fitted to capture (`WALK_TRAVEL_FIT`).
-    // Re-pinned when the arms came to swing as fitted to capture (`WALK_ARM_FIT`).
-    expect(hash.digest('hex')).toBe('e244806d8c13a5812253777bfde6900ca3434b5ff5572c746c519f43a55cee06')
+    // Re-pinned when the arms came to swing as fitted to capture (`WALK_ARM_FIT`). Re-pinned when the leg came to
+    // reach as far at the strike as the rig's limit lets the fit to capture (`WALK_LEG_FIT`), and the swinging foot to
+    // turn toe-up from where the fit puts its most toe-down.
+    expect(hash.digest('hex')).toBe('68459655adfdd8eed082dcd9000e71b9afa0b0523124f7312d96b66b37af37c3')
   })
 
   it('finishes a withdrawn pair and settles with both feet planted', () => {
