@@ -61,6 +61,16 @@ class HttpError extends Error {
 }
 
 /**
+ * A fix review recording's header without what tells its side: the commit and the dirty flag of the run it came from.
+ * The page plays a recording by its rig, tracks and frames and reads neither; the store keeps the full header, and
+ * `review answers` reads it there.
+ */
+function blindHeader(bytes: Uint8Array): Uint8Array {
+  const header = JSON.parse(Buffer.from(bytes).toString('utf8')) as { source: Record<string, unknown> }
+  return new TextEncoder().encode(JSON.stringify({ ...header, source: { ...header.source, gitSha: null, dirty: null } }))
+}
+
+/**
  * The motion review site's server: the built page, the scenes, the fix reviews and the word examples of the review
  * store, and the models they name. It holds no listing of its own. Every request reads the store again, so a scene made while it runs shows
  * on the next reload.
@@ -149,9 +159,10 @@ export class ReviewSite {
         const [, side, extension] = /^(.+)\.pose\.(json|bin)$/.exec(fifth) ?? []
         const stored = await this.fixReview(third)
         const shown = SIDES.find(known => known === side)
-        const bytes = stored && shown && await store.file(third, `${recordingOn(stored.fixReview, shown)}.pose.${extension === 'json' ? 'json' : 'bin'}`)
-        if (!bytes)
+        const file = stored && shown && await store.file(third, `${recordingOn(stored.fixReview, shown)}.pose.${extension === 'json' ? 'json' : 'bin'}`)
+        if (!file)
           throw new HttpError(404, `The fix review ${third} has no file ${fifth}`)
+        const bytes = extension === 'json' ? blindHeader(file) : file
         response.writeHead(200, { 'Content-Type': contentType(fifth), 'Content-Length': String(bytes.byteLength), 'Cache-Control': 'no-store' })
         response.end(bytes)
       }
