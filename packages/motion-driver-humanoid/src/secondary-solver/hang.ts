@@ -27,7 +27,7 @@ export function applyHang(rig: SecondaryRig, authorCompliance: Float64Array, han
 
 /**
  * Per segment, the mass of the moving particles it carries: its end, every particle of the segments below it, and the
- * heads of forked children it holds through links. Each particle counts once.
+ * heads of further children set from it. Each particle counts once.
  */
 export function massBelow(rig: SecondaryRig): Float64Array {
   const { segments, inverseMass } = rig

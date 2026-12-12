@@ -1622,7 +1622,7 @@ solver.step(seconds)
 
 The secondary solver moves hair, cloth and ornaments. A reader in the renderer package turns the author's physics rig
 into a `SecondaryRig` once at load: particles with an inverse mass (0 for one the skeleton places) and the author's
-linear damping, one segment per simulated bone, links for sideways joints, quad diagonals and forks, collision samples
+linear damping, one segment per simulated bone, links for sideways joints and quad diagonals, collision samples
 on the line between two particles with their joint group and collision groups and mask, and spheres, capsules and
 boxes to collide with. Each frame the reader writes the
 frame inputs: every particle's position at rest on the current skeleton (`basePosition`) and every collider's pose.
@@ -1634,9 +1634,13 @@ current skeleton to its simulated one. The solver adds no twist and moves no bon
   one; a box turns by the shortest arc. At most 8 substeps (`SECONDARY_MAX_SUBSTEPS`) run per update; a longer update
   spans its change of pose with 8 and drops the rest of its time.
 - A substep solves bone length, the joint spring, the joint limit, links, long range attachments, collisions, contact,
-  and bone length again. The last pass moves each bone's end onto its rest length from its head and gives 0.9 of that
-  correction back from the head's velocity. Joint limits are soft: a substep takes back
-  `SECONDARY_LIMIT_RELAXATION` (16%) of a violation.
+  and bone length again. Joint limits are soft: a substep takes back `SECONDARY_LIMIT_RELAXATION` (16%) of a
+  violation. A segment marked `endOnly` moves only its end for its spring and its limit, never its head.
+- The joint spring is a torque, as Bullet's is: it turns the bone toward its rest direction and its parent the other
+  way. A further child's spring leaves the parent alone, because its head is off the parent's end.
+- The last pass runs from the roots to the tips. It puts a further child's head where its parent's swing carries it,
+  because a drawn bone cannot twist, then moves each bone's end onto its rest length from its head. A head's velocity
+  gives back 90% of its child's move in this pass, or the child's mass share of that when the child is lighter.
 - Long range attachments hold each moving particle within its shortest path through bones and links from the nearest
   particle the skeleton places. They are derived from the tables when the solver is built.
 - Collision candidates are found once per update, within 2 units of the path each collider's centre travels in it.

@@ -215,6 +215,8 @@ export function readMMDSecondaryRig(source: MMDSecondaryRigSource): MMDSecondary
 
   // Where each simulated bone points, in model space.
   const head = (bone: number) => new Vector3(...bones[bone].position)
+  /** Bones whose end the reader made up from the file's tail or the body's axis, because the body sits on the head. */
+  const madeUpEnd = new Set<number>()
   const pointsAt = (bone: number): Vector3 => {
     const first = children.get(bone)?.[0]
     if (first !== undefined)
@@ -224,6 +226,7 @@ export function readMMDSecondaryRig(source: MMDSecondaryRigSource): MMDSecondary
     const centre = new Vector3(...body.shapePosition)
     if (centre.distanceTo(from) > ON_HEAD)
       return from.clone().addScaledVector(centre.sub(from), 2)
+    madeUpEnd.add(bone)
     const tail = bones[bone].tailPosition
     // A tail offset is in the file's handedness; the loader flips only positions, so z flips here.
     const end = typeof tail === 'number'
@@ -308,6 +311,7 @@ export function readMMDSecondaryRig(source: MMDSecondaryRigSource): MMDSecondary
     restLength: new Float64Array(count),
     limit: new Float64Array(count).fill(Math.PI),
     restoreCompliance: new Float64Array(count).fill(Infinity),
+    endOnly: Uint8Array.from(order, bone => madeUpEnd.has(bone) ? 1 : 0),
   }
   for (let s = 0; s < count; s++)
     segments.restLength[s] = positions[segments.from[s]].distanceTo(positions[segments.to[s]])
@@ -318,13 +322,6 @@ export function readMMDSecondaryRig(source: MMDSecondaryRigSource): MMDSecondary
   const link = (a: number, b: number, slack: number, compliance: number) => {
     if (a !== b)
       links.push({ a, b, rest: positions[a].distanceTo(positions[b]), slack, compliance })
-  }
-  // Forks: each further child's head is held by its parent's head and the first child's head.
-  for (const [bone, kids] of children) {
-    for (const kid of kids.slice(1)) {
-      link(headOf.get(bone)!, headOf.get(kid)!, 0, 0)
-      link(headOf.get(kids[0])!, headOf.get(kid)!, 0, 0)
-    }
   }
   const hung = new Set<number>()
   const sideLinks: { a: number, b: number, bodyA: number, bodyB: number }[] = []

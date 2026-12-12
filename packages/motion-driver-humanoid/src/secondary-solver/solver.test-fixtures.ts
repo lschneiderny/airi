@@ -6,7 +6,7 @@ type Vec3 = readonly [number, number, number]
 /** A made-up author's physics rig: particles at their rest positions, mass 0 for one the skeleton places. */
 export interface RigSketch {
   particles: { at: Vec3, mass: number, damping?: number }[]
-  segments: { from: number, to: number, parent: number, limitDegrees?: number, compliance?: number }[]
+  segments: { from: number, to: number, parent: number, limitDegrees?: number, compliance?: number, endOnly?: boolean }[]
   links?: { a: number, b: number, slack?: number, compliance?: number }[]
   /**
    * Each sample may touch every collider it names, at no allowance. Samples of different joint groups (default 0) keep
@@ -41,6 +41,7 @@ export function buildRig(sketch: RigSketch): { rig: SecondaryRig, rest: Float64A
       restLength: new Float64Array(sketch.segments.map(segment => distance(segment.from, segment.to))),
       limit: new Float64Array(sketch.segments.map(segment => (segment.limitDegrees ?? 180) * Math.PI / 180)),
       restoreCompliance: new Float64Array(sketch.segments.map(segment => segment.compliance ?? Infinity)),
+      endOnly: Uint8Array.from(sketch.segments, segment => segment.endOnly ? 1 : 0),
     },
     links: {
       count: links.length,

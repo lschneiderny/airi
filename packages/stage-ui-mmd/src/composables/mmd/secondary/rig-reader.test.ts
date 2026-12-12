@@ -126,7 +126,7 @@ describe('readMMDSecondaryRig', () => {
     expect(tables.segments.limit[Array.from(segmentBone).indexOf(free.bones[0])]).toBe(Math.PI)
   })
 
-  it('holds each further child of a fork with two hard links and shares the parent\'s mass between the children', () => {
+  it('links no further child of a fork, which the solver sets from its parent, and shares the parent\'s mass between the children', () => {
     const { rig, root } = withRoot()
     const stem = rig.chain(0, root, [0, 9, 0], 1)
     for (const x of [-0.5, 0.5]) {
@@ -136,9 +136,7 @@ describe('readMMDSecondaryRig', () => {
     const { rig: tables, report } = rig.read()
 
     expect(report.simulatedBones).toBe(3)
-    expect(tables.links.count).toBe(2)
-    expect(Array.from(tables.links.slack)).toEqual([0, 0])
-    expect(Array.from(tables.links.compliance)).toEqual([0, 0])
+    expect(tables.links.count).toBe(0)
     const heads = [tables.segments.from[1], tables.segments.from[2]]
     expect(heads.map(particle => 1 / tables.inverseMass[particle])).toEqual([0.5, 0.5])
   })
@@ -162,19 +160,22 @@ describe('readMMDSecondaryRig', () => {
     expect(allowance.get(1)).toBe(0)
   })
 
-  it('points an end body centred on its bone\'s head at the bone\'s tail, or along the body\'s Y axis without one', () => {
+  it('points an end body centred on its bone\'s head at the bone\'s tail, or along the body\'s Y axis without one, and lets that end push nothing', () => {
     const { rig, root } = withRoot()
     const withTail = rig.bone(0, [-1, 9, 0], [0, -2, 0])
     rig.joint(root, rig.body(withTail, [-1, 9, 0]))
     const withoutTail = rig.bone(0, [1, 9, 0])
     rig.joint(root, rig.body(withoutTail, [1, 9, 0], { shapeType: 2, shapeSize: [0.2, 1, 0] }))
+    const bodyBelow = rig.chain(0, root, [3, 9, 0], 1)
     const { rig: tables, report, segmentBone } = rig.read()
-    const length = (bone: number) => tables.segments.restLength[Array.from(segmentBone).indexOf(bone)]
+    const segment = (bone: number) => Array.from(segmentBone).indexOf(bone)
+    const length = (bone: number) => tables.segments.restLength[segment(bone)]
 
     expect(report.drawnBones).toBe(0)
     expect(length(withTail)).toBeCloseTo(2, 9)
     // A capsule's lever: half its height plus its radius.
     expect(length(withoutTail)).toBeCloseTo(0.7, 9)
+    expect([withTail, withoutTail, bodyBelow.bones[0]].map(bone => tables.segments.endOnly[segment(bone)])).toEqual([1, 1, 0])
   })
 
   it('counts one joint of each ignored kind, and drops a body without a bone', () => {
