@@ -40,10 +40,11 @@ export function convertBvh(clip: BvhClip, options: IngestOptions): MotionTraceV1
     throw new ReferenceRefusal('reference-manifest', 'Clip id must be an identifier, never a file path')
   const skeleton = resolveSkeleton(clip, options.profile, options.fingers)
   const stride = sourceStride(clip.frameTime)
-  // CMU's first frame is its T-pose. A Geno retarget is read whole unless a range is given (`IngestClipOptions.frameCuts`).
+  // CMU's first frame is its T-pose. A Geno retarget or a BEAT take is read whole unless a range is given (`IngestClipOptions.frameCuts`).
   const fullRanges: Partial<Record<SkeletonProfile, { start: number, stop: number }>> = {
     cmu: { start: 1, stop: clip.rotations.length },
     geno: { start: 0, stop: clip.rotations.length },
+    beat: { start: 0, stop: clip.rotations.length },
   }
   const range = options.range ?? fullRanges[options.profile]
   if (!range || !Number.isInteger(range.start) || !Number.isInteger(range.stop)

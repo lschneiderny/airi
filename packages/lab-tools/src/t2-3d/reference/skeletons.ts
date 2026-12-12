@@ -7,9 +7,36 @@ import { Matrix4, Quaternion, Vector3 } from 'three'
 
 import { ReferenceRefusal } from './bvh'
 
-export type SkeletonProfile = 'cmu' | '100style' | 'geno'
+export type SkeletonProfile = 'cmu' | '100style' | 'geno' | 'beat'
 
-/** Checked against the actual CMU MotionBuilder, 100STYLE and Geno (orangeduck retargets) hierarchies. */
+// One skeleton for the LAFAN1, ZeroEGGS, Motorica and 100STYLE retargets. Spine1 and Neck1 fold into their mapped
+// children, as the CMU helpers do; the fingers and the `*End` helper joints have no column.
+const geno: Partial<Record<MotionTraceBone, string>> = {
+  hips: 'Hips',
+  spine: 'Spine',
+  chest: 'Spine2',
+  upperChest: 'Spine3',
+  neck: 'Neck',
+  head: 'Head',
+  leftShoulder: 'LeftShoulder',
+  rightShoulder: 'RightShoulder',
+  leftUpperArm: 'LeftArm',
+  rightUpperArm: 'RightArm',
+  leftLowerArm: 'LeftForeArm',
+  rightLowerArm: 'RightForeArm',
+  leftHand: 'LeftHand',
+  rightHand: 'RightHand',
+  leftUpperLeg: 'LeftUpLeg',
+  rightUpperLeg: 'RightUpLeg',
+  leftLowerLeg: 'LeftLeg',
+  rightLowerLeg: 'RightLeg',
+  leftFoot: 'LeftFoot',
+  rightFoot: 'RightFoot',
+  leftToes: 'LeftToeBase',
+  rightToes: 'RightToeBase',
+}
+
+/** Checked against the actual CMU MotionBuilder, 100STYLE, Geno (orangeduck retargets) and BEAT hierarchies. */
 const profiles: Record<SkeletonProfile, Partial<Record<MotionTraceBone, string>>> = {
   'cmu': {
     hips: 'Hips',
@@ -57,32 +84,10 @@ const profiles: Record<SkeletonProfile, Partial<Record<MotionTraceBone, string>>
     leftToes: 'LeftToe',
     rightToes: 'RightToe',
   },
-  // One skeleton for the LAFAN1, ZeroEGGS, Motorica and 100STYLE retargets. Spine1 and Neck1 fold into their mapped
-  // children, as the CMU helpers do; the fingers and the `*End` helper joints have no column.
-  'geno': {
-    hips: 'Hips',
-    spine: 'Spine',
-    chest: 'Spine2',
-    upperChest: 'Spine3',
-    neck: 'Neck',
-    head: 'Head',
-    leftShoulder: 'LeftShoulder',
-    rightShoulder: 'RightShoulder',
-    leftUpperArm: 'LeftArm',
-    rightUpperArm: 'RightArm',
-    leftLowerArm: 'LeftForeArm',
-    rightLowerArm: 'RightForeArm',
-    leftHand: 'LeftHand',
-    rightHand: 'RightHand',
-    leftUpperLeg: 'LeftUpLeg',
-    rightUpperLeg: 'RightUpLeg',
-    leftLowerLeg: 'LeftLeg',
-    rightLowerLeg: 'RightLeg',
-    leftFoot: 'LeftFoot',
-    rightFoot: 'RightFoot',
-    leftToes: 'LeftToeBase',
-    rightToes: 'RightToeBase',
-  },
+  geno,
+  // BEAT's own skeleton names its body joints as Geno does, with the same chain from the hips to the head, so a BEAT
+  // take is read through the same joints as a Geno retarget. Its `ForeFoot` folds into the toes.
+  'beat': geno,
 }
 
 /**

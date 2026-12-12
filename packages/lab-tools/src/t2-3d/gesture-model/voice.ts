@@ -59,29 +59,37 @@ export function levelFromPcm(samples: Int16Array, sampleRate: number, hz: number
   })
 }
 
-/** Reads a canonical PCM WAV file: the format chunk must say 16-bit integer samples on one channel. */
+/**
+ * Reads a one-channel WAV file of 16-bit integer samples or of 32-bit float samples, which some
+ * of BEAT's voice files hold. Float samples come back on the 16-bit scale.
+ */
 export function readWav(bytes: Uint8Array): { samples: Int16Array, sampleRate: number } {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   const tag = (at: number) => String.fromCharCode(...bytes.subarray(at, at + 4))
   if (tag(0) !== 'RIFF' || tag(8) !== 'WAVE')
     throw new Error('Not a RIFF WAVE file')
   let sampleRate = 0
+  let float = false
   for (let at = 12; at + 8 <= bytes.length;) {
     const size = view.getUint32(at + 4, true)
     if (tag(at) === 'fmt ') {
       const format = view.getUint16(at + 8, true)
       const channels = view.getUint16(at + 10, true)
       const bits = view.getUint16(at + 22, true)
-      if (format !== 1 || channels !== 1 || bits !== 16)
-        throw new Error(`Expected 16-bit mono PCM, found format ${format}, ${channels} channels, ${bits} bits`)
+      float = format === 3 && bits === 32
+      if (channels !== 1 || (!float && (format !== 1 || bits !== 16)))
+        throw new Error(`Expected 16-bit PCM or 32-bit float on one channel, found format ${format}, ${channels} channels, ${bits} bits`)
       sampleRate = view.getUint32(at + 12, true)
     }
     else if (tag(at) === 'data') {
       if (!sampleRate)
         throw new Error('WAVE data before its format chunk')
-      const samples = new Int16Array(Math.floor(size / 2))
-      for (let i = 0; i < samples.length; i++)
-        samples[i] = view.getInt16(at + 8 + 2 * i, true)
+      const samples = new Int16Array(Math.floor(size / (float ? 4 : 2)))
+      for (let i = 0; i < samples.length; i++) {
+        samples[i] = float
+          ? Math.max(-32768, Math.min(32767, Math.round(view.getFloat32(at + 8 + 4 * i, true) * 32768)))
+          : view.getInt16(at + 8 + 2 * i, true)
+      }
       return { samples, sampleRate }
     }
     at += 8 + size + (size & 1)

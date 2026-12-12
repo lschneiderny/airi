@@ -84,25 +84,33 @@ describe('gesture pose', () => {
 })
 
 describe('voice inputs', () => {
-  it('reads 16-bit mono PCM and refuses other formats', () => {
-    const wav = (channels: number) => {
-      const bytes = new Uint8Array(44 + 4)
+  it('reads 16-bit PCM and 32-bit float on one channel and refuses other formats', () => {
+    const wav = (channels: number, float = false) => {
+      const bytes = new Uint8Array(44 + (float ? 8 : 4))
       const view = new DataView(bytes.buffer)
       bytes.set([...'RIFF'].map(c => c.charCodeAt(0)), 0)
       bytes.set([...'WAVEfmt '].map(c => c.charCodeAt(0)), 8)
       view.setUint32(16, 16, true)
-      view.setUint16(20, 1, true)
+      view.setUint16(20, float ? 3 : 1, true)
       view.setUint16(22, channels, true)
       view.setUint32(24, 16000, true)
-      view.setUint16(34, 16, true)
+      view.setUint16(34, float ? 32 : 16, true)
       bytes.set([...'data'].map(c => c.charCodeAt(0)), 36)
-      view.setUint32(40, 4, true)
-      view.setInt16(44, -2, true)
-      view.setInt16(46, 300, true)
+      view.setUint32(40, float ? 8 : 4, true)
+      if (float) {
+        view.setFloat32(44, -2 / 32768, true)
+        view.setFloat32(48, 300 / 32768, true)
+      }
+      else {
+        view.setInt16(44, -2, true)
+        view.setInt16(46, 300, true)
+      }
       return bytes
     }
     expect(readWav(wav(1))).toEqual({ samples: Int16Array.from([-2, 300]), sampleRate: 16000 })
-    expect(() => readWav(wav(2))).toThrow(/16-bit mono/)
+    // Float samples come back on the 16-bit scale.
+    expect(readWav(wav(1, true))).toEqual({ samples: Int16Array.from([-2, 300]), sampleRate: 16000 })
+    expect(() => readWav(wav(2))).toThrow(/one channel/)
   })
 
   it('marks an onset when the level rises and none while it holds', () => {
