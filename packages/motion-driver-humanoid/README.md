@@ -1404,6 +1404,29 @@ off the head's axis, so a look 12 degrees or more up or down leaves the nod
 turn the line of sight
 and is not limited.
 
+While she speaks and stands, the body layer also moves the chest and the hips
+(`TalkTrunk` in `performance/talk-trunk.ts`, MMD only). It has the talking
+head's form with a slow band under the head's two, 0.1 to 0.5 Hz, where a
+person's nod and lean of a second and longer fall: the nod and the tilt have
+all three bands and the turn the upper two, because the phrase's hold already
+turns the trunk toward the hand that gestures. The gains (`TALK_TRUNK_FIT`,
+0.03 to 1.1 degrees) are fitted so the motion alone reads as the speakers'
+median in each band of each axis, for the chest and for the hips. The head's
+vigour level scales it, so a livelier second is livelier in head and trunk. A
+share of the chest's motion on each axis is the hips' own
+(`TALK_TRUNK_FIT.link`, the speakers' median correlation of the two: 0.86 for
+the turn, 0.22 for the nod, none for the tilt), and the rest is the chest's.
+The hips' part goes to the hips' additive channels and the chest's is split
+0.5, 0.3 and 0.2 over the lower, mid and upper trunk (`TALK_TRUNK_SPLIT`), on
+top of the stand's generators, the stroke's pulse and the phrase's hold; it
+writes none of their channels' targets. It eases in and out with the talking
+head and never exceeds the head's share, so it gives way to an act, a cue and
+a look as the head does, follows the same gain of her drive, yields to a clip
+owning the hips or the torso, and stops while she walks or sits. The chest's
+turn and nod carry the head, so they are scaled to the eyes' room with the
+head's, and the room is measured against the head's and the chest's reach
+together.
+
 `lab:motion3d talk fit` writes the fit to lab-tools'
 `fixtures/motion3d/talk-v2.json`, and a lab-tools test holds the constants
 equal to that file.
