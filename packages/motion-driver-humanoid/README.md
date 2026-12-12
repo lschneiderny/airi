@@ -1442,7 +1442,9 @@ together.
 
 `lab:motion3d talk fit` writes the fit to lab-tools'
 `fixtures/motion3d/talk-v2.json`, and a lab-tools test holds the constants
-equal to that file.
+equal to that file. The form of the head's and the trunk's oscillators
+(`TALK_FORM`) is not fitted, because the speakers cannot tell its values apart;
+its comment states the ranges a lab-tools test swept.
 While a layer drives an arm channel, that channel keeps its own idle noise (a
 moving hold) and its passive drag yields to the activation, as the plumb line
 and pendulum already do; the drag returns as the activation falls.

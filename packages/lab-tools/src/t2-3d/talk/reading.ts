@@ -244,7 +244,7 @@ interface Swing {
 }
 
 /** A series' swings inside a span: from one reversal to the next, each at least `SWING_DEGREES`. */
-function swings(values: readonly number[], span: FrameSpan): Swing[] {
+export function swings(values: readonly number[], span: FrameSpan): Swing[] {
   const found: Swing[] = []
   let anchor = span.from
   let extreme = span.from

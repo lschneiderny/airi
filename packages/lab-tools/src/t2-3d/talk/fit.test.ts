@@ -1,14 +1,18 @@
+import type { TalkForm } from '@proj-airi/motion-driver-humanoid/performance'
+
 import process from 'node:process'
 
 import { fileURLToPath } from 'node:url'
 
-import { TALK_HEAD_AXES, TALK_HEAD_FIT, TALK_HEAD_VIGOUR, TALK_TRUNK_AXIS_BANDS, TALK_TRUNK_FIT, TalkHead, TalkTrunk } from '@proj-airi/motion-driver-humanoid/performance'
+import { BODY_TICK, TALK_FORM, TALK_HEAD_AXES, TALK_HEAD_FIT, TALK_HEAD_VIGOUR, TALK_TRUNK_AXIS_BANDS, TALK_TRUNK_FIT, TalkHead, TalkTrunk } from '@proj-airi/motion-driver-humanoid/performance'
+import { HZ } from '@proj-airi/qa-tools/t2-3d/metrics/math'
 import { describe, expect, it } from 'vitest'
 
+import { percentile } from '../gate/bands'
 import { readManifest } from '../reference/manifest'
 import { SPEAKERS, speakerTakeName, speakerTakes, takeName, talkTakes } from './capture'
 import { fitTalk, readPerformerTake, readSpeakerTake, readTalkFit, readTalkHead, readTalkTrunk, trunkFitOf } from './fit'
-import { TALK_QUANTITIES } from './reading'
+import { angularSpeed, linkedMotion, smoothed, swings, TALK_BANDS, TALK_QUANTITIES, talkWindows, vigour, vigourTogether } from './reading'
 
 const manifestPath = fileURLToPath(new URL('../../../fixtures/motion3d/realism-clips.json', import.meta.url))
 const mocapDir = process.env.AIRI_QA_MOCAP_DIR
@@ -73,6 +77,80 @@ describe('the talking trunk', () => {
     expect(inside(meanOf(seeds.map(reading => reading.chest.variety)), 'trunkVigourVariety')).toBe(true)
     expect(inside(meanOf(seeds.map(reading => reading.chest.carry)), 'trunkVigourCarry')).toBe(true)
   })
+})
+
+/**
+ * What the talking head's and trunk's motion alone reads, refitted at `form`, at seeds the fit did not read: every
+ * reading `talk-form` judges that the generators make and the fit does not set by construction.
+ */
+function readForm(form: TalkForm) {
+  const { fit } = fitTalk(readTalkFit().takes, form)
+  const gains = Object.fromEntries(TALK_HEAD_AXES.map(axis => [axis, { mid: fit.head[axis].mid.value, fast: fit.head[axis].fast.value }])) as Record<typeof TALK_HEAD_AXES[number], { mid: number, fast: number }>
+  const seconds = 600
+  const readings = OTHER_SEEDS.map((seed) => {
+    const head = new TalkHead(seed, gains, { spread: fit.headVigour.spread.value, seconds: fit.headVigour.seconds.value }, form)
+    const trunk = new TalkTrunk(seed, trunkFitOf(fit), form)
+    const series = { head: [[], [], []] as number[][], chest: [[], [], []] as number[][], hips: [[], [], []] as number[][] }
+    for (let frame = 0; frame < seconds * HZ; frame++) {
+      for (let tick = 0; tick < Math.round(1 / HZ / BODY_TICK); tick++) {
+        head.advance(BODY_TICK)
+        trunk.advance(BODY_TICK, head.level)
+      }
+      for (let axis = 0; axis < 3; axis++) {
+        series.head[axis].push(head.value[axis] * 180 / Math.PI)
+        series.chest[axis].push(trunk.chest[axis] * 180 / Math.PI)
+        series.hips[axis].push(trunk.hips[axis] * 180 / Math.PI)
+      }
+    }
+    const span = { from: 0, to: seconds * HZ }
+    const windows = talkWindows(span)
+    const [above, chest, hips] = [series.head.map(smoothed), series.chest.map(smoothed), series.hips.map(smoothed)]
+    const speeds = [above, chest, hips].map(angularSpeed)
+    const nods = swings(chest[1], span)
+    const [headVigour, chestVigour] = [vigour(speeds[0], [span]), vigour(speeds[1], [span])]
+    return {
+      headSpeed: meanOf(speeds[0]),
+      headStill: speeds[0].filter(speed => speed < 5).length / speeds[0].length,
+      headVigourVariety: headVigour.variety,
+      headVigourCarry: headVigour.carry,
+      trunkSpeed: meanOf(speeds[1]),
+      hipsSpeed: meanOf(speeds[2]),
+      trunkVigourVariety: chestVigour.variety,
+      trunkVigourCarry: chestVigour.carry,
+      headTrunkVigour: vigourTogether(speeds[0], speeds[1], [span]),
+      trunkNodSize: percentile(nods.map(nod => nod.size), 0.5),
+      trunkNodVariety: Math.sqrt(meanOf(nods.map(nod => (nod.size - meanOf(nods.map(other => other.size))) ** 2))) / meanOf(nods.map(nod => nod.size)),
+      trunkNodSeconds: percentile(nods.map(nod => nod.seconds), 0.5),
+      trunkNodSpeed: percentile(nods.map(nod => nod.size / nod.seconds), 0.5),
+      trunkTiltSwings: swings(chest[2], span).length / (seconds / 60),
+      hipsTrunkTurn: linkedMotion(hips[0], chest[0], TALK_BANDS.mid[0], windows),
+      hipsTrunkNod: linkedMotion(hips[1], chest[1], TALK_BANDS.slow[0], windows),
+      hipsTrunkTilt: linkedMotion(hips[2], chest[2], TALK_BANDS.slow[0], windows),
+    } satisfies Partial<Record<typeof TALK_QUANTITIES[number], number>>
+  })
+  return Object.fromEntries(Object.keys(readings[0]).map(key => [key, meanOf(readings.map(reading => reading[key as keyof typeof reading]))])) as Record<keyof typeof readings[number], number>
+}
+
+// The form of the talking head's and trunk's oscillators (`TALK_FORM`) is not fitted: the speakers cannot tell its
+// values apart. Refitted at each end of these ranges, every reading moves by at most a quarter of the spread of the
+// speakers' medians; the base form at other seeds moves them by up to 0.14 of it. Nine fits of half a minute each:
+// run it with `AIRI_QA_TALK_FORM_SWEEP=1` when the form, the fit or the reading changes.
+describe.runIf(process.env.AIRI_QA_TALK_FORM_SWEEP)('the talking form', () => {
+  const ENDS: readonly Partial<TalkForm>[] = [{ count: 2 }, { count: 10 }, { inner: 0.5 }, { inner: 1 }, { glide: 0.1 }, { glide: 2 }, { cycles: [0.5, 1] }, { cycles: [6, 12] }]
+  it('reads the same at every end of its stated ranges, as far as the speakers can tell', () => {
+    const { bands } = readTalkFit()
+    const base = readForm(TALK_FORM)
+    const moved = ENDS.flatMap((end) => {
+      const read = readForm({ ...TALK_FORM, ...end })
+      return Object.entries(read).flatMap(([quantity, value]) => {
+        const { p5, p95 } = bands[quantity as typeof TALK_QUANTITIES[number]].speakers!
+        const shift = Math.abs(value - base[quantity as keyof typeof base]) / (p95 - p5)
+        // A reading that cannot be read, at the base or at the end, is a move too.
+        return !(shift <= 0.25) ? [`${JSON.stringify(end)} ${quantity} ${shift.toFixed(2)}`] : []
+      })
+    })
+    expect(moved).toEqual([])
+  }, 1800000)
 })
 
 describe('the committed talk fit', () => {

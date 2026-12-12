@@ -37,6 +37,14 @@ export const TALK_HEAD_BANDS = { mid: [0.5, 2], fast: [2, 6] } as const
  * `inner` share, on a log scale. Each rate eases toward a drawn rate with time constant `glide` seconds and draws the
  * next after `cycles[0]` to `cycles[1]` of its cycles, so no stretch repeats and the speed has no step. The talking
  * trunk (`talk-trunk.ts`) has the same form.
+ *
+ * Not fitted: the speakers cannot tell these values apart. Refitted to the speakers at each end of these ranges, one
+ * value at a time: a count of 2 and 10, an inner share of 0.5 and 1, a glide of 0.1 and 2 s, and cycles of 0.5 to 1
+ * and 6 to 12, the head's and the trunk's motion alone reads every quantity `talk-form` judges of it within a
+ * quarter of the spread of the speakers' medians of each, where other seeds of this form move them by up to 0.14 of it. The fit sets the bands by its gains, and so
+ * the head's travel that the trunk's bands carry, and the head's vigour by `TALK_HEAD_VIGOUR`, whatever the form. A
+ * single oscillator, or rates held to 0.3 of the band, move the head's vigour with the chest's by more. `the talking
+ * form` in lab-tools' `talk/fit.test.ts` holds this.
  */
 export const TALK_FORM = { count: 3, inner: 0.8, glide: 0.5, cycles: [1, 3] } as const
 export interface TalkForm { readonly count: number, readonly inner: number, readonly glide: number, readonly cycles: readonly [number, number] }
