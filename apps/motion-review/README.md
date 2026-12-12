@@ -8,7 +8,7 @@ The site also plays a [fix review](../../docs/ai/context/glossary.md#fix-review)
 
 With `?secondary` in the address, hair and cloth can also be compared between Bullet and the secondary solver. See [Bullet beside the secondary solver](#bullet-beside-the-secondary-solver).
 
-Both sides follow one clock and one camera. Turning or zooming one side turns the other, and the camera follows each model across the floor, so a walk stays in view.
+Both sides follow one clock and one camera. Turning or zooming one side turns the other, and the camera follows each model across the floor, so a walk stays in view. "Follow up close" keeps a hand, the head or the feet large in every side; see [Following a body part](#following-a-body-part).
 
 ## Usage
 
@@ -152,6 +152,21 @@ Hair and cloth stay with physics. A bone physics moves is never held, and it swi
 
 A held part ignores what the recording did to keep the body together. With the hips or a leg hidden, the feet no longer stay on the floor.
 
+### Following a body part
+
+"Follow up close" under the player frames the head, the left hand, the right hand or the feet on every side, at a size where the part can be judged, and keeps it there while it moves: in a scene, in a fix review on both unnamed sides, and in the word help. "Whole body" goes back to the view the judge had before the follow began, and "Reset the view" while following goes back to the part's first view. Drag and scroll still turn and zoom. The follow changes nothing in the review store, and marks are made on the body-part grid as before.
+
+Each side follows the middle of the part's bones on its own model: the wrist and the fingers for a hand, the neck, the head and the eyes for the head, both ankles and the toes for the feet. A part owns the same bones as in [Hiding a body part](#hiding-a-body-part); `findPartBones` in `src/player/motion-player.ts` groups them for both. A part's first view spans a share of the model's height (a fifth for a hand, so 4 units on a 20-unit rig) and looks from her front towards the part's own side, so her body does not hide a hand; `FOLLOW_VIEWS` in `src/page/follow.ts` holds them. The camera never takes a rotation of the part: a turn of the palm stays a turn of the palm.
+
+What the camera smooths, and by how much:
+
+- The point rides with the hips over the floor exactly, as the whole-body view rides with the model, so the walk's speed adds no lag.
+- The part's offset from the hips is smoothed over 0.06 s of motion time: each pose moves the point `1 - e^(-dt / 0.06)` of the way to the part. A one-frame spike at 60 frames per second moves the camera by a quarter of the spike, so three quarters of it show as the part moving on screen, and the body around the part moves by the whole spike against it. A steady swing of 8 units per second leaves the part under half a unit from the middle.
+- The smoothing runs on motion time, so a pause holds the camera and slow motion smooths as real time does. A jump of the pose, as the player defines one, puts the point on the part at once: a seek, a frame step back, a loop wrap, and a part hidden or shown on a paused scene. The follow never lags a jump.
+- The view turns with her facing: the hips' yaw averaged over one second centred on the frame, read from the recording, as `lab:motion3d clip --focus` turns its views. The twist of each step cancels over a stride, so the angle to her front holds steady.
+
+A hidden part holds still and is not followed: hiding the followed part goes back to the whole body, and a hidden part's follow button is disabled. `follow.test.ts` covers the followed point, the first view and the facing.
+
 ### Server routes
 
 The page and the server talk over plain HTTP.
@@ -182,7 +197,7 @@ pnpm -F @proj-airi/motion-review serve   # the server alone, without a build
 pnpm -F @proj-airi/motion-review dev     # the page with hot reload; it sends /api and /models to the server
 ```
 
-The tests cover the server's routes over `MemoryReviewStore`, what the page shows of a fix review, the clock, the loop, what a jump and a hide toggle ask of physics, the bones of each body part, the mean pose, and the held pose of a hidden part. They draw nothing.
+The tests cover the server's routes over `MemoryReviewStore`, what the page shows of a fix review, the clock, the loop, what a jump and a hide toggle ask of physics, the bones of each body part, the mean pose, the held pose of a hidden part, and the point and the view a follow takes. They draw nothing.
 
 ## When to use
 
