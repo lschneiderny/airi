@@ -1,17 +1,19 @@
 import type { MotionTraceBone } from '@proj-airi/motion-driver-humanoid/motion-trace'
 
 import type { WalkArmSeries, WalkArmsReading } from '../walk-arms/fit'
+import type { WalkLegKey, WalkLegsReading, WalkStepKey } from '../walk-legs/fit'
 import type { WalkTravelPart, WalkTravelReading } from '../walk-travel/fit'
 import type { CaseReport, CaseRequirement } from './case-report'
 import type { LoadedRun, ReportConstant } from './report'
 import type { WalkHeadKey, WalkHeadReading } from './walk-head'
 
 import { stageGateThresholds } from '@proj-airi/qa-tools/stage/gates'
-import { DEG, heading, HZ, median, norm, rotate, sub, unwrap } from '@proj-airi/qa-tools/t2-3d/metrics/math'
+import { DEG, heading, HZ, median, rotate, sub, unwrap } from '@proj-airi/qa-tools/t2-3d/metrics/math'
 
 import { GAIT_STEPS, gaitSteps, jointPositions } from '../metrics/gait'
 import { runs } from '../metrics/segments'
 import { ARM_SIDES, armStatistic, bothArms, FOREARM_LAG_FRAMES, forearmLags, medianForearmLag, pearson, readWalkArmsFit, WALK_ARM_JUDGED, WALK_ARM_MEASURES, WALK_ARM_SERIES, walkArms } from '../walk-arms/fit'
+import { bothLegs, LEG_SIDES, readWalkLegsFit, WALK_LEG_JUDGED, WALK_LEG_KEYS, WALK_LEG_MEASURES, WALK_STEP_KEYS, walkLegs } from '../walk-legs/fit'
 import { readWalkTravelFit, speedShare, WALK_TRAVEL_JUDGED, WALK_TRAVEL_LABELS, WALK_TRAVEL_PARTS, walkTravel } from '../walk-travel/fit'
 import { caseReport, formatCaseReport, judged, notExercised } from './case-report'
 import { fixed, ReportUsageError, requireSummary } from './report'
@@ -36,7 +38,6 @@ const C = {
   turnAround: 135,
   reversalPause: 1.5,
   armOpposition: -0.5,
-  kneeAtStrikeDeg: 20,
   turnMidSpeed: 0.05,
   turnsUnderWay: 0.8,
 } as const
@@ -63,6 +64,13 @@ const armBand = (series: WalkArmSeries, from: 'p25' | 'p5' = 'p25') => `${ARMS.b
 const armSide = (series: WalkArmSeries, value: number | null) => value === null ? 'not read' : value < ARMS.bands[series].range.p25 ? 'below' : value > ARMS.bands[series].range.p75 ? 'above' : 'inside'
 const forearmLagBand = `${ARMS.bands.forearmLagMs.p5.toFixed(1)} to ${ARMS.bands.forearmLagMs.p95.toFixed(1)}`
 
+const LEGS = readWalkLegsFit()
+const LEGS_SOURCE = `${LEGS.styles.length} capture walks, ${LEGS.source.datasets.map(dataset => `${dataset.id} (${dataset.licence})`).join(', ')}, each read over every walking span with its turns left in and taken as the mean of its two legs; fixtures/motion3d/walk-legs-v1.json`
+const legValue = (key: WalkLegKey | WalkStepKey, value: number) => `${value.toFixed(WALK_LEG_MEASURES[key].digits)} ${WALK_LEG_MEASURES[key].unit}`
+const legBand = (key: WalkLegKey | WalkStepKey) => `${LEGS.bands[key].p5.toFixed(WALK_LEG_MEASURES[key].digits)} to ${LEGS.bands[key].p95.toFixed(WALK_LEG_MEASURES[key].digits)}`
+// A reading that is not a number is on neither side of the band and not inside it.
+const legSide = (key: WalkLegKey | WalkStepKey, value: number) => value < LEGS.bands[key].p5 ? 'below' : value > LEGS.bands[key].p95 ? 'above' : Number.isNaN(value) ? 'not read' : 'inside'
+
 const WALK_FORM_CONSTANTS: readonly ReportConstant[] = [
   { name: 'walking', value: GAIT_STEPS.walkingGroundSpeed, unit: 'L/s root speed', source: 'gate gait steps, gaitSteps in metrics/gait.ts' },
   { name: 'strides', value: C.minStrides, unit: 'per foot (max over feet)', source: 'gate gait stride minimum, metrics/gait.ts' },
@@ -85,7 +93,8 @@ const WALK_FORM_CONSTANTS: readonly ReportConstant[] = [
   { name: 'turn-around', value: C.turnAround, unit: 'deg of travel heading over a continuous turn or two consecutive turns in the same direction, more than (W4)', source: 'C002 "a turn-around"' },
   { name: 'reversal pause', value: C.reversalPause, unit: 's between consecutive same-direction turns', source: 'walk scenario reversal brakes facing the viewer before setting off in the opposite direction' },
   { name: 'arm opposition', value: C.armOpposition, unit: 'Pearson r of each upper arm\'s fore-aft swing with its own side\'s foot fore-aft offset over walking frames, at most', source: 'walking adults -0.82 and -0.87 over the mean cycle (Bandai Namco Research Motiondataset 2, walk clips, styles feminine and normal, measured 2026-11-23); the product read +0.9 before that date, each arm forward with its own leg, and the gate\'s gait.armSwingLagMs takes |r|, so it passed' },
-  { name: 'knee at strike', value: C.kneeAtStrikeDeg, unit: 'deg of knee flexion at heel strike, median over judged strikes, at most', source: 'walking adults 4.0 to 10.4 (P5 to P95 over the same dataset\'s walk clips, three styles); the product read 27 to 29 before 2026-11-23' },
+  { name: WALK_LEG_MEASURES.kneeAtStrike.label, value: legBand('kneeAtStrike'), unit: `${WALK_LEG_MEASURES.kneeAtStrike.unit}, ${WALK_LEG_MEASURES.kneeAtStrike.measure}`, source: `P5 to P95 of ${LEGS_SOURCE}. Until version 10 the bar was at most 20 degrees at the gait's own recorded strike, which comes a few frames after the strike as the lab reads one and with the knee bent further. A capture walk records no such strike: read where the lab reads one, 13 of the 14 are at or under 15.2 degrees` },
+  ...WALK_LEG_JUDGED.map(key => ({ name: WALK_LEG_MEASURES[key].label, value: legBand(key), unit: `${WALK_LEG_MEASURES[key].unit}, ${WALK_LEG_MEASURES[key].measure}`, source: `P5 to P95 of ${LEGS_SOURCE}` })),
   { name: 'turn mid speed', value: C.turnMidSpeed, unit: 'L/s locomotion root ground speed where a turn is half made, at least', source: 'tells a turn made while stepping from a turn on the spot, no more: walking adults keep 0.69 or more of their walking speed through a quarter turn (P5, same dataset, 190 walk-turn clips)' },
   { name: 'turns under way', value: C.turnsUnderWay, unit: 'share of turns at or above the turn mid speed, at least', source: 'a turn-around may start on the spot before the walk takes it over' },
   { name: 'steady stretch', value: WALK_HEAD_MIN_STRIDES, unit: 'strides of one foot, at least, in a span of walking frames that do not turn; read without its first and last stride', source: 'spec issue 174, the walk\'s head' },
@@ -130,14 +139,14 @@ export interface WalkFormDetail {
   readonly counterCorrelation: number | null
   /** Per side, Pearson r of the upper arm's fore-aft swing with the same side's foot fore-aft offset over walking frames. */
   readonly armOpposition: Readonly<Record<'left' | 'right', number | null>>
-  /** Knee flexion at each judged heel strike, degrees. */
-  readonly kneeAtStrike: readonly number[]
   /** How the head moves with each step over the steady stretches. */
   readonly head: WalkHeadReading
   /** How far the hips, the trunk and the head travel forward and back with each step, about the body's average progress, over the steady stretches. */
   readonly travel: WalkTravelReading
   /** How each arm swings over the steady stretches. */
   readonly arms: WalkArmsReading
+  /** How each leg moves and how the two step together over the steady stretches. */
+  readonly legs: WalkLegsReading
 }
 
 /**
@@ -178,37 +187,14 @@ export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
   const toe: number[] = []
   const flatSteps: { t: number, foot: 'left' | 'right', event: 'heel-strike' | 'toe-off', pitch: number }[] = []
   const shortSteps: { t: number, foot: 'left' | 'right', event: 'heel-strike' | 'toe-off', reach: number | null }[] = []
-  const kneeAtStrike: number[] = []
-  const strikes = input.trace.events.flatMap(event => event.kind === 'gait' && event.gait === 'heelStrike' ? [event] : [])
   const strideCounts = SIDES.map((side) => {
-    const { series, q } = need(`${side}Foot`)
+    const { q } = need(`${side}Foot`)
     const foot = feet[side]
     if (!foot)
       throw new ReportUsageError(`${run.dir}: walk-form needs the ${side}Foot bone`)
-    // A planted foot's peaks count nowhere: not as strides, in the median reach or at the knee.
+    // A planted foot's peaks count nowhere: not as strides or in the median reach.
     const { reach: d, heel: heels, toe: toes, planted } = foot
-    // Knee flexion at each full heel strike: the angle between the thigh and the shank.
-    const hipJoint = need(`${side}UpperLeg`).series
-    const kneeJoint = need(`${side}LowerLeg`).series
-    const typicalHeel = median(heels.map(i => d[i]))
-    const strikeFrames = strikes.filter(event => event.foot === side).map(event => Math.round((event.t - p.times[0]) * HZ))
     const contactFrames = (i: number) => Array.from({ length: 2 * C.contactFrames + 1 }, (_, k) => i - C.contactFrames + k).filter(k => k >= 0 && k < q.length)
-    for (const i of heels) {
-      if (d[i] / typicalHeel < C.minReach)
-        continue
-      const window = contactFrames(i)
-      // The displacement peak precedes contact. Use the recorded strike or, for a trace without gait events, the
-      // most toe-up frame in the contact window. A flat foot offers no pitch landmark.
-      const contact = strikes.length
-        ? strikeFrames.find(k => k >= window[0] && k <= window[window.length - 1])
-        : window.reduce((best, k) => pitch(q, k) > pitch(q, best) ? k : best, i)
-      if (contact === undefined || (!strikes.length && pitch(q, contact) <= 0))
-        continue
-      const thigh = sub(kneeJoint[contact], hipJoint[contact])
-      const shank = sub(series[contact], kneeJoint[contact])
-      const cosine = (thigh[0] * shank[0] + thigh[1] * shank[1] + thigh[2] * shank[2]) / (norm(thigh) * norm(shank))
-      kneeAtStrike.push(Math.acos(Math.max(-1, Math.min(1, cosine))) * DEG)
-    }
     const contact = (i: number) => contactFrames(i).map(k => pitch(q, k))
     const judge = (event: 'heel-strike' | 'toe-off', steps: readonly number[], plantedPeaks: readonly number[]) => {
       const sign = event === 'heel-strike' ? 1 : -1
@@ -309,7 +295,6 @@ export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
     return [side, pearson(swing, walkingFrames.map(i => heading(sub(foot[i], p.rootPosition[i]), p.yaw[i])[2]))]
   })) as Record<'left' | 'right', number | null>
   const armRule = `per side, r of the upper arm's fore-aft swing with its own side's foot fore-aft offset over walking frames <= ${C.armOpposition}`
-  const kneeRule = `median knee flexion at heel strike <= ${C.kneeAtStrikeDeg} deg over full strikes at the recorded contact or estimated from peak toe-up pitch`
   const turnRule = `at least ${C.turnsUnderWay} of the turns have a root speed >= ${C.turnMidSpeed} L/s where the turn is half made`
   const timedTurns = turns.filter(turn => turn.midSpeed !== null)
   const underWay = timedTurns.filter(turn => (turn.midSpeed ?? 0) >= C.turnMidSpeed).length
@@ -335,6 +320,13 @@ export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
   const armSides = arms.sides
   const swingRule = `over steady stretches, the mean of the two arms, each ${ARMS_MEASURE} and inside the middle half (P25 to P75) of ${ARMS.styles.length} capture walks: ${WALK_ARM_JUDGED.map(series => `${WALK_ARM_MEASURES[series].label} ${armBand(series)} ${WALK_ARM_MEASURES[series].unit}`).join('; ')}`
 
+  // (j) The legs: the knee at the strike and the swinging foot, against walking people.
+  const legs = walkLegs(p, positions, gait, turningFrames)
+  const legSides = legs.legs
+  const legsNotRead = `no steady stretch of ${WALK_HEAD_MIN_STRIDES} strides, or no leg joint, ankle or toe base in the trace`
+  const kneeRule = `over steady stretches, the mean of the two legs' knee flexion at the heel strike as the lab reads one, each the median over its strikes, inside the P5 to P95 of ${LEGS.styles.length} capture walks, ${legBand('kneeAtStrike')} deg`
+  const footRule = `over steady stretches, the mean of the two legs and inside the P5 to P95 of ${LEGS.styles.length} capture walks: ${WALK_LEG_JUDGED.map(key => `${WALK_LEG_MEASURES[key].label} ${legBand(key)} ${WALK_LEG_MEASURES[key].unit}`).join('; ')}`
+
   const requirements: CaseRequirement[] = [
     scenario('scenario-walking-span', `one continuous walking span of at least ${C.walkingSpan} s (W1)`, `longest ${longestWalk.toFixed(2)} s`, longestWalk >= C.walkingSpan),
     scenario('scenario-strides', `at least ${C.minStrides} strides on each foot inside walking spans (W2)`, `${strideCounts.join(' and ')} strides`, fewestStrides >= C.minStrides),
@@ -352,9 +344,12 @@ export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
     strides < C.minStrides
       ? notExercised('arm-opposition', armRule, `${strides} strides on the busier foot, fewer than ${C.minStrides}`)
       : judged('arm-opposition', armRule, SIDES.map(side => `${side} r ${armOpposition[side] === null ? '-' : fixed(armOpposition[side] ?? 0, 3)}`).join('; '), SIDES.every(side => armOpposition[side] !== null && (armOpposition[side] ?? 1) <= C.armOpposition)),
-    kneeAtStrike.length < C.minStrides
-      ? notExercised('knee-at-strike', kneeRule, `${kneeAtStrike.length} full heel strikes, fewer than ${C.minStrides}`)
-      : judged('knee-at-strike', kneeRule, `median ${fixed(median(kneeAtStrike), 1)} deg over ${kneeAtStrike.length} strikes`, median(kneeAtStrike) <= C.kneeAtStrikeDeg),
+    legSides === null
+      ? notExercised('knee-at-strike', kneeRule, legsNotRead)
+      : judged('knee-at-strike', kneeRule, `${legValue('kneeAtStrike', bothLegs(legSides, 'kneeAtStrike'))} (${legSide('kneeAtStrike', bothLegs(legSides, 'kneeAtStrike'))}); ${LEG_SIDES.map(side => `${side} ${legSides[side].kneeAtStrike.toFixed(1)}`).join(', ')}; ${legs.strides} strides at ${fixed(legs.stepRate, 2)} steps/s`, legSide('kneeAtStrike', bothLegs(legSides, 'kneeAtStrike')) === 'inside'),
+    legSides === null
+      ? notExercised('swing-foot', footRule, legsNotRead)
+      : judged('swing-foot', footRule, `${WALK_LEG_JUDGED.map(key => `${WALK_LEG_MEASURES[key].label} ${legValue(key, bothLegs(legSides, key))} (${legSide(key, bothLegs(legSides, key))})`).join('; ')}; ${legs.strides} strides at ${fixed(legs.stepRate, 2)} steps/s`, WALK_LEG_JUDGED.every(key => legSide(key, bothLegs(legSides, key)) === 'inside')),
     timedTurns.length === 0
       ? notExercised('turns-under-way', turnRule, speedColumn < 0 ? 'no rootSpeed column in summary.json' : 'no turn with recorded root speed')
       : judged('turns-under-way', turnRule, `${underWay} of ${timedTurns.length} turns`, underWay / timedTurns.length >= C.turnsUnderWay),
@@ -381,10 +376,10 @@ export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
     turns,
     counterCorrelation,
     armOpposition,
-    kneeAtStrike,
     head,
     travel: stepTravel,
     arms,
+    legs,
   })
 }
 
@@ -413,6 +408,26 @@ export function walkArmLines(arms: WalkArmsReading): string[] {
     }),
     `  elbow bend's share of its range above its mean: ${fixed(bothArms(sides, 'elbow', 'frontShare'), 3)}; capture walks ${ARMS.bands.elbow.frontShare.p5.toFixed(3)} to ${ARMS.bands.elbow.frontShare.p95.toFixed(3)} (printed, not judged)`,
     `  elbow's bend behind the upper arm's swing: ${ARM_SIDES.map(side => `${side} ${lagText(sides[side].elbowLag)}`).join(', ')} of a stride; the capture walks' fit is ${lagText(ARMS.fit.elbowLag.value)} (${lagText(ARMS.fit.elbowLag.p5)} to ${lagText(ARMS.fit.elbowLag.p95)})`,
+  ]
+}
+
+/** Each of the legs' readings beside the spread of the capture walks, one line a reading. */
+export function walkLegLines(reading: WalkLegsReading): string[] {
+  const { legs, steps } = reading
+  if (!legs || !steps)
+    return ['  not read']
+  const judgedKeys: readonly (WalkLegKey | WalkStepKey)[] = ['kneeAtStrike', ...WALK_LEG_JUDGED]
+  return [
+    ...WALK_LEG_KEYS.map((key) => {
+      const { label, digits, measure } = WALK_LEG_MEASURES[key]
+      return `  ${label}: ${legValue(key, bothLegs(legs, key))} (${legSide(key, bothLegs(legs, key))}; left ${legs.left[key].toFixed(digits)}, right ${legs.right[key].toFixed(digits)}), capture walks ${legBand(key)}${judgedKeys.includes(key) ? '' : ' (printed, not judged)'}; ${measure}`
+    }),
+    ...WALK_STEP_KEYS.map((key) => {
+      const { label, measure } = WALK_LEG_MEASURES[key]
+      return `  ${label}: ${legValue(key, steps[key])} (${legSide(key, steps[key])}), capture walks ${legBand(key)} (printed, not judged); ${measure}`
+    }),
+    `  leg's reach at the strike against the fit: ${bothLegs(legs, 'reachAtStrike').toFixed(4)}; the capture walks' fit is ${LEGS.fit.reach.value.toFixed(3)} (${LEGS.fit.reach.p5.toFixed(3)} to ${LEGS.fit.reach.p95.toFixed(3)}), further than the leg IK of an MMD rig holds`,
+    `  foot's most toe-down against the fit: at ${bothLegs(legs, 'hangAt').toFixed(3)} of the stride; the capture walks' fit is ${LEGS.fit.hangAt.value.toFixed(3)} (${LEGS.fit.hangAt.p5.toFixed(3)} to ${LEGS.fit.hangAt.p95.toFixed(3)})`,
   ]
 }
 
@@ -445,5 +460,8 @@ export function formatWalkForm(report: CaseReport<WalkFormDetail>): string {
     `the arms' swing, over ${d.arms.strides} strides at ${fixed(d.arms.stepRate, 2)} steps/s; each reading is ${ARMS_MEASURE}, the mean of the two arms with the left and the right beside it:`,
     ...walkArmLines(d.arms),
     `limit: the bands are the spread of one actor's ${ARMS.styles.length} styles (${ARMS_SOURCE}), not a target, and the styles' outer quarters are acted extremes, so the arms are judged against the middle half; the upper arm's twist and the forearm's pronation are not read; a swing that does not repeat with the stride is read only as the change from stride to stride.`,
+    `the legs, over ${d.legs.strides} strides at ${fixed(d.legs.stepRate, 2)} steps/s; each leg reading is the mean of the two legs with the left and the right beside it, a stride running between the heel strikes of the leg's own foot as the report reads one:`,
+    ...walkLegLines(d.legs),
+    `limit: the bands are the spread of one actor's ${LEGS.styles.length} styles (${LEGS_SOURCE}), not a target; every reading comes from the places of the leg joint, the knee, the ankle and the base of the toes, so the foot is the line from the ankle to the base of the toes and the sole is not read; a foot is down by its speed, not by its height, so the stance reads shorter than a force plate's; a reading below the band is not always a fault: a planted foot that slides less than capture's is not.`,
   ])
 }
