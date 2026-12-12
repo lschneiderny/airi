@@ -11,6 +11,7 @@
   },
   "license": "MIT",
   "exports": {
+    "./t2-3d/frames/facing": "./src/t2-3d/frames/facing.ts",
     "./t2-3d/review/folder-store": "./src/t2-3d/review/folder-store.ts",
     "./t2-3d/review/store": "./src/t2-3d/review/store.ts"
   },
