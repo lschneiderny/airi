@@ -40,8 +40,8 @@ const bullet = sweep('bullet', [rig('r', scenario => measures({}, scenario), { m
 const failed = (lines: ReturnType<typeof secondaryGate>) => lines.filter(line => !line.pass).map(line => `${line.run} ${line.measure}`)
 
 describe('secondaryGate', () => {
-  it('passes a solver within 1% of the frames and 0.05 units of Bullet, cheaper, still at rest and unstretched', () => {
-    const solver = sweep('secondary', [rig('r', scenario => measures({ piercing: { headHung: pierced(18, 0.05), bodyHung: pierced(118, 0.25) }, boneStretch: 1e-13 }, scenario), { meanMs: 4, p95Ms: 5 })])
+  it('passes a solver within 1% of the frames, 0.05 units and a degree of median limit excess of Bullet, cheaper, still at rest and unstretched', () => {
+    const solver = sweep('secondary', [rig('r', scenario => measures({ piercing: { headHung: pierced(18, 0.05), bodyHung: pierced(118, 0.25) }, limitExcess: { bones: 3, largest: { degrees: 40, bone: 'b' }, median: 2 }, boneStretch: 1e-13 }, scenario), { meanMs: 4, p95Ms: 5 })])
 
     expect(failed(secondaryGate(solver, bullet))).toEqual([])
   })
@@ -51,12 +51,13 @@ describe('secondaryGate', () => {
       piercing: { headHung: pierced(19, 0), bodyHung: pierced(100, 0.26) },
       layerCrossing: { pairs: 2, crossedFrames: 29, closest: { share: 0.1, bodies: ['a', 'b'] } },
       boneStretch: 0.06,
+      limitExcess: { bones: 3, largest: { degrees: 4, bone: 'b' }, median: 2.01 },
       ...scenario === 'settle' ? { restJitter: { degPerFrame: 0.06, bone: 'b' } } : {},
     }, scenario), { meanMs: 10, p95Ms: 5 })])
 
     const lines = failed(secondaryGate(solver, bullet))
 
-    expect(lines.filter(line => line.startsWith('walk '))).toEqual(['walk head-hung pierced frames', 'walk body-hung deepest', 'walk layer crossing frames', 'walk bone stretch'])
+    expect(lines.filter(line => line.startsWith('walk '))).toEqual(['walk head-hung pierced frames', 'walk body-hung deepest', 'walk layer crossing frames', 'walk median limit excess deg', 'walk bone stretch'])
     expect(lines).toContain('settle rest jitter deg/frame')
     expect(lines).toContain('cost physics.update mean ms')
     expect(lines).not.toContain('cost physics.update p95 ms')

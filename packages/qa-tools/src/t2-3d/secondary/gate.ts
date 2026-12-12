@@ -1,5 +1,5 @@
 import type { ComparedResults } from '../clearance/results'
-import type { Motion3dPiercingClass } from './measure'
+import type { Motion3dPiercingClass, Motion3dSecondary } from './measure'
 import type { SecondaryRigRow, SecondaryRunRow, SecondarySweep } from './sweep'
 
 import * as v from 'valibot'
@@ -14,6 +14,8 @@ export const DEPTH_ALLOWANCE = 0.05
 export const JITTER_LIMIT_DEG = 0.1
 /** Bone stretch inside the solver stays under this share of the rest length. */
 export const STRETCH_LIMIT = 0.05
+/** The median turn past the author's limit may exceed Bullet's by this much, in degrees. */
+export const LIMIT_EXCESS_ALLOWANCE_DEG = 1
 /** The arm clearance sweep's pierced share may rise by this much on any rig and scenario. */
 export const CLEARANCE_RISE = 0.01
 
@@ -72,6 +74,12 @@ function runLines(rig: string, scenario: string, solver: SecondaryRunRow | undef
     const limit = bc.crossedFrames + FRAME_SHARE * s.frames
     lines.push({ rig, run: scenario, measure: 'layer crossing frames', solver: String(sc.crossedFrames), bullet: String(bc.crossedFrames), limit: `<= ${fixed(limit, 0)}`, pass: sc.crossedFrames <= limit })
   }
+  // A Bullet baseline written before the reading has none; like every missing measure, its line fails.
+  const sl = s.limitExcess as Motion3dSecondary['limitExcess'] | undefined
+  const bl = b.limitExcess as Motion3dSecondary['limitExcess'] | undefined
+  lines.push(sl === undefined || bl === undefined
+    ? missing(rig, scenario, 'median limit excess', sl === undefined ? 'none' : fixed(sl.median, 2), bl === undefined ? 'none' : fixed(bl.median, 2))
+    : { rig, run: scenario, measure: 'median limit excess deg', solver: fixed(sl.median, 2), bullet: fixed(bl.median, 2), limit: `<= ${fixed(bl.median + LIMIT_EXCESS_ALLOWANCE_DEG, 2)}`, pass: sl.median <= bl.median + LIMIT_EXCESS_ALLOWANCE_DEG })
   if (scenario === 'settle') {
     const sj = s.restJitter?.degPerFrame
     const bj = b.restJitter?.degPerFrame
