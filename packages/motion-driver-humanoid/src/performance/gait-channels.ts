@@ -64,6 +64,7 @@ export function writeGaitChannels(frame: LocomotionFrame, legLength: number, out
     out[swingChannels[side].elbow] = armSwing[side].elbowFlex
     out[swingChannels[side].abduct] = armSwing[side].abduct
     out[swingChannels[side].clavProt] = armSwing[side].clavProt
+    out[swingChannels[side].clavElev] = armSwing[side].clavElev
     out[swingChannels[side].twist] = armSwing[side].twist
     out[swingChannels[side].pron] = armSwing[side].pronation
     out[swingChannels[side].wflex] = armSwing[side].wristFlex

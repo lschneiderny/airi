@@ -171,15 +171,19 @@ export interface LocomotionFrame {
   /** True while the ordinary walk owns the gait, including its fade-out. */
   readonly walkForm: boolean
   /**
-   * Architecture 5.3, radians, per arm: shoulder flexion and abduction, elbow flexion, clavicle protraction, the arm's
-   * roll (upper-arm twist and forearm pronation, positive inward) and the wrist's offset from its rest (`wristFlex`,
-   * palmar positive, so the style's carriage is negative).
+   * Architecture 5.3, radians, per arm: shoulder flexion and abduction, elbow flexion, clavicle protraction and
+   * elevation, the arm's roll (upper-arm twist and forearm pronation, positive inward) and the wrist's offset from its
+   * rest (`wristFlex`, palmar positive, so the style's carriage is negative). `nodCounter` is the part of `flexion`
+   * that takes out the chest's pitch with each step (`WALK_ARM_FIT.counter`), the same for both arms; the rest of
+   * `flexion` is the arm's swing about its hang.
    */
   readonly armSwing: Record<Foot, {
     readonly flexion: number
+    readonly nodCounter: number
     readonly elbowFlex: number
     readonly abduct: number
     readonly clavProt: number
+    readonly clavElev: number
     readonly twist: number
     readonly pronation: number
     readonly wristFlex: number
@@ -529,22 +533,34 @@ const swingHeightShare = 0.13
 /** The performer's head-stabilisation latency (`STEADY_LAG` in `performance/index.ts`), seconds. */
 const headCounterLag = 0.08
 /**
- * The arms' swing at a full stride, the mean of the two arms: the upper arm swings `swing` degrees from the back of its
- * swing to the front, as far ahead of its hang as behind it; the elbow bends `elbow` degrees more at the front of its
- * swing than at the back; the clavicle turns `clavicle` degrees from back to front; and the elbow's bend trails the
- * upper arm's swing by `elbowLag` of a stride. The performer passes the walk's elbow to its follower without the
- * elbow's cascade link or drag (`GAIT_UNLINKED_JOINTS`), so that lag is the forearm's whole trail.
+ * The arms' swing at a full stride, the mean of the two arms.
+ *
+ * - Sizes, degrees: the upper arm swings `swing` from the back of its swing to the front, as far ahead of its hang as
+ *   behind it; the elbow bends `elbow` more at its most bent than at its straightest; the clavicle turns `clavicle`
+ *   from back to front and `clavicleRise` from its lowest to its highest.
+ * - Lags, strides: the elbow's bend trails the upper arm's swing by `elbowLag`, and the clavicle's rise by
+ *   `clavicleRiseLag` (it leads). The performer passes the walk's elbow to its follower without the elbow's cascade
+ *   link or drag (`GAIT_UNLINKED_JOINTS`), so `elbowLag` is the forearm's whole trail.
+ * - The elbow's form (`elbowForm`): a sinusoid once a stride and one twice a stride. The second is two parts, each over
+ *   the first's size: `elbowSecondInStep` peaks with the first, and `elbowSecondLate` an eighth of a stride after it
+ *   (before it, here, since it is below 0). The styles agree on no further sinusoid.
+ * - `counter`: the share of the chest's pitch with each step (`WALK_PITCH_FIT`) that the upper arm takes out, so the
+ *   arm hangs nearly still in the world while the chest nods and does not ride it.
  *
  * Fitted to the 14 everyday walks of 100STYLE by `lab:motion3d walk-arms fit`, each arm read against the chest: each
- * size is the styles' median and the lag the mean direction of their lags. The styles do not agree on which half of the
- * upper arm's swing is the larger (the share of it ahead of its mean has a median of 0.507), so the two halves are
- * equal here. `packages/lab-tools/fixtures/motion3d/walk-arms-v1.json` holds the fit with its spread over the styles
- * and its source, and a lab-tools test holds these numbers equal to it. Change them only by fitting again.
+ * size, share and part of the second sinusoid is the styles' median and each lag the mean direction of their lags. The
+ * second sinusoid is fitted by its parts because the styles' own peak at different times: their median size at their
+ * mean lag, 0.347 at 0.02 of a stride early, is more than they share and bends the elbow above its mean for 0.636 of
+ * its range, at the top of what the styles walk (0.534 to 0.638, median 0.585). The styles do not agree on which
+ * half of the upper arm's swing is the larger (the share of it ahead of its mean has a median of 0.507), so the two
+ * halves are equal here. `packages/lab-tools/fixtures/motion3d/walk-arms-v2.json` holds the fit with its spread over
+ * the styles and its source, and a lab-tools test holds these numbers equal to it. Change them only by fitting again.
  *
  * Before the fit the sizes were set from other clips and by eye: 35 degrees at the upper arm, 34 at the elbow, 6 at the
- * clavicle, and an elbow 0.04 s behind (0.028 of this walk's stride).
+ * clavicle, and an elbow 0.04 s behind (0.028 of this walk's stride). The elbow was bent through the front half of the
+ * swing and held straight through the back half, the clavicle did not rise, and the arm rode the chest's pitch.
  */
-export const WALK_ARM_FIT = { swing: 11.413, elbow: 13.062, clavicle: 1.824, elbowLag: 0.035 } as const
+export const WALK_ARM_FIT = { swing: 11.413, elbow: 13.062, clavicle: 1.824, elbowLag: 0.035, elbowSecondInStep: 0.245, elbowSecondLate: -0.072, clavicleRise: 1.846, clavicleRiseLag: -0.009, counter: 0.835 } as const
 /**
  * The arm's roll (twist and pronation) follows the shoulder by this much, seconds: the elbow's 0.1 s before the elbow
  * came to trail further, so the forearm still turns inward while the arm is forward of the body and out behind it.
@@ -588,10 +604,26 @@ function soft(value: number): number {
   return (Math.sqrt(value * value + softCorner ** 2) - softCorner) / softScale
 }
 /**
- * How far `soft(x) - x` runs as x swings from -1 to 1: from 2 at the front of the swing down to a little under 0 in the
- * back half, where the corner's slope is 1. The elbow's bend has this shape, so its fitted size is taken over this range.
+ * The elbow's bend through a stride, from the fit (`WALK_ARM_FIT`): with the stride's angle counted from the elbow's
+ * most bent, `cos(angle) + elbowSecondInStep * cos(2 * angle) + elbowSecondLate * sin(2 * angle)`. `cos` and `sin` are
+ * the second sinusoid's two parts, `floor` lifts the form's lowest point to 0, so the elbow at its straightest in a walk
+ * is as it hangs, and the fitted size is taken over `range`. The whole form scales with the drive, so a smaller swing
+ * keeps the form and its floor.
  */
-const softSwingRange = 2 - (soft(softScale * softCorner / Math.sqrt(1 - softScale ** 2)) - softScale * softCorner / Math.sqrt(1 - softScale ** 2))
+const elbowForm = (() => {
+  const { elbowSecondInStep: cos, elbowSecondLate: sin } = WALK_ARM_FIT
+  let low = Number.POSITIVE_INFINITY
+  let high = Number.NEGATIVE_INFINITY
+  for (let k = 0; k < 3600; k++) {
+    const angle = k * Math.PI / 1800
+    const value = Math.cos(angle) + cos * Math.cos(2 * angle) + sin * Math.sin(2 * angle)
+    low = Math.min(low, value)
+    high = Math.max(high, value)
+  }
+  return { cos, sin, floor: -low, range: high - low }
+})()
+/** Seconds each way over which the shoulder girdle's rate of change is read (`girdleTurn`): one tick at 60 Hz. */
+const girdleRateSpan = 1 / 60
 /**
  * Steps the loading dip's recovery lasts longer at the push's floor than at a push of 1 (`loadingDip`); it still ends
  * at 0.7 of the step, before the next strike, so the knee lands straight.
@@ -1193,6 +1225,19 @@ class Locomotion {
     while (girdle.times.length > 2 && (girdle.times[1] ?? 0) <= girdle.clock - girdleHistory) {
       girdle.times.shift()
       girdle.values.shift()
+    }
+  }
+
+  /**
+   * The shoulder-girdle drive `lag` seconds ago with the drive a quarter of a stride before that: its rate of change
+   * over the stride's angular rate. Where the drive is the cosine of the stride's angle, the second is its sine, so the
+   * two place an arm anywhere in its stride and give sinusoids twice a stride. Both fade with the drive.
+   */
+  private girdleTurn(lag: number): { cos: number, sin: number } {
+    const at = Math.max(lag, girdleRateSpan)
+    return {
+      cos: this.girdleAt(at),
+      sin: (this.girdleAt(at + girdleRateSpan) - this.girdleAt(at - girdleRateSpan)) / (2 * girdleRateSpan * Math.PI * this.swingRate),
     }
   }
 
@@ -2092,6 +2137,8 @@ class Locomotion {
     const midPitch = stepPitch(WALK_PITCH_FIT.mid)
     const upperPitch = stepPitch(WALK_PITCH_FIT.upper)
     const neckStepPitch = stepPitch(WALK_PITCH_FIT.neck)
+    // What the chest pitches forward with each step: the arm hangs from it.
+    const chestStepPitch = lowerPitch + midPitch + upperPitch
     const [lowerLink, midLink, upperLink, headLink] = this.twistLinks
     const [[lowerShare, lowerLag], [midShare, midLag], [upperShare, upperLag]] = this.walkForm ? torsoTwist : sidestepTorsoTwist
     // The shoulder girdle reaches its counter-rotation before the pelvis reaches its twist, so the chain follows the twist
@@ -2114,18 +2161,19 @@ class Locomotion {
       const lag = Math.max(0, upperArmLag + 2 * this.armDrift[side] / this.swingRate)
       const girdle = footSign[side] * this.girdleAt(0)
       const swing = footSign[side] * this.girdleAt(lag)
-      // A stride is two steps, so `2 / swingRate` seconds.
-      const late = footSign[side] * this.girdleAt(lag + (this.walkForm ? WALK_ARM_FIT.elbowLag * 2 / this.swingRate : 0.2))
       const rolled = footSign[side] * this.girdleAt(lag + armRollLag)
       const share = side === 'right' ? rightSwingShare : 1
       if (!this.walkForm) {
         const forward = Math.max(0, -swing)
         const back = Math.max(0, swing)
+        const late = footSign[side] * this.girdleAt(lag + 0.2)
         return {
           flexion: 2 * radians + share * (16 * radians * forward - 12 * radians * back),
+          nodCounter: 0,
           elbowFlex: 12 * radians + share * (16 * radians * Math.max(0, -late) - 6 * radians * Math.max(0, late)),
           abduct: -3 * radians * share * forward,
           clavProt: -3 * radians * share * girdle,
+          clavElev: 0,
           twist: 0,
           pronation: 0,
           wristFlex: 0,
@@ -2133,11 +2181,16 @@ class Locomotion {
       }
       // 1 at the front of the swing and 0 at the back.
       const forward = (soft(swing) - swing) / 2
+      // A stride is two steps, so `2 / swingRate` seconds.
+      const late = this.girdleTurn(lag + WALK_ARM_FIT.elbowLag * 2 / this.swingRate)
       const size = share * this.style.armSwing
       // Each arm's share of the fitted sizes, which are the two arms' mean, and its swing by the style.
       const fittedShare = share / meanSwingShare
       const fitted = fittedShare * this.style.armSwing
-      const flexion = 2 * radians - fitted * radians * WALK_ARM_FIT.swing / 2 * swing
+      // The arm does not ride the chest's nod: it swings forward against the chest by the fitted share of what the
+      // chest pitches forward.
+      const nodCounter = WALK_ARM_FIT.counter * chestStepPitch
+      const flexion = 2 * radians - fitted * radians * WALK_ARM_FIT.swing / 2 * swing + nodCounter
       // The elbow's swing eases into the forearm's ceiling, bent as the back swing is (`easeBackSwing`): the same
       // tanh shape keeps the elbow's speed continuous.
       const knee = forearmRise.knee * radians
@@ -2147,14 +2200,24 @@ class Locomotion {
       // hand forward at shoulder height (2026-11-25).
       const wide = this.style.armSwing
       const elbowSize = fittedShare * (wide <= 1 ? wide : Math.max(0, 1 - (wide - 1) * WALK_ARM_FIT.swing / 2 / WALK_ARM_FIT.elbow))
-      // Straight through the back half of the swing and bent through the front half, with a soft corner between them.
-      const rise = flexion + 2 * radians + this.style.elbowCarry + elbowSize * radians * WALK_ARM_FIT.elbow / softSwingRange * (soft(late) - late)
+      // The elbow's form by the fit: 1 at its most bent, when the delayed drive is at the front of its swing.
+      const bent = { cos: -footSign[side] * late.cos, sin: -footSign[side] * late.sin }
+      // The drive's size. The sinusoid twice a stride is the product of two drives, so it is taken over one.
+      const drive = Math.hypot(bent.cos, bent.sin)
+      const twice = drive > 0 ? (elbowForm.cos * (bent.cos ** 2 - bent.sin ** 2) + elbowForm.sin * 2 * bent.cos * bent.sin) / drive : 0
+      const bend = bent.cos + twice + elbowForm.floor * drive
+      const rise = flexion + 2 * radians + this.style.elbowCarry + elbowSize * radians * WALK_ARM_FIT.elbow / elbowForm.range * bend
+      // The clavicle rises with the arm's forward swing, `clavicleRiseLag` of a stride after it.
+      const swung = this.girdleTurn(lag)
+      const riseTurn = 2 * Math.PI * WALK_ARM_FIT.clavicleRiseLag
       return {
         flexion,
+        nodCounter,
         elbowFlex: (rise <= knee ? rise : knee + room * Math.tanh((rise - knee) / room)) - flexion,
         abduct: radians * (armOutBack + (armOutForward - armOutBack) * forward) + this.style.armOut,
         // A folded chest rounds the shoulders forward by half its angle.
         clavProt: -fittedShare * radians * WALK_ARM_FIT.clavicle / 2 * girdle + 0.5 * this.style.fold,
+        clavElev: -footSign[side] * fittedShare * radians * WALK_ARM_FIT.clavicleRise / 2 * (swung.cos * Math.cos(riseTurn) + swung.sin * Math.sin(riseTurn)),
         // The arm turns inward as it swings forward and back out behind.
         twist: -size * radians * armRollTwist * rolled,
         pronation: -size * radians * armRollPronation * rolled,
