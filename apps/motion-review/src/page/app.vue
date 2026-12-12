@@ -1,22 +1,23 @@
 <script setup lang="ts">
-import type { StoredScene } from '@proj-airi/lab-tools/t2-3d/review/store'
+import type { Example, Mark, StoredScene } from '@proj-airi/lab-tools/t2-3d/review/store'
 import type { Ref } from 'vue'
 
 import type { FixReviewView } from '../fix-review-view'
 
 import { errorMessageFrom } from '@moeru/std'
 import { SIDES, standingRating } from '@proj-airi/lab-tools/t2-3d/review/store'
-import { Alert, Button, Select, Skeleton, useTheme } from '@proj-airi/ui'
+import { Alert, Button, GhostButton, Select, Skeleton, useTheme } from '@proj-airi/ui'
 import { compareDesc } from 'date-fns'
 import { computed, onMounted, ref, useTemplateRef, watch } from 'vue'
 
 import FixReviewPanel from './fix-review-panel.vue'
 import ReviewPanel from './review-panel.vue'
 import SceneView from './scene-view.vue'
+import WordHelp from './word-help.vue'
 
 import { meanPose } from '../player/mean-pose'
 import { BULLET } from '../player/motion-player'
-import { appendEntry, appendFixReviewEntry, fetchFixReviewRecording, fetchFixReviews, fetchHeldPose, fetchRecording, fetchScenes, fetchState } from './api'
+import { appendEntry, appendFixReviewEntry, fetchExamples, fetchFixReviewRecording, fetchFixReviews, fetchHeldPose, fetchRecording, fetchScenes, fetchState } from './api'
 import { fixReviewSides } from './fix-review'
 import { sceneSides, secondaryFromAddress, solverSides } from './sides'
 
@@ -28,6 +29,15 @@ const fixReviews = ref<FixReviewView[]>()
 const judge = ref<string>()
 const failure = ref<string>()
 const loading = ref(false)
+const examples = ref<Example[]>()
+const examplesFailure = ref<string>()
+/**
+ * Whether the word help is shown. It covers the scene or the fix review without closing it, so the item keeps its
+ * time, its loop, a marked moment and a note being typed, and the owner comes back to them.
+ */
+const helpOpen = ref(false)
+/** The word the help shows, kept while the help is closed. */
+const helpWord = ref<NonNullable<Mark['word']>>('stiff')
 /** The scene or the fix review shown. The address keeps it, so a reload or a bookmark opens the same one. */
 const itemId = ref(decodeURIComponent(window.location.hash.slice(1)))
 
@@ -130,6 +140,25 @@ function saveTo<Item, Entry>(items: Ref<Item[] | undefined>, idOf: (item: Item) 
 const save = saveTo(scenes, stored => stored.scene.id, appendEntry)
 const saveFixReview = saveTo(fixReviews, fixReview => fixReview.id, appendFixReviewEntry)
 
+/** Opens the word help. The item behind it pauses, so nothing plays on unseen. */
+function openHelp() {
+  const clock = view.value?.transport
+  if (clock?.playing)
+    clock.toggle()
+  helpOpen.value = true
+}
+
+/** Reads the word examples. A store without them, or one they cannot be read from, leaves the rest of the page as it is. */
+async function loadExamples() {
+  examplesFailure.value = undefined
+  try {
+    examples.value = await fetchExamples()
+  }
+  catch (error) {
+    examplesFailure.value = errorMessageFrom(error) ?? 'The word examples could not be read'
+  }
+}
+
 async function load() {
   loading.value = true
   failure.value = undefined
@@ -151,7 +180,10 @@ async function load() {
 }
 
 watch(itemId, id => window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${id ? `#${encodeURIComponent(id)}` : ''}`))
-onMounted(load)
+onMounted(() => {
+  void load()
+  void loadExamples()
+})
 </script>
 
 <template>
@@ -170,9 +202,19 @@ onMounted(load)
           v-model="itemId"
           :options="options"
           placeholder="Choose a scene or a fix review"
+          :disabled="helpOpen"
           :content-min-width="320"
         />
       </div>
+      <GhostButton
+        size="sm"
+        icon="i-solar:question-circle-linear"
+        :active="helpOpen"
+        :aria-pressed="helpOpen"
+        @click="helpOpen ? helpOpen = false : openHelp()"
+      >
+        What the words mean
+      </GhostButton>
       <span v-if="judge" :class="['ml-auto text-xs text-neutral-500 dark:text-neutral-400']">
         Judge: {{ judge }}
       </span>
@@ -187,8 +229,17 @@ onMounted(load)
       </template>
     </Alert>
 
+    <WordHelp
+      v-if="helpOpen"
+      v-model:word="helpWord"
+      :examples="examples"
+      :failure="examplesFailure"
+      @close="helpOpen = false"
+    />
+
     <div
       v-if="shown && scenes && sceneSource"
+      v-show="!helpOpen"
       :key="shown.scene.id"
       :class="['min-h-0 flex flex-1 flex-col gap-3 overflow-y-auto', 'lg:flex-row lg:overflow-visible']"
     >
@@ -213,6 +264,7 @@ onMounted(load)
 
     <div
       v-else-if="shownFixReview && fixReviewRead"
+      v-show="!helpOpen"
       :key="shownFixReview.id"
       :class="['min-h-0 flex flex-1 flex-col gap-3 overflow-y-auto', 'lg:flex-row lg:overflow-visible']"
     >
@@ -235,7 +287,7 @@ onMounted(load)
     </div>
 
     <!-- The first load keeps the place of a scene: two sides and the transport row. -->
-    <div v-else-if="loading" :class="['min-h-0 flex flex-1 flex-col gap-3']" aria-busy="true">
+    <div v-else-if="loading" v-show="!helpOpen" :class="['min-h-0 flex flex-1 flex-col gap-3']" aria-busy="true">
       <div :class="['grid grid-cols-2 min-h-0 flex-1 gap-3']">
         <Skeleton :class="['rounded-xl']" />
         <Skeleton :class="['rounded-xl']" />
@@ -245,6 +297,7 @@ onMounted(load)
 
     <div
       v-else-if="scenes && fixReviews && !options.length"
+      v-show="!helpOpen"
       :class="[
         'rounded-xl p-6',
         'bg-neutral-50 text-sm text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300',

@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { fixReviewOf, MemoryReviewStore, sceneOf } from '@proj-airi/lab-tools/t2-3d/review/store'
+import { exampleOf, fixReviewOf, MemoryReviewStore, sceneOf } from '@proj-airi/lab-tools/t2-3d/review/store'
 import { PoseRecorder } from '@proj-airi/qa-tools/t2-3d/pose-recording'
 import { Bone, BufferGeometry, Skeleton, SkinnedMesh } from 'three'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -78,6 +78,16 @@ const fixFiles = {
   'after.pose.bin': afterFix.data,
 }
 
+/** A word example: the run with the fault, and the run without it. */
+const example = exampleOf({
+  id: 'example-jerky-walk-s1-0000beef',
+  createdAt: '2026-12-06T12:00:00.000Z',
+  word: 'jerky',
+  broken: { header: afterFix.header, run: '/home/user/runs/walk-arms-stepped' },
+  unbroken: { header: beforeFix.header, run: '/home/user/runs/walk' },
+  recipe: { fault: 'arms-stepped', broken: 'The arm generator\'s output is held between steps.', arguments: ['--scenario=walk', '--fault=arms-stepped'] },
+})
+
 let folder: string
 let site: ReviewSite
 let store: MemoryReviewStore
@@ -94,7 +104,7 @@ beforeEach(async () => {
   await writeFile(join(folder, 'page/index.html'), '<!doctype html><title>Motion review</title>')
   await writeFile(join(folder, 'page/assets/page.js'), 'export {}')
 
-  store = new MemoryReviewStore([{ scene, files: { 'recording.pose.json': headerBytes, 'recording.pose.bin': RECORDING } }], [{ fixReview, files: fixFiles }])
+  store = new MemoryReviewStore([{ scene, files: { 'recording.pose.json': headerBytes, 'recording.pose.bin': RECORDING } }], [{ fixReview, files: fixFiles }], [{ example, files: { 'broken.pose.bin': afterFix.data, 'unbroken.pose.json': beforeFix.headerBytes } }])
   site = new ReviewSite({ store, models: new ModelIndex([join(folder, 'models')]), judge: 'owner', page: join(folder, 'page') })
   url = await site.listen(0, '127.0.0.1')
 })
@@ -145,6 +155,16 @@ describe('motion review site', () => {
       expect(response.status, path).toBe(404)
       expect(await response.json()).toEqual({ error: expect.any(String) })
     }
+  })
+
+  it('lists the word examples on their own and serves their recordings, never as a scene', async () => {
+    expect(await (await get('/api/examples')).json()).toEqual([example])
+    expect((await (await get('/api/scenes')).json() as StoredScene[]).map(stored => stored.scene.id)).toEqual([scene.id])
+    expect(new Uint8Array(await (await get(`/api/examples/${example.id}/files/broken.pose.bin`)).arrayBuffer())).toEqual(afterFix.data)
+    expect(await (await get(`/api/examples/${example.id}/files/unbroken.pose.json`)).json()).toEqual(beforeFix.header)
+    for (const path of [`/api/examples/${example.id}/files/example.json`, `/api/examples/${scene.id}/files/recording.pose.bin`, `/api/scenes/${example.id}/files/broken.pose.bin`])
+      expect((await get(path)).status, path).toBe(404)
+    expect((await post(`/api/scenes/${example.id}/entries`, { kind: 'rating', rating: 'close', commit: 'f1bed000cc' })).status).toBe(400)
   })
 
   it('finds a model by its hash and serves its file and the files beside it', async () => {

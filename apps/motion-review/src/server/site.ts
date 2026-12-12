@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
-import type { ReviewStore, SceneFile, StoredFixReview, StoredScene } from '@proj-airi/lab-tools/t2-3d/review/store'
+import type { Example, ReviewStore, SceneFile, StoredFixReview, StoredScene } from '@proj-airi/lab-tools/t2-3d/review/store'
 
 import type { FixReviewView } from '../fix-review-view'
 import type { ModelIndex } from './model-index'
@@ -14,7 +14,7 @@ import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 
 import { errorMessageFrom } from '@moeru/std'
-import { FixReviewEntrySchema, recordingOn, ReviewEntrySchema, ReviewRefusal, SCENE_FILES, SIDES } from '@proj-airi/lab-tools/t2-3d/review/store'
+import { EXAMPLE_FILES, FixReviewEntrySchema, recordingOn, ReviewEntrySchema, ReviewRefusal, SCENE_FILES, SIDES } from '@proj-airi/lab-tools/t2-3d/review/store'
 import { parsePoseRecording } from '@proj-airi/qa-tools/t2-3d/pose-recording'
 
 import * as v from 'valibot'
@@ -61,8 +61,8 @@ class HttpError extends Error {
 }
 
 /**
- * The motion review site's server: the built page, the scenes and the fix reviews of the review store, and the models
- * they name. It holds no listing of its own. Every request reads the store again, so a scene made while it runs shows
+ * The motion review site's server: the built page, the scenes, the fix reviews and the word examples of the review
+ * store, and the models they name. It holds no listing of its own. Every request reads the store again, so a scene made while it runs shows
  * on the next reload.
  *
  * A fix review reaches the page without the names of its sides: its recordings are served as `left` and `right`, the
@@ -164,6 +164,18 @@ export class ReviewSite {
         const held = meanPose(parsePoseRecording(JSON.parse(Buffer.from(header).toString('utf8')), block))
         response.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': String(held.byteLength), 'Cache-Control': 'no-store' })
         response.end(Buffer.from(held.buffer, held.byteOffset, held.byteLength))
+      }
+      else if (first === 'api' && second === 'examples' && segments.length === 2) {
+        json(200, await store.examples() satisfies Example[])
+      }
+      else if (first === 'api' && second === 'examples' && fourth === 'files' && segments.length === 5) {
+        // Examples teach the mark words and take no entry, so the store lists them on their own, never as scenes.
+        const name = EXAMPLE_FILES.find(file => file === fifth)
+        const bytes = name && (await store.examples()).some(example => example.id === third) && await store.file(third, name)
+        if (!bytes)
+          throw new HttpError(404, `The word example ${third} has no file ${fifth}`)
+        response.writeHead(200, { 'Content-Type': contentType(fifth), 'Content-Length': String(bytes.byteLength), 'Cache-Control': 'no-store' })
+        response.end(bytes)
       }
       else if (first === 'api' && second === 'models' && segments.length === 3) {
         json(200, { file: basename(await this.model(third)) } satisfies ModelLocation)
