@@ -11,7 +11,7 @@ import { parseTrace, readTrace } from '@proj-airi/qa-tools/t2-3d/read-trace'
 import { sha256 } from '../gate/load'
 import { ingestClip } from '../reference/ingest'
 import { readManifest } from '../reference/manifest'
-import { carryOf, fitWalkStrides, readWalkStrides, readWalkStridesFit, WALK_PACE_KEYS, WALK_PACE_MEASURES, WALK_STRIDE_LABELS, WALK_STRIDE_PARTS, WALK_STRIDE_SWINGS, WALK_STRIDE_TOGETHER_KEYS, WALK_STRIDE_TOGETHER_LABELS } from '../walk-strides/fit'
+import { carryRead, fitWalkStrides, readWalkStrides, readWalkStridesFit, WALK_PACE_KEYS, WALK_PACE_MEASURES, WALK_STRIDE_LABELS, WALK_STRIDE_PARTS, WALK_STRIDE_SWINGS, WALK_STRIDE_TOGETHER_KEYS, WALK_STRIDE_TOGETHER_LABELS } from '../walk-strides/fit'
 
 const USAGE = 'Usage: lab:motion3d walk-strides fit --from <reference directory> --out <new fit.json> [--manifest <clips.json>]\n       lab:motion3d walk-strides <walk run directory>...'
 
@@ -42,11 +42,12 @@ export async function fitWalkStridesFromCapture(directory: string, manifest: Ref
 const bandText = (band: WalkStridesBand, digits = 3) => `p5 ${band.p5.toFixed(digits)}, p25 ${band.p25.toFixed(digits)}, median ${band.p50.toFixed(digits)}, p75 ${band.p75.toFixed(digits)}, p95 ${band.p95.toFixed(digits)}`
 const sideOf = (value: number, band: WalkStridesBand) => value < band.p5 ? 'below' : value > band.p95 ? 'above' : 'inside'
 const signed = (value: number) => `${value < 0 ? '' : '+'}${value.toFixed(2)}`
+const carryText = (carry: number | null) => carry === null ? 'not read, no steady run of three strides that differ' : signed(carry)
 
 /**
  * `lab:motion3d walk-strides fit` writes what the gait varies its strides by, and the bands `walk-form` judges a
  * walk's sameness and pace against, from the capture walks. `lab:motion3d walk-strides <run>` reads a walk run the
- * same way and prints it beside them.
+ * same way and prints it beside them; given several runs, it also reads each part's carry from them together.
  */
 export async function walkStridesMotion3d(args: readonly string[], context: Motion3dCliContext): Promise<number> {
   const rest = [...args]
@@ -72,14 +73,14 @@ export async function walkStridesMotion3d(args: readonly string[], context: Moti
 function printReading(reading: WalkStridesReading, { fit, bands }: Pick<WalkStridesFit, 'fit' | 'bands'>) {
   for (const key of WALK_PACE_KEYS)
     console.info(`PACE ${WALK_PACE_MEASURES[key].label} ${WALK_PACE_MEASURES[key].unit}: ${reading.pace[key].toFixed(3)} (${sideOf(reading.pace[key], bands.pace[key])}); capture ${bandText(bands.pace[key])}`)
-  const carry = (spread: WalkStridesReading['size'][keyof WalkStridesReading['size']]) => carryOf([{ triples: reading.triples, spread }])
+  const carry = (spread: WalkStridesReading['size'][keyof WalkStridesReading['size']]) => carryText(carryRead([{ triples: reading.triples, spread }]))
   for (const part of WALK_STRIDE_PARTS) {
     const size = reading.size[part]
-    console.info(`SIZE ${WALK_STRIDE_LABELS[part]}: change ${size.change.toFixed(3)} (${sideOf(size.change, bands.size[part])}), carry ${signed(carry(size))}; capture ${bandText(bands.size[part])}, carry ${signed(fit.size[part].carry.value)} (${signed(fit.size[part].carry.p5)} to ${signed(fit.size[part].carry.p95)})`)
+    console.info(`SIZE ${WALK_STRIDE_LABELS[part]}: change ${size.change.toFixed(3)} (${sideOf(size.change, bands.size[part])}), carry ${carry(size)}; capture ${bandText(bands.size[part])}, carry ${signed(fit.size[part].carry.value)} (${signed(fit.size[part].carry.p5)} to ${signed(fit.size[part].carry.p95)})`)
   }
   for (const part of WALK_STRIDE_SWINGS) {
     const timing = reading.timing[part]
-    console.info(`TIMING ${WALK_STRIDE_LABELS[part]} strides: change ${timing.change.toFixed(3)} (${sideOf(timing.change, bands.timing[part])}), carry ${signed(carry(timing))}; capture ${bandText(bands.timing[part])}, carry ${signed(fit.timing[part].carry.value)} (${signed(fit.timing[part].carry.p5)} to ${signed(fit.timing[part].carry.p95)})`)
+    console.info(`TIMING ${WALK_STRIDE_LABELS[part]} strides: change ${timing.change.toFixed(3)} (${sideOf(timing.change, bands.timing[part])}), carry ${carry(timing)}; capture ${bandText(bands.timing[part])}, carry ${signed(fit.timing[part].carry.value)} (${signed(fit.timing[part].carry.p5)} to ${signed(fit.timing[part].carry.p95)})`)
   }
   for (const name of WALK_STRIDE_TOGETHER_KEYS) {
     const { size, timing } = reading.together[name]
@@ -88,15 +89,39 @@ function printReading(reading: WalkStridesReading, { fit, bands }: Pick<WalkStri
   }
 }
 
+/**
+ * Each part's `carry` read from several runs together, as the fit reads it from the capture walks together (`carryOf`):
+ * one run's few steady runs of three strides read a carry too loosely to tell a slow drift from strides that each
+ * differ a little.
+ */
+function printPooled(readings: readonly WalkStridesReading[], { fit }: Pick<WalkStridesFit, 'fit'>) {
+  const triples = readings.reduce((sum, reading) => sum + reading.triples, 0)
+  const line = (label: string, spread: (reading: WalkStridesReading) => WalkStridesReading['size'][keyof WalkStridesReading['size']], carry: WalkStridesFit['fit']['size'][keyof WalkStridesFit['fit']['size']]['carry']) => {
+    const value = carryRead(readings.map(reading => ({ triples: reading.triples, spread: spread(reading) })))
+    const read = value === null ? carryText(value) : `${signed(value)} (${value < carry.p5 ? 'below' : value > carry.p95 ? 'above' : 'inside'})`
+    console.info(`POOLED ${label}: carry ${read}; capture ${signed(carry.value)} (${signed(carry.p5)} to ${signed(carry.p95)})`)
+  }
+  console.info(`POOLED ${readings.length} runs, ${triples} steady runs of three`)
+  for (const part of WALK_STRIDE_PARTS)
+    line(`SIZE ${WALK_STRIDE_LABELS[part]}`, reading => reading.size[part], fit.size[part].carry)
+  for (const part of WALK_STRIDE_SWINGS)
+    line(`TIMING ${WALK_STRIDE_LABELS[part]}`, reading => reading.timing[part], fit.timing[part].carry)
+}
+
 async function readRuns(dirs: readonly string[], context: Motion3dCliContext): Promise<number> {
   const committed = readWalkStridesFit()
+  const readings: WalkStridesReading[] = []
   for (const dir of dirs) {
     context.signal.throwIfAborted()
     const reading = readWalkStrides(await readTrace(join(resolve(context.cwd, dir), 'trace.json')))
     console.info(`RUN ${dir} strides=${reading?.strides ?? 0} steady pairs=${reading?.pairs ?? 0} steady runs of three=${reading?.triples ?? 0}`)
-    if (reading)
+    if (reading) {
       printReading(reading, committed)
+      readings.push(reading)
+    }
   }
+  if (readings.length > 1)
+    printPooled(readings, committed)
   return 0
 }
 

@@ -2,7 +2,7 @@ import type { StridePart } from './stride-form'
 
 import { describe, expect, it } from 'vitest'
 
-import { stepDraws, StrideForm, strideReading, WALK_STRIDE_FIT } from './stride-form'
+import { stepDraws, StrideForm, strideReading, WALK_PACE_FIT, WALK_STRIDE_FIT } from './stride-form'
 
 const PARTS = Object.keys(WALK_STRIDE_FIT) as StridePart[]
 /** Samples of each step the tests read. */
@@ -43,14 +43,14 @@ describe('the walk\'s form from stride to stride', () => {
   })
 
   it('reads back the fitted change and carry over a long walk, with no size larger on average', () => {
-    const form = new StrideForm(7, 1)
+    const form = new StrideForm(7, 1, 1)
     const strides = 20000
     const relative = (a: number, b: number) => 2 * (b - a) / (a + b)
     const apart = (a: number, b: number) => b - a
     for (const part of PARTS) {
       const swing = (walk: StrideForm) => part === 'chest' || part === 'travel' ? walk[part] : walk.arms.left[part]
-      const gains = strideMeans(new StrideForm(7, 1), strides, walk => swing(walk).gain / swing(walk).keep)
-      const shifts = strideMeans(new StrideForm(7, 1), strides, walk => swing(walk).shift)
+      const gains = strideMeans(new StrideForm(7, 1, 1), strides, walk => swing(walk).gain / swing(walk).keep)
+      const shifts = strideMeans(new StrideForm(7, 1, 1), strides, walk => swing(walk).shift)
       const size = reading(gains, relative)
       const timing = reading(shifts, apart)
       const fit = WALK_STRIDE_FIT[part]
@@ -68,10 +68,26 @@ describe('the walk\'s form from stride to stride', () => {
     expect(form.chest.gain).toBeGreaterThan(0)
   })
 
+  it('reads back the stride\'s fitted time and length over a long walk, at the cadence law\'s pace on average', () => {
+    const strides = 20000
+    for (const kind of ['time', 'length'] as const) {
+      // A stride's time is its steps' times together, and its length their lengths: each step's is exp of its draw.
+      const values = strideMeans(new StrideForm(7, 1, 1), strides, walk => Math.exp(walk[kind].value))
+      const read = reading(values, (a, b) => 2 * (b - a) / (a + b))
+      const fit = WALK_PACE_FIT[kind]
+      expect(read.change / fit.change, `${kind} change`).toBeGreaterThan(0.95)
+      expect(read.change / fit.change, `${kind} change`).toBeLessThan(1.05)
+      // Each fit's carry is under what independent draws read, so the steps draw independently. Between two heel
+      // strikes a step eases between two draws, a little narrower than either, so the mean is a little under 1.
+      expect(Math.abs(read.carry - Math.max(fit.carry, 0.2)), `${kind} carry`).toBeLessThan(0.05)
+      expect(values.reduce((sum, value) => sum + value, 0) / strides, `${kind} mean`).toBeCloseTo(1, 2)
+    }
+  })
+
   it('keeps each part\'s mean stride at its fitted size, whatever the strides\' own timing', () => {
     for (const part of PARTS) {
       const cycles = part === 'chest' || part === 'travel' ? 2 : 1
-      const form = new StrideForm(7, 1)
+      const form = new StrideForm(7, 1, 1)
       const swing = () => part === 'chest' || part === 'travel' ? form[part] : form.arms.left[part]
       // The mean stride of a sinusoid of size 1 and, for the elbow, whose bend holds one, of the one at twice its rate,
       // each with the stride's size and shift. A part with a wide timing spread holds a large `keep ** 4`, whose mean
@@ -98,7 +114,7 @@ describe('the walk\'s form from stride to stride', () => {
 
   it('draws each part and each arm on its own stream, replays from its seed and differs between seeds', () => {
     const walk = (seed: number) => {
-      const form = new StrideForm(seed, 1)
+      const form = new StrideForm(seed, 1, 1)
       return Array.from({ length: 400 }, (_, k) => {
         form.follow(k)
         return [form.arms.left.upperArm.gain, form.arms.right.upperArm.gain, form.arms.left.elbow.gain, form.arms.left.upperArm.shift, form.chest.gain, form.travel.shift]
@@ -120,7 +136,7 @@ describe('the walk\'s form from stride to stride', () => {
   })
 
   it('eases from one heel strike to the next, and holds where it is when the steps are counted afresh', () => {
-    const form = new StrideForm(7, 1)
+    const form = new StrideForm(7, 1, 1)
     let last: number | null = null
     let largest = 0
     for (let k = 0; k <= 4000; k++) {
@@ -142,7 +158,7 @@ describe('the walk\'s form from stride to stride', () => {
   })
 
   it('repeats one form when its share is 0', () => {
-    const form = new StrideForm(7, 0)
+    const form = new StrideForm(7, 0, 0)
     for (let k = 0; k < 200; k++) {
       form.follow(k / 8)
       for (const swing of [form.arms.left.upperArm, form.arms.right.elbow, form.arms.left.clavicle, form.chest, form.travel]) {
@@ -150,6 +166,7 @@ describe('the walk\'s form from stride to stride', () => {
         expect(swing.keep).toBe(1)
         expect(swing.shift === 0).toBe(true)
       }
+      expect(form.time.value === 0 && form.length.value === 0).toBe(true)
     }
   })
 })

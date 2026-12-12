@@ -6,13 +6,12 @@ import type { GaitStyle, GaitStyleKey, MutableGaitStyle } from './style'
 
 import { advanceSecondOrder, minJerk, secondOrderCoefficients } from '../dynamics'
 import { planFootSteps } from '../foot-contact'
-import { createDriftNoise, deriveSeed } from '../noise'
 import { createRandomStream } from '../random'
 import { STEADY_SWING, StrideForm } from './stride-form'
 import { easeGaitStyle, GAIT_STYLE_BOUNDS, NEUTRAL_GAIT_STYLE } from './style'
 import { urgencySpeedShare } from './urgency'
 
-export { WALK_STRIDE_FIT } from './stride-form'
+export { WALK_PACE_FIT, WALK_STRIDE_FIT } from './stride-form'
 export type { GaitBaseline, GaitStyle, GaitStyleKey, MutableGaitStyle, WalkFactors } from './style'
 export { boundGaitStyle, GAIT_STYLE_BOUNDS, GAIT_STYLE_KEYS, NEUTRAL_GAIT_STYLE, walkStyleFrom } from './style'
 
@@ -40,30 +39,22 @@ export interface GaitTraits extends Pick<RigTraits, 'legLength' | 'footBaselineY
   readonly foot?: Record<Foot, FootGeometry>
 }
 
-/** Stride-to-stride variability: coefficients of variation (sd / mean) of stride time and stride length. */
+/** Stride-to-stride variability, each as a share of the fit to capture: 1 is the fit and 0 a walk that every stride repeats. */
 export interface GaitVariability {
-  readonly strideTime: number
-  readonly strideLength: number
-  /**
-   * The share of the fitted stride-to-stride variation of the walk's form (`WALK_STRIDE_FIT`) that the walk shows: 1
-   * is the fit and 0 a form that every stride repeats.
-   */
+  /** The share of the fitted variation of the stride's own time and length (`WALK_PACE_FIT`). */
+  readonly pace: number
+  /** The share of the fitted variation of the walk's form (`WALK_STRIDE_FIT`). */
   readonly form: number
 }
 
 /**
- * Healthy young adults at a self-selected speed: stride time CV 1.8 %, stride length CV 3.9 % (Beauchet, Dubost, Herrmann
- * & Kressig 2005, J NeuroEng Rehabil 2:26, n = 49). Drawn independently, they reproduce that study's stride velocity CV
- * of 4.3 %. Each is a subject's SD over the study's 15 m of steady walking, about 11 strides, not the stationary SD of a
- * long walk (`elevenStrideShare`). Read over consecutive strides between which the path keeps its curve and its speed,
- * the walk these two give is inside the capture walks' spread (`lab:motion3d walk-strides`), so they stay.
- *
- * `form` 1 varies the arms, the chest and the pelvis by the fit to capture (`WALK_STRIDE_FIT`). Until that fit each
- * arm's lag drifted on a stream of its own, sized from Mirelman et al. 2015's arm phase coordination index (PLoS One
- * 10:e0136043): read as the capture walks are, that walk's arms shifted in their stride by 0.007 and 0.010 of a stride
- * from one stride to the next on two rigs, against the styles' median of 0.040.
+ * The walk's strides vary as the capture walks' do (`WALK_PACE_FIT`, `WALK_STRIDE_FIT`). Until the stride's time and
+ * length were fitted, they varied by healthy young adults' coefficients of variation over long steady walks (1.8 % and
+ * 3.9 %, Beauchet et al. 2005) through a 1/f source with time constants of 1, 4 and 16 strides: read as the capture
+ * walks are, its stride time carried into the next stride several times as much as theirs, so her pace drifted
+ * slowly instead of differing a little from step to step, and her stride length changed less (issue 270).
  */
-export const youngAdultStrideVariability: GaitVariability = { strideTime: 0.018, strideLength: 0.039, form: 1 }
+export const fittedStrideVariability: GaitVariability = { pace: 1, form: 1 }
 
 export interface LocomotionInput {
   /** Seconds on the fixed 120 Hz grid; only stamps events. */
@@ -661,27 +652,6 @@ const armRollTwist = 2.5
 const armRollPronation = 4.5
 /** Seconds of shoulder-girdle history kept for the arms: the upper arm's lag, the elbow's after it, and room. */
 const girdleHistory = 0.5
-/**
- * The stride fluctuations are long-range correlated, not white (Hausdorff et al. 1995, 1996; Terrier, Turner & Schutz
- * 2005): the package's 1/f source (`createDriftNoise`, architecture 3b) stepped in strides, its time constants log-spaced
- * from one stride to 16 (about the longest walking span) and its output low-passed over a sixth of the shortest, 3b's
- * ratio, so the step rate never steps.
- */
-const strideNoise = { taus: [1, 4, 16], filterTau: 1 / 6 } as const
-/**
- * Expected SD over 11 consecutive strides of `strideNoise` averaged per stride, in units of its stationary SD: 0.6163.
- * Beauchet et al. 2005 measured over a 20 m walkway less 2.5 m at each end, 15 m at their mean stride of 137.4 cm, so
- * 10.9 strides; the slow components barely move inside that window, so a CV read there is 0.62 of the process's own.
- * Computed from the process's covariance (three equal OU terms, their first-order output filter, one-stride averages,
- * sample SD with n - 1); the walk divides the source CVs by it.
- */
-const elevenStrideShare = 0.6163
-/**
- * `deriveSeed` indices of the gait seed's stride streams; the seed's own stream stays the first-foot tie-break. Indices
- * 2 and 3 were each arm's lag drift and stay unused; the form's streams start at 4 (`StrideForm`).
- */
-const strideTimeStream = 0
-const strideLengthStream = 1
 const sides = ['left', 'right'] as const
 /** Lateral sign: left = -1, right = +1, matching `support`. */
 const footSign: Record<Foot, 1 | -1> = { left: -1, right: 1 }
@@ -883,13 +853,11 @@ interface Turn {
 
 /**
  * Owns the root position, gait phase and world foot anchors for one character.
- * Time comes only from step's dt. The seed's own stream breaks first-foot ties; two streams derived from it vary each
- * stride's time and length, and further ones its form (`StrideForm`).
+ * Time comes only from step's dt. The seed's own stream breaks first-foot ties; streams derived from it vary each
+ * stride's time, length and form (`StrideForm`).
  */
 class Locomotion {
   private readonly random: () => number
-  private readonly strideTime: ReturnType<typeof createDriftNoise>
-  private readonly strideLength: ReturnType<typeof createDriftNoise>
   /** This stride's speed and cadence multipliers: stride time scales by 1 / cadence, stride length by speed / cadence. */
   private speedFactor = 1
   private cadenceFactor = 1
@@ -965,11 +933,9 @@ class Locomotion {
   /** The longest full step at the walk pace this rig takes, as a share of the gait's: `gaitStepLimit`. */
   readonly stepLimit: number
 
-  constructor(private readonly traits: GaitTraits, seed: number, private readonly variability: GaitVariability) {
+  constructor(private readonly traits: GaitTraits, seed: number, variability: GaitVariability) {
     this.random = createRandomStream(seed)
-    this.strideTime = createDriftNoise({ seed: deriveSeed(seed, strideTimeStream), ...strideNoise })
-    this.strideLength = createDriftNoise({ seed: deriveSeed(seed, strideLengthStream), ...strideNoise })
-    this.form = new StrideForm(seed, variability.form)
+    this.form = new StrideForm(seed, variability.form, variability.pace)
     this.referenceLength = referenceLengthShare * traits.legLength
     this.referenceSpeed = this.referenceLength * referenceRate
     this.maxAcceleration = this.referenceSpeed
@@ -1224,15 +1190,14 @@ class Locomotion {
   }
 
   /**
-   * Advances the stride processes by `strides` and sets the multipliers: stride time ~ exp(sigma_T n_T) and stride
-   * length ~ exp(sigma_L n_L) at a steady speed, independent, so the speed varies by both. Each sigma is the source's
-   * 11-stride CV over `elevenStrideShare`.
+   * Sets this stride's multipliers from the stride form's draws for this step (`WALK_PACE_FIT`): stride time ~ exp(time)
+   * and stride length ~ exp(length) at a steady speed, so the speed varies by both.
    */
-  private vary(strides: number) {
-    const time = this.variability.strideTime / elevenStrideShare * this.strideTime.step(strides)
-    const length = this.variability.strideLength / elevenStrideShare * this.strideLength.step(strides)
-    this.cadenceFactor = Math.exp(-time)
-    this.speedFactor = Math.exp(length - time)
+  private vary() {
+    this.form.follow(this.phase + strikeReadLead)
+    const { time, length } = this.form
+    this.cadenceFactor = Math.exp(-time.value)
+    this.speedFactor = Math.exp(length.value - time.value)
   }
 
   /** Appends this tick's shoulder-girdle drive; a zero tick replaces the latest sample instead of adding time. */
@@ -1787,7 +1752,7 @@ class Locomotion {
     }
     else {
       this.phase += rate * dt
-      this.vary(rate * dt / 2)
+      this.vary()
     }
     this.followYawPlan()
 
@@ -2394,7 +2359,7 @@ export function brakingDistance(speed: number, legLength: number): number {
  * construction; landing targets are re-planned until 75% of the swing; root travel
  * follows a speed ramp of a_max = v_ref per second and stops exactly at the goal.
  */
-export function createLocomotion({ traits, seed, variability = youngAdultStrideVariability }: { traits: GaitTraits, seed: number, variability?: GaitVariability }) {
+export function createLocomotion({ traits, seed, variability = fittedStrideVariability }: { traits: GaitTraits, seed: number, variability?: GaitVariability }) {
   return new Locomotion(traits, seed, variability)
 }
 

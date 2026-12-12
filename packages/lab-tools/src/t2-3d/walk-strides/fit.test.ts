@@ -6,12 +6,12 @@ import process from 'node:process'
 import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { WALK_STRIDE_FIT } from '@proj-airi/motion-driver-humanoid/locomotion'
+import { WALK_PACE_FIT, WALK_STRIDE_FIT } from '@proj-airi/motion-driver-humanoid/locomotion'
 import { describe, expect, it } from 'vitest'
 
 import { fitWalkStridesFromCapture } from '../cli/walk-strides'
 import { readManifest } from '../reference/manifest'
-import { carryOf, fitWalkStrides, readWalkStridesFit, strideStatistics, WALK_PACE_KEYS, WALK_STRIDE_PARTS, WALK_STRIDE_SWINGS, WALK_STRIDE_TOGETHER_KEYS, WALK_STRIDE_VARIED } from './fit'
+import { carryOf, carryRead, fitWalkStrides, readWalkStridesFit, strideStatistics, WALK_PACE_KEYS, WALK_STRIDE_PARTS, WALK_STRIDE_SWINGS, WALK_STRIDE_TOGETHER_KEYS, WALK_STRIDE_VARIED } from './fit'
 
 const manifestPath = fileURLToPath(new URL('../../../fixtures/motion3d/realism-clips.json', import.meta.url))
 const mocapDir = process.env.AIRI_QA_MOCAP_DIR
@@ -21,6 +21,11 @@ describe('the gait\'s stride form', () => {
     const { fit } = readWalkStridesFit()
     const held = (kind: 'size' | 'timing', part: typeof WALK_STRIDE_VARIED[number]) => ({ change: fit[kind][part].change.value, carry: fit[kind][part].carry.value })
     expect(WALK_STRIDE_FIT).toEqual(Object.fromEntries(WALK_STRIDE_VARIED.map(part => [part, { size: held('size', part), timing: held('timing', part) }])))
+  })
+
+  it('holds the values of the committed fit for the stride\'s own time and length', () => {
+    const { fit } = readWalkStridesFit()
+    expect(WALK_PACE_FIT).toEqual({ time: { change: fit.size.time.change.value, carry: fit.size.time.carry.value }, length: { change: fit.size.length.change.value, carry: fit.size.length.carry.value } })
   })
 })
 
@@ -103,6 +108,8 @@ describe('carryOf', () => {
     expect(carryOf([{ triples: 10, spread: walk(0.1, 0.4) }, { triples: 10, spread: walk(3, 0) }])).toBeCloseTo(0.2, 9)
     expect(carryOf([{ triples: 30, spread: walk(0.1, 0.4) }, { triples: 10, spread: walk(3, 0) }])).toBeCloseTo(0.3, 9)
     expect(carryOf([{ triples: 10, spread: walk(0, 0) }])).toBe(0)
+    expect(carryRead([{ triples: 10, spread: walk(0, 0) }])).toBeNull()
+    expect(carryRead([{ triples: 0, spread: walk(0.1, 0.4) }])).toBeNull()
   })
 })
 

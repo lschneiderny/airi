@@ -20,10 +20,8 @@ import { createRandomStream } from '../random'
  * holds the fit with its spread over the styles and its source, and a lab-tools test holds these numbers equal to it.
  * Change them only by fitting again.
  *
- * The fit also reads the stride's time, which this walk already varies inside the styles' spread; the stride's length,
- * which it varies less than they do, and the thigh's swing, which it varies less on one of the two rigs read (issue
- * 270); the clavicle's rise, which it varies inside their spread; and the head, which the performer steadies (issue
- * 271).
+ * The fit also reads the stride's own time and length (`WALK_PACE_FIT`); the thigh's swing, which follows the legs'
+ * plan; the clavicle's rise, which rides the arm's swing; and the head, which the performer steadies (issue 271).
  */
 export const WALK_STRIDE_FIT = {
   upperArm: { size: { change: 0.279, carry: 0.378 }, timing: { change: 0.04, carry: 0.509 } },
@@ -34,6 +32,18 @@ export const WALK_STRIDE_FIT = {
 } as const
 
 export type StridePart = keyof typeof WALK_STRIDE_FIT
+
+/**
+ * How much the stride's own time and length differ from one stride to the next (`change`, a share of the stride's) and
+ * how much of that the next stride keeps (`carry`), read as `WALK_STRIDE_FIT` is, from the same fit and fixture. The
+ * capture walks' strides on one curve at one speed differ by about as much from one stride to the next as they do two
+ * strides apart: what varies their pace is each step, not a slow drift. A spell that lasts longer than the capture
+ * walks' few strides on one curve is not read by them, so nothing here drifts slower than a step.
+ */
+export const WALK_PACE_FIT = {
+  time: { change: 0.023, carry: 0.117 },
+  length: { change: 0.033, carry: 0.169 },
+} as const
 
 /**
  * What a stride reads of values drawn one a step and eased from each heel strike to the next (`StepDraw`), when each
@@ -158,6 +168,8 @@ class Swing implements StrideSwing {
 
 /** `deriveSeed` index of the first stride-form stream; the others follow in the order `StrideForm` makes them. */
 const firstStream = 4
+/** `deriveSeed` indices of the stride's time and length; 2 and 3 were each arm's lag drift and stay unused. */
+const paceStreams = { time: 0, length: 1 } as const
 
 /**
  * The walk's form from stride to stride (`WALK_STRIDE_FIT`): each arm's swing, elbow and clavicle, the chest's pitch
@@ -165,6 +177,10 @@ const firstStream = 4
  * walks' parts go their own way from one stride to the next. A size is drawn about 1 with a mean of 1 and a timing
  * about 0, and each part's mean stride stays the fitted one (`StrideSwing`). `share` scales every deviation: 1 is the
  * fit and 0 no variation.
+ *
+ * `time` and `length` are the stride's own (`WALK_PACE_FIT`): the logarithm of the step's time and of its length as a
+ * share of the cadence law's, drawn for each step on streams of their own, each with a mean of 1 once taken out of the
+ * logarithm, so the walk keeps its cadence law's pace on average. `paceShare` scales them as `share` scales the form.
  */
 export class StrideForm {
   private step: number | null = null
@@ -172,17 +188,22 @@ export class StrideForm {
   readonly arms: Readonly<Record<Foot, Readonly<Record<'upperArm' | 'elbow' | 'clavicle', Swing>>>>
   readonly chest: Swing
   readonly travel: Swing
+  /** The logarithm of this step's time and of its length, as shares of the cadence law's: 0 for a walk without variation. */
+  readonly time: { readonly value: number }
+  readonly length: { readonly value: number }
 
-  constructor(seed: number, share: number) {
-    const draw = (fit: { readonly change: number, readonly carry: number }, valueOf: (deviation: number, spread: number) => number) => {
+  constructor(seed: number, share: number, paceShare: number) {
+    let stream = firstStream
+    const draw = (fit: { readonly change: number, readonly carry: number }, valueOf: (deviation: number, spread: number) => number, scale = share, index = stream++) => {
       const { spread, carry } = stepDraws(fit)
-      const made = new StepDraw(createRandomStream(deriveSeed(seed, firstStream + this.draws.length)), share * spread, carry, deviation => valueOf(deviation, share * spread))
+      const made = new StepDraw(createRandomStream(deriveSeed(seed, index)), scale * spread, carry, deviation => valueOf(deviation, scale * spread))
       this.draws.push(made)
       return made
     }
+    const logNormal = (deviation: number, spread: number) => deviation - spread ** 2 / 2
     const swing = (part: StridePart, cycles: number) => new Swing(
       // Log-normal with a mean of 1: a size is never below 0, and its mean is the fitted size.
-      draw(WALK_STRIDE_FIT[part].size, (deviation, spread) => Math.exp(deviation - spread ** 2 / 2)),
+      draw(WALK_STRIDE_FIT[part].size, (deviation, spread) => Math.exp(logNormal(deviation, spread))),
       draw(WALK_STRIDE_FIT[part].timing, deviation => deviation),
       cycles,
     )
@@ -191,6 +212,8 @@ export class StrideForm {
     this.arms = { left: arm(), right: arm() }
     this.chest = swing('chest', 2)
     this.travel = swing('travel', 2)
+    this.time = draw(WALK_PACE_FIT.time, logNormal, paceShare, paceStreams.time)
+    this.length = draw(WALK_PACE_FIT.length, logNormal, paceShare, paceStreams.length)
   }
 
   /** Brings every draw to `steps`, the gait's count of steps, whole at a heel strike. */

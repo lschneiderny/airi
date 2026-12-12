@@ -310,17 +310,18 @@ air lands late and short and the next keeps the walk's period. The speed law car
 Standing, turning on the spot, sidestepping or settling, and with the input omitted or unchanged, the gait is untouched
 ([natural walk refit ADR](../../docs/ai/adr/2026-11-23-natural-walk-refit.md)).
 
-No two strides are the same. `createLocomotion({ variability })` (default `youngAdultStrideVariability`) varies stride
-time and stride length independently by healthy young adults' coefficients of variation, 1.8 % and 3.9 % (Beauchet et
-al. 2005, J NeuroEng Rehabil 2:26, n = 49; independent draws reproduce their 4.3 % speed CV), through the package's
-1/f source (`createDriftNoise`) stepped in strides with time constants of 1, 4 and 16 strides, because stride
-fluctuations are long-range correlated, not white (Hausdorff et al. 1995 and 1996, J Appl Physiol; Terrier, Turner &
-Schutz 2005, Hum Mov Sci 24:97). The study's CVs are each subject's SD over its 15 m of steady walking, about 11
-strides; inside so short a window the slow terms barely move, so the process's own SD is the source CV divided by
-0.6163, the expected 11-stride SD of the stride-averaged process (2.92 % and 6.33 %), and an 11-stride window of her walk
-shows the source's 1.8 % and 3.9 %. The streams are `deriveSeed(seed, 0)` and `deriveSeed(seed, 1)`; `2` and `3`, once
-each arm's lag drift, are unused, and the seed's own stream still only breaks first-foot ties. A stride's time scales the step rate and its length the speed command, with the
-cadence law evaluated at the unvaried speed so the two stay independent; the goal is still reached exactly.
+No two strides are the same. `createLocomotion({ variability })` (default `fittedStrideVariability`) varies stride
+time and stride length from step to step by `WALK_PACE_FIT`, fitted with `WALK_STRIDE_FIT` to the 14 everyday walks of
+100STYLE: consecutive steady strides differ by 2.3 % in time and 3.3 % in length, and carry 0.117 and 0.169 of their
+difference into the next. Each is a log-normal draw with a mean of 1 for every step from the stride form
+(`variability.pace`), on the streams `deriveSeed(seed, 0)` and `deriveSeed(seed, 1)`; `2` and `3` are unused. The
+carries are under what a draw eased from one heel strike to the next reads by itself (0.2), so the steps draw
+independently. Capture holds a few strides on one curve at one speed, too few to read a drift over 4 or 16 strides, so
+nothing varies slower than a step. Before issue 270 a 1/f source with time constants of 1, 4 and 16 strides set the
+coefficients of variation to Beauchet et al. 2005's 1.8 % and 3.9 %; its strides changed less than capture's and
+carried 0.6 to 0.8 of their difference into the next. A stride's time scales the step rate and its length the speed
+command, with the cadence law evaluated at the unvaried speed so the two stay independent; the goal is still reached
+exactly. One walk of 2 minutes holds too few strides to judge the carry, so `pnpm lab:motion3d walk-strides <run>...` pools several runs.
 
 The walk's form differs from stride to stride too (`variability.form`, 1 by default). Each arm's upper arm swing, elbow
 bend and clavicle turn, the chest's pitch with each step and the pelvis's travel forward and back draw a size and a
@@ -334,7 +335,7 @@ stride, as capture strides do, so each swing takes the factor that keeps its mea
 (`StrideSwing.keep`): over six 15-minute walks the mean strides stay within 2 % of a walk that does not vary. The varied
 pelvis travel never lowers the pelvis past the room the reach floor leaves, so the feet, the heel strikes and the leash
 are those of the walk without variation. Before this, only the arm's timing drifted, by 0.007 to 0.010 of a stride from
-stride to stride against capture's 0.040, and every size repeated. Pass `{ strideTime: 0, strideLength: 0, form: 0 }`
+stride to stride against capture's 0.040, and every size repeated. Pass `{ pace: 0, form: 0 }`
 for a periodic walk (the structural tests do).
 
 Planted foot targets are frozen world anchors. Landing targets are re-planned until
