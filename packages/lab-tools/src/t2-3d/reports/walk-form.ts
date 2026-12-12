@@ -108,7 +108,7 @@ const legBand = (key: WalkLegKey | WalkStepKey) => `${LEGS.bands[key].p5.toFixed
 const legSide = (key: WalkLegKey | WalkStepKey, value: number) => value < LEGS.bands[key].p5 ? 'below' : value > LEGS.bands[key].p95 ? 'above' : Number.isNaN(value) ? 'not read' : 'inside'
 
 const STRIDES = readWalkStridesFit()
-const STRIDES_SOURCE = `${STRIDES.styles.length} capture walks, ${STRIDES.source.datasets.map(dataset => `${dataset.id} (${dataset.licence})`).join(', ')}, each read over its steady pairs of strides; fixtures/motion3d/walk-strides-v1.json`
+const STRIDES_SOURCE = `${STRIDES.styles.length} capture walks, ${STRIDES.source.datasets.map(dataset => `${dataset.id} (${dataset.licence})`).join(', ')}, each read over its steady pairs of strides; fixtures/motion3d/walk-strides-v2.json`
 const STRIDES_MEASURE = 'the root mean square difference between two consecutive steady strides of one foot over the square root of two: of the swing\'s size as a share of it, and of where in the stride it peaks, in strides'
 const strideBand = (band: WalkStridesBand) => `${band.p5.toFixed(3)} to ${band.p95.toFixed(3)}`
 const strideSide = (value: number, band: WalkStridesBand) => value < band.p5 ? 'below' : value > band.p95 ? 'above' : Number.isNaN(value) ? 'not read' : 'inside'
