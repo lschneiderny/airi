@@ -2,7 +2,7 @@ import type { DecodedMotionTrace } from '@proj-airi/qa-tools/t2-3d/read-trace'
 
 import type { Motion3dCliContext } from '../../../bin/motion3d'
 import type { FeatureWindow } from '../realism/features'
-import type { ClassModel, RealismModel, RealismReading } from '../realism/model'
+import type { ClassModel, CutTake, RealismModel, RealismReading } from '../realism/model'
 
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
@@ -16,7 +16,7 @@ import { parseTrace, readTrace } from '@proj-airi/qa-tools/t2-3d/read-trace'
 import { sha256 } from '../gate/load'
 import { poseFromTrace } from '../realism/body-pose'
 import { FEATURES, featureWindows, HOP_SECONDS, WINDOW_SECONDS } from '../realism/features'
-import { fitClass, readRealism, REALISM_MODEL_VERSION } from '../realism/model'
+import { CUT_RULE, fitClass, readRealism, REALISM_MODEL_VERSION } from '../realism/model'
 import { ingestClip } from '../reference/ingest'
 import { readManifest } from '../reference/manifest'
 
@@ -24,6 +24,9 @@ const USAGE = [
   'Usage: lab:motion3d realism [--model <realism model.json>] [--class <talk|idle|walk>] <run directory>...',
   '       lab:motion3d realism fit --from <reference directory> --out <realism model.json> [--manifest <clips.json>]',
 ].join('\n')
+
+/** The manifest's dataset of Geno retargets of 100STYLE takes, which the realism fit cuts to the dataset's frame cuts. */
+const STYLE_RETARGETS = '100style-geno'
 
 /** Scenario classes a character run is read against when `--class` is not given. */
 const CLASS_OF_SCENARIO: Record<string, string> = { talk: 'talk', idle: 'idle', walk: 'walk' }
@@ -49,10 +52,17 @@ async function fit(args: string[], context: Motion3dCliContext): Promise<number>
   const directory = resolve(context.cwd, from)
   const manifest = await readManifest(manifestPath)
   const windows: Record<string, { fit: FeatureWindow[], heldout: FeatureWindow[][], fitClips: string[], heldoutClips: string[] }> = {}
+  const cuts: CutTake[] = []
   for (const clip of manifest.clips) {
     if (context.signal.aborted)
       return 130
-    const trace = await ingestClip(directory, clip)
+    const cut = clip.dataset === STYLE_RETARGETS
+    const trace = await ingestClip(directory, clip, { frameCuts: cut })
+    if (cut) {
+      const { sourceFrames, sourceStart, sourceStop } = trace.source.detail as { sourceFrames: number, sourceStart: number, sourceStop: number }
+      cuts.push({ clip: trace.rig.id, sourceFrames, start: sourceStart, stop: sourceStop, kept: (sourceStop - sourceStart) / sourceFrames })
+      console.info(`CUT ${trace.rig.id} ${sourceStart}-${sourceStop} of ${sourceFrames} frames, kept ${((sourceStop - sourceStart) / sourceFrames * 100).toFixed(1)}%`)
+    }
     const read = featureWindows(poseFromTrace(parseTrace(trace)))
     const entry = windows[clip.class] ??= { fit: [], heldout: [], fitClips: [], heldoutClips: [] }
     if (clip.split === 'fit') {
@@ -75,7 +85,7 @@ async function fit(args: string[], context: Motion3dCliContext): Promise<number>
     features: FEATURES.map(f => f.id),
     windowSeconds: WINDOW_SECONDS,
     hopSeconds: HOP_SECONDS,
-    source: { gitSha: stdout.trim(), manifestSha256: sha256(await readFile(manifestPath, 'utf8')) },
+    source: { gitSha: stdout.trim(), manifestSha256: sha256(await readFile(manifestPath, 'utf8')), cuts: { rule: CUT_RULE, takes: cuts } },
     classes,
   }
   const bytes = `${JSON.stringify(model, null, 2)}\n`
@@ -87,7 +97,8 @@ async function fit(args: string[], context: Motion3dCliContext): Promise<number>
 }
 
 export function formatRealism(title: string, reading: RealismReading): string {
-  const percent = (x: number) => `${Math.round(x * 100)}%`
+  const percent = (x: number | null) => x === null ? '-' : `${Math.round(x * 100)}%`
+  const fixed = (x: number | null) => x === null ? '-' : x.toFixed(2)
   const lines = [
     `realism version ${REALISM_MODEL_VERSION}: ${title}, ${reading.windows} windows of ${WINDOW_SECONDS} s (report only, never a verdict)`,
     LIMITS,
@@ -95,7 +106,7 @@ export function formatRealism(title: string, reading: RealismReading): string {
     'group   frechet  held-out human takes: median / max (n)  farther than  ratio to median  windows past the human P95',
   ]
   for (const [name, g] of Object.entries(reading.groups))
-    lines.push(`${name.padEnd(7)} ${g.frechet.toFixed(2).padStart(7)}  ${`${g.baseline.p50.toFixed(2)} / ${g.baseline.max.toFixed(2)} (${g.baseline.takes})`.padStart(37)}  ${percent(g.beyond).padStart(12)}  ${g.ratio.toFixed(2).padStart(15)}  ${percent(g.outlying).padStart(4)}`)
+    lines.push(`${name.padEnd(7)} ${g.frechet.toFixed(2).padStart(7)}  ${`${fixed(g.baseline.p50)} / ${fixed(g.baseline.max)} (${g.baseline.takes})`.padStart(37)}  ${percent(g.beyond).padStart(12)}  ${fixed(g.ratio).padStart(15)}  ${percent(g.outlying).padStart(4)}`)
   lines.push('', 'feature                run mean          z  outside human P5-P95')
   for (const f of reading.features) {
     const unit = FEATURES.find(d => d.id === f.id)?.unit ?? ''
@@ -125,7 +136,7 @@ export async function readRealismModel(path: string): Promise<RealismModel> {
 }
 
 async function read(args: string[], context: Motion3dCliContext): Promise<number> {
-  const modelPath = resolve(context.cwd, option(args, '--model') ?? join(context.repoRoot, 'packages/lab-tools/fixtures/motion3d/realism-v1.json'))
+  const modelPath = resolve(context.cwd, option(args, '--model') ?? join(context.repoRoot, 'packages/lab-tools/fixtures/motion3d/realism-v2.json'))
   const forced = option(args, '--class')
   if (!args.length || args.some(a => a.startsWith('--'))) {
     console.error(USAGE)
