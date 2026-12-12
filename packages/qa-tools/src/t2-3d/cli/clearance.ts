@@ -1,5 +1,6 @@
 import type { Motion3dCliContext } from '../../../bin/motion3d'
 import type { ClearanceModel, ClearanceResults, ClearanceRow, ComparedResults } from '../clearance/results'
+import type { HeadlessMMDSolver } from '../runner/loader'
 
 import process from 'node:process'
 
@@ -15,9 +16,11 @@ import * as v from 'valibot'
 
 import { readGitStateFromRepo } from '../../evidence/run'
 import { clearanceResultsSchema, clearanceRow, FAIL_ABOVE_SCENARIO, formatComparison, formatResults, modelsFromList, modelsFromPaths, rigsAbove } from '../clearance/results'
+import { isHeadlessMMDSolver } from '../runner/loader'
 import { clipClaimsAnArm, motion3dScenarios } from '../scenarios'
+import { CLEARANCE_RISE, clearanceGate } from '../secondary/gate'
 
-const usage = 'Usage: qa:motion3d clearance (--models <dir> | --list <file>) --out <new directory> [--scenarios idle-drive,speak,walk] [--seconds 40] [--seed 1] [--parallel 1-3] [--compare <clearance.json>] [--fail-above <share>]'
+const usage = 'Usage: qa:motion3d clearance (--models <dir> | --list <file>) --out <new directory> [--scenarios idle-drive,speak,walk] [--seconds 40] [--seed 1] [--parallel 1-3] [--compare <clearance.json>] [--fail-above <share>] [--solver bullet|secondary]'
 /** Each run is a heavy check (one core, about 1 GB); the repository allows at most three at once. */
 const MAX_PARALLEL = 3
 const QA_TOOLS = resolve(import.meta.dirname, '..', '..', '..')
@@ -35,6 +38,7 @@ interface Options {
   readonly parallel: number
   readonly compare: string | null
   readonly failAbove: number | null
+  readonly solver: HeadlessMMDSolver
 }
 
 async function parseOptions(args: readonly string[], cwd: string): Promise<Options> {
@@ -48,6 +52,7 @@ async function parseOptions(args: readonly string[], cwd: string): Promise<Optio
     'parallel': { type: 'string', default: String(MAX_PARALLEL) },
     'compare': { type: 'string' },
     'fail-above': { type: 'string' },
+    'solver': { type: 'string', default: 'bullet' },
   } })
   if ((values.models === undefined) === (values.list === undefined) || !values.out)
     throw new Refusal(usage)
@@ -76,6 +81,9 @@ async function parseOptions(args: readonly string[], cwd: string): Promise<Optio
     throw new Refusal('--fail-above must be a share in [0, 1]')
   if (failAbove !== null && !scenarios.includes(FAIL_ABOVE_SCENARIO))
     throw new Refusal(`--fail-above reads the ${FAIL_ABOVE_SCENARIO} scenario; include it in --scenarios`)
+  if (!isHeadlessMMDSolver(values.solver))
+    throw new Refusal('--solver must be bullet or secondary')
+  const solver = values.solver
   let models: ClearanceModel[]
   if (values.models !== undefined) {
     const dir = resolve(cwd, values.models)
@@ -95,7 +103,7 @@ async function parseOptions(args: readonly string[], cwd: string): Promise<Optio
   const missing = models.filter(model => !existsSync(model.path))
   if (!models.length || missing.length)
     throw new Refusal(models.length ? `model files not found: ${missing.map(model => model.path).join(', ')}` : 'no .pmx model found')
-  return { models, out, scenarios, seconds, seed, parallel, compare: values.compare === undefined ? null : resolve(cwd, values.compare), failAbove }
+  return { models, out, scenarios, seconds, seed, parallel, compare: values.compare === undefined ? null : resolve(cwd, values.compare), failAbove, solver }
 }
 
 /** Runs `qa:motion3d run` in its own Node process, as the root script does, with its output in `log`. */
@@ -117,7 +125,7 @@ export function runChild(args: readonly string[], log: string, signal: AbortSign
 async function measure(model: ClearanceModel, scenario: string, options: Options, signal: AbortSignal): Promise<ClearanceRow> {
   const run = join('runs', `${model.label}--${scenario}`)
   const log = join(options.out, 'logs', `${model.label}--${scenario}.log`)
-  const exitCode = await runChild(['--model', model.path, '--scenario', scenario, '--seed', String(options.seed), '--seconds', String(options.seconds), '--out', join(options.out, run), '--clearance'], log, signal)
+  const exitCode = await runChild(['--model', model.path, '--scenario', scenario, '--seed', String(options.seed), '--seconds', String(options.seconds), '--out', join(options.out, run), '--clearance', '--solver', options.solver], log, signal)
   const summaryPath = join(options.out, run, 'summary.json')
   let summary: unknown = null
   if (existsSync(summaryPath)) {
@@ -145,7 +153,7 @@ async function readCompared(path: string): Promise<ComparedResults> {
  * `qa:motion3d clearance`: runs each scenario with `--clearance` on every model, at most three at a time, writes
  * `clearance.json` with one row per model and scenario, and prints the table, and with `--compare` each row before and
  * after. Exit 0 when every run was measured, 1 when a run ended without a summary or a rig's `idle-drive` pierced
- * share exceeds `--fail-above`, 2 on a refusal, 130 when interrupted. Ticks without a clear arm pose do not fail it.
+ * share exceeds `--fail-above`, or with `--solver secondary --compare` a pierced share rose by more than 0.01, 2 on a refusal, 130 when interrupted. Ticks without a clear arm pose do not fail it.
  */
 export async function clearanceMotion3d(args: readonly string[], context: Motion3dCliContext): Promise<number> {
   try {
@@ -170,11 +178,14 @@ export async function clearanceMotion3d(args: readonly string[], context: Motion
     if (context.signal.aborted)
       return 130
     const ordered = jobs.map((_, i) => rows.get(i)).filter(row => row !== undefined)
-    const results: ClearanceResults = { kind: 'motion3d-clearance', version: 1, gitSha: git.gitSha, dirty: git.dirty, seed: options.seed, seconds: options.seconds, scenarios: options.scenarios, rows: ordered }
+    const results: ClearanceResults = { kind: 'motion3d-clearance', version: 1, solver: options.solver, gitSha: git.gitSha, dirty: git.dirty, seed: options.seed, seconds: options.seconds, scenarios: options.scenarios, rows: ordered }
     await writeFile(join(options.out, 'clearance.json'), `${JSON.stringify(results, null, 2)}\n`)
     console.info(formatResults(ordered))
     if (before)
       console.info(formatComparison(before, ordered))
+    const risen = before && options.solver === 'secondary' ? clearanceGate(results, before).filter(line => !line.pass) : []
+    if (risen.length)
+      console.error(`qa:motion3d clearance: pierced share rose by more than ${CLEARANCE_RISE} against --compare on ${risen.map(line => `${line.rig} ${line.run}`).join(', ')}`)
     const failed = ordered.filter(row => !row.clearance)
     const above = options.failAbove === null ? [] : rigsAbove(ordered, options.failAbove)
     if (above.length)
@@ -182,7 +193,7 @@ export async function clearanceMotion3d(args: readonly string[], context: Motion
     if (failed.length)
       console.error(`qa:motion3d clearance: ${failed.length} runs ended without a measure; see ${join(options.out, 'logs')}`)
     console.info(`results: ${join(options.out, 'clearance.json')}`)
-    return failed.length || above.length ? 1 : 0
+    return failed.length || above.length || risen.length ? 1 : 0
   }
   catch (error) {
     if (context.signal.aborted)

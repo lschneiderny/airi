@@ -1,3 +1,6 @@
+import type { MMDSecondaryRigReport } from '@proj-airi/stage-ui-mmd/composables/mmd/secondary'
+
+import type { HeadlessMMDSolver } from '../runner/loader'
 import type { Motion3dPiercingClass, Motion3dSecondary } from './measure'
 
 import * as v from 'valibot'
@@ -19,6 +22,8 @@ export interface SecondaryRunRow {
   /** `performerSha256` of the run's pose recording: the tracks read before physics. */
   readonly performerSha256: string | null
   readonly secondary: Motion3dSecondary | null
+  /** What the rig reader made of the author's physics rig; null under Bullet, which reads none. */
+  readonly report: MMDSecondaryRigReport | null
 }
 
 /** One cost run of `walk`: the `physics.update` stage time. */
@@ -37,13 +42,17 @@ export interface SecondaryRigRow {
   readonly cost: { readonly meanMs: number | null, readonly p95Ms: number | null, readonly runs: readonly SecondaryCostRun[] }
   /** Set when the rig's `walk` runs disagree on the performer digest: the gate could not compare against it. */
   readonly error: string | null
+  /** The rig reader's report from the rig's first measured run; null under Bullet. */
+  readonly report: MMDSecondaryRigReport | null
 }
 
 export interface SecondarySweep {
   readonly kind: 'motion3d-secondary-sweep'
-  readonly version: 1
-  /** Which backend simulated hair and cloth, as `--backend` named it. */
+  readonly version: 2
+  /** Which backend simulated hair and cloth, as `--backend` named it; `--solver` names it by default. */
   readonly backend: string
+  /** The solver every run simulated on, as `--solver` picked it. */
+  readonly solver: HeadlessMMDSolver
   readonly gitSha: string | null
   readonly dirty: boolean
   readonly seed: number
@@ -61,6 +70,7 @@ const summarySchema = v.object({
   provenance: v.object({ assetSha256: v.optional(v.string()) }),
   timing: v.object({ stages: v.record(v.string(), v.object({ meanMs: v.number(), p95Ms: v.number() })) }),
   secondary: v.optional(v.custom<Motion3dSecondary>(value => typeof value === 'object' && value !== null && 'piercing' in value && 'layerCrossing' in value, 'not a secondary block')),
+  solver: v.optional(v.object({ report: v.custom<MMDSecondaryRigReport>(value => typeof value === 'object' && value !== null && 'ignoredJoints' in value, 'not a rig report') })),
 })
 
 /** What one finished `qa:motion3d run` left: its exit code, its parsed `summary.json` and its performer digest, if any. */
@@ -78,19 +88,19 @@ export interface FinishedRun {
  */
 export function secondaryRunRow(finished: FinishedRun): SecondaryRunRow {
   const { scenario, run, exitCode, performerSha256 } = finished
-  const failed = (error: string): SecondaryRunRow => ({ scenario, run, exitCode, error, assetSha256: null, performerSha256, secondary: null })
+  const failed = (error: string): SecondaryRunRow => ({ scenario, run, exitCode, error, assetSha256: null, performerSha256, secondary: null, report: null })
   if (finished.summary === null)
     return failed('the run wrote no summary')
   const parsed = v.safeParse(summarySchema, finished.summary)
   if (!parsed.success)
     return failed('summary.json is not a run summary')
-  const { secondary, provenance } = parsed.output
+  const { secondary, provenance, solver } = parsed.output
   const missing = !secondary
     ? 'the summary has no secondary block'
     : scenario === 'settle' && !secondary.restJitter
       ? 'the settle run has no rest jitter'
       : performerSha256 === null ? 'the run has no pose recording' : null
-  return { scenario, run, exitCode, error: missing, assetSha256: provenance.assetSha256 ?? null, performerSha256, secondary: missing ? null : secondary ?? null }
+  return { scenario, run, exitCode, error: missing, assetSha256: provenance.assetSha256 ?? null, performerSha256, secondary: missing ? null : secondary ?? null, report: solver?.report ?? null }
 }
 
 /** The `physics.update` timing of one cost run. */
@@ -126,6 +136,7 @@ export function secondaryRigRow(label: string, runs: readonly SecondaryRunRow[],
       runs: cost,
     },
     error: disagree ? `the ${COST_SCENARIO} runs give different performer digests` : null,
+    report: runs.find(run => run.report)?.report ?? null,
   }
 }
 

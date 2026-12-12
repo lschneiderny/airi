@@ -12,6 +12,10 @@ import { LoadingManager, Texture, TextureLoader } from 'three'
 /** Which physics service simulates hair and cloth: the app's Bullet (Ammo), or the secondary solver, which only QA selects until the cutover. */
 export type HeadlessMMDSolver = 'bullet' | 'secondary'
 
+export function isHeadlessMMDSolver(value: string): value is HeadlessMMDSolver {
+  return value === 'bullet' || value === 'secondary'
+}
+
 /**
  * Loads external PMX bytes and the physics service (by default the shipped Ammo backend) without a DOM or GPU.
  * The returned handle owns physics, mesh resources and inert texture objects.
