@@ -10,7 +10,7 @@ import { ReportUsageError } from './report'
 import { loadedRun, rotX, rotY, summaryStub, TEST_BONES } from './test-runs'
 import { formatWalkForm, walkFormReport } from './walk-form'
 
-const BONES: readonly MotionTraceBone[] = [...TEST_BONES, 'leftUpperLeg', 'leftLowerLeg', 'leftFoot', 'rightUpperLeg', 'rightLowerLeg', 'rightFoot']
+const BONES: readonly MotionTraceBone[] = [...TEST_BONES, 'leftUpperLeg', 'leftLowerLeg', 'leftFoot', 'rightUpperLeg', 'rightLowerLeg', 'rightFoot', 'leftToes', 'rightToes']
 const LIMBS = /UpperArm|LowerArm|Hand|UpperLeg|LowerLeg|Foot/
 /** The head joint's height above the spine joint in the test rig: each trunk bone's rest offset is 0.1 L. */
 const HEAD_ABOVE_SPINE = 0.4
@@ -44,9 +44,8 @@ interface Walk {
   readonly closing?: number
   /** Each arm swings forward with the leg of its own side instead of against it. */
   readonly armWithLeg?: boolean
-  /** The knee's flexion through the whole stride, degrees; 0 keeps the leg straight. */
+  /** The knee's flexion through the stance, degrees, under the bend of the swing; by default 6, as walking people's at the strike. */
   readonly kneeBendDeg?: number
-  readonly lateKneeExtension?: boolean
   /** The root's speed while she turns, L/s; 0 turns on the spot. */
   readonly turnSpeed?: number
   readonly hipPivotOffset?: number
@@ -73,29 +72,28 @@ function walk(options: Walk = {}) {
   const walkSeconds = options.walkSeconds ?? 30
   const turns = options.turns ?? TURNS
   const phase = (t: number) => 2 * Math.PI * STRIDE_HZ * Math.min(t, walkSeconds)
-  const strikes = (['left', 'right'] as const).flatMap((foot, side) => Array.from({ length: Math.floor(walkSeconds * STRIDE_HZ) }, (_, stride) => ({
-    t: (stride + 0.25 + side * 0.5) / STRIDE_HZ + 0.1,
-    kind: 'gait' as const,
-    gait: 'heelStrike' as const,
-    foot,
-  })))
+  /** The share of its stride a foot is at: 0 where its leg is furthest forward, which is where the report reads its heel strike. */
+  const strideShare = (side: 'left' | 'right', t: number) => (((phase(t) / (2 * Math.PI) - (side === 'left' ? 0.25 : 0.75)) % 1) + 1) % 1
+  /** A bump of height 1 at 0 that is 0 from `width` away on either side. */
+  const hump = (x: number, width: number) => Math.abs(x) < width ? Math.cos(Math.PI * x / (2 * width)) ** 2 : 0
+  const closing = (t: number) => t >= walkSeconds - (options.closing ?? 0) && t < walkSeconds
+  const swing = (t: number) => closing(t) ? 0.1 : 1
   const kneeBend = (bone: MotionTraceBone, t: number) => {
     if (!bone.endsWith('LowerLeg'))
       return 0
-    if (options.lateKneeExtension)
-      return strikes.some(event => bone.startsWith(event.foot) && Math.abs(event.t - t) < 0.025) ? 10 * DEG : 32 * DEG
-    return (options.kneeBendDeg ?? 0) * DEG
+    // The knee bends 60 degrees more in a full swing, which lifts the foot clear of the floor.
+    return ((options.kneeBendDeg ?? 6) + 60 * swing(t) * hump(strideShare(bone.startsWith('left') ? 'left' : 'right', t) - 0.7, 0.25)) * DEG
   }
   const turnYaw = (t: number) => turns.reduce((sum, [start, degrees, seconds]) => sum + degrees * DEG * Math.min(1, Math.max(0, (t - start) / seconds)), 0)
   const turning = (t: number) => turns.some(([start, , seconds]) => t >= start && t < start + seconds)
   const mode = (t: number) => t < walkSeconds ? 3 : turning(t) ? ((options.turnsInModeChannel ?? true) ? 1 : 3) : 0
-  const closing = (t: number) => t >= walkSeconds - (options.closing ?? 0) && t < walkSeconds
+  // The foot is toe-up about its heel strike, flat through the stance, and toe-down from 0.4 of its stride until it
+  // comes level again at 0.88, as walking people's.
   const footPitch = (side: 'left' | 'right', t: number) => {
-    const s = (side === 'left' ? 1 : -1) * Math.sin(phase(t - (options.rollDelay ?? 0)))
+    const share = strideShare(side, t - (options.rollDelay ?? 0))
     const [heel, toe] = roll[side]
-    return t < walkSeconds && !closing(t) ? (heel + toe) / 2 + (heel - toe) / 2 * s : 0
+    return t < walkSeconds && !closing(t) ? heel * hump(share > 0.5 ? share - 1 : share, 0.12) + toe * hump(share - 0.64, 0.24) : 0
   }
-  const swing = (t: number) => closing(t) ? 0.1 : 1
   const twist = (t: number) => t < walkSeconds ? (options.twistDeg ?? 0) * DEG * Math.sin(phase(t)) : 0
   const leadAt = (t: number) => {
     const turn = turns.findIndex(([start]) => t >= start - 0.5 && t < start + 1.5)
@@ -118,7 +116,7 @@ function walk(options: Walk = {}) {
       return multiply(rotY(turnYaw(t) + trunkYaw(t)), rotX(TRUNK_PITCH_DEG * DEG * step(t)))
     if (bone.endsWith('UpperLeg') || bone.endsWith('LowerLeg'))
       return multiply(yaw, rotX(-0.4 * side * swing(t) * Math.sin(phase(t)) + kneeBend(bone, t)))
-    if (bone.endsWith('Foot'))
+    if (bone.endsWith('Foot') || bone.endsWith('Toes'))
       return multiply(yaw, rotX(-footPitch(bone.startsWith('left') ? 'left' : 'right', t) * DEG))
     // A turn about X by a negative angle swings a hanging segment forward.
     if (bone.endsWith('Shoulder'))
@@ -143,13 +141,14 @@ function walk(options: Walk = {}) {
     ],
     yaw: t => turnYaw(t) + twist(t),
     mode,
-    events: options.lateKneeExtension ? strikes.sort((a, b) => a.t - b.t) : [],
   })
   input.trace.rig.restOffsets = input.trace.rig.bones.map((bone) => {
     if (bone.endsWith('UpperArm'))
       return [bone.startsWith('left') ? 0.1 : -0.1, 0, 0]
     if (bone.endsWith('LowerArm') || bone.endsWith('Hand'))
       return [0, -0.3, 0]
+    if (bone.endsWith('Toes'))
+      return [0, 0, 0.05]
     return LIMBS.test(bone) ? [0, -0.1, 0] : [0, 0.1, 0]
   })
   const skate = options.skate ?? { ankle: 0.3, contact: 0.001 }
@@ -169,7 +168,7 @@ const SCENARIO_PASS = { 'scenario-walking-span': 'PASS', 'scenario-strides': 'PA
 describe('walk-form report', () => {
   it('passes a walk with its scenario cases that rolls on every step and trails the forearm by 33 ms, and prints each turn\'s head lead', () => {
     const report = walkFormReport(walk())
-    expect(statuses(report)).toEqual({ ...SCENARIO_PASS, 'roll-every-step': 'PASS', 'skate': 'PASS', 'wrist-lags': 'PASS', 'arm-opposition': 'PASS', 'knee-at-strike': 'PASS', 'turns-under-way': 'PASS', 'head-at-step-rate': 'PASS', 'travel-at-step-rate': 'PASS', 'arm-swing': 'PASS' })
+    expect(statuses(report)).toEqual({ ...SCENARIO_PASS, 'roll-every-step': 'PASS', 'skate': 'PASS', 'wrist-lags': 'PASS', 'arm-opposition': 'PASS', 'knee-at-strike': 'PASS', 'swing-foot': 'PASS', 'turns-under-way': 'PASS', 'head-at-step-rate': 'PASS', 'travel-at-step-rate': 'PASS', 'arm-swing': 'PASS' })
     expect(report.verdict).toBe('PASS')
     expect(report.detail.turns.map(turn => Math.round(turn.rootDeg / 90))).toEqual([1, -1, 1, -1, 1, -1, 1, 2])
     expect(report.detail.turns.every(turn => (turn.leadMs ?? 0) > 100)).toBe(true)
@@ -195,11 +194,12 @@ describe('walk-form report', () => {
   })
 
   it('does not judge the short, flat closing steps of a walk and lists them, while a full step held flat still fails', () => {
-    const report = walkFormReport(walk({ closing: 1.5 }))
+    // The closing starts where the left foot is rolled onto its toes and the right has just struck, so no full step is cut flat.
+    const report = walkFormReport(walk({ closing: 1.3 }))
     expect(statuses(report)['roll-every-step']).toBe('PASS')
     expect(report.detail.shortSteps.length).toBeGreaterThan(0)
-    expect(report.detail.shortSteps.every(step => step.t >= 28.4 && step.t < 30)).toBe(true)
-    expect(statuses(walkFormReport(walk({ closing: 1.5, roll: { left: [14, -32], right: [0, 0] } })))['roll-every-step']).toBe('FAIL')
+    expect(report.detail.shortSteps.every(step => step.t >= 28.6 && step.t < 30)).toBe(true)
+    expect(statuses(walkFormReport(walk({ closing: 1.3, roll: { left: [14, -32], right: [0, 0] } })))['roll-every-step']).toBe('FAIL')
   })
 
   it('judges the forearm\'s lag against the capture walks: 100 ms behind the upper arm fails, and so does 120 ms ahead of it', () => {
@@ -246,15 +246,39 @@ describe('walk-form report', () => {
     expect(walkFormReport(walk()).detail.armOpposition.left).toBeLessThan(-0.5)
   })
 
-  it('fails a knee still bent 30 degrees at heel strike, and passes one bent 10', () => {
-    expect(statuses(walkFormReport(walk({ kneeBendDeg: 30 })))['knee-at-strike']).toBe('FAIL')
+  it('fails a knee still bent 30 degrees at the heel strike and one held straight, and passes one bent 10', () => {
+    const bent = walkFormReport(walk({ kneeBendDeg: 30 }))
+    expect(statuses(bent)['knee-at-strike']).toBe('FAIL')
+    expect(bent.requirements.find(r => r.id === 'knee-at-strike')?.value).toMatch(/^30\.0 deg \(above\); left 30\.0, right 30\.0; \d+ strides at 1\.80 steps\/s$/)
+    expect(walkFormReport(walk({ kneeBendDeg: 0 })).requirements.find(r => r.id === 'knee-at-strike')).toMatchObject({ status: 'FAIL', value: expect.stringMatching(/^0\.0 deg \(below\)/) })
     expect(statuses(walkFormReport(walk({ kneeBendDeg: 10 })))['knee-at-strike']).toBe('PASS')
   })
 
-  it('scores the recorded strike after the displacement peak', () => {
-    const report = walkFormReport(walk({ lateKneeExtension: true }))
-    expect(statuses(report)['knee-at-strike']).toBe('PASS')
-    expect(Math.max(...report.detail.kneeAtStrike)).toBeCloseTo(10)
+  it('fails a foot that hangs toe-down until late in its swing, and reads when it comes level and how its toe clears the floor', () => {
+    const report = walkFormReport(walk())
+    expect(report.requirements.find(r => r.id === 'swing-foot')?.value).toMatch(/^foot is level again at 0\.88\d of the stride \(inside\); toe's clearance 0\.01\d L \(inside\); \d+ strides at 1\.80 steps\/s$/)
+    // The roll runs 0.06 s, 0.054 of a stride, behind the leg: the foot comes level at 0.94 of its stride.
+    const late = walkFormReport(walk({ rollDelay: 0.06 }))
+    expect(statuses(late)).toMatchObject({ 'swing-foot': 'FAIL', 'roll-every-step': 'PASS', 'knee-at-strike': 'PASS' })
+    expect(late.requirements.find(r => r.id === 'swing-foot')?.value).toMatch(/^foot is level again at 0\.9[34]\d of the stride \(above\)/)
+  })
+
+  it('fails a foot held level through its whole stride', () => {
+    const level = walkFormReport(walk({ roll: { left: [0, 0], right: [0, 0] } }))
+    expect(statuses(level)['swing-foot']).toBe('FAIL')
+    expect(level.requirements.find(r => r.id === 'swing-foot')?.value).toMatch(/^foot is level again at 0\.000 of the stride \(below\)/)
+  })
+
+  it('does not judge the legs of a rig without a toe base', () => {
+    const run = walk()
+    const kept = run.input.trace.rig.bones.map((bone, index) => bone.endsWith('Toes') ? -1 : index).filter(index => index >= 0)
+    // The toe bones are the last two the test rig lists, so dropping their columns leaves the others in place.
+    expect(kept).toEqual(kept.map((_, index) => index))
+    run.input.trace.rig.bones = kept.map(index => run.input.trace.rig.bones[index])
+    run.input.trace.rig.restOffsets = kept.map(index => run.input.trace.rig.restOffsets[index])
+    const report = walkFormReport(run)
+    expect(statuses(report)).toMatchObject({ 'knee-at-strike': 'NOT-EXERCISED', 'swing-foot': 'NOT-EXERCISED' })
+    expect(report.detail.legs.legs).toBeNull()
   })
 
   it('fails turns with a stationary root even when the hips rotate off axis', () => {
