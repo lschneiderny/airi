@@ -183,6 +183,31 @@ describe('gaze performance', () => {
     expect(shifts(i => ({ yaw: i < 120 ? 0 : 40, seq: i < 122 ? 0 : 1 }))).toBe(1)
   })
 
+  it('carries a turning head on through a shift re-aimed mid-turn, without braking it', () => {
+    const reaim = 38
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const performer = createBodyPerformer({ traits, seed })
+      const input = quietInput()
+      const head: number[] = []
+      // A 40 degree shift, re-aimed to 70 degrees 317 ms later while the head still turns: a new saccade to a farther goal.
+      for (let i = 0; i < 120; i++) {
+        const after = i >= reaim
+        const frame = performer.step({ ...input, gaze: { ...input.gaze, yaw: (after ? 70 : 40) * DEG, saccadeSeq: after ? 2 : 1 } })
+        head.push(frame.channels[c('headYaw')] + frame.channels[c('neckYaw')])
+      }
+      const speed = head.slice(1).map((v, i) => v - head[i])
+      const before = speed[reaim - 2]
+      expect(before).toBeGreaterThan(0.5 * Math.max(...speed.slice(0, reaim - 1)))
+      // Through the new shift's head latency (at most 60 ms) the head carries on toward its last goal: it is never stopped and
+      // started again, and its speed changes from tick to tick no faster than it did through the first shift.
+      const steadiest = Math.max(...speed.slice(1, reaim - 1).map((v, i) => Math.abs(v - speed[i])))
+      for (let i = reaim - 1; i < reaim + 8; i++) {
+        expect(speed[i]).toBeGreaterThan(0.5 * before)
+        expect(Math.abs(speed[i] - speed[i - 1])).toBeLessThanOrEqual(steadiest)
+      }
+    }
+  })
+
   it('couples blinks more often to large shifts across seeds and respects Natural blinks', () => {
     function count(degrees: number, openness = 1) {
       let blinks = 0
