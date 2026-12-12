@@ -96,3 +96,9 @@ Added on 2026-12-12 by [issue 215](https://github.com/lschneiderny/airi/issues/2
 On a made-up chain of 30 bones whose masses fall from 15 to 0.0001, with a root that bobs 0.05 twice a second, the largest turn of a bone in a frame fell from 5.6 degrees before these changes to under 2. Aemeath's rest jitter in `settle` fell from 108 degrees a frame to 0.02, with no piercing and no layer crossing.
 
 The line in "Contact between simulated bodies" that blamed bodies off the bone's line for Vivian's head-hung piercing is superseded: with these changes that piercing is 0 on Vivian, whose bodies still sit up to 0.5 units off their bones.
+
+## Follow-up: rest depth on every collider
+
+Added on 2026-12-12 by [issue 215](https://github.com/lschneiderny/airi/issues/215). After the first follow-up, four gate lines on Chisa still failed.
+
+- **Rest depth on every collider.** A sample the author drew inside a collider it may touch may stay as deep as it rests, whichever bone carries the collider; before, only a collider on the bone its chain hangs from had this allowance. The piercing measure reads the same rule on both backends: a pair counts only past its depth in the rest pose. Chisa's skirt waistband is drawn 0.195 inside the capsule of a sibling bone of its anchor, and no turn of the skirt clears it: the solver pushed it out every frame and the measure counted the whole depth. Chisa's `idle-drive` went from 452 pierced frames at 0.060 to none.

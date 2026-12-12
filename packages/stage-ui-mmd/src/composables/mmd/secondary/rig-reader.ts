@@ -436,16 +436,15 @@ export function readMMDSecondaryRig(source: MMDSecondaryRigSource): MMDSecondary
 
   // Samples: each bone's end and middle, and evenly spaced points along each sideways link. They meet colliders and,
   // across joint groups, each other.
-  const samples: { a: number, b: number, t: number, radius: number, candidates: number[], anchors: number[], bodies: number[] }[] = []
+  const samples: { a: number, b: number, t: number, radius: number, candidates: number[], bodies: number[] }[] = []
   order.forEach((bone, segment) => {
     if (segments.restLength[segment] <= 0)
       return
     const body = firstBody.get(bone)!
     const candidates = touchable(body)
     const radius = bodyRadius(bodies[body])
-    const anchor = [anchorOf(bone)]
-    samples.push({ a: segments.to[segment], b: segments.to[segment], t: 0, radius, candidates, anchors: anchor, bodies: [body] })
-    samples.push({ a: segments.from[segment], b: segments.to[segment], t: 0.5, radius, candidates, anchors: anchor, bodies: [body] })
+    samples.push({ a: segments.to[segment], b: segments.to[segment], t: 0, radius, candidates, bodies: [body] })
+    samples.push({ a: segments.from[segment], b: segments.to[segment], t: 0.5, radius, candidates, bodies: [body] })
   })
   for (const { a, b, bodyA, bodyB } of sideLinks) {
     // A link sample meets a collider only when both of the link's bodies may touch it.
@@ -453,14 +452,11 @@ export function readMMDSecondaryRig(source: MMDSecondaryRigSource): MMDSecondary
     const radius = Math.min(bodyRadius(bodies[bodyA]), bodyRadius(bodies[bodyB]))
     const rest = positions[a].distanceTo(positions[b])
     const between = Math.min(Math.max(Math.ceil(rest / Math.max(2 * radius, MIN_LINK_SAMPLE_SPACING)) - 1, 0), MAX_LINK_SAMPLES)
-    const sampleAnchors = [anchors[a], anchors[b]]
     for (let k = 1; k <= between; k++)
-      samples.push({ a, b, t: k / (between + 1), radius, candidates, anchors: sampleAnchors, bodies: [bodyA, bodyB] })
+      samples.push({ a, b, t: k / (between + 1), radius, candidates, bodies: [bodyA, bodyB] })
   }
-  // A sample that rests inside a collider on the bone its chain hangs from may stay as deep as it rests.
+  // A sample the author drew inside a collider it may touch may stay as deep as it rests.
   const allowance = samples.flatMap(sample => sample.candidates.map((collider) => {
-    if (!sample.anchors.includes(bodies[colliderBody[collider]].boneIndex))
-      return 0
     const at = positions[sample.a].clone().lerp(positions[sample.b], sample.t)
     const depth = depthIn(bodies[colliderBody[collider]], colliderMatrix[collider], at, sample.radius)
     return Math.max(depth, 0)

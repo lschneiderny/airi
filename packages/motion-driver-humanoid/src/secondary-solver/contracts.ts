@@ -50,8 +50,8 @@ export interface SampleTable {
   candidateCount: Int32Array
   candidates: Int32Array
   /**
-   * Per candidate entry, how deep the sample may sit inside that collider before it is pushed: its rest depth for a
-   * collider on the bone its own chain hangs from, 0 for any other.
+   * Per candidate entry, how deep the sample may sit inside that collider before it is pushed: its depth there in the
+   * rest pose, 0 when it rests outside.
    */
   allowance: Float64Array
   /**

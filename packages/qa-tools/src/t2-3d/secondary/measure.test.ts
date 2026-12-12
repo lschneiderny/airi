@@ -55,15 +55,25 @@ describe('piercing', () => {
     expect(measure.finish().piercing.bodyHung).toEqual({ pairs: 2, piercedFrames: 0, deepest: 0, deepestPair: null })
   })
 
-  it('reports a body pushed into a collider that is not on its anchor at its full depth', () => {
-    // At rest the skirt's body already sits 0.1 inside the leg capsule, which is not on its anchor, so all of it counts.
+  it('reports a body pushed into a collider it rests outside of at its full depth', () => {
+    const measure = new SecondaryMotionMeasure(piercingRig, null)
+    measure.sample(0, pose(BONES.length))
+    // The skirt's body moves onto the top of the leg capsule's axis, 0.5 inside its surface.
+    measure.sample(1, pose(BONES.length, { 3: [1, 0, 0] }))
+    const { bodyHung } = measure.finish().piercing
+    expect(bodyHung).toMatchObject({ piercedFrames: 1, deepestPair: { body: 'skirt', collider: 'leg' } })
+    expect(bodyHung !== 'no pair' && bodyHung.deepest).toBeCloseTo(0.5, 12)
+  })
+
+  it('reports a body only past its rest depth in a collider that is not on its anchor', () => {
+    // At rest the skirt's body already sits 0.1 inside the leg capsule, which hangs from another bone.
     const measure = new SecondaryMotionMeasure({ ...piercingRig, bodies: piercingRig.bodies.map(body => body.name === 'leg' ? { ...body, rest: at(0.4, 9, 0) } : body) }, null)
     measure.sample(0, pose(BONES.length))
-    // The skirt's body moves onto the leg capsule's axis, 0.5 inside its surface.
+    // The skirt's body moves onto the leg capsule's axis, 0.5 inside its surface and 0.4 past its rest depth.
     measure.sample(1, pose(BONES.length, { 3: [0.4, 0, 0] }))
     const { bodyHung } = measure.finish().piercing
-    expect(bodyHung).toMatchObject({ piercedFrames: 2, deepestPair: { body: 'skirt', collider: 'leg' } })
-    expect(bodyHung !== 'no pair' && bodyHung.deepest).toBeCloseTo(0.5, 12)
+    expect(bodyHung).toMatchObject({ piercedFrames: 1, deepestPair: { body: 'skirt', collider: 'leg' } })
+    expect(bodyHung !== 'no pair' && bodyHung.deepest).toBeCloseTo(0.4, 12)
   })
 
   it('reports "no pair" for a class without pairs', () => {

@@ -46,7 +46,7 @@ export interface Motion3dPiercingClass {
   pairs: number
   /** Frames in which any pair is deeper than `PIERCED_DEPTH`. */
   piercedFrames: number
-  /** The deepest depth of any pair in any frame, model units; a pair on the chain's anchor counts only past its rest depth. */
+  /** The deepest depth of any pair in any frame, model units, past the pair's depth in the rest pose. */
   deepest: number
   /** The pair of the deepest depth, by body name; null while nothing is inside a collider. */
   deepestPair: { body: string, collider: string } | null
@@ -129,7 +129,7 @@ function depthInside(m: Float64Array, o: number, body: SecondaryBody, x: number,
 interface PiercingPair {
   readonly body: number
   readonly collider: number
-  /** The pair's depth in the rest pose when the collider is on the chain's anchor, else 0. */
+  /** The pair's depth in the rest pose. */
   readonly restDepth: number
 }
 
@@ -146,9 +146,10 @@ class PiercingClass {
  * matrix puts its bind transform, as Bullet places a bone-following body; the measure reads no physics runtime.
  *
  * - A simulated bone is a bone with a simulated body, and its first body in file order stands for it.
- * - A chain hangs from its anchor: the nearest ancestor of the bone that the skeleton places. A collider on the anchor
- *   counts only past the depth the pair has in the rest pose, so a body the author placed inside its anchor's
- *   collider is not pierced while it stays there.
+ * - A chain hangs from its anchor: the nearest ancestor of the bone that the skeleton places; the anchor sorts its
+ *   pairs into head-hung and body-hung.
+ * - A pair counts only past the depth it has in the rest pose, so a body the author drew inside a collider it may touch
+ *   is not pierced while it stays there.
  * - Joint groups are the sets of simulated bodies the author's joints connect; a joint to a bone-following body
  *   connects nothing.
  */
@@ -203,7 +204,7 @@ export class SecondaryMotionMeasure {
       for (const c of colliders) {
         if (!mayTouch(bodies[s], bodies[c]))
           continue
-        const restDepth = bodies[c].bone === anchor ? depthInside(Float64Array.from(bodies[c].rest), 0, bodies[c], rest[12], rest[13], rest[14]) : 0
+        const restDepth = depthInside(Float64Array.from(bodies[c].rest), 0, bodies[c], rest[12], rest[13], rest[14])
         ;(anchor >= 0 && underHead(anchor) ? head : body).push({ body: s, collider: c, restDepth })
       }
     }
