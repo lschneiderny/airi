@@ -82,7 +82,7 @@ const shapeSide = (key: ArmShapeKey, value: number | null) => value === null ? '
 const bothCounters = (sides: NonNullable<WalkArmsReading['sides']>) => sides.left.counter === null || sides.right.counter === null ? null : (sides.left.counter + sides.right.counter) / 2
 
 const HANDS = readWalkHandsFit()
-const HANDS_SOURCE = `${HANDS.takes.length} capture walks, ${HANDS.source.datasets.map(dataset => `${dataset.id} (${dataset.licence})`).join(', ')}, each read over every walking span with its turns left in and taken as the mean of its two hands; fixtures/motion3d/walk-hands-v1.json`
+const HANDS_SOURCE = `${HANDS.takes.length} capture walks, ${HANDS.source.datasets.map(dataset => `${dataset.id} (${dataset.licence})`).join(', ')}, each read over every walking span with its turns left in and taken as the mean of its two hands; fixtures/motion3d/walk-hands-v2.json`
 const PALM = HANDS.bands.palmBack.mean
 const palmBand = `${PALM.p5.toFixed(1)} to ${PALM.p95.toFixed(1)}`
 const palmSide = (value: number | null) => value === null ? 'not read' : value < PALM.p5 ? 'below' : value > PALM.p95 ? 'above' : 'inside'
