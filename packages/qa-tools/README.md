@@ -1039,6 +1039,12 @@ detail when set, and each leaves the trace byte-identical when absent. They exis
 `--pep <0-1>` hands Natural that [pep](../../docs/ai/context/glossary.md#pep) for the whole run, where the app hands it
 the active card's; it defaults to 0, the calm Natural. A pep above 0 is recorded in the trace source detail as `pep`,
 so `frames` and `clip` re-run it; 0 records nothing, so `--pep 0` and no option give byte-identical traces.
+`--fault <name>` breaks one generator on purpose, for the motion review's word examples (`lab:motion3d review examples`).
+A fault wraps one body pose stage of the runner and changes what that stage writes to the bones it names: it scales the
+motion about its slow average, holds it in steps, lags it, or adds a fixed turn. The faults and what each breaks are in
+`src/t2-3d/runner/faults.ts`. Only the headless runner applies one, so no card or setting of the app can reach it. A
+fault is recorded in the trace source detail by name and read back by `frames` and `clip`; without it the trace and the
+pose recording stay byte-identical. Bones that copy a named bone through a grant, such as twist helpers, change with it.
 These flags, with `--scenario`, `--seed`, `--seconds` and `--warmup`, are the run recipe (`src/t2-3d/runner/recipe.ts`,
 exported as `@proj-airi/qa-tools/t2-3d/runner/recipe`). It owns how each one is parsed, recorded in the trace source
 detail, read back from a stored run, and labelled; a new knob goes there, and the runner, `lab:motion3d frames`, `clip`

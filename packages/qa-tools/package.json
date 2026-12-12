@@ -30,6 +30,7 @@
     "./t2-3d/pose-recording": "./src/t2-3d/pose-recording.ts",
     "./t2-3d/read-trace": "./src/t2-3d/read-trace.ts",
     "./t2-3d/runner/cues": "./src/t2-3d/runner/cues.ts",
+    "./t2-3d/runner/faults": "./src/t2-3d/runner/faults.ts",
     "./t2-3d/runner/loader": "./src/t2-3d/runner/loader.ts",
     "./t2-3d/runner/measurement": "./src/t2-3d/runner/measurement.ts",
     "./t2-3d/runner/recipe": "./src/t2-3d/runner/recipe.ts",

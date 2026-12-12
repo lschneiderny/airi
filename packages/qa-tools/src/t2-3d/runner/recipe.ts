@@ -2,6 +2,7 @@ import type { GaitStyle, GaitStyleKey, MutableGaitStyle } from '@proj-airi/motio
 import type { MotionTraceSource } from '@proj-airi/motion-driver-humanoid/motion-trace'
 
 import type { Motion3dMood, Motion3dScenario } from '../scenarios'
+import type { Motion3dFault } from './faults'
 
 import { errorMessageFrom } from '@moeru/std'
 import { GAIT_STYLE_BOUNDS, GAIT_STYLE_KEYS, NEUTRAL_GAIT_STYLE } from '@proj-airi/motion-driver-humanoid/locomotion'
@@ -9,6 +10,7 @@ import { GAIT_STYLE_BOUNDS, GAIT_STYLE_KEYS, NEUTRAL_GAIT_STYLE } from '@proj-ai
 import * as v from 'valibot'
 
 import { motion3dScenarios } from '../scenarios'
+import { MOTION3D_FAULTS, motion3dFault } from './faults'
 
 /** A run recipe that cannot be parsed or read back; `qa:motion3d run`, `frames` and `clip` refuse it with exit 2. */
 export class Motion3dUsageError extends Error {
@@ -34,6 +36,11 @@ export interface Motion3dRunKnobs {
   readonly energy?: number | null
   /** The character's pep for the whole run, 0 by default; recorded in the trace source only above 0. */
   readonly pep?: number
+  /**
+   * A generator broken on purpose, for the motion review's word examples; recorded in the trace source by name when set.
+   * QA-only: no card or setting of the app can reach it.
+   */
+  readonly fault?: Motion3dFault | null
 }
 
 /** Everything that decides a headless MMD run's motion besides the model and the checkout. */
@@ -64,6 +71,7 @@ export const RUN_RECIPE_OPTIONS = {
   'mood': { type: 'string' },
   'energy': { type: 'string' },
   'pep': { type: 'string' },
+  'fault': { type: 'string' },
 } as const
 
 export type RunRecipeValues = { readonly [K in keyof typeof RUN_RECIPE_OPTIONS]?: string }
@@ -137,6 +145,14 @@ function parseUnit(flag: string, text: string): number {
   return value
 }
 
+/** The fault a name names; an unknown name is refused with the names there are. */
+function parseFault(name: string): Motion3dFault {
+  const fault = motion3dFault(name)
+  if (!fault)
+    throw new Motion3dUsageError(`--fault must be one of: ${MOTION3D_FAULTS.map(known => known.name).join(', ')}`)
+  return fault
+}
+
 /** Runs `read`, turning any failure into a `Motion3dUsageError` that names what was read. */
 function usage<T>(what: string, read: () => T): T {
   try {
@@ -177,6 +193,7 @@ export function runRecipeFrom(values: RunRecipeValues): Motion3dRunRecipe & Requ
     mood: values.mood === undefined ? null : parseMood(values.mood),
     energy: values.energy === undefined ? null : parseUnit('energy', values.energy),
     pep: values.pep === undefined ? 0 : parseUnit('pep', values.pep),
+    fault: values.fault === undefined ? null : parseFault(values.fault),
   }
 }
 
@@ -230,6 +247,12 @@ const RUN_RECIPE_KNOBS: { readonly [K in keyof Motion3dRunKnobs]-?: {
     label: knobs => knobs.pep ? `pep ${knobs.pep}` : null,
     argument: knobs => knobs.pep ? `--pep=${knobs.pep}` : null,
   },
+  fault: {
+    // Only a run with a fault records one, so a run without it stays byte-identical to a run before faults existed.
+    detail: knobs => knobs.fault?.name ?? null,
+    label: knobs => knobs.fault ? `fault ${knobs.fault.name}` : null,
+    argument: knobs => knobs.fault ? `--fault=${knobs.fault.name}` : null,
+  },
 }
 
 /** The trace source detail keys the knobs record under, in recorded order. */
@@ -271,6 +294,7 @@ export function recordedKnobs(detail: MotionTraceSource['detail']): Required<Mot
     mood: typeof mood === 'string' ? usage('recorded mood', () => v.parse(recordedMoodSchema, JSON.parse(mood))) : null,
     energy: typeof detail.energy === 'number' ? detail.energy : null,
     pep: typeof detail.pep === 'number' ? detail.pep : 0,
+    fault: typeof detail.fault === 'string' ? usage('recorded fault', () => parseFault(String(detail.fault))) : null,
   }
 }
 
