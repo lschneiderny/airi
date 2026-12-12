@@ -142,7 +142,7 @@ const NO_NOD = 1e-3
  * The mean stride of `x`: a least-squares fit of a mean, a linear drift and `HARMONICS` sinusoids of the stride phase
  * (radians, 2 pi a stride), as `strideComponents` fits two. `cos[k]` and `sin[k]` belong to k + 1 cycles a stride.
  */
-function meanStride(x: readonly number[], phase: readonly number[]): { mean: number, cos: number[], sin: number[] } {
+export function meanStride(x: readonly number[], phase: readonly number[]): { mean: number, cos: number[], sin: number[] } {
   const n = x.length
   const width = 2 + 2 * HARMONICS
   const basis = phase.map((angle, i) => {
@@ -161,14 +161,14 @@ function meanStride(x: readonly number[], phase: readonly number[]): { mean: num
   }
 }
 
-function cycleAt(cycle: { cos: readonly number[], sin: readonly number[] }, angle: number): number {
+export function cycleAt(cycle: { cos: readonly number[], sin: readonly number[] }, angle: number): number {
   let value = 0
   for (let k = 0; k < HARMONICS; k++)
     value += cycle.cos[k] * Math.cos((k + 1) * angle) + cycle.sin[k] * Math.sin((k + 1) * angle)
   return value
 }
 
-interface SeriesSums {
+export interface SeriesSums {
   weight: number
   mean: number
   front: number
@@ -190,13 +190,13 @@ interface SeriesSums {
   smooth: number
 }
 
-const emptySums = (): SeriesSums => ({ weight: 0, mean: 0, front: 0, back: 0, stride: 0, step: 0, cos: 0, sin: 0, cos2: 0, sin2: 0, squaredChange: 0, gain: 0, gains: 0, pairs: 0, squaredSpeed: 0, squaredRepeat: 0, squaredResidual: 0, smooth: 0 })
+export const emptySums = (): SeriesSums => ({ weight: 0, mean: 0, front: 0, back: 0, stride: 0, step: 0, cos: 0, sin: 0, cos2: 0, sin2: 0, squaredChange: 0, gain: 0, gains: 0, pairs: 0, squaredSpeed: 0, squaredRepeat: 0, squaredResidual: 0, smooth: 0 })
 
 /**
  * Adds one stretch of one series to its sums. `marks` are the samples at which the arm's own side strikes its heel:
  * each pair of consecutive ones bounds a stride whose size `change` compares with the next.
  */
-function addStretch(sums: SeriesSums, x: readonly number[], phase: readonly number[], strides: number, marks: readonly number[]): void {
+export function addStretch(sums: SeriesSums, x: readonly number[], phase: readonly number[], strides: number, marks: readonly number[]): void {
   const cycle = meanStride(x, phase)
   let front = Number.NEGATIVE_INFINITY
   let back = Number.POSITIVE_INFINITY
@@ -264,7 +264,7 @@ function meanSquaredRate(x: readonly number[]): number {
   return squared / Math.max(1, smooth.length - 1)
 }
 
-function swingOf(sums: SeriesSums): ArmSwing {
+export function swingOf(sums: SeriesSums): ArmSwing {
   const meanGain = sums.gains ? sums.gain / sums.gains : 0
   return {
     mean: sums.mean / sums.weight,

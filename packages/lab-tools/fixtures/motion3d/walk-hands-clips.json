@@ -1,0 +1,250 @@
+{
+  "datasets": [
+    {
+      "id": "100style-geno",
+      "licence": "CC BY 4.0 (Mason et al., 100STYLE); Geno retarget by Daniel Holden, non-commercial research use",
+      "url": "https://github.com/orangeduck/100style-retarget"
+    },
+    {
+      "id": "lafan1-geno",
+      "licence": "CC BY-NC-ND 4.0 (Harvey et al., LAFAN1); Geno retarget by Daniel Holden, non-commercial research use",
+      "url": "https://github.com/orangeduck/lafan1-resolved"
+    }
+  ],
+  "clips": [
+    {
+      "file": "geno-retarget/100style-retarget/bvh/Neutral_FW.bvh",
+      "dataset": "100style-geno",
+      "class": "walk",
+      "profile": "geno",
+      "split": "fit",
+      "subject": "100style-actor",
+      "role": "window"
+    },
+    {
+      "file": "geno-retarget/100style-retarget/bvh/Angry_FW.bvh",
+      "dataset": "100style-geno",
+      "class": "walk",
+      "profile": "geno",
+      "split": "fit",
+      "subject": "100style-actor",
+      "role": "window"
+    },
+    {
+      "file": "geno-retarget/100style-retarget/bvh/Depressed_FW.bvh",
+      "dataset": "100style-geno",
+      "class": "walk",
+      "profile": "geno",
+      "split": "fit",
+      "subject": "100style-actor",
+      "role": "window"
+    },
+    {
+      "file": "geno-retarget/100style-retarget/bvh/Elated_FW.bvh",
+      "dataset": "100style-geno",
+      "class": "walk",
+      "profile": "geno",
+      "split": "fit",
+      "subject": "100style-actor",
+      "role": "window"
+    },
+    {
+      "file": "geno-retarget/100style-retarget/bvh/Old_FW.bvh",
+      "dataset": "100style-geno",
+      "class": "walk",
+      "profile": "geno",
+      "split": "fit",
+      "subject": "100style-actor",
+      "role": "window"
+    },
+    {
+      "file": "geno-retarget/100style-retarget/bvh/Proud_FW.bvh",
+      "dataset": "100style-geno",
+      "class": "walk",
+      "profile": "geno",
+      "split": "holdout",
+      "subject": "100style-actor",
+      "role": "window"
+    },
+    {
+      "file": "geno-retarget/100style-retarget/bvh/Heavyset_FW.bvh",
+      "dataset": "100style-geno",
+      "class": "walk",
+      "profile": "geno",
+      "split": "fit",
+      "subject": "100style-actor",
+      "role": "window"
+    },
+    {
+      "file": "geno-retarget/100style-retarget/bvh/Followed_FW.bvh",
+      "dataset": "100style-geno",
+      "class": "walk",
+      "profile": "geno",
+      "split": "fit",
+      "subject": "100style-actor",
+      "role": "window"
+    },
+    {
+      "file": "geno-retarget/100style-retarget/bvh/Rushed_FW.bvh",
+      "dataset": "100style-geno",
+      "class": "walk",
+      "profile": "geno",
+      "split": "holdout",
+      "subject": "100style-actor",
+      "role": "window"
+    },
+    {
+      "file": "geno-retarget/100style-retarget/bvh/Stiff_FW.bvh",
+      "dataset": "100style-geno",
+      "class": "walk",
+      "profile": "geno",
+      "split": "fit",
+      "subject": "100style-actor",
+      "role": "window"
+    },
+    {
+      "file": "geno-retarget/100style-retarget/bvh/Strutting_FW.bvh",
+      "dataset": "100style-geno",
+      "class": "walk",
+      "profile": "geno",
+      "split": "fit",
+      "subject": "100style-actor",
+      "role": "window"
+    },
+    {
+      "file": "geno-retarget/100style-retarget/bvh/ArmsBySide_FW.bvh",
+      "dataset": "100style-geno",
+      "class": "walk",
+      "profile": "geno",
+      "split": "fit",
+      "subject": "100style-actor",
+      "role": "window"
+    },
+    {
+      "file": "geno-retarget/100style-retarget/bvh/InTheDark_FW.bvh",
+      "dataset": "100style-geno",
+      "class": "walk",
+      "profile": "geno",
+      "split": "holdout",
+      "subject": "100style-actor",
+      "role": "window"
+    },
+    {
+      "file": "geno-retarget/100style-retarget/bvh/CrowdAvoidance_FW.bvh",
+      "dataset": "100style-geno",
+      "class": "walk",
+      "profile": "geno",
+      "split": "fit",
+      "subject": "100style-actor",
+      "role": "window"
+    },
+    {
+      "file": "geno-retarget/lafan1-resolved/bvh/walk1_subject1.bvh",
+      "dataset": "lafan1-geno",
+      "class": "walk",
+      "profile": "geno",
+      "split": "fit",
+      "subject": "lafan1-subject1",
+      "role": "window"
+    },
+    {
+      "file": "geno-retarget/lafan1-resolved/bvh/walk1_subject2.bvh",
+      "dataset": "lafan1-geno",
+      "class": "walk",
+      "profile": "geno",
+      "split": "fit",
+      "subject": "lafan1-subject2",
+      "role": "window"
+    },
+    {
+      "file": "geno-retarget/lafan1-resolved/bvh/walk1_subject5.bvh",
+      "dataset": "lafan1-geno",
+      "class": "walk",
+      "profile": "geno",
+      "split": "fit",
+      "subject": "lafan1-subject5",
+      "role": "window"
+    },
+    {
+      "file": "geno-retarget/lafan1-resolved/bvh/walk2_subject1.bvh",
+      "dataset": "lafan1-geno",
+      "class": "walk",
+      "profile": "geno",
+      "split": "fit",
+      "subject": "lafan1-subject1",
+      "role": "window"
+    },
+    {
+      "file": "geno-retarget/lafan1-resolved/bvh/walk2_subject3.bvh",
+      "dataset": "lafan1-geno",
+      "class": "walk",
+      "profile": "geno",
+      "split": "fit",
+      "subject": "lafan1-subject3",
+      "role": "window"
+    },
+    {
+      "file": "geno-retarget/lafan1-resolved/bvh/walk2_subject4.bvh",
+      "dataset": "lafan1-geno",
+      "class": "walk",
+      "profile": "geno",
+      "split": "fit",
+      "subject": "lafan1-subject4",
+      "role": "window"
+    },
+    {
+      "file": "geno-retarget/lafan1-resolved/bvh/walk3_subject1.bvh",
+      "dataset": "lafan1-geno",
+      "class": "walk",
+      "profile": "geno",
+      "split": "fit",
+      "subject": "lafan1-subject1",
+      "role": "window"
+    },
+    {
+      "file": "geno-retarget/lafan1-resolved/bvh/walk3_subject2.bvh",
+      "dataset": "lafan1-geno",
+      "class": "walk",
+      "profile": "geno",
+      "split": "fit",
+      "subject": "lafan1-subject2",
+      "role": "window"
+    },
+    {
+      "file": "geno-retarget/lafan1-resolved/bvh/walk3_subject3.bvh",
+      "dataset": "lafan1-geno",
+      "class": "walk",
+      "profile": "geno",
+      "split": "fit",
+      "subject": "lafan1-subject3",
+      "role": "window"
+    },
+    {
+      "file": "geno-retarget/lafan1-resolved/bvh/walk3_subject4.bvh",
+      "dataset": "lafan1-geno",
+      "class": "walk",
+      "profile": "geno",
+      "split": "fit",
+      "subject": "lafan1-subject4",
+      "role": "window"
+    },
+    {
+      "file": "geno-retarget/lafan1-resolved/bvh/walk3_subject5.bvh",
+      "dataset": "lafan1-geno",
+      "class": "walk",
+      "profile": "geno",
+      "split": "fit",
+      "subject": "lafan1-subject5",
+      "role": "window"
+    },
+    {
+      "file": "geno-retarget/lafan1-resolved/bvh/walk4_subject1.bvh",
+      "dataset": "lafan1-geno",
+      "class": "walk",
+      "profile": "geno",
+      "split": "fit",
+      "subject": "lafan1-subject1",
+      "role": "window"
+    }
+  ]
+}
