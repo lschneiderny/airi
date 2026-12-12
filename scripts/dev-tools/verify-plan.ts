@@ -3,6 +3,7 @@ import type { ChangedFile } from './lib/git'
 import type { VerifyStatsOptions } from './verify-history'
 
 import { renderLoopPaths } from '../../packages/qa-tools/src/track/paths'
+import { recordedMotionGuarded } from './lib/recorded-motion'
 import { parseStatsArgs } from './verify-history'
 
 /** Lint runs first: it is the cheapest step, and a lint failure stops verify before the slower steps start. */
@@ -240,6 +241,7 @@ const toolingFile = /(?:^|\/)(?:package\.json|tsconfig[^/]*\.json|pnpm-lock\.yam
 const fileGuards: readonly { files: RegExp, test: string }[] = [
   { files: /^docs\/ai\/context\/[^/]+\.md$/, test: 'scripts/dev-tools/policy-docs.test.ts' },
   { files: /^(?:packages\/[^/]+\/src|apps\/stage-tamagotchi\/src\/renderer)\/.+\.(?:ts|vue)$/, test: 'scripts/dev-tools/storage-writes.test.ts' },
+  { files: recordedMotionGuarded, test: 'scripts/dev-tools/recorded-motion.test.ts' },
 ]
 
 /**
