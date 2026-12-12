@@ -213,7 +213,7 @@ export class MotionPlayer {
     if (!moved)
       return
     this.held ??= meanPose(recording)
-    this.partBones ??= this.findPartBones(model, recording)
+    this.partBones ??= findPartBones(model, recording)
     this.heldRotations.clear()
     this.heldPositions.clear()
     for (const [part, progress] of holds) {
@@ -225,19 +225,6 @@ export class MotionPlayer {
       for (const index of this.partBones[part].positions)
         this.heldPositions.set(index, Math.max(weight, this.heldPositions.get(index) ?? 0))
     }
-  }
-
-  /** The bones each body part owns on the model. */
-  private findPartBones(model: PlayerModel, recording: PoseRecording): Record<BodyPart, PartBones> {
-    const { bones } = model.mesh.skeleton
-    const indexOf = new Map<Object3D, number>(bones.map((bone, index) => [bone, index]))
-    const owned = new Set(recording.header.rig.physicsOwned)
-    return bodyPartBones(bones.map((bone, index) => ({
-      name: bone.name,
-      parent: (bone.parent && indexOf.get(bone.parent)) ?? -1,
-      follows: model.pmx?.bones[index]?.appendTransform?.parentIndex,
-      physics: owned.has(index),
-    })))
   }
 
   /**
@@ -259,4 +246,17 @@ export class MotionPlayer {
     for (const [index, weight] of this.heldPositions)
       bones[index].position.lerp(this.position.fromArray(held, index * MEAN_POSE_WIDTH + 4), weight)
   }
+}
+
+/** The bones each body part owns on a model, as the player holds them and the page follows them. */
+export function findPartBones(model: Pick<PlayerModel, 'mesh' | 'pmx'>, recording: PoseRecording): Record<BodyPart, PartBones> {
+  const { bones } = model.mesh.skeleton
+  const indexOf = new Map<Object3D, number>(bones.map((bone, index) => [bone, index]))
+  const owned = new Set(recording.header.rig.physicsOwned)
+  return bodyPartBones(bones.map((bone, index) => ({
+    name: bone.name,
+    parent: (bone.parent && indexOf.get(bone.parent)) ?? -1,
+    follows: model.pmx?.bones[index]?.appendTransform?.parentIndex,
+    physics: owned.has(index),
+  })))
 }

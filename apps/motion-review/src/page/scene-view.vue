@@ -4,20 +4,24 @@ import type { SkinnedMesh } from 'three'
 
 import type { BodyPart } from '../body-parts'
 import type { PhysicsBackend } from '../player/motion-player'
+import type { FollowedPart } from './follow'
 import type { SideHeading } from './sides'
 import type { StageModel } from './stage'
 
 import { errorMessageFrom } from '@moeru/std'
+import { HUMANOID_BONE_CANDIDATES } from '@proj-airi/stage-ui-mmd/composables/mmd/rig'
 import { Alert, Button, GhostButton, Range, SelectTab, Skeleton } from '@proj-airi/ui'
 import { useEventListener } from '@vueuse/core'
+import { Vector3 } from 'three'
 import { onBeforeUnmount, onMounted, reactive, ref, shallowRef, useTemplateRef, watch } from 'vue'
 
 import { BODY_PART_NAMES, BODY_PARTS } from '../body-parts'
-import { LONGEST_STEP_SECONDS } from '../player/motion-player'
+import { findPartBones, LONGEST_STEP_SECONDS } from '../player/motion-player'
 import { RemoteMotionPlayer } from '../player/remote-motion-player'
 import { applySkeletonPose } from '../player/skeleton-pose'
 import { sceneTiming, SPEEDS, TransportClock } from '../player/transport'
 import { fetchModelUrl } from './api'
+import { facingAt, FOLLOWED_PARTS, FollowPoint, recordedFacing } from './follow'
 import { formatSeconds as seconds } from './format'
 import { shortcutKey } from './shortcut'
 import { loadStageModel, ReviewStage } from './stage'
@@ -48,8 +52,22 @@ const transport = shallowRef<TransportClock>()
 /** The body parts whose motion is hidden on every side. A change replaces the list, and the pose loop reads it each turn. */
 const hidden = ref<readonly BodyPart[]>([])
 
+/** The body part the camera follows up close on every side, if any. */
+const followed = ref<FollowedPart>()
+/** The parts every side's model has bones for, so the camera can follow them. */
+const followable = ref<readonly FollowedPart[]>([])
+
+/** What one side needs to follow a part: the bones of each part, the hips, and her facing on every recorded frame. */
+interface SideFollow {
+  parts: Record<FollowedPart, readonly number[]>
+  hips: number
+  facing: Float64Array
+  hz: number
+  point: FollowPoint
+}
+
 let stage: ReviewStage | undefined
-let players: { player: RemoteMotionPlayer, mesh: SkinnedMesh, offsetSeconds: number }[] = []
+let players: { player: RemoteMotionPlayer, mesh: SkinnedMesh, offsetSeconds: number, follow: SideFollow }[] = []
 let animationFrame = 0
 /** How many frames the stage has drawn, so the pose loop knows whether the display has shown its last pose. */
 let drawn = 0
@@ -68,6 +86,71 @@ function toggleHidden(part: BodyPart) {
   hidden.value = hidden.value.includes(part) ? hidden.value.filter(other => other !== part) : [...hidden.value, part]
 }
 
+const HIPS_NAMES: ReadonlySet<string> = new Set(HUMANOID_BONE_CANDIDATES.hips.map(name => name.normalize('NFKC')))
+
+/** Reads what a side needs to follow a part from its drawn model and its recording. */
+function sideFollow(model: StageModel, recording: PoseRecording): SideFollow {
+  const { bones } = model.mesh.skeleton
+  const indexOf = new Map(bones.map((bone, index) => [bone as object, index]))
+  const owned = findPartBones(model, recording)
+  const hips = bones.findIndex(bone => HIPS_NAMES.has(bone.name.normalize('NFKC')))
+  const chain: number[] = []
+  for (let at = hips; at >= 0; at = (bones[at].parent && indexOf.get(bones[at].parent!)) ?? -1)
+    chain.unshift(at)
+  return {
+    parts: Object.fromEntries(FOLLOWED_PARTS.map(part => [part, owned[part].rotations])) as Record<FollowedPart, readonly number[]>,
+    hips,
+    facing: recordedFacing(recording, chain),
+    hz: recording.header.hz,
+    point: new FollowPoint(),
+  }
+}
+
+const bonePlace = new Vector3()
+
+/**
+ * Gives the stage the point each side follows, from the poses the models hold at motion time `seconds`: the middle of
+ * the followed part's bones, and her facing there. The pose loop calls it once per pose, so the point moves in motion
+ * time and never between two poses.
+ */
+function updateFollow(seconds: number) {
+  const part = followed.value
+  if (!stage || !part)
+    return
+  stage.setAnchors(players.map(({ mesh, offsetSeconds, follow }) => {
+    mesh.updateMatrixWorld(true)
+    const { bones } = mesh.skeleton
+    const indices = follow.parts[part]
+    const middle: [number, number, number] = [0, 0, 0]
+    for (const index of indices) {
+      bonePlace.setFromMatrixPosition(bones[index].matrixWorld)
+      middle[0] += bonePlace.x / indices.length
+      middle[1] += bonePlace.y / indices.length
+      middle[2] += bonePlace.z / indices.length
+    }
+    bonePlace.setFromMatrixPosition(bones[follow.hips].matrixWorld)
+    return {
+      point: follow.point.step(seconds, middle, [bonePlace.x, 0, bonePlace.z]),
+      yaw: facingAt(follow.facing, follow.hz, seconds + offsetSeconds),
+    }
+  }))
+}
+
+/** Follows `part` up close on every side, or goes back to the whole-body view the judge had when `part` is undefined. */
+function follow(part: FollowedPart | undefined) {
+  followed.value = part
+  if (!stage)
+    return
+  for (const { follow } of players)
+    follow.point.reset()
+  stage.follow(part)
+  if (posedSeconds !== undefined)
+    updateFollow(posedSeconds)
+}
+
+// A part that holds still is not followed: hiding the followed part goes back to the whole body.
+watch(hidden, parts => followed.value && parts.includes(followed.value) && follow(undefined))
+
 function closePlayers() {
   for (const { player } of players)
     player.close()
@@ -79,6 +162,7 @@ async function load() {
   failure.value = undefined
   transport.value = undefined
   posedSeconds = shownSeconds = undefined
+  followed.value = undefined
   closePlayers()
   const models: StageModel[] = []
   const loading: RemoteMotionPlayer[] = []
@@ -102,7 +186,9 @@ async function load() {
       throw new Error('The scene was closed while it loaded')
 
     const timing = sceneTiming(recordings[0].header, recordings[1]?.header)
-    players = loading.map((player, index) => ({ player, mesh: models[index].mesh, offsetSeconds: index === 0 ? 0 : timing.referenceOffsetSeconds }))
+    const follows = recordings.map((recording, index) => sideFollow(models[index], recording))
+    players = loading.map((player, index) => ({ player, mesh: models[index].mesh, offsetSeconds: index === 0 ? 0 : timing.referenceOffsetSeconds, follow: follows[index] }))
+    followable.value = FOLLOWED_PARTS.filter(part => follows.every(side => side.hips >= 0 && side.parts[part].length > 0))
     stage ??= new ReviewStage(canvas.value)
     stage.setSides(models, frames.value)
     transport.value = reactive(new TransportClock(timing.span, timing.hz))
@@ -174,7 +260,13 @@ async function play(id: number, clock: TransportClock) {
         return
       // Every side takes its pose in one go, between two drawn frames.
       poses.forEach((pose, index) => pose && applySkeletonPose(players[index].mesh, pose))
+      // A new pose at the time already shown is a jump of hidden parts: the followed point goes onto the part.
+      if (seconds === posedSeconds && poses.some(Boolean)) {
+        for (const { follow } of players)
+          follow.point.reset()
+      }
       posedSeconds = seconds
+      updateFollow(seconds)
       // A pose nobody has seen yet waits for the display, unless an input came during the turn. A hidden tab draws
       // nothing, so the loop rests there too.
       if (drawn === drawnBefore && !inputWaits(clock))
@@ -347,6 +439,25 @@ onBeforeUnmount(() => {
     </div>
 
     <div :class="['flex flex-wrap items-center gap-1 text-xs text-neutral-500 dark:text-neutral-400']">
+      <span :class="['mr-1']">Follow up close</span>
+      <GhostButton
+        v-for="part in FOLLOWED_PARTS"
+        :key="part"
+        size="sm"
+        icon="i-solar:magnifer-zoom-in-linear"
+        :active="followed === part"
+        :aria-pressed="followed === part"
+        :disabled="!transport || !followable.includes(part) || hidden.includes(part)"
+        @click="follow(followed === part ? undefined : part)"
+      >
+        {{ BODY_PART_NAMES[part] }}
+      </GhostButton>
+      <GhostButton size="sm" :class="['ml-auto']" icon="i-solar:full-screen-linear" :disabled="!followed" @click="follow(undefined)">
+        Whole body
+      </GhostButton>
+    </div>
+
+    <div :class="['flex flex-wrap items-center gap-1 text-xs text-neutral-500 dark:text-neutral-400']">
       <span :class="['mr-1']">Hide the motion of</span>
       <GhostButton
         v-for="part in BODY_PARTS"
@@ -367,7 +478,9 @@ onBeforeUnmount(() => {
 
     <p :class="['text-xs text-neutral-500 dark:text-neutral-400']">
       A part with its motion hidden holds its average pose from {{ heldFrom }}, on every side.
-      Drag a side to turn the view and scroll to zoom; every side turns together. Keys:
+      Drag a side to turn the view and scroll to zoom; every side turns together. A followed part stays in the middle of
+      each side and the view turns as she turns, so the part is always seen from the same angle to her front; hiding
+      the part goes back to the whole body. Keys:
       <kbd :class="['font-mono']">Space</kbd> play,
       <kbd :class="['font-mono']">, .</kbd> step a frame,
       <kbd :class="['font-mono']">[ ]</kbd> speed,
