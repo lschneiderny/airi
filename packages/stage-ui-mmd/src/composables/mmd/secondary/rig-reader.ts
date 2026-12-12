@@ -510,6 +510,10 @@ export function readMMDSecondaryRig(source: MMDSecondaryRigSource): MMDSecondary
     if (range)
       bends.push({ a: left.other, b: middle, c: right.other, segment, ...range })
   }
+  // Bends are for rows that repeat down a sheet: a row bent at one depth only, such as a braid's strands tied at one
+  // bone, hangs through its drawn corner under its own weight, and its bend then fights the hang at rest.
+  const bent = new Set(bends.map(bend => bend.b))
+  const sheetBends = bends.filter(({ b, segment }) => bent.has(segments.from[segment]) || segments.from.some((from, s) => from === b && bent.has(segments.to[s])))
 
   // Colliders: bone-following bodies with a volume and a non-zero mask.
   const colliderBody: number[] = []
@@ -597,13 +601,13 @@ export function readMMDSecondaryRig(source: MMDSecondaryRigSource): MMDSecondary
       compliance: Float64Array.from(links, l => l.compliance),
     },
     bends: {
-      count: bends.length,
-      a: Int32Array.from(bends, bend => bend.a),
-      b: Int32Array.from(bends, bend => bend.b),
-      c: Int32Array.from(bends, bend => bend.c),
-      segment: Int32Array.from(bends, bend => bend.segment),
-      low: Float64Array.from(bends, bend => bend.low),
-      high: Float64Array.from(bends, bend => bend.high),
+      count: sheetBends.length,
+      a: Int32Array.from(sheetBends, bend => bend.a),
+      b: Int32Array.from(sheetBends, bend => bend.b),
+      c: Int32Array.from(sheetBends, bend => bend.c),
+      segment: Int32Array.from(sheetBends, bend => bend.segment),
+      low: Float64Array.from(sheetBends, bend => bend.low),
+      high: Float64Array.from(sheetBends, bend => bend.high),
     },
     samples: {
       count: samples.length,

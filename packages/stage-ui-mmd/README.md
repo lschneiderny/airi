@@ -126,9 +126,9 @@ secondary` installs it; the app keeps Bullet and has no switch.
   lengthen as far as the joint's position limits, read in the joint's own
   frame, let its two bodies close in and part: many skirts let neighbouring
   panels part but not close in. Where a row of sideways joints that limit
-  turning passes through a particle with exactly two such neighbours, the row
-  bends there only as far as the two limits together allow, on its own
-  side and no further than straight. Every bone and sideways link gets collision
+  turning passes through a particle with exactly two such neighbours, and the
+  row repeats down the sheet, the row bends there only as far as the two
+  limits together allow, on its own side and no further than straight. Every bone and sideways link gets collision
   samples, with the joint group, collision groups and mask that contact
   between simulated bodies reads. A body whose centre lies off its bone's line
   by more than its radius also gets a sample at its centre that the bone
