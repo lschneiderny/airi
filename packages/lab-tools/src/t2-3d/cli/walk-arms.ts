@@ -90,7 +90,7 @@ async function readRuns(dirs: readonly string[], context: Motion3dCliContext): P
     for (const series of WALK_ARM_SERIES) {
       const { label, unit, digits } = WALK_ARM_MEASURES[series]
       for (const key of WALK_ARM_BAND_KEYS) {
-        const share = key === 'change' || key === 'frontShare'
+        const share = key === 'change' || key === 'frontShare' || key === 'second' || key === 'shape' || key === 'stray'
         const kd = share ? 3 : digits
         console.info(`ARM ${label} ${key}${share ? '' : ` ${unit}${key === 'speed' ? ' a second' : ''}`}: left ${read(armStatistic(sides.left, series, key), kd)}, right ${read(armStatistic(sides.right, series, key), kd)}, both ${read(bothArms(sides, series, key), kd)}; capture ${bandText(bands[series][key], kd)}`)
       }
@@ -99,7 +99,12 @@ async function readRuns(dirs: readonly string[], context: Motion3dCliContext): P
       const fitted = fit[series === 'flex' ? 'swing' : series]
       console.info(`FIT ${name} range ${read(bothArms(sides, series, 'range'), 2)} deg, fit ${fitted.value.toFixed(3)} (${fitted.p5.toFixed(3)} to ${fitted.p95.toFixed(3)})`)
     }
-    console.info(`FIT elbow lag left ${lagText(sides.left.elbowLag)}, right ${lagText(sides.right.elbowLag)} stride, fit ${lagText(fit.elbowLag.value)} (${lagText(fit.elbowLag.p5)} to ${lagText(fit.elbowLag.p95)}, agreement ${fit.elbowLag.agreement.toFixed(3)})`)
+    console.info(`FIT shoulder up range ${read(bothArms(sides, 'clavicleRise', 'range'), 2)} deg, fit ${fit.clavicleRise.value.toFixed(3)} (${fit.clavicleRise.p5.toFixed(3)} to ${fit.clavicleRise.p95.toFixed(3)})`)
+    console.info(`FIT upper arm against the chest's pitch left ${read(sides.left.counter, 3)}, right ${read(sides.right.counter, 3)}, fit ${fit.counter.value.toFixed(3)} (${fit.counter.p5.toFixed(3)} to ${fit.counter.p95.toFixed(3)})`)
+    for (const [name, part, fitted] of [['in step with', 'inStep', fit.elbowSecondInStep], ['an eighth of a stride after', 'late', fit.elbowSecondLate]] as const)
+      console.info(`FIT elbow's sinusoid twice a stride, the part ${name} its sinusoid once a stride: left ${read(sides.left.elbowSecond?.[part] ?? null, 3)}, right ${read(sides.right.elbowSecond?.[part] ?? null, 3)}, fit ${fitted.value.toFixed(3)} (${fitted.p5.toFixed(3)} to ${fitted.p95.toFixed(3)})`)
+    for (const [name, key, fitted] of [['elbow lag', 'elbowLag', fit.elbowLag], ['shoulder up lag', 'riseLag', fit.clavicleRiseLag]] as const)
+      console.info(`FIT ${name} left ${lagText(sides.left[key])}, right ${lagText(sides.right[key])} stride, fit ${lagText(fitted.value)} (${lagText(fitted.p5)} to ${lagText(fitted.p95)}, agreement ${fitted.agreement.toFixed(3)})`)
     console.info(`LAG forearm behind upper arm: ${ARM_SIDES.map(side => `${side} ${reading.forearmLag[side] ? `${reading.forearmLag[side].lagMs.toFixed(1)} ms, r ${reading.forearmLag[side].r.toFixed(3)}` : 'n/a'}`).join('; ')}; capture ${bandText(bands.forearmLagMs, 1)} ms`)
   }
   return 0
@@ -115,7 +120,7 @@ async function writeFit(from: string, out: string, manifestOption: string | unde
   const walkDatasets = new Set(manifest.clips.filter(clip => clip.class === 'walk').map(clip => clip.dataset))
   const file: WalkArmsFit = {
     kind: 'walk-arms-fit',
-    version: 1,
+    version: 2,
     source: { manifestSha256: sha256(await readFile(manifestPath, 'utf8')), datasets: manifest.datasets.filter(dataset => walkDatasets.has(dataset.id)) },
     ...fitted,
   }
@@ -124,13 +129,21 @@ async function writeFit(from: string, out: string, manifestOption: string | unde
   for (const style of file.styles)
     console.info(`STYLE ${style.clip} strides=${style.strides} steps/s=${style.stepRate.toFixed(2)} ${STYLE_COLUMNS.map(([series, key]) => `${series}.${key}=${read(bothArms(style, series, key), 3)}`).join(' ')} elbowLag=${lagText(style.left.elbowLag)}/${lagText(style.right.elbowLag)} forearmLagMs=${style.left.forearmLagMs.toFixed(1)}/${style.right.forearmLagMs.toFixed(1)}`)
   const { fit } = file
-  for (const key of ['swing', 'elbow', 'clavicle'] as const)
+  for (const key of ['swing', 'elbow', 'clavicle', 'clavicleRise'] as const)
     console.info(`FIT ${key} range ${fit[key].value.toFixed(3)} deg (p5 ${fit[key].p5.toFixed(3)}, p95 ${fit[key].p95.toFixed(3)})`)
-  console.info(`FIT elbow lag ${lagText(fit.elbowLag.value)} stride (p5 ${lagText(fit.elbowLag.p5)}, p95 ${lagText(fit.elbowLag.p95)}, agreement ${fit.elbowLag.agreement.toFixed(3)})`)
+  console.info(`FIT upper arm against the chest's pitch ${fit.counter.value.toFixed(3)} (p5 ${fit.counter.p5.toFixed(3)}, p95 ${fit.counter.p95.toFixed(3)})`)
+  for (const key of ['elbowSecondInStep', 'elbowSecondLate'] as const)
+    console.info(`FIT ${key} ${fit[key].value.toFixed(3)} of the elbow's sinusoid once a stride (p5 ${fit[key].p5.toFixed(3)}, p95 ${fit[key].p95.toFixed(3)})`)
+  for (const key of ['elbowLag', 'clavicleRiseLag'] as const)
+    console.info(`FIT ${key} ${lagText(fit[key].value)} stride (p5 ${lagText(fit[key].p5)}, p95 ${lagText(fit[key].p95)}, agreement ${fit[key].agreement.toFixed(3)})`)
   for (const series of WALK_ARM_SERIES)
     console.info(`BAND ${WALK_ARM_MEASURES[series].label} range ${WALK_ARM_MEASURES[series].unit}: ${bandText(file.bands[series].range, WALK_ARM_MEASURES[series].digits)}`)
   for (const series of ['flex', 'elbow'] as const)
     console.info(`BAND ${WALK_ARM_MEASURES[series].label} share of the range above the mean: ${bandText(file.bands[series].frontShare, 3)}`)
+  for (const series of ['flex', 'elbow', 'clavicle', 'clavicleRise', 'handFore'] as const) {
+    for (const key of ['shape', 'stray'] as const)
+      console.info(`BAND ${WALK_ARM_MEASURES[series].label} ${key}: ${bandText(file.bands[series][key], 3)}`)
+  }
   console.info(`BAND forearm lag ms: ${bandText(file.bands.forearmLagMs, 1)}`)
   console.info(`FIT ${out} sha256=${sha256(bytes)}`)
   return 0
