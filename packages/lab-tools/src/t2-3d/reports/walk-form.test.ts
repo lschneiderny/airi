@@ -10,7 +10,13 @@ import { ReportUsageError } from './report'
 import { loadedRun, rotX, rotY, summaryStub, TEST_BONES } from './test-runs'
 import { formatWalkForm, walkFormReport } from './walk-form'
 
+const FINGERS = ['Index', 'Middle', 'Ring', 'Little'] as const
+/** Each finger's knuckle sits this far forward of the hand's line, L, index first, so the knuckles make a palm. */
+const KNUCKLE_FORWARD = [0.02, 0, -0.015, -0.03] as const
+const FINGER_BONES = (['left', 'right'] as const).flatMap(side => FINGERS.flatMap(finger => (['Proximal', 'Intermediate', 'Distal'] as const).map(joint => `${side}${finger}${joint}` as MotionTraceBone)))
 const BONES: readonly MotionTraceBone[] = [...TEST_BONES, 'leftUpperLeg', 'leftLowerLeg', 'leftFoot', 'rightUpperLeg', 'rightLowerLeg', 'rightFoot', 'leftToes', 'rightToes']
+/** The finger joints come before the toes, which a test drops as the last two bones. */
+const BONES_WITH_FINGERS: readonly MotionTraceBone[] = [...BONES.slice(0, -2), ...FINGER_BONES, ...BONES.slice(-2)]
 const LIMBS = /UpperArm|LowerArm|Hand|UpperLeg|LowerLeg|Foot/
 /** The head joint's height above the spine joint in the test rig: each trunk bone's rest offset is 0.1 L. */
 const HEAD_ABOVE_SPINE = 0.4
@@ -73,6 +79,11 @@ interface Walk {
   readonly vary?: boolean
   /** The walking speed, L/s; by default 1. */
   readonly speed?: number
+  /**
+   * The rig has finger joints, and each hand turns about its forearm by this many degrees to face the palm backward of
+   * the thigh; without it the rig has no fingers, which leaves the hands unread and keeps the other tests quick.
+   */
+  readonly palmBackDeg?: number
 }
 
 /**
@@ -161,13 +172,17 @@ function walk(options: Walk = {}) {
       const second = arms.second ?? 0.2
       // The cosine of twice an angle is twice its cosine squared less 1, and the bend is 0 where it is least.
       const least = second > 0.25 ? -second - 1 / (8 * second) : second - 1
-      return multiply(yaw, rotX(nod - arms.swing * DEG * armForward(side, lagged, 'arm') - size('elbow', lagged) * arms.elbow / 2 * DEG * (late + second * (2 * late * late - 1) - least)))
+      const forearm = multiply(yaw, rotX(nod - arms.swing * DEG * armForward(side, lagged, 'arm') - size('elbow', lagged) * arms.elbow / 2 * DEG * (late + second * (2 * late * late - 1) - least)))
+      // Turning the palm backward turns a left hand clockwise about its forearm seen from above, and a right hand the other way.
+      return bone.endsWith('Hand') ? multiply(forearm, rotY(-side * (options.palmBackDeg ?? 0) * DEG)) : forearm
     }
+    if (FINGER_BONES.includes(bone))
+      return world(bone.startsWith('left') ? 'leftHand' : 'rightHand', t)
     return yaw
   }
   const input = analyticTrace({
     seconds: 58,
-    bones: BONES,
+    bones: options.palmBackDeg === undefined ? BONES : BONES_WITH_FINGERS,
     scenario: options.scenario ?? 'walk',
     world,
     position: t => [
@@ -179,6 +194,12 @@ function walk(options: Walk = {}) {
     mode,
   })
   input.trace.rig.restOffsets = input.trace.rig.bones.map((bone) => {
+    if (bone.endsWith('Proximal'))
+      return [0, -0.08, KNUCKLE_FORWARD[FINGERS.findIndex(finger => bone.includes(finger))]]
+    if (bone.endsWith('Intermediate'))
+      return [0, -0.04, 0]
+    if (bone.endsWith('Distal'))
+      return [0, -0.025, 0]
     if (bone.endsWith('UpperArm'))
       return [bone.startsWith('left') ? 0.1 : -0.1, 0, 0]
     if (bone.endsWith('LowerArm') || bone.endsWith('Hand'))
@@ -203,8 +224,8 @@ const SCENARIO_PASS = { 'scenario-walking-span': 'PASS', 'scenario-strides': 'PA
 
 describe('walk-form report', () => {
   it('passes a walk with its scenario cases that rolls on every step and trails the forearm by 33 ms, and prints each turn\'s head lead', () => {
-    const report = walkFormReport(walk({ vary: true }))
-    expect(statuses(report)).toEqual({ ...SCENARIO_PASS, 'roll-every-step': 'PASS', 'skate': 'PASS', 'wrist-lags': 'PASS', 'arm-opposition': 'PASS', 'knee-at-strike': 'PASS', 'swing-foot': 'PASS', 'turns-under-way': 'PASS', 'head-at-step-rate': 'PASS', 'travel-at-step-rate': 'PASS', 'arm-swing': 'PASS', 'arm-shape': 'PASS', 'strides-differ': 'PASS', 'pace': 'PASS' })
+    const report = walkFormReport(walk({ vary: true, palmBackDeg: 20 }))
+    expect(statuses(report)).toEqual({ ...SCENARIO_PASS, 'roll-every-step': 'PASS', 'skate': 'PASS', 'wrist-lags': 'PASS', 'arm-opposition': 'PASS', 'knee-at-strike': 'PASS', 'swing-foot': 'PASS', 'turns-under-way': 'PASS', 'head-at-step-rate': 'PASS', 'travel-at-step-rate': 'PASS', 'arm-swing': 'PASS', 'arm-shape': 'PASS', 'strides-differ': 'PASS', 'pace': 'PASS', 'palm-facing': 'PASS' })
     expect(report.verdict).toBe('PASS')
     expect(report.detail.turns.map(turn => Math.round(turn.rootDeg / 90))).toEqual([1, -1, 1, -1, 1, -1, 1, 2])
     expect(report.detail.turns.every(turn => (turn.leadMs ?? 0) > 100)).toBe(true)
@@ -349,7 +370,7 @@ describe('walk-form report', () => {
   })
 
   it('reports a late head without judging it', () => {
-    const report = walkFormReport(walk({ vary: true, headLead: TURNS.map((_, i) => i === 1 ? -0.1 : 0.15) }))
+    const report = walkFormReport(walk({ vary: true, palmBackDeg: 20, headLead: TURNS.map((_, i) => i === 1 ? -0.1 : 0.15) }))
     expect(report.verdict).toBe('PASS')
     expect(report.detail.turns.map(turn => (turn.leadMs ?? 0) > 0)).toEqual([true, false, true, true, true, true, true, true])
   })
@@ -502,6 +523,14 @@ describe('walk-form report', () => {
     // 1.8 steps a second at 1 L/s is 0.556 L a step, a walk ratio of 0.309 L s; a stride is read over whole frames, 67 of them.
     expect(walkFormReport(walk()).requirements.find(r => r.id === 'pace')).toMatchObject({ status: 'PASS', value: expect.stringMatching(/^walk ratio 0\.3[01]\d L s \(inside\); cadence 1\.(79|80)\d steps\/s, capture median 1\.579; step length 0\.55\d L, capture median 0\.654; speed 1\.00\d L\/s, capture median 0\.964; \d+ strides$/) })
     expect(walkFormReport(walk({ speed: 2 })).requirements.find(r => r.id === 'pace')).toMatchObject({ status: 'FAIL', value: expect.stringMatching(/^walk ratio 0\.6[12]\d L s \(above\)/) })
+  })
+
+  it('fails a palm held to the thigh, as the walk held it before issue 203, and passes one turned back as walking people\'s', () => {
+    const palm = (palmBackDeg: number) => walkFormReport(walk({ palmBackDeg })).requirements.find(r => r.id === 'palm-facing')
+    expect(palm(0)).toMatchObject({ status: 'FAIL', value: expect.stringMatching(/^-?0\.\d\d deg \(below\)/) })
+    expect(palm(20)).toMatchObject({ status: 'PASS', value: expect.stringMatching(/^(19|20)\.\d\d deg \(inside\)/) })
+    expect(palm(60)?.status).toBe('FAIL')
+    expect(walkFormReport(walk()).requirements.find(r => r.id === 'palm-facing')).toMatchObject({ status: 'NOT-EXERCISED', value: expect.stringContaining('finger joint') })
   })
 
   it('refuses a run that is not walk-class', () => {
