@@ -1,10 +1,10 @@
-import type { FixReviewEntry, ReviewEntry, Side, StoredScene } from '@proj-airi/lab-tools/t2-3d/review/store'
+import type { Example, FixReviewEntry, ReviewEntry, Side, StoredScene } from '@proj-airi/lab-tools/t2-3d/review/store'
 import type { PoseRecording } from '@proj-airi/qa-tools/t2-3d/pose-recording'
 
 import type { FixReviewView } from '../fix-review-view'
 import type { ModelLocation, SiteState } from '../server/site'
 
-import { MarkSchema, RatingSchema, SceneSchema } from '@proj-airi/lab-tools/t2-3d/review/store'
+import { ExampleSchema, MarkSchema, RatingSchema, SceneSchema } from '@proj-airi/lab-tools/t2-3d/review/store'
 import { parsePoseRecording } from '@proj-airi/qa-tools/t2-3d/pose-recording'
 
 import * as v from 'valibot'
@@ -54,6 +54,11 @@ export async function fetchFixReviews(): Promise<FixReviewView[]> {
   return v.parse(v.array(FixReviewViewSchema), await (await get('/api/fix-reviews')).json())
 }
 
+/** Every word example of the review store, oldest first. */
+export async function fetchExamples(): Promise<Example[]> {
+  return v.parse(v.array(ExampleSchema), await (await get('/api/examples')).json())
+}
+
 function post(path: string, entry: unknown): Promise<Response> {
   return get(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(entry) })
 }
@@ -85,6 +90,11 @@ export function fetchRecording(sceneId: string, side: 'recording' | 'reference')
 /** The pose recording that one side of a fix review shows. */
 export function fetchFixReviewRecording(id: string, side: Side): Promise<PoseRecording> {
   return recording(`/api/fix-reviews/${encodeURIComponent(id)}/files/${side}`)
+}
+
+/** One side of a word example: the broken run or the unbroken run. */
+export function fetchExampleRecording(id: string, side: 'broken' | 'unbroken'): Promise<PoseRecording> {
+  return recording(`/api/examples/${encodeURIComponent(id)}/files/${side}`)
 }
 
 /** The pose a hidden body part holds on both sides of a fix review, as `meanPose` lays it out. */

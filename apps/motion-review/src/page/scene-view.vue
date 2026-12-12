@@ -38,6 +38,7 @@ const props = defineProps<{
   backends?: readonly PhysicsBackend[]
 }>()
 
+const root = useTemplateRef('root')
 const canvas = useTemplateRef('canvas')
 const frames = useTemplateRef('frames')
 /** What is being fetched, while the scene loads. */
@@ -213,7 +214,7 @@ function resetView() {
 
 useEventListener(window, 'keydown', (event: KeyboardEvent) => {
   const clock = transport.value
-  const key = shortcutKey(event)
+  const key = shortcutKey(event, root.value)
   if (!clock || key === undefined)
     return
   const actions: Record<string, () => void> = {
@@ -233,9 +234,10 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
   action()
 })
 
-// A focused button also takes Space as a click when the key comes up, which would toggle playback a second time.
+// A focused button also takes Space as a click when the key comes up, which would toggle playback a second time. A
+// scene that took no Space, because it is still loading or hidden behind the word help, leaves the key alone.
 useEventListener(window, 'keyup', (event: KeyboardEvent) => {
-  if (event.key === ' ' && event.target instanceof HTMLButtonElement)
+  if (event.key === ' ' && event.target instanceof HTMLButtonElement && transport.value && root.value?.checkVisibility())
     event.preventDefault()
 })
 
@@ -249,7 +251,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section :class="['min-h-0 flex flex-col gap-3']">
+  <section ref="root" :class="['min-h-0 flex flex-col gap-3']">
     <Alert v-if="failure" tone="danger" title="This scene cannot be shown">
       {{ failure }}
       <template #actions>

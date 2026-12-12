@@ -9,7 +9,7 @@ import { MARK_WORDS } from '@proj-airi/lab-tools/t2-3d/review/store'
 import { Alert, Button, GhostButton, Input, ScrollableArea } from '@proj-airi/ui'
 import { useEventListener, useSessionStorage } from '@vueuse/core'
 import { format } from 'date-fns'
-import { computed, ref } from 'vue'
+import { computed, ref, useTemplateRef } from 'vue'
 
 import { BODY_PART_NAMES } from '../body-parts'
 import { formatSeconds } from './format'
@@ -221,8 +221,10 @@ function goTo(clock: TransportClock, time: number) {
   clock.seek(time)
 }
 
+const root = useTemplateRef('root')
+
 useEventListener(window, 'keydown', (event: KeyboardEvent) => {
-  const key = shortcutKey(event)
+  const key = shortcutKey(event, root.value)
   if (props.readonly)
     return
   if (key === 'm' && canMark.value && !event.repeat) {
@@ -236,7 +238,7 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
 </script>
 
 <template>
-  <div :class="['min-h-0 flex flex-col gap-3']">
+  <div ref="root" :class="['min-h-0 flex flex-col gap-3']">
     <section v-if="!readonly" :class="['flex flex-col gap-2']">
       <div :class="['min-h-9 flex items-center gap-2']">
         <Button

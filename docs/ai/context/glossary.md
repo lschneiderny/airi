@@ -895,6 +895,14 @@ A spoken reaction that a plugin or widget asks for with a [Spark Notify](#spark-
 **Not to be confused with:** a reach-out, which the gate fires; a touch reaction; and a notice turn, which speaks outside the mind.
 **Avoid:** "forced turn", "forced reaction".
 
+### Word example
+
+A run with one generator broken on purpose so that the fault one [mark](#mark) word names is plain, shown beside the unbroken run of the same scenario, seed and model. It teaches the owner what the word looks like. Its recipe names a fault of the headless runner, a QA-only override that only `qa:motion3d run --fault` applies, so the example can be made again on a later commit. It is not review material: the review store lists it apart from scenes and fix reviews and takes no mark, rating or answer for it.
+
+**Code:** `packages/qa-tools/src/t2-3d/runner/faults.ts` `MOTION3D_FAULTS`; `packages/lab-tools/src/t2-3d/review/word-examples.ts` `WORD_EXAMPLES`; `packages/lab-tools/src/t2-3d/review/store.ts` `ExampleSchema`; `apps/motion-review/src/page/word-help.vue` shows them.
+**Not to be confused with:** a [fix review](#fix-review), which shows a real fix and asks the owner about it; and a labelled fault case of `lab:motion3d inject`, which edits a stored trace to test a report.
+**Avoid:** "demo", "bad example".
+
 ### Worst first
 
 The order in which the generated motion of a scene (the stand, the walk, the talk) is fixed while the owner rates it "not there". The owner watches the whole motion, with a [reference recording](#reference-recording) beside it where one exists, and marks the worst thing about it: the moment, the body part, and one plain word if one fits. An agent fixes only the top of the scene's list, by refitting that generator to human capture or by changing its form. The owner then watches the whole motion before and after the fix and says whether the fault is gone and whether anything got worse. Each entry of a worst-first list is one GitHub issue.
