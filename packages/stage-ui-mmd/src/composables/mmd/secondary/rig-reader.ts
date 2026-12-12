@@ -22,7 +22,7 @@ type Vec3 = readonly [number, number, number]
 export interface MMDSecondaryRigSource {
   readonly bones: readonly Pick<PmxObject.Bone, 'position' | 'parentBoneIndex' | 'tailPosition'>[]
   readonly rigidBodies: readonly Pick<PmxObject.RigidBody, 'boneIndex' | 'physicsMode' | 'shapeType' | 'shapeSize' | 'shapePosition' | 'shapeRotation' | 'mass' | 'linearDamping' | 'collisionGroup' | 'collisionMask'>[]
-  readonly joints: readonly Pick<PmxObject.Joint, 'rigidbodyIndexA' | 'rigidbodyIndexB' | 'positionMin' | 'positionMax' | 'rotationMin' | 'rotationMax' | 'springPosition' | 'springRotation'>[]
+  readonly joints: readonly Pick<PmxObject.Joint, 'rigidbodyIndexA' | 'rigidbodyIndexB' | 'rotation' | 'positionMin' | 'positionMax' | 'rotationMin' | 'rotationMax' | 'springPosition' | 'springRotation'>[]
 }
 
 /** Joints the reader leaves out, by why. */
@@ -88,6 +88,89 @@ function widestLimit(min: Vec3, max: Vec3): number {
     widest = Math.max(widest, Math.abs(min[axis]), Math.abs(max[axis]))
   }
   return widest
+}
+
+/**
+ * How far a sideways joint lets the distance between two particles fall short of its rest value and pass it. Bullet's
+ * joint limits the position of B's frame against A's along each axis of the joint's frame, and the limits need not be
+ * symmetric: many skirts let neighbouring panels part but not close in, so each row holds its width. The distance from
+ * `a` to `b` after B moves by any offset inside that box ranges from the box's nearest point to its farthest corner.
+ */
+function linkRange(joint: MMDSecondaryRigSource['joints'][number], a: Vector3, b: Vector3): { shorten: number, lengthen: number } {
+  const [x, y, z] = joint.rotation
+  const along = b.clone().sub(a).applyQuaternion(new Quaternion().setFromEuler(new Euler(x, y, z, 'YXZ')).invert())
+  const rest = along.length()
+  const nearest = new Vector3()
+  let farthest = 0
+  for (let axis = 0; axis < 3; axis++)
+    nearest.setComponent(axis, along.getComponent(axis) + Math.min(Math.max(-along.getComponent(axis), joint.positionMin[axis]), joint.positionMax[axis]))
+  for (let corner = 0; corner < 8; corner++) {
+    const offset = new Vector3()
+    for (let axis = 0; axis < 3; axis++)
+      offset.setComponent(axis, along.getComponent(axis) + ((corner >> axis) & 1 ? joint.positionMax[axis] : joint.positionMin[axis]))
+    farthest = Math.max(farthest, offset.length())
+  }
+  return { shorten: rest - nearest.length(), lengthen: farthest - rest }
+}
+
+/** How many bend angles `bendRange` tries across its range. */
+const BEND_STEPS = 16
+/** A row whose middle rests closer than this to the line between its neighbours is drawn straight. */
+const STRAIGHT_HEIGHT = 1e-6
+
+/**
+ * The signed height of `b` over the line from `a` to `c`, measured in the plane across `axis`, along
+ * `normalize((c - a) x axis)`: the quantity a bend keeps. Null when the line runs along the axis.
+ */
+function bendHeight(a: Vector3, b: Vector3, c: Vector3, axis: Vector3): number | null {
+  const normal = c.clone().sub(a).cross(axis)
+  const length = normal.length()
+  if (length < 1e-6)
+    return null
+  return b.clone().sub(a.clone().add(c).multiplyScalar(0.5)).dot(normal) / length
+}
+
+/**
+ * The lowest and highest signed height of `b` over the line from `a` to `c` (`bendHeight`) when the corner at `b`,
+ * seen along `axis`, opens or closes by up to `turn`, no further than straight, and its two sides keep their lengths.
+ * A row drawn straight may bend to either side.
+ */
+function bendRange(a: Vector3, b: Vector3, c: Vector3, axis: Vector3, turn: number): { low: number, high: number } | null {
+  const flat = (v: Vector3) => {
+    const offset = v.clone().sub(b)
+    return offset.addScaledVector(axis, -offset.dot(axis))
+  }
+  const toA = flat(a)
+  const toC = flat(c)
+  const rest = bendHeight(a, b, c, axis)
+  if (rest === null || toA.length() < 1e-6 || toC.length() < 1e-6)
+    return null
+  // In the plane across the axis: b at the origin, a along x, c at the corner's angle.
+  const angle = toA.angleTo(toC)
+  const height = (corner: number): number => {
+    const cx = toC.length() * Math.cos(corner)
+    const cy = toC.length() * Math.sin(corner)
+    const ax = toA.length()
+    const chord = Math.hypot(cx - ax, cy)
+    return chord < 1e-9 ? 0 : (ax * cy) / chord
+  }
+  // The plane's sense: the one that gives the rest height its sign.
+  const sense = rest * height(angle) >= 0 ? 1 : -1
+  let low = Infinity
+  let high = -Infinity
+  // The range stops at the straight corner, so the row never bends through to the other side.
+  for (let k = 0; k <= BEND_STEPS; k++) {
+    const corner = Math.min(Math.max(angle - turn + 2 * turn * k / BEND_STEPS, 1e-3), Math.PI)
+    const value = sense * height(corner)
+    low = Math.min(low, value)
+    high = Math.max(high, value)
+  }
+  // A row drawn straight has no side of its own, so it may bend to either.
+  if (Math.abs(rest) < STRAIGHT_HEIGHT) {
+    const limit = Math.max(-low, high)
+    return { low: -limit, high: limit }
+  }
+  return { low, high }
 }
 
 /** The model-space transform of a body at rest, as Bullet's adapter places it: its position and its YXZ rotation. */
@@ -318,13 +401,15 @@ export function readMMDSecondaryRig(source: MMDSecondaryRigSource): MMDSecondary
   const authorCompliance = new Float64Array(count).fill(Infinity)
 
   // Joints.
-  const links: { a: number, b: number, rest: number, slack: number, compliance: number }[] = []
-  const link = (a: number, b: number, slack: number, compliance: number) => {
+  const links: { a: number, b: number, rest: number, shorten: number, lengthen: number, compliance: number }[] = []
+  const link = (a: number, b: number, shorten: number, lengthen: number, compliance: number) => {
     if (a !== b)
-      links.push({ a, b, rest: positions[a].distanceTo(positions[b]), slack, compliance })
+      links.push({ a, b, rest: positions[a].distanceTo(positions[b]), shorten, lengthen, compliance })
   }
   const hung = new Set<number>()
   const sideLinks: { a: number, b: number, bodyA: number, bodyB: number }[] = []
+  /** Per particle, the sideways links at it whose joints limit how far their bodies turn, with that limit. */
+  const bendable = new Map<number, { other: number, turn: number }[]>()
   /** Whether `other` may hang the simulated bone of first body `child`. */
   const hangs = (child: number, other: number) => {
     const bone = bodies[child].boneIndex
@@ -390,17 +475,40 @@ export function readMMDSecondaryRig(source: MMDSecondaryRigSource): MMDSecondary
     const spring = Math.max(...joint.springPosition)
     const endA = endOf.get(boneA)!
     const endB = endOf.get(boneB)!
-    link(endA, endB, slack, spring > 0 ? 1 / spring : slack > 0 ? Infinity : 0)
+    const { shorten, lengthen } = linkRange(joint, positions[endA], positions[endB])
+    link(endA, endB, shorten, lengthen, spring > 0 ? 1 / spring : Infinity)
     // The joint also limits how far its bodies turn against each other: the diagonals of the quad the bones span.
     const turn = widestLimit(joint.rotationMin, joint.rotationMax)
     if (turn < Math.PI / 2) {
       const reach = Math.max(segments.restLength[segmentOf.get(boneA)!], segments.restLength[segmentOf.get(boneB)!])
       const play = slack + reach * Math.sin(turn)
-      link(headOf.get(boneA)!, endB, play, Infinity)
-      link(headOf.get(boneB)!, endA, play, Infinity)
+      link(headOf.get(boneA)!, endB, play, play, Infinity)
+      link(headOf.get(boneB)!, endA, play, play, Infinity)
     }
-    if (endA !== endB)
+    if (endA !== endB) {
       sideLinks.push({ a: endA, b: endB, bodyA: a, bodyB: b })
+      if (turn < Math.PI / 2) {
+        bendable.set(endA, [...bendable.get(endA) ?? [], { other: endB, turn }])
+        bendable.set(endB, [...bendable.get(endB) ?? [], { other: endA, turn }])
+      }
+    }
+  }
+  // Where a row of sideways joints that limit turning passes through a particle, the row bends there only as far as the
+  // two limits together allow, each joint turning its neighbour by its own, on its own side (`bendRange`). A particle
+  // with more such neighbours is a hub.
+  const endingAt = new Map<number, number>()
+  for (let s = count - 1; s >= 0; s--)
+    endingAt.set(segments.to[s], s)
+  const bends: { a: number, b: number, c: number, segment: number, low: number, high: number }[] = []
+  for (const [middle, sides] of bendable) {
+    const segment = endingAt.get(middle)
+    if (segment === undefined || sides.length !== 2)
+      continue
+    const [left, right] = sides
+    const axis = positions[middle].clone().sub(positions[segments.from[segment]]).normalize()
+    const range = bendRange(positions[left.other], positions[middle], positions[right.other], axis, left.turn + right.turn)
+    if (range)
+      bends.push({ a: left.other, b: middle, c: right.other, segment, ...range })
   }
 
   // Colliders: bone-following bodies with a volume and a non-zero mask.
@@ -484,8 +592,18 @@ export function readMMDSecondaryRig(source: MMDSecondaryRigSource): MMDSecondary
       a: Int32Array.from(links, l => l.a),
       b: Int32Array.from(links, l => l.b),
       rest: Float64Array.from(links, l => l.rest),
-      slack: Float64Array.from(links, l => l.slack),
+      shorten: Float64Array.from(links, l => l.shorten),
+      lengthen: Float64Array.from(links, l => l.lengthen),
       compliance: Float64Array.from(links, l => l.compliance),
+    },
+    bends: {
+      count: bends.length,
+      a: Int32Array.from(bends, bend => bend.a),
+      b: Int32Array.from(bends, bend => bend.b),
+      c: Int32Array.from(bends, bend => bend.c),
+      segment: Int32Array.from(bends, bend => bend.segment),
+      low: Float64Array.from(bends, bend => bend.low),
+      high: Float64Array.from(bends, bend => bend.high),
     },
     samples: {
       count: samples.length,

@@ -527,6 +527,7 @@ export class SecondarySolver {
 
     this.solveSegments('joints')
     this.solveLinks()
+    this.solveBends()
     this.solveTethers()
     this.solveCollisions()
     this.solveContacts()
@@ -955,14 +956,13 @@ export class SecondarySolver {
       if (d < EPSILON)
         continue
       const rest = links.rest[l]
-      const slack = links.slack[l]
       let error: number
       let softness = 0
-      if (d > rest + slack) {
-        error = d - (rest + slack)
+      if (d > rest + links.lengthen[l]) {
+        error = d - (rest + links.lengthen[l])
       }
-      else if (d < rest - slack) {
-        error = d - (rest - slack)
+      else if (d < rest - links.shorten[l]) {
+        error = d - (rest - links.shorten[l])
       }
       else {
         if (!Number.isFinite(links.compliance[l]))
@@ -977,6 +977,58 @@ export class SecondarySolver {
       p[b] -= dx * scale * wb
       p[b + 1] -= dy * scale * wb
       p[b + 2] -= dz * scale * wb
+    }
+  }
+
+  /** Keeps each bend's middle particle between its lowest and highest height over the line between its neighbours. */
+  private solveBends(): void {
+    const { bends, segments, inverseMass } = this.rig
+    const p = this.position
+    for (let k = 0; k < bends.count; k++) {
+      const a = bends.a[k] * 3
+      const b = bends.b[k] * 3
+      const c = bends.c[k] * 3
+      const s = bends.segment[k]
+      const h = segments.from[s] * 3
+      const t = segments.to[s] * 3
+      const ux = p[c] - p[a]
+      const uy = p[c + 1] - p[a + 1]
+      const uz = p[c + 2] - p[a + 2]
+      const dx = p[t] - p[h]
+      const dy = p[t + 1] - p[h + 1]
+      const dz = p[t + 2] - p[h + 2]
+      // (c - a) x d: across the line and across the bone.
+      let nx = uy * dz - uz * dy
+      let ny = uz * dx - ux * dz
+      let nz = ux * dy - uy * dx
+      const n = Math.hypot(nx, ny, nz)
+      if (n < EPSILON)
+        continue
+      nx /= n
+      ny /= n
+      nz /= n
+      const height = (p[b] - (p[a] + p[c]) / 2) * nx + (p[b + 1] - (p[a + 1] + p[c + 1]) / 2) * ny + (p[b + 2] - (p[a + 2] + p[c + 2]) / 2) * nz
+      const error = height < bends.low[k] ? height - bends.low[k] : height > bends.high[k] ? height - bends.high[k] : 0
+      if (error === 0)
+        continue
+      // Moving b by n raises the height by 1, and a or c by n lowers it by a half.
+      const wa = inverseMass[bends.a[k]]
+      const wb = inverseMass[bends.b[k]]
+      const wc = inverseMass[bends.c[k]]
+      const w = wb + (wa + wc) / 4
+      if (w === 0)
+        continue
+      // Soft, as the joint limits are: the joints the bend stands for are Bullet's soft ones.
+      const lambda = -error * SECONDARY_LIMIT_RELAXATION / w
+      p[b] += wb * lambda * nx
+      p[b + 1] += wb * lambda * ny
+      p[b + 2] += wb * lambda * nz
+      p[a] -= wa * lambda * nx / 2
+      p[a + 1] -= wa * lambda * ny / 2
+      p[a + 2] -= wa * lambda * nz / 2
+      p[c] -= wc * lambda * nx / 2
+      p[c + 1] -= wc * lambda * ny / 2
+      p[c + 2] -= wc * lambda * nz / 2
     }
   }
 
@@ -1228,7 +1280,7 @@ function pointSegmentDistanceSquared(x: number, y: number, z: number, ax: number
 
 /**
  * Each moving particle's nearest particle that the skeleton places, and the longest it can be from it: the shortest
- * path to it through bones (their rest length) and links (their rest length plus slack). Bones and links can never
+ * path to it through bones (their rest length) and links (their rest length plus how far they may lengthen). Bones and links can never
  * let a particle farther than that, so the attachment only removes stretch the solver has not yet worked out.
  */
 function longRangeAttachments(rig: SecondaryRig): { anchor: Int32Array, length: Float64Array } {
@@ -1242,7 +1294,7 @@ function longRangeAttachments(rig: SecondaryRig): { anchor: Int32Array, length: 
   for (let s = 0; s < segments.count; s++)
     edge(segments.from[s], segments.to[s], segments.restLength[s])
   for (let l = 0; l < links.count; l++)
-    edge(links.a[l], links.b[l], links.rest[l] + links.slack[l])
+    edge(links.a[l], links.b[l], links.rest[l] + links.lengthen[l])
 
   const anchor = new Int32Array(n).fill(-1)
   const length = new Float64Array(n).fill(Infinity)

@@ -7,7 +7,8 @@ type Vec3 = readonly [number, number, number]
 export interface RigSketch {
   particles: { at: Vec3, mass: number, damping?: number }[]
   segments: { from: number, to: number, parent: number, limitDegrees?: number, compliance?: number, endOnly?: boolean }[]
-  links?: { a: number, b: number, slack?: number, compliance?: number }[]
+  links?: { a: number, b: number, slack?: number, shorten?: number, compliance?: number }[]
+  bends?: { a: number, b: number, c: number, segment: number, low: number, high: number }[]
   /**
    * Each sample may touch every collider it names, at no allowance. Samples of different joint groups (default 0) keep
    * apart; every sample may touch every other.
@@ -20,6 +21,7 @@ export function buildRig(sketch: RigSketch): { rig: SecondaryRig, rest: Float64A
   const rest = new Float64Array(sketch.particles.flatMap(particle => [...particle.at]))
   const distance = (a: number, b: number): number => Math.hypot(rest[b * 3] - rest[a * 3], rest[b * 3 + 1] - rest[a * 3 + 1], rest[b * 3 + 2] - rest[a * 3 + 2])
   const links = sketch.links ?? []
+  const bends = sketch.bends ?? []
   const samples = sketch.samples ?? []
   const colliders = sketch.colliders ?? []
   const candidates = samples.flatMap(sample => sample.colliders)
@@ -48,8 +50,18 @@ export function buildRig(sketch: RigSketch): { rig: SecondaryRig, rest: Float64A
       a: new Int32Array(links.map(link => link.a)),
       b: new Int32Array(links.map(link => link.b)),
       rest: new Float64Array(links.map(link => distance(link.a, link.b))),
-      slack: new Float64Array(links.map(link => link.slack ?? 0)),
+      shorten: new Float64Array(links.map(link => link.shorten ?? link.slack ?? 0)),
+      lengthen: new Float64Array(links.map(link => link.slack ?? 0)),
       compliance: new Float64Array(links.map(link => link.compliance ?? 0)),
+    },
+    bends: {
+      count: bends.length,
+      a: Int32Array.from(bends, bend => bend.a),
+      b: Int32Array.from(bends, bend => bend.b),
+      c: Int32Array.from(bends, bend => bend.c),
+      segment: Int32Array.from(bends, bend => bend.segment),
+      low: Float64Array.from(bends, bend => bend.low),
+      high: Float64Array.from(bends, bend => bend.high),
     },
     samples: {
       count: samples.length,
