@@ -9,6 +9,7 @@ import process from 'node:process'
 import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { WALK_HAND_FIT } from '@proj-airi/motion-driver-humanoid/locomotion'
 import { multiply } from '@proj-airi/qa-tools/t2-3d/metrics/math'
 import { analyticTrace, angleX, angleY } from '@proj-airi/qa-tools/t2-3d/metrics/test-trace'
 import { describe, expect, it } from 'vitest'
@@ -21,6 +22,12 @@ import { HAND_SIDES, readWalkHands, WALK_HAND_SERIES } from './read'
 const manifestPath = fileURLToPath(WALK_HANDS_CLIPS_FILE)
 const mocapDir = process.env.AIRI_QA_MOCAP_DIR
 const DEG = 180 / Math.PI
+
+describe('the gait\'s walking hand', () => {
+  it('holds the values of the committed fit', () => {
+    expect(WALK_HAND_FIT).toEqual({ palmBack: readWalkHandsFit().fit.palmBack.value })
+  })
+})
 
 describe('the committed walk hands fit', () => {
   it('is the fit of the listed takes, one take for each walk clip of its manifest', async () => {

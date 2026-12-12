@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 
 import { STROLL_URGENCY, WALK_URGENCY } from '../types'
-import { brakingDistance, createLocomotion, NEUTRAL_GAIT_STYLE, SIDESTEP_MAX_LEGS, urgencySpeedShare, WALK_ARM_FIT, WALK_PITCH_FIT, WALK_TRAVEL_FIT, walkStyleFrom } from './index'
+import { brakingDistance, createLocomotion, NEUTRAL_GAIT_STYLE, SIDESTEP_MAX_LEGS, urgencySpeedShare, WALK_ARM_FIT, WALK_HAND_FIT, WALK_PITCH_FIT, WALK_TRAVEL_FIT, walkStyleFrom } from './index'
 
 // L = 10 fixture from design notes B.2: the bind hip sits 10 units above each ankle.
 const legLength = 10
@@ -207,8 +207,9 @@ describe('sidestep', () => {
     // reach as far at the strike as the rig's limit lets the fit to capture (`WALK_LEG_FIT`), and the swinging foot to
     // turn toe-up from where the fit puts its most toe-down. Re-pinned when the walking arm took its form from the fit
     // to capture: the elbow's two sinusoids, the clavicle's rise (`armSwing.clavElev`) and the share of the chest's
-    // pitch with each step that the upper arm takes out (`armSwing.nodCounter`).
-    expect(hash.digest('hex')).toBe('971ac1b08d79bdd4dba7db35cb5f383d06d09998baf9780bd5e937ab8f6a4a87')
+    // pitch with each step that the upper arm takes out (`armSwing.nodCounter`). Re-pinned when the walking palm came to
+    // face backward of the thigh as fitted to capture (`WALK_HAND_FIT`).
+    expect(hash.digest('hex')).toBe('e23727488886942f236b0b324c0a03d3eaee9db9bf7b901ca7dbb9a78b863cdd')
   })
 
   it('finishes a withdrawn pair and settles with both feet planted', () => {
@@ -1552,7 +1553,8 @@ describe('walk style', () => {
   })
 
   it('rolls the arm inward as it swings forward, 7 to 20 degrees within a stride at the neutral style, sized by the swing', () => {
-    const roll = (frame: LocomotionFrame) => frame.armSwing.left.twist + frame.armSwing.left.pronation
+    // The roll about the walking palm, which faces backward of the thigh by the fit to capture.
+    const roll = (frame: LocomotionFrame) => frame.armSwing.left.twist + frame.armSwing.left.pronation - WALK_HAND_FIT.palmBack * rad
     const neutral = steady(styled({}))
     // Acted walks roll the forearm 7 to 19 degrees within a stride (arm-hand plan, section 1).
     expect(span(neutral.map(roll)) / rad).toBeGreaterThan(7)
