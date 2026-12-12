@@ -196,6 +196,7 @@ export class SecondarySolver {
     }
     this.position.set(this.basePosition)
     this.previous.set(this.basePosition)
+    this.base.set(this.basePosition)
     this.velocity.fill(0)
     this.sideKeys.fill(-1)
     this.rememberInputs()
@@ -646,25 +647,38 @@ export class SecondarySolver {
     const v = this.velocity
     const base = this.base
     const [gx, gy, gz] = this.gravity
-    for (let i = 0; i < base.length; i++)
-      base[i] = this.lastBase[i] + (this.basePosition[i] - this.lastBase[i]) * at
     this.interpolateColliders(at)
 
+    const inverseH = 1 / h
     for (let i = 0; i < rig.particleCount; i++) {
       const i3 = i * 3
+      // Where the skeleton carries the particle's rest position at this substep's time, and how fast it carries it.
+      const bx = this.lastBase[i3] + (this.basePosition[i3] - this.lastBase[i3]) * at
+      const by = this.lastBase[i3 + 1] + (this.basePosition[i3 + 1] - this.lastBase[i3 + 1]) * at
+      const bz = this.lastBase[i3 + 2] + (this.basePosition[i3 + 2] - this.lastBase[i3 + 2]) * at
+      const ux = (bx - base[i3]) * inverseH
+      const uy = (by - base[i3 + 1]) * inverseH
+      const uz = (bz - base[i3 + 2]) * inverseH
+      base[i3] = bx
+      base[i3 + 1] = by
+      base[i3 + 2] = bz
       q[i3] = p[i3]
       q[i3 + 1] = p[i3 + 1]
       q[i3 + 2] = p[i3 + 2]
       if (rig.inverseMass[i] === 0) {
-        p[i3] = base[i3]
-        p[i3 + 1] = base[i3 + 1]
-        p[i3 + 2] = base[i3 + 2]
+        p[i3] = bx
+        p[i3 + 1] = by
+        p[i3 + 2] = bz
         continue
       }
+      // Damping takes away velocity relative to the skeleton that carries the particle, not to the world. Bullet damps
+      // world velocity and then solves its joints on velocities, so a fully damped body still follows its parent
+      // rigidly; here the joint limits are soft and act on positions, and world damping left a fully damped bone
+      // behind the skeleton, dragged only by the limit's share of the excess each substep.
       const f = this.dampingFactor[i]
-      v[i3] = (v[i3] + gx * h) * f
-      v[i3 + 1] = (v[i3 + 1] + gy * h) * f
-      v[i3 + 2] = (v[i3 + 2] + gz * h) * f
+      v[i3] = ux + (v[i3] + gx * h - ux) * f
+      v[i3 + 1] = uy + (v[i3 + 1] + gy * h - uy) * f
+      v[i3 + 2] = uz + (v[i3 + 2] + gz * h - uz) * f
       p[i3] += v[i3] * h
       p[i3 + 1] += v[i3 + 1] * h
       p[i3 + 2] += v[i3 + 2] * h
@@ -679,7 +693,6 @@ export class SecondarySolver {
     // The drawn bones cannot stretch or twist, so lengths and the fork heads they carry get the last word.
     this.solveSegments('lengths')
 
-    const inverseH = 1 / h
     for (let i = 0; i < p.length; i++)
       v[i] = (p[i] - q[i]) * inverseH
     // Moving only the child leaves the head without the push back the child gave it, and that missing momentum runs
