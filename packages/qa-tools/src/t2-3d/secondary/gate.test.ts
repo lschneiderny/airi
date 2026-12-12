@@ -16,6 +16,7 @@ function measures(overrides: Partial<Motion3dSecondary> = {}, scenario = 'walk')
     simulatedBones: 3,
     piercing: { headHung: pierced(0, 0), bodyHung: pierced(100, 0.2) },
     layerCrossing: { pairs: 2, crossedFrames: 10, closest: { share: 0.4, bodies: ['a', 'b'] } },
+    limitExcess: { bones: 3, largest: { degrees: 4, bone: 'b' }, median: 1 },
     ...scenario === 'settle' ? { restJitter: { degPerFrame: 0.05, bone: 'b' } } : {},
     ...overrides,
   }

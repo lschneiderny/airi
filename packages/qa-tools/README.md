@@ -1301,6 +1301,17 @@ anchor, the nearest ancestor the skeleton places.
   their radii (a box's radius is its smallest half extent) and were not that
   close in the rest pose. It reports `pairs`, `crossedFrames`, and the
   `closest` pair in any frame as a share of its radii sum, or `"no pair"`.
+- `limitExcess`: how far simulated bones turn past their author's limit. A
+  bone's limit is the widest rotation limit on any axis of its hang joint, the
+  joint the rig reader hangs it by: the first joint in file order between the
+  bone's first body and a body on its skeleton parent, or any bone-following
+  body when the parent has no simulated body. A locked joint's limit is 0; a
+  bone with no hang joint or a free axis is left out. The turn is the angle by
+  which the bone's rotation relative to its parent has left its bind value,
+  twist included. It reports `bones`, the count of limited bones; `largest`,
+  the largest turn past the limit in any frame, in degrees, and its bone; and
+  `median`, the median over the bones of each bone's largest turn past its
+  limit. The gate reads none of it.
 - `restJitter`, only in a run with a `hold` cue (`settle`): the largest turn
   of any simulated bone between consecutive frames in the run's last quarter
   second, in degrees per frame, and the bone.

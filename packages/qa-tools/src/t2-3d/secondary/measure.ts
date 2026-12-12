@@ -26,12 +26,21 @@ export interface SecondaryBody {
   readonly rest: ArrayLike<number>
 }
 
+/** One joint of the author's physics rig. */
+export interface SecondaryJoint {
+  readonly a: number
+  readonly b: number
+  /** Rotation limits per axis, radians; an axis whose lower limit is above its upper is free. Absent: no limit is read. */
+  readonly rotationMin?: readonly [number, number, number]
+  readonly rotationMax?: readonly [number, number, number]
+}
+
 /** What the measure reads of a rig, once, before the run. */
 export interface SecondarySource {
   readonly bones: readonly { readonly name: string, readonly parent: number }[]
   readonly bodies: readonly SecondaryBody[]
-  /** The author's joints, by the indices of the two bodies they join. */
-  readonly joints: readonly { readonly a: number, readonly b: number }[]
+  /** The author's joints, by the indices of the two bodies they join, with their rotation limits in radians per axis. */
+  readonly joints: readonly SecondaryJoint[]
   /** The rig profile's head bone; chains hung from it or below it are head-hung. */
   readonly head: number | null
 }
@@ -61,6 +70,16 @@ export interface Motion3dLayerCrossing {
   closest: { share: number, bodies: [string, string] }
 }
 
+/** How far simulated bones turn past their author's limit, degrees. */
+export interface Motion3dLimitExcess {
+  /** Simulated bones whose hang joint limits rotation on every axis. */
+  bones: number
+  /** The largest turn past the limit of any of those bones in any frame, and the bone. */
+  largest: { degrees: number, bone: string | null }
+  /** The median over those bones of each bone's largest turn past its limit in the run. */
+  median: number
+}
+
 /** The run summary's `secondary` block: how hair and cloth behave, whoever simulated them. */
 export interface Motion3dSecondary {
   /** Scored frames measured, every frame of the 60 Hz run. */
@@ -70,12 +89,31 @@ export interface Motion3dSecondary {
   /** By where the chain hangs: from the head bone or below it, or anywhere else. */
   piercing: { headHung: Motion3dPiercingClass | 'no pair', bodyHung: Motion3dPiercingClass | 'no pair' }
   layerCrossing: Motion3dLayerCrossing | 'no pair'
+  /**
+   * How far simulated bones turn against their parent past the widest rotation limit of their hang joint, measured
+   * from the bind pose as the whole turn of the bone's rotation relative to its parent's.
+   */
+  limitExcess: Motion3dLimitExcess
   /** Only with `--secondary --verify-determinism`: the SHA-256 of every frame's simulated bone rotations, equal in both runs. */
   rotationSha256?: string
   /** Only with `--solver secondary`: the largest share by which a segment's particle distance differs from its rest length, after any scored frame. Bullet has no segments and reports none. */
   boneStretch?: number
   /** Only in a `settle` run: the largest turn per frame of any simulated bone in the run's last quarter second, degrees. */
   restJitter?: { degPerFrame: number, bone: string | null }
+}
+
+/** The widest turn a joint allows on any axis, radians, or null when an axis is free or no limit is read. */
+function widestLimit(joint: SecondaryJoint): number | null {
+  const { rotationMin: min, rotationMax: max } = joint
+  if (!min || !max)
+    return null
+  let widest = 0
+  for (let axis = 0; axis < 3; axis++) {
+    if (min[axis] > max[axis])
+      return null
+    widest = Math.max(widest, Math.abs(min[axis]), Math.abs(max[axis]))
+  }
+  return widest
 }
 
 /** Whether two bodies may touch: each one's group is in the other's mask, as Bullet tests it. */
@@ -166,6 +204,8 @@ export class SecondaryMotionMeasure {
   private frames = 0
   private previousRotations: Float64Array | null = null
   private jitter = { degPerFrame: 0, bone: -1 }
+  /** Simulated bones with a limited hang joint: the bone, its parent (-1 for none), its limit in radians, and its largest turn past it so far. */
+  private readonly limited: { bone: number, parent: number, limit: number, excess: number }[]
 
   /** `jitterFrom`: the first scored frame of the rest jitter window, or null when the run reports no rest jitter. */
   constructor(private readonly source: SecondarySource, private readonly jitterFrom: number | null) {
@@ -209,6 +249,39 @@ export class SecondaryMotionMeasure {
       }
     }
     this.classes = { headHung: new PiercingClass(head), bodyHung: new PiercingClass(body) }
+
+    // The hang joint, as the rig reader finds it: the first joint in file order between a bone's first body and a body
+    // on its skeleton parent, or any bone-following body when the parent has no simulated body. The reader swings a
+    // bone only when its parent is swung too or nothing above it is moved by physics; it holds the others drawn.
+    const isMoved = (bone: number): boolean => bone >= 0 && (firstOf.has(bone) || isMoved(bones[bone].parent))
+    const swung = new Map<number, boolean>()
+    const isSwung = (bone: number): boolean => {
+      let value = swung.get(bone)
+      if (value === undefined) {
+        const parent = bones[bone].parent
+        value = firstOf.has(bone) && ((parent >= 0 && isSwung(parent)) || !isMoved(parent))
+        swung.set(bone, value)
+      }
+      return value
+    }
+    this.limited = []
+    const hung = new Set<number>()
+    for (const joint of joints) {
+      const hangs = (child: number, other: number) => {
+        if (!firstOf.has(bodies[child]?.bone) || firstOf.get(bodies[child].bone) !== child || !isSwung(bodies[child].bone) || !bodies[other] || !validBone(bodies[other]))
+          return false
+        const parent = bones[bodies[child].bone].parent
+        return bodies[other].bone === parent || (!firstOf.has(parent) && bodies[other].mode === FOLLOW_BONE)
+      }
+      const child = hangs(joint.b, joint.a) ? joint.b : hangs(joint.a, joint.b) ? joint.a : -1
+      if (child < 0 || bodies[joint.a].bone === bodies[joint.b].bone || hung.has(bodies[child].bone))
+        continue
+      const bone = bodies[child].bone
+      hung.add(bone)
+      const limit = widestLimit(joint)
+      if (limit !== null && limit < Math.PI)
+        this.limited.push({ bone, parent: bones[bone].parent, limit, excess: 0 })
+    }
 
     // Joint groups by union-find over the simulated bodies.
     const root = bodies.map((_, i) => i)
@@ -256,6 +329,7 @@ export class SecondaryMotionMeasure {
     for (const cls of [this.classes.headHung, this.classes.bodyHung])
       this.samplePiercing(cls)
     this.sampleCrossing()
+    this.sampleLimitExcess(pose)
     if (this.jitterFrom !== null && frame >= this.jitterFrom - 1)
       this.sampleJitter(frame, pose)
   }
@@ -296,6 +370,26 @@ export class SecondaryMotionMeasure {
       this.crossedFrames++
   }
 
+  /**
+   * The turn of each limited bone against its parent since the bind pose: the angle of `Rp^T Rb`, where `Rp` and `Rb`
+   * are the rotations of the two skinning matrices, which equals the angle by which the bone's rotation relative to its
+   * parent left its bind value.
+   */
+  private sampleLimitExcess(pose: SecondaryPose): void {
+    const { skin } = pose
+    for (const entry of this.limited) {
+      const b = entry.bone * 16
+      const p = entry.parent * 16
+      let trace = 0
+      for (let column = 0; column < 3; column++) {
+        for (let row = 0; row < 3; row++)
+          trace += (entry.parent < 0 ? (row === column ? 1 : 0) : skin[p + row * 4 + column]) * skin[b + row * 4 + column]
+      }
+      const turn = Math.acos(Math.max(-1, Math.min(1, (trace - 1) / 2)))
+      entry.excess = Math.max(entry.excess, turn - entry.limit)
+    }
+  }
+
   /** Keeps each simulated bone's rotation and, inside the window, the largest turn since the frame before. */
   private sampleJitter(frame: number, pose: SecondaryPose): void {
     const bones = this.simulatedBones
@@ -332,6 +426,15 @@ export class SecondaryMotionMeasure {
           deepestPair: cls.deepestPair && { body: bodies[cls.deepestPair.body].name, collider: bodies[cls.deepestPair.collider].name },
         }
     const { crossing, closest } = this
+    const degrees = (radians: number) => radians * 180 / Math.PI
+    let largest = { degrees: 0, bone: null as string | null }
+    for (const entry of this.limited) {
+      if (degrees(entry.excess) > largest.degrees)
+        largest = { degrees: degrees(entry.excess), bone: bones[entry.bone].name }
+    }
+    const sorted = this.limited.map(entry => degrees(entry.excess)).sort((a, b) => a - b)
+    const middle = sorted.length >> 1
+    const median = sorted.length === 0 ? 0 : sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2
     return {
       frames: this.frames,
       simulatedBones: this.simulatedBones.length,
@@ -339,6 +442,7 @@ export class SecondaryMotionMeasure {
       layerCrossing: crossing.count === 0 || closest.pair < 0
         ? 'no pair'
         : { pairs: crossing.count, crossedFrames: this.crossedFrames, closest: { share: closest.share, bodies: [bodies[crossing.a[closest.pair]].name, bodies[crossing.b[closest.pair]].name] } },
+      limitExcess: { bones: this.limited.length, largest, median },
       ...this.jitterFrom === null ? {} : { restJitter: { degPerFrame: this.jitter.degPerFrame, bone: this.jitter.bone < 0 ? null : bones[this.jitter.bone].name } },
     }
   }
