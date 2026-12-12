@@ -1288,8 +1288,8 @@ anchor, the nearest ancestor the skeleton places.
 - `piercing`: a pair is a simulated bone's first body and a bone-following body
   with a volume and a non-zero mask that it may touch by groups and masks. The
   depth is how far the simulated body's centre is inside the collider's
-  surface. For a collider on the chain's anchor only the depth beyond the rest
-  pose's depth counts; for every other collider all of it counts. A frame is
+  surface, and only the depth beyond the pair's depth in the rest pose counts,
+  so a body the author drew inside a collider stays unpierced there. A frame is
   pierced when any pair is deeper than 0.05 units. Two classes by anchor:
   `headHung` (the rig profile's head bone or below it) and `bodyHung`. Each
   reports `pairs`, `piercedFrames`, the `deepest` depth and its pair by body

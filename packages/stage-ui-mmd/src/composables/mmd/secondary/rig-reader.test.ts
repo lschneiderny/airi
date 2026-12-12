@@ -141,7 +141,7 @@ describe('readMMDSecondaryRig', () => {
     expect(heads.map(particle => 1 / tables.inverseMass[particle])).toEqual([0.5, 0.5])
   })
 
-  it('lets a body that starts inside its anchor\'s collider stay as deep as it rests, and no deeper inside another', () => {
+  it('lets a body that starts inside a collider it may touch stay as deep as it rests, its anchor\'s or another', () => {
     const { rig } = withRoot()
     const torso = rig.body(0, [0, 9, 0], { physicsMode: 0, shapeSize: [1, 0, 0], collisionGroup: 0, collisionMask: 0xFFFF })
     const arm = rig.bone(0, [3, 9, 0])
@@ -157,7 +157,7 @@ describe('readMMDSecondaryRig', () => {
     const entries = Array.from({ length: samples.candidateCount[end] }, (_, k) => samples.candidateStart[end] + k)
     const allowance = new Map(entries.map(entry => [samples.candidates[entry], samples.allowance[entry]]))
     expect(allowance.get(0)).toBeCloseTo(0.7, 9)
-    expect(allowance.get(1)).toBe(0)
+    expect(allowance.get(1)).toBeCloseTo(1.2, 9)
   })
 
   it('points an end body centred on its bone\'s head at the bone\'s tail, or along the body\'s Y axis without one, and lets that end push nothing', () => {
