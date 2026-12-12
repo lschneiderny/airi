@@ -5,20 +5,17 @@ import { parseArgs } from 'node:util'
 import { errorMessageFrom } from '@moeru/std'
 
 import { loadQaEnv } from '../src/env/load'
-import { setupBlender } from '../src/env/render-tools'
 import { setupCubism } from '../src/env/setup'
 import { linkQaStore, qaStoreVariable } from '../src/evidence/store'
 
 const usage = `Usage: pnpm qa:setup cubism [--force]
        pnpm qa:setup store
-       pnpm qa:setup blender
 
   cubism   download Cubism Core for the desktop app; --force downloads again
   store    link .temp/qa to <${qaStoreVariable}>/<machine>/<checkout>, or repair the link
-  blender  install MMD Tools for the Blender on PATH, for lab:motion3d review render
 `
 const repoRoot = resolve(import.meta.dirname, '../../..')
-const commands = ['cubism', 'store', 'blender'] as const
+const commands = ['cubism', 'store'] as const
 let command: typeof commands[number]
 let force = false
 try {
@@ -55,14 +52,6 @@ if (command === 'store') {
     stderr.write(`qa-tools setup: ${errorMessageFrom(error) ?? 'could not link the QA store'}\n`)
     exit(1)
   }
-}
-else if (command === 'blender') {
-  setupBlender().then((message) => {
-    stdout.write(`${message}\n`)
-  }).catch((error) => {
-    stderr.write(`qa-tools setup: ${errorMessageFrom(error) ?? 'could not set up Blender'}\n`)
-    exit(1)
-  })
 }
 else {
   setupCubism(repoRoot, force).then((messages) => {

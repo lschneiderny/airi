@@ -42,7 +42,6 @@ function healthyProbes(overrides: Partial<DoctorProbes> = {}): DoctorProbes {
     largestEntry: () => ({ path: '/tmp/.pnpm-store', entries: 106_419 }),
     qaOutput: () => ({ kind: 'link', target: '/store/win32/repo' }),
     probeWritable: () => null,
-    renderTools: async () => ({ blender: { version: '5.3.0', mmdTools: true }, ffmpeg: { h264: 'libopenh264' } }),
     ...overrides,
   }
 }
@@ -58,8 +57,8 @@ describe('runDoctor', () => {
   it('reports every check in order and all ok for a healthy checkout', async () => {
     const rows = await runDoctor(healthyProbes())
 
-    expect(rows.map(row => row.id)).toEqual(['node-version', 'pnpm', 'temp-space', 'install', 'built-packages', 'cubism-core', 'playwright', 'rigs', 'review-render', 'qa-store', 'pointer-platform', 'stray-electron'])
-    expect(rows.map(row => row.status)).toEqual(Array.from({ length: 12 }).fill('ok'))
+    expect(rows.map(row => row.id)).toEqual(['node-version', 'pnpm', 'temp-space', 'install', 'built-packages', 'cubism-core', 'playwright', 'rigs', 'qa-store', 'pointer-platform', 'stray-electron'])
+    expect(rows.map(row => row.status)).toEqual(Array.from({ length: 11 }).fill('ok'))
   })
 
   it('temp-space warns above 80 % and fails above 95 % of inodes or space, on the temporary and the cache filesystem', async () => {
@@ -199,20 +198,6 @@ describe('runDoctor', () => {
     expect(notPmx.status).toBe('fail')
   })
 
-  it('review-render warns with the setup command when MMD Tools does not load, and names each missing tool', async () => {
-    const row = async (blender: { version: string, mmdTools: boolean } | null, ffmpeg: { h264: string | null } | null) =>
-      rowOf('review-render', healthyProbes({ renderTools: async () => ({ blender, ffmpeg }) }))
-
-    expect(await row({ version: '5.3.0', mmdTools: false }, { h264: 'libx264' })).toMatchObject({
-      status: 'warn',
-      detail: 'lab:motion3d review render cannot run: MMD Tools does not load in Blender 5.3.0',
-      fix: 'Run pnpm qa:setup blender.',
-    })
-    expect((await row(null, { h264: null })).detail).toBe('lab:motion3d review render cannot run: blender is not on PATH; ffmpeg has no H.264 encoder (libopenh264, libx264, h264_videotoolbox)')
-    expect((await row({ version: '5.3.0', mmdTools: true }, null))).toMatchObject({ status: 'warn', fix: 'Install an ffmpeg build with one of libopenh264, libx264, h264_videotoolbox.' })
-    expect(await row({ version: '5.3.0', mmdTools: true }, { h264: 'h264_videotoolbox' })).toMatchObject({ status: 'ok', detail: expect.stringContaining('h264_videotoolbox') })
-  })
-
   it('qa-store warns while QA output is local, fails on a store that does not answer, and warns on a stale link', async () => {
     const unset = await rowOf('qa-store', healthyProbes({ env: {}, qaOutput: () => ({ kind: 'directory', entries: 3 }) }))
     expect(unset).toMatchObject({ status: 'warn', detail: expect.stringContaining('stays in this checkout'), fix: expect.stringContaining('AIRI_QA_STORE') })
@@ -260,7 +245,7 @@ describe('runDoctor', () => {
     } }))
 
     expect(rows.find(row => row.id === 'built-packages')).toMatchObject({ status: 'fail', detail: 'probe threw: EACCES packages' })
-    expect(rows).toHaveLength(12)
+    expect(rows).toHaveLength(11)
   })
 
   it.each(['freebsd', 'linux'])('pointer-platform warns about separate pointer limitations on %s', async (platform) => {
