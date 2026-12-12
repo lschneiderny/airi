@@ -1,4 +1,4 @@
-# Human-reference bands for mmd-motion-quality, versions 3 to 9
+# Human-reference bands for mmd-motion-quality, versions 3 to 10
 
 Frozen bands SHA-256: `c7c03b8f7e8679e601a722f374635425b32781024314b2377bad45aff092b589`.
 Derived on 2026-11-11T22:04:52.759Z from the rule commit `0f52ddd5367c321f19752220cd1bb8aaf1bcdd0a` (recorded as `tool.gitSha`) plus the builder wiring that the freeze commit adds. The freeze commit's validity test rebuilds the classes from the reference clips and requires them to equal this file. Since 2026-12-01 that test compares numbers to a relative 1e-9: rebuilding version 6 on an arm64 Mac from the same clips gave identical statuses, sides, verdicts and strings, but 361 of 3,174 numbers differed in their last digits (at most a relative 4.6e-12) from the file fitted on another machine.
@@ -16,6 +16,24 @@ Only derived statistics are stored in bands-v3.json. No raw motion, model, textu
 The source selection and split were fixed before measurement. Manifest SHA-256: `023f898ad02a2351befe2a38cd8a7c2013fa0d9fc412e623a9cbb49f65a00a91`. All 86 entries were attempted. The unchanged upright-admission rule refuses fitting clip cmu:138_32 (30 of 454 frames, 6.6079 percent, exceed the non-upright allowance of 1 percent). Its identifier, hash, subject and refusal remain in bands context.admission; no manifest entry was removed or moved. All held-out sources admit.
 
 100style:InTheDark_FW (10,245 frames) and 100style:Old_FW (14,949 frames) both ingest after the large-block codec correction. Window-source counts after admission are idle 11 fitting / 3 held-out, talk 16 / 5, and walk 13 / 4. No class uses an 8 s fallback.
+
+## Version 10: a limb's activity without its turn about its own length, 2026-12-12
+
+Frozen bands SHA-256: `06e24674e3d37e73a1ac9ddc902c2161c4e1a00cc8ce87f57f5d7c1dd288059b` (`bands-v10.json`). Version 10 refits the bands with `pnpm lab:motion3d reference` from the same reference directory: the manifest SHA-256 above and every clip hash the bands record match. `tool.gitSha` names the base commit; the formula change itself is in the freeze commit.
+
+The formula change: a bone's activity, which its floor is fitted on and which a window's floor test reads, leaves out a limb bone's turn about its own length (`a6` in `metrics/prepare.ts`, the bones in `LENGTH_CHILD`): the clavicles, upper arms, forearms, thighs and shins. The length is the axis from the bone to its child at that frame. The trunk, neck and head keep their whole turn, because their twist about the body's long axis is motion a viewer sees. The correlations, the dimensionality columns and the move speeds still read the whole turn.
+
+Why: a capture skeleton turns its limbs about their length and a rig hardly does, and that turn barely moves a thin limb. On the capture walks the clavicle's median turn rate about its length is 0.114 rad/s of a whole 0.181; on the generated walk at the base commit it is 0.004 of 0.072 on Chisa. The walk's clavicle floor asked a rig for 0.0567 rad/s, and three of the four clavicles of the walk before the arm swing's rise (PR 264) read still against it while they moved (issue 250).
+
+| Floor, rad/s (sides pooled) | Idle v9 | Idle v10 | Walk v9 | Walk v10 |
+| --- | --- | --- | --- | --- |
+| Clavicle | 0.0099 | 0.0041 | 0.0567 | 0.0412 |
+| Upper arm | 0.0058 | 0.0047 | 0.1238 | 0.1027 |
+| Forearm | 0.0070 | 0.0058 | 0.2274 | 0.1831 |
+| Thigh | 0.0045 | 0.0040 | 0.5336 | 0.4898 |
+| Shin | 0.0030 | 0.0024 | 1.0225 | 0.9889 |
+
+The talk floors moved for the upper arm (0.9216 to 0.4967) and the thigh (0.2261 to 0.1473); the CMU skeleton has no clavicle, and its forearm and shin barely turn about their length. The shared gaze, emotion and react floors moved for the upper arm, forearm, thigh and shin. Of the bands, only the walk `dim.upper` lower bound (2.726 to 2.786) and the talk `dim.core` lower bound (4.114 to 4.103) moved, through the floor of a still column; two held-out clips' values moved. No status, side, held-out verdict, move speed or gated metric changed.
 
 ## Version 9: an upper side on the walk's arm swing lag, 2026-12-04
 

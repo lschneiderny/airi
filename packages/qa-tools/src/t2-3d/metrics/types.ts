@@ -36,6 +36,8 @@ export interface PreparedTrace {
   readonly worldVelocity: BoneSeries<Vec3>
   readonly o6: BoneSeries<Vec3>
   readonly o15: BoneSeries<Vec3>
+  /** `o6` without a limb bone's turn about its own length: the series a bone's activity and its floor read. */
+  readonly a6: BoneSeries<Vec3>
   readonly rootPosition: readonly Vec3[]
   readonly rootVelocity: readonly Vec3[]
   readonly yaw: readonly number[]

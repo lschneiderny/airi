@@ -1,4 +1,5 @@
-import { analyticTrace, angleX } from '@proj-airi/qa-tools/t2-3d/metrics/test-trace'
+import { rms } from '@proj-airi/qa-tools/t2-3d/metrics/math'
+import { analyticTrace, angleX, angleY } from '@proj-airi/qa-tools/t2-3d/metrics/test-trace'
 import { describe, expect, it } from 'vitest'
 
 import { prepareTrace } from './prepare'
@@ -16,6 +17,22 @@ describe('analysis windows and segmentation', () => {
     expect(p.times[0]).toBe(2)
     expect(p.bodySpeed.length).toBe(13 * 60)
     expect(p.o6.neck?.[300][0]).toBeCloseTo(0.3, 5)
+  })
+
+  it('reads a limb\'s activity without its turn about its own length, and keeps the trunk\'s whole turn', () => {
+    // Each analytic bone points along +y to its child, so a turn about y is a turn about the bone's own length.
+    const turn = (t: number) => 0.3 * Math.sin(2 * Math.PI * 0.5 * t)
+    const bones = ['hips', 'spine', 'chest', 'leftShoulder', 'leftUpperArm', 'leftLowerArm', 'rightShoulder', 'rightUpperArm', 'rightLowerArm'] as const
+    const p = prepareTrace(analyticTrace({ seconds: 20, bones, world: (b, t) =>
+      b === 'leftUpperArm' || b === 'leftLowerArm' || b === 'chest' ? angleY(turn(t)) : b === 'rightUpperArm' || b === 'rightLowerArm' ? angleX(turn(t)) : [0, 0, 0, 1] }))
+    const whole = (b: typeof bones[number]) => rms(p.o6[b]?.slice(60, -60) ?? [])
+    const activity = (b: typeof bones[number]) => rms(p.a6[b]?.slice(60, -60) ?? [])
+    expect(whole('leftUpperArm')).toBeGreaterThan(0.5)
+    expect(activity('leftUpperArm')).toBeLessThan(1e-6)
+    // A swing across the bone's length is kept whole.
+    expect(whole('rightUpperArm')).toBeGreaterThan(0.5)
+    expect(activity('rightUpperArm')).toBeCloseTo(whole('rightUpperArm'), 9)
+    expect(activity('chest')).toBe(whole('chest'))
   })
 
   it('uses maximal idle runs without bridging speaking or locomotion', () => {

@@ -3,10 +3,10 @@ import type { BoneSeries, PreparedTrace, Quat, Region, Vec3 } from '@proj-airi/q
 import type { DecodedMotionTrace } from '@proj-airi/qa-tools/t2-3d/read-trace'
 
 import { MOTION_TRACE_CHANNELS } from '@proj-airi/motion-driver-humanoid/motion-trace'
-import { conjugate, dot, heading, HZ, mean, multiply, normalize, rotationVector, scale, slerp, sub, yawQuat } from '@proj-airi/qa-tools/t2-3d/metrics/math'
+import { conjugate, dot, heading, HZ, mean, multiply, normalize, rotate, rotationVector, scale, slerp, sub, yawQuat } from '@proj-airi/qa-tools/t2-3d/metrics/math'
 import { MotionTraceRefusal } from '@proj-airi/qa-tools/t2-3d/read-trace'
 
-import { CORE, REGIONS } from './bones'
+import { CORE, LENGTH_CHILD, REGIONS } from './bones'
 import { butterworth, filterVectors } from './filter'
 import { GAIT_STEPS } from './gait'
 import { placeWindows, runs, splitSpans } from './segments'
@@ -15,6 +15,28 @@ import { placeWindows, runs, splitSpans } from './segments'
 export function regionSpeed(series: BoneSeries<Vec3>, bones: readonly MotionTraceBone[], length: number): number[] {
   const present = bones.flatMap(b => series[b] ? [series[b]] : [])
   return Array.from({ length }, (_, i) => Math.sqrt(mean(present.map(v => dot(v[i], v[i])))))
+}
+
+/**
+ * Gate version 10: `o6` without each limb bone's turn about its own length (`LENGTH_CHILD`), the axis from the bone to
+ * its child at that frame, in the same heading frame. Other bones, and a limb bone that is not its child's parent in the rig, keep `o6`.
+ */
+function lengthTurnRemoved(o6: BoneSeries<Vec3>, orientations: BoneSeries<Quat>, rig: DecodedMotionTrace['trace']['rig'], yaw: readonly number[]): BoneSeries<Vec3> {
+  const a6: Partial<Record<MotionTraceBone, readonly Vec3[]>> = { ...o6 }
+  for (const [bone, child] of Object.entries(LENGTH_CHILD) as [keyof typeof LENGTH_CHILD, MotionTraceBone][]) {
+    const series = o6[bone]
+    const poses = orientations[bone]
+    const childIndex = rig.bones.indexOf(child)
+    const offset = rig.restOffsets[childIndex]
+    if (!series || !poses || !offset || rig.parents[childIndex] !== rig.bones.indexOf(bone) || Math.hypot(...offset) === 0)
+      continue
+    a6[bone] = series.map((v, i) => {
+      const axis = heading(rotate(poses[i], offset), yaw[i])
+      const along = dot(v, axis) / dot(axis, axis)
+      return sub(v, scale(axis, along))
+    })
+  }
+  return a6
 }
 
 /** P1-P9: sample scored poses at 60 Hz, reconstruct N before differencing, then filter. */
@@ -76,6 +98,7 @@ export function prepareTrace(input: DecodedMotionTrace): PreparedTrace {
     o6[bone] = filterVectors(relative, 6)
     o15[bone] = filterVectors(relative, 15)
   }
+  const a6 = lengthTurnRemoved(o6, orientations, trace.rig, yaw)
   const rootVelocity = rootPosition.slice(1).map((p, i) => scale(heading(sub(p, rootPosition[i]), yaw[i]), HZ / trace.rig.legLength))
   const length = rootVelocity.length
   const bodySpeed = regionSpeed(o6, CORE, length)
@@ -121,5 +144,5 @@ export function prepareTrace(input: DecodedMotionTrace): PreparedTrace {
   const windowSeconds = scenario === 'talk' ? 5 : 10
   const windows = placeWindows(splitSpans(eligibleSpans, dozeSpans), windowSeconds).filter(s =>
     scenario !== 'talk' || reference || mean(channels[3].slice(s.start, s.end).map(v => v === 1 ? 1 : 0)) >= 0.8)
-  return { input, times, orientations, worldVelocity, o6, o15, rootPosition, rootVelocity, yaw, yawRate, channels, bodySpeed, regionSpeed: speeds, eligibleSpans, dozeSpans, windows, windowSeconds }
+  return { input, times, orientations, worldVelocity, o6, o15, a6, rootPosition, rootVelocity, yaw, yawRate, channels, bodySpeed, regionSpeed: speeds, eligibleSpans, dozeSpans, windows, windowSeconds }
 }
