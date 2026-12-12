@@ -12,8 +12,7 @@ import { errorMessageFrom } from '@moeru/std'
 import * as v from 'valibot'
 
 import { faultOf, fixReviewLines } from '../review/fix-reviews'
-import { FolderReviewStore, writeFixReview } from '../review/folder-store'
-import { REVIEW_DIRECTORY } from '../review/pair'
+import { FolderReviewStore, REVIEW_DIRECTORY, writeFixReview } from '../review/folder-store'
 import { ReviewRefusal } from '../review/store'
 
 export const REVIEW_FIX_USAGE = 'lab:motion3d review fix <run before the fix> <run after the fix> --issue <number> [--fault <the owner\'s words>] [--store <motion-review directory>]'
