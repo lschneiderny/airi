@@ -19,7 +19,7 @@ import { caseReport, formatCaseReport, judged, notExercised } from './case-repor
 import { fixed, ReportUsageError, requireSummary } from './report'
 import { readWalkHeadBands, WALK_HEAD_JUDGED, WALK_HEAD_KEYS, WALK_HEAD_MEASURES, WALK_HEAD_MIN_STRIDES, walkHead } from './walk-head'
 
-const WALK_FORM_VERSION = 9
+const WALK_FORM_VERSION = 10
 
 const C = {
   minStrides: 10,
@@ -161,7 +161,10 @@ export interface WalkFormDetail {
  * (`walk-travel/fit.ts`). It also reads the head's fore-aft travel of `head-at-step-rate` against the base of the
  * trunk, not the hips. Version 9 adds `arm-swing`: how far the arms swing against the chest and carry the wrist,
  * against the middle half of walking people (`walk-arms/fit.ts`). It also judges `wrist-lags` against their forearms'
- * lag, where the bar was 33 ms on each side.
+ * lag, where the bar was 33 ms on each side. Version 10 reads `knee-at-strike` where the lab reads a strike, as a
+ * capture walk is read, against walking people's knees, where the bar was 20 degrees at the gait's own recorded strike.
+ * It adds `swing-foot`: when the swinging foot comes level again and how high its toe clears the floor
+ * (`walk-legs/fit.ts`).
  */
 export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
   const { p, input } = run
