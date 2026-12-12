@@ -49,8 +49,9 @@ level is synthesized from facts of recorded voices as the app's lip-sync reads
 them (`TALK_VOICE` in `src/t2-3d/scenarios.ts`): voiced runs and silences of
 measured lengths, and in each run peaks at measured gaps and levels with
 measured dips between them. A turn's length is drawn from the lengths of saved
-model replies (`TALK_TURN_SECONDS`), and 3 to 6 s of listening lie between
-turns. It labels no peak, so `gesture-timing` does not judge it. It sets no
+model replies (`TALK_TURN_SECONDS`), and 3 to 6 s of silence lie between
+turns. It sends no activity cue, so between turns she is in idle mode, not
+listening. It labels no peak, so `gesture-timing` does not judge it. It sets no
 energy or mood, so `--energy` and `--mood` hold for the whole run, and it
 shows no chat panel. The lab-tools README says how the facts are fitted and
 what the voice is held against.
