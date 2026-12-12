@@ -18,7 +18,7 @@ import { readGitStateFromRepo } from '../../evidence/run'
 import { clearanceResultsSchema, clearanceRow, FAIL_ABOVE_SCENARIO, formatComparison, formatResults, modelsFromList, modelsFromPaths, rigsAbove } from '../clearance/results'
 import { isHeadlessMMDSolver } from '../runner/loader'
 import { clipClaimsAnArm, motion3dScenarios } from '../scenarios'
-import { CLEARANCE_RISE, clearanceGate } from '../secondary/gate'
+import { clearanceGate, formatGate } from '../secondary/gate'
 
 const usage = 'Usage: qa:motion3d clearance (--models <dir> | --list <file>) --out <new directory> [--scenarios idle-drive,speak,walk] [--seconds 40] [--seed 1] [--parallel 1-3] [--compare <clearance.json>] [--fail-above <share>] [--solver bullet|secondary]'
 /** Each run is a heavy check (one core, about 1 GB); the repository allows at most three at once. */
@@ -185,7 +185,7 @@ export async function clearanceMotion3d(args: readonly string[], context: Motion
       console.info(formatComparison(before, ordered))
     const risen = before && options.solver === 'secondary' ? clearanceGate(results, before).filter(line => !line.pass) : []
     if (risen.length)
-      console.error(`qa:motion3d clearance: pierced share rose by more than ${CLEARANCE_RISE} against --compare on ${risen.map(line => `${line.rig} ${line.run}`).join(', ')}`)
+      console.error(`qa:motion3d clearance: ${risen.length} gate lines failed against --compare:\n${formatGate(risen)}`)
     const failed = ordered.filter(row => !row.clearance)
     const above = options.failAbove === null ? [] : rigsAbove(ordered, options.failAbove)
     if (above.length)
