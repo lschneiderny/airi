@@ -241,6 +241,26 @@ const fileGuards: readonly { files: RegExp, test: string }[] = [
   { files: /^docs\/ai\/context\/[^/]+\.md$/, test: 'scripts/dev-tools/policy-docs.test.ts' },
   { files: /^(?:packages\/[^/]+\/src|apps\/stage-tamagotchi\/src\/renderer)\/.+\.(?:ts|vue)$/, test: 'scripts/dev-tools/storage-writes.test.ts' },
 ]
+
+/**
+ * A test data file under a package's `fixtures/` folder. Tests read such files from disk, so `vitest related` cannot
+ * link them to a test; `planVerify` adds the package sources that name the file instead (`fixtureReaders`).
+ */
+const packageFixture = /^(?:packages|apps)\/[^/]+\/(?:.+\/)?fixtures\/(?:.+\/)?([^/]+\.(?:json5?|jsonc|ya?ml))$/
+
+/**
+ * The package sources that name a changed fixture's file, which `vitest related` then follows to the tests that import
+ * them. A source names a fixture when its text holds the file name, as in `new URL('../fixtures/fit-v1.json', ...)`.
+ * A name built at run time, such as `bands-v${version}.json`, is not seen.
+ */
+export function fixtureReaders(fixture: string, sources: readonly { path: string, text: string }[]): string[] {
+  const name = packageFixture.exec(fixture)?.[1]
+  if (!name)
+    return []
+  const pattern = new RegExp(`(?<![\\w.-])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!\\w)`)
+  return sources.filter(source => source.path !== fixture && pattern.test(source.text)).map(source => source.path)
+}
+
 /** Prose that no compiler reads, so a change to it alone needs no typecheck. */
 const docFile = /\.(?:md|mdx|txt)$/i
 const binaryFile = /\.(?:png|jpe?g|gif|webp|avif|ico|icns|bmp|svgz|mp[34]|wav|ogg|flac|webm|mov|zip|7z|gz|tgz|woff2?|ttf|otf|moc3|vrm|pmx|pmd|vmd|glb|gltf|bin|exe|dll|node|wasm|pdf|psd)$/i
@@ -339,7 +359,13 @@ function inPackage(path: string, packagePaths: string[]): boolean {
  * `...[ref]` filter reaches the root workspace through them, and from there every package, so a change confined to one
  * of them uses the same directory scope as a root config change.
  */
-export function planVerify(changed: ChangedFile[], packagePaths: string[], rootDependencyPaths: string[] = []): VerifyPlan {
+export function planVerify(
+  changed: ChangedFile[],
+  packagePaths: string[],
+  rootDependencyPaths: string[] = [],
+  /** The sources of a package, by its directory, that `fixtureReaders` searches. */
+  packageSources: (packagePath: string) => readonly { path: string, text: string }[] = () => [],
+): VerifyPlan {
   const present = changed.filter(file => !file.deleted).map(file => file.path)
   const typed = changed.filter(file => !docFile.test(file.path))
   const globalFile = typed.find(file => typecheckGlobalFile.test(file.path))
@@ -354,7 +380,11 @@ export function planVerify(changed: ChangedFile[], packagePaths: string[], rootD
       : { kind: 'affected' }
   }
   const guardTests = fileGuards.filter(guard => present.some(path => guard.files.test(path))).map(guard => guard.test)
-  const testFiles = [...new Set([...present.filter(path => codeFile.test(path) || (testDataFile.test(path) && !toolingFile.test(path))), ...guardTests])]
+  const readers = present.filter(path => packageFixture.test(path)).flatMap((path) => {
+    const packagePath = packageOf(path, packagePaths)
+    return packagePath ? fixtureReaders(path, packageSources(packagePath)) : []
+  })
+  const testFiles = [...new Set([...present.filter(path => codeFile.test(path) || (testDataFile.test(path) && !toolingFile.test(path))), ...readers, ...guardTests])]
   return {
     typecheck,
     typecheckPackagePaths: [...new Set(typed.map(file => packageOf(file.path, packagePaths)).filter(path => path !== undefined))],
