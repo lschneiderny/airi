@@ -120,6 +120,14 @@ function withDependents(root: string, packagePaths: string[]): string[] {
   return listing.packages.items.map(item => item.path.replaceAll('\\', '/'))
 }
 
+/** A package's code files on disk, tracked or not, for `fixtureReaders` to search. */
+function packageSources(root: string, packagePath: string): { path: string, text: string }[] {
+  return git(root, ['ls-files', '--cached', '--others', '--exclude-standard', '--', packagePath])
+    .split('\n')
+    .filter(path => /\.(?:[cm]?[jt]sx?|vue)$/.test(path) && existsSync(join(root, path)))
+    .map(path => ({ path, text: readFileSync(join(root, path), 'utf8') }))
+}
+
 function testRunScript(root: string, packagePath: string): string | undefined {
   return (JSON.parse(readFileSync(join(root, packagePath, 'package.json'), 'utf8')) as { scripts?: Record<string, string> }).scripts?.['test:run']
 }
@@ -384,7 +392,7 @@ async function verifyRun(args: VerifyArgs, root: string, cacheDir: string, histo
       for (const file of changed)
         out.say(`  ${file.deleted ? 'D' : 'M'} ${file.path}`)
     }
-    const plan = planVerify(changed, workspaces.paths, workspaces.rootDependencyPaths)
+    const plan = planVerify(changed, workspaces.paths, workspaces.rootDependencyPaths, packagePath => packageSources(root, packagePath))
     const affected = step === 'test' ? withDependents(root, plan.testPackagePaths) : []
     const commands = commandsFor(step, root, plan, affected, workspaces.paths, { base: scope.base, tree, identityOnly: isUpstreamSyncBranch(branch) })
     if (typeof commands === 'string') {

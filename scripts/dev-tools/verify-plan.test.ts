@@ -95,6 +95,17 @@ describe('planVerify', () => {
     expect(plan.testPackagePaths).toEqual(['packages/stage-ui'])
   })
 
+  it('runs the sources that name a changed fixture, which a test reads from disk', () => {
+    const sources = [
+      { path: 'packages/stage-ui/src/fit.ts', text: `export const FIT_FILE = new URL('../fixtures/fit-v2.json', import.meta.url)` },
+      { path: 'packages/stage-ui/src/old-fit.ts', text: `readFileSync('fixtures/old-fit-v2.json')` },
+      { path: 'packages/stage-ui/src/other.ts', text: `export const OTHER = 'fit-v20.json'` },
+    ]
+    const plan = planVerify([file('packages/stage-ui/fixtures/fit-v2.json')], packages, [], () => sources)
+    expect(plan.testFiles).toEqual(['packages/stage-ui/fixtures/fit-v2.json', 'packages/stage-ui/src/fit.ts'])
+    expect(plan.testPackagePaths).toEqual(['packages/stage-ui'])
+  })
+
   it('does not lint binary assets', () => {
     expect(planVerify([file('apps/stage-tamagotchi/resources/icon.png')], packages).lintFiles).toEqual([])
   })
