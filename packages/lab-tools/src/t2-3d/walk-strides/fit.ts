@@ -43,9 +43,9 @@ export type WalkStrideSwing = Exclude<WalkStridePart, 'time' | 'length'>
 export const WALK_STRIDE_SWINGS = WALK_STRIDE_PARTS.filter((part): part is WalkStrideSwing => CYCLES[part] > 0)
 
 /**
- * The parts the gait varies from stride to stride (`WALK_STRIDE_FIT` in motion-driver-humanoid). The stride's time and
- * length and the thigh's swing vary with the legs' plan, the clavicle's rise rides the arm's swing, and the head is
- * steadied.
+ * The parts the gait varies from stride to stride (`WALK_STRIDE_FIT` in motion-driver-humanoid), which `walk-form`
+ * judges against the capture walks. The stride's time and length and the thigh's swing vary with the legs' plan, the
+ * clavicle's rise rides the arm's swing, and the head is steadied, so those are printed and not judged.
  */
 export const WALK_STRIDE_VARIED = ['upperArm', 'elbow', 'clavicle', 'chest', 'travel'] as const satisfies readonly WalkStrideSwing[]
 
