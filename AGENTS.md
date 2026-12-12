@@ -77,6 +77,7 @@ Each rule an agent was corrected for, and what catches it. When a correction rep
 | No private data in commits | `pnpm private-data` in the pre-commit and commit-msg hooks and `pnpm verify`. Names other than the login are prose only. |
 | Every translation key used in code exists in `en` | `x18n check` in `pnpm verify`; ESLint `airi/no-dynamic-i18n-key` keeps keys readable to it |
 | "Delete all data" reaches every piece of persisted renderer state | `scripts/dev-tools/storage-writes.test.ts`, which `pnpm verify` runs for renderer changes |
+| The shipped app holds no recorded 3D take: no lab-tools or qa-tools dependency, no `.vmd`, `.vpd`, or `.bvh` file, no long numeric table in a body-motion package | `scripts/dev-tools/recorded-motion.test.ts`, which `pnpm verify` runs for package code, manifest, and motion-file changes |
 | Pull request bodies carry evidence | `pnpm evidence status` |
 | `pnpm verify --gate` runs only on upstream syncs | `pnpm verify` refuses it elsewhere |
 | Tests wait for the async signal they assert on | Prose only, in [enforce-rules-for-vitest](.agents/skills/enforce-rules-for-vitest/SKILL.md). Six browser test fixes repeat it; no check exists yet. |
