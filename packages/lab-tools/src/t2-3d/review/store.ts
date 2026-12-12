@@ -28,6 +28,10 @@ export type SceneFile = typeof SCENE_FILES[number]
 export const FIX_REVIEW_FILES = ['before.pose.json', 'before.pose.bin', 'after.pose.json', 'after.pose.bin'] as const
 export type FixReviewFile = typeof FIX_REVIEW_FILES[number]
 
+/** A word example's files beside its manifest: the pose recordings of the broken run and of the unbroken run. */
+export const EXAMPLE_FILES = ['broken.pose.json', 'broken.pose.bin', 'unbroken.pose.json', 'unbroken.pose.bin'] as const
+export type ExampleFile = typeof EXAMPLE_FILES[number]
+
 const recordingSchema = v.strictObject({
   /** Null when the run was not made in a git checkout. */
   commit: v.nullable(v.string()),
@@ -88,6 +92,36 @@ export const FixReviewSchema = v.strictObject({
   }),
 })
 export type FixReview = v.InferOutput<typeof FixReviewSchema>
+
+/**
+ * A word example: a run with one generator broken on purpose so that the fault a mark word names is plain, beside the
+ * unbroken run of the same scenario, seed and model. It teaches the word. It is not review material: the store lists
+ * it apart from scenes and fix reviews, and takes no entry for it.
+ */
+export const ExampleSchema = v.strictObject({
+  schema: v.literal('airi.motion-review-example/v1'),
+  id: v.pipe(v.string(), v.nonEmpty()),
+  createdAt: v.pipe(v.string(), v.isoTimestamp()),
+  /** The mark word the example shows. */
+  word: v.picklist(MARK_WORDS),
+  scenario: v.string(),
+  rig: v.strictObject({ assetSha256: v.string() }),
+  broken: recordingSchema,
+  unbroken: recordingSchema,
+  /** How the broken run was made, so it can be made again on a later commit. */
+  recipe: v.strictObject({
+    /** The name `qa:motion3d run --fault` takes. */
+    fault: v.pipe(v.string(), v.nonEmpty()),
+    /** What the fault breaks, in plain words, as the runner describes it. */
+    broken: v.string(),
+    /**
+     * The `qa:motion3d run` arguments of the broken run, without `--model` and `--out`. The unbroken run takes the same
+     * arguments without `--fault`.
+     */
+    arguments: v.array(v.string()),
+  }),
+})
+export type Example = v.InferOutput<typeof ExampleSchema>
 
 /**
  * The review session a mark was made in, named by the time it started. A scene's latest session, the one that started
@@ -215,10 +249,12 @@ export interface ReviewStore {
   scenes: () => Promise<StoredScene[]>
   /** Every fix review, oldest first. */
   fixReviews: () => Promise<StoredFixReview[]>
-  /** One file of a scene or of a fix review, or undefined when the item does not exist or has no such file. */
-  file: (id: string, name: SceneFile | FixReviewFile) => Promise<Uint8Array | undefined>
+  /** Every word example, oldest first. Examples are never listed as scenes or fix reviews. */
+  examples: () => Promise<Example[]>
+  /** One file of a scene, a fix review or a word example, or undefined when the item does not exist or has no such file. */
+  file: (id: string, name: SceneFile | FixReviewFile | ExampleFile) => Promise<Uint8Array | undefined>
   /**
-   * Appends to the scene or the fix review `id`, and refuses an id that is neither.
+   * Appends to the scene or the fix review `id`, and refuses an id that is neither: a word example takes no entry.
    *
    * For a scene it refuses an entry that is not a mark, a rating or a retraction, a rating on another commit than the
    * scene's recording, and a retraction of a mark the scene does not list.
@@ -287,6 +323,24 @@ export function fixReviewSubject(before: SceneSource, after: SceneSource): Pick<
   if (after.header.scoredFrom !== before.header.scoredFrom)
     throw new ReviewRefusal(`the runs have two warm-ups: ${before.run} is scored from ${before.header.scoredFrom} s, ${after.run} from ${after.header.scoredFrom} s`)
   return { scenario: scenario.id, rig: { assetSha256 } }
+}
+
+/**
+ * The manifest of a word example for a broken run and the unbroken run beside it. Refuses what `fixReviewSubject`
+ * refuses: the two runs must differ in the fault alone.
+ */
+export function exampleOf(input: { id: string, createdAt: string, word: Example['word'], broken: SceneSource, unbroken: SceneSource, recipe: Example['recipe'] }): Example {
+  const side = ({ header, run }: SceneSource) => ({ commit: header.source.gitSha, dirty: header.source.dirty, seed: header.source.scenario.seed, run })
+  return v.parse(ExampleSchema, {
+    schema: 'airi.motion-review-example/v1',
+    id: input.id,
+    createdAt: input.createdAt,
+    word: input.word,
+    ...fixReviewSubject(input.broken, input.unbroken),
+    broken: side(input.broken),
+    unbroken: side(input.unbroken),
+    recipe: input.recipe,
+  })
 }
 
 /** The manifest of a fix review for the runs before and after one fix. Refuses what `fixReviewSubject` refuses. */
@@ -417,9 +471,10 @@ export function standingRating(scenes: readonly StoredScene[], scene: Scene): { 
   return standing
 }
 
-type MemoryItem = { files: Partial<Record<SceneFile | FixReviewFile, Uint8Array>> } & (
+type MemoryItem = { files: Partial<Record<SceneFile | FixReviewFile | ExampleFile, Uint8Array>> } & (
   | { scene: Scene, entries: ReviewEntry[] }
   | { fixReview: FixReview, entries: FixReviewEntry[] }
+  | { example: Example }
 )
 
 /**
@@ -432,11 +487,14 @@ export class MemoryReviewStore implements ReviewStore {
   constructor(
     scenes: readonly { scene: Scene, files?: Partial<Record<SceneFile, Uint8Array>> }[] = [],
     fixReviews: readonly { fixReview: FixReview, files?: Partial<Record<FixReviewFile, Uint8Array>> }[] = [],
+    examples: readonly { example: Example, files?: Partial<Record<ExampleFile, Uint8Array>> }[] = [],
   ) {
     for (const { scene, files } of scenes)
       this.items.set(scene.id, structuredClone({ scene, files: files ?? {}, entries: [] }))
     for (const { fixReview, files } of fixReviews)
       this.items.set(fixReview.id, structuredClone({ fixReview, files: files ?? {}, entries: [] }))
+    for (const { example, files } of examples)
+      this.items.set(example.id, structuredClone({ example, files: files ?? {} }))
   }
 
   async scenes(): Promise<StoredScene[]> {
@@ -453,14 +511,20 @@ export class MemoryReviewStore implements ReviewStore {
       .map(stored => structuredClone(stored))
   }
 
-  async file(id: string, name: SceneFile | FixReviewFile): Promise<Uint8Array | undefined> {
+  async examples(): Promise<Example[]> {
+    return [...this.items.values()]
+      .flatMap(item => 'example' in item ? [structuredClone(item.example)] : [])
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+  }
+
+  async file(id: string, name: SceneFile | FixReviewFile | ExampleFile): Promise<Uint8Array | undefined> {
     return this.items.get(id)?.files[name]?.slice()
   }
 
   async append(id: string, entry: ReviewEntry | FixReviewEntry): Promise<void> {
     const item = this.items.get(id)
-    if (!item)
-      throw new ReviewRefusal(`no scene or fix review ${id}`)
+    if (!item || 'example' in item)
+      throw new ReviewRefusal(item ? `${id} is a word example, which takes no marks, ratings or answers` : `no scene or fix review ${id}`)
     if ('scene' in item)
       item.entries.push(parseReviewEntry(storedScene(item.scene, item.entries), entry))
     else

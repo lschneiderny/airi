@@ -821,7 +821,7 @@ A scene is what the owner watches in a [scene review](../../docs/ai/context/glos
 
 It refuses (exit 2) a run directory without a pose recording, a recording that names no model hash, a reference recorded on another rig or of another scenario, a `--store` of another name, and a scene that the directory already holds or that another write has started. The reference may differ in seed and in commit. Any other failure exits 1.
 
-The review store is one interface, `ReviewStore` in `src/t2-3d/review/store.ts`, with two adapters: `FolderReviewStore` in `src/t2-3d/review/folder-store.ts` for the folders, and `MemoryReviewStore` for tests. It lists the scenes and the [fix reviews](#fix-reviews) of a `motion-review` directory, or of a QA store root, where it reads every machine's and checkout's `motion-review` directory. It serves an item's recording files by name, and it appends what the owner says to the item's `review.jsonl`: a mark, a rating or a retraction for a scene. Appending is its only write. A directory with neither a `scene.json` nor a `fix-review.json`, such as a version 1 pair, is not listed. Two checkouts that made an item from the same recordings hold it under one id; the store lists it once, with the entries of both directories.
+The review store is one interface, `ReviewStore` in `src/t2-3d/review/store.ts`, with two adapters: `FolderReviewStore` in `src/t2-3d/review/folder-store.ts` for the folders, and `MemoryReviewStore` for tests. It lists the scenes, the [fix reviews](#fix-reviews) and the [word examples](#word-examples) of a `motion-review` directory, or of a QA store root, where it reads every machine's and checkout's `motion-review` directory. It serves an item's recording files by name, and it appends what the owner says to the item's `review.jsonl`: a mark, a rating or a retraction for a scene. Appending is its only write. A directory with none of `scene.json`, `fix-review.json` and `example.json`, such as a version 1 pair, is not listed. Two checkouts that made an item from the same recordings hold it under one id; the store lists it once, with the entries of both directories.
 
 A [mark](../../docs/ai/context/glossary.md#mark) is a motion time, a body part, an optional word and an optional note, with its session and its order in the session. A session is named by the time it started, so a scene's latest session is the one whose name is the latest time. The session and the order identify a mark. A later mark with the same two revises it, which is how a word or a note is added. A retraction with the same two takes the mark back, and a mark appended after that puts it back. The store refuses a retraction of a mark it does not list. `scenes()` reads a scene's entries oldest first by their `at` and lists each mark as last revised. The marks taken back are in `takenBack`, each as it was last listed, so a page can put one back and gives none of their orders to a new mark.
 
@@ -860,6 +860,29 @@ The store keeps these as entries of the fix review's `review.jsonl`:
 `answers` prints every fix review of the store, by default of `AIRI_QA_STORE` or else `.temp/qa/motion-review`: its issue, its two commits, the answer with each side read back into the recording before or after the fix, and what to do with the issue. Only "yes" on the recording after the fix closes an issue. An answer that the fault is gone on the recording before the fix means the fix did not remove it. A mark that is worse on the recording after the fix prints the key its issue carries; a mark that is worse on the recording before the fix is something the fix made better. The command changes no issue. The [motion-qa skill](../../.agents/skills/motion-qa/SKILL.md) says what an agent does with an answer.
 
 `faultOf` and `fixReviewLines` in `src/t2-3d/review/fix-reviews.ts` are the pure functions behind the two commands.
+
+#### Word examples
+
+```bash
+pnpm lab:motion3d review examples --model <pmx> [--words <word>,...] [--store <motion-review directory>] [--runs <new directory>]
+```
+
+A word example teaches one of the eight [mark](../../docs/ai/context/glossary.md#mark) words: a run with one generator broken on purpose so that the word's fault is plain, beside the unbroken run of the same scenario, seed and model. `examples` records them with `qa:motion3d run` at this checkout: for each scenario the words need, the unbroken run once, then each word's run with its [`--fault`](../qa-tools/README.md#run), 30 s at seed 1 with the scenario's own warm-up. It keeps the runs in `--runs`, by default a new directory under `.temp/qa/word-examples`, and copies the two pose recordings of each word into `<store>/<example id>/` with `example.json` (`airi.motion-review-example/v1`: the word, the scenario, the model's hash, both runs, and the recipe: the fault's name, what it breaks, and the `qa:motion3d run` arguments of the broken run). The unbroken run takes the same arguments without `--fault`, so the recipe makes the example again on a later commit. `--words` builds only the words it names. `--store` works as it does for `scene`.
+
+`WORD_EXAMPLES` in `src/t2-3d/review/word-examples.ts` says which fault and scenario each word uses. Each fault exaggerates one thing and changes no other bone:
+
+| Word | Scenario | Fault | What is broken |
+| --- | --- | --- | --- |
+| stiff | talk | `head-held` | The head and neck hold their average pose while she talks. |
+| floaty | talk | `arms-lag` | The arms follow their generator 0.35 s late and smoothed. |
+| jerky | walk | `arms-stepped` | The arms take a new pose 7.5 times a second. |
+| sliding | walk | `feet-travel-x0.5` | Each foot moves half as far as the body travels, so it slips. |
+| too much | walk | `arms-swing-x3` | The arm swing is three times its size. |
+| too little | talk | `arms-x0.2` | The arms gesture at a fifth of their size. |
+| off-balance | stand (`idle`) | `trunk-lean-14` | The upper body leans 14 degrees to one side with nothing below making up for it. |
+| clipping | talk | `arms-in-12` | Both upper arms turn 12 degrees in, so the hands and forearms pass into the body. |
+
+The store lists examples with `examples()`, apart from scenes and fix reviews, and refuses every entry for one: an example is never rated, marked or answered, so it never reaches `findings` or `answers`. A later build adds new examples beside the old ones; the site shows the latest of each word. `examples` refuses (exit 2) a broken run that holds the same poses as the unbroken one, runs that differ in scenario, seed, rig or warm-up, and an existing `--runs` directory. An example the store already holds is kept, so a build run again adds only the words it lacks. It exits 1 when a run fails.
 
 #### Findings
 

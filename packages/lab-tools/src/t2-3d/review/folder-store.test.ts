@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { reviewSceneMotion3d } from '../cli/review-scene'
-import { FolderReviewStore, writeFixReview, writeScene } from './folder-store'
+import { FolderReviewStore, writeExample, writeFixReview, writeScene } from './folder-store'
 import { REVIEW_DIRECTORY } from './pair'
 import { poseHeader, TEST_POSE_DATA } from './test-recording'
 
@@ -143,5 +143,37 @@ describe('review store on a folder', () => {
       reopened.append(lone.fixReview.id, mark),
     ])
     expect(together.map(result => result.status)).toEqual(['fulfilled', 'rejected'])
+  })
+
+  it('lists a word example apart from the scenes and the fix reviews, and takes no entry for it', async () => {
+    root = await mkdtemp(join(tmpdir(), 'motion-review-'))
+    const reviewDirectory = join(root, 'store', 'linux', 'main', REVIEW_DIRECTORY)
+    const unbroken = await writeRun('walk')
+    const broken = await writeRun('walk-arms-swing-x3', {}, new Uint8Array(new Float32Array([0, 0, 0, 1, 1, 0, 0]).buffer))
+    const alike = await writeRun('walk-alike')
+    const otherSeed = await writeRun('walk-seed-2', { seed: 2 }, new Uint8Array(new Float32Array([0, 0, 0, 1, 1, 0, 0]).buffer))
+    const recipe = { fault: 'arms-swing-x3', broken: 'The arm generator\'s motion is three times as large.', arguments: ['--scenario=walk', '--seed=1', '--seconds=30', '--warmup=10', '--fault=arms-swing-x3'] }
+    const make = (runs: { broken: string, unbroken: string }) => writeExample(reviewDirectory, { word: 'too-much', runs, recipe }, '2026-01-04T00:00:00.000Z')
+
+    await expect(make({ broken: alike, unbroken })).rejects.toThrow(/broke nothing/)
+    await expect(make({ broken: otherSeed, unbroken })).rejects.toThrow(/two seeds/)
+    await writeScene(reviewDirectory, { recording: unbroken })
+    const { example, written } = await make({ broken, unbroken })
+    expect(written).toBe(true)
+    // Made again, as by a build run a second time, the example the store holds is kept.
+    expect(await make({ broken, unbroken })).toMatchObject({ example, written: false })
+    expect(example).toMatchObject({ word: 'too-much', scenario: 'walk', broken: { run: broken }, unbroken: { run: unbroken }, recipe })
+    expect(example.id).toMatch(/^example-too-much-walk-s1-[0-9a-f]{8}$/)
+
+    const store = new FolderReviewStore([join(root, 'store')])
+    expect(await store.examples()).toEqual([example])
+    // An example is no review material: never a scene to rate or mark, nor a fix review to answer.
+    expect((await store.scenes()).map(stored => stored.scene.id)).not.toContain(example.id)
+    expect(await store.scenes()).toHaveLength(1)
+    expect(await store.fixReviews()).toEqual([])
+    expect(await store.file(example.id, 'broken.pose.bin')).toEqual(await readFile(join(broken, 'pose.bin')))
+    expect(await store.file(example.id, 'unbroken.pose.json')).toEqual(await readFile(join(unbroken, 'pose.json')))
+    const mark: Mark = { kind: 'mark', at: '2026-01-05T00:00:00.000Z', session: '2026-01-04T23:50:00.000Z', order: 1, time: 3, part: 'left-arm', word: 'too-much', note: null }
+    await expect(store.append(example.id, mark)).rejects.toThrow(/word example, which takes no marks/)
   })
 })
