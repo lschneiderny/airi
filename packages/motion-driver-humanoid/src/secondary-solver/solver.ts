@@ -1384,6 +1384,13 @@ export class SecondarySolver {
           let cx = A[c3]
           let cy = A[c3 + 1]
           let cz = A[c3 + 2]
+          // The capsule's unit axis while the nearest point lies inside its length, where its surface is a cylinder, and
+          // the nearest point's place along the axis and how far a unit level move shifts it.
+          let ax = 0
+          let az = 0
+          let place = 0
+          let shift = 0
+          let cylinder = false
           if (colliders.kind[c] === COLLIDER_CAPSULE) {
             const sx = B[c3] - cx
             const sy = B[c3 + 1] - cy
@@ -1391,6 +1398,14 @@ export class SecondarySolver {
             const ss = sx * sx + sy * sy + sz * sz
             let u = ss > 0 ? ((x - cx) * sx + (y - cy) * sy + (z - cz) * sz) / ss : 0
             u = u < 0 ? 0 : u > 1 ? 1 : u
+            if (u > 0 && u < 1) {
+              const length = Math.sqrt(ss)
+              ax = sx / length
+              az = sz / length
+              place = u
+              shift = 1 / length
+              cylinder = true
+            }
             cx += sx * u
             cy += sy * u
             cz += sz * u
@@ -1399,12 +1414,42 @@ export class SecondarySolver {
           ny = y - cy
           nz = z - cz
           const d = Math.hypot(nx, ny, nz)
-          depth = colliders.radius[c] + radius - allowance - d
+          const reach = colliders.radius[c] + radius - allowance
+          depth = reach - d
           if (depth <= 0 || d < EPSILON)
             continue
-          nx /= d
-          ny /= d
-          nz /= d
+          const level = Math.hypot(nx, nz)
+          if (samples.hangsFrom[entry] === 1 && this.sampleBend[s] >= 0 && ny > 0 && level > EPSILON) {
+            // Out level, as far as the surface is along that line: t where |o + t h|² - ((o + t h) · axis)² = reach²,
+            // with o the offset from the axis, square to it, and h its level part made unit.
+            const hx = nx / level
+            const hz = nz / level
+            const along = hx * ax + hz * az
+            const k = Math.max(1 - along * along, 0)
+            const room = (reach - d) * (reach + d)
+            // The root of k t² + 2 level t = room, in a form that stays finite where k nears 0.
+            const t = room / (Math.sqrt(level * level + k * room) + level)
+            // A move that leaves the cylinder for a cap would overshoot the cap's smaller surface: such a sample keeps the
+            // nearest-surface push. One that starts on a cap and crosses into the cylinder falls short; the rest is
+            // left for later substeps.
+            const end = place + t * along * shift
+            if (!cylinder || (end >= 0 && end <= 1)) {
+              depth = t
+              nx = hx
+              ny = 0
+              nz = hz
+            }
+            else {
+              nx /= d
+              ny /= d
+              nz /= d
+            }
+          }
+          else {
+            nx /= d
+            ny /= d
+            nz /= d
+          }
         }
         const push = depth / share
         p[a] += nx * push * wa

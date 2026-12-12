@@ -133,6 +133,11 @@ secondary` installs it; the app keeps Bullet and has no switch.
   between simulated bodies reads. A body whose centre lies off its bone's line
   by more than its radius also gets a sample at its centre that the bone
   carries. A sample the author drew inside a collider may stay that deep in it.
+  A round collider on the bone a sheet hangs from pushes the sheet's samples out
+  level instead of up, so an arm that pins a skirt against the hips rarely lifts
+  it over them. A sample whose level move would pass a capsule's end, or that
+  sits right above the axis, keeps the push along the nearest surface, as hair
+  and other single chains do.
 - `createMMDSecondaryPhysics(mmd)` is the service; install it with
   `mmd.setPhysics(() => service)` after the arm collision setup. Each update reads the skeleton into the
   frame inputs, steps the solver and writes the simulated bones' rotations
