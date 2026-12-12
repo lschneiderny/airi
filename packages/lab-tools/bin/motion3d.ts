@@ -28,6 +28,7 @@ const reportTopics: Record<string, (args: string[], context: Motion3dCliContext)
   'walk-form': async (args, context) => (await import('../src/t2-3d/cli/walk-form')).walkFormMotion3d(args, context),
   'walk-style': async (args, context) => (await import('../src/t2-3d/cli/walk-style')).walkStyleMotion3d(args, context),
   'rest': async (args, context) => (await import('../src/t2-3d/cli/rest')).restMotion3d(args, context),
+  'talk-form': async (args, context) => (await import('../src/t2-3d/cli/talk-form')).talkFormMotion3d(args, context),
 }
 
 const repoRoot = resolve(import.meta.dirname, '..', '..', '..')
