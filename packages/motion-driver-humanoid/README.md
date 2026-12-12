@@ -318,10 +318,24 @@ fluctuations are long-range correlated, not white (Hausdorff et al. 1995 and 199
 Schutz 2005, Hum Mov Sci 24:97). The study's CVs are each subject's SD over its 15 m of steady walking, about 11
 strides; inside so short a window the slow terms barely move, so the process's own SD is the source CV divided by
 0.6163, the expected 11-stride SD of the stride-averaged process (2.92 % and 6.33 %), and an 11-stride window of her walk
-shows the source's 1.8 % and 3.9 %. The streams are `deriveSeed(seed, 0)` and `deriveSeed(seed, 1)`, and each arm's lag drift has its own (`2` left, `3`
-right); the seed's own stream still only breaks first-foot ties. A stride's time scales the step rate and its length the speed command, with the
-cadence law evaluated at the unvaried speed so the two stay independent; the goal is still reached exactly. Pass
-`{ strideTime: 0, strideLength: 0, armLag: 0 }` for a periodic walk (the structural tests do).
+shows the source's 1.8 % and 3.9 %. The streams are `deriveSeed(seed, 0)` and `deriveSeed(seed, 1)`; `2` and `3`, once
+each arm's lag drift, are unused, and the seed's own stream still only breaks first-foot ties. A stride's time scales the step rate and its length the speed command, with the
+cadence law evaluated at the unvaried speed so the two stay independent; the goal is still reached exactly.
+
+The walk's form differs from stride to stride too (`variability.form`, 1 by default). Each arm's upper arm swing, elbow
+bend and clavicle turn, the chest's pitch with each step and the pelvis's travel forward and back draw a size and a
+timing at every heel strike, each on a stream of its own from `deriveSeed(seed, 4)` on (`StrideForm`,
+`locomotion/stride-form.ts`). Their spreads, and how much of its difference a stride carries into the next, are
+`WALK_STRIDE_FIT`, fitted to the 14 everyday walks of 100STYLE over consecutive strides on the same curve at the same
+speed and held equal to `packages/lab-tools/fixtures/motion3d/walk-strides-v1.json` by a lab-tools test; change them
+only by fitting again (`pnpm lab:motion3d walk-strides fit`). A size is log-normal with a mean of 1, and each draw eases
+from one heel strike to the next, so no part steps. Strides that peak at different times average to a smaller mean
+stride, as capture strides do, so each swing takes the factor that keeps its mean stride at its fitted size
+(`StrideSwing.keep`): over six 15-minute walks the mean strides stay within 2 % of a walk that does not vary. The varied
+pelvis travel never lowers the pelvis past the room the reach floor leaves, so the feet, the heel strikes and the leash
+are those of the walk without variation. Before this, only the arm's timing drifted, by 0.007 to 0.010 of a stride from
+stride to stride against capture's 0.040, and every size repeated. Pass `{ strideTime: 0, strideLength: 0, form: 0 }`
+for a periodic walk (the structural tests do).
 
 Planted foot targets are frozen world anchors. Landing targets are re-planned until
 75% of the swing, so the stance stays symmetric about the hip while the speed
@@ -367,10 +381,8 @@ elbow goes on straightening through the back swing and at its straightest is as 
 against the chest by 0.835 of what the chest pitches forward with each step (`WALK_PITCH_FIT`), so it does not ride the
 chest's nod. Before the fit the sizes were 35, 34 and 6 degrees, set from other clips and by eye, the elbow trailed by
 40 ms and was held straight through the back half of the swing, the clavicle did not rise, and the arm rode the nod. A sidestep keeps its own sizes: flexion `2 deg + (16 deg forward - 12 deg back)`, the
-clavicle 3 degrees and the forward hand 3 degrees toward the midline (`abduct`). Each arm's lag drifts on its own stream, so the two arms are not
-mirror copies of one phase and they leave exact antiphase by Mirelman et al. 2015's arm phase coordination index, 1.68 %
-over a one-minute walk (PLoS One 10:e0136043, ages 30 to 40): `variability.armLag` 0.002784 strides per unit of drift,
-solved together with the 1.08 % the stride drift alone gives through unequal half strides. A start, a stop or a halt
+clavicle 3 degrees and the forward hand 3 degrees toward the midline (`abduct`). In the ordinary walk each arm takes
+its own stride form (`variability.form`), so the two arms are not mirror copies of one phase. A start, a stop or a halt
 reaches the arms through the trunk's links, so a halted walk leaves each arm on its swing and lets it settle instead of
 dropping it in a tick; the performer's followers (architecture 3a) are the pendulum that finishes the motion. The right
 arm swings 0.781 of the left (every swing term times 0.781), the mean left-dominant asymmetry of adults walking

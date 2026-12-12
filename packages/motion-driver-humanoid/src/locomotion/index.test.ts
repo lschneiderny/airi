@@ -53,7 +53,7 @@ function bindFeet(pose: Pose): Record<Foot, FootAnchor> {
 
 // The structural tests below pin a periodic walk (equal steps, mirrored sides), so they turn the stride variability off;
 // `{}` keeps the product's default.
-const periodic: { variability?: GaitVariability } = { variability: { strideTime: 0, strideLength: 0, armLag: 0 } }
+const periodic: { variability?: GaitVariability } = { variability: { strideTime: 0, strideLength: 0, form: 0 } }
 
 // Closed loop: each frame's foot targets come back as the next frame's planted anchors.
 function createRun(start: Pose, seed = 7, gaitTraits: GaitTraits = traits, options = periodic) {
@@ -796,11 +796,11 @@ describe('procedural gait', () => {
     expect(range('right') / range('left')).toBeCloseTo(1 - 0.219, 3)
   })
 
-  it('arm pendulums: each arm follows the shoulder girdle 25.9 ms late on its own drifting lag, so the arms leave antiphase by Mirelman\'s arm PCI', () => {
-    // bands-v5 walk `chain.shoulder-upperArm.lagMs` p50 25.9 ms; Mirelman et al. 2015, ages 30 to 40: arm PCI 1.68 % over
-    // one-minute walks (about 60 strides). A 20 minute walk at the product's default.
-    const run = createRun({ x: 0, yaw: Math.PI / 2 }, 7, traits, {})
-    run.advance(1200, () => ({ goalX: 100000, arriveFacing: Math.PI / 2 }))
+  it('arm pendulums: each arm follows the shoulder girdle 25.9 ms late', () => {
+    // bands-v5 walk `chain.shoulder-upperArm.lagMs` p50 25.9 ms. A walk whose strides keep one form, so each swing's own
+    // timing does not move the crossings.
+    const run = createRun({ x: 0, yaw: Math.PI / 2 }, 7, traits, { variability: { strideTime: 0.018, strideLength: 0.039, form: 0 } })
+    run.advance(120, () => ({ goalX: 100000, arriveFacing: Math.PI / 2 }))
     // Upward zero crossings of a forward swing, interpolated between ticks, while walking after 5 s.
     const crossings = (read: (frame: LocomotionFrame) => number) => run.frames.flatMap((frame, tick) => {
       const previous = run.frames[tick - 1]
@@ -809,26 +809,12 @@ describe('procedural gait', () => {
       const [a, b] = [read(previous), read(frame)]
       return a < 0 && b >= 0 ? [(tick - 1 + a / (a - b)) * dt] : []
     })
-    const arm = { left: crossings(frame => armSwingOf(frame, 'left') - 2 * rad), right: crossings(frame => armSwingOf(frame, 'right') - 2 * rad) }
+    const arm = crossings(frame => armSwingOf(frame, 'left') - 2 * rad)
     const clavicle = crossings(frame => frame.armSwing.left.clavProt)
-    const lags = arm.left.flatMap(time => clavicle.filter(clav => clav <= time).slice(-1).map(clav => time - clav))
-    const mean = (values: readonly number[]) => values.reduce((sum, value) => sum + value, 0) / values.length
-    // phi: where the right arm's crossing falls in the left arm's cycle, degrees; 180 is exact antiphase.
-    const phases = arm.left.slice(1).flatMap((time, index) => {
-      const from = arm.left[index] ?? time
-      return arm.right.filter(right => right >= from && right < time).slice(0, 1).map(right => 360 * (right - from) / (time - from))
-    })
-    const windows = Array.from({ length: Math.floor(phases.length / 60) }, (_, index) => phases.slice(60 * index, 60 * index + 60))
-    const pci = mean(windows.map((window) => {
-      const m = mean(window)
-      const sd = Math.sqrt(window.reduce((sum, value) => sum + (value - m) ** 2, 0) / (window.length - 1))
-      return 100 * sd / m + 100 * mean(window.map(value => Math.abs(value - 180))) / 180
-    }))
-    console.info(`locomotion arm pendulums: lag behind the girdle ${(1000 * mean(lags)).toFixed(2)} ms over ${lags.length} swings, arm PCI ${pci.toFixed(2)} % over ${windows.length} one-minute windows`)
-    expect(windows.length).toBeGreaterThan(12)
-    expect(Math.abs(mean(lags) - 0.0259)).toBeLessThan(0.002)
-    expect(pci).toBeGreaterThan(0.75 * 1.68)
-    expect(pci).toBeLessThan(1.25 * 1.68)
+    const lags = arm.flatMap(time => clavicle.filter(clav => clav <= time).slice(-1).map(clav => time - clav))
+    const mean = lags.reduce((sum, value) => sum + value, 0) / lags.length
+    expect(lags.length).toBeGreaterThan(60)
+    expect(Math.abs(mean - 0.0259)).toBeLessThan(0.002)
   })
 
   it('arm pendulums: a halt leaves each arm on the swing it had and lets the trunk\'s links carry it to rest', () => {
@@ -853,7 +839,7 @@ describe('procedural gait', () => {
     expect(Math.abs(swing(frames.at(-1)))).toBeLessThan(1e-3 * rad)
   })
 
-  it('variation streams: the strides and each arm\'s lag draw from their own seeded streams, and the first-foot draw is unchanged', () => {
+  it('variation streams: the strides and the form draw from their own seeded streams, and the first-foot draw is unchanged', () => {
     const walks = (variability: GaitVariability | undefined, seed = 7) => {
       const run = createRun({ x: 0, yaw: Math.PI / 2 }, seed, traits, variability ? { variability } : {})
       // Six walks onward, each departing from a centred stance with no turn, so the seed's own stream picks the first foot.
@@ -863,15 +849,69 @@ describe('procedural gait', () => {
       return { strikes: strikes.map(strike => strike.tick).join(), firstFeet: firstFeet.join(), arms: run.frames.map(frame => frame.armSwing.left.flexion.toFixed(9)).join() }
     }
     const product = walks(undefined)
-    const periodicWalk = walks({ strideTime: 0, strideLength: 0, armLag: 0 })
-    const stridesOnly = walks({ strideTime: 0.018, strideLength: 0.039, armLag: 0 })
+    const periodicWalk = walks({ strideTime: 0, strideLength: 0, form: 0 })
+    const stridesOnly = walks({ strideTime: 0.018, strideLength: 0.039, form: 0 })
     expect(product.firstFeet.split(',').length).toBeGreaterThanOrEqual(6)
     expect(product.firstFeet).toBe(periodicWalk.firstFeet)
     expect(product.strikes).not.toBe(periodicWalk.strikes)
     expect(walks(undefined, 8).strikes).not.toBe(product.strikes)
-    // The arms' lag streams move no stride.
+    // The form's streams move no stride.
     expect(stridesOnly.strikes).toBe(product.strikes)
     expect(stridesOnly.arms).not.toBe(product.arms)
+    expect(walks(undefined, 8).arms).not.toBe(product.arms)
+  })
+
+  it('stride form: a walk that varies its form keeps the root, the phase, the feet and the leash of the walk that does not', () => {
+    const walk = (form: number) => {
+      const run = createRun({ x: 0, yaw: 0 }, 7, traits, { variability: { strideTime: 0.018, strideLength: 0.039, form } })
+      // Walks out and back with turns, starts and stops, where the legs are nearest their reach.
+      run.advance(90, now => ({ goalX: Math.floor(now / 9) % 2 ? -40 : 55, arriveFacing: 0 }))
+      return run
+    }
+    const plain = walk(0)
+    const varied = walk(1)
+    const planned = (frame: LocomotionFrame) => ({ mode: frame.mode, root: frame.root, phase: frame.phase, speed: frame.speed, feet: frame.feet, events: frame.events })
+    expect(varied.frames.map(planned)).toEqual(plain.frames.map(planned))
+    expect(varied.locomotion.leashClamps).toBe(plain.locomotion.leashClamps)
+    // The pelvis's own travel never lowers it past the reach floor's limit of 0.05 L under the bob.
+    const drops = varied.frames.map((frame, tick) => frame.body.pelvisDrop - plain.frames[tick]!.body.pelvisDrop)
+    expect(Math.max(...drops)).toBeLessThan(0.05 * legLength)
+    expect(Math.max(...drops.map(Math.abs))).toBeGreaterThan(0)
+    // The arms, the chest and the pelvis do differ, and none of them steps while she walks. A sinusoid moves by 0.019
+    // of its range in its fastest tick at the walk's stride rate and by 0.038 at its step rate; a stride that differs
+    // from the last moves a channel by at most a half more.
+    const channels: Record<string, { read: (frame: LocomotionFrame) => number, cycles: 1 | 2 }> = {
+      flexion: { read: frame => frame.armSwing.left.flexion, cycles: 1 },
+      elbow: { read: frame => frame.armSwing.right.elbowFlex, cycles: 1 },
+      clavicle: { read: frame => frame.armSwing.left.clavProt, cycles: 1 },
+      chest: { read: frame => frame.body.midPitch, cycles: 2 },
+      travel: { read: frame => frame.body.pelvisForeAft, cycles: 2 },
+    }
+    const walking = (tick: number) => varied.frames[tick]!.mode === 'walking'
+    for (const [name, { read, cycles }] of Object.entries(channels)) {
+      const values = varied.frames.map(read)
+      const walked = values.filter((_, tick) => walking(tick))
+      const fastest = Math.max(...values.slice(1).map((value, tick) => walking(tick) && walking(tick + 1) ? Math.abs(value - values[tick]!) : 0))
+      expect(varied.frames.some((frame, tick) => read(frame) !== read(plain.frames[tick]!)), name).toBe(true)
+      expect(fastest / (Math.max(...walked) - Math.min(...walked)), name).toBeLessThan(1.5 * 0.019 * cycles)
+    }
+  })
+
+  it('stride form: where a planted foot out of reach holds the root back, the stride\'s own pelvis travel does not change how far', () => {
+    const yaw = Math.PI / 2
+    // A foot planted high and behind holds the root on the leash from the first steps.
+    const planted: Record<Foot, FootAnchor> = { left: { position: { x: 0, y: 1, z: -1 }, yaw }, right: { position: { x: -9.2, y: 10.2, z: 1 }, yaw } }
+    const roots = [0, 1].map((form) => {
+      const locomotion = createLocomotion({ traits, seed: 7, variability: { strideTime: 0.018, strideLength: 0.039, form } })
+      locomotion.rebase({ x: 0, yaw })
+      const frames = Array.from({ length: 160 }, (_, tick) => locomotion.step({ now: tick * dt, goalX: 55, urgency: WALK_URGENCY, arriveFacing: yaw, enabled: true, idleSupport: 1, plantedFeet: planted }, dt))
+      return { frames, x: frames.map(frame => frame.root.position.x), clamps: locomotion.leashClamps }
+    })
+    expect(roots[0]!.clamps).toBeGreaterThan(0)
+    expect(roots[1]!.x).toEqual(roots[0]!.x)
+    // Nor does it take a planted ankle past the leash's reach, where the walk without it keeps the ankle there.
+    const over = roots[1]!.frames.map((frame, tick) => maxReach([frame]) - Math.max(hardReach * legLength, maxReach([roots[0]!.frames[tick]!])))
+    expect(Math.max(...over)).toBeLessThanOrEqual(1e-9)
   })
 
   it('start and stop: the root waits 0.22 s while the weight moves, and the lean overshoots once after arrival', () => {
@@ -1119,7 +1159,7 @@ describe('procedural gait', () => {
       bindHips: { left: { x: 0.9, y: 11, z: -0.25 }, right: { x: -0.9, y: 11, z: -0.25 } },
       foot: { left: { ankleHeight: 1.3, ballForward: 1.8, heelBack: 0 }, right: { ankleHeight: 1.3, ballForward: 1.8, heelBack: 0 } },
     }
-    const locomotion = createLocomotion({ traits: rig, seed: 7, variability: { strideTime: 0, strideLength: 0, armLag: 0 } })
+    const locomotion = createLocomotion({ traits: rig, seed: 7, variability: { strideTime: 0, strideLength: 0, form: 0 } })
     locomotion.rebase({ x: 0, yaw: Math.PI / 2 })
     let planted: Record<Foot, FootAnchor> = {
       left: { position: { x: -1, y: 1, z: -1 }, yaw: Math.PI / 2 },

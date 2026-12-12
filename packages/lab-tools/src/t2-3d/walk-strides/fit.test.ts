@@ -6,14 +6,23 @@ import process from 'node:process'
 import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { WALK_STRIDE_FIT } from '@proj-airi/motion-driver-humanoid/locomotion'
 import { describe, expect, it } from 'vitest'
 
 import { fitWalkStridesFromCapture } from '../cli/walk-strides'
 import { readManifest } from '../reference/manifest'
-import { carryOf, fitWalkStrides, readWalkStridesFit, strideStatistics, WALK_PACE_KEYS, WALK_STRIDE_PARTS, WALK_STRIDE_SWINGS, WALK_STRIDE_TOGETHER_KEYS } from './fit'
+import { carryOf, fitWalkStrides, readWalkStridesFit, strideStatistics, WALK_PACE_KEYS, WALK_STRIDE_PARTS, WALK_STRIDE_SWINGS, WALK_STRIDE_TOGETHER_KEYS, WALK_STRIDE_VARIED } from './fit'
 
 const manifestPath = fileURLToPath(new URL('../../../fixtures/motion3d/realism-clips.json', import.meta.url))
 const mocapDir = process.env.AIRI_QA_MOCAP_DIR
+
+describe('the gait\'s stride form', () => {
+  it('holds the values of the committed fit for each part it varies', () => {
+    const { fit } = readWalkStridesFit()
+    const held = (kind: 'size' | 'timing', part: typeof WALK_STRIDE_VARIED[number]) => ({ change: fit[kind][part].change.value, carry: fit[kind][part].carry.value })
+    expect(WALK_STRIDE_FIT).toEqual(Object.fromEntries(WALK_STRIDE_VARIED.map(part => [part, { size: held('size', part), timing: held('timing', part) }])))
+  })
+})
 
 describe('the committed walk strides fit', () => {
   it('is the fit of the listed styles, one style for each walk clip of the realism manifest', async () => {
