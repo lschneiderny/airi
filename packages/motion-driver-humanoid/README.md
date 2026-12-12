@@ -391,8 +391,12 @@ https://www.nature.com/articles/s41598-018-31151-9); the fitted sizes are the tw
 1.123 of them and the right 0.877. In the ordinary walk the arm also rolls with the elbow's timing,
 inward at the front of its swing and outward behind it, 7 degrees either way at a full stride (`twist` 2.5, `pronation`
 4.5, sized by the style's arm swing): acted walks roll the forearm 7 to 19 degrees within a stride, and about half the
-authored MMD walks key the arm twist bone. The performer feeds the roll through its followers' inverse, as it does the
-other swung joints. The wrist and fingers come from the performer's followers.
+authored MMD walks key the arm twist bone. The roll turns about a palm that faces backward of the thigh: the walk turns
+the forearm in by `WALK_HAND_FIT.palmBack`, 21.446 degrees, fitted to 26 capture walks of six people and held equal to
+`packages/lab-tools/fixtures/motion3d/walk-hands-v1.json` by a lab-tools test; change it only by fitting again
+(`pnpm lab:motion3d walk-hands fit`). Before the fit the walk held the rest's palm to the thigh. The performer feeds the
+roll through its followers' inverse, as it does the other swung joints. The wrist and fingers come from the performer's
+followers.
 `frame.lookAhead` is the world yaw she is about to face: during a turn it sweeps from the facing the turn starts at to the
 final facing as a minimum-jerk move over every step but the last, so it never steps and leads the body by one step;
 otherwise it is the walk heading. `lookAhead - root.yaw` is the turn the gaze leads by, so a host can aim the gaze there

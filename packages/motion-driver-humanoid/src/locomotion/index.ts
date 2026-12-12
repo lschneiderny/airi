@@ -571,6 +571,17 @@ const headCounterLag = 0.08
  */
 export const WALK_ARM_FIT = { swing: 11.413, elbow: 13.062, clavicle: 1.824, elbowLag: 0.035, elbowSecondInStep: 0.245, elbowSecondLate: -0.072, clavicleRise: 1.846, clavicleRiseLag: -0.009, counter: 0.835 } as const
 /**
+ * The walking hand, fitted to capture walks by `pnpm lab:motion3d walk-hands fit`, which writes
+ * `packages/lab-tools/fixtures/motion3d/walk-hands-v1.json` (26 walks of six people: 14 styles of the 100STYLE actor and
+ * 12 LAFAN1 walks of five subjects). A lab-tools test holds this number equal to it. Change it only by fitting again.
+ *
+ * `palmBack` is how far a walking palm faces backward, degrees, read from the knuckles' places against the direction of
+ * travel: the takes' median, P5 to P95 7.297 to 46.336, and every one of the six walkers turns it back. The walk turns
+ * the forearm in by it (pronation), from the performer's palm to the thigh. Before the fit the walk held the rest's palm
+ * to the thigh, which reads 6 degrees forward of it on Chisa and Ellen, outside every capture walk.
+ */
+export const WALK_HAND_FIT = { palmBack: 21.446 } as const
+/**
  * The arm's roll (twist and pronation) follows the shoulder by this much, seconds: the elbow's 0.1 s before the elbow
  * came to trail further, so the forearm still turns inward while the arm is forward of the body and out behind it.
  */
@@ -2322,7 +2333,8 @@ class Locomotion {
         clavElev: -footSign[side] * fittedShare * radians * WALK_ARM_FIT.clavicleRise / 2 * (swung.cos * Math.cos(riseTurn) + swung.sin * Math.sin(riseTurn)),
         // The arm turns inward as it swings forward and back out behind.
         twist: -size * radians * armRollTwist * rolled,
-        pronation: -size * radians * armRollPronation * rolled,
+        // The palm faces backward as a walking person's does (`WALK_HAND_FIT`), and rolls with the swing about it.
+        pronation: WALK_HAND_FIT.palmBack * radians - size * radians * armRollPronation * rolled,
         wristFlex: -this.style.wristCarry,
       }
     }
