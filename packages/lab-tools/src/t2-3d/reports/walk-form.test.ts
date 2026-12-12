@@ -66,7 +66,27 @@ interface Walk {
   readonly pelvisPitchDeg?: number
   /** The hips run this many leg lengths ahead of their average progress and behind it with each step, in step with the trunk's pitch; by default 0. */
   readonly hipsTravel?: number
+  /**
+   * The upper arm's swing, the elbow's bend, the clavicle's turn, the trunk's pitch and the hips' travel each differ in
+   * size and timing from one stride to the next as walking people's do (`VARY`); by default every stride is the same.
+   */
+  readonly vary?: boolean
+  /** The walking speed, L/s; by default 1. */
+  readonly speed?: number
 }
+
+/**
+ * How far each part's size and timing wander, and how fast: a size is 1 plus `size` times a sinusoid of `sizeHz`, and a
+ * timing is `timing` strides times a sinusoid of `timingHz`. At 0.9 strides a second these read 0.14 to 0.20 of a
+ * size and 0.013 to 0.074 of a stride from one stride to the next, inside the capture walks' spread for each part.
+ */
+const VARY = {
+  arm: { size: 0.2, sizeHz: 0.37, timing: 0.06, timingHz: 0.29 },
+  elbow: { size: 0.2, sizeHz: 0.23, timing: 0.06, timingHz: 0.19 },
+  clavicle: { size: 0.2, sizeHz: 0.31, timing: 0.08, timingHz: 0.34 },
+  chest: { size: 0.2, sizeHz: 0.41, timing: 0.02, timingHz: 0.21 },
+  travel: { size: 0.2, sizeHz: 0.27, timing: 0.015, timingHz: 0.33 },
+} as const
 
 /**
  * Walking forward at 1 L/s with legs and arms swinging at 0.9 strides per second, then turns while she drifts on at
@@ -107,11 +127,15 @@ function walk(options: Walk = {}) {
     return turn < 0 ? 0 : (options.headLead ?? turns.map(() => 0.15))[turn]
   }
   const step = (t: number) => t < walkSeconds ? Math.sin(2 * phase(t)) : 0
+  const size = (part: keyof typeof VARY, t: number) => options.vary ? 1 + VARY[part].size * Math.sin(2 * Math.PI * VARY[part].sizeHz * t) : 1
+  const shift = (part: keyof typeof VARY, t: number) => options.vary ? 2 * Math.PI * VARY[part].timing * Math.sin(2 * Math.PI * VARY[part].timingHz * t) : 0
+  /** A part's swing with each step, in this stride's size and timing. */
+  const varied = (part: 'chest' | 'travel', t: number) => t < walkSeconds ? size(part, t) * Math.sin(2 * (phase(t) - shift(part, t))) : 0
   const headPitch = options.headPitchDeg ?? ((t: number) => 0.6 * step(t))
   const trunkYaw = (t: number) => t < walkSeconds ? (options.trunkYaw?.degrees ?? 0) * DEG * Math.sin(phase(t)) : 0
   const arms = options.arms ?? { swing: 6, elbow: 14, clavicle: 1.2 }
   /** 1 where the arm of `side` is furthest forward and -1 where it is furthest back. */
-  const armForward = (side: number, t: number) => (options.armWithLeg ? 1 : -1) * side * Math.sin(phase(t))
+  const armForward = (side: number, t: number, part?: 'arm' | 'elbow' | 'clavicle') => (options.armWithLeg ? 1 : -1) * side * (part ? size(part, t) : 1) * Math.sin(phase(t) - (part ? shift(part, t) : 0))
   const world = (bone: MotionTraceBone, t: number): Quat => {
     const yaw = rotY(turnYaw(t))
     const side = bone.startsWith('left') ? 1 : -1
@@ -120,23 +144,24 @@ function walk(options: Walk = {}) {
     if (bone === 'head')
       return multiply(rotY(turnYaw(t + leadAt(t)) + (1 - (options.trunkYaw?.counterTurn ?? 0)) * trunkYaw(t)), rotX(headPitch(t, phase(t)) * DEG))
     if (TRUNK.includes(bone))
-      return multiply(rotY(turnYaw(t) + trunkYaw(t)), rotX(TRUNK_PITCH_DEG * DEG * step(t)))
+      return multiply(rotY(turnYaw(t) + trunkYaw(t)), rotX(TRUNK_PITCH_DEG * DEG * varied('chest', t)))
     if (bone.endsWith('UpperLeg') || bone.endsWith('LowerLeg'))
       return multiply(yaw, rotX(-0.4 * side * swing(t) * Math.sin(phase(t)) + kneeBend(bone, t)))
     if (bone.endsWith('Foot') || bone.endsWith('Toes'))
       return multiply(yaw, rotX(-footPitch(bone.startsWith('left') ? 'left' : 'right', t) * DEG))
     // A turn about X by a negative angle swings a hanging segment forward.
     if (bone.endsWith('Shoulder'))
-      return multiply(yaw, multiply(rotY(-side * arms.clavicle * DEG * armForward(side, t)), rotZ(side * (arms.rise ?? 1) * DEG * armForward(side, t))))
-    const nod = (arms.nod ?? 0) * TRUNK_PITCH_DEG * DEG * step(t)
+      return multiply(yaw, multiply(rotY(-side * arms.clavicle * DEG * armForward(side, t, 'clavicle')), rotZ(side * (arms.rise ?? 1) * DEG * armForward(side, t))))
+    const nod = (arms.nod ?? 0) * TRUNK_PITCH_DEG * DEG * varied('chest', t)
     if (bone.endsWith('UpperArm'))
-      return multiply(yaw, rotX(nod - arms.swing * DEG * armForward(side, t)))
+      return multiply(yaw, rotX(nod - arms.swing * DEG * armForward(side, t, 'arm')))
     if (bone.endsWith('LowerArm') || bone.endsWith('Hand')) {
-      const late = armForward(side, t - (options.forearmLag ?? 0.03))
+      const lagged = t - (options.forearmLag ?? 0.03)
+      const late = armForward(side, lagged, 'elbow') / size('elbow', lagged)
       const second = arms.second ?? 0.2
       // The cosine of twice an angle is twice its cosine squared less 1, and the bend is 0 where it is least.
       const least = second > 0.25 ? -second - 1 / (8 * second) : second - 1
-      return multiply(yaw, rotX(nod - arms.swing * DEG * late - arms.elbow / 2 * DEG * (late + second * (2 * late * late - 1) - least)))
+      return multiply(yaw, rotX(nod - arms.swing * DEG * armForward(side, lagged, 'arm') - size('elbow', lagged) * arms.elbow / 2 * DEG * (late + second * (2 * late * late - 1) - least)))
     }
     return yaw
   }
@@ -148,7 +173,7 @@ function walk(options: Walk = {}) {
     position: t => [
       (options.hipPivotOffset ?? 0) * Math.sin(turnYaw(t)),
       (options.pelvis?.height ?? 0) + (options.pelvis?.rise ?? 0.02) * step(t),
-      Math.min(t, walkSeconds) + (options.hipsTravel ?? 0) * step(t) + (options.turnSpeed ?? 0.15) * Math.max(0, t - walkSeconds) + (options.hipPivotOffset ?? 0) * (Math.cos(turnYaw(t)) - 1),
+      (options.speed ?? 1) * Math.min(t, walkSeconds) + (options.hipsTravel ?? (options.vary ? -0.005 : 0)) * varied('travel', t) + (options.turnSpeed ?? 0.15) * Math.max(0, t - walkSeconds) + (options.hipPivotOffset ?? 0) * (Math.cos(turnYaw(t)) - 1),
     ],
     yaw: t => turnYaw(t) + twist(t),
     mode,
@@ -166,7 +191,7 @@ function walk(options: Walk = {}) {
   const rows = Array.from({ length: input.trace.frames }, (_, i) => {
     const t = i / 60
     const name = ['idle', 'turning', 'starting', 'walking', 'stopping'][mode(t)]
-    const speed = t < walkSeconds ? 1 : options.turnSpeed ?? 0.15
+    const speed = t < walkSeconds ? options.speed ?? 1 : options.turnSpeed ?? 0.15
     return skate.contact === null ? [i * 1000 / 60, name, skate.ankle, 0.001, speed] : [i * 1000 / 60, name, skate.ankle, 0.001, skate.contact, speed]
   })
   const columns = skate.contact === null ? ['t_ms', 'mode', 'skate', 'feetMaxError', 'rootSpeed'] : ['t_ms', 'mode', 'skate', 'feetMaxError', 'skateContact', 'rootSpeed']
@@ -178,8 +203,8 @@ const SCENARIO_PASS = { 'scenario-walking-span': 'PASS', 'scenario-strides': 'PA
 
 describe('walk-form report', () => {
   it('passes a walk with its scenario cases that rolls on every step and trails the forearm by 33 ms, and prints each turn\'s head lead', () => {
-    const report = walkFormReport(walk())
-    expect(statuses(report)).toEqual({ ...SCENARIO_PASS, 'roll-every-step': 'PASS', 'skate': 'PASS', 'wrist-lags': 'PASS', 'arm-opposition': 'PASS', 'knee-at-strike': 'PASS', 'swing-foot': 'PASS', 'turns-under-way': 'PASS', 'head-at-step-rate': 'PASS', 'travel-at-step-rate': 'PASS', 'arm-swing': 'PASS', 'arm-shape': 'PASS' })
+    const report = walkFormReport(walk({ vary: true }))
+    expect(statuses(report)).toEqual({ ...SCENARIO_PASS, 'roll-every-step': 'PASS', 'skate': 'PASS', 'wrist-lags': 'PASS', 'arm-opposition': 'PASS', 'knee-at-strike': 'PASS', 'swing-foot': 'PASS', 'turns-under-way': 'PASS', 'head-at-step-rate': 'PASS', 'travel-at-step-rate': 'PASS', 'arm-swing': 'PASS', 'arm-shape': 'PASS', 'strides-differ': 'PASS', 'pace': 'PASS' })
     expect(report.verdict).toBe('PASS')
     expect(report.detail.turns.map(turn => Math.round(turn.rootDeg / 90))).toEqual([1, -1, 1, -1, 1, -1, 1, 2])
     expect(report.detail.turns.every(turn => (turn.leadMs ?? 0) > 100)).toBe(true)
@@ -324,7 +349,7 @@ describe('walk-form report', () => {
   })
 
   it('reports a late head without judging it', () => {
-    const report = walkFormReport(walk({ headLead: TURNS.map((_, i) => i === 1 ? -0.1 : 0.15) }))
+    const report = walkFormReport(walk({ vary: true, headLead: TURNS.map((_, i) => i === 1 ? -0.1 : 0.15) }))
     expect(report.verdict).toBe('PASS')
     expect(report.detail.turns.map(turn => (turn.leadMs ?? 0) > 0)).toEqual([true, false, true, true, true, true, true, true])
   })
@@ -455,6 +480,28 @@ describe('walk-form report', () => {
     expect(report.detail.head.foreAft).toBeCloseTo(HEAD_ABOVE_SPINE * Math.sin(TRUNK_PITCH_DEG * DEG), 4)
     // A trunk that leans back as the hips run ahead takes their travel up.
     expect(statuses(walkFormReport(walk({ hipsTravel: -0.005 })))['travel-at-step-rate']).toBe('PASS')
+  })
+
+  it('fails a walk whose every stride is the same, and passes one whose strides differ as walking people\'s', () => {
+    const differ = (report: ReturnType<typeof walkFormReport>) => report.requirements.find(r => r.id === 'strides-differ')?.value
+    const same = walkFormReport(walk())
+    expect(statuses(same)['strides-differ']).toBe('FAIL')
+    expect(differ(same)).toMatch(/^upper arm size 0\.0\d\d \(below\), timing 0\.00\d \(below\); elbow size 0\.0\d\d \(below\), timing 0\.00\d \(below\);/)
+    const varied = walkFormReport(walk({ vary: true }))
+    expect(differ(varied)).toMatch(/^upper arm size 0\.1\d\d \(inside\), timing 0\.0[45]\d \(inside\); elbow size 0\.1\d\d \(inside\), timing 0\.0[34]\d \(inside\); clavicle forward size 0\.1\d\d \(inside\), timing 0\.0[67]\d \(inside\); chest pitch size 0\.1\d\d \(inside\), timing 0\.01\d \(inside\); pelvis travel size 0\.1\d\d \(inside\), timing 0\.01\d \(inside\); stride time 0\.0\d\d \(capture 0\.014 to 0\.045\), stride length 0\.0\d\d \(capture 0\.026 to 0\.058\), thigh 0\.0\d\d \(capture 0\.029 to 0\.089\), printed, not judged; \d+ steady pairs$/)
+    // The arms, the trunk and the hips keep their mean strides.
+    expect(statuses(varied)).toMatchObject({ 'arm-swing': 'PASS', 'arm-shape': 'PASS', 'travel-at-step-rate': 'PASS', 'head-at-step-rate': 'PASS' })
+  })
+
+  it('does not judge the strides of a walk too short for ten steady pairs', () => {
+    const report = walkFormReport(walk({ vary: true, walkSeconds: 8 }))
+    expect(report.requirements.find(r => r.id === 'strides-differ')).toMatchObject({ status: 'NOT-EXERCISED', value: expect.stringMatching(/^\d steady pairs, fewer than 10$/) })
+  })
+
+  it('judges the walk ratio against walking people\'s: steps 1.1 L long at 1.8 a second fail, 0.56 L long pass', () => {
+    // 1.8 steps a second at 1 L/s is 0.556 L a step, a walk ratio of 0.309 L s; a stride is read over whole frames, 67 of them.
+    expect(walkFormReport(walk()).requirements.find(r => r.id === 'pace')).toMatchObject({ status: 'PASS', value: expect.stringMatching(/^walk ratio 0\.3[01]\d L s \(inside\); cadence 1\.(79|80)\d steps\/s, capture median 1\.579; step length 0\.55\d L, capture median 0\.654; speed 1\.00\d L\/s, capture median 0\.964; \d+ strides$/) })
+    expect(walkFormReport(walk({ speed: 2 })).requirements.find(r => r.id === 'pace')).toMatchObject({ status: 'FAIL', value: expect.stringMatching(/^walk ratio 0\.6[12]\d L s \(above\)/) })
   })
 
   it('refuses a run that is not walk-class', () => {
