@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 
 import { STROLL_URGENCY, WALK_URGENCY } from '../types'
-import { brakingDistance, createLocomotion, NEUTRAL_GAIT_STYLE, SIDESTEP_MAX_LEGS, urgencySpeedShare, WALK_ARM_FIT, WALK_HAND_FIT, WALK_PITCH_FIT, WALK_TRAVEL_FIT, walkStyleFrom } from './index'
+import { brakingDistance, createLocomotion, NEUTRAL_GAIT_STYLE, SIDESTEP_MAX_LEGS, urgencySpeedShare, WALK_ARM_FIT, WALK_HAND_FIT, WALK_PACE_FIT, WALK_PITCH_FIT, WALK_TRAVEL_FIT, walkStyleFrom } from './index'
 
 // L = 10 fixture from design notes B.2: the bind hip sits 10 units above each ankle.
 const legLength = 10
@@ -53,7 +53,7 @@ function bindFeet(pose: Pose): Record<Foot, FootAnchor> {
 
 // The structural tests below pin a periodic walk (equal steps, mirrored sides), so they turn the stride variability off;
 // `{}` keeps the product's default.
-const periodic: { variability?: GaitVariability } = { variability: { strideTime: 0, strideLength: 0, form: 0 } }
+const periodic: { variability?: GaitVariability } = { variability: { pace: 0, form: 0 } }
 
 // Closed loop: each frame's foot targets come back as the next frame's planted anchors.
 function createRun(start: Pose, seed = 7, gaitTraits: GaitTraits = traits, options = periodic) {
@@ -354,44 +354,30 @@ describe('procedural gait', () => {
     console.info(`locomotion reach: max hip-to-ankle ${(max / legLength).toFixed(6)} L`)
   })
 
-  it('stride variability: over Beauchet\'s 11-stride window stride time and length vary by 1.8 % and 3.9 %, persist from stride to stride, and vary independently', () => {
-    // Beauchet et al. 2005: CVs 1.8 % and 3.9 %, each over about 11 strides; Hausdorff and Terrier: long-range correlated.
-    // A 20 minute walk cut into 11-stride windows. The 120 Hz strike grid adds about 0.3 % to the time CV; bounds allow
-    // 15 % of the source.
+  it('stride variability: a long straight walk\'s stride time and length change from stride to stride, and carry into the next, as the fit to capture reads', () => {
+    // `WALK_PACE_FIT`, read as `lab:motion3d walk-strides` reads it: the root mean square of the relative difference of
+    // two consecutive strides over the square root of two, and the mean square difference two strides apart over one
+    // apart, less one. The fit's carries are under what independent draws eased between heel strikes read, 0.2, so
+    // the walk reads 0.2. The 120 Hz strike grid adds to the time's change.
     const run = createRun({ x: 0, yaw: Math.PI / 2 }, 7, traits, {})
     run.advance(1200, () => ({ goalX: 100000, arriveFacing: Math.PI / 2 }))
     const strikes = eventsOf(run.frames, 'heelStrike').filter(strike => strike.foot === 'left' && strike.tick * dt >= 5)
     const times = strikes.slice(1).map((strike, index) => (strike.tick - (strikes[index]?.tick ?? 0)) * dt)
-    const lengths = strikes.slice(1).map((strike, index) => {
-      const before = strikes[index]?.frame.feet.left.target.position ?? strike.frame.feet.left.target.position
-      const landed = strike.frame.feet.left.target.position
-      return Math.hypot(landed.x - before.x, landed.z - before.z)
-    })
+    // The lab reads a stride's length as the hips' progress over it, as here the root's.
+    const lengths = strikes.slice(1).map((strike, index) => strike.frame.root.position.x - (strikes[index]?.frame.root.position.x ?? 0))
     expect(times.length).toBeGreaterThan(800)
-    const mean = (values: readonly number[]) => values.reduce((sum, value) => sum + value, 0) / values.length
-    const correlation = (a: readonly number[], b: readonly number[]) => {
-      const [ma, mb] = [mean(a), mean(b)]
-      const cov = mean(a.map((value, index) => (value - ma) * ((b[index] ?? mb) - mb)))
-      return cov / Math.sqrt(mean(a.map(value => (value - ma) ** 2)) * mean(b.map(value => (value - mb) ** 2)))
+    const read = (values: readonly number[]) => {
+      const meanSquare = (apart: number) => values.slice(apart).reduce((sum, value, k) => sum + (2 * (value - values[k]!) / (value + values[k]!)) ** 2, 0) / (values.length - apart)
+      return { change: Math.sqrt(meanSquare(1) / 2), carry: meanSquare(2) / meanSquare(1) - 1 }
     }
-    const cv = (values: readonly number[]) => Math.sqrt(mean(values.map(value => (value - mean(values)) ** 2))) / mean(values)
-    // A window's CV with the sample SD (n - 1), averaged over the windows as the study averages its subjects.
-    const windowCv = (values: readonly number[]) => {
-      const windows = Array.from({ length: Math.floor(values.length / 11) }, (_, index) => values.slice(11 * index, 11 * index + 11))
-      return mean(windows.map((window) => {
-        const m = mean(window)
-        return Math.sqrt(window.reduce((sum, value) => sum + (value - m) ** 2, 0) / (window.length - 1)) / m
-      }))
-    }
-    console.info(`locomotion stride variability: 11-stride CV time ${(100 * windowCv(times)).toFixed(2)} %, length ${(100 * windowCv(lengths)).toFixed(2)} %; whole walk ${(100 * cv(times)).toFixed(2)} % / ${(100 * cv(lengths)).toFixed(2)} %, lag-1 r ${correlation(times.slice(1), times.slice(0, -1)).toFixed(2)} / ${correlation(lengths.slice(1), lengths.slice(0, -1)).toFixed(2)}, time-length r ${correlation(times, lengths).toFixed(2)}`)
-    expect(windowCv(times)).toBeGreaterThan(0.85 * 0.018)
-    expect(windowCv(times)).toBeLessThan(1.15 * 0.018)
-    expect(windowCv(lengths)).toBeGreaterThan(0.85 * 0.039)
-    expect(windowCv(lengths)).toBeLessThan(1.15 * 0.039)
-    // White noise has a lag-1 correlation near 0; a persistent (long-range correlated) series stays well above it.
-    expect(correlation(times.slice(1), times.slice(0, -1))).toBeGreaterThan(0.3)
-    expect(correlation(lengths.slice(1), lengths.slice(0, -1))).toBeGreaterThan(0.3)
-    expect(Math.abs(correlation(times, lengths))).toBeLessThan(0.3)
+    const [time, length] = [read(times), read(lengths)]
+    console.info(`locomotion stride variability: change time ${time.change.toFixed(4)}, length ${length.change.toFixed(4)}; carry time ${time.carry.toFixed(3)}, length ${length.carry.toFixed(3)}`)
+    expect(time.change / WALK_PACE_FIT.time.change).toBeGreaterThan(0.9)
+    expect(time.change / WALK_PACE_FIT.time.change).toBeLessThan(1.15)
+    expect(length.change / WALK_PACE_FIT.length.change).toBeGreaterThan(0.9)
+    expect(length.change / WALK_PACE_FIT.length.change).toBeLessThan(1.1)
+    for (const carry of [time.carry, length.carry])
+      expect(Math.abs(carry - 0.2)).toBeLessThan(0.1)
   })
 
   it('step period: steady heel strikes at v_ref are 83 or 84 ticks apart', () => {
@@ -800,7 +786,7 @@ describe('procedural gait', () => {
   it('arm pendulums: each arm follows the shoulder girdle 25.9 ms late', () => {
     // bands-v5 walk `chain.shoulder-upperArm.lagMs` p50 25.9 ms. A walk whose strides keep one form, so each swing's own
     // timing does not move the crossings.
-    const run = createRun({ x: 0, yaw: Math.PI / 2 }, 7, traits, { variability: { strideTime: 0.018, strideLength: 0.039, form: 0 } })
+    const run = createRun({ x: 0, yaw: Math.PI / 2 }, 7, traits, { variability: { pace: 1, form: 0 } })
     run.advance(120, () => ({ goalX: 100000, arriveFacing: Math.PI / 2 }))
     // Upward zero crossings of a forward swing, interpolated between ticks, while walking after 5 s.
     const crossings = (read: (frame: LocomotionFrame) => number) => run.frames.flatMap((frame, tick) => {
@@ -850,8 +836,8 @@ describe('procedural gait', () => {
       return { strikes: strikes.map(strike => strike.tick).join(), firstFeet: firstFeet.join(), arms: run.frames.map(frame => frame.armSwing.left.flexion.toFixed(9)).join() }
     }
     const product = walks(undefined)
-    const periodicWalk = walks({ strideTime: 0, strideLength: 0, form: 0 })
-    const stridesOnly = walks({ strideTime: 0.018, strideLength: 0.039, form: 0 })
+    const periodicWalk = walks({ pace: 0, form: 0 })
+    const stridesOnly = walks({ pace: 1, form: 0 })
     expect(product.firstFeet.split(',').length).toBeGreaterThanOrEqual(6)
     expect(product.firstFeet).toBe(periodicWalk.firstFeet)
     expect(product.strikes).not.toBe(periodicWalk.strikes)
@@ -864,7 +850,7 @@ describe('procedural gait', () => {
 
   it('stride form: a walk that varies its form keeps the root, the phase, the feet and the leash of the walk that does not', () => {
     const walk = (form: number) => {
-      const run = createRun({ x: 0, yaw: 0 }, 7, traits, { variability: { strideTime: 0.018, strideLength: 0.039, form } })
+      const run = createRun({ x: 0, yaw: 0 }, 7, traits, { variability: { pace: 1, form } })
       // Walks out and back with turns, starts and stops, where the legs are nearest their reach.
       run.advance(90, now => ({ goalX: Math.floor(now / 9) % 2 ? -40 : 55, arriveFacing: 0 }))
       return run
@@ -903,7 +889,7 @@ describe('procedural gait', () => {
     // A foot planted high and behind holds the root on the leash from the first steps.
     const planted: Record<Foot, FootAnchor> = { left: { position: { x: 0, y: 1, z: -1 }, yaw }, right: { position: { x: -9.2, y: 10.2, z: 1 }, yaw } }
     const roots = [0, 1].map((form) => {
-      const locomotion = createLocomotion({ traits, seed: 7, variability: { strideTime: 0.018, strideLength: 0.039, form } })
+      const locomotion = createLocomotion({ traits, seed: 7, variability: { pace: 1, form } })
       locomotion.rebase({ x: 0, yaw })
       const frames = Array.from({ length: 160 }, (_, tick) => locomotion.step({ now: tick * dt, goalX: 55, urgency: WALK_URGENCY, arriveFacing: yaw, enabled: true, idleSupport: 1, plantedFeet: planted }, dt))
       return { frames, x: frames.map(frame => frame.root.position.x), clamps: locomotion.leashClamps }
@@ -1160,7 +1146,7 @@ describe('procedural gait', () => {
       bindHips: { left: { x: 0.9, y: 11, z: -0.25 }, right: { x: -0.9, y: 11, z: -0.25 } },
       foot: { left: { ankleHeight: 1.3, ballForward: 1.8, heelBack: 0 }, right: { ankleHeight: 1.3, ballForward: 1.8, heelBack: 0 } },
     }
-    const locomotion = createLocomotion({ traits: rig, seed: 7, variability: { strideTime: 0, strideLength: 0, form: 0 } })
+    const locomotion = createLocomotion({ traits: rig, seed: 7, variability: { pace: 0, form: 0 } })
     locomotion.rebase({ x: 0, yaw: Math.PI / 2 })
     let planted: Record<Foot, FootAnchor> = {
       left: { position: { x: -1, y: 1, z: -1 }, yaw: Math.PI / 2 },

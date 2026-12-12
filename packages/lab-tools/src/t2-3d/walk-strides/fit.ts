@@ -44,8 +44,9 @@ export const WALK_STRIDE_SWINGS = WALK_STRIDE_PARTS.filter((part): part is WalkS
 
 /**
  * The parts the gait varies from stride to stride (`WALK_STRIDE_FIT` in motion-driver-humanoid), which `walk-form`
- * judges against the capture walks. The stride's time and length and the thigh's swing vary with the legs' plan, the
- * clavicle's rise rides the arm's swing, and the head is steadied, so those are printed and not judged.
+ * judges against the capture walks. The stride's time and length vary by `WALK_PACE_FIT`, whose carry one walk is too
+ * short to judge; the thigh's swing varies with the legs' plan, the clavicle's rise rides the arm's swing, and the head
+ * is steadied, so those are printed and not judged.
  */
 export const WALK_STRIDE_VARIED = ['upperArm', 'elbow', 'clavicle', 'chest', 'travel'] as const satisfies readonly WalkStrideSwing[]
 
@@ -326,9 +327,15 @@ export function readWalkStrides(input: DecodedMotionTrace): WalkStridesReading |
  * one. It is 0 for strides that are independent and nears 1 for a size that drifts slowly, and for strides that follow
  * each other as an autoregression of the first order it is that autoregression's coefficient. Each walk's differences
  * are taken over its own `change`, so every stride counts alike whatever its walk's spread, and each walk weighs by
- * its `triples`. 0 without a steady run of three strides.
+ * its `triples`. 0 without a steady run of three strides or without a difference one stride apart; `carryRead` tells
+ * those apart from a carry of 0.
  */
 export function carryOf(walks: readonly { readonly triples: number, readonly spread: StrideSpread }[]): number {
+  return carryRead(walks) ?? 0
+}
+
+/** `carryOf`, or `null` where it cannot be read: no steady run of three strides, or no difference one stride apart. */
+export function carryRead(walks: readonly { readonly triples: number, readonly spread: StrideSpread }[]): number | null {
   let one = 0
   let two = 0
   for (const { triples, spread } of walks) {
@@ -337,7 +344,7 @@ export function carryOf(walks: readonly { readonly triples: number, readonly spr
       two += triples * spread.two / spread.change ** 2
     }
   }
-  return one > 0 ? two / one - 1 : 0
+  return one > 0 ? two / one - 1 : null
 }
 
 const finite = v.pipe(v.number(), v.finite())
