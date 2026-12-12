@@ -81,6 +81,12 @@ const AFTER_ONSET = [0.1, 0.5] as const
  * - `hipsTrunkTurn`, `hipsTrunkNod` and `hipsTrunkTilt` are the correlation of the hips' yaw, pitch and roll with the
  *   chest's, each with what is slower than the bands read of it taken off (under `TALK_BANDS.mid` for the turn, under
  *   `TALK_BANDS.slow` for the nod and the tilt), the median over the windows: how far the chest's motion is the hips'.
+ * - `trunkLowerTurn`, `trunkMidTurn` and `trunkUpperTurn`, and the same for the nod and the tilt, are the share of the
+ *   chest's motion each link of the trunk carries: the lower link (the spine joint against the facing), the mid link
+ *   (the chest joint against the spine joint) and the upper link (the upper chest joint against the chest joint), as
+ *   the lab solver reads the lower, mid and upper trunk channels from a pose (`CapturedSolver`). Each is the slope of
+ *   the link's angle on the chest's, both with what is slower than the bands read of the chest taken off as for
+ *   `hipsTrunkTurn`, the median over the windows. A trace without an upper chest joint has none.
  */
 export const TALK_QUANTITIES = [
   'headTurnMid',
@@ -152,6 +158,15 @@ export const TALK_QUANTITIES = [
   'hipsTrunkTurn',
   'hipsTrunkNod',
   'hipsTrunkTilt',
+  'trunkLowerTurn',
+  'trunkMidTurn',
+  'trunkUpperTurn',
+  'trunkLowerNod',
+  'trunkMidNod',
+  'trunkUpperNod',
+  'trunkLowerTilt',
+  'trunkMidTilt',
+  'trunkUpperTilt',
 ] as const
 export type TalkQuantity = typeof TALK_QUANTITIES[number]
 
@@ -374,6 +389,28 @@ export function linkedMotion(a: readonly number[], b: readonly number[], from: n
   return percentile(windows.map(span => correlation(own.slice(span.from, span.to), carried.slice(span.from, span.to))), 0.5)
 }
 
+/**
+ * How much of one rotation another carries: the slope of `part` on `whole` in each window, each with what is slower
+ * than `from` hertz taken off, the median over the windows.
+ */
+export function sharedMotion(part: readonly number[], whole: readonly number[], from: number, windows: readonly FrameSpan[]): number {
+  const [own, carried] = [part, whole].map((series) => {
+    const under = butterworth(series, from)
+    return series.map((value, i) => value - under[i])
+  })
+  return percentile(windows.map((span) => {
+    const [a, b] = [own.slice(span.from, span.to), carried.slice(span.from, span.to)]
+    const [meanA, meanB] = [mean(a), mean(b)]
+    let ab = 0
+    let bb = 0
+    for (let i = 0; i < a.length; i++) {
+      ab += (a[i] - meanA) * (b[i] - meanB)
+      bb += (b[i] - meanB) ** 2
+    }
+    return bb > 0 ? ab / bb : Number.NaN
+  }), 0.5)
+}
+
 function correlation(a: readonly number[], b: readonly number[]): number {
   const [meanA, meanB] = [mean(a), mean(b)]
   let ab = 0
@@ -448,6 +485,16 @@ export function readTalk(input: DecodedMotionTrace, level: ArrayLike<number>): T
   const loudness = stretchMeans(Array.from(level).slice(0, frames), spans)
   const follows = (speed: readonly number[]) => loudness.length > 2 ? correlation(stretchMeans(speed, spans), loudness) : Number.NaN
   const linked = (axis: number, from: number) => linkedMotion(hipsInWorld.angles[axis], chestInWorld.angles[axis], from, windows)
+  const { spine, chest: middle, upperChest } = p.orientations
+  const links = spine && middle && upperChest
+    ? [
+        part(spine.map((orientation, i) => multiply(yawQuat(-p.yaw[i]), orientation))),
+        part(middle.map((orientation, i) => multiply(conjugate(spine[i]), orientation))),
+        part(upperChest.map((orientation, i) => multiply(conjugate(middle[i]), orientation))),
+      ]
+    : null
+  /** The share of the chest's motion on `axis` that link `link` carries, from what is slower than `from` up. */
+  const share = (link: number, axis: number, from: number) => links ? sharedMotion(links[link].angles[axis], chestInWorld.angles[axis], from, windows) : Number.NaN
 
   const values: Record<TalkQuantity, number> = {
     headTurnMid: band(headOnChest.angles[0], TALK_BANDS.mid),
@@ -519,6 +566,15 @@ export function readTalk(input: DecodedMotionTrace, level: ArrayLike<number>): T
     hipsTrunkTurn: linked(0, TALK_BANDS.mid[0]),
     hipsTrunkNod: linked(1, TALK_BANDS.slow[0]),
     hipsTrunkTilt: linked(2, TALK_BANDS.slow[0]),
+    trunkLowerTurn: share(0, 0, TALK_BANDS.mid[0]),
+    trunkMidTurn: share(1, 0, TALK_BANDS.mid[0]),
+    trunkUpperTurn: share(2, 0, TALK_BANDS.mid[0]),
+    trunkLowerNod: share(0, 1, TALK_BANDS.slow[0]),
+    trunkMidNod: share(1, 1, TALK_BANDS.slow[0]),
+    trunkUpperNod: share(2, 1, TALK_BANDS.slow[0]),
+    trunkLowerTilt: share(0, 2, TALK_BANDS.slow[0]),
+    trunkMidTilt: share(1, 2, TALK_BANDS.slow[0]),
+    trunkUpperTilt: share(2, 2, TALK_BANDS.slow[0]),
   }
   return { seconds, values }
 }

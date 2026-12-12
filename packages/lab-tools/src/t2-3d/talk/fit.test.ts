@@ -4,14 +4,14 @@ import process from 'node:process'
 
 import { fileURLToPath } from 'node:url'
 
-import { BODY_TICK, TALK_FORM, TALK_HEAD_AXES, TALK_HEAD_FIT, TALK_HEAD_VIGOUR, TALK_TRUNK_AXIS_BANDS, TALK_TRUNK_FIT, TalkHead, TalkTrunk } from '@proj-airi/motion-driver-humanoid/performance'
+import { BODY_TICK, TALK_FORM, TALK_HEAD_AXES, TALK_HEAD_FIT, TALK_HEAD_VIGOUR, TALK_TRUNK_AXIS_BANDS, TALK_TRUNK_FIT, TALK_TRUNK_SPLIT, TalkHead, TalkTrunk } from '@proj-airi/motion-driver-humanoid/performance'
 import { HZ } from '@proj-airi/qa-tools/t2-3d/metrics/math'
 import { describe, expect, it } from 'vitest'
 
 import { percentile } from '../gate/bands'
 import { readManifest } from '../reference/manifest'
 import { SPEAKERS, speakerTakeName, speakerTakes, takeName, talkTakes } from './capture'
-import { fitTalk, readPerformerTake, readSpeakerTake, readTalkFit, readTalkHead, readTalkTrunk, trunkFitOf } from './fit'
+import { fitTalk, readPerformerTake, readSpeakerTake, readTalkFit, readTalkHead, readTalkTrunk, trunkFitOf, trunkSplitOf } from './fit'
 import { angularSpeed, linkedMotion, smoothed, swings, TALK_BANDS, TALK_QUANTITIES, talkWindows, vigour, vigourTogether } from './reading'
 
 const manifestPath = fileURLToPath(new URL('../../../fixtures/motion3d/realism-clips.json', import.meta.url))
@@ -50,6 +50,12 @@ describe('the talking trunk', () => {
 
   it('moves by the gains and the link of the committed fit', () => {
     expect(TALK_TRUNK_FIT).toEqual(trunkFitOf(readTalkFit().fit))
+  })
+
+  it('spreads the chest over the lower, mid and upper trunk by the committed fit, the three adding to one on each axis', () => {
+    expect(TALK_TRUNK_SPLIT).toEqual(trunkSplitOf(readTalkFit().fit))
+    for (const axis of TALK_HEAD_AXES)
+      expect(TALK_TRUNK_SPLIT[axis].reduce((sum, share) => sum + share, 0), axis).toBeCloseTo(1, 9)
   })
 
   it('alone reads the speakers\' median in every band of the chest and the hips, and their link, at seeds the fit did not read', () => {

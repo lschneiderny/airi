@@ -79,6 +79,15 @@ const UNITS: Readonly<Record<TalkQuantity, string>> = {
   hipsTrunkTurn: 'r',
   hipsTrunkNod: 'r',
   hipsTrunkTilt: 'r',
+  trunkLowerTurn: 'share',
+  trunkMidTurn: 'share',
+  trunkUpperTurn: 'share',
+  trunkLowerNod: 'share',
+  trunkMidNod: 'share',
+  trunkUpperNod: 'share',
+  trunkLowerTilt: 'share',
+  trunkMidTilt: 'share',
+  trunkUpperTilt: 'share',
 }
 
 /**

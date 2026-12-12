@@ -1430,7 +1430,9 @@ share of the chest's motion on each axis is the hips' own
 (`TALK_TRUNK_FIT.link`, the speakers' median correlation of the two: 0.86 for
 the turn, 0.22 for the nod, none for the tilt), and the rest is the chest's.
 The hips' part goes to the hips' additive channels and the chest's is split
-0.5, 0.3 and 0.2 over the lower, mid and upper trunk (`TALK_TRUNK_SPLIT`), on
+over the lower, mid and upper trunk as the speakers' chests are
+(`TALK_TRUNK_SPLIT`, fitted per axis: the lower link takes 0.73 of the turn,
+0.62 of the nod and 0.52 of the tilt, and the upper link 0.04 to 0.16), on
 top of the stand's generators, the stroke's pulse and the phrase's hold; it
 writes none of their channels' targets. It eases in and out with the talking
 head and never exceeds the head's share, so it gives way to an act, a cue and

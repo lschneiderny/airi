@@ -51,10 +51,15 @@ export interface TalkTrunkFit {
 }
 
 /**
- * How the chest's rotation spreads over the lower, mid and upper trunk: most at the waist, as the stand's sway
- * spreads its roll (`SWAY_TRUNK_SPLIT` in `posture.ts`).
+ * How the chest's turn, nod and tilt spread over the lower, mid and upper trunk, fitted to the same capture: on each
+ * axis, the share of a talking chest's motion that each link carries, as the lab solver reads the trunk's channels
+ * from a pose. The three shares of an axis add to one. The fixture and the test are `TALK_TRUNK_FIT`'s.
  */
-export const TALK_TRUNK_SPLIT = [0.5, 0.3, 0.2] as const
+export const TALK_TRUNK_SPLIT = {
+  turn: [0.728, 0.237, 0.035],
+  nod: [0.616, 0.26, 0.124],
+  tilt: [0.515, 0.33, 0.155],
+} as const satisfies Record<typeof TALK_HEAD_AXES[number], readonly [number, number, number]>
 
 /**
  * A talking person's chest and hips: each one's turn, nod and tilt in radians, as a seeded pure function of the time

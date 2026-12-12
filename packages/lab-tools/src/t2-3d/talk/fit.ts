@@ -50,6 +50,13 @@ const TRUNK_QUANTITY = {
   },
 } as const satisfies Record<'trunk' | 'hips', Record<Axis, Partial<Record<Band, TalkQuantity>>>>
 const LINK_QUANTITY = { turn: 'hipsTrunkTurn', nod: 'hipsTrunkNod', tilt: 'hipsTrunkTilt' } as const satisfies Record<Axis, TalkQuantity>
+const TRUNK_LINKS = ['lower', 'mid', 'upper'] as const
+/** The reading of the share of the chest's motion each link of the trunk carries, on each axis. */
+const SPLIT_QUANTITY = {
+  turn: { lower: 'trunkLowerTurn', mid: 'trunkMidTurn', upper: 'trunkUpperTurn' },
+  nod: { lower: 'trunkLowerNod', mid: 'trunkMidNod', upper: 'trunkUpperNod' },
+  tilt: { lower: 'trunkLowerTilt', mid: 'trunkMidTilt', upper: 'trunkUpperTilt' },
+} as const satisfies Record<Axis, Record<typeof TRUNK_LINKS[number], TalkQuantity>>
 
 const finite = v.pipe(v.number(), v.finite())
 const spread = v.strictObject({ value: finite, p5: finite, p95: finite })
@@ -110,6 +117,9 @@ const talkFitSchema = v.strictObject({
    *   is the head's, by `trunkUnit`.
    * - `hipsTrunk`: the share of the chest's motion that is the hips' own on each axis, the speakers' median
    *   correlation of the two.
+   * - `trunkSplit`: the share of the chest's motion the lower, mid and upper trunk carry on each axis: the speakers'
+   *   median of each link's share, scaled so the three add to one, the upper link taking what the two below leave.
+   *   Its `p5` and `p95` are the speakers' 5th and 95th percentile of that link's share, not scaled.
    */
   fit: v.strictObject({
     head: each(TALK_HEAD_AXES, each(HEAD_BANDS, spread)),
@@ -118,6 +128,7 @@ const talkFitSchema = v.strictObject({
     trunk: trunkGains,
     hips: trunkGains,
     hipsTrunk: each(TALK_HEAD_AXES, spread),
+    trunkSplit: each(TALK_HEAD_AXES, each(TRUNK_LINKS, spread)),
   }),
   /**
    * What the talking head's motion reads in each band at a gain of one degree in one band alone, at the fitted
@@ -346,10 +357,22 @@ export function fitTalk(takes: TalkFit['takes'], form: TalkForm = TALK_FORM): Pi
         const share = (percentile: 0.05 | 0.5 | 0.95) => stored(at(LINK_QUANTITY[axis], percentile))
         return [axis, { value: share(0.5), p5: share(0.05), p95: share(0.95) }]
       })) as TalkFit['fit']['hipsTrunk'],
+      trunkSplit: Object.fromEntries(TALK_HEAD_AXES.map((axis) => {
+        const quantities = SPLIT_QUANTITY[axis]
+        const whole = TRUNK_LINKS.reduce((sum, link) => sum + at(quantities[link], 0.5), 0)
+        const [lower, mid] = [stored(at(quantities.lower, 0.5) / whole), stored(at(quantities.mid, 0.5) / whole)]
+        const values = { lower, mid, upper: stored(1 - lower - mid) }
+        return [axis, Object.fromEntries(TRUNK_LINKS.map(link => [link, { value: values[link], p5: stored(at(quantities[link], 0.05)), p95: stored(at(quantities[link], 0.95)) }]))]
+      })) as TalkFit['fit']['trunkSplit'],
     },
     headUnit,
     trunkUnit,
   }
+}
+
+/** The split of the talking chest over the lower, mid and upper trunk as the generator takes it (`TALK_TRUNK_SPLIT`). */
+export function trunkSplitOf(fit: TalkFit['fit']): Record<Axis, readonly [number, number, number]> {
+  return Object.fromEntries(TALK_HEAD_AXES.map(axis => [axis, [fit.trunkSplit[axis].lower.value, fit.trunkSplit[axis].mid.value, fit.trunkSplit[axis].upper.value] as const])) as Record<Axis, readonly [number, number, number]>
 }
 
 /** The talking trunk's fit as the generator takes it, from a fit file's values. */
