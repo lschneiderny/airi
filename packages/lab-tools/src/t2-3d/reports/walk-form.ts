@@ -24,7 +24,7 @@ import { caseReport, formatCaseReport, judged, notExercised } from './case-repor
 import { fixed, ReportUsageError, requireSummary } from './report'
 import { readWalkHeadBands, WALK_HEAD_JUDGED, WALK_HEAD_KEYS, WALK_HEAD_MEASURES, WALK_HEAD_MIN_STRIDES, walkHead } from './walk-head'
 
-const WALK_FORM_VERSION = 12
+const WALK_FORM_VERSION = 13
 
 const C = {
   minStrides: 10,
