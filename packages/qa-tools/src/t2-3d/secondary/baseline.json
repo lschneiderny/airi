@@ -6,7 +6,7 @@
     "version": 2,
     "backend": "bullet",
     "solver": "bullet",
-    "gitSha": "c0f0b57dd508a1c13efd55f7d2349ed9bd062493",
+    "gitSha": "96e12becb481806863551131981a0b59516cfa62",
     "dirty": false,
     "seed": 1,
     "seconds": 30,
@@ -20,14 +20,14 @@
     "costRuns": 3,
     "costLoad": {
       "before": [
-        10.35,
-        9.95,
-        11.32
+        6.19,
+        6.72,
+        6.42
       ],
       "after": [
-        8.23,
-        9.55,
-        10.68
+        4.95,
+        5.56,
+        5.94
       ]
     },
     "rigs": [
@@ -40,7 +40,7 @@
             "exitCode": 0,
             "error": null,
             "assetSha256": "c6b0f02794a1cc89a1aeef1e3cc1f5a20891e3c2f25370981dffe1f6b827cc6f",
-            "performerSha256": "555ac217465c14a205e3318de787e8d78869d1f45bd23ebab98d6f49fee27f71",
+            "performerSha256": "49bc22a07b7265d44129bccbb9bb465d1cb9b05eebc22f15243fb833b77882ac",
             "secondary": {
               "frames": 1800,
               "simulatedBones": 322,
@@ -53,8 +53,8 @@
                 },
                 "bodyHung": {
                   "pairs": 6418,
-                  "piercedFrames": 1124,
-                  "deepest": 0.23325147954400094,
+                  "piercedFrames": 1011,
+                  "deepest": 0.27280653432727625,
                   "deepestPair": {
                     "body": "左袖_1_5",
                     "collider": "左ひじ"
@@ -63,12 +63,12 @@
               },
               "layerCrossing": {
                 "pairs": 18446,
-                "crossedFrames": 8,
+                "crossedFrames": 20,
                 "closest": {
-                  "share": 0.3788781011440048,
+                  "share": 0.391941107032351,
                   "bodies": [
-                    "裙_2_5",
-                    "左袖_0_4"
+                    "裙_2_4",
+                    "左袖_0_5"
                   ]
                 }
               }
@@ -163,7 +163,7 @@
             "exitCode": 0,
             "error": null,
             "assetSha256": "c6b0f02794a1cc89a1aeef1e3cc1f5a20891e3c2f25370981dffe1f6b827cc6f",
-            "performerSha256": "7e1f5b907afc68a35b2ba736195aa5cbdcf45cb8c0486f9654b8bafa4b8bf221",
+            "performerSha256": "469adc3e8edc1fbd3a4d2b03238a4180ee99496712935f900fd33d58caf5ba65",
             "secondary": {
               "frames": 1800,
               "simulatedBones": 322,
@@ -176,8 +176,8 @@
                 },
                 "bodyHung": {
                   "pairs": 6418,
-                  "piercedFrames": 1181,
-                  "deepest": 0.23325147954400094,
+                  "piercedFrames": 1052,
+                  "deepest": 0.27280653432727625,
                   "deepestPair": {
                     "body": "左袖_1_5",
                     "collider": "左ひじ"
@@ -186,17 +186,17 @@
               },
               "layerCrossing": {
                 "pairs": 18446,
-                "crossedFrames": 7,
+                "crossedFrames": 13,
                 "closest": {
-                  "share": 0.3788781011440048,
+                  "share": 0.391941107032351,
                   "bodies": [
-                    "裙_2_5",
-                    "左袖_0_4"
+                    "裙_2_4",
+                    "左袖_0_5"
                   ]
                 }
               },
               "restJitter": {
-                "degPerFrame": 47.1883749677286,
+                "degPerFrame": 40.9644111687888,
                 "bone": "左袖_2_5"
               }
             },
@@ -204,29 +204,29 @@
           }
         ],
         "cost": {
-          "meanMs": 5.987584962777815,
-          "p95Ms": 9.872998999999254,
+          "meanMs": 5.58759178499996,
+          "p95Ms": 9.385690000000977,
           "runs": [
             {
               "run": "runs/vivian--cost-1",
               "exitCode": 0,
               "error": null,
-              "meanMs": 6.039007259444415,
-              "p95Ms": 9.966458999999304
+              "meanMs": 5.58759178499996,
+              "p95Ms": 9.385690000000977
             },
             {
               "run": "runs/vivian--cost-2",
               "exitCode": 0,
               "error": null,
-              "meanMs": 5.987584962777815,
-              "p95Ms": 9.872998999999254
+              "meanMs": 5.666327400555589,
+              "p95Ms": 9.39419099999941
             },
             {
               "run": "runs/vivian--cost-3",
               "exitCode": 0,
               "error": null,
-              "meanMs": 5.92198436333334,
-              "p95Ms": 9.80764900000031
+              "meanMs": 5.4527614166667,
+              "p95Ms": 9.210289999999077
             }
           ]
         },
@@ -242,7 +242,7 @@
             "exitCode": 0,
             "error": null,
             "assetSha256": "bd2ef352f2c85a9ee26b0d343532cddb72f25b21880b7b7c7095a823b00dbad7",
-            "performerSha256": "d63745204b25eeb446e38b9cb1c79cb997498521c286ebdea6b27bc681a51cf5",
+            "performerSha256": "4d09ecb15d6a3908d19ee8c082f256a11cbc2fbf1ddc819499e9468b2aa9b53a",
             "secondary": {
               "frames": 1800,
               "simulatedBones": 874,
@@ -255,8 +255,8 @@
                 },
                 "bodyHung": {
                   "pairs": 15509,
-                  "piercedFrames": 406,
-                  "deepest": 0.0940635148020117,
+                  "piercedFrames": 2,
+                  "deepest": 0.05639697165168378,
                   "deepestPair": {
                     "body": "スカート_0_10",
                     "collider": "上半身3"
@@ -265,9 +265,9 @@
               },
               "layerCrossing": {
                 "pairs": 233635,
-                "crossedFrames": 32,
+                "crossedFrames": 42,
                 "closest": {
-                  "share": 0.12498151448417871,
+                  "share": 0.08422099622095107,
                   "bodies": [
                     "スカート2_8_3",
                     "Bone_Piao056_R"
@@ -359,7 +359,7 @@
             "exitCode": 0,
             "error": null,
             "assetSha256": "bd2ef352f2c85a9ee26b0d343532cddb72f25b21880b7b7c7095a823b00dbad7",
-            "performerSha256": "ada388e916c719b26b2c46cd1b87df2b1708c0a71feeaaad690129cdbef3fffd",
+            "performerSha256": "a7a23bec8b551d27041cf1cfd7d052ed6ea1a60f5199e298ab20e59e92e4f825",
             "secondary": {
               "frames": 1800,
               "simulatedBones": 874,
@@ -372,8 +372,8 @@
                 },
                 "bodyHung": {
                   "pairs": 15509,
-                  "piercedFrames": 399,
-                  "deepest": 0.0940635148020117,
+                  "piercedFrames": 2,
+                  "deepest": 0.05639697165168378,
                   "deepestPair": {
                     "body": "スカート_0_10",
                     "collider": "上半身3"
@@ -382,9 +382,9 @@
               },
               "layerCrossing": {
                 "pairs": 233635,
-                "crossedFrames": 30,
+                "crossedFrames": 41,
                 "closest": {
-                  "share": 0.12498151448417871,
+                  "share": 0.08422099622095107,
                   "bodies": [
                     "スカート2_8_3",
                     "Bone_Piao056_R"
@@ -392,37 +392,37 @@
                 }
               },
               "restJitter": {
-                "degPerFrame": 17.439456814983764,
-                "bone": "スカート_0_9"
+                "degPerFrame": 19.292443133003964,
+                "bone": "スカート_0_10"
               }
             },
             "report": null
           }
         ],
         "cost": {
-          "meanMs": 15.537796020555605,
-          "p95Ms": 26.236507999999958,
+          "meanMs": 14.350465363333294,
+          "p95Ms": 24.84360100000049,
           "runs": [
             {
               "run": "runs/chisa--cost-1",
               "exitCode": 0,
               "error": null,
-              "meanMs": 15.537796020555605,
-              "p95Ms": 26.236507999999958
+              "meanMs": 14.350465363333294,
+              "p95Ms": 24.84360100000049
             },
             {
               "run": "runs/chisa--cost-2",
               "exitCode": 0,
               "error": null,
-              "meanMs": 14.693691247222173,
-              "p95Ms": 25.098577000004298
+              "meanMs": 14.664526176111188,
+              "p95Ms": 25.0915700000005
             },
             {
               "run": "runs/chisa--cost-3",
               "exitCode": 0,
               "error": null,
-              "meanMs": 16.469432128333377,
-              "p95Ms": 27.63692699999956
+              "meanMs": 14.033241520000045,
+              "p95Ms": 24.252650999998878
             }
           ]
         },
@@ -438,7 +438,7 @@
             "exitCode": 0,
             "error": null,
             "assetSha256": "18c41c59994c5bba93c145f573fdf4b733e5f127111d09cfd504ee9709a2c8ad",
-            "performerSha256": "cdcf4ead4a1abcbbbbe12b685e2029d35e05e0135e996c41682f77abfa700c83",
+            "performerSha256": "659ade90435d21731b1ef74b115846c7b0d595b88f7357f60c32469063308d99",
             "secondary": {
               "frames": 1800,
               "simulatedBones": 274,
@@ -452,21 +452,18 @@
                 "bodyHung": {
                   "pairs": 7818,
                   "piercedFrames": 0,
-                  "deepest": 0.017131428728648423,
-                  "deepestPair": {
-                    "body": "Q_1_4",
-                    "collider": "左腕"
-                  }
+                  "deepest": 0,
+                  "deepestPair": null
                 }
               },
               "layerCrossing": {
                 "pairs": 13969,
                 "crossedFrames": 0,
                 "closest": {
-                  "share": 0.8159192240161607,
+                  "share": 0.8621036262642319,
                   "bodies": [
-                    "Q_0_12",
-                    "Skn_R_BeltA_01"
+                    "Q_0_3",
+                    "Skn_L_BeltA_01"
                   ]
                 }
               }
@@ -558,7 +555,7 @@
             "exitCode": 0,
             "error": null,
             "assetSha256": "18c41c59994c5bba93c145f573fdf4b733e5f127111d09cfd504ee9709a2c8ad",
-            "performerSha256": "3f5cca7368b3edfceb07de6e457f55da213153fd7aebbddfdfbccba04dc49dfa",
+            "performerSha256": "144aaabcf77098d448239e6f2d748583dfe5f7d37698230b09adb60e9bcfc026",
             "secondary": {
               "frames": 1800,
               "simulatedBones": 274,
@@ -580,45 +577,45 @@
                 "pairs": 13969,
                 "crossedFrames": 0,
                 "closest": {
-                  "share": 1.0327514369483752,
+                  "share": 0.9522812419198939,
                   "bodies": [
-                    "W_1_1",
-                    "左D_9_1"
+                    "Q_0_12",
+                    "Skn_R_BeltA_01"
                   ]
                 }
               },
               "restJitter": {
-                "degPerFrame": 1.5324958755276894,
-                "bone": "Q_3_6"
+                "degPerFrame": 3.6997648007549566,
+                "bone": "Q_3_11"
               }
             },
             "report": null
           }
         ],
         "cost": {
-          "meanMs": 5.907508396111114,
-          "p95Ms": 9.16639899999791,
+          "meanMs": 5.03730549999999,
+          "p95Ms": 8.240830000000642,
           "runs": [
             {
               "run": "runs/ellen--cost-1",
               "exitCode": 0,
               "error": null,
-              "meanMs": 6.630585111666657,
-              "p95Ms": 10.044988999999987
+              "meanMs": 5.03730549999999,
+              "p95Ms": 8.240830000000642
             },
             {
               "run": "runs/ellen--cost-2",
               "exitCode": 0,
               "error": null,
-              "meanMs": 5.866605190555571,
-              "p95Ms": 9.16639899999791
+              "meanMs": 4.905417403888884,
+              "p95Ms": 8.116750999999567
             },
             {
               "run": "runs/ellen--cost-3",
               "exitCode": 0,
               "error": null,
-              "meanMs": 5.907508396111114,
-              "p95Ms": 9.005229000000327
+              "meanMs": 5.079686752777755,
+              "p95Ms": 8.336460000000443
             }
           ]
         },
@@ -634,15 +631,15 @@
             "exitCode": 0,
             "error": null,
             "assetSha256": "79b622d0a87ab61516d2c3008d241d9145daa905acbcbd29d070c68cc55fa437",
-            "performerSha256": "9a50781ccab30b5bafd747fce285df22ca3e33c279a94b80a0a8b52f221b58fe",
+            "performerSha256": "3cab32385264bdfb6b8667e2ec9c5c797b15107e73d6f7e33929bb438c8fc420",
             "secondary": {
               "frames": 1800,
               "simulatedBones": 655,
               "piercing": {
                 "headHung": {
                   "pairs": 7317,
-                  "piercedFrames": 1,
-                  "deepest": 0.05346556193619789,
+                  "piercedFrames": 0,
+                  "deepest": 0.001968962985594902,
                   "deepestPair": {
                     "body": "左侧发B5",
                     "collider": "胸"
@@ -650,8 +647,8 @@
                 },
                 "bodyHung": {
                   "pairs": 13747,
-                  "piercedFrames": 688,
-                  "deepest": 0.26280264504167183,
+                  "piercedFrames": 711,
+                  "deepest": 0.2118504822308253,
                   "deepestPair": {
                     "body": "左袖子_3_2",
                     "collider": "左ひじ"
@@ -662,9 +659,9 @@
                 "pairs": 135515,
                 "crossedFrames": 0,
                 "closest": {
-                  "share": 0.8580092808839158,
+                  "share": 0.6632838155852381,
                   "bodies": [
-                    "右侧发B5",
+                    "右侧发A11",
                     "Bone_Piao082_R"
                   ]
                 }
@@ -757,15 +754,15 @@
             "exitCode": 0,
             "error": null,
             "assetSha256": "79b622d0a87ab61516d2c3008d241d9145daa905acbcbd29d070c68cc55fa437",
-            "performerSha256": "98ba3ab78acb07ad7311ffaa6fe998bc411ed4facf95aeeb0fdc000def6c1eb9",
+            "performerSha256": "9a44c71d86395c2604779f278aa7321d427fc3a8983e80fd75b72fd989362ff4",
             "secondary": {
               "frames": 1800,
               "simulatedBones": 655,
               "piercing": {
                 "headHung": {
                   "pairs": 7317,
-                  "piercedFrames": 1,
-                  "deepest": 0.05346556193619789,
+                  "piercedFrames": 0,
+                  "deepest": 0.001968962985594902,
                   "deepestPair": {
                     "body": "左侧发B5",
                     "collider": "胸"
@@ -773,8 +770,8 @@
                 },
                 "bodyHung": {
                   "pairs": 13747,
-                  "piercedFrames": 674,
-                  "deepest": 0.26280264504167183,
+                  "piercedFrames": 691,
+                  "deepest": 0.2118504822308253,
                   "deepestPair": {
                     "body": "左袖子_3_2",
                     "collider": "左ひじ"
@@ -785,45 +782,45 @@
                 "pairs": 135515,
                 "crossedFrames": 0,
                 "closest": {
-                  "share": 0.8580092808839158,
+                  "share": 0.6632838155852381,
                   "bodies": [
-                    "右侧发B5",
+                    "右侧发A11",
                     "Bone_Piao082_R"
                   ]
                 }
               },
               "restJitter": {
-                "degPerFrame": 14.302077335122872,
-                "bone": "左袖子_0_4"
+                "degPerFrame": 52.86605395803641,
+                "bone": "左袖子_3_2"
               }
             },
             "report": null
           }
         ],
         "cost": {
-          "meanMs": 10.819354503888889,
-          "p95Ms": 18.164957999999388,
+          "meanMs": 9.530242226111081,
+          "p95Ms": 16.423259999999573,
           "runs": [
             {
               "run": "runs/aemeath--cost-1",
               "exitCode": 0,
               "error": null,
-              "meanMs": 10.732980691111157,
-              "p95Ms": 18.164957999999388
+              "meanMs": 9.685390902777787,
+              "p95Ms": 16.61938999999984
             },
             {
               "run": "runs/aemeath--cost-2",
               "exitCode": 0,
               "error": null,
-              "meanMs": 10.819354503888889,
-              "p95Ms": 18.089497000000847
+              "meanMs": 9.485517551666652,
+              "p95Ms": 16.279569999998785
             },
             {
               "run": "runs/aemeath--cost-3",
               "exitCode": 0,
               "error": null,
-              "meanMs": 10.946824838333388,
-              "p95Ms": 18.339938000000984
+              "meanMs": 9.530242226111081,
+              "p95Ms": 16.423259999999573
             }
           ]
         },
@@ -839,7 +836,7 @@
             "exitCode": 0,
             "error": null,
             "assetSha256": "d07d41db95cbcf3ba76d0e8d5d63b640855af61df4cb75bb2b9b6ae7eb5e6553",
-            "performerSha256": "1d51a26537d07f1c4647a31749121f61892e8a4c8f95aa638873da75bab947d9",
+            "performerSha256": "99e043446732e89670baa699321546ff2b14b9975117a623dec533c6993e23bf",
             "secondary": {
               "frames": 1800,
               "simulatedBones": 404,
@@ -853,9 +850,9 @@
                 "bodyHung": {
                   "pairs": 6390,
                   "piercedFrames": 0,
-                  "deepest": 0.03392035018492301,
+                  "deepest": 0.04301971255976911,
                   "deepestPair": {
-                    "body": "DressB_1_11",
+                    "body": "DressB_1_10",
                     "collider": "下半身"
                   }
                 }
@@ -864,10 +861,10 @@
                 "pairs": 50822,
                 "crossedFrames": 0,
                 "closest": {
-                  "share": 0.8939053297928873,
+                  "share": 0.8784709337873088,
                   "bodies": [
-                    "左Shair_B_2",
-                    "左Ear_1"
+                    "右Shair_B_2",
+                    "右Ear_1"
                   ]
                 }
               }
@@ -956,7 +953,7 @@
             "exitCode": 0,
             "error": null,
             "assetSha256": "d07d41db95cbcf3ba76d0e8d5d63b640855af61df4cb75bb2b9b6ae7eb5e6553",
-            "performerSha256": "91dd18d19164fa05fb695ddabf19575a758ee4bf7eb8026880ca9349d3c69d61",
+            "performerSha256": "3c5279cf37468fbec303375c9e9b9260ff2421faaa4c54171b14a3941e6ddcae",
             "secondary": {
               "frames": 1800,
               "simulatedBones": 404,
@@ -970,9 +967,9 @@
                 "bodyHung": {
                   "pairs": 6390,
                   "piercedFrames": 0,
-                  "deepest": 0.03392035018492301,
+                  "deepest": 0.04301971255976911,
                   "deepestPair": {
-                    "body": "DressB_1_11",
+                    "body": "DressB_1_10",
                     "collider": "下半身"
                   }
                 }
@@ -981,45 +978,45 @@
                 "pairs": 50822,
                 "crossedFrames": 0,
                 "closest": {
-                  "share": 0.8939053297928873,
+                  "share": 0.8784709337873088,
                   "bodies": [
-                    "左Shair_B_2",
-                    "左Ear_1"
+                    "右Shair_B_2",
+                    "右Ear_1"
                   ]
                 }
               },
               "restJitter": {
-                "degPerFrame": 10.543378203501746,
-                "bone": "DressA_2_18"
+                "degPerFrame": 6.980336431593829,
+                "bone": "Daimao_2"
               }
             },
             "report": null
           }
         ],
         "cost": {
-          "meanMs": 7.460170048888878,
-          "p95Ms": 12.61771900000167,
+          "meanMs": 6.949674648888884,
+          "p95Ms": 12.032489999999598,
           "runs": [
             {
               "run": "runs/carlotta--cost-1",
               "exitCode": 0,
               "error": null,
-              "meanMs": 7.561122355555467,
-              "p95Ms": 12.723008000000846
+              "meanMs": 6.84791189333335,
+              "p95Ms": 11.851650000000518
             },
             {
               "run": "runs/carlotta--cost-2",
               "exitCode": 0,
               "error": null,
-              "meanMs": 7.460170048888878,
-              "p95Ms": 12.61771900000167
+              "meanMs": 6.955015024999987,
+              "p95Ms": 12.032489999999598
             },
             {
               "run": "runs/carlotta--cost-3",
               "exitCode": 0,
               "error": null,
-              "meanMs": 7.016304013888869,
-              "p95Ms": 12.054297999999108
+              "meanMs": 6.949674648888884,
+              "p95Ms": 12.058400000001711
             }
           ]
         },
@@ -1035,7 +1032,7 @@
             "exitCode": 0,
             "error": null,
             "assetSha256": "f15306cc056f5dfc4c0ab439e15e88433b8021a460dc858e77391876f4b68da7",
-            "performerSha256": "c62c3011f31b3e8cd1d866ce4450c1b0dc13cfd636d87e740cfc785ee4d3684d",
+            "performerSha256": "4c828150afcb0d64d3ab91ea8978349438a24a94746b6c8a9a7eca4b7fb45df4",
             "secondary": {
               "frames": 1800,
               "simulatedBones": 349,
@@ -1048,8 +1045,8 @@
                 },
                 "bodyHung": {
                   "pairs": 4505,
-                  "piercedFrames": 1,
-                  "deepest": 0.052684728712162954,
+                  "piercedFrames": 2,
+                  "deepest": 0.0549190991187119,
                   "deepestPair": {
                     "body": "Bone_C2_LV1_Shuijing_Root",
                     "collider": "右ひじ"
@@ -1060,10 +1057,10 @@
                 "pairs": 37459,
                 "crossedFrames": 0,
                 "closest": {
-                  "share": 1.1809293486677854,
+                  "share": 1.2037422338394335,
                   "bodies": [
                     "Bone_C2_Hair_BR_04_L01_01",
-                    "qz_6_6"
+                    "qz_6_8"
                   ]
                 }
               }
@@ -1152,7 +1149,7 @@
             "exitCode": 0,
             "error": null,
             "assetSha256": "f15306cc056f5dfc4c0ab439e15e88433b8021a460dc858e77391876f4b68da7",
-            "performerSha256": "43dc47d9240c2e774b21d3710a8ce15fb34997dfde94c7aa52820640600f340f",
+            "performerSha256": "002e51e40dcd96bb25a473470d4b22b01b743e0f083fab71896a40fba58fb26c",
             "secondary": {
               "frames": 1800,
               "simulatedBones": 349,
@@ -1166,10 +1163,10 @@
                 "bodyHung": {
                   "pairs": 4505,
                   "piercedFrames": 0,
-                  "deepest": 0.0016639749775961832,
+                  "deepest": 0.010322646752946252,
                   "deepestPair": {
-                    "body": "qzs_0_2",
-                    "collider": "上半身"
+                    "body": "qz_1_7",
+                    "collider": "下半身"
                   }
                 }
               },
@@ -1177,45 +1174,45 @@
                 "pairs": 37459,
                 "crossedFrames": 0,
                 "closest": {
-                  "share": 1.1809293486677854,
+                  "share": 1.2037422338394335,
                   "bodies": [
                     "Bone_C2_Hair_BR_04_L01_01",
-                    "qz_6_6"
+                    "qz_6_8"
                   ]
                 }
               },
               "restJitter": {
-                "degPerFrame": 36.016192740021374,
-                "bone": "qzs_0_0"
+                "degPerFrame": 23.74958587250976,
+                "bone": "qz_0_7"
               }
             },
             "report": null
           }
         ],
         "cost": {
-          "meanMs": 4.799837990555549,
-          "p95Ms": 8.140278999999282,
+          "meanMs": 4.614526458333317,
+          "p95Ms": 7.904590000000098,
           "runs": [
             {
               "run": "runs/elysia--cost-1",
               "exitCode": 0,
               "error": null,
-              "meanMs": 4.902990035555562,
-              "p95Ms": 8.219059000000925
+              "meanMs": 4.614526458333317,
+              "p95Ms": 7.904590000000098
             },
             {
               "run": "runs/elysia--cost-2",
               "exitCode": 0,
               "error": null,
-              "meanMs": 4.799837990555549,
-              "p95Ms": 8.140278999999282
+              "meanMs": 4.762195196111116,
+              "p95Ms": 8.11087999999836
             },
             {
               "run": "runs/elysia--cost-3",
               "exitCode": 0,
               "error": null,
-              "meanMs": 4.744087453333349,
-              "p95Ms": 8.11569899999995
+              "meanMs": 4.6074413538888965,
+              "p95Ms": 7.887869999998657
             }
           ]
         },
@@ -1231,7 +1228,7 @@
             "exitCode": 0,
             "error": null,
             "assetSha256": "dca08f714723fb514b1022584bdaec3f27bc0383ab92d7a44cf26f266198087d",
-            "performerSha256": "f898241de6672431b306771e38459bebc319cebfc3398f02562705530a86d61f",
+            "performerSha256": "a0ffe84d8257208909e0aabce428649db4e4a63f3d9525279deb9e2a225d5cb3",
             "secondary": {
               "frames": 1800,
               "simulatedBones": 468,
@@ -1244,8 +1241,8 @@
                 },
                 "bodyHung": {
                   "pairs": 6878,
-                  "piercedFrames": 75,
-                  "deepest": 0.23616289045621525,
+                  "piercedFrames": 128,
+                  "deepest": 0.23751111447622053,
                   "deepestPair": {
                     "body": "裙_5_4",
                     "collider": "左ひじ"
@@ -1256,7 +1253,7 @@
                 "pairs": 38088,
                 "crossedFrames": 0,
                 "closest": {
-                  "share": 0.9135656921525811,
+                  "share": 0.9083862470605117,
                   "bodies": [
                     "右側長髮1-6",
                     "右側長髮2-6"
@@ -1351,7 +1348,7 @@
             "exitCode": 0,
             "error": null,
             "assetSha256": "dca08f714723fb514b1022584bdaec3f27bc0383ab92d7a44cf26f266198087d",
-            "performerSha256": "4638ce33f59fe51311fc613e347f14d6d974c24c37fa968da62c3779c8c4cbb3",
+            "performerSha256": "f8bcb76e201f9299e4641f477d5a9df7f6492fb9db949ae6d7eca82bd2b5f883",
             "secondary": {
               "frames": 1800,
               "simulatedBones": 468,
@@ -1364,8 +1361,8 @@
                 },
                 "bodyHung": {
                   "pairs": 6878,
-                  "piercedFrames": 75,
-                  "deepest": 0.23616289045621525,
+                  "piercedFrames": 127,
+                  "deepest": 0.23751111447622053,
                   "deepestPair": {
                     "body": "裙_5_4",
                     "collider": "左ひじ"
@@ -1376,7 +1373,7 @@
                 "pairs": 38088,
                 "crossedFrames": 0,
                 "closest": {
-                  "share": 0.9135656921525811,
+                  "share": 0.9083862470605117,
                   "bodies": [
                     "右側長髮1-6",
                     "右側長髮2-6"
@@ -1384,37 +1381,37 @@
                 }
               },
               "restJitter": {
-                "degPerFrame": 7.998409384313039,
-                "bone": "右袖帶1-2"
+                "degPerFrame": 10.631214456985193,
+                "bone": "左袖帶1-2"
               }
             },
             "report": null
           }
         ],
         "cost": {
-          "meanMs": 7.869962377777813,
-          "p95Ms": 13.74218800000017,
+          "meanMs": 7.7837676016666535,
+          "p95Ms": 13.602740000000267,
           "runs": [
             {
               "run": "runs/aha--cost-1",
               "exitCode": 0,
               "error": null,
-              "meanMs": 7.800591655555592,
-              "p95Ms": 13.609669000001304
+              "meanMs": 7.799594268333369,
+              "p95Ms": 13.746320000000196
             },
             {
               "run": "runs/aha--cost-2",
               "exitCode": 0,
               "error": null,
-              "meanMs": 7.869962377777813,
-              "p95Ms": 13.74218800000017
+              "meanMs": 7.7837676016666535,
+              "p95Ms": 13.602740000000267
             },
             {
               "run": "runs/aha--cost-3",
               "exitCode": 0,
               "error": null,
-              "meanMs": 9.94509633166662,
-              "p95Ms": 15.689947999999276
+              "meanMs": 7.583077017222181,
+              "p95Ms": 13.365200000000186
             }
           ]
         },
