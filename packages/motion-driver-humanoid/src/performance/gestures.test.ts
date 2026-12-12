@@ -1408,16 +1408,19 @@ describe('co-speech gestures', () => {
       expect(largest(motion, 5 + enter, 7)).toBeGreaterThan(0.5 * DEG)
     })
 
+    /** Chisa with 1.1 degrees less pitch for the eyes: a look 20 degrees down leaves them under a degree of room. */
+    const tightEyes: BodyRigTraits = { ...chisaTraits, eyePitchLimit: chisaTraits.eyePitchLimit - 1.1 * DEG }
+
     it('keeps the nod inside the room the eyes have left, so a look held off the head\'s axis stays on its target', () => {
-      // A goal 20 degrees down: the head takes 8 of them, and the eyes 12 of the 14.3 they have (`eyePitchLimit`).
-      // The gaze has settled on it before she speaks at 1 s.
+      // A goal 20 degrees down: the head takes 8 and the eyes 12 of this rig's 13.2 (Chisa's `eyePitchLimit` less
+      // 1.1), so the fitted nod asks for over four times the room. The gaze has settled before she speaks at 1 s.
       const script = speech(0.85, { gazeGoal: () => ({ yaw: 0, pitch: 20 * DEG }) })
-      const rig = chisaTraits
+      const rig = tightEyes
       const run = perform(script, 8, { traits: rig })
       const bare = perform(script, 8, { traits: rig, layers: false })
       const room = rig.eyePitchLimit - Math.max(...bare.frames.slice(frameAt(1), frameAt(7)).map(frame => Math.abs(frame.eyes.aimPitch)))
-      expect(room).toBeGreaterThan(1 * DEG)
-      expect(room).toBeLessThan(3 * DEG)
+      expect(room).toBeGreaterThan(0.5 * DEG)
+      expect(room).toBeLessThan(1 * DEG)
       const motion = added(script, 8, rig)
       const whole = added(script, 8, { ...rig, eyes: null })
       const nod = motion.map(frame => Math.abs(frame[1] + frame[4]))
@@ -1459,11 +1462,11 @@ describe('co-speech gestures', () => {
         const speed = nod.slice(1).map((value, i) => (value - nod[i]) / BODY_TICK)
         return speed.slice(1).map((value, i) => Math.abs(value - speed[i]) / DEG)
       }
-      const limited = steps(chisaTraits)
+      const limited = steps(tightEyes)
       const largest = (values: readonly number[], from: number, to: number) => Math.max(...values.slice(frameAt(from), frameAt(to)))
       // The nod is cut: after the look it is far smaller than the whole motion.
       const nod = (rig: BodyRigTraits) => Math.max(...added(script, 8, rig).slice(frameAt(5), frameAt(7)).map(frame => Math.abs(frame[1] + frame[4])))
-      expect(nod(chisaTraits)).toBeLessThan(nod({ ...chisaTraits, eyes: null }) / 2)
+      expect(nod(tightEyes)).toBeLessThan(nod({ ...tightEyes, eyes: null }) / 2)
       // Its speed changes from one tick to the next by under half of the 30 degrees a second the pops report counts.
       // Cut to the room as it is at each tick, it changed by over 200.
       expect(largest(limited, 3.9, 5)).toBeLessThan(15)

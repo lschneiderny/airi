@@ -2,16 +2,19 @@ import process from 'node:process'
 
 import { fileURLToPath } from 'node:url'
 
-import { TALK_HEAD_AXES, TALK_HEAD_FIT, TALK_HEAD_VIGOUR, TalkHead } from '@proj-airi/motion-driver-humanoid/performance'
+import { TALK_HEAD_AXES, TALK_HEAD_FIT, TALK_HEAD_VIGOUR, TALK_TRUNK_AXIS_BANDS, TALK_TRUNK_FIT, TalkHead, TalkTrunk } from '@proj-airi/motion-driver-humanoid/performance'
 import { describe, expect, it } from 'vitest'
 
 import { readManifest } from '../reference/manifest'
-import { takeName, talkTakes } from './capture'
-import { fitTalk, fitTalkFromCapture, readTalkFit, readTalkHead } from './fit'
+import { SPEAKERS, speakerTakeName, speakerTakes, takeName, talkTakes } from './capture'
+import { fitTalk, readPerformerTake, readSpeakerTake, readTalkFit, readTalkHead, readTalkTrunk, trunkFitOf } from './fit'
 import { TALK_QUANTITIES } from './reading'
 
 const manifestPath = fileURLToPath(new URL('../../../fixtures/motion3d/realism-clips.json', import.meta.url))
 const mocapDir = process.env.AIRI_QA_MOCAP_DIR
+/** The seeds the fit did not read: the generators must read the same at them, or the fit holds for its own seeds only. */
+const OTHER_SEEDS = [5, 6, 7, 8]
+const meanOf = (values: readonly number[]) => values.reduce((sum, value) => sum + value, 0) / values.length
 
 describe('the talking head', () => {
   it('moves by the gains and the vigour of the committed fit', () => {
@@ -20,57 +23,91 @@ describe('the talking head', () => {
     expect(TALK_HEAD_VIGOUR).toEqual({ spread: headVigour.spread.value, seconds: headVigour.seconds.value })
   })
 
-  // The fit reads seeds 1 to 4. Other seeds' motion must read the same, or the fit holds for those seeds only.
-  it('alone reads the takes\' median in every band and in its vigour, at seeds the fit did not read', () => {
+  it('alone reads the speakers\' median in every band and in its vigour, at seeds the fit did not read', () => {
     const { bands } = readTalkFit()
-    const seeds = [5, 6, 7, 8].map(seed => readTalkHead(new TalkHead(seed), 600))
-    const mean = (read: (reading: typeof seeds[number]) => number) => seeds.reduce((sum, reading) => sum + read(reading), 0) / seeds.length
+    const seeds = OTHER_SEEDS.map(seed => readTalkHead(new TalkHead(seed), 600))
+    const mean = (read: (reading: typeof seeds[number]) => number) => meanOf(seeds.map(read))
     const medians = { turn: [bands.headTurnMid, bands.headTurnFast], nod: [bands.headNodMid, bands.headNodFast], tilt: [bands.headTiltMid, bands.headTiltFast] }
     const read = [
       ...TALK_HEAD_AXES.flatMap(axis => [
-        [`${axis} mid`, mean(reading => reading.bands[axis].mid) / medians[axis][0].p50],
-        [`${axis} fast`, mean(reading => reading.bands[axis].fast) / medians[axis][1].p50],
+        [`${axis} mid`, mean(reading => reading.bands[axis].mid) / medians[axis][0].speakers!.p50],
+        [`${axis} fast`, mean(reading => reading.bands[axis].fast) / medians[axis][1].speakers!.p50],
       ] as const),
-      ['vigour variety', mean(reading => reading.variety) / bands.headVigourVariety.p50] as const,
-      ['vigour carry', mean(reading => reading.carry) / bands.headVigourCarry.p50] as const,
+      ['vigour variety', mean(reading => reading.variety) / bands.headVigourVariety.speakers!.p50] as const,
+      ['vigour carry', mean(reading => reading.carry) / bands.headVigourCarry.speakers!.p50] as const,
     ]
     // Within a tenth of each median.
     expect(read.filter(([, ratio]) => Math.abs(ratio - 1) > 0.1)).toEqual([])
   })
 })
 
+describe('the talking trunk', () => {
+  const read = () => OTHER_SEEDS.map(seed => readTalkTrunk(new TalkHead(seed), new TalkTrunk(seed), 600))
+
+  it('moves by the gains and the link of the committed fit', () => {
+    expect(TALK_TRUNK_FIT).toEqual(trunkFitOf(readTalkFit().fit))
+  })
+
+  it('alone reads the speakers\' median in every band of the chest and the hips, and their link, at seeds the fit did not read', () => {
+    const { bands, fit } = readTalkFit()
+    const seeds = read()
+    const names = { chest: { turn: 'trunkTurn', nod: 'trunkNod', tilt: 'trunkTilt' }, hips: { turn: 'hipsTurn', nod: 'hipsNod', tilt: 'hipsTilt' } } as const
+    const ratios = (['chest', 'hips'] as const).flatMap(part => TALK_HEAD_AXES.flatMap(axis => TALK_TRUNK_AXIS_BANDS[axis].map((band) => {
+      const quantity = `${names[part][axis]}${band === 'slow' ? 'Slow' : band === 'mid' ? 'Mid' : 'Fast'}` as typeof TALK_QUANTITIES[number]
+      return [`${part} ${axis} ${band}`, meanOf(seeds.map(reading => reading[part].bands[axis][band])) / bands[quantity].speakers!.p50] as const
+    })))
+    // Within a tenth of each median.
+    expect(ratios.filter(([, ratio]) => Math.abs(ratio - 1) > 0.1)).toEqual([])
+    // The link is a correlation: within a tenth of one.
+    const links = TALK_HEAD_AXES.map(axis => [axis, meanOf(seeds.map(reading => reading.link[axis])) - fit.hipsTrunk[axis].value] as const)
+    expect(links.filter(([, difference]) => Math.abs(difference) > 0.1)).toEqual([])
+  })
+
+  // The trunk has no vigour of its own: it moves by the head's level. Nothing is fitted to these readings, so they
+  // are held to the speakers' range, not to their median.
+  it('rises and falls with the head\'s vigour as far as speakers\' do, and changes as much from second to second', () => {
+    const { bands } = readTalkFit()
+    const seeds = read()
+    const inside = (value: number, quantity: typeof TALK_QUANTITIES[number]) => value >= bands[quantity].speakers!.p5 && value <= bands[quantity].speakers!.p95
+    expect(inside(meanOf(seeds.map(reading => reading.headTrunkVigour)), 'headTrunkVigour')).toBe(true)
+    expect(inside(meanOf(seeds.map(reading => reading.chest.variety)), 'trunkVigourVariety')).toBe(true)
+    expect(inside(meanOf(seeds.map(reading => reading.chest.carry)), 'trunkVigourCarry')).toBe(true)
+  })
+})
+
 describe('the committed talk fit', () => {
-  it('lists one take for each talk take of the realism manifest and is the fit of those takes', async () => {
+  it('lists the takes of every speaker and of the one performer, and is the fit of those takes', async () => {
     const committed = readTalkFit()
     const manifest = await readManifest(manifestPath)
-    expect(committed.takes.map(take => take.clip)).toEqual(talkTakes(manifest).map(takeName))
+    expect(committed.takes.performer.map(take => take.clip)).toEqual(talkTakes(manifest).map(takeName))
+    expect(new Set(committed.takes.speakers.map(take => take.speaker))).toEqual(new Set(Array.from({ length: SPEAKERS.count }, (_, i) => i + 1)))
+    // A speaker's take is named by its numbers alone, and is one of the takes the set reads.
+    for (const take of committed.takes.speakers)
+      expect(SPEAKERS.takes.map(number => speakerTakeName({ speaker: take.speaker, take: number }))).toContain(take.clip)
+    // Every quantity is read on enough speakers to be judged over them.
+    expect(TALK_QUANTITIES.filter(quantity => committed.bands[quantity].over !== 'speakers')).toEqual([])
     const fitted = fitTalk(committed.takes)
     expect(fitted.fit).toEqual(committed.fit)
-    for (const band of ['mid', 'fast'] as const) {
-      expect(fitted.headUnit[band].mid, band).toBeCloseTo(committed.headUnit[band].mid, 9)
-      expect(fitted.headUnit[band].fast, band).toBeCloseTo(committed.headUnit[band].fast, 9)
-    }
-    for (const quantity of TALK_QUANTITIES) {
-      expect(fitted.bands[quantity].p5, quantity).toBeCloseTo(committed.bands[quantity].p5, 9)
-      expect(fitted.bands[quantity].p50, quantity).toBeCloseTo(committed.bands[quantity].p50, 9)
-      expect(fitted.bands[quantity].p95, quantity).toBeCloseTo(committed.bands[quantity].p95, 9)
-    }
-  }, 120000)
-
-  it.runIf(mocapDir)('is what the capture takes read', async () => {
-    const committed = readTalkFit()
-    const rebuilt = await fitTalkFromCapture(mocapDir ?? '', await readManifest(manifestPath), new AbortController().signal)
-    expect(rebuilt.takes.map(take => take.clip)).toEqual(committed.takes.map(take => take.clip))
-    for (const [i, take] of rebuilt.takes.entries()) {
-      expect(take.seconds, take.clip).toBeCloseTo(committed.takes[i].seconds, 9)
-      for (const quantity of TALK_QUANTITIES) {
-        const [value, stored] = [take.values[quantity], committed.takes[i].values[quantity]]
-        if (value === null || stored === null)
-          expect(value, `${take.clip} ${quantity}`).toBe(stored)
-        else
-          expect(value, `${take.clip} ${quantity}`).toBeCloseTo(stored, 9)
+    for (const unit of ['headUnit', 'trunkUnit'] as const) {
+      for (const [band, reads] of Object.entries(fitted[unit])) {
+        for (const [read, value] of Object.entries(reads))
+          expect(value, `${unit} ${band} ${read}`).toBeCloseTo((committed[unit] as Record<string, Record<string, number>>)[band][read], 9)
       }
     }
-    expect(rebuilt.fit).toEqual(committed.fit)
+    expect(fitted.bands).toEqual(committed.bands)
+  }, 240000)
+
+  // A full read of the capture takes an hour: one take of each speaker and every eighth of the one performer's.
+  it.runIf(mocapDir)('holds what the capture takes read', async () => {
+    const committed = readTalkFit()
+    const manifest = await readManifest(manifestPath)
+    for (const [i, clip] of talkTakes(manifest).entries()) {
+      if (i % 8 === 0)
+        expect(await readPerformerTake(mocapDir ?? '', clip), takeName(clip)).toEqual(committed.takes.performer[i])
+    }
+    for (let speaker = 1; speaker <= SPEAKERS.count; speaker++) {
+      const [take] = await speakerTakes(mocapDir ?? '', speaker)
+      expect(await readSpeakerTake(mocapDir ?? '', take), speakerTakeName(take)).toEqual(committed.takes.speakers.find(row => row.clip === speakerTakeName(take)))
+    }
   }, 900000)
 })

@@ -1367,14 +1367,14 @@ While she speaks and may gesture, the body layer also moves the head on its
 own (`TalkHead` in `performance/talk-head.ts`, MMD only): in each of yaw, pitch
 and roll, three oscillators between 0.5 and 2 Hz and three between 2 and 6 Hz,
 whose rates wander inside the band so no stretch repeats. One level scales
-the whole motion and moves by minimum jerk to a new level every 1.1 s, each
-drawn log-normally about 1 inside its middle nine tenths (0.26 to 3.8), so
+the whole motion and moves by minimum jerk to a new level every 0.72 s, each
+drawn log-normally about 1 inside its middle nine tenths (0.33 to 3.0), so
 the head is livelier in one second and calmer in the next
-(`TALK_HEAD_VIGOUR`). The six gains (`TALK_HEAD_FIT`, 0.2 to 2.4 degrees) and
+(`TALK_HEAD_VIGOUR`). The six gains (`TALK_HEAD_FIT`, 0.1 to 0.85 degrees) and
 the level's spread and seconds are fitted so the motion alone reads as the
-median of capture of a person talking: in each band of each axis, in how much
-its speed varies from second to second, and in how much of one second's speed
-carries into the next. It is not
+median over 30 speakers of capture of people talking: in each band of each
+axis, in how much its speed varies from second to second, and in how much of
+one second's speed carries into the next. It is not
 timed to the voice's onsets, because a person's head moves no more after an
 onset than at any other time. It eases in over the layers' enter time and out
 over the arms' exit time, takes the gain of her drive as a stroke's size does,
@@ -1402,9 +1402,11 @@ line of sight goes with the head. The gaze leaves the eyes up to 12 degrees
 off the head's axis, so a look 12 degrees or more up or down leaves the nod
 2.3 degrees of room on a rig whose eyes pitch 14.3 degrees. The tilt does not
 turn the line of sight
-and is not limited. `lab:motion3d talk fit` writes the fit to
-lab-tools' `fixtures/motion3d/talk-v1.json`, and a lab-tools test holds the
-constants equal to that file.
+and is not limited.
+
+`lab:motion3d talk fit` writes the fit to lab-tools'
+`fixtures/motion3d/talk-v2.json`, and a lab-tools test holds the constants
+equal to that file.
 While a layer drives an arm channel, that channel keeps its own idle noise (a
 moving hold) and its passive drag yields to the activation, as the plumb line
 and pendulum already do; the drag returns as the activation falls.
