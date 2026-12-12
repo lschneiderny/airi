@@ -124,6 +124,7 @@ export const GENERATORS: readonly Generator[] = [
   { id: 'act', what: 'idle acts', code: [`${PERFORMANCE}/acts.ts`, 'createActLayer'], writes: ['pelvis', 'hips', 'trunk', 'neck', 'head', 'clavicle', 'arm', 'wrist', 'fingers', 'foot'] },
   { id: 'gesture', what: 'co-speech gestures and the arm forms other layers ask it to hold', code: [`${PERFORMANCE}/gestures.ts`, 'createGestureLayers'], writes: ['trunk', 'neck', 'head', 'clavicle', 'arm', 'wrist', 'fingers'] },
   { id: 'talk-head', what: 'the head\'s own turns, nods and tilts while she speaks, which the gesture body layer plays', code: [`${PERFORMANCE}/talk-head.ts`, 'TalkHead'], writes: ['neck', 'head'] },
+  { id: 'talk-trunk', what: 'the chest\'s and the hips\' own turns, nods and leans while she speaks standing, which the gesture body layer plays', code: [`${PERFORMANCE}/talk-trunk.ts`, 'TalkTrunk'], writes: ['hips', 'trunk'] },
   { id: 'cue', what: 'cue gestures: the nod, the shake, the shrug, the lean and the glance', code: [`${PERFORMANCE}/cues.ts`, 'createCueLayer'], writes: ['trunk', 'neck', 'head', 'clavicle', 'arm', 'wrist'] },
   { id: 'reaction', what: 'touch reactions', code: [`${PERFORMANCE}/reactions.ts`, 'createReactionLayer'], writes: ['pelvis', 'trunk', 'neck', 'clavicle', 'arm', 'fingers'] },
 ]

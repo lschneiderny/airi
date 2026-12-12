@@ -73,12 +73,12 @@ describe('the generators', () => {
     const ids = (part: typeof BODY_PARTS[number], direct: boolean) => candidateGenerators(part).filter(candidate => candidate.direct === direct).map(({ generator }) => generator.id)
 
     expect(ids('left-leg', true)).toEqual(['gait', 'turn-planner', 'foot-contact'])
-    expect(ids('left-leg', false)).toEqual(['posture', 'emotion', 'rest', 'act', 'reaction'])
+    expect(ids('left-leg', false)).toEqual(['posture', 'emotion', 'rest', 'act', 'talk-trunk', 'reaction'])
     expect(ids('feet', true)).toEqual(['posture', 'gait', 'turn-planner', 'foot-contact', 'act'])
     // The breath writes the trunk and no head channel, and the head rides on the trunk.
     expect(ids('head', true)).not.toContain('breath')
-    // A turn on the spot changes the way she faces, and the head follows.
-    expect(ids('head', false)).toEqual(['breath', 'turn-planner'])
+    // A turn on the spot changes the way she faces, and the head follows. So it does the talking trunk.
+    expect(ids('head', false)).toEqual(['breath', 'turn-planner', 'talk-trunk'])
     expect(candidateGenerators('feet').map(({ generator }) => generator.id)).not.toContain('breath')
   })
 })
