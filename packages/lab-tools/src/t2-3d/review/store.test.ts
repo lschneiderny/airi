@@ -1,9 +1,9 @@
-import type { Answer, Fault, Mark, Rating, Retraction, SceneSource, SideMark } from './store'
+import type { Answer, Example, Fault, Mark, Rating, Retraction, SceneSource, SideMark } from './store'
 
 import { describe, expect, it } from 'vitest'
 
 import { fixReviewOf, MemoryReviewStore, recordingOn, ReviewRefusal, sceneOf, standingRating } from './store'
-import { poseHeader, TEST_RIG } from './test-recording'
+import { poseHeader, TEST_POSE_DATA, TEST_RIG } from './test-recording'
 
 const ELLEN = 'b'.repeat(64)
 const FIRST_SESSION = '2026-01-02T23:50:00.000Z'
@@ -296,5 +296,28 @@ describe('fix reviews of the review store in memory', () => {
     const second = answer({ at: '2026-01-05T00:03:00.000Z', gone: 'no', goneSide: null })
     await store.append('fix-181', second)
     expect(await stored(store)).toMatchObject({ answer: second, blind: false, revealed: true })
+  })
+})
+
+describe('word examples of the review store in memory', () => {
+  const example: Example = {
+    schema: 'airi.motion-review-example/v1',
+    id: 'example-jerky-walk-s1-0000beef',
+    createdAt: '2026-01-04T00:00:00.000Z',
+    word: 'jerky',
+    scenario: 'walk',
+    rig: { assetSha256: TEST_RIG },
+    broken: { commit: 'c0ffee00aa', dirty: false, seed: 1, run: '/home/user/runs/walk-arms-stepped' },
+    unbroken: { commit: 'c0ffee00aa', dirty: false, seed: 1, run: '/home/user/runs/walk' },
+    recipe: { fault: 'arms-stepped', broken: 'stepped', arguments: ['--scenario=walk', '--fault=arms-stepped'] },
+  }
+
+  it('lists examples apart from scenes and fix reviews, serves their files and refuses every entry', async () => {
+    const store = new MemoryReviewStore([], [], [{ example, files: { 'broken.pose.bin': TEST_POSE_DATA } }])
+    expect(await store.examples()).toEqual([example])
+    expect(await store.scenes()).toEqual([])
+    expect(await store.fixReviews()).toEqual([])
+    expect(await store.file(example.id, 'broken.pose.bin')).toEqual(TEST_POSE_DATA)
+    await expect(store.append(example.id, { kind: 'rating', at: '2026-01-05T00:00:00.000Z', rating: 'close', commit: 'c0ffee00aa' })).rejects.toThrow(ReviewRefusal)
   })
 })
