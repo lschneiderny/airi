@@ -20,7 +20,9 @@ describe('the gait\'s stride form', () => {
   it('holds the values of the committed fit for each part it varies', () => {
     const { fit } = readWalkStridesFit()
     const held = (kind: 'size' | 'timing', part: typeof WALK_STRIDE_VARIED[number] | typeof WALK_STRIDE_TURNS[number]) => ({ change: fit[kind][part].change.value, carry: fit[kind][part].carry.value })
-    expect(WALK_STRIDE_FIT).toEqual(Object.fromEntries([...WALK_STRIDE_VARIED, ...WALK_STRIDE_TURNS].map(part => [part, { size: held('size', part), timing: held('timing', part) }])))
+    const parts = Object.fromEntries([...WALK_STRIDE_VARIED, ...WALK_STRIDE_TURNS].map(part => [part, { size: held('size', part), timing: held('timing', part) }]))
+    // The pelvis travel draws its own change net of what the stride's pace adds to it.
+    expect(WALK_STRIDE_FIT).toEqual({ ...parts, travel: { ...parts.travel, size: { ...parts.travel.size, change: fit.travelNet.change.value } } })
   })
 
   it('holds the values of the committed fit for the stride\'s own time and length', () => {

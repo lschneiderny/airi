@@ -20,7 +20,12 @@ import { createRandomStream } from '../random'
  * from every style's steady runs of three strides together. `packages/lab-tools/fixtures/motion3d/walk-strides-v2.json`
  * holds the fit with its spread over the styles and its source, and a lab-tools test holds these numbers equal to it.
  * Change them only by fitting again.
-
+ *
+ * The travel's size `change` is its own, net of the stride's pace: the gait already carries each stride's time and
+ * length (`WALK_PACE_FIT`) into the travel, and in the capture walks those differences explain 0.494 of the travel's
+ * difference from stride to stride (fitted through zero over every style's steady pairs, `fit.travelNet`). The total
+ * reads 0.151 at the styles' median and the travel's own part 0.092. Drawing the total on top of the pace counted the
+ * pace twice (issue 292).
  *
  * The palm's two turns draw their own size and timing: in the capture walks they go their own way from the upper
  * arm's swing, which they followed exactly before (issue 294).
@@ -35,7 +40,7 @@ export const WALK_STRIDE_FIT = {
   armTurn: { size: { change: 0.413, carry: 0.249 }, timing: { change: 0.111, carry: 0.268 } },
   forearmTurn: { size: { change: 0.459, carry: 0.206 }, timing: { change: 0.117, carry: 0.318 } },
   chest: { size: { change: 0.169, carry: 0.205 }, timing: { change: 0.017, carry: 0.068 } },
-  travel: { size: { change: 0.151, carry: 0.234 }, timing: { change: 0.013, carry: 0.34 } },
+  travel: { size: { change: 0.092, carry: 0.234 }, timing: { change: 0.013, carry: 0.34 } },
 } as const
 
 export type StridePart = keyof typeof WALK_STRIDE_FIT
