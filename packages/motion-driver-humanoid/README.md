@@ -395,7 +395,7 @@ inward at the front of its swing and outward behind it, 7 degrees either way at 
 4.5, sized by the style's arm swing): acted walks roll the forearm 7 to 19 degrees within a stride, and about half the
 authored MMD walks key the arm twist bone. The roll turns about a palm that faces backward of the thigh: the walk turns
 the forearm in by `WALK_HAND_FIT.palmBack`, 21.446 degrees, fitted to 26 capture walks of six people and held equal to
-`packages/lab-tools/fixtures/motion3d/walk-hands-v1.json` by a lab-tools test; change it only by fitting again
+`packages/lab-tools/fixtures/motion3d/walk-hands-v2.json` by a lab-tools test; change it only by fitting again
 (`pnpm lab:motion3d walk-hands fit`). Before the fit the walk held the rest's palm to the thigh. The performer feeds the
 roll through its followers' inverse, as it does the other swung joints. The wrist and fingers come from the performer's
 followers.

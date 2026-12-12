@@ -563,7 +563,7 @@ const headCounterLag = 0.08
 export const WALK_ARM_FIT = { swing: 11.413, elbow: 13.062, clavicle: 1.824, elbowLag: 0.035, elbowSecondInStep: 0.245, elbowSecondLate: -0.072, clavicleRise: 1.846, clavicleRiseLag: -0.009, counter: 0.835 } as const
 /**
  * The walking hand, fitted to capture walks by `pnpm lab:motion3d walk-hands fit`, which writes
- * `packages/lab-tools/fixtures/motion3d/walk-hands-v1.json` (26 walks of six people: 14 styles of the 100STYLE actor and
+ * `packages/lab-tools/fixtures/motion3d/walk-hands-v2.json` (26 walks of six people: 14 styles of the 100STYLE actor and
  * 12 LAFAN1 walks of five subjects). A lab-tools test holds this number equal to it. Change it only by fitting again.
  *
  * `palmBack` is how far a walking palm faces backward, degrees, read from the knuckles' places against the direction of

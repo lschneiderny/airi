@@ -74,7 +74,7 @@ export function fitWalkHands(takes: readonly WalkHandsTake[]): Pick<WalkHandsFit
   }
 }
 
-export const WALK_HANDS_FIT_FILE = new URL('../../../fixtures/motion3d/walk-hands-v1.json', import.meta.url)
+export const WALK_HANDS_FIT_FILE = new URL('../../../fixtures/motion3d/walk-hands-v2.json', import.meta.url)
 export const WALK_HANDS_CLIPS_FILE = new URL('../../../fixtures/motion3d/walk-hands-clips.json', import.meta.url)
 
 export function readWalkHandsFit(file: URL | string = WALK_HANDS_FIT_FILE): WalkHandsFit {
