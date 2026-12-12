@@ -126,3 +126,28 @@ Added on 2026-12-12 by [issue 291](https://github.com/lschneiderny/airi/issues/2
 Clearance, pierced share of frames, as main's solver / after / Bullet: Vivian `idle-drive` 0.632 / 0.000 / 0.000, `speak` 0.296 / 0.002 / 0.004, `walk` 0.153 / 0.000 / 0.006; Aha `idle-drive` 0.145 / 0.143 / 0.056, `speak` 0.432 / 0.433 / 0.076, `walk` 0.038 / 0.038 / 0.022. Aha's skirt still parts around the arm as a ruffle, where one chain's sample is pushed out of the arm and the one above it pushed in; her `speak` is about one frame worse. The pair-side table costs about 0.25 ms a frame; every rig stays under Bullet's mean and p95.
 
 Chisa's `speak` body-hung depth stays at 0.053 against a limit of 0.050, on main's solver and after. The pair is the waistband row スカート_0_12 against the chest capsule 上半身3. The row's joint locks it at 0 degrees, its head is fixed to the skeleton, and the head is drawn 0.856 from the capsule's axis, inside its 1.032 radius. The stand posture's chest lean in `speak` lowers the capsule onto the row, and a locked bone cannot swing clear. Bullet's soft joints let the body slide off it.
+
+## Follow-up: damping relative to the skeleton
+
+Added on 2026-12-12 by [issue 313](https://github.com/lschneiderny/airi/issues/313). Some bones whose hang joint locks rotation turned far past their lock on the solver: on Aemeath `Bone_Hair051_M` sat 52.5 degrees turned in the median frame of `walk` and reached 70.0, where Bullet reached 12.9; on Aha `月七1-1` reached 55.9. Traced per substep, no link, collision or contact moved them. The bone's end stayed where it was while the walk carried its head forward, and the limit dragged it back by its 16% each substep. These bodies have the author's linear damping of 1. Damped against the world, such a particle loses all its velocity each substep and moves only by the corrections of that substep, so the limit's share sets how far it trails: about 7.5 degrees of new excess a substep in `walk` against 16% taken back settles near 50 degrees. Bullet also takes all of such a body's velocity, but then solves its joints on velocities, so the body follows its parent rigidly. With the limit made hard, the same bone held within 4 degrees.
+
+- **Damping acts on velocity relative to the skeleton.** Each substep a particle loses the author's share of its velocity relative to where the skeleton carries its rest position at that substep, in place of its velocity in the world. A particle with damping 1 therefore moves with the skeleton and its limits. A particle with damping of 0.99 keeps 98% of its relative velocity a substep, so the change is largest on the bodies authors damp fully. "Linear damping is applied as Bullet applies it" in "What the solver does not model" is superseded.
+
+The new `limitExcess` reading of the secondary measures reports, per run, how far simulated bones turn against their parent past the widest limit of their hang joint. Largest over the four gate runs, in degrees, and the largest median of a run, as main's solver / after / Bullet:
+
+| Rig | Largest | Median |
+| --- | --- | --- |
+| Vivian | 152.0 / 151.0 / 118.8 | 0 / 0 / 3.07 |
+| Chisa | 71.7 / 71.2 / 135.7 | 5.47 / 4.51 / 11.58 |
+| Ellen | 105.8 / 105.3 / 27.3 | 3.52 / 3.11 / 7.28 |
+| Aemeath | 134.7 / 64.9 / 99.8 | 6.55 / 5.22 / 9.79 |
+| Carlotta | 56.4 / 137.7 / 46.0 | 0 / 0 / 0 |
+| Elysia | 59.0 / 56.3 / 68.7 | 2.52 / 2.80 / 8.67 |
+| Aha | 82.0 / 93.8 / 95.9 | 0 / 0 / 3.62 |
+
+Bullet's figures include twist, which the solver does not make. The fully damped locked chains of Aemeath and Aha now hold at 0 degrees, where Bullet's joint error lets them give up to 13. The largest turns that remain above Bullet's come from pushes the soft limit cannot hold for a frame or a few:
+
+- Ellen `Q_0_12`, the skirt's top row, locked: in `speak` the right forearm capsule `右ひじ` passes through it for 7 frames, and the collision pushes the row out by up to 87 degrees each frame while the limit pulls it back. Bullet lets the forearm into the row instead: its `speak` run pierces 24 frames at 0.2 units, on `Q_1_12` and `右ひじ`.
+- Ellen `右D_17_1`, the tip of a locked ornament chain of mass 0.01, rests on skirt rows of mass about 11. Contact shares its push by inverse mass, so the tip takes nearly all of it and turns up to 61 degrees in `walk`.
+- Vivian's sleeves, limited to 10 degrees, hang on rings of hard links around the forearm and meet the skirt; in `idle-drive` `左袖_1_4` sits 66 degrees turned in the median frame and reaches 161. Bullet's sleeves turn up to 119 degrees too.
+- Carlotta `左Sleeve_10` turns 147.7 degrees for one frame of `walk`: contact with the back hair pushes its light end further than the bone is long, and the last length pass sets the bone along the pushed end. The next frame it is back at 9 degrees. Before this change the same bone stayed within 10.4 degrees in that run and the pop fell elsewhere.
