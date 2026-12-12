@@ -420,7 +420,7 @@ export function fitWalkStrides(styles: readonly WalkStridesStyle[]): Pick<WalkSt
   }
 }
 
-export const WALK_STRIDES_FIT_FILE = new URL('../../../fixtures/motion3d/walk-strides-v1.json', import.meta.url)
+export const WALK_STRIDES_FIT_FILE = new URL('../../../fixtures/motion3d/walk-strides-v2.json', import.meta.url)
 
 export function readWalkStridesFit(file: URL | string = WALK_STRIDES_FIT_FILE): WalkStridesFit {
   return v.parse(walkStridesFitSchema, JSON.parse(readFileSync(file, 'utf8')))
