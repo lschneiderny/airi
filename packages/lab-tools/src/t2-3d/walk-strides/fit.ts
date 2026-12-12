@@ -42,6 +42,13 @@ const CYCLES: Readonly<Record<WalkStridePart, 0 | 1 | 2>> = { time: 0, length: 0
 export type WalkStrideSwing = Exclude<WalkStridePart, 'time' | 'length'>
 export const WALK_STRIDE_SWINGS = WALK_STRIDE_PARTS.filter((part): part is WalkStrideSwing => CYCLES[part] > 0)
 
+/**
+ * The parts the gait varies from stride to stride (`WALK_STRIDE_FIT` in motion-driver-humanoid). The stride's time and
+ * length and the thigh's swing vary with the legs' plan, the clavicle's rise rides the arm's swing, and the head is
+ * steadied.
+ */
+export const WALK_STRIDE_VARIED = ['upperArm', 'elbow', 'clavicle', 'chest', 'travel'] as const satisfies readonly WalkStrideSwing[]
+
 export const WALK_STRIDE_LABELS: Readonly<Record<WalkStridePart, string>> = {
   time: 'stride time',
   length: 'stride length',

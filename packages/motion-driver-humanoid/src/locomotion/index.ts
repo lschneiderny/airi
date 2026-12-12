@@ -1,18 +1,20 @@
 import type { SecondOrderCoefficients, SecondOrderState } from '../dynamics'
 import type { Foot, FootAnchor, TurnStep } from '../foot-contact'
 import type { BodyLocomotionIntent, RigTraits, Vec3 } from '../types'
+import type { StrideSwing } from './stride-form'
 import type { GaitStyle, GaitStyleKey, MutableGaitStyle } from './style'
 
 import { advanceSecondOrder, minJerk, secondOrderCoefficients } from '../dynamics'
 import { planFootSteps } from '../foot-contact'
 import { createDriftNoise, deriveSeed } from '../noise'
 import { createRandomStream } from '../random'
+import { STEADY_SWING, StrideForm } from './stride-form'
 import { easeGaitStyle, GAIT_STYLE_BOUNDS, NEUTRAL_GAIT_STYLE } from './style'
 import { urgencySpeedShare } from './urgency'
 
+export { WALK_STRIDE_FIT } from './stride-form'
 export type { GaitBaseline, GaitStyle, GaitStyleKey, MutableGaitStyle, WalkFactors } from './style'
 export { boundGaitStyle, GAIT_STYLE_BOUNDS, GAIT_STYLE_KEYS, NEUTRAL_GAIT_STYLE, walkStyleFrom } from './style'
-export { clampUrgency, urgencySpeedShare } from './urgency'
 
 /**
  * The ground contacts a foot rolls over, in model units in the foot's own frame: the heel `heelBack` behind and the ball
@@ -42,22 +44,26 @@ export interface GaitTraits extends Pick<RigTraits, 'legLength' | 'footBaselineY
 export interface GaitVariability {
   readonly strideTime: number
   readonly strideLength: number
-  /** Size of each arm's own lag drift behind the shoulder girdle, in strides per unit of its drift process. */
-  readonly armLag: number
+  /**
+   * The share of the fitted stride-to-stride variation of the walk's form (`WALK_STRIDE_FIT`) that the walk shows: 1
+   * is the fit and 0 a form that every stride repeats.
+   */
+  readonly form: number
 }
 
 /**
  * Healthy young adults at a self-selected speed: stride time CV 1.8 %, stride length CV 3.9 % (Beauchet, Dubost, Herrmann
  * & Kressig 2005, J NeuroEng Rehabil 2:26, n = 49). Drawn independently, they reproduce that study's stride velocity CV
  * of 4.3 %. Each is a subject's SD over the study's 15 m of steady walking, about 11 strides, not the stationary SD of a
- * long walk (`elevenStrideShare`).
+ * long walk (`elevenStrideShare`). Read over consecutive strides between which the path keeps its curve and its speed,
+ * the walk these two give is inside the capture walks' spread (`lab:motion3d walk-strides`), so they stay.
  *
- * `armLag` 0.002784 strides gives the left and right arms' relative phase Mirelman et al. 2015's arm phase coordination
- * index, 1.68 % over a one-minute walk (PLoS One 10:e0136043, Table 2, ages 30 to 40, usual walking; 60 strides at their
- * 1.43 m/s and 70.6 cm steps), together with the 1.08 % the stride drift alone gives it through unequal half strides.
- * Solved from the drift processes' own statistics; an arm-only term would be 0.003637.
+ * `form` 1 varies the arms, the chest and the pelvis by the fit to capture (`WALK_STRIDE_FIT`). Until that fit each
+ * arm's lag drifted on a stream of its own, sized from Mirelman et al. 2015's arm phase coordination index (PLoS One
+ * 10:e0136043): read as the capture walks are, that walk's arms shifted in their stride by 0.007 and 0.010 of a stride
+ * from one stride to the next on two rigs, against the styles' median of 0.040.
  */
-export const youngAdultStrideVariability: GaitVariability = { strideTime: 0.018, strideLength: 0.039, armLag: 0.002784 }
+export const youngAdultStrideVariability: GaitVariability = { strideTime: 0.018, strideLength: 0.039, form: 1 }
 
 export interface LocomotionInput {
   /** Seconds on the fixed 120 Hz grid; only stamps events. */
@@ -516,9 +522,12 @@ const swingHangAt = (2 * WALK_LEG_FIT.hangAt - strikeReadLead - (1 + doubleSuppo
  */
 export const WALK_TRAVEL_FIT = { share: 0.143, lag: 0.369 } as const
 
-/** How far the pelvis is ahead of its average progress, model units, at `phase` of a walk whose steps are `length` long. */
-function pelvisTravel(length: number, phase: number): number {
-  return WALK_TRAVEL_FIT.share * length / (2 * Math.PI) * Math.cos(2 * Math.PI * (phase + strikeReadLead - WALK_TRAVEL_FIT.lag))
+/**
+ * How far the pelvis is ahead of its average progress, model units, at `phase` of a walk whose steps are `length` long,
+ * in a stride that travels `stride.gain` of the fitted share and peaks `stride.shift` of a stride late.
+ */
+function pelvisTravel(length: number, phase: number, stride: StrideSwing = STEADY_SWING): number {
+  return WALK_TRAVEL_FIT.share * length / (2 * Math.PI) * stride.gain * Math.cos(2 * Math.PI * (phase + strikeReadLead - WALK_TRAVEL_FIT.lag - 2 * stride.shift))
 }
 /**
  * The chest's roll against the pelvis list, as a share of the list, `chestRollLag` steps behind it: the thorax bends
@@ -576,7 +585,8 @@ const rightSwingShare = 1 - 0.219
 const meanSwingShare = (1 + rightSwingShare) / 2
 /**
  * The upper arm swings behind the shoulder girdle by the human walk reference's median, 25.9 ms (bands-v5 walk
- * `chain.shoulder-upperArm.lagMs` p50, n = 24, 100STYLE forward walks). Each arm's lag drifts about it on its own stream.
+ * `chain.shoulder-upperArm.lagMs` p50, n = 24, 100STYLE forward walks). Each stride's own timing is turned about it
+ * (`StrideForm`).
  */
 const upperArmLag = 0.0259
 /**
@@ -638,7 +648,7 @@ const dragRecovery = 0.2
  */
 const armRollTwist = 2.5
 const armRollPronation = 4.5
-/** Seconds of shoulder-girdle history kept for the arms: the upper arm's lag, the elbow's after it, and drift room. */
+/** Seconds of shoulder-girdle history kept for the arms: the upper arm's lag, the elbow's after it, and room. */
 const girdleHistory = 0.5
 /**
  * The stride fluctuations are long-range correlated, not white (Hausdorff et al. 1995, 1996; Terrier, Turner & Schutz
@@ -655,11 +665,12 @@ const strideNoise = { taus: [1, 4, 16], filterTau: 1 / 6 } as const
  * sample SD with n - 1); the walk divides the source CVs by it.
  */
 const elevenStrideShare = 0.6163
-/** `deriveSeed` indices of the gait seed's stride streams; the seed's own stream stays the first-foot tie-break. */
+/**
+ * `deriveSeed` indices of the gait seed's stride streams; the seed's own stream stays the first-foot tie-break. Indices
+ * 2 and 3 were each arm's lag drift and stay unused; the form's streams start at 4 (`StrideForm`).
+ */
 const strideTimeStream = 0
 const strideLengthStream = 1
-/** `deriveSeed` indices of each arm's lag drift. */
-const armLagStreams: Record<Foot, number> = { left: 2, right: 3 }
 const sides = ['left', 'right'] as const
 /** Lateral sign: left = -1, right = +1, matching `support`. */
 const footSign: Record<Foot, 1 | -1> = { left: -1, right: 1 }
@@ -758,6 +769,14 @@ function scaleOffset(offset: readonly [number, number], share: number): [number,
   return [offset[0] * share, offset[1] * share]
 }
 
+/** The pelvis the leash measures a planted ankle's reach under. */
+interface LeashPelvis {
+  length: number
+  lateral: number
+  drop: number
+  foreAft: number
+}
+
 interface Swing {
   readonly foot: Foot
   readonly lift: FootAnchor
@@ -854,7 +873,7 @@ interface Turn {
 /**
  * Owns the root position, gait phase and world foot anchors for one character.
  * Time comes only from step's dt. The seed's own stream breaks first-foot ties; two streams derived from it vary each
- * stride's time and length.
+ * stride's time and length, and further ones its form (`StrideForm`).
  */
 class Locomotion {
   private readonly random: () => number
@@ -863,9 +882,8 @@ class Locomotion {
   /** This stride's speed and cadence multipliers: stride time scales by 1 / cadence, stride length by speed / cadence. */
   private speedFactor = 1
   private cadenceFactor = 1
-  private readonly armLagNoise: Record<Foot, ReturnType<typeof createDriftNoise>>
-  /** Each arm's lag drift, in strides. */
-  private readonly armDrift: Record<Foot, number> = { left: 0, right: 0 }
+  /** This stride's form: what the arms, the chest and the pelvis draw for each step. */
+  private readonly form: StrideForm
   /**
    * The shoulder girdle's swing drive (the upper torso's twist over the full pelvis twist, times the step rate over the
    * reference rate) on this gait's own clock: each arm samples it at its lag, so both arms answer the trunk.
@@ -940,10 +958,7 @@ class Locomotion {
     this.random = createRandomStream(seed)
     this.strideTime = createDriftNoise({ seed: deriveSeed(seed, strideTimeStream), ...strideNoise })
     this.strideLength = createDriftNoise({ seed: deriveSeed(seed, strideLengthStream), ...strideNoise })
-    this.armLagNoise = {
-      left: createDriftNoise({ seed: deriveSeed(seed, armLagStreams.left), ...strideNoise }),
-      right: createDriftNoise({ seed: deriveSeed(seed, armLagStreams.right), ...strideNoise }),
-    }
+    this.form = new StrideForm(seed, variability.form)
     this.referenceLength = referenceLengthShare * traits.legLength
     this.referenceSpeed = this.referenceLength * referenceRate
     this.maxAcceleration = this.referenceSpeed
@@ -1200,15 +1215,13 @@ class Locomotion {
   /**
    * Advances the stride processes by `strides` and sets the multipliers: stride time ~ exp(sigma_T n_T) and stride
    * length ~ exp(sigma_L n_L) at a steady speed, independent, so the speed varies by both. Each sigma is the source's
-   * 11-stride CV over `elevenStrideShare`. Each arm's lag drifts on its own stream at the same pace.
+   * 11-stride CV over `elevenStrideShare`.
    */
   private vary(strides: number) {
     const time = this.variability.strideTime / elevenStrideShare * this.strideTime.step(strides)
     const length = this.variability.strideLength / elevenStrideShare * this.strideLength.step(strides)
     this.cadenceFactor = Math.exp(-time)
     this.speedFactor = Math.exp(length - time)
-    for (const side of sides)
-      this.armDrift[side] = this.variability.armLag * this.armLagNoise[side].step(strides)
   }
 
   /** Appends this tick's shoulder-girdle drive; a zero tick replaces the latest sample instead of adding time. */
@@ -1239,6 +1252,17 @@ class Locomotion {
       cos: this.girdleAt(at),
       sin: (this.girdleAt(at + girdleRateSpan) - this.girdleAt(at - girdleRateSpan)) / (2 * girdleRateSpan * Math.PI * this.swingRate),
     }
+  }
+
+  /**
+   * The shoulder-girdle drive `lag` seconds ago, turned `shift` of a stride later in its stride: the drive and its
+   * quarter-stride partner (`girdleTurn`) place it there whatever the lag, where a longer lag could only make it later.
+   */
+  private girdleLate(lag: number, shift: number) {
+    if (shift === 0)
+      return this.girdleAt(lag)
+    const angle = 2 * Math.PI * shift
+    return this.girdleAt(lag) * Math.cos(angle) + this.girdleTurn(lag).sin * Math.sin(angle)
   }
 
   /** The shoulder-girdle drive `lag` seconds ago, linear between ticks; before the history starts, its first sample. */
@@ -1395,14 +1419,43 @@ class Locomotion {
   }
 
   private pelvis(speed: number, rootX: number) {
+    // The form's draws count steps from a heel strike as the lab reads one, as the fits they vary do.
+    this.form.follow(this.phase + strikeReadLead)
     const length = speed / this.stepRate(speed)
     const swayScale = 1 - 0.3 * clamp((speed - this.referenceSpeed) / (0.3 * this.referenceSpeed), 0, 1)
     const lateral = swayShare * this.traits.legLength * swayScale * this.support(this.phase)
     const bobDrop = (this.walkForm ? this.softening : sidestepKneeSoftening) * this.traits.legLength + this.bob * (1 + Math.cos(2 * Math.PI * (this.phase - 0.1))) / 2
       + (this.walkForm && this.walk ? this.loadingDip(length / this.referenceLength) : 0)
-    const foreAft = this.walkForm ? pelvisTravel(length, this.phase) : 0
-    const required = Math.min(bobDrop + (this.walkForm ? floorMarginShare : sidestepFloorMargin) * this.traits.legLength, this.requiredDrop(rootX + (this.walk?.direction ?? 1) * foreAft, lateral, length / this.referenceLength))
-    return { length, lateral, foreAft, drop: Math.max(bobDrop, required) }
+    const floor = bobDrop + (this.walkForm ? floorMarginShare : sidestepFloorMargin) * this.traits.legLength
+    const reach = (foreAft: number) => this.requiredDrop(rootX + (this.walk?.direction ?? 1) * foreAft, lateral, length / this.referenceLength)
+    const usual = this.walkForm ? pelvisTravel(length, this.phase) : 0
+    const own = this.walkForm ? pelvisTravel(length, this.phase, this.form.travel) : 0
+    // This stride's own travel goes only as far as the legs reach. It keeps the share of its difference from the usual
+    // travel that the reach floor has room for: all of it where the usual travel needs none of the floor's margin
+    // under the bob, none where the usual travel uses the margin up, and never so much that it lowers the pelvis past
+    // the floor's limit. So the bob, planned for the usual travel, still holds. The leash measures the usual pelvis
+    // (`steady`), so the root, the phase and the feet are the same with the variation as without it.
+    const settled = (required: number) => Math.max(bobDrop, Math.min(floor, required))
+    const usualRequired = reach(usual)
+    let foreAft = own
+    let required = own === usual ? usualRequired : reach(own)
+    if (own !== usual && required > bobDrop) {
+      let share = clamp((floor - usualRequired) / (floor - bobDrop), 0, 1)
+      if (reach(usual + share * (own - usual)) > floor) {
+        let inside = 0
+        for (let k = 0; k < 16; k++) {
+          const middle = (inside + share) / 2
+          if (reach(usual + middle * (own - usual)) <= floor)
+            inside = middle
+          else
+            share = middle
+        }
+        share = inside
+      }
+      foreAft = usual + share * (own - usual)
+      required = reach(foreAft)
+    }
+    return { length, lateral, foreAft, drop: settled(required), steady: { foreAft: usual, drop: settled(usualRequired) } }
   }
 
   /**
@@ -1734,12 +1787,15 @@ class Locomotion {
       advance *= this.checkFactor
     this.posture = this.pelvis(speed, this.x + walk.direction * advance)
     // The knees give as the weight arrives on the final plant, and recover over the settle.
-    if (walk.settle)
-      this.posture.drop += stopDipShare * this.traits.legLength * Math.sin(Math.PI * Math.min(1, walk.settle.elapsed / settleDuration))
-    advance = this.leash(advance, walk.direction, this.posture)
+    const dip = walk.settle ? stopDipShare * this.traits.legLength * Math.sin(Math.PI * Math.min(1, walk.settle.elapsed / settleDuration)) : 0
+    this.posture.drop += dip
+    // A stride's own pelvis travel never moves the root: the leash measures the usual pelvis.
+    const usual = { ...this.posture, foreAft: this.posture.steady.foreAft, drop: this.posture.steady.drop + dip }
+    advance = this.leash(advance, walk.direction, usual)
     this.x += walk.direction * advance
     if (goal !== null && !braking && ahead - advance <= epsilon)
       this.x = goal
+    this.posture = this.inReach(walk.direction, usual, this.posture)
     this.speed = advance / dt
     walk.arrived = this.speed === 0 && target === 0
 
@@ -1848,19 +1904,53 @@ class Locomotion {
     this.posture.drop += preparationDropShare * this.traits.legLength * Math.sin(Math.PI * a)
   }
 
+  /** A planted ankle's offset to its hip under this pelvis, with the root where it stands. */
+  private ankleOffset(side: Foot, direction: 1 | -1, pelvis: LeashPelvis) {
+    const joint = (this.walkForm ? this.hips : this.hipsAboveAnkles)[side]
+    const hip = this.toWorld(joint.x, joint.z)
+    const anchor = this.ankle(side, pelvis.length / this.referenceLength)
+    return {
+      dx: hip.x - Math.cos(this.yaw) * pelvis.lateral + direction * pelvis.foreAft - anchor.x,
+      dy: joint.y - pelvis.drop - anchor.y,
+      dz: hip.z + Math.sin(this.yaw) * pelvis.lateral - anchor.z,
+    }
+  }
+
+  /**
+   * The stride's own pelvis, moved toward the usual one just far enough that no planted ankle is farther than r_hard
+   * from its hip, as the leash keeps it under the usual pelvis.
+   */
+  private inReach<T extends LeashPelvis>(direction: 1 | -1, usual: LeashPelvis, own: T): T {
+    const hardLimit = (this.walkForm ? hardReach : sidestepHardReach) * this.traits.legLength
+    const toward = (share: number): T => ({ ...own, foreAft: usual.foreAft + share * (own.foreAft - usual.foreAft), drop: usual.drop + share * (own.drop - usual.drop) })
+    const reaches = (pelvis: LeashPelvis) => sides.every((side) => {
+      if (this.swing?.foot === side)
+        return true
+      const { dx, dy, dz } = this.ankleOffset(side, direction, pelvis)
+      return dx ** 2 + dy ** 2 + dz ** 2 <= hardLimit ** 2
+    })
+    if (reaches(own))
+      return own
+    let inside = 0
+    let outside = 1
+    for (let k = 0; k < 16; k++) {
+      const middle = (inside + outside) / 2
+      if (reaches(toward(middle)))
+        inside = middle
+      else
+        outside = middle
+    }
+    return toward(inside)
+  }
+
   /** Shortens root travel so no planted ankle ends farther than r_hard from its hip. */
-  private leash(advance: number, direction: 1 | -1, pelvis: { length: number, lateral: number, drop: number, foreAft: number }) {
+  private leash(advance: number, direction: 1 | -1, pelvis: LeashPelvis) {
     const hardLimit = (this.walkForm ? hardReach : sidestepHardReach) * this.traits.legLength
     let limit = advance
     for (const side of sides) {
       if (this.swing?.foot === side)
         continue
-      const joint = (this.walkForm ? this.hips : this.hipsAboveAnkles)[side]
-      const hip = this.toWorld(joint.x, joint.z)
-      const anchor = this.ankle(side, pelvis.length / this.referenceLength)
-      const dx = hip.x - Math.cos(this.yaw) * pelvis.lateral + direction * pelvis.foreAft - anchor.x
-      const dy = joint.y - pelvis.drop - anchor.y
-      const dz = hip.z + Math.sin(this.yaw) * pelvis.lateral - anchor.z
+      const { dx, dy, dz } = this.ankleOffset(side, direction, pelvis)
       // Solve |hip + s * direction * x - anchor| <= r_hard for the largest advance s.
       const b = dx * direction
       const c = dx ** 2 + dy ** 2 + dz ** 2 - hardLimit ** 2
@@ -2132,11 +2222,13 @@ class Locomotion {
     // Architecture 5.2's lags, in steps at the current rate, as links of 3a's lag chain: each torso segment follows the
     // one below it, and the head counters the torso 80 ms late.
     const rate = this.stepRate(this.speed)
-    const stepPitch = (fit: { readonly degrees: number, readonly lag: number }) => this.walkForm ? fit.degrees * radians * Math.min(1, strideScale) * Math.cos(2 * Math.PI * (this.phase + strikeReadLead - fit.lag)) : 0
-    const lowerPitch = stepPitch(WALK_PITCH_FIT.lower)
-    const midPitch = stepPitch(WALK_PITCH_FIT.mid)
-    const upperPitch = stepPitch(WALK_PITCH_FIT.upper)
-    const neckStepPitch = stepPitch(WALK_PITCH_FIT.neck)
+    const stepPitch = (fit: { readonly degrees: number, readonly lag: number }, stride: StrideSwing) => this.walkForm ? fit.degrees * radians * Math.min(1, strideScale) * stride.gain * Math.cos(2 * Math.PI * (this.phase + strikeReadLead - fit.lag - 2 * stride.shift)) : 0
+    // The trunk and the neck pitch by this stride's size and timing. The head's place in the world keeps the fit, so the
+    // head's own link takes up what the stride adds below it.
+    const lowerPitch = stepPitch(WALK_PITCH_FIT.lower, this.form.chest)
+    const midPitch = stepPitch(WALK_PITCH_FIT.mid, this.form.chest)
+    const upperPitch = stepPitch(WALK_PITCH_FIT.upper, this.form.chest)
+    const neckStepPitch = stepPitch(WALK_PITCH_FIT.neck, this.form.chest)
     // What the chest pitches forward with each step: the arm hangs from it.
     const chestStepPitch = lowerPitch + midPitch + upperPitch
     const [lowerLink, midLink, upperLink, headLink] = this.twistLinks
@@ -2152,16 +2244,18 @@ class Locomotion {
     const upper = upperShare * counter * upperYaw
     const head = this.followTwist(headLink, -(lower + mid + upper), headCounterLag, dt)
     // The trunk swings the arms (Pontzer et al. 2009): the shoulder girdle's twist drives the clavicle at once and each arm
-    // at its own drifting lag; the performer's followers are the pendulum. The step-rate ratio keeps the size at
-    // speed / v_ref, and architecture 5.3's shape is the target.
+    // at its lag; the performer's followers are the pendulum. The step-rate ratio keeps the size at speed / v_ref, and
+    // architecture 5.3's shape is the target.
     if (mode !== 'idle')
       this.swingRate = rate
     this.recordGirdle(this.swingRate / (this.walkForm ? referenceRate : sidestepReferenceRate) * upperYaw / twist, dt)
     const arm = (side: Foot) => {
-      const lag = Math.max(0, upperArmLag + 2 * this.armDrift[side] / this.swingRate)
-      const girdle = footSign[side] * this.girdleAt(0)
-      const swing = footSign[side] * this.girdleAt(lag)
-      const rolled = footSign[side] * this.girdleAt(lag + armRollLag)
+      const lag = upperArmLag
+      // This stride's arm: the walk's form gives each joint a size and a timing of its own; a sidestep's arm keeps its own.
+      const stride = this.walkForm ? this.form.arms[side] : { upperArm: STEADY_SWING, elbow: STEADY_SWING, clavicle: STEADY_SWING }
+      const girdle = footSign[side] * stride.clavicle.gain * this.girdleLate(0, stride.clavicle.shift)
+      const swing = footSign[side] * stride.upperArm.gain * this.girdleLate(lag, stride.upperArm.shift)
+      const rolled = footSign[side] * stride.upperArm.gain * this.girdleLate(lag + armRollLag, stride.upperArm.shift)
       const share = side === 'right' ? rightSwingShare : 1
       if (!this.walkForm) {
         const forward = Math.max(0, -swing)
@@ -2199,13 +2293,21 @@ class Locomotion {
       // swing adds, so the forearm rises no higher in front. A happy swing of 1.8 bent the elbow on top and carried the
       // hand forward at shoulder height (2026-11-25).
       const wide = this.style.armSwing
-      const elbowSize = fittedShare * (wide <= 1 ? wide : Math.max(0, 1 - (wide - 1) * WALK_ARM_FIT.swing / 2 / WALK_ARM_FIT.elbow))
-      // The elbow's form by the fit: 1 at its most bent, when the delayed drive is at the front of its swing.
-      const bent = { cos: -footSign[side] * late.cos, sin: -footSign[side] * late.sin }
+      // The stride's size without `keep`, which goes only to the sinusoids that the stride's shift turns (`StrideSwing`).
+      const elbowSize = stride.elbow.gain / stride.elbow.keep * fittedShare * (wide <= 1 ? wide : Math.max(0, 1 - (wide - 1) * WALK_ARM_FIT.swing / 2 / WALK_ARM_FIT.elbow))
+      // The elbow's form by the fit: 1 at its most bent, when the delayed drive is at the front of its swing, turned
+      // later in the stride by this stride's shift.
+      const elbowTurn = 2 * Math.PI * stride.elbow.shift
+      const bent = {
+        cos: -footSign[side] * (late.cos * Math.cos(elbowTurn) + late.sin * Math.sin(elbowTurn)),
+        sin: -footSign[side] * (late.sin * Math.cos(elbowTurn) - late.cos * Math.sin(elbowTurn)),
+      }
       // The drive's size. The sinusoid twice a stride is the product of two drives, so it is taken over one.
       const drive = Math.hypot(bent.cos, bent.sin)
       const twice = drive > 0 ? (elbowForm.cos * (bent.cos ** 2 - bent.sin ** 2) + elbowForm.sin * 2 * bent.cos * bent.sin) / drive : 0
-      const bend = bent.cos + twice + elbowForm.floor * drive
+      // The shift turns the second sinusoid twice as far as the first and leaves the floor where it is.
+      const keep = stride.elbow.keep
+      const bend = keep * bent.cos + keep ** 4 * twice + elbowForm.floor * drive
       const rise = flexion + 2 * radians + this.style.elbowCarry + elbowSize * radians * WALK_ARM_FIT.elbow / elbowForm.range * bend
       // The clavicle rises with the arm's forward swing, `clavicleRiseLag` of a stride after it.
       const swung = this.girdleTurn(lag)
@@ -2245,7 +2347,7 @@ class Locomotion {
         chestPitch: 0.4 * this.lean.y + upperPitch + (this.walkForm ? this.style.fold : 0),
         // The head keeps half of a forward-leaning style's lean off its line of sight.
         neckPitch: (this.walkForm ? this.style.head - 0.5 * (this.style.lean + this.style.fold) : 0) + neckStepPitch,
-        headPitch: stepPitch(WALK_PITCH_FIT.headInWorld) - lowerPitch - midPitch - upperPitch - neckStepPitch,
+        headPitch: stepPitch(WALK_PITCH_FIT.headInWorld, STEADY_SWING) - lowerPitch - midPitch - upperPitch - neckStepPitch,
         chestCounterYaw: -0.5 * lowerBodyYaw,
         twist: { lower, mid, upper, head },
       },
@@ -2283,3 +2385,5 @@ export function brakingDistance(speed: number, legLength: number): number {
 export function createLocomotion({ traits, seed, variability = youngAdultStrideVariability }: { traits: GaitTraits, seed: number, variability?: GaitVariability }) {
   return new Locomotion(traits, seed, variability)
 }
+
+export { clampUrgency, urgencySpeedShare } from './urgency'
