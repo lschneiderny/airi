@@ -330,7 +330,8 @@ draw a size and a timing at every heel strike, each on a stream of its own from 
 `locomotion/stride-form.ts`). Their spreads, and how much of its difference a stride carries into the next, are
 `WALK_STRIDE_FIT`, fitted to the 14 everyday walks of 100STYLE over consecutive strides on the same curve at the same
 speed and held equal to `packages/lab-tools/fixtures/motion3d/walk-strides-v2.json` by a lab-tools test; change them
-only by fitting again (`pnpm lab:motion3d walk-strides fit`). A size is log-normal with a mean of 1, and each draw eases
+only by fitting again (`pnpm lab:motion3d walk-strides fit`). The travel's size draws its own change net of the
+stride's pace, 0.092 of the whole 0.151, since the stride's time and length already move it (issue 292). A size is log-normal with a mean of 1, and each draw eases
 from one heel strike to the next, so no part steps. Strides that peak at different times average to a smaller mean
 stride, as capture strides do, so each swing takes the factor that keeps its mean stride at its fitted size
 (`StrideSwing.keep`): over six 15-minute walks the mean strides stay within 2 % of a walk that does not vary. The varied
