@@ -193,6 +193,6 @@ The tests cover the server's routes over `MemoryReviewStore`, what the page show
 ## When not to use
 
 - Do not use it to prove a change before landing. Motion checks gate; a person's review never does. See [Testing and QA](../../docs/ai/context/testing.md#motion-review).
-- Do not use it to compare two runs that no fix and no issue connect. `pnpm lab:motion3d review serve` judges blind pairs of any two runs.
+- Do not use it to compare two runs that no fix and no issue connect. `pnpm lab:motion3d clip --compare` shows two runs of one scenario side by side.
 - Do not serve it on a public network. It has no sign-in.
 - Do not import it from product code.

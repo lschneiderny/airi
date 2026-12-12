@@ -72,7 +72,7 @@ class HttpError extends Error {
  * NOTICE:
  * The page talks to this server over plain HTTP, not `@moeru/eventa`.
  * Spec #174 sets this exception to the root rule: a browser on the network fetches files and posts what the judge
- * says, as `lab:motion3d review serve` does (`packages/lab-tools/src/judging/server.ts`).
+ * says, as `lab:model judge serve` does (`packages/lab-tools/src/judging/server.ts`).
  * Remove it only if the site moves into the app, where the eventa contracts are.
  */
 export class ReviewSite {

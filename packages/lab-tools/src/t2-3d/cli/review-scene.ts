@@ -6,8 +6,7 @@ import { parseArgs } from 'node:util'
 
 import { errorMessageFrom } from '@moeru/std'
 
-import { FolderReviewStore, writeScene } from '../review/folder-store'
-import { REVIEW_DIRECTORY } from '../review/pair'
+import { FolderReviewStore, REVIEW_DIRECTORY, writeScene } from '../review/folder-store'
 import { ReviewRefusal } from '../review/store'
 
 export const REVIEW_SCENE_USAGE = 'lab:motion3d review scene <run directory> [--reference <run directory>] [--store <motion-review directory>]'

@@ -49,11 +49,11 @@ identity diffs. `/vault-sync` proposes a motion review note for landed commits
 that changed motion, with the commit range, date, changed paths, and the
 scenarios and seeds to replay, so a later complaint can be placed in time and
 bisected by rendering again.
-For MMD body motion the note also carries blind review pairs that
-`lab:motion3d review render` made from base and tip runs, with the model's
-look, hair and cloth. The owner judges them with `lab:motion3d review serve`
-without running the app, and each judgment lands beside its pair. Agents read
-those judgments before tuning or designing motion; the
+For MMD body motion the owner judges on the motion review site
+([`apps/motion-review`](../../../apps/motion-review/README.md)) without running
+the app: a scene of a whole motion, marked worst first, and a fix review that
+asks whether one fix removed its fault. Agents read the owner's marks and
+answers before tuning or designing motion; the
 [motion QA skill](../../../.agents/skills/motion-qa/SKILL.md) says when.
 Motion scores from the research tooling in
 [`@proj-airi/lab-tools`](../../../packages/lab-tools/README.md) (`lab:*`)

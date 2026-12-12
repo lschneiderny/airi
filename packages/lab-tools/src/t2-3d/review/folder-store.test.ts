@@ -7,8 +7,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { reviewSceneMotion3d } from '../cli/review-scene'
-import { FolderReviewStore, writeExample, writeFixReview, writeScene } from './folder-store'
-import { REVIEW_DIRECTORY } from './pair'
+import { FolderReviewStore, REVIEW_DIRECTORY, writeExample, writeFixReview, writeScene } from './folder-store'
 import { poseHeader, TEST_POSE_DATA } from './test-recording'
 
 describe('review store on a folder', () => {

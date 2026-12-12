@@ -116,12 +116,6 @@ export function realismClassOf(model: RealismModel, input: DecodedMotionTrace): 
   return name && classModel ? { class: name, model: classModel } : null
 }
 
-/** A run's reading against the human class its scenario belongs to; null when no human class covers the scenario. */
-export function readRunRealism(model: RealismModel, input: DecodedMotionTrace): { class: string, reading: RealismReading } | null {
-  const found = realismClassOf(model, input)
-  return found && { class: found.class, reading: readRealism(found.model, featureWindows(poseFromTrace(input))) }
-}
-
 /** Reads a fitted model file; one fitted with another feature set or version is refused, never read with this one. */
 export async function readRealismModel(path: string): Promise<RealismModel> {
   const model = JSON.parse(await readFile(path, 'utf8')) as RealismModel

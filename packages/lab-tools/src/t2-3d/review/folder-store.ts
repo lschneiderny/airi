@@ -9,8 +9,10 @@ import { parsePoseRecording, POSE_RECORDING_FILES, PoseRecordingRefusal } from '
 
 import * as v from 'valibot'
 
-import { REVIEW_DIRECTORY } from './pair'
 import { exampleOf, ExampleSchema, FixReviewEntrySchema, fixReviewOf, FixReviewSchema, fixReviewSubject, parseFixReviewEntry, parseReviewEntry, ReviewEntrySchema, ReviewRefusal, sceneOf, SceneSchema, SIDES, storedFixReview, storedScene } from './store'
+
+/** Where the review store lives under a checkout's `.temp/qa`, and under each checkout of the QA store. */
+export const REVIEW_DIRECTORY = 'motion-review'
 
 /** The manifest of a scene's directory and of a fix review's, and what the owner said about either, one JSON value a line. */
 export const SCENE_FILE = 'scene.json'
@@ -42,7 +44,7 @@ async function subdirectories(dir: string): Promise<string[]> {
  * The review store on disk. Each root is a `motion-review` directory or a QA store root, whose
  * `<machine>/<checkout>/motion-review` directories are all read, so an item made on one machine is reviewed on any.
  * A scene is a directory with a `scene.json`, a fix review one with a `fix-review.json`, and a word example one with an
- * `example.json`; a directory of that folder with none of them, such as a version 1 review pair, is not listed. Two checkouts that made an item from the same
+ * `example.json`; a directory of that folder with none of them is not listed. Two checkouts that made an item from the same
  * recordings hold it under one id: it is listed once, with the entries of both directories, and what is appended goes
  * to the first directory by path.
  */

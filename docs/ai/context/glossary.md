@@ -110,7 +110,7 @@ What the character knows of her own body, built once at load from the mesh and i
 The video a pull request carries so a maintainer can see at a glance what a motion change did. For MMD body motion it is `lab:motion3d clip --compare` of the change's base and tip runs, side by side with each side named; for Natural or Live2D motion it is a short recording of the motion. It shows that the change did what it meant to do, never that the motion looks natural.
 
 **Code:** `packages/qa-tools/src/evidence/pr-evidence.ts` `changeNeeds` (the `clip` need); `packages/lab-tools/src/t2-3d/cli/clip.ts` `clipMotion3d` (`--compare`).
-**Not to be confused with:** a review pair (`packages/lab-tools/src/t2-3d/review/pair.ts` `ReviewPair`), which hides which side is which, renders the model's real look, and asks a person whether the motion feels natural; and a [clip](#clip), an imported MMD animation.
+**Not to be confused with:** a [fix review](#fix-review), which hides which side is which, plays the model's real look on the motion review site, and asks the owner whether a fault is gone; and a [clip](#clip), an imported MMD animation.
 **Avoid:** "review clip", "before and after video".
 
 ### Character-behavior settings
@@ -290,7 +290,7 @@ One sitting in which the owner says whether a fix removed the fault it answers. 
 "Yes" on the recording after the fix closes the fix's issue. "Partly", "no", and a fault seen gone on the recording before the fix leave it open. A mark that is worse on the recording after the fix is a new entry of the [worst-first](#worst-first) list. An answer can be taken back; an answer given after that is no longer blind, and the store says so.
 
 **Code:** `packages/lab-tools/src/t2-3d/review/store.ts` `FixReviewSchema`, `AnswerSchema`, `storedFixReview`; `packages/lab-tools/src/t2-3d/cli/review-fix.ts` `reviewFixMotion3d`, `reviewAnswersMotion3d`; `apps/motion-review/src/page/fix-review-panel.vue` takes the answer.
-**Not to be confused with:** a [review pair](#review-pair), which shows two runs blind and asks which moves better, without a fault to answer; and a [scene review](#scene-review), which looks for what is worst in one recording.
+**Not to be confused with:** a [scene review](#scene-review), which looks for what is worst in one recording.
 
 ### Garment
 
@@ -510,11 +510,11 @@ The setting that chooses which motion system moves a model. Live2D has Natural, 
 
 ### Motion review
 
-How a person judges whether her motion looks and feels natural, and how that judgment reaches the agents who tune and design motion. A person judges blind [review pairs](#review-pair), each for the whole motion and for the aspects they mark, later and in their own time; nothing waits for a judgment, and it never gates landing. Agents read earlier judgments before tuning a motion and before designing new motion. An agent that cannot make a motion come right files a review request: the runs, its attempts, and where the motion differs from people, as a question for a person instead of another attempt.
+How a person judges whether her motion looks and feels natural, and how that judgment reaches the agents who tune and design motion. The owner judges on the motion review site (`apps/motion-review`): a [scene review](#scene-review) for what is worst in a whole motion, and a [fix review](#fix-review) for whether a fix removed its fault, later and in their own time; nothing waits for a judgment, and it never gates landing. Agents read earlier judgments before tuning a motion and before designing new motion. An agent that cannot make a motion come right files a review request: the runs, its attempts, and where the motion differs from people, as a question for a person instead of another attempt.
 
 Motion review judges naturalness. Intent, whether a change did what it meant to do, is judged by [motion checks](#motion-check), [motion scores](#motion-score), the [change clip](#change-clip), and an agent looking at rendered frames. An agent never judges naturalness, and an agent's look at a grey mesh is not a motion review.
 
-**Code:** `packages/lab-tools/src/t2-3d/cli/review.ts` `reviewMotion3d`; the rules are in [Testing and QA](testing.md#motion-review).
+**Code:** `packages/lab-tools/src/t2-3d/cli/review.ts` `reviewMotion3d`; `apps/motion-review`; the rules are in [Testing and QA](testing.md#motion-review).
 **Not to be confused with:** the review of a pull request, which judges the change from its evidence; and the Natural motion lab's review flags (`natural-review-flags-*.json`), which mark moments of a Live2D idle on the running model.
 **Avoid:** "motion backlog", "review backlog", "visual review" for a person's judgment of naturalness, and "reviewed" for an agent's look at frames.
 
@@ -702,13 +702,6 @@ The end of an away span: the performance resolver's `away` turns false after it 
 **Not to be confused with:** a desktop wake, an unlock or resume, which can come while the user is still away; the situation's `returned` event and `welcome-back` ritual, which are the gate's answer to the mind's `observe-return`.
 **Avoid:** "welcome back" for the return itself, "unlock".
 
-### Review pair
-
-Two renders of one scenario, seed, and rig, usually at a change's base and at its tip, shown to a person on random sides with the model's real look, hair, and cloth. The pair names what the change means to do without saying which side has it. A judgment of a pair holds one verdict for the whole motion (tip better, base better, the same, or both wrong), the aspects the judge looked at (arms, hands, trunk, head, legs, timing, hair and cloth), and a note.
-
-**Code:** `packages/lab-tools/src/t2-3d/review/pair.ts` `ReviewPair`, `ReviewJudgment`, `REVIEW_TAGS`, `REVIEW_OUTCOMES`.
-**Not to be confused with:** a [change clip](#change-clip), which names its sides and shows intent to a maintainer.
-
 ### Rig animation
 
 A looping motion that a Live2D rig's author drew for it, such as eating or sleeping, offered as an expression entry with an `animation:` id and kind `prop`. The entries come from the motion files that the rig's `.vtube.json` binds to a `TriggerAnimation` hotkey. While an entry shows, the scene loops its motion file on her model; one rig animation shows at a time. The user can switch it on, and can allow it as a pastime, for sleep, or for a moment like any entry.
@@ -722,7 +715,7 @@ A looping motion that a Live2D rig's author drew for it, such as eating or sleep
 One sitting in which the owner watches a scene whole and says what is worst about it. A scene is one pose recording of a scenario on one rig, such as the stand, the walk or the talk, with a recording of captured human motion on the same rig beside it where one exists. The owner [marks](#mark) the worst thing first: the moment, the body part, and one plain word if one fits. The owner also gives the scene a [rating](#rating): "not there", "close" or "acceptable". The marks of a scene's latest review are the list that agents fix from the top. A scene review is [motion review](#motion-review) of one whole motion, so it never gates landing.
 
 **Code:** `packages/lab-tools/src/t2-3d/review/store.ts` `Scene`, `Mark`, `Rating`, `ReviewStore`; `packages/lab-tools/src/t2-3d/cli/review-scene.ts` `reviewSceneMotion3d`; `apps/motion-review` plays a scene and takes its marks and its rating.
-**Not to be confused with:** a [review pair](#review-pair), which shows two runs blind and asks which moves better; a [scene session](#scene-session), which is a chat session; and a Live2D or MMD scene component, which draws the model.
+**Not to be confused with:** a [fix review](#fix-review), which asks whether one fix removed one fault; a [scene session](#scene-session), which is a chat session; and a Live2D or MMD scene component, which draws the model.
 
 ### Scene session
 
@@ -910,7 +903,6 @@ The order in which the generated motion of a scene (the stand, the walk, the tal
 A generator's hand-tuned constants stay as they are until it reaches the top of a list. From then on its numbers come from a committed fit.
 
 **Code:** none yet. The rule is in the [generated motion ADR](../adr/2026-12-05-generated-motion.md) and its [spec](https://github.com/lschneiderny/airi/issues/174).
-**Not to be confused with:** a [review pair](#review-pair), which asks which of two renders moves better and ranks nothing.
 **Avoid:** judging one aspect, such as an arm swing, while another fault is glaring.
 
 ## Target terms
