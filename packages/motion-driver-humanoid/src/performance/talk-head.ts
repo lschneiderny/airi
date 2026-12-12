@@ -6,27 +6,27 @@ import { createRandomStream } from '../random'
 import { DEG } from './channels'
 
 /**
- * The head's motion while she talks, fitted to capture of a person talking: for the head's yaw (`turn`), pitch (`nod`)
+ * The head's motion while she talks, fitted to capture of people talking: for the head's yaw (`turn`), pitch (`nod`)
  * and roll (`tilt`) against the chest, the gain in degrees of the motion in each band of `TALK_HEAD_BANDS`. With these
- * gains and `TALK_HEAD_VIGOUR` the motion alone reads the capture takes' median in each band, as the lab reads a
+ * gains and `TALK_HEAD_VIGOUR` the motion alone reads the median over the speakers in each band, as the lab reads a
  * talking head.
- * `lab:motion3d talk fit` writes them to lab-tools' `fixtures/motion3d/talk-v1.json`, and a lab-tools test holds this
+ * `lab:motion3d talk fit` writes them to lab-tools' `fixtures/motion3d/talk-v2.json`, and a lab-tools test holds this
  * copy equal to that file.
  */
 export const TALK_HEAD_FIT = {
-  turn: { mid: 2.413, fast: 0.436 },
-  nod: { mid: 1.803, fast: 0.367 },
-  tilt: { mid: 1.876, fast: 0.246 },
+  turn: { mid: 0.847, fast: 0.143 },
+  nod: { mid: 0.636, fast: 0.139 },
+  tilt: { mid: 0.633, fast: 0.112 },
 } as const
 
 /**
  * How the head's vigour rises and falls, fitted to the same capture: the whole motion is scaled by a level that moves
  * from one drawn level to the next every `seconds`. A level is log-normal about 1 with `spread` as the deviation of
- * its logarithm. With these values the motion alone reads the takes' median variety of the head's speed from second
- * to second, and their median carry of one second's speed into the next. The fixture and the test are
+ * its logarithm. With these values the motion alone reads the speakers' median variety of the head's speed from
+ * second to second, and their median carry of one second's speed into the next. The fixture and the test are
  * `TALK_HEAD_FIT`'s.
  */
-export const TALK_HEAD_VIGOUR = { spread: 0.809, seconds: 1.113 } as const
+export const TALK_HEAD_VIGOUR = { spread: 0.668, seconds: 0.719 } as const
 
 export const TALK_HEAD_AXES = ['turn', 'nod', 'tilt'] as const
 /** The rates the lab splits a talking head's rotation by, in hertz (`TALK_BANDS` in lab-tools' talk reading). */

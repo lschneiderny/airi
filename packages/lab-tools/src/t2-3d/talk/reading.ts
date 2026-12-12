@@ -3,7 +3,7 @@ import type { DecodedMotionTrace } from '@proj-airi/qa-tools/t2-3d/read-trace'
 import type { PreparedTrace } from '../metrics'
 import type { FrameSpan } from './voice'
 
-import { TALK_HEAD_BANDS } from '@proj-airi/motion-driver-humanoid/performance'
+import { TALK_TRUNK_BANDS } from '@proj-airi/motion-driver-humanoid/performance'
 import { SpeechOnsetDetector } from '@proj-airi/motion-driver-natural/speech-emphasis'
 import { conjugate, HZ, multiply, rotate, yawQuat } from '@proj-airi/qa-tools/t2-3d/metrics/math'
 
@@ -18,8 +18,11 @@ const DEG = 180 / Math.PI
 const WINDOW_SECONDS = 4
 /** Rotation faster than this is the capture's noise and a rig's jitter; every series is smoothed under it. */
 const SMOOTH_HZ = 6
-/** The rates a rotation is split by: `mid` holds nods, turns and tilts, `fast` what is quicker than they are. */
-export const TALK_BANDS = TALK_HEAD_BANDS
+/**
+ * The rates a rotation is split by: `mid` holds a head's nods, turns and tilts, `fast` what is quicker than they are,
+ * and `slow` the trunk's and the hips' nods and leans of about a second and longer.
+ */
+export const TALK_BANDS = TALK_TRUNK_BANDS
 /** A reversal of a rotation counts as a swing from this size, degrees. */
 const SWING_DEGREES = 2
 /** A hand's stroke counts from this much travel, arm lengths. */
@@ -69,6 +72,15 @@ const AFTER_ONSET = [0.1, 0.5] as const
  *   `AFTER_ONSET` after each onset of Natural's detector, over its mean speed in all talk: 1 when the part moves no
  *   more after an onset than at any other time. An onset counts when that stretch ends inside its stretch of talk,
  *   so what she does once she stops talking is not read.
+ * - `trunkTurnSlow`, `trunkNodSlow` and `trunkTiltSlow` are the chest's yaw, pitch and roll against the facing in
+ *   `TALK_BANDS.slow`, and `hipsTurn`, `hipsNod` and `hipsTilt` the hips' in each of the three bands, degrees root mean
+ *   square. The hips' turn has no slow band: the facing is the hips' yaw under 0.5 Hz, so a capture take reads none.
+ * - `trunkVigourVariety` and `trunkVigourCarry` are the chest's as `headVigourVariety` and `headVigourCarry` are the
+ *   head's. `headTrunkVigour` is the correlation, over stretches of `VIGOUR_SECONDS`, of the head's mean speed with
+ *   the chest's, and `handHeadVigour` of the hands' with the head's: how far a livelier second is livelier in both.
+ * - `hipsTrunkTurn`, `hipsTrunkNod` and `hipsTrunkTilt` are the correlation of the hips' yaw, pitch and roll with the
+ *   chest's, each with what is slower than the bands read of it taken off (under `TALK_BANDS.mid` for the turn, under
+ *   `TALK_BANDS.slow` for the nod and the tilt), the median over the windows: how far the chest's motion is the hips'.
  */
 export const TALK_QUANTITIES = [
   'headTurnMid',
@@ -122,6 +134,24 @@ export const TALK_QUANTITIES = [
   'trunkLoudness',
   'trunkNodSeconds',
   'trunkNodSpeed',
+  'trunkTurnSlow',
+  'trunkNodSlow',
+  'trunkTiltSlow',
+  'hipsTurnMid',
+  'hipsTurnFast',
+  'hipsNodSlow',
+  'hipsNodMid',
+  'hipsNodFast',
+  'hipsTiltSlow',
+  'hipsTiltMid',
+  'hipsTiltFast',
+  'trunkVigourVariety',
+  'trunkVigourCarry',
+  'headTrunkVigour',
+  'handHeadVigour',
+  'hipsTrunkTurn',
+  'hipsTrunkNod',
+  'hipsTrunkTilt',
 ] as const
 export type TalkQuantity = typeof TALK_QUANTITIES[number]
 
@@ -323,6 +353,27 @@ function handFromChest(p: PreparedTrace, side: 'left' | 'right'): number[][] | n
   })
 }
 
+/**
+ * How far two parts are livelier in the same seconds: the correlation, over stretches of `VIGOUR_SECONDS` inside the
+ * spans, of the one's mean speed with the other's.
+ */
+export function vigourTogether(a: readonly number[], b: readonly number[], spans: readonly FrameSpan[]): number {
+  const [own, other] = [stretchMeans(a, spans), stretchMeans(b, spans)]
+  return own.length > 2 ? correlation(own, other) : Number.NaN
+}
+
+/**
+ * How far one rotation is another's: the correlation of the two series in each window, each with what is slower
+ * than `from` hertz taken off, the median over the windows.
+ */
+export function linkedMotion(a: readonly number[], b: readonly number[], from: number, windows: readonly FrameSpan[]): number {
+  const [own, carried] = [a, b].map((series) => {
+    const under = butterworth(series, from)
+    return series.map((value, i) => value - under[i])
+  })
+  return percentile(windows.map(span => correlation(own.slice(span.from, span.to), carried.slice(span.from, span.to))), 0.5)
+}
+
 function correlation(a: readonly number[], b: readonly number[]): number {
   const [meanA, meanB] = [mean(a), mean(b)]
   let ab = 0
@@ -389,12 +440,14 @@ export function readTalk(input: DecodedMotionTrace, level: ArrayLike<number>): T
   }
   const nods = spans.flatMap(span => swings(chestInWorld.angles[1], span))
   const headVigour = vigour(headOnChest.speed, spans)
+  const trunkVigour = vigour(chestInWorld.speed, spans)
   const median = (values: readonly number[]) => values.length ? percentile(values, 0.5) : Number.NaN
   const handsSpeed = hands[0].speed.map((speed, i) => speed + hands[1].speed[i])
   const handPlace = (axis: number, rates: readonly [number, number]) => mean(hands.map(hand => band(hand.position[axis], rates)))
   const headPlaces = headFromHips.map(smooth)
   const loudness = stretchMeans(Array.from(level).slice(0, frames), spans)
   const follows = (speed: readonly number[]) => loudness.length > 2 ? correlation(stretchMeans(speed, spans), loudness) : Number.NaN
+  const linked = (axis: number, from: number) => linkedMotion(hipsInWorld.angles[axis], chestInWorld.angles[axis], from, windows)
 
   const values: Record<TalkQuantity, number> = {
     headTurnMid: band(headOnChest.angles[0], TALK_BANDS.mid),
@@ -448,6 +501,24 @@ export function readTalk(input: DecodedMotionTrace, level: ArrayLike<number>): T
     trunkLoudness: follows(chestInWorld.speed),
     trunkNodSeconds: median(nods.map(nod => nod.seconds)),
     trunkNodSpeed: median(nods.map(nod => nod.size / nod.seconds)),
+    trunkTurnSlow: band(chestInWorld.angles[0], TALK_BANDS.slow),
+    trunkNodSlow: band(chestInWorld.angles[1], TALK_BANDS.slow),
+    trunkTiltSlow: band(chestInWorld.angles[2], TALK_BANDS.slow),
+    hipsTurnMid: band(hipsInWorld.angles[0], TALK_BANDS.mid),
+    hipsTurnFast: band(hipsInWorld.angles[0], TALK_BANDS.fast),
+    hipsNodSlow: band(hipsInWorld.angles[1], TALK_BANDS.slow),
+    hipsNodMid: band(hipsInWorld.angles[1], TALK_BANDS.mid),
+    hipsNodFast: band(hipsInWorld.angles[1], TALK_BANDS.fast),
+    hipsTiltSlow: band(hipsInWorld.angles[2], TALK_BANDS.slow),
+    hipsTiltMid: band(hipsInWorld.angles[2], TALK_BANDS.mid),
+    hipsTiltFast: band(hipsInWorld.angles[2], TALK_BANDS.fast),
+    trunkVigourVariety: trunkVigour.variety,
+    trunkVigourCarry: trunkVigour.carry,
+    headTrunkVigour: vigourTogether(headOnChest.speed, chestInWorld.speed, spans),
+    handHeadVigour: vigourTogether(handsSpeed, headOnChest.speed, spans),
+    hipsTrunkTurn: linked(0, TALK_BANDS.mid[0]),
+    hipsTrunkNod: linked(1, TALK_BANDS.slow[0]),
+    hipsTrunkTilt: linked(2, TALK_BANDS.slow[0]),
   }
   return { seconds, values }
 }

@@ -17,8 +17,9 @@ const wave = (degrees: number, hz: number) => (t: number) => degrees * DEG * Mat
 const still = () => 0
 
 interface Body {
-  /** The hips' yaw, the chest's pitch and roll and the head's yaw on the chest, radians at a time. */
+  /** The hips' yaw and pitch, the chest's pitch and roll and the head's yaw on the chest, radians at a time. */
   readonly hips?: (t: number) => number
+  readonly hipsPitch?: (t: number) => number
   readonly chestPitch?: (t: number) => number
   readonly chestRoll?: (t: number) => number
   readonly head?: (t: number) => number
@@ -34,7 +35,7 @@ function read(body: Body) {
   const chest = (t: number) => multiply(rotX(body.chestPitch?.(t) ?? 0), rotZ(body.chestRoll?.(t) ?? 0))
   const world = (bone: MotionTraceBone, t: number): Quat => {
     if (bone === 'hips')
-      return rotY(body.hips?.(t) ?? 0)
+      return multiply(rotY(body.hips?.(t) ?? 0), rotX(body.hipsPitch?.(t) ?? 0))
     if (bone === 'spine')
       return [0, 0, 0, 1]
     if (bone === 'neck' || bone === 'head')
@@ -168,6 +169,36 @@ describe('readTalk', () => {
 
   it('reads the hips\' speed against the facing', () => {
     expect(read({ hips: wave(3, 0.5) }).hipsSpeed).toBeCloseTo(6, 0)
+  })
+
+  it('reads a slow nod of the chest and the hips in the slow band', () => {
+    // A 0.25 Hz nod: the filters pass most of it between 0.1 and 0.5 Hz and little of it above.
+    const slow = read({ chestPitch: wave(4, 0.25), hipsPitch: wave(2, 0.25) })
+    expect(slow.trunkNodSlow / (4 / Math.SQRT2)).toBeGreaterThan(0.7)
+    expect(slow.trunkNodMid).toBeLessThan(0.2 * slow.trunkNodSlow)
+    expect(slow.hipsNodSlow / (2 / Math.SQRT2)).toBeGreaterThan(0.7)
+    expect(slow.hipsNodMid).toBeLessThan(0.2 * slow.hipsNodSlow)
+    expect(slow.hipsTiltSlow + slow.trunkTiltSlow).toBeLessThan(0.05)
+    const quick = read({ hipsPitch: wave(2, 1) })
+    expect(quick.hipsNodMid / (2 / Math.SQRT2)).toBeCloseTo(0.88, 1)
+    expect(quick.hipsNodSlow).toBeLessThan(0.2 * quick.hipsNodMid)
+  })
+
+  it('reads how far the chest\'s motion is the hips\' own', () => {
+    expect(read({ chestPitch: wave(4, 0.4), hipsPitch: wave(2, 0.4) }).hipsTrunkNod).toBeGreaterThan(0.95)
+    expect(read({ chestPitch: wave(4, 0.4), hipsPitch: wave(-2, 0.4) }).hipsTrunkNod).toBeLessThan(-0.95)
+    // Rates that share no cycle in a window: neither follows the other.
+    expect(Math.abs(read({ chestPitch: wave(4, 0.4), hipsPitch: wave(2, 1.3) }).hipsTrunkNod)).toBeLessThan(0.3)
+  })
+
+  it('reads how far the head\'s and the chest\'s vigour rise and fall together', () => {
+    // Lively and calm seconds in turn, for both or for each in the other's calm second.
+    const lively = (odd: boolean, hz: number) => (t: number) => (Math.floor(t) % 2 === 1) === odd ? wave(6, hz)(t) : wave(2, hz)(t)
+    expect(read({ head: lively(true, 1), chestPitch: lively(true, 1) }).headTrunkVigour).toBeGreaterThan(0.9)
+    expect(read({ head: lively(true, 1), chestPitch: lively(false, 1) }).headTrunkVigour).toBeLessThan(-0.9)
+    const spells = read({ chestPitch: t => wave(Math.floor(t / 4) % 2 ? 6 : 2, 1)(t) })
+    expect(spells.trunkVigourVariety).toBeCloseTo(0.5, 1)
+    expect(spells.trunkVigourCarry).toBeCloseTo(0.5, 1)
   })
 
   it('reads how much more a part moves after a voice onset', () => {
