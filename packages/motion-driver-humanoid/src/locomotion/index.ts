@@ -564,19 +564,26 @@ export const WALK_ARM_FIT = { swing: 11.413, elbow: 13.062, clavicle: 1.824, elb
 /**
  * The walking hand, fitted to capture walks by `pnpm lab:motion3d walk-hands fit`, which writes
  * `packages/lab-tools/fixtures/motion3d/walk-hands-v2.json` (26 walks of six people: 14 styles of the 100STYLE actor and
- * 12 LAFAN1 walks of five subjects). A lab-tools test holds this number equal to it. Change it only by fitting again.
+ * 12 LAFAN1 walks of five subjects). A lab-tools test holds these numbers equal to it. Change them only by fitting again.
  *
  * `palmBack` is how far a walking palm faces backward, degrees, read from the knuckles' places against the direction of
  * travel: the takes' median, P5 to P95 7.297 to 46.336, and every one of the six walkers turns it back. The walk turns
  * the forearm in by it (pronation), from the performer's palm to the thigh. Before the fit the walk held the rest's palm
  * to the thigh, which reads 6 degrees forward of it on Chisa and Ellen, outside every capture walk.
+ *
+ * The palm also turns with each stride, a sinusoid once a stride, in two parts, each a size in degrees (the takes'
+ * median) and a lag in strides after the hand's swing forward peaks (the takes' circular mean):
+ *
+ * - `forearmTurn` and `forearmLag`: the forearm's own roll, the palm's turn about the forearm against the elbow's bend.
+ *   P5 to P95 0.532 to 11.936 degrees; the takes' times gather loosely (concentration 0.456 of 1).
+ * - `armTurn` and `armLag`: what the whole arm's turn adds to the palm's facing, the palm's sinusoid less the
+ *   forearm's: the upper arm's twist. P5 to P95 1.832 to 21.314 degrees; concentration 0.222.
+ *
+ * Together they turn the palm 4.964 degrees either way at the takes' median, most backward about half a stride after
+ * the hand's swing forward. Before the fit the walk rolled the forearm 4.5 and the upper arm 2.5 degrees by hand-set
+ * sizes from acted walks, and the palm read about a quarter of capture's turn (issue 282).
  */
-export const WALK_HAND_FIT = { palmBack: 21.446 } as const
-/**
- * The arm's roll (twist and pronation) follows the shoulder by this much, seconds: the elbow's 0.1 s before the elbow
- * came to trail further, so the forearm still turns inward while the arm is forward of the body and out behind it.
- */
-const armRollLag = 0.1
+export const WALK_HAND_FIT = { palmBack: 21.446, forearmTurn: 2.201, forearmLag: 0.174, armTurn: 6.1, armLag: 0.487 } as const
 /**
  * The right arm's swing as a share of the left's, a fixed trait: adults walking overground at a comfortable pace swing
  * the left arm more, mean directional arm swing asymmetry index 21.9 (Killeen et al. 2018, Scientific Reports, n = 334,
@@ -641,15 +648,6 @@ const girdleRateSpan = 1 / 60
  * at 0.7 of the step, before the next strike, so the knee lands straight.
  */
 const dragRecovery = 0.2
-/**
- * The arm's roll at a full swing, degrees either way, positive inward at the front of the swing and outward behind it,
- * timed with the elbow. Acted walks roll the forearm 7 to 19 degrees within a stride (36 in a youthful walk), and about
- * half the authored MMD walks key the arm twist bone, swinging 13 to 16 degrees either way (arm-hand plan, section 1).
- * Two thirds go to pronation, which turns the hand alone; a third to the upper arm's twist, which also swings the bent
- * forearm across the body and toward the hip.
- */
-const armRollTwist = 2.5
-const armRollPronation = 4.5
 /** Seconds of shoulder-girdle history kept for the arms: the upper arm's lag, the elbow's after it, and room. */
 const girdleHistory = 0.5
 const sides = ['left', 'right'] as const
@@ -2231,7 +2229,6 @@ class Locomotion {
       const stride = this.walkForm ? this.form.arms[side] : { upperArm: STEADY_SWING, elbow: STEADY_SWING, clavicle: STEADY_SWING }
       const girdle = footSign[side] * stride.clavicle.gain * this.girdleLate(0, stride.clavicle.shift)
       const swing = footSign[side] * stride.upperArm.gain * this.girdleLate(lag, stride.upperArm.shift)
-      const rolled = footSign[side] * stride.upperArm.gain * this.girdleLate(lag + armRollLag, stride.upperArm.shift)
       const share = side === 'right' ? rightSwingShare : 1
       if (!this.walkForm) {
         const forward = Math.max(0, -swing)
@@ -2251,9 +2248,10 @@ class Locomotion {
       }
       // 1 at the front of the swing and 0 at the back.
       const forward = (soft(swing) - swing) / 2
+      // The swing forward as a sinusoid, peaking `lag` strides after the arm's swing forward peaks.
+      const turned = (lag: number) => -footSign[side] * stride.upperArm.gain * this.girdleLate(upperArmLag, stride.upperArm.shift + lag)
       // A stride is two steps, so `2 / swingRate` seconds.
       const late = this.girdleTurn(lag + WALK_ARM_FIT.elbowLag * 2 / this.swingRate)
-      const size = share * this.style.armSwing
       // Each arm's share of the fitted sizes, which are the two arms' mean, and its swing by the style.
       const fittedShare = share / meanSwingShare
       const fitted = fittedShare * this.style.armSwing
@@ -2296,10 +2294,11 @@ class Locomotion {
         // A folded chest rounds the shoulders forward by half its angle.
         clavProt: -fittedShare * radians * WALK_ARM_FIT.clavicle / 2 * girdle + 0.5 * this.style.fold,
         clavElev: -footSign[side] * fittedShare * radians * WALK_ARM_FIT.clavicleRise / 2 * (swung.cos * Math.cos(riseTurn) + swung.sin * Math.sin(riseTurn)),
-        // The arm turns inward as it swings forward and back out behind.
-        twist: -size * radians * armRollTwist * rolled,
-        // The palm faces backward as a walking person's does (`WALK_HAND_FIT`), and rolls with the swing about it.
-        pronation: WALK_HAND_FIT.palmBack * radians - size * radians * armRollPronation * rolled,
+        // The palm faces backward as a walking person's does and turns with each stride (`WALK_HAND_FIT`): the upper arm
+        // and the forearm each roll inward, toward facing back, as a sinusoid that peaks its lag after the arm's swing
+        // forward. Both take this stride's upper arm size and timing (`StrideForm`).
+        twist: fitted * radians * WALK_HAND_FIT.armTurn * turned(WALK_HAND_FIT.armLag),
+        pronation: (WALK_HAND_FIT.palmBack + fitted * WALK_HAND_FIT.forearmTurn * turned(WALK_HAND_FIT.forearmLag)) * radians,
         wristFlex: -this.style.wristCarry,
       }
     }
