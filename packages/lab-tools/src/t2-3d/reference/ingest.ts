@@ -40,12 +40,12 @@ export function convertBvh(clip: BvhClip, options: IngestOptions): MotionTraceV1
     throw new ReferenceRefusal('reference-manifest', 'Clip id must be an identifier, never a file path')
   const skeleton = resolveSkeleton(clip, options.profile, options.fingers)
   const stride = sourceStride(clip.frameTime)
-  // CMU's first frame is its T-pose; the Geno retargets are trimmed to the take already.
+  // CMU's first frame is its T-pose. A Geno retarget is read whole unless a range is given (`IngestClipOptions.frameCuts`).
   const fullRanges: Partial<Record<SkeletonProfile, { start: number, stop: number }>> = {
     cmu: { start: 1, stop: clip.rotations.length },
     geno: { start: 0, stop: clip.rotations.length },
   }
-  const range = fullRanges[options.profile] ?? options.range
+  const range = options.range ?? fullRanges[options.profile]
   if (!range || !Number.isInteger(range.start) || !Number.isInteger(range.stop)
     || range.start < 0 || range.stop > clip.rotations.length || range.stop - range.start < stride) {
     throw new ReferenceRefusal('reference-range', 'Missing or invalid usable frame range')
@@ -117,6 +117,7 @@ export function convertBvh(clip: BvhClip, options: IngestOptions): MotionTraceV1
         profile: options.profile,
         sourceHz: 60 * stride,
         sourceFrameTime: clip.frameTime,
+        sourceFrames: clip.rotations.length,
         sourceStart: range.start,
         sourceStop: range.stop,
         averagedFrames: stride,
@@ -152,14 +153,25 @@ async function frameRange(directory: string, file: string) {
   return { start, stop }
 }
 
-export async function ingestClip(directory: string, entry: ReferenceClip, fingers = false): Promise<MotionTraceV1> {
+export interface IngestClipOptions {
+  /** Also convert the finger joints. */
+  readonly fingers?: boolean
+  /**
+   * Cut a Geno retarget of a 100STYLE take to the dataset's `Frame_Cuts.csv` range, as a `100style` clip always is.
+   * The retarget keeps every source frame, T-poses and walks on and off included. The fits that read walking spans by
+   * speed leave it off, so their fixtures read what they were fitted on.
+   */
+  readonly frameCuts?: boolean
+}
+
+export async function ingestClip(directory: string, entry: ReferenceClip, { fingers = false, frameCuts = false }: IngestClipOptions = {}): Promise<MotionTraceV1> {
   const bytes = await readFile(join(directory, entry.file))
   const trace = convertBvh(parseBvh(bytes.toString('utf8')), {
     id: `${entry.dataset}:${basename(entry.file, '.bvh')}`,
     profile: entry.profile,
     class: entry.class,
     assetSha256: createHash('sha256').update(bytes).digest('hex'),
-    range: entry.profile === '100style' ? await frameRange(directory, entry.file) : undefined,
+    range: entry.profile === '100style' || frameCuts ? await frameRange(directory, entry.file) : undefined,
     fingers,
   })
   Object.assign(trace.source.detail, { dataset: entry.dataset, subject: entry.subject, split: entry.split, role: entry.role })

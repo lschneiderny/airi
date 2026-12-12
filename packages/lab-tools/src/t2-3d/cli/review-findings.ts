@@ -111,7 +111,7 @@ async function sceneReadings(dir: string, input: DecodedMotionTrace, context: Mo
   }
   let realism: RealismInput | null = null
   await attempt('realism', async () => {
-    const found = realismClassOf(await readRealismModel(join(context.repoRoot, 'packages/lab-tools/fixtures/motion3d/realism-v1.json')), input)
+    const found = realismClassOf(await readRealismModel(join(context.repoRoot, 'packages/lab-tools/fixtures/motion3d/realism-v2.json')), input)
     if (!found) {
       lines.push(`realism: no human model covers the class ${input.trace.source.scenario.class}`)
       return
@@ -119,7 +119,7 @@ async function sceneReadings(dir: string, input: DecodedMotionTrace, context: Mo
     const windows = featureWindows(poseFromTrace(input))
     const { groups } = readRealism(found.model, windows)
     realism = { ...found, windows }
-    lines.push(`realism against human ${found.class}, ${windows.length} windows: ${(['amount', 'manner'] as const).map(group => `${group} ${groups[group].frechet.toFixed(2)}, ${groups[group].ratio.toFixed(2)} times the median held-out human take`).join('; ')}`)
+    lines.push(`realism against human ${found.class}, ${windows.length} windows: ${(['amount', 'manner'] as const).map(group => `${group} ${groups[group].frechet.toFixed(2)}${groups[group].ratio === null ? '' : `, ${groups[group].ratio.toFixed(2)} times the median held-out human take`}`).join('; ')}`)
   })
   return { lines, realism }
 }

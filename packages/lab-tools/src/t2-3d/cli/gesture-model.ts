@@ -114,7 +114,7 @@ async function generate(args: string[], context: Motion3dCliContext): Promise<nu
   const target = resolve(context.cwd, out)
   await mkdir(target, { recursive: true })
   await writeFile(join(target, 'pose.json'), `${JSON.stringify({ channels: POSE_CHANNELS, hz: track.hz, times: Array.from(track.times), values: Array.from(values) })}\n`)
-  const model: RealismModel = await readRealismModel(resolve(context.cwd, realismPath ?? join(context.repoRoot, 'packages/lab-tools/fixtures/motion3d/realism-v1.json')))
+  const model: RealismModel = await readRealismModel(resolve(context.cwd, realismPath ?? join(context.repoRoot, 'packages/lab-tools/fixtures/motion3d/realism-v2.json')))
   const reading = readRealism(model.classes.talk, featureWindows(track))
   const text = formatRealism(`gesture model ${basename(weightsPath)} seed ${seed} temperature ${temperature}, voice of ${trace.source.scenario.id} seed ${trace.source.scenario.seed}, against human talk`, reading)
   await writeFile(join(target, 'realism.json'), `${JSON.stringify({ class: 'talk', ...reading }, null, 2)}\n`)

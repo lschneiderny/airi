@@ -62,6 +62,15 @@ describe('readRealism', () => {
     expect(reading.features[moved].z).toBeGreaterThan(4)
     expect(reading.groups.manner.farthest[0].drivers[0]).toMatch(/^hand\.frequency \+/)
   })
+
+  it('keeps only the window baseline when the held-out takes are too short to fit their own', () => {
+    // The 100STYLE stands, cut to their standing part, give held-out takes of 2 to 7 windows.
+    const short = fitClass(population(400, 1), [population(7, 2), population(3, 4), population(2, 5)], { fit: ['a'], heldout: ['b', 'c', 'd'] })
+    expect(short.groups.manner.baselineFrechet).toEqual([])
+    const reading = readRealism(short, population(60, 3))
+    expect(reading.groups.manner).toMatchObject({ beyond: null, ratio: null, baseline: { p50: null, max: null, takes: 0 } })
+    expect(reading.groups.manner.outlying).toBeTypeOf('number')
+  })
 })
 
 function track(seconds: number, value: (channel: PoseChannel, t: number) => number): PoseTrack {

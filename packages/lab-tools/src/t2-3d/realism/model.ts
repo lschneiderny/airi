@@ -4,11 +4,32 @@ import type { Matrix } from './linear'
 import { FEATURES } from './features'
 import { covariance, frechet, inverse, meanVector } from './linear'
 
-export const REALISM_MODEL_VERSION = 1
+/**
+ * Version 2 cuts the 100STYLE takes of the idle and walk classes to the dataset's frame cuts (`CUT_RULE`); version 1
+ * read each Geno retarget whole, T-poses and walks on and off included.
+ */
+export const REALISM_MODEL_VERSION = 2
+
+/** How the realism fit cuts a 100STYLE take, as each model file records it with every take's share. */
+export const CUT_RULE = 'A 100STYLE take is read inside the dataset\'s Frame_Cuts.csv range for its kind (ID_START to ID_STOP for a stand, FW_START to FW_STOP for a walk), START inclusive and STOP exclusive, as the gate reads its 100style clips. Inside every idle range the pelvis moves under 0.1 leg lengths a second in at least 99 % of frames; outside it the actor holds a T-pose or walks on and off.'
+
+export interface CutTake {
+  readonly clip: string
+  /** The source take's frames, and the kept range of them: START inclusive, STOP exclusive. */
+  readonly sourceFrames: number
+  readonly start: number
+  readonly stop: number
+  /** (stop - start) / sourceFrames. */
+  readonly kept: number
+}
 
 /** Ridge added to the standardised covariance before inverting it for window distances; features correlate strongly. */
 const SHRINK = 0.1
-/** A held-out take shorter than this many windows (16 s) is too short to fit its own Gaussian, so it gives no baseline distance. */
+/**
+ * A held-out take shorter than this many windows (8 windows of 4 s at a 2 s hop, about 18 s) is too short to fit its own Gaussian, so it gives no baseline
+ * distance. A class with fewer than two such takes keeps only its window baseline: the 100STYLE stands, cut to the
+ * standing part, last 7 to 24 s.
+ */
 const MIN_TAKE_WINDOWS = 8
 
 export interface GroupModel {
@@ -16,7 +37,7 @@ export interface GroupModel {
   readonly features: readonly number[]
   readonly covariance: Matrix
   readonly precision: Matrix
-  /** Held-out human takes against the fit: each take's Fréchet distance, ascending. A run is one take. */
+  /** Held-out human takes against the fit: each take's Fréchet distance, ascending; empty without two takes of 8 windows. A run is one take. */
   readonly baselineFrechet: readonly number[]
   /** Held-out human windows' distance to the fit: P50 and P95. */
   readonly baselineWindow: { readonly p50: number, readonly p95: number }
@@ -42,7 +63,7 @@ export interface RealismModel {
   readonly features: readonly string[]
   readonly windowSeconds: number
   readonly hopSeconds: number
-  readonly source: { readonly gitSha: string | null, readonly manifestSha256: string }
+  readonly source: { readonly gitSha: string | null, readonly manifestSha256: string, readonly cuts: { readonly rule: string, readonly takes: readonly CutTake[] } }
   readonly classes: Readonly<Record<string, ClassModel>>
 }
 
@@ -70,9 +91,10 @@ const shrunk = (m: Matrix) => m.map((row, i) => row.map((value, j) => value * (1
  * every distance of a character run is read against.
  */
 export function fitClass(fit: readonly FeatureWindow[], heldout: readonly (readonly FeatureWindow[])[], clips: { fit: string[], heldout: string[] }): ClassModel {
-  const takes = heldout.filter(take => take.length >= MIN_TAKE_WINDOWS)
-  if (fit.length < 2 * FEATURES.length || takes.length < 2)
-    throw new Error(`Too few windows to fit: ${fit.length} fitting (need ${2 * FEATURES.length}), ${takes.length} held-out takes of ${MIN_TAKE_WINDOWS} windows or more (need 2)`)
+  const long = heldout.filter(take => take.length >= MIN_TAKE_WINDOWS)
+  const takes = long.length >= 2 ? long : []
+  if (fit.length < 2 * FEATURES.length || heldout.flat().length < 2)
+    throw new Error(`Too few windows to fit: ${fit.length} fitting (need ${2 * FEATURES.length}), ${heldout.flat().length} held-out (need 2)`)
   const rows = fit.map(w => w.values)
   const all = FEATURES.map((_, i) => i)
   const mean = meanVector(rows)
@@ -124,11 +146,11 @@ export interface FeatureReading {
 
 export interface GroupReading {
   readonly frechet: number
-  /** Share of held-out human takes that sit closer to the fit than the run: 1 means farther than every one of them. */
-  readonly beyond: number
-  /** The Fréchet distance over the median held-out human take's. */
-  readonly ratio: number
-  readonly baseline: { readonly p50: number, readonly max: number, readonly takes: number }
+  /** Share of held-out human takes that sit closer to the fit than the run: 1 means farther than every one of them. Null without a take baseline. */
+  readonly beyond: number | null
+  /** The Fréchet distance over the median held-out human take's. Null without a take baseline. */
+  readonly ratio: number | null
+  readonly baseline: { readonly p50: number | null, readonly max: number | null, readonly takes: number }
   /** Windows farthest from the human fit, most distant first, with the features that push each one out. */
   readonly farthest: readonly { readonly start: number, readonly distance: number, readonly drivers: readonly string[] }[]
   /** Share of windows farther than the held-out human P95 window. */
@@ -176,12 +198,12 @@ export function readRealism(model: ClassModel, windows: readonly FeatureWindow[]
         .map(d => `${d.id} ${d.z >= 0 ? '+' : ''}${d.z.toFixed(1)}`),
     }))
     const takes = g.baselineFrechet
-    const p50 = quantile(takes, 0.5)
+    const p50 = takes.length ? quantile(takes, 0.5) : null
     return {
       frechet: value,
-      beyond: takes.filter(take => take < value).length / takes.length,
-      ratio: value / p50,
-      baseline: { p50, max: takes[takes.length - 1], takes: takes.length },
+      beyond: takes.length ? takes.filter(take => take < value).length / takes.length : null,
+      ratio: p50 === null ? null : value / p50,
+      baseline: { p50, max: takes.length ? takes[takes.length - 1] : null, takes: takes.length },
       farthest: [...distances].sort((a, b) => b.distance - a.distance).slice(0, FARTHEST),
       outlying: distances.filter(d => d.distance > g.baselineWindow.p95).length / distances.length,
     }
