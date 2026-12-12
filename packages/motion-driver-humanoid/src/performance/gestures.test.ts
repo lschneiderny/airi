@@ -1,6 +1,6 @@
 import type { BodySide } from './channels'
 import type { BodyArmForm, BodyGestureForm, BodyGestureHand, BodyPerformanceFrame, BodyPerformanceInput, BodyRigTraits } from './contracts'
-import type { PerformanceLayer } from './stack'
+import type { PerformanceLayer, PerformancePlan } from './stack'
 
 import { describe, expect, it, vi } from 'vitest'
 
@@ -43,6 +43,10 @@ interface Script {
   readonly still?: boolean
   /** Whether she walks: a gait on its walking mode, or standing on its idle one. */
   readonly walking?: (time: number) => boolean
+  /** The gaze goal, radians in the stance frame. */
+  readonly gazeGoal?: (time: number) => { yaw: number, pitch: number }
+  /** What a layer other than the gesture layers plans for the head and the gaze. */
+  readonly plan?: (time: number) => Pick<PerformancePlan, 'holdHead' | 'suppressHeadCue' | 'gaze'>
 }
 
 const noGait = new Float64Array(77)
@@ -74,9 +78,22 @@ function speechInput(script: Script, time: number, state: { onset: number, empha
     voice: { speaking: utterance !== undefined, level, slow: state.slow, onsetSeq: state.onset, emphasis: state.emphasis ? { seq: state.emphasis, at: time, magnitude: 0.5, tau: 0.3, kind: 'nod', side: 1 } : null },
     energy: { ...base.energy, level: last?.energy ?? 0.5 },
     mood: { ...base.mood, ...script.mood, tension: script.tension ?? base.mood.tension },
-    gaze: { ...base.gaze, kind: utterance?.gaze ?? 'free' },
+    gaze: { ...base.gaze, kind: utterance?.gaze ?? 'free', ...script.gazeGoal?.(time) },
     owned: { ...base.owned, ...script.owned?.(time) },
     gait: script.walking ? { mode: script.walking(time) ? 'walking' : 'idle', walkForm: script.walking(time), weight: 1, support: 0, channels: noGait, ankles: null } : base.gait,
+  }
+}
+
+/** A layer standing in for an act or a cue layer: it only plans what the script says for the head and the gaze. */
+function headPlanner(script: Script): PerformanceLayer {
+  return {
+    id: 'head-plan',
+    order: 'act',
+    mode: 'additive',
+    mask: new Float64Array(77),
+    plan: context => script.plan?.(context.time) ?? {},
+    step: () => ({ channels: new Float64Array(77), weight: 0, sequence: 0 }),
+    reset: () => {},
   }
 }
 
@@ -99,7 +116,7 @@ function armFormPlanner(script: Script): PerformanceLayer {
 }
 
 interface Run {
-  readonly frames: { readonly time: number, readonly channels: Float32Array, readonly gesture: BodyPerformanceFrame['diagnostics']['gesture'], readonly corrector: BodyPerformanceFrame['diagnostics']['corrector'], readonly correction: BodyPerformanceFrame['diagnostics']['correction'], readonly holds: number, readonly support: number }[]
+  readonly frames: { readonly time: number, readonly channels: Float32Array, readonly gesture: BodyPerformanceFrame['diagnostics']['gesture'], readonly corrector: BodyPerformanceFrame['diagnostics']['corrector'], readonly correction: BodyPerformanceFrame['diagnostics']['correction'], readonly holds: number, readonly support: number, readonly eyes: BodyPerformanceFrame['eyes'] }[]
   readonly onsets: number[]
 }
 
@@ -131,7 +148,7 @@ function perform(script: Script, seconds: number, options: { seed?: number, trai
   const rig = options.traits ?? traits
   const seed = options.seed ?? 1
   const gestures = createGestureLayers({ traits: rig, seed }).map(layer => options.slope ? watchTargetSlope(layer, options.slope) : layer)
-  const layers = options.layers === false ? [] : [...gestures, ...(script.armForm ? [armFormPlanner(script)] : [])]
+  const layers = [...(options.layers === false ? [] : [...gestures, ...(script.armForm ? [armFormPlanner(script)] : [])]), ...(script.plan ? [headPlanner(script)] : [])]
   const performer = createBodyPerformer({ traits: rig, seed, layers })
   const state = { onset: 0, emphasis: 0, slow: 0 }
   const frames: Run['frames'][number][] = []
@@ -150,7 +167,7 @@ function perform(script: Script, seconds: number, options: { seed?: number, trai
       if (options.corrections && g.activation[side] === 1)
         options.corrections[side] = Math.max(options.corrections[side], rise)
     }
-    frames.push({ time, channels: frame.channels.slice(), gesture: { ...g, activation: { ...g.activation } }, corrector: { ...frame.diagnostics.corrector }, correction: { ...frame.diagnostics.correction }, holds: frame.diagnostics.collisions.count, support: frame.support })
+    frames.push({ time, channels: frame.channels.slice(), gesture: { ...g, activation: { ...g.activation } }, corrector: { ...frame.diagnostics.corrector }, correction: { ...frame.diagnostics.correction }, holds: frame.diagnostics.collisions.count, support: frame.support, eyes: { ...frame.eyes } })
   }
   return { frames, onsets }
 }
@@ -1313,11 +1330,14 @@ describe('co-speech gestures', () => {
     // (`TalkHead`). A clip holds both arms, so no stroke's head beat and no phrase's tilt is on the head.
     const head = [15, 16, 17, 18, 19, 20]
     const speech = (energy: number, extra: Partial<Script> = {}, gaze: Utterance['gaze'] = 'free'): Script => armsHeld({ utterances: [utterance(1, energy, [], { gaze })], still: true, ...extra })
-    const added = (script: Script, seconds: number, seed = 1) => {
-      const run = perform(script, seconds, { seed })
-      const bare = perform(script, seconds, { seed, layers: false })
+    const added = (script: Script, seconds: number, rig: BodyRigTraits = traits) => {
+      const run = perform(script, seconds, { traits: rig })
+      const bare = perform(script, seconds, { traits: rig, layers: false })
       return run.frames.map((frame, i) => head.map(c => frame.channels[c] - bare.frames[i].channels[c]))
     }
+    // The fixture rig has no eyes, so no line of sight for the motion to hold: its turn and nod play whole.
+    const frameAt = (seconds: number) => Math.round(seconds / BODY_TICK) - 1
+    const largest = (motion: readonly number[][], from: number, to: number) => Math.max(...motion.slice(frameAt(from), frameAt(to)).flat().map(Math.abs))
     // The utterance runs from 1 to 7 s; the motion has eased in after the layers' enter time.
     const enter = createGestureLayers({ traits, seed: 1 })[0].enterSeconds!
     const eased = (i: number) => (i + 1) * BODY_TICK > 1 + enter + BODY_TICK && (i + 1) * BODY_TICK < 7
@@ -1357,18 +1377,96 @@ describe('co-speech gestures', () => {
       expect(Math.max(...calm.flat().map(Math.abs))).toBeGreaterThan(1 * DEG)
     })
 
-    it('takes 0.6 of the head\'s motion under a gaze that is not free, and all of it while a clip owns the head', () => {
-      // `HEAD_BEAT.heldGaze`, the share of a stroke's head beat under a held gaze.
+    it('eases to 0.6 of the head\'s motion under a gaze that is not free, and gives all of it up while a clip owns the head', () => {
+      // `HEAD_BEAT.heldGaze`, the share of a stroke's head beat under a held gaze. The gaze is held from 4 s on.
       const heldGaze = 0.6
-      const free = added(speech(0.65), 7)
-      const held = added(speech(0.65, {}, 'sustained'), 7)
+      const talk = (gaze: Utterance['gaze']) => armsHeld({ utterances: [{ start: 1, end: 4, energy: 0.65, onsets: [] }, { start: 4, end: 7, energy: 0.65, onsets: [], gaze }], still: true })
+      const free = added(talk('free'), 7)
+      const held = added(talk('sustained'), 7)
+      const minJerk = (u: number) => u <= 0 ? 0 : u >= 1 ? 1 : u * u * u * (10 - 15 * u + 6 * u * u)
       for (let i = 0; i < free.length; i++) {
+        // The share falls from the whole motion over the layers' enter time: no step as the gaze changes kind.
+        const share = 1 - (1 - heldGaze) * minJerk(((i + 1) * BODY_TICK - 4 + BODY_TICK) / enter)
         if (eased(i))
-          head.forEach((c, k) => expect(Math.abs(held[i][k] - heldGaze * free[i][k]), `channel ${c}`).toBeLessThan(1e-6))
+          head.forEach((c, k) => expect(Math.abs(held[i][k] - share * free[i][k]), `channel ${c} at ${((i + 1) * BODY_TICK).toFixed(3)}`).toBeLessThan(1e-6))
       }
-      expect(Math.max(...held.flat().map(Math.abs))).toBeGreaterThan(0.5 * DEG)
+      expect(largest(held, 4 + enter, 7)).toBeGreaterThan(0.5 * DEG)
       const owned = added(speech(0.65, { owned: () => ({ head: 1 }) }), 7)
       expect(owned.flat().every(value => value === 0)).toBe(true)
+    })
+
+    it.each([
+      ['an act holds the head', { holdHead: true }],
+      ['the cue layer plays a nod or a shake', { suppressHeadCue: true }],
+      ['a layer aims a look', { gaze: { yaw: 0, pitch: 0, kind: 'sustained' } }],
+    ] as const)('gives the head up while %s, and takes it again after', (_, plan) => {
+      // She speaks from 1 to 7 s; the other layer plans from 3 to 5 s, in the run with the gesture layers and without.
+      const motion = added(speech(0.65, { plan: time => time >= 3 && time < 5 ? plan : {} }), 8)
+      expect(largest(motion, 1 + enter, 3)).toBeGreaterThan(0.5 * DEG)
+      // Gone to the last bit within the arms' exit time, and back once the plan ends.
+      expect(largest(motion, 3 + ARM_TIMING.exit + 2 * BODY_TICK, 5)).toBe(0)
+      expect(largest(motion, 5 + enter, 7)).toBeGreaterThan(0.5 * DEG)
+    })
+
+    it('keeps the nod inside the room the eyes have left, so a look held off the head\'s axis stays on its target', () => {
+      // A goal 20 degrees down: the head takes 8 of them, and the eyes 12 of the 14.3 they have (`eyePitchLimit`).
+      // The gaze has settled on it before she speaks at 1 s.
+      const script = speech(0.85, { gazeGoal: () => ({ yaw: 0, pitch: 20 * DEG }) })
+      const rig = chisaTraits
+      const run = perform(script, 8, { traits: rig })
+      const bare = perform(script, 8, { traits: rig, layers: false })
+      const room = rig.eyePitchLimit - Math.max(...bare.frames.slice(frameAt(1), frameAt(7)).map(frame => Math.abs(frame.eyes.aimPitch)))
+      expect(room).toBeGreaterThan(1 * DEG)
+      expect(room).toBeLessThan(3 * DEG)
+      const motion = added(script, 8, rig)
+      const whole = added(script, 8, { ...rig, eyes: null })
+      const nod = motion.map(frame => Math.abs(frame[1] + frame[4]))
+      const wholeNod = Math.max(...whole.map(frame => Math.abs(frame[1] + frame[4])))
+      expect(wholeNod).toBeGreaterThan(4 * room)
+      // The eyes need little more than they have, where the motion alone asks for over four times the room. The room
+      // is followed with a lag (`TALK_HEAD_FOLLOW`), and the head's tilt moves the eyes' nod under it faster than that.
+      const over = Math.max(...run.frames.slice(frameAt(1)).map(frame => Math.abs(frame.eyes.aimPitch))) - rig.eyePitchLimit
+      expect(over).toBeLessThan(0.25 * (wholeNod - room))
+      // The nod plays, and far smaller than on a rig without eyes. (While the head is turned a nod moves the eyes by
+      // less than its size, so it may pass the room read here.)
+      expect(Math.max(...nod)).toBeGreaterThan(0.5 * room)
+      expect(Math.max(...nod)).toBeLessThan(wholeNod / 2)
+      // The tilt does not turn the line of sight, and plays whole.
+      expect(Math.max(...motion.map((frame, i) => Math.abs(frame[2] + frame[5] - whole[i][2] - whole[i][5])))).toBeLessThan(1e-6)
+    })
+
+    it('follows her drive over time, so an energy that steps between two utterances does not step the head', () => {
+      // Two utterances end to end, the second far calmer: her energy steps at 7 s while she goes on speaking.
+      const script = armsHeld({ utterances: [utterance(1, 0.85, []), utterance(7, 0.2, [])], still: true })
+      const motion = added(script, 12)
+      const size = (from: number, to: number) => Math.max(...motion.slice(frameAt(from), frameAt(to)).map(frame => Math.abs(frame[0] + frame[3])))
+      expect(size(9, 12)).toBeLessThan(0.8 * size(2, 7))
+      for (const axis of [0, 1, 2]) {
+        const turn = motion.map(frame => frame[axis] + frame[axis + 3])
+        const speed = turn.slice(1).map((value, i) => (value - turn[i]) / BODY_TICK)
+        const steps = speed.slice(1).map((value, i) => Math.abs(value - speed[i]) / DEG)
+        // No tick changes the speed by the 30 degrees a second the pops report counts. With her drive read as it is
+        // at each tick, the tick of the step changed it by over 300.
+        expect(Math.max(...steps.slice(frameAt(6.9), frameAt(8)))).toBeLessThan(30)
+      }
+    })
+
+    it('closes the eyes\' room over time, so a look that takes the eyes to their limit does not cut the nod in a frame', () => {
+      // The goal jumps 20 degrees down at 4 s, mid-utterance: the eyes are at their limit within a few frames.
+      const script = speech(0.85, { gazeGoal: time => ({ yaw: 0, pitch: time < 4 ? 0 : 20 * DEG }) })
+      const steps = (rig: BodyRigTraits) => {
+        const nod = added(script, 8, rig).map(frame => frame[1] + frame[4])
+        const speed = nod.slice(1).map((value, i) => (value - nod[i]) / BODY_TICK)
+        return speed.slice(1).map((value, i) => Math.abs(value - speed[i]) / DEG)
+      }
+      const limited = steps(chisaTraits)
+      const largest = (values: readonly number[], from: number, to: number) => Math.max(...values.slice(frameAt(from), frameAt(to)))
+      // The nod is cut: after the look it is far smaller than the whole motion.
+      const nod = (rig: BodyRigTraits) => Math.max(...added(script, 8, rig).slice(frameAt(5), frameAt(7)).map(frame => Math.abs(frame[1] + frame[4])))
+      expect(nod(chisaTraits)).toBeLessThan(nod({ ...chisaTraits, eyes: null }) / 2)
+      // Its speed changes from one tick to the next by under half of the 30 degrees a second the pops report counts.
+      // Cut to the room as it is at each tick, it changed by over 200.
+      expect(largest(limited, 3.9, 5)).toBeLessThan(15)
     })
   })
 

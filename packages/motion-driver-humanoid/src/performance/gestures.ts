@@ -1,3 +1,4 @@
+import type { SecondOrderState } from '../dynamics'
 import type { ArmKey } from './arm-key'
 import type { BodySide } from './channels'
 import type { BodyGestureHand, BodyGesturePhase, BodyGestureReport, BodyPerformanceInput, BodyRigTraits } from './contracts'
@@ -7,7 +8,7 @@ import type { GesturePhrase } from './phrases'
 import type { ArmPose } from './reach'
 import type { LayerOutput, PerformanceContext, PerformanceLayer } from './stack'
 
-import { minJerk } from '../dynamics'
+import { advanceSecondOrder, minJerk, secondOrderCoefficients } from '../dynamics'
 import { deriveSeed } from '../noise'
 import { createRandomStream } from '../random'
 import { ARM_START, BODY_CHANNELS, BODY_TICK, DEG, freeShare, SIDES } from './channels'
@@ -184,6 +185,13 @@ const BODY = {
 } as const
 
 /**
+ * How the talking head follows what scales it, her drive's gain and the share of it that fits the eyes' room:
+ * critically damped, with a lag of the layers' enter time. Her energy steps when an utterance ends, and a look can
+ * take the eyes to their limit in two frames; followed, neither puts a step in the head's speed.
+ */
+const TALK_HEAD_FOLLOW = secondOrderCoefficients({ f: 1 / (Math.PI * TIMING.enter), zeta: 1, r: 0 }, BODY_TICK)
+
+/**
  * Between thoughts the weight moves to the other foot: as a unit lowers its hands while standing, with probability
  * `share`, the gesture body layer asks for support `magnitude` + `driveMagnitude` x drive on the other side for
  * `seconds`, unless an emotion or act holds the support.
@@ -354,6 +362,14 @@ class GesturePerformer {
   /** The head's own motion while she talks (`TalkHead`), and how far it has eased in, 0 to 1. */
   private readonly talkHead: TalkHead
   private talkHeadShare = 0
+  /** How far the talking head has eased to its share under a gaze that is not free, 0 to 1. */
+  private talkHeadHeld = 0
+  /** The turn and the nod the talking head added on the last tick, radians. */
+  private readonly talkHeadTurn = [0, 0]
+  /** Her drive's gain as the talking head follows it (`TALK_HEAD_FOLLOW`); null until she talks. */
+  private talkHeadDrive: SecondOrderState | null = null
+  /** The share of the turn and of the nod that fits the eyes' room, 0 to 1, as the talking head follows it. */
+  private readonly talkHeadFits: readonly [SecondOrderState, SecondOrderState] = [{ y: 1, v: 0, x: 1 }, { y: 1, v: 0, x: 1 }]
   /** A weight shift the body layer asks of the posture between thoughts (`SHIFT`). */
   shift: { readonly support: number, readonly until: number } | null = null
   private random
@@ -407,7 +423,13 @@ class GesturePerformer {
     this.corrections = createRandomStream(deriveSeed(this.seed, 141))
     this.phrases = createRandomStream(deriveSeed(this.seed, 142))
     this.talkHead.reset()
-    this.talkHeadShare = 0
+    this.talkHeadShare = this.talkHeadHeld = 0
+    this.talkHeadTurn[0] = this.talkHeadTurn[1] = 0
+    this.talkHeadDrive = null
+    for (const fits of this.talkHeadFits) {
+      fits.y = fits.x = 1
+      fits.v = 0
+    }
     this.dominant = this.random() < 0.85 ? 'right' : 'left'
     this.tick = -1
     this.unit = { active: false, sides: [], twoHand: false, drive: 0.5, start: 0, strokes: 0, retracting: false, bySpeech: false, leaning: false }
@@ -515,29 +537,55 @@ class GesturePerformer {
     }
     this.body.advance(now)
     this.body.write(this.bodyAdditive, freeShare(input.owned.head))
-    this.moveHead(input)
+    this.moveHead(context)
     if (this.shift && now >= this.shift.until)
       this.shift = null
     this.report.phase = this.phase()
   }
 
   /**
-   * Adds the talking head's motion to the body layer's neck and head while she speaks and may gesture. It eases in over
-   * the gesture layers' enter time and out over the arms' exit time, takes the gesture gain of her drive as a stroke's
-   * size does, and takes 0.6 under a gaze that is not free and a clip's share of the head as the head beat does. Silent,
-   * it writes nothing, so the layer's output stays bit-identical to having no head motion.
+   * Adds the talking head's motion to the body layer's neck and head while she speaks and may gesture, scaled by her
+   * drive as a stroke's size is and by a clip's share of the head. Silent, it writes nothing, so the layer's output
+   * stays bit-identical to having no head motion.
    */
-  private moveHead(input: BodyPerformanceInput): void {
-    const talking = input.voice.speaking && this.performable(input)
+  private moveHead(context: PerformanceContext): void {
+    const { input, plan, traits } = context
+    // A head an act holds, a nod or a shake the cue layer plays and a look a layer aims are theirs: it eases out.
+    const talking = input.voice.speaking && this.performable(input) && !plan.holdHead && !plan.suppressHeadCue && plan.gaze === null
     this.talkHeadShare = Math.max(0, Math.min(1, this.talkHeadShare + (talking ? BODY_TICK / TIMING.enter : -BODY_TICK / ARM_TIMING.exit)))
+    // Under a gaze that is not free it eases to the head beat's share.
+    this.talkHeadHeld = Math.max(0, Math.min(1, this.talkHeadHeld + (input.gaze.kind === 'free' ? -1 : 1) * BODY_TICK / TIMING.enter))
     const additive = this.bodyAdditive
     additive[NECK_PITCH - 1] = additive[NECK_PITCH] = additive[HEAD_PITCH - 1] = additive[HEAD_PITCH] = 0
-    if (this.talkHeadShare === 0)
+    // Her drive's gain is followed while she talks and kept as it eases out: her energy steps as an utterance ends.
+    const driven = gestureGain(gestureDrive(input.energy.level, input.mood))
+    if (talking) {
+      this.talkHeadDrive ??= { y: driven, v: 0, x: driven }
+      advanceSecondOrder(this.talkHeadDrive, driven, TALK_HEAD_FOLLOW)
+    }
+    const drive = this.talkHeadDrive?.y ?? driven
+    // The room the eyes have left with the motion taken off (the last tick's aim and what the motion added to it),
+    // over the largest turn the motion can make: the share of the motion that fits, whatever it does next.
+    const { eyes } = context.previous
+    const fits = this.talkHeadFits
+    for (let axis = 0; axis < 2; axis++) {
+      const aim = axis === 0 ? eyes.aimYaw : eyes.aimPitch
+      const room = Math.max(0, (axis === 0 ? traits.eyeYawLimit : traits.eyePitchLimit) - Math.abs(aim + this.talkHeadTurn[axis]))
+      const reach = drive * this.talkHead.reach[axis]
+      advanceSecondOrder(fits[axis], traits.eyes && reach > room ? room / reach : 1, TALK_HEAD_FOLLOW)
+      this.talkHeadTurn[axis] = 0
+    }
+    if (this.talkHeadShare === 0) {
+      this.talkHeadDrive = null
       return
+    }
     this.talkHead.advance(BODY_TICK)
-    const gain = minJerk(this.talkHeadShare) * gestureGain(gestureDrive(input.energy.level, input.mood)) * freeShare(input.owned.head) * (input.gaze.kind === 'free' ? 1 : HEAD_BEAT.heldGaze)
+    const gain = minJerk(this.talkHeadShare) * drive * freeShare(input.owned.head) * (1 - (1 - HEAD_BEAT.heldGaze) * minJerk(this.talkHeadHeld))
     for (let axis = 0; axis < 3; axis++) {
-      const value = gain * this.talkHead.value[axis]
+      let value = gain * this.talkHead.value[axis]
+      // The turn and the nod are scaled to the room the eyes have left to turn against them.
+      if (axis < 2)
+        value = this.talkHeadTurn[axis] = value * Math.max(0, Math.min(1, fits[axis].y))
       // The phrase's hold has written the two rolls; the yaws and pitches are this motion's alone.
       additive[NECK_PITCH - 1 + axis] += HEAD_BEAT.neckShare * value
       additive[HEAD_PITCH - 1 + axis] += (1 - HEAD_BEAT.neckShare) * value

@@ -45,7 +45,7 @@ export interface PerformanceContext {
   /** The rig's reach fitted to `rest`. A layer that solves arm keys solves them on its own `fork`. */
   readonly reach: BodyReach
   /** The last tick's channels and support, as its frame carried them. */
-  readonly previous: Pick<BodyPerformanceFrame, 'channels' | 'support'>
+  readonly previous: Pick<BodyPerformanceFrame, 'channels' | 'support' | 'eyes'>
   /**
    * The posture's support target before this tick's generators: the scheduler's latest draw or the latest planned
    * support. A plan that moves the support resumes from it, not from the frame's support, which a walk's gait moves
