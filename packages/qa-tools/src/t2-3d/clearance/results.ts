@@ -30,6 +30,8 @@ export interface ClearanceRow {
 export interface ClearanceResults {
   readonly kind: 'motion3d-clearance'
   readonly version: 1
+  /** The solver every run simulated on, as `--solver` picked it. */
+  readonly solver: 'bullet' | 'secondary'
   readonly gitSha: string | null
   readonly dirty: boolean
   readonly seed: number
@@ -42,6 +44,7 @@ export interface ClearanceResults {
 export const clearanceResultsSchema = v.object({
   kind: v.literal('motion3d-clearance'),
   version: v.literal(1),
+  solver: v.optional(v.picklist(['bullet', 'secondary'])),
   rows: v.array(v.object({
     label: v.string(),
     scenario: v.string(),
