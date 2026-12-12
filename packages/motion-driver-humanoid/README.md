@@ -1327,10 +1327,31 @@ carries into the next. It is not
 timed to the voice's onsets, because a person's head moves no more after an
 onset than at any other time. It eases in over the layers' enter time and out
 over the arms' exit time, takes the gain of her drive as a stroke's size does,
-takes 0.6 at a gaze that is not free, yields to a clip owning the head as the
-beat does, and is split 0.35 neck and 0.65 head. It adds to the gaze head, the
-stand's head wander, the head beat and the phrase's tilt, and goes on while a
-clip holds both arms or she walks. `lab:motion3d talk fit` writes the fit to
+yields to a clip owning the head as the beat does, and is split 0.35 neck and
+0.65 head. It adds to the gaze head, the stand's head wander, the head beat
+and the phrase's tilt, and goes on while a clip holds both arms or she walks.
+
+The talking head gives way to what else moves or holds the head. It eases out
+while the merged plan holds the head (`holdHead`), while the cue layer plays a
+nod or a shake (`suppressHeadCue`), and while a layer aims a look
+(`plan.gaze`), and eases in again after. Under a gaze that is not free it
+eases to 0.6 of its size over the enter time. It follows the gain of her drive
+with a critically damped lag of the enter time and keeps it while it eases
+out, because her energy steps when an utterance ends. On a rig with eyes, its
+turn and its nod are scaled to the room the eyes have left before their limit,
+so the eyes can turn against the head and the line of sight holds: each is
+multiplied by the room over the largest size it can have at its vigour's
+level (`TalkHead.reach`, all six oscillators at their peaks together), at most
+1. The room is read from the last frame's `eyes.aimYaw` and `eyes.aimPitch`,
+the eyes' residual before their limits, and the share is followed with the
+same lag: a look can take the eyes to their limit in two frames, and a turn
+cut to the room as fast changed the head's speed by over 200 degrees a second
+in one tick. Until the share has followed, the eyes sit at their limit and the
+line of sight goes with the head. The gaze leaves the eyes up to 12 degrees
+off the head's axis, so a look 12 degrees or more up or down leaves the nod
+2.3 degrees of room on a rig whose eyes pitch 14.3 degrees. The tilt does not
+turn the line of sight
+and is not limited. `lab:motion3d talk fit` writes the fit to
 lab-tools' `fixtures/motion3d/talk-v1.json`, and a lab-tools test holds the
 constants equal to that file.
 While a layer drives an arm channel, that channel keeps its own idle noise (a

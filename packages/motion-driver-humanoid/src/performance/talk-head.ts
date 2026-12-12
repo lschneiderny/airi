@@ -1,5 +1,5 @@
 import { minJerk } from '../dynamics'
-import { deriveSeed } from '../noise'
+import { deriveSeed, gaussian } from '../noise'
 import { createRandomStream } from '../random'
 import { DEG } from './channels'
 
@@ -45,7 +45,7 @@ interface Oscillator {
   left: number
 }
 
-/** The standard normal's 95th percentile: a level's draw stays in the middle nine tenths. */
+/** The standard normal's 95th percentile: a vigour level is drawn no further out than it, in the middle nine tenths. */
 const NINE_TENTHS = 1.645
 
 export type TalkHeadGains = Readonly<Record<typeof TALK_HEAD_AXES[number], { readonly mid: number, readonly fast: number }>>
@@ -58,6 +58,8 @@ export interface TalkHeadVigour { readonly spread: number, readonly seconds: num
 export class TalkHead {
   /** Turn, nod and tilt at the last `advance`, radians. */
   readonly value = new Float64Array(TALK_HEAD_AXES.length)
+  /** The largest size each of them can have at the vigour's level of the last `advance`, radians: all its oscillators at their peaks together. */
+  readonly reach = new Float64Array(TALK_HEAD_AXES.length)
   private random
   private levels
   private oscillators: Oscillator[][][] = []
@@ -76,6 +78,7 @@ export class TalkHead {
     this.levels = createRandomStream(deriveSeed(this.seed, 145))
     this.level = { from: this.drawLevel(), to: this.drawLevel(), at: 0 }
     this.value.fill(0)
+    TALK_HEAD_AXES.forEach((axis, a) => this.reach[a] = this.level.from * FORM.count * (this.gains[axis].mid + this.gains[axis].fast) * DEG)
     this.oscillators = TALK_HEAD_AXES.map(() => Object.values(TALK_HEAD_BANDS).map(band => Array.from({ length: FORM.count }, () => {
       const rate = this.draw(band)
       return { phase: 2 * Math.PI * this.random(), rate, target: this.draw(band), left: this.cycles() }
@@ -94,7 +97,7 @@ export class TalkHead {
   private drawLevel(): number {
     let normal: number
     do
-      normal = Math.sqrt(-2 * Math.log(1 - this.levels())) * Math.cos(2 * Math.PI * this.levels())
+      normal = gaussian(this.levels)
     while (Math.abs(normal) > NINE_TENTHS)
     return Math.exp(this.vigour.spread * normal)
   }
@@ -124,6 +127,7 @@ export class TalkHead {
         }
       })
       this.value[a] = vigour * sum * DEG
+      this.reach[a] = vigour * FORM.count * (gains[0] + gains[1]) * DEG
     })
   }
 }

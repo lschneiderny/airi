@@ -361,8 +361,11 @@ export interface BodyPerformanceFrame {
   readonly support: number
   /** Absolute stance-frame line; use the rendered head to aim the eyes closed-loop. */
   readonly gaze: { readonly yaw: number, readonly pitch: number }
-  /** Limited residual in the canonical FK head frame, for diagnostics; adapters aim per eye. */
-  readonly eyes: { readonly yaw: number, readonly pitch: number }
+  /**
+   * Limited residual in the canonical FK head frame, for diagnostics; adapters aim per eye. `aimYaw` and `aimPitch`
+   * are the residual before the eyes' limits: past a limit, the head carries the line of sight.
+   */
+  readonly eyes: { readonly yaw: number, readonly pitch: number, readonly aimYaw: number, readonly aimPitch: number }
   readonly facingYaw: number
   readonly turning: boolean
   readonly turnStarted: boolean

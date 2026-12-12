@@ -59,7 +59,7 @@ type MutableFrame = Mutable<Omit<BodyPerformanceFrame, 'pelvis' | 'gaze' | 'eyes
   pelvis: Vec3
   startle: { seq: number, strength: number }
   gaze: { yaw: number, pitch: number }
-  eyes: { yaw: number, pitch: number }
+  eyes: { yaw: number, pitch: number, aimYaw: number, aimPitch: number }
   diagnostics: Mutable<BodyPerformanceFrame['diagnostics']>
 }
 
@@ -196,7 +196,7 @@ class BodyPerformer {
       pelvis: { x: 0, y: 0, z: 0 },
       support: 0,
       gaze: { yaw: 0, pitch: 0 },
-      eyes: { yaw: 0, pitch: 0 },
+      eyes: { yaw: 0, pitch: 0, aimYaw: 0, aimPitch: 0 },
       facingYaw: 0,
       turning: false,
       turnStarted: false,
@@ -475,8 +475,10 @@ class BodyPerformer {
     const localY = head[1] * x + head[4] * y + head[7] * z
     const localZ = head[2] * x + head[5] * y + head[8] * z
     const { eyeYawLimit, eyePitchLimit } = this.options.traits
-    frame.eyes.yaw = Math.max(-eyeYawLimit, Math.min(eyeYawLimit, Math.atan2(localX, localZ)))
-    frame.eyes.pitch = Math.max(-eyePitchLimit, Math.min(eyePitchLimit, Math.atan2(-localY, Math.hypot(localX, localZ))))
+    frame.eyes.aimYaw = Math.atan2(localX, localZ)
+    frame.eyes.aimPitch = Math.atan2(-localY, Math.hypot(localX, localZ))
+    frame.eyes.yaw = Math.max(-eyeYawLimit, Math.min(eyeYawLimit, frame.eyes.aimYaw))
+    frame.eyes.pitch = Math.max(-eyePitchLimit, Math.min(eyePitchLimit, frame.eyes.aimPitch))
   }
 
   /** Owned snapshot of the seed's collision-cleared reference, independent of live buffers. */
