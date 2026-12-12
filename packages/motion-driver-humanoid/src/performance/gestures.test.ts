@@ -14,6 +14,7 @@ import { writeHandShape } from './hand-shapes'
 import { BodySkeleton, createBodyPerformer } from './index'
 import { chisaTraits, ellenTraits, fixtureRigs, idleInput, quietInput } from './performance.test-fixtures'
 import { BodyReach, TUCK_TILT } from './reach'
+import { TALK_TRUNK_SPLIT } from './talk-trunk'
 
 const traits = fixtureRigs[0].traits
 
@@ -896,8 +897,9 @@ describe('co-speech gestures', () => {
             kick = Math.max(kick, frame.correction[side] - run.frames[i - 1].correction[side])
         }
         // As for strokes past a real bust: the corrector does not move the retracting arm more than the unit's strokes
-        // need, nor faster than half the pops report's velocity step.
-        expect(moved).toBeLessThanOrEqual(6 * DEG)
+        // and the talking chest's lean need, nor faster than half the pops report's velocity step. With the chest
+        // still it moves the arm 5.6 to 5.8 degrees on seed 2; leaning as she talks (`TalkTrunk`), 6.6 to 7.4.
+        expect(moved).toBeLessThanOrEqual(7.5 * DEG)
         expect(kick / BODY_TICK).toBeLessThanOrEqual(15 * DEG)
       }
     }
@@ -945,7 +947,7 @@ describe('co-speech gestures', () => {
   it.each([['chisa', chisaTraits], ['ellen', ellenTraits]] as const)('hands a retracted arm back to the hang only once it is home on %s\'s real rig', (_, rig) => {
     // At rest the corrector holds these rigs' hanging arms out of the body by a few degrees, so the hang's target lies
     // inside its margin. An arm still travelling home when its weight starts to fall is carried into that margin moving,
-    // and the corrector stops it in one tick. The trunk holds still, so every contact here comes from the exit itself.
+    // and the corrector stops it in one tick. The posture holds still, so every contact here comes from the exit itself.
     let exits = 0
     for (const energy of [0.45, 0.85]) {
       for (const seed of [1, 2, 3, 4, 5, 6]) {
@@ -959,10 +961,13 @@ describe('co-speech gestures', () => {
           const handBack = run.frames.findIndex((frame, i) => frame.time > 2.4 && frame.gesture.activation[side] < 1 && run.frames[i - 1].gesture.activation[side] === 1)
           expect(handBack, `seed ${seed}, energy ${energy}, ${side}`).toBeGreaterThan(0)
           exits++
-          // KEY_HEADROOM's settle: 1.9 degrees past a fed-forward key plus the elbow's 1.2 degree moving-hold noise.
+          // KEY_HEADROOM's settle: 1.9 degrees past a fed-forward key plus the elbow's 1.2 degree moving-hold noise. The
+          // hang keeps the arm clear of a trunk that leans as she talks (`TalkTrunk`), so home has moved by that lean:
+          // the lower trunk's channels hold `TALK_TRUNK_SPLIT[0]` of it and nothing else.
+          const lean = [6, 7, 8].reduce((sum, c) => sum + Math.abs(run.frames[handBack].channels[c] - home[c]), 0) / TALK_TRUNK_SPLIT[0]
           for (let j = 2; j <= 5; j++) {
             const c = ARM_START[side] + j
-            expect(Math.abs(run.frames[handBack].channels[c] - home[c]), `seed ${seed}, energy ${energy}, ${side} channel ${j}`).toBeLessThanOrEqual(3.5 * DEG)
+            expect(Math.abs(run.frames[handBack].channels[c] - home[c]), `seed ${seed}, energy ${energy}, ${side} channel ${j}`).toBeLessThanOrEqual(3.5 * DEG + lean)
           }
         }
       }
@@ -1470,6 +1475,95 @@ describe('co-speech gestures', () => {
       // Its speed changes from one tick to the next by under half of the 30 degrees a second the pops report counts.
       // Cut to the room as it is at each tick, it changed by over 200.
       expect(largest(limited, 3.9, 5)).toBeLessThan(15)
+    })
+  })
+
+  describe('talking trunk', () => {
+    // The yaw, pitch and roll of the hips and of the lower, mid and upper trunk (channels 3 to 14), and the body
+    // layer's motion of them while she talks standing (`TalkTrunk`). A clip holds both arms, so no phrase's hold and
+    // no stroke's pulse is on the trunk.
+    const trunk = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+    const speech = (energy: number, extra: Partial<Script> = {}): Script => armsHeld({ utterances: [utterance(1, energy, [])], still: true, ...extra })
+    const added = (script: Script, seconds: number) => {
+      const run = perform(script, seconds)
+      const bare = perform(script, seconds, { layers: false })
+      return run.frames.map((frame, i) => trunk.map(c => frame.channels[c] - bare.frames[i].channels[c]))
+    }
+    const frameAt = (seconds: number) => Math.round(seconds / BODY_TICK) - 1
+    const largest = (motion: readonly number[][], from: number, to: number) => Math.max(...motion.slice(frameAt(from), frameAt(to)).flat().map(Math.abs))
+    const enter = createGestureLayers({ traits, seed: 1 })[0].enterSeconds!
+    const eased = (i: number) => (i + 1) * BODY_TICK > 1 + enter + BODY_TICK && (i + 1) * BODY_TICK < 7
+
+    it('adds nothing to the hips and the trunk while she is silent, and eases out to nothing within the arms\' exit time once she stops', () => {
+      const script = speech(0.65)
+      const run = perform(script, 9)
+      const bare = perform(script, 9, { layers: false })
+      const still = run.frames.map((frame, i) => trunk.every(c => Object.is(frame.channels[c], bare.frames[i].channels[c])))
+      expect(run.frames.every((frame, i) => frame.time >= 1 || still[i])).toBe(true)
+      const gone = still.findLastIndex(same => !same) + 1
+      expect(run.frames[gone].time).toBeLessThanOrEqual(7 + ARM_TIMING.exit + BODY_TICK + 1e-9)
+      expect(still[Math.round((7 + ARM_TIMING.exit / 2) / BODY_TICK) - 1]).toBe(false)
+    })
+
+    it('turns, nods and tilts the hips and the chest while she speaks, the chest spread over the lower, mid and upper trunk', () => {
+      const motion = added(speech(0.65), 8)
+      for (let axis = 0; axis < 3; axis++) {
+        const hips = motion.map(frame => frame[axis])
+        const chest = motion.map(frame => frame[3 + axis] + frame[6 + axis] + frame[9 + axis])
+        expect(Math.max(...hips.filter((_, i) => eased(i)).map(Math.abs)), `hips axis ${axis}`).toBeGreaterThan(0.2 * DEG)
+        expect(Math.max(...chest.filter((_, i) => eased(i)).map(Math.abs)), `chest axis ${axis}`).toBeGreaterThan(0.2 * DEG)
+        TALK_TRUNK_SPLIT.forEach((share, part) => expect(Math.max(...motion.map((frame, i) => Math.abs(frame[3 + 3 * part + axis] - share * chest[i]))), `axis ${axis}, part ${part}`).toBeLessThan(1e-6))
+      }
+    })
+
+    it('scales the trunk\'s motion with her energy as a stroke\'s size', () => {
+      const calm = added(speech(0.5), 7)
+      const lively = added(speech(0.85), 7)
+      // A neutral mood: the drive is the energy.
+      const ratio = gestureGain(0.85) / gestureGain(0.5)
+      for (let i = 0; i < calm.length; i++) {
+        if (eased(i))
+          trunk.forEach((c, k) => expect(Math.abs(lively[i][k] - ratio * calm[i][k]), `channel ${c} at ${((i + 1) * BODY_TICK).toFixed(3)}`).toBeLessThan(1e-6))
+      }
+      expect(Math.max(...calm.flat().map(Math.abs))).toBeGreaterThan(0.2 * DEG)
+    })
+
+    // She speaks from 1 to 7 s; the other holds from 3 to 5 s, in the run with the gesture layers and without.
+    const held = (time: number) => time >= 3 && time < 5
+    const others: readonly (readonly [string, Partial<Script>])[] = [
+      ['an act holds the head', { plan: time => held(time) ? { holdHead: true } : {} }],
+      ['the cue layer plays a nod or a shake', { plan: time => held(time) ? { suppressHeadCue: true } : {} }],
+      ['a layer aims a look', { plan: time => held(time) ? { gaze: { yaw: 0, pitch: 0, kind: 'sustained' } } : {} }],
+      ['she walks', { walking: held }],
+      ['a clip owns the body', { owned: time => held(time) ? { upperBody: 1, lowerBody: 1 } : {} }],
+    ]
+    it.each(others)('gives the hips and the trunk up while %s, and takes them again after', (_, other) => {
+      const motion = added(speech(0.65, other), 8)
+      expect(largest(motion, 1 + enter, 3)).toBeGreaterThan(0.2 * DEG)
+      // Gone to the last bit within the arms' exit time, and back once the other lets go.
+      expect(largest(motion, 3 + ARM_TIMING.exit + 2 * BODY_TICK, 5)).toBe(0)
+      expect(largest(motion, 5 + enter, 7)).toBeGreaterThan(0.2 * DEG)
+    })
+
+    it('scales the chest\'s nod to the room the eyes have left, as the head\'s, so a look held off her axis stays on its target', () => {
+      // The talking head's test of the same name: a look 20 degrees down leaves these eyes under a degree of room.
+      const rig: BodyRigTraits = { ...chisaTraits, eyePitchLimit: chisaTraits.eyePitchLimit - 1.1 * DEG }
+      const script = speech(0.85, { gazeGoal: () => ({ yaw: 0, pitch: 20 * DEG }) })
+      const nod = (traits: BodyRigTraits) => {
+        const [run, bare] = [perform(script, 8, { traits }), perform(script, 8, { traits, layers: false })]
+        return Math.max(...run.frames.map((frame, i) => Math.abs([7, 10, 13].reduce((sum, c) => sum + frame.channels[c] - bare.frames[i].channels[c], 0))))
+      }
+      expect(nod(rig)).toBeLessThan(nod({ ...rig, eyes: null }) / 2)
+    })
+
+    it('scales the hips\' nod to the eyes\' room too where the spine, and so the head, hangs from the hips', () => {
+      const rig: BodyRigTraits = { ...chisaTraits, eyePitchLimit: chisaTraits.eyePitchLimit - 1.1 * DEG }
+      const script = speech(0.85, { gazeGoal: () => ({ yaw: 0, pitch: 20 * DEG }) })
+      const nod = (traits: BodyRigTraits) => {
+        const [run, bare] = [perform(script, 8, { traits }), perform(script, 8, { traits, layers: false })]
+        return Math.max(...run.frames.map((frame, i) => Math.abs(frame.channels[4] - bare.frames[i].channels[4])))
+      }
+      expect(nod({ ...rig, spineParent: 'hips' })).toBeLessThan(nod(rig) / 2)
     })
   })
 

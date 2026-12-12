@@ -11,12 +11,13 @@ import type { LayerOutput, PerformanceContext, PerformanceLayer } from './stack'
 import { advanceSecondOrder, minJerk, secondOrderCoefficients } from '../dynamics'
 import { deriveSeed } from '../noise'
 import { createRandomStream } from '../random'
-import { ARM_START, BODY_CHANNELS, BODY_TICK, DEG, freeShare, SIDES } from './channels'
+import { ARM_START, BODY_CHANNELS, BODY_TICK, CHANNEL_GROUPS, DEG, freeShare, SIDES } from './channels'
 import { ARM_TIMING, CORRECTION, GestureArms } from './gesture-arms'
 import { addOffsets, BEAT_PATHS, GESTURE_FORMS, gestureGain, gestureTempo, NO_OFFSET, writeFormHand, writeHandShare } from './gesture-forms'
 import { writeHandShape } from './hand-shapes'
 import { drawPhrase, GESTURE_PLACES, gestureDrive, nextHands, retractShare } from './phrases'
 import { TalkHead } from './talk-head'
+import { TALK_TRUNK_SPLIT, TalkTrunk } from './talk-trunk'
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
 
@@ -209,6 +210,9 @@ const HEAD_BEAT = { degrees: 3 * DEG, neckShare: 0.35, neckLead: 0.03, back: 0.2
 
 const NECK_PITCH = 16
 const HEAD_PITCH = 19
+/** The first channel (the yaw) of the hips and of the lower, mid and upper trunk, which the talking trunk adds to. */
+const HIPS_YAW = 3
+const TRUNK_YAWS = [6, 9, 12] as const
 
 /** One stroke's trunk and head participation: the torso pulse peaks at 4a's stroke time, the head beat at the landing. */
 interface StrokeAccent {
@@ -370,6 +374,9 @@ class GesturePerformer {
   private talkHeadDrive: SecondOrderState | null = null
   /** The share of the turn and of the nod that fits the eyes' room, 0 to 1, as the talking head follows it. */
   private readonly talkHeadFits: readonly [SecondOrderState, SecondOrderState] = [{ y: 1, v: 0, x: 1 }, { y: 1, v: 0, x: 1 }]
+  /** The chest's and the hips' own motion while she talks standing (`TalkTrunk`), and how far it has eased in, 0 to 1. */
+  private readonly talkTrunk: TalkTrunk
+  private talkTrunkShare = 0
   /** A weight shift the body layer asks of the posture between thoughts (`SHIFT`). */
   shift: { readonly support: number, readonly until: number } | null = null
   private random
@@ -410,6 +417,7 @@ class GesturePerformer {
     this.corrections = createRandomStream(deriveSeed(seed, 141))
     this.phrases = createRandomStream(deriveSeed(seed, 142))
     this.talkHead = new TalkHead(seed)
+    this.talkTrunk = new TalkTrunk(seed)
     this.reset()
   }
 
@@ -423,7 +431,8 @@ class GesturePerformer {
     this.corrections = createRandomStream(deriveSeed(this.seed, 141))
     this.phrases = createRandomStream(deriveSeed(this.seed, 142))
     this.talkHead.reset()
-    this.talkHeadShare = this.talkHeadHeld = 0
+    this.talkTrunk.reset()
+    this.talkHeadShare = this.talkHeadHeld = this.talkTrunkShare = 0
     this.talkHeadTurn[0] = this.talkHeadTurn[1] = 0
     this.talkHeadDrive = null
     for (const fits of this.talkHeadFits) {
@@ -545,18 +554,25 @@ class GesturePerformer {
 
   /**
    * Adds the talking head's motion to the body layer's neck and head while she speaks and may gesture, scaled by her
-   * drive as a stroke's size is and by a clip's share of the head. Silent, it writes nothing, so the layer's output
-   * stays bit-identical to having no head motion.
+   * drive as a stroke's size is and by a clip's share of the head, and the talking trunk's to the hips and the trunk
+   * while she does so standing. Silent, it writes nothing, so the layer's output stays bit-identical to having no such
+   * motion.
    */
   private moveHead(context: PerformanceContext): void {
     const { input, plan, traits } = context
     // A head an act holds, a nod or a shake the cue layer plays and a look a layer aims are theirs: it eases out.
     const talking = input.voice.speaking && this.performable(input) && !plan.holdHead && !plan.suppressHeadCue && plan.gaze === null
     this.talkHeadShare = Math.max(0, Math.min(1, this.talkHeadShare + (talking ? BODY_TICK / TIMING.enter : -BODY_TICK / ARM_TIMING.exit)))
+    // The trunk gives way where the head does, and to a walk and a seat, whose hips are the gait's and the seat's.
+    const standing = input.directive.stance === 'stand' && (input.gait === null || input.gait.mode === 'idle')
+    this.talkTrunkShare = Math.max(0, Math.min(this.talkHeadShare, this.talkTrunkShare + (talking && standing ? BODY_TICK / TIMING.enter : -BODY_TICK / ARM_TIMING.exit)))
     // Under a gaze that is not free it eases to the head beat's share.
     this.talkHeadHeld = Math.max(0, Math.min(1, this.talkHeadHeld + (input.gaze.kind === 'free' ? -1 : 1) * BODY_TICK / TIMING.enter))
     const additive = this.bodyAdditive
     additive[NECK_PITCH - 1] = additive[NECK_PITCH] = additive[HEAD_PITCH - 1] = additive[HEAD_PITCH] = 0
+    // The phrase's hold has written the mid and the upper trunk's yaw and pitch; the rest of the trunk and the hips are this motion's alone.
+    additive.fill(0, HIPS_YAW, TRUNK_YAWS[1])
+    additive[TRUNK_YAWS[1] + 2] = additive[TRUNK_YAWS[2] + 2] = 0
     // Her drive's gain is followed while she talks and kept as it eases out: her energy steps as an utterance ends.
     const driven = gestureGain(gestureDrive(input.energy.level, input.mood))
     if (talking) {
@@ -565,13 +581,16 @@ class GesturePerformer {
     }
     const drive = this.talkHeadDrive?.y ?? driven
     // The room the eyes have left with the motion taken off (the last tick's aim and what the motion added to it),
-    // over the largest turn the motion can make: the share of the motion that fits, whatever it does next.
+    // over the largest turn the motion can make, the head's and the trunk's that carries it: the share of the motion
+    // that fits, whatever it does next. The hips carry the head where the spine hangs from them.
     const { eyes } = context.previous
+    const hipsCarry = traits.spineParent === 'hips'
     const fits = this.talkHeadFits
     for (let axis = 0; axis < 2; axis++) {
       const aim = axis === 0 ? eyes.aimYaw : eyes.aimPitch
       const room = Math.max(0, (axis === 0 ? traits.eyeYawLimit : traits.eyePitchLimit) - Math.abs(aim + this.talkHeadTurn[axis]))
-      const reach = drive * this.talkHead.reach[axis]
+      const trunkReach = this.talkTrunkShare > 0 ? this.talkTrunk.reach[axis] + (hipsCarry ? this.talkTrunk.hipsReach[axis] : 0) : 0
+      const reach = drive * (this.talkHead.reach[axis] + trunkReach)
       advanceSecondOrder(fits[axis], traits.eyes && reach > room ? room / reach : 1, TALK_HEAD_FOLLOW)
       this.talkHeadTurn[axis] = 0
     }
@@ -580,15 +599,25 @@ class GesturePerformer {
       return
     }
     this.talkHead.advance(BODY_TICK)
+    this.talkTrunk.advance(BODY_TICK, this.talkHead.level)
     const gain = minJerk(this.talkHeadShare) * drive * freeShare(input.owned.head) * (1 - (1 - HEAD_BEAT.heldGaze) * minJerk(this.talkHeadHeld))
+    const trunkGain = minJerk(this.talkTrunkShare) * drive
+    const [hipsFree, trunkFree] = [freeShare(input.owned[CHANNEL_GROUPS[HIPS_YAW]]), freeShare(input.owned[CHANNEL_GROUPS[TRUNK_YAWS[0]]])]
     for (let axis = 0; axis < 3; axis++) {
-      let value = gain * this.talkHead.value[axis]
       // The turn and the nod are scaled to the room the eyes have left to turn against them.
-      if (axis < 2)
-        value = this.talkHeadTurn[axis] = value * Math.max(0, Math.min(1, fits[axis].y))
+      const fit = axis < 2 ? Math.max(0, Math.min(1, fits[axis].y)) : 1
+      const value = gain * this.talkHead.value[axis] * fit
       // The phrase's hold has written the two rolls; the yaws and pitches are this motion's alone.
       additive[NECK_PITCH - 1 + axis] += HEAD_BEAT.neckShare * value
       additive[HEAD_PITCH - 1 + axis] += (1 - HEAD_BEAT.neckShare) * value
+      // The chest carries the head, so its turn and nod take the eyes' room as the head's do, and so do the hips' where
+      // the spine hangs from them.
+      const carried = trunkGain * trunkFree * this.talkTrunk.chest[axis] * fit
+      const hips = trunkGain * hipsFree * this.talkTrunk.hips[axis] * (hipsCarry ? fit : 1)
+      TRUNK_YAWS.forEach((yaw, part) => additive[yaw + axis] += TALK_TRUNK_SPLIT[part] * carried)
+      additive[HIPS_YAW + axis] += hips
+      if (axis < 2)
+        this.talkHeadTurn[axis] = value + carried + (hipsCarry ? hips : 0)
     }
   }
 
