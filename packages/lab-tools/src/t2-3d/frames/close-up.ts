@@ -6,9 +6,12 @@ import type { FrameRig, PosedBones } from './pose'
 import type { FrameView, Framing, ViewCamera } from './render'
 
 import { MOTION_TRACE_BONES } from '@proj-airi/motion-driver-humanoid/motion-trace'
-import { rotate, unwrap, yawQuat } from '@proj-airi/qa-tools/t2-3d/metrics/math'
+import { rotate, yawQuat } from '@proj-airi/qa-tools/t2-3d/metrics/math'
 
+import { facingFromYaw } from './facing'
 import { cameraToward, dot } from './render'
+
+export { FACING_WINDOW_SECONDS } from './facing'
 
 /** A drawing centred on one traced bone, `span` model units across, in a square image. */
 export interface CloseUp {
@@ -20,11 +23,6 @@ export interface CloseUp {
 export const CLOSE_UP_SIZE = 400
 /** Model units a close-up spans when `--focus` names no `--span`: a hand and the wrist around it on a 20-unit rig. */
 export const DEFAULT_CLOSE_UP_SPAN = 3
-/**
- * Seconds of root yaw a close-up's facing averages, centred on the frame. The root yaw is the hips' yaw and carries the
- * pelvis twist of every step; one stride of a walk (about 1.1 s) cancels it, so the views do not swing with each step.
- */
-export const FACING_WINDOW_SECONDS = 1
 
 const BONES: ReadonlySet<string> = new Set(MOTION_TRACE_BONES)
 
@@ -50,17 +48,7 @@ export function closeUpBone(closeUp: CloseUp, rig: FrameRig, input: DecodedMotio
 
 /** Her facing on every frame: the trace's root yaw averaged over `FACING_WINDOW_SECONDS` centred on the frame. */
 export function facingSeries(input: DecodedMotionTrace): Float64Array {
-  const frames = input.trace.frames
-  const yaw = unwrap(Array.from({ length: frames }, (_, f) => input.root[f * 4 + 3]))
-  const half = Math.max(0, Math.round(FACING_WINDOW_SECONDS * input.trace.hz / 2))
-  const sums = new Float64Array(frames + 1)
-  for (let f = 0; f < frames; f++)
-    sums[f + 1] = sums[f] + yaw[f]
-  return Float64Array.from({ length: frames }, (_, f) => {
-    const from = Math.max(0, f - half)
-    const to = Math.min(frames, f + half + 1)
-    return (sums[to] - sums[from]) / (to - from)
-  })
+  return facingFromYaw(Array.from({ length: input.trace.frames }, (_, f) => input.root[f * 4 + 3]), input.trace.hz)
 }
 
 /**
