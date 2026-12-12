@@ -12,6 +12,7 @@ import type { WalkHeadKey, WalkHeadReading } from './walk-head'
 import { stageGateThresholds } from '@proj-airi/qa-tools/stage/gates'
 import { DEG, heading, HZ, median, rotate, sub, unwrap } from '@proj-airi/qa-tools/t2-3d/metrics/math'
 
+import { butterworth } from '../metrics/filter'
 import { GAIT_STEPS, gaitSteps, jointPositions } from '../metrics/gait'
 import { runs } from '../metrics/segments'
 import { ARM_SIDES, armStatistic, bothArms, FOREARM_LAG_FRAMES, forearmLags, medianForearmLag, pearson, readWalkArmsFit, WALK_ARM_JUDGED, WALK_ARM_MEASURES, WALK_ARM_SERIES, walkArms } from '../walk-arms/fit'
@@ -158,7 +159,7 @@ const WALK_FORM_CONSTANTS: readonly ReportConstant[] = [
   { name: 'toe-off pitch', value: C.toePitchDeg, unit: 'deg, at most, every toe-off', source: 'plan R2a: 0.5 x bands-v3 walk gait.toeOffPitchDeg p95 -15.57' },
   { name: 'contact window', value: C.contactFrames, unit: '+- frames (133 ms) around each step, read at its most rolled frame', source: 'gait review 3 ruling 5: the step finder samples steps 67 to 133 ms before heel contact' },
   { name: 'planted foot', value: GAIT_STEPS.plantedTravel, unit: `L of ground travel within ${GAIT_STEPS.plantedFrames} frames (0.5 s) each way, under which a peak is a planted foot, not a step`, source: 'a foot planted through a start read as a heel strike at 3 deg where the path turned (13-rig survey, 2026-11-24)' },
-  { name: 'short step', value: C.minReach, unit: 'of the foot\'s median reach for the event, under which a step is not judged', source: 'gait review 3 ruling 5: a closing step is set down near flat beside the other foot; in the labelled base runs closing and planted steps reach 0.00 to 0.09 and full steps 0.57 or more' },
+  { name: 'short step', value: C.minReach, unit: 'of the foot\'s median reach for the event along her facing, under which a step is not judged', source: 'gait review 3 ruling 5: a closing step is set down near flat beside the other foot; in the labelled base runs closing and planted steps reach 0.00 to 0.09 and full steps 0.57 or more. Read along her facing since version 15: over the 14 everyday 100STYLE walks and 12 LAFAN1 walks, heel strikes judged at this bar along her facing hold fewer flat ones than along the path (100STYLE 8.3 against 10.8 %, LAFAN1 31.9 against 41.6 %; toe-offs 1.8 against 3.9 %, 1.7 against 12.6 %), and a closing step set down while she turns to arrive reads its sideways stance along the path (issue 293)' },
   { name: 'skate', value: stageGateThresholds.walkSkateMax, unit: 'model units, exclusive', source: 'stage-walk-skate, stage/gates.ts' },
   { name: 'feet error', value: stageGateThresholds.walkFeetErrorMax, unit: 'model units, exclusive', source: 'stage-walk-skate, stage/gates.ts' },
   { name: 'forearm lag', value: forearmLagBand, unit: 'ms, the mean of the two sides\' medians over windows', source: `P5 to P95 of ${ARMS_SOURCE}. Until version 9 the bar was at least 33 ms on each side (plan R2c: two 60 Hz frames), which 11 of the 14 capture walks fail` },
@@ -262,7 +263,8 @@ export interface WalkFormDetail {
  * (`walk-strides/fit.ts`). Version 13 adds `palm-facing`: which way the walking palm faces, backward of the thigh, against
  * walking people (`walk-hands/fit.ts`). Version 14 adds `stride-pace`, report only: how much the stride's own time and
  * length change from one stride to the next and carry into the next (`walk-strides/fit.ts`), and `palm-turns`: how far
- * the walking palm turns with each stride, against walking people (`walk-hands/fit.ts`).
+ * the walking palm turns with each stride, against walking people (`walk-hands/fit.ts`). Version 15 reads a step's reach,
+ * which tells a closing step from a full one, along her facing; it still finds the step along the path.
  */
 export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
   const { p, input } = run
@@ -289,12 +291,16 @@ export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
   const flatSteps: { t: number, foot: 'left' | 'right', event: 'heel-strike' | 'toe-off', pitch: number }[] = []
   const shortSteps: { t: number, foot: 'left' | 'right', event: 'heel-strike' | 'toe-off', reach: number | null }[] = []
   const strideCounts = SIDES.map((side) => {
-    const { q } = need(`${side}Foot`)
+    const { series, q } = need(`${side}Foot`)
     const foot = feet[side]
     if (!foot)
       throw new ReportUsageError(`${run.dir}: walk-form needs the ${side}Foot bone`)
     // A planted foot's peaks count nowhere: not as strides or in the median reach.
-    const { reach: d, heel: heels, toe: toes, planted } = foot
+    const { heel: heels, toe: toes, planted } = foot
+    // A step is found along the path (`gaitSteps`) and its reach read along her facing, low-passed as the path's reach
+    // is: a closing step set down beside the other foot while she turns to arrive reaches its sideways stance along the
+    // path, and next to nothing along her facing.
+    const d = butterworth(series.slice(0, walking.length).map((v, i) => heading(sub(v, p.rootPosition[i]), p.yaw[i])[2] / legLength), GAIT_STEPS.reachHz)
     const contactFrames = (i: number) => Array.from({ length: 2 * C.contactFrames + 1 }, (_, k) => i - C.contactFrames + k).filter(k => k >= 0 && k < q.length)
     const contact = (i: number) => contactFrames(i).map(k => pitch(q, k))
     const judge = (event: 'heel-strike' | 'toe-off', steps: readonly number[], plantedPeaks: readonly number[]) => {
@@ -322,7 +328,7 @@ export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
   const strides = Math.max(...strideCounts)
   const flatHeels = heel.filter(v => v < C.heelPitchDeg).length
   const flatToes = toe.filter(v => v > C.toePitchDeg).length
-  const rollRule = `every heel strike >= ${C.heelPitchDeg} deg and every toe-off <= ${C.toePitchDeg} deg at its most rolled frame within ${C.contactFrames} frames; a step reaching under ${C.minReach} of its foot's median reach is not judged`
+  const rollRule = `every heel strike >= ${C.heelPitchDeg} deg and every toe-off <= ${C.toePitchDeg} deg at its most rolled frame within ${C.contactFrames} frames; a step reaching under ${C.minReach} of its foot's median reach along her facing is not judged`
 
   // (b) The summary's per-frame series over walking, starting and stopping frames.
   const { columns, rows } = summary.perFrameSeries
