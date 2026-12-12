@@ -1,3 +1,5 @@
+import type { RandomStream } from '../random'
+
 import { minJerk } from '../dynamics'
 import { deriveSeed, gaussian } from '../noise'
 import { createRandomStream } from '../random'
@@ -45,6 +47,64 @@ interface Oscillator {
   left: number
 }
 
+/** The oscillators of each band of an axis: the head's, and the talking trunk's (`talk-trunk.ts`). */
+export const TALK_OSCILLATORS = FORM.count
+
+/**
+ * The form's oscillators for `axes` axes in each of `bands`, drawn from one stream: `sums[axis][band]` is the sum of
+ * that band's oscillators at the last `advance`, each between -1 and 1.
+ */
+export class TalkOscillators {
+  readonly sums: readonly Float64Array[]
+  private oscillators: Oscillator[][][] = []
+  private random: RandomStream = () => 0
+
+  constructor(axes: number, private readonly bands: readonly (readonly [number, number])[]) {
+    this.sums = Array.from({ length: axes }, () => new Float64Array(bands.length))
+  }
+
+  /** Draws every oscillator anew from `random`, which `advance` goes on drawing from. */
+  reset(random: RandomStream): void {
+    this.random = random
+    for (const sums of this.sums)
+      sums.fill(0)
+    this.oscillators = this.sums.map(() => this.bands.map(band => Array.from({ length: FORM.count }, () => {
+      const rate = this.draw(band)
+      return { phase: 2 * Math.PI * this.random(), rate, target: this.draw(band), left: this.cycles() }
+    })))
+  }
+
+  private draw([low, high]: readonly [number, number]): number {
+    const margin = (1 - FORM.inner) / 2
+    return low * (high / low) ** (margin + FORM.inner * this.random())
+  }
+
+  private cycles(): number {
+    return FORM.cycles[0] + (FORM.cycles[1] - FORM.cycles[0]) * this.random()
+  }
+
+  /** Advances every oscillator by `dt` seconds. */
+  advance(dt: number): void {
+    const ease = 1 - Math.exp(-dt / FORM.glide)
+    this.oscillators.forEach((axis, a) => {
+      axis.forEach((band, b) => {
+        let sum = 0
+        for (const oscillator of band) {
+          oscillator.rate += (oscillator.target - oscillator.rate) * ease
+          oscillator.phase += 2 * Math.PI * oscillator.rate * dt
+          oscillator.left -= oscillator.rate * dt
+          if (oscillator.left <= 0) {
+            oscillator.target = this.draw(this.bands[b])
+            oscillator.left = this.cycles()
+          }
+          sum += Math.sin(oscillator.phase)
+        }
+        this.sums[a][b] = sum
+      })
+    })
+  }
+}
+
 /** The standard normal's 95th percentile: a vigour level is drawn no further out than it, in the middle nine tenths. */
 const NINE_TENTHS = 1.645
 
@@ -60,38 +120,26 @@ export class TalkHead {
   readonly value = new Float64Array(TALK_HEAD_AXES.length)
   /** The largest size each of them can have at the vigour's level of the last `advance`, radians: all its oscillators at their peaks together. */
   readonly reach = new Float64Array(TALK_HEAD_AXES.length)
-  private random
+  /** The vigour's level at the last `advance`, which the talking trunk moves by too (`TalkTrunk`). */
+  level = 1
   private levels
-  private oscillators: Oscillator[][][] = []
+  private readonly oscillators = new TalkOscillators(TALK_HEAD_AXES.length, Object.values(TALK_HEAD_BANDS))
   /** The vigour's level moves from `from` to `to`; `at` is how far, 0 to 1. */
-  private level = { from: 1, to: 1, at: 0 }
+  private course = { from: 1, to: 1, at: 0 }
 
   /** `gains` are degrees for each axis and band; the lab's fit passes its own gains and vigour to read the form. */
   constructor(private readonly seed: number, private readonly gains: TalkHeadGains = TALK_HEAD_FIT, private readonly vigour: TalkHeadVigour = TALK_HEAD_VIGOUR) {
-    this.random = createRandomStream(deriveSeed(seed, 144))
     this.levels = createRandomStream(deriveSeed(seed, 145))
     this.reset()
   }
 
   reset(): void {
-    this.random = createRandomStream(deriveSeed(this.seed, 144))
     this.levels = createRandomStream(deriveSeed(this.seed, 145))
-    this.level = { from: this.drawLevel(), to: this.drawLevel(), at: 0 }
+    this.course = { from: this.drawLevel(), to: this.drawLevel(), at: 0 }
+    this.level = this.course.from
     this.value.fill(0)
-    TALK_HEAD_AXES.forEach((axis, a) => this.reach[a] = this.level.from * FORM.count * (this.gains[axis].mid + this.gains[axis].fast) * DEG)
-    this.oscillators = TALK_HEAD_AXES.map(() => Object.values(TALK_HEAD_BANDS).map(band => Array.from({ length: FORM.count }, () => {
-      const rate = this.draw(band)
-      return { phase: 2 * Math.PI * this.random(), rate, target: this.draw(band), left: this.cycles() }
-    })))
-  }
-
-  private draw([low, high]: readonly [number, number]): number {
-    const margin = (1 - FORM.inner) / 2
-    return low * (high / low) ** (margin + FORM.inner * this.random())
-  }
-
-  private cycles(): number {
-    return FORM.cycles[0] + (FORM.cycles[1] - FORM.cycles[0]) * this.random()
+    TALK_HEAD_AXES.forEach((axis, a) => this.reach[a] = this.level * TALK_OSCILLATORS * (this.gains[axis].mid + this.gains[axis].fast) * DEG)
+    this.oscillators.reset(createRandomStream(deriveSeed(this.seed, 144)))
   }
 
   private drawLevel(): number {
@@ -104,30 +152,16 @@ export class TalkHead {
 
   /** Advances the motion by `dt` seconds. */
   advance(dt: number): void {
-    const level = this.level
-    level.at += dt / this.vigour.seconds
-    if (level.at >= 1)
-      this.level = { from: level.to, to: this.drawLevel(), at: level.at - 1 }
-    const vigour = this.level.from + (this.level.to - this.level.from) * minJerk(this.level.at)
-    const ease = 1 - Math.exp(-dt / FORM.glide)
-    const bands = Object.values(TALK_HEAD_BANDS)
+    const course = this.course
+    course.at += dt / this.vigour.seconds
+    if (course.at >= 1)
+      this.course = { from: course.to, to: this.drawLevel(), at: course.at - 1 }
+    this.level = this.course.from + (this.course.to - this.course.from) * minJerk(this.course.at)
+    this.oscillators.advance(dt)
     TALK_HEAD_AXES.forEach((axis, a) => {
-      const gains = [this.gains[axis].mid, this.gains[axis].fast]
-      let sum = 0
-      this.oscillators[a].forEach((band, b) => {
-        for (const oscillator of band) {
-          oscillator.rate += (oscillator.target - oscillator.rate) * ease
-          oscillator.phase += 2 * Math.PI * oscillator.rate * dt
-          oscillator.left -= oscillator.rate * dt
-          if (oscillator.left <= 0) {
-            oscillator.target = this.draw(bands[b])
-            oscillator.left = this.cycles()
-          }
-          sum += gains[b] * Math.sin(oscillator.phase)
-        }
-      })
-      this.value[a] = vigour * sum * DEG
-      this.reach[a] = vigour * FORM.count * (gains[0] + gains[1]) * DEG
+      const [mid, fast] = this.oscillators.sums[a]
+      this.value[a] = this.level * (this.gains[axis].mid * mid + this.gains[axis].fast * fast) * DEG
+      this.reach[a] = this.level * TALK_OSCILLATORS * (this.gains[axis].mid + this.gains[axis].fast) * DEG
     })
   }
 }
