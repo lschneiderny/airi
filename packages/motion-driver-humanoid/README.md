@@ -328,7 +328,13 @@ Planted foot targets are frozen world anchors. Landing targets are re-planned un
 changes. A full stride's stance is centred 0.14 of the step behind the hip joints and 0.55 of their spacing wide; a foot
 set down beside a stopped root stands on the bind ankle line. The pelvis drop is the design bob, sized from the
 planned stance spans, the true hip joints and each foot's roll, plus a reach floor that may lower it by at most 0.05 L
-for off-centre stances. A leash shortens root travel if a planted ankle would end farther than 0.993 L
+for off-centre stances. The bob plans the leading leg to reach `WALK_LEG_FIT.reach` of its length at a heel strike,
+0.998, the median of the 14 everyday walks of 100STYLE, as far as the rig's leg holds it: a rig's leg IK misses its
+target past 0.993 L, so every rig plans at 0.992 L, one thousandth inside that limit, where the knee is 14 to 15
+degrees bent at the strike (capture 2.7 to 15.2). The swinging foot is most toe-down `WALK_LEG_FIT.hangAt` of a stride
+after its own heel strike, 0.702, and turns toe-up for the next strike from there. A lab-tools test holds both values
+equal to `packages/lab-tools/fixtures/motion3d/walk-legs-v1.json`; change them only by fitting again
+(`pnpm lab:motion3d walk-legs fit`). A leash shortens root travel if a planted ankle would end farther than 0.993 L
 (`GAIT_REACH_SHARE`) from its hip;
 `leashClamps` counts those ticks and stays zero in normal driving. `frame.body` holds
 `GaitBodyChannels` (pelvis translation with positive `pelvisLateral` toward the
@@ -398,7 +404,7 @@ new one with a 0.5 s time constant, so a change shows within a step or two. A bo
 heel strike, not at it; a list wider than the gait's lowers the pelvis by how far it raises the stance hip; the style's
 roll acts on full strides only, and the roll is scaled against the style's own full stride.
 The rig limits a style's step: `stepLimit` is the longest full step, as a share of the gait's, whose trailing leg asks
-a bob of at most 0.06 L at lift-off. A rig whose ball sits under its ankle (stilettos, short robot feet) gets a limit
+a bob of at most 0.06 L at lift-off, with the leg reaching as far as the plan above lets it. A rig whose ball sits under its ankle (stilettos, short robot feet) gets a limit
 under 1 and walks with shorter, quicker steps, shorter still when the goal's urgency hurries her, until her top
 cadence slows the walk instead; a rig without `traits.foot` is not limited. `frame.limited` names the
 style values the rig held below the style's ask, and `qa:motion3d run` records each change as a `gait-limit` marker.
