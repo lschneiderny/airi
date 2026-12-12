@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest'
 
 import { fitWalkHandsFromCapture } from '../cli/walk-hands'
 import { readManifest } from '../reference/manifest'
-import { bothHands, fitWalkHands, readWalkHandsFit, WALK_HAND_KEYS, WALK_HANDS_CLIPS_FILE } from './fit'
+import { bothHands, fitWalkHands, handTurn, readWalkHandsFit, WALK_HAND_KEYS, WALK_HANDS_CLIPS_FILE } from './fit'
 import { HAND_SIDES, readWalkHands, WALK_HAND_SERIES } from './read'
 
 const manifestPath = fileURLToPath(WALK_HANDS_CLIPS_FILE)
@@ -48,7 +48,7 @@ describe('the committed walk hands fit', () => {
 
 describe('fitWalkHands', () => {
   const take = (palmBack: number, right = palmBack): WalkHandsTake => {
-    const hand = (mean: number) => Object.fromEntries(WALK_HAND_SERIES.map(series => [series, Object.fromEntries(WALK_HAND_KEYS.map(key => [key, series === 'palmBack' && key === 'mean' ? mean : 1]))])) as WalkHandsTake['left']
+    const hand = (mean: number) => Object.fromEntries(WALK_HAND_SERIES.map(series => [series, { ...Object.fromEntries(WALK_HAND_KEYS.map(key => [key, series === 'palmBack' && key === 'mean' ? mean : 1])), turn: 1, at: 0 }])) as WalkHandsTake['left']
     return { clip: 'take', subject: 'someone', strides: 10, stepRate: 1.5, left: hand(palmBack), right: hand(right) }
   }
 
@@ -57,6 +57,25 @@ describe('fitWalkHands', () => {
     expect(fit.palmBack.value).toBe(22.5)
     expect(bands.palmBack.mean.p50).toBe(22.5)
     expect(bands.wristFlex.range.p50).toBe(1)
+  })
+
+  it('times each turn against the hand\'s swing forward, and reads the arm\'s as the palm\'s less the forearm\'s', () => {
+    // A take whose palm peaks `palmLag` and whose forearm roll peaks `forearmLag` strides after the hand's swing forward.
+    const turning = (palmLag: number, forearmLag: number): WalkHandsTake => {
+      const base = take(20)
+      const hand = { ...base.left, handFore: { ...base.left.handFore, turn: 10, at: 0.3 }, palmBack: { ...base.left.palmBack, turn: 4, at: 0.3 + palmLag }, twist: { ...base.left.twist, turn: 2, at: 0.3 + forearmLag } }
+      return { ...base, left: hand, right: hand }
+    }
+    expect(handTurn(turning(0.5, 0).left, 'palm')).toEqual({ size: 4, lag: expect.closeTo(-0.5, 9) })
+    // Half a stride apart, the palm's 4 degrees less the forearm's 2 leave the arm's 6 at the palm's time.
+    const arm = handTurn(turning(0.5, 0).left, 'arm')
+    expect(arm.size).toBeCloseTo(6, 9)
+    expect(Math.abs(Math.abs(arm.lag) - 0.5)).toBeLessThan(1e-9)
+    // Takes a tenth of a stride either side of 0.45 average there, each one vote.
+    const { turns } = fitWalkHands([turning(0.35, 0.1), turning(0.55, 0.1), turning(0.45, 0.1)]).fit
+    expect(turns.palm.lag.value).toBeCloseTo(0.45, 3)
+    expect(turns.forearm.lag).toMatchObject({ value: 0.1, concentration: 1 })
+    expect(turns.palm.size.value).toBe(4)
   })
 })
 
