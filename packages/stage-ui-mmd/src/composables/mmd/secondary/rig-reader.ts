@@ -435,16 +435,24 @@ export function readMMDSecondaryRig(source: MMDSecondaryRigSource): MMDSecondary
   }
 
   // Samples: each bone's end and middle, and evenly spaced points along each sideways link. They meet colliders and,
-  // across joint groups, each other.
-  const samples: { a: number, b: number, t: number, radius: number, candidates: number[], bodies: number[] }[] = []
+  // across joint groups, each other. A body whose centre lies off its bone's line by more than its radius also gets a
+  // sample at its centre, which the bone carries rigidly and which meets colliders only.
+  const samples: { a: number, b: number, t: number, radius: number, candidates: number[], bodies: number[], carrier: number, at: Vector3 | null }[] = []
   order.forEach((bone, segment) => {
     if (segments.restLength[segment] <= 0)
       return
     const body = firstBody.get(bone)!
     const candidates = touchable(body)
     const radius = bodyRadius(bodies[body])
-    samples.push({ a: segments.to[segment], b: segments.to[segment], t: 0, radius, candidates, bodies: [body] })
-    samples.push({ a: segments.from[segment], b: segments.to[segment], t: 0.5, radius, candidates, bodies: [body] })
+    const head = segments.from[segment]
+    const end = segments.to[segment]
+    samples.push({ a: end, b: end, t: 0, radius, candidates, bodies: [body], carrier: -1, at: null })
+    samples.push({ a: head, b: end, t: 0.5, radius, candidates, bodies: [body], carrier: -1, at: null })
+    const centre = new Vector3(...bodies[body].shapePosition)
+    const line = positions[end].clone().sub(positions[head])
+    const along = centre.clone().sub(positions[head]).dot(line) / line.lengthSq()
+    if (centre.distanceTo(positions[head].clone().lerp(positions[end], along)) > radius)
+      samples.push({ a: head, b: end, t: Math.min(Math.max(along, 0), 1), radius, candidates, bodies: [body], carrier: segment, at: centre })
   })
   for (const { a, b, bodyA, bodyB } of sideLinks) {
     // A link sample meets a collider only when both of the link's bodies may touch it.
@@ -453,11 +461,12 @@ export function readMMDSecondaryRig(source: MMDSecondaryRigSource): MMDSecondary
     const rest = positions[a].distanceTo(positions[b])
     const between = Math.min(Math.max(Math.ceil(rest / Math.max(2 * radius, MIN_LINK_SAMPLE_SPACING)) - 1, 0), MAX_LINK_SAMPLES)
     for (let k = 1; k <= between; k++)
-      samples.push({ a, b, t: k / (between + 1), radius, candidates, bodies: [bodyA, bodyB] })
+      samples.push({ a, b, t: k / (between + 1), radius, candidates, bodies: [bodyA, bodyB], carrier: -1, at: null })
   }
   // A sample the author drew inside a collider it may touch may stay as deep as it rests.
+  const restOf = (sample: typeof samples[number]) => sample.at ?? positions[sample.a].clone().lerp(positions[sample.b], sample.t)
   const allowance = samples.flatMap(sample => sample.candidates.map((collider) => {
-    const at = positions[sample.a].clone().lerp(positions[sample.b], sample.t)
+    const at = restOf(sample)
     const depth = depthIn(bodies[colliderBody[collider]], colliderMatrix[collider], at, sample.radius)
     return Math.max(depth, 0)
   }))
@@ -484,6 +493,7 @@ export function readMMDSecondaryRig(source: MMDSecondaryRigSource): MMDSecondary
       b: Int32Array.from(samples, s => s.b),
       t: Float64Array.from(samples, s => s.t),
       radius: Float64Array.from(samples, s => s.radius),
+      carrier: Int32Array.from(samples, s => s.carrier),
       candidateStart,
       candidateCount: Int32Array.from(samples, s => s.candidates.length),
       candidates: Int32Array.from(samples.flatMap(s => s.candidates)),
@@ -491,7 +501,7 @@ export function readMMDSecondaryRig(source: MMDSecondaryRigSource): MMDSecondary
       group: Int32Array.from(samples, s => groupOf(s.bodies[0])),
       collisionGroups: Int32Array.from(samples, s => s.bodies.reduce((bits, body) => bits | 1 << bodies[body].collisionGroup, 0)),
       collisionMask: Int32Array.from(samples, s => s.bodies.reduce((mask, body) => mask & bodies[body].collisionMask, -1)),
-      rest: Float64Array.from(samples.flatMap(s => positions[s.a].clone().lerp(positions[s.b], s.t).toArray())),
+      rest: Float64Array.from(samples.flatMap(s => restOf(s).toArray())),
     },
     colliders: {
       count: colliderBody.length,

@@ -141,6 +141,26 @@ describe('readMMDSecondaryRig', () => {
     expect(heads.map(particle => 1 / tables.inverseMass[particle])).toEqual([0.5, 0.5])
   })
 
+  it('samples a body whose centre lies off its bone\'s line at its centre, carried by the bone, and one on the line not', () => {
+    const { rig, root } = withRoot()
+    // Two bones from (0, 9, 0) down to (0, 7, 0): the first body 0.5 to the side of the bone's middle, the second on it.
+    const off = rig.bone(0, [0, 9, 0])
+    rig.joint(root, rig.body(off, [0.5, 8.5, 0]))
+    const on = rig.bone(off, [0, 8, 0])
+    rig.joint(1, rig.body(on, [0, 7.5, 0]))
+    const { rig: tables, segmentBone } = rig.read()
+    const { samples } = tables
+
+    const carried = Array.from(samples.carrier.keys()).filter(s => samples.carrier[s] >= 0)
+    expect(carried).toHaveLength(1)
+    const [s] = carried
+    expect(segmentBone[samples.carrier[s]]).toBe(off)
+    expect(Array.from(samples.rest.slice(s * 3, s * 3 + 3))).toEqual([0.5, 8.5, 0])
+    expect(samples.radius[s]).toBe(0.2)
+    // A push on it moves the bone's head and end by their share at the centre's place along the bone.
+    expect(samples.t[s]).toBeCloseTo(0.5, 12)
+  })
+
   it('lets a body that starts inside a collider it may touch stay as deep as it rests, its anchor\'s or another', () => {
     const { rig } = withRoot()
     const torso = rig.body(0, [0, 9, 0], { physicsMode: 0, shapeSize: [1, 0, 0], collisionGroup: 0, collisionMask: 0xFFFF })

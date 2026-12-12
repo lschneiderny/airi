@@ -12,7 +12,7 @@ export interface RigSketch {
    * Each sample may touch every collider it names, at no allowance. Samples of different joint groups (default 0) keep
    * apart; every sample may touch every other.
    */
-  samples?: { a: number, b: number, t: number, radius: number, colliders: number[], group?: number }[]
+  samples?: { a: number, b: number, t: number, radius: number, colliders: number[], group?: number, carrier?: number, at?: Vec3 }[]
   colliders?: { kind: ColliderKind, radius?: number, halfExtents?: Vec3 }[]
 }
 
@@ -57,6 +57,7 @@ export function buildRig(sketch: RigSketch): { rig: SecondaryRig, rest: Float64A
       b: new Int32Array(samples.map(sample => sample.b)),
       t: new Float64Array(samples.map(sample => sample.t)),
       radius: new Float64Array(samples.map(sample => sample.radius)),
+      carrier: new Int32Array(samples.map(sample => sample.carrier ?? -1)),
       candidateStart: new Int32Array(candidateStart),
       candidateCount: new Int32Array(samples.map(sample => sample.colliders.length)),
       candidates: new Int32Array(candidates),
@@ -64,7 +65,7 @@ export function buildRig(sketch: RigSketch): { rig: SecondaryRig, rest: Float64A
       group: new Int32Array(samples.map(sample => sample.group ?? 0)),
       collisionGroups: new Int32Array(samples.length).fill(1),
       collisionMask: new Int32Array(samples.length).fill(-1),
-      rest: new Float64Array(samples.flatMap(sample => [0, 1, 2].map(axis => rest[sample.a * 3 + axis] + (rest[sample.b * 3 + axis] - rest[sample.a * 3 + axis]) * sample.t))),
+      rest: new Float64Array(samples.flatMap(sample => sample.at ? [...sample.at] : [0, 1, 2].map(axis => rest[sample.a * 3 + axis] + (rest[sample.b * 3 + axis] - rest[sample.a * 3 + axis]) * sample.t))),
     },
     colliders: {
       count: colliders.length,

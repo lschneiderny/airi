@@ -2,7 +2,7 @@ import type { RigSketch, RootPose } from './solver.test-fixtures'
 
 import { describe, expect, it } from 'vitest'
 
-import { COLLIDER_BOX, COLLIDER_CAPSULE } from './contracts'
+import { COLLIDER_BOX, COLLIDER_CAPSULE, COLLIDER_SPHERE } from './contracts'
 import { applyHang, massBelow } from './hang'
 import { SECONDARY_MAX_SUBSTEPS, SECONDARY_SUBSTEP, SecondarySolver } from './solver'
 import { bendDegrees, buildRig, chainSketch, directionDifferenceDegrees, placeRig } from './solver.test-fixtures'
@@ -242,6 +242,58 @@ describe('secondarySolver', () => {
       pushed = Math.max(pushed, solver.position[i] - solver.basePosition[i])
 
     expect(pushed).toBeGreaterThan(0.1)
+  })
+
+  it('pushes a body that hangs off its bone\'s line, which the bone carries rigidly, and turns the bone with it', () => {
+    // A bone hanging from a placed head, its body 0.6 to the side of its middle. A sphere comes in from the side and
+    // stops 0.5 short of the bone's line: it reaches the body and never the line.
+    const turned = (carried: boolean): number => {
+      const { rig, rest } = buildRig({
+        particles: [{ at: [0, 0, 0], mass: 0 }, { at: [0, -1, 0], mass: 1 }],
+        segments: [{ from: 0, to: 1, parent: -1 }],
+        samples: [
+          { a: 0, b: 1, t: 0.5, radius: 0.1, colliders: [0] },
+          { a: 0, b: 1, t: 0.5, radius: 0.1, colliders: [0], ...carried ? { carrier: 0, at: [0.6, -0.5, 0] as Vec3 } : {} },
+        ],
+        colliders: [{ kind: COLLIDER_SPHERE, radius: 0.3 }],
+      })
+      const solver = new SecondarySolver(rig, { gravity: [0, -98, 0] })
+      solver.sampleBase.set([0, -0.5, 0, 0.6, -0.5, 0])
+      for (let frame = 0; frame < 120; frame++) {
+        solver.colliderA.set([3 - Math.min(frame / 60, 1) * 2.2, -0.5, 0])
+        placeRig(solver, rest, STILL)
+        solver.step(1 / 60)
+      }
+      return bendDegrees(solver, 0)
+    }
+
+    // The sphere turns the bone by its body; with the body on the bone's line, it touches nothing.
+    expect(turned(true)).toBeGreaterThan(15)
+    expect(turned(false)).toBeLessThan(0.01)
+  })
+
+  it('carries a body with its bone when a link turns the bone within the substep', () => {
+    // A bone from a pinned head up to (0, 1, 0), its body 0.3 out of plane, and a hard link from its end to a placed
+    // particle 1 above. In one substep the placed particle jumps to (2, 0, 0) and the link turns the bone toward +X. A
+    // sphere waits 0.15 into where the turned bone carries the body, and nowhere near where the body was.
+    const { rig, rest } = buildRig({
+      particles: [{ at: [0, 0, 0], mass: 0 }, { at: [0, 1, 0], mass: 1 }, { at: [0, 2, 0], mass: 0 }],
+      segments: [{ from: 0, to: 1, parent: -1 }],
+      links: [{ a: 1, b: 2 }],
+      samples: [{ a: 0, b: 1, t: 0.5, radius: 0.1, colliders: [0], carrier: 0, at: [0, 0.5, 0.3] }],
+      colliders: [{ kind: COLLIDER_SPHERE, radius: 0.2 }],
+    })
+    const solver = new SecondarySolver(rig, { gravity: [0, 0, 0] })
+    solver.colliderA.set([0.5, 0, 0.45])
+    solver.basePosition.set(rest)
+    solver.sampleBase.set([0, 0.5, 0.3])
+    solver.reset()
+    solver.basePosition.set([2, 0, 0], 6)
+
+    solver.step(SECONDARY_SUBSTEP)
+
+    expect(solver.position[3]).toBeGreaterThan(0.5)
+    expect(solver.position[5]).toBeLessThan(-0.05)
   })
 
   it('pushes a sample off a box only where it touches the box', () => {

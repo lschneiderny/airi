@@ -97,8 +97,11 @@ On a made-up chain of 30 bones whose masses fall from 15 to 0.0001, with a root 
 
 The line in "Contact between simulated bodies" that blamed bodies off the bone's line for Vivian's head-hung piercing is superseded: with these changes that piercing is 0 on Vivian, whose bodies still sit up to 0.5 units off their bones.
 
-## Follow-up: rest depth on every collider
+## Follow-up: rest depth on every collider, and bodies off the bone's line
 
-Added on 2026-12-12 by [issue 215](https://github.com/lschneiderny/airi/issues/215). After the first follow-up, four gate lines on Chisa still failed.
+Added on 2026-12-12 by [issue 215](https://github.com/lschneiderny/airi/issues/215). After the first follow-up, two faults kept seven gate lines failing on Chisa and Elysia.
 
 - **Rest depth on every collider.** A sample the author drew inside a collider it may touch may stay as deep as it rests, whichever bone carries the collider; before, only a collider on the bone its chain hangs from had this allowance. The piercing measure reads the same rule on both backends: a pair counts only past its depth in the rest pose. Chisa's skirt waistband is drawn 0.195 inside the capsule of a sibling bone of its anchor, and no turn of the skirt clears it: the solver pushed it out every frame and the measure counted the whole depth. Chisa's `idle-drive` went from 452 pierced frames at 0.060 to none.
+- **Bodies off the bone's line get a carried sample.** A simulated body whose centre lies off its bone's line by more than its radius gets one more sample at its centre. The bone carries it rigidly: it sits at its offset from the bone's head on the current skeleton, turned by the shortest turn from where the skeleton points the bone to where the bone points now, and a push on it moves the bone's head and end by their share at its place along the bone. Its radius is the body's own: a sphere's or capsule's radius, a box's smallest half extent. It meets colliders only, not other samples. Elysia's crystal is a box whose centre sits 0.5 off its bone; with only the samples on the line, the elbow reached its centre in 19 frames of `settle` at 0.079 deep. Now none, in `settle` and in `walk`.
+
+The arm clearance line still fails where a forearm passes through a skirt, on Aha, Aemeath and Elysia: the solver's skirts hang closer to the legs than Bullet's. That is [issue 291](https://github.com/lschneiderny/airi/issues/291).

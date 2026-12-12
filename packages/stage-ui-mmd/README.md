@@ -124,8 +124,9 @@ secondary` installs it; the app keeps Bullet and has no switch.
   rotation (under a bone physics moves but the reader does not simulate, or
   with no direction to swing). Every bone and sideways link gets collision
   samples, with the joint group, collision groups and mask that contact
-  between simulated bodies reads. A sample the author drew inside a collider
-  may stay that deep in it.
+  between simulated bodies reads. A body whose centre lies off its bone's line
+  by more than its radius also gets a sample at its centre that the bone
+  carries. A sample the author drew inside a collider may stay that deep in it.
 - `createMMDSecondaryPhysics(mmd)` is the service; install it with
   `mmd.setPhysics(() => service)` after the arm collision setup. Each update reads the skeleton into the
   frame inputs, steps the solver and writes the simulated bones' rotations
