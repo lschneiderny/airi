@@ -175,6 +175,22 @@ describe('secondarySolver', () => {
     expect(turned[2]).toBeCloseTo(tip[2], 6)
   })
 
+  it('carries a fully damped, locked bone with its root as the root walks', () => {
+    // Damping 1 takes all of the bone's own velocity each substep; it must still move with the skeleton that carries it.
+    const sketch = chainSketch(1, [0, -1, 0], { limitDegrees: 0 })
+    sketch.particles[1].damping = 1
+    const { rig, rest } = buildRig(sketch)
+    const solver = new SecondarySolver(rig)
+    let largest = 0
+    for (let frame = 0; frame < 60; frame++) {
+      placeRig(solver, rest, { turn: 0, move: [10 * frame / 60, 0, 0] })
+      solver.step(1 / 60)
+      largest = Math.max(largest, bendDegrees(solver, 0))
+    }
+
+    expect(largest).toBeLessThan(1)
+  })
+
   it('holds a free pendulum at its hang angle', () => {
     const { solver, rest } = withHang(chainSketch(1, [1, 0, 0]), 8)
     hold(solver, rest, 3)

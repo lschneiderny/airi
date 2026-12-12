@@ -118,7 +118,10 @@ export interface SecondaryRig {
   particleCount: number
   /** 0 marks a particle the skeleton places. */
   inverseMass: Float64Array
-  /** The author's linear damping, read as Bullet reads it: the share of velocity lost in one second. */
+  /**
+   * The author's linear damping, read as Bullet reads it: the share of velocity lost in one second. The solver takes it
+   * from the particle's velocity relative to where the skeleton carries its rest position.
+   */
   damping: Float64Array
   segments: SegmentTable
   links: LinkTable
