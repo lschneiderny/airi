@@ -188,7 +188,7 @@ The page and the server talk over plain HTTP.
 
 The server holds no list of scenes or fix reviews. Every request reads the store, so an item made while the site runs appears on the next reload.
 
-The server keeps the names of a fix review's sides from the page until the store holds an answer. It serves the recordings by side and works out the held pose itself, and `fixReviewView` in `src/fix-review-view.ts` leaves the runs and their commits out of the listing until then. The page gets the names in the server's answer to the saved answer, so it cannot show them earlier. This keeps the names off the page, not out of the browser: each recording's header holds the commit of its run, and the held pose matches the mean pose of one of the two recordings. The page shows neither.
+The server keeps the names of a fix review's sides from the page until the store holds an answer. It serves the recordings by side and works out the held pose itself, and `fixReviewView` in `src/fix-review-view.ts` leaves the runs and their commits out of the listing until then. The page gets the names in the server's answer to the saved answer, so it cannot show them earlier. Each recording's header is served without the commit and the dirty flag of its run, which the page does not read; the store keeps the full header, and `review answers` reads it there. What is left in the browser takes work to read: the held pose matches the mean pose of one of the two recordings, and the two recordings may differ in length.
 
 ### Development
 

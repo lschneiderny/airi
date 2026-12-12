@@ -283,7 +283,11 @@ describe('fix reviews on the motion review site', () => {
 
     expect(new Uint8Array(await left.arrayBuffer())).toEqual(afterFix.data)
     expect(new Uint8Array(await right.arrayBuffer())).toEqual(beforeFix.data)
-    expect(await rightHeader.json()).toEqual(beforeFix.header)
+    // The header leaves out the run's commit and dirty flag, which would tell the sides apart in the network panel.
+    expect(await rightHeader.json()).toEqual({ ...beforeFix.header, source: { ...beforeFix.header.source, gitSha: null, dirty: null } })
+    const leftHeader = await (await get(`/api/fix-reviews/${fixReview.id}/files/left.pose.json`)).text()
+    for (const told of ['c0ffee00aa', 'f1bed000cc'])
+      expect(leftHeader).not.toContain(told)
     for (const path of [`/api/fix-reviews/${fixReview.id}/files/before.pose.bin`, `/api/fix-reviews/${fixReview.id}/files/fix-review.json`, '/api/fix-reviews/nothing/files/left.pose.bin', `/api/scenes/${fixReview.id}/files/recording.pose.bin`])
       expect((await get(path)).status, path).toBe(404)
   })
