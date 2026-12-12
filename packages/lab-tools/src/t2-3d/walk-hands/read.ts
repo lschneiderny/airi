@@ -46,13 +46,18 @@ export type WalkHandSeries = typeof WALK_HAND_SERIES[number]
 export const FINGER_SERIES = ['knuckles', 'middles', 'curl0', 'curl1', 'curl2', 'curl3', 'spread'] as const satisfies readonly WalkHandSeries[]
 
 /**
- * One series over the walk's strides, as `ArmSwing` reads an arm (`walk-arms`), with two more: `above`, the size of the
- * mean stride's sinusoids three and four times a stride together, which lie above the step rate; and `drift`, the root
- * mean square of the series averaged over each stride about its mean, which lies below the stride rate.
+ * One series over the walk's strides, as `ArmSwing` reads an arm (`walk-arms`), with three more: `above`, the size of
+ * the mean stride's sinusoids three and four times a stride together, which lie above the step rate; `drift`, the root
+ * mean square of the series averaged over each stride about its mean, which lies below the stride rate; and `at`, where
+ * in the stride the mean stride's sinusoid once a stride peaks, strides after the hand's own side's heel strike, from
+ * -0.5 to 0.5; `turn`, that sinusoid's size. `turn` and `at` are read from the stretches' sinusoids added together, so
+ * two stretches that turn at different times read smaller than each, where `stride` is the mean of their sizes.
  */
 export interface HandSwing extends ArmSwing {
   readonly above: number
   readonly drift: number
+  readonly turn: number
+  readonly at: number
 }
 
 export interface WalkHandsReading {
@@ -203,7 +208,7 @@ export function walkHands(positions: Positions, gait: GaitSteps): WalkHandsReadi
   const strides = stretches.reduce((sum, stretch) => sum + stretch.strides, 0)
   const sides = Object.fromEntries(HAND_SIDES.map((side, s) => [side, Object.fromEntries(WALK_HAND_SERIES.map((name) => {
     const e = extra[s][name]
-    return [name, { ...swingOf(sums[s][name]), above: e.above / e.weight, drift: e.drift / e.weight }]
+    return [name, { ...swingOf(sums[s][name]), above: e.above / e.weight, drift: e.drift / e.weight, turn: Math.hypot(sums[s][name].sin, sums[s][name].cos) / sums[s][name].weight, at: Math.atan2(sums[s][name].sin, sums[s][name].cos) / (2 * Math.PI) }]
   })) as Record<WalkHandSeries, HandSwing>])) as Record<HandSide, Record<WalkHandSeries, HandSwing>>
   return { strides, stepRate: 2 * strides * HZ / stretches.reduce((sum, stretch) => sum + stretch.frames.length, 0), sides }
 }

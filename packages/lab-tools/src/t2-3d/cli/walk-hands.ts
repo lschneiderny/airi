@@ -13,7 +13,7 @@ import { parseTrace, readTrace } from '@proj-airi/qa-tools/t2-3d/read-trace'
 import { sha256 } from '../gate/load'
 import { ingestClip } from '../reference/ingest'
 import { readManifest } from '../reference/manifest'
-import { bothHands, fitWalkHands, readWalkHandsFit, takeOf, WALK_HAND_KEYS, WALK_HANDS_CLIPS_FILE } from '../walk-hands/fit'
+import { bothHands, bothTurns, fitWalkHands, HAND_TURNS, readWalkHandsFit, takeOf, WALK_HAND_KEYS, WALK_HANDS_CLIPS_FILE } from '../walk-hands/fit'
 import { HAND_SIDES, readHangingHands, readWalkHands, WALK_HAND_SERIES } from '../walk-hands/read'
 
 const USAGE = [
@@ -62,6 +62,16 @@ function printWalk(label: string, reading: WalkHandsReading, fit: WalkHandsFit):
     }
   }
   console.info(`FIT palm facing backward ${bothHands(reading.sides, 'palmBack', 'mean')?.toFixed(2) ?? 'n/a'} deg, fit ${fit.fit.palmBack.value.toFixed(3)} (${fit.fit.palmBack.p5.toFixed(3)} to ${fit.fit.palmBack.p95.toFixed(3)})`)
+  printTurns(reading.sides, fit)
+}
+
+/** Each turn of the hand with the stride (`HAND_TURNS`): its size and when it peaks after the hand's swing forward. */
+function printTurns(sides: WalkHandsReading['sides'], fit: WalkHandsFit): void {
+  for (const name of HAND_TURNS) {
+    const turn = bothTurns(sides, name)
+    const { size, lag } = fit.fit.turns[name]
+    console.info(`TURN ${name}: size ${turn?.size.toFixed(2) ?? 'n/a'} deg, lag ${turn?.lag.toFixed(3) ?? 'n/a'} strides; capture size ${size.value.toFixed(2)} (${size.p5.toFixed(2)} to ${size.p95.toFixed(2)}), lag ${lag.value.toFixed(3)} (${lag.p5.toFixed(3)} to ${lag.p95.toFixed(3)}, concentration ${lag.concentration.toFixed(2)})`)
+  }
 }
 
 function printHanging(label: string, reading: HangingHand): void {
@@ -78,7 +88,7 @@ async function writeFit(from: string, out: string, manifestPath: string, context
   const walkDatasets = new Set(manifest.clips.filter(clip => clip.class === 'walk').map(clip => clip.dataset))
   const file: WalkHandsFit = {
     kind: 'walk-hands-fit',
-    version: 1,
+    version: 2,
     source: { manifestSha256: sha256(await readFile(manifestPath, 'utf8')), datasets: manifest.datasets.filter(dataset => walkDatasets.has(dataset.id)) },
     ...fitted,
   }
@@ -87,6 +97,10 @@ async function writeFit(from: string, out: string, manifestPath: string, context
   for (const take of file.takes)
     console.info(`TAKE ${take.clip} subject=${take.subject} strides=${take.strides} palmBack=${((take.left.palmBack.mean + take.right.palmBack.mean) / 2).toFixed(2)} palmBackRange=${((take.left.palmBack.range + take.right.palmBack.range) / 2).toFixed(2)}`)
   console.info(`FIT palmBack ${file.fit.palmBack.value.toFixed(3)} deg (p5 ${file.fit.palmBack.p5.toFixed(3)}, p95 ${file.fit.palmBack.p95.toFixed(3)})`)
+  for (const name of HAND_TURNS) {
+    const { size, lag } = file.fit.turns[name]
+    console.info(`FIT turn ${name}: size ${size.value.toFixed(3)} deg (p5 ${size.p5.toFixed(3)}, p95 ${size.p95.toFixed(3)}), lag ${lag.value.toFixed(3)} strides (p5 ${lag.p5.toFixed(3)}, p95 ${lag.p95.toFixed(3)}, concentration ${lag.concentration.toFixed(3)})`)
+  }
   console.info(`FIT ${out} sha256=${sha256(bytes)}`)
   return 0
 }
