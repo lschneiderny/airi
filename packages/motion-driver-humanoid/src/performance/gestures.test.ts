@@ -49,6 +49,10 @@ interface Script {
   readonly gazeGoal?: (time: number) => { yaw: number, pitch: number }
   /** What a layer other than the gesture layers plans for the head and the gaze. */
   readonly plan?: (time: number) => Pick<PerformancePlan, 'holdHead' | 'suppressHeadCue' | 'gaze'>
+  /** Natural's speech state in place of the utterances': whether she speaks, whatever the voice's level. */
+  readonly speaking?: (time: number) => boolean
+  /** Natural's performance mode in place of the fixture's. */
+  readonly mode?: (time: number) => BodyPerformanceInput['energy']['mode']
 }
 
 const noGait = new Float64Array(77)
@@ -77,8 +81,8 @@ function speechInput(script: Script, time: number, state: { onset: number, empha
     ...base,
     head: script.headEmphasis ? { ...base.head, terms: { ...base.head.terms, emphasis: { yaw: 0, pitch: script.headEmphasis(time), roll: 0 } } } : base.head,
     facingYaw: script.facing?.(time) ?? base.facingYaw,
-    voice: { speaking: utterance !== undefined, level, slow: state.slow, onsetSeq: state.onset, emphasis: state.emphasis ? { seq: state.emphasis, at: time, magnitude: 0.5, tau: 0.3, kind: 'nod', side: 1 } : null },
-    energy: { ...base.energy, level: last?.energy ?? 0.5 },
+    voice: { speaking: script.speaking?.(time) ?? utterance !== undefined, level, slow: state.slow, onsetSeq: state.onset, emphasis: state.emphasis ? { seq: state.emphasis, at: time, magnitude: 0.5, tau: 0.3, kind: 'nod', side: 1 } : null },
+    energy: { ...base.energy, level: last?.energy ?? 0.5, mode: script.mode?.(time) ?? base.energy.mode },
     mood: { ...base.mood, ...script.mood, tension: script.tension ?? base.mood.tension },
     gaze: { ...base.gaze, kind: utterance?.gaze ?? 'free', ...script.gazeGoal?.(time) },
     owned: { ...base.owned, ...script.owned?.(time) },
@@ -1565,6 +1569,45 @@ describe('co-speech gestures', () => {
         return Math.max(...run.frames.map((frame, i) => Math.abs(frame.channels[4] - bare.frames[i].channels[4])))
       }
       expect(nod({ ...rig, spineParent: 'hips' })).toBeLessThan(nod(rig) / 2)
+    })
+  })
+
+  describe('talking head and trunk with Natural\'s speech state', () => {
+    // The hips', trunk's, neck's and head's yaw, pitch and roll (channels 3 to 20), with what the body layer adds while
+    // she talks (`TalkHead`, `TalkTrunk`). A clip holds both arms, so no stroke and no phrase's hold is on them.
+    const body = Array.from({ length: 18 }, (_, i) => 3 + i)
+    const added = (script: Script, seconds: number) => {
+      const [run, bare] = [perform(script, seconds), perform(script, seconds, { layers: false })]
+      return run.frames.map((frame, i) => body.map(c => frame.channels[c] - bare.frames[i].channels[c]))
+    }
+    const frameAt = (seconds: number) => Math.round(seconds / BODY_TICK) - 1
+    const largest = (motion: readonly number[][], from: number, to: number) => Math.max(...motion.slice(frameAt(from), frameAt(to)).flat().map(Math.abs))
+    // The hips and the trunk (channels 3 to 14), then the neck and the head (15 to 20), each with the size the talking
+    // trunk's and the talking head's own tests hold.
+    const parts = [['trunk', 0, 12, 0.2 * DEG], ['head', 12, 18, 0.5 * DEG]] as const
+    const enter = createGestureLayers({ traits, seed: 1 })[0].enterSeconds!
+    // The voice sounds from 1 to 7 s; Natural's state differs from it from 3 to 5 s.
+    const between = (time: number) => time >= 3 && time < 5
+
+    it.each([
+      ['Natural says she has stopped speaking while the voice still sounds', { speaking: (time: number) => time >= 1 && time < 7 && !between(time) }],
+      ['Natural has her listen', { mode: (time: number) => between(time) ? 'listening' as const : 'talking' as const }],
+    ])('adds nothing while %s, and starts again with her speech', (_, state) => {
+      const motion = added(armsHeld({ utterances: [utterance(1, 0.65, [])], still: true, ...state }), 8)
+      for (const [part, from, to, size] of parts) {
+        const own = motion.map(frame => frame.slice(from, to))
+        expect(largest(own, 1 + enter, 3), part).toBeGreaterThan(size)
+        expect(largest(own, 3 + ARM_TIMING.exit + 2 * BODY_TICK, 5), part).toBe(0)
+        expect(largest(own, 5 + enter, 7), part).toBeGreaterThan(size)
+      }
+    })
+
+    it('goes on through a pause in the voice while Natural says she is speaking, the same as with the voice', () => {
+      const voiced = added(armsHeld({ utterances: [utterance(1, 0.65, [])], still: true }), 7)
+      const paused = added(armsHeld({ utterances: [utterance(1, 0.65, [], { pauses: [[3, 5]] })], still: true }), 7)
+      for (const [part, from, to, size] of parts)
+        expect(largest(paused.map(frame => frame.slice(from, to)), 3, 5), part).toBeGreaterThan(size)
+      expect(paused).toEqual(voiced)
     })
   })
 

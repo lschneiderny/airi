@@ -1447,6 +1447,11 @@ together.
 equal to that file. The form of the head's and the trunk's oscillators
 (`TALK_FORM`) is not fitted, because the speakers cannot tell its values apart;
 its comment states the ranges a lab-tools test swept.
+
+Both play only while Natural's body intent says she speaks (`voice.speaking`)
+and she can perform: not while she listens, is sleepy, rests or sleeps. A pause
+in the voice inside an utterance does not stop them, and the voice's level does
+not start them. Silent, they add nothing, and the oscillators do not advance.
 While a layer drives an arm channel, that channel keeps its own idle noise (a
 moving hold) and its passive drag yields to the activation, as the plumb line
 and pendulum already do; the drag returns as the activation falls.
