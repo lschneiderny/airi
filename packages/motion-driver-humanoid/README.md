@@ -352,16 +352,21 @@ start or a stop with its own dynamics. `chestCounterYaw` keeps its old meaning f
 `frame.armSwing` swings the arms as pendulums the trunk drives (Pontzer et al. 2009, J Exp Biol 212:523; Meyns, Bruijn
 & Duysens 2013, Gait Posture 38:555), not as copies of the leg phase: the drive is the shoulder girdle's counter-rotation
 (the upper torso's twist link over the full pelvis twist, times the step rate over the reference rate, so its size is
-`speed / v_ref` at a steady walk). The clavicle takes it at once and protracts with the forward swing (`clavProt`);
-each upper arm takes it 25.9 ms later, the reference walks' median shoulder-to-upper-arm lag (bands-v5 walk
+`speed / v_ref` at a steady walk). The clavicle takes it at once and protracts with the forward swing (`clavProt`),
+and in the ordinary walk rises with it (`clavElev`); each upper arm takes it 25.9 ms later, the reference walks' median shoulder-to-upper-arm lag (bands-v5 walk
 `chain.shoulder-upperArm.lagMs` p50); the elbow bends after its upper arm, and the performer passes that swing to the
 elbow's follower without its cascade link or drag (architecture 5.3 as the drive's target). In the ordinary walk the
-sizes and the elbow's lag are `WALK_ARM_FIT`, fitted to the 14 everyday walks of 100STYLE and held equal to
-`packages/lab-tools/fixtures/motion3d/walk-arms-v1.json` by a lab-tools test: as the mean of the two arms at a full
+sizes, the lags and the form are `WALK_ARM_FIT`, fitted to the 14 everyday walks of 100STYLE and held equal to
+`packages/lab-tools/fixtures/motion3d/walk-arms-v2.json` by a lab-tools test: as the mean of the two arms at a full
 stride, the upper arm swings 11.413 degrees from back to front about its 2 degrees of flexion, as far forward as back;
-the elbow bends 13.062 degrees more at the front of its swing than at the back, 0.035 of a stride after its upper arm;
-and the clavicle turns 1.824 degrees. Before the fit these were 35, 34 and 6 degrees, set from other clips and by eye,
-and the elbow trailed by 40 ms. A sidestep keeps its own sizes: flexion `2 deg + (16 deg forward - 12 deg back)`, the
+the elbow bends 13.062 degrees more at its most bent than at its straightest, 0.035 of a stride after its upper arm;
+and the clavicle turns 1.824 degrees forward and back and rises 1.846 degrees with the forward swing. The elbow's bend
+is a sinusoid once a stride and one twice a stride: 0.245 of the first's size peaks with it and 0.072 an eighth of a
+stride before it, each the styles' median, so the
+elbow goes on straightening through the back swing and at its straightest is as it hangs. The upper arm swings forward
+against the chest by 0.835 of what the chest pitches forward with each step (`WALK_PITCH_FIT`), so it does not ride the
+chest's nod. Before the fit the sizes were 35, 34 and 6 degrees, set from other clips and by eye, the elbow trailed by
+40 ms and was held straight through the back half of the swing, the clavicle did not rise, and the arm rode the nod. A sidestep keeps its own sizes: flexion `2 deg + (16 deg forward - 12 deg back)`, the
 clavicle 3 degrees and the forward hand 3 degrees toward the midline (`abduct`). Each arm's lag drifts on its own stream, so the two arms are not
 mirror copies of one phase and they leave exact antiphase by Mirelman et al. 2015's arm phase coordination index, 1.68 %
 over a one-minute walk (PLoS One 10:e0136043, ages 30 to 40): `variability.armLag` 0.002784 strides per unit of drift,

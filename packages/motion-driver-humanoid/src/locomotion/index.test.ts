@@ -126,6 +126,8 @@ function scenario(name: ScenarioName) {
 }
 
 const allScenarios = Object.keys(scenarioDefinitions) as ScenarioName[]
+/** The upper arm's swing about its hang: its flexion without the part that takes out the chest's pitch with each step. */
+const armSwingOf = (frame: LocomotionFrame, side: 'left' | 'right') => frame.armSwing[side].flexion - frame.armSwing[side].nodCounter
 
 describe('sidestep', () => {
   it.each([-0.55, -0.3, 0.3, 0.55, -SIDESTEP_MAX_LEGS, SIDESTEP_MAX_LEGS].flatMap(legs => [0, 0.2].map(yaw => ({ legs, yaw }))))('steps $legs legs sideways at yaw $yaw without turning or moving a planted foot', ({ legs, yaw }) => {
@@ -203,8 +205,10 @@ describe('sidestep', () => {
     // Re-pinned when the pelvis came to travel forward and back with each step as fitted to capture (`WALK_TRAVEL_FIT`).
     // Re-pinned when the arms came to swing as fitted to capture (`WALK_ARM_FIT`). Re-pinned when the leg came to
     // reach as far at the strike as the rig's limit lets the fit to capture (`WALK_LEG_FIT`), and the swinging foot to
-    // turn toe-up from where the fit puts its most toe-down.
-    expect(hash.digest('hex')).toBe('68459655adfdd8eed082dcd9000e71b9afa0b0523124f7312d96b66b37af37c3')
+    // turn toe-up from where the fit puts its most toe-down. Re-pinned when the walking arm took its form from the fit
+    // to capture: the elbow's two sinusoids, the clavicle's rise (`armSwing.clavElev`) and the share of the chest's
+    // pitch with each step that the upper arm takes out (`armSwing.nodCounter`).
+    expect(hash.digest('hex')).toBe('971ac1b08d79bdd4dba7db35cb5f383d06d09998baf9780bd5e937ab8f6a4a87')
   })
 
   it('finishes a withdrawn pair and settles with both feet planted', () => {
@@ -438,9 +442,11 @@ describe('procedural gait', () => {
     // from it, the right one taken at the left's size, cancel.
     for (const name of allScenarios) {
       for (const frame of scenario(name).frames) {
-        const left = frame.armSwing.left.flexion - 2 * rad
-        const right = (frame.armSwing.right.flexion - 2 * rad) / (1 - 0.219)
+        const left = armSwingOf(frame, 'left') - 2 * rad
+        const right = (armSwingOf(frame, 'right') - 2 * rad) / (1 - 0.219)
         expect(Math.abs(left + right)).toBeLessThanOrEqual(1e-9)
+        // Both arms take the same pitch out of the chest's nod.
+        expect(frame.armSwing.left.nodCounter).toBe(frame.armSwing.right.nodCounter)
       }
     }
   })
@@ -661,40 +667,85 @@ describe('procedural gait', () => {
     }
   })
 
-  it('arm swing: the two arms\' sizes and the elbow\'s lag are the fit to capture, and the clavicle protracts', () => {
+  it('arm swing: the two arms\' sizes are the fit to capture, and the clavicle protracts and rises', () => {
     const { frames } = scenario('cruise')
     const steady = frames.filter((frame, tick) => tick * dt >= 3 && frame.mode === 'walking')
     const range = (read: (frame: LocomotionFrame) => number) => Math.max(...steady.map(read)) - Math.min(...steady.map(read))
-    const both = (read: (swing: LocomotionFrame['armSwing']['left']) => number) => (range(frame => read(frame.armSwing.left)) + range(frame => read(frame.armSwing.right))) / 2
+    const both = (read: (frame: LocomotionFrame, side: 'left' | 'right') => number) => (range(frame => read(frame, 'left')) + range(frame => read(frame, 'right'))) / 2
     // The trunk's three lag links pass the stride frequency at 0.99 of its size, and this walk is a full stride.
-    for (const [size, fitted] of [[both(swing => swing.flexion), WALK_ARM_FIT.swing], [both(swing => swing.elbowFlex), WALK_ARM_FIT.elbow], [both(swing => swing.clavProt), WALK_ARM_FIT.clavicle]] as const) {
+    for (const [size, fitted] of [
+      [both(armSwingOf), WALK_ARM_FIT.swing],
+      [both((frame, side) => frame.armSwing[side].elbowFlex), WALK_ARM_FIT.elbow],
+      [both((frame, side) => frame.armSwing[side].clavProt), WALK_ARM_FIT.clavicle],
+      [both((frame, side) => frame.armSwing[side].clavElev), WALK_ARM_FIT.clavicleRise],
+    ] as const) {
       expect(size).toBeLessThanOrEqual(fitted * rad)
       expect(size).toBeGreaterThan(0.98 * fitted * rad)
     }
-    const flexion = steady.map(frame => frame.armSwing.left.flexion)
+    const swing = steady.map(frame => armSwingOf(frame, 'left'))
     // Each arm swings as far forward of its 2 degrees as back.
-    expect(Math.max(...flexion) - 2 * rad).toBeCloseTo(2 * rad - Math.min(...flexion), 6)
-    // The elbow's forward bend peaks `elbowLag` of a stride after the shoulder's forward swing peaked, to a tick.
-    const peaks = (values: readonly number[]) => values.flatMap((value, index) => index > 0 && index < values.length - 1 && value > (values[index - 1] ?? 0) && value >= (values[index + 1] ?? 0) ? [index] : [])
-    const shoulder = peaks(flexion)
-    const elbow = peaks(steady.map(frame => frame.armSwing.left.elbowFlex))
-    expect(shoulder.length).toBeGreaterThan(4)
-    const stride = ((shoulder.at(-1) ?? 0) - (shoulder[0] ?? 0)) / (shoulder.length - 1)
-    for (const peak of shoulder) {
-      const next = elbow.find(index => index >= peak)
-      if (next !== undefined)
-        expect(Math.abs(next - peak - WALK_ARM_FIT.elbowLag * stride)).toBeLessThanOrEqual(1)
-    }
+    expect(Math.max(...swing) - 2 * rad).toBeCloseTo(2 * rad - Math.min(...swing), 6)
     for (const frame of steady) {
-      const swing = frame.armSwing.left
-      // Forward of 2 degrees the clavicle protracts; behind it, it retracts. It leads the arm by 26 ms, over which the arm
-      // moves under 1 degree, so the signs are compared beyond that. Its hang's floor runs from 12 degrees out
-      // at the back to 16 in front.
-      if (Math.abs(swing.flexion - 2 * rad) > 1 * rad)
-        expect(Math.sign(swing.clavProt)).toBe(Math.sign(swing.flexion - 2 * rad))
-      expect(swing.abduct).toBeGreaterThanOrEqual(11.5 * rad)
-      expect(swing.abduct).toBeLessThanOrEqual(16 * rad + 1e-9)
+      const arm = frame.armSwing.left
+      // Forward of 2 degrees the clavicle protracts and rises; behind it, it retracts and falls. It leads the arm by
+      // 26 ms, over which the arm moves under 1 degree, so the signs are compared beyond that.
+      if (Math.abs(armSwingOf(frame, 'left') - 2 * rad) > 1 * rad) {
+        expect(Math.sign(arm.clavProt)).toBe(Math.sign(armSwingOf(frame, 'left') - 2 * rad))
+        expect(Math.sign(arm.clavElev)).toBe(Math.sign(armSwingOf(frame, 'left') - 2 * rad))
+      }
+      // The hang's floor runs from 12 degrees out at the back to 16 in front.
+      expect(arm.abduct).toBeGreaterThanOrEqual(11.5 * rad)
+      expect(arm.abduct).toBeLessThanOrEqual(16 * rad + 1e-9)
     }
+  })
+
+  it.each([
+    { pace: 'the reference pace', urgency: WALK_URGENCY },
+    { pace: 'a stroll, whose smaller swing keeps the form', urgency: STROLL_URGENCY },
+  ])('arm swing at $pace: the elbow bends by two sinusoids at the lags fitted to capture, and the upper arm takes the fitted share out of the chest\'s nod', ({ urgency }) => {
+    const run = createRun({ x: 0, yaw: Math.PI / 2 })
+    run.advance(12, () => ({ goalX: 500, urgency, arriveFacing: Math.PI / 2 }))
+    const steady = run.frames.filter((frame, tick) => tick * dt >= 4 && frame.mode === 'walking')
+    const peaks = (values: readonly number[]) => values.flatMap((value, index) => index > 0 && index < values.length - 1 && value > (values[index - 1] ?? 0) && value >= (values[index + 1] ?? 0) ? [index] : [])
+    const shoulder = peaks(steady.map(frame => armSwingOf(frame, 'left')))
+    expect(shoulder.length).toBeGreaterThan(4)
+    const [first, last] = [shoulder[0] ?? 0, shoulder.at(-1) ?? 0]
+    const stride = (last - first) / (shoulder.length - 1)
+    // The sinusoid of `cycles` a stride in a series over whole strides, as its parts in and out of step.
+    const sinusoid = (read: (frame: LocomotionFrame) => number, cycles: number) => {
+      const values = steady.slice(first, last).map(read)
+      const turn = (index: number) => 2 * Math.PI * cycles * index / stride
+      return [values.reduce((sum, value, index) => sum + value * Math.cos(turn(index)), 0), values.reduce((sum, value, index) => sum + value * Math.sin(turn(index)), 0)] as const
+    }
+    const bend = (frame: LocomotionFrame) => frame.armSwing.left.elbowFlex
+    const [swung, once, twice] = [sinusoid(frame => armSwingOf(frame, 'left'), 1), sinusoid(bend, 1), sinusoid(bend, 2)]
+    // The elbow's sinusoid once a stride trails the upper arm's by `elbowLag` of a stride. The bend as a whole peaks a
+    // little sooner, because its second sinusoid peaks before its first.
+    const elbowLag = (Math.atan2(once[1], once[0]) - Math.atan2(swung[1], swung[0])) / (2 * Math.PI)
+    expect(elbowLag - Math.round(elbowLag)).toBeCloseTo(WALK_ARM_FIT.elbowLag, 2)
+    // The second sinusoid's two parts, with the stride's angle counted from the first's peak, over the first's size.
+    const turn = 2 * Math.atan2(once[1], once[0])
+    expect((twice[0] * Math.cos(turn) + twice[1] * Math.sin(turn)) / Math.hypot(...once)).toBeCloseTo(WALK_ARM_FIT.elbowSecondInStep, 1)
+    expect((twice[1] * Math.cos(turn) - twice[0] * Math.sin(turn)) / Math.hypot(...once)).toBeCloseTo(WALK_ARM_FIT.elbowSecondLate, 1)
+    // The elbow's straightest is the 2 degrees it hangs at, to a tenth of a degree: the form's lowest point is its floor.
+    const bends = steady.map(bend)
+    expect(Math.min(...bends)).toBeGreaterThan(1.9 * rad)
+    expect(Math.min(...bends)).toBeLessThan(2.1 * rad)
+    // It goes on straightening through the back swing: its straightest comes after the upper arm is furthest back.
+    const back = peaks(steady.map(frame => -armSwingOf(frame, 'left')))
+    const straight = peaks(bends.map(value => -value))
+    for (const index of back.slice(0, -1)) {
+      const next = straight.find(low => low >= index - 0.25 * stride)
+      expect(next, `the elbow's straightest after tick ${index}`).toBeDefined()
+      expect(((next ?? 0) - index) / stride).toBeGreaterThan(0.05)
+      expect(((next ?? 0) - index) / stride).toBeLessThan(0.25)
+    }
+    // The chest's pitch with each step is what its three links pitch about their means; the lean is steady here.
+    const chest = (frame: LocomotionFrame) => frame.body.spinePitch + frame.body.midPitch + frame.body.chestPitch
+    const mean = (read: (frame: LocomotionFrame) => number) => steady.slice(first, last).reduce((sum, frame) => sum + read(frame), 0) / (last - first)
+    const [chestMean, counterMean] = [mean(chest), mean(frame => frame.armSwing.left.nodCounter)]
+    for (const frame of steady.slice(first, last))
+      expect(frame.armSwing.left.nodCounter - counterMean).toBeCloseTo(WALK_ARM_FIT.counter * (chest(frame) - chestMean), 4)
   })
 
   it('upper body: the chest rolls against the pelvis list, and the pelvis travels and each link pitches with the step as fitted to capture', () => {
@@ -739,8 +790,8 @@ describe('procedural gait', () => {
     const { frames } = scenario('cruise')
     const steady = frames.filter((frame, tick) => tick * dt >= 3 && frame.mode === 'walking')
     const range = (side: 'left' | 'right') => {
-      const flexion = steady.map(frame => frame.armSwing[side].flexion)
-      return Math.max(...flexion) - Math.min(...flexion)
+      const swing = steady.map(frame => armSwingOf(frame, side))
+      return Math.max(...swing) - Math.min(...swing)
     }
     expect(range('right') / range('left')).toBeCloseTo(1 - 0.219, 3)
   })
@@ -758,7 +809,7 @@ describe('procedural gait', () => {
       const [a, b] = [read(previous), read(frame)]
       return a < 0 && b >= 0 ? [(tick - 1 + a / (a - b)) * dt] : []
     })
-    const arm = { left: crossings(frame => frame.armSwing.left.flexion - 2 * rad), right: crossings(frame => frame.armSwing.right.flexion - 2 * rad) }
+    const arm = { left: crossings(frame => armSwingOf(frame, 'left') - 2 * rad), right: crossings(frame => armSwingOf(frame, 'right') - 2 * rad) }
     const clavicle = crossings(frame => frame.armSwing.left.clavProt)
     const lags = arm.left.flatMap(time => clavicle.filter(clav => clav <= time).slice(-1).map(clav => time - clav))
     const mean = (values: readonly number[]) => values.reduce((sum, value) => sum + value, 0) / values.length
@@ -1363,7 +1414,7 @@ describe('walk style', () => {
     const shaped = steady(styled({ speed: 1.2, armSwing: 0.5, pelvisList: 2, pelvisTwist: 1.5 }))
     const mean = (frames: LocomotionFrame[]) => frames.reduce((sum, frame) => sum + frame.speed, 0) / frames.length
     expect(mean(shaped) / mean(neutral)).toBeCloseTo(1.2, 1)
-    const flexion = (frames: LocomotionFrame[]) => span(frames.map(frame => frame.armSwing.left.flexion))
+    const flexion = (frames: LocomotionFrame[]) => span(frames.map(frame => armSwingOf(frame, 'left')))
     expect(flexion(steady(styled({ armSwing: 0.5 }))) / flexion(neutral)).toBeCloseTo(0.5, 2)
     const roll = (frames: LocomotionFrame[]) => span(frames.map(frame => frame.body.lowerBodyRoll))
     expect(roll(shaped) / roll(neutral)).toBeGreaterThan(1.8)
@@ -1452,7 +1503,7 @@ describe('walk style', () => {
 
   it('takes a swing wider than the walk\'s from the shoulder: the forearm rises no higher in front than the neutral walk\'s', () => {
     const rise = (frames: LocomotionFrame[]) => Math.max(...frames.map(frame => frame.armSwing.left.flexion + frame.armSwing.left.elbowFlex))
-    const flexion = (frames: LocomotionFrame[]) => Math.max(...frames.map(frame => frame.armSwing.left.flexion))
+    const flexion = (frames: LocomotionFrame[]) => Math.max(...frames.map(frame => armSwingOf(frame, 'left')))
     const neutral = steady(styled({}))
     const wide = steady(styled({ armSwing: 1.8 }))
     // The shoulder still swings 1.8 times as far forward; the elbow gives back what it adds.

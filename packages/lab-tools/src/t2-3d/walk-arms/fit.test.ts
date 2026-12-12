@@ -25,7 +25,17 @@ const DEG = 180 / Math.PI
 describe('the gait\'s arm swing', () => {
   it('holds the values of the committed fit', () => {
     const { fit } = readWalkArmsFit()
-    expect(WALK_ARM_FIT).toEqual({ swing: fit.swing.value, elbow: fit.elbow.value, clavicle: fit.clavicle.value, elbowLag: fit.elbowLag.value })
+    expect(WALK_ARM_FIT).toEqual({
+      swing: fit.swing.value,
+      elbow: fit.elbow.value,
+      clavicle: fit.clavicle.value,
+      elbowLag: fit.elbowLag.value,
+      elbowSecondInStep: fit.elbowSecondInStep.value,
+      elbowSecondLate: fit.elbowSecondLate.value,
+      clavicleRise: fit.clavicleRise.value,
+      clavicleRiseLag: fit.clavicleRiseLag.value,
+      counter: fit.counter.value,
+    })
   })
 })
 
