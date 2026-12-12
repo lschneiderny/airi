@@ -38,13 +38,22 @@ export interface LinkTable {
   compliance: Float64Array
 }
 
-/** A collision sphere on the line between two particles, at `t` from `a` to `b`. */
+/**
+ * A collision sphere on the line between two particles, at `t` from `a` to `b`, or one a segment carries rigidly off its
+ * line. A push on either moves `a` and `b` by their share at `t`.
+ */
 export interface SampleTable {
   count: number
   a: Int32Array
   b: Int32Array
   t: Float64Array
   radius: Float64Array
+  /**
+   * Per sample, the segment that carries it rigidly, or -1. A carried sample sits where the solver's `sampleBase` puts
+   * it on the current skeleton, turned about the segment's head from where the skeleton points the segment to where it
+   * points now; `a` and `b` are that segment's head and end. It meets colliders only, never other samples.
+   */
+  carrier: Int32Array
   /** The colliders this sample may touch are `candidates[candidateStart[s] .. candidateStart[s] + candidateCount[s])`. */
   candidateStart: Int32Array
   candidateCount: Int32Array

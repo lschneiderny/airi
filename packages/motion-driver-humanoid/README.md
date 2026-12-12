@@ -1628,8 +1628,9 @@ The secondary solver moves hair, cloth and ornaments. A reader in the renderer p
 into a `SecondaryRig` once at load: particles with an inverse mass (0 for one the skeleton places) and the author's
 linear damping, one segment per simulated bone, links for sideways joints and quad diagonals, collision samples
 on the line between two particles with their joint group and collision groups and mask, and spheres, capsules and
-boxes to collide with. Each frame the reader writes the
-frame inputs: every particle's position at rest on the current skeleton (`basePosition`) and every collider's pose.
+boxes to collide with. A sample may instead be carried rigidly by a segment off its line (`samples.carrier`); it
+meets colliders only. Each frame the reader writes the frame inputs: every particle's position at rest on the
+current skeleton (`basePosition`), every carried sample's (`sampleBase`), and every collider's pose.
 The outputs are the particle positions and, per segment, the swing that turns the bone from its rest direction on the
 current skeleton to its simulated one. The solver adds no twist and moves no bone head.
 
@@ -1648,6 +1649,9 @@ current skeleton to its simulated one. The solver adds no twist and moves no bon
 - Long range attachments hold each moving particle within its shortest path through bones and links from the nearest
   particle the skeleton places. They are derived from the tables when the solver is built.
 - Collision candidates are found once per update, within 2 units of the path each collider's centre travels in it.
+  A sample may rest inside a collider by as much as it does in the rest pose (`samples.allowance`). A carried sample
+  turns about the segment's head from where the skeleton points the segment to where it points now, and its push moves the head and the end by their share at
+  its place along the bone.
 - Contact keeps two samples of different joint groups apart when their collision groups and masks let them touch:
   at least the smaller of their distance in the rest pose and the sum of their radii, shared by inverse mass, with no
   friction. Contact pairs are found once per update on a hashed grid of the samples, within 0.25 units of reach.

@@ -27,13 +27,15 @@ const LENGTH_VELOCITY_CORRECTION = 0.9
  * The secondary solver: hair, cloth and ornaments as particles on the author's physics rig, stepped at a fixed rate.
  * It is a pure function of its tables, its frame inputs and the seconds it is given.
  *
- * Each update the caller writes the frame inputs (`basePosition` and the collider poses) for the skeleton of this
+ * Each update the caller writes the frame inputs (`basePosition`, `sampleBase` and the collider poses) for the skeleton of this
  * frame, then calls `step`. The outputs are `position` and `swing`.
  */
 export class SecondarySolver {
   // Frame inputs.
   /** Per particle, where it would be with hair and cloth at rest on the current skeleton. The skeleton places a particle of inverse mass 0 there. */
   readonly basePosition: Float64Array
+  /** Per sample, where it would be with hair and cloth at rest on the current skeleton; read for carried samples only. */
+  readonly sampleBase: Float64Array
   /** Sphere and box centre, or a capsule's first end. */
   readonly colliderA: Float64Array
   /** A capsule's second end. */
@@ -51,6 +53,7 @@ export class SecondarySolver {
   private readonly dampingFactor: Float64Array
   /** The frame inputs of the last update, from which this update's inputs are interpolated by time. */
   private readonly lastBase: Float64Array
+  private readonly lastSampleBase: Float64Array
   private readonly lastColliderA: Float64Array
   private readonly lastColliderB: Float64Array
   private readonly lastColliderQuaternion: Float64Array
@@ -88,6 +91,12 @@ export class SecondarySolver {
   /** Simulated time owed to substeps, seconds; always under one substep between updates. */
   private carry = 0
   private started = false
+  /** Where the current substep falls between the last update's inputs (0) and this update's (1). */
+  private at = 0
+  /** Per sample, how far a carried sample may turn from where the last update left it, added to its candidate reach; set by `reset`. */
+  private readonly carriedReach: Float64Array
+  /** A carried sample's place, from `placeCarried`. */
+  private readonly carried = new Float64Array(3)
 
   constructor(readonly rig: SecondaryRig, options: SecondarySolverOptions = {}) {
     const n = rig.particleCount
@@ -98,6 +107,8 @@ export class SecondarySolver {
     this.previous = new Float64Array(n * 3)
     this.velocity = new Float64Array(n * 3)
     this.lastBase = new Float64Array(n * 3)
+    this.sampleBase = new Float64Array(rig.samples.count * 3)
+    this.lastSampleBase = new Float64Array(rig.samples.count * 3)
     this.base = new Float64Array(n * 3)
     this.lengthCorrection = new Float64Array(n * 3)
     this.dampingFactor = new Float64Array(n)
@@ -119,6 +130,7 @@ export class SecondarySolver {
       this.lastColliderQuaternion[k * 4 + 3] = 1
     }
     this.activeStart = new Int32Array(rig.samples.count)
+    this.carriedReach = new Float64Array(rig.samples.count)
     this.activeCount = new Int32Array(rig.samples.count)
     this.active = new Int32Array(rig.samples.candidates.length)
     const tethers = longRangeAttachments(rig)
@@ -150,6 +162,16 @@ export class SecondarySolver {
    * last frame inputs. Write the frame inputs first. The first `step` resets by itself.
    */
   reset(): void {
+    // A carried sample may turn about its segment's head by up to twice its offset from it within an update.
+    const { samples, segments } = this.rig
+    for (let k = 0; k < samples.count; k++) {
+      const segment = samples.carrier[k]
+      const h = segment < 0 ? 0 : segments.from[segment] * 3
+      const k3 = k * 3
+      const b = this.basePosition
+      const sb = this.sampleBase
+      this.carriedReach[k] = segment < 0 ? 0 : 2 * Math.hypot(sb[k3] - b[h], sb[k3 + 1] - b[h + 1], sb[k3 + 2] - b[h + 2])
+    }
     this.position.set(this.basePosition)
     this.previous.set(this.basePosition)
     this.velocity.fill(0)
@@ -214,6 +236,7 @@ export class SecondarySolver {
 
   private rememberInputs(): void {
     this.lastBase.set(this.basePosition)
+    this.lastSampleBase.set(this.sampleBase)
     this.lastColliderA.set(this.colliderA)
     this.lastColliderB.set(this.colliderB)
     this.lastColliderQuaternion.set(this.colliderQuaternion)
@@ -231,9 +254,16 @@ export class SecondarySolver {
       const a = samples.a[s] * 3
       const b = samples.b[s] * 3
       const t = samples.t[s]
-      const x = p[a] + (p[b] - p[a]) * t
-      const y = p[a + 1] + (p[b + 1] - p[a + 1]) * t
-      const z = p[a + 2] + (p[b + 2] - p[a + 2]) * t
+      let x = p[a] + (p[b] - p[a]) * t
+      let y = p[a + 1] + (p[b + 1] - p[a + 1]) * t
+      let z = p[a + 2] + (p[b + 2] - p[a + 2]) * t
+      if (samples.carrier[s] >= 0) {
+        // Where the last update left it: its bone as the particles stand, on the last update's skeleton (`at` 0).
+        this.placeCarried(s, 0)
+        x = this.carried[0]
+        y = this.carried[1]
+        z = this.carried[2]
+      }
       this.activeStart[s] = cursor
       const end = samples.candidateStart[s] + samples.candidateCount[s]
       for (let k = samples.candidateStart[s]; k < end; k++) {
@@ -246,7 +276,7 @@ export class SecondarySolver {
         const toX = this.colliderA[c3] + (this.colliderB[c3] - this.colliderA[c3]) * half
         const toY = this.colliderA[c3 + 1] + (this.colliderB[c3 + 1] - this.colliderA[c3 + 1]) * half
         const toZ = this.colliderA[c3 + 2] + (this.colliderB[c3 + 2] - this.colliderA[c3 + 2]) * half
-        const reach = colliders.boundRadius[c] + samples.radius[s] + CANDIDATE_MARGIN
+        const reach = colliders.boundRadius[c] + samples.radius[s] + CANDIDATE_MARGIN + this.carriedReach[s]
         if (pointSegmentDistanceSquared(x, y, z, fromX, fromY, fromZ, toX, toY, toZ) < reach * reach)
           this.active[cursor++] = k
       }
@@ -368,7 +398,7 @@ export class SecondarySolver {
     const { radius, group, collisionGroups, collisionMask, rest } = this.rig.samples
     const ri = radius[i]
     const rj = radius[j]
-    if (rj > ri || (rj === ri && j <= i) || group[j] === group[i])
+    if (rj > ri || (rj === ri && j <= i) || group[j] === group[i] || this.rig.samples.carrier[i] >= 0 || this.rig.samples.carrier[j] >= 0)
       return
     const bitsI = collisionGroups[i]
     const bitsJ = collisionGroups[j]
@@ -463,6 +493,7 @@ export class SecondarySolver {
 
   /** One substep at `at` of the way from the last update's inputs to this update's. */
   private substep(at: number): void {
+    this.at = at
     const { rig } = this
     const h = SECONDARY_SUBSTEP
     const p = this.position
@@ -972,6 +1003,81 @@ export class SecondarySolver {
     }
   }
 
+  /**
+   * A carried sample's place at `at` of the way through this update, into `carried`: its offset from its segment's head
+   * on the skeleton, turned by the shortest turn from where the skeleton points the bone to where the bone points now,
+   * from where the head is. Both directions are read as they stand, so links, tethers and earlier pushes in this
+   * substep carry the sample with them, and the skeleton supplies the twist about the bone.
+   */
+  private placeCarried(s: number, at: number): void {
+    const segment = this.rig.samples.carrier[s]
+    const head = this.rig.segments.from[segment] * 3
+    const end = this.rig.segments.to[segment] * 3
+    const s3 = s * 3
+    const p = this.position
+    const lastSample = this.lastSampleBase
+    const nowSample = this.sampleBase
+    const lastBase = this.lastBase
+    const nowBase = this.basePosition
+    const hx = lastBase[head] + (nowBase[head] - lastBase[head]) * at
+    const hy = lastBase[head + 1] + (nowBase[head + 1] - lastBase[head + 1]) * at
+    const hz = lastBase[head + 2] + (nowBase[head + 2] - lastBase[head + 2]) * at
+    let ox = lastSample[s3] + (nowSample[s3] - lastSample[s3]) * at - hx
+    let oy = lastSample[s3 + 1] + (nowSample[s3 + 1] - lastSample[s3 + 1]) * at - hy
+    let oz = lastSample[s3 + 2] + (nowSample[s3 + 2] - lastSample[s3 + 2]) * at - hz
+    let ex = lastBase[end] + (nowBase[end] - lastBase[end]) * at - hx
+    let ey = lastBase[end + 1] + (nowBase[end + 1] - lastBase[end + 1]) * at - hy
+    let ez = lastBase[end + 2] + (nowBase[end + 2] - lastBase[end + 2]) * at - hz
+    let dx = p[end] - p[head]
+    let dy = p[end + 1] - p[head + 1]
+    let dz = p[end + 2] - p[head + 2]
+    const e = Math.hypot(ex, ey, ez)
+    const d = Math.hypot(dx, dy, dz)
+    if (e > EPSILON && d > EPSILON) {
+      ex /= e
+      ey /= e
+      ez /= e
+      dx /= d
+      dy /= d
+      dz /= d
+      // The shortest turn taking e onto d, as in `solveSegments`, with the same axis across a reversed bone.
+      let qx = ey * dz - ez * dy
+      let qy = ez * dx - ex * dz
+      let qz = ex * dy - ey * dx
+      let qw = 1 + ex * dx + ey * dy + ez * dz
+      if (qw < 1e-8) {
+        qw = 0
+        if (Math.abs(ex) > Math.abs(ez)) {
+          qx = -ey
+          qy = ex
+          qz = 0
+        }
+        else {
+          qx = 0
+          qy = -ez
+          qz = ey
+        }
+      }
+      const n = 1 / Math.hypot(qx, qy, qz, qw)
+      qx *= n
+      qy *= n
+      qz *= n
+      qw *= n
+      const tx = 2 * (qy * oz - qz * oy)
+      const ty = 2 * (qz * ox - qx * oz)
+      const tz = 2 * (qx * oy - qy * ox)
+      const rx = ox + qw * tx + (qy * tz - qz * ty)
+      const ry = oy + qw * ty + (qz * tx - qx * tz)
+      const rz = oz + qw * tz + (qx * ty - qy * tx)
+      ox = rx
+      oy = ry
+      oz = rz
+    }
+    this.carried[0] = p[head] + ox
+    this.carried[1] = p[head + 1] + oy
+    this.carried[2] = p[head + 2] + oz
+  }
+
   private solveCollisions(): void {
     const { samples, colliders, inverseMass } = this.rig
     const p = this.position
@@ -1000,9 +1106,15 @@ export class SecondarySolver {
         const c = samples.candidates[entry]
         const allowance = samples.allowance[entry]
         const c3 = c * 3
-        const x = p[a] + (p[b] - p[a]) * t
-        const y = p[a + 1] + (p[b + 1] - p[a + 1]) * t
-        const z = p[a + 2] + (p[b + 2] - p[a + 2]) * t
+        let x = p[a] + (p[b] - p[a]) * t
+        let y = p[a + 1] + (p[b + 1] - p[a + 1]) * t
+        let z = p[a + 2] + (p[b + 2] - p[a + 2]) * t
+        if (samples.carrier[s] >= 0) {
+          this.placeCarried(s, this.at)
+          x = this.carried[0]
+          y = this.carried[1]
+          z = this.carried[2]
+        }
         let nx: number
         let ny: number
         let nz: number

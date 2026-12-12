@@ -51,6 +51,10 @@ class SecondaryPhysicsService implements MMDSecondaryPhysics {
   /** Per particle, its slot in `anchors`, and where it rests seen from that anchor. */
   private readonly particleSlot: Int32Array
   private readonly restInAnchor: Float64Array
+  /** The samples a segment carries, and for each its anchor's slot and where it rests seen from that anchor. */
+  private readonly carried: Int32Array
+  private readonly carriedSlot: Int32Array
+  private readonly carriedInAnchor: Float64Array
   /** Per segment, its anchor's slot and its rest rotation seen from that anchor. */
   private readonly segmentSlot: Int32Array
   private readonly restFromAnchor: Quaternion[]
@@ -100,6 +104,13 @@ class SecondaryPhysicsService implements MMDSecondaryPhysics {
       this.point.fromArray(tables.restPosition, i * 3).applyMatrix4(anchorInverse[this.particleSlot[i]])
       this.point.toArray(this.restInAnchor, i * 3)
     }
+    const { samples } = rig
+    this.carried = Int32Array.from(samples.carrier.keys()).filter(s => samples.carrier[s] >= 0)
+    this.carriedSlot = Int32Array.from(this.carried, s => this.particleSlot[rig.segments.from[samples.carrier[s]]])
+    this.carriedInAnchor = new Float64Array(this.carried.length * 3)
+    this.carried.forEach((s, k) => {
+      this.point.fromArray(samples.rest, s * 3).applyMatrix4(anchorInverse[this.carriedSlot[k]]).toArray(this.carriedInAnchor, k * 3)
+    })
     this.segmentSlot = Int32Array.from(segmentAnchor, bone => slotOf.get(bone)!)
     this.restFromAnchor = Array.from(tables.segmentBone, (bone, segment) => restRotation(segmentAnchor[segment]).invert().multiply(restRotation(bone)))
     this.world = Array.from(tables.segmentBone, () => new Quaternion())
@@ -151,6 +162,8 @@ class SecondaryPhysicsService implements MMDSecondaryPhysics {
     })
     for (let i = 0; i < this.particleSlot.length; i++)
       point.fromArray(this.restInAnchor, i * 3).applyMatrix4(this.anchorMatrices[this.particleSlot[i]]).toArray(solver.basePosition, i * 3)
+    for (let k = 0; k < this.carried.length; k++)
+      point.fromArray(this.carriedInAnchor, k * 3).applyMatrix4(this.anchorMatrices[this.carriedSlot[k]]).toArray(solver.sampleBase, this.carried[k] * 3)
     for (let c = 0; c < this.colliderBone.length; c++) {
       const matrix = this.matrix.copy(this.toSimulation).multiply(bones[this.colliderBone[c]].matrixWorld).multiply(this.colliderOffset[c])
       const half = this.colliderHalf[c]
