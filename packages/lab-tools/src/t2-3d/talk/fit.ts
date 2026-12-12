@@ -1,4 +1,4 @@
-import type { TalkTrunkFit } from '@proj-airi/motion-driver-humanoid/performance'
+import type { TalkForm, TalkTrunkFit } from '@proj-airi/motion-driver-humanoid/performance'
 
 import type { ReferenceClip, ReferenceManifest } from '../reference/manifest'
 import type { SpeakerTake } from './capture'
@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { BODY_TICK, TALK_HEAD_AXES, TALK_TRUNK_AXIS_BANDS, TalkHead, TalkTrunk } from '@proj-airi/motion-driver-humanoid/performance'
+import { BODY_TICK, TALK_FORM, TALK_HEAD_AXES, TALK_TRUNK_AXIS_BANDS, TalkHead, TalkTrunk } from '@proj-airi/motion-driver-humanoid/performance'
 import { HZ } from '@proj-airi/qa-tools/t2-3d/metrics/math'
 import { parseTrace } from '@proj-airi/qa-tools/t2-3d/read-trace'
 
@@ -208,29 +208,29 @@ export function readTalkTrunk(head: TalkHead, trunk: TalkTrunk, seconds: number)
 }
 
 const meanOf = (values: readonly number[]) => values.reduce((sum, value) => sum + value, 0) / values.length
-const headReadings = (gains: Gains<'mid' | 'fast'>, vigour: HeadVigour) => UNIT.seeds.map(seed => readTalkHead(new TalkHead(seed, gains, vigour), UNIT.seconds))
+const headReadings = (gains: Gains<'mid' | 'fast'>, vigour: HeadVigour, form: TalkForm) => UNIT.seeds.map(seed => readTalkHead(new TalkHead(seed, gains, vigour, form), UNIT.seconds))
 const QUIET_HEAD = { turn: { mid: 0, fast: 0 }, nod: { mid: 0, fast: 0 }, tilt: { mid: 0, fast: 0 } } as const
 
 /**
  * What the talking head's motion reads at a gain of one degree in one band alone, with the given vigour: the mean
  * over the three axes of `UNIT.seeds`, each axis a draw of its own of the same form.
  */
-export function headUnitReading(vigour: HeadVigour): TalkFit['headUnit'] {
+export function headUnitReading(vigour: HeadVigour, form: TalkForm = TALK_FORM): TalkFit['headUnit'] {
   const alone = (band: 'mid' | 'fast') => {
     const gains = { mid: band === 'mid' ? 1 : 0, fast: band === 'fast' ? 1 : 0 }
-    const axes = headReadings({ turn: gains, nod: gains, tilt: gains }, vigour).flatMap(reading => Object.values(reading.bands))
+    const axes = headReadings({ turn: gains, nod: gains, tilt: gains }, vigour, form).flatMap(reading => Object.values(reading.bands))
     return { mid: meanOf(axes.map(axis => axis.mid)), fast: meanOf(axes.map(axis => axis.fast)) }
   }
   return { mid: alone('mid'), fast: alone('fast') }
 }
 
 /** The same for the talking trunk: the hips' three axes with a gain of one degree in one band alone, at the head's vigour. */
-export function trunkUnitReading(vigour: HeadVigour): TalkFit['trunkUnit'] {
+export function trunkUnitReading(vigour: HeadVigour, form: TalkForm = TALK_FORM): TalkFit['trunkUnit'] {
   const alone = (band: Band) => {
     const gains = Object.fromEntries(TRUNK_BANDS.map(own => [own, own === band ? 1 : 0]))
     const axes = UNIT.seeds.flatMap((seed) => {
-      const trunk = new TalkTrunk(seed, { chest: QUIET_HEAD, hips: { turn: gains, nod: gains, tilt: gains }, link: { turn: 0, nod: 0, tilt: 0 } })
-      return Object.values(readTalkTrunk(new TalkHead(seed, QUIET_HEAD, vigour), trunk, UNIT.seconds).hips.bands)
+      const trunk = new TalkTrunk(seed, { chest: QUIET_HEAD, hips: { turn: gains, nod: gains, tilt: gains }, link: { turn: 0, nod: 0, tilt: 0 } }, form)
+      return Object.values(readTalkTrunk(new TalkHead(seed, QUIET_HEAD, vigour, form), trunk, UNIT.seconds).hips.bands)
     })
     return Object.fromEntries(TRUNK_BANDS.map(read => [read, meanOf(axes.map(axis => axis[read]))])) as Record<Band, number>
   }
@@ -253,11 +253,11 @@ function solve(read: (value: number) => number, target: number, [low, high]: rea
  * The vigour with which the head's motion at `gains` reads `variety` and `carry`. The spread raises the variety and
  * the seconds raise the carry, so each is solved in turn with the other held, `VIGOUR_FIT.rounds` times.
  */
-function headVigour(gains: Gains<'mid' | 'fast'>, variety: number, carry: number): HeadVigour {
+function headVigour(gains: Gains<'mid' | 'fast'>, variety: number, carry: number, form: TalkForm): HeadVigour {
   const fitted: HeadVigour = { spread: 0, seconds: VIGOUR_FIT.seconds[0] }
   for (let round = 0; round < VIGOUR_FIT.rounds; round++) {
-    fitted.spread = solve(spread => meanOf(headReadings(gains, { ...fitted, spread }).map(reading => reading.variety)), variety, VIGOUR_FIT.spread)
-    fitted.seconds = solve(seconds => meanOf(headReadings(gains, { ...fitted, seconds }).map(reading => reading.carry)), carry, VIGOUR_FIT.seconds)
+    fitted.spread = solve(spread => meanOf(headReadings(gains, { ...fitted, spread }, form).map(reading => reading.variety)), variety, VIGOUR_FIT.spread)
+    fitted.seconds = solve(seconds => meanOf(headReadings(gains, { ...fitted, seconds }, form).map(reading => reading.carry)), carry, VIGOUR_FIT.seconds)
   }
   return fitted
 }
@@ -290,7 +290,7 @@ function bandGains<B extends string>(bands: readonly B[], targets: Record<B, num
  * at that vigour, because a head whose vigour rises and falls reads less in a window's median than a steady one. The
  * trunk's gains are fitted at the head's vigour, which it moves by.
  */
-export function fitTalk(takes: TalkFit['takes']): Pick<TalkFit, 'bands' | 'fit' | 'headUnit' | 'trunkUnit'> {
+export function fitTalk(takes: TalkFit['takes'], form: TalkForm = TALK_FORM): Pick<TalkFit, 'bands' | 'fit' | 'headUnit' | 'trunkUnit'> {
   if (!takes.speakers.length || !takes.performer.length)
     throw new Error('the fit needs takes of the speakers and of the one performer')
   const column = (rows: readonly TalkTake[], quantity: TalkQuantity) => rows.flatMap(row => row.values[TALK_QUANTITIES.indexOf(quantity)] ?? [])
@@ -316,15 +316,15 @@ export function fitTalk(takes: TalkFit['takes']): Pick<TalkFit, 'bands' | 'fit' 
   const beside = (gain: number, quantity: TalkQuantity) => ({ value: stored(gain), p5: stored(gain * at(quantity, 0.05) / at(quantity, 0.5)), p95: stored(gain * at(quantity, 0.95) / at(quantity, 0.5)) })
 
   const headGainsAt = (unit: TalkFit['headUnit']) => Object.fromEntries(TALK_HEAD_AXES.map(axis => [axis, bandGains(HEAD_BANDS, { mid: at(HEAD_QUANTITY[axis].mid, 0.5), fast: at(HEAD_QUANTITY[axis].fast, 0.5) }, unit)])) as Gains<'mid' | 'fast'>
-  const steady = headGainsAt(headUnitReading({ spread: 0, seconds: 1 }))
-  const fitted = headVigour(steady, at('headVigourVariety', 0.5), at('headVigourCarry', 0.5))
+  const steady = headGainsAt(headUnitReading({ spread: 0, seconds: 1 }, form))
+  const fitted = headVigour(steady, at('headVigourVariety', 0.5), at('headVigourCarry', 0.5), form)
   const vigour = { spread: stored(fitted.spread), seconds: stored(fitted.seconds) }
-  const headUnit = headUnitReading(vigour)
+  const headUnit = headUnitReading(vigour, form)
   const headGains = headGainsAt(headUnit)
-  const varietyAt = (spread: number) => meanOf(headReadings(steady, { ...vigour, spread }).map(reading => reading.variety))
-  const carryAt = (seconds: number) => meanOf(headReadings(steady, { ...vigour, seconds }).map(reading => reading.carry))
+  const varietyAt = (spread: number) => meanOf(headReadings(steady, { ...vigour, spread }, form).map(reading => reading.variety))
+  const carryAt = (seconds: number) => meanOf(headReadings(steady, { ...vigour, seconds }, form).map(reading => reading.carry))
 
-  const trunkUnit = trunkUnitReading(vigour)
+  const trunkUnit = trunkUnitReading(vigour, form)
   const trunkGains = (part: 'trunk' | 'hips') => Object.fromEntries(TALK_HEAD_AXES.map((axis) => {
     const quantities: Partial<Record<Band, TalkQuantity>> = TRUNK_QUANTITY[part][axis]
     const axisBands: readonly Band[] = TALK_TRUNK_AXIS_BANDS[axis]

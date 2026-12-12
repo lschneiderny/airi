@@ -1,7 +1,9 @@
+import type { TalkForm } from './talk-head'
+
 import { deriveSeed } from '../noise'
 import { createRandomStream } from '../random'
 import { DEG } from './channels'
-import { TALK_HEAD_AXES, TALK_HEAD_BANDS, TALK_OSCILLATORS, TalkOscillators } from './talk-head'
+import { TALK_FORM, TALK_HEAD_AXES, TALK_HEAD_BANDS, TalkOscillators } from './talk-head'
 
 /** The rates of the talking trunk's motion, hertz: the head's two bands and, under them, a slow one that a nod or a lean of about a second and longer falls in. */
 export const TALK_TRUNK_BANDS = { slow: [0.1, 0.5], ...TALK_HEAD_BANDS } as const
@@ -70,10 +72,11 @@ export class TalkTrunk {
   /** The hips' largest size at that level, radians, for a rig whose spine, and so whose head, hangs from the hips. */
   readonly hipsReach = new Float64Array(TALK_HEAD_AXES.length)
   /** The hips' axes, then the axes of the chest's own part. */
-  private readonly oscillators = new TalkOscillators(2 * TALK_HEAD_AXES.length, Object.values(TALK_TRUNK_BANDS))
+  private readonly oscillators: TalkOscillators
 
-  /** The lab's fit passes its own gains to read the form. */
-  constructor(private readonly seed: number, private readonly fit: TalkTrunkFit = TALK_TRUNK_FIT) {
+  /** The lab's fit passes its own gains and form to read them. */
+  constructor(private readonly seed: number, private readonly fit: TalkTrunkFit = TALK_TRUNK_FIT, form: TalkForm = TALK_FORM) {
+    this.oscillators = new TalkOscillators(2 * TALK_HEAD_AXES.length, Object.values(TALK_TRUNK_BANDS), form)
     this.reset()
   }
 
@@ -95,9 +98,9 @@ export class TalkTrunk {
       let [low, high, most, lowest] = [0, 0, 0, 0]
       BANDS.forEach((band, b) => {
         low += (hips[axis][band] ?? 0) * carried[b]
-        lowest += (hips[axis][band] ?? 0) * TALK_OSCILLATORS
+        lowest += (hips[axis][band] ?? 0) * this.oscillators.form.count
         high += (chest[axis][band] ?? 0) * (link[axis] * carried[b] + apart * own[b])
-        most += (chest[axis][band] ?? 0) * TALK_OSCILLATORS * (Math.abs(link[axis]) + apart)
+        most += (chest[axis][band] ?? 0) * this.oscillators.form.count * (Math.abs(link[axis]) + apart)
       })
       this.hips[a] = level * low * DEG
       this.chest[a] = level * high * DEG
