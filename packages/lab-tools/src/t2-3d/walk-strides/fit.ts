@@ -26,18 +26,19 @@ import { pathProgress } from '../walk-travel/fit'
  * the hips' progress along the path over it, in leg lengths. Every other part swings, and a stride holds the size of
  * its swing and where in the stride the swing peaks:
  *
- * - `thigh`, `upperArm`, `elbow`, `clavicle` and `clavicleRise` swing once a stride and are read on the side of the
- *   foot whose heel strikes bound the stride: the thigh's angle from straight down along the direction of travel, and
- *   the arm as `walk-arms` reads it (`flex`, `elbow`, `clavicle`, `clavicleRise`).
+ * - `thigh`, `upperArm`, `elbow`, `clavicle`, `clavicleRise`, `armTurn` and `forearmTurn` swing once a stride and are
+ *   read on the side of the foot whose heel strikes bound the stride: the thigh's angle from straight down along the
+ *   direction of travel, the arm as `walk-arms` reads it (`flex`, `elbow`, `clavicle`, `clavicleRise`), and the upper
+ *   arm's twist and the forearm's pronation, the lab solver's `Twist` and `Pron`, which turn the palm with each stride.
  * - `chest`, `travel` and `head` swing with each step, twice a stride: the chest's pitch forward (the three trunk
  *   links of `walk-pitch` together), the travel forward and back of the joint the lowest trunk link turns about
  *   (`walk-travel`'s `trunkBase`), and the head's tilt toward the direction of travel (`walk-pitch`'s `headInWorld`).
  */
-export const WALK_STRIDE_PARTS = ['time', 'length', 'thigh', 'upperArm', 'elbow', 'clavicle', 'clavicleRise', 'chest', 'travel', 'head'] as const
+export const WALK_STRIDE_PARTS = ['time', 'length', 'thigh', 'upperArm', 'elbow', 'clavicle', 'clavicleRise', 'armTurn', 'forearmTurn', 'chest', 'travel', 'head'] as const
 export type WalkStridePart = typeof WALK_STRIDE_PARTS[number]
 
 /** How many times a stride each part swings; a part that does not swing has a size and no timing. */
-const CYCLES: Readonly<Record<WalkStridePart, 0 | 1 | 2>> = { time: 0, length: 0, thigh: 1, upperArm: 1, elbow: 1, clavicle: 1, clavicleRise: 1, chest: 2, travel: 2, head: 2 }
+const CYCLES: Readonly<Record<WalkStridePart, 0 | 1 | 2>> = { time: 0, length: 0, thigh: 1, upperArm: 1, elbow: 1, clavicle: 1, clavicleRise: 1, armTurn: 1, forearmTurn: 1, chest: 2, travel: 2, head: 2 }
 
 export type WalkStrideSwing = Exclude<WalkStridePart, 'time' | 'length'>
 export const WALK_STRIDE_SWINGS = WALK_STRIDE_PARTS.filter((part): part is WalkStrideSwing => CYCLES[part] > 0)
@@ -50,6 +51,12 @@ export const WALK_STRIDE_SWINGS = WALK_STRIDE_PARTS.filter((part): part is WalkS
  */
 export const WALK_STRIDE_VARIED = ['upperArm', 'elbow', 'clavicle', 'chest', 'travel'] as const satisfies readonly WalkStrideSwing[]
 
+/**
+ * The palm's two turns with each stride. `walk-strides` prints them beside the capture walks; `walk-form` does not
+ * judge them.
+ */
+export const WALK_STRIDE_TURNS = ['armTurn', 'forearmTurn'] as const satisfies readonly WalkStrideSwing[]
+
 export const WALK_STRIDE_LABELS: Readonly<Record<WalkStridePart, string>> = {
   time: 'stride time',
   length: 'stride length',
@@ -58,6 +65,8 @@ export const WALK_STRIDE_LABELS: Readonly<Record<WalkStridePart, string>> = {
   elbow: 'elbow',
   clavicle: 'clavicle forward',
   clavicleRise: 'clavicle up',
+  armTurn: 'upper arm turn',
+  forearmTurn: 'forearm turn',
   chest: 'chest pitch',
   travel: 'pelvis travel',
   head: 'head tilt',
@@ -74,6 +83,9 @@ export const WALK_STRIDE_TOGETHER = {
   armClavicle: ['upperArm', 'clavicle'],
   armLeg: ['upperArm', 'thigh'],
   armChest: ['upperArm', 'chest'],
+  armTurn: ['upperArm', 'armTurn'],
+  forearmTurn: ['upperArm', 'forearmTurn'],
+  turns: ['armTurn', 'forearmTurn'],
   chestTravel: ['chest', 'travel'],
 } as const satisfies Readonly<Record<string, readonly [WalkStrideSwing, WalkStrideSwing | 'otherUpperArm']>>
 export type WalkStrideTogether = keyof typeof WALK_STRIDE_TOGETHER
@@ -85,6 +97,9 @@ export const WALK_STRIDE_TOGETHER_LABELS: Readonly<Record<WalkStrideTogether, st
   armClavicle: 'upper arm and clavicle',
   armLeg: 'upper arm and thigh',
   armChest: 'upper arm and chest',
+  armTurn: 'upper arm and its turn',
+  forearmTurn: 'upper arm and the forearm\'s turn',
+  turns: 'the upper arm\'s turn and the forearm\'s',
   chestTravel: 'chest and pelvis travel',
 }
 
@@ -114,6 +129,11 @@ export interface WalkStride {
   readonly size: Readonly<Record<StrideSeries, number>>
   /** Where in the stride each swing peaks, strides from the stride's first heel strike; 0 for a part that does not swing. */
   readonly at: Readonly<Record<StrideSeries, number>>
+  /**
+   * How the stride's two steps differ: the first step's time and length less the second's, each a share of the
+   * stride's. Null when the other foot strikes no heel between the stride's two.
+   */
+  readonly steps: { readonly time: number, readonly length: number } | null
 }
 
 /**
@@ -167,7 +187,7 @@ export function walkStrides(input: DecodedMotionTrace): WalkStride[] | null {
   const frames = p.times.length
   const blank = () => Array.from<number>({ length: frames }).fill(0)
   const sided = () => ({ left: blank(), right: blank() })
-  const series = { thigh: sided(), upperArm: sided(), elbow: sided(), clavicle: sided(), clavicleRise: sided(), chest: blank(), travel: blank(), head: blank() }
+  const series = { thigh: sided(), upperArm: sided(), elbow: sided(), clavicle: sided(), clavicleRise: sided(), armTurn: sided(), forearmTurn: sided(), chest: blank(), travel: blank(), head: blank() }
   // The path's direction without its wrap at half a turn, so a stride's turn is a difference.
   const path = [gait.path[0]]
   for (let i = 1; i < frames; i++)
@@ -194,6 +214,8 @@ export function walkStrides(input: DecodedMotionTrace): WalkStride[] | null {
         series.thigh[side][frame] = Math.atan2(along(thigh), -thigh[1]) * DEG
         series.upperArm[side][frame] = channel(`${side}Flex`)
         series.elbow[side][frame] = channel(`${side}Elbow`)
+        series.armTurn[side][frame] = channel(`${side}Twist`)
+        series.forearmTurn[side][frame] = channel(`${side}Pron`)
         const clavicle = pose.positions[bone(`${side}UpperArm`)].clone().sub(pose.positions[bone(`${side}Shoulder`)]).applyQuaternion(toChest)
         series.clavicle[side][frame] = Math.atan2(clavicle.z, outward * clavicle.x) * DEG
         series.clavicleRise[side][frame] = Math.atan2(clavicle.y, outward * clavicle.x) * DEG
@@ -217,12 +239,16 @@ export function walkStrides(input: DecodedMotionTrace): WalkStride[] | null {
           size[name] = Math.hypot(cos, sin)
           at[name] = Math.atan2(sin, cos) / (2 * Math.PI * cycles)
         }
-        for (const part of ['thigh', 'upperArm', 'elbow', 'clavicle', 'clavicleRise'] as const)
+        for (const part of ['thigh', 'upperArm', 'elbow', 'clavicle', 'clavicleRise', 'armTurn', 'forearmTurn'] as const)
           swing(part, series[part][side], 1)
         swing('otherUpperArm', series.upperArm[other], 1)
         for (const part of ['chest', 'travel', 'head'] as const)
           swing(part, series[part], 2)
-        strides.push({ span: spanIndex, side, index, speed: size.length / size.time, turn: (path[end] - path[start]) * DEG, size, at })
+        const middle = marks[1 - s].find(i => i > start && i < end)
+        const steps = middle === undefined
+          ? null
+          : { time: ((middle - start) - (end - middle)) / (end - start), length: ((progress[middle] - progress[start]) - (progress[end] - progress[middle])) / size.length }
+        strides.push({ span: spanIndex, side, index, speed: size.length / size.time, turn: (path[end] - path[start]) * DEG, size, at, steps })
       }
     })
   }
@@ -254,6 +280,13 @@ export interface WalkStridesReading {
   readonly size: Readonly<Record<WalkStridePart, StrideSpread>>
   readonly timing: Readonly<Record<WalkStrideSwing, StrideSpread>>
   /**
+   * The sums a least-squares fit of the pelvis travel's size difference between two steady strides on their pace's
+   * differences takes (`WALK_TRAVEL_PACE`): `xx` the regressors' products, `xy` each regressor's product with the
+   * travel's difference, `yy` the travel's square, and `n` the pairs, over the steady pairs whose strides both hold two
+   * steps. Sums and not a fit, so several walks pool by adding them.
+   */
+  readonly travelPace: TravelPaceSums
+  /**
    * For each pair of parts, the correlation about zero of their differences between consecutive steady strides: 1 when
    * the two always grow, or fall behind, together, 0 when each goes its own way. 0 where either does not move.
    */
@@ -261,6 +294,72 @@ export interface WalkStridesReading {
 }
 
 const meanSquare = (x: readonly number[]) => x.length ? x.reduce((sum, value) => sum + value * value, 0) / x.length : 0
+
+/**
+ * What of the pace can differ between two strides and move the pelvis's travel about the hips' average progress, each
+ * the later stride's less the earlier's: the stride's time and length, each as a share of the two strides' mean (as
+ * `change` reads a size), and how its two steps differ in time and in length (`WalkStride.steps`), signed and as a
+ * size. A walker whose two steps differ speeds up and slows within the stride, which the travel reads.
+ */
+export const WALK_TRAVEL_PACE = ['time', 'length', 'stepTime', 'stepLength', 'stepTimeSize', 'stepLengthSize'] as const
+
+export interface TravelPaceSums {
+  readonly xx: number[][]
+  readonly xy: number[]
+  readonly yy: number
+  readonly n: number
+}
+
+const emptyTravelPace = (): TravelPaceSums => ({ xx: WALK_TRAVEL_PACE.map(() => WALK_TRAVEL_PACE.map(() => 0)), xy: WALK_TRAVEL_PACE.map(() => 0), yy: 0, n: 0 })
+
+/** Sums pooled over walks. */
+export function addTravelPace(sums: readonly TravelPaceSums[]): TravelPaceSums {
+  return sums.reduce((all, one) => ({
+    xx: all.xx.map((row, i) => row.map((value, j) => value + one.xx[i][j])),
+    xy: all.xy.map((value, i) => value + one.xy[i]),
+    yy: all.yy + one.yy,
+    n: all.n + one.n,
+  }), emptyTravelPace())
+}
+
+/** The least-squares coefficients of the travel's difference on the pace's (`WALK_TRAVEL_PACE`), through zero. */
+export function travelPaceCoefficients(sums: TravelPaceSums): number[] {
+  // Gaussian elimination with partial pivoting on the normal equations.
+  const k = WALK_TRAVEL_PACE.length
+  const a = sums.xx.map((row, i) => [...row, sums.xy[i]])
+  for (let c = 0; c < k; c++) {
+    let pivot = c
+    for (let r = c + 1; r < k; r++) {
+      if (Math.abs(a[r][c]) > Math.abs(a[pivot][c]))
+        pivot = r
+    }
+    if (Math.abs(a[pivot][c]) < 1e-12)
+      throw new Error('the pace\'s differences do not vary independently, so the travel cannot be fitted on them')
+    const row = a[c]
+    a[c] = a[pivot]
+    a[pivot] = row
+    for (let r = 0; r < k; r++) {
+      if (r === c)
+        continue
+      const factor = a[r][c] / a[c][c]
+      for (let j = c; j <= k; j++)
+        a[r][j] -= factor * a[c][j]
+    }
+  }
+  return a.map((row, i) => row[k] / row[i])
+}
+
+/**
+ * The travel's own `change`, net of what the pace's differences explain by `coefficients`: the root mean square of the
+ * travel's difference less its fitted part, over the square root of two, as `change` reads a size. 0 without a pair.
+ */
+export function travelNetChange(sums: TravelPaceSums, coefficients: readonly number[]): number {
+  if (!sums.n)
+    return 0
+  const explained = coefficients.reduce((sum, b, i) => sum + b * sums.xy[i], 0)
+  const fitted = coefficients.reduce((sum, b, i) => sum + b * coefficients.reduce((inner, c, j) => inner + c * sums.xx[i][j], 0), 0)
+  return Math.sqrt(Math.max(0, sums.yy - 2 * explained + fitted) / sums.n / 2)
+}
 
 /**
  * The stride-to-stride reading of a table of strides (`walkStrides`). A pair is two consecutive strides of one foot in
@@ -300,6 +399,13 @@ export function strideStatistics(strides: readonly WalkStride[]): WalkStridesRea
     const scale = Math.sqrt(meanSquare(x) * meanSquare(y))
     return scale > 0 ? x.reduce((sum, value, k) => sum + value * y[k], 0) / x.length / scale : 0
   }
+  const travelPace = pairs.reduce((sums, [a, b]) => {
+    if (!a.steps || !b.steps)
+      return sums
+    const x = [sizeOf('time')(a, b), sizeOf('length')(a, b), b.steps.time - a.steps.time, b.steps.length - a.steps.length, Math.abs(b.steps.time) - Math.abs(a.steps.time), Math.abs(b.steps.length) - Math.abs(a.steps.length)]
+    const y = sizeOf('travel')(a, b)
+    return { xx: sums.xx.map((row, i) => row.map((value, j) => value + x[i] * x[j])), xy: sums.xy.map((value, i) => value + x[i] * y), yy: sums.yy + y * y, n: sums.n + 1 }
+  }, emptyTravelPace())
   const stepLength = median(strides.map(stride => stride.size.length)) / 2
   const cadence = 2 / median(strides.map(stride => stride.size.time))
   return {
@@ -309,6 +415,7 @@ export function strideStatistics(strides: readonly WalkStride[]): WalkStridesRea
     pace: { speed: stepLength * cadence, cadence, stepLength, walkRatio: stepLength / cadence },
     size: Object.fromEntries(WALK_STRIDE_PARTS.map(part => [part, spread(sizeOf(part))])) as Record<WalkStridePart, StrideSpread>,
     timing: Object.fromEntries(WALK_STRIDE_SWINGS.map(part => [part, spread(timingOf(part, CYCLES[part]))])) as Record<WalkStrideSwing, StrideSpread>,
+    travelPace,
     together: Object.fromEntries(WALK_STRIDE_TOGETHER_KEYS.map((name) => {
       const [first, second] = WALK_STRIDE_TOGETHER[name]
       return [name, { size: correlation(sizeOf(first), sizeOf(second)), timing: correlation(timingOf(first, cyclesOf(first)), timingOf(second, cyclesOf(second))) }]
@@ -354,7 +461,7 @@ const spreadSchema = v.strictObject({ change: finite, one: finite, two: finite }
 const record = <K extends string, T extends v.GenericSchema>(keys: readonly K[], schema: T) => v.strictObject(Object.fromEntries(keys.map(key => [key, schema])) as Record<K, T>)
 const walkStridesFitSchema = v.strictObject({
   kind: v.literal('walk-strides-fit'),
-  version: v.literal(1),
+  version: v.literal(2),
   source: v.strictObject({
     manifestSha256: v.string(),
     datasets: v.array(v.strictObject({ id: v.string(), licence: v.string(), url: v.string() })),
@@ -368,6 +475,7 @@ const walkStridesFitSchema = v.strictObject({
     pace: record(WALK_PACE_KEYS, finite),
     size: record(WALK_STRIDE_PARTS, spreadSchema),
     timing: record(WALK_STRIDE_SWINGS, spreadSchema),
+    travelPace: v.strictObject({ xx: v.array(v.array(finite)), xy: v.array(finite), yy: finite, n: finite }),
     together: record(WALK_STRIDE_TOGETHER_KEYS, v.strictObject({ size: finite, timing: finite })),
   })),
   /**
@@ -378,6 +486,13 @@ const walkStridesFitSchema = v.strictObject({
   fit: v.strictObject({
     size: record(WALK_STRIDE_PARTS, v.strictObject({ change: fitted, carry: fitted })),
     timing: record(WALK_STRIDE_SWINGS, v.strictObject({ change: fitted, carry: fitted })),
+    /**
+     * The pelvis travel's size `change` net of its pace: `coefficients` are the least-squares fit of the travel's
+     * difference between two steady strides on the pace's (`WALK_TRAVEL_PACE`), over every style's pairs together, and
+     * `change` the median over the styles of what is left (`travelNetChange`), beside its 5th and 95th percentiles.
+     * `explained` is the share of the travel's mean square difference the pace's explain, over the styles together.
+     */
+    travelNet: v.strictObject({ coefficients: v.array(finite), change: fitted, explained: finite }),
   }),
   /** The spread of the styles for each reading. */
   bands: v.strictObject({
@@ -406,10 +521,18 @@ export function fitWalkStrides(styles: readonly WalkStridesStyle[]): Pick<WalkSt
       carry: { value: stored(carryOf(walks)), p5: stored(percentile(without, 0.05)), p95: stored(percentile(without, 0.95)) },
     }
   }
+  const pooled = addTravelPace(styles.map(style => style.travelPace))
+  const coefficients = travelPaceCoefficients(pooled)
+  const nets = styles.map(style => travelNetChange(style.travelPace, coefficients))
   return {
     fit: {
       size: Object.fromEntries(WALK_STRIDE_PARTS.map(name => [name, part(styles.map(style => style.size[name]))])) as WalkStridesFit['fit']['size'],
       timing: Object.fromEntries(WALK_STRIDE_SWINGS.map(name => [name, part(styles.map(style => style.timing[name]))])) as WalkStridesFit['fit']['timing'],
+      travelNet: {
+        coefficients: coefficients.map(stored),
+        change: { value: stored(percentile(nets, 0.5)), p5: stored(percentile(nets, 0.05)), p95: stored(percentile(nets, 0.95)) },
+        explained: stored(1 - travelNetChange(pooled, coefficients) ** 2 / (pooled.yy / pooled.n / 2)),
+      },
     },
     bands: {
       pace: Object.fromEntries(WALK_PACE_KEYS.map(name => [name, bandOf(styles.map(style => style.pace[name]))])) as WalkStridesFit['bands']['pace'],

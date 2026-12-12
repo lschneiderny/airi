@@ -19,7 +19,7 @@ import { ARM_SIDES, armStatistic, bothArms, FOREARM_LAG_FRAMES, forearmLags, med
 import { bothHands, bothTurns, HAND_TURNS, readWalkHandsFit } from '../walk-hands/fit'
 import { walkHands } from '../walk-hands/read'
 import { bothLegs, LEG_SIDES, readWalkLegsFit, WALK_LEG_JUDGED, WALK_LEG_KEYS, WALK_LEG_MEASURES, WALK_STEP_KEYS, walkLegs } from '../walk-legs/fit'
-import { carryRead, readWalkStrides, readWalkStridesFit, STEADY_STRIDES, WALK_PACE_MEASURES, WALK_STRIDE_LABELS, WALK_STRIDE_VARIED } from '../walk-strides/fit'
+import { carryRead, readWalkStrides, readWalkStridesFit, STEADY_STRIDES, WALK_PACE_MEASURES, WALK_STRIDE_LABELS, WALK_STRIDE_TURNS, WALK_STRIDE_VARIED } from '../walk-strides/fit'
 import { readWalkTravelFit, speedShare, WALK_TRAVEL_JUDGED, WALK_TRAVEL_LABELS, WALK_TRAVEL_PARTS, walkTravel } from '../walk-travel/fit'
 import { caseReport, formatCaseReport, judged, notExercised } from './case-report'
 import { fixed, reportOnly, ReportUsageError, requireSummary } from './report'
@@ -120,7 +120,9 @@ function stridesDiffer(reading: WalkStridesReading) {
     const sides = [strideSide(size, STRIDES.bands.size[part]), strideSide(timing, STRIDES.bands.timing[part])] as const
     return { text: `${WALK_STRIDE_LABELS[part]} size ${size.toFixed(3)} (${sides[0]}), timing ${timing.toFixed(3)} (${sides[1]})`, inside: sides.every(side => side === 'inside') }
   })
-  const printed = (['time', 'length', 'thigh'] as const).map(part => `${WALK_STRIDE_LABELS[part]} ${reading.size[part].change.toFixed(3)} (capture ${strideBand(STRIDES.bands.size[part])})`).join(', ')
+  const sizes = (['time', 'length', 'thigh'] as const).map(part => `${WALK_STRIDE_LABELS[part]} ${reading.size[part].change.toFixed(3)} (capture ${strideBand(STRIDES.bands.size[part])})`)
+  const turns = WALK_STRIDE_TURNS.map(part => `${WALK_STRIDE_LABELS[part]} size ${reading.size[part].change.toFixed(3)} (capture ${strideBand(STRIDES.bands.size[part])}), timing ${reading.timing[part].change.toFixed(3)} (capture ${strideBand(STRIDES.bands.timing[part])})`)
+  const printed = [...sizes, ...turns].join(', ')
   return { value: `${parts.map(part => part.text).join('; ')}; ${printed}, printed, not judged; ${reading.pairs} steady pairs`, met: parts.every(part => part.inside) }
 }
 const signedText = (value: number) => `${value < 0 ? '' : '+'}${value.toFixed(2)}`
