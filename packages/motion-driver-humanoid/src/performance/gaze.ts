@@ -53,6 +53,11 @@ export class BodyGaze {
   private readonly neck = [{ y: 0, v: 0, x: 0 }, { y: 0, v: 0, x: 0 }]
   private readonly trunk = createLagChain([0.095, 0.06, 0.08], BODY_TICK)
   private readonly trunkDrive = { y: 0, v: 0, x: 0 }
+  /**
+   * The head and neck goals and responses their last update set. Through a new shift's head latency they keep driving the
+   * head and neck, so a head already turning carries on and a re-aimed shift redirects it from its current velocity.
+   */
+  private readonly headCommand = { yaw: 0, pitch: 0, head: creepCoefficients, neck: creepCoefficients }
   private headLatency = 0
   private trunkLatency = 0
   private trunkGoal = 0
@@ -120,6 +125,7 @@ export class BodyGaze {
       response.y -= turned
       response.x -= turned
     }
+    this.headCommand.yaw -= turned
     this.headLatency -= BODY_TICK
     this.trunkLatency -= BODY_TICK
     const relativeYaw = wrap(goal.yaw - input.facingYaw)
@@ -139,15 +145,24 @@ export class BodyGaze {
     const yaw = relativeYaw - trunkYaw
     const headYaw = Math.sign(yaw) * Math.max(0, Math.abs(yaw) - eccentricity)
     const headPitch = Math.sign(goal.pitch) * Math.max(0, Math.abs(goal.pitch) - eccentricity)
+    // The head starts its share of a new shift after its latency (recruit). Until then it keeps its last command, as the
+    // gaze trunk keeps its goal through its own latency: stopping it there would brake a head already turning and start
+    // it again, which reads as a jerk on every re-aimed shift.
     if (this.headLatency <= 0) {
       const follow = !this.holdHead && (this.recruited || Math.hypot(relativeYaw, goal.pitch) >= 10 * DEG)
-      const coefficients = this.recruited ? this.coefficients : creepCoefficients
-      const neckCoefficients = this.recruited ? this.neckCoefficients : creepCoefficients
-      advanceSecondOrder(this.head[0], follow ? headYaw : 0, coefficients)
-      advanceSecondOrder(this.head[1], follow ? headPitch : 0, coefficients)
-      advanceSecondOrder(this.neck[0], follow ? headYaw : 0, neckCoefficients)
-      advanceSecondOrder(this.neck[1], follow ? headPitch : 0, neckCoefficients)
+      this.headCommand.yaw = follow ? headYaw : 0
+      this.headCommand.pitch = follow ? headPitch : 0
+      this.headCommand.head = this.recruited ? this.coefficients : creepCoefficients
+      this.headCommand.neck = this.recruited ? this.neckCoefficients : creepCoefficients
     }
+    // An act's hold on the head takes it to the facing at once, a held command too.
+    const command = this.headCommand
+    const goalYaw = this.holdHead ? 0 : command.yaw
+    const goalPitch = this.holdHead ? 0 : command.pitch
+    advanceSecondOrder(this.head[0], goalYaw, command.head)
+    advanceSecondOrder(this.head[1], goalPitch, command.head)
+    advanceSecondOrder(this.neck[0], goalYaw, command.neck)
+    advanceSecondOrder(this.neck[1], goalPitch, command.neck)
     const neckYaw = this.neck[0].y
     const neckPitch = this.neck[1].y
     out[15] += 0.35 * neckYaw
