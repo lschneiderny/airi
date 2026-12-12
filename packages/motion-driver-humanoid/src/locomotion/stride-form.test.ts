@@ -117,7 +117,7 @@ describe('the walk\'s form from stride to stride', () => {
       const form = new StrideForm(seed, 1, 1)
       return Array.from({ length: 400 }, (_, k) => {
         form.follow(k)
-        return [form.arms.left.upperArm.gain, form.arms.right.upperArm.gain, form.arms.left.elbow.gain, form.arms.left.upperArm.shift, form.chest.gain, form.travel.shift]
+        return [form.arms.left.upperArm.gain, form.arms.right.upperArm.gain, form.arms.left.elbow.gain, form.arms.left.upperArm.shift, form.chest.gain, form.travel.shift, form.arms.left.armTurn.shift, form.arms.left.forearmTurn.shift]
       })
     }
     const first = walk(7)
@@ -133,6 +133,9 @@ describe('the walk\'s form from stride to stride', () => {
     // The two arms, and the upper arm and the elbow, go their own way, as the capture walks' do.
     expect(Math.abs(correlation(column(0), column(1)))).toBeLessThan(0.3)
     expect(Math.abs(correlation(column(0), column(2)))).toBeLessThan(0.3)
+    // The palm's two turns keep their own timing, apart from the upper arm's swing and from each other.
+    expect(Math.abs(correlation(column(3), column(6)))).toBeLessThan(0.3)
+    expect(Math.abs(correlation(column(6), column(7)))).toBeLessThan(0.3)
   })
 
   it('eases from one heel strike to the next, and holds where it is when the steps are counted afresh', () => {

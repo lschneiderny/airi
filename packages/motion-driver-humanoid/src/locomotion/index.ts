@@ -2226,7 +2226,7 @@ class Locomotion {
     const arm = (side: Foot) => {
       const lag = upperArmLag
       // This stride's arm: the walk's form gives each joint a size and a timing of its own; a sidestep's arm keeps its own.
-      const stride = this.walkForm ? this.form.arms[side] : { upperArm: STEADY_SWING, elbow: STEADY_SWING, clavicle: STEADY_SWING }
+      const stride = this.walkForm ? this.form.arms[side] : { upperArm: STEADY_SWING, elbow: STEADY_SWING, clavicle: STEADY_SWING, armTurn: STEADY_SWING, forearmTurn: STEADY_SWING }
       const girdle = footSign[side] * stride.clavicle.gain * this.girdleLate(0, stride.clavicle.shift)
       const swing = footSign[side] * stride.upperArm.gain * this.girdleLate(lag, stride.upperArm.shift)
       const share = side === 'right' ? rightSwingShare : 1
@@ -2248,8 +2248,9 @@ class Locomotion {
       }
       // 1 at the front of the swing and 0 at the back.
       const forward = (soft(swing) - swing) / 2
-      // The swing forward as a sinusoid, peaking `lag` strides after the arm's swing forward peaks.
-      const turned = (lag: number) => -footSign[side] * stride.upperArm.gain * this.girdleLate(upperArmLag, stride.upperArm.shift + lag)
+      // The swing forward as a sinusoid, peaking `lag` strides after the arm's swing forward peaks, by `form`'s size and
+      // its timing about that lag.
+      const turned = (form: StrideSwing, lag: number) => -footSign[side] * form.gain * this.girdleLate(upperArmLag, form.shift + lag)
       // A stride is two steps, so `2 / swingRate` seconds.
       const late = this.girdleTurn(lag + WALK_ARM_FIT.elbowLag * 2 / this.swingRate)
       // Each arm's share of the fitted sizes, which are the two arms' mean, and its swing by the style.
@@ -2296,9 +2297,9 @@ class Locomotion {
         clavElev: -footSign[side] * fittedShare * radians * WALK_ARM_FIT.clavicleRise / 2 * (swung.cos * Math.cos(riseTurn) + swung.sin * Math.sin(riseTurn)),
         // The palm faces backward as a walking person's does and turns with each stride (`WALK_HAND_FIT`): the upper arm
         // and the forearm each roll inward, toward facing back, as a sinusoid that peaks its lag after the arm's swing
-        // forward. Both take this stride's upper arm size and timing (`StrideForm`).
-        twist: fitted * radians * WALK_HAND_FIT.armTurn * turned(WALK_HAND_FIT.armLag),
-        pronation: (WALK_HAND_FIT.palmBack + fitted * WALK_HAND_FIT.forearmTurn * turned(WALK_HAND_FIT.forearmLag)) * radians,
+        // forward. Each takes this stride's own size and timing (`StrideForm`).
+        twist: fitted * radians * WALK_HAND_FIT.armTurn * turned(stride.armTurn, WALK_HAND_FIT.armLag),
+        pronation: (WALK_HAND_FIT.palmBack + fitted * WALK_HAND_FIT.forearmTurn * turned(stride.forearmTurn, WALK_HAND_FIT.forearmLag)) * radians,
         wristFlex: -this.style.wristCarry,
       }
     }
