@@ -10,7 +10,8 @@ import { expect, it, vi } from 'vitest'
 import { QA_IDLE_DRIVE } from '../idle-drive'
 import { applyPoseAfterPhysics, applyPoseFrame, parsePoseRecording } from '../pose-recording'
 import { parseTrace } from '../read-trace'
-import { scriptBeats } from '../scenarios'
+import { motion3dScenarios, scriptBeats } from '../scenarios'
+import { motion3dFault } from './faults'
 import { loadHeadlessMMD } from './loader'
 import { runMotion3dScenario } from './run'
 
@@ -294,3 +295,56 @@ it.runIf(process.env.AIRI_QA_MMD_MODEL)('holds every bone physics does not drive
     expect(frames[frame].held).toEqual(frames[60].held)
   expect(frames[61].simulated).not.toEqual(frames[179].simulated)
 }, 90_000)
+
+it.runIf(process.env.AIRI_QA_MMD_MODEL)('breaks exactly the bones a fault names, and a run without a fault records none', async () => {
+  const model = process.env.AIRI_QA_MMD_MODEL
+  if (!model)
+    throw new Error('AIRI_QA_MMD_MODEL is required')
+  const fault = motion3dFault('arms-swing-x3')
+  if (!fault)
+    throw new Error('the fault arms-swing-x3 is gone')
+  const walk = motion3dScenarios.find(scenario => scenario.id === 'walk')
+  if (!walk)
+    throw new Error('the walk scenario is gone')
+  // Every bone's local rotation and position at the end of each frame, by name.
+  const run = async (broken: typeof fault | null) => {
+    const frames: Map<string, number[]>[] = []
+    const { trace, pose } = await runMotion3dScenario({
+      model,
+      seed: 1,
+      seconds: 3,
+      warmupSeconds: 1,
+      acts: 'on',
+      fault: broken,
+      git: { gitSha: 'test', dirty: false },
+      signal: new AbortController().signal,
+      scenario: walk,
+      recordPose: true,
+      onFrame: (_, mesh) => frames.push(new Map(mesh.skeleton.bones.map(bone => [bone.name, [...bone.quaternion.toArray(), ...bone.position.toArray()]]))),
+    })
+    if (!pose)
+      throw new Error('the run returned no pose recording')
+    return { frames, detail: trace.source.detail, posed: new Set(pose.header.rig.bones.filter((_, index) => !pose.header.rig.physicsOwned.includes(index))) }
+  }
+  const plain = await run(null)
+  const broken = await run(fault)
+  expect('fault' in plain.detail).toBe(false)
+  expect(broken.detail.fault).toBe('arms-swing-x3')
+  const changed = new Set<string>()
+  plain.frames.forEach((frame, index) => {
+    for (const [name, values] of frame) {
+      if (plain.posed.has(name) && values.some((value, k) => Math.abs(value - (broken.frames[index].get(name)?.[k] ?? Number.NaN)) > 1e-6))
+        changed.add(name)
+    }
+  })
+  // A bone that copies a named bone through a grant (a twist or shoulder helper) follows it, as the model defines.
+  const loaded = await loadHeadlessMMD(model)
+  const bones = loaded.mmd.pmx.bones
+  loaded.dispose()
+  const follows = (name: string): boolean => {
+    const source = bones.find(bone => bone.name === name)?.appendTransform?.parentIndex
+    return source !== undefined && source >= 0 && (fault.bones.includes(bones[source].name) || follows(bones[source].name))
+  }
+  expect([...changed].filter(name => !fault.bones.includes(name) && !follows(name))).toEqual([])
+  expect(fault.bones.filter(name => changed.has(name)).length).toBeGreaterThan(0)
+}, 120_000)

@@ -36,6 +36,7 @@ import { PoseRecorder } from '../pose-recording'
 import { scriptBeats } from '../scenarios'
 import { CLAIM_CLIP_NAME, CLAIM_TRACE_BONES, Motion3dClaimClip } from './claim-clip'
 import { Motion3dCueDriver } from './cues'
+import { Motion3dFaultStage } from './faults'
 import { Motion3dHold } from './hold'
 import { loadHeadlessMMD } from './loader'
 import { Motion3dLookTarget } from './look-target'
@@ -220,6 +221,13 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
     if (timeline.some(cue => cue.kind === 'hold')) {
       const hold = new Motion3dHold(mmd.mesh, new Set(physicsOwned))
       stages.pose.push({ id: 'hold', run: () => hold.run(cues.holding) })
+    }
+    // A fault breaks one stage's output on purpose; without one the stage list is the one the app runs.
+    if (options.fault) {
+      const index = stages.pose.findIndex(stage => stage.id === options.fault?.stage)
+      if (index < 0)
+        throw new TypeError(`the fault ${options.fault.name} names the stage ${options.fault.stage}, which this run does not compose`)
+      stages.pose[index] = new Motion3dFaultStage(options.fault, mmd.mesh.skeleton.bones).wrap(stages.pose[index])
     }
     pipeline = new MMDFramePipeline({ mmd, mixer, metrics, poseStages: stages.pose, surfaceStages: stages.surface })
     if (claim)
