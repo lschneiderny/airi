@@ -10,7 +10,7 @@ describe('planVerify', () => {
     const plan = planVerify([file('packages/stage-ui/src/a.ts'), file('docs/readme.md')], packages)
     expect(plan.typecheck).toEqual({ kind: 'affected' })
     expect(plan.lintFiles).toEqual(['packages/stage-ui/src/a.ts', 'docs/readme.md'])
-    expect(plan.testFiles).toEqual(['packages/stage-ui/src/a.ts', 'scripts/dev-tools/storage-writes.test.ts'])
+    expect(plan.testFiles).toEqual(['packages/stage-ui/src/a.ts', 'scripts/dev-tools/storage-writes.test.ts', 'scripts/dev-tools/recorded-motion.test.ts'])
     expect(plan.testPackagePaths).toEqual(['packages/stage-ui'])
   })
 
@@ -74,8 +74,8 @@ describe('planVerify', () => {
 
   it('runs the storage write scan when a renderer source changes', () => {
     expect(planVerify([file('apps/stage-tamagotchi/src/renderer/pages/chat.vue')], packages).testFiles)
-      .toEqual(['apps/stage-tamagotchi/src/renderer/pages/chat.vue', 'scripts/dev-tools/storage-writes.test.ts'])
-    expect(planVerify([file('apps/stage-tamagotchi/src/main/index.ts')], packages).testFiles).toEqual(['apps/stage-tamagotchi/src/main/index.ts'])
+      .toEqual(['apps/stage-tamagotchi/src/renderer/pages/chat.vue', 'scripts/dev-tools/storage-writes.test.ts', 'scripts/dev-tools/recorded-motion.test.ts'])
+    expect(planVerify([file('apps/stage-tamagotchi/src/main/index.ts')], packages).testFiles).toEqual(['apps/stage-tamagotchi/src/main/index.ts', 'scripts/dev-tools/recorded-motion.test.ts'])
   })
 
   it('runs the policy doc guard when a context doc changes', () => {
@@ -91,7 +91,8 @@ describe('planVerify', () => {
       file('packages/stage-ui/package.json'),
       file('apps/stage-tamagotchi/tsconfig.node.json'),
     ], packages)
-    expect(plan.testFiles).toEqual(['packages/stage-ui/src/fixtures/bands.json', 'packages/stage-ui/locales/en.yaml'])
+    // A manifest runs no related test, only the recorded-motion check, which reads every package's dependencies.
+    expect(plan.testFiles).toEqual(['packages/stage-ui/src/fixtures/bands.json', 'packages/stage-ui/locales/en.yaml', 'scripts/dev-tools/recorded-motion.test.ts'])
     expect(plan.testPackagePaths).toEqual(['packages/stage-ui'])
   })
 
