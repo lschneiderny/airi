@@ -56,7 +56,7 @@ const judgedTravel = (part: WalkTravelPart): part is typeof WALK_TRAVEL_JUDGED[n
 const lagText = (lag: number) => `${lag < 0 ? '-' : '+'}${Math.abs(lag).toFixed(3)}`
 
 const ARMS = readWalkArmsFit()
-const ARMS_SOURCE = `${ARMS.styles.length} capture walks, ${ARMS.source.datasets.map(dataset => `${dataset.id} (${dataset.licence})`).join(', ')}, each read over every walking span with its turns left in and taken as the mean of its two arms; fixtures/motion3d/walk-arms-v1.json`
+const ARMS_SOURCE = `${ARMS.styles.length} capture walks, ${ARMS.source.datasets.map(dataset => `${dataset.id} (${dataset.licence})`).join(', ')}, each read over every walking span with its turns left in and taken as the mean of its two arms; fixtures/motion3d/walk-arms-v2.json`
 const ARMS_MEASURE = 'the range of the mean stride'
 const armValue = (series: WalkArmSeries, value: number | null) => `${fixed(value, WALK_ARM_MEASURES[series].digits)} ${WALK_ARM_MEASURES[series].unit}`
 /** The middle half of the capture walks, which the arms are judged against, and their P5 to P95, printed beside it. */
