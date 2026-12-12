@@ -16,11 +16,16 @@ export interface SegmentTable {
    * reader fills it from the author's spring and the rest-sag rule (`applyHang`), and may rewrite it at any time.
    */
   restoreCompliance: Float64Array
+  /**
+   * 1 when the bone's spring and limit move only its end and never its head, which is the parent's end. The reader sets
+   * it where it made the end up, from the file's tail or the body's axis, because the body sits on the bone's head.
+   */
+  endOnly: Uint8Array
 }
 
 /**
- * A distance between two particles that are not a bone's two ends: a sideways joint of a lattice, a diagonal of the
- * quad two sideways bones span, or a fork.
+ * A distance between two particles that are not a bone's two ends: a sideways joint of a lattice, or a diagonal of the
+ * quad two sideways bones span.
  */
 export interface LinkTable {
   count: number

@@ -16,13 +16,12 @@ export const SECONDARY_LIMIT_RELAXATION = 0.16
 const CANDIDATE_MARGIN = 2
 /** How far two samples may still close in within one update and be tested as a contact pair, in model units. */
 const CONTACT_MARGIN = 0.25
+const EPSILON = 1e-9
 /**
- * The share of a bone end's length correction that its head's velocity gives back. Moving only the end adds velocity
- * the constraint did not earn; this takes it back, as "Fast Simulation of Inextensible Hair and Fur" (Müller, Kim and
- * Chentanez, 2012) does with 0.9.
+ * The share of a child's last length correction its head's velocity gives back, as in dynamic follow-the-leader. A
+ * child no heavier than its head gives back this share; a lighter one gives back its mass's share of it.
  */
 const LENGTH_VELOCITY_CORRECTION = 0.9
-const EPSILON = 1e-9
 
 /**
  * The secondary solver: hair, cloth and ornaments as particles on the author's physics rig, stepped at a fixed rate.
@@ -69,6 +68,8 @@ export class SecondarySolver {
   private readonly tetherLength: Float64Array
   /** Per particle, how far the last word on length moved it in this substep. */
   private readonly lengthCorrection: Float64Array
+  /** Per segment, where its parent's swing points it in this sweep, from which its own swing is measured; zero when it has no swing of its own. */
+  private readonly target: Float64Array
   /** The contact grid: samples bucketed by cell, rebuilt once per update. Its size is a power of two. */
   private readonly contactCell: number
   private readonly bucketStart: Int32Array
@@ -98,10 +99,12 @@ export class SecondarySolver {
     this.velocity = new Float64Array(n * 3)
     this.lastBase = new Float64Array(n * 3)
     this.base = new Float64Array(n * 3)
+    this.lengthCorrection = new Float64Array(n * 3)
     this.dampingFactor = new Float64Array(n)
     for (let i = 0; i < n; i++)
       this.dampingFactor[i] = (1 - Math.min(Math.max(rig.damping[i], 0), 1)) ** SECONDARY_SUBSTEP
     this.swing = new Float64Array(rig.segments.count * 4)
+    this.target = new Float64Array(rig.segments.count * 3)
     this.colliderA = new Float64Array(c * 3)
     this.colliderB = new Float64Array(c * 3)
     this.colliderQuaternion = new Float64Array(c * 4)
@@ -121,7 +124,6 @@ export class SecondarySolver {
     const tethers = longRangeAttachments(rig)
     this.tetherAnchor = tethers.anchor
     this.tetherLength = tethers.length
-    this.lengthCorrection = new Float64Array(n * 3)
 
     const { samples } = rig
     const radii = Float64Array.from(samples.radius).sort()
@@ -187,7 +189,7 @@ export class SecondarySolver {
         const at = capped ? k / substeps : (k * SECONDARY_SUBSTEP - carried) / elapsed
         this.substep(Math.min(Math.max(at, 0), 1))
       }
-      this.solveSegments(false)
+      this.solveSegments('record')
     }
     this.rememberInputs()
     return substeps
@@ -492,28 +494,31 @@ export class SecondarySolver {
       p[i3 + 2] += v[i3 + 2] * h
     }
 
-    this.solveSegments(true)
+    this.solveSegments('joints')
     this.solveLinks()
     this.solveTethers()
     this.solveCollisions()
     this.solveContacts()
-    // The drawn bones cannot stretch, so lengths get the last word.
-    this.solveLengths()
+    // The drawn bones cannot stretch or twist, so lengths and the fork heads they carry get the last word.
+    this.solveSegments('lengths')
 
     const inverseH = 1 / h
     for (let i = 0; i < p.length; i++)
       v[i] = (p[i] - q[i]) * inverseH
-    const { segments } = rig
+    // Moving only the child leaves the head without the push back the child gave it, and that missing momentum runs
+    // down a chain into its tips until they whip about. The head's velocity takes it back, by the child's mass share.
+    const { segments, inverseMass } = rig
     const correction = this.lengthCorrection
-    const giveBack = LENGTH_VELOCITY_CORRECTION * inverseH
     for (let s = 0; s < segments.count; s++) {
-      if (rig.inverseMass[segments.from[s]] === 0)
+      const head = segments.from[s]
+      const end = segments.to[s]
+      if (inverseMass[head] === 0 || inverseMass[end] === 0)
         continue
-      const head = segments.from[s] * 3
-      const end = segments.to[s] * 3
-      v[head] -= correction[end] * giveBack
-      v[head + 1] -= correction[end + 1] * giveBack
-      v[head + 2] -= correction[end + 2] * giveBack
+      const giveBack = LENGTH_VELOCITY_CORRECTION * Math.min(1, inverseMass[head] / inverseMass[end]) * inverseH
+      const h3 = head * 3
+      v[h3] -= correction[end * 3] * giveBack
+      v[h3 + 1] -= correction[end * 3 + 1] * giveBack
+      v[h3 + 2] -= correction[end * 3 + 2] * giveBack
     }
   }
 
@@ -578,13 +583,131 @@ export class SecondarySolver {
   }
 
   /**
-   * One sweep from the roots to the tips. With `correct` it keeps each bone's length, pulls it toward its spring and
-   * holds it inside its limit; either way it records each bone's swing, which its children measure against.
+   * One sweep from the roots to the tips that records each bone's swing, which its children measure against.
+   *
+   * - `joints` keeps each bone's length, pulls it toward its spring and holds it inside its limit. An `endOnly` bone
+   *   moves only its end for its spring and its limit: its head is its parent's end, and pushing that end turns the
+   *   parent and with it the target the push aims at. On a made-up end that is longer than its parent or bends back
+   *   over it, that loop grows every substep until the pair spins.
+   * - `lengths` is the last word of a substep. A further child's head goes where its parent's swing carries it, because
+   *   the drawn bones cannot twist; then each bone's end moves onto its rest length from its head, which the sweep has
+   *   already placed, so no stretch is left for a later bone to share out. A placed end stays where the skeleton put
+   *   it, and its head moves instead.
+   * - `record` only records the swings, against the frame's own base positions.
    */
-  private solveSegments(correct: boolean): void {
+  /**
+   * A joint spring as Bullet's is: a torque that turns the bone toward `e` and its parent the other way, so the pair
+   * keeps its angular momentum. A spring that turned only the bone toward a direction its parent carries would be a
+   * follower load: it feeds the parent's turns back into the bone and flutters, worst on chains that taper to light
+   * tips. A further child's head is set from its parent after the solve and the head is off the parent's end, so its
+   * parent takes no part; an `endOnly` bone turns only its end. `softness` is the angular compliance over the substep
+   * squared.
+   */
+  private bend(s: number, ex: number, ey: number, ez: number, softness: number): void {
     const { segments, inverseMass } = this.rig
     const p = this.position
-    const base = correct ? this.base : this.basePosition
+    const head = segments.from[s]
+    const end = segments.to[s]
+    const a = head * 3
+    const b = end * 3
+    let dx = p[b] - p[a]
+    let dy = p[b + 1] - p[a + 1]
+    let dz = p[b + 2] - p[a + 2]
+    const length = Math.hypot(dx, dy, dz)
+    if (length < EPSILON)
+      return
+    dx /= length
+    dy /= length
+    dz /= length
+    // The axis that turns the bone toward e, and the angle between them.
+    let kx = dy * ez - dz * ey
+    let ky = dz * ex - dx * ez
+    let kz = dx * ey - dy * ex
+    const sin = Math.hypot(kx, ky, kz)
+    if (sin < 1e-12)
+      return
+    const angle = Math.atan2(sin, dx * ex + dy * ey + dz * ez)
+    kx /= sin
+    ky /= sin
+    kz /= sin
+    // How the angle changes as each particle moves: the end along k x d closes it, the head the other way opens it.
+    const nx = (ky * dz - kz * dy) / length
+    const ny = (kz * dx - kx * dz) / length
+    const nz = (kx * dy - ky * dx) / length
+    const wEnd = inverseMass[end]
+    const moveHead = !segments.endOnly[s]
+    const wHead = moveHead ? inverseMass[head] : 0
+    let hx = nx
+    let hy = ny
+    let hz = nz
+    let root = -1
+    let wRoot = 0
+    let rx = 0
+    let ry = 0
+    let rz = 0
+    const parent = segments.parent[s]
+    if (moveHead && parent >= 0 && segments.to[parent] === head) {
+      // The parent's swing is the shortest turn from f, where its own parent points it, to its direction u; e turns
+      // with it. Moving the parent's end by m turns that swing by w = (-(f.m) f x u + (1 + f.u) f x m - (f.(m x u)) f)
+      // / (1 + f.u) over its length, which holds a twist about u besides u x m, and e's angle to the bone grows by k.w.
+      const t = parent * 3
+      const fx = this.target[t]
+      const fy = this.target[t + 1]
+      const fz = this.target[t + 2]
+      root = segments.from[parent]
+      const r = root * 3
+      let ux = p[a] - p[r]
+      let uy = p[a + 1] - p[r + 1]
+      let uz = p[a + 2] - p[r + 2]
+      const parentLength = Math.hypot(ux, uy, uz)
+      ux /= parentLength
+      uy /= parentLength
+      uz /= parentLength
+      const opposite = 1 + fx * ux + fy * uy + fz * uz
+      if (parentLength > EPSILON && opposite > EPSILON) {
+        // The gradient of k.w over m: (-(k.(f x u)) f + (1 + f.u) k x f - (k.f) u x f) / (1 + f.u), without its part along u.
+        const kfu = kx * (fy * uz - fz * uy) + ky * (fz * ux - fx * uz) + kz * (fx * uy - fy * ux)
+        const kf = kx * fx + ky * fy + kz * fz
+        let gx = (-kfu * fx + opposite * (ky * fz - kz * fy) - kf * (uy * fz - uz * fy)) / opposite
+        let gy = (-kfu * fy + opposite * (kz * fx - kx * fz) - kf * (uz * fx - ux * fz)) / opposite
+        let gz = (-kfu * fz + opposite * (kx * fy - ky * fx) - kf * (ux * fy - uy * fx)) / opposite
+        const along = gx * ux + gy * uy + gz * uz
+        gx -= along * ux
+        gy -= along * uy
+        gz -= along * uz
+        rx = gx / parentLength
+        ry = gy / parentLength
+        rz = gz / parentLength
+        hx += rx
+        hy += ry
+        hz += rz
+        wRoot = inverseMass[root]
+      }
+    }
+    const denominator = softness + wEnd * (nx * nx + ny * ny + nz * nz) + wHead * (hx * hx + hy * hy + hz * hz) + wRoot * (rx * rx + ry * ry + rz * rz)
+    if (denominator <= 0)
+      return
+    const lambda = angle / denominator
+    p[b] += wEnd * lambda * nx
+    p[b + 1] += wEnd * lambda * ny
+    p[b + 2] += wEnd * lambda * nz
+    p[a] -= wHead * lambda * hx
+    p[a + 1] -= wHead * lambda * hy
+    p[a + 2] -= wHead * lambda * hz
+    if (wRoot > 0) {
+      p[root * 3] += wRoot * lambda * rx
+      p[root * 3 + 1] += wRoot * lambda * ry
+      p[root * 3 + 2] += wRoot * lambda * rz
+    }
+  }
+
+  private solveSegments(pass: 'joints' | 'lengths' | 'record'): void {
+    const { segments, inverseMass } = this.rig
+    const p = this.position
+    const base = pass === 'record' ? this.basePosition : this.base
+    const correction = this.lengthCorrection
+    if (pass === 'lengths')
+      correction.fill(0)
     const swing = this.swing
     const compliancePerStep = 1 / (SECONDARY_SUBSTEP * SECONDARY_SUBSTEP)
     for (let s = 0; s < segments.count; s++) {
@@ -604,12 +727,28 @@ export class SecondarySolver {
       const to = segments.to[s]
       const a = from * 3
       const b = to * 3
+      if (pass === 'lengths' && parent >= 0 && segments.to[parent] !== from && inverseMass[from] > 0) {
+        // A further child's head: its rest offset from the parent's head, turned by the parent's swing.
+        const h = segments.from[parent] * 3
+        const ox = base[a] - base[h]
+        const oy = base[a + 1] - base[h + 1]
+        const oz = base[a + 2] - base[h + 2]
+        const ux = 2 * (py * oz - pz * oy)
+        const uy = 2 * (pz * ox - px * oz)
+        const uz = 2 * (px * oy - py * ox)
+        p[a] = p[h] + ox + pw * ux + (py * uz - pz * uy)
+        p[a + 1] = p[h + 1] + oy + pw * uy + (pz * ux - px * uz)
+        p[a + 2] = p[h + 2] + oz + pw * uz + (px * uy - py * ux)
+      }
       let bx = base[b] - base[a]
       let by = base[b + 1] - base[a + 1]
       let bz = base[b + 2] - base[a + 2]
       const baseLength = Math.hypot(bx, by, bz)
       const length = segments.restLength[s]
       if (length < 1e-5 || baseLength < EPSILON) {
+        this.target[s * 3] = 0
+        this.target[s * 3 + 1] = 0
+        this.target[s * 3 + 2] = 0
         swing[s4] = px
         swing[s4 + 1] = py
         swing[s4 + 2] = pz
@@ -626,10 +765,16 @@ export class SecondarySolver {
       const ex = bx + pw * tx + (py * tz - pz * ty)
       const ey = by + pw * ty + (pz * tx - px * tz)
       const ez = bz + pw * tz + (px * ty - py * tx)
+      this.target[s * 3] = ex
+      this.target[s * 3 + 1] = ey
+      this.target[s * 3 + 2] = ez
 
       const wa = inverseMass[from]
       const wb = inverseMass[to]
       const w = wa + wb
+      // The share of a spring or limit correction the head takes.
+      const ha = segments.endOnly[s] ? 0 : wa
+      const wj = wb + ha
       let dx = p[b] - p[a]
       let dy = p[b + 1] - p[a + 1]
       let dz = p[b + 2] - p[a + 2]
@@ -641,7 +786,41 @@ export class SecondarySolver {
         d = 1
       }
 
-      if (correct && w > 0) {
+      if (pass === 'lengths' && w > 0) {
+        const head = wb > 0 ? a : b
+        const end = wb > 0 ? b : a
+        const sign = wb > 0 ? 1 : -1
+        const scale = length / d
+        const x = p[head] + sign * dx * scale
+        const y = p[head + 1] + sign * dy * scale
+        const z = p[head + 2] + sign * dz * scale
+        correction[end] = x - p[end]
+        correction[end + 1] = y - p[end + 1]
+        correction[end + 2] = z - p[end + 2]
+        p[end] = x
+        p[end + 1] = y
+        p[end + 2] = z
+      }
+
+      if (pass === 'joints' && w > 0) {
+        // The spring toward where the parent's swing points the bone, before the length moves the parent's end away
+        // from where that swing was measured. Its compliance is against a move of the end, so against a turn it is
+        // that over the length squared.
+        const compliance = segments.restoreCompliance[s]
+        if (Number.isFinite(compliance) && wj > 0) {
+          this.bend(s, ex, ey, ez, compliance * compliancePerStep / (length * length))
+          dx = p[b] - p[a]
+          dy = p[b + 1] - p[a + 1]
+          dz = p[b + 2] - p[a + 2]
+          d = Math.hypot(dx, dy, dz)
+          if (d < EPSILON) {
+            dx = ex
+            dy = ey
+            dz = ez
+            d = 1
+          }
+        }
+
         // Length.
         const stretch = (d - length) / d / w
         p[a] += dx * stretch * wa
@@ -650,21 +829,6 @@ export class SecondarySolver {
         p[b] -= dx * stretch * wb
         p[b + 1] -= dy * stretch * wb
         p[b + 2] -= dz * stretch * wb
-
-        // The spring at the bone's end toward where the parent's swing points it.
-        const compliance = segments.restoreCompliance[s]
-        if (Number.isFinite(compliance)) {
-          const scale = 1 / (w + compliance * compliancePerStep)
-          const cx = p[a] + ex * length - p[b]
-          const cy = p[a + 1] + ey * length - p[b + 1]
-          const cz = p[a + 2] + ez * length - p[b + 2]
-          p[b] += cx * scale * wb
-          p[b + 1] += cy * scale * wb
-          p[b + 2] += cz * scale * wb
-          p[a] -= cx * scale * wa
-          p[a + 1] -= cy * scale * wa
-          p[a + 2] -= cz * scale * wa
-        }
         dx = p[b] - p[a]
         dy = p[b + 1] - p[a + 1]
         dz = p[b + 2] - p[a + 2]
@@ -674,7 +838,7 @@ export class SecondarySolver {
       dy /= d
       dz /= d
 
-      if (correct && w > 0) {
+      if (pass === 'joints' && wj > 0) {
         // The soft limit: a cone about where the parent's swing points the bone.
         const cos = dx * ex + dy * ey + dz * ez
         const limit = segments.limit[s]
@@ -692,13 +856,13 @@ export class SecondarySolver {
             const cx = p[a] + (ex * lc + nx * ls) * length - p[b]
             const cy = p[a + 1] + (ey * lc + ny * ls) * length - p[b + 1]
             const cz = p[a + 2] + (ez * lc + nz * ls) * length - p[b + 2]
-            const share = SECONDARY_LIMIT_RELAXATION / w
+            const share = SECONDARY_LIMIT_RELAXATION / wj
             p[b] += cx * wb * share
             p[b + 1] += cy * wb * share
             p[b + 2] += cz * wb * share
-            p[a] -= cx * wa * share
-            p[a + 1] -= cy * wa * share
-            p[a + 2] -= cz * wa * share
+            p[a] -= cx * ha * share
+            p[a + 1] -= cy * ha * share
+            p[a + 2] -= cz * ha * share
             dx = p[b] - p[a]
             dy = p[b + 1] - p[a + 1]
             dz = p[b + 2] - p[a + 2]
@@ -738,41 +902,6 @@ export class SecondarySolver {
       swing[s4 + 1] = rw * py - rx * pz + ry * pw + rz * px
       swing[s4 + 2] = rw * pz + rx * py - ry * px + rz * pw
       swing[s4 + 3] = rw * pw - rx * px - ry * py - rz * pz
-    }
-  }
-
-  /**
-   * The last word on length, from the roots to the tips: each bone's end moves onto its rest length from its head,
-   * which the sweep has already placed. Moving only the end leaves no stretch behind for a later bone to share out.
-   */
-  private solveLengths(): void {
-    const { segments, inverseMass } = this.rig
-    const p = this.position
-    const correction = this.lengthCorrection
-    correction.fill(0)
-    for (let s = 0; s < segments.count; s++) {
-      const length = segments.restLength[s]
-      if (length < 1e-5)
-        continue
-      // A placed end stays where the skeleton put it, and its head moves instead.
-      const moveEnd = inverseMass[segments.to[s]] > 0
-      if (!moveEnd && inverseMass[segments.from[s]] === 0)
-        continue
-      const head = (moveEnd ? segments.from[s] : segments.to[s]) * 3
-      const end = (moveEnd ? segments.to[s] : segments.from[s]) * 3
-      const dx = p[end] - p[head]
-      const dy = p[end + 1] - p[head + 1]
-      const dz = p[end + 2] - p[head + 2]
-      const d = Math.hypot(dx, dy, dz)
-      if (d < EPSILON)
-        continue
-      const scale = length / d - 1
-      correction[end] += dx * scale
-      correction[end + 1] += dy * scale
-      correction[end + 2] += dz * scale
-      p[end] += dx * scale
-      p[end + 1] += dy * scale
-      p[end + 2] += dz * scale
     }
   }
 

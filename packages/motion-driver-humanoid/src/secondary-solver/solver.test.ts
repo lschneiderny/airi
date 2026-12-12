@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 import { COLLIDER_BOX, COLLIDER_CAPSULE } from './contracts'
 import { applyHang, massBelow } from './hang'
-import { SECONDARY_MAX_SUBSTEPS, SecondarySolver } from './solver'
+import { SECONDARY_MAX_SUBSTEPS, SECONDARY_SUBSTEP, SecondarySolver } from './solver'
 import { bendDegrees, buildRig, chainSketch, directionDifferenceDegrees, placeRig } from './solver.test-fixtures'
 
 const STILL: RootPose = { turn: 0, move: [0, 0, 0] }
@@ -224,7 +224,9 @@ describe('secondarySolver', () => {
         worst = Math.min(worst, clearance(solver, sample))
     }
 
-    expect(worst).toBeGreaterThan(-0.02)
+    // The length pass's give-back carries the lattice 0.021 back into the capsule once it stops. Bullet's piercing
+    // measure counts a body only past 0.05. Keeping the give-back out of the collider set Ellen's skirt jittering.
+    expect(worst).toBeGreaterThan(-0.025)
   })
 
   it('meets a capsule that ends the update past the search margin from where it began', () => {
@@ -425,6 +427,99 @@ describe('contact between simulated bodies', () => {
     // Without contact, chain B leans into chain A.
     expect(closestOfB(run(true, [-98, 0, 0]))).toBeLessThan(0.05)
     expect(closestOfB(run(false, [-98, 0, 0]))).toBeGreaterThan(0.1 - 0.01)
+  })
+
+  /** The largest turn of any bone's swing in one frame over the last `scored` of `frames` frames at 60 a second, degrees. */
+  function largestTurn(solver: SecondarySolver, rest: Float64Array, frames: number, scored = 1, pose: (frame: number) => RootPose = () => STILL): number {
+    let previous = Float64Array.from(solver.swing)
+    let largest = 0
+    for (let frame = 0; frame < frames; frame++) {
+      placeRig(solver, rest, pose(frame))
+      solver.step(1 / 60)
+      if (frame >= frames - scored) {
+        for (let s = 0; s < solver.rig.segments.count; s++) {
+          const dot = Math.abs([0, 1, 2, 3].reduce((sum, k) => sum + previous[s * 4 + k] * solver.swing[s * 4 + k], 0))
+          largest = Math.max(largest, 2 * Math.acos(Math.min(dot, 1)) * 180 / Math.PI)
+        }
+      }
+      previous = Float64Array.from(solver.swing)
+    }
+    return largest
+  }
+
+  it('keeps a long chain that tapers to light tips calm while its root bobs', () => {
+    // Thirty bones whose masses fall from 15 to 0.0001, as on a long braid, and a root that bobs 0.05 up and down
+    // twice a second, as a walk does.
+    const bones = 30
+    const particles: RigSketch['particles'] = Array.from({ length: bones + 1 }, (_, i) => ({
+      at: [0.02 * i, -0.6 * i, 0.03 * Math.sin(i)],
+      mass: i === 0 ? 0 : 15 * (0.0001 / 15) ** ((i - 1) / (bones - 1)),
+      damping: 0.9 + 0.0999 * i / bones,
+    }))
+    const segments: RigSketch['segments'] = Array.from({ length: bones }, (_, i) => ({ from: i, to: i + 1, parent: i - 1, limitDegrees: i === bones - 1 ? 0 : 10 }))
+    const { solver, rest } = withHang({ particles, segments })
+    const bob = (frame: number): RootPose => ({ turn: 0, move: [0, 0.05 * Math.sin(2 * Math.PI * 2 * frame / 60), 0] })
+
+    // The whole chain rides the bob. A spring that turned only the bone toward a direction its parent carries, or a
+    // last length pass that gave nothing back, turned bones by 5 to 37 degrees a frame here.
+    expect(largestTurn(solver, rest, 900, 120, bob)).toBeLessThan(2)
+  })
+
+  it('turns a stiff joint toward where its parent points it as the substep leaves the parent', () => {
+    // A bent, stretched pair off the plane of its rest pose, with no gravity: one substep of a stiff spring on the child.
+    const { rig, rest } = buildRig({
+      particles: [{ at: [0, 0, 0], mass: 0 }, { at: [0, -1, 0], mass: 1 }, { at: [0, -2, 0], mass: 1 }],
+      segments: [{ from: 0, to: 1, parent: -1 }, { from: 1, to: 2, parent: 0, compliance: 0 }],
+    })
+    const solver = new SecondarySolver(rig, { gravity: [0, 0, 0] })
+    solver.basePosition.set(rest)
+    solver.reset()
+    const p = solver.position
+    p.set([0, 0, 0, 0.6, -0.7, 0.3, 1.9, -1.2, 1.4])
+
+    solver.step(SECONDARY_SUBSTEP)
+
+    // The child's rest direction is its parent's, so the parent's direction is its aim. A spring aimed from where the
+    // parent pointed before the length step moved it left the child 7.9 degrees off; without a spring it is 20.
+    const u = [p[3], p[4], p[5]]
+    const d = [p[6] - p[3], p[7] - p[4], p[8] - p[5]]
+    const degrees = Math.acos((u[0] * d[0] + u[1] * d[1] + u[2] * d[2]) / Math.hypot(...u) / Math.hypot(...d)) * 180 / Math.PI
+    expect(degrees).toBeLessThan(2)
+  })
+
+  it('brings a weight bone that bends back over a short parent to rest', () => {
+    // A placed head, a 0.25 parent, and a locked 0.5 end the reader made up, bent back 165 degrees, as on a scarf tie.
+    const bent = 165 * Math.PI / 180
+    // The reader marks the made-up end `endOnly`: pushing the parent's end with the weight's joint turned the pair over.
+    const { solver, rest } = withHang({
+      particles: [{ at: [0, 0, 0], mass: 0 }, { at: [0, 0, 0.25], mass: 1 }, { at: [0.5 * Math.sin(bent), 0, 0.25 + 0.5 * Math.cos(bent)], mass: 1 }],
+      segments: [{ from: 0, to: 1, parent: -1, limitDegrees: 10 }, { from: 1, to: 2, parent: 0, limitDegrees: 0, endOnly: true }],
+    })
+
+    expect(largestTurn(solver, rest, 240)).toBeLessThan(0.01)
+  })
+
+  it('keeps a further child\'s head where its parent\'s swing draws it', () => {
+    // A parent with two children: the first carries its end, the further one hangs from a head 0.3 to the side, which
+    // nothing but its parent holds. Under a sideways gravity the further chain pulls that head about.
+    const sketch: RigSketch = {
+      particles: [{ at: [0, 0, 0], mass: 0 }, { at: [0, -1, 0], mass: 1 }, { at: [0, -2, 0], mass: 1 }, { at: [0.3, -1, 0], mass: 1 }, { at: [0.3, -2, 0], mass: 1 }],
+      segments: [{ from: 0, to: 1, parent: -1 }, { from: 1, to: 2, parent: 0 }, { from: 3, to: 4, parent: 0 }],
+    }
+    const { rig, rest } = buildRig(sketch)
+    const solver = new SecondarySolver(rig, { gravity: [0, -98, -98] })
+    hold(solver, rest, 1)
+    const p = solver.position
+    const [x, y, z, w] = solver.swing.slice(0, 4)
+    // The rest offset (0.3, -1, 0) of the further head from the parent's head, turned by the parent's swing.
+    const turned = (v: Vec3): number[] => {
+      const t = [2 * (y * v[2] - z * v[1]), 2 * (z * v[0] - x * v[2]), 2 * (x * v[1] - y * v[0])]
+      return [v[0] + w * t[0] + (y * t[2] - z * t[1]), v[1] + w * t[1] + (z * t[0] - x * t[2]), v[2] + w * t[2] + (x * t[1] - y * t[0])]
+    }
+    const drawn = turned([0.3, -1, 0])
+
+    expect(Math.hypot(p[9] - drawn[0], p[10] - drawn[1], p[11] - drawn[2])).toBeLessThan(1e-9)
+    expect(solver.boneStretch()).toBeLessThan(1e-9)
   })
 
   it('gives identical arrays on two runs with contact', () => {
