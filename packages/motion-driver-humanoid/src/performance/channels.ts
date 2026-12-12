@@ -155,10 +155,19 @@ export const ONE_BONE_TRUNK_SHARE = 0.8
 
 /**
  * How far to a side the pelvis goes before its bound starts to hold it back, leg lengths: as far as the relaxed stand
- * of the capture parks (`fit.pelvis.parked.p95` of `packages/lab-tools/fixtures/motion3d/stand-v1.json`, which a lab
+ * of the capture parks (`fit.pelvis.parked.p95` of `packages/lab-tools/fixtures/motion3d/stand-v2.json`, which a lab
  * test holds equal to this). The soft limit is free over the inner 0.8 of a bound.
  */
 export const PELVIS_SIDE_FREE = 0.1886
+
+/**
+ * How far the hips roll from level before their bound starts to hold them back, degrees: as far as the relaxed stand of
+ * the capture rolls them while she stands (`fit.hipsRoll.parked.p95` of
+ * `packages/lab-tools/fixtures/motion3d/stand-v2.json`, which a lab test holds equal to this), so a deep park and the
+ * contrapposto act's cock of the hip on top of it stay free. The soft limit is free over the inner 0.8 of a bound.
+ */
+export const HIPS_ROLL_FREE = 9.284
+const HIPS_ROLL = BODY_CHANNELS.indexOf('hipsRoll')
 
 /** Bounds align with BODY_CHANNELS. Float32 endpoints include the returned buffer's rounding. */
 export const JOINT_LIMITS: readonly (readonly [number, number])[] = BODY_CHANNELS.map((_, index) => {
@@ -166,6 +175,8 @@ export const JOINT_LIMITS: readonly (readonly [number, number])[] = BODY_CHANNEL
     return [-PELVIS_SIDE_FREE / 0.8, PELVIS_SIDE_FREE / 0.8]
   if (index < 3)
     return [-0.12, 0.12]
+  if (index === HIPS_ROLL)
+    return [Math.fround(-HIPS_ROLL_FREE / 0.8 * DEG), Math.fround(HIPS_ROLL_FREE / 0.8 * DEG)]
   if (index < 21) {
     const [min, max] = torsoLimits[index - 3]
     return [Math.fround(min * DEG), Math.fround(max * DEG)]

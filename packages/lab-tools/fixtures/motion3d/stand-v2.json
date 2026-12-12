@@ -1,6 +1,6 @@
 {
   "kind": "stand-fit",
-  "version": 1,
+  "version": 2,
   "source": {
     "manifestSha256": "5b9340233603c3cc7159b449fbc5b3f4fdd5dec28c0163733427ff79faf57bc0",
     "datasets": [
@@ -33,6 +33,16 @@
         "takes": 1,
         "read": 1,
         "seconds": 108
+      },
+      {
+        "id": "speakers",
+        "dataset": "BEAT, the English speech takes of thirty speakers (Liu et al.), on BEAT's own skeleton",
+        "licence": "Apache-2.0",
+        "url": "https://github.com/PantoMatrix/BEAT",
+        "trust": "Thirty speakers who stand and talk to a camera, optical capture, read only where both feet stay planted for 12 s or more: the weight between utterances (which foot she favours, the stays and the returns within a leg) and the pelvis's drift. They talk and gesture, so their trunk, head and hands are no measure of a silent stand.",
+        "takes": 449,
+        "read": 357,
+        "seconds": 20981
       },
       {
         "id": "quiet",
@@ -70,6 +80,25 @@
         "p5": 0.05776,
         "p50": 0.09347,
         "p95": 0.1446,
+        "takes": 43
+      },
+      "parkedHipsRoll": null,
+      "staySway": {
+        "p5": 0.01897,
+        "p50": 0.05632,
+        "p95": 0.1864,
+        "takes": 35
+      },
+      "homeShare": {
+        "p5": 0.5176,
+        "p50": 0.6804,
+        "p95": 0.9488,
+        "takes": 43
+      },
+      "returnsPerMinute": {
+        "p5": 0,
+        "p50": 4.337,
+        "p95": 24.44,
         "takes": 43
       },
       "shiftsPerMinute": {
@@ -600,6 +629,30 @@
         "p5": 0.1775,
         "p50": 0.1787,
         "p95": 0.1886,
+        "takes": 5
+      },
+      "parkedHipsRoll": {
+        "p5": 8.823,
+        "p50": 8.851,
+        "p95": 9.284,
+        "takes": 5
+      },
+      "staySway": {
+        "p5": 0.02732,
+        "p50": 0.03365,
+        "p95": 0.03885,
+        "takes": 5
+      },
+      "homeShare": {
+        "p5": 0.625,
+        "p50": 0.6681,
+        "p95": 0.8024,
+        "takes": 5
+      },
+      "returnsPerMinute": {
+        "p5": 0.09544,
+        "p50": 0.508,
+        "p95": 0.5835,
         "takes": 5
       },
       "shiftsPerMinute": {
@@ -1242,6 +1295,10 @@
       },
       "parkedSide": null,
       "parkedPelvis": null,
+      "parkedHipsRoll": null,
+      "staySway": null,
+      "homeShare": null,
+      "returnsPerMinute": null,
       "shiftsPerMinute": {
         "p5": 0,
         "p50": 0,
@@ -1747,6 +1804,680 @@
         "takes": 1
       }
     },
+    "speakers": {
+      "stance": {
+        "p5": 0.2025,
+        "p50": 0.3135,
+        "p95": 0.4024,
+        "takes": 357
+      },
+      "parkedShare": {
+        "p5": 0.0357,
+        "p50": 0.7293,
+        "p95": 0.9808,
+        "takes": 357
+      },
+      "parkedSide": {
+        "p5": 0.3569,
+        "p50": 0.6596,
+        "p95": 1.18,
+        "takes": 330
+      },
+      "parkedPelvis": {
+        "p5": 0.0487,
+        "p50": 0.1022,
+        "p95": 0.1768,
+        "takes": 330
+      },
+      "parkedHipsRoll": {
+        "p5": 1.993,
+        "p50": 6.054,
+        "p95": 12.77,
+        "takes": 353
+      },
+      "staySway": {
+        "p5": 0.01784,
+        "p50": 0.08518,
+        "p95": 0.2684,
+        "takes": 257
+      },
+      "homeShare": {
+        "p5": 0.5265,
+        "p50": 0.8054,
+        "p95": 1,
+        "takes": 330
+      },
+      "returnsPerMinute": {
+        "p5": 0,
+        "p50": 3.12,
+        "p95": 23.15,
+        "takes": 330
+      },
+      "shiftsPerMinute": {
+        "p5": 0,
+        "p50": 3.08,
+        "p95": 22.41,
+        "takes": 357
+      },
+      "staySeconds": {
+        "p5": 0.9358,
+        "p50": 2.5,
+        "p95": 10.58,
+        "takes": 304
+      },
+      "legSeconds": {
+        "p5": 1.167,
+        "p50": 3.633,
+        "p95": 18.3,
+        "takes": 252
+      },
+      "crossingSeconds": {
+        "p5": 0.3667,
+        "p50": 0.65,
+        "p95": 3.833,
+        "takes": 211
+      },
+      "travelSeconds": {
+        "p5": 0.6508,
+        "p50": 1.083,
+        "p95": 3.29,
+        "takes": 182
+      },
+      "pelvisDropPerSide": {
+        "p5": 0.002136,
+        "p50": 0.01679,
+        "p95": 0.03495,
+        "takes": 303
+      },
+      "freeHipDrop": {
+        "p5": -5.252,
+        "p50": 1.444,
+        "p95": 8.879,
+        "takes": 330
+      },
+      "sideHipCorr": {
+        "p5": -0.1373,
+        "p50": 0.7494,
+        "p95": 0.9631,
+        "takes": 357
+      },
+      "shoulderCounter": {
+        "p5": -2.224,
+        "p50": 2.516,
+        "p95": 7.257,
+        "takes": 330
+      },
+      "trunkToStance": {
+        "p5": -2.938,
+        "p50": 1.574,
+        "p95": 4.258,
+        "takes": 330
+      },
+      "standingKnee": {
+        "p5": 1.499,
+        "p50": 5.388,
+        "p95": 13.09,
+        "takes": 330
+      },
+      "freeKnee": {
+        "p5": 1.851,
+        "p50": 11.38,
+        "p95": 25.44,
+        "takes": 330
+      },
+      "freeAnkleRise": {
+        "p5": -0.01116,
+        "p50": 0.01092,
+        "p95": 0.03412,
+        "takes": 330
+      },
+      "freeKneeMore": {
+        "p5": -4.045,
+        "p50": 4.507,
+        "p95": 17.19,
+        "takes": 330
+      },
+      "hipsYawAnswer": {
+        "p5": -9.378,
+        "p50": -1.71,
+        "p95": 6.841,
+        "takes": 199
+      },
+      "hipsRollAnswer": {
+        "p5": 0.03518,
+        "p50": 3.873,
+        "p95": 7.175,
+        "takes": 199
+      },
+      "lowerYawAnswer": {
+        "p5": -8.221,
+        "p50": -1.364,
+        "p95": 7.647,
+        "takes": 199
+      },
+      "lowerPitchAnswer": {
+        "p5": -1.391,
+        "p50": 0.02185,
+        "p95": 2.627,
+        "takes": 199
+      },
+      "lowerRollAnswer": {
+        "p5": -3.326,
+        "p50": -0.6479,
+        "p95": 2.12,
+        "takes": 199
+      },
+      "midRollAnswer": {
+        "p5": -3.763,
+        "p50": -0.8925,
+        "p95": 0.03753,
+        "takes": 199
+      },
+      "upperRollAnswer": {
+        "p5": -1.539,
+        "p50": -0.4101,
+        "p95": 0.4414,
+        "takes": 199
+      },
+      "chestYawAnswer": {
+        "p5": -0.5329,
+        "p50": 1.078,
+        "p95": 3.02,
+        "takes": 199
+      },
+      "chestRollAnswer": {
+        "p5": -4.464,
+        "p50": -1.405,
+        "p95": 0.3327,
+        "takes": 199
+      },
+      "neckRollAnswer": {
+        "p5": -1.773,
+        "p50": 0.182,
+        "p95": 2.131,
+        "takes": 199
+      },
+      "headRollAnswer": {
+        "p5": -1.115,
+        "p50": 0.7128,
+        "p95": 4.431,
+        "takes": 199
+      },
+      "clavicleLiftAnswer": {
+        "p5": -2.504,
+        "p50": -0.1262,
+        "p95": 1.142,
+        "takes": 199
+      },
+      "foreLeanCorr": {
+        "p5": -0.7146,
+        "p50": -0.1707,
+        "p95": 0.4065,
+        "takes": 357
+      },
+      "foreLeanPerPelvis": {
+        "p5": -67.71,
+        "p50": -8.023,
+        "p95": 20.09,
+        "takes": 357
+      },
+      "armOut": {
+        "p5": 8.414,
+        "p50": 15.3,
+        "p95": 25.48,
+        "takes": 357
+      },
+      "armFore": {
+        "p5": -10.33,
+        "p50": -0.3862,
+        "p95": 18.6,
+        "takes": 357
+      },
+      "elbow": {
+        "p5": 56.15,
+        "p50": 95.53,
+        "p95": 119,
+        "takes": 357
+      },
+      "handOut": {
+        "p5": 0.07063,
+        "p50": 0.1456,
+        "p95": 0.2423,
+        "takes": 357
+      },
+      "handAhead": {
+        "p5": 0.1193,
+        "p50": 0.1813,
+        "p95": 0.25,
+        "takes": 357
+      },
+      "handsForeCorr": {
+        "p5": -0.1837,
+        "p50": 0.4829,
+        "p95": 0.8718,
+        "takes": 357
+      },
+      "handsSideCorr": {
+        "p5": -0.6803,
+        "p50": 0.2592,
+        "p95": 0.7731,
+        "takes": 357
+      },
+      "breathHz": {
+        "p5": 0.1667,
+        "p50": 0.2247,
+        "p95": 0.3601,
+        "takes": 357
+      },
+      "breathRise": {
+        "p5": 0.001042,
+        "p50": 0.002274,
+        "p95": 0.005892,
+        "takes": 357
+      },
+      "pelvisSpeed": {
+        "p5": 0.01313,
+        "p50": 0.05051,
+        "p95": 0.1375,
+        "takes": 357
+      },
+      "trunkSpeed": {
+        "p5": 1.274,
+        "p50": 2.594,
+        "p95": 5.155,
+        "takes": 357
+      },
+      "headSpeed": {
+        "p5": 0.02201,
+        "p50": 0.06269,
+        "p95": 0.1528,
+        "takes": 357
+      },
+      "handSpeed": {
+        "p5": 0.05652,
+        "p50": 0.1636,
+        "p95": 0.338,
+        "takes": 357
+      },
+      "pelvisChange": {
+        "p5": 1.022,
+        "p50": 1.213,
+        "p95": 2.021,
+        "takes": 118
+      },
+      "headChange": {
+        "p5": 1.017,
+        "p50": 1.183,
+        "p95": 1.738,
+        "takes": 118
+      },
+      "handChange": {
+        "p5": 1.052,
+        "p50": 1.229,
+        "p95": 1.615,
+        "takes": 118
+      },
+      "pelvisSide.slow": {
+        "p5": 0.003765,
+        "p50": 0.03011,
+        "p95": 0.09243,
+        "takes": 234
+      },
+      "pelvisSide.mid": {
+        "p5": 0.003508,
+        "p50": 0.0216,
+        "p95": 0.07702,
+        "takes": 234
+      },
+      "pelvisSide.fast": {
+        "p5": 0.0004333,
+        "p50": 0.001445,
+        "p95": 0.00328,
+        "takes": 357
+      },
+      "pelvisFore.slow": {
+        "p5": 0.003699,
+        "p50": 0.01447,
+        "p95": 0.03174,
+        "takes": 234
+      },
+      "pelvisFore.mid": {
+        "p5": 0.003334,
+        "p50": 0.0125,
+        "p95": 0.03157,
+        "takes": 234
+      },
+      "pelvisFore.fast": {
+        "p5": 0.0004626,
+        "p50": 0.001125,
+        "p95": 0.002927,
+        "takes": 357
+      },
+      "pelvisUp.slow": {
+        "p5": 0.0004827,
+        "p50": 0.00285,
+        "p95": 0.008026,
+        "takes": 234
+      },
+      "pelvisUp.mid": {
+        "p5": 0.000514,
+        "p50": 0.00304,
+        "p95": 0.006977,
+        "takes": 234
+      },
+      "pelvisUp.fast": {
+        "p5": 0.00009903,
+        "p50": 0.0004185,
+        "p95": 0.001289,
+        "takes": 357
+      },
+      "hipTilt.slow": {
+        "p5": 0.09682,
+        "p50": 0.7719,
+        "p95": 3.195,
+        "takes": 234
+      },
+      "hipTilt.mid": {
+        "p5": 0.1153,
+        "p50": 0.5697,
+        "p95": 2.316,
+        "takes": 234
+      },
+      "hipTilt.fast": {
+        "p5": 0.03313,
+        "p50": 0.102,
+        "p95": 0.2349,
+        "takes": 357
+      },
+      "shoulderTilt.slow": {
+        "p5": 0.3294,
+        "p50": 1.086,
+        "p95": 2.248,
+        "takes": 234
+      },
+      "shoulderTilt.mid": {
+        "p5": 0.3686,
+        "p50": 1.014,
+        "p95": 1.902,
+        "takes": 234
+      },
+      "shoulderTilt.fast": {
+        "p5": 0.06748,
+        "p50": 0.1555,
+        "p95": 0.2914,
+        "takes": 357
+      },
+      "trunkSide.slow": {
+        "p5": 0.1957,
+        "p50": 0.6746,
+        "p95": 1.459,
+        "takes": 234
+      },
+      "trunkSide.mid": {
+        "p5": 0.218,
+        "p50": 0.6804,
+        "p95": 1.286,
+        "takes": 234
+      },
+      "trunkSide.fast": {
+        "p5": 0.0393,
+        "p50": 0.0875,
+        "p95": 0.1796,
+        "takes": 357
+      },
+      "trunkFore.slow": {
+        "p5": 0.2806,
+        "p50": 0.708,
+        "p95": 1.887,
+        "takes": 234
+      },
+      "trunkFore.mid": {
+        "p5": 0.3916,
+        "p50": 0.7923,
+        "p95": 1.857,
+        "takes": 234
+      },
+      "trunkFore.fast": {
+        "p5": 0.06213,
+        "p50": 0.1186,
+        "p95": 0.2659,
+        "takes": 357
+      },
+      "trunkTwist.slow": {
+        "p5": 0.3543,
+        "p50": 0.9183,
+        "p95": 2.392,
+        "takes": 234
+      },
+      "trunkTwist.mid": {
+        "p5": 0.3468,
+        "p50": 0.873,
+        "p95": 1.945,
+        "takes": 234
+      },
+      "trunkTwist.fast": {
+        "p5": 0.09856,
+        "p50": 0.2285,
+        "p95": 0.4122,
+        "takes": 357
+      },
+      "lowerPitch.slow": {
+        "p5": 0.3111,
+        "p50": 0.7525,
+        "p95": 2.034,
+        "takes": 234
+      },
+      "lowerPitch.mid": {
+        "p5": 0.3399,
+        "p50": 0.8151,
+        "p95": 1.915,
+        "takes": 234
+      },
+      "lowerPitch.fast": {
+        "p5": 0.0655,
+        "p50": 0.1388,
+        "p95": 0.3004,
+        "takes": 357
+      },
+      "shoulderRise.slow": {
+        "p5": 0.001243,
+        "p50": 0.002765,
+        "p95": 0.00763,
+        "takes": 234
+      },
+      "shoulderRise.mid": {
+        "p5": 0.001325,
+        "p50": 0.002484,
+        "p95": 0.006071,
+        "takes": 234
+      },
+      "shoulderRise.fast": {
+        "p5": 0.000285,
+        "p50": 0.0006424,
+        "p95": 0.00148,
+        "takes": 357
+      },
+      "headSide.slow": {
+        "p5": 0.00595,
+        "p50": 0.03343,
+        "p95": 0.09791,
+        "takes": 234
+      },
+      "headSide.mid": {
+        "p5": 0.006381,
+        "p50": 0.02423,
+        "p95": 0.0758,
+        "takes": 234
+      },
+      "headSide.fast": {
+        "p5": 0.0005535,
+        "p50": 0.001648,
+        "p95": 0.004071,
+        "takes": 357
+      },
+      "headFore.slow": {
+        "p5": 0.005194,
+        "p50": 0.01651,
+        "p95": 0.03763,
+        "takes": 234
+      },
+      "headFore.mid": {
+        "p5": 0.005061,
+        "p50": 0.01362,
+        "p95": 0.03239,
+        "takes": 234
+      },
+      "headFore.fast": {
+        "p5": 0.0006381,
+        "p50": 0.001427,
+        "p95": 0.003293,
+        "takes": 357
+      },
+      "headUp.slow": {
+        "p5": 0.0008285,
+        "p50": 0.00392,
+        "p95": 0.01001,
+        "takes": 234
+      },
+      "headUp.mid": {
+        "p5": 0.0007984,
+        "p50": 0.003916,
+        "p95": 0.00826,
+        "takes": 234
+      },
+      "headUp.fast": {
+        "p5": 0.0001943,
+        "p50": 0.0006495,
+        "p95": 0.001872,
+        "takes": 357
+      },
+      "headYaw.slow": {
+        "p5": 0.9,
+        "p50": 2.213,
+        "p95": 4.492,
+        "takes": 234
+      },
+      "headYaw.mid": {
+        "p5": 1.096,
+        "p50": 2.338,
+        "p95": 5.205,
+        "takes": 234
+      },
+      "headYaw.fast": {
+        "p5": 0.1804,
+        "p50": 0.3418,
+        "p95": 0.8432,
+        "takes": 357
+      },
+      "headPitch.slow": {
+        "p5": 0.5798,
+        "p50": 1.076,
+        "p95": 2.073,
+        "takes": 234
+      },
+      "headPitch.mid": {
+        "p5": 0.6467,
+        "p50": 1.201,
+        "p95": 2.914,
+        "takes": 234
+      },
+      "headPitch.fast": {
+        "p5": 0.1619,
+        "p50": 0.3065,
+        "p95": 0.6339,
+        "takes": 357
+      },
+      "headRoll.slow": {
+        "p5": 0.7135,
+        "p50": 1.363,
+        "p95": 3.333,
+        "takes": 234
+      },
+      "headRoll.mid": {
+        "p5": 0.6287,
+        "p50": 1.414,
+        "p95": 3.15,
+        "takes": 234
+      },
+      "headRoll.fast": {
+        "p5": 0.1105,
+        "p50": 0.263,
+        "p95": 0.578,
+        "takes": 357
+      },
+      "hand.slow": {
+        "p5": 0.02659,
+        "p50": 0.07617,
+        "p95": 0.1481,
+        "takes": 234
+      },
+      "hand.mid": {
+        "p5": 0.02243,
+        "p50": 0.06872,
+        "p95": 0.1274,
+        "takes": 234
+      },
+      "hand.fast": {
+        "p5": 0.003765,
+        "p50": 0.01376,
+        "p95": 0.02872,
+        "takes": 357
+      },
+      "handSide.slow": {
+        "p5": 0.01348,
+        "p50": 0.03975,
+        "p95": 0.08619,
+        "takes": 234
+      },
+      "handSide.mid": {
+        "p5": 0.01418,
+        "p50": 0.04067,
+        "p95": 0.08343,
+        "takes": 234
+      },
+      "handSide.fast": {
+        "p5": 0.002371,
+        "p50": 0.007091,
+        "p95": 0.0169,
+        "takes": 357
+      },
+      "handFore.slow": {
+        "p5": 0.006364,
+        "p50": 0.02295,
+        "p95": 0.0552,
+        "takes": 234
+      },
+      "handFore.mid": {
+        "p5": 0.005837,
+        "p50": 0.02305,
+        "p95": 0.06377,
+        "takes": 234
+      },
+      "handFore.fast": {
+        "p5": 0.001598,
+        "p50": 0.006364,
+        "p95": 0.01612,
+        "takes": 357
+      },
+      "handUp.slow": {
+        "p5": 0.01197,
+        "p50": 0.0507,
+        "p95": 0.1216,
+        "takes": 234
+      },
+      "handUp.mid": {
+        "p5": 0.01443,
+        "p50": 0.04469,
+        "p95": 0.09618,
+        "takes": 234
+      },
+      "handUp.fast": {
+        "p5": 0.002335,
+        "p50": 0.008952,
+        "p95": 0.01705,
+        "takes": 357
+      }
+    },
     "quiet": {
       "stance": {
         "p5": 0.2337,
@@ -1770,6 +2501,30 @@
         "p5": 0.0404,
         "p50": 0.0404,
         "p95": 0.0404,
+        "takes": 1
+      },
+      "parkedHipsRoll": {
+        "p5": 0.5493,
+        "p50": 0.5493,
+        "p95": 0.5493,
+        "takes": 1
+      },
+      "staySway": {
+        "p5": 0.01651,
+        "p50": 0.01651,
+        "p95": 0.01651,
+        "takes": 1
+      },
+      "homeShare": {
+        "p5": 1,
+        "p50": 1,
+        "p95": 1,
+        "takes": 1
+      },
+      "returnsPerMinute": {
+        "p5": 11.46,
+        "p50": 11.46,
+        "p95": 11.46,
         "takes": 1
       },
       "shiftsPerMinute": {
@@ -2149,19 +2904,51 @@
       }
     },
     "atEase": null,
+    "speakers": {
+      "stays": 3172,
+      "stay": {
+        "p10": 0.6367,
+        "p50": 1.967,
+        "p90": 8.197,
+        "longest": 95.63
+      },
+      "legs": 2407,
+      "leg": {
+        "p10": 0.7,
+        "p50": 2.233,
+        "p90": 15.6,
+        "longest": 107.5
+      },
+      "crossings": 2105,
+      "crossing": {
+        "p10": 0.3667,
+        "p50": 0.5667,
+        "p90": 2.2
+      }
+    },
     "quiet": null
   },
   "fit": {
     "leg": {
       "source": "relaxed",
-      "median": 10.89,
-      "sigma": 0.5768,
+      "home": {
+        "median": 16.69,
+        "sigma": 0.4404,
+        "likelySigma": 0.5816,
+        "legs": 31,
+        "cut": 15
+      },
+      "off": {
+        "median": 6.119,
+        "sigma": 0.6,
+        "likelySigma": 0.7924,
+        "legs": 26,
+        "cut": 5
+      },
+      "scale": 0.7572,
       "mean": 12.86,
-      "likelySigma": 0.8946,
       "shortest": 2.14,
-      "longest": 39.9,
-      "legs": 57,
-      "cut": 20
+      "longest": 39.9
     },
     "crossing": {
       "source": "relaxed",
@@ -2196,6 +2983,14 @@
         "value": 0.1787,
         "p5": 0.1775,
         "p95": 0.1886
+      }
+    },
+    "hipsRoll": {
+      "source": "relaxed",
+      "parked": {
+        "value": 8.851,
+        "p5": 8.823,
+        "p95": 9.284
       }
     },
     "answer": {
@@ -2240,6 +3035,15 @@
       "source": "atEase",
       "slowDegrees": 0.9401,
       "takes": 1
+    },
+    "fore": {
+      "source": "speakers",
+      "slow": {
+        "value": 0.01447,
+        "p5": 0.003699,
+        "p95": 0.03174
+      },
+      "takes": 234
     }
   }
 }

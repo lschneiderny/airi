@@ -110,7 +110,7 @@ async function writeFit(from: string, out: string, manifestOption: string | unde
   const sources = await readStandSources(resolve(context.cwd, from), await readManifest(manifestPath), context.signal)
   const file: StandFit = {
     kind: 'stand-fit',
-    version: 1,
+    version: 2,
     source: { manifestSha256: sha256(await readFile(manifestPath, 'utf8')), datasets: standDatasets(sources) },
     ...fitStand(sources),
   }
@@ -118,15 +118,19 @@ async function writeFit(from: string, out: string, manifestOption: string | unde
   await writeFile(resolve(context.cwd, out), bytes, { flag: 'wx' })
   for (const dataset of file.source.datasets)
     console.info(`SOURCE ${dataset.id} takes=${dataset.takes} read=${dataset.read} seconds=${dataset.seconds} licence=${dataset.licence}`)
-  const { leg, crossing, offset, pelvis, answer, lean } = file.fit
-  console.info(`FIT leg median=${leg.median} s sigma=${leg.sigma} (mean ${leg.mean} s; most likely sigma ${leg.likelySigma}) shortest=${leg.shortest} s longest=${leg.longest} s (${leg.legs} legs, ${leg.cut} cut; ${leg.source})`)
+  const { leg, crossing, offset, pelvis, hipsRoll, answer, lean, fore } = file.fit
+  for (const side of ['home', 'off'] as const)
+    console.info(`FIT leg ${side} median=${leg[side].median} s sigma=${leg[side].sigma} (most likely sigma ${leg[side].likelySigma}; ${leg[side].legs} legs, ${leg[side].cut} cut; ${leg.source})`)
+  console.info(`FIT leg deviation scale ${leg.scale} (mean ${leg.mean} s) shortest=${leg.shortest} s longest=${leg.longest} s`)
   console.info(`FIT crossing ${crossing.seconds.value} s (takes' medians p5 ${crossing.seconds.p5}, p95 ${crossing.seconds.p95}; ${crossing.crossings} shifts; ${crossing.source})`)
   console.info(`FIT offset ${offset.value} half ankle spacings (people's medians p5 ${offset.p5}, p95 ${offset.p95}; ${offset.stays} stays of ${offset.least} s or more from ${offset.people} people; ${offset.source})`)
   console.info(`FIT offset of one person's stays over that person's median: p5 ${offset.own.p5}, p25 ${offset.own.p25}, p50 ${offset.own.p50}, p75 ${offset.own.p75}, p95 ${offset.own.p95} (${offset.own.stays} stays from ${offset.own.people} people)`)
   console.info(`FIT pelvis parked ${pelvis.parked.value} leg lengths from the middle of the feet (takes p5 ${pelvis.parked.p5}, p95 ${pelvis.parked.p95}; ${pelvis.source})`)
+  console.info(`FIT hips roll while parked, 95th percentile ${hipsRoll.parked.value} deg (takes p5 ${hipsRoll.parked.p5}, p95 ${hipsRoll.parked.p95}; ${hipsRoll.source})`)
   for (const link of ['hipsYaw', 'hipsRoll', 'lowerRoll', 'midRoll', 'upperRoll', 'chestYaw', 'clavicleLift'] as const)
     console.info(`FIT answer ${link} ${answer[link].value} deg a half ankle spacing (p5 ${answer[link].p5}, p95 ${answer[link].p95}; ${answer.source})`)
   console.info(`FIT lean lower trunk pitch slow ${lean.slowDegrees} deg (${lean.takes} take; ${lean.source})`)
+  console.info(`FIT fore pelvis fore-aft slow ${fore.slow.value} L (takes p5 ${fore.slow.p5}, p95 ${fore.slow.p95}; ${fore.takes} takes; ${fore.source})`)
   console.info(`FIT ${out} sha256=${sha256(bytes)}`)
   return 0
 }

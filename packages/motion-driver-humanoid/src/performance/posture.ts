@@ -22,12 +22,13 @@ const SWAY_TRUNK_SPLIT = [0.5, 0.3, 0.2] as const
 
 /**
  * The stand as fitted to capture of standing people: a copy of the `fit` of
- * `packages/lab-tools/fixtures/motion3d/stand-v1.json`, which `pnpm lab:motion3d stand fit` writes and a lab test holds
+ * `packages/lab-tools/fixtures/motion3d/stand-v2.json`, which `pnpm lab:motion3d stand fit` writes and a lab test holds
  * equal to this. The fixture names each value's source and spread. Offsets are in half ankle spacings: at 1 the pelvis
  * is over the ankle. Full support, which a layer plans as 1, is the median stay (`FULL_SUPPORT`).
  *
- * - `leg`: how long the weight is on one leg between two shifts, seconds: a log-normal's median and deviation, and the
- *   shortest and longest leg that is drawn.
+ * - `leg`: how long the weight is on one leg between two shifts, seconds: a log-normal's median and deviation for the
+ *   leg she favours (`home`) and for the other (`off`), and the shortest and longest leg that is drawn. People stand
+ *   longer on one foot than on the other; which foot is drawn once (`BodyPosture.home`).
  * - `crossingSeconds`: how long a shift takes between the two points at which the lab reads the pelvis as parked
  *   (`PARKED`).
  * - `offset`: how far the pelvis parks to a side: the median of long stays, and how one person's stays differ from
@@ -37,13 +38,15 @@ const SWAY_TRUNK_SPLIT = [0.5, 0.3, 0.2] as const
  *   lower trunk against the world, the mid and upper links each against the link below, `chestYaw` the yaw of those
  *   two together, and how much higher the left clavicle is raised than the right.
  * - `leanSlowDegrees`: the lower trunk's fore-aft pitch slower than 0.1 Hz, root mean square in a 30 s window.
+ * - `foreSlow`: the pelvis's fore-aft drift slower than 0.1 Hz, leg lengths root mean square in a 30 s window.
  */
 export const STAND_FIT = {
-  leg: { median: 10.89, sigma: 0.5768, shortest: 2.14, longest: 39.9 },
+  leg: { home: { median: 16.69, sigma: 0.4404 }, off: { median: 6.119, sigma: 0.6 }, shortest: 2.14, longest: 39.9 },
   crossingSeconds: 0.5667,
   offset: { median: 0.8091, own: { p5: 0.5954, p25: 0.9208, p50: 1, p75: 1.106, p95: 1.523 } },
   answer: { hipsYaw: -2.519, hipsRoll: 9.043, lowerRoll: 3.787, midRoll: -6.744, upperRoll: -3.278, chestYaw: 0.1322, clavicleLift: -0.2178 },
   leanSlowDegrees: 0.9401,
+  foreSlow: 0.01447,
 } as const
 
 /**
@@ -89,6 +92,8 @@ const TRANSFER_HZ = (() => {
  */
 export const DRIFT_SLOW_SHARE = 0.541
 const LEAN_DEGREES = STAND_FIT.leanSlowDegrees / DRIFT_SLOW_SHARE
+/** The pelvis's fore-aft drift for each unit of its noise, leg lengths: the fitted reading over the same share. */
+const FORE = STAND_FIT.foreSlow / DRIFT_SLOW_SHARE
 
 const DEPTH_KNOTS = [[0.05, STAND_FIT.offset.own.p5], [0.25, STAND_FIT.offset.own.p25], [0.5, STAND_FIT.offset.own.p50], [0.75, STAND_FIT.offset.own.p75], [0.95, STAND_FIT.offset.own.p95]] as const
 
@@ -154,6 +159,8 @@ export class BodyPosture {
   trunkSwayRoll = 0
   target = 0
   dwell = 0
+  /** The foot she favours, as a sign of the support: drawn once, so she stands longer on it all session. */
+  readonly home: 1 | -1
   /** Counts the changes of the support target, the scheduler's and a layer's alike; the arms re-settle at each (`BodyArms`). */
   shifts = 0
   private readonly random
@@ -219,8 +226,9 @@ export class BodyPosture {
   private readonly rotationScale: number
 
   constructor(private readonly traits: BodyRigTraits, seed: number) {
-    // Stream 0 schedules support; 1 gates the torso; 2..7 are permanent sway streams; 8 is the lean.
+    // Stream 0 schedules support; 1 gates the torso; 2..7 are permanent sway streams; 8 is the lean; 9 draws her home foot.
     this.random = createRandomStream(deriveSeed(seed, 0))
+    this.home = createRandomStream(deriveSeed(seed, 9))() < 0.5 ? -1 : 1
     this.gate = createActivityGate({ seed: deriveSeed(seed, 1) })
     this.drift = [2, 3, 4, 5, 6, 7].map(index => createDriftNoise({ seed: deriveSeed(seed, index) }))
     this.lean = createDriftNoise({ seed: deriveSeed(seed, 8) })
@@ -244,9 +252,10 @@ export class BodyPosture {
     return Math.max(0, state.y)
   }
 
-  /** The time to the next shift: a fitted leg, and the shift that ends it. */
+  /** The time to the next shift: a fitted leg on the foot the weight is going to, and the shift that ends it. */
   private drawDwell(): number {
-    const { median, sigma, shortest, longest } = STAND_FIT.leg
+    const { shortest, longest } = STAND_FIT.leg
+    const { median, sigma } = Math.sign(this.target) === this.home ? STAND_FIT.leg.home : STAND_FIT.leg.off
     return Math.max(shortest, Math.min(longest, median * Math.exp(sigma * gaussian(this.random)))) + STAND_FIT.crossingSeconds
   }
 
@@ -254,10 +263,9 @@ export class BodyPosture {
     if (input.posture.support === null) {
       this.dwell -= BODY_TICK * input.posture.shiftRate * (1 + 0.6 * Math.max(0, input.mood.arousal)) * this.tempo
       if (this.dwell <= 0) {
-        // Each shift goes to the other foot, as nearly every one of the relaxed stand's does; from square, to either.
+        // Each shift goes to the other foot, as nearly every one of the relaxed stand's does; from square, to her home foot.
         const depth = drawDepth(this.random())
-        const side = this.random() < 0.5 ? -1 : 1
-        this.target = (this.target === 0 ? side : -Math.sign(this.target)) * depth
+        this.target = (this.target === 0 ? this.home : -Math.sign(this.target)) * depth
         this.shifts++
         this.dwell = this.drawDwell()
         this.transferCoefficients = secondOrderCoefficients({ f: TRANSFER_HZ * (1 + 0.25 * input.mood.arousal) * Math.exp(0.2 * gaussian(this.random)), ...TRANSFER_SHAPE }, BODY_TICK)
@@ -272,15 +280,16 @@ export class BodyPosture {
     this.support = Math.max(-1, Math.min(1, s))
     const gate = this.gate.step(BODY_TICK) * input.posture.amplitude * this.amplitude
     const lateral = this.drift[0].step(BODY_TICK) * gate * 0.004
-    const forward = this.drift[1].step(BODY_TICK) * gate * 0.006
+    // The drift fore and aft takes the stand's amplitude and not the torso's gate, as the lean does.
+    const forward = this.drift[1].step(BODY_TICK) * input.posture.amplitude * this.amplitude * FORE
     // The pelvis cannot sway sideways over planted feet without loading one leg more: lateral sway is a small support
     // shift, so it travels the weight chain like a transfer and the free hip drops with it (architecture 3d).
     const sway = this.traits.legIk && this.lateralGain > 0 ? -lateral / this.lateralGain : 0
     const chain = this.weight.step(s + sway)
     const single = this.traits.spineChain.length === 1
     // How she stands on her legs belongs to standing. A walk or a turn carries the pelvis and the hips on the gait's
-    // channels, so the trunk's answer to her weight, the arms' and the lean go out as the gait's weight comes in, and
-    // come back as it eases out after the gait has gone idle.
+    // channels, so the trunk's answer to her weight, the arms', the lean and the trunk's answer to the drift fore and
+    // aft go out as the gait's weight comes in, and come back as it eases out after the gait has gone idle.
     const standing = 1 - (input.gait?.weight ?? 0)
     this.shoulderSupport = chain[single ? 1 : 3] * standing
     const gain = this.rotationScale
@@ -315,7 +324,8 @@ export class BodyPosture {
       out[leftFootPitch] -= this.followHeel(this.heels.left, heel * unloaded(chain[0]))
       out[rightFootPitch] -= this.followHeel(this.heels.right, heel * unloaded(-chain[0]))
     }
-    out[7] -= 0.25 * Math.atan2(forward * this.traits.legLength, this.traits.hips.y - this.traits.feet.left.ankle.y)
+    // The pelvis channel is the gait's by its weight already (the performer's blend); the trunk's answer is not.
+    out[7] -= 0.25 * Math.atan2(forward * this.traits.legLength, this.traits.hips.y - this.traits.feet.left.ankle.y) * standing
     // The lean takes the stand's amplitude and not the torso's gate: the gate moves at every tick, which is nothing on
     // half a degree of sway and a step in speed on a lean of this size.
     out[7] += this.lean.step(BODY_TICK) * input.posture.amplitude * this.amplitude * LEAN_DEGREES * DEG * standing

@@ -5,11 +5,11 @@ import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 
 import { createDriftNoise, deriveSeed } from '@proj-airi/motion-driver-humanoid/noise'
-import { DRIFT_SLOW_SHARE, PELVIS_SIDE_FREE, STAND_FIT } from '@proj-airi/motion-driver-humanoid/performance'
+import { DRIFT_SLOW_SHARE, HIPS_ROLL_FREE, PELVIS_SIDE_FREE, STAND_FIT } from '@proj-airi/motion-driver-humanoid/performance'
 import { describe, expect, it } from 'vitest'
 
 import { readManifest } from '../reference/manifest'
-import { fitLogNormal, fitStand, readStandFit, STAND_LINES, standDatasets, standLines } from './fit'
+import { deviationScale, fitLogNormal, fitStand, readStandFit, STAND_LINES, standDatasets, standLines } from './fit'
 import { readStand } from './read'
 import { readStandSources } from './sources'
 import { STAND_HZ } from './take'
@@ -20,19 +20,21 @@ const mocapDir = process.env.AIRI_QA_MOCAP_DIR
 
 describe('the stand generators', () => {
   it('hold the values of the committed fit', () => {
-    const { leg, crossing, offset, pelvis, answer, lean } = readStandFit().fit
+    const { leg, crossing, offset, pelvis, hipsRoll, answer, lean, fore } = readStandFit().fit
     const value = (link: keyof typeof STAND_FIT.answer) => answer[link].value
     expect(STAND_FIT).toEqual({
-      leg: { median: leg.median, sigma: leg.sigma, shortest: leg.shortest, longest: leg.longest },
+      leg: { home: { median: leg.home.median, sigma: leg.home.sigma }, off: { median: leg.off.median, sigma: leg.off.sigma }, shortest: leg.shortest, longest: leg.longest },
       crossingSeconds: crossing.seconds.value,
       offset: { median: offset.value, own: { p5: offset.own.p5, p25: offset.own.p25, p50: offset.own.p50, p75: offset.own.p75, p95: offset.own.p95 } },
       answer: { hipsYaw: value('hipsYaw'), hipsRoll: value('hipsRoll'), lowerRoll: value('lowerRoll'), midRoll: value('midRoll'), upperRoll: value('upperRoll'), chestYaw: value('chestYaw'), clavicleLift: value('clavicleLift') },
       leanSlowDegrees: lean.slowDegrees,
+      foreSlow: fore.slow.value,
     })
     expect(PELVIS_SIDE_FREE).toBe(pelvis.parked.p95)
+    expect(HIPS_ROLL_FREE).toBe(hipsRoll.parked.p95)
   })
 
-  it('size the lean by the share of a drift that the lab reads slower than 0.1 Hz', () => {
+  it('size the lean and the pelvis\'s drift fore and aft by the share of a drift that the lab reads slower than 0.1 Hz', () => {
     // The pelvis rides the drift fore and aft, as the lean does, 0.05 leg lengths for each unit.
     const shares = [1, 2, 3, 4, 5, 6, 7, 8].map((seed) => {
       const drift = createDriftNoise({ seed: deriveSeed(seed * 7919, 8) })
@@ -51,7 +53,7 @@ describe('the stand generators', () => {
 describe('the committed stand fit', () => {
   it('names each source with its licence, and holds no line without a band', () => {
     const committed = readStandFit()
-    expect(committed.source.datasets.map(dataset => dataset.id)).toEqual(['people', 'relaxed', 'atEase', 'quiet'])
+    expect(committed.source.datasets.map(dataset => dataset.id)).toEqual(['people', 'relaxed', 'atEase', 'speakers', 'quiet'])
     expect(committed.source.datasets.every(dataset => dataset.licence && dataset.url && dataset.read > 0)).toBe(true)
     for (const line of STAND_LINES) {
       if (line.key !== 'longStayOffset')
@@ -67,7 +69,19 @@ describe('the committed stand fit', () => {
     expect(rebuilt.fit).toEqual(committed.fit)
     expect(rebuilt.weight).toEqual(committed.weight)
     expect(rebuilt.bands).toEqual(committed.bands)
-  }, 300000)
+  }, 3600000)
+})
+
+describe('deviationScale', () => {
+  it('finds the factor on both deviations at which the mean of the two means is the one asked for', () => {
+    const home = { median: 16, sigma: 0.6 }
+    const off = { median: 6, sigma: 0.8 }
+    const k = deviationScale(home, off, 12) ?? Number.NaN
+    expect((home.median * Math.exp((k * home.sigma) ** 2 / 2) + off.median * Math.exp((k * off.sigma) ** 2 / 2)) / 2).toBeCloseTo(12, 9)
+    // Below the mean of the medians, or above the mean at the most likely deviations, no factor in [0, 1] reaches it.
+    expect(deviationScale(home, off, 10)).toBeNull()
+    expect(deviationScale(home, off, 20)).toBeNull()
+  })
 })
 
 describe('fitLogNormal', () => {

@@ -723,10 +723,11 @@ of `@proj-airi/stage-ui-mmd` poses every bone from it under the Natural driver.
 
 How she stands on her legs is fitted to capture of standing people
 (`STAND_FIT` in `performance/posture.ts`, a copy of the `fit` of
-`packages/lab-tools/fixtures/motion3d/stand-v1.json`; see the lab-tools README,
+`packages/lab-tools/fixtures/motion3d/stand-v2.json`; see the lab-tools README,
 "The stand against standing people"). She parks on one leg and shifts to the
-other after a leg drawn from a log-normal with a median of 10.9 s, between 2.1
-and 39.9 s. Full support, which a layer plans as 1, is the median stay: the
+other after a leg drawn from a log-normal, between 2.1 and 39.9 s. Like the
+people of every source she favours one foot, drawn once by the seed: a leg on
+it has a median of 16.7 s, a leg on the other 6.1 s. Full support, which a layer plans as 1, is the median stay: the
 middle of her leg joints 0.81 of the way from the middle of her feet to the
 ankle. The scheduler draws each stay's depth from how one person's stays differ
 (0.6 to 1.5 times the median, and no deeper than over the ankle). A shift takes
@@ -741,8 +742,9 @@ the hips roll. The hips roll about the joint of the leg she stands on: the
 pelvis comes down by what the roll would lift that joint, because the foot
 planner checks each leg's reach without the hips' rotation. The clavicles add
 under a fifth of a degree. The lower trunk
-also leans fore and aft on a slow drift of its own, which takes the stand's
-amplitude and not the torso's activity gate: the gate moves at every tick, and
+also leans fore and aft on a slow drift of its own, and the pelvis drifts fore
+and aft as standing people's does (0.014 leg lengths slower than 0.1 Hz). Both
+take the stand's amplitude and not the torso's activity gate: the gate moves at every tick, and
 on a lean of this size that is a step in speed. While a walk or a turn
 carries her, the trunk's and the arms' answer to her weight and the lean go
 out as the gait's weight comes in: the gait already takes the pelvis and the
@@ -750,7 +752,9 @@ hips over. `UNFITTED_FULL_SUPPORT`
 (0.38) is the offset of full support before the fit: what the rest and the
 contrapposto act add to the stand keeps the size it had against it. The pelvis
 channel's sideways bound is free as far as the capture parks
-(`PELVIS_SIDE_FREE`, 0.19 leg lengths).
+(`PELVIS_SIDE_FREE`, 0.19 leg lengths), and the hips' roll as far as the
+capture rolls them (`HIPS_ROLL_FREE`, 9.3 degrees), which leaves the
+contrapposto act its whole cock of the hip.
 
 A support transfer stands her in contrapposto through the whole body.
 The arms cross with the legs: the arm over the stance leg hangs long, drawn in
