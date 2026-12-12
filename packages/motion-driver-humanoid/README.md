@@ -1679,6 +1679,10 @@ current skeleton to its simulated one. The solver adds no twist and moves no bon
 - Contact keeps two samples of different joint groups apart when their collision groups and masks let them touch:
   at least the smaller of their distance in the rest pose and the sum of their radii, shared by inverse mass, with no
   friction. Contact pairs are found once per update on a hashed grid of the samples, within 0.25 units of reach.
+  A sample is on a sheet when a bend's row passes through its end or head, or ends there. A pair of a sheet's sample
+  and a sample off every sheet keeps the side of the sheet it met on, from the update the pair is found until it is
+  no longer found: a sample that has come to the other side is pushed to the mirror of where it stands, in full right
+  across the sheet's sample and fading out at one radius beside it. Two sheets keep the line between them.
 - `applyHang` writes the rest-sag rule into `segments.restoreCompliance`: a spring toward the rest direction that holds
   the mass below each segment at the hang angle under MMD's gravity of 98 (`REST_SAG_GRAVITY`), or the author's spring
   where that is stiffer. The solver reads the table every substep, so a new hang angle applies without a reset.
