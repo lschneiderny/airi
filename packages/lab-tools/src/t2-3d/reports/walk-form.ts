@@ -63,6 +63,17 @@ const armValue = (series: WalkArmSeries, value: number | null) => `${fixed(value
 const armBand = (series: WalkArmSeries, from: 'p25' | 'p5' = 'p25') => `${ARMS.bands[series].range[from].toFixed(WALK_ARM_MEASURES[series].digits)} to ${ARMS.bands[series].range[from === 'p25' ? 'p75' : 'p95'].toFixed(WALK_ARM_MEASURES[series].digits)}`
 const armSide = (series: WalkArmSeries, value: number | null) => value === null ? 'not read' : value < ARMS.bands[series].range.p25 ? 'below' : value > ARMS.bands[series].range.p75 ? 'above' : 'inside'
 const forearmLagBand = `${ARMS.bands.forearmLagMs.p5.toFixed(1)} to ${ARMS.bands.forearmLagMs.p95.toFixed(1)}`
+/** The arm's form `arm-shape` judges, each against the capture walks' P5 to P95. */
+const ARM_SHAPE = {
+  elbowFront: { label: 'elbow bend\'s share of its range above its mean', band: ARMS.bands.elbow.frontShare },
+  counter: { label: 'share of the chest\'s pitch with each step that the upper arm takes out', band: ARMS.fit.counter },
+} as const
+type ArmShapeKey = keyof typeof ARM_SHAPE
+const ARM_SHAPE_KEYS = ['elbowFront', 'counter'] as const satisfies readonly ArmShapeKey[]
+const shapeBand = (key: ArmShapeKey) => `${ARM_SHAPE[key].band.p5.toFixed(3)} to ${ARM_SHAPE[key].band.p95.toFixed(3)}`
+const shapeSide = (key: ArmShapeKey, value: number | null) => value === null ? 'not read' : value < ARM_SHAPE[key].band.p5 ? 'below' : value > ARM_SHAPE[key].band.p95 ? 'above' : 'inside'
+/** The mean of the two arms' shares of the chest's pitch taken out; null when either chest does not pitch. */
+const bothCounters = (sides: NonNullable<WalkArmsReading['sides']>) => sides.left.counter === null || sides.right.counter === null ? null : (sides.left.counter + sides.right.counter) / 2
 
 const LEGS = readWalkLegsFit()
 const LEGS_SOURCE = `${LEGS.styles.length} capture walks, ${LEGS.source.datasets.map(dataset => `${dataset.id} (${dataset.licence})`).join(', ')}, each read over every walking span with its turns left in and taken as the mean of its two legs; fixtures/motion3d/walk-legs-v1.json`
@@ -101,6 +112,7 @@ const WALK_FORM_CONSTANTS: readonly ReportConstant[] = [
   ...WALK_HEAD_JUDGED.map(key => ({ name: WALK_HEAD_MEASURES[key].label, value: headBand(key), unit: `${WALK_HEAD_MEASURES[key].unit}, ${WALK_HEAD_MEASURES[key].measure}`, source: `P5 to P95 of ${HEAD_SOURCE}` })),
   ...WALK_TRAVEL_JUDGED.map(part => ({ name: `${WALK_TRAVEL_LABELS[part]} travel`, value: travelBand(part), unit: `L, ${TRAVEL_MEASURE}`, source: `P5 to P95 of ${TRAVEL_SOURCE}` })),
   ...WALK_ARM_JUDGED.map(series => ({ name: WALK_ARM_MEASURES[series].label, value: armBand(series), unit: `${WALK_ARM_MEASURES[series].unit}, ${ARMS_MEASURE} of ${WALK_ARM_MEASURES[series].measure}`, source: `P25 to P75 of ${ARMS_SOURCE}. The middle half and not P5 to P95: a walk whose arms motion review judged to move too much (issue 202) read inside P5 to P95 on four of these five` })),
+  ...ARM_SHAPE_KEYS.map(key => ({ name: ARM_SHAPE[key].label, value: shapeBand(key), unit: 'of 1, the mean of the two arms', source: `P5 to P95 of ${ARMS_SOURCE}` })),
 ]
 
 const SIDES = ['left', 'right'] as const
@@ -322,6 +334,9 @@ export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
   const arms = walkArms(input, p, positions, gait, turningFrames)
   const armSides = arms.sides
   const swingRule = `over steady stretches, the mean of the two arms, each ${ARMS_MEASURE} and inside the middle half (P25 to P75) of ${ARMS.styles.length} capture walks: ${WALK_ARM_JUDGED.map(series => `${WALK_ARM_MEASURES[series].label} ${armBand(series)} ${WALK_ARM_MEASURES[series].unit}`).join('; ')}`
+  const shapeRule = `over steady stretches, the mean of the two arms, each inside the P5 to P95 of ${ARMS.styles.length} capture walks: ${ARM_SHAPE_KEYS.map(key => `${ARM_SHAPE[key].label} ${shapeBand(key)}`).join('; ')}`
+  const armShape: Readonly<Record<ArmShapeKey, number | null>> = { elbowFront: armSides && bothArms(armSides, 'elbow', 'frontShare'), counter: armSides && bothCounters(armSides) }
+  const armsNotRead = input.trace.hz === HZ ? `no steady stretch of ${WALK_HEAD_MIN_STRIDES} strides, or no shoulder, arm or trunk bone in the trace` : `the trace is recorded at ${input.trace.hz} Hz and the arms are read at ${HZ}`
 
   // (j) The legs: the knee at the strike and the swinging foot, against walking people.
   const legs = walkLegs(p, positions, gait, turningFrames)
@@ -363,8 +378,11 @@ export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
       ? notExercised('travel-at-step-rate', travelRule, `no steady stretch of ${WALK_HEAD_MIN_STRIDES} strides, or no spine, neck or head joint in the trace`)
       : judged('travel-at-step-rate', travelRule, `${WALK_TRAVEL_JUDGED.map(part => `${WALK_TRAVEL_LABELS[part]} ${travelParts[part].legLengths.toFixed(4)} L (${travelSide(travelParts[part].legLengths, part)})`).join('; ')}; hips ${travelParts.hips.legLengths.toFixed(4)} L; ${stepTravel.strides} strides at ${fixed(stepTravel.stepRate, 2)} steps/s`, WALK_TRAVEL_JUDGED.every(part => travelSide(travelParts[part].legLengths, part) === 'inside')),
     armSides === null
-      ? notExercised('arm-swing', swingRule, input.trace.hz === HZ ? `no steady stretch of ${WALK_HEAD_MIN_STRIDES} strides, or no shoulder, arm or trunk bone in the trace` : `the trace is recorded at ${input.trace.hz} Hz and the arms are read at ${HZ}`)
+      ? notExercised('arm-swing', swingRule, armsNotRead)
       : judged('arm-swing', swingRule, `${WALK_ARM_JUDGED.map(series => `${WALK_ARM_MEASURES[series].label} ${armValue(series, bothArms(armSides, series, 'range'))} (${armSide(series, bothArms(armSides, series, 'range'))})`).join('; ')}; ${arms.strides} strides at ${fixed(arms.stepRate, 2)} steps/s`, WALK_ARM_JUDGED.every(series => armSide(series, bothArms(armSides, series, 'range')) === 'inside')),
+    armSides === null
+      ? notExercised('arm-shape', shapeRule, armsNotRead)
+      : judged('arm-shape', shapeRule, `${ARM_SHAPE_KEYS.map(key => `${ARM_SHAPE[key].label} ${fixed(armShape[key], 3)} (${shapeSide(key, armShape[key])})`).join('; ')}; ${arms.strides} strides at ${fixed(arms.stepRate, 2)} steps/s`, ARM_SHAPE_KEYS.every(key => shapeSide(key, armShape[key]) === 'inside')),
   ]
   return caseReport('walk-form', WALK_FORM_VERSION, [run.dir], WALK_FORM_CONSTANTS, requirements, {
     strides,
@@ -409,8 +427,20 @@ export function walkArmLines(arms: WalkArmsReading): string[] {
       const band = ARMS.bands[series].speed
       return `  ${label}'s speed: ${fixed(bothArms(sides, series, 'speed'), digits)} ${unit} a second; capture walks' middle half ${band.p25.toFixed(digits)} to ${band.p75.toFixed(digits)}, median ${band.p50.toFixed(digits)}, at a median ${median(ARMS.styles.map(style => style.stepRate)).toFixed(2)} steps a second; it grows with the cadence and with motion that does not repeat from stride to stride (printed, not judged)`
     }),
-    `  elbow bend's share of its range above its mean: ${fixed(bothArms(sides, 'elbow', 'frontShare'), 3)}; capture walks ${ARMS.bands.elbow.frontShare.p5.toFixed(3)} to ${ARMS.bands.elbow.frontShare.p95.toFixed(3)} (printed, not judged)`,
+    ...(['flex', 'elbow', 'clavicle', 'clavicleRise', 'upperFore', 'handInSpace'] as const).flatMap((series) => {
+      const { label } = WALK_ARM_MEASURES[series]
+      const { shape, stray } = ARMS.bands[series]
+      return [
+        `  ${label}'s mean stride against a smooth swing: ${fixed(bothArms(sides, series, 'shape'), 3)} of the speed of one sinusoid a stride with its range at its cadence; capture walks ${shape.p5.toFixed(3)} to ${shape.p95.toFixed(3)}, median ${shape.p50.toFixed(3)} (printed, not judged)`,
+        `  ${label}'s motion that does not repeat from stride to stride: ${fixed(bothArms(sides, series, 'stray'), 3)} of that speed; capture walks ${stray.p5.toFixed(3)} to ${stray.p95.toFixed(3)}, median ${stray.p50.toFixed(3)}, with their turns left in (printed, not judged)`,
+      ]
+    }),
+    `  ${ARM_SHAPE.elbowFront.label}: ${fixed(bothArms(sides, 'elbow', 'frontShare'), 3)} (left ${fixed(armStatistic(sides.left, 'elbow', 'frontShare'), 3)}, right ${fixed(armStatistic(sides.right, 'elbow', 'frontShare'), 3)}); capture walks ${shapeBand('elbowFront')}; an even bend reads 0.5 and a bend held straight for half the stride about 0.68`,
+    `  ${ARM_SHAPE.counter.label}: ${fixed(bothCounters(sides), 3)} (left ${fixed(sides.left.counter, 3)}, right ${fixed(sides.right.counter, 3)}); capture walks ${shapeBand('counter')}, fit ${ARMS.fit.counter.value.toFixed(3)}; 1 for an arm that hangs still in the world while the chest nods, 0 for one that rides the chest, below 0 for one that adds to the nod`,
     `  elbow's bend behind the upper arm's swing: ${ARM_SIDES.map(side => `${side} ${lagText(sides[side].elbowLag)}`).join(', ')} of a stride; the capture walks' fit is ${lagText(ARMS.fit.elbowLag.value)} (${lagText(ARMS.fit.elbowLag.p5)} to ${lagText(ARMS.fit.elbowLag.p95)})`,
+    ...([['in step with', 'inStep', ARMS.fit.elbowSecondInStep], ['an eighth of a stride after', 'late', ARMS.fit.elbowSecondLate]] as const).map(([name, part, fitted]) =>
+      `  elbow's sinusoid twice a stride, the part ${name} its sinusoid once a stride: ${ARM_SIDES.map(side => `${side} ${fixed(sides[side].elbowSecond?.[part] ?? null, 3)}`).join(', ')} of that sinusoid; the capture walks' fit is ${fitted.value.toFixed(3)} (${fitted.p5.toFixed(3)} to ${fitted.p95.toFixed(3)})`),
+    `  shoulder's rise behind the upper arm's swing: ${ARM_SIDES.map(side => `${side} ${lagText(sides[side].riseLag)}`).join(', ')} of a stride; the capture walks' fit is ${lagText(ARMS.fit.clavicleRiseLag.value)} (${lagText(ARMS.fit.clavicleRiseLag.p5)} to ${lagText(ARMS.fit.clavicleRiseLag.p95)})`,
   ]
 }
 
@@ -462,7 +492,7 @@ export function formatWalkForm(report: CaseReport<WalkFormDetail>): string {
     `limit: the bands are the spread of one actor's ${TRAVEL.styles.length} styles (${TRAVEL_SOURCE}), not a target; the trunk's top is the neck joint and the head is the top of the neck; a travel that does not repeat with the step is not read.`,
     `the arms' swing, over ${d.arms.strides} strides at ${fixed(d.arms.stepRate, 2)} steps/s; each reading is ${ARMS_MEASURE}, the mean of the two arms with the left and the right beside it:`,
     ...walkArmLines(d.arms),
-    `limit: the bands are the spread of one actor's ${ARMS.styles.length} styles (${ARMS_SOURCE}), not a target, and the styles' outer quarters are acted extremes, so the arms are judged against the middle half; the upper arm's twist and the forearm's pronation are not read; a swing that does not repeat with the stride is read only as the change from stride to stride.`,
+    `limit: the bands are the spread of one actor's ${ARMS.styles.length} styles (${ARMS_SOURCE}), not a target, and the styles' outer quarters are acted extremes, so the arms are judged against the middle half; the upper arm's twist and the forearm's pronation are not read; a swing that does not repeat with the stride is read only as the change from stride to stride and as a speed, and is not judged.`,
     `the legs, over ${d.legs.strides} strides at ${fixed(d.legs.stepRate, 2)} steps/s; each leg reading is the mean of the two legs with the left and the right beside it, a stride running between the heel strikes of the leg's own foot as the report reads one:`,
     ...walkLegLines(d.legs),
     `limit: the bands are the spread of one actor's ${LEGS.styles.length} styles (${LEGS_SOURCE}), not a target; every reading comes from the places of the leg joint, the knee, the ankle and the base of the toes, so the foot is the line from the ankle to the base of the toes and the sole is not read; a foot is down by its speed, not by its height, so the stance reads shorter than a force plate's; a reading below the band is not always a fault: a planted foot that slides less than capture's is not.`,

@@ -15,6 +15,7 @@ const LIMBS = /UpperArm|LowerArm|Hand|UpperLeg|LowerLeg|Foot/
 /** The head joint's height above the spine joint in the test rig: each trunk bone's rest offset is 0.1 L. */
 const HEAD_ABOVE_SPINE = 0.4
 const DEG = Math.PI / 180
+const rotZ = (a: number): Quat => [0, 0, Math.sin(a / 2), Math.cos(a / 2)]
 const STRIDE_HZ = 0.9
 const TRUNK: readonly MotionTraceBone[] = ['spine', 'chest', 'upperChest', 'neck']
 const TRUNK_PITCH_DEG = 1.5
@@ -26,8 +27,14 @@ interface Walk {
   readonly roll?: { readonly left: readonly [number, number], readonly right: readonly [number, number] }
   /** The forearm's swing delay behind the upper arm, seconds (negative leads); by default 0.03. */
   readonly forearmLag?: number
-  /** How far each upper arm swings each way, the elbow bends at the front of the swing and each clavicle turns each way, degrees; by default 6, 14 and 1.2, as walking people's. */
-  readonly arms?: { readonly swing: number, readonly elbow: number, readonly clavicle: number }
+  /**
+   * How far each upper arm swings each way, the elbow bends over its stride, and each clavicle turns forward and rises
+   * each way, degrees; by default 6, 14, 1.2 and 1, as walking people's. `second` is the elbow's sinusoid twice a stride
+   * over its sinusoid once a stride, the two peaking together; by default 0.2, which keeps the elbow bent for less of
+   * the stride than it is straight, as people's. `nod` is the share of the chest's pitch with each step that the upper
+   * arm makes with it; by default 0, an arm that hangs still in the world.
+   */
+  readonly arms?: { readonly swing: number, readonly elbow: number, readonly clavicle: number, readonly rise?: number, readonly second?: number, readonly nod?: number }
   /** How far the head's yaw runs ahead of the root's in each turn, seconds (negative is late). */
   readonly headLead?: readonly number[]
   readonly skate?: { readonly ankle: number, readonly contact: number | null }
@@ -120,12 +127,16 @@ function walk(options: Walk = {}) {
       return multiply(yaw, rotX(-footPitch(bone.startsWith('left') ? 'left' : 'right', t) * DEG))
     // A turn about X by a negative angle swings a hanging segment forward.
     if (bone.endsWith('Shoulder'))
-      return multiply(yaw, rotY(-side * arms.clavicle * DEG * armForward(side, t)))
+      return multiply(yaw, multiply(rotY(-side * arms.clavicle * DEG * armForward(side, t)), rotZ(side * (arms.rise ?? 1) * DEG * armForward(side, t))))
+    const nod = (arms.nod ?? 0) * TRUNK_PITCH_DEG * DEG * step(t)
     if (bone.endsWith('UpperArm'))
-      return multiply(yaw, rotX(-arms.swing * DEG * armForward(side, t)))
+      return multiply(yaw, rotX(nod - arms.swing * DEG * armForward(side, t)))
     if (bone.endsWith('LowerArm') || bone.endsWith('Hand')) {
       const late = armForward(side, t - (options.forearmLag ?? 0.03))
-      return multiply(yaw, rotX(-arms.swing * DEG * late - arms.elbow / 2 * DEG * (1 + late)))
+      const second = arms.second ?? 0.2
+      // The cosine of twice an angle is twice its cosine squared less 1, and the bend is 0 where it is least.
+      const least = second > 0.25 ? -second - 1 / (8 * second) : second - 1
+      return multiply(yaw, rotX(nod - arms.swing * DEG * late - arms.elbow / 2 * DEG * (late + second * (2 * late * late - 1) - least)))
     }
     return yaw
   }
@@ -168,7 +179,7 @@ const SCENARIO_PASS = { 'scenario-walking-span': 'PASS', 'scenario-strides': 'PA
 describe('walk-form report', () => {
   it('passes a walk with its scenario cases that rolls on every step and trails the forearm by 33 ms, and prints each turn\'s head lead', () => {
     const report = walkFormReport(walk())
-    expect(statuses(report)).toEqual({ ...SCENARIO_PASS, 'roll-every-step': 'PASS', 'skate': 'PASS', 'wrist-lags': 'PASS', 'arm-opposition': 'PASS', 'knee-at-strike': 'PASS', 'swing-foot': 'PASS', 'turns-under-way': 'PASS', 'head-at-step-rate': 'PASS', 'travel-at-step-rate': 'PASS', 'arm-swing': 'PASS' })
+    expect(statuses(report)).toEqual({ ...SCENARIO_PASS, 'roll-every-step': 'PASS', 'skate': 'PASS', 'wrist-lags': 'PASS', 'arm-opposition': 'PASS', 'knee-at-strike': 'PASS', 'swing-foot': 'PASS', 'turns-under-way': 'PASS', 'head-at-step-rate': 'PASS', 'travel-at-step-rate': 'PASS', 'arm-swing': 'PASS', 'arm-shape': 'PASS' })
     expect(report.verdict).toBe('PASS')
     expect(report.detail.turns.map(turn => Math.round(turn.rootDeg / 90))).toEqual([1, -1, 1, -1, 1, -1, 1, 2])
     expect(report.detail.turns.every(turn => (turn.leadMs ?? 0) > 100)).toBe(true)
@@ -218,13 +229,13 @@ describe('walk-form report', () => {
     expect(sides.left.series.upperFore.front + sides.left.series.upperFore.back).toBeCloseTo(12, 1)
     expect(sides.left.series.flex.front + sides.left.series.flex.back).toBeGreaterThan(11)
     expect(sides.left.series.flex.front + sides.left.series.flex.back).toBeLessThan(14)
-    // The forearm's 0.03 s behind the upper arm adds 0.2 degrees to the elbow's 14.
-    expect(sides.right.series.elbow.front + sides.right.series.elbow.back).toBeCloseTo(14.2, 1)
+    // The forearm's 0.03 s behind the upper arm leaves the elbow's range within a quarter of a degree of its 14.
+    expect(sides.right.series.elbow.front + sides.right.series.elbow.back).toBeCloseTo(14, 0)
     expect(sides.left.series.clavicle.front + sides.left.series.clavicle.back).toBeCloseTo(2.4, 1)
     // The forearm is 0.03 s behind the upper arm at 0.9 strides a second, and the elbow is the angle between the two:
     // 13 degrees of the forearm's swing less 6 of the upper arm's, which puts the bend 0.05 of a stride behind.
     const behind = 2 * Math.PI * 0.03 * STRIDE_HZ
-    expect(sides.left.elbowLag).toBeCloseTo(Math.atan2(13 * Math.sin(behind), 13 * Math.cos(behind) - 6) / (2 * Math.PI), 3)
+    expect(sides.left.elbowLag).toBeCloseTo(Math.atan2(13 * Math.sin(behind), 13 * Math.cos(behind) - 6) / (2 * Math.PI), 2)
     expect(formatWalkForm(report)).toMatch(/upper arm swing: 1\d\.\d deg \(left 1\d\.\d, right 1\d\.\d\), capture walks' middle half 7\.1 to 19\.4, P5 to P95 2\.7 to 43\.4; /)
     expect(formatWalkForm(report)).toMatch(/upper arm out: .* \(printed, not judged\)/)
     expect(formatWalkForm(report)).toMatch(/upper arm swing's speed: \d+\.\d deg a second; capture walks' middle half 19\.7 to 46\.1, .* \(printed, not judged\)/)
@@ -233,10 +244,34 @@ describe('walk-form report', () => {
   it('fails arms that swing three times as far as the middle capture walk, and arms that do not swing', () => {
     const wide = walkFormReport(walk({ arms: { swing: 17, elbow: 34, clavicle: 3 } }))
     expect(statuses(wide)).toMatchObject({ 'arm-swing': 'FAIL', 'arm-opposition': 'PASS', 'wrist-lags': 'PASS', 'travel-at-step-rate': 'PASS' })
-    expect(wide.requirements.find(r => r.id === 'arm-swing')?.value).toMatch(/upper arm swing 3\d\.\d deg \(above\); elbow bend 34\.\d deg \(inside\); shoulder forward \d\.\d\d deg \(above\); hand fore-aft \d\.\d{3} arm lengths \(above\); hand in space \d\.\d{3} L \(above\)/)
+    expect(wide.requirements.find(r => r.id === 'arm-swing')?.value).toMatch(/upper arm swing 3\d\.\d deg \(above\); elbow bend 3[34]\.\d deg \(inside\); shoulder forward \d\.\d\d deg \(above\); shoulder up 2\.\d\d deg \(inside\); hand fore-aft \d\.\d{3} arm lengths \(above\); hand in space \d\.\d{3} L \(above\)/)
     const held = walkFormReport(walk({ arms: { swing: 0, elbow: 0, clavicle: 0 } }))
     expect(held.requirements.find(r => r.id === 'arm-swing')?.value).toMatch(/upper arm swing \d\.\d deg \(below\); elbow bend 0\.0 deg \(below\)/)
     expect(statuses(held)['arm-swing']).toBe('FAIL')
+  })
+
+  it('fails shoulders that do not rise and fall with the arms', () => {
+    const level = walkFormReport(walk({ arms: { swing: 6, elbow: 14, clavicle: 1.2, rise: 0 } }))
+    expect(level.requirements.find(r => r.id === 'arm-swing')?.value).toMatch(/shoulder forward 2\.\d\d deg \(inside\); shoulder up 0\.0\d deg \(below\)/)
+    expect(statuses(level)).toMatchObject({ 'arm-swing': 'FAIL', 'arm-shape': 'PASS' })
+  })
+
+  it('judges the arm\'s form: an elbow held straight through the back of the swing fails, and so does an upper arm that adds to the chest\'s nod', () => {
+    const shape = (report: ReturnType<typeof walkFormReport>) => report.requirements.find(r => r.id === 'arm-shape')?.value
+    // Arms that swing in the world under a chest that pitches with each step take all of its pitch out.
+    expect(shape(walkFormReport(walk()))).toMatch(/^elbow bend's share of its range above its mean 0\.60\d \(inside\); share of the chest's pitch with each step that the upper arm takes out (0\.9\d|1\.0)\d+ \(inside\); \d+ strides at 1\.80 steps\/s$/)
+    // With its second sinusoid at half its first, the bend has two lows and is under its mean for two thirds of the stride.
+    const straight = walkFormReport(walk({ arms: { swing: 6, elbow: 14, clavicle: 1.2, second: 0.5 } }))
+    expect(shape(straight)).toMatch(/^elbow bend's share of its range above its mean 0\.6[67]\d \(above\); .* \(inside\);/)
+    expect(statuses(straight)).toMatchObject({ 'arm-shape': 'FAIL', 'arm-swing': 'PASS', 'wrist-lags': 'PASS' })
+    expect(statuses(walkFormReport(walk({ arms: { swing: 6, elbow: 14, clavicle: 1.2, second: 0 } })))['arm-shape']).toBe('FAIL')
+    // An arm that rides the chest takes none of its pitch out, as the lowest of the capture walks; one that nods 1.3 times as far adds to it.
+    const riding = walkFormReport(walk({ arms: { swing: 6, elbow: 14, clavicle: 1.2, nod: 1 } }))
+    expect(shape(riding)).toMatch(/takes out -?0\.0\d\d \((inside|below)\);/)
+    const adding = walkFormReport(walk({ arms: { swing: 6, elbow: 14, clavicle: 1.2, nod: 1.3 } }))
+    expect(shape(adding)).toMatch(/takes out -0\.[23]\d\d \(below\);/)
+    expect(statuses(adding)).toMatchObject({ 'arm-shape': 'FAIL', 'arm-swing': 'PASS' })
+    expect(formatWalkForm(adding)).toMatch(/share of the chest's pitch with each step that the upper arm takes out: -0\.[23]\d\d \(left -0\.[23]\d\d, right -0\.[23]\d\d\); capture walks -0\.014 to 1\.819, fit 0\.835; /)
   })
 
   it('fails arms that swing forward with the leg of their own side', () => {

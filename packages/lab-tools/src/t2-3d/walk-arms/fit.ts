@@ -53,10 +53,10 @@ export const WALK_ARM_MEASURES: Readonly<Record<WalkArmSeries, { readonly label:
 }
 
 /**
- * The series `walk-form` judges, each by the range of its mean stride as the mean of the two arms: the three sizes the
+ * The series `walk-form` judges, each by the range of its mean stride as the mean of the two arms: the four sizes the
  * gait is fitted by, and the wrist's travel forward and back, which is what a viewer sees of them.
  */
-export const WALK_ARM_JUDGED = ['flex', 'elbow', 'clavicle', 'handFore', 'handInSpace'] as const satisfies readonly WalkArmSeries[]
+export const WALK_ARM_JUDGED = ['flex', 'elbow', 'clavicle', 'clavicleRise', 'handFore', 'handInSpace'] as const satisfies readonly WalkArmSeries[]
 
 /**
  * One series over the walk's strides. `front` and `back` are how far the mean stride goes above and below its own mean,
