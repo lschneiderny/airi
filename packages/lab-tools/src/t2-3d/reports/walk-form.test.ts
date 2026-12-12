@@ -55,6 +55,13 @@ interface Walk {
   readonly rollDelay?: number
   /** The last seconds of walking close up: the legs swing a tenth as far and the feet stay flat. */
   readonly closing?: number
+  /**
+   * From `from` seconds before the walk ends she turns `degrees` from her path over half a second toward where she will
+   * stand, while she travels on along it, as she does to face the viewer at the end of a walk.
+   */
+  readonly arrivalTurn?: { readonly degrees: number, readonly from: number }
+  /** Each hip joint stands this far out to its side of the hips, L, so the feet walk apart; by default 0. */
+  readonly stance?: number
   /** Each arm swings forward with the leg of its own side instead of against it. */
   readonly armWithLeg?: boolean
   /** The knee's flexion through the stance, degrees, under the bend of the swing; by default 6, as walking people's at the strike. */
@@ -124,7 +131,8 @@ function walk(options: Walk = {}) {
     // The knee bends 60 degrees more in a full swing, which lifts the foot clear of the floor.
     return ((options.kneeBendDeg ?? 6) + 60 * swing(t) * hump(strideShare(bone.startsWith('left') ? 'left' : 'right', t) - 0.7, 0.25)) * DEG
   }
-  const turnYaw = (t: number) => turns.reduce((sum, [start, degrees, seconds]) => sum + degrees * DEG * Math.min(1, Math.max(0, (t - start) / seconds)), 0)
+  const arrivalTurn = (t: number) => options.arrivalTurn ? options.arrivalTurn.degrees * DEG * Math.min(1, Math.max(0, (t - walkSeconds + options.arrivalTurn.from) / 0.5)) : 0
+  const turnYaw = (t: number) => arrivalTurn(t) + turns.reduce((sum, [start, degrees, seconds]) => sum + degrees * DEG * Math.min(1, Math.max(0, (t - start) / seconds)), 0)
   const turning = (t: number) => turns.some(([start, , seconds]) => t >= start && t < start + seconds)
   const mode = (t: number) => t < walkSeconds ? 3 : turning(t) ? ((options.turnsInModeChannel ?? true) ? 1 : 3) : 0
   // The foot is toe-up about its heel strike, flat through the stance, and toe-down from 0.4 of its stride until it
@@ -205,6 +213,8 @@ function walk(options: Walk = {}) {
       return [0, -0.025, 0]
     if (bone.endsWith('UpperArm'))
       return [bone.startsWith('left') ? 0.1 : -0.1, 0, 0]
+    if (bone.endsWith('UpperLeg'))
+      return [(bone.startsWith('left') ? 1 : -1) * (options.stance ?? 0), -0.1, 0]
     if (bone.endsWith('LowerArm') || bone.endsWith('Hand'))
       return [0, -0.3, 0]
     if (bone.endsWith('Toes'))
@@ -260,6 +270,18 @@ describe('walk-form report', () => {
     expect(report.detail.shortSteps.length).toBeGreaterThan(0)
     expect(report.detail.shortSteps.every(step => step.t >= 28.6 && step.t < 30)).toBe(true)
     expect(statuses(walkFormReport(walk({ closing: 1.3, roll: { left: [14, -32], right: [0, 0] } })))['roll-every-step']).toBe('FAIL')
+  })
+
+  it('does not judge a closing step set down beside the other foot while she turns off her path, and still fails a full step held flat there', () => {
+    // Turned 60 degrees from the path, the feet's 0.1 L sideways stance reaches 0.087 L along the path, past a full step's 0.078.
+    const turned = { arrivalTurn: { degrees: 60, from: 1.3 }, stance: 0.1 }
+    const report = walkFormReport(walk({ ...turned, closing: 1.3 }))
+    expect(statuses(report)['roll-every-step']).toBe('PASS')
+    expect(report.detail.shortSteps.some(step => step.t >= 28.7 && step.t < 30)).toBe(true)
+    // Without the closing the legs swing fully through the turn: each step reaches its full length along her facing,
+    // so a flat one there is judged.
+    const flat = walkFormReport(walk({ ...turned, roll: { left: [14, -32], right: [0, 0] } })).detail.flatSteps
+    expect(flat.some(step => step.t >= 28.7 && step.t < 30)).toBe(true)
   })
 
   it('judges the forearm\'s lag against the capture walks: 100 ms behind the upper arm fails, and so does 120 ms ahead of it', () => {
