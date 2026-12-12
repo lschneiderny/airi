@@ -144,3 +144,63 @@ describe('rest jitter', () => {
     expect(new SecondaryMotionMeasure(crossingRig, null).finish().restJitter).toBeUndefined()
   })
 })
+
+describe('turn past the limit', () => {
+  /** A hips bone and two bones hung from its body: `locked` locks rotation, `limited` allows 20 degrees on one axis. */
+  const degree = Math.PI / 180
+  const limitRig: SecondarySource = {
+    bones: [{ name: 'hips', parent: -1 }, { name: 'locked', parent: 0 }, { name: 'limited', parent: 0 }, { name: 'free', parent: 0 }],
+    bodies: [
+      body('hips', 0, 0, 0, [1, 0, 0], [0, 10, 0]),
+      body('locked', 1, 1, 0, [0.3, 0, 0], [-1, 8, 0]),
+      body('limited', 2, 1, 0, [0.3, 0, 0], [1, 8, 0]),
+      body('free', 3, 1, 0, [0.3, 0, 0], [0, 8, 1]),
+    ],
+    joints: [
+      { a: 0, b: 1, rotationMin: [0, 0, 0], rotationMax: [0, 0, 0] },
+      { a: 0, b: 2, rotationMin: [-20 * degree, 0, 0], rotationMax: [20 * degree, 0, 0] },
+      // An axis whose lower limit is above its upper is free, so this bone has no limit to pass.
+      { a: 0, b: 3, rotationMin: [1, 0, 0], rotationMax: [-1, 0, 0] },
+    ],
+    head: null,
+  }
+  /** The bind pose with the hips turned by `hips` degrees and the given bones by their own about z. */
+  const turned = (hips: number, bones: Record<number, number>) => {
+    const skin = pose(4).skin
+    const rotate = (bone: number, degrees: number) => {
+      const r = degrees * degree
+      skin.set([Math.cos(r), Math.sin(r), 0, 0, -Math.sin(r), Math.cos(r), 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], bone * 16)
+    }
+    rotate(0, hips)
+    for (const [bone, degrees] of Object.entries(bones))
+      rotate(Number(bone), hips + degrees)
+    return { skin }
+  }
+
+  it('reports the largest and the median turn against the parent past each bone\'s limit', () => {
+    const measure = new SecondaryMotionMeasure(limitRig, null)
+    // The hips turn 40 degrees and carry everything with them: no bone turns against its parent.
+    measure.sample(0, turned(40, { 1: 0, 2: 0, 3: 0 }))
+    // The locked bone turns 5 degrees against the hips, the limited one 30 and the free one 90.
+    measure.sample(1, turned(40, { 1: 5, 2: 30, 3: 90 }))
+    measure.sample(2, turned(0, { 1: 3, 2: 10, 3: 0 }))
+    const { limitExcess } = measure.finish()
+    expect(limitExcess.bones).toBe(2)
+    expect(limitExcess.largest.bone).toBe('limited')
+    expect(limitExcess.largest.degrees).toBeCloseTo(10, 6)
+    expect(limitExcess.median).toBeCloseTo(7.5, 6)
+  })
+
+  it('leaves out a bone the rig reader holds drawn: one under a moved bone without a body of its own', () => {
+    // `locked` is simulated; `bare` below it has no body, so physics moves it; `held` below that is drawn by the reader.
+    const rig: SecondarySource = {
+      ...limitRig,
+      bones: [...limitRig.bones, { name: 'bare', parent: 1 }, { name: 'held', parent: 4 }],
+      bodies: [...limitRig.bodies, body('held', 5, 1, 0, [0.3, 0, 0], [-1, 6, 0])],
+      joints: [...limitRig.joints, { a: 0, b: 4, rotationMin: [0, 0, 0], rotationMax: [0, 0, 0] }],
+    }
+    const measure = new SecondaryMotionMeasure(rig, null)
+    measure.sample(0, { skin: pose(6).skin })
+    expect(measure.finish().limitExcess.bones).toBe(2)
+  })
+})

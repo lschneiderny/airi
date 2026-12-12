@@ -40,7 +40,12 @@ export function readSecondarySource(mmd: MMD): SecondarySource {
         new Vector3(1, 1, 1),
       )).elements),
     })),
-    joints: pmx.joints.map(joint => ({ a: joint.rigidbodyIndexA, b: joint.rigidbodyIndexB })),
+    joints: pmx.joints.map(joint => ({
+      a: joint.rigidbodyIndexA,
+      b: joint.rigidbodyIndexB,
+      rotationMin: [joint.rotationMin[0], joint.rotationMin[1], joint.rotationMin[2]],
+      rotationMax: [joint.rotationMax[0], joint.rotationMax[1], joint.rotationMax[2]],
+    })),
     head: headIndex < 0 ? null : headIndex,
   }
 }
