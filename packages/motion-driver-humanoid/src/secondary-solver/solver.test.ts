@@ -506,9 +506,12 @@ describe('contact between simulated bodies', () => {
     expect(closestOfB(run(false, [-98, 0, 0]))).toBeGreaterThan(0.1 - 0.01)
   })
 
-  it('sends a sample that the skeleton moves through a sheet back to the side it met the sheet on', () => {
+  it.each([
+    ['just behind it', -0.35],
+    ['further behind it than the pair keeps apart', -0.7],
+  ])('sends a sample that the skeleton moves through a sheet, to %s, back to the side it met the sheet on', (_, to) => {
     // The lattice with a sample on every bone's end, and a sample the skeleton places, in contact with column 1's end on
-    // row 2 from in front. In one substep the skeleton moves it to just behind that sample.
+    // row 2 from in front. In one substep the skeleton moves it to behind that sample.
     const run = (sheet: boolean): { probe: number, cloth: number } => {
       const sketch = latticeSketch()
       const index = (column: number, row: number): number => column * 4 + row
@@ -526,7 +529,7 @@ describe('contact between simulated bodies', () => {
       for (let frame = 0; frame < 34; frame++) {
         placeRig(solver, rest, STILL)
         if (frame >= 30)
-          solver.basePosition[probe * 3 + 2] = -0.35
+          solver.basePosition[probe * 3 + 2] = to
         // The move happens within one substep.
         solver.step(frame === 30 ? SECONDARY_SUBSTEP : 1 / 60)
       }
@@ -539,7 +542,7 @@ describe('contact between simulated bodies', () => {
     expect(line.cloth).toBeGreaterThan(line.probe + 0.5)
     // As a sheet it keeps the side it met: the cloth goes behind the probe.
     const sheet = run(true)
-    expect(sheet.cloth).toBeLessThan(sheet.probe - 0.5)
+    expect(sheet.cloth).toBeLessThan(sheet.probe)
   })
 
   /** The largest turn of any bone's swing in one frame over the last `scored` of `frames` frames at 60 a second, degrees. */

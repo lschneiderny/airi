@@ -576,20 +576,14 @@ export class SecondarySolver {
       const dz = p[ia + 2] + (p[ib + 2] - p[ia + 2]) * ti - p[ja + 2] - (p[jb + 2] - p[ja + 2]) * tj
       const d = Math.hypot(dx, dy, dz)
       const keep = this.contactDistance[k]
-      if (d >= keep || d < EPSILON)
-        continue
-      const wia = inverseMass[samples.a[i]] * (1 - ti)
-      const wib = inverseMass[samples.b[i]] * ti
-      const wja = inverseMass[samples.a[j]] * (1 - tj)
-      const wjb = inverseMass[samples.b[j]] * tj
-      const share = wia * (1 - ti) + wib * ti + wja * (1 - tj) + wjb * tj
-      if (share === 0)
+      if (d < EPSILON)
         continue
       // Pushed apart along the line between them, to where the second sample would stand on the side the pair keeps: a
       // sample that has come to the other side across a sheet goes back the way it came, to the mirror of where it is.
       let ux = dx
       let uy = dy
       let uz = dz
+      let crossed = false
       const side = this.contactSide[k]
       const own = side === 1 || side === -1 ? i : j
       if (side !== 0 && this.sheetNormal(this.sampleBend[own])) {
@@ -601,13 +595,25 @@ export class SecondarySolver {
         const beside = Math.sqrt(Math.max(d * d - along * along, 0))
         const weight = 1 - beside / samples.radius[own]
         if (along < 0 && weight > 0) {
+          crossed = true
           ux -= 2 * along * weight * this.normal[0] * sign
           uy -= 2 * along * weight * this.normal[1] * sign
           uz -= 2 * along * weight * this.normal[2] * sign
         }
       }
-      // The pair moves from `d` apart to `u` scaled to the distance it keeps, shared by inverse mass.
-      const scale = keep / d
+      // A sample that came through further than the pair keeps apart goes back as far as it came.
+      if (d >= keep && !crossed)
+        continue
+      const wia = inverseMass[samples.a[i]] * (1 - ti)
+      const wib = inverseMass[samples.b[i]] * ti
+      const wja = inverseMass[samples.a[j]] * (1 - tj)
+      const wjb = inverseMass[samples.b[j]] * tj
+      const share = wia * (1 - ti) + wib * ti + wja * (1 - tj) + wjb * tj
+      if (share === 0)
+        continue
+      // The pair moves from `d` apart to `u` scaled to the distance it keeps, or to `d` when that is further, shared by
+      // inverse mass.
+      const scale = Math.max(keep, d) / d
       ux = ux * scale - dx
       uy = uy * scale - dy
       uz = uz * scale - dz
@@ -1470,10 +1476,10 @@ function longRangeAttachments(rig: SecondaryRig): { anchor: Int32Array, length: 
 
 /**
  * Per sample, the bend that gives the sheet's normal at it, or -1: the bend at the sample's end particle, else at its
- * head, else one its end or head is a neighbour in. A carried sample is on its segment's sheet.
+ * head, else one its end or head is a neighbour in. Carried samples meet no other sample, so theirs goes unread.
  */
 function sheetBends(rig: SecondaryRig): Int32Array {
-  const { bends, samples, segments } = rig
+  const { bends, samples } = rig
   const middle = new Int32Array(rig.particleCount).fill(-1)
   const neighbour = new Int32Array(rig.particleCount).fill(-1)
   for (let k = 0; k < bends.count; k++) {
@@ -1486,9 +1492,8 @@ function sheetBends(rig: SecondaryRig): Int32Array {
   const bendAt = (particle: number): number => middle[particle] >= 0 ? middle[particle] : neighbour[particle]
   const result = new Int32Array(samples.count).fill(-1)
   for (let k = 0; k < samples.count; k++) {
-    const carrier = samples.carrier[k]
-    const end = carrier >= 0 ? segments.to[carrier] : samples.b[k]
-    const head = carrier >= 0 ? segments.from[carrier] : samples.a[k]
+    const end = samples.b[k]
+    const head = samples.a[k]
     result[k] = middle[end] >= 0 ? middle[end] : middle[head] >= 0 ? middle[head] : bendAt(end) >= 0 ? bendAt(end) : bendAt(head)
   }
   return result
