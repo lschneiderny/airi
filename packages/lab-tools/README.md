@@ -140,10 +140,18 @@ speed), not 3D speed, and `gait.armSwingLagMs` takes the lag of the largest
 signed r within 0.5 s each way, in walking spans of at least 2 s, instead of
 the largest |r| within 0.25 s. Every product walk read 0.25 s, the edge of
 that search, because her forearm trails by about 0.3 s; a wider |r| search
-takes the anti-phase lobe on human walks. Only the walk values moved. Version 9,
-the current gate, bounds `gait.armSwingLagMs` above as well as below, at
+takes the anti-phase lobe on human walks. Only the walk values moved. Version 9
+bounds `gait.armSwingLagMs` above as well as below, at
 `2 * P95 - P50` (147 ms), so a forearm that trails the upper arm by far more
-than people's fails; only that band and one held-out walk's verdict moved. Frozen band files
+than people's fails; only that band and one held-out walk's verdict moved.
+Version 10, the current gate, reads a limb bone's activity without its turn
+about its own length: the clavicles, upper arms, forearms, thighs and shins
+(`LENGTH_CHILD` in `metrics/bones.ts`). A capture skeleton turns them about
+their length and a rig hardly does, so the floors fitted on the whole turn
+asked a rig for motion it does not make: the walk's clavicle floor was
+0.0567 rad/s and is 0.0412. The floors, the tests of a window against them
+(chain, coverage, bilateral) and the floor of a still column in
+dimensionality moved; no status, side or held-out verdict did. Frozen band files
 are immutable. Changing a band, detector, formula, window, or gated list requires
 the next version, a new file and SHA-256, in an isolated freeze commit before
 judging runs. A hash mismatch refuses scoring. A failing run never authorizes

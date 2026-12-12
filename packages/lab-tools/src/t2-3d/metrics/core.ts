@@ -19,9 +19,13 @@ function floorsBySpan(p: PreparedTrace, params: DetectorParameters): (span: Span
   return span => p.dozeSpans.some(s => s.start <= span.start && span.end <= s.end) ? doze : params.floors
 }
 
-/** P10: a_b = sqrt(mean_t |O6_b|^2), rad/s, over the supplied window. */
+/** P10: a_b = sqrt(mean_t |A6_b|^2), rad/s, over the supplied window; since gate version 10 without a limb's turn about its length. */
 export function activity(p: PreparedTrace, span: Span): Partial<Record<MotionTraceBone, number>> {
-  return Object.fromEntries(p.input.trace.rig.bones.map(b => [b, rms((p.o6[b] ?? []).slice(span.start, span.end))]))
+  return Object.fromEntries(p.input.trace.rig.bones.map(b => [b, boneActivity(p, b, span)]))
+}
+
+function boneActivity(p: PreparedTrace, bone: MotionTraceBone, span: Span): number {
+  return rms((p.a6[bone] ?? []).slice(span.start, span.end))
 }
 
 /** M1: |r(0)| and |subframe argmax |r(k)|| * 1000/60, on the shared principal axis. */
@@ -37,7 +41,7 @@ function chainMetrics(p: PreparedTrace, params: DetectorParameters): MetricResul
       const aa = (p.o6[a] ?? []).slice(s.start, s.end)
       const bb = (p.o6[b] ?? []).slice(s.start, s.end)
       const floors = floorsIn(s)
-      if (rms(aa) < (floors[a] ?? Infinity) || rms(bb) < (floors[b] ?? Infinity))
+      if (boneActivity(p, a, s) < (floors[a] ?? Infinity) || boneActivity(p, b, s) < (floors[b] ?? Infinity))
         return null
       const axis = principalAxis(aa.map((v, i) => add(v, bb[i])))
       const c = axis ? laggedCorrelation(aa.map(v => dot(v, axis)), bb.map(v => dot(v, axis)), 30) : null
@@ -77,7 +81,7 @@ function coverageMetrics(p: PreparedTrace, params: DetectorParameters): MetricRe
       return skipped(id, 'fraction', 'window', 'missing-floor')
     return windowResult(p, id, 'fraction', (s) => {
       const floors = floorsIn(s)
-      return mean(bones.map(b => rms((p.o6[b] ?? []).slice(s.start, s.end)) >= (floors[b] ?? Infinity) ? 1 : 0))
+      return mean(bones.map(b => boneActivity(p, b, s) >= (floors[b] ?? Infinity) ? 1 : 0))
     })
   })
   const fingers = p.input.trace.rig.bones.filter(isFinger)
@@ -126,7 +130,7 @@ function bilateralMetrics(p: PreparedTrace, params: DetectorParameters): MetricR
       const aa = (p.o6[a] ?? []).slice(s.start, s.end)
       const bb = (p.o6[b] ?? []).slice(s.start, s.end)
       const floors = floorsIn(s)
-      if (rms(aa) < (floors[a] ?? Infinity) || rms(bb) < (floors[b] ?? Infinity))
+      if (boneActivity(p, a, s) < (floors[a] ?? Infinity) || boneActivity(p, b, s) < (floors[b] ?? Infinity))
         return null
       const ua = principalAxis(aa)
       const ub = principalAxis(bb)
@@ -135,7 +139,7 @@ function bilateralMetrics(p: PreparedTrace, params: DetectorParameters): MetricR
   })
 }
 
-/** M7: trace(C)^2 / sum_ij C_ij^2 of columns O6_b/max(a_b,floor_b); unit dimensions. */
+/** M7: trace(C)^2 / sum_ij C_ij^2 of columns O6_b/max(rms(O6_b),floor_b); unit dimensions. */
 function dimension(p: PreparedTrace, params: DetectorParameters, set: readonly MotionTraceBone[]): (span: Span) => number | null {
   const floorsIn = floorsBySpan(p, params)
   return (s) => {

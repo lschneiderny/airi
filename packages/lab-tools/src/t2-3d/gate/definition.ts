@@ -28,12 +28,17 @@ export const LIMITATION = 'Scores compare motion statistics with bands derived f
  * Version 9 refits the bands with an upper side on `gait.armSwingLagMs`, at `2 * P95 - P50` as every two-sided band: a
  * forearm that trails the upper arm by far more than people's does fails, as the product's did by 0.3 s before the walk
  * timed the elbow itself. Only that band's side and bound and one held-out walk's verdict change.
+ * Version 10 refits the bands with each limb bone's activity read without its turn about its own length (`a6`,
+ * `LENGTH_CHILD`): the clavicles, upper arms, forearms, thighs and shins. A capture skeleton turns them about their
+ * length and a rig hardly does, so a floor fitted on the whole turn asked a rig for motion it does not make: the walk's
+ * clavicle floor was 0.0567 rad/s whole and is 0.0412 without that turn. The floors, the window tests against them
+ * (chain, coverage, bilateral) and the columns' floor in dimensionality move; no status, side or held-out verdict does.
  */
 export const motionQualityGate = {
   id: 'mmd-motion-quality',
-  version: 9,
+  version: 10,
   limitation: LIMITATION,
-  bandsSha256: '32433debba678a06b7401efee84e1b605f303e99c19e3c6ac3ba7b0da32b1ca3',
+  bandsSha256: '06e24674e3d37e73a1ac9ddc902c2161c4e1a00cc8ce87f57f5d7c1dd288059b',
   refusals: [
     'trace-unreadable',
     'trace-kind',
