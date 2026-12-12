@@ -312,6 +312,84 @@ describe('secondarySolver', () => {
     expect(solver.position[5]).toBeLessThan(-0.05)
   })
 
+  it('pushes a sheet\'s sample out level from a round collider on the bone its chain hangs from, and up from any other', () => {
+    // A free particle 0.2 above the axis of a capsule lying along X and 0.1 in front of it, inside its 0.3 radius plus
+    // the sample's 0.1. On a sheet it is the middle of a row between two placed particles, under a bend that never
+    // acts. It is on no bone, so only the push moves it.
+    const pushed = (hangsFrom: boolean, onSheet: boolean): number[] => {
+      const { rig, rest } = buildRig({
+        particles: [{ at: [0, -1, 0.1], mass: 1 }, { at: [-1, -1, 0.1], mass: 0 }, { at: [1, -1, 0.1], mass: 0 }, { at: [-1, 0, 0.1], mass: 0 }],
+        segments: [{ from: 3, to: 1, parent: -1 }],
+        bends: onSheet ? [{ a: 1, b: 0, c: 2, segment: 0, low: -1e9, high: 1e9 }] : [],
+        samples: [{ a: 0, b: 0, t: 0, radius: 0.1, colliders: [0], hangsFrom }],
+        colliders: [{ kind: COLLIDER_CAPSULE, radius: 0.3 }],
+      })
+      const solver = new SecondarySolver(rig, { gravity: [0, 0, 0] })
+      solver.colliderA.set([-2, -1.2, 0])
+      solver.colliderB.set([2, -1.2, 0])
+      solver.basePosition.set(rest)
+      solver.reset()
+      solver.step(SECONDARY_SUBSTEP)
+      return [solver.position[1] - rest[1], solver.position[2] - rest[2]]
+    }
+
+    // Level, as far as the surface is at its height: to the square root of 0.4² - 0.2², 0.346 in front of the axis.
+    const [levelUp, levelOut] = pushed(true, true)
+    expect(levelUp).toBeCloseTo(0, 9)
+    expect(levelOut).toBeCloseTo(Math.sqrt(0.4 ** 2 - 0.2 ** 2) - 0.1, 9)
+    // Along the nearest surface, mostly up: from a collider its chain does not hang from, or off a sheet, as hair.
+    const offset = Math.hypot(0.2, 0.1)
+    for (const [up, out] of [pushed(false, true), pushed(true, false)]) {
+      expect(up).toBeCloseTo(0.2 / offset * (0.4 - offset), 9)
+      expect(out).toBeCloseTo(0.1 / offset * (0.4 - offset), 9)
+    }
+  })
+
+  it('pushes a sheet\'s sample out level onto a tilted capsule\'s surface', () => {
+    // A capsule along (1, 1, 0), the sample 0.2 up and 0.2 back across its axis, inside its 0.3 radius plus 0.1.
+    const { rig, rest } = buildRig({
+      particles: [{ at: [-0.2, 0.2, 0], mass: 1 }, { at: [-1, 0.2, 0], mass: 0 }, { at: [1, 0.2, 0], mass: 0 }, { at: [-1, 1, 0], mass: 0 }],
+      segments: [{ from: 3, to: 1, parent: -1 }],
+      bends: [{ a: 1, b: 0, c: 2, segment: 0, low: -1e9, high: 1e9 }],
+      samples: [{ a: 0, b: 0, t: 0, radius: 0.1, colliders: [0], hangsFrom: true }],
+      colliders: [{ kind: COLLIDER_CAPSULE, radius: 0.3 }],
+    })
+    const solver = new SecondarySolver(rig, { gravity: [0, 0, 0] })
+    solver.colliderA.set([-2, -2, 0])
+    solver.colliderB.set([2, 2, 0])
+    solver.basePosition.set(rest)
+    solver.reset()
+    solver.step(SECONDARY_SUBSTEP)
+
+    const [x, y, z] = [solver.position[0], solver.position[1], solver.position[2]]
+    expect(y).toBeCloseTo(0.2, 9)
+    // On the surface: 0.4 from the axis, not short of it.
+    expect(Math.hypot(x, y, z) ** 2 - ((x + y) / Math.SQRT2) ** 2).toBeCloseTo(0.4 ** 2, 9)
+  })
+
+  it('keeps the nearest-surface push for a sheet\'s sample that a level move would carry past a capsule\'s end', () => {
+    // A capsule from the origin along (1, 1, 0), the sample 0.2 up and 0.2 back across its axis, a twentieth of the way
+    // along. Level, it would leave the cylinder past the lower end, where the cap's surface is nearer.
+    const { rig, rest } = buildRig({
+      particles: [{ at: [-0.15, 0.25, 0], mass: 1 }, { at: [-1, 0.25, 0], mass: 0 }, { at: [1, 0.25, 0], mass: 0 }, { at: [-1, 1, 0], mass: 0 }],
+      segments: [{ from: 3, to: 1, parent: -1 }],
+      bends: [{ a: 1, b: 0, c: 2, segment: 0, low: -1e9, high: 1e9 }],
+      samples: [{ a: 0, b: 0, t: 0, radius: 0.1, colliders: [0], hangsFrom: true }],
+      colliders: [{ kind: COLLIDER_CAPSULE, radius: 0.3 }],
+    })
+    const solver = new SecondarySolver(rig, { gravity: [0, 0, 0] })
+    solver.colliderA.set([0, 0, 0])
+    solver.colliderB.set([1, 1, 0])
+    solver.basePosition.set(rest)
+    solver.reset()
+    solver.step(SECONDARY_SUBSTEP)
+
+    // Out along the offset from the axis to 0.4, up and back alike.
+    const push = 0.4 - Math.hypot(0.2, 0.2)
+    expect(solver.position[0]).toBeCloseTo(-0.15 - push / Math.SQRT2, 9)
+    expect(solver.position[1]).toBeCloseTo(0.25 + push / Math.SQRT2, 9)
+  })
+
   it('pushes a sample off a box only where it touches the box', () => {
     // A weightless tip off the corner of a unit box: diagonally 0.127 from the corner, so a radius of 0.1 clears it.
     const sketch: RigSketch = {

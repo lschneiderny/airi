@@ -82,6 +82,13 @@ export interface SampleTable {
    */
   allowance: Float64Array
   /**
+   * Per candidate entry, 1 when the collider is on the bone the sample's chain hangs from; for a link's sample, on the
+   * bone both its chains hang from. A round collider there pushes a sheet's sample out level instead of up, so an arm
+   * that pins a skirt against the hips rarely lifts it over them. A sample whose level move would pass a capsule's end,
+   * or that sits right above the axis, keeps the push along the nearest surface.
+   */
+  hangsFrom: Uint8Array
+  /**
    * Per sample, its joint group: the connected set of simulated bodies under the author's joints. Samples of different
    * groups keep apart; samples of one group never touch.
    */

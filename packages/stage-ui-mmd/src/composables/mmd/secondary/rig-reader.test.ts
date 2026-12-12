@@ -261,6 +261,22 @@ describe('readMMDSecondaryRig', () => {
     expect(samples.t[s]).toBeCloseTo(0.5, 12)
   })
 
+  it('marks the colliders on the bone a chain hangs from, and no other collider its samples may meet', () => {
+    const { rig } = withRoot()
+    const hips = rig.body(0, [0, 9, 0], { physicsMode: 0, shapeSize: [1, 0, 0], collisionGroup: 0, collisionMask: 0xFFFF })
+    const arm = rig.bone(0, [3, 9, 0])
+    const forearm = rig.body(arm, [3, 8.5, 0], { physicsMode: 0, shapeSize: [0.5, 0, 0], collisionGroup: 0, collisionMask: 0xFFFF })
+    const bone = rig.bone(0, [1.5, 9.5, 0])
+    rig.joint(hips, rig.body(bone, [1.5, 9, 0], { collisionMask: 0xFFFF }))
+    const { rig: tables, colliderBody } = rig.read()
+    const { samples } = tables
+
+    for (let s = 0; s < samples.count; s++) {
+      const entries = Array.from({ length: samples.candidateCount[s] }, (_, k) => samples.candidateStart[s] + k)
+      expect(entries.map(entry => [colliderBody[samples.candidates[entry]], samples.hangsFrom[entry]])).toEqual([[hips, 1], [forearm, 0]])
+    }
+  })
+
   it('lets a body that starts inside a collider it may touch stay as deep as it rests, its anchor\'s or another', () => {
     const { rig } = withRoot()
     const torso = rig.body(0, [0, 9, 0], { physicsMode: 0, shapeSize: [1, 0, 0], collisionGroup: 0, collisionMask: 0xFFFF })
