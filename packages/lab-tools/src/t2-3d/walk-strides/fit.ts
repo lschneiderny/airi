@@ -44,9 +44,9 @@ export const WALK_STRIDE_SWINGS = WALK_STRIDE_PARTS.filter((part): part is WalkS
 
 /**
  * The parts the gait varies from stride to stride (`WALK_STRIDE_FIT` in motion-driver-humanoid), which `walk-form`
- * judges against the capture walks. The stride's time and length vary by `WALK_PACE_FIT`, whose carry one walk is too
- * short to judge; the thigh's swing varies with the legs' plan, the clavicle's rise rides the arm's swing, and the head
- * is steadied, so those are printed and not judged.
+ * judges against the capture walks. The stride's time and length vary by `WALK_PACE_FIT`, which `stride-pace` reports
+ * and does not judge; the thigh's swing varies with the legs' plan, the clavicle's rise rides the arm's swing, and the
+ * head is steadied, so those are printed and not judged.
  */
 export const WALK_STRIDE_VARIED = ['upperArm', 'elbow', 'clavicle', 'chest', 'travel'] as const satisfies readonly WalkStrideSwing[]
 

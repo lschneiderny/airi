@@ -225,7 +225,7 @@ const SCENARIO_PASS = { 'scenario-walking-span': 'PASS', 'scenario-strides': 'PA
 describe('walk-form report', () => {
   it('passes a walk with its scenario cases that rolls on every step and trails the forearm by 33 ms, and prints each turn\'s head lead', () => {
     const report = walkFormReport(walk({ vary: true, palmBackDeg: 20 }))
-    expect(statuses(report)).toEqual({ ...SCENARIO_PASS, 'roll-every-step': 'PASS', 'skate': 'PASS', 'wrist-lags': 'PASS', 'arm-opposition': 'PASS', 'knee-at-strike': 'PASS', 'swing-foot': 'PASS', 'turns-under-way': 'PASS', 'head-at-step-rate': 'PASS', 'travel-at-step-rate': 'PASS', 'arm-swing': 'PASS', 'arm-shape': 'PASS', 'strides-differ': 'PASS', 'pace': 'PASS', 'palm-facing': 'PASS' })
+    expect(statuses(report)).toEqual({ ...SCENARIO_PASS, 'roll-every-step': 'PASS', 'skate': 'PASS', 'wrist-lags': 'PASS', 'arm-opposition': 'PASS', 'knee-at-strike': 'PASS', 'swing-foot': 'PASS', 'turns-under-way': 'PASS', 'head-at-step-rate': 'PASS', 'travel-at-step-rate': 'PASS', 'arm-swing': 'PASS', 'arm-shape': 'PASS', 'strides-differ': 'PASS', 'pace': 'PASS', 'stride-pace': 'REPORT', 'palm-facing': 'PASS' })
     expect(report.verdict).toBe('PASS')
     expect(report.detail.turns.map(turn => Math.round(turn.rootDeg / 90))).toEqual([1, -1, 1, -1, 1, -1, 1, 2])
     expect(report.detail.turns.every(turn => (turn.leadMs ?? 0) > 100)).toBe(true)
@@ -531,6 +531,14 @@ describe('walk-form report', () => {
     expect(palm(20)).toMatchObject({ status: 'PASS', value: expect.stringMatching(/^(19|20)\.\d\d deg \(inside\)/) })
     expect(palm(60)?.status).toBe('FAIL')
     expect(walkFormReport(walk()).requirements.find(r => r.id === 'palm-facing')).toMatchObject({ status: 'NOT-EXERCISED', value: expect.stringContaining('finger joint') })
+  })
+
+  it('reports a stride pace whose carry cannot be read as not read, not as missing the bar', () => {
+    // A walk of 5 s holds one steady pair of strides and no run of three, so no carry can be read.
+    const pace = walkFormReport(walk({ walkSeconds: 5 })).requirements.find(r => r.id === 'stride-pace')
+    expect(pace).toMatchObject({ status: 'REPORT', value: expect.stringContaining('carry not read, no steady run of three strides that differ'), rule: expect.stringContaining('report only (the reading is not read)') })
+    expect(walkFormReport(walk()).requirements.find(r => r.id === 'stride-pace')).toMatchObject({ status: 'REPORT', rule: expect.stringContaining('report only (the reading meets the bar)') })
+    expect(walkFormReport(walk({ walkSeconds: 2 })).requirements.find(r => r.id === 'stride-pace')).toMatchObject({ status: 'REPORT', rule: expect.stringContaining('report only (the reading is not read)') })
   })
 
   it('refuses a run that is not walk-class', () => {
