@@ -355,6 +355,31 @@ describe('secondarySolver', () => {
     expect(largestDifference(runs.map(run => run.solver))).toBeLessThan(0.5)
   })
 
+  it('brings a row that was folded over its neighbours back to its own side, where links alone would hold it', () => {
+    // Three pendulums hanging from an arc of a hoop, their ends linked into a row that may only lengthen. The middle end
+    // starts mirrored across the line between its neighbours: the same distances, folded inward.
+    const roots = [-24, 0, 24].map(degrees => [2 * Math.sin(degrees * Math.PI / 180), 0, 2 * Math.cos(degrees * Math.PI / 180)] as const)
+    const particles: RigSketch['particles'] = roots.flatMap(([x, , z]) => [{ at: [x, 0, z] as const, mass: 0 }, { at: [x, -1, z] as const, mass: 1 }])
+    const segments = [0, 1, 2].map(chain => ({ from: chain * 2, to: chain * 2 + 1, parent: -1 }))
+    const links = [{ a: 1, b: 3 }, { a: 3, b: 5 }].map(link => ({ ...link, shorten: 0, slack: 0.5, compliance: Infinity }))
+    // At rest the middle end sits 0.17 outside the line, which points inward along -z here, so its height is -0.17.
+    const bends = [{ a: 1, b: 3, c: 5, segment: 1, low: -0.3, high: -0.05 }]
+    const chord = 2 * Math.cos(24 * Math.PI / 180)
+    const folded = (sketch: RigSketch): number => {
+      const { rig, rest } = buildRig(sketch)
+      const solver = new SecondarySolver(rig, { gravity: [0, 0, 0] })
+      placeRig(solver, rest, STILL)
+      solver.reset()
+      solver.position[3 * 3 + 2] = 2 * chord - 2
+      for (let frame = 0; frame < 60; frame++)
+        solver.step(1 / 60)
+      return solver.position[3 * 3 + 2] - chord
+    }
+
+    expect(folded({ particles, segments, links })).toBeLessThan(0)
+    expect(folded({ particles, segments, links, bends })).toBeGreaterThan(0.05 - 1e-3)
+  })
+
   it('survives a one second stall without stretching and rests where an unstalled run rests', () => {
     const smooth = withHang(latticeSketch())
     const stalled = withHang(latticeSketch())

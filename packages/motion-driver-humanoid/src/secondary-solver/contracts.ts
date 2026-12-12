@@ -32,10 +32,28 @@ export interface LinkTable {
   a: Int32Array
   b: Int32Array
   rest: Float64Array
-  /** The distance may differ from `rest` by this much before the link turns hard. */
-  slack: Float64Array
-  /** The spring toward `rest` inside the slack; Infinity for none. 0 with no slack is a hard link. */
+  /** The distance may fall short of `rest` by this much before the link turns hard. */
+  shorten: Float64Array
+  /** The distance may pass `rest` by this much before the link turns hard. */
+  lengthen: Float64Array
+  /** The spring toward `rest` inside that range; Infinity for none. 0 with no range is a hard link. */
   compliance: Float64Array
+}
+
+/**
+ * How far a row of sideways links may bend where two of them meet. The middle particle `b` keeps its signed height over
+ * the line from `a` to `c` between `low` and `high`. The height is measured across the bone `segment`, which ends at
+ * `b`: along `normalize((c - a) x d)`, where `d` points along that bone. Its sign tells which side of the line `b` is
+ * on, so the row cannot settle folded over onto its other side, where a distance would hold it as well.
+ */
+export interface BendTable {
+  count: number
+  a: Int32Array
+  b: Int32Array
+  c: Int32Array
+  segment: Int32Array
+  low: Float64Array
+  high: Float64Array
 }
 
 /**
@@ -104,6 +122,7 @@ export interface SecondaryRig {
   damping: Float64Array
   segments: SegmentTable
   links: LinkTable
+  bends: BendTable
   samples: SampleTable
   colliders: ColliderTable
 }
