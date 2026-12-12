@@ -55,9 +55,13 @@ export function requirement(id: string, rule: string, value: string, pass: boole
   return { id, rule, value, pass, status: pass ? 'PASS' : 'FAIL' }
 }
 
-/** A requirement kept printed with its reading and bar but left out of the verdict, with the reason in its rule. */
+/**
+ * A requirement kept printed with its reading and bar but left out of the verdict, with the reason in its rule. A line
+ * that could not be read (NOT-EXERCISED) says so, not that it misses the bar.
+ */
 export function reportOnly(line: ReportRequirement, reason: string): ReportRequirement {
-  return { ...line, rule: `${line.rule}; report only (the reading ${line.pass ? 'meets' : 'misses'} the bar): ${reason}`, status: 'REPORT' }
+  const reading = line.status === 'NOT-EXERCISED' ? 'the reading is not read' : `the reading ${line.pass ? 'meets' : 'misses'} the bar`
+  return { ...line, rule: `${line.rule}; report only (${reading}): ${reason}`, status: 'REPORT' }
 }
 
 /** Header, constants with their sources and every requirement; `body` adds the report's own tables. */

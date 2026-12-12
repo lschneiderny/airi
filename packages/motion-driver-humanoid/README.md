@@ -321,7 +321,8 @@ nothing varies slower than a step. Before issue 270 a 1/f source with time const
 coefficients of variation to Beauchet et al. 2005's 1.8 % and 3.9 %; its strides changed less than capture's and
 carried 0.6 to 0.8 of their difference into the next. A stride's time scales the step rate and its length the speed
 command, with the cadence law evaluated at the unvaried speed so the two stay independent; the goal is still reached
-exactly. One walk of 2 minutes holds too few strides to judge the carry, so `pnpm lab:motion3d walk-strides <run>...` pools several runs.
+exactly. One walk of 2 minutes holds too few strides to judge the carry, so
+`walk-form` reports it and `pnpm lab:motion3d walk-strides <run>...` pools several runs.
 
 The walk's form differs from stride to stride too (`variability.form`, 1 by default). Each arm's upper arm swing, elbow
 bend and clavicle turn, the chest's pitch with each step and the pelvis's travel forward and back draw a size and a

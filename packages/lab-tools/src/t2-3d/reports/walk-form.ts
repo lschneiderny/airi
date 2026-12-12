@@ -18,10 +18,10 @@ import { ARM_SIDES, armStatistic, bothArms, FOREARM_LAG_FRAMES, forearmLags, med
 import { bothHands, readWalkHandsFit } from '../walk-hands/fit'
 import { walkHands } from '../walk-hands/read'
 import { bothLegs, LEG_SIDES, readWalkLegsFit, WALK_LEG_JUDGED, WALK_LEG_KEYS, WALK_LEG_MEASURES, WALK_STEP_KEYS, walkLegs } from '../walk-legs/fit'
-import { readWalkStrides, readWalkStridesFit, STEADY_STRIDES, WALK_PACE_MEASURES, WALK_STRIDE_LABELS, WALK_STRIDE_VARIED } from '../walk-strides/fit'
+import { carryRead, readWalkStrides, readWalkStridesFit, STEADY_STRIDES, WALK_PACE_MEASURES, WALK_STRIDE_LABELS, WALK_STRIDE_VARIED } from '../walk-strides/fit'
 import { readWalkTravelFit, speedShare, WALK_TRAVEL_JUDGED, WALK_TRAVEL_LABELS, WALK_TRAVEL_PARTS, walkTravel } from '../walk-travel/fit'
 import { caseReport, formatCaseReport, judged, notExercised } from './case-report'
-import { fixed, ReportUsageError, requireSummary } from './report'
+import { fixed, reportOnly, ReportUsageError, requireSummary } from './report'
 import { readWalkHeadBands, WALK_HEAD_JUDGED, WALK_HEAD_KEYS, WALK_HEAD_MEASURES, WALK_HEAD_MIN_STRIDES, walkHead } from './walk-head'
 
 const WALK_FORM_VERSION = 13
@@ -110,6 +110,33 @@ function stridesDiffer(reading: WalkStridesReading) {
   const printed = (['time', 'length', 'thigh'] as const).map(part => `${WALK_STRIDE_LABELS[part]} ${reading.size[part].change.toFixed(3)} (capture ${strideBand(STRIDES.bands.size[part])})`).join(', ')
   return { value: `${parts.map(part => part.text).join('; ')}; ${printed}, printed, not judged; ${reading.pairs} steady pairs`, met: parts.every(part => part.inside) }
 }
+const signedText = (value: number) => `${value < 0 ? '' : '+'}${value.toFixed(2)}`
+const carryText = (carry: number | null) => carry === null ? 'not read, no steady run of three strides that differ' : signedText(carry)
+/** The stride's own time and length from stride to stride, each beside the capture walks'. */
+function stridePaceText(reading: WalkStridesReading) {
+  return `${(['time', 'length'] as const).map((part) => {
+    const spread = reading.size[part]
+    const fit = STRIDES.fit.size[part]
+    return `${WALK_STRIDE_LABELS[part]} change ${spread.change.toFixed(3)} (capture ${strideBand(STRIDES.bands.size[part])}), carry ${carryText(carryRead([{ triples: reading.triples, spread }]))} (capture ${signedText(fit.carry.value)}, ${signedText(fit.carry.p5)} to ${signedText(fit.carry.p95)})`
+  }).join('; ')}; ${reading.pairs} steady pairs, ${reading.triples} steady runs of three`
+}
+/**
+ * Whether the stride's time and length each carry at most what the capture walks' do (the `pace carry` constant), or
+ * `null` when either carry cannot be read.
+ */
+function paceCarried(reading: WalkStridesReading): boolean | null {
+  const carries = (['time', 'length'] as const).map(part => ({ part, carry: carryRead([{ triples: reading.triples, spread: reading.size[part] }]) }))
+  if (carries.some(({ carry }) => carry === null))
+    return null
+  return carries.every(({ part, carry }) => carry !== null && carry <= STRIDES.fit.size[part].carry.p95)
+}
+/** The `stride-pace` line, left out of the verdict; NOT-EXERCISED before it is made report only when a carry cannot be read. */
+function stridePaceLine(reading: WalkStridesReading | null, rule: string, notRead: string, reason: string) {
+  if (reading === null)
+    return reportOnly(notExercised('stride-pace', rule, notRead), reason)
+  const carried = paceCarried(reading)
+  return reportOnly(carried === null ? notExercised('stride-pace', rule, stridePaceText(reading)) : judged('stride-pace', rule, stridePaceText(reading), carried), reason)
+}
 const paceText = (reading: WalkStridesReading) => `${WALK_PACE_MEASURES.walkRatio.label} ${reading.pace.walkRatio.toFixed(3)} ${WALK_PACE_MEASURES.walkRatio.unit} (${strideSide(reading.pace.walkRatio, STRIDES.bands.pace.walkRatio)}); ${(['cadence', 'stepLength', 'speed'] as const).map(key => `${WALK_PACE_MEASURES[key].label} ${reading.pace[key].toFixed(3)} ${WALK_PACE_MEASURES[key].unit}, capture median ${STRIDES.bands.pace[key].p50.toFixed(3)}`).join('; ')}; ${reading.strides} strides`
 
 const WALK_FORM_CONSTANTS: readonly ReportConstant[] = [
@@ -146,6 +173,7 @@ const WALK_FORM_CONSTANTS: readonly ReportConstant[] = [
   { name: 'steady pairs', value: C.steadyPairs, unit: `pairs of consecutive strides of one foot in one walking span, neither the foot's first or last there, at least; a pair is steady when the path's turn over the two strides differs by under ${STEADY_STRIDES.turnDeg} deg and their speeds by under ${STEADY_STRIDES.speed} in log`, source: 'the stride minimum (W2); the steady pair, walk-strides/fit.ts' },
   ...WALK_STRIDE_VARIED.map(part => ({ name: `${WALK_STRIDE_LABELS[part]} from stride to stride`, value: `size ${strideBand(STRIDES.bands.size[part])}; timing ${strideBand(STRIDES.bands.timing[part])}`, unit: STRIDES_MEASURE, source: `P5 to P95 of ${STRIDES_SOURCE}` })),
   { name: WALK_PACE_MEASURES.walkRatio.label, value: strideBand(STRIDES.bands.pace.walkRatio), unit: `${WALK_PACE_MEASURES.walkRatio.unit}, ${WALK_PACE_MEASURES.walkRatio.measure}`, source: `P5 to P95 of ${STRIDES_SOURCE}` },
+  { name: 'pace carry', value: `stride time at most ${STRIDES.fit.size.time.carry.p95.toFixed(3)}, stride length at most ${STRIDES.fit.size.length.carry.p95.toFixed(3)}; report only`, unit: 'the mean square difference of strides two apart over that of strides one apart, less one, over steady runs of three strides', source: `P95 of the capture walks' carry read together, one style left out in turn, ${STRIDES_SOURCE}` },
   { name: 'palm facing', value: palmBand, unit: 'deg the palm faces backward of the thigh, the mean over the stride of the two hands, read from the knuckles\' plane', source: `P5 to P95 of ${HANDS_SOURCE}` },
 ]
 
@@ -219,7 +247,8 @@ export interface WalkFormDetail {
  * judges the clavicle's rise. Version 12 adds `strides-differ`: how much the arm, the elbow, the clavicle, the chest's
  * pitch and the pelvis's travel differ in size and timing from one steady stride to the next, and `pace`: the walk ratio
  * (`walk-strides/fit.ts`). Version 13 adds `palm-facing`: which way the walking palm faces, backward of the thigh, against
- * walking people (`walk-hands/fit.ts`).
+ * walking people (`walk-hands/fit.ts`). Version 14 adds `stride-pace`, report only: how much the stride's own time and
+ * length change from one stride to the next and carry into the next (`walk-strides/fit.ts`).
  */
 export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
   const { p, input } = run
@@ -391,7 +420,7 @@ export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
   // (k) How the strides differ from one another, and the walk's pace, against walking people.
   const strideToStride = readWalkStrides(input)
   const differRule = `over steady pairs of strides, how much each of ${WALK_STRIDE_VARIED.map(part => WALK_STRIDE_LABELS[part]).join(', ')} differs from one stride to the next in size and in timing, each inside the P5 to P95 of ${STRIDES.styles.length} capture walks: ${WALK_STRIDE_VARIED.map(part => `${WALK_STRIDE_LABELS[part]} size ${strideBand(STRIDES.bands.size[part])}, timing ${strideBand(STRIDES.bands.timing[part])}`).join('; ')}; at least ${C.steadyPairs} steady pairs`
-  const paceRule = `over the strides of the walking spans, the ${WALK_PACE_MEASURES.walkRatio.label} inside the P5 to P95 of ${STRIDES.styles.length} capture walks, ${strideBand(STRIDES.bands.pace.walkRatio)} ${WALK_PACE_MEASURES.walkRatio.unit}; the cadence, the step length and the speed are printed beside the capture walks' medians`
+  const ratioRule = `over the strides of the walking spans, the ${WALK_PACE_MEASURES.walkRatio.label} inside the P5 to P95 of ${STRIDES.styles.length} capture walks, ${strideBand(STRIDES.bands.pace.walkRatio)} ${WALK_PACE_MEASURES.walkRatio.unit}; the cadence, the step length and the speed are printed beside the capture walks' medians`
   const stridesNotRead = input.trace.hz === HZ ? 'no steady pair of strides, or no shoulder, arm, trunk or leg joint in the trace' : `the trace is recorded at ${input.trace.hz} Hz and the strides are read at ${HZ}`
   const differ = strideToStride && stridesDiffer(strideToStride)
 
@@ -400,6 +429,10 @@ export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
   const palm = bothHands(hands.sides, 'palmBack', 'mean')
   const palmRule = `over steady stretches, the mean of the two hands' palm facing backward of the thigh, each the mean over the stride, inside the P5 to P95 of ${HANDS.takes.length} capture walks, ${palmBand} deg`
   const handsNotRead = `no steady stretch of ${WALK_HEAD_MIN_STRIDES} strides, or no arm, hand or finger joint in the trace`
+
+  // (m) The stride's own time and length from one stride to the next.
+  const paceRule = `over steady pairs and runs of three strides, the stride time's and the stride length's change from one stride to the next, and how much of it carries into the next, at most the P95 of the ${STRIDES.styles.length} capture walks' carry read together: stride time ${STRIDES.fit.size.time.carry.p95.toFixed(3)}, stride length ${STRIDES.fit.size.length.carry.p95.toFixed(3)}`
+  const paceReason = `one walk of at most 120 s holds a few dozen steady runs of three strides, too few for a carry: the gait's fitted strides read -0.4 to 0.9 over one minute's runs, and a slow drift 0.2 to 1.7 (simulated, issue 270). Read several runs together with \`pnpm lab:motion3d walk-strides <run>...\`, which reads the carry as the fit reads the capture walks`
 
   const requirements: CaseRequirement[] = [
     scenario('scenario-walking-span', `one continuous walking span of at least ${C.walkingSpan} s (W1)`, `longest ${longestWalk.toFixed(2)} s`, longestWalk >= C.walkingSpan),
@@ -445,8 +478,9 @@ export function walkFormReport(run: LoadedRun): CaseReport<WalkFormDetail> {
         ? notExercised('strides-differ', differRule, `${strideToStride.pairs} steady pairs, fewer than ${C.steadyPairs}`)
         : judged('strides-differ', differRule, differ.value, differ.met),
     strideToStride === null
-      ? notExercised('pace', paceRule, stridesNotRead)
-      : judged('pace', paceRule, paceText(strideToStride), strideSide(strideToStride.pace.walkRatio, STRIDES.bands.pace.walkRatio) === 'inside'),
+      ? notExercised('pace', ratioRule, stridesNotRead)
+      : judged('pace', ratioRule, paceText(strideToStride), strideSide(strideToStride.pace.walkRatio, STRIDES.bands.pace.walkRatio) === 'inside'),
+    stridePaceLine(strideToStride, paceRule, stridesNotRead, paceReason),
     hands.sides === null
       ? notExercised('palm-facing', palmRule, handsNotRead)
       : judged('palm-facing', palmRule, `${fixed(palm, 2)} deg (${palmSide(palm)}); left ${hands.sides.left.palmBack.mean.toFixed(2)}, right ${hands.sides.right.palmBack.mean.toFixed(2)}; capture median ${PALM.p50.toFixed(1)}; ${hands.strides} strides at ${fixed(hands.stepRate, 2)} steps/s`, palmSide(palm) === 'inside'),
