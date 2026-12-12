@@ -23,6 +23,9 @@ export const STAND_RULES = {
   calm: 0.35,
   /** A return inside the parked threshold of up to this many seconds does not end a stay. */
   stayLapse: 0.4,
+  /** The shortest stay whose sway is read, and the seconds left out at each end of it, where the weight arrives and leaves. */
+  swayStay: 4,
+  swayTrim: 1,
   /** Frames to each side of a frame step over a speed ceiling that are cut with it. */
   ceilingMargin: 10,
   /** The window a rate band's size is read in, seconds, and the step from one window to the next. */
@@ -69,6 +72,10 @@ export const STAND_SCALARS = {
   parkedShare: { label: 'share of the time parked on one leg', unit: '', digits: 2 },
   parkedSide: { label: 'pelvis offset while parked', unit: 'half ankle spacings', digits: 2 },
   parkedPelvis: { label: 'pelvis offset while parked', unit: 'L', digits: 3 },
+  parkedHipsRoll: { label: 'hips roll from level while parked, 95th percentile', unit: 'deg', digits: 2 },
+  staySway: { label: 'pelvis sideways about its own place through a stay of 4 s or more, its first and last second left out, root mean square, median of the stays', unit: 'half ankle spacings', digits: 3 },
+  homeShare: { label: 'share of the parked time on the leg with more of it', unit: '', digits: 2 },
+  returnsPerMinute: { label: 'returns inside the parked threshold and out again on the same leg, a minute parked', unit: 'a minute', digits: 2 },
   shiftsPerMinute: { label: 'weight shifts', unit: 'a minute', digits: 1 },
   staySeconds: { label: 'stay beyond the parked threshold, median', unit: 's', digits: 1 },
   legSeconds: { label: 'time on one leg between shifts, median', unit: 's', digits: 1 },
@@ -149,6 +156,16 @@ export interface StandLeg {
   readonly seconds: number
   readonly stays: number
   readonly cut: boolean
+  /** 1 over the left foot, -1 over the right. */
+  readonly sign: 1 | -1
+}
+
+/** A return toward the middle within a leg: the weight comes back inside the parked threshold and goes out again on the same side. */
+export interface StandReturn {
+  /** The time inside the threshold, seconds. */
+  readonly seconds: number
+  /** The pelvis offset nearest the other foot through it, half ankle spacings, positive while still on the leg's side. */
+  readonly nearest: number
 }
 
 /** The legs of a reading's stays, in order. */
@@ -160,7 +177,7 @@ export function standLegs(stays: readonly StandStay[]): StandLeg[] {
   let cut = false
   const close = () => {
     if (first && last)
-      legs.push({ seconds: (last.start - first.start) / STAND_HZ + last.seconds, stays: count, cut })
+      legs.push({ seconds: (last.start - first.start) / STAND_HZ + last.seconds, stays: count, cut, sign: first.sign })
   }
   for (const stay of stays) {
     if (!first || !last || stay.stretch !== last.stretch || stay.sign !== last.sign) {
@@ -184,6 +201,10 @@ export interface StandReading {
   readonly seconds: number
   readonly values: Readonly<Record<StandKey, number | null>>
   readonly stays: readonly StandStay[]
+  /** Each return toward the middle within a leg, in order. */
+  readonly returns: readonly StandReturn[]
+  /** Seconds parked over the left foot and over the right. */
+  readonly parked: { readonly left: number, readonly right: number }
   /** Each shift's time from beyond the parked threshold on one side to beyond it on the other, seconds. */
   readonly crossings: readonly number[]
   readonly shifts: number
@@ -203,6 +224,7 @@ export const JITTER_JOINTS = ['pelvis', ...STAND_JOINTS] as const
 export type JitterJoint = typeof JITTER_JOINTS[number]
 
 const DEG = 180 / Math.PI
+const HIPS_ROLL = STAND_LINKS.indexOf('hipsRoll')
 type Vec = readonly [number, number, number]
 
 function at(take: StandTake, joint: StandJoint, frame: number): Vec {
@@ -529,11 +551,12 @@ export function readStand(take: StandTake, options: StandOptions = {}): StandRea
   const frames = pieces.reduce((sum, piece) => sum + piece.frames, 0)
   const values = Object.fromEntries(STAND_KEYS.map(key => [key, null])) as Record<StandKey, number | null>
   const stays: StandStay[] = []
+  const returns: StandReturn[] = []
   const crossings: number[] = []
   const travels: number[] = []
   let shifts = 0
   if (!frames)
-    return { id: take.id, stretches: 0, seconds: 0, values, stays, crossings, shifts }
+    return { id: take.id, stretches: 0, seconds: 0, values, stays, returns, parked: { left: 0, right: 0 }, crossings, shifts }
   const weighted = (pick: (piece: Piece) => number) => pieces.reduce((sum, piece) => sum + pick(piece) * piece.frames, 0) / frames
   values.stance = weighted(piece => 2 * piece.half)
   for (const key of ['armOut', 'armFore', 'elbow', 'handOut', 'handAhead'] as const)
@@ -543,7 +566,11 @@ export function readStand(take: StandTake, options: StandOptions = {}): StandRea
   const lapse = Math.round(STAND_RULES.stayLapse * STAND_HZ)
   const parked = { side: [] as number[], pelvis: [] as number[], hipDrop: [] as number[], shoulder: [] as number[], trunk: [] as number[], standingKnee: [] as number[], freeKnee: [] as number[], ankle: [] as number[] }
   let parkedFrames = 0
+  // Parked frames over the left foot and over the right.
+  const parkedSides = [0, 0]
   const hipCorrelations: number[] = []
+  const hipsRolls: number[] = []
+  const staySways: number[] = []
   const drop = { together: 0, spread: 0 }
   const answers = { weight: 0, sums: Object.fromEntries(STAND_LINKS.map(link => [link, 0])) as Record<StandLink, number> }
   pieces.forEach((piece, stretch) => {
@@ -554,6 +581,9 @@ export function readStand(take: StandTake, options: StandOptions = {}): StandRea
       if (!sign)
         continue
       parkedFrames++
+      parkedSides[sign > 0 ? 0 : 1]++
+      if (piece.links)
+        hipsRolls.push(Math.abs(piece.links[i * STAND_LINKS.length + HIPS_ROLL]) * DEG)
       parked.side.push(Math.abs(piece.sideCalm[i]))
       parked.pelvis.push(Math.abs(piece.sideCalm[i]) * piece.half)
       // Positive side is over the left foot: the free hip is the right one, lower when the left end of the line is higher.
@@ -625,6 +655,14 @@ export function readStand(take: StandTake, options: StandOptions = {}): StandRea
       }
     }
     close(lastBeyond + 1, lastBeyond + 1 >= piece.frames - lapse)
+    // How the pelvis sways about its place within a stay, away from the shifts at either end.
+    const trim = Math.round(STAND_RULES.swayTrim * STAND_HZ)
+    for (const stay of stays) {
+      if (stay.stretch !== stretch || stay.seconds < STAND_RULES.swayStay)
+        continue
+      const from = stay.start - stretches[stretch][0] + trim
+      staySways.push(rootMeanSquare(piece.sideCalm, from, from + Math.round(stay.seconds * STAND_HZ) - 2 * trim, true))
+    }
     // Shifts and crossing times under the shift average: from the last frame beyond on one side to the first beyond on the other.
     const countShifts = (side: Float64Array, onCrossing?: (seconds: number) => void) => {
       let count = 0
@@ -650,8 +688,15 @@ export function readStand(take: StandTake, options: StandOptions = {}): StandRea
     const here = stays.filter(stay => stay.stretch === stretch)
     for (let k = 1; k < here.length; k++) {
       const [from, to] = [here[k - 1], here[k]]
-      if (from.sign === to.sign)
+      if (from.sign === to.sign) {
+        const begin = from.start - stretches[stretch][0] + Math.round(from.seconds * STAND_HZ)
+        const end = to.start - stretches[stretch][0]
+        let nearest = Infinity
+        for (let i = begin; i < end; i++)
+          nearest = Math.min(nearest, from.sign * piece.sideCalm[i])
+        returns.push({ seconds: (end - begin) / STAND_HZ, nearest })
         continue
+      }
       const a = from.sign * from.side
       const b = to.sign * to.side
       const toward = Math.sign(b - a)
@@ -670,6 +715,13 @@ export function readStand(take: StandTake, options: StandOptions = {}): StandRea
     }
   })
   values.parkedShare = parkedFrames / frames
+  values.parkedHipsRoll = hipsRolls.length ? percentile(hipsRolls, 0.95) : null
+  values.staySway = median(staySways)
+  // Under three seconds parked, a take says nothing of how it parks.
+  if (parkedFrames >= 3 * STAND_HZ) {
+    values.homeShare = Math.max(parkedSides[0], parkedSides[1]) / parkedFrames
+    values.returnsPerMinute = returns.length / (parkedFrames / STAND_HZ / 60)
+  }
   // Fewer than three say little of a take's middle one.
   const middle = (seconds: readonly number[]) => seconds.length >= 3 ? percentile(seconds, 0.5) : null
   values.staySeconds = middle(stays.map(stay => stay.seconds))
@@ -792,5 +844,5 @@ export function readStand(take: StandTake, options: StandOptions = {}): StandRea
   }
   for (const part of ['pelvis', 'head', 'hand'] as const)
     values[`${part}Change`] = changes[part].length ? Math.exp(percentile(changes[part], 0.5)) : null
-  return { id: take.id, stretches: pieces.length, seconds: frames / STAND_HZ, values, stays, crossings, shifts }
+  return { id: take.id, stretches: pieces.length, seconds: frames / STAND_HZ, values, stays, returns, parked: { left: parkedSides[0] / STAND_HZ, right: parkedSides[1] / STAND_HZ }, crossings, shifts }
 }

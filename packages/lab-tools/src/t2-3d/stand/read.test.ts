@@ -34,6 +34,42 @@ describe('readStand', () => {
     expect(reading.values.staySeconds).toBeLessThan(10)
   })
 
+  it('reads which foot she favours, her returns toward the middle within a leg, her sway in a stay and her hips\' roll', () => {
+    // Fifteen seconds on the left, five on the right, and in the middle of each left leg a return to 0.1 for 1 s.
+    const side = (t: number) => {
+      const into = t % 20
+      if (into >= 15)
+        return -0.8
+      return Math.abs(into - 7.5) < 0.5 ? 0.1 : 0.8 + 0.05 * Math.sin(2 * Math.PI * t / 3)
+    }
+    const reading = readStand(stand(120, t => ({ side: side(t), hipsRoll: 9 * Math.sin(t) })))
+    expect(reading.values.homeShare).toBeGreaterThan(0.7)
+    expect(reading.values.homeShare).toBeLessThan(0.8)
+    expect(reading.returns.length).toBe(6)
+    // The calm low-pass the stays are read under rounds a dip of 1 s to 0.1 up to about 0.2.
+    expect(reading.returns.every(back => back.nearest > 0.1 && back.nearest < 0.3)).toBe(true)
+    expect(reading.values.returnsPerMinute).toBeGreaterThan(3)
+    // A sine of 0.05 has a root mean square of 0.035, less under the calm low-pass.
+    expect(reading.values.staySway).toBeGreaterThan(0.02)
+    expect(reading.values.staySway).toBeLessThan(0.036)
+    // The 95th percentile of a sine's size is its sine at 0.95 of a quarter turn.
+    expect(reading.values.parkedHipsRoll).toBeCloseTo(9 * Math.sin(0.95 * Math.PI / 2), 1)
+    expect(standLegs(reading.stays).map(leg => leg.sign).slice(0, 4)).toEqual([1, -1, 1, -1])
+  })
+
+  it('reads the hips\' roll and the favoured foot from the parked frames alone', () => {
+    // Ten seconds square with the hips rolled 20 degrees, then parked with them rolled 5: ten seconds on the left
+    // foot, then twenty on the right.
+    const side = (t: number) => {
+      const into = t % 40
+      return into < 10 ? 0 : into < 20 ? 0.8 : -0.8
+    }
+    const reading = readStand(stand(120, t => ({ side: side(t), hipsRoll: Math.abs(side(t)) > 0.3 ? 5 : 20 })))
+    expect(reading.values.parkedHipsRoll).toBeCloseTo(5, 6)
+    expect(reading.parked.right / reading.parked.left).toBeCloseTo(2, 1)
+    expect(reading.values.homeShare).toBeCloseTo(2 / 3, 1)
+  })
+
   it('counts a stay that the take\'s end cuts as cut, and a leg as the stays between two shifts', () => {
     const { stays } = readStand(stand(60, t => ({ side: shifting(t) })))
     expect(stays[0].cut).toBe(true)
