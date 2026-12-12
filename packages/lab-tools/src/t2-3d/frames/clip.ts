@@ -4,7 +4,6 @@ import type { RunRecipeLabel } from '@proj-airi/qa-tools/t2-3d/runner/recipe'
 import { accessSync, constants, statSync } from 'node:fs'
 import { delimiter, extname, join } from 'node:path'
 
-import { firstListedEncoder, H264_ENCODERS } from '@proj-airi/qa-tools/env/render-tools'
 import { ENERGY_MARKER, MOOD_MARKER } from '@proj-airi/qa-tools/t2-3d/runner/cues'
 import { RUN_RECIPE_DETAIL_KEYS } from '@proj-airi/qa-tools/t2-3d/runner/recipe'
 
@@ -17,6 +16,21 @@ export const CLIP_LIMITS = 'QA renderer: the posed mesh only, flat grey, no mate
 export interface ClipCodec {
   readonly encoder: string
   readonly args: readonly string[]
+}
+
+/**
+ * The H.264 encoders an `.mp4` clip accepts, in order of preference. libopenh264 comes first because the Linux
+ * distributions' ffmpeg builds carry it and not libx264; Homebrew's ffmpeg on macOS has libx264 and VideoToolbox.
+ */
+const H264_ENCODERS = ['libopenh264', 'libx264', 'h264_videotoolbox'] as const
+
+/**
+ * The first of `candidates` that `ffmpeg -encoders` printed in `encoderList`, or null. Only the name column counts:
+ * `libx264rgb`'s description names libx264.
+ */
+function firstListedEncoder<T extends string>(encoderList: string, candidates: readonly T[]): T | null {
+  const listed = new Set(encoderList.split('\n').map(line => /^\s*[A-Z.]{6}\s+(\S+)/.exec(line)?.[1]))
+  return candidates.find(encoder => listed.has(encoder)) ?? null
 }
 
 const CLIP_CODECS: Readonly<Record<string, readonly ClipCodec[]>> = {
