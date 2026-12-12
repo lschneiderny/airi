@@ -14,6 +14,7 @@ import { writeHandShape } from './hand-shapes'
 import { BodySkeleton, createBodyPerformer } from './index'
 import { chisaTraits, ellenTraits, fixtureRigs, idleInput, quietInput } from './performance.test-fixtures'
 import { BodyReach, TUCK_TILT } from './reach'
+import { TALK_HEAD_AXES } from './talk-head'
 import { TALK_TRUNK_SPLIT } from './talk-trunk'
 
 const traits = fixtureRigs[0].traits
@@ -963,8 +964,8 @@ describe('co-speech gestures', () => {
           exits++
           // KEY_HEADROOM's settle: 1.9 degrees past a fed-forward key plus the elbow's 1.2 degree moving-hold noise. The
           // hang keeps the arm clear of a trunk that leans as she talks (`TalkTrunk`), so home has moved by that lean:
-          // the lower trunk's channels hold `TALK_TRUNK_SPLIT[0]` of it and nothing else.
-          const lean = [6, 7, 8].reduce((sum, c) => sum + Math.abs(run.frames[handBack].channels[c] - home[c]), 0) / TALK_TRUNK_SPLIT[0]
+          // the lower trunk's channels hold the lower link's share of it on each axis (`TALK_TRUNK_SPLIT`) and nothing else.
+          const lean = [6, 7, 8].reduce((sum, c, axis) => sum + Math.abs(run.frames[handBack].channels[c] - home[c]) / TALK_TRUNK_SPLIT[TALK_HEAD_AXES[axis]][0], 0)
           for (let j = 2; j <= 5; j++) {
             const c = ARM_START[side] + j
             expect(Math.abs(run.frames[handBack].channels[c] - home[c]), `seed ${seed}, energy ${energy}, ${side} channel ${j}`).toBeLessThanOrEqual(3.5 * DEG + lean)
@@ -1512,7 +1513,7 @@ describe('co-speech gestures', () => {
         const chest = motion.map(frame => frame[3 + axis] + frame[6 + axis] + frame[9 + axis])
         expect(Math.max(...hips.filter((_, i) => eased(i)).map(Math.abs)), `hips axis ${axis}`).toBeGreaterThan(0.2 * DEG)
         expect(Math.max(...chest.filter((_, i) => eased(i)).map(Math.abs)), `chest axis ${axis}`).toBeGreaterThan(0.2 * DEG)
-        TALK_TRUNK_SPLIT.forEach((share, part) => expect(Math.max(...motion.map((frame, i) => Math.abs(frame[3 + 3 * part + axis] - share * chest[i]))), `axis ${axis}, part ${part}`).toBeLessThan(1e-6))
+        TALK_TRUNK_SPLIT[TALK_HEAD_AXES[axis]].forEach((share, part) => expect(Math.max(...motion.map((frame, i) => Math.abs(frame[3 + 3 * part + axis] - share * chest[i]))), `axis ${axis}, part ${part}`).toBeLessThan(1e-6))
       }
     })
 

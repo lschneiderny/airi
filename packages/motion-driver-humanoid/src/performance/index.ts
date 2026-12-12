@@ -49,7 +49,7 @@ export type { LayerOutput, MergedPerformancePlan, PerformanceContext, Performanc
 export type { TalkForm } from './talk-head'
 export { TALK_FORM, TALK_HEAD_AXES, TALK_HEAD_BANDS, TALK_HEAD_FIT, TALK_HEAD_VIGOUR, TalkHead } from './talk-head'
 export type { TalkTrunkBand, TalkTrunkFit } from './talk-trunk'
-export { TALK_TRUNK_AXIS_BANDS, TALK_TRUNK_BANDS, TALK_TRUNK_FIT, TalkTrunk } from './talk-trunk'
+export { TALK_TRUNK_AXIS_BANDS, TALK_TRUNK_BANDS, TALK_TRUNK_FIT, TALK_TRUNK_SPLIT, TalkTrunk } from './talk-trunk'
 
 export interface BodyPerformerOptions {
   readonly traits: BodyRigTraits

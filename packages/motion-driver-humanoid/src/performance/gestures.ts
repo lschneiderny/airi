@@ -16,7 +16,7 @@ import { ARM_TIMING, CORRECTION, GestureArms } from './gesture-arms'
 import { addOffsets, BEAT_PATHS, GESTURE_FORMS, gestureGain, gestureTempo, NO_OFFSET, writeFormHand, writeHandShare } from './gesture-forms'
 import { writeHandShape } from './hand-shapes'
 import { drawPhrase, GESTURE_PLACES, gestureDrive, nextHands, retractShare } from './phrases'
-import { TalkHead } from './talk-head'
+import { TALK_HEAD_AXES, TalkHead } from './talk-head'
 import { TALK_TRUNK_SPLIT, TalkTrunk } from './talk-trunk'
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
@@ -614,7 +614,7 @@ class GesturePerformer {
       // the spine hangs from them.
       const carried = trunkGain * trunkFree * this.talkTrunk.chest[axis] * fit
       const hips = trunkGain * hipsFree * this.talkTrunk.hips[axis] * (hipsCarry ? fit : 1)
-      TRUNK_YAWS.forEach((yaw, part) => additive[yaw + axis] += TALK_TRUNK_SPLIT[part] * carried)
+      TRUNK_YAWS.forEach((yaw, part) => additive[yaw + axis] += TALK_TRUNK_SPLIT[TALK_HEAD_AXES[axis]][part] * carried)
       additive[HIPS_YAW + axis] += hips
       if (axis < 2)
         this.talkHeadTurn[axis] = value + carried + (hipsCarry ? hips : 0)
