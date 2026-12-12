@@ -7,7 +7,7 @@ import { MOTION_TRACE_CHANNELS } from '@proj-airi/motion-driver-humanoid/motion-
 import { readTalk } from '../talk/reading'
 import { criterionReport, formatReport, reportOnly, ReportUsageError, requirement } from './report'
 
-export const TALK_FORM_VERSION = 1
+export const TALK_FORM_VERSION = 2
 
 const UNITS: Readonly<Record<TalkQuantity, string>> = {
   headTurnMid: 'deg',
@@ -105,7 +105,7 @@ const LINES: readonly { id: string, rule: string, quantities: readonly TalkQuant
 ]
 
 /**
- * `talk-form`: a `talk` run's body, read inside its stretches of talk as the capture takes are read
+ * `talk-form` version 2: a `talk` run's body, read inside its stretches of talk as the capture takes are read
  * (`readTalk`), against each quantity's band of `fixtures/motion3d/talk-v2.json`: the P5 to P95 over the takes of
  * many speakers, or one performer's range where the file says so. The lines with a fitted generator behind them are
  * judged; the others are printed with their bars and left out of the verdict.
