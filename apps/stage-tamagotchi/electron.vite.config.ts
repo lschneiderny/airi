@@ -233,7 +233,6 @@ export default defineConfig(({ command }) => ({
         '@proj-airi/stage-ui > d3',
         '@proj-airi/stage-ui-live2d > @pixi/constants',
         '@proj-airi/stage-ui-live2d > @pixi/math',
-        '@proj-airi/stage-ui-mmd > @moeru/three-mmd-physics-ammo',
         '@proj-airi/stage-ui-mmd > @moeru/three-mmd/materials',
         '@proj-airi/stage-ui-mmd > three-stdlib',
         // NOTICE:
