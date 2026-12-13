@@ -22,6 +22,8 @@ const CONTACT_MARGIN = 0.25
  * substep, resolves over a few substeps instead of throwing the light particle, whose jump becomes its velocity.
  */
 const CONTACT_STEP = 0.5
+/** How far one collider may push a sheet's sample in one substep, as a share of the sample's radius. */
+const SHEET_STEP = 0.5
 const EPSILON = 1e-9
 /**
  * The share of a child's last length correction its head's velocity gives back, as in dynamic follow-the-leader. A
@@ -67,6 +69,10 @@ export class SecondarySolver {
   private readonly base: Float64Array
   private readonly nowA: Float64Array
   private readonly nowB: Float64Array
+  /** Collider ends and box axes at the last substep's time, so a push can follow how far a collider moved in one substep. */
+  private readonly wasA: Float64Array
+  private readonly wasB: Float64Array
+  private readonly wasAxes: Float64Array
   /** Box axes at the current substep's time: x, y and z axis, three components each. */
   private readonly nowAxes: Float64Array
   private readonly activeStart: Int32Array
@@ -145,6 +151,9 @@ export class SecondarySolver {
     this.lastColliderQuaternion = new Float64Array(c * 4)
     this.nowA = new Float64Array(c * 3)
     this.nowB = new Float64Array(c * 3)
+    this.wasA = new Float64Array(c * 3)
+    this.wasB = new Float64Array(c * 3)
+    this.wasAxes = new Float64Array(c * 9)
     this.nowAxes = new Float64Array(c * 9)
     for (let k = 0; k < c; k++) {
       this.colliderQuaternion[k * 4 + 3] = 1
@@ -206,6 +215,7 @@ export class SecondarySolver {
     this.velocity.fill(0)
     this.sideKeys.fill(-1)
     this.rememberInputs()
+    this.interpolateColliders(1)
     this.carry = 0
     this.started = true
     this.swing.fill(0)
@@ -728,6 +738,9 @@ export class SecondarySolver {
 
   private interpolateColliders(at: number): void {
     const { colliders } = this.rig
+    this.wasA.set(this.nowA)
+    this.wasB.set(this.nowB)
+    this.wasAxes.set(this.nowAxes)
     for (let i = 0; i < this.nowA.length; i++) {
       this.nowA[i] = this.lastColliderA[i] + (this.colliderA[i] - this.lastColliderA[i]) * at
       this.nowB[i] = this.lastColliderB[i] + (this.colliderB[i] - this.lastColliderB[i]) * at
@@ -1305,6 +1318,28 @@ export class SecondarySolver {
     this.carried[2] = p[head + 2] + oz
   }
 
+  /** How far a box's surface point at a sample moved along `n` since the last substep, the box's turn included. */
+  private boxClosing(c: number, x: number, y: number, z: number, nx: number, ny: number, nz: number): number {
+    const c3 = c * 3
+    const c9 = c * 9
+    const was = this.wasAxes
+    const now = this.nowAxes
+    const rx = x - this.wasA[c3]
+    const ry = y - this.wasA[c3 + 1]
+    const rz = z - this.wasA[c3 + 2]
+    let px = this.nowA[c3] - x
+    let py = this.nowA[c3 + 1] - y
+    let pz = this.nowA[c3 + 2] - z
+    for (let axis = 0; axis < 3; axis++) {
+      const o = c9 + axis * 3
+      const local = rx * was[o] + ry * was[o + 1] + rz * was[o + 2]
+      px += now[o] * local
+      py += now[o + 1] * local
+      pz += now[o + 2] * local
+    }
+    return px * nx + py * ny + pz * nz
+  }
+
   private solveCollisions(): void {
     const { samples, colliders, inverseMass } = this.rig
     const p = this.position
@@ -1346,6 +1381,8 @@ export class SecondarySolver {
         let ny: number
         let nz: number
         let depth: number
+        // How far the collider closed on the sample since the last substep, along the push.
+        let closing = 0
         if (colliders.kind[c] === COLLIDER_BOX) {
           // Into the box's frame. Outside, away from the nearest point of the box; inside, out through the nearest face.
           const rx = x - A[c3]
@@ -1435,6 +1472,11 @@ export class SecondarySolver {
           depth = reach - d
           if (depth <= 0 || d < EPSILON)
             continue
+          if (this.sampleBend[s] >= 0) {
+            const was = this.wasA
+            const wasB = colliders.kind[c] === COLLIDER_CAPSULE ? this.wasB : was
+            closing = Math.sqrt(pointSegmentDistanceSquared(x, y, z, was[c3], was[c3 + 1], was[c3 + 2], wasB[c3], wasB[c3 + 1], wasB[c3 + 2])) - d
+          }
           const level = Math.hypot(nx, nz)
           if (samples.hangsFrom[entry] === 1 && this.sampleBend[s] >= 0 && ny > 0 && level > EPSILON) {
             // Out level, as far as the surface is along that line: t where |o + t h|² - ((o + t h) · axis)² = reach²,
@@ -1451,6 +1493,8 @@ export class SecondarySolver {
             // left for later substeps.
             const end = place + t * along * shift
             if (!cylinder || (end >= 0 && end <= 1)) {
+              // Closing measured along the surface normal, as a level distance.
+              closing *= t / depth
               depth = t
               nx = hx
               ny = 0
@@ -1467,6 +1511,15 @@ export class SecondarySolver {
             ny /= d
             nz /= d
           }
+        }
+        // A sheet sample leaves a collider over a few substeps: a full push between a forearm and a hip threw it half a
+        // bone length a substep. The collider's own move is not capped, or a fast forearm would pass through the sheet.
+        if (this.sampleBend[s] >= 0) {
+          if (colliders.kind[c] === COLLIDER_BOX)
+            closing = this.boxClosing(c, x, y, z, nx, ny, nz)
+          const step = SHEET_STEP * radius + Math.max(closing, 0)
+          if (depth > step)
+            depth = step
         }
         const push = depth / share
         p[a] += nx * push * wa
