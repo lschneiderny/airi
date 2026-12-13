@@ -221,3 +221,29 @@ Added on 2026-12-12 for [issue 291](https://github.com/lschneiderny/airi/issues/
 - **Sol's review** found four medium issues, all fixed before the gate: oblique contacts left inside a capsule, a mean radius that classed a collider beside an edge as inside, a push from a cap carried into the cylinder, and a concave row whose centre falls outside it. One low issue was left: on a concave ring whose centre passes the winding check, a reentrant bend's outward sign can flip.
 
 Aha's `speak` fast swings, for the `swingStep` reading above. On main 5efdca18a, the 21 frames over 45 degrees all fall between motion 20.07 and 20.55 s (scored 10.07 to 10.55 s). Their bones are on skirt columns 12 and 13, rows 1 to 6, and the largest is `裙_2_12` at 147.3 degrees at 20.47 s. In the review site at that frame, the front panel under the right forearm folds up and back on itself, and its middle rows stretch into jagged triangles. The heart plate hides behind the fold and the hem rises above the thigh garter. On Bullet the panel hangs smoothly below the forearm. The ring push cut that stretch to 7 frames, 20.07 to 20.18 s, the largest `裙_1_13` at 125.5 degrees, and added 3 frames on the ornament chain `左裙星鏈1` at 17.83 to 17.88 s. No separate fix was built for it.
+
+## Follow-up: a weight bone's length step leaves its parent alone
+
+Added on 2026-12-13 by [issue 321](https://github.com/lschneiderny/airi/issues/321). After a one-frame jump of the skeleton with no physics reset, some simulated bones never settled. A probe held the upper body still for 2 s, turned it by 5 or 25 degrees in one frame, and held it again. On Vivian the front hair bone `Ctr_F_HairA_07` then flipped by about 156 degrees every frame for as long as the run lasted, after 25 degrees her scarf weight `Ctr_Scarf_01錘` did the same, and on Ellen the hair strand `Ctr_R_HairC_01` after 25 degrees.
+
+- **Traced.** `Ctr_F_HairA_07` is a further child of `Ctr_F_HairA_02`, 0.271 long, and carries `Ctr_F_HairA_07錘`, a locked weight bone 0.543 long whose end the reader made up, drawn across it at about 90 degrees: an `endOnly` segment. In the flipping state each substep's integration stretched `Ctr_F_HairA_07` to 2.0 to 2.6 times its length. Links, bends, tethers and contact moved nothing; collisions moved it once in a frame. The joints pass's length step of the weight bone moved its head, which is `Ctr_F_HairA_07`'s end, by 0.30 to 0.42 units a substep, more than that bone is long. The spring and the limit of an `endOnly` bone already left its head alone, for the reason the first follow-up gives: pushing the head turns the parent, and with it the direction the weight aims at. The length step was the one part of the joints pass that still pushed it.
+- **Change.** In the joints pass, an `endOnly` bone's length step moves only its end, as its spring and its limit do. The last length pass already did.
+- **Tried.** Taking an `endOnly` bone's end out of the head's velocity give-back also settled Vivian's 5 degree jump, but not her 25 degree jump or Ellen's.
+
+Largest turn of any simulated bone in one frame after the jump, with no reset, as main's solver / after: Vivian's 5 degree jump reads 155.9 degrees in the last 2 s of an 8 s run / back under 10 degrees 0.43 s after the jump; her 25 degree jump 179.5 / 1.08 s; Ellen's 25 degree jump 178.3 / 0.97 s. The other eleven jumps on the seven gate rigs settled before and still do; the slowest is Aemeath's 25 degree jump, under 10 degrees after 1.67 s. A two-second loop that jumps back 25 degrees at each wrap, with no reset, reads a 95th percentile away from the wraps of 173.6 / 50.0 degrees on Vivian; Aha's 58.3 and Chisa's 81.7 do not change, against Bullet's 45.3, 31.4 and 60.4. Those come from each jump's spike and its decay, not from a bone that never settles: Chisa has no made-up ends.
+
+On the cutover gate, against one Bullet sweep, main's solver and this change fail the same line: Aha's `speak` fast swing frames, 21 against a limit of 19. Vivian's fast swing frames fall from 36 to 33 in `walk` and `settle`, Aha's rest jitter in `settle` rises from 0.016 to 0.019 degrees a frame, and `physics.update` stays under Bullet's mean and p95 on every rig. The arm clearance lines read as on main's solver, Vivian `walk` 0.0183 and Aha `idle-drive` 0.1583 failing, except Aha `walk`, 0.027 to 0.026; on seeds 2 and 3 it reads 0.047 to 0.047 and 0.050 to 0.052, against Bullet's 0.021 and 0.048.
+
+Should a jump run join the cutover gate? The reading would be the largest turn of any simulated bone in one frame over the last 2 s of an 8 s run whose upper body jumps at 2 s, the window of the rest jitter line. Per rig, 5 and 25 degree jumps, as main's solver / after / Bullet, in degrees:
+
+| Rig | 5 degrees | 25 degrees |
+| --- | --- | --- |
+| Vivian | 155.92 / 0.00 / 1.60 | 179.51 / 0.04 / 2.11 |
+| Chisa | 0.00 / 0.00 / 27.08 | 0.00 / 0.00 / 26.40 |
+| Ellen | 0.00 / 0.00 / 3.61 | 178.33 / 0.00 / 6.13 |
+| Aemeath | 0.03 / 0.03 / 18.68 | 0.24 / 0.24 / 17.85 |
+| Carlotta | 0.01 / 0.01 / 4.36 | 0.03 / 0.03 / 18.54 |
+| Elysia | 0.00 / 0.00 / 28.81 | 0.00 / 0.00 / 34.35 |
+| Aha | 0.03 / 0.03 / 2.15 | 0.04 / 0.04 / 3.12 |
+
+Bullet shakes at rest on four of these rigs before any jump, so a line read against Bullet's value plus a margin would pass a solver that never settles there. The rest jitter line's form fits: at most Bullet's and under 0.1 degrees a frame would fail Aemeath's 25 degree jump at 0.24, which still settles; under 1 degree a frame, at most Bullet's, passes every rig after this change and fails Vivian and Ellen on main's solver. Such a line needs a jump scenario in `qa:motion3d`; it is not added here.

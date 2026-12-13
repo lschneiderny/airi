@@ -1662,7 +1662,7 @@ current skeleton to its simulated one. The solver adds no twist and moves no bon
   violation.
 - Damping takes the author's share of a particle's velocity relative to where the skeleton carries its rest position,
   not relative to the world. A particle with damping 1 therefore moves with the skeleton and its limits, as a fully
-  damped body moves with its joints under Bullet. A segment marked `endOnly` moves only its end for its spring and its limit, never its head.
+  damped body moves with its joints under Bullet. A segment marked `endOnly` moves only its end for its length, its spring and its limit in the joints pass, never its head.
 - The joint spring is a torque, as Bullet's is: it turns the bone toward its rest direction and its parent the other
   way. A further child's spring leaves the parent alone, because its head is off the parent's end.
 - The last pass runs from the roots to the tips. It puts a further child's head where its parent's swing carries it,
