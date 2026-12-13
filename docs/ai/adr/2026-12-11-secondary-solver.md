@@ -192,4 +192,19 @@ Added on 2026-12-12 by [issue 315](https://github.com/lschneiderny/airi/issues/3
 
 The new `swingStep` reading reports how far limited bones swing against their parent from one frame to the next, without twist: the largest swing and the frames with a swing over 45 degrees. It shows one-frame pops that the median turn past the limit hides. It is a reading, not a gate line, until the skirt-over-arm fix of issue 291 lands.
 
-Gate at 78df88f04 on the seven rigs: 3 of 298 lines fail, the same three as on main's solver, each no further from its limit. Chisa `speak` body-hung deepest stays 0.053 (limit 0.050). Vivian `walk` clearance goes from 0.0200 to 0.0183 (limit 0.0158). Aha `idle-drive` clearance goes from 0.1458 to 0.1408 (limit 0.0658). No line changes verdict. Readings per run, as main's solver / after / Bullet: Carlotta `walk` largest turn past the limit 137.7 / 38.0 / 46.0 and frames with a fast swing 12 / 7 / 0; Vivian `idle-drive` 151.0 / 65.0 / 84.3 and 38 / 0 / 676; Vivian `walk` 114.6 / 143.7 / 82.2 and 24 / 36 / 789 (its sleeve on the skirt, above); Aha `speak` 93.8 / 84.2 / 84.1 and 27 / 34 / 1 (the skirt over the arm, issue 291). Bullet's Vivian counts are high because its sleeves swing fast against the forearm. `physics.update` stays under Bullet's mean and p95 on every rig.
+Gate at 78df88f04 on the seven rigs: 3 of 298 lines fail, the same three as on main's solver, each no further from its limit. Chisa `speak` body-hung deepest stays 0.053 (limit 0.050). Vivian `walk` clearance goes from 0.0200 to 0.0183 (limit 0.0158). Aha `idle-drive` clearance goes from 0.1458 to 0.1408 (limit 0.0658). No line changes verdict. `physics.update` stays under Bullet's mean and p95 on every rig.
+
+Readings, the largest over each rig's four gate runs, as main's solver / after / Bullet:
+
+| Rig | Largest turn past the limit | Largest swing between frames | Frames with a swing over 45 degrees |
+| --- | --- | --- | --- |
+| Vivian | 151.0 / 143.7 / 118.8 | 131.8 / 121.6 / 133.1 | 38 / 36 / 806 |
+| Chisa | 71.2 / 71.2 / 135.7 | 77.2 / 55.5 / 113.2 | 7 / 3 / 384 |
+| Ellen | 105.3 / 105.3 / 27.3 | 56.1 / 56.1 / 28.8 | 4 / 4 / 0 |
+| Aemeath | 64.9 / 64.9 / 99.8 | 69.7 / 62.9 / 85.6 | 8 / 3 / 14 |
+| Carlotta | 137.7 / 48.7 / 46.0 | 141.0 / 83.7 / 46.9 | 12 / 7 / 1 |
+| Elysia | 56.3 / 55.6 / 68.7 | 36.1 / 20.1 / 42.7 | 0 / 0 / 0 |
+| Aha | 93.8 / 84.2 / 95.9 | 159.7 / 153.1 / 125.3 | 27 / 34 / 15 |
+
+Per run, Vivian's `idle-drive` goes from 151.0 to 65.0 degrees past the limit and from 38 fast frames to 0; her `walk` goes from 114.6 to 143.7 and from 24 to 36, on the sleeve that meets the skirt. Aha's peak is the skirt flipped over the arm in `speak` (27 / 34 / 1 fast frames), which issue 291 is fixing. Bullet's Vivian and Chisa counts are high because their sleeves and hair swing fast. A swing line was proposed: per run, the solver's fast frames at most Bullet's plus 1% of the run's frames. On main's solver it fails only Aha's `speak`. The run lead deferred the line until issue 291's fix lands.
+
