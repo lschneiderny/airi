@@ -17,11 +17,16 @@ const CANDIDATE_MARGIN = 2
 /** How far two samples may still close in within one update and be tested as a contact pair, in model units. */
 const CONTACT_MARGIN = 0.25
 /**
- * How far one contact may move a pair of moving samples apart in one substep, as a share of the smaller sample radius.
- * A shallower overlap resolves at once; a deeper one, such as several heavy samples swept into a light one in one
- * substep, resolves over a few substeps instead of throwing the light particle, whose jump becomes its velocity.
+ * How far one contact may move a much lighter sample in one substep, as a share of its radius. Several heavy samples
+ * swept into a light one in one substep move it out over a few substeps instead of throwing it, whose jump becomes its
+ * velocity.
  */
 const CONTACT_STEP = 0.5
+/**
+ * How many times heavier a contact's partner must be for the lighter sample's move to be held to `CONTACT_STEP`. A
+ * sleeve thrown by a dress meets partners 16 to 86 times heavier; ribbons settling on a skirt, mostly under 8.
+ */
+const CONTACT_LIGHT_RATIO = 10
 const EPSILON = 1e-9
 /**
  * The share of a child's last length correction its head's velocity gives back, as in dynamic follow-the-leader. A
@@ -624,30 +629,40 @@ export class SecondarySolver {
       ux = ux * scale - dx
       uy = uy * scale - dy
       uz = uz * scale - dz
-      // Against a sample the skeleton places, which cannot give way, the other leaves at once, as from a collider.
-      const move = Math.hypot(ux, uy, uz)
-      const most = CONTACT_STEP * Math.min(samples.radius[i], samples.radius[j])
-      if (move > most && wia + wib > 0 && wja + wjb > 0) {
-        ux *= most / move
-        uy *= most / move
-        uz *= most / move
-      }
       const push = 1 / share
       const nx = ux * push
       const ny = uy * push
       const nz = uz * push
-      p[ia] += nx * wia
-      p[ia + 1] += ny * wia
-      p[ia + 2] += nz * wia
-      p[ib] += nx * wib
-      p[ib + 1] += ny * wib
-      p[ib + 2] += nz * wib
-      p[ja] -= nx * wja
-      p[ja + 1] -= ny * wja
-      p[ja + 2] -= nz * wja
-      p[jb] -= nx * wjb
-      p[jb + 1] -= ny * wjb
-      p[jb + 2] -= nz * wjb
+      // A sample much lighter than its partner moves at most part of its radius in one substep; the heavier one, and
+      // both of a pair of comparable mass, move at once.
+      const wi = wia * (1 - ti) + wib * ti
+      const wj = wja * (1 - tj) + wjb * tj
+      const lightI = wi >= wj
+      const ratio = lightI ? wi / Math.max(wj, EPSILON) : wj / Math.max(wi, EPSILON)
+      let ki = 1
+      let kj = 1
+      if (wi > 0 && wj > 0 && ratio >= CONTACT_LIGHT_RATIO) {
+        const most = CONTACT_STEP * (lightI ? samples.radius[i] : samples.radius[j])
+        const moved = Math.hypot(nx, ny, nz) * (lightI ? wi : wj)
+        if (moved > most) {
+          if (lightI)
+            ki = most / moved
+          else
+            kj = most / moved
+        }
+      }
+      p[ia] += nx * wia * ki
+      p[ia + 1] += ny * wia * ki
+      p[ia + 2] += nz * wia * ki
+      p[ib] += nx * wib * ki
+      p[ib + 1] += ny * wib * ki
+      p[ib + 2] += nz * wib * ki
+      p[ja] -= nx * wja * kj
+      p[ja + 1] -= ny * wja * kj
+      p[ja + 2] -= nz * wja * kj
+      p[jb] -= nx * wjb * kj
+      p[jb + 1] -= ny * wjb * kj
+      p[jb + 2] -= nz * wjb * kj
     }
   }
 
