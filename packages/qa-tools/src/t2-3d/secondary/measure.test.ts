@@ -237,12 +237,12 @@ describe('turn past the limit', () => {
 
   it('reports the largest swing against the parent between two frames and the frames with a fast one', () => {
     const measure = new SecondaryMotionMeasure(limitRig, null)
-    // The hips turn 40 degrees in one frame and carry everything with them: nothing swings against its parent.
+    // The hips turn 60 degrees in one frame and carry everything with them: nothing swings against its parent.
     measure.sample(0, turned(0, { 1: 0, 2: 0 }))
-    measure.sample(1, turned(40, { 1: 0, 2: 0 }))
+    measure.sample(1, turned(60, { 1: 0, 2: 0 }))
     // The limited bone swings 50 degrees in one frame, then 20 back.
-    measure.sample(2, turned(40, { 1: 0, 2: 50 }))
-    measure.sample(3, turned(40, { 1: 0, 2: 30 }))
+    measure.sample(2, turned(60, { 1: 0, 2: 50 }))
+    measure.sample(3, turned(60, { 1: 0, 2: 30 }))
     const { swingStep } = measure.finish()
     expect(swingStep.largest.bone).toBe('limited')
     expect(swingStep.largest.degrees).toBeCloseTo(50, 6)
