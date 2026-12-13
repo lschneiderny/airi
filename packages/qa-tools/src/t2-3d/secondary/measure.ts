@@ -171,8 +171,8 @@ interface PiercingPair {
   /** The pair's depth in the rest pose. */
   readonly restDepth: number
   /**
-   * For a bone whose head the skeleton places (its parent has no simulated body): the parent (-1 for none) and the
-   * distance from the head to the body's centre. Null for a bone further down a chain.
+   * For a bone whose head the skeleton places (it has a parent, and the parent has no simulated body): the parent and
+   * the distance from the head to the body's centre. Null for a bone further down a chain or without a parent.
    */
   readonly placedHead: { readonly parent: number, readonly reach: number } | null
 }
@@ -254,7 +254,8 @@ export class SecondaryMotionMeasure {
           continue
         const restDepth = depthInside(Float64Array.from(bodies[c].rest), 0, bodies[c], rest[12], rest[13], rest[14])
         const bone = bones[bodies[s].bone]
-        const placedHead = firstOf.has(bone.parent)
+        // A bone without a parent has no head the skeleton places; physics moves all of it.
+        const placedHead = bone.parent < 0 || firstOf.has(bone.parent)
           ? null
           : { parent: bone.parent, reach: Math.hypot(rest[12] - bone.position[0], rest[13] - bone.position[1], rest[14] - bone.position[2]) }
         ;(anchor >= 0 && underHead(anchor) ? head : body).push({ body: s, collider: c, restDepth, placedHead })
@@ -360,9 +361,9 @@ export class SecondaryMotionMeasure {
         const [x, y, z] = bones[bodies[pair.body].bone].position
         const k = pair.placedHead.parent * 16
         const skin = pose.skin
-        const hx = pair.placedHead.parent < 0 ? x : skin[k] * x + skin[k + 4] * y + skin[k + 8] * z + skin[k + 12]
-        const hy = pair.placedHead.parent < 0 ? y : skin[k + 1] * x + skin[k + 5] * y + skin[k + 9] * z + skin[k + 13]
-        const hz = pair.placedHead.parent < 0 ? z : skin[k + 2] * x + skin[k + 6] * y + skin[k + 10] * z + skin[k + 14]
+        const hx = skin[k] * x + skin[k + 4] * y + skin[k + 8] * z + skin[k + 12]
+        const hy = skin[k + 1] * x + skin[k + 5] * y + skin[k + 9] * z + skin[k + 13]
+        const hz = skin[k + 2] * x + skin[k + 6] * y + skin[k + 10] * z + skin[k + 14]
         const forced = depthInside(placed, pair.collider * 16, collider, hx, hy, hz) - pair.placedHead.reach
         allowance = Math.max(allowance, forced)
       }
