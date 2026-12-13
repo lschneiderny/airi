@@ -25,6 +25,11 @@ const CONTACT_STEP = 0.5
 /** How far one collider may push a sheet's sample in one substep, as a share of the sample's radius. */
 const SHEET_STEP = 0.5
 /**
+ * How many times its overlap a ring push along the sheet's normal may run before a closing collider's push goes along
+ * the nearest surface: so oblique, the closing turned into a distance along the normal would kick the sample.
+ */
+const RING_OBLIQUE = 4
+/**
  * How many times heavier a contact's partner must be for the lighter sample's move to be held to `CONTACT_STEP`. A
  * sleeve thrown by a dress meets partners 16 to 86 times heavier; ribbons settling on a skirt, mostly under 8.
  */
@@ -1514,7 +1519,7 @@ export class SecondarySolver {
           // The move must end on the part of a capsule it starts on, its cylinder or one cap, whose surface it solved.
           const end = ss > 0 ? start + reachAt * (this.normal[0] * sx + this.normal[1] * sy + this.normal[2] * sz) * side / ss : 0
           const stays = ss <= 0 || (start <= 0 ? end <= 0 : start >= 1 ? end >= 1 : end >= 0 && end <= 1)
-          if (root > EPSILON && stays) {
+          if (root > EPSILON && stays && (!(closing > 0) || !(reachAt > RING_OBLIQUE * depth))) {
             // Closing measured along the surface normal, as a distance along the sheet's normal.
             closing *= reachAt / depth
             depth = reachAt
