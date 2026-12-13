@@ -15,7 +15,7 @@ import { clearanceResultsSchema } from '../clearance/results'
 import { clearanceGate, formatGate, formatReports, secondaryGate, sweepFileSchema } from '../secondary/gate'
 import { Refusal } from './clearance'
 
-const usage = 'Usage: qa:motion3d secondary-gate --solver <secondary.json> --bullet <secondary.json or baseline.json> [--clearance <clearance.json> --bullet-clearance <clearance.json>]'
+const usage = 'Usage: qa:motion3d secondary-gate --solver <secondary.json> --bullet <secondary.json or baseline.json> [--clearance <clearance.json> --bullet-clearance <clearance.json>, once per seed]'
 
 async function readParsed<T extends v.GenericSchema>(schema: T, path: string, flag: string): Promise<v.InferOutput<T>> {
   try {
@@ -43,7 +43,7 @@ export function printGate(solver: SecondarySweep, bullet: SecondarySweep, cleara
 }
 
 /**
- * `qa:motion3d secondary-gate`: compares a solver sweep with a Bullet sweep, and optionally the two arm clearance sweeps,
+ * `qa:motion3d secondary-gate`: compares a solver sweep with a Bullet sweep, and optionally the arm clearance sweeps of each seed,
  * and prints a verdict per rig, run and measure. Exit 0 when every line passes, 1 when one fails, 2 on a refusal.
  */
 export async function secondaryGateMotion3d(args: readonly string[], context: Motion3dCliContext): Promise<number> {
@@ -51,18 +51,17 @@ export async function secondaryGateMotion3d(args: readonly string[], context: Mo
     const { values } = parseArgs({ args: [...args], strict: true, allowPositionals: false, options: {
       'solver': { type: 'string' },
       'bullet': { type: 'string' },
-      'clearance': { type: 'string' },
-      'bullet-clearance': { type: 'string' },
+      'clearance': { type: 'string', multiple: true, default: [] },
+      'bullet-clearance': { type: 'string', multiple: true, default: [] },
     } })
-    if (!values.solver || !values.bullet || (values.clearance === undefined) !== (values['bullet-clearance'] === undefined))
+    if (!values.solver || !values.bullet || values.clearance.length !== values['bullet-clearance'].length)
       throw new Refusal(usage)
     const solver = await readSweepFile(resolve(context.cwd, values.solver), '--solver')
     const bullet = await readSweepFile(resolve(context.cwd, values.bullet), '--bullet')
     let clearance: GateLine[] = []
-    if (values.clearance && values['bullet-clearance']) {
-      const solverClearance: ComparedResults = await readParsed(clearanceResultsSchema, resolve(context.cwd, values.clearance), '--clearance')
-      const bulletClearance: ComparedResults = await readParsed(clearanceResultsSchema, resolve(context.cwd, values['bullet-clearance']), '--bullet-clearance')
-      clearance = clearanceGate(solverClearance, bulletClearance)
+    if (values.clearance.length > 0) {
+      const read = (paths: readonly string[], flag: string) => Promise.all(paths.map((path): Promise<ComparedResults> => readParsed(clearanceResultsSchema, resolve(context.cwd, path), flag)))
+      clearance = clearanceGate(await read(values.clearance, '--clearance'), await read(values['bullet-clearance'], '--bullet-clearance'))
     }
     return printGate(solver, bullet, clearance) ? 0 : 1
   }

@@ -183,7 +183,7 @@ export async function clearanceMotion3d(args: readonly string[], context: Motion
     console.info(formatResults(ordered))
     if (before)
       console.info(formatComparison(before, ordered))
-    const risen = before && options.solver === 'secondary' ? clearanceGate(results, before).filter(line => !line.pass) : []
+    const risen = before && options.solver === 'secondary' ? clearanceGate([results], [before]).filter(line => !line.pass) : []
     if (risen.length)
       console.error(`qa:motion3d clearance: ${risen.length} gate lines failed against --compare:\n${formatGate(risen)}`)
     const failed = ordered.filter(row => !row.clearance)

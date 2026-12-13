@@ -137,22 +137,48 @@ export function secondaryGate(solver: SecondarySweep, bullet: SecondarySweep): G
   })]
 }
 
-type ClearanceSweep = Readonly<{ solver?: string, rows: readonly ComparedResults['rows'][number][] }>
+type ClearanceSweep = Readonly<{ solver?: string, seed?: number, rows: readonly ComparedResults['rows'][number][] }>
+type ClearanceRun = NonNullable<ComparedResults['rows'][number]['clearance']>
 
-/** The arm clearance line of the gate: per rig and scenario, the solver's pierced share against Bullet's. */
-export function clearanceGate(solver: ClearanceSweep, bullet: ClearanceSweep): GateLine[] {
+/** Pierced samples over all samples of a rig and scenario's runs, one per seed. */
+function pooledShare(runs: readonly ClearanceRun[]): number {
+  const frames = runs.reduce((sum, run) => sum + (run.sampledFrames ?? 1), 0)
+  return runs.reduce((sum, run) => sum + run.piercedShare * (run.sampledFrames ?? 1), 0) / frames
+}
+
+/**
+ * The arm clearance line of the gate. Each side gives one sweep per seed, and both sides need the same seeds. Per rig and
+ * scenario, the solver's pierced share over all its seeds' runs together is at most Bullet's plus `CLEARANCE_RISE`; each
+ * seed's share is a reading. On one seed the share moves by several points with the trajectory for the same solver.
+ */
+export function clearanceGate(solver: readonly ClearanceSweep[], bullet: readonly ClearanceSweep[]): GateLine[] {
   const key = (row: { label: string, scenario: string }) => `${row.label}\t${row.scenario}`
-  const solverRows = new Map(solver.rows.map(row => [key(row), row]))
-  const bulletRows = new Set(bullet.rows.map(key))
-  const extra = solver.rows.filter(row => !bulletRows.has(key(row))).map(row => missing(row.label, `clearance ${row.scenario}`, 'pierced share', 'measured', 'no run'))
-  const sweeps = missing('-', 'clearance', 'solver', solver.solver ?? 'unknown', bullet.solver ?? 'unknown')
-  return [{ ...sweeps, limit: 'secondary against bullet', pass: solver.solver === 'secondary' && bullet.solver === 'bullet' }, ...extra, ...bullet.rows.map((b) => {
-    const s = solverRows.get(key(b))?.clearance
-    const run = `clearance ${b.scenario}`
-    if (!s || !b.clearance)
-      return missing(b.label, run, 'pierced share', s ? 'measured' : 'none', b.clearance ? 'measured' : 'none')
-    const limit = b.clearance.piercedShare + CLEARANCE_RISE
-    return { rig: b.label, run, measure: 'pierced share', solver: fixed(s.piercedShare, 4), bullet: fixed(b.clearance.piercedShare, 4), limit: `<= ${fixed(limit, 4)}`, pass: s.piercedShare <= limit }
+  const seeds = (sweeps: readonly ClearanceSweep[]) => sweeps.map(sweep => sweep.seed ?? '?').join(', ')
+  const sameSeeds = seeds(solver) === seeds(bullet) && new Set(solver.map(sweep => sweep.seed)).size === solver.length
+  const solvers = (sweeps: readonly ClearanceSweep[], name: string) => sweeps.length > 0 && sweeps.every(sweep => sweep.solver === name)
+  const sideNames = (sweeps: readonly ClearanceSweep[]) => [...new Set(sweeps.map(sweep => sweep.solver ?? 'unknown'))].join(', ') || 'none'
+  const header: GateLine[] = [
+    { ...missing('-', 'clearance', 'solver', sideNames(solver), sideNames(bullet)), limit: 'secondary against bullet', pass: solvers(solver, 'secondary') && solvers(bullet, 'bullet') },
+    { ...missing('-', 'clearance', 'seeds', seeds(solver), seeds(bullet)), limit: 'the same seeds, once each', pass: sameSeeds },
+  ]
+  const byKey = (sweeps: readonly ClearanceSweep[]) => sweeps.map(sweep => new Map(sweep.rows.map(row => [key(row), row])))
+  const solverRows = byKey(solver)
+  const bulletRows = byKey(bullet)
+  const keys = [...new Set([...bullet, ...solver].flatMap(sweep => sweep.rows.map(key)))]
+  return [...header, ...keys.map((k) => {
+    const [rig, scenario] = k.split('\t')
+    const run = `clearance ${scenario}`
+    const s = solverRows.map(rows => rows.get(k)?.clearance)
+    const b = bulletRows.map(rows => rows.get(k)?.clearance)
+    const measured = (runs: readonly (ClearanceRun | null | undefined)[]) => runs.filter(r => r).length === runs.length ? 'measured' : `${runs.filter(r => r).length} of ${runs.length} measured`
+    if (!s.every(r => r) || !b.every(r => r) || s.length === 0 || b.length === 0)
+      return missing(rig, run, 'pierced share', measured(s), measured(b))
+    const sRuns = s as ClearanceRun[]
+    const bRuns = b as ClearanceRun[]
+    const shares = (runs: readonly ClearanceRun[]) => runs.length > 1 ? ` (${runs.map(r => fixed(r.piercedShare, 4)).join(' ')})` : ''
+    const solverShare = pooledShare(sRuns)
+    const limit = pooledShare(bRuns) + CLEARANCE_RISE
+    return { rig, run, measure: 'pierced share', solver: `${fixed(solverShare, 4)}${shares(sRuns)}`, bullet: `${fixed(pooledShare(bRuns), 4)}${shares(bRuns)}`, limit: `<= ${fixed(limit, 4)}`, pass: solverShare <= limit }
   })]
 }
 
