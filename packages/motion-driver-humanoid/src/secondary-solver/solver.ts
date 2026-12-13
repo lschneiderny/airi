@@ -1401,20 +1401,28 @@ export class SecondarySolver {
           // The capsule's unit axis while the nearest point lies inside its length, where its surface is a cylinder, and
           // the nearest point's place along the axis and how far a unit level move shifts it.
           let ax = 0
+          let ay = 0
           let az = 0
           let place = 0
           let shift = 0
           let cylinder = false
+          // A capsule's span, and where along it the sample lies before clamping, which says on which cap it starts.
+          let sx = 0
+          let sy = 0
+          let sz = 0
+          let ss = 0
+          let start = 0
           if (colliders.kind[c] === COLLIDER_CAPSULE) {
-            const sx = B[c3] - cx
-            const sy = B[c3 + 1] - cy
-            const sz = B[c3 + 2] - cz
-            const ss = sx * sx + sy * sy + sz * sz
-            let u = ss > 0 ? ((x - cx) * sx + (y - cy) * sy + (z - cz) * sz) / ss : 0
-            u = u < 0 ? 0 : u > 1 ? 1 : u
+            sx = B[c3] - cx
+            sy = B[c3 + 1] - cy
+            sz = B[c3 + 2] - cz
+            ss = sx * sx + sy * sy + sz * sz
+            start = ss > 0 ? ((x - cx) * sx + (y - cy) * sy + (z - cz) * sz) / ss : 0
+            const u = start < 0 ? 0 : start > 1 ? 1 : start
             if (u > 0 && u < 1) {
               const length = Math.sqrt(ss)
               ax = sx / length
+              ay = sy / length
               az = sz / length
               place = u
               shift = 1 / length
@@ -1433,7 +1441,26 @@ export class SecondarySolver {
           if (depth <= 0 || d < EPSILON)
             continue
           const level = Math.hypot(nx, nz)
-          if (samples.hangsFrom[entry] === 1 && this.sampleBend[s] >= 0 && ny > 0 && level > EPSILON) {
+          const side = samples.ringSide[entry]
+          const along = side !== 0 && this.sampleBend[s] >= 0 && this.sheetNormal(this.sampleBend[s])
+            ? (nx * this.normal[0] + ny * this.normal[1] + nz * this.normal[2]) * side
+            : -1
+          // Out along the sheet's normal on its ring's side, solved as the level push below with the normal for h. A
+          // sample on the other side keeps the nearest-surface push: sent through, it stuck in an arm across the skirt.
+          const axial = along >= 0 ? (this.normal[0] * ax + this.normal[1] * ay + this.normal[2] * az) * side : 0
+          const room = (reach - d) * (reach + d)
+          const root = along >= 0 ? Math.sqrt(along * along + Math.max(1 - axial * axial, 0) * room) + along : 0
+          const reachAt = root > EPSILON ? room / root : 0
+          // The move must end on the part of a capsule it starts on, its cylinder or one cap, whose surface it solved.
+          const end = ss > 0 ? start + reachAt * (this.normal[0] * sx + this.normal[1] * sy + this.normal[2] * sz) * side / ss : 0
+          const stays = ss <= 0 || (start <= 0 ? end <= 0 : start >= 1 ? end >= 1 : end >= 0 && end <= 1)
+          if (root > EPSILON && stays) {
+            depth = reachAt
+            nx = this.normal[0] * side
+            ny = this.normal[1] * side
+            nz = this.normal[2] * side
+          }
+          else if (samples.hangsFrom[entry] === 1 && this.sampleBend[s] >= 0 && ny > 0 && level > EPSILON) {
             // Out level, as far as the surface is along that line: t where |o + t h|² - ((o + t h) · axis)² = reach²,
             // with o the offset from the axis, square to it, and h its level part made unit.
             const hx = nx / level
