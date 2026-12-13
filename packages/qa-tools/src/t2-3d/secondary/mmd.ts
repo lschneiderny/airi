@@ -2,7 +2,7 @@ import type { MMD } from '@moeru/three-mmd'
 import type { SkinnedMesh } from 'three'
 
 import type { HeadlessMMDSolver } from '../runner/loader'
-import type { Motion3dSecondary, SecondarySource } from './measure'
+import type { Motion3dSecondary, SecondaryJumpCue, SecondarySource } from './measure'
 
 import { createHash } from 'node:crypto'
 
@@ -69,9 +69,12 @@ export class MMDSecondaryRecorder {
   private readonly measure: SecondaryMotionMeasure
   private reader: ClearancePoseReader | null = null
 
-  /** `restJitter`: whether the run reports rest jitter over its last quarter second, as a `settle` run does. */
-  constructor(source: SecondarySource, private readonly warmupFrames: number, scoredFrames: number, restJitter: boolean) {
-    this.measure = new SecondaryMotionMeasure(source, restJitter ? Math.max(0, scoredFrames - REST_JITTER_FRAMES) : null)
+  /**
+   * `restJitter`: whether the run reports rest jitter over its last quarter second, as a `settle` run does. `jumps`: the
+   * run's one-frame jumps of the held skeleton (`hold-turn` cues), by scored frame, as a `jump` run has them.
+   */
+  constructor(source: SecondarySource, private readonly warmupFrames: number, scoredFrames: number, restJitter: boolean, jumps: readonly SecondaryJumpCue[] = []) {
+    this.measure = new SecondaryMotionMeasure(source, restJitter ? Math.max(0, scoredFrames - REST_JITTER_FRAMES) : null, jumps, scoredFrames)
   }
 
   readonly onFrame = (frame: number, mesh: SkinnedMesh): void => {

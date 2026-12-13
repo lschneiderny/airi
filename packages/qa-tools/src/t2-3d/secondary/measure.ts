@@ -8,6 +8,10 @@ const CAPSULE = 2
 export const PIERCED_DEPTH = 0.05
 /** Rest jitter is the largest turn in this many last frames of a run: a quarter second at 60 Hz. */
 export const REST_JITTER_FRAMES = 15
+/** A jump's spike is the largest turn in this many frames from the jump on: one second at 60 Hz. */
+export const JUMP_SPIKE_FRAMES = 60
+/** A jump's settled reading is the largest turn in this many last frames before the next jump or the run's end: two seconds. */
+export const JUMP_SETTLED_FRAMES = 120
 
 /** One rigid body of the author's physics rig, as the PMX holds it. */
 export interface SecondaryBody {
@@ -95,6 +99,24 @@ export interface Motion3dSwingStep {
   fastFrames: number
 }
 
+/** The largest turn per frame of any simulated bone over a window of frames, and the bone; null while none turned. */
+export interface Motion3dTurnPerFrame {
+  degPerFrame: number
+  bone: string | null
+}
+
+/** One one-frame jump of the held skeleton and how the simulated bones took it, from the frame of the jump on. */
+export interface Motion3dJump {
+  /** How far the upper body turned in that frame, degrees. */
+  degrees: number
+  /** The scored frame of the jump. */
+  frame: number
+  /** The largest turn per frame in the `JUMP_SPIKE_FRAMES` from the jump on: the jump's spike. A reading only. */
+  spike: Motion3dTurnPerFrame
+  /** The largest turn per frame in the last `JUMP_SETTLED_FRAMES` before the next jump or the run's end: whether it settled. */
+  settled: Motion3dTurnPerFrame
+}
+
 /** The run summary's `secondary` block: how hair and cloth behave, whoever simulated them. */
 export interface Motion3dSecondary {
   /** Scored frames measured, every frame of the 60 Hz run. */
@@ -115,7 +137,15 @@ export interface Motion3dSecondary {
   /** Only with `--solver secondary`: the largest share by which a segment's particle distance differs from its rest length, after any scored frame. Bullet has no segments and reports none. */
   boneStretch?: number
   /** Only in a `settle` run: the largest turn per frame of any simulated bone in the run's last quarter second, degrees. */
-  restJitter?: { degPerFrame: number, bone: string | null }
+  restJitter?: Motion3dTurnPerFrame
+  /** Only in a `jump` run: each one-frame jump of the held skeleton, in order. */
+  jumps?: Motion3dJump[]
+}
+
+/** A one-frame jump of the held skeleton: how far, and the scored frame it falls on. */
+export interface SecondaryJumpCue {
+  readonly degrees: number
+  readonly frame: number
 }
 
 /** The widest turn a joint allows on any axis, radians, or null when an axis is free or no limit is read. */
@@ -226,7 +256,13 @@ export class SecondaryMotionMeasure {
   private readonly needed: number[]
   private frames = 0
   private previousRotations: Float64Array | null = null
-  private jitter = { degPerFrame: 0, bone: -1 }
+  /**
+   * The windows over which the largest turn per frame is read: the rest jitter window, then each jump's spike and
+   * settled windows, scored frames `[from, to)`.
+   */
+  private readonly windows: { from: number, to: number, degPerFrame: number, bone: number }[] = []
+  /** The first scored frame whose rotations a window needs: one before the earliest window. */
+  private readonly turnsFrom: number
   /** Simulated bones with a limited hang joint: the bone, its parent (-1 for none), its limit in radians, and its largest turn past it so far. */
   private readonly limited: { bone: number, parent: number, limit: number, excess: number, axis: readonly [number, number, number] }[]
   /** Per limited bone, its body's Y axis turned by the bone's rotation relative to its parent, in the last frame. */
@@ -234,9 +270,25 @@ export class SecondaryMotionMeasure {
   private swing = { degrees: 0, bone: -1 }
   private fastFrames = 0
 
-  /** `jitterFrom`: the first scored frame of the rest jitter window, or null when the run reports no rest jitter. */
-  constructor(private readonly source: SecondarySource, private readonly jitterFrom: number | null) {
+  /**
+   * `jitterFrom`: the first scored frame of the rest jitter window, or null when the run reports no rest jitter.
+   * `jumps`: the run's one-frame jumps of the held skeleton, in order, and `scoredFrames` the run's length, which ends
+   * the last jump's settled window.
+   */
+  constructor(private readonly source: SecondarySource, private readonly jitterFrom: number | null, private readonly jumps: readonly SecondaryJumpCue[] = [], scoredFrames = 0) {
     const { bones, bodies, joints } = source
+    if (jitterFrom !== null)
+      this.windows.push({ from: jitterFrom, to: Number.POSITIVE_INFINITY, degPerFrame: 0, bone: -1 })
+    jumps.forEach((jump, i) => {
+      const next = i + 1 < jumps.length ? jumps[i + 1].frame : scoredFrames
+      // A jump on the first scored frame has no frame before it to read the turn from; one the run does not reach, or
+      // with too short a hold after it, would read as settled.
+      if (jump.frame < 1 || next - jump.frame <= JUMP_SETTLED_FRAMES)
+        throw new RangeError(`the jump at scored frame ${jump.frame} needs a scored frame before it and more than ${JUMP_SETTLED_FRAMES} before the next jump or the end`)
+      this.windows.push({ from: jump.frame, to: Math.min(jump.frame + JUMP_SPIKE_FRAMES, next), degPerFrame: 0, bone: -1 })
+      this.windows.push({ from: Math.max(jump.frame + 1, next - JUMP_SETTLED_FRAMES), to: next, degPerFrame: 0, bone: -1 })
+    })
+    this.turnsFrom = this.windows.length ? Math.min(...this.windows.map(window => window.from)) - 1 : Number.POSITIVE_INFINITY
     const validBone = (body: SecondaryBody) => body.bone >= 0 && body.bone < bones.length
     const simulated = bodies.map((body, i) => body.mode !== FOLLOW_BONE && validBone(body) ? i : -1).filter(i => i >= 0)
     const firstOf = new Map<number, number>()
@@ -363,8 +415,8 @@ export class SecondaryMotionMeasure {
       this.samplePiercing(cls, pose)
     this.sampleCrossing()
     this.sampleLimitExcess(pose)
-    if (this.jitterFrom !== null && frame >= this.jitterFrom - 1)
-      this.sampleJitter(frame, pose)
+    if (frame >= this.turnsFrom)
+      this.sampleTurns(frame, pose)
   }
 
   private samplePiercing(cls: PiercingClass, pose: SecondaryPose): void {
@@ -461,8 +513,8 @@ export class SecondaryMotionMeasure {
       this.fastFrames++
   }
 
-  /** Keeps each simulated bone's rotation and, inside the window, the largest turn since the frame before. */
-  private sampleJitter(frame: number, pose: SecondaryPose): void {
+  /** Keeps each simulated bone's rotation and, inside each window, the largest turn since the frame before. */
+  private sampleTurns(frame: number, pose: SecondaryPose): void {
     const bones = this.simulatedBones
     const rotations = new Float64Array(bones.length * 9)
     bones.forEach((bone, i) => {
@@ -472,15 +524,20 @@ export class SecondaryMotionMeasure {
       }
     })
     const previous = this.previousRotations
-    if (previous && frame >= this.jitterFrom!) {
+    const open = this.windows.filter(window => frame >= window.from && frame < window.to)
+    if (previous && open.length) {
       for (let i = 0; i < bones.length; i++) {
         // The turn between two rotations: trace(Ra^T Rb) = 1 + 2 cos(angle).
         let trace = 0
         for (let k = 0; k < 9; k++)
           trace += previous[i * 9 + k] * rotations[i * 9 + k]
         const degrees = Math.acos(Math.max(-1, Math.min(1, (trace - 1) / 2))) * 180 / Math.PI
-        if (degrees > this.jitter.degPerFrame)
-          this.jitter = { degPerFrame: degrees, bone: bones[i] }
+        for (const window of open) {
+          if (degrees > window.degPerFrame) {
+            window.degPerFrame = degrees
+            window.bone = bones[i]
+          }
+        }
       }
     }
     this.previousRotations = rotations
@@ -503,6 +560,8 @@ export class SecondaryMotionMeasure {
       if (degrees(entry.excess) > largest.degrees)
         largest = { degrees: degrees(entry.excess), bone: bones[entry.bone].name }
     }
+    const turn = (window: { degPerFrame: number, bone: number }): Motion3dTurnPerFrame => ({ degPerFrame: window.degPerFrame, bone: window.bone < 0 ? null : bones[window.bone].name })
+    const jumpWindows = this.jitterFrom === null ? 0 : 1
     const sorted = this.limited.map(entry => degrees(entry.excess)).sort((a, b) => a - b)
     const middle = sorted.length >> 1
     const median = sorted.length === 0 ? 0 : sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2
@@ -515,7 +574,8 @@ export class SecondaryMotionMeasure {
         : { pairs: crossing.count, crossedFrames: this.crossedFrames, closest: { share: closest.share, bodies: [bodies[crossing.a[closest.pair]].name, bodies[crossing.b[closest.pair]].name] } },
       limitExcess: { bones: this.limited.length, largest, median },
       swingStep: { largest: { degrees: this.swing.degrees, bone: this.swing.bone < 0 ? null : bones[this.swing.bone].name }, fastFrames: this.fastFrames },
-      ...this.jitterFrom === null ? {} : { restJitter: { degPerFrame: this.jitter.degPerFrame, bone: this.jitter.bone < 0 ? null : bones[this.jitter.bone].name } },
+      ...this.jitterFrom === null ? {} : { restJitter: turn(this.windows[0]) },
+      ...this.jumps.length === 0 ? {} : { jumps: this.jumps.map((jump, i) => ({ degrees: jump.degrees, frame: jump.frame, spike: turn(this.windows[jumpWindows + 2 * i]), settled: turn(this.windows[jumpWindows + 2 * i + 1]) })) },
     }
   }
 }

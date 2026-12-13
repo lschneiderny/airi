@@ -60,6 +60,7 @@ describe('runRecipeFrom', () => {
     ['pep out of range', { scenario: 'speak', pep: '1.5' }],
     ['empty pep', { scenario: 'speak', pep: '' }],
     ['unknown fault', { scenario: 'walk', fault: 'arms-everywhere' }],
+    ['jump too short for both turns', { scenario: 'jump', seconds: '10' }],
   ])('refuses %s', (_, values) => {
     expect(() => runRecipeFrom(values)).toThrow(Motion3dUsageError)
   })
