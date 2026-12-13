@@ -13,7 +13,7 @@ export interface RigSketch {
    * Each sample may touch every collider it names, at no allowance. Samples of different joint groups (default 0) keep
    * apart; every sample may touch every other.
    */
-  samples?: { a: number, b: number, t: number, radius: number, colliders: number[], group?: number, carrier?: number, at?: Vec3, hangsFrom?: boolean }[]
+  samples?: { a: number, b: number, t: number, radius: number, colliders: number[], group?: number, carrier?: number, at?: Vec3, hangsFrom?: boolean, ringSide?: number }[]
   colliders?: { kind: ColliderKind, radius?: number, halfExtents?: Vec3 }[]
 }
 
@@ -75,6 +75,7 @@ export function buildRig(sketch: RigSketch): { rig: SecondaryRig, rest: Float64A
       candidates: new Int32Array(candidates),
       allowance: new Float64Array(candidates.length),
       hangsFrom: Uint8Array.from(samples.flatMap(sample => sample.colliders.map(() => sample.hangsFrom ? 1 : 0))),
+      ringSide: Int8Array.from(samples.flatMap(sample => sample.colliders.map(() => sample.ringSide ?? 0))),
       group: new Int32Array(samples.map(sample => sample.group ?? 0)),
       collisionGroups: new Int32Array(samples.length).fill(1),
       collisionMask: new Int32Array(samples.length).fill(-1),

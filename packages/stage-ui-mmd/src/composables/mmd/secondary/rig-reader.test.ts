@@ -277,6 +277,63 @@ describe('readMMDSecondaryRig', () => {
     }
   })
 
+  it('classes a round collider inside or outside a skirt\'s ring, and leaves one by an edge between its corners unclassed', () => {
+    // A square skirt of four chains: corners √2 from its axis, edges 1. The small sphere at 1.15 is outside the square
+    // but inside the corners' radius.
+    const { rig, root } = withRoot()
+    const chains = ([[1, 9, 1], [1, 9, -1], [-1, 9, -1], [-1, 9, 1]] as const).map(top => rig.chain(0, root, [...top], 2))
+    for (let row = 0; row < 2; row++) {
+      for (let i = 0; i < 4; i++)
+        rig.joint(chains[i].bodies[row], chains[(i + 1) % 4].bodies[row], turning(0.3))
+    }
+    const collider = (x: number, radius: number) => rig.body(rig.bone(0, [x, 9, 0]), [x, 8.5, 0], { physicsMode: 0, shapeSize: [radius, 0, 0], collisionGroup: 0, collisionMask: 0xFFFF })
+    const inside = collider(0, 0.3)
+    const outside = collider(3, 0.3)
+    const byEdge = collider(1.15, 0.05)
+    for (const body of chains.flatMap(chain => chain.bodies))
+      rig.rigidBodies[body] = { ...rig.rigidBodies[body], collisionMask: 0xFFFF }
+    const { rig: tables, colliderBody } = rig.read()
+    const { samples } = tables
+
+    let classed = 0
+    for (let s = 0; s < samples.count; s++) {
+      const side = new Map(Array.from({ length: samples.candidateCount[s] }, (_, k) => samples.candidateStart[s] + k)
+        .map(entry => [colliderBody[samples.candidates[entry]], samples.ringSide[entry]]))
+      expect(side.get(byEdge)).toBe(0)
+      expect(side.get(inside)).toBe(-side.get(outside)!)
+      if (side.get(inside) !== 0)
+        classed++
+    }
+    expect(classed).toBeGreaterThan(0)
+  })
+
+  it('classes nothing inside a ring whose centre falls outside it, in the notch of a U', () => {
+    // A U open toward +Z; its corners' centre, (0, 0.25), lies in the notch, outside the row.
+    const { rig, root } = withRoot()
+    const tops = [[-2, 2], [-1, 2], [-1, -1], [1, -1], [1, 2], [2, 2], [2, -2], [-2, -2]] as const
+    const chains = tops.map(([x, z]) => rig.chain(0, root, [x, 9, z], 2))
+    for (let row = 0; row < 2; row++) {
+      for (let i = 0; i < chains.length; i++)
+        rig.joint(chains[i].bodies[row], chains[(i + 1) % chains.length].bodies[row], turning(0.3))
+    }
+    const notch = rig.body(rig.bone(0, [0, 9, 0.25]), [0, 8.5, 0.25], { physicsMode: 0, shapeSize: [0.1, 0, 0], collisionGroup: 0, collisionMask: 0xFFFF })
+    const outside = rig.body(rig.bone(0, [5, 9, 0]), [5, 8.5, 0], { physicsMode: 0, shapeSize: [0.1, 0, 0], collisionGroup: 0, collisionMask: 0xFFFF })
+    for (const body of chains.flatMap(chain => chain.bodies))
+      rig.rigidBodies[body] = { ...rig.rigidBodies[body], collisionMask: 0xFFFF }
+    const { rig: tables, colliderBody } = rig.read()
+    const { samples } = tables
+
+    let classed = 0
+    for (let entry = 0; entry < samples.candidates.length; entry++) {
+      const body = colliderBody[samples.candidates[entry]]
+      if (body === notch)
+        expect(samples.ringSide[entry]).toBe(0)
+      if (body === outside && samples.ringSide[entry] !== 0)
+        classed++
+    }
+    expect(classed).toBeGreaterThan(0)
+  })
+
   it('lets a body that starts inside a collider it may touch stay as deep as it rests, its anchor\'s or another', () => {
     const { rig } = withRoot()
     const torso = rig.body(0, [0, 9, 0], { physicsMode: 0, shapeSize: [1, 0, 0], collisionGroup: 0, collisionMask: 0xFFFF })

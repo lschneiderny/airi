@@ -89,6 +89,12 @@ export interface SampleTable {
    */
   hangsFrom: Uint8Array
   /**
+   * Per candidate entry, for a sample on a row that closes round the body (a skirt): the side of the sheet the collider
+   * stays on, read once from the drawn pose. 1 pushes a sample on that side along its sheet's normal out of the
+   * collider, -1 against it; 0, or a sample on the other side, keeps the push along the nearest surface.
+   */
+  ringSide: Int8Array
+  /**
    * Per sample, its joint group: the connected set of simulated bodies under the author's joints. Samples of different
    * groups keep apart; samples of one group never touch.
    */
