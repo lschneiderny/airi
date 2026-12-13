@@ -22,6 +22,8 @@ const CONTACT_MARGIN = 0.25
  * substep, resolves over a few substeps instead of throwing the light particle, whose jump becomes its velocity.
  */
 const CONTACT_STEP = 0.5
+/** How far one collider may push a sheet's sample in one substep, as a share of the sample's radius. */
+const SHEET_STEP = 0.5
 const EPSILON = 1e-9
 /**
  * The share of a child's last length correction its head's velocity gives back, as in dynamic follow-the-leader. A
@@ -1465,6 +1467,10 @@ export class SecondarySolver {
             nz /= d
           }
         }
+        // A sheet sample leaves a collider over a few substeps: pinned between a forearm and a hip, a push in full threw
+        // it half a bone length a substep, and the row's links and lengths dragged the panel after it.
+        if (this.sampleBend[s] >= 0 && depth > SHEET_STEP * radius)
+          depth = SHEET_STEP * radius
         const push = depth / share
         p[a] += nx * push * wa
         p[a + 1] += ny * push * wa
