@@ -479,6 +479,81 @@ describe('secondarySolver', () => {
     }
   })
 
+  it('pushes a ring\'s sample along its sheet\'s normal on the side its collider keeps, and along the nearest surface from the other', () => {
+    // The same sample, 0.2 above a capsule's axis and 0.1 in front of it. Its sheet's normal points back, -Z.
+    const pushed = (ringSide: number): number[] => {
+      const { rig, rest } = buildRig({
+        particles: [{ at: [0, -1, 0.1], mass: 1, damping: 1 }, { at: [-1, -1, 0.1], mass: 0 }, { at: [1, -1, 0.1], mass: 0 }, { at: [-1, 0, 0.1], mass: 0 }],
+        segments: [{ from: 3, to: 1, parent: -1 }],
+        bends: [{ a: 1, b: 0, c: 2, segment: 0, low: -1e9, high: 1e9 }],
+        samples: [{ a: 0, b: 0, t: 0, radius: 0.1, colliders: [0], ringSide }],
+        colliders: [{ kind: COLLIDER_CAPSULE, radius: 0.3 }],
+      })
+      const solver = new SecondarySolver(rig, { gravity: [0, 0, 0] })
+      solver.colliderA.set([-2, -1.2, 0])
+      solver.colliderB.set([2, -1.2, 0])
+      solver.basePosition.set(rest)
+      solver.reset()
+      settle(solver)
+      return [solver.position[1] - rest[1], solver.position[2]]
+    }
+
+    // Along the line at its height, the surface is the square root of 0.4² - 0.2² in front of the axis and behind it.
+    const surface = Math.sqrt(0.4 ** 2 - 0.2 ** 2)
+    const [frontUp, front] = pushed(-1)
+    expect(frontUp).toBeCloseTo(0, 9)
+    expect(front).toBeCloseTo(surface, 9)
+    // Found in front where it should keep the back, it is not sent through: it leaves along the nearest surface.
+    const offset = Math.hypot(0.2, 0.1)
+    const [up, out] = pushed(1)
+    expect(up).toBeCloseTo(0.2 / offset * (0.4 - offset), 9)
+    expect(out).toBeCloseTo(0.1 + 0.1 / offset * (0.4 - offset), 9)
+  })
+
+  it('pushes a ring\'s sample along a normal that leans along a capsule onto its surface, and keeps the nearest surface across a cap\'s edge', () => {
+    // The sample 0.2 above a capsule's axis along X and 0.1 in front of it; its sheet's normal leans 45 degrees along
+    // the axis, (-1, 0, 1) on the side kept.
+    const pushed = (from: number, to: number, once = false): number[] => {
+      const { rig, rest } = buildRig({
+        particles: [{ at: [0, -1, 0.1], mass: 1, damping: 1 }, { at: [-1, -1, -0.9], mass: 0 }, { at: [1, -1, 1.1], mass: 0 }, { at: [-1, 0, -0.9], mass: 0 }],
+        segments: [{ from: 3, to: 1, parent: -1 }],
+        bends: [{ a: 1, b: 0, c: 2, segment: 0, low: -1e9, high: 1e9 }],
+        samples: [{ a: 0, b: 0, t: 0, radius: 0.1, colliders: [0], ringSide: -1 }],
+        colliders: [{ kind: COLLIDER_CAPSULE, radius: 0.3 }],
+      })
+      const solver = new SecondarySolver(rig, { gravity: [0, 0, 0] })
+      solver.colliderA.set([from, -1.2, 0])
+      solver.colliderB.set([to, -1.2, 0])
+      solver.basePosition.set(rest)
+      solver.reset()
+      if (once)
+        solver.step(SECONDARY_SUBSTEP)
+      else
+        settle(solver)
+      return [solver.position[0], solver.position[1] + 1.2, solver.position[2]]
+    }
+
+    // Along the normal to 0.4 from the axis, level, and back along the axis as far as it went out.
+    const [x, y, z] = pushed(-2, 4)
+    expect(y).toBeCloseTo(0.2, 9)
+    expect(Math.hypot(y, z)).toBeCloseTo(0.4, 9)
+    expect(x).toBeCloseTo(-(z - 0.1), 9)
+    // The first substep's push, held to half the sample's radius. From 0.05 inside the capsule's end the same move would
+    // leave the cylinder: out along the nearest surface.
+    const offset = Math.hypot(0.2, 0.1)
+    const [capX, capY, capZ] = pushed(-0.05, 4, true)
+    expect(capX).toBeCloseTo(0, 9)
+    expect(capY).toBeCloseTo(0.2 + 0.2 / offset * 0.05, 9)
+    expect(capZ).toBeCloseTo(0.1 + 0.1 / offset * 0.05, 9)
+    // From 0.05 past the capsule's other end, on its cap, the move would cross into the cylinder: out from the cap's
+    // centre along the nearest surface.
+    const fromCap = Math.hypot(0.05, 0.2, 0.1)
+    const [endX, endY, endZ] = pushed(-4, -0.05, true)
+    expect(endX).toBeCloseTo(0.05 / fromCap * 0.05, 9)
+    expect(endY).toBeCloseTo(0.2 + 0.2 / fromCap * 0.05, 9)
+    expect(endZ).toBeCloseTo(0.1 + 0.1 / fromCap * 0.05, 9)
+  })
+
   it('pushes a sheet\'s sample out level onto a tilted capsule\'s surface', () => {
     // A capsule along (1, 1, 0), the sample 0.2 up and 0.2 back across its axis, inside its 0.3 radius plus 0.1.
     const { rig, rest } = buildRig({
