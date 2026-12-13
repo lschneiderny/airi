@@ -6,7 +6,7 @@ The motion review site plays a [scene](../../docs/ai/context/glossary.md#scene-r
 
 The site also plays a [fix review](../../docs/ai/context/glossary.md#fix-review): the recordings before and after one fix on two sides without names, beside the fault the fix answers and two questions about it. See [Reviewing a fix](#reviewing-a-fix).
 
-With `?secondary` in the address, hair and cloth can also be compared between Bullet and the secondary solver. See [Bullet beside the secondary solver](#bullet-beside-the-secondary-solver).
+Hair and cloth move on the [secondary solver](../../docs/ai/context/glossary.md#secondary-solver), as in the app. `?hang=<degrees>` in the address sets its hang setting; see [Hang setting](#hang-setting).
 
 Both sides follow one clock and one camera. Turning or zooming one side turns the other, and the camera follows each model across the floor, so a walk stays in view. "Follow up close" keeps a hand, the head or the feet large in every side; see [Following a body part](#following-a-body-part).
 
@@ -94,34 +94,21 @@ The sides get their names once the store holds the answer: each heading then say
 
 `fix-review.test.ts` covers the headings, the statement of the fault, which answers are complete, and the sentences of a saved answer.
 
-### Bullet beside the secondary solver
+### Hang setting
 
-Until the app moves hair and cloth with the [secondary solver](../../docs/ai/context/glossary.md#secondary-solver), the site shows it only when the address asks:
+Every side moves hair and cloth with the secondary solver at its default hang of 8 degrees: how far gravity may bend a joint at rest. `/?hang=<degrees>#<scene or fix review id>` plays every side at another hang, 0 to 30 degrees; a value outside the range takes the nearer end. The pose recording holds no bone that physics owns, so each side's player runs its own physics. The headings name no hang, so a fix review's sides stay unnamed until the answer.
 
-| Address | What it shows |
-| --- | --- |
-| `/?secondary#<scene id>` | The scene's generated recording twice: hair and cloth on Bullet, headed "Bullet", and on the secondary solver, headed "Secondary solver" with its hang setting. The reference is not shown. |
-| `/?secondary&hang=<degrees>#<scene id>` | The same, with another hang setting: how far gravity may bend a joint at rest, 0 to 30 degrees, 8 by default. A value outside the range takes the nearer end. |
-| `/?secondary#<fix review id>` | The fix review with hair and cloth on the secondary solver on both sides. The headings name no backend, so the sides stay unnamed until the answer. |
-
-Without `secondary`, every side runs Bullet, as the app does. The pose recording holds no bone that physics owns, so each side's player runs its own physics, and the option decides which. `MotionPlayer.load` takes the backend as its fourth argument.
-
-The two backends treat a pose alike but for two things. A late frame gives Bullet at most two of its steps, as the app's frame pipeline does, while the solver takes the whole step and caps its own substeps. A jump keeps the shape of Bullet's hair and cloth, as [How a side plays](#how-a-side-plays) says, while the solver's reset puts them at their drawn pose on the new pose, so a jump to one time always shows the same solver pose. A step forward of up to 0.05 s, such as a frame step, plays on under either backend.
+Bullet left the site with the cutover of [issue 216](https://github.com/lschneiderny/airi/issues/216). To see Bullet beside the solver, run the site in a worktree at `b7c8be394`, a commit on `main` that still runs Bullet, and open `/?secondary#<scene id>` there.
 
 ### How a side plays
 
-`MotionPlayer` in `src/player/motion-player.ts` has two calls. `load` takes a model and a recording. `pose(t, hidden)` sets the model to motion time `t`, holds the hidden body parts still and steps its physics. The player derives everything else from what it is given. No pose takes longer than one physics step, so the picture never waits for hair and cloth:
+`MotionPlayer` in `src/player/motion-player.ts` has two calls. `load` takes a model and a recording. `pose(t, hidden)` sets the model to motion time `t`, holds the hidden body parts still and steps its physics. The player derives everything else from what it is given. A pose steps physics by at most 0.05 s, and the solver caps its own substeps, so the picture never waits long for hair and cloth:
 
 - A time a little after the last one plays on, with physics stepped by the difference.
 - The same time and the same hidden parts again change nothing, so a pause freezes hair and cloth.
-- Anything else is a jump: a step back, a step forward of more than 0.05 s, which is the longest step the page's clock takes while it plays, a loop wrap, the first pose, or other hidden parts while the time stands still. The model takes the new pose at once, and the physics bodies move with it: each bone that physics owns keeps its pose relative to its parent, and every body is put on its bone without speed. So hair and cloth keep the shape they had and go on from there when the scene plays.
+- Anything else is a jump: a step back, a step forward of more than 0.05 s, which is the longest step the page's clock takes while it plays, a loop wrap, the first pose, or other hidden parts while the time stands still. The model takes the new pose at once, and physics resets on it without a step: hair and cloth take their drawn pose on the new pose, so a jump to one time always shows the same pose.
 
-Hair and cloth are therefore not exact right after a jump: they have lost their speed, and their shape is the one of the time left behind. In the QA model's walk they catch up within about a second and a half of playing. The body's pose is exact at once.
-
-A jump asks physics three things, in this order: a reset before the model moves, a reset after, and one fixed step of 1/65 s. Each guards against a fault measured on the QA model:
-
-- With one reset after the move, Ammo sweeps the bounds of every body that is still dynamic from its old place to its new one. After a seek across the walk's turn every body then overlaps every other, and Ammo aborts with "OOM". The first reset moves nothing and makes the bodies kinematic.
-- A reset holds every body for the next physics update only. In slow motion an update is shorter than Ammo's fixed step and can run no step at all. The bodies are then released while Ammo still has their old place, and the next step throws hair by the length of the jump. The fixed step uses up the hold at once.
+Hair and cloth are therefore not exact right after a jump: they start from rest. The body's pose is exact at once.
 
 Physics of a heavy model takes most of a frame, so each side runs its player in a Web Worker on a copy of the model without textures (`RemoteMotionPlayer`). The page puts the poses on the drawn models once every side has answered, so the sides are never drawn at two times. Every side gets the same time and the same hidden parts in the same turn, so a jump treats the sides alike. The page starts the pose of a seek or a frame step at the input and does not wait for the next drawn frame, and it does the same for a hide toggle on a paused scene. A hide toggle on a playing scene waits for that frame, because the part eases over the motion time the frame passes.
 

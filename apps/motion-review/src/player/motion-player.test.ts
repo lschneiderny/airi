@@ -86,11 +86,8 @@ function loaded() {
   return { player, ...body }
 }
 
-/**
- * What physics is asked on a jump from the pose of frame `from` to that of frame `to`: a reset before the model moves,
- * a reset after, and one fixed step, which moves nothing because the reset holds every body for it.
- */
-const jump = (from: number, to: number) => [{ reset: from }, { reset: to }, { update: to, deltaSeconds: 1 / 65 }]
+/** What physics is asked on a jump to the pose of frame `to`: one reset on the new pose, and no step. */
+const jump = (to: number) => [{ reset: to }]
 
 describe('motion player', () => {
   it('shows the recorded pose of a time: the mesh, the posed bones, and the bones solved after physics', () => {
@@ -104,12 +101,12 @@ describe('motion player', () => {
     expect(bones[ADJUST].quaternion.x).toBeLessThan(0)
   })
 
-  it('moves the physics bodies onto the first pose with one step, and replays nothing', () => {
+  it('resets physics on the first pose, and replays nothing', () => {
     const { player, asked } = loaded()
 
     player.pose(5)
 
-    expect(asked()).toEqual(jump(0, 300))
+    expect(asked()).toEqual(jump(300))
   })
 
   it('plays on from one time to the next with one physics step of the time between them', () => {
@@ -137,14 +134,14 @@ describe('motion player', () => {
     expect(asked()).toEqual([])
   })
 
-  it('shows the pose of a seek at once: the bodies move onto it, and physics simulates nothing before it', () => {
+  it('shows the pose of a seek at once: physics resets on it and simulates nothing before it', () => {
     const { player, asked, bones, mesh } = loaded()
     player.pose(3)
     asked()
 
     player.pose(3.5)
 
-    expect(asked()).toEqual(jump(180, 210))
+    expect(asked()).toEqual(jump(210))
     expect(frameOf(bones[ARM])).toBe(210)
     expect(frameOf(bones[ADJUST])).toBe(210)
     expect(mesh.position.x).toBe(210)
@@ -159,11 +156,11 @@ describe('motion player', () => {
     player.pose(4)
     player.pose(4 + FRAME)
 
-    expect(asked()).toEqual([...jump(480, 240), { update: 241, deltaSeconds: expect.closeTo(FRAME) }])
+    expect(asked()).toEqual([...jump(240), { update: 241, deltaSeconds: expect.closeTo(FRAME) }])
     expect(frameOf(bones[ARM])).toBe(241)
   })
 
-  it('keeps hair and cloth as they hang through a jump, and does not put them back at rest', () => {
+  it('leaves the bones physics owns to physics through a jump', () => {
     const { player, playerModel, bones } = loaded()
     player.pose(5)
     player.pose(5 + FRAME)
@@ -174,24 +171,12 @@ describe('motion player', () => {
 
     player.pose(2)
 
-    expect(hairAtResets).toEqual([hung.x, hung.x])
+    expect(hairAtResets).toEqual([hung.x])
     expect(bones[HAIR].quaternion.equals(hung)).toBe(true)
   })
 
-  it('simulates at most two physics steps for one late frame', () => {
+  it('gives physics a late frame whole, since the secondary solver caps its own substeps', () => {
     const { player, asked } = loaded()
-    player.pose(5)
-    asked()
-
-    player.pose(5.05)
-
-    expect(asked()).toEqual([{ update: 303, deltaSeconds: 2 / 65 }])
-  })
-
-  it('gives the secondary solver a late frame whole, since it caps its own substeps', () => {
-    const player = new MotionPlayer()
-    const { playerModel, asked } = model()
-    player.load(playerModel, record(), undefined, { solver: 'secondary', hangDegrees: 8 })
     player.pose(5)
     asked()
 
@@ -216,7 +201,7 @@ describe('motion player', () => {
     player.load(playerModel, record())
     player.pose(5)
 
-    expect(asked()).toEqual(jump(300, 300))
+    expect(asked()).toEqual(jump(300))
   })
 
   it('plays a model without physics', () => {

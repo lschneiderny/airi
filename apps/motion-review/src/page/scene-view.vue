@@ -3,7 +3,6 @@ import type { PoseRecording } from '@proj-airi/qa-tools/t2-3d/pose-recording'
 import type { SkinnedMesh } from 'three'
 
 import type { BodyPart } from '../body-parts'
-import type { PhysicsBackend } from '../player/motion-player'
 import type { FollowedPart } from './follow'
 import type { SideHeading } from './sides'
 import type { StageModel } from './stage'
@@ -38,8 +37,8 @@ const props = defineProps<{
   read: () => Promise<{ recordings: PoseRecording[], held: Float32Array }>
   /** Whose average pose a hidden part holds, as the line under the view says it: "the generated side". */
   heldFrom: string
-  /** The physics that moves hair and cloth on each side, in the order of `sides`. Bullet where it names none. */
-  backends?: readonly PhysicsBackend[]
+  /** The hang setting of the secondary solver that moves hair and cloth on every side. Its default when absent. */
+  hangDegrees?: number
 }>()
 
 const root = useTemplateRef('root')
@@ -180,7 +179,7 @@ async function load() {
     // A hidden part holds one pose on every side, so the sides differ only in what moves.
     await Promise.all(recordings.map((recording, index) => {
       loading.push(new RemoteMotionPlayer())
-      return loading[index].load(modelUrl, recording, held, props.backends?.[index])
+      return loading[index].load(modelUrl, recording, held, props.hangDegrees)
     }))
     if (id !== loadId || !canvas.value || !frames.value)
       throw new Error('The scene was closed while it loaded')

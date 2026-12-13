@@ -16,10 +16,9 @@ import SceneView from './scene-view.vue'
 import WordHelp from './word-help.vue'
 
 import { meanPose } from '../player/mean-pose'
-import { BULLET } from '../player/motion-player'
 import { appendEntry, appendFixReviewEntry, fetchExamples, fetchFixReviewRecording, fetchFixReviews, fetchHeldPose, fetchRecording, fetchScenes, fetchState } from './api'
 import { fixReviewSides } from './fix-review'
-import { sceneSides, secondaryFromAddress, solverSides } from './sides'
+import { hangFromAddress, sceneSides } from './sides'
 
 // The page follows the system's light or dark scheme.
 useTheme()
@@ -43,11 +42,8 @@ const itemId = ref(decodeURIComponent(window.location.hash.slice(1)))
 
 const shortCommit = (commit: string | null) => commit?.slice(0, 9) ?? 'no commit'
 
-/**
- * The secondary solver, when the address asks for it with `?secondary`: a scene then plays its generated recording
- * on Bullet and on the solver, and a fix review plays both sides on the solver and names neither backend.
- */
-const secondary = secondaryFromAddress(window.location.search)
+/** The secondary solver's hang setting on every side: `?hang=<degrees>`, its default without it. */
+const hang = hangFromAddress(window.location.search)
 
 /** Every scene and fix review, the newest first. A fix review's line names no commit: that would name its sides. */
 const options = computed(() => [
@@ -55,7 +51,7 @@ const options = computed(() => [
     createdAt: scene.createdAt,
     value: scene.id,
     label: `${scene.scenario} · seed ${scene.recording.seed ?? 'none'} · ${shortCommit(scene.recording.commit)}`,
-    description: secondary ? 'Bullet beside the secondary solver' : scene.reference ? `Beside the reference of ${shortCommit(scene.reference.commit)}` : 'No reference',
+    description: scene.reference ? `Beside the reference of ${shortCommit(scene.reference.commit)}` : 'No reference',
   })),
   ...(fixReviews.value ?? []).map(fixReview => ({
     createdAt: fixReview.createdAt,
@@ -73,21 +69,9 @@ const sceneSource = computed(() => {
   const scene = shown.value?.scene
   if (!scene)
     return undefined
-  if (secondary) {
-    return {
-      sides: solverSides(scene, secondary.hangDegrees),
-      backends: [BULLET, secondary],
-      /** The generated recording on both sides, with its own mean pose for a hidden part. */
-      read: async () => {
-        const recording = await fetchRecording(scene.id, 'recording')
-        return { recordings: [recording, recording], held: meanPose(recording) }
-      },
-    }
-  }
   const sides = sceneSides(scene)
   return {
     sides,
-    backends: undefined,
     /** The scene's recordings, with the pose a hidden part holds: its mean pose in the generated recording. */
     read: async () => {
       const recordings = await Promise.all(sides.map(side => fetchRecording(scene.id, side.key)))
@@ -248,7 +232,7 @@ onMounted(() => {
         :sides="sceneSource.sides"
         :model-hash="shown.scene.rig.assetSha256"
         :read="sceneSource.read"
-        :backends="sceneSource.backends"
+        :hang-degrees="hang"
         held-from="the generated side"
         :class="['min-h-120 min-w-0 flex-1', 'lg:min-h-0']"
       />
@@ -273,7 +257,7 @@ onMounted(() => {
         :sides="fixReviewSides(shownFixReview)"
         :model-hash="shownFixReview.rig.assetSha256"
         :read="fixReviewRead"
-        :backends="secondary && [secondary, secondary]"
+        :hang-degrees="hang"
         held-from="the recording before the fix"
         :class="['min-h-120 min-w-0 flex-1', 'lg:min-h-0']"
       />
