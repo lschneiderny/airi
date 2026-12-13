@@ -368,6 +368,31 @@ describe('secondarySolver', () => {
     expect(solver.position[1]).toBeGreaterThan(axis)
   })
 
+  it('lifts a sheet\'s sample over a capsule that slides under it', () => {
+    // The capsule's axis starts just touching the sample from the side, 0.02 below it, and slides under and past it.
+    const { rig, rest } = buildRig({
+      particles: [{ at: [0, -1, 0], mass: 1, damping: 1 }, { at: [-1, -1, 0], mass: 0 }, { at: [1, -1, 0], mass: 0 }, { at: [-1, 0, 0], mass: 0 }],
+      segments: [{ from: 3, to: 1, parent: -1 }],
+      bends: [{ a: 1, b: 0, c: 2, segment: 0, low: -1e9, high: 1e9 }],
+      samples: [{ a: 0, b: 0, t: 0, radius: 0.1, colliders: [0] }],
+      colliders: [{ kind: COLLIDER_CAPSULE, radius: 0.3 }],
+    })
+    const solver = new SecondarySolver(rig, { gravity: [0, 0, 0] })
+    const slide = (z: number) => {
+      solver.colliderA.set([-2, -1.02, z])
+      solver.colliderB.set([2, -1.02, z])
+    }
+    slide(Math.sqrt(0.4 ** 2 - 0.02 ** 2))
+    solver.basePosition.set(rest)
+    solver.reset()
+    for (const z of [0, -0.1]) {
+      slide(z)
+      solver.step(SECONDARY_SUBSTEP)
+    }
+
+    expect(solver.position[1] + 1.02).toBeGreaterThan(0.3)
+  })
+
   it('keeps a sheet\'s sample on the side of a box that turns into it', () => {
     // A thin box along X turning 6 degrees a substep about its centre: its face at x = 1.5 rises 0.16 a substep.
     const { rig, rest } = buildRig({
