@@ -560,6 +560,30 @@ describe('contact between simulated bodies', () => {
     expect(chainClearance(solver)).toBeGreaterThan(-0.02)
   })
 
+  it('moves a light sample out of a deep overlap with a heavy one over a few substeps, not at once', () => {
+    // Chain A's particles are light and chain B's heavy, as a sleeve beside a skirt; 0.3 apart, more than their radii.
+    const sketch = twoChains([0, 0, 0], [0, -1, 0], [0.3, 0, 0], [0, -1, 0])
+    sketch.particles.forEach((particle, index) => {
+      if (index % 4 !== 0)
+        particle.mass = index < 4 ? 0.01 : 10
+    })
+    const { rig, rest } = buildRig(sketch)
+    const solver = new SecondarySolver(rig, { gravity: [0, 0, 0] })
+    placeChains(solver, rest, [0, 0, 0], [0, 0, 0])
+    solver.step(1 / 60)
+    // Within one substep chain B's end comes 0.02 from chain A's end, 0.18 deeper than their radii allow.
+    const tipA = 3 * 3
+    const tipB = 7 * 3
+    solver.position[tipB] = solver.position[tipA] + 0.02
+    const before = solver.position[tipA]
+    solver.step(SECONDARY_SUBSTEP)
+
+    // Two of A's samples meet it, each moved at most half a radius, where resolving at once would move A's end 0.18.
+    expect(Math.abs(solver.position[tipA] - before)).toBeLessThan(0.1)
+    solver.step(1 / 30)
+    expect(chainClearance(solver)).toBeGreaterThan(-0.02)
+  })
+
   it('does not push two chains resting side by side', () => {
     const run = (oneGroup: boolean): SecondarySolver => {
       // 0.3 apart, more than the 0.2 of their radii.
