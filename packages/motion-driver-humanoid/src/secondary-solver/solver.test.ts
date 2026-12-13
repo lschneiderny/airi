@@ -312,13 +312,147 @@ describe('secondarySolver', () => {
     expect(solver.position[5]).toBeLessThan(-0.05)
   })
 
+  // A sheet's sample leaves a collider by half its radius a substep; fully damped, it stops where the pushes end.
+  const settle = (solver: SecondarySolver) => {
+    for (let k = 0; k < 10; k++)
+      solver.step(SECONDARY_SUBSTEP)
+  }
+
+  it('moves a sheet\'s sample out of a collider by at most half its radius a substep, and a chain\'s at once', () => {
+    // A free particle 0.2 above a capsule's axis, inside its 0.3 radius plus the sample's 0.1: 0.2 to go.
+    const moved = (onSheet: boolean): number => {
+      const { rig, rest } = buildRig({
+        particles: [{ at: [0, -1, 0], mass: 1 }, { at: [-1, -1, 0], mass: 0 }, { at: [1, -1, 0], mass: 0 }, { at: [-1, 0, 0], mass: 0 }],
+        segments: [{ from: 3, to: 1, parent: -1 }],
+        bends: onSheet ? [{ a: 1, b: 0, c: 2, segment: 0, low: -1e9, high: 1e9 }] : [],
+        samples: [{ a: 0, b: 0, t: 0, radius: 0.1, colliders: [0] }],
+        colliders: [{ kind: COLLIDER_CAPSULE, radius: 0.3 }],
+      })
+      const solver = new SecondarySolver(rig, { gravity: [0, 0, 0] })
+      solver.colliderA.set([-2, -1.2, 0])
+      solver.colliderB.set([2, -1.2, 0])
+      solver.basePosition.set(rest)
+      solver.reset()
+      solver.step(SECONDARY_SUBSTEP)
+      return solver.position[1] - rest[1]
+    }
+
+    expect(moved(true)).toBeCloseTo(0.05, 9)
+    expect(moved(false)).toBeCloseTo(0.2, 9)
+  })
+
+  it('keeps a sheet\'s sample ahead of a capsule that sweeps into it faster than half its radius a substep', () => {
+    // The capsule starts touching the sample from below and rises 0.22 a substep, past the sample's start by the third.
+    const { rig, rest } = buildRig({
+      particles: [{ at: [0, -1, 0], mass: 1 }, { at: [-1, -1, 0], mass: 0 }, { at: [1, -1, 0], mass: 0 }, { at: [-1, 0, 0], mass: 0 }],
+      segments: [{ from: 3, to: 1, parent: -1 }],
+      bends: [{ a: 1, b: 0, c: 2, segment: 0, low: -1e9, high: 1e9 }],
+      samples: [{ a: 0, b: 0, t: 0, radius: 0.1, colliders: [0] }],
+      colliders: [{ kind: COLLIDER_CAPSULE, radius: 0.3 }],
+    })
+    const solver = new SecondarySolver(rig, { gravity: [0, 0, 0] })
+    const sweep = (y: number) => {
+      solver.colliderA.set([-2, y, 0])
+      solver.colliderB.set([2, y, 0])
+    }
+    sweep(-1.4)
+    solver.basePosition.set(rest)
+    solver.reset()
+    let axis = -1.4
+    for (let k = 0; k < 6; k++) {
+      axis += 0.22
+      sweep(axis)
+      solver.step(SECONDARY_SUBSTEP)
+    }
+
+    expect(solver.position[1]).toBeGreaterThan(axis)
+  })
+
+  it('lifts a sheet\'s sample over a capsule that slides under it', () => {
+    // The capsule's axis starts just touching the sample from the side, 0.02 below it, and slides under and past it.
+    const { rig, rest } = buildRig({
+      particles: [{ at: [0, -1, 0], mass: 1, damping: 1 }, { at: [-1, -1, 0], mass: 0 }, { at: [1, -1, 0], mass: 0 }, { at: [-1, 0, 0], mass: 0 }],
+      segments: [{ from: 3, to: 1, parent: -1 }],
+      bends: [{ a: 1, b: 0, c: 2, segment: 0, low: -1e9, high: 1e9 }],
+      samples: [{ a: 0, b: 0, t: 0, radius: 0.1, colliders: [0] }],
+      colliders: [{ kind: COLLIDER_CAPSULE, radius: 0.3 }],
+    })
+    const solver = new SecondarySolver(rig, { gravity: [0, 0, 0] })
+    const slide = (z: number) => {
+      solver.colliderA.set([-2, -1.02, z])
+      solver.colliderB.set([2, -1.02, z])
+    }
+    slide(Math.sqrt(0.4 ** 2 - 0.02 ** 2))
+    solver.basePosition.set(rest)
+    solver.reset()
+    for (const z of [0, -0.1]) {
+      slide(z)
+      solver.step(SECONDARY_SUBSTEP)
+    }
+
+    expect(solver.position[1] + 1.02).toBeGreaterThan(0.3)
+  })
+
+  it('keeps a sheet\'s sample on the side of a box that turns into it', () => {
+    // A thin box along X turning 6 degrees a substep about its centre: its face at x = 1.5 rises 0.16 a substep.
+    const { rig, rest } = buildRig({
+      particles: [{ at: [1.5, 0.2, 0], mass: 1, damping: 1 }, { at: [1, 0.2, 0], mass: 0 }, { at: [2, 0.2, 0], mass: 0 }, { at: [1, 1, 0], mass: 0 }],
+      segments: [{ from: 3, to: 1, parent: -1 }],
+      bends: [{ a: 1, b: 0, c: 2, segment: 0, low: -1e9, high: 1e9 }],
+      samples: [{ a: 0, b: 0, t: 0, radius: 0.1, colliders: [0] }],
+      colliders: [{ kind: COLLIDER_BOX, halfExtents: [2, 0.1, 0.1] }],
+    })
+    const solver = new SecondarySolver(rig, { gravity: [0, 0, 0] })
+    solver.basePosition.set(rest)
+    solver.reset()
+    let angle = 0
+    for (let k = 0; k < 5; k++) {
+      angle += Math.PI / 30
+      solver.colliderQuaternion.set([0, 0, Math.sin(angle / 2), Math.cos(angle / 2)])
+      solver.step(SECONDARY_SUBSTEP)
+    }
+
+    // Above the box's top face, measured along its turned Y axis.
+    expect(-solver.position[0] * Math.sin(angle) + solver.position[1] * Math.cos(angle)).toBeGreaterThan(0.1)
+  })
+
+  it('keeps a sheet\'s level push ahead of a capsule it hangs from as the capsule rises into it', () => {
+    // The capsule starts touching the sample from below and to its back, and rises 0.16 a substep past it.
+    const { rig, rest } = buildRig({
+      particles: [{ at: [0, -1, 0.2], mass: 1, damping: 1 }, { at: [-1, -1, 0.2], mass: 0 }, { at: [1, -1, 0.2], mass: 0 }, { at: [-1, 0, 0.2], mass: 0 }],
+      segments: [{ from: 3, to: 1, parent: -1 }],
+      bends: [{ a: 1, b: 0, c: 2, segment: 0, low: -1e9, high: 1e9 }],
+      samples: [{ a: 0, b: 0, t: 0, radius: 0.1, colliders: [0], hangsFrom: true }],
+      colliders: [{ kind: COLLIDER_CAPSULE, radius: 0.3 }],
+    })
+    const solver = new SecondarySolver(rig, { gravity: [0, 0, 0] })
+    let axis = -1 - Math.sqrt(0.4 ** 2 - 0.2 ** 2)
+    const rise = () => {
+      solver.colliderA.set([-2, axis, 0])
+      solver.colliderB.set([2, axis, 0])
+    }
+    rise()
+    solver.basePosition.set(rest)
+    solver.reset()
+    let deepest = 0
+    for (let k = 0; k < 6; k++) {
+      axis += 0.16
+      rise()
+      solver.step(SECONDARY_SUBSTEP)
+      deepest = Math.max(deepest, 0.4 - Math.hypot(solver.position[1] - axis, solver.position[2]))
+    }
+
+    // Each substep leaves at most the half radius the cap holds back.
+    expect(deepest).toBeLessThanOrEqual(0.05 + 1e-9)
+  })
+
   it('pushes a sheet\'s sample out level from a round collider on the bone its chain hangs from, and up from any other', () => {
     // A free particle 0.2 above the axis of a capsule lying along X and 0.1 in front of it, inside its 0.3 radius plus
     // the sample's 0.1. On a sheet it is the middle of a row between two placed particles, under a bend that never
     // acts. It is on no bone, so only the push moves it.
     const pushed = (hangsFrom: boolean, onSheet: boolean): number[] => {
       const { rig, rest } = buildRig({
-        particles: [{ at: [0, -1, 0.1], mass: 1 }, { at: [-1, -1, 0.1], mass: 0 }, { at: [1, -1, 0.1], mass: 0 }, { at: [-1, 0, 0.1], mass: 0 }],
+        particles: [{ at: [0, -1, 0.1], mass: 1, damping: 1 }, { at: [-1, -1, 0.1], mass: 0 }, { at: [1, -1, 0.1], mass: 0 }, { at: [-1, 0, 0.1], mass: 0 }],
         segments: [{ from: 3, to: 1, parent: -1 }],
         bends: onSheet ? [{ a: 1, b: 0, c: 2, segment: 0, low: -1e9, high: 1e9 }] : [],
         samples: [{ a: 0, b: 0, t: 0, radius: 0.1, colliders: [0], hangsFrom }],
@@ -329,7 +463,7 @@ describe('secondarySolver', () => {
       solver.colliderB.set([2, -1.2, 0])
       solver.basePosition.set(rest)
       solver.reset()
-      solver.step(SECONDARY_SUBSTEP)
+      settle(solver)
       return [solver.position[1] - rest[1], solver.position[2] - rest[2]]
     }
 
@@ -348,7 +482,7 @@ describe('secondarySolver', () => {
   it('pushes a sheet\'s sample out level onto a tilted capsule\'s surface', () => {
     // A capsule along (1, 1, 0), the sample 0.2 up and 0.2 back across its axis, inside its 0.3 radius plus 0.1.
     const { rig, rest } = buildRig({
-      particles: [{ at: [-0.2, 0.2, 0], mass: 1 }, { at: [-1, 0.2, 0], mass: 0 }, { at: [1, 0.2, 0], mass: 0 }, { at: [-1, 1, 0], mass: 0 }],
+      particles: [{ at: [-0.2, 0.2, 0], mass: 1, damping: 1 }, { at: [-1, 0.2, 0], mass: 0 }, { at: [1, 0.2, 0], mass: 0 }, { at: [-1, 1, 0], mass: 0 }],
       segments: [{ from: 3, to: 1, parent: -1 }],
       bends: [{ a: 1, b: 0, c: 2, segment: 0, low: -1e9, high: 1e9 }],
       samples: [{ a: 0, b: 0, t: 0, radius: 0.1, colliders: [0], hangsFrom: true }],
@@ -359,7 +493,7 @@ describe('secondarySolver', () => {
     solver.colliderB.set([2, 2, 0])
     solver.basePosition.set(rest)
     solver.reset()
-    solver.step(SECONDARY_SUBSTEP)
+    settle(solver)
 
     const [x, y, z] = [solver.position[0], solver.position[1], solver.position[2]]
     expect(y).toBeCloseTo(0.2, 9)
@@ -384,8 +518,8 @@ describe('secondarySolver', () => {
     solver.reset()
     solver.step(SECONDARY_SUBSTEP)
 
-    // Out along the offset from the axis to 0.4, up and back alike.
-    const push = 0.4 - Math.hypot(0.2, 0.2)
+    // Out along the offset from the axis, up and back alike, by the half radius a substep allows.
+    const push = 0.05
     expect(solver.position[0]).toBeCloseTo(-0.15 - push / Math.SQRT2, 9)
     expect(solver.position[1]).toBeCloseTo(0.25 + push / Math.SQRT2, 9)
   })
