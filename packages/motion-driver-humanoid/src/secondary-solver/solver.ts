@@ -25,8 +25,8 @@ const CONTACT_STEP = 0.5
 /** How far one collider may push a sheet's sample in one substep, as a share of the sample's radius. */
 const SHEET_STEP = 0.5
 /**
- * How many times its overlap a ring push along the sheet's normal may run before a closing collider's push goes along
- * the nearest surface: so oblique, the closing turned into a distance along the normal would kick the sample.
+ * The most a ring push along the sheet's normal may multiply a collider's closing by. Turned into a distance along a
+ * normal nearly tangent to the surface, the closing grows without bound and would kick the sample.
  */
 const RING_OBLIQUE = 4
 const EPSILON = 1e-9
@@ -1504,9 +1504,10 @@ export class SecondarySolver {
           // The move must end on the part of a capsule it starts on, its cylinder or one cap, whose surface it solved.
           const end = ss > 0 ? start + reachAt * (this.normal[0] * sx + this.normal[1] * sy + this.normal[2] * sz) * side / ss : 0
           const stays = ss <= 0 || (start <= 0 ? end <= 0 : start >= 1 ? end >= 1 : end >= 0 && end <= 1)
-          if (root > EPSILON && stays && (!(closing > 0) || !(reachAt > RING_OBLIQUE * depth))) {
-            // Closing measured along the surface normal, as a distance along the sheet's normal.
-            closing *= reachAt / depth
+          if (root > EPSILON && stays) {
+            // Closing measured along the surface normal, as a distance along the sheet's normal. Sent along the nearest
+            // surface instead where the normal grazes it, a sample left too little room to the axis and went through.
+            closing *= Math.min(reachAt / depth, RING_OBLIQUE)
             depth = reachAt
             nx = this.normal[0] * side
             ny = this.normal[1] * side

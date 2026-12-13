@@ -516,11 +516,11 @@ describe('secondarySolver', () => {
     expect(out).toBeCloseTo(0.1 + 0.1 / offset * (0.4 - offset), 9)
   })
 
-  it('pushes a ring\'s sample along the nearest surface when a closing capsule meets it at a grazing angle to its normal', () => {
-    // The sample 0.399 above a capsule's axis, inside its 0.3 radius plus 0.1 by 0.001. Its sheet's normal is nearly
-    // tangent there, (0, 0.05, 1) on the side kept, so the surface along it is about 0.56 away.
+  it('counts a closing capsule\'s closing at most four times in a ring push along a normal tangent to its surface', () => {
+    // The sample 0.39 above a capsule's axis, inside its 0.3 radius plus 0.1 by 0.01. Its sheet's normal, (0, 0, 1) on
+    // the side kept, is level, so the surface along it is sqrt(0.4² - 0.39²), about 0.089, away: nine times the overlap.
     const { rig, rest } = buildRig({
-      particles: [{ at: [0, -1, 0], mass: 1, damping: 1 }, { at: [-1, -1, 0], mass: 0 }, { at: [1, -1, 0], mass: 0 }, { at: [-1, 0, -0.05], mass: 0 }],
+      particles: [{ at: [0, -1, 0], mass: 1, damping: 1 }, { at: [-1, -1, 0], mass: 0 }, { at: [1, -1, 0], mass: 0 }, { at: [-1, 0, 0], mass: 0 }],
       segments: [{ from: 3, to: 1, parent: -1 }],
       bends: [{ a: 1, b: 0, c: 2, segment: 0, low: -1e9, high: 1e9 }],
       samples: [{ a: 0, b: 0, t: 0, radius: 0.1, colliders: [0], ringSide: -1 }],
@@ -531,16 +531,48 @@ describe('secondarySolver', () => {
       solver.colliderA.set([-2, y, 0])
       solver.colliderB.set([2, y, 0])
     }
-    at(-1.399)
+    at(-1.395)
     solver.basePosition.set(rest)
     solver.reset()
-    // It rises 0.0005 in a substep.
-    at(-1.3985)
+    // It rises 0.005 in a substep.
+    at(-1.39)
     solver.step(SECONDARY_SUBSTEP)
 
-    // Out along the nearest surface by its overlap, not thrown along the normal.
-    expect(Math.hypot(solver.position[0], solver.position[1] + 1, solver.position[2])).toBeCloseTo(0.0015, 6)
-    expect(solver.position[2]).toBeCloseTo(0, 9)
+    // Along the normal by half the sample's radius and four times the closing, short of the surface.
+    expect(solver.position[1] + 1).toBeCloseTo(0, 9)
+    expect(solver.position[2]).toBeCloseTo(0.05 + 4 * 0.005, 9)
+  })
+
+  it('keeps a ring\'s sample on its side while a capsule sweeps past it at a grazing angle', () => {
+    // A capsule along X closes on the sample from below and behind; the sheet's normal is (0, 0, 1) on the side kept.
+    const { rig, rest } = buildRig({
+      particles: [{ at: [0, -1, 0], mass: 1, damping: 1 }, { at: [-1, -1, 0], mass: 0 }, { at: [1, -1, 0], mass: 0 }, { at: [-1, 0, 0], mass: 0 }],
+      segments: [{ from: 3, to: 1, parent: -1 }],
+      bends: [{ a: 1, b: 0, c: 2, segment: 0, low: -1e9, high: 1e9 }],
+      samples: [{ a: 0, b: 0, t: 0, radius: 0.1, colliders: [0], ringSide: -1 }],
+      colliders: [{ kind: COLLIDER_CAPSULE, radius: 0.3 }],
+    })
+    const solver = new SecondarySolver(rig, { gravity: [0, 0, 0] })
+    // Each substep the axis rises 0.002 and comes 0.01 forward; at the first substep after reset it is 0.0015 inside the
+    // sample and 0.004 behind it.
+    const axis = (i: number) => [-1.4005 + 0.002 * i, -0.014 + 0.01 * i]
+    const at = (i: number) => {
+      const [y, z] = axis(i)
+      solver.colliderA.set([-2, y, z])
+      solver.colliderB.set([2, y, z])
+    }
+    at(0)
+    solver.basePosition.set(rest)
+    solver.reset()
+    at(1)
+    solver.step(SECONDARY_SUBSTEP)
+    // Out along the normal to the surface, sqrt(0.4² - 0.3985²) in front of the axis.
+    expect(solver.position[2] - axis(1)[1]).toBeCloseTo(Math.sqrt(0.4 ** 2 - 0.3985 ** 2), 6)
+    for (let i = 2; i <= 6; i++) {
+      at(i)
+      solver.step(SECONDARY_SUBSTEP)
+      expect(solver.position[2]).toBeGreaterThan(axis(i)[1])
+    }
   })
 
   it('pushes a ring\'s sample along a normal that leans along a capsule onto its surface, and keeps the nearest surface across a cap\'s edge', () => {
