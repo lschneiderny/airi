@@ -261,6 +261,57 @@ describe('readMMDSecondaryRig', () => {
     expect(samples.t[s]).toBeCloseTo(0.5, 12)
   })
 
+  it('samples a plate on a single chain across the outer half of its face, and no plate tied to another chain', () => {
+    const plate: Partial<Body> = { shapeType: 1, shapeSize: [0.1, 0.5, 0.25] }
+    const { rig, root } = withRoot()
+    // A bone from (0, 9, 0) down to (0, 8, 0), its plate centred on the bone's middle: 0.1 thick, 0.5 wide along z and
+    // 1 long along y. Beside it, two plates tied to each other by a sideways joint.
+    const single = rig.bone(0, [0, 9, 0])
+    rig.joint(root, rig.body(single, [0, 8.5, 0], plate))
+    const tied = [3, 5].map((x) => {
+      const bone = rig.bone(0, [x, 9, 0])
+      const body = rig.body(bone, [x, 8.5, 0], plate)
+      rig.joint(root, body)
+      return body
+    })
+    rig.joint(tied[0], tied[1], { positionMin: [-0.1, -0.1, -0.1], positionMax: [0.1, 0.1, 0.1] })
+    const { rig: tables, segmentBone } = rig.read()
+    const { samples } = tables
+
+    const carried = Array.from(samples.carrier.keys()).filter(s => samples.carrier[s] >= 0)
+    expect(carried.map(s => segmentBone[samples.carrier[s]])).toEqual(carried.map(() => single))
+    // Inset by the 0.1 radius: across z at -0.15 and 0.15, along y at 8.1, 8.5 and 8.9 at most 0.6 apart. The row at
+    // 8.9 sits in the half of the bone nearest its head, where a push would turn the bone by more than twice as much.
+    const rest = carried.map(s => Array.from(samples.rest.slice(s * 3, s * 3 + 3), value => Math.round(value * 100) / 100))
+    expect(rest.sort()).toEqual([[0, 8.1, -0.15], [0, 8.1, 0.15], [0, 8.5, -0.15], [0, 8.5, 0.15]].sort())
+    expect(carried.map(s => samples.radius[s])).toEqual(carried.map(() => 0.1))
+    expect(carried.map(s => samples.t[s]).sort()).toEqual([0.5, 0.5, 0.9, 0.9].map(t => expect.closeTo(t, 9)))
+  })
+
+  it('samples the narrowest plate, whose columns lie exactly one radius off the bone', () => {
+    const { rig, root } = withRoot()
+    const bone = rig.bone(0, [0, 9, 0])
+    rig.joint(root, rig.body(bone, [0, 8.5, 0], { shapeType: 1, shapeSize: [0.1, 0.5, 0.2] }))
+    const { samples } = rig.read().rig
+
+    const carried = Array.from(samples.carrier.keys()).filter(s => samples.carrier[s] >= 0)
+    const rest = carried.map(s => Array.from(samples.rest.slice(s * 3, s * 3 + 3), value => Math.round(value * 100) / 100))
+    expect(rest.sort()).toEqual([[0, 8.1, -0.1], [0, 8.1, 0.1], [0, 8.5, -0.1], [0, 8.5, 0.1]].sort())
+  })
+
+  it('samples a box too large for a plate grid at its centre only', () => {
+    const { rig, root } = withRoot()
+    // A bone from (0, 9, 0) to its child at (0, 8, 0), its box's centre 2 to the side.
+    const bone = rig.bone(0, [0, 9, 0])
+    const box = rig.body(bone, [2, 8.5, 0], { shapeType: 1, shapeSize: [0.1, 1000, 1000] })
+    rig.joint(root, box)
+    rig.joint(box, rig.body(rig.bone(bone, [0, 8, 0]), [0, 7.5, 0]))
+    const { samples } = rig.read().rig
+
+    const carried = Array.from(samples.carrier.keys()).filter(s => samples.carrier[s] >= 0)
+    expect(carried.map(s => Array.from(samples.rest.slice(s * 3, s * 3 + 3)))).toEqual([[2, 8.5, 0]])
+  })
+
   it('marks the colliders on the bone a chain hangs from, and no other collider its samples may meet', () => {
     const { rig } = withRoot()
     const hips = rig.body(0, [0, 9, 0], { physicsMode: 0, shapeSize: [1, 0, 0], collisionGroup: 0, collisionMask: 0xFFFF })
