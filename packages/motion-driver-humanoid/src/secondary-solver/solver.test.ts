@@ -516,6 +516,80 @@ describe('secondarySolver', () => {
     expect(out).toBeCloseTo(0.1 + 0.1 / offset * (0.4 - offset), 9)
   })
 
+  it('brings a ring\'s sample pinched between colliders classed on both of its sides to rest clear of both', () => {
+    // Two capsules along X, 0.3 below the sample and 0.2 behind and in front of it. The one behind is classed on the
+    // side that sends the sample forward along its sheet's normal, (0, 0, 1); the one in front, back.
+    const { rig, rest } = buildRig({
+      particles: [{ at: [0, -1, 0], mass: 1, damping: 1 }, { at: [-1, -1, 0], mass: 0 }, { at: [1, -1, 0], mass: 0 }, { at: [-1, 0, 0], mass: 0 }],
+      segments: [{ from: 3, to: 1, parent: -1 }],
+      bends: [{ a: 1, b: 0, c: 2, segment: 0, low: -1e9, high: 1e9 }],
+      samples: [{ a: 0, b: 0, t: 0, radius: 0.1, colliders: [0, 1], ringSide: [-1, 1] }],
+      colliders: [{ kind: COLLIDER_CAPSULE, radius: 0.3 }, { kind: COLLIDER_CAPSULE, radius: 0.3 }],
+    })
+    const solver = new SecondarySolver(rig, { gravity: [0, 0, 0] })
+    solver.colliderA.set([-2, -1.3, -0.2, -2, -1.3, 0.2])
+    solver.colliderB.set([2, -1.3, -0.2, 2, -1.3, 0.2])
+    solver.basePosition.set(rest)
+    solver.reset()
+    for (let k = 0; k < 40; k++)
+      solver.step(SECONDARY_SUBSTEP)
+    const at = Array.from(solver.position.slice(0, 3))
+    solver.step(SECONDARY_SUBSTEP)
+
+    // Up between them, clear of both, and at rest; pushed along the normal by each in turn, it would swing across the
+    // gap every substep.
+    expect(Math.hypot(at[1] + 1.3, at[2] + 0.2)).toBeGreaterThan(0.4 - 1e-9)
+    expect(Math.hypot(at[1] + 1.3, at[2] - 0.2)).toBeGreaterThan(0.4 - 1e-9)
+    expect(Math.hypot(solver.position[0] - at[0], solver.position[1] - at[1], solver.position[2] - at[2])).toBeLessThan(1e-6)
+  })
+
+  it('sees a pinch that the first collider\'s push would make, and brings the sample to rest clear of both', () => {
+    // The capsule behind sends the sample forward along its sheet's normal, (0, 0, 1), into the one in front, which
+    // starts exactly at reach and would send it back by as much.
+    const { rig, rest } = buildRig({
+      particles: [{ at: [0, -1, 0], mass: 1, damping: 1 }, { at: [-1, -1, 0], mass: 0 }, { at: [1, -1, 0], mass: 0 }, { at: [-1, 0, 0], mass: 0 }],
+      segments: [{ from: 3, to: 1, parent: -1 }],
+      bends: [{ a: 1, b: 0, c: 2, segment: 0, low: -1e9, high: 1e9 }],
+      samples: [{ a: 0, b: 0, t: 0, radius: 0.125, colliders: [0, 1], ringSide: [-1, 1] }],
+      colliders: [{ kind: COLLIDER_CAPSULE, radius: 0.375 }, { kind: COLLIDER_CAPSULE, radius: 0.375 }],
+    })
+    const solver = new SecondarySolver(rig, { gravity: [0, 0, 0] })
+    solver.colliderA.set([-2, -1.375, -0.25, -2, -1, 0.5])
+    solver.colliderB.set([2, -1.375, -0.25, 2, -1, 0.5])
+    solver.basePosition.set(rest)
+    solver.reset()
+    for (let k = 0; k < 80; k++)
+      solver.step(SECONDARY_SUBSTEP)
+    const at = Array.from(solver.position.slice(0, 3))
+    solver.step(SECONDARY_SUBSTEP)
+
+    expect(Math.hypot(at[1] + 1.375, at[2] + 0.25)).toBeGreaterThan(0.5 - 1e-9)
+    expect(Math.hypot(at[1] + 1, at[2] - 0.5)).toBeGreaterThan(0.5 - 1e-9)
+    expect(Math.hypot(solver.position[0] - at[0], solver.position[1] - at[1], solver.position[2] - at[2])).toBeLessThan(1e-6)
+  })
+
+  it('keeps a ring push when the collider classed on the other side finds the sample on the side it does not keep', () => {
+    // A capsule behind and below sends the sample forward along its sheet's normal, (0, 0, 1). One behind and above,
+    // classed to send it back, grazes it on the side it does not keep, so its own push goes along its nearest surface.
+    const { rig, rest } = buildRig({
+      particles: [{ at: [0, -1, 0], mass: 1, damping: 1 }, { at: [-1, -1, 0], mass: 0 }, { at: [1, -1, 0], mass: 0 }, { at: [-1, 0, 0], mass: 0 }],
+      segments: [{ from: 3, to: 1, parent: -1 }],
+      bends: [{ a: 1, b: 0, c: 2, segment: 0, low: -1e9, high: 1e9 }],
+      samples: [{ a: 0, b: 0, t: 0, radius: 0.1, colliders: [0, 1], ringSide: [-1, 1] }],
+      colliders: [{ kind: COLLIDER_CAPSULE, radius: 0.3 }, { kind: COLLIDER_CAPSULE, radius: 0.3 }],
+    })
+    const solver = new SecondarySolver(rig, { gravity: [0, 0, 0] })
+    solver.colliderA.set([-2, -1.2, -0.1, -2, -0.72, -0.28])
+    solver.colliderB.set([2, -1.2, -0.1, 2, -0.72, -0.28])
+    solver.basePosition.set(rest)
+    solver.reset()
+    solver.step(SECONDARY_SUBSTEP)
+
+    // Half its radius along the normal, which also takes it out of the other capsule's reach.
+    expect(solver.position[1] + 1).toBeCloseTo(0, 9)
+    expect(solver.position[2]).toBeCloseTo(0.05, 9)
+  })
+
   it('counts a closing capsule\'s closing at most four times in a ring push along a normal tangent to its surface', () => {
     // The sample 0.39 above a capsule's axis, inside its 0.3 radius plus 0.1 by 0.01. Its sheet's normal, (0, 0, 1) on
     // the side kept, is level, so the surface along it is sqrt(0.4² - 0.39²), about 0.089, away: nine times the overlap.

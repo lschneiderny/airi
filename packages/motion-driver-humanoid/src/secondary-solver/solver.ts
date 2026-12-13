@@ -1345,6 +1345,62 @@ export class SecondarySolver {
     return px * nx + py * ny + pz * nz
   }
 
+  /**
+   * Whether a sheet's sample is in reach of round colliders whose ring pushes would send it opposite ways along its
+   * sheet's normal: classed on both of its sides, and found on the side each keeps. Reach counts the step one push may
+   * take, so a push into the other collider is seen before it is made.
+   */
+  private ringPinched(s: number, start: number, count: number): boolean {
+    const { samples, colliders } = this.rig
+    if (!this.sheetNormal(this.sampleBend[s]))
+      return false
+    const p = this.position
+    const A = this.nowA
+    const B = this.nowB
+    const a = samples.a[s] * 3
+    const b = samples.b[s] * 3
+    const t = samples.t[s]
+    let x = p[a] + (p[b] - p[a]) * t
+    let y = p[a + 1] + (p[b + 1] - p[a + 1]) * t
+    let z = p[a + 2] + (p[b + 2] - p[a + 2]) * t
+    if (samples.carrier[s] >= 0) {
+      this.placeCarried(s, this.at)
+      x = this.carried[0]
+      y = this.carried[1]
+      z = this.carried[2]
+    }
+    const [mx, my, mz] = this.normal
+    let sides = 0
+    for (let k = start; k < start + count; k++) {
+      const entry = this.active[k]
+      const side = samples.ringSide[entry]
+      const c = samples.candidates[entry]
+      if (side === 0 || colliders.kind[c] === COLLIDER_BOX)
+        continue
+      const c3 = c * 3
+      let cx = A[c3]
+      let cy = A[c3 + 1]
+      let cz = A[c3 + 2]
+      if (colliders.kind[c] === COLLIDER_CAPSULE) {
+        const sx = B[c3] - cx
+        const sy = B[c3 + 1] - cy
+        const sz = B[c3 + 2] - cz
+        const ss = sx * sx + sy * sy + sz * sz
+        const u = ss > 0 ? Math.min(Math.max(((x - cx) * sx + (y - cy) * sy + (z - cz) * sz) / ss, 0), 1) : 0
+        cx += sx * u
+        cy += sy * u
+        cz += sz * u
+      }
+      const ox = x - cx
+      const oy = y - cy
+      const oz = z - cz
+      const reach = colliders.radius[c] + samples.radius[s] * (1 + SHEET_STEP) - samples.allowance[entry]
+      if (reach > 0 && ox * ox + oy * oy + oz * oz < reach * reach && (ox * mx + oy * my + oz * mz) * side >= 0)
+        sides |= side > 0 ? 1 : 2
+    }
+    return sides === 3
+  }
+
   private solveCollisions(): void {
     const { samples, colliders, inverseMass } = this.rig
     const p = this.position
@@ -1368,6 +1424,9 @@ export class SecondarySolver {
         continue
       const radius = samples.radius[s]
       const start = this.activeStart[s]
+      // A sheet's sample in reach of colliders its ring keeps on both sides, a hand pressing a skirt onto a thigh, can
+      // leave on neither: their pushes along the one normal cancel every substep. It leaves along the nearest surfaces.
+      const pinched = this.sampleBend[s] >= 0 && this.ringPinched(s, start, count)
       for (let k = start; k < start + count; k++) {
         const entry = this.active[k]
         const c = samples.candidates[entry]
@@ -1491,7 +1550,7 @@ export class SecondarySolver {
             closing = Math.sqrt(pointSegmentDistanceSquared(x, y, z, was[c3], was[c3 + 1], was[c3 + 2], wasB[c3], wasB[c3 + 1], wasB[c3 + 2])) - d
           }
           const level = Math.hypot(nx, nz)
-          const side = samples.ringSide[entry]
+          const side = pinched ? 0 : samples.ringSide[entry]
           const along = side !== 0 && this.sampleBend[s] >= 0 && this.sheetNormal(this.sampleBend[s])
             ? (nx * this.normal[0] + ny * this.normal[1] + nz * this.normal[2]) * side
             : -1
