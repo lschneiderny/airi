@@ -1319,6 +1319,14 @@ anchor, the nearest ancestor the skeleton places.
   the largest turn past the limit in any frame, in degrees, and its bone; and
   `median`, the median over the bones of each bone's largest turn past its
   limit. The cutover gate reads the median; the largest is a reading only.
+- `swingStep`: how far the same limited bones swing against their parent
+  from one frame to the next. The swing is the turn of the bone's first body's
+  Y axis, the axis authors lay along the bone, so a twist about the bone does
+  not count. It reports `largest`, the largest swing between two frames in
+  degrees and its bone, and `fastFrames`, the frames in which any of these
+  bones swings more than 45 degrees since the frame before. A one-frame pop
+  shows here where the median turn past the limit hides it. It is a reading
+  only, not a gate line.
 - `restJitter`, only in a run with a `hold` cue (`settle`): the largest turn
   of any simulated bone between consecutive frames in the run's last quarter
   second, in degrees per frame, and the bone.

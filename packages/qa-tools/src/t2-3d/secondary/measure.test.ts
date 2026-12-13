@@ -235,6 +235,32 @@ describe('turn past the limit', () => {
     expect(limitExcess.median).toBeCloseTo(7.5, 6)
   })
 
+  it('reports the largest swing against the parent between two frames and the frames with a fast one', () => {
+    const measure = new SecondaryMotionMeasure(limitRig, null)
+    // The hips turn 40 degrees in one frame and carry everything with them: nothing swings against its parent.
+    measure.sample(0, turned(0, { 1: 0, 2: 0 }))
+    measure.sample(1, turned(40, { 1: 0, 2: 0 }))
+    // The limited bone swings 50 degrees in one frame, then 20 back.
+    measure.sample(2, turned(40, { 1: 0, 2: 50 }))
+    measure.sample(3, turned(40, { 1: 0, 2: 30 }))
+    const { swingStep } = measure.finish()
+    expect(swingStep.largest.bone).toBe('limited')
+    expect(swingStep.largest.degrees).toBeCloseTo(50, 6)
+    expect(swingStep.fastFrames).toBe(1)
+  })
+
+  it('does not count a twist about the bone as a swing', () => {
+    const measure = new SecondaryMotionMeasure(limitRig, null)
+    const twisted = pose(4).skin
+    // The locked bone turns 90 degrees about y, its body's Y axis.
+    twisted.set([0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1], 16)
+    measure.sample(0, pose(4))
+    measure.sample(1, { skin: twisted })
+    const { swingStep, limitExcess } = measure.finish()
+    expect(limitExcess.largest.degrees).toBeCloseTo(90, 6)
+    expect(swingStep.largest.degrees).toBeCloseTo(0, 6)
+  })
+
   it('leaves out a bone the rig reader holds drawn: one under a moved bone without a body of its own', () => {
     // `locked` is simulated; `bare` below it has no body, so physics moves it; `held` below that is drawn by the reader.
     const rig: SecondarySource = {

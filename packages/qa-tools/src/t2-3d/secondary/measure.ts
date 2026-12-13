@@ -71,6 +71,9 @@ export interface Motion3dLayerCrossing {
   closest: { share: number, bodies: [string, string] }
 }
 
+/** A swing between two frames faster than this counts as a fast frame, degrees. */
+export const FAST_SWING_DEG = 45
+
 /** How far simulated bones turn past their author's limit, degrees. */
 export interface Motion3dLimitExcess {
   /** Simulated bones whose hang joint limits rotation on every axis. */
@@ -79,6 +82,17 @@ export interface Motion3dLimitExcess {
   largest: { degrees: number, bone: string | null }
   /** The median over those bones of each bone's largest turn past its limit in the run. */
   median: number
+}
+
+/**
+ * How far simulated bones swing against their parent from one frame to the next, degrees: the turn of the bone body's Y
+ * axis, which authors lay along the bone, so a twist about the bone does not count.
+ */
+export interface Motion3dSwingStep {
+  /** The largest swing of any bone with a limited hang joint between two frames, and the bone. */
+  largest: { degrees: number, bone: string | null }
+  /** Frames in which any of those bones swings more than `FAST_SWING_DEG` since the frame before. */
+  fastFrames: number
 }
 
 /** The run summary's `secondary` block: how hair and cloth behave, whoever simulated them. */
@@ -95,6 +109,7 @@ export interface Motion3dSecondary {
    * from the bind pose as the whole turn of the bone's rotation relative to its parent's.
    */
   limitExcess: Motion3dLimitExcess
+  swingStep: Motion3dSwingStep
   /** Only with `--secondary --verify-determinism`: the SHA-256 of every frame's simulated bone rotations, equal in both runs. */
   rotationSha256?: string
   /** Only with `--solver secondary`: the largest share by which a segment's particle distance differs from its rest length, after any scored frame. Bullet has no segments and reports none. */
@@ -213,7 +228,11 @@ export class SecondaryMotionMeasure {
   private previousRotations: Float64Array | null = null
   private jitter = { degPerFrame: 0, bone: -1 }
   /** Simulated bones with a limited hang joint: the bone, its parent (-1 for none), its limit in radians, and its largest turn past it so far. */
-  private readonly limited: { bone: number, parent: number, limit: number, excess: number }[]
+  private readonly limited: { bone: number, parent: number, limit: number, excess: number, axis: readonly [number, number, number] }[]
+  /** Per limited bone, its body's Y axis turned by the bone's rotation relative to its parent, in the last frame. */
+  private swungAxes = new Float64Array(0)
+  private swing = { degrees: 0, bone: -1 }
+  private fastFrames = 0
 
   /** `jitterFrom`: the first scored frame of the rest jitter window, or null when the run reports no rest jitter. */
   constructor(private readonly source: SecondarySource, private readonly jitterFrom: number | null) {
@@ -293,8 +312,9 @@ export class SecondaryMotionMeasure {
       hung.add(bone)
       const limit = widestLimit(joint)
       if (limit !== null && limit < Math.PI)
-        this.limited.push({ bone, parent: bones[bone].parent, limit, excess: 0 })
+        this.limited.push({ bone, parent: bones[bone].parent, limit, excess: 0, axis: [bodies[child].rest[4], bodies[child].rest[5], bodies[child].rest[6]] })
     }
+    this.swungAxes = new Float64Array(this.limited.length * 3)
 
     // Joint groups by union-find over the simulated bodies.
     const root = bodies.map((_, i) => i)
@@ -405,17 +425,40 @@ export class SecondaryMotionMeasure {
    */
   private sampleLimitExcess(pose: SecondaryPose): void {
     const { skin } = pose
-    for (const entry of this.limited) {
+    const swung = this.swungAxes
+    const parentAt = (entry: { parent: number }, row: number, column: number) => entry.parent < 0 ? (row === column ? 1 : 0) : skin[entry.parent * 16 + column * 4 + row]
+    let fastest = 0
+    this.limited.forEach((entry, index) => {
       const b = entry.bone * 16
-      const p = entry.parent * 16
       let trace = 0
       for (let column = 0; column < 3; column++) {
         for (let row = 0; row < 3; row++)
-          trace += (entry.parent < 0 ? (row === column ? 1 : 0) : skin[p + row * 4 + column]) * skin[b + row * 4 + column]
+          trace += parentAt(entry, column, row) * skin[b + row * 4 + column]
       }
       const turn = Math.acos(Math.max(-1, Math.min(1, (trace - 1) / 2)))
       entry.excess = Math.max(entry.excess, turn - entry.limit)
-    }
+      // The body's Y axis turned by Rp^T Rb: first by the bone's rotation, then back by the parent's.
+      const turned = [0, 1, 2].map(row => entry.axis[0] * skin[b + row] + entry.axis[1] * skin[b + 4 + row] + entry.axis[2] * skin[b + 8 + row])
+      const o = index * 3
+      let dot = 0
+      let before = 0
+      let now = 0
+      for (let row = 0; row < 3; row++) {
+        const value = parentAt(entry, 0, row) * turned[0] + parentAt(entry, 1, row) * turned[1] + parentAt(entry, 2, row) * turned[2]
+        dot += swung[o + row] * value
+        before += swung[o + row] ** 2
+        now += value * value
+        swung[o + row] = value
+      }
+      if (before === 0)
+        return
+      const degrees = Math.acos(Math.max(-1, Math.min(1, dot / Math.sqrt(before * now)))) * 180 / Math.PI
+      fastest = Math.max(fastest, degrees)
+      if (degrees > this.swing.degrees)
+        this.swing = { degrees, bone: entry.bone }
+    })
+    if (fastest > FAST_SWING_DEG)
+      this.fastFrames++
   }
 
   /** Keeps each simulated bone's rotation and, inside the window, the largest turn since the frame before. */
@@ -471,6 +514,7 @@ export class SecondaryMotionMeasure {
         ? 'no pair'
         : { pairs: crossing.count, crossedFrames: this.crossedFrames, closest: { share: closest.share, bodies: [bodies[crossing.a[closest.pair]].name, bodies[crossing.b[closest.pair]].name] } },
       limitExcess: { bones: this.limited.length, largest, median },
+      swingStep: { largest: { degrees: this.swing.degrees, bone: this.swing.bone < 0 ? null : bones[this.swing.bone].name }, fastFrames: this.fastFrames },
       ...this.jitterFrom === null ? {} : { restJitter: { degPerFrame: this.jitter.degPerFrame, bone: this.jitter.bone < 0 ? null : bones[this.jitter.bone].name } },
     }
   }
