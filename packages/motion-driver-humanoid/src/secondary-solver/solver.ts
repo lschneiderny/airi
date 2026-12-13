@@ -69,9 +69,10 @@ export class SecondarySolver {
   private readonly base: Float64Array
   private readonly nowA: Float64Array
   private readonly nowB: Float64Array
-  /** Collider ends at the last substep's time, so a push can follow how far a collider moved in one substep. */
+  /** Collider ends and box axes at the last substep's time, so a push can follow how far a collider moved in one substep. */
   private readonly wasA: Float64Array
   private readonly wasB: Float64Array
+  private readonly wasAxes: Float64Array
   /** Box axes at the current substep's time: x, y and z axis, three components each. */
   private readonly nowAxes: Float64Array
   private readonly activeStart: Int32Array
@@ -108,6 +109,8 @@ export class SecondarySolver {
   private readonly carriedReach: Float64Array
   /** A carried sample's place, from `placeCarried`. */
   private readonly carried = new Float64Array(3)
+  /** `colliderMove`'s answer. */
+  private readonly moved = new Float64Array(3)
   /**
    * Per sample, the bend whose row gives the sheet's normal at it, or -1 for a sample off every sheet: the bend at its
    * end particle, else at its head, else one its end or head is a neighbour in.
@@ -152,6 +155,7 @@ export class SecondarySolver {
     this.nowB = new Float64Array(c * 3)
     this.wasA = new Float64Array(c * 3)
     this.wasB = new Float64Array(c * 3)
+    this.wasAxes = new Float64Array(c * 9)
     this.nowAxes = new Float64Array(c * 9)
     for (let k = 0; k < c; k++) {
       this.colliderQuaternion[k * 4 + 3] = 1
@@ -213,8 +217,7 @@ export class SecondarySolver {
     this.velocity.fill(0)
     this.sideKeys.fill(-1)
     this.rememberInputs()
-    this.nowA.set(this.colliderA)
-    this.nowB.set(this.colliderB)
+    this.interpolateColliders(1)
     this.carry = 0
     this.started = true
     this.swing.fill(0)
@@ -739,6 +742,7 @@ export class SecondarySolver {
     const { colliders } = this.rig
     this.wasA.set(this.nowA)
     this.wasB.set(this.nowB)
+    this.wasAxes.set(this.nowAxes)
     for (let i = 0; i < this.nowA.length; i++) {
       this.nowA[i] = this.lastColliderA[i] + (this.colliderA[i] - this.lastColliderA[i]) * at
       this.nowB[i] = this.lastColliderB[i] + (this.colliderB[i] - this.lastColliderB[i]) * at
@@ -1313,6 +1317,43 @@ export class SecondarySolver {
     this.carried[2] = p[head + 2] + oz
   }
 
+  /**
+   * Writes to `moved` how far the collider's point at a sample moved since the last substep: a box's carries the box's turn, a capsule's
+   * moves with its axis at the nearest point's place.
+   */
+  private colliderMove(c: number, fraction: number, x: number, y: number, z: number): void {
+    const c3 = c * 3
+    const m = this.moved
+    const A = this.nowA
+    const B = this.nowB
+    const wasA = this.wasA
+    const wasB = this.wasB
+    if (this.rig.colliders.kind[c] === COLLIDER_BOX) {
+      const c9 = c * 9
+      const was = this.wasAxes
+      const now = this.nowAxes
+      const rx = x - wasA[c3]
+      const ry = y - wasA[c3 + 1]
+      const rz = z - wasA[c3 + 2]
+      let px = A[c3]
+      let py = A[c3 + 1]
+      let pz = A[c3 + 2]
+      for (let axis = 0; axis < 3; axis++) {
+        const o = c9 + axis * 3
+        const local = rx * was[o] + ry * was[o + 1] + rz * was[o + 2]
+        px += now[o] * local
+        py += now[o + 1] * local
+        pz += now[o + 2] * local
+      }
+      m[0] = px - x
+      m[1] = py - y
+      m[2] = pz - z
+      return
+    }
+    for (let i = 0; i < 3; i++)
+      m[i] = (A[c3 + i] - wasA[c3 + i]) * (1 - fraction) + (B[c3 + i] - wasB[c3 + i]) * fraction
+  }
+
   private solveCollisions(): void {
     const { samples, colliders, inverseMass } = this.rig
     const p = this.position
@@ -1356,6 +1397,12 @@ export class SecondarySolver {
         let depth: number
         // Where along a capsule the nearest point lies, from its A end (0) to its B end (1).
         let fraction = 0
+        // A level push's surface normal, and how far it moves the sample per unit it closes along that normal.
+        let levelled = false
+        let gx = 0
+        let gy = 0
+        let gz = 0
+        let ratio = 1
         if (colliders.kind[c] === COLLIDER_BOX) {
           // Into the box's frame. Outside, away from the nearest point of the box; inside, out through the nearest face.
           const rx = x - A[c3]
@@ -1462,6 +1509,11 @@ export class SecondarySolver {
             // left for later substeps.
             const end = place + t * along * shift
             if (!cylinder || (end >= 0 && end <= 1)) {
+              levelled = true
+              gx = nx / d
+              gy = ny / d
+              gz = nz / d
+              ratio = t / depth
               depth = t
               nx = hx
               ny = 0
@@ -1482,10 +1534,10 @@ export class SecondarySolver {
         // A sheet sample leaves a collider over a few substeps: a full push between a forearm and a hip threw it half a
         // bone length a substep. The collider's own move is not capped, or a fast forearm would pass through the sheet.
         if (this.sampleBend[s] >= 0) {
-          const mx = (A[c3] - this.wasA[c3]) * (1 - fraction) + (B[c3] - this.wasB[c3]) * fraction
-          const my = (A[c3 + 1] - this.wasA[c3 + 1]) * (1 - fraction) + (B[c3 + 1] - this.wasB[c3 + 1]) * fraction
-          const mz = (A[c3 + 2] - this.wasA[c3 + 2]) * (1 - fraction) + (B[c3 + 2] - this.wasB[c3 + 2]) * fraction
-          const step = SHEET_STEP * radius + Math.max(mx * nx + my * ny + mz * nz, 0)
+          this.colliderMove(c, fraction, x, y, z)
+          const m = this.moved
+          const closing = levelled ? (m[0] * gx + m[1] * gy + m[2] * gz) * ratio : m[0] * nx + m[1] * ny + m[2] * nz
+          const step = SHEET_STEP * radius + Math.max(closing, 0)
           if (depth > step)
             depth = step
         }
