@@ -180,6 +180,13 @@ export function mmdBodyRestMatrix(body: Pick<PmxObject.RigidBody, 'shapePosition
 }
 
 /** A body's radius for collision: a box's smallest half extent. */
+/** How near the segment from a to b comes to the origin. */
+function nearestToOrigin(a: Vector3, b: Vector3): number {
+  const along = b.clone().sub(a)
+  const t = along.lengthSq() < 1e-18 ? 0 : Math.min(Math.max(-a.dot(along) / along.lengthSq(), 0), 1)
+  return a.clone().addScaledVector(along, t).length()
+}
+
 function bodyRadius(body: MMDSecondaryRigSource['rigidBodies'][number]): number {
   return body.shapeType === SHAPE_BOX ? Math.min(...body.shapeSize) : body.shapeSize[0]
 }
@@ -583,6 +590,98 @@ export function readMMDSecondaryRig(source: MMDSecondaryRigSource): MMDSecondary
     const depth = depthIn(bodies[colliderBody[collider]], colliderMatrix[collider], at, sample.radius)
     return Math.max(depth, 0)
   }))
+  // A row of bends that closes on itself goes round the body, as a skirt does. Each round collider is classed once
+  // against it, in the drawn pose: inside (a thigh), outside (an arm), or neither when it straddles the row.
+  const middleOf = new Map(sheetBends.map((bend, k) => [bend.b, k]))
+  const ringOf = new Int32Array(sheetBends.length).fill(-1)
+  const rings: { centre: Vector3, axis: Vector3, inner: number, outer: number }[] = []
+  sheetBends.forEach((start, k) => {
+    if (ringOf[k] >= 0)
+      return
+    const row = [k]
+    let previous = start.b
+    let at = middleOf.get(start.c)
+    while (at !== undefined && at !== k && row.length <= sheetBends.length) {
+      row.push(at)
+      const bend = sheetBends[at]
+      const next = bend.a === previous ? bend.c : bend.a
+      previous = bend.b
+      at = middleOf.get(next)
+    }
+    if (at !== k || row.length < 3)
+      return
+    const centre = row.reduce((sum, b) => sum.add(positions[sheetBends[b].b]), new Vector3()).divideScalar(row.length)
+    const axis = row.reduce((sum, b) => sum.add(positions[segments.to[sheetBends[b].segment]].clone().sub(positions[segments.from[sheetBends[b].segment]])), new Vector3()).normalize()
+    const radial = (point: Vector3) => {
+      const offset = point.clone().sub(centre)
+      return offset.addScaledVector(axis, -offset.dot(axis))
+    }
+    // Seen down the axis the row is a polygon: nothing farther than its farthest corner is inside it, and, when it
+    // winds round its centre, nothing nearer than its nearest edge is outside. A concave row may not: then nothing is
+    // inside.
+    const corners = row.map(b => radial(positions[sheetBends[b].b]))
+    const outer = Math.max(...corners.map(corner => corner.length()))
+    const winding = corners.reduce((sum, corner, i) => {
+      const next = corners[(i + 1) % corners.length]
+      return sum + Math.atan2(corner.clone().cross(next).dot(axis), corner.dot(next))
+    }, 0)
+    const inner = Math.abs(winding) > Math.PI
+      ? Math.min(...corners.map((corner, i) => nearestToOrigin(corner, corners[(i + 1) % corners.length])))
+      : 0
+    row.forEach(b => ringOf[b] = rings.length)
+    rings.push({ centre, axis, inner, outer })
+  })
+  // The side of each sheet bend's normal, (c - a) x d as the solver takes it, that faces away from its ring's axis.
+  const outward = sheetBends.map((bend, k) => {
+    const ring = rings[ringOf[k]]
+    if (!ring)
+      return 0
+    const along = positions[segments.to[bend.segment]].clone().sub(positions[segments.from[bend.segment]])
+    const normal = positions[bend.c].clone().sub(positions[bend.a]).cross(along)
+    const offset = positions[bend.b].clone().sub(ring.centre)
+    return Math.sign(normal.dot(offset.addScaledVector(ring.axis, -offset.dot(ring.axis))))
+  })
+  // 1 when a collider stays outside a ring, -1 inside it, 0 neither: its axis seen down the ring's axis, the collider's
+  // radius clear of the ring's polygon.
+  const classOf = (ring: typeof rings[number], collider: number) => {
+    const body = bodies[colliderBody[collider]]
+    if (body.shapeType === SHAPE_BOX)
+      return 0
+    const matrix = colliderMatrix[collider]
+    const centre = new Vector3().setFromMatrixPosition(matrix)
+    const half = body.shapeType === SHAPE_SPHERE ? 0 : body.shapeSize[1] / 2
+    const up = new Vector3().setFromMatrixColumn(matrix, 1)
+    const a = centre.clone().addScaledVector(up, -half)
+    const b = centre.clone().addScaledVector(up, half)
+    // The axis seen down the ring's axis: its nearest and farthest distance from the ring's centre line.
+    const flat = (point: Vector3) => {
+      const offset = point.clone().sub(ring.centre)
+      return offset.addScaledVector(ring.axis, -offset.dot(ring.axis))
+    }
+    const near = nearestToOrigin(flat(a), flat(b))
+    const far = Math.max(flat(a).length(), flat(b).length())
+    const reach = body.shapeSize[0]
+    return near - reach > ring.outer ? 1 : far + reach < ring.inner ? -1 : 0
+  }
+  // Each sample's bend, as the solver picks it.
+  const neighbourOf = new Map<number, number>()
+  sheetBends.forEach((bend, k) => {
+    if (!neighbourOf.has(bend.a))
+      neighbourOf.set(bend.a, k)
+    if (!neighbourOf.has(bend.c))
+      neighbourOf.set(bend.c, k)
+  })
+  const bendOf = (sample: typeof samples[number]) => middleOf.get(sample.b) ?? middleOf.get(sample.a) ?? neighbourOf.get(sample.b) ?? neighbourOf.get(sample.a) ?? -1
+  const ringSide = samples.flatMap((sample) => {
+    const bend = bendOf(sample)
+    const ring = bend >= 0 ? rings[ringOf[bend]] : undefined
+    return sample.candidates.map((collider) => {
+      if (!ring || outward[bend] === 0 || bodies[colliderBody[collider]].boneIndex === sample.anchor)
+        return 0
+      // Away from a collider outside the ring is toward its inside, against the outward normal.
+      return -classOf(ring, collider) * outward[bend]
+    })
+  })
   const candidateStart = new Int32Array(samples.length)
   for (let s = 1; s < samples.length; s++)
     candidateStart[s] = candidateStart[s - 1] + samples[s - 1].candidates.length
@@ -622,6 +721,7 @@ export function readMMDSecondaryRig(source: MMDSecondaryRigSource): MMDSecondary
       candidates: Int32Array.from(samples.flatMap(s => s.candidates)),
       allowance: Float64Array.from(allowance),
       hangsFrom: Uint8Array.from(samples.flatMap(s => s.candidates.map(collider => bodies[colliderBody[collider]].boneIndex === s.anchor ? 1 : 0))),
+      ringSide: Int8Array.from(ringSide),
       group: Int32Array.from(samples, s => groupOf(s.bodies[0])),
       collisionGroups: Int32Array.from(samples, s => s.bodies.reduce((bits, body) => bits | 1 << bodies[body].collisionGroup, 0)),
       collisionMask: Int32Array.from(samples, s => s.bodies.reduce((mask, body) => mask & bodies[body].collisionMask, -1)),
