@@ -140,31 +140,43 @@ export function secondaryGate(solver: SecondarySweep, bullet: SecondarySweep): G
 type ClearanceSweep = Readonly<{ solver?: string, seed?: number, rows: readonly ComparedResults['rows'][number][] }>
 type ClearanceRun = NonNullable<ComparedResults['rows'][number]['clearance']>
 
-/** Pierced samples over all samples of a rig and scenario's runs, one per seed. */
-function pooledShare(runs: readonly ClearanceRun[]): number {
-  const frames = runs.reduce((sum, run) => sum + (run.sampledFrames ?? 1), 0)
-  return runs.reduce((sum, run) => sum + run.piercedShare * (run.sampledFrames ?? 1), 0) / frames
+/** The seeds the cutover gate's arm clearance line reads, one sweep each per side. */
+export const CLEARANCE_SEEDS: readonly number[] = [1, 2, 3]
+
+/** Pierced samples over all samples of a rig and scenario's runs, one per seed; null when a run of several has no count. */
+function pooledShare(runs: readonly ClearanceRun[]): number | null {
+  if (runs.length === 1)
+    return runs[0].piercedShare
+  const counts = runs.map(run => run.sampledFrames ?? 0)
+  if (counts.some(count => !(count > 0)))
+    return null
+  const frames = counts.reduce((sum, count) => sum + count, 0)
+  return runs.reduce((sum, run, i) => sum + run.piercedShare * counts[i], 0) / frames
 }
 
 /**
- * The arm clearance line of the gate. Each side gives one sweep per seed, and both sides need the same seeds. Per rig and
- * scenario, the solver's pierced share over all its seeds' runs together is at most Bullet's plus `CLEARANCE_RISE`; each
- * seed's share is a reading. On one seed the share moves by several points with the trajectory for the same solver.
+ * The arm clearance line of the gate. Each side gives one sweep per seed; with `seeds`, each side must hold exactly those.
+ * Per rig and scenario, the solver's pierced share over all its seeds' runs together is at most Bullet's plus
+ * `CLEARANCE_RISE`; each seed's share is a reading. On one seed the share moves by several points with the trajectory
+ * for the same solver.
  */
-export function clearanceGate(solver: readonly ClearanceSweep[], bullet: readonly ClearanceSweep[]): GateLine[] {
+export function clearanceGate(solver: readonly ClearanceSweep[], bullet: readonly ClearanceSweep[], seeds?: readonly number[]): GateLine[] {
   const key = (row: { label: string, scenario: string }) => `${row.label}\t${row.scenario}`
-  const seeds = (sweeps: readonly ClearanceSweep[]) => sweeps.map(sweep => sweep.seed ?? '?').join(', ')
-  const sameSeeds = seeds(solver) === seeds(bullet) && new Set(solver.map(sweep => sweep.seed)).size === solver.length
+  const bySeed = (sweeps: readonly ClearanceSweep[]) => [...sweeps].sort((a, b) => (a.seed ?? Infinity) - (b.seed ?? Infinity))
+  const solverSweeps = bySeed(solver)
+  const bulletSweeps = bySeed(bullet)
+  const seedList = (sweeps: readonly ClearanceSweep[]) => sweeps.map(sweep => sweep.seed ?? '?').join(', ') || 'none'
+  const holds = (sweeps: readonly ClearanceSweep[]) => seeds !== undefined && seedList(sweeps) === seeds.join(', ')
   const solvers = (sweeps: readonly ClearanceSweep[], name: string) => sweeps.length > 0 && sweeps.every(sweep => sweep.solver === name)
   const sideNames = (sweeps: readonly ClearanceSweep[]) => [...new Set(sweeps.map(sweep => sweep.solver ?? 'unknown'))].join(', ') || 'none'
   const header: GateLine[] = [
     { ...missing('-', 'clearance', 'solver', sideNames(solver), sideNames(bullet)), limit: 'secondary against bullet', pass: solvers(solver, 'secondary') && solvers(bullet, 'bullet') },
-    { ...missing('-', 'clearance', 'seeds', seeds(solver), seeds(bullet)), limit: 'the same seeds, once each', pass: sameSeeds },
+    ...seeds === undefined ? [] : [{ ...missing('-', 'clearance', 'seeds', seedList(solverSweeps), seedList(bulletSweeps)), limit: seeds.join(', '), pass: holds(solverSweeps) && holds(bulletSweeps) }],
   ]
   const byKey = (sweeps: readonly ClearanceSweep[]) => sweeps.map(sweep => new Map(sweep.rows.map(row => [key(row), row])))
-  const solverRows = byKey(solver)
-  const bulletRows = byKey(bullet)
-  const keys = [...new Set([...bullet, ...solver].flatMap(sweep => sweep.rows.map(key)))]
+  const solverRows = byKey(solverSweeps)
+  const bulletRows = byKey(bulletSweeps)
+  const keys = [...new Set([...bulletSweeps, ...solverSweeps].flatMap(sweep => sweep.rows.map(key)))]
   return [...header, ...keys.map((k) => {
     const [rig, scenario] = k.split('\t')
     const run = `clearance ${scenario}`
@@ -175,10 +187,13 @@ export function clearanceGate(solver: readonly ClearanceSweep[], bullet: readonl
       return missing(rig, run, 'pierced share', measured(s), measured(b))
     const sRuns = s as ClearanceRun[]
     const bRuns = b as ClearanceRun[]
-    const shares = (runs: readonly ClearanceRun[]) => runs.length > 1 ? ` (${runs.map(r => fixed(r.piercedShare, 4)).join(' ')})` : ''
     const solverShare = pooledShare(sRuns)
-    const limit = pooledShare(bRuns) + CLEARANCE_RISE
-    return { rig, run, measure: 'pierced share', solver: `${fixed(solverShare, 4)}${shares(sRuns)}`, bullet: `${fixed(pooledShare(bRuns), 4)}${shares(bRuns)}`, limit: `<= ${fixed(limit, 4)}`, pass: solverShare <= limit }
+    const bulletShare = pooledShare(bRuns)
+    if (solverShare === null || bulletShare === null)
+      return missing(rig, run, 'pierced share', solverShare === null ? 'no sample count' : 'measured', bulletShare === null ? 'no sample count' : 'measured')
+    const shares = (runs: readonly ClearanceRun[]) => runs.length > 1 ? ` (${runs.map(r => fixed(r.piercedShare, 4)).join(' ')})` : ''
+    const limit = bulletShare + CLEARANCE_RISE
+    return { rig, run, measure: 'pierced share', solver: `${fixed(solverShare, 4)}${shares(sRuns)}`, bullet: `${fixed(bulletShare, 4)}${shares(bRuns)}`, limit: `<= ${fixed(limit, 4)}`, pass: solverShare <= limit }
   })]
 }
 

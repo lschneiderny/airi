@@ -1404,10 +1404,11 @@ Aemeath, Carlotta, Elysia and Aha, each its main model file without weapon or
 prop files), and `upstreamSpringBone` the same sweep on upstream's spring bone
 backend, for information only. The spring bone sweep is the v1 sweep of its
 own, older commit, from before the performer moved; it was not rerun.
-`src/t2-3d/secondary/baseline-clearance-seed-<n>.json`, for seeds 1, 2 and 3,
-are the `qa:motion3d clearance` sweeps of the same rigs on Bullet, one per
-seed, for the gate's `--bullet-clearance`. Each names the commit it was
-measured on. To reproduce
+`src/t2-3d/secondary/baseline-clearance-seed-<n>.json` are the
+`qa:motion3d clearance` sweeps of the same rigs on Bullet, one per seed, for
+the gate's `--bullet-clearance`. Each names the commit and the seed it was
+measured on. Only seed 1 is committed until the baselines are next
+regenerated; the commands below write all three. To reproduce
 them, with a list of the gate rigs labelled `vivian`, `chisa`, `ellen`,
 `aemeath`, `carlotta`, `elysia` and `aha`:
 
@@ -1455,7 +1456,8 @@ for seed in 1 2 3; do
   pnpm qa:motion3d clearance --list rigs.tsv --out .temp/qa/clearance-solver-$seed --seed $seed --parallel 2 --solver secondary
 done
 pnpm qa:motion3d secondary-gate --solver .temp/qa/secondary-solver/secondary.json --bullet .temp/qa/secondary-bullet/secondary.json \
-  --clearance .temp/qa/clearance-solver-{1,2,3}/clearance.json --bullet-clearance .temp/qa/clearance-bullet-{1,2,3}/clearance.json
+  --clearance .temp/qa/clearance-solver-1/clearance.json --clearance .temp/qa/clearance-solver-2/clearance.json --clearance .temp/qa/clearance-solver-3/clearance.json \
+  --bullet-clearance .temp/qa/clearance-bullet-1/clearance.json --bullet-clearance .temp/qa/clearance-bullet-2/clearance.json --bullet-clearance .temp/qa/clearance-bullet-3/clearance.json
 ```
 
 The cutover gate of the secondary solver spec compares a solver sweep with a
@@ -1488,8 +1490,8 @@ is from an older commit, so its commit line fails. Per gate run:
 
 Per rig, the median `physics.update` mean and 95th percentile of the `walk`
 cost runs are both below Bullet's. The arm clearance line reads seeds 1, 2
-and 3: `--clearance` and `--bullet-clearance` take one sweep per seed, and
-both sides need the same seeds. Per rig and clearance scenario, the solver's
+and 3: `--clearance` and `--bullet-clearance` are each given once per seed,
+and each side must hold exactly those three seeds, in any order. Per rig and clearance scenario, the solver's
 pierced share over the three seeds' runs together (pierced samples over all
 samples) is at most Bullet's over the same seeds plus 0.01. Each seed's share
 is printed beside it as a reading. On one seed the share moves by several
@@ -1498,7 +1500,8 @@ by chance. A run or measure missing on either side fails its line.
 `clearance.json` names the solver and seed it ran on, and the arm clearance
 line needs secondary sweeps against Bullet ones.
 `qa:motion3d clearance --solver secondary --compare` applies the
-same 0.01 line to one seed and exits 1 when it fails. The exit code is 0 when every line passes, 1 when one fails, and 2
+same 0.01 line to its one sweep against the one it compares with, with no
+seed check, and exits 1 when it fails. The exit code is 0 when every line passes, 1 when one fails, and 2
 on invalid arguments or a file that is not a sweep.
 
 ### Trace format
