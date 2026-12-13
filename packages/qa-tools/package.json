@@ -46,7 +46,6 @@
     "@modelcontextprotocol/sdk": "catalog:",
     "@moeru/std": "catalog:",
     "@moeru/three-mmd": "catalog:",
-    "@moeru/three-mmd-physics-ammo": "catalog:",
     "@napi-rs/image": "catalog:",
     "@proj-airi/character-mind": "workspace:^",
     "@proj-airi/motion-driver-humanoid": "workspace:^",

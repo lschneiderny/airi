@@ -33,14 +33,14 @@ export interface MMDArmCollisionReport {
 }
 
 /**
- * The secondary-motion boundary of the body model for MMD and Ammo: the garments an author built to collide with an
+ * The secondary-motion boundary of the body model for MMD and the secondary solver: the garments an author built to collide with an
  * arm yield to the whole arm.
  *
  * An author often lets part of a skirt collide with one arm body and masks the rest out, so a forearm passes through
  * cloth the upper arm pushes (Aha's gown, pierced in every frame until the forearm and hand collide too; Carlotta's
  * dress, where 14 of 204 bodies meet an arm). For each soft garment of which some body already collides with some arm
  * body, the setup changes groups and masks until every arm body and every body of the garment collide, and no other
- * pair changes. Ammo collides a pair only when each body's mask holds the other's group:
+ * pair changes. Physics collides a pair only when each body's mask holds the other's group:
  *
  * - The arm's bone-following bodies move to unused groups, one for each group their author put them in, so two arm
  *   bodies the author told apart stay apart. A body gains a new group when it collided with the old one or belongs to

@@ -245,7 +245,7 @@ export class MMDBody {
       : [...this.bodyModel?.volumes.map(volume => volume.collider) ?? [], ...head]
     this.arms = new MMDArms(this.pose, { kinematic: this.armVolumes.filter(collider => collider.region === 'body'), dynamic: buildMMDClothColliders(mmd.pmx, skeleton.boneInverses, bindMatrix, rig) }, this.armVolumes.filter(collider => collider.region === 'head'), this.bodyModel && summariseBodyModel(this.bodyModel.model), () => readMMDArmCollisionReport(mmd)?.status ?? null)
     this.poseStages = [
-      // Root motion lands before every bone write and before physics, so the pose and Ammo both see this frame's root.
+      // Root motion lands before every bone write and before physics, so the pose and physics both see this frame's root.
       { id: 'locomotion', run: (context) => {
         this.input = options.input()
         this.updateOwnership(context.clean.clipWeights)

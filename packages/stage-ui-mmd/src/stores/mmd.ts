@@ -120,7 +120,7 @@ export const useMMD = defineStore('mmd', () => {
   })
 
   // === Physics & solver toggles ===
-  /** Master switch for the Ammo/Bullet rigid-body simulation (hair, skirt, etc.). */
+  /** Master switch for the secondary solver that moves hair, skirts, and other simulated bones. */
   const physicsEnabled = useModelScopedLocalStorageManualReset<boolean>('mmd', 'settings/mmd/physics-enabled', true)
   /** CCD IK solving for limbs/standard rigs. */
   const ikEnabled = useModelScopedLocalStorageManualReset<boolean>('mmd', 'settings/mmd/ik-enabled', true)

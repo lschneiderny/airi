@@ -5,7 +5,6 @@ import { parseArgs } from 'node:util'
 import { errorMessageFrom } from '@moeru/std'
 
 import { clipClaimsAnArm } from '../scenarios'
-import { isHeadlessMMDSolver } from './loader'
 import { Motion3dUsageError, RUN_RECIPE_OPTIONS, runRecipeFrom } from './recipe'
 
 /** Parses user inputs once, before creating evidence: the run recipe, plus where the run reads its model and writes its evidence. */
@@ -20,7 +19,6 @@ export function parseRunArguments(args: readonly string[], cwd: string) {
         'verify-determinism': { type: 'boolean', default: false },
         'clearance': { type: 'boolean', default: false },
         'secondary': { type: 'boolean', default: false },
-        'solver': { type: 'string', default: 'bullet' },
       },
       strict: true,
       allowPositionals: false,
@@ -39,10 +37,7 @@ export function parseRunArguments(args: readonly string[], cwd: string) {
       throw new Motion3dUsageError(`--out already exists: ${out}`)
     if (values.clearance && clipClaimsAnArm(recipe.scenario, recipe.seed, recipe.seconds))
       throw new Motion3dUsageError(`--clearance does not judge clip-driven arms, and a clip claims an arm in ${recipe.scenario.id}`)
-    const solver = values.solver
-    if (!isHeadlessMMDSolver(solver))
-      throw new Motion3dUsageError('--solver must be bullet or secondary')
-    return { ...recipe, model, out, verifyDeterminism: values['verify-determinism'], clearance: values.clearance, secondary: values.secondary, solver }
+    return { ...recipe, model, out, verifyDeterminism: values['verify-determinism'], clearance: values.clearance, secondary: values.secondary }
   }
   catch (error) {
     if (error instanceof Motion3dUsageError)

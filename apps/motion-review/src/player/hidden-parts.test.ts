@@ -172,7 +172,7 @@ describe('hidden body parts', () => {
     expect(asked().every(step => 'update' in step)).toBe(true)
   })
 
-  it('holds a part at once when it is hidden while the time stands still, and moves the bodies with it', () => {
+  it('holds a part at once when it is hidden while the time stands still, and resets physics on it', () => {
     const { player, bones, asked } = side(generated)
     player.pose(5)
     player.pose(5 + FRAME)
@@ -181,11 +181,10 @@ describe('hidden body parts', () => {
     player.pose(5 + FRAME, ['head'])
 
     expect(apart(bones[HEAD].quaternion, aboutX(0.5))).toBeLessThan(1e-4)
-    // The bodies go onto the held head, so the hair is not torn towards it when the scene plays again.
+    // Physics resets on the held head, so the hair is not torn towards it when the scene plays again.
     const steps = asked()
-    expect(steps.map(step => 'reset' in step ? 'reset' : 'update')).toEqual(['reset', 'reset', 'update'])
-    expect(apart(steps[0].head, aboutX(recordedTurn(301)))).toBeLessThan(1e-4)
-    expect(apart(steps[1].head, aboutX(0.5))).toBeLessThan(1e-4)
+    expect(steps.map(step => 'reset' in step ? 'reset' : 'update')).toEqual(['reset'])
+    expect(apart(steps[0].head, aboutX(0.5))).toBeLessThan(1e-4)
   })
 
   it('holds every hidden part at once on a jump', () => {

@@ -30,7 +30,7 @@ export interface ClearanceRow {
 export interface ClearanceResults {
   readonly kind: 'motion3d-clearance'
   readonly version: 1
-  /** The solver every run simulated on, as `--solver` picked it. */
+  /** The solver every run simulated on. Results from before the cutover name `bullet`. */
   readonly solver: 'bullet' | 'secondary'
   readonly gitSha: string | null
   readonly dirty: boolean

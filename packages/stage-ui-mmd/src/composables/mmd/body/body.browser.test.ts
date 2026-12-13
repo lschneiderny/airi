@@ -3,9 +3,9 @@ import { WALK_URGENCY } from '@proj-airi/motion-driver-humanoid/types'
 import { AnimationClip, Euler, Quaternion, QuaternionKeyframeTrack, Vector3, VectorKeyframeTrack } from 'three'
 import { expect, it } from 'vitest'
 
-import { ensureAmmo } from '../../../utils/ammo'
 import { createMMDAnimationManager } from '../animation-manager'
 import { mmdClipMaskBones } from '../rig/clip-mask'
+import { createMMDSecondaryPhysics } from '../secondary'
 import { MMDStanceDirector } from '../stance'
 import { bodyFixture } from './fixture'
 
@@ -54,11 +54,10 @@ it('solves planted ankles with the real MMDIKSolver through the browser frame pi
   expect(displacement).toBeGreaterThan(0.3)
 })
 
-it('walks eight units on planted feet while the hair physics feels the travel', async () => {
-  const createPhysics = await ensureAmmo()
+it('walks eight units on planted feet while the hair physics feels the travel', () => {
   const run = (walk: boolean) => {
     const { pipeline, body, mmd, bone, setInput } = bodyFixture(0, Math.PI, { hair: true })
-    mmd.setPhysics(createPhysics)
+    mmd.setPhysics(model => createMMDSecondaryPhysics(model))
     pipeline.options.physics = true
     setInput({ rootMotion: true })
     // The tip of the hair bone, relative to the head in model axes: root travel alone never moves it.

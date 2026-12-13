@@ -87,7 +87,7 @@ describe('buildMMDBodyMeshSource', () => {
     const flags = (pmx: typeof mmd.pmx) => buildMMDBodyMeshSource(pmx, mmd.mesh, rig)?.simulated.map(entry => [entry.bone, entry.collidesWithArm])
 
     expect(flags(mmd.pmx)).toEqual([[skirt, true]])
-    // The arm body's mask leaves the skirt's group out: Ammo collides a pair only when each mask holds the other's group.
+    // The arm body's mask leaves the skirt's group out: physics collides a pair only when each mask holds the other's group.
     const apart = mmd.pmx.rigidBodies.map(body => body.name === 'forearm' ? { ...body, collisionMask: 0xFFFE } : body)
     expect(flags({ ...mmd.pmx, rigidBodies: apart })).toEqual([[skirt, false]])
     // A simulated body on the arm (a sleeve) is not a body that follows the arm.

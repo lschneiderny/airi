@@ -18,7 +18,7 @@ import { disposeMMDObject } from './mmd-materials'
  * URL for the model-selector card.
  *
  * Deliberately physics-free: the thumbnail shows the model in its rest pose,
- * so there is no need to initialize Ammo or step the simulation. This keeps
+ * so there is no need to install physics or step the simulation. This keeps
  * preview generation cheap and avoids loading the WASM physics binary just to
  * import a model.
  */

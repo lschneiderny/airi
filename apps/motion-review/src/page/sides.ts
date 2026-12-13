@@ -1,7 +1,5 @@
 import type { Scene } from '@proj-airi/lab-tools/t2-3d/review/store'
 
-import type { SecondaryBackend } from '../player/motion-player'
-
 import { DEFAULT_HANG_DEGREES } from '@proj-airi/motion-driver-humanoid/secondary-solver'
 
 /** What stands over one side of the player view. */
@@ -26,24 +24,10 @@ export function sceneSides(scene: Scene): (SideHeading & { key: 'recording' | 'r
 const HANG_DEGREES = { min: 0, max: 30 } as const
 
 /**
- * The secondary solver, when the page's address asks for it: `?secondary`, and `&hang=<degrees>` for another hang
- * setting than the default. A hang outside 0 to 30 takes the nearer end, and one that is not a number takes the
- * default. Undefined when the address does not ask.
+ * The hang setting every side's secondary solver takes: `?hang=<degrees>` in the page's address, the default without
+ * it. A hang outside 0 to 30 takes the nearer end, and one that is not a number takes the default.
  */
-export function secondaryFromAddress(search: string): SecondaryBackend | undefined {
-  const query = new URLSearchParams(search)
-  if (!query.has('secondary'))
-    return undefined
-  const hang = Number(query.get('hang') || DEFAULT_HANG_DEGREES)
-  const hangDegrees = Number.isFinite(hang) ? Math.min(Math.max(Math.round(hang), HANG_DEGREES.min), HANG_DEGREES.max) : DEFAULT_HANG_DEGREES
-  return { solver: 'secondary', hangDegrees }
-}
-
-/** The sides of a scene's generated recording played twice: hair and cloth on Bullet, then on the secondary solver. */
-export function solverSides(scene: Scene, hangDegrees: number): (SideHeading & { key: 'bullet' | 'secondary' })[] {
-  const detail = `generated · ${shortCommit(scene.recording.commit)} · seed ${scene.recording.seed ?? 'none'}`
-  return [
-    { key: 'bullet', title: 'Bullet', detail },
-    { key: 'secondary', title: 'Secondary solver', detail: `hang ${hangDegrees}° · ${detail}` },
-  ]
+export function hangFromAddress(search: string): number {
+  const hang = Number(new URLSearchParams(search).get('hang') || DEFAULT_HANG_DEGREES)
+  return Number.isFinite(hang) ? Math.min(Math.max(Math.round(hang), HANG_DEGREES.min), HANG_DEGREES.max) : DEFAULT_HANG_DEGREES
 }

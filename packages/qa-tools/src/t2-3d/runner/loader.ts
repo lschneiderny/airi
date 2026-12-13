@@ -4,23 +4,15 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 
 import { MMDLoader } from '@moeru/three-mmd'
-import { initAmmo, MMDAmmoPhysics } from '@moeru/three-mmd-physics-ammo'
 import { prepareMMDSecondaryMotion } from '@proj-airi/stage-ui-mmd/composables/mmd/body'
 import { createMMDSecondaryPhysics } from '@proj-airi/stage-ui-mmd/composables/mmd/secondary'
 import { LoadingManager, Texture, TextureLoader } from 'three'
 
-/** Which physics service simulates hair and cloth: the app's Bullet (Ammo), or the secondary solver, which only QA selects until the cutover. */
-export type HeadlessMMDSolver = 'bullet' | 'secondary'
-
-export function isHeadlessMMDSolver(value: string): value is HeadlessMMDSolver {
-  return value === 'bullet' || value === 'secondary'
-}
-
 /**
- * Loads external PMX bytes and the physics service (by default the shipped Ammo backend) without a DOM or GPU.
+ * Loads external PMX bytes and the app's physics service, the secondary solver, without a DOM or GPU.
  * The returned handle owns physics, mesh resources and inert texture objects.
  */
-export async function loadHeadlessMMD(path: string, solver: HeadlessMMDSolver = 'bullet') {
+export async function loadHeadlessMMD(path: string) {
   const bytes = await readFile(path)
   const textures: Texture[] = []
   const manager = new LoadingManager()
@@ -67,20 +59,13 @@ export async function loadHeadlessMMD(path: string, solver: HeadlessMMDSolver = 
       mmd.mesh.skeleton.dispose()
       textures.forEach(texture => texture.dispose())
     }
-    let secondary: MMDSecondaryPhysics | null = null
+    let secondary: MMDSecondaryPhysics
     try {
-      if (solver === 'bullet')
-        await initAmmo()
       // The scene's animation manager prepares the same collision groups before it installs physics.
       prepareMMDSecondaryMotion(mmd)
-      if (solver === 'bullet') {
-        mmd.setPhysics(MMDAmmoPhysics)
-      }
-      else {
-        const service = createMMDSecondaryPhysics(mmd)
-        secondary = service
-        mmd.setPhysics(() => service)
-      }
+      const service = createMMDSecondaryPhysics(mmd)
+      secondary = service
+      mmd.setPhysics(() => service)
     }
     catch (error) {
       dispose()
@@ -90,7 +75,7 @@ export async function loadHeadlessMMD(path: string, solver: HeadlessMMDSolver = 
       mmd,
       assetSha256: createHash('sha256').update(bytes).digest('hex'),
       textureRequests: textures.length,
-      /** The secondary solver's service, when it simulates; null under Bullet. */
+      /** The secondary solver's service, which simulates hair and cloth. */
       secondary,
       dispose,
     }

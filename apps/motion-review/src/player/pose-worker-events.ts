@@ -1,20 +1,19 @@
 import type { PoseRecording } from '@proj-airi/qa-tools/t2-3d/pose-recording'
 
 import type { BodyPart } from '../body-parts'
-import type { PhysicsBackend } from './motion-player'
 
 import { defineInvokeEventa } from '@moeru/eventa'
 
 /**
  * What a pose Worker loads: the model file's URL on the site's server, the recording to show on the model, the pose a
- * hidden body part holds, and the physics that moves hair and cloth, Bullet when absent, as `MotionPlayer.load` takes
- * them.
+ * hidden body part holds, as `MotionPlayer.load` takes them, and the hang setting of the secondary solver that moves
+ * hair and cloth, its default when absent.
  */
 export interface PoseWorkerLoad {
   readonly modelUrl: string
   readonly recording: PoseRecording
   readonly held?: Float32Array
-  readonly backend?: PhysicsBackend
+  readonly hangDegrees?: number
 }
 
 /** Loads the model with its physics and gives it to the Worker's `MotionPlayer`. A second load replaces the first. */

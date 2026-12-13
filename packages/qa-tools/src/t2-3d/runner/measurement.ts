@@ -59,7 +59,7 @@ export interface Motion3dRunSummary {
   clearance?: Motion3dClearance
   /** Only with `--secondary`: piercing, layer crossing and, in a `settle` run, rest jitter of hair and cloth. */
   secondary?: Motion3dSecondary
-  /** Only with `--solver secondary`: what the rig reader made of the author's physics rig, and the solver's own counts, warm-up included. */
+  /** What the rig reader made of the author's physics rig, and the solver's own counts, warm-up included. */
   solver?: {
     report: MMDSecondaryRigReport
     updates: number

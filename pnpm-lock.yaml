@@ -225,9 +225,6 @@ catalogs:
     '@moeru/three-mmd':
       specifier: 0.2.0-beta.3
       version: 0.2.0-beta.3
-    '@moeru/three-mmd-physics-ammo':
-      specifier: 0.2.0-beta.3
-      version: 0.2.0-beta.3
     '@napi-rs/image':
       specifier: ^1.14.0
       version: 1.15.0
@@ -3113,9 +3110,6 @@ importers:
       '@moeru/three-mmd':
         specifier: 'catalog:'
         version: 0.2.0-beta.3(@types/three@0.185.4)(three@0.185.1)
-      '@moeru/three-mmd-physics-ammo':
-        specifier: 'catalog:'
-        version: 0.2.0-beta.3(@moeru/three-mmd@0.2.0-beta.3(@types/three@0.185.4)(three@0.185.1))(@types/three@0.185.4)(three@0.185.1)
       '@napi-rs/image':
         specifier: 'catalog:'
         version: 1.15.0
@@ -4327,9 +4321,6 @@ importers:
       '@moeru/three-mmd':
         specifier: 'catalog:'
         version: 0.2.0-beta.3(@types/three@0.185.4)(three@0.185.1)
-      '@moeru/three-mmd-physics-ammo':
-        specifier: 'catalog:'
-        version: 0.2.0-beta.3(@moeru/three-mmd@0.2.0-beta.3(@types/three@0.185.4)(three@0.185.1))(@types/three@0.185.4)(three@0.185.1)
       '@proj-airi/character-mind':
         specifier: workspace:^
         version: link:../character-mind
@@ -7780,13 +7771,6 @@ packages:
 
   '@moeru/std@0.1.0-beta.20':
     resolution: {integrity: sha512-09Nunc5dLT0+oAaLV18nIGHLkQO3LOUGOpGcQ2VIFTqWybJojT9geawhTVtuclYcJtIApgIt+3BLWI1K9dYpFw==}
-
-  '@moeru/three-mmd-physics-ammo@0.2.0-beta.3':
-    resolution: {integrity: sha512-jBqSZkaTAJ8fmkONI/CHAJUL1AcoJMo36n4SloFlTZzuy7cbIut8lDO2J9ld9jVfQloM4fMNdwHI6j0D7A2Y1Q==}
-    peerDependencies:
-      '@moeru/three-mmd': ^0.2.0-beta.3
-      '@types/three': '>=0.184.0'
-      three: '>=0.184.0'
 
   '@moeru/three-mmd@0.2.0-beta.3':
     resolution: {integrity: sha512-HdkMY/sv3W435Rtu458FKIIs6gve8OtsqjYVSATau1bnsHmAuXwD1U1zZ1FdzDkRyke81fIn7rS+SY+cWVrOxg==}
@@ -12219,9 +12203,6 @@ packages:
 
   alien-signals@3.2.1:
     resolution: {integrity: sha512-I8FjmltrfnDFoZedi5CG8DghVYNhzb/Ijluz7tCSJH0xpd0484Kowhbb1XDYOxfJpU1p5wnM2X54dA+IfGyD1g==}
-
-  ammojs-typed@1.0.6:
-    resolution: {integrity: sha512-ut/tD0m5eEdlJ5KK97ma6SIEGZ4FN3AJTSVz8wl6C4EtnpVQdP70lOwgDMJKsHjTohxc2/xEZl6yJfMBZNlQ5w==}
 
   animejs@4.5.0:
     resolution: {integrity: sha512-NQimYX+lz8WaXonGS9zVVoviCIAjONeJayxacUditaivYLqyXgGjFKjuyl0aUUhFKm5MriX9ty1TGovNzoJQWA==}
@@ -21683,13 +21664,6 @@ snapshots:
 
   '@moeru/std@0.1.0-beta.20': {}
 
-  '@moeru/three-mmd-physics-ammo@0.2.0-beta.3(@moeru/three-mmd@0.2.0-beta.3(@types/three@0.185.4)(three@0.185.1))(@types/three@0.185.4)(three@0.185.1)':
-    dependencies:
-      '@moeru/three-mmd': 0.2.0-beta.3(@types/three@0.185.4)(three@0.185.1)
-      '@types/three': 0.185.4
-      ammojs-typed: 1.0.6
-      three: 0.185.1
-
   '@moeru/three-mmd@0.2.0-beta.3(@types/three@0.185.4)(three@0.185.1)':
     dependencies:
       '@types/three': 0.185.4
@@ -25915,8 +25889,6 @@ snapshots:
   alien-signals@2.0.8: {}
 
   alien-signals@3.2.1: {}
-
-  ammojs-typed@1.0.6: {}
 
   animejs@4.5.0(@types/three@0.185.4)(three@0.185.1):
     optionalDependencies:

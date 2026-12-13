@@ -4,7 +4,7 @@ import { expect, it } from 'vitest'
 
 import { loadHeadlessMMD } from './loader'
 
-it.runIf(process.env.AIRI_QA_MMD_MODEL)('loads the external PMX skeleton with Ammo and no image runtime', async () => {
+it.runIf(process.env.AIRI_QA_MMD_MODEL)('loads the external PMX skeleton with the secondary solver and no image runtime', async () => {
   const path = process.env.AIRI_QA_MMD_MODEL
   if (!path)
     throw new Error('AIRI_QA_MMD_MODEL is required')

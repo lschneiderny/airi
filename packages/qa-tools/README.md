@@ -272,8 +272,8 @@ Every root `qa:*` script runs its entry directly with `node --import tsx`, from 
 | `pnpm qa:doctor [--json] [--warm]` | Check Node, pinned pnpm, temporary directory and compile cache space (`temp-space`), installation, built packages, Cubism Core, Chromium, the Live2D rig directory (`AIRI_QA_RIG_FORBOOTH`) and MMD model file (`AIRI_QA_MMD_MODEL`), the [QA store](#qa-store) link (`qa-store`), and conflicting Electron processes. `--warm` runs the stage-ui browser warm-up. |
 | `pnpm qa:live2d-rig [--emotion angry] [--band strong] [--seed 1] [--out <trace.json>]` | Run one 10 s emotion trial through the Natural driver on the headless ForBOOTH rig and Cubism Core, and print the samples, moving channels, trace hash, and speed. Set `AIRI_QA_RIG_FORBOOTH`; set `AIRI_QA_CUBISM_CORE` when the core is not at the checkout's default path. See [T2 status](#t2-status). |
 | `pnpm qa:live2d-rig --idle <seconds> [--rig <folder>] [--pep 0] [--hz 60] [--seed 1] [--out <trace.json>]` | Run Natural's idle on a headless Live2D rig with mesh deformation and print how the picture moved, in % of model height. `--rig` measures a rig folder other than ForBOOTH. See [Live2D idle on screen](#live2d-idle-on-screen). |
-| `pnpm qa:motion3d clearance (--models <dir> \| --list <file>) --out <new dir> [--scenarios idle-drive,speak,walk] [--seconds 40] [--seed 1] [--parallel 1-3] [--compare <clearance.json>] [--fail-above <share>] [--solver bullet\|secondary]` | Measure how often the arms pass through her body and clothing on every model of a folder or list, and compare two sweeps rig by rig. See [Arm clearance](#arm-clearance). |
-| `pnpm qa:motion3d secondary --list <file> --out <new dir> [--solver bullet\|secondary] [--backend <label>] [--parallel 1-2] [--compare <secondary.json>]` | Run the secondary solver's gate runs on every model of a list on either backend and write their measures, cost and performer digests; with `--compare`, judge them against a Bullet sweep. See [Gate sweep and the Bullet baseline](#gate-sweep-and-the-bullet-baseline). |
+| `pnpm qa:motion3d clearance (--models <dir> \| --list <file>) --out <new dir> [--scenarios idle-drive,speak,walk] [--seconds 40] [--seed 1] [--parallel 1-3] [--compare <clearance.json>] [--fail-above <share>]` | Measure how often the arms pass through her body and clothing on every model of a folder or list, and compare two sweeps rig by rig. See [Arm clearance](#arm-clearance). |
+| `pnpm qa:motion3d secondary --list <file> --out <new dir> [--backend <label>] [--parallel 1-2] [--compare <secondary.json>]` | Run the secondary solver's gate runs on every model of a list and write their measures, cost and performer digests; with `--compare`, judge them against a Bullet sweep or the baseline file. See [Gate sweep and the Bullet baseline](#gate-sweep-and-the-bullet-baseline). |
 | `pnpm qa:motion3d secondary-gate --solver <secondary.json> --bullet <secondary.json> [--clearance <clearance.json> --bullet-clearance <clearance.json>]` | Judge a solver sweep against a Bullet sweep per rig, run and measure. See [The cutover gate](#the-cutover-gate). |
 | `pnpm qa:host smoke [--xwayland] [--expect-idle verified\|unverified] [--expect-backend <backend>] [--expect-verified <proofs>]` | Launch a temporary Electron profile and compare host signals with the runner's capabilities, then observe idle delivery every 5 seconds for 180 seconds. On Linux, also check the desktop backend and the signals it verifies. |
 | `pnpm qa:smoke [--model <path>] [--stage-host window\|desktop] [--expect-host window\|desktop] [--xwayland] [--electron-arg=<switch>...] [--settle <seconds>] [--allow <json>] [--out <dir>]` | Start the app from a fresh profile and fail on any renderer exception, `console.error`, browser error, or main-process error in any window. See [Clean-start smoke](#clean-start-smoke). |
@@ -851,7 +851,7 @@ On 2026-11-09 a stdio client on Linux started a session outside a QA display wit
 | Level | What it proves | What it cannot prove |
 | --- | --- | --- |
 | T0 | Unit tests cover local contracts and deterministic behavior. | Integration with a rig or a rendered application. |
-| T2 | The real model runs headlessly at a fixed timestep: MMD through `qa:motion3d` (production pipeline, IK, and Ammo physics), Live2D through `qa:live2d-rig` (the ForBOOTH rig, Cubism Core, physics, and pose). | Renderer pixels, complete application behavior, or naturalness. |
+| T2 | The real model runs headlessly at a fixed timestep: MMD through `qa:motion3d` (production pipeline, IK, and the secondary solver), Live2D through `qa:live2d-rig` (the ForBOOTH rig, Cubism Core, physics, and pose). | Renderer pixels, complete application behavior, or naturalness. |
 | T3 | The Electron app runs from a fresh profile: `qa:smoke`, `qa:app`, the `airi-qa` MCP server, `qa:host smoke`, `qa:bench`, and `qa:stage`. | Statistical confidence from a single rendered run, or visual naturalness. |
 | T4 | A person reviews rendered images and clips for appearance and naturalness, later, in [motion review](../../docs/ai/context/testing.md#motion-review); it never gates landing. | An automated, reproducible naturalness score. |
 
@@ -975,7 +975,7 @@ pnpm qa:motion3d run --model "/path/to/model.pmx" --scenario idle --seed 1 --sec
 pnpm qa:motion3d run --model "/path/to/model.pmx" --scenario walk --seed 1 --seconds 30 --warmup 10 --out .temp/qa/walk-1 --verify-determinism
 ```
 
-The Node runner loads an external PMX, initializes the shipped Ammo backend,
+The Node runner loads an external PMX, installs the app's secondary solver,
 and composes the production Natural adapter, stance director, body stages,
 IK, grants, physics and shared motion-trace sampler. Its stages come from
 `composeMMDStages`, the same composition the scene registers; the stages this
@@ -1095,7 +1095,7 @@ revision and dirty state on the same host/runtime, `trace.json` is byte-identica
 It contains no measured wall-clock values. `--verify-determinism` builds and
 steps a second fresh runtime, compares the rotation/root/channel block hashes,
 and fails with exit 1 on a mismatch. This does not claim determinism across
-CPUs, Node versions or Ammo builds.
+CPUs or Node versions.
 
 The image boundary returns inert textures and omits image callbacks, toon
 rotation and alpha inspection. This level also omits Classic gaze/face,
@@ -1244,9 +1244,7 @@ labelled by file stem; `--list <file>` takes one model path per line,
 optionally followed by a tab and a label, with relative paths resolved against
 the list and `#` lines skipped. A label names the run's folder, so it may not
 contain a path separator. A repeated stem gets the first of `-2`, `-3` and so
-on that no model has. `--solver secondary` runs every model on the secondary
-solver instead of Bullet; the results file does not record the backend, so
-name the `--out` directory after it. Each
+on that no model has. Each
 run's directory goes to `<out>/runs/<label>--<scenario>` and its output to
 `<out>/logs`. `<out>/clearance.json` (`motion3d-clearance` v1) holds the
 commit, seed, length and scenarios, and one row per model and scenario with
@@ -1342,13 +1340,11 @@ simulated bone rotations, warm-up included, in both runs, fails on a
 mismatch, and writes the digest as `secondary.rotationSha256`. The trace holds
 none of those bones, so its own hash cannot catch a difference there.
 
-`--solver secondary` runs hair and cloth on the secondary solver instead of
-Bullet (`--solver bullet`, the default and what the app runs). The pose stages
-are the same, so the pose recording's rotation, translation and morph tracks
-match a Bullet run of the same recipe; only its after-physics tracks may
-differ. The model copies that `--clearance` and `--secondary` read before the
-run get the same physics service. The run adds a `solver` block to
-`summary.json`: the rig reader's
+Every run moves hair and cloth on the secondary solver, as the app does; the
+Bullet backend left with the cutover of
+[issue 216](https://github.com/lschneiderny/airi/issues/216). The model copies
+that `--clearance` and `--secondary` read before the run get the same physics
+service. The run adds a `solver` block to `summary.json`: the rig reader's
 `report` (simulated bones, ignored joints by kind, dropped bodies, bones held
 at their drawn rotation) and the service's own `updates` and `substeps`,
 warm-up included. With `--verify-determinism` the replay compares the
@@ -1357,14 +1353,14 @@ it as `solver.rotationSha256`. With `--secondary` it also adds
 `secondary.boneStretch`, the
 largest share by which a bone's particle distance differs from its rest length
 inside the solver after any scored frame. The trace's `detail` and the
-summary's `provenance` hold `solver: "secondary"`; a Bullet run names no
-solver, as before. `timing.stages["physics.update"]` times the skeleton read, the
+summary's `provenance` hold `solver: "secondary"`; a Bullet run from before
+the cutover names no solver. `timing.stages["physics.update"]` times the skeleton read, the
 solve and the writeback.
 
 #### Gate sweep and the Bullet baseline
 
 ```bash
-pnpm qa:motion3d secondary --list rigs.tsv --out .temp/qa/secondary-bullet
+pnpm qa:motion3d secondary --list rigs.tsv --out .temp/qa/secondary-solver --compare packages/qa-tools/src/t2-3d/secondary/baseline.json
 ```
 
 `qa:motion3d secondary` runs the gate runs of the secondary solver on every
@@ -1373,10 +1369,9 @@ model of a list (the `--list` format of [Arm clearance](#arm-clearance)):
 a 10 s warm-up and `--secondary`, each in its own process, at most two at a
 time (`--parallel`, default 2). After those it runs `walk` three more times
 without the measures, one at a time, for the cost. Every run simulates on the
-backend that `--solver` names (default `bullet`). `<out>/secondary.json`
-(`motion3d-secondary-sweep` v2) holds the commit, the solver, the backend that
-`--backend` names (default: the `--solver` value; the flag only labels the
-file), the system load before and after the cost runs, and per rig:
+secondary solver. `<out>/secondary.json` (`motion3d-secondary-sweep` v2) holds
+the commit, the solver, the backend that `--backend` names (default
+`secondary`; the flag only labels the file), the system load before and after the cost runs, and per rig:
 
 - per gate run: the exit code, the model's hash, the `secondary` block, and
   `performerSha256`, the digest of the pose recording's tracks that are read
@@ -1405,9 +1400,11 @@ prop files), and `upstreamSpringBone` the same sweep on upstream's spring bone
 backend, for information only. The spring bone sweep is the v1 sweep of its
 own, older commit, from before the performer moved; it was not rerun.
 `src/t2-3d/secondary/baseline-clearance.json`
-is the `qa:motion3d clearance` sweep of the same rigs on Bullet, for the
-gate's `--compare`. Both name the commit they were measured on. To reproduce
-them, with a list of the gate rigs labelled `vivian`, `chisa`, `ellen`,
+is the `qa:motion3d clearance` sweep of the same rigs on Bullet, kept as a
+record. Both name the commit they were measured on. Bullet left
+the repository with the cutover, so reproduce them in a worktree at `b7c8be394`,
+a commit on `main` that still runs Bullet (`pnpm wt new <name> --base
+b7c8be394`), with a list of the gate rigs labelled `vivian`, `chisa`, `ellen`,
 `aemeath`, `carlotta`, `elysia` and `aha`:
 
 ```bash
@@ -1415,12 +1412,11 @@ pnpm qa:motion3d clearance --list rigs.tsv --out .temp/qa/clearance-bullet --par
 pnpm qa:motion3d secondary --list rigs.tsv --out .temp/qa/secondary-bullet
 ```
 
-The spring bone sweep runs in a worktree (`pnpm wt new <name>`) where the
-pnpm catalog moves `@moeru/three-mmd` and `@moeru/three-mmd-physics-ammo` to
-0.2.0-beta.4, qa-tools depends on `@moeru/three-mmd-physics-springbone`
-0.2.0-beta.4, and `src/t2-3d/runner/loader.ts` calls
-`mmd.setPhysics(MMDSpringBonePhysics)` in place of `initAmmo()` and
-`MMDAmmoPhysics`. That change is never committed. There:
+The spring bone sweep runs in a worktree at the commit its `gitSha` names,
+where the pnpm catalog moves `@moeru/three-mmd` to 0.2.0-beta.4, qa-tools depends on
+`@moeru/three-mmd-physics-springbone` 0.2.0-beta.4, and
+`src/t2-3d/runner/loader.ts` calls `mmd.setPhysics(MMDSpringBonePhysics)` in
+place of `initAmmo()` and `MMDAmmoPhysics`. That change is never committed. There:
 
 ```bash
 pnpm qa:motion3d secondary --list rigs.tsv --out .temp/qa/secondary-springbone --backend springbone
@@ -1442,17 +1438,23 @@ compares those.
 
 #### The cutover gate
 
+With `BULLET` set to a worktree at `b7c8be394` that ran the two Bullet sweeps
+above:
+
 ```bash
-pnpm qa:motion3d secondary --list rigs.tsv --out .temp/qa/secondary-bullet
-pnpm qa:motion3d secondary --list rigs.tsv --out .temp/qa/secondary-solver --solver secondary --compare .temp/qa/secondary-bullet/secondary.json
-pnpm qa:motion3d clearance --list rigs.tsv --out .temp/qa/clearance-bullet --parallel 2
-pnpm qa:motion3d clearance --list rigs.tsv --out .temp/qa/clearance-solver --parallel 2 --solver secondary --compare .temp/qa/clearance-bullet/clearance.json
-pnpm qa:motion3d secondary-gate --solver .temp/qa/secondary-solver/secondary.json --bullet .temp/qa/secondary-bullet/secondary.json \
-  --clearance .temp/qa/clearance-solver/clearance.json --bullet-clearance .temp/qa/clearance-bullet/clearance.json
+pnpm qa:motion3d secondary --list rigs.tsv --out .temp/qa/secondary-solver --compare "$BULLET/.temp/qa/secondary-bullet/secondary.json"
+pnpm qa:motion3d clearance --list rigs.tsv --out .temp/qa/clearance-solver --parallel 2 --compare "$BULLET/.temp/qa/clearance-bullet/clearance.json"
+pnpm qa:motion3d secondary-gate --solver .temp/qa/secondary-solver/secondary.json --bullet "$BULLET/.temp/qa/secondary-bullet/secondary.json" \
+  --clearance .temp/qa/clearance-solver/clearance.json --bullet-clearance "$BULLET/.temp/qa/clearance-bullet/clearance.json"
 ```
 
 The cutover gate of the secondary solver spec compares a solver sweep with a
-Bullet sweep. `--compare` on `qa:motion3d secondary` judges a sweep as soon
+Bullet sweep. It decided the cutover. Since then Bullet runs only in a
+worktree at `b7c8be394`, another commit, so the commit line fails and the
+other lines read as a comparison with the last Bullet. Use fresh sweeps from
+that worktree, not the committed baseline files: they predate the median turn
+past the author's limit, so every line of that measure fails against them.
+`--compare` on `qa:motion3d secondary` judges a sweep as soon
 as it ends; `qa:motion3d secondary-gate` judges two finished sweeps, and with
 the two `qa:motion3d clearance` sweeps adds the arm clearance line. A Bullet
 file may be a sweep or the baseline file, whose `bullet` sweep it reads.
@@ -1482,7 +1484,7 @@ cost runs are both below Bullet's. Per rig and clearance scenario, the pierced
 share rises by at most 0.01. A run or measure missing on either side fails
 its line. `clearance.json` names the solver it ran on, and the arm clearance
 line needs a secondary sweep against a Bullet one.
-`qa:motion3d clearance --solver secondary --compare` applies the
+`qa:motion3d clearance --compare` against a Bullet sweep applies the
 same 0.01 line and exits 1 when it fails. The exit code is 0 when every line passes, 1 when one fails, and 2
 on invalid arguments or a file that is not a sweep.
 

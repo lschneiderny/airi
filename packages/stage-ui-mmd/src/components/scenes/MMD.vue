@@ -1359,7 +1359,7 @@ async function loadModel(src: string) {
           walkBaseline,
         }
       },
-      // Per-frame root motion: no physics reset on this path, so Ammo feels the travel.
+      // Per-frame root motion: no physics reset on this path, so hair and cloth feel the travel.
       root: { setPose: (x, yaw) => {
         if (!modelGroup)
           return

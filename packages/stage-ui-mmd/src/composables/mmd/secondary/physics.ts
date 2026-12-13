@@ -24,16 +24,18 @@ export interface MMDSecondaryPhysics extends PhysicsService {
   readonly report: MMDSecondaryRigReport
   /** Puts every simulated bone at its drawn rotation on the current skeleton, and the solver at rest. */
   reset: () => void
+  /** World gravity, model units per second squared. Hair and cloth hang less under less, and hold their drawn shape at zero. */
+  setGravity: (gravity: Vector3) => void
   stats: () => MMDSecondaryPhysicsStats
 }
 
 /**
- * The secondary solver as a physics service of `@moeru/three-mmd`, in the slot Ammo fills. It reads the author's physics
+ * The secondary solver as a physics service of `@moeru/three-mmd`, in its physics slot. It reads the author's physics
  * rig once, then each update fills the solver's frame inputs from the skeleton, steps, and writes the simulated bones'
  * rotations back, parents first: each bone's rest rotation, carried by the bone its chain hangs from and turned by its
  * segment's swing. It writes rotations only.
  *
- * It simulates in the world's orientation and the model's own units, as the Ammo adapter does, so gravity is the
+ * It simulates in the world's orientation and the model's own units, as Bullet's adapter did, so gravity is the
  * world's and a scaled model keeps its rig's sizes.
  */
 export function createMMDSecondaryPhysics(mmd: MMD, options: MMDSecondaryPhysicsOptions = {}): MMDSecondaryPhysics {
@@ -89,7 +91,7 @@ class SecondaryPhysicsService implements MMDSecondaryPhysics {
 
     const modelOf = (bone: number) => bone < 0 ? new Matrix4() : new Matrix4().copy(mesh.bindMatrix).invert().multiply(new Matrix4().copy(boneInverses[bone]).invert())
     const restRotation = (bone: number) => new Quaternion().setFromRotationMatrix(modelOf(bone))
-    // Bone space of a model-space point: the inverse of the bone's rest transform, as the Ammo adapter computes it.
+    // Bone space of a model-space point: the inverse of the bone's rest transform, as Bullet's adapter computed it.
     const inBone = (bone: number) => bone < 0 ? new Matrix4() : new Matrix4().copy(boneInverses[bone]).multiply(mesh.bindMatrix)
 
     const segmentAnchor = Array.from(tables.segmentBone, (_bone, segment) => tables.particleAnchor[rig.segments.from[segment]])

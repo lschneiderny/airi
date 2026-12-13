@@ -29,7 +29,7 @@ function modelOf(...garments: Pick<BodyGarment, 'bones' | 'pinched'>[]): BodyMod
   }
 }
 
-/** The pairs Ammo collides: each body's mask holds the other's group. */
+/** The pairs physics collides: each body's mask holds the other's group. */
 function pairs(bodies: readonly MMDCollisionBody[]): Set<string> {
   const out = new Set<string>()
   for (let a = 0; a < bodies.length; a++) {

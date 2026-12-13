@@ -6,11 +6,11 @@ import type { LayerFade } from './layer-fade'
 
 import { AnimationMixer, LoopOnce, LoopRepeat, Vector3 } from 'three'
 
-import { ensureAmmo } from '../../utils/ammo'
 import { prepareMMDSecondaryMotion } from './body/secondary-motion'
 import { MMDFramePipeline } from './frame-pipeline'
 import { LAYER_FADE_SECONDS, stepLayerFade } from './layer-fade'
 import { partitionClipByBones, splitClipByLayer, trackBoneName } from './rig/clip-split'
+import { createMMDSecondaryPhysics } from './secondary'
 
 const DEFAULT_CROSSFADE = 0.4
 /** Cross-fade, in seconds, between looping base clips when the stance changes. */
@@ -18,8 +18,8 @@ export const BASE_CROSSFADE = 0.6
 
 export interface MMDAnimationManagerOptions {
   /**
-   * Initial physics enablement. Ammo is still installed so physics can be
-   * enabled later without rebuilding the model runtime.
+   * Initial physics enablement. The secondary solver is still installed so
+   * physics can be enabled later without rebuilding the model runtime.
    *
    * @default true
    */
@@ -112,7 +112,7 @@ export interface PlayActionOptions {
 
 /**
  * Owns a model's animation mixer, imported VMD catalog, solver feature gates,
- * and lazily installed Ammo runtime.
+ * and the secondary solver that moves hair and cloth.
  *
  * `update(delta)` runs the pipeline's registered pose and surface stages.
  * Disposal stops actions before ending
@@ -167,8 +167,8 @@ export function createMMDAnimationManager(mmd: MMD, options: MMDAnimationManager
   }
 
   /**
-   * Installs the lazy Ammo backend and optionally starts an initial idle clip.
-   * Concurrent calls share one initialization; disposal while Ammo loads
+   * Installs the secondary solver and optionally starts an initial idle clip.
+   * Concurrent calls share one initialization; disposal before it completes
    * prevents the completed promise from reviving the manager.
    */
   async function init(idle?: AnimationClip): Promise<void> {
@@ -178,13 +178,12 @@ export function createMMDAnimationManager(mmd: MMD, options: MMDAnimationManager
       return initialization
 
     initialization = (async () => {
-      const createPhysics = await ensureAmmo()
       if (disposed)
         return
 
-      // The garments must yield to the arms before Ammo builds the bodies from the PMX collision groups.
+      // The garments must yield to the arms before the solver reads the author's physics rig and its collision groups.
       prepareMMDSecondaryMotion(mmd)
-      mmd.setPhysics(createPhysics)
+      mmd.setPhysics(model => createMMDSecondaryPhysics(model))
       if (gravity !== undefined)
         mmd.physics?.setGravity?.(new Vector3(0, -gravity, 0))
 
@@ -673,8 +672,13 @@ export function createMMDAnimationManager(mmd: MMD, options: MMDAnimationManager
     return () => layerListeners.delete(listener)
   }
 
+  /** Off shows hair and cloth in their drawn pose; on asks for a physics reset, so they start from rest. */
   function setPhysicsEnabled(enabled: boolean): void {
+    if (pipeline.options.physics === enabled)
+      return
     pipeline.options.physics = enabled
+    if (enabled)
+      pipeline.requestPhysicsReset()
   }
 
   /** Sets physics gravity to `(0, -magnitude, 0)`, including during init. */

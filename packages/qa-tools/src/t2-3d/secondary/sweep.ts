@@ -1,6 +1,5 @@
 import type { MMDSecondaryRigReport } from '@proj-airi/stage-ui-mmd/composables/mmd/secondary'
 
-import type { HeadlessMMDSolver } from '../runner/loader'
 import type { Motion3dPiercingClass, Motion3dSecondary } from './measure'
 
 import * as v from 'valibot'
@@ -49,10 +48,10 @@ export interface SecondaryRigRow {
 export interface SecondarySweep {
   readonly kind: 'motion3d-secondary-sweep'
   readonly version: 2
-  /** Which backend simulated hair and cloth, as `--backend` named it; `--solver` names it by default. */
+  /** Which backend simulated hair and cloth, as `--backend` named it; `secondary` by default. */
   readonly backend: string
-  /** The solver every run simulated on, as `--solver` picked it. */
-  readonly solver: HeadlessMMDSolver
+  /** The solver every run simulated on. Sweeps from before the cutover, such as the baseline file, name `bullet`. */
+  readonly solver: 'bullet' | 'secondary'
   readonly gitSha: string | null
   readonly dirty: boolean
   readonly seed: number

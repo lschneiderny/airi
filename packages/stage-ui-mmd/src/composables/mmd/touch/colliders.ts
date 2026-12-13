@@ -5,7 +5,7 @@ import type { MMDRigProfile } from '../rig'
 
 import { Box3, Euler, Matrix4, Quaternion, Ray, Sphere, Vector3 } from 'three'
 
-/** The PMX fields touch reads. `mmd.pmx` satisfies it directly; values are post-parse, as Ammo reads them. */
+/** The PMX fields touch reads. `mmd.pmx` satisfies it directly; values are post-parse, as the secondary solver reads them. */
 export interface MMDTouchSource {
   bones: readonly Pick<PmxObject.Bone, 'name' | 'parentBoneIndex'>[]
   rigidBodies: readonly Pick<PmxObject.RigidBody, 'name' | 'boneIndex' | 'shapeType' | 'shapeSize' | 'shapePosition' | 'shapeRotation'>[]
@@ -66,7 +66,7 @@ export function mmdTouchRegionOf(boneIndex: number, bones: MMDTouchSource['bones
 }
 
 /**
- * Builds touch colliders from the model's rigid bodies, mirroring how the Ammo physics
+ * Builds touch colliders from the model's rigid bodies, mirroring how Bullet's physics
  * helper places them: the shape transform composes `shapePosition` with a YXZ Euler of
  * `shapeRotation`, and the bone offset is `boneInverse * bindMatrix * shape`. Bodies on
  * no bone, or outside the head and body subtrees, are not touch targets.
@@ -214,7 +214,7 @@ function intersectLocal(ray: Ray, collider: MMDTouchCollider, target: Vector3): 
       // PMX box sizes are half-extents; the physics helper draws them at twice the size.
       return ray.intersectBox(box.set(segmentStart.set(-x, -y, -z), segmentEnd.set(x, y, z)), target)
     case 'capsule': {
-      // Ammo's btCapsuleShape(radius, height): a cylinder of `height` along Y with hemispherical caps.
+      // Bullet's btCapsuleShape(radius, height): a cylinder of `height` along Y with hemispherical caps.
       const t = mmdCapsuleRayDistance(ray, x, y / 2)
       return t === null ? null : ray.at(t, target)
     }

@@ -46,4 +46,22 @@ describe('createMMDSecondaryPhysics', () => {
     expect(hair.quaternion.angleTo(new Quaternion())).toBeLessThan(1e-9)
     expect(hairDirection().angleTo(drawn)).toBeLessThan(1e-6)
   })
+
+  it('holds the drawn shape at zero gravity, and hangs further under more', () => {
+    const turnAfterTilt = (gravity: number) => {
+      const { physics, head, hairDirection } = hairFixture()
+      physics.setGravity(new Vector3(0, -gravity, 0))
+      physics.update(1 / 60)
+      head.quaternion.setFromAxisAngle(new Vector3(0, 0, 1), Math.PI / 3)
+      const drawn = hairDirection()
+      for (let frame = 0; frame < 180; frame++)
+        physics.update(1 / 60)
+      return hairDirection().angleTo(drawn) * 180 / Math.PI
+    }
+
+    // The tilt is one jump of the head, so the hair still swings a little after three seconds.
+    expect(turnAfterTilt(0)).toBeLessThan(0.5)
+    expect(turnAfterTilt(98)).toBeGreaterThan(3)
+    expect(turnAfterTilt(98 * 2)).toBeGreaterThan(turnAfterTilt(98))
+  })
 })

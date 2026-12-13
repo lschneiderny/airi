@@ -2,7 +2,6 @@ import type { MMD } from '@moeru/three-mmd'
 import type { HumanoidBoneName, HumanoidFingerBoneName } from '@proj-airi/motion-driver-humanoid/types'
 import type { Bone, Object3D, SkinnedMesh } from 'three'
 
-import type { HeadlessMMDSolver } from '../runner/loader'
 import type { ClearanceAnalysis, ClearanceArm, ClearanceMeshSource, Side } from './analysis'
 import type { ClearancePose, Motion3dClearance } from './measure'
 
@@ -167,8 +166,8 @@ export class MMDClearanceRecorder {
  * physics, and drops the triangles the arm's centreline still crosses there (`withoutStructural`). The copy settles
  * under the run's physics service.
  */
-export async function analyseClearanceModel(model: string, solver: HeadlessMMDSolver = 'bullet'): Promise<ClearanceAnalysis> {
-  const loaded = await loadHeadlessMMD(model, solver)
+export async function analyseClearanceModel(model: string): Promise<ClearanceAnalysis> {
+  const loaded = await loadHeadlessMMD(model)
   const { mmd } = loaded
   const mixer = new AnimationMixer(mmd.mesh)
   const pipeline = new MMDFramePipeline({ mmd, mixer })
