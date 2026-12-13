@@ -12,10 +12,10 @@ import { errorMessageFrom } from '@moeru/std'
 import * as v from 'valibot'
 
 import { clearanceResultsSchema } from '../clearance/results'
-import { clearanceGate, formatGate, formatReports, secondaryGate, sweepFileSchema } from '../secondary/gate'
+import { CLEARANCE_SEEDS, clearanceGate, formatGate, formatReports, secondaryGate, sweepFileSchema } from '../secondary/gate'
 import { Refusal } from './clearance'
 
-const usage = 'Usage: qa:motion3d secondary-gate --solver <secondary.json> --bullet <secondary.json or baseline.json> [--clearance <clearance.json> --bullet-clearance <clearance.json>, once per seed]'
+const usage = 'Usage: qa:motion3d secondary-gate --solver <secondary.json> --bullet <secondary.json or baseline.json> [--clearance <clearance.json> --bullet-clearance <clearance.json>, once each for seeds 1, 2 and 3]'
 
 async function readParsed<T extends v.GenericSchema>(schema: T, path: string, flag: string): Promise<v.InferOutput<T>> {
   try {
@@ -61,7 +61,7 @@ export async function secondaryGateMotion3d(args: readonly string[], context: Mo
     let clearance: GateLine[] = []
     if (values.clearance.length > 0) {
       const read = (paths: readonly string[], flag: string) => Promise.all(paths.map((path): Promise<ComparedResults> => readParsed(clearanceResultsSchema, resolve(context.cwd, path), flag)))
-      clearance = clearanceGate(await read(values.clearance, '--clearance'), await read(values['bullet-clearance'], '--bullet-clearance'))
+      clearance = clearanceGate(await read(values.clearance, '--clearance'), await read(values['bullet-clearance'], '--bullet-clearance'), CLEARANCE_SEEDS)
     }
     return printGate(solver, bullet, clearance) ? 0 : 1
   }
