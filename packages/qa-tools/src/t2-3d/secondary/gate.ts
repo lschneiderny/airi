@@ -1,9 +1,10 @@
 import type { ComparedResults } from '../clearance/results'
-import type { Motion3dPiercingClass, Motion3dSecondary } from './measure'
+import type { Motion3dJump, Motion3dPiercingClass, Motion3dSecondary } from './measure'
 import type { SecondaryRigRow, SecondaryRunRow, SecondarySweep } from './sweep'
 
 import * as v from 'valibot'
 
+import { JUMP_TURNS_DEG } from '../scenarios'
 import { COST_SCENARIO, GATE_SCENARIOS } from './sweep'
 
 /** Piercing, layer crossing and fast swings may add this share of a run's frames to Bullet's. */
@@ -12,6 +13,12 @@ export const FRAME_SHARE = 0.01
 export const DEPTH_ALLOWANCE = 0.05
 /** Rest jitter in `settle` stays under this, and not above Bullet's. */
 export const JITTER_LIMIT_DEG = 0.1
+/**
+ * After each one-frame jump of the `jump` run, the largest turn per frame over the last two seconds of the hold stays
+ * under this, and not above Bullet's. The limit alone says the bones settled; Bullet's value only keeps the solver from
+ * settling worse than Bullet where Bullet settles further.
+ */
+export const JUMP_SETTLED_LIMIT_DEG = 1
 /** Bone stretch inside the solver stays under this share of the rest length. */
 export const STRETCH_LIMIT = 0.05
 /** The median turn past the author's limit may exceed Bullet's by this much, in degrees. */
@@ -54,14 +61,48 @@ function piercingLines(rig: string, run: string, name: string, solver: Motion3dP
   ]
 }
 
+/** The lines every measured gate run gets first: the same model and the same performer on both backends. */
+function sameRunLines(rig: string, scenario: string, solver: SecondaryRunRow, bullet: SecondaryRunRow): GateLine[] {
+  return [
+    { rig, run: scenario, measure: 'model', solver: solver.assetSha256?.slice(0, 12) ?? '-', bullet: bullet.assetSha256?.slice(0, 12) ?? '-', limit: 'equal', pass: solver.assetSha256 !== null && solver.assetSha256 === bullet.assetSha256 },
+    { rig, run: scenario, measure: 'performer digest', solver: solver.performerSha256?.slice(0, 12) ?? '-', bullet: bullet.performerSha256?.slice(0, 12) ?? '-', limit: 'equal', pass: solver.performerSha256 !== null && solver.performerSha256 === bullet.performerSha256 },
+  ]
+}
+
+const turnSchema = v.object({ degPerFrame: v.pipe(v.number(), v.finite(), v.minValue(0)), bone: v.nullable(v.string()) })
+const jumpsSchema = v.array(v.object({ degrees: v.number(), frame: v.pipe(v.number(), v.integer(), v.minValue(1)), spike: turnSchema, settled: turnSchema }))
+
+/**
+ * The `jump` run's lines: per jump, the largest turn per frame over the last two seconds of the hold after it. The spike
+ * right after a jump is a reading only.
+ */
+function jumpLines(rig: string, scenario: string, solver: SecondaryRunRow, bullet: SecondaryRunRow): GateLine[] {
+  const lines = sameRunLines(rig, scenario, solver, bullet)
+  // The sweep file is read unchecked; a jump list the measure could not have written is not judged.
+  const sp = v.safeParse(jumpsSchema, solver.secondary?.jumps)
+  const bp = v.safeParse(jumpsSchema, bullet.secondary?.jumps)
+  const sj = sp.success ? sp.output : []
+  const bj = bp.success ? bp.output : []
+  // Both sweeps must hold every turn of the scenario at the same frames, so no turn goes unjudged.
+  const allTurns = (jumps: readonly Motion3dJump[]) => jumps.length === JUMP_TURNS_DEG.length && jumps.every((jump, i) => jump.degrees === JUMP_TURNS_DEG[i])
+  if (!allTurns(sj) || !allTurns(bj) || sj.some((jump, i) => jump.frame !== bj[i].frame))
+    return [...lines, missing(rig, scenario, 'jumps', sj.map(jump => `${jump.degrees}`).join(',') || 'none', bj.map(jump => `${jump.degrees}`).join(',') || 'none')]
+  return [...lines, ...sj.map((jump, i) => {
+    const s = jump.settled.degPerFrame
+    const b = bj[i].settled.degPerFrame
+    return { rig, run: scenario, measure: `jump ${jump.degrees} deg settled deg/frame`, solver: fixed(s), bullet: fixed(b), limit: `< ${JUMP_SETTLED_LIMIT_DEG}, <= ${fixed(b)}`, pass: s < JUMP_SETTLED_LIMIT_DEG && s <= b }
+  })]
+}
+
 function runLines(rig: string, scenario: string, solver: SecondaryRunRow | undefined, bullet: SecondaryRunRow | undefined): GateLine[] {
   const s = solver?.secondary
   const b = bullet?.secondary
   if (!s || !b)
     return [missing(rig, scenario, 'measures', s ? 'measured' : solver?.error ?? 'no run', b ? 'measured' : bullet?.error ?? 'no run')]
+  if (scenario === 'jump')
+    return jumpLines(rig, scenario, solver, bullet)
   const lines: GateLine[] = [
-    { rig, run: scenario, measure: 'model', solver: solver.assetSha256?.slice(0, 12) ?? '-', bullet: bullet.assetSha256?.slice(0, 12) ?? '-', limit: 'equal', pass: solver.assetSha256 !== null && solver.assetSha256 === bullet.assetSha256 },
-    { rig, run: scenario, measure: 'performer digest', solver: solver.performerSha256?.slice(0, 12) ?? '-', bullet: bullet.performerSha256?.slice(0, 12) ?? '-', limit: 'equal', pass: solver.performerSha256 !== null && solver.performerSha256 === bullet.performerSha256 },
+    ...sameRunLines(rig, scenario, solver, bullet),
     ...piercingLines(rig, scenario, 'head-hung', s.piercing.headHung, b.piercing.headHung, s.frames),
     ...piercingLines(rig, scenario, 'body-hung', s.piercing.bodyHung, b.piercing.bodyHung, s.frames),
   ]

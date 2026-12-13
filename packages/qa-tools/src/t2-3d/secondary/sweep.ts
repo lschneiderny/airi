@@ -6,7 +6,7 @@ import type { Motion3dPiercingClass, Motion3dSecondary } from './measure'
 import * as v from 'valibot'
 
 /** The gate runs of the secondary solver: seed 1, 30 s scored after a 10 s warm-up, and `walk` again for the cost. */
-export const GATE_SCENARIOS = ['walk', 'idle-drive', 'speak', 'settle'] as const
+export const GATE_SCENARIOS = ['walk', 'idle-drive', 'speak', 'settle', 'jump'] as const
 export const GATE_RUN = { seed: 1, seconds: 30, warmup: 10 } as const
 export const COST_SCENARIO = 'walk'
 export const COST_RUNS = 3
@@ -84,7 +84,7 @@ export interface FinishedRun {
 
 /**
  * The row of one measured run. A run with performer ticks without a clear arm pose exits 1 but still writes its
- * summary, so its row is measured; a `settle` run also needs its rest jitter.
+ * summary, so its row is measured; a `settle` run also needs its rest jitter, and a `jump` run its jumps.
  */
 export function secondaryRunRow(finished: FinishedRun): SecondaryRunRow {
   const { scenario, run, exitCode, performerSha256 } = finished
@@ -99,7 +99,9 @@ export function secondaryRunRow(finished: FinishedRun): SecondaryRunRow {
     ? 'the summary has no secondary block'
     : scenario === 'settle' && !secondary.restJitter
       ? 'the settle run has no rest jitter'
-      : performerSha256 === null ? 'the run has no pose recording' : null
+      : scenario === 'jump' && !secondary.jumps?.length
+        ? 'the jump run has no jumps'
+        : performerSha256 === null ? 'the run has no pose recording' : null
   return { scenario, run, exitCode, error: missing, assetSha256: provenance.assetSha256 ?? null, performerSha256, secondary: missing ? null : secondary ?? null, report: solver?.report ?? null }
 }
 

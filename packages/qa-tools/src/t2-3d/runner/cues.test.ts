@@ -6,7 +6,7 @@ import { STROLL_URGENCY, WALK_URGENCY } from '@proj-airi/motion-driver-humanoid/
 import { moveStep, restHold } from '@proj-airi/motion-driver-natural/cursor-attention'
 import { expect, it, vi } from 'vitest'
 
-import { Motion3dCueDriver } from './cues'
+import { cueDue, cueFrame, Motion3dCueDriver } from './cues'
 
 function fakeStage() {
   const conductor = { emotion: vi.fn(), gesture: vi.fn(), touch: vi.fn(), chat: vi.fn(), idlePlay: vi.fn() }
@@ -178,4 +178,16 @@ it('holds the skeleton from a hold cue on and marks it', () => {
   driver.apply({ at: 26, kind: 'hold' }, 36)
   expect(driver.holding).toBe(true)
   expect(events).toEqual([{ t: 36, kind: 'marker', label: 'hold' }])
+})
+
+it('finds the run frame on which the runner applies a cue, warm-up included', () => {
+  expect(cueFrame(20, 10)).toBe(1800)
+  // A cue between frames applies on the next one.
+  expect(cueFrame(20.004, 10)).toBe(1801)
+  // A cue before the run applies on its first frame.
+  expect(cueFrame(-12, 10)).toBe(0)
+  for (const at of [0, 0.1, 20.004, 7 / 3]) {
+    const frame = cueFrame(at, 10.004)
+    expect([cueDue(at, frame - 1, 10.004), cueDue(at, frame, 10.004)]).toEqual([false, true])
+  }
 })

@@ -10,6 +10,8 @@ import { GATE_SCENARIOS } from './sweep'
 
 const pierced = (piercedFrames: number, deepest: number) => ({ pairs: 4, piercedFrames, deepest, deepestPair: null })
 
+const jump = (degrees: number, settled: number) => ({ degrees, frame: degrees === 5 ? 1500 : 1800, spike: { degPerFrame: 170, bone: 'b' }, settled: { degPerFrame: settled, bone: 'b' } })
+
 function measures(overrides: Partial<Motion3dSecondary> = {}, scenario = 'walk'): Motion3dSecondary {
   return {
     frames: 1800,
@@ -19,6 +21,7 @@ function measures(overrides: Partial<Motion3dSecondary> = {}, scenario = 'walk')
     limitExcess: { bones: 3, largest: { degrees: 4, bone: 'b' }, median: 1 },
     swingStep: { largest: { degrees: 10, bone: 'b' }, fastFrames: 0 },
     ...scenario === 'settle' ? { restJitter: { degPerFrame: 0.05, bone: 'b' } } : {},
+    ...scenario === 'jump' ? { jumps: [jump(5, 0.5), jump(25, 0.8)] } : {},
     ...overrides,
   }
 }
@@ -80,6 +83,28 @@ describe('secondaryGate', () => {
 
     expect(failed(secondaryGate({ ...solver, gitSha: 'd', seed: 2 }, { ...bullet, backend: 'springbone' })).filter(line => line.startsWith('- '))).toEqual(['- solver', '- commit', '- run settings', '- rig'])
     expect(failed(secondaryGate(sweep('secondary', []), sweep('bullet', [])))).toEqual(['- rigs'])
+  })
+
+  it('passes a jump the solver settles under a degree a frame and no worse than Bullet, and fails one it does not', () => {
+    const withJumps = (backend: string, jumps: ReturnType<typeof jump>[]) => sweep(backend, [rig('r', scenario => measures({ boneStretch: 0, ...scenario === 'jump' ? { jumps } : {} }, scenario), backend === 'bullet' ? { meanMs: 10, p95Ms: 20 } : { meanMs: 1, p95Ms: 1 })])
+    const jumpLines = (lines: ReturnType<typeof secondaryGate>) => lines.filter(line => line.run === 'jump').map(line => `${line.measure} ${line.pass ? 'pass' : 'FAIL'}`)
+    const same = ['model pass', 'performer digest pass']
+
+    // Bullet settles to 0.5 and 0.8 degrees a frame.
+    expect(jumpLines(secondaryGate(withJumps('secondary', [jump(5, 0.2), jump(25, 0.7)]), bullet))).toEqual([...same, 'jump 5 deg settled deg/frame pass', 'jump 25 deg settled deg/frame pass'])
+    // Above Bullet's value but under the degree.
+    expect(jumpLines(secondaryGate(withJumps('secondary', [jump(5, 0.6), jump(25, 0.7)]), bullet))).toEqual([...same, 'jump 5 deg settled deg/frame FAIL', 'jump 25 deg settled deg/frame pass'])
+    // At the degree, though below a Bullet that does not settle either.
+    const unsettled = withJumps('bullet', [jump(5, 1.1), jump(25, 0.8)])
+    expect(jumpLines(secondaryGate(withJumps('secondary', [jump(5, 1), jump(25, 0.7)]), unsettled))).toEqual([...same, 'jump 5 deg settled deg/frame FAIL', 'jump 25 deg settled deg/frame pass'])
+    // Jumps that differ from Bullet's, or that leave out a turn of the scenario on both sides, are not compared.
+    expect(failed(secondaryGate(withJumps('secondary', [jump(5, 0)]), bullet))).toEqual(['jump jumps'])
+    expect(failed(secondaryGate(withJumps('secondary', [jump(5, 0)]), withJumps('bullet', [jump(5, 0.5)])))).toEqual(['jump jumps'])
+    // A sweep file whose jump has no settled reading.
+    const unread = Object.assign(jump(25, 0.8), { settled: null })
+    expect(failed(secondaryGate(withJumps('secondary', [jump(5, 0.2), jump(25, 0.7)]), withJumps('bullet', [jump(5, 0.5), unread])))).toEqual(['jump jumps'])
+    // Or whose reading is negative.
+    expect(failed(secondaryGate(withJumps('secondary', [jump(5, -1), jump(25, 0.7)]), bullet))).toEqual(['jump jumps'])
   })
 
   it('reads the Bullet sweep of a baseline file', () => {
