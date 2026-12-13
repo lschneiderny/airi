@@ -1325,8 +1325,8 @@ anchor, the nearest ancestor the skeleton places.
   not count. It reports `largest`, the largest swing between two frames in
   degrees and its bone, and `fastFrames`, the frames in which any of these
   bones swings more than 45 degrees since the frame before. A one-frame pop
-  shows here where the median turn past the limit hides it. It is a reading
-  only, not a gate line.
+  shows here where the median turn past the limit hides it. The cutover gate
+  reads `fastFrames`; the largest is a reading only.
 - `restJitter`, only in a run with a `hold` cue (`settle`): the largest turn
   of any simulated bone between consecutive frames in the run's last quarter
   second, in degrees per frame, and the bone.
@@ -1474,6 +1474,8 @@ is from an older commit, so its commit line fails. Per gate run:
 - the median turn past the author's limit (`limitExcess.median`) at most
   Bullet's plus 1 degree; the largest is a reading only, because one-frame
   pushes and Bullet's twist make it noisy;
+- fast swing frames (`swingStep.fastFrames`) at most Bullet's plus 1% of the
+  run's frames;
 - in `settle`, rest jitter not above Bullet's and under 0.1 degrees a frame;
 - bone stretch under 5%.
 

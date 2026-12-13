@@ -6,7 +6,7 @@ import * as v from 'valibot'
 
 import { COST_SCENARIO, GATE_SCENARIOS } from './sweep'
 
-/** Piercing and layer crossing may add this share of a run's frames to Bullet's. */
+/** Piercing, layer crossing and fast swings may add this share of a run's frames to Bullet's. */
 export const FRAME_SHARE = 0.01
 /** Piercing may go this much deeper than Bullet's deepest, in model units. */
 export const DEPTH_ALLOWANCE = 0.05
@@ -80,6 +80,13 @@ function runLines(rig: string, scenario: string, solver: SecondaryRunRow | undef
   lines.push(sl === undefined || bl === undefined
     ? missing(rig, scenario, 'median limit excess', sl === undefined ? 'none' : fixed(sl.median, 2), bl === undefined ? 'none' : fixed(bl.median, 2))
     : { rig, run: scenario, measure: 'median limit excess deg', solver: fixed(sl.median, 2), bullet: fixed(bl.median, 2), limit: `<= ${fixed(bl.median + LIMIT_EXCESS_ALLOWANCE_DEG, 2)}`, pass: sl.median <= bl.median + LIMIT_EXCESS_ALLOWANCE_DEG })
+  // Fast swings: frames in which a limited bone swings past FAST_SWING_DEG against its parent since the frame before.
+  const ss = s.swingStep as Motion3dSecondary['swingStep'] | undefined
+  const bs = b.swingStep as Motion3dSecondary['swingStep'] | undefined
+  const swingLimit = (bs?.fastFrames ?? 0) + FRAME_SHARE * s.frames
+  lines.push(ss === undefined || bs === undefined
+    ? missing(rig, scenario, 'fast swing frames', ss === undefined ? 'none' : String(ss.fastFrames), bs === undefined ? 'none' : String(bs.fastFrames))
+    : { rig, run: scenario, measure: 'fast swing frames', solver: String(ss.fastFrames), bullet: String(bs.fastFrames), limit: `<= ${fixed(swingLimit, 0)}`, pass: ss.fastFrames <= swingLimit })
   if (scenario === 'settle') {
     const sj = s.restJitter?.degPerFrame
     const bj = b.restJitter?.degPerFrame
