@@ -16,6 +16,12 @@ export const SECONDARY_LIMIT_RELAXATION = 0.16
 const CANDIDATE_MARGIN = 2
 /** How far two samples may still close in within one update and be tested as a contact pair, in model units. */
 const CONTACT_MARGIN = 0.25
+/**
+ * How far one contact may move a pair of moving samples apart in one substep, as a share of the smaller sample radius.
+ * A shallower overlap resolves at once; a deeper one, such as several heavy samples swept into a light one in one
+ * substep, resolves over a few substeps instead of throwing the light particle, whose jump becomes its velocity.
+ */
+const CONTACT_STEP = 0.5
 const EPSILON = 1e-9
 /**
  * The share of a child's last length correction its head's velocity gives back, as in dynamic follow-the-leader. A
@@ -618,6 +624,14 @@ export class SecondarySolver {
       ux = ux * scale - dx
       uy = uy * scale - dy
       uz = uz * scale - dz
+      // Against a sample the skeleton places, which cannot give way, the other leaves at once, as from a collider.
+      const move = Math.hypot(ux, uy, uz)
+      const most = CONTACT_STEP * Math.min(samples.radius[i], samples.radius[j])
+      if (move > most && wia + wib > 0 && wja + wjb > 0) {
+        ux *= most / move
+        uy *= most / move
+        uz *= most / move
+      }
       const push = 1 / share
       const nx = ux * push
       const ny = uy * push
