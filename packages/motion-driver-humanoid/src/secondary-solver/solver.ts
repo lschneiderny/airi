@@ -1025,14 +1025,17 @@ export class SecondarySolver {
           }
         }
 
-        // Length.
-        const stretch = (d - length) / d / w
-        p[a] += dx * stretch * wa
-        p[a + 1] += dy * stretch * wa
-        p[a + 2] += dz * stretch * wa
-        p[b] -= dx * stretch * wb
-        p[b + 1] -= dy * stretch * wb
-        p[b + 2] -= dz * stretch * wb
+        // Length. An `endOnly` bone moves only its end here too: its head is its parent's end, and pulling that end
+        // turns the parent, whose turn moves the direction this bone's spring and limit aim at.
+        if (wj > 0) {
+          const stretch = (d - length) / d / wj
+          p[a] += dx * stretch * ha
+          p[a + 1] += dy * stretch * ha
+          p[a + 2] += dz * stretch * ha
+          p[b] -= dx * stretch * wb
+          p[b + 1] -= dy * stretch * wb
+          p[b + 2] -= dz * stretch * wb
+        }
         dx = p[b] - p[a]
         dy = p[b + 1] - p[a + 1]
         dz = p[b + 2] - p[a + 2]

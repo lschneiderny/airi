@@ -733,6 +733,36 @@ describe('contact between simulated bodies', () => {
     expect(largestTurn(solver, rest, 240)).toBeLessThan(0.01)
   })
 
+  it('settles a weight bone on a forked strand after a one-frame jump of the skeleton', () => {
+    // A front hair strand as one rig draws it: a placed root, a parent bone, a further child hung from a head beside the
+    // parent's end, and a locked weight twice the child's length, across it, whose end the reader made up. Springs and
+    // damping are the author's.
+    const damping = 0.99999
+    const { rig, rest } = buildRig({
+      particles: [
+        { at: [0, 0, 0], mass: 0 },
+        { at: [-0.389, -0.397, -0.057], mass: 3.75, damping },
+        { at: [-0.08, -0.473, 0.015], mass: 3.75, damping },
+        { at: [0.087, -0.659, 0.12], mass: 1, damping },
+        { at: [-0.248, -1.03, -0.09], mass: 1, damping },
+      ],
+      segments: [
+        { from: 0, to: 1, parent: -1, limitDegrees: 15, compliance: 2.31e-5 },
+        { from: 2, to: 3, parent: 0, limitDegrees: 15, compliance: 1.93e-4 },
+        { from: 3, to: 4, parent: 1, limitDegrees: 0, compliance: 2.95e-6, endOnly: true },
+      ],
+    })
+    const solver = new SecondarySolver(rig)
+    hold(solver, rest, 2)
+    // The bone the strand hangs from turns 5 degrees and moves 0.8 in one frame, and holds there. When the weight's
+    // length step pulled the child's end, the child flipped by 156 degrees every frame and never settled.
+    const jumped: RootPose = { turn: 5 * Math.PI / 180, move: [-0.8, 0, 0] }
+    largestTurn(solver, rest, 60, 0, () => jumped)
+
+    // From a second after the jump, for the next second, no bone turns more than 10 degrees in a frame.
+    expect(largestTurn(solver, rest, 60, 60, () => jumped)).toBeLessThan(10)
+  })
+
   it('keeps a further child\'s head where its parent\'s swing draws it', () => {
     // A parent with two children: the first carries its end, the further one hangs from a head 0.3 to the side, which
     // nothing but its parent holds. Under a sideways gravity the further chain pulls that head about.
