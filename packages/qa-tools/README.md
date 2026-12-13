@@ -1291,7 +1291,8 @@ anchor, the nearest ancestor the skeleton places.
   surface, and only the depth beyond the pair's allowance counts: the larger of
   its depth in the rest pose and its forced depth. A body the author drew inside
   a collider stays unpierced there. The forced depth is for a chain's first
-  bone, whose head the skeleton places: how deep the head is in the collider,
+  bone, whose head its parent places (a bone without a parent gets none): how
+  deep the head is in the collider,
   where the parent's transform puts it on either backend, less the head's
   distance from the body's centre. A collider's depth falls no faster than a
   point moves, so no solver that keeps the head there can bring the centre out

@@ -86,11 +86,28 @@ describe('piercing', () => {
     // cannot be less than 0.5 inside the sphere, so that much is not charged.
     measure.sample(1, pose(BONES.length, { 2: [-3, 0, 0] }))
     expect(measure.finish().piercing.bodyHung).toMatchObject({ piercedFrames: 0, deepest: 0 })
+    // The hips, which carry the skirt's head, move up 1 with the sphere above them: still nothing is charged.
+    measure.sample(2, pose(BONES.length, { 1: [0, 1, 0], 2: [-3, 1, 0], 3: [0, 1, 0] }))
+    expect(measure.finish().piercing.bodyHung).toMatchObject({ piercedFrames: 0, deepest: 0 })
     // The skirt's body then turns 0.3 further in than its head forces it: that is charged.
-    measure.sample(2, pose(BONES.length, { 2: [-3, 0, 0], 3: [0, 0.3, 0] }))
+    measure.sample(3, pose(BONES.length, { 2: [-3, 0, 0], 3: [0, 0.3, 0] }))
     const { bodyHung } = measure.finish().piercing
     expect(bodyHung).toMatchObject({ piercedFrames: 1, deepestPair: { body: 'skirt', collider: 'chest' } })
     expect(bodyHung !== 'no pair' && bodyHung.deepest).toBeCloseTo(0.3, 12)
+  })
+
+  it('forces no depth on a simulated bone without a parent', () => {
+    // The skirt bone is a root: nothing places its head, so a sphere over its bind head forgives nothing.
+    const rig = {
+      ...piercingRig,
+      bones: piercingRig.bones.map(bone => bone.name === 'skirt' ? { ...bone, parent: -1 } : bone),
+      bodies: [...piercingRig.bodies.filter(body => body.name !== 'hips'), body('chest', 2, 0, 0, [1, 0, 0], [3, 9.5, 0])],
+    }
+    const measure = new SecondaryMotionMeasure(rig, null)
+    measure.sample(0, pose(BONES.length))
+    measure.sample(1, pose(BONES.length, { 2: [-3, 0, 0] }))
+    const { bodyHung } = measure.finish().piercing
+    expect(bodyHung !== 'no pair' && bodyHung.deepest).toBeCloseTo(0.5, 12)
   })
 
   it('reports "no pair" for a class without pairs', () => {
