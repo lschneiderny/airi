@@ -45,12 +45,14 @@ export const clearanceResultsSchema = v.object({
   kind: v.literal('motion3d-clearance'),
   version: v.literal(1),
   solver: v.optional(v.picklist(['bullet', 'secondary'])),
+  seed: v.optional(v.number()),
   rows: v.array(v.object({
     label: v.string(),
     scenario: v.string(),
     noClearPoseTicks: v.nullable(v.number()),
     clearance: v.nullable(v.object({
       piercedShare: v.number(),
+      sampledFrames: v.optional(v.number()),
       upperArmDeg: v.object({ mean: v.number() }),
       cloth: v.object({ reversalMean: v.number() }),
     })),
