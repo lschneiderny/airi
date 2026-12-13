@@ -790,9 +790,9 @@ export class SecondarySolver {
    * One sweep from the roots to the tips that records each bone's swing, which its children measure against.
    *
    * - `joints` keeps each bone's length, pulls it toward its spring and holds it inside its limit. An `endOnly` bone
-   *   moves only its end for its spring and its limit: its head is its parent's end, and pushing that end turns the
-   *   parent and with it the target the push aims at. On a made-up end that is longer than its parent or bends back
-   *   over it, that loop grows every substep until the pair spins.
+   *   moves only its end for its length, its spring and its limit: its head is its parent's end, and pushing that end
+   *   turns the parent and with it the target the push aims at. On a made-up end that is longer than its parent or
+   *   bends back over it, that loop grows every substep until the pair spins.
    * - `lengths` is the last word of a substep. A further child's head goes where its parent's swing carries it, because
    *   the drawn bones cannot twist; then each bone's end moves onto its rest length from its head, which the sweep has
    *   already placed, so no stretch is left for a later bone to share out. A placed end stays where the skeleton put
@@ -976,7 +976,7 @@ export class SecondarySolver {
       const wa = inverseMass[from]
       const wb = inverseMass[to]
       const w = wa + wb
-      // The share of a spring or limit correction the head takes.
+      // The head's inverse mass in the joints pass, for length, spring and limit: none on an `endOnly` bone.
       const ha = segments.endOnly[s] ? 0 : wa
       const wj = wb + ha
       let dx = p[b] - p[a]
