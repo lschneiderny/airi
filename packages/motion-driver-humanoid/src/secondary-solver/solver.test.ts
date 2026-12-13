@@ -341,6 +341,33 @@ describe('secondarySolver', () => {
     expect(moved(false)).toBeCloseTo(0.2, 9)
   })
 
+  it('keeps a sheet\'s sample ahead of a capsule that sweeps into it faster than half its radius a substep', () => {
+    // The capsule starts touching the sample from below and rises 0.22 a substep, past the sample's start by the third.
+    const { rig, rest } = buildRig({
+      particles: [{ at: [0, -1, 0], mass: 1 }, { at: [-1, -1, 0], mass: 0 }, { at: [1, -1, 0], mass: 0 }, { at: [-1, 0, 0], mass: 0 }],
+      segments: [{ from: 3, to: 1, parent: -1 }],
+      bends: [{ a: 1, b: 0, c: 2, segment: 0, low: -1e9, high: 1e9 }],
+      samples: [{ a: 0, b: 0, t: 0, radius: 0.1, colliders: [0] }],
+      colliders: [{ kind: COLLIDER_CAPSULE, radius: 0.3 }],
+    })
+    const solver = new SecondarySolver(rig, { gravity: [0, 0, 0] })
+    const sweep = (y: number) => {
+      solver.colliderA.set([-2, y, 0])
+      solver.colliderB.set([2, y, 0])
+    }
+    sweep(-1.4)
+    solver.basePosition.set(rest)
+    solver.reset()
+    let axis = -1.4
+    for (let k = 0; k < 6; k++) {
+      axis += 0.22
+      sweep(axis)
+      solver.step(SECONDARY_SUBSTEP)
+    }
+
+    expect(solver.position[1]).toBeGreaterThan(axis)
+  })
+
   it('pushes a sheet\'s sample out level from a round collider on the bone its chain hangs from, and up from any other', () => {
     // A free particle 0.2 above the axis of a capsule lying along X and 0.1 in front of it, inside its 0.3 radius plus
     // the sample's 0.1. On a sheet it is the middle of a row between two placed particles, under a bend that never

@@ -69,6 +69,9 @@ export class SecondarySolver {
   private readonly base: Float64Array
   private readonly nowA: Float64Array
   private readonly nowB: Float64Array
+  /** Collider ends at the last substep's time, so a push can follow how far a collider moved in one substep. */
+  private readonly wasA: Float64Array
+  private readonly wasB: Float64Array
   /** Box axes at the current substep's time: x, y and z axis, three components each. */
   private readonly nowAxes: Float64Array
   private readonly activeStart: Int32Array
@@ -147,6 +150,8 @@ export class SecondarySolver {
     this.lastColliderQuaternion = new Float64Array(c * 4)
     this.nowA = new Float64Array(c * 3)
     this.nowB = new Float64Array(c * 3)
+    this.wasA = new Float64Array(c * 3)
+    this.wasB = new Float64Array(c * 3)
     this.nowAxes = new Float64Array(c * 9)
     for (let k = 0; k < c; k++) {
       this.colliderQuaternion[k * 4 + 3] = 1
@@ -208,6 +213,8 @@ export class SecondarySolver {
     this.velocity.fill(0)
     this.sideKeys.fill(-1)
     this.rememberInputs()
+    this.nowA.set(this.colliderA)
+    this.nowB.set(this.colliderB)
     this.carry = 0
     this.started = true
     this.swing.fill(0)
@@ -730,6 +737,8 @@ export class SecondarySolver {
 
   private interpolateColliders(at: number): void {
     const { colliders } = this.rig
+    this.wasA.set(this.nowA)
+    this.wasB.set(this.nowB)
     for (let i = 0; i < this.nowA.length; i++) {
       this.nowA[i] = this.lastColliderA[i] + (this.colliderA[i] - this.lastColliderA[i]) * at
       this.nowB[i] = this.lastColliderB[i] + (this.colliderB[i] - this.lastColliderB[i]) * at
@@ -1345,6 +1354,8 @@ export class SecondarySolver {
         let ny: number
         let nz: number
         let depth: number
+        // Where along a capsule the nearest point lies, from its A end (0) to its B end (1).
+        let fraction = 0
         if (colliders.kind[c] === COLLIDER_BOX) {
           // Into the box's frame. Outside, away from the nearest point of the box; inside, out through the nearest face.
           const rx = x - A[c3]
@@ -1422,6 +1433,7 @@ export class SecondarySolver {
               shift = 1 / length
               cylinder = true
             }
+            fraction = u
             cx += sx * u
             cy += sy * u
             cz += sz * u
@@ -1467,10 +1479,16 @@ export class SecondarySolver {
             nz /= d
           }
         }
-        // A sheet sample leaves a collider over a few substeps: pinned between a forearm and a hip, a push in full threw
-        // it half a bone length a substep, and the row's links and lengths dragged the panel after it.
-        if (this.sampleBend[s] >= 0 && depth > SHEET_STEP * radius)
-          depth = SHEET_STEP * radius
+        // A sheet sample leaves a collider over a few substeps: a full push between a forearm and a hip threw it half a
+        // bone length a substep. The collider's own move is not capped, or a fast forearm would pass through the sheet.
+        if (this.sampleBend[s] >= 0) {
+          const mx = (A[c3] - this.wasA[c3]) * (1 - fraction) + (B[c3] - this.wasB[c3]) * fraction
+          const my = (A[c3 + 1] - this.wasA[c3 + 1]) * (1 - fraction) + (B[c3 + 1] - this.wasB[c3 + 1]) * fraction
+          const mz = (A[c3 + 2] - this.wasA[c3 + 2]) * (1 - fraction) + (B[c3 + 2] - this.wasB[c3 + 2]) * fraction
+          const step = SHEET_STEP * radius + Math.max(mx * nx + my * ny + mz * nz, 0)
+          if (depth > step)
+            depth = step
+        }
         const push = depth / share
         p[a] += nx * push * wa
         p[a + 1] += ny * push * wa
