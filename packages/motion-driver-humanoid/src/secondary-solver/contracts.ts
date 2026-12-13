@@ -91,7 +91,8 @@ export interface SampleTable {
   /**
    * Per candidate entry, for a sample on a row that closes round the body (a skirt): the side of the sheet the collider
    * stays on, read once from the drawn pose. 1 pushes a sample on that side along its sheet's normal out of the
-   * collider, -1 against it; 0, or a sample on the other side, keeps the push along the nearest surface.
+   * collider, -1 against it; 0, or a sample on the other side, keeps the push along the nearest surface. So does a sample
+   * in reach of colliders on both of its sides, whose pushes along the one normal would cancel.
    */
   ringSide: Int8Array
   /**

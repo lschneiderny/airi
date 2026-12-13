@@ -1679,6 +1679,12 @@ current skeleton to its simulated one. The solver adds no twist and moves no bon
   A sample may rest inside a collider by as much as it does in the rest pose (`samples.allowance`). A carried sample
   turns about the segment's head from where the skeleton points the segment to where it points now, and its push moves the head and the end by their share at
   its place along the bone.
+- A sheet's sample leaves a collider by at most half its radius a substep, plus how far the collider closed on it in
+  that substep. A round collider on the bone the sample's chain hangs from (`samples.hangsFrom`) pushes it out level.
+  On a row that closes round the body, the reader classes each round collider once by the side of the sheet it stays
+  on (`samples.ringSide`), and a sample found on that side leaves along its sheet's normal; there the closing counts at
+  most four times. A sample in reach of colliders classed on both of its sides, such as a hand pressing a skirt onto a
+  thigh, leaves along their nearest surfaces.
 - Contact keeps two samples of different joint groups apart when their collision groups and masks let them touch:
   at least the smaller of their distance in the rest pose and the sum of their radii, shared by inverse mass, with no
   friction. Contact pairs are found once per update on a hashed grid of the samples, within 0.25 units of reach.
