@@ -191,6 +191,47 @@ function bodyRadius(body: MMDSecondaryRigSource['rigidBodies'][number]): number 
   return body.shapeType === SHAPE_BOX ? Math.min(...body.shapeSize) : body.shapeSize[0]
 }
 
+/** A box is a plate when its middle half extent is at least this many times its smallest. */
+const PLATE_RATIO = 2
+/** A plate is sampled only from this share of its bone's length on, so a push turns the bone by at most twice as much. */
+const PLATE_FROM = 0.5
+/** A box whose grid would hold more points is sampled at its centre, so a malformed box cannot stall the load. */
+const MAX_PLATE_SAMPLES = 64
+
+/**
+ * Where a plate on a single chain is sampled, in model space, or null for a body that is no such plate. A box's
+ * collision samples have its smallest half extent as their radius, so on a plate they cover a rod along the bone and
+ * leave the rest of the face the author gave the body open: an arm that presses on that rod passes through the plate's
+ * mesh. A box whose middle half extent is at least twice its smallest, on a chain with no sideways link from its first
+ * bone down to this one, is therefore sampled across the face its two larger axes span, inset by the radius from the
+ * edges and at most `MIN_LINK_SAMPLE_SPACING` apart. A tied bone is left alone: a single chain can swing away from the
+ * arm, while covering a sheet's cloth between its chains trapped the arm in it, and plates on sleeve tips below linked
+ * rows kept a sleeve swinging after a jump of the skeleton.
+ */
+function platePoints(body: MMDSecondaryRigSource['rigidBodies'][number], linked: boolean): Vector3[] | null {
+  if (body.shapeType !== SHAPE_BOX || linked)
+    return null
+  const axes = [0, 1, 2].sort((a, b) => body.shapeSize[a] - body.shapeSize[b])
+  const radius = body.shapeSize[axes[0]]
+  if (radius <= 0 || body.shapeSize[axes[1]] < PLATE_RATIO * radius)
+    return null
+  const countOf = (half: number) => Math.ceil(2 * (half - radius) / MIN_LINK_SAMPLE_SPACING) + 1
+  if (countOf(body.shapeSize[axes[1]]) * countOf(body.shapeSize[axes[2]]) > MAX_PLATE_SAMPLES)
+    return null
+  const spread = (half: number) => {
+    const reach = half - radius
+    const count = countOf(half)
+    return Array.from({ length: count }, (_, k) => -reach + 2 * reach * k / (count - 1))
+  }
+  const matrix = mmdBodyRestMatrix(body)
+  return spread(body.shapeSize[axes[1]]).flatMap(across => spread(body.shapeSize[axes[2]]).map((along) => {
+    const local = new Vector3()
+    local.setComponent(axes[1], across)
+    local.setComponent(axes[2], along)
+    return local.applyMatrix4(matrix)
+  }))
+}
+
 /**
  * How deep a sphere of `radius` at `point` sits inside a collider at `matrix`, as the solver measures it: positive
  * inside.
@@ -557,6 +598,9 @@ export function readMMDSecondaryRig(source: MMDSecondaryRigSource): MMDSecondary
   // across joint groups, each other. A body whose centre lies off its bone's line by more than its radius also gets a
   // sample at its centre, which the bone carries rigidly and which meets colliders only.
   const samples: { a: number, b: number, t: number, radius: number, candidates: number[], bodies: number[], carrier: number, at: Vector3 | null, anchor: number }[] = []
+  const linked = new Set(sideLinks.flatMap(({ a, b }) => [a, b]))
+  /** Whether a bone or a simulated bone above it has a sideways link at its head or its end. */
+  const tied = (bone: number): boolean => simulated.has(bone) && (linked.has(headOf.get(bone)!) || linked.has(endOf.get(bone)!) || tied(parentOf(bone)))
   order.forEach((bone, segment) => {
     if (segments.restLength[segment] <= 0)
       return
@@ -568,11 +612,20 @@ export function readMMDSecondaryRig(source: MMDSecondaryRigSource): MMDSecondary
     const end = segments.to[segment]
     samples.push({ a: end, b: end, t: 0, radius, candidates, bodies: [body], carrier: -1, at: null, anchor })
     samples.push({ a: head, b: end, t: 0.5, radius, candidates, bodies: [body], carrier: -1, at: null, anchor })
-    const centre = new Vector3(...bodies[body].shapePosition)
     const line = positions[end].clone().sub(positions[head])
-    const along = centre.clone().sub(positions[head]).dot(line) / line.lengthSq()
-    if (centre.distanceTo(positions[head].clone().lerp(positions[end], along)) > radius)
-      samples.push({ a: head, b: end, t: Math.min(Math.max(along, 0), 1), radius, candidates, bodies: [body], carrier: segment, at: centre, anchor })
+    const carry = (at: Vector3, off: number) => {
+      const along = at.clone().sub(positions[head]).dot(line) / line.lengthSq()
+      if (at.distanceTo(positions[head].clone().lerp(positions[end], along)) > off)
+        samples.push({ a: head, b: end, t: Math.min(Math.max(along, 0), 1), radius, candidates, bodies: [body], carrier: segment, at, anchor })
+    }
+    const plate = platePoints(bodies[body], tied(bone))
+    // A push at a share `t` along the bone moves its end by the depth over `t`, so a plate point near the head throws
+    // the bone when a collider pins the plate against another; only the half nearest the end is sampled. The plate's
+    // edge columns sit one radius in from its edges, so on the narrowest plate they lie exactly one radius off the line.
+    if (plate)
+      plate.filter(at => at.clone().sub(positions[head]).dot(line) / line.lengthSq() >= PLATE_FROM).forEach(at => carry(at, radius * (1 - 1e-6)))
+    else
+      carry(new Vector3(...bodies[body].shapePosition), radius)
   })
   for (const { a, b, bodyA, bodyB } of sideLinks) {
     // A link sample meets a collider only when both of the link's bodies may touch it.

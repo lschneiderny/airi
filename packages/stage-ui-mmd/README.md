@@ -132,7 +132,11 @@ secondary` installs it; the app keeps Bullet and has no switch.
   samples, with the joint group, collision groups and mask that contact
   between simulated bodies reads. A body whose centre lies off its bone's line
   by more than its radius also gets a sample at its centre that the bone
-  carries. A sample the author drew inside a collider may stay that deep in it.
+  carries. A box plate (middle half extent at least twice its smallest) on a
+  chain with no sideways link from its first bone down gets carried samples
+  across its face instead, at most 0.6 apart and only on the half of the bone
+  nearest its end, so an arm that presses on the plate meets it where the
+  author drew it and not only on its bone's line. A sample the author drew inside a collider may stay that deep in it.
   A round collider on the bone a sheet hangs from pushes the sheet's samples out
   level instead of up, so an arm that pins a skirt against the hips rarely lifts
   it over them. A sample whose level move would pass a capsule's end, or that
