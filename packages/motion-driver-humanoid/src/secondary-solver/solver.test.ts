@@ -793,6 +793,27 @@ describe('contact between simulated bodies', () => {
     expect(chainClearance(solver)).toBeGreaterThan(-0.02)
   })
 
+  it('moves both samples of a deep overlap of comparable mass out at once', () => {
+    // The same sweep with chain B only twice as heavy as chain A, as a ribbon settling on a skirt.
+    const sketch = twoChains([0, 0, 0], [0, -1, 0], [0.3, 0, 0], [0, -1, 0])
+    sketch.particles.forEach((particle, index) => {
+      if (index % 4 !== 0)
+        particle.mass = index < 4 ? 1 : 2
+    })
+    const { rig, rest } = buildRig(sketch)
+    const solver = new SecondarySolver(rig, { gravity: [0, 0, 0] })
+    placeChains(solver, rest, [0, 0, 0], [0, 0, 0])
+    solver.step(1 / 60)
+    const tipA = 3 * 3
+    const tipB = 7 * 3
+    solver.position[tipB] = solver.position[tipA] + 0.02
+    const before = solver.position[tipA]
+    solver.step(SECONDARY_SUBSTEP)
+
+    // Resolved at once, A's end moves 0.09 in the substep; held to half a radius per sample, it would move 0.07.
+    expect(Math.abs(solver.position[tipA] - before)).toBeGreaterThan(0.08)
+  })
+
   it('does not push two chains resting side by side', () => {
     const run = (oneGroup: boolean): SecondarySolver => {
       // 0.3 apart, more than the 0.2 of their radii.
