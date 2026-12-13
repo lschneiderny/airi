@@ -34,10 +34,10 @@ export async function runMotion3d(args: readonly string[], context: Motion3dCliC
     // The measure reads each frame through the read-only hook; the determinism replay runs without it, so a measure that
     // wrote to the run would fail that check.
     const warmupFrames = Math.round(options.warmupSeconds * 60)
-    const clearance = options.clearance ? new MMDClearanceRecorder(await analyseClearanceModel(options.model, options.solver), warmupFrames) : null
-    // The determinism replay of a secondary solver run compares the simulated bones too, with or without the measures.
-    const digested = options.verifyDeterminism && (options.secondary || options.solver === 'secondary')
-    const secondarySource = options.secondary || digested ? await loadSecondarySource(options.model, options.solver) : null
+    const clearance = options.clearance ? new MMDClearanceRecorder(await analyseClearanceModel(options.model), warmupFrames) : null
+    // The determinism replay compares the simulated bones too, with or without the measures.
+    const digested = options.verifyDeterminism
+    const secondarySource = options.secondary || digested ? await loadSecondarySource(options.model) : null
     const secondary = secondarySource && options.secondary
       ? new MMDSecondaryRecorder(secondarySource, warmupFrames, Math.round(options.seconds * 60), options.scenario.timeline(options.seed, options.seconds).some(cue => cue.kind === 'hold'))
       : null
@@ -63,7 +63,7 @@ export async function runMotion3d(args: readonly string[], context: Motion3dCliC
     if (result.summary.solver && digests)
       result.summary.solver.rotationSha256 = digests[0].digest()
     if (secondary)
-      result.summary.secondary = { ...secondary.finish(), ...digests ? { rotationSha256: digests[0].digest() } : {}, ...result.boneStretch !== null ? { boneStretch: result.boneStretch } : {} }
+      result.summary.secondary = { ...secondary.finish(), ...digests ? { rotationSha256: digests[0].digest() } : {}, boneStretch: result.boneStretch }
     writeFileSync(run.path('trace.json'), `${JSON.stringify(result.trace)}\n`)
     run.addArtifact('trace.json', 'motion-trace')
     if (result.pose) {

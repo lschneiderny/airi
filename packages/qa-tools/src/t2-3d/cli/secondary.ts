@@ -1,6 +1,5 @@
 import type { Motion3dCliContext } from '../../../bin/motion3d'
 import type { ClearanceModel } from '../clearance/results'
-import type { HeadlessMMDSolver } from '../runner/loader'
 import type { SecondaryCostRun, SecondaryRunRow, SecondarySweep } from '../secondary/sweep'
 
 import { existsSync } from 'node:fs'
@@ -15,19 +14,17 @@ import { readGitStateFromRepo } from '../../evidence/run'
 import { modelsFromList } from '../clearance/results'
 import { performerSha256 } from '../performer-digest'
 import { parsePoseRecording, POSE_RECORDING_FILES } from '../pose-recording'
-import { isHeadlessMMDSolver } from '../runner/loader'
 import { COST_RUNS, COST_SCENARIO, formatSweep, GATE_RUN, GATE_SCENARIOS, secondaryCostRun, secondaryRigRow, secondaryRunRow, sweepFailures } from '../secondary/sweep'
 import { Refusal, runChild } from './clearance'
 import { printGate, readSweepFile } from './secondary-gate'
 
-const usage = 'Usage: qa:motion3d secondary --list <file> --out <new directory> [--solver bullet|secondary] [--backend <label>] [--parallel 1-2] [--compare <Bullet secondary.json or baseline.json>]'
+const usage = 'Usage: qa:motion3d secondary --list <file> --out <new directory> [--backend <label>] [--parallel 1-2] [--compare <Bullet secondary.json or baseline.json>]'
 /** Each measured run is a heavy check; the sweep shares the machine, so it runs at most two at once. */
 const MAX_PARALLEL = 2
 
 interface Options {
   readonly models: readonly ClearanceModel[]
   readonly out: string
-  readonly solver: HeadlessMMDSolver
   readonly backend: string
   readonly parallel: number
   readonly compare: string | null
@@ -37,7 +34,6 @@ async function parseOptions(args: readonly string[], cwd: string): Promise<Optio
   const { values } = parseArgs({ args: [...args], strict: true, allowPositionals: false, options: {
     list: { type: 'string' },
     out: { type: 'string' },
-    solver: { type: 'string', default: 'bullet' },
     backend: { type: 'string' },
     parallel: { type: 'string', default: String(MAX_PARALLEL) },
     compare: { type: 'string' },
@@ -50,9 +46,7 @@ async function parseOptions(args: readonly string[], cwd: string): Promise<Optio
   const parallel = Number(values.parallel)
   if (!Number.isSafeInteger(parallel) || parallel < 1 || parallel > MAX_PARALLEL)
     throw new Refusal(`--parallel must be 1 to ${MAX_PARALLEL}`)
-  if (!isHeadlessMMDSolver(values.solver))
-    throw new Refusal('--solver must be bullet or secondary')
-  const backend = values.backend ?? values.solver
+  const backend = values.backend ?? 'secondary'
   if (!/^[\w-]+$/.test(backend))
     throw new Refusal('--backend must be a name of letters, digits, - and _')
   // Read before the sweep, so a wrong file is a refusal and not a failure after an hour of runs.
@@ -70,7 +64,7 @@ async function parseOptions(args: readonly string[], cwd: string): Promise<Optio
   const missing = models.filter(model => !existsSync(model.path))
   if (!models.length || missing.length)
     throw new Refusal(models.length ? `model files not found: ${missing.map(model => model.path).join(', ')}` : 'the list names no model')
-  return { models, out, solver: values.solver, backend, parallel, compare }
+  return { models, out, backend, parallel, compare }
 }
 
 async function readJson(path: string): Promise<unknown> {
@@ -98,7 +92,7 @@ async function readPerformer(dir: string): Promise<string | null> {
 /** One gate run of one model, in its own process; `secondary` adds the measures, a cost run goes without them. */
 async function runOne(model: ClearanceModel, scenario: string, name: string, secondary: boolean, options: Options, signal: AbortSignal) {
   const run = join('runs', name)
-  const args = ['--model', model.path, '--scenario', scenario, '--seed', String(GATE_RUN.seed), '--seconds', String(GATE_RUN.seconds), '--warmup', String(GATE_RUN.warmup), '--solver', options.solver, '--out', join(options.out, run)]
+  const args = ['--model', model.path, '--scenario', scenario, '--seed', String(GATE_RUN.seed), '--seconds', String(GATE_RUN.seconds), '--warmup', String(GATE_RUN.warmup), '--out', join(options.out, run)]
   const exitCode = await runChild(secondary ? [...args, '--secondary'] : args, join(options.out, 'logs', `${name}.log`), signal)
   return { run, exitCode, summary: await readJson(join(options.out, run, 'summary.json')), performerSha256: await readPerformer(join(options.out, run)) }
 }
@@ -107,8 +101,7 @@ async function runOne(model: ClearanceModel, scenario: string, name: string, sec
  * `qa:motion3d secondary`: the gate runs of the secondary solver on every model of a list. Each gate scenario runs once
  * with `--secondary`, at most two at a time; then `walk` runs three more times without the measures, one at a time, for
  * the `physics.update` cost. Writes `secondary.json`, which holds labels and numbers and no path, and prints the table.
- * `--solver` picks the backend every run simulates on. With `--compare`, prints the cutover gate against that Bullet
- * sweep after the table. Exit 0 when every run was measured, every `walk` run gave one performer digest and every gate
+ * With `--compare`, prints the cutover gate against that Bullet sweep or baseline file after the table. Exit 0 when every run was measured, every `walk` run gave one performer digest and every gate
  * line passed, 1 otherwise, 2 on a refusal, 130 when interrupted.
  */
 export async function secondaryMotion3d(args: readonly string[], context: Motion3dCliContext): Promise<number> {
@@ -154,7 +147,7 @@ export async function secondaryMotion3d(args: readonly string[], context: Motion
       kind: 'motion3d-secondary-sweep',
       version: 2,
       backend: options.backend,
-      solver: options.solver,
+      solver: 'secondary',
       gitSha: git.gitSha,
       dirty: git.dirty,
       ...GATE_RUN,
