@@ -178,6 +178,8 @@ export function runRecipeFrom(values: RunRecipeValues): Motion3dRunRecipe & Requ
   const maxSeconds = scenario.maxSeconds ?? 120
   if (!Number.isFinite(seconds) || seconds <= 0 || seconds > maxSeconds || Math.round(seconds * 60) < 1)
     throw new Motion3dUsageError(`--seconds must be positive, at most ${maxSeconds} for ${scenario.id}, and include at least one 60 Hz frame`)
+  if (scenario.minSeconds !== undefined && seconds < scenario.minSeconds)
+    throw new Motion3dUsageError(`--seconds must be at least ${scenario.minSeconds} for ${scenario.id}`)
   if (!Number.isFinite(warmupSeconds) || warmupSeconds < 0 || warmupSeconds > 120)
     throw new Motion3dUsageError('--warmup must be between 0 and 120 seconds')
   const acts = (['on', 'off'] as const).find(value => value === (values.acts ?? 'on'))

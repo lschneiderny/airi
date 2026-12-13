@@ -24,6 +24,8 @@ export interface Motion3dScenario {
   seconds: number
   /** Longest scored length the runner accepts; 120 s when omitted, 600 s for the idle-class scenarios (owner decision O1). */
   maxSeconds?: number
+  /** Shortest scored length the runner accepts; any length with a frame when omitted. */
+  minSeconds?: number
   /**
    * Records a `stance:<reason>` marker whenever the stance director's reason changes, from the first frame. Off unless
    * set, so the traces of scenarios that predate the marker stay byte-identical.
@@ -87,6 +89,11 @@ export type Motion3dCue
      * where they are, so only the simulated bones still move (recorded as a `hold` marker).
      */
     | { at: number, kind: 'hold' }
+    /**
+     * While she is held, the upper body (`上半身`) turns this many more degrees about its own Z axis in one frame and holds
+     * there, with no physics reset (recorded as a `hold-turn:<degrees>` marker). Needs an earlier `hold` cue.
+     */
+    | { at: number, kind: 'hold-turn', degrees: number }
 
 /**
  * Facts of a spoken voice as the app's lip-sync level hands it to the body. A voiced run is a stretch with the mouth
@@ -405,6 +412,12 @@ const walkTimeline: Motion3dScenario['timeline'] = (seed, seconds) => [
 
 /** The `settle` scenario's hold: the last seconds of the run, in which only the simulated bones move. */
 export const SETTLE_HOLD_SECONDS = 4
+/**
+ * The `jump` scenario's one-frame turns of the held upper body, degrees, in order. Each is followed by
+ * `JUMP_HOLD_SECONDS` of stillness, the last of them at the end of the run.
+ */
+export const JUMP_TURNS_DEG = [5, 25] as const
+export const JUMP_HOLD_SECONDS = 5
 
 export const motion3dScenarios: readonly Motion3dScenario[] = [
   {
@@ -693,6 +706,30 @@ export const motion3dScenarios: readonly Motion3dScenario[] = [
     timeline: (seed, seconds) => {
       const hold = Math.max(0, seconds - SETTLE_HOLD_SECONDS)
       return [...walkTimeline(seed, seconds).filter(cue => cue.at < hold), { at: hold, kind: 'hold' } satisfies Motion3dCue]
+    },
+  },
+  {
+    /**
+     * Version 1, the secondary motion `jump` scenario: she stands, the skeleton outside the simulated bones holds still,
+     * then the upper body turns 5 degrees in one frame, holds, turns 25 degrees more in one frame, and holds again, with
+     * no physics reset, so a run reports whether hair and cloth settle after a one-frame jump of the skeleton. Each turn
+     * gets `JUMP_HOLD_SECONDS`; the run's earlier seconds are a hold that lets them settle first. Only the seeded
+     * observation marker depends on the seed.
+     */
+    version: 1,
+    id: 'jump',
+    class: 'idle',
+    warmupSeconds: 10,
+    seconds: 30,
+    // A second of hold before the first turn, so its frame has a scored frame before it.
+    minSeconds: JUMP_TURNS_DEG.length * JUMP_HOLD_SECONDS + 1,
+    timeline: (seed, seconds) => {
+      const first = Math.max(0, seconds - JUMP_TURNS_DEG.length * JUMP_HOLD_SECONDS)
+      return [
+        { at: 0, kind: 'hold' } satisfies Motion3dCue,
+        { at: createRandomStream(seed)() * Math.min(1, seconds), kind: 'marker', label: 'observe-jump' } satisfies Motion3dCue,
+        ...JUMP_TURNS_DEG.map((degrees, i): Motion3dCue => ({ at: first + i * JUMP_HOLD_SECONDS, kind: 'hold-turn', degrees })),
+      ].sort(byTime)
     },
   },
   {

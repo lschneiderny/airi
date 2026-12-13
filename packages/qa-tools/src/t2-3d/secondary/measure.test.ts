@@ -184,6 +184,41 @@ describe('rest jitter', () => {
   })
 })
 
+describe('jumps', () => {
+  it('reads each jump\'s spike and how far the bones still turn in the last two seconds before the next jump or the end', () => {
+    const turned = (degrees: number) => {
+      const r = degrees * Math.PI / 180
+      const skin = pose(4).skin
+      skin.set([Math.cos(r), Math.sin(r), 0, 0, -Math.sin(r), Math.cos(r), 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], 3 * 16)
+      return { skin }
+    }
+    // Jumps at frames 100 and 300 of 500. Each throws the bone 20 and 40 degrees, a turn of 2 degrees is left 50 frames
+    // later, inside the first spike's second but before the settled window, and a small turn lands in each settled window.
+    const steps = new Map([[100, 20], [150, 2], [250, 0.3], [300, 40], [450, 0.05]])
+    const measure = new SecondaryMotionMeasure(crossingRig, null, [{ degrees: 5, frame: 100 }, { degrees: 25, frame: 300 }], 500)
+    let angle = 0
+    for (let frame = 0; frame < 500; frame++) {
+      angle += steps.get(frame) ?? 0
+      measure.sample(frame, turned(angle))
+    }
+    const { jumps, restJitter } = measure.finish()
+
+    expect(restJitter).toBeUndefined()
+    expect(jumps?.map(jump => [jump.degrees, jump.frame, jump.spike.bone, jump.settled.bone])).toEqual([[5, 100, 'right', 'right'], [25, 300, 'right', 'right']])
+    expect(jumps?.[0].spike.degPerFrame).toBeCloseTo(20, 6)
+    expect(jumps?.[0].settled.degPerFrame).toBeCloseTo(0.3, 6)
+    expect(jumps?.[1].spike.degPerFrame).toBeCloseTo(40, 6)
+    expect(jumps?.[1].settled.degPerFrame).toBeCloseTo(0.05, 6)
+    expect(new SecondaryMotionMeasure(crossingRig, null).finish().jumps).toBeUndefined()
+  })
+
+  it('refuses a jump the run does not reach or holds too briefly to read as settled', () => {
+    expect(() => new SecondaryMotionMeasure(crossingRig, null, [{ degrees: 5, frame: 100 }, { degrees: 25, frame: 300 }], 300)).toThrow(RangeError)
+    expect(() => new SecondaryMotionMeasure(crossingRig, null, [{ degrees: 5, frame: 100 }, { degrees: 25, frame: 220 }], 500)).toThrow(RangeError)
+    expect(() => new SecondaryMotionMeasure(crossingRig, null, [{ degrees: 5, frame: 0 }, { degrees: 25, frame: 300 }], 500)).toThrow(RangeError)
+  })
+})
+
 describe('turn past the limit', () => {
   /** A hips bone and two bones hung from its body: `locked` locks rotation, `limited` allows 20 degrees on one axis. */
   const degree = Math.PI / 180

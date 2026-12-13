@@ -133,6 +133,15 @@ a `hold` cue, keeps every bone that no simulated body owns, and her place on
 the ground, where the hold found them, so only hair and cloth still move. The
 hold stops her wherever the walk has her. A `settle` run with `--secondary`
 reports rest jitter; see [Secondary motion](#secondary-motion).
+`jump` (version 1, idle class) defaults to 30 s, accepts no less than 11 s,
+and needs no clip: a `hold` cue at 0 s holds her still, then two `hold-turn` cues 5 s apart end 5 s
+before the run does, at 20 and 25 s in a 30 s run. A `hold-turn` cue turns the
+held upper body (`上半身`) that many more degrees about its own Z axis in one
+frame and holds it there, with no physics reset: 5 degrees, then 25. It
+records a `hold-turn:<degrees>` marker and needs an earlier `hold` cue. Only a
+seeded `observe-jump` marker depends on the seed. A `jump` run with
+`--secondary` reports how hair and cloth settle after each turn; see
+[Secondary motion](#secondary-motion).
 `walk-mood-arc` (version 1, walk class, for visual review of walk styles) defaults
 to 150 s, also its cap: `walk`'s long first leg, 0 to +19.5 leg lengths, walked
 out and back once every 30 s at walk pace, while `mood` cues (the mood the body
@@ -995,7 +1004,7 @@ needs no GPU. Models and textures remain outside the repository. The optional
 load and gaze integration tests use `AIRI_QA_MMD_MODEL` when set.
 
 `--model`, `--scenario` and `--out` are required. Scenarios are `idle`,
-`idle-drive`, `music`, `music-beat`, `gaze-shift`, `speak`, `talk`, `speak-phrases`, `gesture-under-clip`, `emotions`, `walk`, `settle`,
+`idle-drive`, `music`, `music-beat`, `gaze-shift`, `speak`, `talk`, `speak-phrases`, `gesture-under-clip`, `emotions`, `walk`, `settle`, `jump`,
 `walk-mood-arc`, `touch`, `sleepy-no-clip`, `emotion-bands`, `touch-sides`, `emotion-compose`, `idle-acts`, `idle-self-touch`, `idle-hands`, `idle-postures` and `idle-scripted`. Seed defaults to 1;
 duration and warm-up default to the scenario's values (10 s warm-up).
 Scored duration is capped at 120 s, except for `walk-mood-arc` (150 s), `emotion-bands` (200 s), `touch-sides` and `emotion-compose` (50 s each) and the idle-class `idle`, `idle-drive`, `music`, `music-beat` and
@@ -1327,9 +1336,16 @@ anchor, the nearest ancestor the skeleton places.
   bones swings more than 45 degrees since the frame before. A one-frame pop
   shows here where the median turn past the limit hides it. The cutover gate
   reads `fastFrames`; the largest is a reading only.
-- `restJitter`, only in a run with a `hold` cue (`settle`): the largest turn
+- `restJitter`, only in a run with a `hold` cue (`settle` and `jump`): the largest turn
   of any simulated bone between consecutive frames in the run's last quarter
   second, in degrees per frame, and the bone.
+- `jumps`, only in a run with `hold-turn` cues (`jump`): per cue, its
+  `degrees`, its scored `frame`, and two readings of the largest turn of any
+  simulated bone between consecutive frames, in degrees per frame, with the
+  bone: `spike`, over the first second from the turn, and `settled`, over the
+  last 2 s before the next turn or the end of the run. A window starts on the
+  frame the runner applies the cue. The cutover gate reads `settled`; the spike
+  and the `jump` run's rest jitter are readings only.
 
 `frames` is the count of measured frames, for gates in a share of the run's
 frames. Under Bullet the block holds no bone stretch: Bullet has no segments to
@@ -1369,7 +1385,7 @@ pnpm qa:motion3d secondary --list rigs.tsv --out .temp/qa/secondary-bullet
 
 `qa:motion3d secondary` runs the gate runs of the secondary solver on every
 model of a list (the `--list` format of [Arm clearance](#arm-clearance)):
-`walk`, `idle-drive`, `speak` and `settle`, each with seed 1, 30 s scored after
+`walk`, `idle-drive`, `speak`, `settle` and `jump`, each with seed 1, 30 s scored after
 a 10 s warm-up and `--secondary`, each in its own process, at most two at a
 time (`--parallel`, default 2). After those it runs `walk` three more times
 without the measures, one at a time, for the cost. Every run simulates on the
@@ -1392,7 +1408,7 @@ file), the system load before and after the cost runs, and per rig:
 
 The file holds labels and numbers and no path; the runs and their logs stay
 under `<out>`. The exit code is 1 when a run ended without a measure, a
-`settle` run has no rest jitter, a cost run has no `physics.update` timing, or
+`settle` run has no rest jitter, a `jump` run has no jumps, a cost run has no `physics.update` timing, or
 a rig's four `walk` runs disagree on the performer digest, or, with
 `--compare`, a gate line fails, and 2 on invalid arguments, an existing
 `--out`, a missing model or a `--compare` file that is not a sweep.
@@ -1408,7 +1424,10 @@ own, older commit, from before the performer moved; it was not rerun.
 `qa:motion3d clearance` sweeps of the same rigs on Bullet, one per seed, for
 the gate's `--bullet-clearance`. Each names the commit and the seed it was
 measured on. Only seed 1 is committed until the baselines are next
-regenerated; the commands below write all three. To reproduce
+regenerated; the commands below write all three. The `baseline.json` sweep
+must include the `jump` run: without it, every jump line fails as missing. The
+committed one predates the `jump` run, so until it is measured again, compare
+against a fresh Bullet sweep. To reproduce
 them, with a list of the gate rigs labelled `vivian`, `chisa`, `ellen`,
 `aemeath`, `carlotta`, `elysia` and `aha`:
 
@@ -1486,6 +1505,13 @@ is from an older commit, so its commit line fails. Per gate run:
 - fast swing frames (`swingStep.fastFrames`) at most Bullet's plus 1% of the
   run's frames;
 - in `settle`, rest jitter not above Bullet's and under 0.1 degrees a frame;
+- in `jump`, per turn, the settled reading (`jumps[].settled`) under 1 degree
+  a frame and not above Bullet's. The 1 degree limit alone says hair and cloth
+  came to rest after a one-frame jump, whatever Bullet does, so it still means
+  something against an old baseline. Both sweeps must hold every turn of the
+  scenario at the same frames. The
+  `jump` run is judged by these lines and the model hash and performer digest
+  only: its spikes are readings, and the other lines do not apply to it;
 - bone stretch under 5%.
 
 Per rig, the median `physics.update` mean and 95th percentile of the `walk`

@@ -12,6 +12,7 @@ import { createRun, readGitStateFromRepo } from '../../evidence/run'
 import { analyseClearanceModel, MMDClearanceRecorder } from '../clearance/mmd'
 import { POSE_RECORDING_FILES } from '../pose-recording'
 import { parseRunArguments } from '../runner/arguments'
+import { cueFrame, runFrames } from '../runner/cues'
 import { Motion3dUsageError } from '../runner/recipe'
 import { runMotion3dScenario } from '../runner/run'
 import { loadSecondarySource, MMDSecondaryRecorder, SimulatedRotationDigest } from '../secondary/mmd'
@@ -33,13 +34,15 @@ export async function runMotion3d(args: readonly string[], context: Motion3dCliC
     const input = { ...options, git, signal: context.signal }
     // The measure reads each frame through the read-only hook; the determinism replay runs without it, so a measure that
     // wrote to the run would fail that check.
-    const warmupFrames = Math.round(options.warmupSeconds * 60)
+    const { warmupFrames, frames } = runFrames(options.warmupSeconds, options.seconds)
     const clearance = options.clearance ? new MMDClearanceRecorder(await analyseClearanceModel(options.model, options.solver), warmupFrames) : null
     // The determinism replay of a secondary solver run compares the simulated bones too, with or without the measures.
     const digested = options.verifyDeterminism && (options.secondary || options.solver === 'secondary')
     const secondarySource = options.secondary || digested ? await loadSecondarySource(options.model, options.solver) : null
+    const timeline = options.scenario.timeline(options.seed, options.seconds)
+    const jumps = timeline.flatMap(cue => cue.kind === 'hold-turn' ? [{ degrees: cue.degrees, frame: cueFrame(cue.at, options.warmupSeconds) - warmupFrames }] : [])
     const secondary = secondarySource && options.secondary
-      ? new MMDSecondaryRecorder(secondarySource, warmupFrames, Math.round(options.seconds * 60), options.scenario.timeline(options.seed, options.seconds).some(cue => cue.kind === 'hold'))
+      ? new MMDSecondaryRecorder(secondarySource, warmupFrames, frames - warmupFrames, timeline.some(cue => cue.kind === 'hold'), jumps)
       : null
     // The trace does not hold the simulated bones, so the determinism replay compares them by digest.
     const digests = secondarySource && digested ? [new SimulatedRotationDigest(secondarySource), new SimulatedRotationDigest(secondarySource)] : null

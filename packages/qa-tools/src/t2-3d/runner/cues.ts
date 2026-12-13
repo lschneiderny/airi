@@ -21,6 +21,25 @@ export const ENERGY_MARKER = 'energy:'
 /** Label prefix of the marker a `mood` cue records, followed by `valence,arousal,tension`: `mood:0.8,0.8,0.15`. */
 export const MOOD_MARKER = 'mood:'
 
+/** The runner's 60 Hz frame counts: the warm-up's and the whole run's, warm-up included. */
+export function runFrames(warmupSeconds: number, seconds: number): { warmupFrames: number, frames: number } {
+  return { warmupFrames: Math.round(warmupSeconds * 60), frames: Math.round((warmupSeconds + seconds) * 60) }
+}
+
+/** Whether the runner applies a cue at scored second `at` on run frame `frame`, warm-up included. */
+export function cueDue(at: number, frame: number, warmupSeconds: number): boolean {
+  return at <= frame / 60 - warmupSeconds + 1e-9
+}
+
+/** The first run frame, warm-up included, on which the runner applies a cue at scored second `at`. */
+export function cueFrame(at: number, warmupSeconds: number): number {
+  // No frame before this one is due: its time is at least a frame short of the cue's.
+  let frame = Math.max(0, Math.floor((at + warmupSeconds) * 60) - 1)
+  while (!cueDue(at, frame, warmupSeconds))
+    frame++
+  return frame
+}
+
 /** The runner's synthetic clip; the driver only says when it claims and releases the arm. */
 export interface Motion3dClipControl {
   claim: () => void
@@ -56,6 +75,8 @@ export class Motion3dCueDriver {
   goalCancelled = false
   /** Set by a `hold` cue: the runner holds every bone the skeleton places, and her place, from then on. */
   holding = false
+  /** The sum of the `hold-turn` cues so far: how far the held upper body has turned, degrees. */
+  holdTurnDegrees = 0
   private sequence = 0
   private activity: PerformanceState = { mode: 'idle', attention: 'camera', away: false }
   private speech: { cue: Extract<Motion3dCue, { kind: 'voice' }>, start: number, peak: number } | null = null
@@ -168,6 +189,12 @@ export class Motion3dCueDriver {
       case 'hold':
         this.holding = true
         this.event({ t, kind: 'marker', label: 'hold' })
+        return
+      case 'hold-turn':
+        if (!this.holding)
+          throw new TypeError('a hold-turn cue needs an earlier hold cue')
+        this.holdTurnDegrees += cue.degrees
+        this.event({ t, kind: 'marker', label: `hold-turn:${cue.degrees}` })
         return
       default:
         cue satisfies never

@@ -35,7 +35,7 @@ import { GROOVE_LOCK_MARKER, idleDriveDetail, idleMarkerLabel } from '../idle-dr
 import { PoseRecorder } from '../pose-recording'
 import { scriptBeats } from '../scenarios'
 import { CLAIM_CLIP_NAME, CLAIM_TRACE_BONES, Motion3dClaimClip } from './claim-clip'
-import { Motion3dCueDriver } from './cues'
+import { cueDue, Motion3dCueDriver, runFrames } from './cues'
 import { Motion3dFaultStage } from './faults'
 import { Motion3dHold } from './hold'
 import { loadHeadlessMMD } from './loader'
@@ -220,7 +220,7 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
     // A scenario with a `hold` cue gets the hold stage after every pose stage; the stage lists of other scenarios stay as they were.
     if (timeline.some(cue => cue.kind === 'hold')) {
       const hold = new Motion3dHold(mmd.mesh, new Set(physicsOwned))
-      stages.pose.push({ id: 'hold', run: () => hold.run(cues.holding) })
+      stages.pose.push({ id: 'hold', run: () => hold.run(cues.holding, cues.holdTurnDegrees) })
     }
     // A fault breaks one stage's output on purpose; without one the stage list is the one the app runs.
     if (options.fault) {
@@ -265,8 +265,7 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
       omitted,
       detail,
     }
-    const warmupFrames = Math.round(options.warmupSeconds * 60)
-    const frames = Math.round((options.warmupSeconds + options.seconds) * 60)
+    const { warmupFrames, frames } = runFrames(options.warmupSeconds, options.seconds)
     sampler.recorder.start({
       kind: MOTION_TRACE_KIND,
       version: MOTION_TRACE_VERSION,
@@ -286,7 +285,7 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
         await setImmediate(undefined, { signal: options.signal })
       naturalSeconds = frame / 60
       const scoredTime = naturalSeconds - options.warmupSeconds
-      while (nextCue < timeline.length && timeline[nextCue].at <= scoredTime + 1e-9)
+      while (nextCue < timeline.length && cueDue(timeline[nextCue].at, frame, options.warmupSeconds))
         cues.apply(timeline[nextCue++], naturalSeconds)
       // A beat reaches the conductor at the first frame after it arrives, as the stage hands a detected beat on.
       while (nextBeat < beats.length && beats[nextBeat].at <= scoredTime + 1e-9)
