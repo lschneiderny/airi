@@ -25,7 +25,10 @@ export function readSecondarySource(mmd: MMD): SecondarySource {
   const transform = new Matrix4()
   const rotation = new Quaternion()
   return {
-    bones: pmx.bones.map(bone => ({ name: bone.name, parent: bone.parentBoneIndex })),
+    bones: pmx.bones.map((bone) => {
+      const position = new Vector3().fromArray(bone.position).applyMatrix4(mesh.bindMatrix)
+      return { name: bone.name, parent: bone.parentBoneIndex, position: [position.x, position.y, position.z] as const }
+    }),
     bodies: pmx.rigidBodies.map(body => ({
       name: body.name,
       bone: body.boneIndex,

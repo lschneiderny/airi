@@ -37,7 +37,8 @@ export interface SecondaryJoint {
 
 /** What the measure reads of a rig, once, before the run. */
 export interface SecondarySource {
-  readonly bones: readonly { readonly name: string, readonly parent: number }[]
+  /** Every bone: its name, its parent index (-1 at a root), and its head's bind position, mesh bind matrix applied. */
+  readonly bones: readonly { readonly name: string, readonly parent: number, readonly position: readonly [number, number, number] }[]
   readonly bodies: readonly SecondaryBody[]
   /** The author's joints, by the indices of the two bodies they join, with their rotation limits in radians per axis. */
   readonly joints: readonly SecondaryJoint[]
@@ -55,7 +56,7 @@ export interface Motion3dPiercingClass {
   pairs: number
   /** Frames in which any pair is deeper than `PIERCED_DEPTH`. */
   piercedFrames: number
-  /** The deepest depth of any pair in any frame, model units, past the pair's depth in the rest pose. */
+  /** The deepest depth of any pair in any frame, model units, past the pair's allowance: its rest or forced depth. */
   deepest: number
   /** The pair of the deepest depth, by body name; null while nothing is inside a collider. */
   deepestPair: { body: string, collider: string } | null
@@ -169,6 +170,11 @@ interface PiercingPair {
   readonly collider: number
   /** The pair's depth in the rest pose. */
   readonly restDepth: number
+  /**
+   * For a bone whose head the skeleton places (its parent has no simulated body): the parent (-1 for none) and the
+   * distance from the head to the body's centre. Null for a bone further down a chain.
+   */
+  readonly placedHead: { readonly parent: number, readonly reach: number } | null
 }
 
 class PiercingClass {
@@ -186,8 +192,10 @@ class PiercingClass {
  * - A simulated bone is a bone with a simulated body, and its first body in file order stands for it.
  * - A chain hangs from its anchor: the nearest ancestor of the bone that the skeleton places; the anchor sorts its
  *   pairs into head-hung and body-hung.
- * - A pair counts only past the depth it has in the rest pose, so a body the author drew inside a collider it may touch
- *   is not pierced while it stays there.
+ * - A pair counts only past its allowance, the larger of its depth in the rest pose and its forced depth, so a body the
+ *   author drew inside a collider it may touch is not pierced while it stays there. The forced depth is for the first
+ *   bone of a chain, whose head the skeleton places: the depth of that head in the collider less the head's distance
+ *   from the body's centre. No solver that keeps the head where the skeleton puts it can bring the centre out further.
  * - Joint groups are the sets of simulated bodies the author's joints connect; a joint to a bone-following body
  *   connects nothing.
  */
@@ -245,7 +253,11 @@ export class SecondaryMotionMeasure {
         if (!mayTouch(bodies[s], bodies[c]))
           continue
         const restDepth = depthInside(Float64Array.from(bodies[c].rest), 0, bodies[c], rest[12], rest[13], rest[14])
-        ;(anchor >= 0 && underHead(anchor) ? head : body).push({ body: s, collider: c, restDepth })
+        const bone = bones[bodies[s].bone]
+        const placedHead = firstOf.has(bone.parent)
+          ? null
+          : { parent: bone.parent, reach: Math.hypot(rest[12] - bone.position[0], rest[13] - bone.position[1], rest[14] - bone.position[2]) }
+        ;(anchor >= 0 && underHead(anchor) ? head : body).push({ body: s, collider: c, restDepth, placedHead })
       }
     }
     this.classes = { headHung: new PiercingClass(head), bodyHung: new PiercingClass(body) }
@@ -327,19 +339,34 @@ export class SecondaryMotionMeasure {
     for (const i of this.needed)
       multiply(pose.skin, bodies[i].bone * 16, bodies[i].rest, 0, this.placed, i * 16)
     for (const cls of [this.classes.headHung, this.classes.bodyHung])
-      this.samplePiercing(cls)
+      this.samplePiercing(cls, pose)
     this.sampleCrossing()
     this.sampleLimitExcess(pose)
     if (this.jitterFrom !== null && frame >= this.jitterFrom - 1)
       this.sampleJitter(frame, pose)
   }
 
-  private samplePiercing(cls: PiercingClass): void {
+  private samplePiercing(cls: PiercingClass, pose: SecondaryPose): void {
     const { placed } = this
+    const { bodies, bones } = this.source
     let pierced = false
     for (const pair of cls.pairs) {
       const s = pair.body * 16
-      const depth = depthInside(placed, pair.collider * 16, this.source.bodies[pair.collider], placed[s + 12], placed[s + 13], placed[s + 14]) - pair.restDepth
+      const collider = bodies[pair.collider]
+      let allowance = pair.restDepth
+      if (pair.placedHead) {
+        // The head where the parent's skinning matrix carries its bind position. Depth falls no faster than a point
+        // moves, so the centre, a fixed reach from the head, is at least this deep whatever the solver does.
+        const [x, y, z] = bones[bodies[pair.body].bone].position
+        const k = pair.placedHead.parent * 16
+        const skin = pose.skin
+        const hx = pair.placedHead.parent < 0 ? x : skin[k] * x + skin[k + 4] * y + skin[k + 8] * z + skin[k + 12]
+        const hy = pair.placedHead.parent < 0 ? y : skin[k + 1] * x + skin[k + 5] * y + skin[k + 9] * z + skin[k + 13]
+        const hz = pair.placedHead.parent < 0 ? z : skin[k + 2] * x + skin[k + 6] * y + skin[k + 10] * z + skin[k + 14]
+        const forced = depthInside(placed, pair.collider * 16, collider, hx, hy, hz) - pair.placedHead.reach
+        allowance = Math.max(allowance, forced)
+      }
+      const depth = depthInside(placed, pair.collider * 16, collider, placed[s + 12], placed[s + 13], placed[s + 14]) - allowance
       if (depth > PIERCED_DEPTH)
         pierced = true
       if (depth > cls.deepest) {
