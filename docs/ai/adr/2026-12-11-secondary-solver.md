@@ -207,4 +207,3 @@ Readings, the largest over each rig's four gate runs, as main's solver / after /
 | Aha | 93.8 / 84.2 / 95.9 | 159.7 / 153.1 / 125.3 | 27 / 34 / 15 |
 
 Per run, Vivian's `idle-drive` goes from 151.0 to 65.0 degrees past the limit and from 38 fast frames to 0; her `walk` goes from 114.6 to 143.7 and from 24 to 36, on the sleeve that meets the skirt. Aha's peak is the skirt flipped over the arm in `speak` (27 / 34 / 1 fast frames), which issue 291 is fixing. Bullet's Vivian and Chisa counts are high because their sleeves and hair swing fast. A swing line was proposed: per run, the solver's fast frames at most Bullet's plus 1% of the run's frames. On main's solver it fails only Aha's `speak`. The run lead deferred the line until issue 291's fix lands.
-
