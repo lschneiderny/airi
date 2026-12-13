@@ -27,12 +27,12 @@ function pose(bones: number, moved: Record<number, [number, number, number]> = {
  * bone beside it; and a hair bone under the head whose body touches nothing.
  */
 const BONES = [
-  { name: 'root', parent: -1 },
-  { name: 'hips', parent: 0 },
-  { name: 'leg', parent: 1 },
-  { name: 'skirt', parent: 1 },
-  { name: 'head', parent: 0 },
-  { name: 'hair', parent: 4 },
+  { name: 'root', parent: -1, position: [0, 0, 0] as const },
+  { name: 'hips', parent: 0, position: [0, 10, 0] as const },
+  { name: 'leg', parent: 1, position: [1, 9, 0] as const },
+  { name: 'skirt', parent: 1, position: [0, 9.5, 0] as const },
+  { name: 'head', parent: 0, position: [0, 14, 0] as const },
+  { name: 'hair', parent: 4, position: [0, 15, -1] as const },
 ]
 const piercingRig: SecondarySource = {
   bones: BONES,
@@ -76,6 +76,23 @@ describe('piercing', () => {
     expect(bodyHung !== 'no pair' && bodyHung.deepest).toBeCloseTo(0.4, 12)
   })
 
+  it('does not charge a body for the depth the skeleton forces on its bone\'s head, only for depth past it', () => {
+    // A chest sphere of radius 1 on the leg bone, at rest far from the skirt; without the hips sphere, which would
+    // charge the same move.
+    const rig = { ...piercingRig, bodies: [...piercingRig.bodies.filter(body => body.name !== 'hips'), body('chest', 2, 0, 0, [1, 0, 0], [3, 9.5, 0])] }
+    const measure = new SecondaryMotionMeasure(rig, null)
+    measure.sample(0, pose(BONES.length))
+    // The sphere comes to sit on the skirt bone's head, which the hips place: the body's centre, 0.5 from that head,
+    // cannot be less than 0.5 inside the sphere, so that much is not charged.
+    measure.sample(1, pose(BONES.length, { 2: [-3, 0, 0] }))
+    expect(measure.finish().piercing.bodyHung).toMatchObject({ piercedFrames: 0, deepest: 0 })
+    // The skirt's body then turns 0.3 further in than its head forces it: that is charged.
+    measure.sample(2, pose(BONES.length, { 2: [-3, 0, 0], 3: [0, 0.3, 0] }))
+    const { bodyHung } = measure.finish().piercing
+    expect(bodyHung).toMatchObject({ piercedFrames: 1, deepestPair: { body: 'skirt', collider: 'chest' } })
+    expect(bodyHung !== 'no pair' && bodyHung.deepest).toBeCloseTo(0.3, 12)
+  })
+
   it('reports "no pair" for a class without pairs', () => {
     const measure = new SecondaryMotionMeasure(piercingRig, null)
     measure.sample(0, pose(BONES.length))
@@ -85,7 +102,12 @@ describe('piercing', () => {
 
 /** Two unjoined chains side by side under the hips, 2 units apart, each body 0.3 in radius. */
 const crossingRig: SecondarySource = {
-  bones: [{ name: 'root', parent: -1 }, { name: 'hips', parent: 0 }, { name: 'left', parent: 1 }, { name: 'right', parent: 1 }],
+  bones: [
+    { name: 'root', parent: -1, position: [0, 0, 0] },
+    { name: 'hips', parent: 0, position: [0, 10, 0] },
+    { name: 'left', parent: 1, position: [-1, 9, 0] },
+    { name: 'right', parent: 1, position: [1, 9, 0] },
+  ],
   bodies: [
     body('left', 2, 1, 0, [0.3, 0, 0], [-1, 8, 0]),
     body('right', 3, 1, 0, [0.3, 0, 0], [1, 8, 0]),
@@ -149,7 +171,12 @@ describe('turn past the limit', () => {
   /** A hips bone and two bones hung from its body: `locked` locks rotation, `limited` allows 20 degrees on one axis. */
   const degree = Math.PI / 180
   const limitRig: SecondarySource = {
-    bones: [{ name: 'hips', parent: -1 }, { name: 'locked', parent: 0 }, { name: 'limited', parent: 0 }, { name: 'free', parent: 0 }],
+    bones: [
+      { name: 'hips', parent: -1, position: [0, 10, 0] },
+      { name: 'locked', parent: 0, position: [-1, 9, 0] },
+      { name: 'limited', parent: 0, position: [1, 9, 0] },
+      { name: 'free', parent: 0, position: [0, 9, 1] },
+    ],
     bodies: [
       body('hips', 0, 0, 0, [1, 0, 0], [0, 10, 0]),
       body('locked', 1, 1, 0, [0.3, 0, 0], [-1, 8, 0]),
@@ -195,7 +222,7 @@ describe('turn past the limit', () => {
     // `locked` is simulated; `bare` below it has no body, so physics moves it; `held` below that is drawn by the reader.
     const rig: SecondarySource = {
       ...limitRig,
-      bones: [...limitRig.bones, { name: 'bare', parent: 1 }, { name: 'held', parent: 4 }],
+      bones: [...limitRig.bones, { name: 'bare', parent: 1, position: [-1, 8, 0] }, { name: 'held', parent: 4, position: [-1, 7, 0] }],
       bodies: [...limitRig.bodies, body('held', 5, 1, 0, [0.3, 0, 0], [-1, 6, 0])],
       joints: [...limitRig.joints, { a: 0, b: 4, rotationMin: [0, 0, 0], rotationMax: [0, 0, 0] }],
     }
