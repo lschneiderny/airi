@@ -101,7 +101,7 @@ describe('mmd frame pipeline', () => {
     expect(events).toEqual(['reset', 'physics'])
   })
 
-  it('caps physics at two fixed steps per frame and leaves on-time frames and pose-stage time unchanged', () => {
+  it('passes physics the same frame time the pose stages get', () => {
     const { mmd, pipeline } = fixture()
     const physicsDt: number[] = []
     const stageDt: number[] = []
@@ -116,8 +116,30 @@ describe('mmd frame pipeline', () => {
     pipeline.step(2 / 65)
     pipeline.step(1 / 30)
     pipeline.step(1)
-    expect(physicsDt).toEqual([1 / 60, 2 / 65, 2 / 65, 2 / 65])
     expect(stageDt).toEqual([1 / 60, 2 / 65, 1 / 30, 1 / 20])
+    expect(physicsDt).toEqual(stageDt)
+  })
+
+  it('skips a loop wrap or a requested reset while physics is off', () => {
+    const mmd = createModel()
+    const mixer = new AnimationMixer(mmd.mesh)
+    const pipeline = new MMDFramePipeline({ mmd, mixer, metrics: new MMDFrameMetrics() })
+    const resets: string[] = []
+    mmd.physics = {
+      createHelper: () => { throw new Error('Unused helper') },
+      reset: () => resets.push('reset'),
+      update: () => {},
+    }
+    const clip = new AnimationClip('loop', 0.1, [
+      new VectorKeyframeTrack('.bones[頭].position', [0, 0.1], [0, 9, 0, 0, 9, 0]),
+    ])
+    pipeline.options.physics = false
+    pipeline.enqueue(() => mixer.clipAction(clip).setLoop(LoopRepeat, Infinity).play())
+    pipeline.requestPhysicsReset()
+    pipeline.step(0.05)
+    pipeline.step(0.05)
+    pipeline.step(0.05)
+    expect(resets).toEqual([])
   })
 
   it('counts requested physics resets once per applied reset and never counts a loop wrap', () => {

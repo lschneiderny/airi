@@ -113,7 +113,7 @@ export function mmdArmBodies<Body extends Pick<PmxObject.RigidBody, 'boneIndex' 
   return bodies.filter(body => body.physicsMode === PHYSICS_FOLLOW_BONE && onArm(body.boneIndex))
 }
 
-/** Ammo collides a pair only when each body's mask holds the other's group. */
+/** Physics collides a pair only when each body's mask holds the other's group. */
 export function mmdBodiesCollide(a: Pick<PmxObject.RigidBody, 'collisionGroup' | 'collisionMask'>, b: Pick<PmxObject.RigidBody, 'collisionGroup' | 'collisionMask'>): boolean {
   return (a.collisionMask & (1 << b.collisionGroup)) !== 0 && (b.collisionMask & (1 << a.collisionGroup)) !== 0
 }

@@ -126,7 +126,7 @@ describe('createMMDAnimationManager', () => {
     expect(mmd.updates).toHaveLength(2)
   })
 
-  it('gives Ammo the prepared garment collision masks when it builds physics', async () => {
+  it('gives the secondary solver the prepared garment collision masks when it builds physics', async () => {
     const { mmd: fixture } = bodyFixture(0, Math.PI, {
       arms: true,
       bodies: true,
@@ -153,6 +153,42 @@ describe('createMMDAnimationManager', () => {
     try {
       await manager.init()
       expect(groupsAtInstall).toEqual([true])
+    }
+    finally {
+      manager.dispose()
+    }
+  })
+
+  it('shows hair in its drawn pose while physics is off, and starts it from rest when physics turns on', async () => {
+    const fixture = bodyFixture(0, Math.PI, { hair: true })
+    const manager = createMMDAnimationManager(fixture.mmd)
+    const hair = fixture.bone('髪')
+    try {
+      await manager.init()
+      manager.update(1 / 60)
+      // A pose stage tilts the head, and the hair swings away from its drawn rotation.
+      const turn = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), Math.PI / 3)
+      manager.pipeline.poseStages.push({ id: 'tilt', run: () => fixture.bone('頭').quaternion.copy(turn) })
+      for (let frame = 0; frame < 30; frame++)
+        manager.update(1 / 60)
+      expect(hair.quaternion.angleTo(new Quaternion())).toBeGreaterThan(0.05)
+
+      // With physics off, a drawn pose that keys the hair shows on every frame, the first included.
+      const keyed = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), 0.75)
+      manager.pipeline.poseStages.push({ id: 'key', run: () => hair.quaternion.copy(keyed) })
+      manager.setPhysicsEnabled(false)
+      for (let frame = 0; frame < 3; frame++) {
+        manager.update(1 / 60)
+        expect(hair.quaternion.angleTo(keyed)).toBeLessThan(1e-6)
+      }
+      manager.pipeline.poseStages.pop()
+      manager.update(1 / 60)
+      expect(hair.quaternion.angleTo(new Quaternion())).toBeLessThan(1e-6)
+
+      manager.setPhysicsEnabled(true)
+      manager.update(1 / 60)
+      // From rest: one frame of gravity moves it a little, nowhere near the swing it had.
+      expect(hair.quaternion.angleTo(new Quaternion())).toBeLessThan(0.01)
     }
     finally {
       manager.dispose()

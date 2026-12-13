@@ -22,8 +22,8 @@ reaching feature parity with the Live2D and VRM renderers:
   or a bare model URL. A ZIP with several model files loads the largest one,
   so an accessory packed beside the character (a weapon, an umbrella) is not
   taken for it.
-- **Physics** for hair, skirts, and custom rigs via Bullet (Ammo.js) — rigid
-  bodies and 6-DOF spring joints, toggleable at runtime.
+- **Physics** for hair, skirts, and custom rigs on the secondary solver, which
+  reads the author's rigid bodies and spring joints, toggleable at runtime.
 - **IK** (CCD solver) and **append-bone ("grant")** propagation for standard
   and custom rigs.
 - **Importable, mappable motions**: import VMD clips (persisted to IndexedDB,
@@ -102,19 +102,20 @@ reaching feature parity with the Live2D and VRM renderers:
 
 It builds on [`@moeru/three-mmd`](https://github.com/moeru-ai/three-mmd) for
 PMX/PMD loading, VMD animation building, IK, append-bone propagation, toon
-materials, outlines, and the shared runtime update order. Physics comes from
-`@moeru/three-mmd-physics-ammo` and is loaded lazily, so the Ammo runtime is
-initialized only after a live MMD model is mounted. That package bundles
-`ammojs-typed`, which is Bullet compiled to WebAssembly and then translated to
-plain JavaScript (wasm2js); it loads no WebAssembly module. One fixed physics
-step costs about 10 ms of main-thread time for a full model.
+materials, outlines, and the shared runtime update order. Physics is the
+secondary solver below, installed in `@moeru/three-mmd`'s physics slot when a
+live MMD model is mounted. It runs on the main thread in plain TypeScript, with
+no WebAssembly and no GPU.
 
 ### Secondary solver service
 
 `./composables/mmd/secondary` runs a model's hair and cloth on the
-[secondary solver](../../docs/ai/adr/2026-12-11-secondary-solver.md) in the
-physics slot Ammo fills. Until the cutover only `qa:motion3d run --solver
-secondary` installs it; the app keeps Bullet and has no switch.
+[secondary solver](../../docs/ai/adr/2026-12-11-secondary-solver.md) in
+`@moeru/three-mmd`'s physics slot. The animation manager installs it for every
+MMD model, with the default hang of 8 degrees. Turning physics off shows hair
+and cloth in their drawn pose, keyed bones included; turning it on asks for a
+reset, so they start from rest. Gravity changes how far they hang; at zero gravity they hold their
+drawn shape.
 
 - `readMMDSecondaryRig(pmx)` reads the author's physics rig once, after the arm
   collision setup, into the solver's tables. It follows the reading rules of
@@ -150,9 +151,11 @@ secondary` installs it; the app keeps Bullet and has no switch.
 
 `src/composables/mmd/work-budget.test.ts` measures **counts, not time**. It runs
 the composed headless MMD stages on an asset-free body fixture, with hair, arms,
-body colliders, seeded Natural input and real Ammo physics. After 60 warm-up
-frames it counts matrix updates, CCD chain-link solves, physics updates, Bullet
-substeps and pipeline stage calls over 600 frames at 60 Hz. The committed limits
+body colliders, seeded Natural input and the secondary solver. After 60 warm-up
+frames it counts matrix updates, CCD chain-link solves, and pipeline stage
+calls over 600 frames at 60 Hz, and reads the solver's own counts of its
+updates and substeps (`stats()`): 600 frames at 60 Hz are exactly 2,400
+substeps of 1/240 s. The committed limits
 are in `src/composables/mmd/work-budget.json`; each entry requires a reason.
 The idle fixture's planted feet currently exit before the inner CCD solve, so
 its zero IK budget does not describe the cost of walking or other poses.
@@ -329,15 +332,12 @@ feel the travel, and a teleport resets it once. During a measurement,
 (`requestPhysicsReset`, for example a stage teleport); loop wraps are not
 counted.
 
-The pipeline clamps a frame's time to 1/20 s and lets physics catch up by at
-most two of Ammo's fixed 1/65 s steps per frame
-(`MMD_PHYSICS_MAX_STEPS_PER_FRAME`). A 60 Hz frame takes one or two steps (1.08
-on average), so the cap applies only to frames later than about 30.8 ms. It
-drops the simulated time beyond two steps instead of carrying it into later
-frames. One Ammo step costs about 10 ms of main-thread time for a full model,
-so an uncapped catch-up after one late frame made the next frames late as well.
-Pose stages keep the full clamped time; only the physics clock slows on those
-late frames.
+The pipeline clamps a frame's time to 1/20 s and passes it whole to physics.
+The secondary solver runs at most 8 substeps of 1/240 s per update (33 ms) and
+drops the rest, so a frame later than that slows hair and cloth and does not
+make the next frames late. A mixer loop wrap still resets physics: a loop whose
+end and start differ jumps the skeleton in one frame, and measured on the gate
+rigs the solver did not settle after such a jump without a reset.
 
 The scene registers these pose stages in order: `natural`, `locomotion`,
 `body-torso`, `foot-contact`, `body-head`, `body-arms`, `eyes`, `classic-gaze`,
@@ -753,7 +753,7 @@ While Natural drives the model, the scene turns canvas pointer input into pokes
 and pets (`src/composables/mmd/touch/`). Pointer rays hit the model's PMX rigid
 bodies as analytic shapes (sphere radius, box half-extents, capsule radius and
 cylinder height along Y), posed from bone matrices through a body-to-bone offset
-stored at load; the Ammo world is never read. Bodies under 頭/首 are `head`, and
+stored at load; the physics service is never read. Bodies under 頭/首 are `head`, and
 bodies under 上半身/上半身2/上半身3/下半身 are `body`. A model without usable rigid
 bodies falls back to a skinned mesh raycast and the hit face's heaviest bone.
 `NaturalTouchGestures` from `@proj-airi/motion-driver-natural/touch-gestures`,

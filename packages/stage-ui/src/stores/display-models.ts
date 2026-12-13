@@ -144,8 +144,8 @@ export const useDisplayModelsStore = defineStore('display-models', () => {
       // NOTICE:
       // Preview generation is best-effort and must not block the import.
       // MMD preview spins up an offscreen WebGL context and the three-stdlib
-      // MMDLoader; if that throws (context limits, parse error, missing Ammo
-      // module), the model should still import — just without a thumbnail.
+      // MMDLoader; if that throws (context limits, parse error), the model
+      // should still import — just without a thumbnail.
       // Removal condition: preview generation is guaranteed non-throwing.
       try {
         if (!generateMMDPreview)
