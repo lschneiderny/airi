@@ -142,6 +142,14 @@ type ClearanceRun = NonNullable<ComparedResults['rows'][number]['clearance']>
 
 /** The seeds the cutover gate's arm clearance line reads, one sweep each per side. */
 export const CLEARANCE_SEEDS: readonly number[] = [1, 2, 3]
+/** The scenarios a clearance sweep runs by default, and the ones the cutover gate needs of every rig. */
+export const CLEARANCE_SCENARIOS: readonly string[] = ['idle-drive', 'speak', 'walk']
+
+/** What the cutover gate needs of the clearance sweeps: these seeds on each side, and every rig in every clearance scenario. */
+export interface ClearanceCutover {
+  readonly seeds: readonly number[]
+  readonly rigs: readonly string[]
+}
 
 /** Pierced samples over all samples of a rig and scenario's runs, one per seed; null when a run of several has no count. */
 function pooledShare(runs: readonly ClearanceRun[]): number | null {
@@ -155,12 +163,14 @@ function pooledShare(runs: readonly ClearanceRun[]): number | null {
 }
 
 /**
- * The arm clearance line of the gate. Each side gives one sweep per seed; with `seeds`, each side must hold exactly those.
+ * The arm clearance line of the gate. Each side gives one sweep per seed. With `cutover`, each side must hold exactly its
+ * seeds, and a rig and clearance scenario that no file measured fails its line.
  * Per rig and scenario, the solver's pierced share over all its seeds' runs together is at most Bullet's plus
  * `CLEARANCE_RISE`; each seed's share is a reading. On one seed the share moves by several points with the trajectory
  * for the same solver.
  */
-export function clearanceGate(solver: readonly ClearanceSweep[], bullet: readonly ClearanceSweep[], seeds?: readonly number[]): GateLine[] {
+export function clearanceGate(solver: readonly ClearanceSweep[], bullet: readonly ClearanceSweep[], cutover?: ClearanceCutover): GateLine[] {
+  const seeds = cutover?.seeds
   const key = (row: { label: string, scenario: string }) => `${row.label}\t${row.scenario}`
   const bySeed = (sweeps: readonly ClearanceSweep[]) => [...sweeps].sort((a, b) => (a.seed ?? Infinity) - (b.seed ?? Infinity))
   const solverSweeps = bySeed(solver)
@@ -176,7 +186,8 @@ export function clearanceGate(solver: readonly ClearanceSweep[], bullet: readonl
   const byKey = (sweeps: readonly ClearanceSweep[]) => sweeps.map(sweep => new Map(sweep.rows.map(row => [key(row), row])))
   const solverRows = byKey(solverSweeps)
   const bulletRows = byKey(bulletSweeps)
-  const keys = [...new Set([...bulletSweeps, ...solverSweeps].flatMap(sweep => sweep.rows.map(key)))]
+  const expected = cutover ? cutover.rigs.flatMap(label => CLEARANCE_SCENARIOS.map(scenario => key({ label, scenario }))) : []
+  const keys = [...new Set([...expected, ...[...bulletSweeps, ...solverSweeps].flatMap(sweep => sweep.rows.map(key))])]
   return [...header, ...keys.map((k) => {
     const [rig, scenario] = k.split('\t')
     const run = `clearance ${scenario}`

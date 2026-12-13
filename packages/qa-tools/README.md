@@ -1496,7 +1496,9 @@ pierced share over the three seeds' runs together (pierced samples over all
 samples) is at most Bullet's over the same seeds plus 0.01. Each seed's share
 is printed beside it as a reading. On one seed the share moves by several
 points with the trajectory for the same solver, so one seed passes or fails
-by chance. A run or measure missing on either side fails its line.
+by chance. A run or measure missing on either side fails its line, and so
+does a rig of the solver sweep that no clearance file ran in `idle-drive`,
+`speak` or `walk`.
 `clearance.json` names the solver and seed it ran on, and the arm clearance
 line needs secondary sweeps against Bullet ones.
 `qa:motion3d clearance --solver secondary --compare` applies the
