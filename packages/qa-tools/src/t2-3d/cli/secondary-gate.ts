@@ -61,7 +61,7 @@ export async function secondaryGateMotion3d(args: readonly string[], context: Mo
     let clearance: GateLine[] = []
     if (values.clearance.length > 0) {
       const read = (paths: readonly string[], flag: string) => Promise.all(paths.map((path): Promise<ComparedResults> => readParsed(clearanceResultsSchema, resolve(context.cwd, path), flag)))
-      clearance = clearanceGate(await read(values.clearance, '--clearance'), await read(values['bullet-clearance'], '--bullet-clearance'), CLEARANCE_SEEDS)
+      clearance = clearanceGate(await read(values.clearance, '--clearance'), await read(values['bullet-clearance'], '--bullet-clearance'), { seeds: CLEARANCE_SEEDS, rigs: solver.rigs.map(rig => rig.label) })
     }
     return printGate(solver, bullet, clearance) ? 0 : 1
   }

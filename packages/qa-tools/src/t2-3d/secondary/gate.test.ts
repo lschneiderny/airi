@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 
 import * as v from 'valibot'
 
-import { CLEARANCE_SEEDS, clearanceGate, secondaryGate, sweepFileSchema } from './gate'
+import { CLEARANCE_SCENARIOS, CLEARANCE_SEEDS, clearanceGate, secondaryGate, sweepFileSchema } from './gate'
 import { GATE_SCENARIOS } from './sweep'
 
 const pierced = (piercedFrames: number, deepest: number) => ({ pairs: 4, piercedFrames, deepest, deepestPair: null })
@@ -96,10 +96,11 @@ describe('the arm clearance line', () => {
     seed,
     rows: shares.map((piercedShare, i) => ({ label: 'r', scenario: `s${i}`, noClearPoseTicks: 0, clearance: { piercedShare, sampledFrames: sampledFrames ?? undefined, upperArmDeg: { mean: 0 }, cloth: { reversalMean: 0 } } })),
   })
+  const seedsOnly = { seeds: CLEARANCE_SEEDS, rigs: [] }
   const three = (solver: number[][], bullet: number[][]) => clearanceGate(
     solver.map((shares, i) => results(shares, 'secondary', i + 1)),
     bullet.map((shares, i) => results(shares, 'bullet', i + 1)),
-    CLEARANCE_SEEDS,
+    seedsOnly,
   )
 
   it('lets one sweep\'s pierced share rise by at most 0.01 on any rig and scenario, as --compare reads it', () => {
@@ -112,7 +113,7 @@ describe('the arm clearance line', () => {
     const lines = clearanceGate(
       [results([0.04], 'secondary', 3, 1200), results([0.12], 'secondary', 1), results([0.02], 'secondary', 2)],
       [results([0.05], 'bullet', 2), results([0.03], 'bullet', 3, 1200), results([0.05], 'bullet', 1)],
-      CLEARANCE_SEEDS,
+      seedsOnly,
     )
 
     expect(lines[1]).toMatchObject({ measure: 'seeds', solver: '1, 2, 3', bullet: '1, 2, 3', pass: true })
@@ -124,13 +125,19 @@ describe('the arm clearance line', () => {
 
   it('fails unless both sides ran seeds 1, 2 and 3, each once', () => {
     expect(three([[0], [0]], [[0], [0]])[1]).toMatchObject({ measure: 'seeds', solver: '1, 2', pass: false })
-    expect(clearanceGate([1, 1, 2].map(seed => results([0], 'secondary', seed)), [1, 2, 3].map(seed => results([0], 'bullet', seed)), CLEARANCE_SEEDS)[1].pass).toBe(false)
-    expect(clearanceGate([4, 5, 6].map(seed => results([0], 'secondary', seed)), [4, 5, 6].map(seed => results([0], 'bullet', seed)), CLEARANCE_SEEDS)[1].pass).toBe(false)
+    expect(clearanceGate([1, 1, 2].map(seed => results([0], 'secondary', seed)), [1, 2, 3].map(seed => results([0], 'bullet', seed)), seedsOnly)[1].pass).toBe(false)
+    expect(clearanceGate([4, 5, 6].map(seed => results([0], 'secondary', seed)), [4, 5, 6].map(seed => results([0], 'bullet', seed)), seedsOnly)[1].pass).toBe(false)
+  })
+
+  it('fails a gate rig and clearance scenario that no file measured', () => {
+    const lines = clearanceGate([1, 2, 3].map(seed => results([0], 'secondary', seed)), [1, 2, 3].map(seed => results([0], 'bullet', seed)), { seeds: CLEARANCE_SEEDS, rigs: ['q'] })
+
+    expect(lines.filter(line => line.rig === 'q').map(line => [line.run, line.solver, line.pass])).toEqual(CLEARANCE_SCENARIOS.map(scenario => [`clearance ${scenario}`, '0 of 3 measured', false]))
   })
 
   it('fails a rig and scenario that a seed did not measure, or whose runs have no sample count', () => {
     expect(three([[0], [], [0]], [[0], [0], [0]])[2]).toMatchObject({ solver: '2 of 3 measured', pass: false })
-    const uncounted = clearanceGate([1, 2, 3].map(seed => results([0], 'secondary', seed, seed === 1 ? null : 600)), [1, 2, 3].map(seed => results([0], 'bullet', seed)), CLEARANCE_SEEDS)
+    const uncounted = clearanceGate([1, 2, 3].map(seed => results([0], 'secondary', seed, seed === 1 ? null : 600)), [1, 2, 3].map(seed => results([0], 'bullet', seed)), seedsOnly)
     expect(uncounted[2]).toMatchObject({ solver: 'no sample count', pass: false })
   })
 })

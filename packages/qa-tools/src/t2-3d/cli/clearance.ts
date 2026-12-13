@@ -18,7 +18,7 @@ import { readGitStateFromRepo } from '../../evidence/run'
 import { clearanceResultsSchema, clearanceRow, FAIL_ABOVE_SCENARIO, formatComparison, formatResults, modelsFromList, modelsFromPaths, rigsAbove } from '../clearance/results'
 import { isHeadlessMMDSolver } from '../runner/loader'
 import { clipClaimsAnArm, motion3dScenarios } from '../scenarios'
-import { clearanceGate, formatGate } from '../secondary/gate'
+import { CLEARANCE_SCENARIOS, clearanceGate, formatGate } from '../secondary/gate'
 
 const usage = 'Usage: qa:motion3d clearance (--models <dir> | --list <file>) --out <new directory> [--scenarios idle-drive,speak,walk] [--seconds 40] [--seed 1] [--parallel 1-3] [--compare <clearance.json>] [--fail-above <share>] [--solver bullet|secondary]'
 /** Each run is a heavy check (one core, about 1 GB); the repository allows at most three at once. */
@@ -46,7 +46,7 @@ async function parseOptions(args: readonly string[], cwd: string): Promise<Optio
     'models': { type: 'string' },
     'list': { type: 'string' },
     'out': { type: 'string' },
-    'scenarios': { type: 'string', default: 'idle-drive,speak,walk' },
+    'scenarios': { type: 'string', default: CLEARANCE_SCENARIOS.join(',') },
     'seconds': { type: 'string', default: '40' },
     'seed': { type: 'string', default: '1' },
     'parallel': { type: 'string', default: String(MAX_PARALLEL) },
