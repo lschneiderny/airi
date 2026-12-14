@@ -118,7 +118,7 @@ describe('runBench launch directories', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       deps.launch = () => new Promise(() => {})
-      vi.spyOn(AppSessionCore.prototype, 'teardown').mockResolvedValue({ ok: false, leftovers: [{ pid: 900, parentPid: 1, created: 1, commandLine: 'electron' }], refused: [], runGroupExit: null })
+      vi.spyOn(AppSessionCore.prototype, 'teardown').mockResolvedValue({ ok: false, leftovers: [{ pid: 900, commandLine: 'electron' }], refused: [], runGroupExit: null, browserClose: { attempted: true, ok: false, detail: 'test' }, rootExitedAfterBrowserClose: false, kills: [], profileRemoved: false, removed: [] })
 
       let settled = false
       const pending = runBench(benchOptions()).finally(() => {

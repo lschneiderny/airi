@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { FixedHistogram, FRAME_BINS_V1, STAGE_BINS_V1 } from '@proj-airi/stage-shared/perf/usage'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { selectScenarios } from './matrix'
+import { BENCH_MMD_WALK, selectScenarios } from './matrix'
 import { measurableFrom, modelFingerprint, readRawRun, summarizeBenchRun } from './summarize'
 
 const T0 = 1_800_000_000_000
@@ -148,6 +148,21 @@ describe('summarizeBenchRun', () => {
     expect(metrics.stageWindowCpuMsPerFrame).toBeCloseTo(16, 9)
     // Twelve measured samples at 1 ms plus twelve windows at 100 us.
     expect(metrics.recorderMs).toBeCloseTo(13.2, 9)
+  })
+
+  it('reads the desktop stage window for a scenario on the desktop stage host', async () => {
+    // The desktop stage's window is labelled `stage` in rollups and in process roles.
+    const desktop = recording().map(record => record.kind === 'window-rollup'
+      ? { ...record, window: 'stage' }
+      : record.kind === 'sample'
+        ? { ...record, processes: record.processes.map(process => process.role === 'window:stage-main' ? { ...process, role: 'window:stage' } : process) }
+        : record)
+
+    const walk = summarizeBenchRun(await readRawRun(writeRaw(desktop)), { ...context, scenario: BENCH_MMD_WALK })
+    const idle = summarizeBenchRun(await readRawRun(dir), context)
+
+    expect(walk).toMatchObject({ ok: true, windows: 12 })
+    expect(idle).toEqual({ ok: false, reason: 'no stage-main rollup lies inside the measured span' })
   })
 
   it('marks the run invalid when a measured sample was taken on a contended host', async () => {

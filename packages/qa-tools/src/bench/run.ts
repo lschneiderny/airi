@@ -194,8 +194,10 @@ async function benchLaunch(launch: BenchLaunch, context: LaunchContext): Promise
   const { physicsBackend } = context
   try {
     const started = await withinMountDeadline((async () => {
+      const stageHost = scenario.stageHost ?? 'window'
       const startedSession = await session.start({
-        launch: { env: appLaunchEnv({ perfDir, stageHost: 'window' }) },
+        stageHost,
+        launch: { env: appLaunchEnv({ perfDir, stageHost }) },
         // The tracker benches past commits, so only a live bridge is required, not this commit's state shape.
         bridge: { step: 'the motion QA bridge', timeoutMs: MOUNT_TIMEOUT_MS, anyState: true },
       })
@@ -286,7 +288,7 @@ async function benchLaunch(launch: BenchLaunch, context: LaunchContext): Promise
     return outcome(null, `the perf recording is unreadable: ${errorMessageFrom(error) ?? 'unknown error'}`)
   }
   const summary = summarizeBenchRun(raw, { scenario, run, modelFingerprint: model.fingerprint, measured, powerLimit, matrix: context.matrix })
-  probe.windows = measuredWindowFacts(raw, measured) ?? undefined
+  probe.windows = measuredWindowFacts(raw, scenario, measured) ?? undefined
   if (!summary.ok)
     return outcome(null, summary.reason)
   appendBenchLine(context.historyPath, JSON.stringify(summary.record))
