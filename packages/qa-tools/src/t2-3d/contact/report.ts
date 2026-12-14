@@ -1,11 +1,14 @@
-import type { ClearanceAnalysis, ClearanceUnmeasurable } from '../clearance/analysis'
+import type { ClipMaskGroup } from '@proj-airi/motion-driver-humanoid/clip-mask'
+
+import type { ClearanceAnalysis, ClearanceUnmeasurable, Side } from '../clearance/analysis'
 import type { Motion3dCue } from '../scenarios'
 import type { ArmContactResult } from './arm-contact'
+import type { SurfaceCase, SurfaceContactResult } from './surface-contact'
 
 import { cueFrame } from '../runner/cues'
 
 export const SECONDARY_REPORT_KIND = 'motion3d-secondary-report'
-export const SECONDARY_REPORT_VERSION = 1
+export const SECONDARY_REPORT_VERSION = 2
 export const SECONDARY_REPORT_FILE = 'secondary-report.json'
 
 /** A garment of the body model as the report describes it, so a reader can tell which piece `garment-<index>` is. */
@@ -51,9 +54,47 @@ export interface SecondaryReportMorphs {
   readonly movingCrossed: readonly string[]
 }
 
+/** Why the surface reading is missing. A missing reading passes nothing, whatever it counted. */
+export type SecondaryReportSurfaceMissing = 'frames-short' | 'non-finite-pose' | 'no-rest-pose' | 'non-finite-rest-pose'
+
+/** A span of scored frames, first and last inclusive. */
+export interface SecondaryReportClipSpan {
+  readonly side: Side
+  readonly from: number
+  readonly to: number
+}
+
+/** How many frames of an `arm-clothing` crossing the arm centreline of `armGarment` did not also cross that garment. */
+export interface SecondaryReportCentreline {
+  readonly a: string
+  readonly b: string
+  readonly frames: number
+  readonly withoutCentreline: number
+}
+
+export interface SecondaryReportSurface {
+  readonly status: 'crossed' | 'clean' | 'missing'
+  readonly missing: readonly SecondaryReportSurfaceMissing[]
+  /** Depths and evidence lengths are model units; MMD models are drawn at about 8 cm to the unit. */
+  readonly units: { readonly length: 'model-unit', readonly centimetresPerUnit: 8 }
+  /** Where causes come from: the secondary solver's own tables, or none under Bullet, which leaves cloth crossings uncertain. */
+  readonly causes: 'secondary-solver-tables' | 'untraced'
+  /** The scored frames in which a clip owned an arm, from the run's per-frame ownership (`summary.json` `owned`). */
+  readonly clip: readonly SecondaryReportClipSpan[]
+  /**
+   * Vertices of the tested triangles that the model skins with SDEF, which the measure skins with linear blend weights:
+   * crossings on them are approximate. Null without an analysis.
+   */
+  readonly sdefVertices: number | null
+  readonly contact: SurfaceContactResult | null
+  /** Null when either measure has no reading, so no comparison was made. */
+  readonly centreline: readonly SecondaryReportCentreline[] | null
+}
+
 /**
- * `motion3d-secondary-report` v1: what hair, cloth and the arms did in one headless run, beside the run's own
- * `summary.json`. Version 1 holds the arm and garment contact of the deformed mesh (#332).
+ * `motion3d-secondary-report` v2: what hair, cloth and the arms did in one headless run, beside the run's own
+ * `summary.json`. Version 1 held the arm and garment contact of the arm centreline (#332); version 2 adds `surface`,
+ * crossings of the deformed surfaces (#333).
  */
 export interface Motion3dSecondaryReport {
   readonly kind: typeof SECONDARY_REPORT_KIND
@@ -113,6 +154,7 @@ export interface Motion3dSecondaryReport {
    */
   readonly equivalence: { readonly checked: boolean }
   readonly armGarment: SecondaryReportArmGarment
+  readonly surface: SecondaryReportSurface
 }
 
 /** The status of an arm and garment reading: missing for any reason, else crossed or clean. */
@@ -153,5 +195,57 @@ export function appliedTimeline(timeline: readonly Motion3dCue[], warmupSeconds:
   return timeline.flatMap((cue) => {
     const frame = cueFrame(cue.at, warmupSeconds)
     return frame < frames ? [{ ...cue, frame }] : []
+  })
+}
+
+/** The runs of scored frames in which a clip owned each arm with any weight, from the run's per-frame `owned` rows. */
+export function clipSpans(owned: { readonly groups: readonly ClipMaskGroup[], readonly perFrame: readonly (readonly number[])[] }): SecondaryReportClipSpan[] {
+  const spans: SecondaryReportClipSpan[] = []
+  for (const side of ['left', 'right'] as const) {
+    const column = owned.groups.indexOf(`${side}Arm`)
+    let from = -1
+    owned.perFrame.forEach((row, frame) => {
+      const held = column >= 0 && row[column] > 0
+      if (held && from < 0)
+        from = frame
+      if (from >= 0 && (!held || frame === owned.perFrame.length - 1)) {
+        spans.push({ side, from, to: held ? frame : frame - 1 })
+        from = -1
+      }
+    })
+  }
+  return spans
+}
+
+/**
+ * The status of a surface reading: missing for any reason, else crossed when any case remains, a new crossing or a
+ * crossing deeper than at rest, else clean.
+ */
+export function surfaceStatus(missing: readonly SecondaryReportSurfaceMissing[], contact: SurfaceContactResult | null): SecondaryReportSurface['status'] {
+  if (missing.length || !contact)
+    return 'missing'
+  return contact.cases.length ? 'crossed' : 'clean'
+}
+
+/** The scored frames an interval list covers. */
+function framesOf(intervals: readonly { readonly from: number, readonly to: number }[]): Set<number> {
+  const frames = new Set<number>()
+  for (const { from, to } of intervals) {
+    for (let frame = Math.round(from * 60); frame <= Math.round(to * 60); frame++)
+      frames.add(frame)
+  }
+  return frames
+}
+
+/**
+ * For each `arm-clothing` crossing case of a garment, the frames in which the arm's centreline did not cross that
+ * garment: the surface crossings the centreline measure misses. Loose cloth is left out: the centreline measure names
+ * it by clearance class, not by the surface part.
+ */
+export function centrelineComparison(cases: readonly SurfaceCase[], arm: ArmContactResult): SecondaryReportCentreline[] {
+  return cases.filter(entry => entry.check === 'arm-clothing' && entry.kind === 'crossing' && entry.b.part.startsWith('garment-')).map((entry) => {
+    const surface = framesOf(entry.intervals)
+    const centre = framesOf(arm.cases.filter(other => other.side === entry.a.side && other.piece === entry.b.part).flatMap(other => other.intervals))
+    return { a: entry.a.part, b: entry.b.part, frames: surface.size, withoutCentreline: [...surface].filter(frame => !centre.has(frame)).length }
   })
 }

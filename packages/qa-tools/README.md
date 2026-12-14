@@ -1599,10 +1599,12 @@ on invalid arguments or a file that is not a sweep.
 pnpm qa:motion3d run --model "/models/rig.pmx" --scenario idle-drive --seconds 40 --solver secondary --secondary-report --baseline d1483838d --verify-determinism --out .temp/qa/idle-report
 ```
 
-`--secondary-report` writes `secondary-report.json` (`motion3d-secondary-report` v1, `Motion3dSecondaryReport` in
-`src/t2-3d/contact/report.ts`) beside `summary.json`. Version 1 measures where the arms cross her body and clothing on
-the deformed mesh, by side, segment and garment, so a reviewer can replay the moment a forearm or a hand enters a
-coat when every simulated body centre is clear. The module is `src/t2-3d/contact/`.
+`--secondary-report` writes `secondary-report.json` (`motion3d-secondary-report` v2, `Motion3dSecondaryReport` in
+`src/t2-3d/contact/report.ts`) beside `summary.json`. `armGarment` measures where the arm centrelines cross her body and
+clothing, by side, segment and garment, so a reviewer can replay the moment a forearm or a hand enters a coat when every
+simulated body centre is clear. `surface`, added in version 2, measures where the deformed surfaces themselves cross:
+the arm and hand surface against clothing and the body, garments against the torso, hips and legs, hair against the head,
+shoulders and torso, and garment layers against each other. The module is `src/t2-3d/contact/`.
 
 It uses the clearance measure's triangles and crossing test (see [Arm clearance](#arm-clearance)): the same triangles
 under test, the same exclusion of what the arm wears (its sleeve and cuff), and the same three centreline segments per
@@ -1644,8 +1646,58 @@ triangle.
   interval of any case for a replay. Times are scored seconds; add the warm-up for the trace's motion time.
   `crossedTriangles` lists every crossed triangle, and `clearance` is the clearance summary of the same frames at 60 Hz.
 
+- `surface`: crossings of the deformed surfaces (`SurfaceContactMeasure` in `src/t2-3d/contact/surface-contact.ts`).
+  Every triangle of the mesh belongs to the part that two of its corners' dominant bones belong to
+  (`surface-parts.ts`): each arm's upper arm, forearm (with the sleeve it wears) and hand, each shoulder and leg (with
+  deform bones such as `左足D` that copy the leg's rotation in full), the
+  torso, the hips, the head and neck, `hair` (simulated surface on the head, or a garment of the body model hung from
+  the head or neck), each other garment of the body model (`garment-<index>`) and loose simulated cloth
+  (`cloth-upper`, `cloth-lower`). `untested` counts triangles outside every part and triangles whose three corners lie
+  in three parts. Five checks test pairs of parts: `arm-clothing` (upper arm, forearm and hand against garments and
+  loose cloth), `arm-body` (forearm and hand against the torso, hips and legs), `garment-body`, `hair-head` (hair
+  against the head and neck, shoulders and torso) and `garment-layers` (each garment or loose cloth part against each
+  other one; loose cloth is one part per region, so layers inside it are not told apart). A check is `absent` when the model has no part
+  of a kind it needs; `triangles` shows the counts behind that. An absent check is not a missing measurement: `missing`
+  lists `frames-short`, `non-finite-pose`, `no-rest-pose` or `non-finite-rest-pose` (a rest frame left out), and any
+  reason makes `status` missing; otherwise `status` is `crossed` with any case, a deeper-than-rest one included, else
+  `clean`.
+  - A crossing is two triangles that each reach to both sides of the other's plane and whose slices along the planes'
+    common line overlap by more than a point, on every scored frame; triangles that only touch, or meet in one point,
+    do not cross. Triangles that share a corner or a corner's bind
+    position never count, and an arm never crosses clothing it wears by the clearance analysis's rule (`armsWearing`,
+    side by side; `worn` counts the triangles near the arm, skin included, but skin is never exempt). Its depth is the shortest move along either triangle's normal
+    that takes the other triangle to one side of its plane, in model units (`units`: about 8 cm to the unit).
+  - Authored overlap is read from the settled rest pose: the bind pose with hair and cloth settled for 3 s on the
+    model's own copy, read at six frames as the clearance analysis settles (`rest`). A pair that crossed there, or with
+    a triangle that crossed the other part there, so a resting surface may slide, counts as `deeper-than-rest` only
+    while it crosses deeper than its rest depth, with the depth beyond rest; otherwise its frame counts as `spared`.
+    Every other crossing is a `crossing` case.
+  - Each case names the check, both parts and their sides, its frames and share, the frames a clip owned the arm
+    (`clipFrames`), the deepest crossing and when, every uninterrupted interval with its peak depth, and the 40 most
+    crossed triangles of each part (indices into the model's triangle list) with their totals and `affected`, the
+    largest share of each part's triangles crossed in one frame. Times are scored seconds.
+  - Each interval's `onset` holds the deepest crossing of its first frame: the triangles, the point and its cause with
+    the evidence behind it, from the secondary solver's own collision tables (`readMMDSecondaryRig`) and the posed
+    skeleton (`surface-cause.ts`): `pose` (both surfaces follow bones), `authored-overlap`, `no-collider`, `no-sample`,
+    `disabled-pair` (no sample of the cloth may touch the part's bodies), `collider-gap` (the crossing lies outside
+    every eligible body, with the gap), `between-samples` (inside eligible bodies that no eligible sample touches),
+    `between-updates` (an eligible sample, or for two cloths an eligible pair of samples, clear at both frames met on
+    its interpolated path, a possibly missed impact) or `uncertain`, with the reason,
+    such as a contact that is active while the surfaces still cross. Samples are placed where the written bones put
+    them; the solver's own particles are not read. Under Bullet, `causes` is `untraced` and every crossing that
+    involves cloth is uncertain. Uncertain intervals are the ones to check on the textured model.
+  - `clip` lists the scored frames in which a clip owned an arm with any weight, from the run's own per-frame `owned`
+    rows, so `gesture-under-clip` reads clip-driven arms apart from the procedural ones.
+  - `centreline` gives, per `arm-clothing` crossing case of a garment, the frames in which the arm's centreline did not
+    cross that garment: the crossings only the surface finds. It is null when `armGarment` has no reading, and leaves
+    out loose cloth, which the centreline measure names by clearance class.
+
+  The surface reading is skeletal: linear blend skinning without surface morphs, like `armGarment`. `sdefVertices`
+  counts the tested vertices the model skins with SDEF, whose crossings are approximate. The full mesh
+  analysis runs only in this harness and adds about 50 ms per frame on Chisa (about 100,000 triangles).
+
 A run that takes the report also takes the simulated rotation digest; the trace, the pose recording and the summary
-are those of a run without it. Like `--clearance`, the report refuses a scenario in which a clip claims an arm.
+are those of a run without it. `--clearance` refuses a scenario in which a clip claims an arm; the report does not.
 
 ### Secondary motion at other rates
 

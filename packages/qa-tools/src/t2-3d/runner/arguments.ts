@@ -39,10 +39,9 @@ export function parseRunArguments(args: readonly string[], cwd: string) {
     const out = resolve(cwd, values.out)
     if (existsSync(out))
       throw new Motion3dUsageError(`--out already exists: ${out}`)
-    for (const flag of ['clearance', 'secondary-report'] as const) {
-      if (values[flag] && clipClaimsAnArm(recipe.scenario, recipe.seed, recipe.seconds))
-        throw new Motion3dUsageError(`--${flag} does not judge clip-driven arms, and a clip claims an arm in ${recipe.scenario.id}`)
-    }
+    // The secondary report marks the frames a clip owns an arm, so it reads clip-driven arms apart from procedural ones.
+    if (values.clearance && clipClaimsAnArm(recipe.scenario, recipe.seed, recipe.seconds))
+      throw new Motion3dUsageError(`--clearance does not judge clip-driven arms, and a clip claims an arm in ${recipe.scenario.id}`)
     if (values.baseline !== undefined && !values['secondary-report'])
       throw new Motion3dUsageError('--baseline names the runtime a --secondary-report claims, so it needs --secondary-report')
     const solver = values.solver

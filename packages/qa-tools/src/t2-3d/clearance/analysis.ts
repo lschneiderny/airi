@@ -62,7 +62,7 @@ export interface ClearanceAnalysis {
   readonly counts: { readonly worn: number, readonly structural: number, readonly byClass: Record<ClearanceClass, number> }
 }
 
-type Region = 'arm' | 'head' | 'upper' | 'lower' | 'other'
+export type Region = 'arm' | 'head' | 'upper' | 'lower' | 'other'
 
 /** The sleeve radius the arm guard assumes, used when an arm has too few vertices to measure. */
 const DEFAULT_SLEEVE_RATIO = 0.12
@@ -73,7 +73,7 @@ const WORN_SLEEVE_RADII = 1.25
 /** The tested hand segment runs from the wrist this share of the forearm on when the rig has no middle finger. */
 const BIND_HAND_REACH = 0.6
 
-function regionsOf(source: ClearanceMeshSource): Region[] {
+export function regionsOf(source: ClearanceMeshSource): Region[] {
   const roots: [Region, ReadonlySet<number>][] = [
     ['arm', new Set(source.regionRoots.arm)],
     ['head', new Set(source.regionRoots.head)],
@@ -92,7 +92,7 @@ function regionsOf(source: ClearanceMeshSource): Region[] {
   })
 }
 
-function dominantBones(source: ClearanceMeshSource): Int32Array {
+export function dominantBones(source: ClearanceMeshSource): Int32Array {
   const count = source.positions.length / 3
   const dominant = new Int32Array(count)
   for (let i = 0; i < count; i++) {
@@ -146,6 +146,67 @@ function bindChain(source: ClearanceMeshSource, arm: ClearanceArm): [Point, Poin
   return [shoulder, elbow, wrist, lerp(elbow, wrist, 1 + BIND_HAND_REACH)]
 }
 
+/** The sleeve radii, measured on the left arm, or the default without one. */
+export function sleeveOf(source: ClearanceMeshSource, regions: readonly Region[] = regionsOf(source), dominant: Int32Array = dominantBones(source)): ClearanceAnalysis['sleeve'] {
+  const left = source.arms.left && bindChain(source, source.arms.left)
+  return left
+    ? {
+        upper: sleeveRatio(source, vertex => regions[dominant[vertex]] === 'arm', left[0], left[1]),
+        fore: sleeveRatio(source, vertex => regions[dominant[vertex]] === 'arm', left[1], left[2]),
+      }
+    : { upper: DEFAULT_SLEEVE_RATIO, fore: DEFAULT_SLEEVE_RATIO }
+}
+
+/** Whether a bind-pose point lies within 1.25 sleeve radii of the bind-pose arm, from the middle of the upper arm down. */
+function nearBindArm(p: Point, chain: readonly [Point, Point, Point, Point], sleeve: ClearanceAnalysis['sleeve']): boolean {
+  const upperReach = WORN_SLEEVE_RADII * sleeve.upper * distance(chain[0], chain[1])
+  const foreReach = WORN_SLEEVE_RADII * sleeve.fore * distance(chain[1], chain[2])
+  // The upper half of the upper arm lies against the chest, so the rule starts where the tested chain starts.
+  return segmentDistance(p, lerp(chain[0], chain[1], 0.5), chain[1]) < upperReach || segmentDistance(p, chain[1], chain[2]) < foreReach || segmentDistance(p, chain[2], chain[3]) < foreReach
+}
+
+/**
+ * Per vertex, the arms that wear it by the rule `analyseClearanceMesh` applies to both arms at once, side by side: bit 1
+ * the left arm, bit 2 the right. A vertex is worn by an arm with more than 0.02 of its weight on that arm's bones (the
+ * arm region below its shoulder), or within 1.25 sleeve radii of that arm in the bind pose. `sleeve` is the analysis's.
+ */
+export function armsWearing(source: ClearanceMeshSource, sleeve: ClearanceAnalysis['sleeve']): Uint8Array {
+  const regions = regionsOf(source)
+  const sideOf = source.bones.map((_, start) => {
+    for (let bone = start; bone >= 0 && regions[bone] === 'arm'; bone = source.bones[bone].parent) {
+      const side = SIDES.findIndex(s => source.arms[s]?.upper === bone)
+      if (side >= 0)
+        return side
+    }
+    // An arm root above the upper arm: the side whose upper arm hangs from it.
+    return regions[start] === 'arm' ? SIDES.findIndex(s => source.arms[s] !== null && isAncestor(source, start, source.arms[s].upper)) : -1
+  })
+  const chains = SIDES.map(side => source.arms[side] && bindChain(source, source.arms[side]))
+  const worn = new Uint8Array(source.positions.length / 3)
+  for (let i = 0; i < worn.length; i++) {
+    const weights = [0, 0]
+    for (let k = 0; k < 4; k++) {
+      const side = sideOf[source.skinIndex[i * 4 + k]]
+      if (side >= 0)
+        weights[side] += source.skinWeight[i * 4 + k]
+    }
+    const p = vertexAt(source, i)
+    chains.forEach((chain, side) => {
+      if (weights[side] > WORN_ARM_WEIGHT || (chain && nearBindArm(p, chain, sleeve)))
+        worn[i] |= 1 << side
+    })
+  }
+  return worn
+}
+
+function isAncestor(source: ClearanceMeshSource, ancestor: number, bone: number): boolean {
+  for (let up = bone; up >= 0; up = source.bones[up].parent) {
+    if (up === ancestor)
+      return true
+  }
+  return false
+}
+
 /**
  * Classifies the mesh's triangles and drops the garments the arm wears: a triangle with a corner on an arm bone or on a
  * bone outside the body's regions, and one with a corner that the arm wears (arm-bone weight, or within 1.25 sleeve
@@ -157,13 +218,7 @@ export function analyseClearanceMesh(source: ClearanceMeshSource): ClearanceAnal
   const dominant = dominantBones(source)
   const vertexCount = source.positions.length / 3
   const chains = SIDES.map(side => source.arms[side] && bindChain(source, source.arms[side]))
-  const left = chains[0]
-  const sleeve = left
-    ? {
-        upper: sleeveRatio(source, vertex => regions[dominant[vertex]] === 'arm', left[0], left[1]),
-        fore: sleeveRatio(source, vertex => regions[dominant[vertex]] === 'arm', left[1], left[2]),
-      }
-    : { upper: DEFAULT_SLEEVE_RATIO, fore: DEFAULT_SLEEVE_RATIO }
+  const sleeve = sleeveOf(source, regions, dominant)
 
   const worn = new Uint8Array(vertexCount)
   for (let i = 0; i < vertexCount; i++) {
@@ -178,12 +233,7 @@ export function analyseClearanceMesh(source: ClearanceMeshSource): ClearanceAnal
     }
     const p = vertexAt(source, i)
     for (const chain of chains) {
-      if (!chain)
-        continue
-      const upperReach = WORN_SLEEVE_RADII * sleeve.upper * distance(chain[0], chain[1])
-      const foreReach = WORN_SLEEVE_RADII * sleeve.fore * distance(chain[1], chain[2])
-      // The upper half of the upper arm lies against the chest, so the rule starts where the tested chain starts.
-      if (segmentDistance(p, lerp(chain[0], chain[1], 0.5), chain[1]) < upperReach || segmentDistance(p, chain[1], chain[2]) < foreReach || segmentDistance(p, chain[2], chain[3]) < foreReach)
+      if (chain && nearBindArm(p, chain, sleeve))
         worn[i] = 1
     }
   }

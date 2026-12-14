@@ -73,8 +73,8 @@ function cornersOf(geometry: BufferGeometry, triangles: Iterable<number>): Set<n
   return vertices
 }
 
-/** Tested vertices that the model skins with SDEF; the measure skins them with linear blend weights. */
-export function sdefVertices(geometry: BufferGeometry, analysis: ClearanceAnalysis): number {
+/** Vertices of the tested triangles (`original`) that the model skins with SDEF; the measures skin them with linear blend weights. */
+export function sdefVertices(geometry: BufferGeometry, analysis: Pick<ClearanceAnalysis, 'original'>): number {
   const mask = geometry.getAttribute('mmdSdefMask')
   if (!mask)
     return 0

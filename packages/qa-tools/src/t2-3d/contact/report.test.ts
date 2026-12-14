@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 
 import { analyseClearanceMesh, ClearanceUnmeasurable, requireMeasurable, withoutStructural } from '../clearance/analysis'
 import { testMesh } from '../clearance/test-mesh'
-import { appliedTimeline, armGarmentMissing, armGarmentStatus } from './report'
+import { appliedTimeline, armGarmentMissing, armGarmentStatus, clipSpans, surfaceStatus } from './report'
 
 /** The reason the clearance analysis gives for refusing `analysis`. */
 function refusal(analysis: ClearanceAnalysis) {
@@ -51,5 +51,23 @@ describe('appliedTimeline', () => {
     // 1 s of warm-up and 1 s scored: frames 0 to 119. A cue between the last frame and the end would fall on frame 120.
     const applied = appliedTimeline([cue(-1), cue(0), cue(59 / 60), cue(59.5 / 60), cue(1)], 1, 120)
     expect(applied.map(entry => [entry.at, entry.frame])).toEqual([[-1, 0], [0, 60], [59 / 60, 119]])
+  })
+})
+
+describe('clipSpans', () => {
+  it('spans the scored frames in which a clip owned each arm with any weight, a span left open to the end included', () => {
+    const groups = ['leftArm', 'rightArm'] as const
+    const perFrame = [[0, 0], [0, 0.5], [0, 1], [0, 0.1], [0, 0], [0, 0], [1, 1]]
+    expect(clipSpans({ groups: [...groups], perFrame })).toEqual([
+      { side: 'left', from: 6, to: 6 },
+      { side: 'right', from: 1, to: 3 },
+      { side: 'right', from: 6, to: 6 },
+    ])
+  })
+})
+
+describe('surfaceStatus', () => {
+  it('is missing with any reason, whatever was counted', () => {
+    expect(surfaceStatus(['frames-short'], null)).toBe('missing')
   })
 })

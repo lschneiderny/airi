@@ -16,7 +16,8 @@ import { analyseClearanceModel, MMDClearanceRecorder } from '../clearance/mmd'
 import { garmentOfTriangles } from '../contact/arm-contact'
 import { baselineRuntimeDiff } from '../contact/baseline'
 import { describeGarments, MMDArmContactRecorder, movingMorphs, sdefVertices } from '../contact/mmd'
-import { appliedTimeline, armGarmentMissing, armGarmentStatus, SECONDARY_REPORT_FILE, SECONDARY_REPORT_KIND, SECONDARY_REPORT_VERSION } from '../contact/report'
+import { appliedTimeline, armGarmentMissing, armGarmentStatus, centrelineComparison, clipSpans, SECONDARY_REPORT_FILE, SECONDARY_REPORT_KIND, SECONDARY_REPORT_VERSION, surfaceStatus } from '../contact/report'
+import { analyseSurfaceModel, MMDSurfaceContactRecorder } from '../contact/surface-mmd'
 import { performerSha256 } from '../performer-digest'
 import { parsePoseRecording, POSE_RECORDING_FILES } from '../pose-recording'
 import { parseRunArguments } from '../runner/arguments'
@@ -63,6 +64,9 @@ export async function runMotion3d(args: readonly string[], context: Motion3dCliC
     }
     const clearance = analysis && options.clearance ? new MMDClearanceRecorder(analysis, warmupFrames) : null
     const contact = analysis && options.secondaryReport ? new MMDArmContactRecorder(analysis, warmupFrames) : null
+    // The surface measure needs no arm chain, so it measures a model the clearance analysis refuses too.
+    const surfaceAnalysis = options.secondaryReport ? await analyseSurfaceModel(options.model, options.solver) : null
+    const surface = surfaceAnalysis && new MMDSurfaceContactRecorder(surfaceAnalysis, warmupFrames)
     // The determinism replay of a secondary solver run compares the simulated bones too, with or without the measures.
     // The secondary report holds their digest, so it always takes it.
     const digested = (options.verifyDeterminism && (options.secondary || options.solver === 'secondary')) || options.secondaryReport
@@ -74,7 +78,7 @@ export async function runMotion3d(args: readonly string[], context: Motion3dCliC
       : null
     // The trace does not hold the simulated bones, so the determinism replay compares them by digest.
     const digests = secondarySource && digested ? [new SimulatedRotationDigest(secondarySource), new SimulatedRotationDigest(secondarySource)] : null
-    const recorders = [clearance, contact, secondary, digests?.[0] ?? null].filter(recorder => recorder !== null)
+    const recorders = [clearance, contact, surface, secondary, digests?.[0] ?? null].filter(recorder => recorder !== null)
     const onFrame = recorders.length ? (frame: number, mesh: SkinnedMesh) => recorders.forEach(recorder => recorder.onFrame(frame, mesh)) : undefined
     const result = await runMotion3dScenario({ ...input, onFrame, recordPose: true })
     const blockHash = (trace: typeof result.trace) => createHash('sha256').update(JSON.stringify([trace.rot, trace.root, trace.channels])).digest('hex')
@@ -123,6 +127,21 @@ export async function runMotion3d(args: readonly string[], context: Motion3dCliC
         nonFinite: contact?.nonFinite ?? false,
       })
       const applied = appliedTimeline(timeline, options.warmupSeconds, frames)
+      // The analysis copy's body model must have built the garments the run's body built, or the parts would differ.
+      const runGarments = JSON.stringify((result.bodyModel?.garments ?? []).map(garment => [garment.bones, garment.anchor]))
+      if (surfaceAnalysis && runGarments !== JSON.stringify(surfaceAnalysis.garments.map(garment => [garment.bones, garment.anchor])))
+        throw new Error('the surface analysis built other garments than the run\'s body model')
+      const clip = clipSpans(result.summary.owned)
+      const surfaceContact = surface && surface.measure.finish(scored => ({
+        left: clip.some(span => span.side === 'left' && scored >= span.from && scored <= span.to),
+        right: clip.some(span => span.side === 'right' && scored >= span.from && scored <= span.to),
+      }))
+      const surfaceMissing = [
+        ...(surfaceContact?.frames ?? 0) === frames - warmupFrames ? [] : ['frames-short' as const],
+        ...surface?.nonFinite ? ['non-finite-pose' as const] : [],
+        ...surfaceAnalysis?.restNonFinite ? ['non-finite-rest-pose' as const] : [],
+        ...surfaceContact && surfaceContact.rest.frames > 0 ? [] : ['no-rest-pose' as const],
+      ]
       const report: Motion3dSecondaryReport = {
         kind: SECONDARY_REPORT_KIND,
         version: SECONDARY_REPORT_VERSION,
@@ -160,6 +179,16 @@ export async function runMotion3d(args: readonly string[], context: Motion3dCliC
           missing,
           garments: result.bodyModel && analysis && garmentOf ? describeGarments(result.bodyModel, analysis, garmentOf) : [],
           contact: armContact,
+        },
+        surface: {
+          status: surfaceStatus(surfaceMissing, surfaceContact),
+          missing: surfaceMissing,
+          units: { length: 'model-unit', centimetresPerUnit: 8 },
+          causes: surfaceAnalysis?.solverRig ? 'secondary-solver-tables' : 'untraced',
+          clip,
+          sdefVertices: surfaceAnalysis && sdefVertices(result.geometry, surfaceAnalysis.parts),
+          contact: surfaceContact,
+          centreline: surfaceContact && armContact ? centrelineComparison(surfaceContact.cases, armContact) : null,
         },
       }
       writeFileSync(run.path(SECONDARY_REPORT_FILE), `${JSON.stringify(report, null, 2)}\n`)
