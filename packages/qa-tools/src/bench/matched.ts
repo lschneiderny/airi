@@ -1,0 +1,213 @@
+import type { BenchComparison, BenchRunRecord } from '@proj-airi/stage-shared/perf/usage'
+
+import type { BenchScenario } from './matrix'
+import type { BenchRunOutcome } from './run'
+
+import { compareBench } from '@proj-airi/stage-shared/perf/usage'
+
+import { BENCH_MMD_WALK, BENCH_V1 } from './matrix'
+
+/**
+ * The matched secondary-solver bench of #336: per rig and scenario, the reference and candidate apps run alternately on
+ * one host with the secondary solver, until each side has {@link MATCHED_VALID_RUNS} valid runs. A group is judged with
+ * the bench rules (`compareBench`); a regression needs a second group that agrees, or two of three groups.
+ */
+
+/** The `matrix` label of matched runs: the QA backend makes them incomparable with bench-v1 history. */
+export const MATCHED_MATRIX = 'bench-v1-secondary'
+export const MATCHED_SCENARIOS: readonly BenchScenario[] = [...BENCH_V1.filter(scenario => scenario.model.kind === 'mmd'), BENCH_MMD_WALK]
+export const MATCHED_VALID_RUNS = 3
+/** A group gives up after this many launches, so a host that keeps invalidating runs cannot hold the bench forever. */
+export const MATCHED_MAX_LAUNCHES = 12
+export const MATCHED_MAX_GROUPS = 3
+/** The judged metrics: frame rate and frame time. CPU and memory stay readings. */
+export const MATCHED_METRICS = ['fps', 'p95FrameMsApprox'] as const
+export type MatchedMetric = (typeof MATCHED_METRICS)[number]
+
+export type MatchedSide = 'reference' | 'candidate'
+
+/** Reference first, then candidate twice, then reference: a launch right after another one measures slower, so neither side always follows. */
+const ALTERNATION: readonly MatchedSide[] = ['reference', 'candidate', 'candidate', 'reference']
+
+/**
+ * The side of the next launch of a group, or `null` when the group is complete (both sides have enough valid runs) or
+ * gave up. A side that already has its valid runs is skipped, so a replacement for an invalid run keeps the alternation.
+ */
+export function nextSide(launched: readonly { readonly side: MatchedSide, readonly valid: boolean }[]): MatchedSide | null {
+  const valid = (side: MatchedSide) => launched.filter(launch => launch.side === side && launch.valid).length
+  if (valid('reference') >= MATCHED_VALID_RUNS && valid('candidate') >= MATCHED_VALID_RUNS)
+    return null
+  if (launched.length >= MATCHED_MAX_LAUNCHES)
+    return null
+  for (let offset = 0; offset < ALTERNATION.length; offset += 1) {
+    const side = ALTERNATION[(launched.length + offset) % ALTERNATION.length]
+    if (valid(side) < MATCHED_VALID_RUNS)
+      return side
+  }
+  return null
+}
+
+export interface MatchedLaunch {
+  readonly side: MatchedSide
+  readonly outcome: BenchRunOutcome
+}
+
+const isValid = (launch: MatchedLaunch) => launch.outcome.record?.valid === true
+
+export type MetricJudgement
+  = | { readonly status: 'compared', readonly verdict: Extract<BenchComparison, { status: 'compared' }>['verdict'], readonly comparison: Extract<BenchComparison, { status: 'compared' }> }
+    | { readonly status: 'incomparable', readonly reasons: readonly string[] }
+
+export interface SideReadings {
+  readonly validRuns: number
+  /** Launches left out, with why: an invalid record's reason, or the error of a broken launch. */
+  readonly excluded: readonly { readonly run: number, readonly reason: string }[]
+  readonly medianFps: number | null
+  readonly medianP95FrameMsApprox: number | null
+  /** Exact, from the stage's frame measurement of each valid run. */
+  readonly medianP95IntervalMs: number | null
+  readonly medianFramesOverBudget: number | null
+  readonly medianOverBudgetShare: number | null
+  /** The longest frame interval of any valid run. */
+  readonly worstStallMs: number | null
+}
+
+export interface GroupJudgement {
+  readonly group: number
+  readonly complete: boolean
+  readonly metrics: Readonly<Record<MatchedMetric, MetricJudgement>>
+  readonly sides: Readonly<Record<MatchedSide, SideReadings>>
+}
+
+function median(values: readonly number[]): number | null {
+  if (values.length === 0)
+    return null
+  const sorted = values.toSorted((a, b) => a - b)
+  const middle = Math.floor(sorted.length / 2)
+  return sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2
+}
+
+function readingsOf(launches: readonly MatchedLaunch[]): SideReadings {
+  const valid = launches.filter(isValid)
+  const records = valid.map(launch => launch.outcome.record!)
+  const intervals = valid.flatMap(launch => launch.outcome.probe?.intervals ? [launch.outcome.probe.intervals] : [])
+  const complete = intervals.length === valid.length
+  return {
+    validRuns: valid.length,
+    excluded: launches.filter(launch => !isValid(launch)).map(({ outcome }) => ({
+      run: outcome.run,
+      reason: outcome.record ? `invalid: ${outcome.record.invalidReason ?? 'invalid'}` : `broken: ${outcome.error ?? 'unknown error'}`,
+    })),
+    medianFps: median(records.map(record => record.metrics.fps)),
+    medianP95FrameMsApprox: median(records.map(record => record.metrics.p95FrameMsApprox)),
+    medianP95IntervalMs: complete ? median(intervals.map(entry => entry.p95Ms)) : null,
+    medianFramesOverBudget: complete ? median(intervals.map(entry => entry.overBudget)) : null,
+    medianOverBudgetShare: complete ? median(intervals.map(entry => entry.frames > 0 ? entry.overBudget / entry.frames : 0)) : null,
+    worstStallMs: complete && intervals.length > 0 ? Math.max(...intervals.map(entry => entry.maxMs)) : null,
+  }
+}
+
+/** Judges one group: each metric with `compareBench` (reference as A, no history, so the noise is pair-local). */
+export function judgeGroup(group: number, launches: readonly MatchedLaunch[]): GroupJudgement {
+  const side = (which: MatchedSide) => launches.filter(launch => launch.side === which)
+  const runs = (which: MatchedSide): BenchRunRecord[] => side(which).filter(isValid).map(launch => launch.outcome.record!)
+  const metrics = Object.fromEntries(MATCHED_METRICS.map((metric) => {
+    const comparison = compareBench({ runsA: runs('reference'), runsB: runs('candidate'), history: [], metric })
+    const judgement: MetricJudgement = comparison.status === 'compared'
+      ? { status: 'compared', verdict: comparison.verdict, comparison }
+      : { status: 'incomparable', reasons: comparison.refusals.map(refusal => `${refusal.reason}: ${refusal.detail}`) }
+    return [metric, judgement]
+  })) as Record<MatchedMetric, MetricJudgement>
+  return {
+    group,
+    complete: runs('reference').length >= MATCHED_VALID_RUNS && runs('candidate').length >= MATCHED_VALID_RUNS,
+    metrics,
+    sides: { reference: readingsOf(side('reference')), candidate: readingsOf(side('candidate')) },
+  }
+}
+
+/**
+ * The verdict of one metric over a case's groups:
+ * - `incomparable`: the first group could not be compared (missing runs, refusals);
+ * - `within-noise` or `improvement`: the first group's verdict;
+ * - `confirmed-regression`: two groups judged a regression;
+ * - `unconfirmed-regression`: the first group judged a regression and the confirmation groups did not;
+ * - `needs-confirmation`: the first group judged a regression and the groups that decide it are not all in.
+ */
+export type MetricVerdict = 'incomparable' | 'within-noise' | 'improvement' | 'confirmed-regression' | 'unconfirmed-regression' | 'needs-confirmation'
+
+export function metricVerdict(groups: readonly GroupJudgement[], metric: MatchedMetric): MetricVerdict {
+  const verdicts = groups.map(group => group.metrics[metric].status === 'compared' ? (group.metrics[metric] as Extract<MetricJudgement, { status: 'compared' }>).verdict : null)
+  const [first] = verdicts
+  if (first === undefined || first === null)
+    return 'incomparable'
+  if (first !== 'regression')
+    return first
+  const regressions = verdicts.filter(verdict => verdict === 'regression').length
+  if (regressions >= 2)
+    return 'confirmed-regression'
+  // One regression so far: a second group confirms it by agreeing; a second that disagrees or cannot compare calls a third.
+  return verdicts.length >= MATCHED_MAX_GROUPS ? 'unconfirmed-regression' : 'needs-confirmation'
+}
+
+/** Whether the case needs another matched group: some metric still waits for its confirmation. */
+export function needsAnotherGroup(groups: readonly GroupJudgement[]): boolean {
+  return groups.length < MATCHED_MAX_GROUPS && MATCHED_METRICS.some(metric => metricVerdict(groups, metric) === 'needs-confirmation')
+}
+
+/** A case blocks when any metric is a confirmed regression, and cannot pass when any is incomparable or undecided. */
+export function caseVerdict(groups: readonly GroupJudgement[]): 'pass' | 'confirmed-regression' | 'incomparable' | 'undecided' {
+  const verdicts = MATCHED_METRICS.map(metric => metricVerdict(groups, metric))
+  if (verdicts.includes('confirmed-regression'))
+    return 'confirmed-regression'
+  if (verdicts.includes('incomparable'))
+    return 'incomparable'
+  if (verdicts.includes('needs-confirmation'))
+    return 'undecided'
+  return 'pass'
+}
+
+export interface MatchedCase {
+  readonly groups: readonly { readonly launches: readonly MatchedLaunch[], readonly judgement: GroupJudgement }[]
+  readonly verdict: ReturnType<typeof caseVerdict>
+  readonly metrics: Readonly<Record<MatchedMetric, MetricVerdict>>
+}
+
+/** Thrown by a `launch` to stop the whole bench, such as a host that stays busy; the case keeps what it measured. */
+export class MatchedStop extends Error {}
+
+function summarizeCase(groups: MatchedCase['groups']): MatchedCase {
+  const judgements = groups.map(group => group.judgement)
+  return {
+    groups,
+    verdict: caseVerdict(judgements),
+    metrics: Object.fromEntries(MATCHED_METRICS.map(metric => [metric, metricVerdict(judgements, metric)])) as Record<MatchedMetric, MetricVerdict>,
+  }
+}
+
+/**
+ * Runs one rig and scenario: matched groups of alternating launches until every metric is decided or
+ * {@link MATCHED_MAX_GROUPS} groups ran. `launch` measures one run of a side; `run` counts that side's launches within
+ * the group from 1. `onProgress` receives the case after every launch, so an interrupted bench keeps its record.
+ */
+export async function runMatchedCase(options: {
+  readonly launch: (side: MatchedSide, group: number, run: number) => Promise<BenchRunOutcome>
+  readonly onProgress?: (current: MatchedCase) => void
+}): Promise<MatchedCase> {
+  const groups: { launches: MatchedLaunch[], judgement: GroupJudgement }[] = []
+  do {
+    const group = groups.length + 1
+    const entry = { launches: [] as MatchedLaunch[], judgement: judgeGroup(group, []) }
+    groups.push(entry)
+    for (;;) {
+      const side = nextSide(entry.launches.map(launch => ({ side: launch.side, valid: isValid(launch) })))
+      if (side === null)
+        break
+      const run = entry.launches.filter(launch => launch.side === side).length + 1
+      entry.launches.push({ side, outcome: await options.launch(side, group, run) })
+      entry.judgement = judgeGroup(group, entry.launches)
+      options.onProgress?.(summarizeCase(groups))
+    }
+  } while (needsAnotherGroup(groups.map(group => group.judgement)))
+  return summarizeCase(groups)
+}

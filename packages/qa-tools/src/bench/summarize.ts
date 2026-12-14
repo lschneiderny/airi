@@ -84,6 +84,8 @@ export interface BenchRunContext {
   readonly measured: { readonly startMs: number, readonly endMs: number }
   /** The host's power limit read at the start or the end of the measured span; null when it ran at full power. */
   readonly powerLimit: PowerLimit | null
+  /** The record's `matrix` label; default {@link BENCH_MATRIX}. */
+  readonly matrix?: string
 }
 
 export type BenchRunSummary
@@ -98,6 +100,30 @@ function meanOverSamples(samples: readonly SampleRecord[], role: string, field: 
     return entries.length > 0 && readings.every(value => value !== null) ? [readings.reduce<number>((sum, value) => sum + value, 0)] : []
   })
   return values.length > 0 ? values.reduce((sum, value) => sum + value, 0) / values.length : null
+}
+
+/** The stage-window rollups wholly inside a measured span: the longest frame interval and the display they saw. */
+export interface MeasuredWindows {
+  readonly count: number
+  readonly frameMaxMs: number
+  /** Every display the windows saw; one entry unless the display changed during the span. */
+  readonly displays: readonly WindowRollupRecord['tags']['display'][]
+}
+
+/** Facts of the stage-window rollups that lie wholly inside `measured`, as {@link summarizeBenchRun} selects them; null when none does. */
+export function measuredWindowFacts(raw: RawRun, measured: BenchRunContext['measured']): MeasuredWindows | null {
+  const previousAt = new Map<string, number>()
+  const windows: WindowRollupRecord[] = []
+  for (const record of ofKind(raw.records, 'window-rollup')) {
+    const windowStart = previousAt.get(record.window)
+    previousAt.set(record.window, record.t)
+    if (record.window === STAGE_WINDOW && windowStart !== undefined && windowStart >= measured.startMs && record.t <= measured.endMs)
+      windows.push(record)
+  }
+  if (windows.length === 0)
+    return null
+  const displays = [...new Map(windows.map(window => [JSON.stringify(window.tags.display), window.tags.display])).values()]
+  return { count: windows.length, frameMaxMs: Math.max(...windows.map(window => window.frameMaxMs)), displays }
 }
 
 /**
@@ -191,7 +217,7 @@ export function summarizeBenchRun(raw: RawRun, context: BenchRunContext): BenchR
     t: endMs,
     sessionId: raw.sessionId,
     kind: 'bench-run',
-    matrix: BENCH_MATRIX,
+    matrix: context.matrix ?? BENCH_MATRIX,
     scenario: context.scenario.id,
     scenarioVersion: context.scenario.version,
     run: context.run,
