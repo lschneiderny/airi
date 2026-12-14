@@ -19,9 +19,9 @@ import { parsePoseRecording, POSE_RECORDING_FILES } from '../pose-recording'
 import { cueFrame } from '../runner/cues'
 import { runMotion3dScenario } from '../runner/run'
 import { motion3dScenarios } from '../scenarios'
-import { isReplayRecipe, planReplay, REFERENCE_RATE, REPLAY_RATES, REPLAY_RECIPES, TRANSITION_AT } from '../secondary-replay/plan'
+import { isReplayRecipe, planReplay, RECOVERY_SECONDS, REFERENCE_RATE, REPLAY_RATES, REPLAY_RECIPES, TRANSITION_AT } from '../secondary-replay/plan'
 import { ReplayInputReference, replayRecording } from '../secondary-replay/replay'
-import { caseReport, integrityFailures, SECONDARY_REPLAY_KIND, SECONDARY_REPLAY_VERSION, turnDegrees } from '../secondary-replay/report'
+import { caseReport, integrityFailures, SECONDARY_REPLAY_KIND, SECONDARY_REPLAY_VERSION, sweepContrast, turnDegrees } from '../secondary-replay/report'
 import { Refusal } from './clearance'
 
 const usage = 'Usage: qa:motion3d secondary-replay (--model <pmx> [--label <name>] [--recording <run dir>] | --list <file>) --out <new directory> [--recipes <id,...>] [--rates 30,60,144]'
@@ -72,6 +72,9 @@ async function parseOptions(args: readonly string[], cwd: string): Promise<Optio
     const path = resolve(cwd, values.model ?? '')
     models = [{ path, label: values.label ?? basename(path).replace(/\.pmx$/i, '') }]
   }
+  const unsafe = models.filter(model => !/^[\w-][\w.-]*$/.test(model.label))
+  if (unsafe.length)
+    throw new Refusal(`each label names its model's output folder: one path segment of letters, digits, '.', '-' and '_' that does not start with '.': ${unsafe.map(model => JSON.stringify(model.label)).join(', ')}`)
   const missing = models.filter(model => !existsSync(model.path))
   if (!models.length || missing.length)
     throw new Refusal(models.length ? `model files not found: ${missing.map(model => model.path).join(', ')}` : 'the list names no model')
@@ -156,13 +159,19 @@ async function writeReplay(dir: string, result: ReplayResult) {
     points: result.points,
     colliderBones: result.colliderBones,
     anchorBones: result.anchorBones,
-    window: { first: result.window.first, file: `${name}.bin`, layout: 'float32 little-endian, per update from first, per point x y z relative to its anchor, model units' },
+    simulatedBones: result.simulatedBones.map(bone => result.boneNames[bone]),
+    window: {
+      first: result.window.first,
+      positions: { file: `${name}.bin`, layout: 'float32 little-endian, per update from first, per point x y z relative to its anchor, model units' },
+      rotations: { file: `${name}.rotations.bin`, layout: 'float32 little-endian, per update from first, per bone of simulatedBones its local rotation x y z w after the update' },
+    },
     inputs: result.inputs,
     digest: result.digest,
     updates: result.updates,
   })}\n`)
-  const bytes = new Uint8Array(result.window.positions.buffer, result.window.positions.byteOffset, result.window.positions.byteLength)
-  await writeFile(join(dir, `${name}.bin`), bytes)
+  const bytes = (values: Float32Array) => new Uint8Array(values.buffer, values.byteOffset, values.byteLength)
+  await writeFile(join(dir, `${name}.bin`), bytes(result.window.positions))
+  await writeFile(join(dir, `${name}.rotations.bin`), bytes(result.window.rotations))
 }
 
 const fixed = (value: number | null | undefined, digits = 4) => value === null || value === undefined ? '-' : value.toFixed(digits)
@@ -187,7 +196,7 @@ async function replayRig(model: ClearanceModel, options: Options, git: ReturnTyp
   for (const recipe of options.recipes) {
     for (const rate of [REFERENCE_RATE, ...options.rates.filter(rate => rate !== REFERENCE_RATE)]) {
       signal.throwIfAborted()
-      const plan = planReplay(recipe, rate, warmup)
+      const plan = planReplay(recipe, rate, warmup, steps.map(frame => frame / recording.header.hz))
       const keepRotations = recipe === 'none' && rate === REFERENCE_RATE && runFrames !== null
       const started = performance.now()
       const result = await replayRecording({ model: model.path, recording, plan, steps, keepRotations })
@@ -210,8 +219,13 @@ async function replayRig(model: ClearanceModel, options: Options, git: ReturnTyp
     const at = warmup + TRANSITION_AT
     const pathGap = options.rates.filter(rate => rate !== REFERENCE_RATE).map((rate) => {
       const [coarse, fine] = rate < REFERENCE_RATE ? [rate, REFERENCE_RATE] : [REFERENCE_RATE, rate]
-      const gap = reference.pathGap(at, at + 5, coarse, fine)
+      const gap = reference.pathGap(at, at + RECOVERY_SECONDS, coarse, fine)
       return { rate, coarse, fine, largest: gap.largest / any.bindHeight, mean: gap.mean / any.bindHeight }
+    })
+    const sweep = options.rates.flatMap((rate) => {
+      const teleport = cases.find(entry => entry.recipe === 'teleport' && entry.rate === rate)
+      const swept = cases.find(entry => entry.recipe === 'teleport-no-reset' && entry.rate === rate)
+      return teleport && swept ? [sweepContrast(teleport, swept)] : []
     })
     const none60 = results.get(`none-${REFERENCE_RATE}`)?.result
     const report = {
@@ -225,10 +239,14 @@ async function replayRig(model: ClearanceModel, options: Options, git: ReturnTyp
       points: any.points.length,
       fidelity60: runFrames && none60 ? fidelity(runFrames, none60) : null,
       pathGap,
+      sweep,
       cases,
     }
     await writeFile(join(dir, 'report.json'), `${JSON.stringify(report, null, 2)}\n`)
-    const integrity = cases.flatMap(entry => integrityFailures(entry, model.label))
+    const integrity = [
+      ...cases.flatMap(entry => integrityFailures(entry, model.label)),
+      ...sweep.filter(entry => !entry.detected).map(entry => `${model.label} ${entry.rate} Hz: the jump reading does not tell the injected sweep (${entry.swept}) from the teleport (${entry.teleport})`),
+    ]
     return { report, integrity }
   }
   finally {
@@ -245,7 +263,7 @@ function printRig(report: Awaited<ReturnType<typeof replayRig>>['report']) {
     const zero = entry.atZero
     const largest = entry.against60?.reduce((worst, sample) => Math.max(worst, sample.largest ?? 0), 0)
     const failed = entry.behaviour.filter(check => !check.ok).map(check => check.id)
-    console.info(`  ${entry.recipe.padEnd(17)} ${String(entry.rate).padStart(4)}  ${entry.deterministic ? 'yes' : 'NO '}  ${`${zero.substeps} ${fixed((zero.delta ?? Number.NaN) * 1000, 2)} ms ${fixed(zero.carry * 1000, 3)} ms${zero.reset ? ' reset' : ''}`.padEnd(37)} ${`${fixed(entry.peaks.speed.value, 3)}@${fixed(entry.peaks.speed.seconds, 3)}`.padEnd(19)} ${fixed(largest, 5).padEnd(22)} ${failed.length ? `FAILS ${failed.join(',')}` : 'as #331 asks'}`)
+    console.info(`  ${entry.recipe.padEnd(17)} ${String(entry.rate).padStart(4)}  ${entry.deterministic ? 'yes' : 'NO '}  ${`${zero.substeps} ${fixed((zero.delta ?? Number.NaN) * 1000, 2)} ms ${fixed(zero.carry * 1000, 3)} ms${zero.reset ? ' reset' : ''}`.padEnd(37)} ${`${fixed(entry.peaks.speed.value, 3)}@${fixed(entry.peaks.speed.seconds, 3)}`.padEnd(19)} ${fixed(largest, 5).padEnd(22)} ${failed.length ? `FAILS ${failed.join(',')}` : entry.recipe === 'teleport-no-reset' ? 'fault injected' : 'as #331 asks'}`)
   }
 }
 

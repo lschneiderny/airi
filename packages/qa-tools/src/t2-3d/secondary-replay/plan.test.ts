@@ -42,11 +42,26 @@ describe('planReplay', () => {
     }
   })
 
-  it('pauses for one second without an update and resumes with an ordinary interval', () => {
-    const plan = planReplay('pause', 144, WARMUP)
-    expect(plan.zeroUpdate).toBe(plan.eventUpdate + 1)
-    expect(plan.updates[plan.zeroUpdate].wall - plan.updates[plan.eventUpdate].wall).toBeCloseTo(1, 12)
-    expect(plan.updates[plan.zeroUpdate]).toMatchObject({ interval: 1 / 144, event: { kind: 'resume' } })
+  it('pauses for one second without an update and resumes on the same recording time at every rate', () => {
+    for (const rate of REPLAY_RATES) {
+      const plan = planReplay('pause', rate, WARMUP)
+      expect(plan.zeroUpdate).toBe(plan.eventUpdate + 1)
+      expect(plan.updates[plan.eventUpdate].wall).toBeCloseTo(AT + 1 / SAMPLES_PER_SECOND - 1 / rate, 12)
+      expect(plan.updates[plan.zeroUpdate].wall - plan.updates[plan.eventUpdate].wall).toBeCloseTo(1, 12)
+      expect(plan.updates[plan.zeroUpdate]).toMatchObject({ interval: 1 / rate, event: { kind: 'resume' } })
+      expect(plan.destination.pose).toBeCloseTo(AT + 1 / SAMPLES_PER_SECOND, 12)
+    }
+  })
+
+  it('gives a step between updates before the event an update of its own, and refuses one after it', () => {
+    const step = 5 + 1 / 60
+    const plan = planReplay('none', 30, WARMUP, [step, 5])
+    const at = plan.updates.findIndex(update => Math.abs(update.wall - step) < 1e-12)
+    expect(plan.updates[at].interval).toBeCloseTo(1 / 60, 12)
+    expect(plan.updates[at + 1]).toMatchObject({ wall: expect.closeTo(5 + 1 / 30, 12), interval: expect.closeTo(1 / 60, 12) })
+    expect(plan.updates.filter(update => Math.abs(update.wall - 5) < 1e-12)).toHaveLength(1)
+    expect(planReplay('none', 30, WARMUP).updates.length).toBe(plan.updates.length - 1)
+    expect(() => planReplay('none', 30, WARMUP, [AT + 1 / 60])).toThrow(RangeError)
   })
 
   it('jumps the pose and the root as each recipe names', () => {

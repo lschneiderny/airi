@@ -12,7 +12,8 @@ export const REFERENCE_RATE = 60
  *
  * - `stall-live`: one 100 ms frame interval through the live pipeline, which plays on by its capped delta.
  * - `stall-direct`: one 100 ms frame whose pose advances 100 ms and whose service delta is 100 ms, past the pipeline's caps.
- * - `pause`: no update for one second, then the next update with an ordinary frame interval.
+ * - `pause`: playback to the first common sample after the event, no update for one second, then the next update with
+ *   an ordinary frame interval, showing that sample's recording time at every rate.
  * - `seek-forward`, `seek-backward`: pose and root jump one second along the recording; the scene asks for a reset.
  * - `cut`: the pose jumps half a second ahead while the root keeps its place; the scene asks for a reset.
  * - `wrap`: a mixer loop wraps, the pose returns to the start of a two-second loop, and the pipeline resets on the loop.
@@ -91,8 +92,12 @@ export interface ReplayPlan {
  * `warmup + TRANSITION_AT` seconds, and updates until `RECOVERY_SECONDS` after the recovery clock starts. The first
  * update shows recording time 0. The pose plays on by the pipeline's delta from the second update on, so before any
  * event the update at elapsed time `t` shows recording time `t`, at every rate.
+ *
+ * `steps` are recording times at which the pose steps. One that falls between this rate's updates before the event
+ * gets an update of its own, so every rate shows the step at the same instant and no solver step spans it. A step at or
+ * after the update before the event, off this rate's grid, is refused: its time on the replay's clock depends on the event.
  */
-export function planReplay(recipe: ReplayRecipe, rate: number, warmup: number): ReplayPlan {
+export function planReplay(recipe: ReplayRecipe, rate: number, warmup: number, steps: readonly number[] = []): ReplayPlan {
   if (!Number.isInteger(rate / SAMPLES_PER_SECOND) || !Number.isInteger(warmup * SAMPLES_PER_SECOND))
     throw new RangeError(`rate ${rate} or warm-up ${warmup} s does not put an update on every common sample`)
   const at = warmup + TRANSITION_AT
@@ -102,8 +107,13 @@ export function planReplay(recipe: ReplayRecipe, rate: number, warmup: number): 
   const push = (wall: number, interval: number, event: ReplayEvent | null = null) => updates.push({ wall, interval, event })
   // Regular updates up to the one before the event's, by index so no time accumulates rounding.
   const lastRegular = recipe === 'carry-teleport' ? eventIndex - 2 : eventIndex - 1
-  for (let k = 0; k <= lastRegular; k++)
-    push(k * step, step)
+  const onGrid = (time: number) => Math.abs(time * rate - Math.round(time * rate)) < 1e-6
+  const offGrid = [...new Set(steps.filter(time => !onGrid(time)))].sort((a, b) => a - b)
+  const late = offGrid.find(time => time > lastRegular * step - 1e-9)
+  if (late !== undefined)
+    throw new RangeError(`the step at ${late} s falls between ${rate} Hz updates at or after the event`)
+  const walls = [...Array.from({ length: lastRegular + 1 }, (_, k) => k * step), ...offGrid.filter(time => time > 0)].sort((a, b) => a - b)
+  walls.forEach((wall, k) => push(wall, k === 0 ? step : wall - walls[k - 1]))
   let zeroWall: number
   let destination: PlannedDestination = { pose: at, root: at, teleported: false }
   let before: ReplayPlan['before'] = null
@@ -151,13 +161,17 @@ export function planReplay(recipe: ReplayRecipe, rate: number, warmup: number): 
       break
     }
     case 'pause': {
-      push(at, step)
+      // Play on to the first common sample after the event, so every rate pauses on its own last update before it and
+      // resumes on that sample's recording time: the recovery compares the same poses at every rate.
+      const resume = at + 1 / SAMPLES_PER_SECOND
+      for (let k = eventIndex; k < eventIndex + rate / SAMPLES_PER_SECOND; k++)
+        push(k * step, step)
       eventUpdate = updates.length - 1
-      zeroWall = at + PAUSE_SECONDS
+      zeroWall = updates[eventUpdate].wall + PAUSE_SECONDS
       // The render loop keeps its frame clock while paused, so the resume gets an ordinary interval.
       push(zeroWall, step, { kind: 'resume' })
       zeroUpdate = updates.length - 1
-      destination = { pose: at + step, root: at + step, teleported: false }
+      destination = { pose: resume, root: resume, teleported: false }
       break
     }
     case 'carry-teleport': {
@@ -174,7 +188,7 @@ export function planReplay(recipe: ReplayRecipe, rate: number, warmup: number): 
   const total = Math.round(RECOVERY_SECONDS * rate)
   for (let j = 1; j <= total; j++)
     push(zeroWall + j * step, step)
-  return { recipe, rate, updates, eventUpdate, zeroUpdate, leadUpdate: recipe === 'carry-teleport' ? lastRegular : lastRegular + 1, destination, before }
+  return { recipe, rate, updates, eventUpdate, zeroUpdate, leadUpdate: walls.length - (recipe === 'carry-teleport' ? 1 : 0), destination, before }
 }
 
 /** What the solver owes and carries after one update, as `SecondarySolver.step` counts it. */

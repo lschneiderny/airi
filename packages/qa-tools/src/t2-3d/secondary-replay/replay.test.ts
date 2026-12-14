@@ -1,3 +1,5 @@
+import type { ReplayResult } from './replay'
+
 import process from 'node:process'
 
 import { SECONDARY_MAX_SUBSTEPS } from '@proj-airi/motion-driver-humanoid/secondary-solver'
@@ -8,7 +10,7 @@ import { runMotion3dScenario } from '../runner/run'
 import { motion3dScenarios } from '../scenarios'
 import { planReplay } from './plan'
 import { ReplayInputReference, replayRecording } from './replay'
-import { inputGap } from './report'
+import { commonSamples, inputGap } from './report'
 
 const WARMUP = 1
 
@@ -42,6 +44,19 @@ it.runIf(process.env.AIRI_QA_MMD_MODEL)('replays a walk through the real service
   // Only the event's update resets: the replay asked for nothing, so the mixer's loop did.
   expect(wrap.updates.reset.flatMap((reset, k) => reset ? [k] : [])).toEqual([wrapPlan.eventUpdate])
   expect(wrap.inputs.reset).not.toBeNull()
+
+  // The window starts a lead before the first common sample and holds every simulated bone's rotation.
+  expect(wrap.window.first).toBeLessThanOrEqual(commonSamples(wrap.updates.wall, wrapPlan)[0].update!)
+  expect(wrap.window.rotations.length).toBe((wrap.updates.wall.length - wrap.window.first) * wrap.simulatedBones.length * 4)
+
+  // A teleport without its reset sweeps the simulated points across the distance; the jump reading tells it apart.
+  const jump = (result: ReplayResult) => {
+    const e = result.plan.eventUpdate
+    return result.updates.speed[e] * (result.updates.wall[e] - result.updates.wall[e - 1])
+  }
+  const teleport = await replayRecording({ model, recording, plan: planReplay('teleport', 30, WARMUP) })
+  const swept = await replayRecording({ model, recording, plan: planReplay('teleport-no-reset', 30, WARMUP) })
+  expect(jump(swept)).toBeGreaterThan(jump(teleport))
 
   const reference = await ReplayInputReference.load(model, recording, [], { colliders: stall.colliderBones, anchors: stall.anchorBones })
   try {
