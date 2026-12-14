@@ -46,7 +46,7 @@ import { Motion3dStage } from './stage'
 
 const motion3dStep = 1 / 60
 /** Production work this level does not run; their stages keep their slots in the shared composition and do nothing. */
-const omitted = ['classic-gaze', 'classic-face', 'lip-sync', 'bone-morphs', 'morphs', 'natural-face', 'touch-colliders', 'overlays', 'clip-layers', 'images', 'render']
+export const omitted = ['classic-gaze', 'classic-face', 'lip-sync', 'bone-morphs', 'morphs', 'natural-face', 'touch-colliders', 'overlays', 'clip-layers', 'images', 'render']
 
 /** A run recipe, with the model it loads and the checkout it runs at. */
 export interface Motion3dRunOptions extends Motion3dRunRecipe {
@@ -400,7 +400,9 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
       const { updates, substeps } = loaded.secondary.stats()
       summary.solver = { report: loaded.secondary.report, updates, substeps }
     }
-    return { trace, summary, boneStretch: loaded.secondary ? boneStretch : null, pose: recorder?.finish({ source, assetSha256: loaded.assetSha256, hz: trace.hz, scoredFrom: trace.scoredFrom }) ?? null }
+    // The body model the run's body built, read once the run is over; the secondary report names garments by it.
+    const bodyModel = body.bodyModel && { garments: body.bodyModel.model.garments, simulated: body.bodyModel.source.simulated }
+    return { trace, summary, boneStretch: loaded.secondary ? boneStretch : null, pose: recorder?.finish({ source, assetSha256: loaded.assetSha256, hz: trace.hz, scoredFrom: trace.scoredFrom }) ?? null, bodyModel, pmx: mmd.pmx, geometry: mmd.mesh.geometry }
   }
   finally {
     pipeline?.dispose()

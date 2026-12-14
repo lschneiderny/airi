@@ -56,3 +56,12 @@ it('runs Bullet unless the secondary solver is asked for', () => {
   const parse = (extra: string[]) => parseRunArguments(['--model', 'model.pmx', '--scenario', 'walk', '--out', 'capture', ...extra], context.cwd)
   expect([parse([]).solver, parse(['--solver', 'secondary']).solver]).toEqual(['bullet', 'secondary'])
 })
+
+it('takes the secondary report, refuses it where a clip claims an arm, and takes a baseline only with it', () => {
+  const context = fixture()
+  const parse = (scenario: string, extra: string[]) => parseRunArguments(['--model', 'model.pmx', '--scenario', scenario, '--out', 'capture', ...extra], context.cwd)
+  expect([parse('idle', []).secondaryReport, parse('idle', ['--secondary-report']).secondaryReport]).toEqual([false, true])
+  expect(parse('idle', ['--secondary-report', '--baseline', 'main']).baseline).toBe('main')
+  expect(() => parse('idle', ['--baseline', 'main'])).toThrow('needs --secondary-report')
+  expect(() => parse('gesture-under-clip', ['--secondary-report'])).toThrow('clip-driven arms')
+})
