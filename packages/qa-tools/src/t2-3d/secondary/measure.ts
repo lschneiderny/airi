@@ -229,6 +229,91 @@ class PiercingClass {
   constructor(readonly pairs: PiercingPair[]) {}
 }
 
+/** A simulated bone whose hang joint limits its turn against its parent on every axis. */
+export interface SecondaryHangLimit {
+  readonly bone: number
+  /** Its skeleton parent, -1 for none. */
+  readonly parent: number
+  /** The widest turn its hang joint allows, radians. */
+  readonly limit: number
+  /** Its first body's Y axis at the bind pose, which authors lay along the bone. */
+  readonly axis: readonly [number, number, number]
+}
+
+/** How the simulated bones of a rig hang, as the measures read it once before a run. */
+export interface SecondaryChains {
+  /** Each simulated bone (a bone with a valid simulated body) and its first body in file order. */
+  readonly firstOf: ReadonlyMap<number, number>
+  /** Per bone: its anchor, the nearest ancestor the skeleton places (no simulated body), or -1. */
+  readonly anchor: Int32Array
+  /** Per bone: 1 when its anchor is the rig profile's head bone or hangs below it. */
+  readonly headHung: Uint8Array
+  /** Per bone: 1 when the rig reader swings it, 0 when it holds the bone drawn or physics does not move it. */
+  readonly swung: Uint8Array
+  /** The swung simulated bones whose hang joint limits every axis, in joint file order. */
+  readonly limited: readonly SecondaryHangLimit[]
+}
+
+/**
+ * Reads how a rig's simulated bones hang: each one's anchor, whether that anchor is head-hung, whether the rig reader
+ * swings it, and the limit of its hang joint. The hang joint is the first joint in file order between a bone's first
+ * body and a body on its skeleton parent, or any bone-following body when the parent has no simulated body. The reader
+ * swings a bone only when its parent is swung too or nothing above it is moved by physics; it holds the others drawn.
+ */
+export function readSecondaryChains(source: SecondarySource): SecondaryChains {
+  const { bones, bodies, joints } = source
+  const validBone = (body: SecondaryBody) => body.bone >= 0 && body.bone < bones.length
+  const firstOf = new Map<number, number>()
+  bodies.forEach((body, i) => {
+    if (body.mode !== FOLLOW_BONE && validBone(body) && !firstOf.has(body.bone))
+      firstOf.set(body.bone, i)
+  })
+  const anchor = Int32Array.from(bones, (bone) => {
+    let parent = bone.parent
+    while (parent >= 0 && firstOf.has(parent))
+      parent = bones[parent].parent
+    return parent
+  })
+  const underHead = (bone: number) => {
+    for (let at = bone; at >= 0; at = bones[at].parent) {
+      if (at === source.head)
+        return true
+    }
+    return false
+  }
+  const headHung = Uint8Array.from(anchor, at => at >= 0 && underHead(at) ? 1 : 0)
+  const isMoved = (bone: number): boolean => bone >= 0 && (firstOf.has(bone) || isMoved(bones[bone].parent))
+  const swungOf = new Map<number, boolean>()
+  const isSwung = (bone: number): boolean => {
+    let value = swungOf.get(bone)
+    if (value === undefined) {
+      const parent = bones[bone].parent
+      value = firstOf.has(bone) && ((parent >= 0 && isSwung(parent)) || !isMoved(parent))
+      swungOf.set(bone, value)
+    }
+    return value
+  }
+  const limited: SecondaryHangLimit[] = []
+  const hung = new Set<number>()
+  for (const joint of joints) {
+    const hangs = (child: number, other: number) => {
+      if (!firstOf.has(bodies[child]?.bone) || firstOf.get(bodies[child].bone) !== child || !isSwung(bodies[child].bone) || !bodies[other] || !validBone(bodies[other]))
+        return false
+      const parent = bones[bodies[child].bone].parent
+      return bodies[other].bone === parent || (!firstOf.has(parent) && bodies[other].mode === FOLLOW_BONE)
+    }
+    const child = hangs(joint.b, joint.a) ? joint.b : hangs(joint.a, joint.b) ? joint.a : -1
+    if (child < 0 || bodies[joint.a].bone === bodies[joint.b].bone || hung.has(bodies[child].bone))
+      continue
+    const bone = bodies[child].bone
+    hung.add(bone)
+    const limit = widestLimit(joint)
+    if (limit !== null && limit < Math.PI)
+      limited.push({ bone, parent: bones[bone].parent, limit, axis: [bodies[child].rest[4], bodies[child].rest[5], bodies[child].rest[6]] })
+  }
+  return { firstOf, anchor, headHung, swung: Uint8Array.from(bones, (_, bone) => isSwung(bone) ? 1 : 0), limited }
+}
+
 /**
  * Measures how hair and cloth behave on an MMD rig from its bones alone, whoever simulated them: piercing of the
  * bone-following bodies, crossing between unjoined chains, and rest jitter. Each body sits where its bone's skinning
@@ -264,7 +349,7 @@ export class SecondaryMotionMeasure {
   /** The first scored frame whose rotations a window needs: one before the earliest window. */
   private readonly turnsFrom: number
   /** Simulated bones with a limited hang joint: the bone, its parent (-1 for none), its limit in radians, and its largest turn past it so far. */
-  private readonly limited: { bone: number, parent: number, limit: number, excess: number, axis: readonly [number, number, number] }[]
+  private readonly limited: (SecondaryHangLimit & { excess: number })[]
   /** Per limited bone, its body's Y axis turned by the bone's rotation relative to its parent, in the last frame. */
   private swungAxes = new Float64Array(0)
   private swing = { degrees: 0, bone: -1 }
@@ -291,26 +376,10 @@ export class SecondaryMotionMeasure {
     this.turnsFrom = this.windows.length ? Math.min(...this.windows.map(window => window.from)) - 1 : Number.POSITIVE_INFINITY
     const validBone = (body: SecondaryBody) => body.bone >= 0 && body.bone < bones.length
     const simulated = bodies.map((body, i) => body.mode !== FOLLOW_BONE && validBone(body) ? i : -1).filter(i => i >= 0)
-    const firstOf = new Map<number, number>()
-    for (const i of simulated) {
-      if (!firstOf.has(bodies[i].bone))
-        firstOf.set(bodies[i].bone, i)
-    }
+    const chains = readSecondaryChains(source)
+    const { firstOf } = chains
     this.firstBodies = [...firstOf.values()]
     this.simulatedBones = [...firstOf.keys()]
-    const anchorOf = (bone: number) => {
-      let parent = bones[bone].parent
-      while (parent >= 0 && firstOf.has(parent))
-        parent = bones[parent].parent
-      return parent
-    }
-    const underHead = (bone: number) => {
-      for (let at = bone; at >= 0; at = bones[at].parent) {
-        if (at === source.head)
-          return true
-      }
-      return false
-    }
     const colliders = bodies.map((body, i) => body.mode === FOLLOW_BONE && validBone(body) && body.mask !== 0 && hasVolume(body) ? i : -1).filter(i => i >= 0)
     this.placed = new Float64Array(bodies.length * 16)
     this.needed = [...new Set([...this.firstBodies, ...colliders])].sort((a, b) => a - b)
@@ -318,7 +387,7 @@ export class SecondaryMotionMeasure {
     const head: PiercingPair[] = []
     const body: PiercingPair[] = []
     for (const s of this.firstBodies) {
-      const anchor = anchorOf(bodies[s].bone)
+      const headHung = chains.headHung[bodies[s].bone] === 1
       const rest = bodies[s].rest
       for (const c of colliders) {
         if (!mayTouch(bodies[s], bodies[c]))
@@ -329,43 +398,12 @@ export class SecondaryMotionMeasure {
         const placedHead = bone.parent < 0 || firstOf.has(bone.parent)
           ? null
           : { parent: bone.parent, reach: Math.hypot(rest[12] - bone.position[0], rest[13] - bone.position[1], rest[14] - bone.position[2]) }
-        ;(anchor >= 0 && underHead(anchor) ? head : body).push({ body: s, collider: c, restDepth, placedHead })
+        ;(headHung ? head : body).push({ body: s, collider: c, restDepth, placedHead })
       }
     }
     this.classes = { headHung: new PiercingClass(head), bodyHung: new PiercingClass(body) }
 
-    // The hang joint, as the rig reader finds it: the first joint in file order between a bone's first body and a body
-    // on its skeleton parent, or any bone-following body when the parent has no simulated body. The reader swings a
-    // bone only when its parent is swung too or nothing above it is moved by physics; it holds the others drawn.
-    const isMoved = (bone: number): boolean => bone >= 0 && (firstOf.has(bone) || isMoved(bones[bone].parent))
-    const swung = new Map<number, boolean>()
-    const isSwung = (bone: number): boolean => {
-      let value = swung.get(bone)
-      if (value === undefined) {
-        const parent = bones[bone].parent
-        value = firstOf.has(bone) && ((parent >= 0 && isSwung(parent)) || !isMoved(parent))
-        swung.set(bone, value)
-      }
-      return value
-    }
-    this.limited = []
-    const hung = new Set<number>()
-    for (const joint of joints) {
-      const hangs = (child: number, other: number) => {
-        if (!firstOf.has(bodies[child]?.bone) || firstOf.get(bodies[child].bone) !== child || !isSwung(bodies[child].bone) || !bodies[other] || !validBone(bodies[other]))
-          return false
-        const parent = bones[bodies[child].bone].parent
-        return bodies[other].bone === parent || (!firstOf.has(parent) && bodies[other].mode === FOLLOW_BONE)
-      }
-      const child = hangs(joint.b, joint.a) ? joint.b : hangs(joint.a, joint.b) ? joint.a : -1
-      if (child < 0 || bodies[joint.a].bone === bodies[joint.b].bone || hung.has(bodies[child].bone))
-        continue
-      const bone = bodies[child].bone
-      hung.add(bone)
-      const limit = widestLimit(joint)
-      if (limit !== null && limit < Math.PI)
-        this.limited.push({ bone, parent: bones[bone].parent, limit, excess: 0, axis: [bodies[child].rest[4], bodies[child].rest[5], bodies[child].rest[6]] })
-    }
+    this.limited = chains.limited.map(entry => ({ ...entry, excess: 0 }))
     this.swungAxes = new Float64Array(this.limited.length * 3)
 
     // Joint groups by union-find over the simulated bodies.
