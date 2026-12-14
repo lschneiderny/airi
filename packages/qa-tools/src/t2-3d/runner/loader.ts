@@ -19,9 +19,10 @@ export function isHeadlessMMDSolver(value: string): value is HeadlessMMDSolver {
 /**
  * Loads external PMX bytes and the physics service (by default the shipped Ammo backend) without a DOM or GPU.
  * The returned handle owns physics, mesh resources and inert texture objects. `secondaryOptions` sets the secondary solver's
- * options, its default hang when absent; Bullet ignores them.
+ * options, its default hang when absent; Bullet ignores them. With `physics: false` the model gets no physics and its
+ * rigid bodies keep the groups and masks its author gave them, as a model the review page draws does.
  */
-export async function loadHeadlessMMD(path: string, solver: HeadlessMMDSolver = 'bullet', secondaryOptions: { readonly hangDegrees?: number } = {}) {
+export async function loadHeadlessMMD(path: string, solver: HeadlessMMDSolver = 'bullet', secondaryOptions: { readonly hangDegrees?: number, readonly physics?: boolean } = {}) {
   const bytes = await readFile(path)
   const textures: Texture[] = []
   const manager = new LoadingManager()
@@ -70,6 +71,8 @@ export async function loadHeadlessMMD(path: string, solver: HeadlessMMDSolver = 
     }
     let secondary: MMDSecondaryPhysics | null = null
     try {
+      if (secondaryOptions.physics === false)
+        return { mmd, assetSha256: createHash('sha256').update(bytes).digest('hex'), textureRequests: textures.length, secondary, dispose }
       if (solver === 'bullet')
         await initAmmo()
       // The scene's animation manager prepares the same collision groups before it installs physics.
