@@ -3,6 +3,7 @@ import type { ClipMaskBones } from '@proj-airi/motion-driver-humanoid/clip-mask'
 import type { AnimationAction, AnimationClip } from 'three'
 
 import type { LayerFade } from './layer-fade'
+import type { MMDSecondaryPhysics } from './secondary'
 
 import { AnimationMixer, LoopOnce, LoopRepeat, Vector3 } from 'three'
 
@@ -11,6 +12,7 @@ import { prepareMMDSecondaryMotion } from './body/secondary-motion'
 import { MMDFramePipeline } from './frame-pipeline'
 import { LAYER_FADE_SECONDS, stepLayerFade } from './layer-fade'
 import { partitionClipByBones, splitClipByLayer, trackBoneName } from './rig/clip-split'
+import { createMMDSecondaryPhysics } from './secondary'
 
 const DEFAULT_CROSSFADE = 0.4
 /** Cross-fade, in seconds, between looping base clips when the stance changes. */
@@ -29,6 +31,26 @@ export interface MMDAnimationManagerOptions {
    * ignores `split` and an upper layer plays the whole clip.
    */
   maskBones?: ClipMaskBones
+  /**
+   * The physics service `init` installs for hair and cloth.
+   *
+   * NOTICE:
+   * QA selects the secondary solver here so the rendered benchmark of #336 can time it in the app before the cutover.
+   * The app still ships Bullet (Ammo); the cutover in #320 moves every model to the secondary solver.
+   * Source: `docs/ai/adr/2026-12-11-secondary-solver.md` and `packages/qa-tools/README.md#matched-secondary-bench`.
+   * Remove this option when #320 lands and the secondary solver is the only backend.
+   *
+   * @default 'bullet'
+   */
+  physicsBackend?: MMDPhysicsBackend
+}
+
+export type MMDPhysicsBackend = 'bullet' | 'secondary'
+
+/** The physics service `init` installed: its backend, and the secondary solver's update count (null on Bullet). */
+export interface MMDPhysicsSnapshot {
+  backend: MMDPhysicsBackend
+  updates: number | null
 }
 
 export interface RegisterClipOptions {
@@ -145,6 +167,9 @@ export function createMMDAnimationManager(mmd: MMD, options: MMDAnimationManager
   pipeline.options.physics = options.physicsEnabled ?? true
   let gravity: number | undefined
   let actionsStarted = 0
+  const physicsBackend = options.physicsBackend ?? 'bullet'
+  /** The secondary solver once `init` installed it; null on Bullet. */
+  let secondary: MMDSecondaryPhysics | null = null
 
   function removeFinishListener(action: AnimationAction): void {
     const listener = finishListeners.get(action)
@@ -178,13 +203,16 @@ export function createMMDAnimationManager(mmd: MMD, options: MMDAnimationManager
       return initialization
 
     initialization = (async () => {
-      const createPhysics = await ensureAmmo()
+      const createPhysics = physicsBackend === 'bullet' ? await ensureAmmo() : null
       if (disposed)
         return
 
-      // The garments must yield to the arms before Ammo builds the bodies from the PMX collision groups.
+      // The garments must yield to the arms before either backend reads the PMX collision groups.
       prepareMMDSecondaryMotion(mmd)
-      mmd.setPhysics(createPhysics)
+      mmd.setPhysics(createPhysics ?? ((model) => {
+        secondary = createMMDSecondaryPhysics(model)
+        return secondary
+      }))
       if (gravity !== undefined)
         mmd.physics?.setGravity?.(new Vector3(0, -gravity, 0))
 
@@ -733,6 +761,7 @@ export function createMMDAnimationManager(mmd: MMD, options: MMDAnimationManager
       currentAction: currentAction ? [...registry].find(([, clip]) => clip === currentAction?.getClip())?.[0] ?? null : null,
       actionsStarted,
       layer: layers.length > 0 ? { seq: layers.at(-1)!.seq, name: layers.at(-1)!.name, state: layers.at(-1)!.state } : null,
+      physics: initialized ? { backend: physicsBackend, updates: secondary?.stats().updates ?? null } satisfies MMDPhysicsSnapshot : null,
     }),
     init,
     registerClip,

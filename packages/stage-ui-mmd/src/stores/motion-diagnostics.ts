@@ -7,6 +7,7 @@ import type { BodyLocomotionReason } from '@proj-airi/motion-driver-humanoid/typ
 import type { EmotionHold } from '@proj-airi/stage-shared/expression-performance'
 import type { PlacementRect } from '@proj-airi/stage-shared/stage-placement'
 
+import type { MMDPhysicsBackend, MMDPhysicsSnapshot } from '../composables/mmd/animation-manager'
 import type { FrameMeasurement, MMDFrameRing, StageTiming } from '../composables/mmd/frame-metrics'
 import type { MMDOverlayFlags } from '../composables/mmd/overlay-flags'
 import type { MMDRigProfile } from '../composables/mmd/rig'
@@ -47,7 +48,8 @@ export interface MMDMotionSnapshot {
   /** `centerY` is the センター bone's Y in model units (mesh space), independent of the view scale. */
   director: (MMDStanceDiagnostics & { clockOffsetMs: number, centerY: number | null }) | null
   touch: { lastRegion: string | null, hitBody: boolean, petActive: boolean, headScreenPoint: { x: number, y: number } | null, events: number } | null
-  animation: { idle: string | null, currentAction: string | null, actionsStarted: number, layer: { seq: number, name: string, state: 'playing' | 'finished' } | null }
+  /** `physics` is the service the scene installed, null before it has; QA reads it to prove which backend ran. */
+  animation: { idle: string | null, currentAction: string | null, actionsStarted: number, layer: { seq: number, name: string, state: 'playing' | 'finished' } | null, physics: MMDPhysicsSnapshot | null }
   /**
    * The action layer. `performing` is the clip the director accepted (`name` is its clip name), `refusal` and
    * `retryAfterMs` the last refused request, and `drops` count ACT action labels the scene did not play.
@@ -165,7 +167,7 @@ export interface MMDMotionSnapshot {
 
 export type MMDMotionCommand
   = | { type: 'command', name: 'startMeasurement' | 'stopMeasurement', value?: undefined }
-    | { type: 'command', name: 'setDebugFlag', value: { flag: 'disableFootContact' | 'disableLookAt', on: boolean } | { flag: 'armRestHangDeg', value: number | null } }
+    | { type: 'command', name: 'setDebugFlag', value: { flag: 'disableFootContact' | 'disableLookAt', on: boolean } | { flag: 'armRestHangDeg', value: number | null } | { flag: 'physicsBackend', value: MMDPhysicsBackend } }
     | { type: 'command', name: 'advanceDirectorClock', value: number }
     | { type: 'command', name: 'setOverlay', value: Partial<MMDOverlayFlags> }
     | { type: 'command', name: 'requestGoal', value: { x: number, urgency: number } }
@@ -233,8 +235,11 @@ export const useMMDMotionDiagnostics = defineStore('mmd-motion-diagnostics', () 
   const pendingUsage = new MMDUsageTotals()
   const trace = new MMDMotionTrace(message => channel?.postMessage(message))
   let warned = false
-  /** `armRestHangDeg` is the rest upper-arm angle below horizontal for QA, 0-90; null keeps the default. */
-  const debugFlags = ref<{ disableFootContact: boolean, disableLookAt: boolean, armRestHangDeg: number | null }>({ disableFootContact: false, disableLookAt: false, armRestHangDeg: null })
+  /**
+   * `armRestHangDeg` is the rest upper-arm angle below horizontal for QA, 0-90; null keeps the default.
+   * `physicsBackend` is the physics service of the next model load; development builds only (see `MMDAnimationManagerOptions`).
+   */
+  const debugFlags = ref<{ disableFootContact: boolean, disableLookAt: boolean, armRestHangDeg: number | null, physicsBackend: MMDPhysicsBackend }>({ disableFootContact: false, disableLookAt: false, armRestHangDeg: null, physicsBackend: 'bullet' })
   const directorClockOffsetMs = ref(0)
   const overlays = shallowRef<MMDOverlayFlags>({ ...mmdOverlaysOff })
   /** The latest walk goal from the lab; a new `seq` marks a new request, even to the same x. */
@@ -265,7 +270,7 @@ export const useMMDMotionDiagnostics = defineStore('mmd-motion-diagnostics', () 
     lookAt: null,
     director: null,
     touch: null,
-    animation: { idle: null, currentAction: null, actionsStarted: 0, layer: null },
+    animation: { idle: null, currentAction: null, actionsStarted: 0, layer: null, physics: null },
     action: { performing: null, lastActionSeq: 0, refusal: null, retryAfterMs: null, drops: { unknown: 0, notExposed: 0, notGesture: 0, superseded: 0 } },
     clips: [],
     characterPlacement: null,
@@ -313,6 +318,14 @@ export const useMMDMotionDiagnostics = defineStore('mmd-motion-diagnostics', () 
             return
           }
           debugFlags.value.armRestHangDeg = degrees
+          break
+        }
+        if (typeof value === 'object' && value !== null && 'flag' in value && value.flag === 'physicsBackend' && 'value' in value) {
+          if (value.value !== 'bullet' && value.value !== 'secondary') {
+            warn()
+            return
+          }
+          debugFlags.value.physicsBackend = value.value
           break
         }
         if (typeof value !== 'object' || value === null || !('flag' in value) || !('on' in value)

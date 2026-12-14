@@ -35,7 +35,7 @@ describe('mmd motion diagnostics channel', () => {
           lookAt: null,
           director: null,
           touch: null,
-          animation: { idle: null, currentAction: null, actionsStarted: 0, layer: null },
+          animation: { idle: null, currentAction: null, actionsStarted: 0, layer: null, physics: null },
           action: { performing: null, lastActionSeq: 0, refusal: null, retryAfterMs: null, drops: { unknown: 0, notExposed: 0, notGesture: 0, superseded: 0 } },
           clips: [],
           characterPlacement: null,
@@ -146,7 +146,7 @@ describe('mmd motion diagnostics channel', () => {
       peer.postMessage({ type: 'command', name: 'also-unknown' })
       peer.postMessage({ type: 'command', name: 'setDebugFlag', value: { flag: 'disableLookAt', on: true } })
       await applied
-      expect(store.debugFlags).toEqual({ disableLookAt: true, disableFootContact: false, armRestHangDeg: null })
+      expect(store.debugFlags).toEqual({ disableLookAt: true, disableFootContact: false, armRestHangDeg: null, physicsBackend: 'bullet' })
       expect(warning).toHaveBeenCalledTimes(1)
     }
     finally {
@@ -452,6 +452,25 @@ describe('mmd motion diagnostics channel', () => {
     finally {
       warning.mockRestore()
       peer.close()
+      disposePinia(pinia)
+    }
+  })
+
+  it('selects the physics backend of the next model load and rejects any other value with one warning', () => {
+    const pinia = createPinia()
+    const store = useMMDMotionDiagnostics(pinia)
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      expect(store.debugFlags.physicsBackend).toBe('bullet')
+      store.command({ type: 'command', name: 'setDebugFlag', value: { flag: 'physicsBackend', value: 'secondary' } })
+      expect(store.debugFlags.physicsBackend).toBe('secondary')
+      for (const value of ['ammo', null, undefined])
+        store.command({ type: 'command', name: 'setDebugFlag', value: { flag: 'physicsBackend', value } } as unknown as MMDMotionCommand)
+      expect(store.debugFlags.physicsBackend).toBe('secondary')
+      expect(warning).toHaveBeenCalledTimes(1)
+    }
+    finally {
+      warning.mockRestore()
       disposePinia(pinia)
     }
   })
