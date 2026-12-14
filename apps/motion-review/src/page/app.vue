@@ -19,6 +19,7 @@ import WordHelp from './word-help.vue'
 
 import { meanPose } from '../player/mean-pose'
 import { BULLET } from '../player/motion-player'
+import { parseItemAddress } from './address'
 import { appendEntry, appendFixReviewEntry, fetchExamples, fetchFixReviewRecording, fetchFixReviews, fetchHeldPose, fetchRecording, fetchReplay, fetchReplays, fetchScenes, fetchState } from './api'
 import { fixReviewSides } from './fix-review'
 import { replayOmissions, replaySides, sceneSides, secondaryFromAddress, solverSides } from './sides'
@@ -44,7 +45,10 @@ const helpOpen = ref(false)
 /** The word the help shows, kept while the help is closed. */
 const helpWord = ref<NonNullable<Mark['word']>>('stiff')
 /** The scene or the fix review shown. The address keeps it, so a reload or a bookmark opens the same one. */
-const itemId = ref(decodeURIComponent(window.location.hash.slice(1)))
+const address = parseItemAddress(window.location.hash)
+const itemId = ref(address.id)
+/** The moment the address opens a replay at: it applies to the item the page opened with, once. */
+const startAt = address.startAt
 
 const shortCommit = (commit: string | null) => commit?.slice(0, 9) ?? 'no commit'
 
@@ -91,7 +95,7 @@ const replayRead = computed(() => {
   return async () => {
     const sides = await fetchReplay(view)
     const recordings = sides.map(side => side.recording)
-    return { recordings, held: meanPose(recordings[0]), backends: sides.map((side): RecordedBackend => ({ solver: 'recorded', capture: side.capture })), wholeRun: true, reports: sides.map(side => side.report) }
+    return { recordings, held: meanPose(recordings[0]), backends: sides.map((side): RecordedBackend => ({ solver: 'recorded', capture: side.capture })), wholeRun: true, reports: sides.map(side => side.report), worst: sides.map(side => side.worst) }
   }
 })
 
@@ -367,6 +371,7 @@ onMounted(() => {
           :read="replayRead"
           held-from="side A"
           inspectable
+          :start-at="shownReplay.id === address.id ? startAt : null"
           :class="['min-h-120 min-w-0 flex-1', 'lg:min-h-0']"
         />
       </template>
