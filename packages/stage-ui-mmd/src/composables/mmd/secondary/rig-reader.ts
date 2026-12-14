@@ -236,7 +236,7 @@ function platePoints(body: MMDSecondaryRigSource['rigidBodies'][number], linked:
  * How deep a sphere of `radius` at `point` sits inside a collider at `matrix`, as the solver measures it: positive
  * inside.
  */
-function depthIn(body: MMDSecondaryRigSource['rigidBodies'][number], matrix: Matrix4, point: Vector3, radius: number): number {
+export function mmdSampleDepth(body: MMDSecondaryRigSource['rigidBodies'][number], matrix: Matrix4, point: Vector3, radius: number): number {
   const local = point.clone().applyMatrix4(matrix.clone().invert())
   if (body.shapeType === SHAPE_BOX) {
     let outside = 0
@@ -640,7 +640,7 @@ export function readMMDSecondaryRig(source: MMDSecondaryRigSource): MMDSecondary
   const restOf = (sample: typeof samples[number]) => sample.at ?? positions[sample.a].clone().lerp(positions[sample.b], sample.t)
   const allowance = samples.flatMap(sample => sample.candidates.map((collider) => {
     const at = restOf(sample)
-    const depth = depthIn(bodies[colliderBody[collider]], colliderMatrix[collider], at, sample.radius)
+    const depth = mmdSampleDepth(bodies[colliderBody[collider]], colliderMatrix[collider], at, sample.radius)
     return Math.max(depth, 0)
   }))
   // A row of bends that closes on itself goes round the body, as a skirt does. Each round collider is classed once
