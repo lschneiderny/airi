@@ -1467,6 +1467,9 @@ importers:
       date-fns:
         specifier: 'catalog:'
         version: 4.4.0
+      playwright:
+        specifier: 'catalog:'
+        version: 1.65.1
       three:
         specifier: 'catalog:'
         version: 0.185.1

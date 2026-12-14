@@ -162,6 +162,31 @@ The rig's findings:
 
 A side that ran Bullet is read the same way and says so: its rig and inferred contacts describe the secondary solver's rules, not Bullet's. `rig-inspection.test.ts` covers the findings and contacts on a hand-built rig, `rig-inspection-rig.test.ts` checks against a real rig (with `AIRI_QA_MMD_MODEL`) that the inspector reads the pairs the solver reads and leaves the drawn model unchanged, and `replays.test.ts` the report binding.
 
+### Worst moments and their package
+
+A replay side with a secondary report lists its worst moments under the sides, ranked from the report worst first within each kind: the deepest and the longest crossing of the deformed surface and of an arm's centreline, one-frame spikes, turns past a joint's limit, jitter in the still end of a turn's hold, slow recovery after a turn, the narrowest skirt, and tips that stopped following their anchor. "Go" pauses at the worst frame and loops a second either side of it, or the whole interval when it lasts at most five seconds. Each side also offers an ordinary window, three seconds as far as the run allows from every ranked peak, to compare with. A side without a report says its moments are unmeasured, and a report that is missing a reading says it is incomplete and passes nothing. A reading the report holds without a time, such as swing-backs in a run with no turn, is listed as untimed. Faults that `qa:motion3d run --inject-fault` wrote into the report's own measure are listed apart and labelled injected: the footage is the run's, so it does not show them.
+
+The address opens a replay at a moment: `#<replay id>@<run frame>` pauses there, and `#<replay id>@<run frame>/<from>-<to>` also loops run frames `from` to `to`. Run frames count the warm-up.
+
+`worst` writes a local evidence package of replays that each pair a baseline run with a candidate run of one recipe:
+
+```bash
+AIRI_MOTION_REVIEW_MODELS=/home/user/models pnpm qa:display run --name worst -- pnpm -F @proj-airi/motion-review worst <replay id>... --out <new directory> [--baseline a|b] [--perf <file>]... [--clips <n>] [--video-hz <n>]
+```
+
+Side A is the baseline unless `--baseline b`. For each replay the package keeps every ranked moment of both sides, so a baseline failure stays when the candidate's worst moves. Each moment says whether the other side has the same kind and part within half a second (both), elsewhere (moved), not among its worst, or is unmeasured. The package holds:
+
+| File | What it is | Share |
+| --- | --- | --- |
+| `summary.md` | Per replay: status and what is missing, the stages the headless runs left out, the worst value of each kind and the whole-run totals of both sides, every moment with its frames, address and clips, the ordinary window, and the commands that reproduce the runs | Attach after review: it names commits, replay ids and the model by hash, and no local path |
+| `manifest.json` | `motion-review-worst-package` v1: the same cases as data, every file with its SHA-256, and where the replays lie | Local |
+| `perf/` | Copies of the `--perf` files, such as a `pnpm perf:cost check` report; the summary says when none was given | Local |
+| `clips/<replay>/` | With `--clips n`: the top `n` moments of each kind on each side and the ordinary window, rendered on the textured model | Attach after review |
+
+`--clips` serves the built page (`pnpm -F @proj-airi/motion-review build`) on a free local port and drives it in headless Chromium, one recorded frame at a time, so a slow renderer gives the same frames as a fast one. Each moment gets `real-time.mp4`, its window at real speed with every frame at `--video-hz` (30 by default) counted from the peak, so a one-frame spike is always shown; `frame-by-frame.mp4`, every recorded frame from half a second before the peak to half a second after at 10 frames per second; and the peak as a still. Both sides and the transport row are in every picture; the row shows the run frame and run time, warm-up included, where the summary gives scored time. On Linux, Chromium draws through ANGLE on Vulkan, about 0.3 s per frame of a heavy model on a desktop GPU; without a GPU it falls back to SwiftShader at several seconds per frame. The package records the renderer.
+
+The exit code is 0 when every case is complete, 1 when one is incomplete, and 2 on a refusal. Never commit a package, a capture or a model.
+
 ### How a side plays
 
 `MotionPlayer` in `src/player/motion-player.ts` has two calls. `load` takes a model and a recording. `pose(t, hidden)` sets the model to motion time `t`, holds the hidden body parts still and steps its physics. The player derives everything else from what it is given. No pose takes longer than one physics step, so the picture never waits for hair and cloth:
