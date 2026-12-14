@@ -23,7 +23,7 @@ describe('secondaryFromAddress', () => {
 })
 
 describe('replay sides', () => {
-  const side = (key: 'a' | 'b', hangDegrees: number, omitted: string[]) => ({ key, gitSha: 'c0ffee00aabb', dirty: false, solver: 'secondary' as const, hangDegrees, capturedAt: '2026-12-13T10:00:00.000Z', omitted })
+  const side = (key: 'a' | 'b', hangDegrees: number, omitted: string[]) => ({ key, gitSha: 'c0ffee00aabb', dirty: false, solver: 'secondary' as const, hangDegrees, capturedAt: '2026-12-13T10:00:00.000Z', omitted, measured: null })
 
   it('names each side\'s physics, hang and commit', () => {
     expect(replaySides([side('a', 0, []), side('b', 30, [])]).map(heading => [heading.title, heading.detail])).toEqual([
