@@ -8,6 +8,8 @@ The site also plays a [fix review](../../docs/ai/context/glossary.md#fix-review)
 
 With `?secondary` in the address, hair and cloth can also be compared between Bullet and the secondary solver. See [Bullet beside the secondary solver](#bullet-beside-the-secondary-solver).
 
+A replay shows two captured runs of one body motion, each with the hair and cloth its own build's physics produced. See [Replaying captured runs](#replaying-captured-runs).
+
 Both sides follow one clock and one camera. Turning or zooming one side turns the other, and the camera follows each model across the floor, so a walk stays in view. "Follow up close" keeps a hand, the head or the feet large in every side; see [Following a body part](#following-a-body-part).
 
 ## Usage
@@ -30,6 +32,7 @@ AIRI_MOTION_REVIEW_MODELS=/home/user/models pnpm -F @proj-airi/motion-review sta
 | `AIRI_MOTION_REVIEW_PORT` | `5183` | The port to listen on. |
 | `AIRI_MOTION_REVIEW_HOST` | `127.0.0.1` | The address to listen on. The default serves this machine only. Set the machine's address on the local network, for example `192.0.2.10`, to open the site from another device. |
 | `AIRI_MOTION_REVIEW_JUDGE` | `owner` | The judge's label, shown on the page. |
+| `AIRI_MOTION_REVIEW_REPLAYS` | `.temp/qa/motion-replays` of this checkout | The directory of the replays that `replay` writes and the site lists. |
 
 A recording names its model by the hash of the model file. The server looks for a `.pmx` or `.pmd` file with that hash under the model folders and serves that file and the files beside it, so the model's textures must be in the model's folder or below it. No model is copied into the store.
 
@@ -108,6 +111,22 @@ Without `secondary`, every side runs Bullet, as the app does. The pose recording
 
 The two backends treat a pose alike but for two things. A late frame gives Bullet at most two of its steps, as the app's frame pipeline does, while the solver takes the whole step and caps its own substeps. A jump keeps the shape of Bullet's hair and cloth, as [How a side plays](#how-a-side-plays) says, while the solver's reset puts them at their drawn pose on the new pose, so a jump to one time always shows the same solver pose. A step forward of up to 0.05 s, such as a frame step, plays on under either backend.
 
+### Replaying captured runs
+
+A scene and a fix review simulate hair and cloth in the page, with the solver of the checkout that serves it. A replay shows what each run's own physics did instead. Capture two runs of one recipe with [`qa:motion3d capture`](../../packages/qa-tools/README.md#simulated-capture), for example at two hang settings or at two commits, and add them:
+
+```bash
+pnpm qa:motion3d capture --model "/models/rig.pmx" --scenario walk --seed 1 --seconds 20 --warmup 10 --solver secondary --hang 0 --out .temp/qa/walk-hang0
+pnpm qa:motion3d capture --model "/models/rig.pmx" --scenario walk --seed 1 --seconds 20 --warmup 10 --solver secondary --hang 30 --out .temp/qa/walk-hang30
+pnpm -F @proj-airi/motion-review replay .temp/qa/walk-hang0 .temp/qa/walk-hang30
+```
+
+`replay` copies both runs' pose recordings and captures into a directory of its own, the first run as side A on the left, and the same two runs again give the replay already made, or an error when that replay was damaged since. It refuses, and writes nothing, when a run has no capture, a capture is cut short, changed since it was sealed or belongs to another pose recording, or the two runs differ in model, recipe, clock or body motion before physics. The commit and the physics may differ: that is what the replay shows. The server checks the whole replay from the bytes it reads for each listing and each file it serves, including that the files are the ones the replay's id hashes, so one id never serves two replays; it lists a replay that no longer holds together with the reason and serves nothing of it. The page checks the headers it receives against each other and against the listing, so a replay changed while its files load is refused too. A replay directory that cannot be read shows a warning and leaves the scenes and fix reviews as they are. Without an item in the address, the newest scene or fix review opens, and a replay only when there is nothing else.
+
+The replay appears in the page's list as "Replay", with its scenario and the physics of each side. Each heading names the physics and its hang setting, then the commit of the run, so a replay is never blind. A line over the sides names the production stages the headless runs left out, such as surface morphs, once when both runs left out the same and per side otherwise.
+
+Each side plays its run's final skeleton and simulates nothing: `MotionPlayer.load` takes the capture as a `recorded` backend, and its Worker loads the model without physics. The pose recording gives the mesh's own pose, and the capture every bone. Every frame shows the skeleton its run ended that frame with, so a seek, a step back and a loop wrap show what playing through to that frame shows. The clock starts at the run's first frame, so the warm-up plays too. The transport, the linked camera, the follow, slow motion, frame steps and the hidden parts work as in a scene, except that a hidden part is held at once rather than eased in, so the held pose too never depends on how a frame was reached. A hidden part's hair and cloth keep their captured pose relative to the held bones. `recorded-replay.test.ts` covers the player, `replays.test.ts` the replay directory and its routes, and `sides.test.ts` the headings.
+
 ### How a side plays
 
 `MotionPlayer` in `src/player/motion-player.ts` has two calls. `load` takes a model and a recording. `pose(t, hidden)` sets the model to motion time `t`, holds the hidden body parts still and steps its physics. The player derives everything else from what it is given. No pose takes longer than one physics step, so the picture never waits for hair and cloth:
@@ -183,6 +202,8 @@ The page and the server talk over plain HTTP.
 | `GET /api/fix-reviews/<id>/held-pose` | The pose a hidden part holds in a fix review: the mean pose of the recording before the fix, as 32-bit floats |
 | `GET /api/examples` | Every word example, as `ReviewStore.examples()` lists them. Examples are never listed as scenes and take no entries |
 | `GET /api/examples/<id>/files/<broken or unbroken>.pose.json` and `.pose.bin` | A word example's recording of the broken run or of the unbroken run |
+| `GET /api/replays` | Every replay with the commit, physics and hang of each side, or with the reason it cannot play |
+| `GET /api/replays/<id>/files/<a or b>.<file>` | One side's `pose.json`, `pose.bin`, `simulated.json` or `simulated.bin` |
 | `GET /api/models/<hash>` | The name of the model file with that hash, or 404 |
 | `GET /models/<hash>/<path>` | A file in that model's folder |
 
@@ -204,6 +225,7 @@ The tests cover the server's routes over `MemoryReviewStore`, what the page show
 - To watch a scene whole and compare generated motion with captured motion on the same model.
 - To check hair and cloth as the app would move them, which a grey headless render cannot show.
 - To ask the owner whether one fix removed the fault it answers, without telling them which recording is which.
+- To compare the hair and cloth two builds or two physics settings produced for the same body motion, frame by frame.
 
 ## When not to use
 

@@ -135,4 +135,8 @@ describe('scene timing', () => {
     expect(sceneTiming(shortRun, run)).toEqual({ span: { from: 5, to: 20 }, hz: HZ, referenceOffsetSeconds: 5 })
     expect(sceneTiming(run, shortRun)).toEqual({ span: { from: 10, to: 25 }, hz: HZ, referenceOffsetSeconds: -5 })
   })
+
+  it('plays a whole run from its first frame, warm-up included, when a replay asks', () => {
+    expect(sceneTiming(run, run, true)).toEqual({ span: { from: 0, to: 70 }, hz: HZ, referenceOffsetSeconds: 0 })
+  })
 })

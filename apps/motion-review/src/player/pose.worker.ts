@@ -23,12 +23,15 @@ class NoTextures extends TextureLoader {
 
 /**
  * The model with the physics `backend` names, and without its textures: this copy is posed, never drawn. Bullet is the
- * physics the app gives it.
+ * physics the app gives it. A recorded backend gets none.
  */
 async function loadPosedModel(url: string, backend: PhysicsBackend): Promise<MMD> {
   const manager = new LoadingManager()
   manager.addHandler(/.*/, new NoTextures(manager))
   const mmd = await new MMDLoader(manager).loadAsync(url)
+  // A recorded side shows the hair and cloth its run's physics left, and simulates nothing.
+  if (backend.solver === 'recorded')
+    return mmd
   const createPhysics = backend.solver === 'bullet'
     ? await ensureAmmo()
     : (model: MMD) => createMMDSecondaryPhysics(model, { hangDegrees: backend.hangDegrees })

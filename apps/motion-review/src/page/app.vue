@@ -3,6 +3,8 @@ import type { Example, Mark, StoredScene } from '@proj-airi/lab-tools/t2-3d/revi
 import type { Ref } from 'vue'
 
 import type { FixReviewView } from '../fix-review-view'
+import type { RecordedBackend } from '../player/motion-player'
+import type { ReplayView } from '../replay-view'
 
 import { errorMessageFrom } from '@moeru/std'
 import { SIDES, standingRating } from '@proj-airi/lab-tools/t2-3d/review/store'
@@ -17,15 +19,18 @@ import WordHelp from './word-help.vue'
 
 import { meanPose } from '../player/mean-pose'
 import { BULLET } from '../player/motion-player'
-import { appendEntry, appendFixReviewEntry, fetchExamples, fetchFixReviewRecording, fetchFixReviews, fetchHeldPose, fetchRecording, fetchScenes, fetchState } from './api'
+import { appendEntry, appendFixReviewEntry, fetchExamples, fetchFixReviewRecording, fetchFixReviews, fetchHeldPose, fetchRecording, fetchReplay, fetchReplays, fetchScenes, fetchState } from './api'
 import { fixReviewSides } from './fix-review'
-import { sceneSides, secondaryFromAddress, solverSides } from './sides'
+import { replayOmissions, replaySides, sceneSides, secondaryFromAddress, solverSides } from './sides'
 
 // The page follows the system's light or dark scheme.
 useTheme()
 
 const scenes = ref<StoredScene[]>()
 const fixReviews = ref<FixReviewView[]>()
+const replays = ref<ReplayView[]>()
+/** Why the replays could not be listed. The scenes and the fix reviews do not wait on them. */
+const replaysFailure = ref<string>()
 const judge = ref<string>()
 const failure = ref<string>()
 const loading = ref(false)
@@ -63,10 +68,32 @@ const options = computed(() => [
     label: `Fix review · ${fixReview.scenario} · issue ${fixReview.fault.issue.number}`,
     description: `${fixReview.fault.issue.title} · ${fixReview.answer ? 'answered' : 'not answered yet'}`,
   })),
+  ...(replays.value ?? []).map(replay => ({
+    createdAt: replay.createdAt,
+    value: replay.id,
+    label: replay.problem === null ? `Replay · ${replay.scenario.id} · seed ${replay.scenario.seed ?? 'none'}` : `Replay · ${replay.id}`,
+    description: replay.problem === null ? replaySides(replay.sides).map(side => side.title).join(' beside ') : 'Cannot be played',
+  })),
 ].sort((a, b) => compareDesc(a.createdAt, b.createdAt)))
 const shown = computed(() => scenes.value?.find(({ scene }) => scene.id === itemId.value))
 const shownFixReview = computed(() => fixReviews.value?.find(fixReview => fixReview.id === itemId.value))
+const shownReplay = computed(() => replays.value?.find(replay => replay.id === itemId.value))
 const view = useTemplateRef('view')
+
+/**
+ * How the player view reads the replay shown: each side's recording with the capture of its own run's physics, which
+ * the side plays instead of simulating. A hidden part holds its mean pose in side A's recording, on both sides.
+ */
+const replayRead = computed(() => {
+  const view = shownReplay.value
+  if (view?.problem !== null)
+    return undefined
+  return async () => {
+    const sides = await fetchReplay(view)
+    const recordings = sides.map(side => side.recording)
+    return { recordings, held: meanPose(recordings[0]), backends: sides.map((side): RecordedBackend => ({ solver: 'recorded', capture: side.capture })), wholeRun: true }
+  }
+})
 
 /** What the player view shows of the scene: its sides, and how to read them. */
 const sceneSource = computed(() => {
@@ -167,9 +194,7 @@ async function load() {
     judge.value = state.judge
     scenes.value = list
     fixReviews.value = fixes
-    // Without an item named by the address, the newest one opens.
-    if (!options.value.some(option => option.value === itemId.value))
-      itemId.value = options.value.at(0)?.value ?? ''
+    openKnownItem()
   }
   catch (error) {
     failure.value = errorMessageFrom(error) ?? 'The review store could not be read'
@@ -179,9 +204,39 @@ async function load() {
   }
 }
 
+/** Reads the replays apart from the scenes and fix reviews, which never wait on them: a replay is checked whole. */
+async function loadReplays() {
+  replaysFailure.value = undefined
+  try {
+    replays.value = await fetchReplays()
+  }
+  catch (error) {
+    replaysFailure.value = errorMessageFrom(error) ?? 'The replays could not be read'
+    replays.value = []
+  }
+  if (scenes.value && fixReviews.value)
+    openKnownItem()
+}
+
+/**
+ * Opens the newest scene or fix review when the address names no item the page knows, and keeps one already open. A
+ * replay opens when the address names it or when there is nothing else, so which item opens never depends on which
+ * list arrived first. An address may name a replay still being listed, so it waits for the replays.
+ */
+function openKnownItem() {
+  if (options.value.some(option => option.value === itemId.value))
+    return
+  const replayIds = new Set(replays.value?.map(replay => replay.id))
+  const review = options.value.find(option => !replayIds.has(option.value))
+  if (replays.value === undefined && (itemId.value || !review))
+    return
+  itemId.value = (review ?? options.value.at(0))?.value ?? ''
+}
+
 watch(itemId, id => window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${id ? `#${encodeURIComponent(id)}` : ''}`))
 onMounted(() => {
   void load()
+  void loadReplays()
   void loadExamples()
 })
 </script>
@@ -227,6 +282,10 @@ onMounted(() => {
           Try again
         </Button>
       </template>
+    </Alert>
+
+    <Alert v-if="replaysFailure" tone="warning" title="The replays could not be read">
+      {{ replaysFailure }}
     </Alert>
 
     <WordHelp
@@ -286,6 +345,32 @@ onMounted(() => {
       />
     </div>
 
+    <div
+      v-else-if="shownReplay"
+      v-show="!helpOpen"
+      :key="shownReplay.id"
+      :class="['min-h-0 flex flex-1 flex-col gap-3']"
+    >
+      <Alert v-if="shownReplay.problem !== null" tone="danger" title="This replay cannot be played">
+        {{ shownReplay.problem }}
+      </Alert>
+      <template v-else-if="replayRead">
+        <p :class="['text-xs text-neutral-500 dark:text-neutral-400']">
+          Each side plays the hair and cloth its own run's physics produced, frame by frame, warm-up included. The page
+          simulates nothing, so a seek, a step back or a loop shows what playing through to that frame shows.
+          {{ replayOmissions(shownReplay.sides) }}
+        </p>
+        <SceneView
+          ref="view"
+          :sides="replaySides(shownReplay.sides)"
+          :model-hash="shownReplay.assetSha256"
+          :read="replayRead"
+          held-from="side A"
+          :class="['min-h-120 min-w-0 flex-1', 'lg:min-h-0']"
+        />
+      </template>
+    </div>
+
     <!-- The first load keeps the place of a scene: two sides and the transport row. -->
     <div v-else-if="loading" v-show="!helpOpen" :class="['min-h-0 flex flex-1 flex-col gap-3']" aria-busy="true">
       <div :class="['grid grid-cols-2 min-h-0 flex-1 gap-3']">
@@ -296,7 +381,7 @@ onMounted(() => {
     </div>
 
     <div
-      v-else-if="scenes && fixReviews && !options.length"
+      v-else-if="scenes && fixReviews && replays && !options.length"
       v-show="!helpOpen"
       :class="[
         'rounded-xl p-6',

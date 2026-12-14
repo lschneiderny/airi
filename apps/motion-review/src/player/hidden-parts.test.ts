@@ -3,6 +3,8 @@ import type { PoseRecording } from '@proj-airi/qa-tools/t2-3d/pose-recording'
 import type { PlayerModel } from './motion-player'
 
 import { parsePoseRecording, PoseRecorder } from '@proj-airi/qa-tools/t2-3d/pose-recording'
+import { parseSimulatedCapture, SimulatedCaptureRecorder } from '@proj-airi/qa-tools/t2-3d/simulated-capture'
+import { sealCapture } from '@proj-airi/qa-tools/t2-3d/simulated-capture-check'
 import { Bone, BufferGeometry, Quaternion, Skeleton, SkinnedMesh, Vector3 } from 'three'
 import { describe, expect, it } from 'vitest'
 
@@ -218,6 +220,41 @@ describe('hidden body parts', () => {
     player.pose(5.25)
 
     expect(apart(bones[HEAD].quaternion, aboutX(0.9))).toBeLessThan(1e-4)
+  })
+
+  it('holds a hidden part of a recorded run at once, so a frame shows the same however it was reached', () => {
+    const mesh = rig()
+    const recorder = new SimulatedCaptureRecorder()
+    for (let frame = 0; frame < FRAMES; frame++) {
+      const turn = recordedTurn(frame)
+      mesh.skeleton.bones[TRUNK].quaternion.setFromAxisAngle(Y, TRUNK_STEP * frame)
+      for (const index of [NECK, HEAD, ARM])
+        mesh.skeleton.bones[index].quaternion.setFromAxisAngle(X, turn)
+      recorder.onFrame(frame, mesh)
+    }
+    const { header, data } = sealCapture(recorder.finish(mesh, {
+      source: { scenario: { id: 'walk', class: 'walk', seed: 1 }, scenarioVersion: 1, seconds: 10, warmupSeconds: 0, recipe: {}, gitSha: null, dirty: null },
+      solver: { backend: 'secondary', hangDegrees: 8 },
+      assetSha256: null,
+      pose: { sha256: 'a'.repeat(64), headerSha256: 'c'.repeat(64), performerSha256: 'b'.repeat(64) },
+      hz: HZ,
+      scoredFrom: 0,
+      capturedAt: '2026-12-14T06:00:00.000Z',
+      omitted: [],
+    }))
+    const body = rig()
+    const player = new MotionPlayer()
+    player.load({ mesh: body }, generated, meanPose(generated), { solver: 'recorded', capture: parseSimulatedCapture(header, data) })
+    const head = () => body.skeleton.bones[HEAD].quaternion.clone()
+
+    player.pose(3)
+    player.pose(3 + FRAME, ['head'])
+    const played = head()
+    player.pose(3 + 2 * FRAME, ['head'])
+    player.pose(3 + FRAME, ['head'])
+
+    expect(apart(played, aboutX(0.5))).toBeLessThan(1e-4)
+    expect(head().equals(played)).toBe(true)
   })
 
   it('refuses a held pose of another skeleton', () => {
