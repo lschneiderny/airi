@@ -16,7 +16,7 @@ import { GRAVITY, motionRecipe } from '../secondary-stress/motion'
 import { allCases, digestOf } from '../secondary-stress/report'
 import { buildRig, RIGS } from '../secondary-stress/rigs'
 import { driveSolver, MIN_HZ, PENETRATION_SHARE, readRun, SETTLE_SHARE } from '../secondary-stress/run'
-import { applySettings, BASELINE, checkConfigs, SETTING_RANGES, settingsKey } from './settings'
+import { applySettings, BASELINE, canonicalSettings, checkConfigs, SETTING_RANGES, settingsKey } from './settings'
 
 export const SETTINGS_REPORT_NAME = 'motion3d-secondary-settings'
 export const SETTINGS_REPORT_VERSION = 1
@@ -87,6 +87,8 @@ export interface RowReadings {
     unsettled: string[]
   }
   stretch: { share: number, at: number }
+  /** A digest of the solver's outputs (every position and swing) after every update, so a repeat compares the whole trajectory. */
+  trajectory: string
   /** Deterministic work, from the profiler's counting replay: substeps and tests summed over every update. */
   work: { substeps: number, colliderTests: number, contactPairTests: number }
   firstNonFinite: number | null
@@ -158,7 +160,7 @@ function framesDigest(events: CapturedEvent[]): string {
   return hash.digest('hex')
 }
 
-function readingsOf(built: BuiltRig, recipe: MotionRecipe, reading: RunReading, work: RowReadings['work']): RowReadings {
+function readingsOf(built: BuiltRig, recipe: MotionRecipe, reading: RunReading, trajectory: string, work: RowReadings['work']): RowReadings {
   const { worst } = reading.penetration
   const bySwing = reading.chains.reduce((a, b) => b.peakSwingShare > a.peakSwingShare ? b : a)
   const bySpeed = reading.chains.reduce((a, b) => b.peakTipSpeed > a.peakTipSpeed ? b : a)
@@ -197,6 +199,7 @@ function readingsOf(built: BuiltRig, recipe: MotionRecipe, reading: RunReading, 
       unsettled,
     },
     stretch: reading.worstBoneStretch,
+    trajectory,
     work,
     firstNonFinite: reading.firstNonFinite,
     worstInterval,
@@ -210,7 +213,7 @@ function readingsOf(built: BuiltRig, recipe: MotionRecipe, reading: RunReading, 
  * only the solver's copy carries the settings.
  */
 export function runRow(built: BuiltRig, recipe: MotionRecipe, caseId: string, hz: number, config: SettingsConfig | null, clock: Clock): { row: SettingsRow, stepMs: number[] } {
-  const settings = config?.settings ?? {}
+  const settings = canonicalSettings(config?.settings ?? {})
   const solverRig: SecondaryRig = config ? applySettings(built.rig, settings) : built.rig
   const run = driveSolver(built, recipe, hz, solverRig, clock)
   const reading = readRun(built, recipe, run)
@@ -236,7 +239,7 @@ export function runRow(built: BuiltRig, recipe: MotionRecipe, caseId: string, hz
       rig: rigDigest(built.rig),
       solverRig: rigDigest(solverRig),
     },
-    readings: readingsOf(built, recipe, reading, work),
+    readings: readingsOf(built, recipe, reading, digestOf(run.outputs), work),
   }
   return { row: { ...body, digest: rowDigest(body), config: config?.name ?? BASELINE, replay: replayCommand(caseId, recipe.seed, hz, config) }, stepMs: run.stepMs }
 }
@@ -380,15 +383,31 @@ const LIMITATIONS = [
   'The offline physics reference is not run per configuration: it models the rig as generated, so it cannot judge a setting that changes the physics on purpose. Run `secondary-stress` for it.',
 ] as const
 
-export function assembleReport(rows: SettingsRow[], configs: readonly SettingsConfig[]) {
+/** The tree a report was run from. */
+export interface Build {
+  revision: string | null
+  dirty: boolean | null
+}
+
+/** Whether every repeat of every row read the same. */
+export interface Determinism {
+  repeats: number
+  checked: boolean
+  identical: boolean
+  disagreements: { case: string, hz: number, config: string, repeat: number }[]
+}
+
+export function assembleReport(rows: SettingsRow[], configs: readonly SettingsConfig[], build: Build, determinism: Determinism) {
   const comparisons = compareRows(rows)
   const body = {
     report: SETTINGS_REPORT_NAME,
     version: SETTINGS_REPORT_VERSION,
+    build,
+    determinism,
     seeds: [...new Set(rows.map(row => row.inputs.seed))].sort((a, b) => a - b),
     rates: [...new Set(rows.map(row => row.hz))].sort((a, b) => a - b),
     cases: [...new Set(rows.map(row => row.case))],
-    configs: [{ name: BASELINE, settings: {}, key: '' }, ...configs.map(config => ({ ...config, key: settingsKey(config.settings) }))],
+    configs: [{ name: BASELINE, settings: {}, key: '' }, ...configs.map(config => ({ name: config.name, settings: canonicalSettings(config.settings), key: settingsKey(config.settings) }))],
     settings: SETTING_RANGES,
     levels: HIGHLIGHT_LEVELS,
     highlights: HIGHLIGHT_MEANINGS,
@@ -410,6 +429,8 @@ export interface SettingsOptions {
   configs: readonly SettingsConfig[]
   /** Runs of every row. Each repeat after the first reverses the order of the configurations. */
   repeats: number
+  /** The tree this runs from, recorded in the report; merge needs a clean one. */
+  build?: Build
   clock?: Clock
 }
 
@@ -445,7 +466,7 @@ export function buildSettingsReport(options: SettingsOptions) {
   const configs: (SettingsConfig | null)[] = [null, ...options.configs]
   const rows: SettingsRow[] = []
   const timings: Record<string, RowTiming> = {}
-  const disagreements: { case: string, hz: number, config: string, repeat: number }[] = []
+  const disagreements: Determinism['disagreements'] = []
   for (const stressCase of chosen) {
     const rig = built.get(stressCase.rig)!
     const recipe = motionRecipe(stressCase.kind, stressCase.level, options.seed)
@@ -476,38 +497,37 @@ export function buildSettingsReport(options: SettingsOptions) {
       }
     }
   }
-  return {
-    report: assembleReport(rows, options.configs),
-    determinism: { repeats: options.repeats, checked: options.repeats > 1, identical: disagreements.length === 0, disagreements },
-    timings,
-  }
+  const determinism = { repeats: options.repeats, checked: options.repeats > 1, identical: disagreements.length === 0, disagreements }
+  return { report: assembleReport(rows, options.configs, options.build ?? { revision: null, dirty: null }, determinism), timings }
 }
 
 /** A saved report and where it came from, for `mergeSettingsReports`. */
 export interface SavedReport {
   path: string
   report: SettingsReport
-  run: { revision: string | null, dirty: boolean | null }
 }
 
 /**
  * Combines rows saved by separate runs into one comparison, refusing anything that would compare unlike with unlike:
- * another report kind or version, a damaged report, a dirty tree or another build, a name for two settings, the same
+ * another report kind or version, a damaged report, a dirty tree or another build, a run whose repeats disagreed, a name for two settings, the same
  * settings that read differently, and rows of one case and rate fed different inputs.
  */
 export function mergeSettingsReports(saved: readonly SavedReport[]): SettingsReport {
   if (saved.length < 2)
     throw new Error('merge needs at least two reports')
   const revisions = new Set<string | null>()
-  for (const { path, report, run } of saved) {
+  for (const { path, report } of saved) {
     if (report.report !== SETTINGS_REPORT_NAME || report.version !== SETTINGS_REPORT_VERSION)
       throw new Error(`${path} is not a ${SETTINGS_REPORT_NAME} report of version ${SETTINGS_REPORT_VERSION}`)
     const { digest, ...body } = report
     if (digestOf(body) !== digest || report.rows.some(row => rowDigest(row) !== row.digest))
       throw new Error(`${path} does not match its digest; it was changed or damaged after it was written`)
-    if (run.revision === null || run.dirty !== false)
-      throw new Error(`${path} came from ${run.revision === null ? 'an unknown revision' : 'a tree with uncommitted changes'}; its rows cannot be tied to one build`)
-    revisions.add(run.revision)
+    const { build } = report
+    if (build.revision === null || build.dirty !== false)
+      throw new Error(`${path} came from ${build.revision === null ? 'an unknown revision' : 'a tree with uncommitted changes'}; its rows cannot be tied to one build`)
+    if (!report.determinism.identical)
+      throw new Error(`${path} recorded repeats that read differently; its rows are not reproducible`)
+    revisions.add(build.revision)
   }
   if (revisions.size > 1)
     throw new Error(`the reports come from different builds (${[...revisions].join(', ')}); a settings comparison needs one`)
@@ -535,5 +555,6 @@ export function mergeSettingsReports(saved: readonly SavedReport[]): SettingsRep
     }
   }
   checkConfigs(configs)
-  return assembleReport([...rows.values()], configs)
+  const repeats = Math.min(...saved.map(entry => entry.report.determinism.repeats))
+  return assembleReport([...rows.values()], configs, saved[0].report.build, { repeats, checked: saved.every(entry => entry.report.determinism.checked), identical: true, disagreements: [] })
 }
