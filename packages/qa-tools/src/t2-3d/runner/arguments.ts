@@ -21,6 +21,8 @@ export function parseRunArguments(args: readonly string[], cwd: string) {
         'clearance': { type: 'boolean', default: false },
         'secondary': { type: 'boolean', default: false },
         'solver': { type: 'string', default: 'bullet' },
+        'secondary-report': { type: 'boolean', default: false },
+        'baseline': { type: 'string' },
       },
       strict: true,
       allowPositionals: false,
@@ -37,12 +39,16 @@ export function parseRunArguments(args: readonly string[], cwd: string) {
     const out = resolve(cwd, values.out)
     if (existsSync(out))
       throw new Motion3dUsageError(`--out already exists: ${out}`)
-    if (values.clearance && clipClaimsAnArm(recipe.scenario, recipe.seed, recipe.seconds))
-      throw new Motion3dUsageError(`--clearance does not judge clip-driven arms, and a clip claims an arm in ${recipe.scenario.id}`)
+    for (const flag of ['clearance', 'secondary-report'] as const) {
+      if (values[flag] && clipClaimsAnArm(recipe.scenario, recipe.seed, recipe.seconds))
+        throw new Motion3dUsageError(`--${flag} does not judge clip-driven arms, and a clip claims an arm in ${recipe.scenario.id}`)
+    }
+    if (values.baseline !== undefined && !values['secondary-report'])
+      throw new Motion3dUsageError('--baseline names the runtime a --secondary-report claims, so it needs --secondary-report')
     const solver = values.solver
     if (!isHeadlessMMDSolver(solver))
       throw new Motion3dUsageError('--solver must be bullet or secondary')
-    return { ...recipe, model, out, verifyDeterminism: values['verify-determinism'], clearance: values.clearance, secondary: values.secondary, solver }
+    return { ...recipe, model, out, verifyDeterminism: values['verify-determinism'], clearance: values.clearance, secondary: values.secondary, solver, secondaryReport: values['secondary-report'], baseline: values.baseline ?? null }
   }
   catch (error) {
     if (error instanceof Motion3dUsageError)

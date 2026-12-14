@@ -1592,6 +1592,56 @@ same 0.01 line to its one sweep against the one it compares with, with no
 seed check, and exits 1 when it fails. The exit code is 0 when every line passes, 1 when one fails, and 2
 on invalid arguments or a file that is not a sweep.
 
+### Secondary report
+
+```bash
+pnpm qa:motion3d run --model "/models/rig.pmx" --scenario idle-drive --seconds 40 --solver secondary --secondary-report --baseline d1483838d --verify-determinism --out .temp/qa/idle-report
+```
+
+`--secondary-report` writes `secondary-report.json` (`motion3d-secondary-report` v1, `Motion3dSecondaryReport` in
+`src/t2-3d/contact/report.ts`) beside `summary.json`. Version 1 measures where the arms cross her body and clothing on
+the deformed mesh, by side, segment and garment, so a reviewer can replay the moment a forearm or a hand enters a
+coat when every simulated body centre is clear. The module is `src/t2-3d/contact/`.
+
+It uses the clearance measure's triangles and crossing test (see [Arm clearance](#arm-clearance)): the same triangles
+under test, the same exclusion of what the arm wears (its sleeve and cuff), and the same three centreline segments per
+arm. It reads every scored frame (60 Hz) through the read-only `onFrame` hook: the final bone transforms after the
+pipeline step, physics-owned and after-physics bones included, skinned with linear blend weights into buffers the
+measure owns. A triangle belongs to a garment of the body model (`BodyGarment`, the one the run's body built) when that
+garment's bones carry two of its corners; it is named `garment-<index>`, and a crossed triangle off every garment is
+named by its clearance class. Crossings of the head and hair are left out, and no garment claims a head or hair
+triangle.
+
+- `recipe`: scenario and its version, seed, scored seconds, warm-up, rate, the solver (always named, Bullet included),
+  the recipe's other knobs, the input `timeline` (each cue with the run frame it was applied on) and the
+  `discontinuities` in it (one-frame turns of the held skeleton). Every update advances 1/60 s.
+- `revision`: `harness`, the checkout that ran and measured, and `baseline`. `--baseline <revision>` claims that the
+  run's runtime is that commit's: the run is refused with exit 2 when any file outside `packages/qa-tools`, `docs` and
+  Markdown differs between that commit and the working tree, untracked files included, so a stored report always holds
+  an empty `runtimeDiff`.
+- `rig`: the model's hash and its bone and vertex counts.
+- `observations`: what the pose recording (`pose.json`) and the deformed reading observe, the stages the runner omits
+  (`omitted`, surface morphs included), the tested vertices the model skins with SDEF, and `morphs`: the vertex morphs
+  that move a triangle tested below the neck and those that move a crossed triangle. The run drives no morph, so a
+  crossing on a triangle in `movingCrossed` needs a check in the app with that morph active.
+- `digests`, warm-up included: the trace's rotation, root and channel blocks, the performer digest
+  (`src/t2-3d/performer-digest.ts`), the pose recording's two files and every frame's simulated bone rotations.
+- `equivalence.checked`: with `--verify-determinism`, the replay without any measure also records its pose and must give
+  the same four digests; a mismatch fails the run with exit 1. Without the flag, `checked` is false.
+- `armGarment.status`: `crossed`, `clean` or `missing`. `missing` lists its reasons: no body model, no garment triangle
+  under test, an arm without an elbow and a wrist, fewer measured frames than scored ones, or a non-finite bone matrix.
+  A clean reading is only one with no reason. `garments` describes each garment: its anchor, bone count, whether the
+  body model found a resting arm inside it (`pinched`), how many of its bones may collide with an arm body, and its
+  tested triangles and main materials.
+- `armGarment.contact`: per side, segment and piece, the crossed frames and their share, the first crossed moment, the
+  deepest crossing (the share of the arm beyond it, as the clearance measure's depth) and its time, every uninterrupted
+  interval with its peak depth, the longest one, and every crossed triangle with its own intervals. `longest` names the longest
+  interval of any case for a replay. Times are scored seconds; add the warm-up for the trace's motion time.
+  `crossedTriangles` lists every crossed triangle, and `clearance` is the clearance summary of the same frames at 60 Hz.
+
+A run that takes the report also takes the simulated rotation digest; the trace, the pose recording and the summary
+are those of a run without it. Like `--clearance`, the report refuses a scenario in which a clip claims an arm.
+
 ### Trace format
 
 The shared type and codec are exported from

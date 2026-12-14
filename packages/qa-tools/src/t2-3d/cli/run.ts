@@ -2,6 +2,7 @@ import type { SkinnedMesh } from 'three'
 
 import type { Motion3dCliContext } from '../../../bin/motion3d'
 import type { RunHandle } from '../../evidence/run'
+import type { Motion3dSecondaryReport } from '../contact/report'
 
 import { createHash } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
@@ -10,11 +11,16 @@ import { errorMessageFrom } from '@moeru/std'
 
 import { createRun, readGitStateFromRepo } from '../../evidence/run'
 import { analyseClearanceModel, MMDClearanceRecorder } from '../clearance/mmd'
-import { POSE_RECORDING_FILES } from '../pose-recording'
+import { garmentOfTriangles } from '../contact/arm-contact'
+import { baselineRuntimeDiff } from '../contact/baseline'
+import { describeGarments, MMDArmContactRecorder, movingMorphs, sdefVertices } from '../contact/mmd'
+import { armGarmentStatus, SECONDARY_REPORT_FILE, SECONDARY_REPORT_KIND, SECONDARY_REPORT_VERSION } from '../contact/report'
+import { performerSha256 } from '../performer-digest'
+import { parsePoseRecording, POSE_RECORDING_FILES } from '../pose-recording'
 import { parseRunArguments } from '../runner/arguments'
 import { cueFrame, runFrames } from '../runner/cues'
-import { Motion3dUsageError } from '../runner/recipe'
-import { runMotion3dScenario } from '../runner/run'
+import { Motion3dUsageError, runRecipeDetail } from '../runner/recipe'
+import { omitted, runMotion3dScenario } from '../runner/run'
 import { loadSecondarySource, MMDSecondaryRecorder, SimulatedRotationDigest } from '../secondary/mmd'
 
 /** Owns preflight and the standard QA evidence lifecycle. */
@@ -24,6 +30,10 @@ export async function runMotion3d(args: readonly string[], context: Motion3dCliC
     const options = parseRunArguments(args, context.cwd)
     context.signal.throwIfAborted()
     const git = readGitStateFromRepo(context.repoRoot)
+    // A report that claims a baseline's runtime is refused before the run when anything outside the harness differs.
+    const baseline = options.baseline === null ? null : baselineRuntimeDiff(context.repoRoot, options.baseline)
+    if (baseline?.runtimeDiff.length)
+      throw new Motion3dUsageError(`--baseline ${options.baseline}: the runtime differs from it in ${baseline.runtimeDiff.join(', ')}`)
     run = createRun({
       tool: 'motion3d',
       label: `${options.scenario.id}-s${options.seed}`,
@@ -35,9 +45,12 @@ export async function runMotion3d(args: readonly string[], context: Motion3dCliC
     // The measure reads each frame through the read-only hook; the determinism replay runs without it, so a measure that
     // wrote to the run would fail that check.
     const { warmupFrames, frames } = runFrames(options.warmupSeconds, options.seconds)
-    const clearance = options.clearance ? new MMDClearanceRecorder(await analyseClearanceModel(options.model, options.solver), warmupFrames) : null
+    const analysis = options.clearance || options.secondaryReport ? await analyseClearanceModel(options.model, options.solver) : null
+    const clearance = analysis && options.clearance ? new MMDClearanceRecorder(analysis, warmupFrames) : null
+    const contact = analysis && options.secondaryReport ? new MMDArmContactRecorder(analysis, warmupFrames) : null
     // The determinism replay of a secondary solver run compares the simulated bones too, with or without the measures.
-    const digested = options.verifyDeterminism && (options.secondary || options.solver === 'secondary')
+    // The secondary report holds their digest, so it always takes it.
+    const digested = (options.verifyDeterminism && (options.secondary || options.solver === 'secondary')) || options.secondaryReport
     const secondarySource = options.secondary || digested ? await loadSecondarySource(options.model, options.solver) : null
     const timeline = options.scenario.timeline(options.seed, options.seconds)
     const jumps = timeline.flatMap(cue => cue.kind === 'hold-turn' ? [{ degrees: cue.degrees, frame: cueFrame(cue.at, options.warmupSeconds) - warmupFrames }] : [])
@@ -46,18 +59,23 @@ export async function runMotion3d(args: readonly string[], context: Motion3dCliC
       : null
     // The trace does not hold the simulated bones, so the determinism replay compares them by digest.
     const digests = secondarySource && digested ? [new SimulatedRotationDigest(secondarySource), new SimulatedRotationDigest(secondarySource)] : null
-    const recorders = [clearance, secondary, digests?.[0] ?? null].filter(recorder => recorder !== null)
+    const recorders = [clearance, contact, secondary, digests?.[0] ?? null].filter(recorder => recorder !== null)
     const onFrame = recorders.length ? (frame: number, mesh: SkinnedMesh) => recorders.forEach(recorder => recorder.onFrame(frame, mesh)) : undefined
     const result = await runMotion3dScenario({ ...input, onFrame, recordPose: true })
     const blockHash = (trace: typeof result.trace) => createHash('sha256').update(JSON.stringify([trace.rot, trace.root, trace.channels])).digest('hex')
     const hash = blockHash(result.trace)
+    const poseHash = (pose: NonNullable<typeof result.pose>) => createHash('sha256').update(`${JSON.stringify(pose.header)}\n`).update(pose.data).digest('hex')
     if (options.verifyDeterminism) {
-      const replay = await runMotion3dScenario({ ...input, onFrame: digests?.[1].onFrame })
+      // The replay runs without any measure. With the secondary report it also records its pose, so the report can show
+      // that taking it changed neither the pose recording nor the performer.
+      const replay = await runMotion3dScenario({ ...input, onFrame: digests?.[1].onFrame, recordPose: options.secondaryReport })
       const replayHash = blockHash(replay.trace)
       if (hash !== replayHash)
         throw new Error(`determinism mismatch: ${hash} != ${replayHash}`)
       if (digests && digests[0].digest() !== digests[1].digest())
         throw new Error('determinism mismatch in the simulated bone rotations')
+      if (options.secondaryReport && (!result.pose || !replay.pose || poseHash(result.pose) !== poseHash(replay.pose)))
+        throw new Error('determinism mismatch in the pose recording')
     }
     result.summary.provenance.blockSha256 = hash
     result.summary.provenance.determinismVerified = options.verifyDeterminism
@@ -77,6 +95,58 @@ export async function runMotion3d(args: readonly string[], context: Motion3dCliC
     }
     writeFileSync(run.path('summary.json'), `${JSON.stringify(result.summary, null, 2)}\n`)
     run.addArtifact('summary.json', 'motion3d-run-summary')
+    if (contact && analysis && result.pose && digests) {
+      const garmentOf = result.bodyModel ? garmentOfTriangles(analysis, result.bodyModel.garments) : new Int32Array(analysis.classes.length).fill(-1)
+      const armContact = contact.measure.finish(garmentOf)
+      const missing = [
+        ...result.bodyModel ? [] : ['no-body-model' as const],
+        ...garmentOf.some(garment => garment >= 0) ? [] : ['no-garment-under-test' as const],
+        ...(['left', 'right'] as const).flatMap(side => analysis.arms[side] ? [] : [`no-arm:${side}` as const]),
+        ...armContact.frames === frames - warmupFrames ? [] : ['frames-short' as const],
+        ...contact.nonFinite ? ['non-finite-pose' as const] : [],
+      ]
+      const report: Motion3dSecondaryReport = {
+        kind: SECONDARY_REPORT_KIND,
+        version: SECONDARY_REPORT_VERSION,
+        recipe: {
+          scenario: options.scenario.id,
+          scenarioVersion: options.scenario.version,
+          seed: options.seed,
+          seconds: options.seconds,
+          warmupSeconds: options.warmupSeconds,
+          hz: 60,
+          solver: options.solver,
+          knobs: runRecipeDetail(options),
+          timeline: timeline.map(cue => ({ ...cue, frame: cueFrame(cue.at, options.warmupSeconds) })),
+          discontinuities: timeline.flatMap(cue => cue.kind === 'hold-turn' ? [{ kind: 'hold-turn' as const, frame: cueFrame(cue.at, options.warmupSeconds), degrees: cue.degrees }] : []),
+        },
+        revision: { harness: { gitSha: git.gitSha, dirty: git.dirty }, baseline },
+        rig: { assetSha256: result.pose.header.rig.assetSha256 ?? '', bones: result.pmx.bones.length, vertices: result.pmx.vertices.length },
+        observations: {
+          posed: 'pose.json and pose.bin: local bone transforms once grants and IK are solved and before physics, every frame with the warm-up',
+          deformed: 'every scored frame after the pipeline step: the final bone transforms, physics-owned and after-physics bones included, skinned with linear blend weights into buffers the measure owns',
+          omitted: [...omitted],
+          sdefVertices: sdefVertices(result.geometry, analysis),
+          morphs: movingMorphs(result.pmx, result.geometry, analysis, armContact),
+        },
+        frames: { warmup: warmupFrames, scored: frames - warmupFrames, measured: armContact.frames },
+        digests: {
+          traceBlocks: hash,
+          performer: performerSha256(parsePoseRecording(result.pose.header, result.pose.data)),
+          poseRecording: poseHash(result.pose),
+          simulatedRotations: digests[0].digest(),
+        },
+        equivalence: { checked: options.verifyDeterminism },
+        armGarment: {
+          status: armGarmentStatus(missing, armContact),
+          missing,
+          garments: result.bodyModel ? describeGarments(result.bodyModel, analysis, garmentOf) : [],
+          contact: armContact,
+        },
+      }
+      writeFileSync(run.path(SECONDARY_REPORT_FILE), `${JSON.stringify(report, null, 2)}\n`)
+      run.addArtifact(SECONDARY_REPORT_FILE, SECONDARY_REPORT_KIND)
+    }
     const { collisions } = result.summary
     if (collisions.count > 0) {
       const message = `${collisions.count} performer ticks without a clear arm pose; last ${JSON.stringify(collisions.last)}`
