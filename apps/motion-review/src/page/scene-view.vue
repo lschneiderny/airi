@@ -3,8 +3,11 @@ import type { PoseRecording } from '@proj-airi/qa-tools/t2-3d/pose-recording'
 import type { SkinnedMesh } from 'three'
 
 import type { BodyPart } from '../body-parts'
+import type { OverlayLayer } from '../inspect/overlay'
+import type { InspectorSnapshot } from '../inspect/side-inspector'
+import type { MeasuredReport } from '../measured-contact'
 import type { PhysicsBackend } from '../player/motion-player'
-import type { FollowedPart } from './follow'
+import type { FollowedPart, FollowTarget } from './follow'
 import type { SideHeading } from './sides'
 import type { StageModel } from './stage'
 
@@ -15,7 +18,10 @@ import { useEventListener } from '@vueuse/core'
 import { Vector3 } from 'three'
 import { onBeforeUnmount, onMounted, reactive, ref, shallowRef, useTemplateRef, watch } from 'vue'
 
+import RigInspectorPanel from './rig-inspector-panel.vue'
+
 import { BODY_PART_NAMES, BODY_PARTS } from '../body-parts'
+import { SideInspector } from '../inspect/side-inspector'
 import { findPartBones, LONGEST_STEP_SECONDS } from '../player/motion-player'
 import { RemoteMotionPlayer } from '../player/remote-motion-player'
 import { applySkeletonPose } from '../player/skeleton-pose'
@@ -37,11 +43,16 @@ const props = defineProps<{
    * and asks with `wholeRun` for a clock from the first frame, warm-up included, in place of the scored part.
    * The view calls it when it loads, and again when the owner tries a failed load again.
    */
-  read: () => Promise<{ recordings: PoseRecording[], held: Float32Array, backends?: readonly PhysicsBackend[], wholeRun?: boolean }>
+  read: () => Promise<{ recordings: PoseRecording[], held: Float32Array, backends?: readonly PhysicsBackend[], wholeRun?: boolean, reports?: readonly (MeasuredReport | null)[] }>
   /** Whose average pose a hidden part holds, as the line under the view says it: "the generated side". */
   heldFrom: string
   /** The physics that moves hair and cloth on each side, in the order of `sides`. Bullet where it names none. */
   backends?: readonly PhysicsBackend[]
+  /**
+   * Offers the rig inspector: overlays of each side's physics rig on its recorded pose. Only a replay sets it, because
+   * only a replay's sides show the skeleton the solver wrote; a live scene simulates in the page.
+   */
+  inspectable?: boolean
 }>()
 
 const root = useTemplateRef('root')
@@ -54,8 +65,8 @@ const transport = shallowRef<TransportClock>()
 /** The body parts whose motion is hidden on every side. A change replaces the list, and the pose loop reads it each turn. */
 const hidden = ref<readonly BodyPart[]>([])
 
-/** The body part the camera follows up close on every side, if any. */
-const followed = ref<FollowedPart>()
+/** The body part the camera follows up close on every side, or the body the rig inspector focuses on, if any. */
+const followed = ref<FollowTarget>()
 /** The parts every side's model has bones for, so the camera can follow them. */
 const followable = ref<readonly FollowedPart[]>([])
 
@@ -67,6 +78,19 @@ interface SideFollow {
   hz: number
   point: FollowPoint
 }
+
+/** The rig inspector's state: one inspector per side once it is opened, the layers drawn and the selected body. */
+const inspectorOpen = ref(false)
+const inspectors = shallowRef<readonly SideInspector[]>([])
+const snapshots = shallowRef<readonly InspectorSnapshot[]>([])
+const overlayLayers = ref<ReadonlySet<OverlayLayer>>(new Set())
+const selectedBody = ref<number | null>(null)
+/** Whether the loaded sides can be inspected: a replay that has loaded. */
+const canInspect = ref(false)
+/** What opening the inspector needs of the loaded sides: their models, reports and warm-ups. */
+let inspectable: { models: StageModel[], reports: readonly (MeasuredReport | null)[], warmupFrames: number[], hz: number, frames: number } | undefined
+/** The physics each side ran, as its capture names it. */
+const sideSolvers = ref<readonly string[]>([])
 
 let stage: ReviewStage | undefined
 let players: { player: RemoteMotionPlayer, mesh: SkinnedMesh, offsetSeconds: number, follow: SideFollow }[] = []
@@ -119,10 +143,10 @@ function updateFollow(seconds: number) {
   const part = followed.value
   if (!stage || !part)
     return
-  stage.setAnchors(players.map(({ mesh, offsetSeconds, follow }) => {
+  stage.setAnchors(players.map(({ mesh, offsetSeconds, follow }, side) => {
     mesh.updateMatrixWorld(true)
     const { bones } = mesh.skeleton
-    const indices = follow.parts[part]
+    const indices = part === 'inspected' ? [inspectors.value[side]?.boneOf(selectedBody.value ?? -1) ?? follow.hips] : follow.parts[part]
     const middle: [number, number, number] = [0, 0, 0]
     for (const index of indices) {
       bonePlace.setFromMatrixPosition(bones[index].matrixWorld)
@@ -139,7 +163,7 @@ function updateFollow(seconds: number) {
 }
 
 /** Follows `part` up close on every side, or goes back to the whole-body view the judge had when `part` is undefined. */
-function follow(part: FollowedPart | undefined) {
+function follow(part: FollowTarget | undefined) {
   followed.value = part
   if (!stage)
     return
@@ -151,7 +175,56 @@ function follow(part: FollowedPart | undefined) {
 }
 
 // A part that holds still is not followed: hiding the followed part goes back to the whole body.
-watch(hidden, parts => followed.value && parts.includes(followed.value) && follow(undefined))
+watch(hidden, parts => followed.value && followed.value !== 'inspected' && parts.includes(followed.value) && follow(undefined))
+
+/** Draws the overlays for the poses the models hold now, at motion time `seconds`. */
+function updateInspector(seconds: number) {
+  if (!inspectable || !inspectors.value.length)
+    return
+  const { hz, frames } = inspectable
+  snapshots.value = inspectors.value.map((inspector, side) => inspector.update(Math.min(Math.max(Math.floor((seconds + (players[side]?.offsetSeconds ?? 0)) * hz + 1e-6), 0), frames - 1)))
+}
+
+/** Opens the rig inspector: reads each side's rig once. Its overlays stay off until a layer is switched on. */
+function openInspector() {
+  inspectorOpen.value = !inspectorOpen.value
+  if (!inspectorOpen.value || inspectors.value.length || !inspectable)
+    return
+  const { models, reports, warmupFrames } = inspectable
+  inspectors.value = models.map((model, side) => new SideInspector(model.mesh, model.pmx, reports[side] ?? null, warmupFrames[side]))
+  if (posedSeconds !== undefined)
+    updateInspector(posedSeconds)
+}
+
+function closeInspectors() {
+  for (const inspector of inspectors.value)
+    inspector.dispose()
+  inspectors.value = []
+  snapshots.value = []
+  selectedBody.value = null
+  inspectorOpen.value = false
+  inspectable = undefined
+  canInspect.value = false
+}
+
+// An overlay joins a side only while a layer is on, so with every layer off the sides draw what they drew before.
+watch([overlayLayers, inspectors], ([layers, list]) => {
+  list.forEach((inspector, side) => {
+    inspector.overlay.setLayers(layers)
+    stage?.setOverlay(side, layers.size ? inspector.overlay.group : undefined)
+  })
+})
+
+watch(selectedBody, (body) => {
+  for (const inspector of inspectors.value)
+    inspector.overlay.select(body)
+  if (body === null && followed.value === 'inspected')
+    follow(undefined)
+  else if (followed.value === 'inspected')
+    follow('inspected')
+  if (posedSeconds !== undefined)
+    updateInspector(posedSeconds)
+})
 
 function closePlayers() {
   for (const { player } of players)
@@ -166,12 +239,13 @@ async function load() {
   posedSeconds = shownSeconds = undefined
   followed.value = undefined
   closePlayers()
+  closeInspectors()
   const models: StageModel[] = []
   const loading: RemoteMotionPlayer[] = []
   try {
     loadingStep.value = 'Reading the recordings'
     // The first side's recording sets the clock, and the others start their scored part with it.
-    const { recordings, held, backends = props.backends, wholeRun = false } = await props.read()
+    const { recordings, held, backends = props.backends, wholeRun = false, reports = [] } = await props.read()
     loadingStep.value = 'Finding the model'
     const modelUrl = await fetchModelUrl(props.modelHash)
     loadingStep.value = 'Loading the model'
@@ -193,6 +267,13 @@ async function load() {
     followable.value = FOLLOWED_PARTS.filter(part => follows.every(side => side.hips >= 0 && side.parts[part].length > 0))
     stage ??= new ReviewStage(canvas.value)
     stage.setSides(models, frames.value)
+    if (props.inspectable)
+      inspectable = { models, reports, warmupFrames: recordings.map(recording => Math.round(recording.header.scoredFrom * recording.header.hz)), hz: recordings[0].header.hz, frames: recordings[0].header.frames }
+    sideSolvers.value = recordings.map((_, side) => {
+      const backend = backends?.[side]
+      return backend?.solver === 'recorded' ? backend.capture.header.solver.backend : backend?.solver ?? 'bullet'
+    })
+    canInspect.value = props.inspectable
     transport.value = reactive(new TransportClock(timing.span, timing.hz))
     loadingStep.value = undefined
     cancelAnimationFrame(animationFrame)
@@ -269,6 +350,7 @@ async function play(id: number, clock: TransportClock) {
       }
       posedSeconds = seconds
       updateFollow(seconds)
+      updateInspector(seconds)
       // A pose nobody has seen yet waits for the display, unless an input came during the turn. A hidden tab draws
       // nothing, so the loop rests there too.
       if (drawn === drawnBefore && !inputWaits(clock))
@@ -340,6 +422,7 @@ onBeforeUnmount(() => {
   loadId++
   cancelAnimationFrame(animationFrame)
   closePlayers()
+  closeInspectors()
   stage?.dispose()
 })
 </script>
@@ -476,6 +559,30 @@ onBeforeUnmount(() => {
       <GhostButton size="sm" :class="['ml-auto']" :disabled="!hidden.length" @click="hidden = []">
         Show all
       </GhostButton>
+    </div>
+
+    <div v-if="canInspect" :class="['flex flex-col gap-2']">
+      <div :class="['flex flex-wrap items-center gap-1 text-xs text-neutral-500 dark:text-neutral-400']">
+        <GhostButton size="sm" icon="i-solar:layers-minimalistic-linear" :active="inspectorOpen" :aria-pressed="inspectorOpen" :disabled="!transport" @click="openInspector">
+          {{ inspectorOpen ? 'Close the rig inspector' : 'Inspect the rig' }}
+        </GhostButton>
+        <span>Bones, colliders and samples of the physics rig on the recorded pose, and the contacts behind a crossing.</span>
+      </div>
+      <RigInspectorPanel
+        v-if="inspectorOpen && transport"
+        v-model:layers="overlayLayers"
+        :class="['max-h-72 overflow-y-auto']"
+        :sides="sides"
+        :solvers="sideSolvers"
+        :inspectors="inspectors"
+        :snapshots="snapshots"
+        :selected="selectedBody"
+        :focused="followed === 'inspected'"
+        :hz="transport.hz"
+        @select="(body: number | null) => selectedBody = body"
+        @focus="(on: boolean) => follow(on ? 'inspected' : undefined)"
+        @seek="(frame: number) => transport?.seek(frame / transport.hz)"
+      />
     </div>
 
     <p :class="['text-xs text-neutral-500 dark:text-neutral-400']">

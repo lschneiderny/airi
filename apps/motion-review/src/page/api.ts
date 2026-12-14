@@ -3,7 +3,8 @@ import type { PoseRecording } from '@proj-airi/qa-tools/t2-3d/pose-recording'
 import type { SimulatedCapture } from '@proj-airi/qa-tools/t2-3d/simulated-capture'
 
 import type { FixReviewView } from '../fix-review-view'
-import type { ReplaySideKey, ReplayView } from '../replay-view'
+import type { MeasuredReport } from '../measured-contact'
+import type { ReplaySideView, ReplayView } from '../replay-view'
 import type { ModelLocation, SiteState } from '../server/site'
 
 import { ExampleSchema, MarkSchema, RatingSchema, SceneSchema } from '@proj-airi/lab-tools/t2-3d/review/store'
@@ -13,6 +14,7 @@ import { checkCaptureBelongs, checkReplayPair, parseSimulatedCapture } from '@pr
 import * as v from 'valibot'
 
 import { FixReviewViewSchema } from '../fix-review-view'
+import { MeasuredReportSchema, REPLAY_REPORT_FILE } from '../measured-contact'
 import { ReplayViewSchema } from '../replay-view'
 
 const stateSchema = v.object({ judge: v.string() }) satisfies v.GenericSchema<unknown, SiteState>
@@ -107,22 +109,24 @@ export async function fetchReplays(): Promise<ReplayView[]> {
 }
 
 /** One side of a replay: its run's pose recording and the capture of its run's final skeleton. */
-async function fetchReplaySide(id: string, side: ReplaySideKey): Promise<{ recording: PoseRecording, capture: SimulatedCapture }> {
-  const path = `/api/replays/${encodeURIComponent(id)}/files/${side}`
-  const [recording, header, block] = await Promise.all([
+async function fetchReplaySide(id: string, side: ReplaySideView): Promise<{ recording: PoseRecording, capture: SimulatedCapture, report: MeasuredReport | null }> {
+  const path = `/api/replays/${encodeURIComponent(id)}/files/${side.key}`
+  const [recording, header, block, report] = await Promise.all([
     get(`${path}.pose.json`).then(async header => parsePoseRecording(await header.json(), new Uint8Array(await (await get(`${path}.pose.bin`)).arrayBuffer()))),
     get(`${path}.simulated.json`),
     get(`${path}.simulated.bin`),
+    // The server serves a report only when it measures this side's run, and lists the side as measured then.
+    side.measured ? get(`${path}.${REPLAY_REPORT_FILE}`).then(async answer => v.parse(MeasuredReportSchema, await answer.json())) : null,
   ])
-  return { recording, capture: parseSimulatedCapture(await header.json(), new Uint8Array(await block.arrayBuffer())) }
+  return { recording, capture: parseSimulatedCapture(await header.json(), new Uint8Array(await block.arrayBuffer())), report }
 }
 
 /**
  * Both sides of a listed replay, refused when what arrived does not hold together or is not what the list showed:
  * the server checks each answer whole, but the files arrive in separate answers, and a replay can change between them.
  */
-export async function fetchReplay(view: ReplayView & { problem: null }): Promise<{ recording: PoseRecording, capture: SimulatedCapture }[]> {
-  const sides = await Promise.all(view.sides.map(side => fetchReplaySide(view.id, side.key)))
+export async function fetchReplay(view: ReplayView & { problem: null }): Promise<{ recording: PoseRecording, capture: SimulatedCapture, report: MeasuredReport | null }[]> {
+  const sides = await Promise.all(view.sides.map(side => fetchReplaySide(view.id, side)))
   sides.forEach(({ recording, capture }, index) => {
     checkCaptureBelongs(recording, capture)
     const { source, solver, capturedAt, omitted, rig, frames } = capture.header
