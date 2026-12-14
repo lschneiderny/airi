@@ -191,9 +191,10 @@ function readChain(fixture: ChainFixture, solver: SolverRun, references: Referen
   const uncertainty = Math.max(...convergence.slice(-2).map(step => step.maxTipDifference))
   const tipDelta = maxDelta(solverTip, tipOf(finest))
   // The observed order needs two refinements by the same ratio.
-  const [previous, latest] = convergence.slice(-2)
+  const latest = convergence[convergence.length - 1]
+  const previous = convergence.at(-2)
   const ratio = latest.finer / latest.stepsPerSubstep
-  const order = convergence.length >= 2 && latest.maxTipDifference > 0 && previous.finer / previous.stepsPerSubstep === ratio
+  const order = previous && previous.maxTipDifference > 0 && latest.maxTipDifference > 0 && previous.finer / previous.stepsPerSubstep === ratio
     ? Math.log(previous.maxTipDifference / latest.maxTipDifference) / Math.log(ratio)
     : null
   const flags: string[] = []

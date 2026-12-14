@@ -81,6 +81,14 @@ describe('runSolver', () => {
 })
 
 describe('buildPhysicsReferenceReport', () => {
+  it('reports the hair tip difference with two resolutions and leaves the convergence order unknown', () => {
+    const [hair] = buildPhysicsReferenceReport({ only: ['hair-abrupt-turn'], resolutions: [2, 4] }).fixtures
+    if (hair.kind !== 'chain')
+      throw new Error('Expected the hair chain')
+    expect(hair.numerical.observedOrder).toBeNull()
+    expect(hair.numerical.uncertainty).toBe(hair.numerical.convergence[0].maxTipDifference)
+  })
+
   it('classifies each contact control as it was built, with the same digest on a repeat', () => {
     const only = ['garment-fast-crossing', 'garment-slow-crossing', 'garment-near-miss', 'garment-excluded']
     const first = buildPhysicsReferenceReport({ only, resolutions: [2, 4] })
