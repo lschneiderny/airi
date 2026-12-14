@@ -4,6 +4,7 @@ import { parseArgs } from 'node:util'
 
 import { errorMessageFrom } from '@moeru/std'
 
+import { parseMovementFault } from '../movement/faults'
 import { clipClaimsAnArm } from '../scenarios'
 import { isHeadlessMMDSolver } from './loader'
 import { Motion3dUsageError, RUN_RECIPE_OPTIONS, runRecipeFrom } from './recipe'
@@ -23,6 +24,8 @@ export function parseRunArguments(args: readonly string[], cwd: string) {
         'solver': { type: 'string', default: 'bullet' },
         'secondary-report': { type: 'boolean', default: false },
         'baseline': { type: 'string' },
+        'track-bone': { type: 'string', multiple: true, default: [] },
+        'inject-fault': { type: 'string', multiple: true, default: [] },
       },
       strict: true,
       allowPositionals: false,
@@ -44,10 +47,15 @@ export function parseRunArguments(args: readonly string[], cwd: string) {
       throw new Motion3dUsageError(`--clearance does not judge clip-driven arms, and a clip claims an arm in ${recipe.scenario.id}`)
     if (values.baseline !== undefined && !values['secondary-report'])
       throw new Motion3dUsageError('--baseline names the runtime a --secondary-report claims, so it needs --secondary-report')
+    for (const flag of ['track-bone', 'inject-fault'] as const) {
+      if (values[flag].length && !values['secondary-report'])
+        throw new Motion3dUsageError(`--${flag} reads into the --secondary-report, so it needs --secondary-report`)
+    }
+    const faults = values['inject-fault'].map(text => parseMovementFault(text, 60))
     const solver = values.solver
     if (!isHeadlessMMDSolver(solver))
       throw new Motion3dUsageError('--solver must be bullet or secondary')
-    return { ...recipe, model, out, verifyDeterminism: values['verify-determinism'], clearance: values.clearance, secondary: values.secondary, solver, secondaryReport: values['secondary-report'], baseline: values.baseline ?? null }
+    return { ...recipe, model, out, verifyDeterminism: values['verify-determinism'], clearance: values.clearance, secondary: values.secondary, solver, secondaryReport: values['secondary-report'], baseline: values.baseline ?? null, trackBones: values['track-bone'], faults }
   }
   catch (error) {
     if (error instanceof Motion3dUsageError)
