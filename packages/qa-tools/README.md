@@ -1599,12 +1599,13 @@ on invalid arguments or a file that is not a sweep.
 pnpm qa:motion3d run --model "/models/rig.pmx" --scenario idle-drive --seconds 40 --solver secondary --secondary-report --baseline d1483838d --verify-determinism --out .temp/qa/idle-report
 ```
 
-`--secondary-report` writes `secondary-report.json` (`motion3d-secondary-report` v2, `Motion3dSecondaryReport` in
+`--secondary-report` writes `secondary-report.json` (`motion3d-secondary-report` v3, `Motion3dSecondaryReport` in
 `src/t2-3d/contact/report.ts`) beside `summary.json`. `armGarment` measures where the arm centrelines cross her body and
 clothing, by side, segment and garment, so a reviewer can replay the moment a forearm or a hand enters a coat when every
 simulated body centre is clear. `surface`, added in version 2, measures where the deformed surfaces themselves cross:
 the arm and hand surface against clothing and the body, garments against the torso, hips and legs, hair against the head,
-shoulders and torso, and garment layers against each other. The module is `src/t2-3d/contact/`.
+shoulders and torso, and garment layers against each other. `movement`, added in version 3, measures how hair and
+cloth move (see [Movement](#movement)). The modules are `src/t2-3d/contact/` and `src/t2-3d/movement/`.
 
 It uses the clearance measure's triangles and crossing test (see [Arm clearance](#arm-clearance)): the same triangles
 under test, the same exclusion of what the arm wears (its sleeve and cuff), and the same three centreline segments per
@@ -1699,6 +1700,58 @@ triangle.
   The surface reading is skeletal: linear blend skinning without surface morphs, like `armGarment`. `sdefVertices`
   counts the tested vertices the model skins with SDEF, whose crossings are approximate. The full mesh
   analysis runs only in this harness and adds about 50 ms per frame on Chisa (about 100,000 triangles).
+
+#### Movement
+
+Version 3 adds `movement` (module `src/t2-3d/movement/`): how hair and cloth move, so a reviewer can find the frame a
+braid flips across the screen after a turn, a skirt that collapses, or a chain that stops responding. It reads every
+scored frame through the same read-only hook from its own copy of the model and skins, with linear blend weights, every
+vertex whose heaviest bone is a simulated bone the rig reader swings. A vertex or bone is `hair` when its chain's anchor
+(the nearest ancestor the skeleton places) is the rig profile's head bone or hangs below it, and `cloth` otherwise.
+Travel is in bind heights (the mesh's height at the bind pose) per second; times are scored frames and seconds. The
+last warm-up frame gives the step into scored frame 0, which a run without warm-up does not have.
+
+```bash
+pnpm qa:motion3d run --model "/models/rig.pmx" --scenario jump --seconds 30 --solver secondary --secondary-report --baseline d1483838d --verify-determinism --track-bone 左袖_1_4 --out .temp/qa/jump-report
+```
+
+- `run` and each window per part: the peak and the 99th percentile of vertex travel between two frames, relative to
+  each vertex's anchor (what the chain does on its own), to the root bone and in world space (what a camera sees). The
+  anchor peak names its vertex and the vertex's world position on that frame, for a textured replay of the moment. The
+  window's largest single-bone swing is the turn of a bone's first body's Y axis against its parent between two frames,
+  as `swingStep` reads it, so a twist about the bone does not count.
+- `turns`: each one-frame turn of the held skeleton (`hold-turn`, the `jump` scenario's 5° and 25° steps, with no reset
+  and no retiming), split into `turnFrame` (the step into the turn's frame), `firstSecond` (the 60 frames after it),
+  `final` (the last two seconds of the hold) and `settle`: the time from the turn until the anchor-relative peak stays
+  at or under 2 % of the hold's largest peak (`SETTLE_SHARE`, a 2 % settling time), null when it never does.
+- `follow` per part, over the run, from each chain tip (the lowest swung bone of a chain that is the heaviest bone of a
+  measured vertex, read at its body's centre, so a helper such as a weight bone that no vertex follows is no tip): `lag`, how far a tip sits from its drawn place against its anchor in bind heights; `rebound`, reversals of a
+  tip's step against its anchor per tip and second and the distance between two reversals; and `frozen`, episodes of
+  half a second or more in which a tip stands still against its anchor (under 1e-4 bind heights per second) while the
+  anchor moves (its joint over 1e-3 bind heights or 0.05° per second).
+- `flips` per part: every run of frames in which one bone swings more than `FAST_SWING_DEG` (45°) between two frames,
+  with the worst ten and their intervals.
+- `skirt`: the width along X, in the lower body's frame, of cloth vertices below the lower body bone at the bind pose
+  whose anchor is on the trunk, as a share of that width at the bind pose: median, 5th percentile, minimum and maximum
+  with their frames.
+- `limits`: for each bone `--track-bone` names (repeatable) and the ten limited bones with the largest turn past their
+  limit and the largest swing: the hang joint's limit, the median over scored frames and the largest turn past it
+  (within the limit counts 0), the longest run of frames past it, and the largest swing, each with its frame. A tracked
+  name that is no bone of the rig, or no limited one, is listed in `missing`.
+
+`status` is `missing`, with its reasons, when no vertex is simulated, a part has swung bones but no measured vertex
+(`no-vertex:<part>`; that part's travel reads null and its swing still reads), a scored frame went unmeasured or a
+pose was not finite. These are readings: the report sets no limit, and the levels above only define an episode.
+
+`--inject-fault flip:<bone>@<seconds>` or `freeze:<bone>@<from>-<to>` (repeatable, scored seconds) writes a fault into
+the movement measure's own copy of the pose, never into the run: a flip turns the bone and every bone under it 120°
+through its head for one frame, about an axis square to the bone's posed body axis, so the turn is a swing; a freeze
+holds them against the bone's parent from `from` until before `to`. The run refuses a bone the rig reader does not
+swing, a flip without a scored frame on each side, a freeze outside the scored frames or no longer than a frozen
+episode, and a freeze of a bone with no chain tip the measure reads at or under it. The report lists the faults in `movement.faults`, so it is a detector check and says nothing about the
+motion, and `reading.faults` holds, for each, every flip or frozen episode at or under the faulted bone that touches
+it, apart from the worst-first lists. With `--verify-determinism` its digests equal those of the same run without the
+fault.
 
 A run that takes the report also takes the simulated rotation digest; the trace, the pose recording and the summary
 are those of a run without it. `--clearance` refuses a scenario in which a clip claims an arm; the report does not.

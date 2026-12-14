@@ -18,6 +18,8 @@ import { baselineRuntimeDiff } from '../contact/baseline'
 import { describeGarments, MMDArmContactRecorder, movingMorphs, sdefVertices } from '../contact/mmd'
 import { appliedTimeline, armGarmentMissing, armGarmentStatus, centrelineComparison, clipSpans, SECONDARY_REPORT_FILE, SECONDARY_REPORT_KIND, SECONDARY_REPORT_VERSION, surfaceStatus } from '../contact/report'
 import { analyseSurfaceModel, MMDSurfaceContactRecorder } from '../contact/surface-mmd'
+import { loadMovementSource, MMDMovementRecorder } from '../movement/mmd'
+import { movementBlock } from '../movement/report'
 import { performerSha256 } from '../performer-digest'
 import { parsePoseRecording, POSE_RECORDING_FILES } from '../pose-recording'
 import { parseRunArguments } from '../runner/arguments'
@@ -78,7 +80,11 @@ export async function runMotion3d(args: readonly string[], context: Motion3dCliC
       : null
     // The trace does not hold the simulated bones, so the determinism replay compares them by digest.
     const digests = secondarySource && digested ? [new SimulatedRotationDigest(secondarySource), new SimulatedRotationDigest(secondarySource)] : null
-    const recorders = [clearance, contact, surface, secondary, digests?.[0] ?? null].filter(recorder => recorder !== null)
+    // The movement measure reads its own copy of the model, and writes any injected fault into its own copy of the pose.
+    const movement = options.secondaryReport
+      ? new MMDMovementRecorder(await loadMovementSource(options.model, options.solver, options.trackBones), warmupFrames, frames - warmupFrames, 60, jumps, options.faults)
+      : null
+    const recorders = [clearance, contact, surface, secondary, movement, digests?.[0] ?? null].filter(recorder => recorder !== null)
     const onFrame = recorders.length ? (frame: number, mesh: SkinnedMesh) => recorders.forEach(recorder => recorder.onFrame(frame, mesh)) : undefined
     const result = await runMotion3dScenario({ ...input, onFrame, recordPose: true })
     const blockHash = (trace: typeof result.trace) => createHash('sha256').update(JSON.stringify([trace.rot, trace.root, trace.channels])).digest('hex')
@@ -114,7 +120,7 @@ export async function runMotion3d(args: readonly string[], context: Motion3dCliC
     }
     writeFileSync(run.path('summary.json'), `${JSON.stringify(result.summary, null, 2)}\n`)
     run.addArtifact('summary.json', 'motion3d-run-summary')
-    if (options.secondaryReport && result.pose && digests) {
+    if (options.secondaryReport && result.pose && digests && movement) {
       const garmentOf = analysis && garmentOfTriangles(analysis, result.bodyModel?.garments ?? [])
       const armContact = contact && garmentOf && contact.measure.finish(garmentOf)
       const missing = armGarmentMissing({
@@ -190,6 +196,7 @@ export async function runMotion3d(args: readonly string[], context: Motion3dCliC
           contact: surfaceContact,
           centreline: surfaceContact && armContact ? centrelineComparison(surfaceContact.cases, armContact) : null,
         },
+        movement: movementBlock(movement.finish(), frames - warmupFrames, movement.nonFinite, options.faults),
       }
       writeFileSync(run.path(SECONDARY_REPORT_FILE), `${JSON.stringify(report, null, 2)}\n`)
       run.addArtifact(SECONDARY_REPORT_FILE, SECONDARY_REPORT_KIND)

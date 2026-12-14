@@ -66,3 +66,14 @@ it('takes the secondary report where a clip claims an arm, refuses the clearance
   expect(parse('gesture-under-clip', ['--secondary-report']).secondaryReport).toBe(true)
   expect(() => parse('gesture-under-clip', ['--secondary-report', '--clearance'])).toThrow('clip-driven arms')
 })
+
+it('takes tracked bones and injected faults only with the secondary report, in scored frames', () => {
+  const context = fixture()
+  const parse = (extra: string[]) => parseRunArguments(['--model', 'model.pmx', '--scenario', 'jump', '--out', 'capture', ...extra], context.cwd)
+  const options = parse(['--secondary-report', '--track-bone', '左袖_1_4', '--track-bone', 'Q_0_12', '--inject-fault', 'flip:左Fhair@2.5', '--inject-fault', 'freeze:DressB_1@1-3.5'])
+  expect(options.trackBones).toEqual(['左袖_1_4', 'Q_0_12'])
+  expect(options.faults).toEqual([{ kind: 'flip', bone: '左Fhair', frame: 150 }, { kind: 'freeze', bone: 'DressB_1', from: 60, to: 210 }])
+  expect(() => parse(['--track-bone', 'Q_0_12'])).toThrow('needs --secondary-report')
+  expect(() => parse(['--inject-fault', 'flip:a@1'])).toThrow('needs --secondary-report')
+  expect(() => parse(['--secondary-report', '--inject-fault', 'freeze:a@3-1'])).toThrow('--inject-fault takes')
+})
