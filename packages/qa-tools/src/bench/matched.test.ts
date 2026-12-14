@@ -10,7 +10,7 @@ import { MATCHED_MATRIX, MATCHED_MAX_LAUNCHES, runMatchedCase } from './matched'
 const host = { platform: 'linux', arch: 'x64', cpuModel: 'test cpu', cores: 16, totalMemKb: 32_000_000, gpu: null }
 const SPREAD = [-0.2, 0, 0.2]
 
-function outcome(side: MatchedSide, run: number, fps: number | null, invalidReason?: string): BenchRunOutcome {
+function outcome(side: MatchedSide, run: number, fps: number | null, invalidReason?: string, display: (side: MatchedSide) => number = () => 60): BenchRunOutcome {
   if (fps === null)
     return { scenario: 'mmd-walk', run, runDir: `${side}-${run}`, record: null, error: 'the launch broke', teardownOk: true }
   const record: BenchRunRecord = {
@@ -33,17 +33,18 @@ function outcome(side: MatchedSide, run: number, fps: number | null, invalidReas
     ...(invalidReason === undefined ? {} : { invalidReason }),
     metrics: { fps, p50FrameMs: 16, p95FrameMsApprox: 1000 / fps, share21: 0, share36: 0, share100: 0, stageWindowCpuPct: 40, stageWindowCpuMsPerFrame: 4, gpuCpuPct: 10, browserCpuPct: 5, stageWindowWorkingSetKb: 300_000, stageSumMeanMs: null, recorderMs: 1 },
   }
-  return { scenario: 'mmd-walk', run, runDir: `${side}-${run}`, record, teardownOk: true, probe: { intervals: { frames: 7200, overBudget: 72, p95Ms: 1000 / fps, maxMs: 40 + run } } }
+  const windows = { count: 24, frameMaxMs: 40 + run, displays: [{ width: 1920, height: 1080, scale: 1, refreshHz: display(side) }] }
+  return { scenario: 'mmd-walk', run, runDir: `${side}-${run}`, record, teardownOk: true, probe: { intervals: { frames: 7200, overBudget: 72, p95Ms: 1000 / fps, maxMs: 40 + run }, windows } }
 }
 
 /** A launcher whose candidate runs `candidateFps(group)` and whose reference runs 60 fps, each with a small spread. */
-function launcher(candidateFps: (group: number) => number, invalid: (side: MatchedSide, group: number, run: number) => string | null | undefined = () => undefined) {
+function launcher(candidateFps: (group: number) => number, invalid: (side: MatchedSide, group: number, run: number) => string | null | undefined = () => undefined, display?: (side: MatchedSide) => number) {
   const order: string[] = []
   const launch = async (side: MatchedSide, group: number, run: number) => {
     order.push(`${group}:${side[0]}${run}`)
     const centre = side === 'reference' ? 60 : candidateFps(group)
     const reason = invalid(side, group, run)
-    return outcome(side, run, reason === null ? null : centre + SPREAD[(run - 1) % SPREAD.length], reason ?? undefined)
+    return outcome(side, run, reason === null ? null : centre + SPREAD[(run - 1) % SPREAD.length], reason ?? undefined, display)
   }
   return { order, launch }
 }
@@ -81,6 +82,21 @@ describe('runMatchedCase', () => {
     expect(unconfirmed.groups).toHaveLength(3)
     expect(unconfirmed.metrics.fps).toBe('unconfirmed-regression')
     expect(unconfirmed.verdict).toBe('pass')
+  })
+
+  it('does not clear a regression when the confirmation groups cannot be compared', async () => {
+    const result = await runMatchedCase({ launch: launcher(() => 50, (side, group) => side === 'candidate' && group > 1 ? null : undefined).launch })
+
+    expect(result.groups).toHaveLength(3)
+    expect(result.metrics.fps).toBe('incomparable')
+    expect(result.verdict).toBe('incomparable')
+  })
+
+  it('refuses to compare sides that ran on different displays', async () => {
+    const result = await runMatchedCase({ launch: launcher(() => 60, undefined, side => side === 'reference' ? 60 : 144).launch })
+
+    expect(result.verdict).toBe('incomparable')
+    expect(result.groups[0].judgement.metrics.fps).toMatchObject({ status: 'incomparable', reasons: [expect.stringMatching(/^display-mismatch/)] })
   })
 
   it('reports a case with too few valid runs as incomparable and keeps every broken launch', async () => {

@@ -111,11 +111,17 @@ function readingsOf(launches: readonly MatchedLaunch[]): SideReadings {
 export function judgeGroup(group: number, launches: readonly MatchedLaunch[]): GroupJudgement {
   const side = (which: MatchedSide) => launches.filter(launch => launch.side === which)
   const runs = (which: MatchedSide): BenchRunRecord[] => side(which).filter(isValid).map(launch => launch.outcome.record!)
+  // Both sides must have run on one display: one size, scale and refresh rate over every valid run's measured windows.
+  const displays = launches.filter(isValid).map(launch => launch.outcome.probe?.windows?.displays ?? [])
+  const displayKeys = new Set(displays.flat().map(display => JSON.stringify(display)))
+  const displayRefusal = displays.some(entry => entry.length === 0)
+    ? 'display-missing: a valid run recorded no display'
+    : displayKeys.size > 1 ? `display-mismatch: ${[...displayKeys].join(' vs ')}` : null
   const metrics = Object.fromEntries(MATCHED_METRICS.map((metric) => {
     const comparison = compareBench({ runsA: runs('reference'), runsB: runs('candidate'), history: [], metric })
-    const judgement: MetricJudgement = comparison.status === 'compared'
+    const judgement: MetricJudgement = comparison.status === 'compared' && displayRefusal === null
       ? { status: 'compared', verdict: comparison.verdict, comparison }
-      : { status: 'incomparable', reasons: comparison.refusals.map(refusal => `${refusal.reason}: ${refusal.detail}`) }
+      : { status: 'incomparable', reasons: [...(comparison.status === 'refused' ? comparison.refusals.map(refusal => `${refusal.reason}: ${refusal.detail}`) : []), ...(displayRefusal === null ? [] : [displayRefusal])] }
     return [metric, judgement]
   })) as Record<MatchedMetric, MetricJudgement>
   return {
@@ -128,10 +134,11 @@ export function judgeGroup(group: number, launches: readonly MatchedLaunch[]): G
 
 /**
  * The verdict of one metric over a case's groups:
- * - `incomparable`: the first group could not be compared (missing runs, refusals);
+ * - `incomparable`: the first group could not be compared (missing runs, refusals), or a regression was neither
+ *   confirmed nor cleared by two compared groups;
  * - `within-noise` or `improvement`: the first group's verdict;
  * - `confirmed-regression`: two groups judged a regression;
- * - `unconfirmed-regression`: the first group judged a regression and the confirmation groups did not;
+ * - `unconfirmed-regression`: the first group judged a regression and both confirmation groups compared without one;
  * - `needs-confirmation`: the first group judged a regression and the groups that decide it are not all in.
  */
 export type MetricVerdict = 'incomparable' | 'within-noise' | 'improvement' | 'confirmed-regression' | 'unconfirmed-regression' | 'needs-confirmation'
@@ -147,7 +154,10 @@ export function metricVerdict(groups: readonly GroupJudgement[], metric: Matched
   if (regressions >= 2)
     return 'confirmed-regression'
   // One regression so far: a second group confirms it by agreeing; a second that disagrees or cannot compare calls a third.
-  return verdicts.length >= MATCHED_MAX_GROUPS ? 'unconfirmed-regression' : 'needs-confirmation'
+  if (verdicts.length < MATCHED_MAX_GROUPS)
+    return 'needs-confirmation'
+  // Clearing it takes two compared groups without a regression; missing confirmation data never passes.
+  return verdicts.filter(verdict => verdict !== null && verdict !== 'regression').length >= 2 ? 'unconfirmed-regression' : 'incomparable'
 }
 
 /** Whether the case needs another matched group: some metric still waits for its confirmation. */

@@ -88,6 +88,8 @@ describe('runBench launch directories', () => {
 
     expect(result.exitCode).toBe(3)
     expect(result.outcomes).toEqual([])
+    // A busy host is not the launch's fault, so a repeating caller must stop rather than replace it.
+    expect(result.stop?.launchBroke).toBe(false)
     expect(profiles()).toEqual([])
   })
 
@@ -97,7 +99,7 @@ describe('runBench launch directories', () => {
 
     const result = await runBench(options)
 
-    expect(result).toEqual({ exitCode: 2, outcomes: [] })
+    expect(result).toMatchObject({ exitCode: 2, outcomes: [], stop: { launchBroke: false } })
     expect(existsSync(join(options.out, 'mmd-idle-1'))).toBe(false)
   })
 
@@ -108,7 +110,7 @@ describe('runBench launch directories', () => {
 
     const result = await runBench(benchOptions())
 
-    expect(result).toEqual({ exitCode: 1, outcomes: [] })
+    expect(result).toMatchObject({ exitCode: 1, outcomes: [], stop: { launchBroke: true } })
     expect(profiles()).toEqual([])
   })
 })
