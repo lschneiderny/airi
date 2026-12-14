@@ -1754,7 +1754,7 @@ the first update where they do not. `carry-kept` passes only when the observed
 substeps follow the kept carry and some update takes a count a cleared carry
 would not. A failing check is a finding, not a failure of the command. The exit code is 1 when a replay did not repeat itself, read inputs
 away from its destination, left the carry rule outside a teleport, did not see
-the injected sweep, or a model failed, and 2 on invalid arguments. A label must be one path segment.
+the injected sweep, or a model failed, and 2 on invalid arguments. The model filename without its extension supplies the default label. Labels accept Unicode letters, numbers, spaces, dots, hyphens and underscores. A label cannot start with a dot or space or equal the summary filename `secondary-replay.json` (case insensitive).
 
 ### Trace format
 
