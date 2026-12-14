@@ -1,11 +1,14 @@
 import type { CdpClient } from '@proj-airi/scenarios-stage-tamagotchi-electron/runtime/remote-debug'
 import type { MotionQaEvent } from '@proj-airi/stage-shared/motion-scenario'
 import type { BenchRunRecord } from '@proj-airi/stage-shared/perf/usage'
+import type { MeasuredIntervals } from '@proj-airi/stage-ui-mmd/composables/mmd/frame-metrics'
 
 import type { ReplayScript } from '../llm/script'
 import type { MotionQaBridgeClient } from '../t3/bridge-client'
 import type { BenchLaunch, BenchScenario } from './matrix'
 import type { PowerLimit } from './power'
+import type { MMDPhysicsBackend, WalkResult } from './probe'
+import type { MeasuredWindows } from './summarize'
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -24,7 +27,8 @@ import { zipRig } from '../t3/import-rig'
 import { BENCH_DEADLINE_EXIT, pastNotAfter } from './deadline'
 import { appendBenchLine } from './history'
 import { readPowerLimit } from './power'
-import { measurableFrom, readRawRun, summarizeBenchRun } from './summarize'
+import { readPhysics, requestPhysicsBackend, startFrameMeasurement, stopFrameMeasurement, walkBackAndForth } from './probe'
+import { measurableFrom, measuredWindowFacts, readRawRun, summarizeBenchRun } from './summarize'
 
 /** Longest wait for a calm host before one launch; other worktrees' work can keep the machine busy that long. */
 const HOST_QUIET_WAIT_MS = 30 * 60_000
@@ -55,6 +59,24 @@ export interface BenchOptions {
   readonly selfPids: readonly number[]
   readonly signal: AbortSignal
   readonly log: (line: string) => void
+  /** The `matrix` label of each record; default `bench-v1`. A run whose app setup differs from bench-v1 must name its own. */
+  readonly matrix?: string
+  /**
+   * The QA physics backend to request before the import and to verify on the mounted model at both ends of the measured
+   * span; its update count must grow over the span. Unset leaves the app's own backend unchecked.
+   */
+  readonly physicsBackend?: MMDPhysicsBackend
+  /** Also time the measured span with the stage's frame measurement for its exact intervals. */
+  readonly frameIntervals?: boolean
+}
+
+/** What a launch read from the stage besides its perf records; each field is present when the launch asked for it. */
+export interface BenchProbe {
+  readonly physics?: { readonly backend: MMDPhysicsBackend, readonly updatesAtStart: number | null, readonly updatesAtEnd: number | null }
+  readonly intervals?: MeasuredIntervals & { readonly frames: number }
+  readonly walk?: WalkResult
+  /** From the stage-window rollups inside the measured span. */
+  readonly windows?: MeasuredWindows
 }
 
 export interface BenchRunOutcome {
@@ -65,6 +87,7 @@ export interface BenchRunOutcome {
   readonly record: BenchRunRecord | null
   readonly error?: string
   readonly teardownOk: boolean
+  readonly probe?: BenchProbe
 }
 
 /** Ends the whole bench with `exitCode` after the current launch is torn down. */
@@ -158,6 +181,8 @@ async function benchLaunch(launch: BenchLaunch, context: LaunchContext): Promise
   let powerLimit: PowerLimit | null = null
   let failure: unknown
   let teardownOk = false
+  const probe: { -readonly [Key in keyof BenchProbe]: BenchProbe[Key] } = {}
+  const { physicsBackend } = context
   try {
     const started = await withinMountDeadline((async () => {
       const startedSession = await session.start({
@@ -165,6 +190,8 @@ async function benchLaunch(launch: BenchLaunch, context: LaunchContext): Promise
         // The tracker benches past commits, so only a live bridge is required, not this commit's state shape.
         bridge: { step: 'the motion QA bridge', timeoutMs: MOUNT_TIMEOUT_MS, anyState: true },
       })
+      if (physicsBackend)
+        await session.whileRunning('the physics backend request', requestPhysicsBackend(startedSession.stage, physicsBackend))
       await session.importModel(zip, model.kind)
       return startedSession
     })())
@@ -178,10 +205,20 @@ async function benchLaunch(launch: BenchLaunch, context: LaunchContext): Promise
 
     // Read at both ends: a plug or Low Power Mode change in between is missed, which a minute-long span makes rare.
     powerLimit = readPowerLimit()
+    const physicsAtStart = physicsBackend ? await session.whileRunning('the physics check', readPhysics(started.stage, physicsBackend)) : null
+    if (context.frameIntervals)
+      await session.whileRunning('the frame measurement start', startFrameMeasurement(started.stage))
     const startMs = Date.now()
     if (measure.kind === 'idle') {
       context.log(`qa:bench: ${scenario.id} run ${run}: measuring ${measure.seconds} s`)
       await session.whileRunning('the measurement', setTimeout(measure.seconds * 1000, undefined, { signal }))
+    }
+    else if (measure.kind === 'walk') {
+      context.log(`qa:bench: ${scenario.id} run ${run}: walking ${measure.seconds} s`)
+      probe.walk = await session.whileRunning('the walk', walkBackAndForth(started.stage, { seconds: measure.seconds, legLengths: measure.legLengths, signal }))
+      // Each 600 DIP leg takes a few seconds; fewer than two goals means she never finished a leg.
+      if (probe.walk.goals < 2 || probe.walk.walkingPolls === 0)
+        throw new Error(`she did not walk: ${probe.walk.goals} goals, ${probe.walk.walkingPolls} of ${probe.walk.polls} polls walking`)
     }
     else {
       for (let turn = 1; turn <= measure.turns; turn += 1) {
@@ -192,6 +229,15 @@ async function benchLaunch(launch: BenchLaunch, context: LaunchContext): Promise
       }
     }
     measured = { startMs, endMs: Date.now() }
+    if (context.frameIntervals)
+      probe.intervals = await session.whileRunning('the frame measurement stop', stopFrameMeasurement(started.stage))
+    if (physicsBackend && physicsAtStart) {
+      const physicsAtEnd = await session.whileRunning('the physics check', readPhysics(started.stage, physicsBackend))
+      probe.physics = { backend: physicsAtEnd.backend, updatesAtStart: physicsAtStart.updates, updatesAtEnd: physicsAtEnd.updates }
+      // Bullet reports no count; the secondary solver must have stepped during the span.
+      if (physicsBackend === 'secondary' && !((physicsAtEnd.updates ?? 0) > (physicsAtStart.updates ?? 0)))
+        throw new Error(`the secondary solver did not update during the measured span (${physicsAtStart.updates} to ${physicsAtEnd.updates})`)
+    }
     powerLimit ??= readPowerLimit()
     await session.whileRunning('the last rollup', setTimeout(LAST_TICK_MS, undefined, { signal }))
   }
@@ -214,13 +260,15 @@ async function benchLaunch(launch: BenchLaunch, context: LaunchContext): Promise
   if (failure instanceof BenchStop || signal.aborted)
     throw failure
   const outcome = (record: BenchRunRecord | null, error?: string): BenchRunOutcome => {
-    const result = { scenario: scenario.id, run, runDir, record, ...(error === undefined ? {} : { error }), teardownOk }
+    const result = { scenario: scenario.id, run, runDir, record, ...(error === undefined ? {} : { error }), teardownOk, ...(Object.keys(probe).length > 0 ? { probe } : {}) }
     writeFileSync(join(runDir, 'summary.json'), `${JSON.stringify(result, null, 2)}\n`)
     return result
   }
   if (failure !== undefined || measured === undefined)
     return outcome(null, errorMessageFrom(failure) ?? 'the launch broke')
-  const summary = summarizeBenchRun(await readRawRun(perfDir), { scenario, run, modelFingerprint: model.fingerprint, measured, powerLimit })
+  const raw = await readRawRun(perfDir)
+  const summary = summarizeBenchRun(raw, { scenario, run, modelFingerprint: model.fingerprint, measured, powerLimit, matrix: context.matrix })
+  probe.windows = measuredWindowFacts(raw, measured) ?? undefined
   if (!summary.ok)
     return outcome(null, summary.reason)
   appendBenchLine(context.historyPath, JSON.stringify(summary.record))

@@ -6,9 +6,11 @@ export const BENCH_MATRIX = 'bench-v1'
 export type BenchMeasure
   = | { readonly kind: 'idle', readonly seconds: number }
     | { readonly kind: 'talk', readonly turns: number, readonly script: string }
+    /** Walks her back and forth between two goals `legLengths` either side of where she stands, for `seconds`. */
+    | { readonly kind: 'walk', readonly seconds: number, readonly legLengths: number }
 
 export interface BenchScenario {
-  readonly id: 'mmd-idle' | 'mmd-talk' | 'live2d-idle'
+  readonly id: 'mmd-idle' | 'mmd-talk' | 'mmd-walk' | 'live2d-idle'
   readonly version: number
   readonly model: { readonly kind: 'mmd' | 'live2d', readonly env: 'AIRI_QA_MMD_MODEL' | 'AIRI_QA_RIG_FORBOOTH' }
   /** Seconds between the model mount and the measurement; the measurement also waits out the rollup's settling. */
@@ -25,6 +27,12 @@ export const BENCH_V1: readonly BenchScenario[] = [
   { id: 'mmd-talk', version: 1, model: { kind: 'mmd', env: 'AIRI_QA_MMD_MODEL' }, settleSeconds: 20, measure: { kind: 'talk', turns: 3, script: 'packages/qa-tools/fixtures/llm/turn-happy.json' } },
   { id: 'live2d-idle', version: 1, model: { kind: 'live2d', env: 'AIRI_QA_RIG_FORBOOTH' }, settleSeconds: 20, measure: { kind: 'idle', seconds: 120 } },
 ]
+
+/**
+ * Timed MMD walking for the matched secondary-solver bench (`qa:bench-matched`). It stays out of {@link BENCH_V1}, so the
+ * nightly tracker does not bench it.
+ */
+export const BENCH_MMD_WALK: BenchScenario = { id: 'mmd-walk', version: 1, model: { kind: 'mmd', env: 'AIRI_QA_MMD_MODEL' }, settleSeconds: 20, measure: { kind: 'walk', seconds: 120, legLengths: 3 } }
 
 export function selectScenarios(id: string | undefined): BenchScenario[] {
   if (id === undefined)
@@ -62,7 +70,7 @@ const TALK_TURN_SECONDS = 35
 export function estimateSeconds(launches: readonly BenchLaunch[]): number {
   return launches.reduce((total, { scenario }) => {
     const { measure } = scenario
-    const measured = measure.kind === 'idle' ? measure.seconds : measure.turns * TALK_TURN_SECONDS
+    const measured = measure.kind === 'talk' ? measure.turns * TALK_TURN_SECONDS : measure.seconds
     return total + LAUNCH_OVERHEAD_SECONDS + scenario.settleSeconds + measured
   }, 0)
 }
