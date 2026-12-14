@@ -35,6 +35,8 @@
     "./t2-3d/runner/recipe": "./src/t2-3d/runner/recipe.ts",
     "./t2-3d/runner/run": "./src/t2-3d/runner/run.ts",
     "./t2-3d/scenarios": "./src/t2-3d/scenarios.ts",
+    "./t2-3d/simulated-capture": "./src/t2-3d/simulated-capture.ts",
+    "./t2-3d/simulated-capture-check": "./src/t2-3d/simulated-capture-check.ts",
     "./track/paths": "./src/track/paths.ts"
   },
   "scripts": {
