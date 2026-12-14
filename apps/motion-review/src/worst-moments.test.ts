@@ -92,6 +92,14 @@ describe('worstMoments', () => {
     expect(Object.keys(reading.totals).filter(key => key.startsWith('hair'))).toEqual([])
   })
 
+  it('says when the measure found no episode of an injected fault', () => {
+    const reading = worstMoments(report({
+      faults: [{ kind: 'freeze', bone: 'hairY', from: 1800, to: 1901 }],
+      faultReadings: [{ flips: [], frozen: [] }],
+    }))
+    expect(reading.injectedFaults).toEqual(['freeze:hairY@frames 1800-1901 (the measure did not find it)'])
+  })
+
   it('ranks no limit moment for a bone that never passed its limit', () => {
     const limit = (bone: string, degrees: number) => ({ bone, part: 'hair', max: { ...at(100), degrees }, longest: degrees > 0 ? { from: at(90), to: at(110), frames: 21 } : null })
     const reading = worstMoments(report({ limits: [limit('calm', 0), limit('past', 12)] }))

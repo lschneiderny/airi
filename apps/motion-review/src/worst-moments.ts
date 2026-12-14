@@ -68,7 +68,10 @@ export interface WorstReading {
    * moment intervals it still overlaps, as a long crossing can cover the whole run. Null in a shorter run.
    */
   readonly ordinary: { readonly from: number, readonly to: number, readonly clearFrames: number, readonly overlaps: number } | null
-  /** The faults the report injected into its own measure: every moment is then a detector check of a clean run. */
+  /**
+   * The faults the report injected into its own measure: every moment is then a detector check of a clean run. A fault
+   * the measure found no episode of says so, as a frozen tip reads only while its anchor moves.
+   */
   readonly injectedFaults: readonly string[]
   /** The production stages the headless run left out, and the vertex morphs that move a tested or crossed triangle. */
   readonly omitted: readonly string[]
@@ -299,7 +302,11 @@ export function worstMoments(json: unknown): WorstReading {
     moments,
     untimed,
     ordinary: ordinaryWindow(moments, report.frames.scored, ORDINARY_FRAMES),
-    injectedFaults: report.movement.faults.map(entry => entry.kind === 'flip' ? `flip:${entry.bone}@frame ${entry.frame}` : `freeze:${entry.bone}@frames ${entry.from}-${entry.to}`),
+    injectedFaults: report.movement.faults.map((entry, index) => {
+      const found = reading?.faults[index]
+      const name = entry.kind === 'flip' ? `flip:${entry.bone}@frame ${entry.frame}` : `freeze:${entry.bone}@frames ${entry.from}-${entry.to}`
+      return found && !found.flips.length && !found.frozen.length ? `${name} (the measure did not find it)` : name
+    }),
     omitted: report.observations.omitted,
     morphs: report.observations.morphs,
     totals: {
