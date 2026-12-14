@@ -1,5 +1,6 @@
 import type { BenchRunRecord, PerfRecord, SampleRecord, WindowRollupRecord } from '@proj-airi/stage-shared/perf/usage'
 
+import type { StageHost } from '../session/app-session'
 import type { BenchScenario } from './matrix'
 import type { PowerLimit } from './power'
 
@@ -12,8 +13,12 @@ import { FixedHistogram, FRAME_BINS_V1, parsePerfLine, PERF_RECORD_VERSION, ROLL
 
 import { BENCH_MATRIX } from './matrix'
 
-/** The window stage host's stage window; every bench scenario runs that host. */
-const STAGE_WINDOW = 'stage-main'
+/** The perf label of the stage window that each stage host renders in. */
+const STAGE_WINDOW: Record<StageHost, string> = { window: 'stage-main', desktop: 'stage' }
+
+function stageWindowOf(scenario: BenchScenario): string {
+  return STAGE_WINDOW[scenario.stageHost ?? 'window']
+}
 const RAW_SEGMENT = /^(.+)\.(\d+)\.jsonl$/
 
 /** The parsed raw segment of one bench launch, which records exactly one session into its own perf directory. */
@@ -111,13 +116,14 @@ export interface MeasuredWindows {
 }
 
 /** Facts of the stage-window rollups that lie wholly inside `measured`, as {@link summarizeBenchRun} selects them; null when none does. */
-export function measuredWindowFacts(raw: RawRun, measured: BenchRunContext['measured']): MeasuredWindows | null {
+export function measuredWindowFacts(raw: RawRun, scenario: BenchScenario, measured: BenchRunContext['measured']): MeasuredWindows | null {
+  const stageWindow = stageWindowOf(scenario)
   const previousAt = new Map<string, number>()
   const windows: WindowRollupRecord[] = []
   for (const record of ofKind(raw.records, 'window-rollup')) {
     const windowStart = previousAt.get(record.window)
     previousAt.set(record.window, record.t)
-    if (record.window === STAGE_WINDOW && windowStart !== undefined && windowStart >= measured.startMs && record.t <= measured.endMs)
+    if (record.window === stageWindow && windowStart !== undefined && windowStart >= measured.startMs && record.t <= measured.endMs)
       windows.push(record)
   }
   if (windows.length === 0)
@@ -138,12 +144,13 @@ export function measuredWindowFacts(raw: RawRun, measured: BenchRunContext['meas
  */
 export function summarizeBenchRun(raw: RawRun, context: BenchRunContext): BenchRunSummary {
   const { startMs, endMs } = context.measured
+  const stageWindow = stageWindowOf(context.scenario)
   const previousAt = new Map<string, number>()
   const measuredWindows: { record: WindowRollupRecord, startMs: number }[] = []
   for (const record of ofKind(raw.records, 'window-rollup')) {
     const windowStart = previousAt.get(record.window)
     previousAt.set(record.window, record.t)
-    if (record.window === STAGE_WINDOW && windowStart !== undefined && windowStart >= startMs && record.t <= endMs)
+    if (record.window === stageWindow && windowStart !== undefined && windowStart >= startMs && record.t <= endMs)
       measuredWindows.push({ record, startMs: windowStart })
   }
   const measuredRecords = new Set<PerfRecord>(measuredWindows.map(entry => entry.record))
@@ -159,7 +166,7 @@ export function summarizeBenchRun(raw: RawRun, context: BenchRunContext): BenchR
   if (!sessionStart)
     return { ok: false, reason: 'the raw segment has no session-start' }
   if (measuredWindows.length === 0)
-    return { ok: false, reason: `no ${STAGE_WINDOW} rollup lies inside the measured span` }
+    return { ok: false, reason: `no ${stageWindow} rollup lies inside the measured span` }
   const epochs = new Set(measuredWindows.map(entry => entry.record.epoch))
   if (epochs.size > 1)
     return { ok: false, reason: 'the code identity changed during the measured span' }
@@ -198,8 +205,8 @@ export function summarizeBenchRun(raw: RawRun, context: BenchRunContext): BenchR
   const fps = frames * 1000 / measuredWindows.reduce((sum, entry) => sum + entry.record.t - entry.startMs, 0)
 
   const samples = ofKind(raw.records, 'sample').filter(sample => sample.t - sample.intervalMs >= startMs && sample.t <= endMs)
-  const stageWindowCpuPct = meanOverSamples(samples, `window:${STAGE_WINDOW}`, 'cpuPctOfCore')
-  const stageWindowWorkingSetKb = meanOverSamples(samples, `window:${STAGE_WINDOW}`, 'workingSetKb')
+  const stageWindowCpuPct = meanOverSamples(samples, `window:${stageWindow}`, 'cpuPctOfCore')
+  const stageWindowWorkingSetKb = meanOverSamples(samples, `window:${stageWindow}`, 'workingSetKb')
   const gpuCpuPct = meanOverSamples(samples, 'gpu', 'cpuPctOfCore')
   const browserCpuPct = meanOverSamples(samples, 'browser', 'cpuPctOfCore')
   if (stageWindowCpuPct === null || stageWindowWorkingSetKb === null || gpuCpuPct === null || browserCpuPct === null)

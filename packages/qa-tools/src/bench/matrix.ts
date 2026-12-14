@@ -1,3 +1,5 @@
+import type { StageHost } from '../session/app-session'
+
 export class BenchUsageError extends Error {}
 
 /** Names the scenario set in every `bench-run` record; changing what a scenario does bumps its `version`. */
@@ -16,11 +18,12 @@ export interface BenchScenario {
   /** Seconds between the model mount and the measurement; the measurement also waits out the rollup's settling. */
   readonly settleSeconds: number
   readonly measure: BenchMeasure
+  /** The stage host to launch; `window` when omitted. Walking needs the desktop stage's world. */
+  readonly stageHost?: StageHost
 }
 
 export type BenchScenarioId = BenchScenario['id']
 
-/** Every scenario runs the window stage host, so the stage window is `stage-main`. */
 export const BENCH_V1: readonly BenchScenario[] = [
   { id: 'mmd-idle', version: 1, model: { kind: 'mmd', env: 'AIRI_QA_MMD_MODEL' }, settleSeconds: 20, measure: { kind: 'idle', seconds: 120 } },
   // Measured from the first send to the speech end of the last turn.
@@ -29,10 +32,10 @@ export const BENCH_V1: readonly BenchScenario[] = [
 ]
 
 /**
- * Timed MMD walking for the matched secondary-solver bench (`qa:bench-matched`). It stays out of {@link BENCH_V1}, so the
- * nightly tracker does not bench it.
+ * Timed MMD walking for the matched secondary-solver bench (`qa:bench-matched`), on the desktop stage, the only host with
+ * a world to walk in. It stays out of {@link BENCH_V1}, so the nightly tracker does not bench it.
  */
-export const BENCH_MMD_WALK: BenchScenario = { id: 'mmd-walk', version: 1, model: { kind: 'mmd', env: 'AIRI_QA_MMD_MODEL' }, settleSeconds: 20, measure: { kind: 'walk', seconds: 120, legLengths: 3 } }
+export const BENCH_MMD_WALK: BenchScenario = { id: 'mmd-walk', version: 1, model: { kind: 'mmd', env: 'AIRI_QA_MMD_MODEL' }, settleSeconds: 20, measure: { kind: 'walk', seconds: 120, legLengths: 3 }, stageHost: 'desktop' }
 
 export function selectScenarios(id: string | undefined): BenchScenario[] {
   if (id === undefined)
