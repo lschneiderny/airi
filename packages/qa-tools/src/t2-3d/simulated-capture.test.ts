@@ -170,5 +170,6 @@ describe('checkReplaySide and checkReplayPair', () => {
     expect(() => checkReplayPair(withRecipe({ energy: 0.4, pep: 0.5 }).capture, withRecipe({ pep: 0.5, energy: 0.4 }).capture)).not.toThrow()
     expect(() => checkReplayPair(withRecipe({ walkStyle: '{"armSwing":1,"head":0.5}' }).capture, withRecipe({ walkStyle: '{"head":0.5,"armSwing":1}' }).capture)).not.toThrow()
     expect(() => checkReplayPair(withRecipe({ walkStyle: '{"armSwing":1}' }).capture, withRecipe({ walkStyle: '{"armSwing":0.5}' }).capture)).toThrow(/recipes/)
+    expect(() => checkReplayPair(withRecipe({ walkStyle: '{"armSwing":1e400}' }).capture, withRecipe({ walkStyle: '{"armSwing":null}' }).capture)).toThrow(/recipes/)
   })
 })
