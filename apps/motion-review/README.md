@@ -127,6 +127,40 @@ The replay appears in the page's list as "Replay", with its scenario and the phy
 
 Each side plays its run's final skeleton and simulates nothing: `MotionPlayer.load` takes the capture as a `recorded` backend, and its Worker loads the model without physics. The pose recording gives the mesh's own pose, and the capture every bone. Every frame shows the skeleton its run ended that frame with, so a seek, a step back and a loop wrap show what playing through to that frame shows. The clock starts at the run's first frame, so the warm-up plays too. The transport, the linked camera, the follow, slow motion, frame steps and the hidden parts work as in a scene, except that a hidden part is held at once rather than eased in, so the held pose too never depends on how a frame was reached. A hidden part's hair and cloth keep their captured pose relative to the held bones. `recorded-replay.test.ts` covers the player, `replays.test.ts` the replay directory and its routes, and `sides.test.ts` the headings.
 
+### Inspecting the rig behind a crossing
+
+A replay can show why an arm passed through a garment. Give a side the `qa:motion3d run --secondary-report` report of the same recipe, run at the same clean commit as its capture:
+
+```bash
+pnpm qa:motion3d run --model "/models/rig.pmx" --scenario speak --seed 3 --seconds 40 --warmup 10 --solver secondary --secondary-report --out .temp/qa/speak-report
+pnpm -F @proj-airi/motion-review replay .temp/qa/speak-capture .temp/qa/speak-hang0 --report-a .temp/qa/speak-report/secondary-report.json
+```
+
+`replay` also takes a `secondary-report.json` that lies in a capture run's own directory. It keeps a report only when it measures the captured run: the pose recording beside the capture is the one the report hashed, and the performer digest, the model, the recipe, the solver, the default hang and the clean commit agree. Otherwise it refuses and writes nothing. The report joins the replay's id, so a stored report that changes or goes missing makes the replay unplayable, as a changed capture does. A side's heading lists it as measured.
+
+"Inspect the rig" under a replay reads each side's physics rig once, as the secondary solver reads it: the arm collision setup that `prepareMMDSecondaryMotion` runs before physics runs on a copy of the rigid bodies, and the drawn model is left as it is. The overlay draws five layers over the recorded pose, each switched on and off on its own:
+
+| Layer | What it shows |
+| --- | --- |
+| Bones | Every bone, joined to its parent |
+| Colliders | The bone-following bodies the solver collides with; arm colliders in orange |
+| Samples | The solver's collision spheres on simulated bones and links |
+| Inferred contacts | Samples deeper in a collider than they rest: red where the pair is disabled, so nothing pushes them out; amber for an allowed pair |
+| Measured crossings | The triangles the report found an arm's centreline crossing at this frame, skinned on the CPU with the weights the measure used |
+
+Measured and inferred evidence never share a colour. The measured layer is the report's reading of the deformed mesh: the arm centreline crossings of its `armGarment` section. It does not draw the report's `surface` crossings yet. The inferred layer places the solver's colliders and samples from the recorded skeleton, so its depths are those of the rig's shapes, not of the mesh. With every layer off, a side draws exactly what it drew before; the overlay joins the side's scene only while a layer is on. The overlay is built from each posed bone's world matrix, so it moves with root motion, the shared camera and every seek and step as the model does.
+
+The panel lists, per side and frame, the measured crossings with their interval and its peak depth, and the inferred contacts with their depth beyond rest and rest allowance. "Rig of" on a crossing selects the simulated body whose bone weighs most on the crossed triangle, so a reviewer can follow a crossing from the visible triangle to the rig. A selected body shows its role, garment or sleeve, mass, collision group and mask, joint group, the colliders its samples may touch with their rest allowances, the link samples it shares, and its findings. "Focus the camera" follows its bone, and the frame buttons and the position bar move through a crossing frame by frame. "Longest crossings of the run" goes to the start of each report case's longest interval.
+
+The rig's findings:
+
+- A disabled arm pair: an arm collider that a sampled body never meets, with both bodies' groups and masks and the rule that explains it. The arm's own sleeve, a garment the resting arm sits inside (`pinched`) and an empty mask are rules. `unexplained` is a free-swinging garment the author's masks keep from the arm: a missed contact or the author's intent, which the inspector does not decide. A body on no garment and on no arm is `unclassified`.
+- A sample gap: two neighbouring samples on a bone or a link that leave part of the line uncovered.
+- A body outside a chain: no joint, a held bone or no valid bone.
+- A mass ratio above 10 across a hang joint or a link, with the masses the solver uses. The factor is a diagnostic, not a calibrated limit.
+
+A side that ran Bullet is read the same way and says so: its rig and inferred contacts describe the secondary solver's rules, not Bullet's. `rig-inspection.test.ts` covers the findings and contacts on a hand-built rig, `rig-inspection-rig.test.ts` checks against a real rig (with `AIRI_QA_MMD_MODEL`) that the inspector reads the pairs the solver reads and leaves the drawn model unchanged, and `replays.test.ts` the report binding.
+
 ### How a side plays
 
 `MotionPlayer` in `src/player/motion-player.ts` has two calls. `load` takes a model and a recording. `pose(t, hidden)` sets the model to motion time `t`, holds the hidden body parts still and steps its physics. The player derives everything else from what it is given. No pose takes longer than one physics step, so the picture never waits for hair and cloth:
@@ -203,7 +237,7 @@ The page and the server talk over plain HTTP.
 | `GET /api/examples` | Every word example, as `ReviewStore.examples()` lists them. Examples are never listed as scenes and take no entries |
 | `GET /api/examples/<id>/files/<broken or unbroken>.pose.json` and `.pose.bin` | A word example's recording of the broken run or of the unbroken run |
 | `GET /api/replays` | Every replay with the commit, physics and hang of each side, or with the reason it cannot play |
-| `GET /api/replays/<id>/files/<a or b>.<file>` | One side's `pose.json`, `pose.bin`, `simulated.json` or `simulated.bin` |
+| `GET /api/replays/<id>/files/<a or b>.<file>` | One side's `pose.json`, `pose.bin`, `simulated.json` or `simulated.bin`, or its `secondary-report.json` when it has one |
 | `GET /api/models/<hash>` | The name of the model file with that hash, or 404 |
 | `GET /models/<hash>/<path>` | A file in that model's folder |
 
