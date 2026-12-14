@@ -54,6 +54,20 @@ export interface UntimedReading {
 }
 
 /** The worst moments of one report, with what it could not measure. */
+/** The report sections moments and totals come from; `missing` entries start with their section's name. */
+export type WorstSection = 'surface' | 'armGarment' | 'movement'
+
+/** A reading a value needs, named as its `missing` entries start: a report section, or the skirt that collapse reads. */
+export type WorstNeed = WorstSection | 'collapse'
+
+/**
+ * Whether a reading measured everything a value needs: false when the report did not parse or lists a needed reading
+ * as missing. A section the report marks missing, such as one measured over too few frames, may still hold values.
+ */
+export function measuredAll(reading: Pick<WorstReading, 'missing'>, needs: readonly WorstNeed[]): boolean {
+  return !reading.missing.some(entry => entry.startsWith('report:') || needs.some(need => entry.startsWith(`${need}:`)))
+}
+
 export interface WorstReading {
   /** `incomplete` when any reading is missing or the report cannot be read: such a run passes nothing. */
   readonly status: 'complete' | 'incomplete'
@@ -255,6 +269,14 @@ export function ordinaryWindow(moments: readonly Pick<WorstMoment, 'peak' | 'fro
   return { from: best.from, to: best.from + length - 1, clearFrames: best.clear, overlaps: best.overlaps }
 }
 
+const ARM_CROSSED_FRAMES = 'arm centreline crossed frames'
+const SURFACE_CROSSING_CASES = 'surface crossing cases'
+const NARROWEST_SKIRT = 'narrowest skirt, share of bind width'
+/** The readings a whole-run total needs: the crossing counts their own sections, the skirt width the skirt, every other total movement. */
+export function totalNeeds(total: string): readonly WorstNeed[] {
+  return total === ARM_CROSSED_FRAMES ? ['armGarment'] : total === SURFACE_CROSSING_CASES ? ['surface'] : total === NARROWEST_SKIRT ? ['movement', 'collapse'] : ['movement']
+}
+
 /**
  * The worst moments of a secondary report, per kind and measure, and an ordinary window to compare them with. A report
  * that does not parse, or a reading the report marks missing, is listed in `missing` and makes the reading incomplete.
@@ -310,8 +332,8 @@ export function worstMoments(json: unknown): WorstReading {
     omitted: report.observations.omitted,
     morphs: report.observations.morphs,
     totals: {
-      'arm centreline crossed frames': report.armGarment.contact?.crossedFrames ?? null,
-      'surface crossing cases': report.surface.contact?.cases.length ?? null,
+      [ARM_CROSSED_FRAMES]: report.armGarment.contact?.crossedFrames ?? null,
+      [SURFACE_CROSSING_CASES]: report.surface.contact?.cases.length ?? null,
       ...Object.fromEntries((['hair', 'cloth'] as const).flatMap(part => faulted
         ? []
         : [
@@ -321,7 +343,7 @@ export function worstMoments(json: unknown): WorstReading {
             [`${part} tip lag p95, bind heights`, reading?.follow[part]?.lag.p95 ?? null],
             [`${part} swing-backs per tip and second`, reading?.follow[part]?.rebound.perSecond ?? null],
           ])),
-      ...faulted ? {} : { 'narrowest skirt, share of bind width': reading?.skirt?.min.share ?? null },
+      ...faulted ? {} : { [NARROWEST_SKIRT]: reading?.skirt?.min.share ?? null },
     },
   }
 }
