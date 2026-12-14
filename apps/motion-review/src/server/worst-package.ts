@@ -19,6 +19,7 @@ export type MomentMatch
     | { readonly kind: 'shifted', readonly other: string, readonly otherPeak: number }
     | { readonly kind: 'not-among-the-other-worst' }
     | { readonly kind: 'other-unmeasured' }
+    | { readonly kind: 'detector-check' }
 
 /** One moment in a package, with where to see it. Run frames count the warm-up; scored frames do not. */
 export interface PackageMoment extends WorstMoment {
@@ -70,13 +71,19 @@ export interface CaseInput {
   /** The `--inject-fault` arguments each side's report was run with, from its `movement.faults`. */
   readonly faults: Record<ReplaySideKey, readonly string[]>
   /** Each side's recipe as `qa:motion3d` arguments, from its capture's recorded scenario, lengths and knobs. */
-  readonly recipes: Record<ReplaySideKey, readonly string[]>
+  readonly recipes: Record<ReplaySideKey, readonly string[] | string>
 }
 
+/**
+ * What the other side holds of a moment. A detector check matches nothing: it describes the measure's faulted copy.
+ * A movement moment of footage meets a side whose movement reading is a detector check as unmeasured.
+ */
 function matchOf(moment: WorstMoment, other: WorstReading | null): MomentMatch {
-  if (!other)
+  if (moment.injected)
+    return { kind: 'detector-check' }
+  if (!other || (moment.source.startsWith('movement.') && other.injectedFaults.length))
     return { kind: 'other-unmeasured' }
-  const peers = other.moments.filter(entry => entry.kind === moment.kind && entry.part === moment.part)
+  const peers = other.moments.filter(entry => !entry.injected && entry.kind === moment.kind && entry.part === moment.part)
   const near = peers.find(entry => entry.from - SAME_MOMENT_FRAMES <= moment.to && moment.from <= entry.to + SAME_MOMENT_FRAMES)
   if (near)
     return { kind: 'both', other: near.id }
@@ -147,7 +154,10 @@ export function buildCase(input: CaseInput, baselineKey: ReplaySideKey, readingO
   ]
   const recipe = (key: ReplaySideKey) => {
     const listed = sides[key === baselineKey ? 'baseline' : 'candidate']
-    const common = `--model <the model with SHA-256 ${view.assetSha256}> ${input.recipes[key].join(' ')} --solver ${listed.solver}`
+    const args = input.recipes[key]
+    if (typeof args === 'string')
+      return [`# side ${key.toUpperCase()} at ${listed.gitSha ?? 'an unrecorded commit'}: no reproduction command, ${args}`]
+    const common = `--model <the model with SHA-256 ${view.assetSha256}> ${args.join(' ')} --solver ${listed.solver}`
     return [
       `# side ${key.toUpperCase()} (${key === baselineKey ? 'baseline' : 'candidate'}) at a clean checkout of ${listed.gitSha ?? 'an unrecorded commit'}`,
       `pnpm qa:motion3d capture ${common}${listed.hangDegrees === null ? '' : ` --hang ${listed.hangDegrees}`} --out <capture ${key}>`,
@@ -197,6 +207,7 @@ function matchText(moment: PackageMoment, hz: number): string {
     case 'shifted': return `moved: the other side's worst of this part peaks at ${seconds(moment.match.otherPeak, hz)} scored`
     case 'not-among-the-other-worst': return 'not among the other side\'s worst'
     case 'other-unmeasured': return 'the other side is unmeasured'
+    case 'detector-check': return 'detector check of the measure only; not compared'
   }
 }
 
