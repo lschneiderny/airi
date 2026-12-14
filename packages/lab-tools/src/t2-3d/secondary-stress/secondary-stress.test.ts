@@ -71,8 +71,11 @@ describe('secondary stress', () => {
     expect(buildStressReport({ seed: 3, rates: RATES, only }).report.digest).toBe(together.digest)
   })
 
-  it('compares rates that share only some update times with 60 Hz', () => {
-    const rate = buildStressReport({ seed: 1, rates: [50, 60], only: ['ponytail/turn/1'] }).report.cases[0].byRate[0]
+  it.each([1, 3])('compares turn %i at shared updates without stepping past the reference at 50 Hz', (level) => {
+    const [turn] = buildStressReport({ seed: 1, rates: [50, 60], only: [`ponytail/turn/${level}`] }).report.cases
+    const rate = turn.byRate[0]
+    expect(rate.updates / rate.hz).toBeLessThanOrEqual(turn.recipe.duration)
+    expect((rate.updates + 1) / rate.hz).toBeGreaterThan(turn.recipe.duration)
     expect(rate.againstBaseline!.sharedUpdates).toBeGreaterThan(1)
     expect(rate.againstBaseline!.largestInputDifference).toBe(0)
   })
