@@ -18,9 +18,10 @@ export function isHeadlessMMDSolver(value: string): value is HeadlessMMDSolver {
 
 /**
  * Loads external PMX bytes and the physics service (by default the shipped Ammo backend) without a DOM or GPU.
- * The returned handle owns physics, mesh resources and inert texture objects.
+ * The returned handle owns physics, mesh resources and inert texture objects. `secondaryOptions` sets the secondary solver's
+ * options, its default hang when absent; Bullet ignores them.
  */
-export async function loadHeadlessMMD(path: string, solver: HeadlessMMDSolver = 'bullet') {
+export async function loadHeadlessMMD(path: string, solver: HeadlessMMDSolver = 'bullet', secondaryOptions: { readonly hangDegrees?: number } = {}) {
   const bytes = await readFile(path)
   const textures: Texture[] = []
   const manager = new LoadingManager()
@@ -77,7 +78,7 @@ export async function loadHeadlessMMD(path: string, solver: HeadlessMMDSolver = 
         mmd.setPhysics(MMDAmmoPhysics)
       }
       else {
-        const service = createMMDSecondaryPhysics(mmd)
+        const service = createMMDSecondaryPhysics(mmd, secondaryOptions)
         secondary = service
         mmd.setPhysics(() => service)
       }

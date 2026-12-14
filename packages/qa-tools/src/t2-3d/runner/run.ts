@@ -59,6 +59,11 @@ export interface Motion3dRunOptions extends Motion3dRunRecipe {
   readonly recordPose?: boolean
   /** The physics service; default Bullet, as the app runs. */
   readonly solver?: HeadlessMMDSolver
+  /**
+   * The secondary solver's hang setting in degrees, its default when absent. Recorded in the trace source detail only
+   * when set, so a run without it stays byte-identical. Bullet refuses it.
+   */
+  readonly hangDegrees?: number
 }
 
 function dependencyVersions() {
@@ -79,7 +84,9 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
   options.signal.throwIfAborted()
   const initializedAt = performance.now()
   const solver = options.solver ?? 'bullet'
-  const loaded = await loadHeadlessMMD(options.model, solver)
+  if (options.hangDegrees !== undefined && solver !== 'secondary')
+    throw new TypeError('a hang setting needs the secondary solver')
+  const loaded = await loadHeadlessMMD(options.model, solver, options.hangDegrees === undefined ? {} : { hangDegrees: options.hangDegrees })
   const { mmd } = loaded
   /** The largest bone stretch inside the secondary solver after any scored frame. */
   let boneStretch = 0
@@ -242,6 +249,7 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
       physics: true,
       // Only named off the default, so a Bullet run's trace stays what it was.
       ...solver === 'secondary' ? { solver } : {},
+      ...options.hangDegrees !== undefined ? { hangDegrees: options.hangDegrees } : {},
       physicsAffectsIK: mmd.physics?.affectsIK ?? false,
       scenarioVersion: options.scenario.version,
       textureRequests: loaded.textureRequests,

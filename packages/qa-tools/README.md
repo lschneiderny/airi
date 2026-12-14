@@ -1192,6 +1192,66 @@ Limits:
   rotation of an after-physics bone is recorded.
 - `--verify-determinism` does not compare the recording.
 
+### Simulated capture
+
+The pose recording leaves hair and cloth to the player's own physics, so a
+player shows what today's solver does with the run's body motion, not what the
+run's physics did. `qa:motion3d capture` takes the arguments of `qa:motion3d
+run`, plus `--hang <degrees>` (0 to 30) for the secondary solver, and writes
+the run's pose recording beside a simulated capture of its final skeleton:
+
+```bash
+pnpm qa:motion3d capture --model "/models/rig.pmx" --scenario walk --seed 1 --seconds 20 --warmup 10 --solver secondary --hang 0 --out .temp/qa/walk-hang0
+```
+
+The capture reads the runner's read-only `onFrame` hook after each frame's
+whole pipeline step, so the run, its trace and its pose recording are the ones
+`run` writes for the same arguments. It takes no measure:
+`--verify-determinism`, `--clearance` and `--secondary` stay with `run`.
+Before it writes anything, the capture reads itself back as a replay does, so
+a run that cannot be replayed, such as one whose physics wrote a non-finite
+value, fails there and not at import.
+
+`simulated.json` is the header, `SimulatedCaptureV1` in
+`src/t2-3d/simulated-capture.ts` (exported as
+`@proj-airi/qa-tools/t2-3d/simulated-capture`). It binds the capture to its
+run: the model's hash and bones, the scenario, its version and the recipe's
+knobs, the commit and the dirty flag, the physics and its hang setting, the
+SHA-256 of the run's `pose.bin` and of its header, and its performer digest (`performerSha256`, the pose fed to physics), the clock, the
+time of the capture, and the production stages the runner omits, such as
+surface morphs. `simulated.bin` is little-endian float32: every bone's local
+rotation and position at the end of frame 0, then per frame the rotation of
+each bone with a rotation track and the position of each bone with a position
+track. A bone gets a track only if its value moved during the run, so the
+capture holds physics, the bones solved after it and anything else the step
+wrote, such as an after-physics grant's move. Frames include the warm-up.
+`sealCapture` seals the capture: its `sha256` hashes the rest of the header,
+with its keys sorted, and the float block, so a relabelled setting, a moved
+track or a block of another run of the same length is refused.
+
+A player sets a frame with `applyPoseFrame`, for the mesh's own pose and the
+morph weights, then `applySimulatedFrame`, and steps no physics and solves no
+bone, so any frame shows the run's final skeleton however it was reached.
+`parseSimulatedCapture` refuses a header that does not hold together and a
+float block of another length, `checkCaptureBelongs` a capture whose header
+does not match the pose recording beside it, and `checkReplayPair` two
+captures of another model, recipe or clock, or of different body motion
+before physics. `checkReplaySide` in
+`@proj-airi/qa-tools/t2-3d/simulated-capture-check` also checks the seal and
+the pose recording's float block and header against the hashes the capture
+names. The
+[motion review site](../../apps/motion-review/README.md#replaying-captured-runs)
+plays two captured runs side by side.
+
+On Chisa the secondary solver's walk moves 962 bones' rotations (874 of them
+physics-owned) and 3 positions: 15 KB a frame, so 28 MB for a 30-second run
+with its 10-second warm-up. `apps/motion-review/src/player/recorded-replay-rig.test.ts`
+(under `pnpm qa:test:model`) runs a walk with and without the capture and
+requires the same trace blocks, the same pose recording and the same skeleton
+on every frame; it then replays the second of most hair motion on a model
+without physics, in order and by seeks, steps back and loop wraps, and
+requires the run's own float32 values on every bone.
+
 ### Arm clearance
 
 ```bash
