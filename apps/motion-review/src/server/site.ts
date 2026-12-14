@@ -22,6 +22,7 @@ import { parsePoseRecording } from '@proj-airi/qa-tools/t2-3d/pose-recording'
 import * as v from 'valibot'
 
 import { fixReviewView } from '../fix-review-view'
+import { REPLAY_REPORT_FILE } from '../measured-contact'
 import { meanPose } from '../player/mean-pose'
 import { REPLAY_FILES, REPLAY_SIDES } from '../replay-view'
 
@@ -197,9 +198,9 @@ export class ReviewSite {
         json(200, (await this.options.replays?.list() ?? []) satisfies ReplayView[])
       }
       else if (first === 'api' && second === 'replays' && fourth === 'files' && segments.length === 5) {
-        // `a.simulated.bin`: the side, then one of its run's four files.
+        // `a.simulated.bin`: the side, then one of its run's four files, or its optional secondary report.
         const side = REPLAY_SIDES.find(known => fifth.startsWith(`${known}.`))
-        const file = side && REPLAY_FILES.find(known => fifth === `${side}.${known}`)
+        const file = side && [...REPLAY_FILES, REPLAY_REPORT_FILE as typeof REPLAY_REPORT_FILE].find(known => fifth === `${side}.${known}`)
         const bytes = side && file && await this.options.replays?.file(third, side, file)
         if (!bytes)
           throw new HttpError(404, `The replay ${third} has no file ${fifth}`)

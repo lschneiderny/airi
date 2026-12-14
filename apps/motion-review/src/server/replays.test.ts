@@ -1,8 +1,12 @@
+import type { MeasuredReport } from '../measured-contact'
+
+import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, rm, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { MemoryReviewStore } from '@proj-airi/lab-tools/t2-3d/review/store'
+import { DEFAULT_HANG_DEGREES } from '@proj-airi/motion-driver-humanoid/secondary-solver'
 import { PoseRecorder } from '@proj-airi/qa-tools/t2-3d/pose-recording'
 import { SimulatedCaptureRecorder } from '@proj-airi/qa-tools/t2-3d/simulated-capture'
 import { poseBinding, sealCapture } from '@proj-airi/qa-tools/t2-3d/simulated-capture-check'
@@ -17,7 +21,7 @@ const ASSET = 'c'.repeat(64)
 const X = new Vector3(1, 0, 0)
 
 /** Writes a two-frame capture run of a two-bone rig to `dir`: the arm turns by `arm`, and physics turns the hair by `hang`. */
-async function writeRun(dir: string, { arm = 0.1, hang = 0.3, gitSha = 'c0ffee00aa' } = {}) {
+async function writeRun(dir: string, { arm = 0.1, hang = 0.3, gitSha = 'c0ffee00aa', hangDegrees }: { arm?: number, hang?: number, gitSha?: string, hangDegrees?: number } = {}) {
   const bones = ['arm', 'hair'].map((name) => {
     const bone = new Bone()
     bone.name = name
@@ -40,7 +44,7 @@ async function writeRun(dir: string, { arm = 0.1, hang = 0.3, gitSha = 'c0ffee00
   const pose = poses.finish({ source: { scenario, gitSha, dirty: false }, assetSha256: ASSET, hz: 60, scoredFrom: 0 })
   const simulated = sealCapture(capture.finish(mesh, {
     source: { scenario, scenarioVersion: 3, seconds: 1, warmupSeconds: 0, recipe: {}, gitSha, dirty: false },
-    solver: { backend: 'secondary', hangDegrees: hang },
+    solver: { backend: 'secondary', hangDegrees: hangDegrees ?? hang },
     assetSha256: ASSET,
     pose: poseBinding(pose),
     hz: 60,
@@ -152,6 +156,83 @@ describe('replay folder', () => {
 
     expect(await replays.list()).toEqual([{ id, createdAt: expect.any(String), problem: expect.stringMatching(/not the ones its id names/) }])
     expect(await replays.file(id, 'a', 'simulated.bin')).toBeUndefined()
+  })
+})
+
+/** A secondary report of the run in `run`, as `qa:motion3d run --secondary-report` writes one, with `change` applied. */
+async function writeReport(run: string, change: (report: MeasuredReport) => void = () => {}): Promise<string> {
+  const poseRecording = createHash('sha256').update(await readFile(join(run, 'pose.json'))).update(await readFile(join(run, 'pose.bin'))).digest('hex')
+  const simulated = JSON.parse(await readFile(join(run, 'simulated.json'), 'utf8')) as { pose: { performerSha256: string } }
+  const interval = { from: 0.5, to: 0.55, seconds: 0.0667, peakDepth: 0.2 }
+  const written = {
+    kind: 'motion3d-secondary-report' as const,
+    version: 2 as const,
+    recipe: { scenario: 'walk', scenarioVersion: 3, seed: 1, seconds: 1, warmupSeconds: 0, hz: 60, solver: 'secondary' as 'bullet' | 'secondary', knobs: {}, timeline: [], discontinuities: [] },
+    revision: { harness: { gitSha: 'c0ffee00aa', dirty: false }, baseline: null },
+    rig: { assetSha256: ASSET, bones: 2, vertices: 0 },
+    frames: { warmup: 0, scored: 60, measured: 60 },
+    digests: { traceBlocks: 'x', performer: simulated.pose.performerSha256, poseRecording, simulatedRotations: 'y' },
+    armGarment: {
+      status: 'crossed' as const,
+      missing: [],
+      garments: [],
+      contact: { frames: 60, crossedFrames: 4, cases: [{ side: 'left' as const, segment: 'forearm' as const, piece: 'garment-0', frames: 4, longest: interval, triangles: [{ triangle: 7, material: 'coat', frames: 4, intervals: [interval] }] }] },
+    },
+  }
+  // The report holds more than the inspector reads; the extra fields stay in the file.
+  const report: MeasuredReport = written
+  change(report)
+  const file = join(run, 'secondary-report.json')
+  await writeFile(file, `${JSON.stringify(report, null, 2)}\n`)
+  return file
+}
+
+describe('replay reports', () => {
+  beforeEach(async () => {
+    await writeRun(join(folder, 'default'), { hangDegrees: DEFAULT_HANG_DEGREES })
+  })
+
+  it('takes the report of the captured run, lists the side as measured and joins the report to the id', async () => {
+    const plain = await replays.add(join(folder, 'default'), join(folder, 'hang-30'))
+    const report = await writeReport(join(folder, 'default'))
+    const id = await replays.add(join(folder, 'default'), join(folder, 'hang-30'), new Date(), { a: report })
+    expect(id).not.toBe(plain)
+    const view = (await replays.list()).find(each => each.id === id)
+    expect(view?.problem === null && view.sides.map(side => side.measured)).toEqual([{ status: 'crossed', crossedFrames: 4, scoredFrames: 60 }, null])
+    expect(new Uint8Array((await replays.file(id, 'a', 'secondary-report.json'))!)).toEqual(new Uint8Array(await readFile(report)))
+    expect(await replays.file(id, 'b', 'secondary-report.json')).toBeUndefined()
+    // The same runs and report again are the replay already made.
+    expect(await replays.add(join(folder, 'default'), join(folder, 'hang-30'), new Date(), { a: report })).toBe(id)
+  })
+
+  it('refuses a report of another run and writes nothing', async () => {
+    const run = join(folder, 'default')
+    const refusals: [(report: MeasuredReport) => void, RegExp][] = [
+      [report => report.revision.harness.gitSha = 'f1bed000cc', /another commit/],
+      [report => report.revision.harness.dirty = true, /another commit, or a dirty one/],
+      [report => report.digests.poseRecording = '0'.repeat(64), /another pose recording/],
+      [report => report.recipe.seed = 2, /another recipe/],
+      [report => report.recipe.solver = 'bullet', /it ran bullet/],
+      [report => Object.assign(report, { kind: 'motion3d-run-summary' }), /not a secondary report v2/],
+    ]
+    for (const [change, refusal] of refusals)
+      await expect(replays.add(run, join(folder, 'hang-30'), new Date(), { a: await writeReport(run, change) })).rejects.toThrow(refusal)
+    // A capture at another hang than a report runs.
+    await expect(replays.add(join(folder, 'hang-0'), join(folder, 'hang-30'), new Date(), { a: await writeReport(join(folder, 'hang-0')) })).rejects.toThrow(/hang 0°/)
+    expect(await readdir(join(folder, 'replays')).catch(() => [])).toEqual([])
+  })
+
+  it('lists a replay whose stored report changed since as a problem and serves nothing of it', async () => {
+    const id = await replays.add(join(folder, 'default'), join(folder, 'hang-30'), new Date(), { a: await writeReport(join(folder, 'default')) })
+    const stored = join(folder, 'replays', id, 'a.secondary-report.json')
+    const changed = JSON.parse(await readFile(stored, 'utf8'))
+    changed.armGarment.contact.crossedFrames = 0
+    await writeFile(stored, JSON.stringify(changed))
+    expect((await replays.list())[0]).toMatchObject({ id, problem: expect.stringMatching(/not the ones its id names/) })
+    expect(await replays.file(id, 'a', 'pose.json')).toBeUndefined()
+    // Removing it is a change too.
+    await rm(stored)
+    expect((await replays.list())[0]).toMatchObject({ id, problem: expect.stringMatching(/not the ones its id names/) })
   })
 })
 

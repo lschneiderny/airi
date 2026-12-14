@@ -17,6 +17,11 @@ const sideSchema = v.strictObject({
   capturedAt: v.string(),
   /** The production stages this side's run left out, so it lacks their effect. */
   omitted: v.array(v.string()),
+  /**
+   * The arm crossings a secondary report of the same run measured on its deformed mesh, or null without a report.
+   * `crossedFrames` is null when the report measured nothing.
+   */
+  measured: v.nullable(v.strictObject({ status: v.picklist(['crossed', 'clean', 'missing']), crossedFrames: v.nullable(v.number()), scoredFrames: v.number() })),
 })
 
 /**
