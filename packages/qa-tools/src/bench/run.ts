@@ -266,8 +266,11 @@ async function benchLaunch(launch: BenchLaunch, context: LaunchContext): Promise
       context.log(`qa:bench: ${scenario.id} run ${run}: teardown failed: ${errorMessageFrom(error) ?? 'unknown error'}`)
     }
   }
-  if (failure instanceof BenchStop || signal.aborted)
+  if (signal.aborted)
     throw failure
+  // A broken launch may be replaced only when it left nothing behind; otherwise the next launch would meet its processes.
+  if (failure instanceof BenchStop)
+    throw failure.launchBroke && !teardownOk ? new BenchStop(`${failure.message}, and its teardown left processes behind`, failure.exitCode) : failure
   const outcome = (record: BenchRunRecord | null, error?: string): BenchRunOutcome => {
     const result = { scenario: scenario.id, run, runDir, record, ...(error === undefined ? {} : { error }), teardownOk, ...(Object.keys(probe).length > 0 ? { probe } : {}) }
     writeFileSync(join(runDir, 'summary.json'), `${JSON.stringify(result, null, 2)}\n`)

@@ -113,4 +113,29 @@ describe('runBench launch directories', () => {
     expect(result).toMatchObject({ exitCode: 1, outcomes: [], stop: { launchBroke: true } })
     expect(profiles()).toEqual([])
   })
+
+  it('stops without a replaceable launch when a hung mount leaves processes behind', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      deps.launch = () => new Promise(() => {})
+      vi.spyOn(AppSessionCore.prototype, 'teardown').mockResolvedValue({ ok: false, leftovers: [{ pid: 900, parentPid: 1, created: 1, commandLine: 'electron' }], refused: [], runGroupExit: null })
+
+      let settled = false
+      const pending = runBench(benchOptions()).finally(() => {
+        settled = true
+      })
+      // Zipping the rig is real file work, so the mount deadline starts at an unknown point; run the clock until it fires.
+      await vi.waitFor(async () => {
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(settled).toBe(true)
+      }, { timeout: 4000, interval: 0 })
+      const result = await pending
+
+      expect(result).toMatchObject({ exitCode: 3, outcomes: [], stop: { launchBroke: false } })
+      expect(result.stop?.message).toContain('left processes behind')
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
 })
