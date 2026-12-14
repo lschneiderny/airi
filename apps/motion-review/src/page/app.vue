@@ -91,7 +91,7 @@ const replayRead = computed(() => {
   return async () => {
     const sides = await fetchReplay(view)
     const recordings = sides.map(side => side.recording)
-    return { recordings, held: meanPose(recordings[0]), backends: sides.map((side): RecordedBackend => ({ solver: 'recorded', capture: side.capture })), wholeRun: true }
+    return { recordings, held: meanPose(recordings[0]), backends: sides.map((side): RecordedBackend => ({ solver: 'recorded', capture: side.capture })), wholeRun: true, reports: sides.map(side => side.report) }
   }
 })
 
@@ -366,6 +366,7 @@ onMounted(() => {
           :model-hash="shownReplay.assetSha256"
           :read="replayRead"
           held-from="side A"
+          inspectable
           :class="['min-h-120 min-w-0 flex-1', 'lg:min-h-0']"
         />
       </template>

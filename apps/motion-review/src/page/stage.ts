@@ -1,7 +1,7 @@
-import type { SkinnedMesh } from 'three'
+import type { PmxObject } from '@moeru/three-mmd'
+import type { Object3D, SkinnedMesh } from 'three'
 
-import type { PlayerModel } from '../player/motion-player'
-import type { FollowedPart, Vec3 } from './follow'
+import type { FollowTarget, Vec3 } from './follow'
 
 import { loadMMDModelFromSource } from '@proj-airi/stage-ui-mmd/utils/mmd-loader'
 import { disposeMMDObject } from '@proj-airi/stage-ui-mmd/utils/mmd-materials'
@@ -29,8 +29,8 @@ const MODEL_FILL = 0.8
 /** A model as the page draws it. `dispose` frees its GPU resources and its loader state. */
 export interface StageModel {
   mesh: SkinnedMesh
-  /** The PMX bones, whose grants say which bone a helper follows. */
-  pmx: PlayerModel['pmx']
+  /** The PMX: its bones' grants say which bone a helper follows, and the rig inspector reads its physics rig. */
+  pmx: PmxObject
   dispose: () => void
 }
 
@@ -55,6 +55,8 @@ interface StageSide {
   scene: Scene
   grid: GridHelper
   model: StageModel
+  /** What the rig inspector draws over the model, if anything. The stage draws it and never disposes it. */
+  overlay?: Object3D
   /** The element whose box the side is drawn into. */
   frame: HTMLElement
 }
@@ -82,7 +84,7 @@ export class ReviewStage {
   /** The middle and the height of the first model at rest, which the view is reset to. */
   private readonly rest = { middle: 0, height: 20 }
   /** The part followed, the whole-body orbit to go back to, and each side's anchor, set by `setAnchors`. */
-  private following: { part: FollowedPart, target: Vector3, position: Vector3, anchors: readonly FollowAnchor[] } | undefined
+  private following: { part: FollowTarget, target: Vector3, position: Vector3, anchors: readonly FollowAnchor[] } | undefined
   private readonly look = new Vector3()
   private readonly orbit = new Vector3()
   private readonly orbitTurn = new Quaternion()
@@ -123,7 +125,7 @@ export class ReviewStage {
    * Follows `part` up close on every side, at the points `setAnchors` gives, or goes back to the whole-body view the
    * judge had before the follow began when `part` is undefined.
    */
-  follow(part: FollowedPart | undefined, anchors: readonly FollowAnchor[] = []): void {
+  follow(part: FollowTarget | undefined, anchors: readonly FollowAnchor[] = []): void {
     if (!part) {
       if (this.following) {
         const { target, position } = this.following
@@ -178,6 +180,21 @@ export class ReviewStage {
     controls.enableDamping = true
   }
 
+  /**
+   * Draws `overlay` in the side at `index` over its model, in world space, or nothing over it when undefined. A side
+   * without an overlay draws what it drew before one was ever set.
+   */
+  setOverlay(index: number, overlay: Object3D | undefined): void {
+    const side = this.sides[index]
+    if (!side || side.overlay === overlay)
+      return
+    if (side.overlay)
+      side.scene.remove(side.overlay)
+    side.overlay = overlay
+    if (overlay)
+      side.scene.add(overlay)
+  }
+
   /** Draws every side as its model is posed now. */
   render(): void {
     const { renderer, camera, canvas, floor, controls, look, orbit, orbitTurn } = this
@@ -225,6 +242,8 @@ export class ReviewStage {
 
   private clear(): void {
     for (const side of this.sides) {
+      if (side.overlay)
+        side.scene.remove(side.overlay)
       side.scene.remove(side.model.mesh)
       side.model.dispose()
       side.grid.geometry.dispose()

@@ -10,6 +10,8 @@ import { LONGEST_STEP_SECONDS } from '../player/motion-player'
 /** The body parts the camera can follow up close: the small ones a whole-body view draws a few pixels across. */
 export const FOLLOWED_PARTS = ['head', 'left-hand', 'right-hand', 'feet'] as const satisfies readonly BodyPart[]
 export type FollowedPart = typeof FOLLOWED_PARTS[number]
+/** What the camera can follow: a body part, or the bone of the rigid body the rig inspector focuses on. */
+export type FollowTarget = FollowedPart | 'inspected'
 
 /**
  * How the camera first looks at a followed part. `span` is the height of the side's view, as a share of the model's
@@ -17,11 +19,13 @@ export type FollowedPart = typeof FOLLOWED_PARTS[number]
  * so the wrist and the end of the forearm show which way the palm turns against the arm. The angles are measured
  * from her front, `azimuthDegrees` towards her left, so a hand is seen from its own side and her body does not hide it.
  */
-export const FOLLOW_VIEWS: Readonly<Record<FollowedPart, { span: number, azimuthDegrees: number, elevationDegrees: number }>> = {
+export const FOLLOW_VIEWS: Readonly<Record<FollowTarget, { span: number, azimuthDegrees: number, elevationDegrees: number }>> = {
   'head': { span: 0.22, azimuthDegrees: 20, elevationDegrees: 5 },
   'left-hand': { span: 0.2, azimuthDegrees: 50, elevationDegrees: 10 },
   'right-hand': { span: 0.2, azimuthDegrees: -50, elevationDegrees: 10 },
   'feet': { span: 0.3, azimuthDegrees: 60, elevationDegrees: 15 },
+  // A body the inspector focuses on is often on the trunk or a garment, so it is framed a little wider than a hand.
+  'inspected': { span: 0.3, azimuthDegrees: 35, elevationDegrees: 10 },
 }
 
 /**
@@ -34,7 +38,7 @@ export const FOLLOW_SMOOTHING_SECONDS = 0.06
 export type Vec3 = [number, number, number]
 
 /** The camera's place for a followed part's first view, relative to the point it looks at, with her facing +Z. */
-export function followOffset(part: FollowedPart, modelHeight: number, fovDegrees: number): Vec3 {
+export function followOffset(part: FollowTarget, modelHeight: number, fovDegrees: number): Vec3 {
   const { span, azimuthDegrees, elevationDegrees } = FOLLOW_VIEWS[part]
   const distance = span * modelHeight / 2 / Math.tan(fovDegrees * Math.PI / 360)
   const azimuth = azimuthDegrees * Math.PI / 180
