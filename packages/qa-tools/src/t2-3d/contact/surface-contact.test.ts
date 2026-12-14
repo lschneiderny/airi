@@ -109,6 +109,30 @@ describe('surfaceContactMeasure', () => {
     expect(measure.finish().cases.map(entry => [entry.check, entry.a.part, entry.b.part])).toContainEqual(['arm-body', 'forearm:left', 'leg:left'])
   })
 
+  it('tracks independent panels in one region across a change of triangle order, keeping linked cloth together', () => {
+    const mesh = surfaceTestMesh()
+    // Hang the upright panel on the spine between two horizontal panels in the index buffer.
+    const source = {
+      ...mesh,
+      bones: mesh.bones.map((bone, i) => i === 8 ? { ...bone, parent: 1 } : bone),
+      triangles: [3, 4, 5, 15, 16, 17, 9, 10, 11],
+      triangleMaterials: [1, 1, 1],
+    }
+    const measure = new SurfaceContactMeasure(analyseSurfaceParts(source, []), new UntracedCauseJudge())
+    measure.rest(surfaceTestPose())
+    measure.sample(0, surfaceTestPose({ 8: [1.6, -4.8, 1] }))
+    measure.sample(1, surfaceTestPose({ 8: [0, -5, 1] }))
+    const result = measure.finish()
+    expect(result.checks['garment-layers']).toMatchObject({ status: 'measured', pairs: 1, crossedFrames: 2 })
+    expect(result.cases).toHaveLength(1)
+    expect(result.cases[0].longest.seconds).toBe(2 / 60)
+
+    const linked = { ...source, clothJoints: [[7, 8] as const] }
+    expect(analyseSurfaceParts(linked, []).parts).toHaveLength(1)
+    const stitched = { ...source, triangles: [...source.triangles, 4, 5, 16], triangleMaterials: [1, 1, 1, 1] }
+    expect(analyseSurfaceParts(stitched, []).parts).toHaveLength(1)
+  })
+
   it('marks a check absent when the model has no part of a kind it needs', () => {
     const mesh = surfaceTestMesh()
     const withoutHair = analyseSurfaceParts({ ...mesh, bones: mesh.bones.map((bone, i) => i === 8 ? { ...bone, simulated: false } : bone) }, SURFACE_TEST_GARMENTS)
