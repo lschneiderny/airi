@@ -24,6 +24,7 @@ import { ReplayInputReference, replayRecording } from '../secondary-replay/repla
 import { caseReport, integrityFailures, SECONDARY_REPLAY_KIND, SECONDARY_REPLAY_VERSION, turnDegrees } from '../secondary-replay/report'
 import { Refusal } from './clearance'
 
+const summaryFile = 'secondary-replay.json'
 const usage = 'Usage: qa:motion3d secondary-replay (--model <pmx> [--label <name>] [--recording <run dir>] | --list <file>) --out <new directory> [--recipes <id,...>] [--rates 30,60,144]'
 
 /** The recorded input: the #331 walk, seed 1, 10 s of warm-up, on the secondary solver at the runner's 60 Hz. */
@@ -72,9 +73,9 @@ async function parseOptions(args: readonly string[], cwd: string): Promise<Optio
     const path = resolve(cwd, values.model ?? '')
     models = [{ path, label: values.label ?? basename(path).replace(/\.pmx$/i, '') }]
   }
-  const unsafe = models.filter(model => !/^[\w-][\w.-]*$/.test(model.label))
+  const unsafe = models.filter(({ label }) => !/^[\p{L}\p{N}_-][\p{L}\p{M}\p{N} ._-]*$/u.test(label) || label.toLowerCase() === summaryFile)
   if (unsafe.length)
-    throw new Refusal(`each label names its model's output folder: one path segment of letters, digits, '.', '-' and '_' that does not start with '.': ${unsafe.map(model => JSON.stringify(model.label)).join(', ')}`)
+    throw new Refusal(`each label names its model's output folder: use letters, numbers, spaces, '.', '-' and '_'. Do not start with a dot or space, or use ${summaryFile}. Invalid labels: ${unsafe.map(model => JSON.stringify(model.label)).join(', ')}`)
   const missing = models.filter(model => !existsSync(model.path))
   if (!models.length || missing.length)
     throw new Refusal(models.length ? `model files not found: ${missing.map(model => model.path).join(', ')}` : 'the list names no model')
@@ -290,10 +291,10 @@ export async function secondaryReplayMotion3d(args: readonly string[], context: 
         console.error(`qa:motion3d secondary-replay: ${model.label}: ${errorMessageFrom(error) ?? 'unknown failure'}`)
       }
     }
-    await writeFile(join(options.out, 'secondary-replay.json'), `${JSON.stringify({ kind: SECONDARY_REPLAY_KIND, version: SECONDARY_REPLAY_VERSION, gitSha: git.gitSha, dirty: git.dirty, input: options.recording ? null : REPLAY_INPUT, recipes: options.recipes, rates: options.rates, rigs }, null, 2)}\n`)
+    await writeFile(join(options.out, summaryFile), `${JSON.stringify({ kind: SECONDARY_REPLAY_KIND, version: SECONDARY_REPLAY_VERSION, gitSha: git.gitSha, dirty: git.dirty, input: options.recording ? null : REPLAY_INPUT, recipes: options.recipes, rates: options.rates, rigs }, null, 2)}\n`)
     const failures = rigs.flatMap(rig => rig.error ? [`${rig.label}: ${rig.error}`] : rig.integrity)
     failures.forEach(failure => console.error(`qa:motion3d secondary-replay: ${failure}`))
-    console.info(`results: ${join(options.out, 'secondary-replay.json')}`)
+    console.info(`results: ${join(options.out, summaryFile)}`)
     return failures.length ? 1 : 0
   }
   catch (error) {
