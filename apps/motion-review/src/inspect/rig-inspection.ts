@@ -81,10 +81,15 @@ export interface InspectedBody {
 }
 
 /**
- * Why an arm collider and a simulated body do not collide. Every reason but `unexplained` is a rule of the solver or
- * of the body model that keeps the pair apart on purpose. `unexplained` is a pair no rule accounts for: the author's
- * masks keep a free-swinging garment from an arm, which may be a missed contact (#303) or an author's intent. The
- * inspector does not decide which.
+ * What the rig shows about an arm collider and a simulated body that do not collide. None of these settles whether the
+ * author meant it.
+ *
+ * - `pinched`: the body model counts the resting arm inside the garment and keeps the pair apart.
+ * - `own-sleeve`: the body hangs from the same arm, as a sleeve or an ornament does, so the overlap is likely intended.
+ * - `empty-mask`: the body's mask is empty, so it meets no collider at all.
+ * - `unexplained`: the author's masks keep a free-swinging garment from the arm, which may be a missed contact (#303) or
+ *   intended.
+ * - `unclassified`: the body is on no garment and does not hang from this arm.
  */
 export type DisabledPairReason = 'empty-mask' | 'own-sleeve' | 'pinched' | 'unexplained' | 'unclassified'
 

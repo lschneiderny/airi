@@ -137,7 +137,7 @@ describe('frameInspector', () => {
     expect(allowed.every(contact => contact.status === 'allowed' && contact.beyondRest === contact.depth - contact.allowance)).toBe(true)
   })
 
-  it('moves colliders and samples with the skeleton, so a root move moves every overlay by the same amount', () => {
+  it('moves colliders, particles and samples with the skeleton, so a root move moves every overlay by the same amount', () => {
     const { rig, garments, arms } = coatAndSleeve()
     const inspected = inspectRig(rig, garments, arms)
     const frame = new FrameInspector(inspected, rig)
@@ -148,6 +148,8 @@ describe('frameInspector', () => {
       expect(moved.samples[s * 3] - still.samples[s * 3]).toBeCloseTo(7)
       expect(moved.samples[s * 3 + 2] - still.samples[s * 3 + 2]).toBeCloseTo(-3)
     }
+    for (let p = 0; p < inspected.tables.rig.particleCount; p++)
+      expect(moved.particles[p * 3] - still.particles[p * 3]).toBeCloseTo(7)
     expect(moved.colliders[12] - still.colliders[12]).toBeCloseTo(7)
     expect(moved.contacts).toEqual(still.contacts)
   })

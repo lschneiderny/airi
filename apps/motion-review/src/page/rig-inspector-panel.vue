@@ -34,6 +34,7 @@ const emit = defineEmits<{
 
 const LAYER_NAMES: Record<OverlayLayer, string> = {
   bones: 'Bones',
+  constraints: 'Constraints',
   colliders: 'Colliders',
   samples: 'Samples',
   contacts: 'Inferred contacts',
@@ -41,11 +42,11 @@ const LAYER_NAMES: Record<OverlayLayer, string> = {
 }
 
 const REASONS: Record<DisabledPairReason, string> = {
-  'unexplained': 'no rule explains it: a missed contact (#303) or the author\'s intent, undecided',
+  'unexplained': 'no rule explains it: a missed contact (#303) or intended, undecided',
   'pinched': 'the resting arm sits inside this garment, so the body model keeps them apart',
-  'own-sleeve': 'the arm\'s own sleeve: an intended overlap',
-  'empty-mask': 'an empty mask: the author made it a weight or an anchor',
-  'unclassified': 'not on a garment or the arm\'s sleeve: the inspector does not classify it',
+  'own-sleeve': 'it hangs from this arm, as a sleeve or an ornament does: likely intended, unconfirmed',
+  'empty-mask': 'its mask is empty, so it meets no collider at all; the rig does not say why',
+  'unclassified': 'on no garment and not hanging from this arm: the inspector does not classify it',
 }
 
 function toggle(layer: OverlayLayer) {
@@ -86,15 +87,39 @@ function reasonOf(index: number, body: number, collider: number) {
   return props.inspectors[index]?.inspection.rig.findings.find((finding): finding is Extract<RigFinding, { kind: 'disabled-pair' }> => finding.kind === 'disabled-pair' && finding.body === body && finding.collider === collider)?.reason
 }
 
+/**
+ * The deepest contacts, each with the body to name: for a disabled pair, the bodies of the sample that reject the
+ * collider, since a shared link sample meets only what both its bodies allow.
+ */
 function contactRows(index: number) {
   const inspector = props.inspectors[index]
   const snapshot = props.snapshots[index]
   if (!inspector || !snapshot)
     return []
   return snapshot.contacts.slice(0, 8).map((contact) => {
-    const body = inspector.inspection.rig.sampleBodies[contact.sample][0]
-    return { ...contact, body, reason: contact.status === 'disabled' ? reasonOf(index, body, contact.collider) : undefined }
+    const bodies = inspector.inspection.rig.sampleBodies[contact.sample]
+    const rejecting = contact.status === 'disabled' ? bodies.flatMap(body => reasonOf(index, body, contact.collider) ? [body] : []) : []
+    const named = rejecting.length ? rejecting : bodies.slice(0, 1)
+    return {
+      ...contact,
+      body: named[0],
+      names: named.map(bodyName).join(' and '),
+      reasons: rejecting.map(body => REASONS[reasonOf(index, body, contact.collider)!]).join('; '),
+    }
   })
+}
+
+/** Why a side lists no crossing at this frame: a frame the report did not measure, or a measured frame without one. */
+function measuredNothing(index: number): string {
+  const report = props.inspectors[index]?.measured?.report
+  const snapshot = props.snapshots[index]
+  if (report?.armGarment.status === 'missing')
+    return `Arm–garment contact measurement unavailable: ${report.armGarment.missing.join('; ') || 'the report gives no reason'}.`
+  if (snapshot?.held)
+    return 'A hidden part holds this pose, and the report measured the recording as it played, so its crossings are not shown.'
+  if (snapshot?.scoredFrame === null)
+    return 'The warm-up: the report measures the scored frames only.'
+  return 'Measured, and no crossing at this frame.'
 }
 
 /** The rig's findings, counted by kind, and the disabled arm pairs by reason. */
@@ -135,9 +160,14 @@ function findingText(finding: RigFinding): string {
   }
 }
 
-/** Every body a reviewer may look for, grouped: each garment, each side's sleeves and ornaments, the arm colliders. */
+/**
+ * Every body a reviewer may look for, grouped: the arm colliders, each garment, each side's sleeves and ornaments, and
+ * the bodies flagged outside a chain or for a mass ratio.
+ */
 const bodyOptions = computed(() => {
   const bodies = first.value?.inspection.rig.bodies ?? []
+  const findings = first.value?.inspection.rig.findings ?? []
+  const flagged = (kind: 'disconnected' | 'mass-ratio') => [...new Set(findings.flatMap(finding => finding.kind === kind ? [finding.body] : []))].map(body => bodies[body])
   const option = (body: InspectedBody) => ({ label: body.name || `body ${body.index}`, value: body.index, description: `#${body.index} · ${body.boneName}` })
   const simulated = bodies.filter(body => body.role === 'simulated')
   const garments = [...new Set(simulated.flatMap(body => body.wear.kind === 'garment' ? [body.wear.garment] : []))].sort((a, b) => a - b)
@@ -145,6 +175,8 @@ const bodyOptions = computed(() => {
     { groupLabel: 'Arm colliders', children: bodies.filter(body => body.role === 'collider' && body.arm).map(option) },
     ...garments.map(garment => ({ groupLabel: `garment-${garment}`, children: simulated.filter(body => body.wear.kind === 'garment' && body.wear.garment === garment).map(option) })),
     ...(['left', 'right'] as const).map(side => ({ groupLabel: `Hangs from the ${side} arm`, children: simulated.filter(body => body.wear.kind === 'sleeve' && body.wear.side === side).map(option) })),
+    { groupLabel: 'Outside a chain', children: flagged('disconnected').map(option) },
+    { groupLabel: `Mass ratio above ${MASS_RATIO_FLAG}`, children: flagged('mass-ratio').map(option) },
   ].filter(group => group.children.length)
 })
 
@@ -226,7 +258,7 @@ const css = (hexColor: number) => `#${hexColor.toString(16).padStart(6, '0')}`
                 <span v-else>(no simulated body moves its triangle)</span>
               </li>
               <li v-if="!crossingRows(index).length" :class="['text-neutral-500 dark:text-neutral-400']">
-                No crossing measured at this frame.
+                {{ measuredNothing(index) }}
               </li>
             </ul>
             <details>
@@ -247,8 +279,8 @@ const css = (hexColor: number) => `#${hexColor.toString(16).padStart(6, '0')}`
           </h4>
           <ul :class="['flex flex-col gap-1']">
             <li v-for="contact in contactRows(index)" :key="`${contact.sample}-${contact.collider}`" :class="['flex flex-wrap items-baseline gap-1']">
-              <span :style="{ color: css(contact.status === 'disabled' ? OVERLAY_COLORS.disabled : OVERLAY_COLORS.allowed) }">{{ bodyName(contact.body) }} in {{ colliderName(contact.collider) }}</span>
-              <span>{{ fixed(contact.beyondRest) }} beyond rest (rest {{ fixed(contact.allowance) }}), {{ contact.status === 'disabled' ? `pair disabled: ${contact.reason ? REASONS[contact.reason] : 'unknown'}` : 'allowed pair' }}</span>
+              <span :style="{ color: css(contact.status === 'disabled' ? OVERLAY_COLORS.disabled : OVERLAY_COLORS.allowed) }">{{ contact.names }} in {{ colliderName(contact.collider) }}</span>
+              <span>{{ fixed(contact.beyondRest) }} beyond rest (rest {{ fixed(contact.allowance) }}), {{ contact.status === 'disabled' ? `pair disabled by ${contact.names}: ${contact.reasons}` : 'allowed pair' }}</span>
               <GhostButton size="sm" @click="emit('select', contact.body)">
                 Select
               </GhostButton>
@@ -277,7 +309,7 @@ const css = (hexColor: number) => `#${hexColor.toString(16).padStart(6, '0')}`
           {{ selectedBody.name || `body ${selectedBody.index}` }}
         </h4>
         <span :class="['font-mono']">#{{ selectedBody.index }} · bone {{ selectedBody.boneName }}</span>
-        <GhostButton size="sm" :class="['ml-auto']" icon="i-solar:magnifer-zoom-in-linear" :active="focused" :aria-pressed="focused" @click="emit('focus', !focused)">
+        <GhostButton size="sm" :class="['ml-auto']" icon="i-solar:magnifer-zoom-in-linear" :active="focused" :aria-pressed="focused" :disabled="!focused && !selectedBody.boneName" @click="emit('focus', !focused)">
           {{ focused ? 'Stop the focus' : 'Focus the camera' }}
         </GhostButton>
         <GhostButton size="sm" @click="emit('select', null)">
