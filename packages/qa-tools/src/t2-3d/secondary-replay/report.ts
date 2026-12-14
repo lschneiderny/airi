@@ -76,11 +76,66 @@ export function catchUp(updates: ReplayUpdates, from: number): BehaviourCheck {
   }
 }
 
+/** What a replay observed beyond its update sequence, for the checks that need it. */
+export interface BehaviourObservations {
+  /** The first update whose observed substeps left the carry rule's expectation, or null. */
+  readonly carryBreak: number | null
+  /** Per update from the event on, the largest difference from the replay without the teleport, bind heights; null without one. */
+  readonly relocation: readonly number[] | null
+}
+
+/**
+ * The largest anchor-relative difference, bind heights, that still counts as equal output. The solver computes in
+ * float64 and the window stores float32 positions of points a fraction of a bind height from their anchors, so two
+ * replays that differ only by a rigid relocation agree far below it. It is an equality tolerance, not a quality limit.
+ */
+export const RELOCATION_TOLERANCE = 1e-6
+
+/**
+ * A rigid relocation leaves every anchor-relative position as it would be without the teleport, since the solver's
+ * forces do not depend on where the body stands: on the event's update and the one after it, the replay must match
+ * the same plan replayed without the teleport.
+ */
+function rigidRelocation(updates: ReplayUpdates, e: number, relocation: readonly number[] | null): BehaviourCheck {
+  const largest = relocation ? Math.max(relocation[0], relocation[1] ?? 0) : null
+  return {
+    id: 'rigid-relocation',
+    wants: 'relocate rigidly, without a reset: shape and motion as if the body had not moved (#342)',
+    saw: `${updates.reset[e] ? 'reset; ' : ''}${largest === null ? 'no replay without the teleport' : `${largest.toExponential(3)} bind heights from the replay without the teleport on the event's update and the next`}`,
+    ok: !updates.reset[e] && largest !== null && largest <= RELOCATION_TOLERANCE,
+  }
+}
+
+/**
+ * The solver does not expose its carry, so keeping it is seen in its substeps: from the event on, the observed
+ * substeps must follow the carry kept through the teleport, and some update must take a count that a carry cleared
+ * at the teleport would not, or the substeps could not tell the two apart.
+ */
+function carryKept(updates: ReplayUpdates, e: number, carryBreak: number | null): BehaviourCheck {
+  let cleared = 0
+  let tells: number | null = null
+  for (let k = e; k < updates.wall.length && tells === null; k++) {
+    const step = carryStep(updates.reset[k] && k !== e ? 0 : cleared, updates.delta[k] ?? 0)
+    if (updates.delta[k] !== null && step.substeps !== updates.substeps[k])
+      tells = k
+    cleared = updates.delta[k] === null ? cleared : step.carry
+  }
+  const follows = carryBreak === null || carryBreak < e
+  // With no carry before the teleport, keeping and clearing it are the same.
+  const nothing = updates.carry[e - 1] < 1e-9
+  return {
+    id: 'carry-kept',
+    wants: 'keep the fractional carry through the teleport',
+    saw: `${updates.reset[e] ? 'reset; ' : ''}carry ${ms(updates.carry[e - 1])} before; substeps ${follows ? 'follow the kept carry' : `leave the kept carry at update ${carryBreak}`}; ${nothing ? 'no carry to keep' : tells === null ? 'no update tells a cleared carry apart' : `a cleared carry would take other substeps at update ${tells}`}`,
+    ok: !updates.reset[e] && follows && (nothing || tells !== null),
+  }
+}
+
 /**
  * Compares what one replay did at its event with what #331 asks of that event. The checks describe the shipped
  * behaviour; a failing one is a finding for #342, not a fault of the replay.
  */
-export function behaviourChecks(recipe: ReplayRecipe, plan: ReplayPlan, updates: ReplayUpdates): BehaviourCheck[] {
+export function behaviourChecks(recipe: ReplayRecipe, plan: ReplayPlan, updates: ReplayUpdates, observed: BehaviourObservations = { carryBreak: null, relocation: null }): BehaviourCheck[] {
   const e = plan.eventUpdate
   const z = plan.zeroUpdate
   const checks: BehaviourCheck[] = []
@@ -111,17 +166,18 @@ export function behaviourChecks(recipe: ReplayRecipe, plan: ReplayPlan, updates:
     case 'teleport':
     case 'carry-teleport': {
       const carried = updates.carry[e - 1]
-      // The mechanism only: whether the solver skipped its reset. Whether the shape held is the `atEvent.jump` reading,
-      // which the `sweep` contrast with `teleport-no-reset` shows can see a sweep.
-      checks.push({ id: 'rigid-relocation', wants: 'relocate rigidly, without a reset, so shape and motion carry through the teleport (#342)', saw: `${substeps(e)}; jump ${(updates.speed[e] * (updates.wall[e] - updates.wall[e - 1])).toFixed(4)} bind heights`, ok: !updates.reset[e] })
-      checks.push({ id: 'carry-kept', wants: 'keep the fractional carry through the teleport', saw: `carry ${ms(carried)} before, ${ms(updates.carry[e])} after`, ok: Math.abs(updates.carry[e] - carryStep(carried, updates.delta[e] ?? 0).carry) < 1e-12 && !updates.reset[e] })
+      checks.push(rigidRelocation(updates, e, observed.relocation))
+      checks.push(carryKept(updates, e, observed.carryBreak))
       if (recipe === 'carry-teleport')
         checks.push({ id: 'nonzero-carry', wants: 'the solver carries time into the teleport', saw: `carry ${ms(carried)}`, ok: carried > 1e-9 })
       break
     }
-    case 'teleport-no-reset':
-      checks.push({ id: 'injected-sweep', wants: 'the injected fault reaches the solver without a reset', saw: substeps(e), ok: !updates.reset[e] })
+    case 'teleport-no-reset': {
+      // The injected fault must fail the relocation check: this shows the check can see a sweep.
+      const relocation = rigidRelocation(updates, e, observed.relocation)
+      checks.push({ id: 'sweep-detected', wants: 'rigid-relocation sees the injected sweep', saw: relocation.saw, ok: !relocation.ok && !updates.reset[e] && observed.relocation !== null })
       break
+    }
     case 'none':
       break
   }
@@ -148,7 +204,7 @@ export function nativePeak(values: readonly number[], walls: readonly number[], 
  * The update at each common sample, or null in a gap: from the recovery clock's start, every `1 / SAMPLES_PER_SECOND`
  * seconds for `RECOVERY_SECONDS`, and for `LEAD_SECONDS` before the plan's lead update, counted back from it.
  */
-export function commonSamples(walls: readonly number[], plan: Pick<ReplayPlan, 'zeroUpdate' | 'leadUpdate'>): { readonly seconds: number, readonly update: number | null }[] {
+export function commonSamples(walls: readonly number[], plan: Pick<ReplayPlan, 'zeroUpdate' | 'leadWall'>): { readonly seconds: number, readonly update: number | null }[] {
   const at = (wall: number) => {
     const k = walls.findIndex(time => time > wall - 1e-9)
     return k >= 0 && Math.abs(walls[k] - wall) < 1e-9 ? k : null
@@ -156,7 +212,7 @@ export function commonSamples(walls: readonly number[], plan: Pick<ReplayPlan, '
   const samples: { seconds: number, update: number | null }[] = []
   for (let i = -LEAD_SECONDS * SAMPLES_PER_SECOND; i <= RECOVERY_SECONDS * SAMPLES_PER_SECOND; i++) {
     const seconds = i / SAMPLES_PER_SECOND
-    samples.push({ seconds, update: at((i < 0 ? walls[plan.leadUpdate] : walls[plan.zeroUpdate]) + seconds) })
+    samples.push({ seconds, update: at((i < 0 ? plan.leadWall : walls[plan.zeroUpdate]) + seconds) })
   }
   return samples
 }
@@ -213,6 +269,10 @@ export interface ReplayCaseReport {
   readonly destination: ReplayPlan['destination']
   /** The service's inputs against the destination worked out independently, and the stall's first endpoint against its time. */
   readonly inputs: { readonly zero: InputGap, readonly before: InputGap | null, readonly reset: InputGap | null }
+  /** The first update whose observed substeps left the carry rule's expectation, or null. */
+  readonly carryBreak: number | null
+  /** Against the same plan replayed without the teleport, bind heights; null for other recipes. */
+  readonly relocation: { readonly atEvent: number, readonly next: number, readonly recovery: number } | null
   readonly behaviour: readonly BehaviourCheck[]
   /** The largest reading in the recovery window, at native update times. */
   readonly peaks: { readonly speed: NativePeak, readonly deflection: NativePeak }
@@ -230,8 +290,28 @@ export interface ReplayCaseReport {
   readonly regular: { readonly interval: number, readonly delta: number | null, readonly substeps: number }
 }
 
-export function caseReport(result: ReplayResult, rerunDigest: string, expected: { zero: ReplayInputs, before: ReplayInputs | null }, reference: ReplayResult | null): ReplayCaseReport {
+/** Per update from the event on, the largest anchor-relative difference between two replays of one plan's timing, bind heights. */
+export function relocationDifference(result: ReplayResult, control: ReplayResult): number[] {
+  const e = result.plan.eventUpdate
+  const points = result.points.length * 3
+  if (control.window.first !== result.window.first || control.updates.wall.length !== result.updates.wall.length)
+    throw new Error('the replay without the teleport has another update sequence')
+  const differences: number[] = []
+  for (let k = e; k < result.updates.wall.length; k++) {
+    const offset = (k - result.window.first) * points
+    let largest = 0
+    for (let p = offset; p < offset + points; p += 3)
+      largest = Math.max(largest, Math.hypot(result.window.positions[p] - control.window.positions[p], result.window.positions[p + 1] - control.window.positions[p + 1], result.window.positions[p + 2] - control.window.positions[p + 2]))
+    differences.push(largest / result.bindHeight)
+  }
+  return differences
+}
+
+const TELEPORTS: ReadonlySet<ReplayRecipe> = new Set(['teleport', 'carry-teleport', 'teleport-no-reset'])
+
+export function caseReport(result: ReplayResult, rerunDigest: string, expected: { zero: ReplayInputs, before: ReplayInputs | null }, reference: ReplayResult | null, control: ReplayResult | null = null): ReplayCaseReport {
   const { plan, updates } = result
+  const relocation = control ? relocationDifference(result, control) : null
   const z = plan.zeroUpdate
   const e = plan.eventUpdate
   const zeroWall = updates.wall[z]
@@ -250,7 +330,9 @@ export function caseReport(result: ReplayResult, rerunDigest: string, expected: 
       before: result.inputs.before && expected.before ? inputGap(result.inputs.before, expected.before) : null,
       reset: result.inputs.reset ? inputGap(result.inputs.reset, expected.zero) : null,
     },
-    behaviour: behaviourChecks(plan.recipe, plan, updates),
+    carryBreak: result.carryBreak,
+    relocation: relocation && { atEvent: relocation[0], next: relocation[1], recovery: Math.max(...relocation) },
+    behaviour: behaviourChecks(plan.recipe, plan, updates, { carryBreak: result.carryBreak, relocation }),
     peaks: { speed: nativePeak(updates.speed, updates.wall, z, zeroWall), deflection: nativePeak(updates.deflection, updates.wall, z, zeroWall) },
     atZero: { delta: updates.delta[z], substeps: updates.substeps[z], carry: updates.carry[z], reset: updates.reset[z] },
     atEvent: { speed: updates.speed.slice(e, e + 2), deflection: updates.deflection.slice(e, e + 2), jump: updates.speed[e] * (updates.wall[e] - updates.wall[e - 1]) },
@@ -274,14 +356,10 @@ export function integrityFailures(report: ReplayCaseReport, rigLabel: string): s
     failures.push(`${name}: the reset read ${JSON.stringify(report.inputs.reset)} away from the destination`)
   if (report.against60?.some(sample => sample.clock !== null && sample.clock > 1e-9))
     failures.push(`${name}: the input at a common sample differs from the 60 Hz replay's`)
+  // A teleport that clears the carry is a finding its `carry-kept` check reports; anywhere else the carry rule must hold.
+  if (report.carryBreak !== null && (!TELEPORTS.has(report.recipe) || !(report.carryBreak >= report.event.update)))
+    failures.push(`${name}: the solver's substeps left the carry rule at update ${report.carryBreak}`)
+  if (report.recipe === 'teleport-no-reset' && !report.behaviour.find(check => check.id === 'sweep-detected')?.ok)
+    failures.push(`${name}: the relocation check did not see the injected sweep`)
   return failures
-}
-
-/**
- * Whether the jump reading tells the injected sweep from the teleport at one rate: the teleport without its reset must
- * move the simulated points further on its update than the teleport with it. It compares two readings of one replay
- * pair and sets no limit.
- */
-export function sweepContrast(teleport: ReplayCaseReport, swept: ReplayCaseReport): { rate: number, teleport: number, swept: number, detected: boolean } {
-  return { rate: teleport.rate, teleport: teleport.atEvent.jump, swept: swept.atEvent.jump, detected: swept.atEvent.jump > teleport.atEvent.jump }
 }

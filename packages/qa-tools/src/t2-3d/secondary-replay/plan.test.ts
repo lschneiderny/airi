@@ -24,6 +24,8 @@ describe('planReplay', () => {
         expect(samples).toHaveLength((LEAD_SECONDS + RECOVERY_SECONDS) * SAMPLES_PER_SECOND + 1)
         // A pause leaves no gap among the samples: they count back from its last update.
         expect(samples.filter(sample => sample.update === null)).toEqual([])
+        // Samples before the recovery clock count back from the event's time, the same at every rate.
+        expect(plan.leadWall).toBe(AT)
       }
     }
   })
@@ -53,7 +55,7 @@ describe('planReplay', () => {
     }
   })
 
-  it('gives a step between updates before the event an update of its own, and refuses one after it', () => {
+  it('gives a step between updates before the event an update of its own, and refuses one an update spans on the times the recipe shows', () => {
     const step = 5 + 1 / 60
     const plan = planReplay('none', 30, WARMUP, [step, 5])
     const at = plan.updates.findIndex(update => Math.abs(update.wall - step) < 1e-12)
@@ -62,6 +64,9 @@ describe('planReplay', () => {
     expect(plan.updates.filter(update => Math.abs(update.wall - 5) < 1e-12)).toHaveLength(1)
     expect(planReplay('none', 30, WARMUP).updates.length).toBe(plan.updates.length - 1)
     expect(() => planReplay('none', 30, WARMUP, [AT + 1 / 60])).toThrow(RangeError)
+    // On the recording's grid, but after the live stall's 50 ms the 30 Hz updates show 12.1833 s and 12.2167 s.
+    expect(() => planReplay('stall-live', 30, WARMUP, [AT + 0.2])).toThrow(RangeError)
+    expect(planReplay('stall-live', 60, WARMUP, [AT + 0.2]).updates).toHaveLength(planReplay('stall-live', 60, WARMUP).updates.length)
   })
 
   it('jumps the pose and the root as each recipe names', () => {

@@ -61,6 +61,22 @@ describe('behaviourChecks', () => {
   })
 })
 
+describe('carry-kept and rigid-relocation', () => {
+  it('passes a kept carry only when the substeps can tell it from a cleared one, and a relocation only when the output matches', () => {
+    const kept = updatesOf('carry-teleport', 144, interval => interval)
+    const e = kept.plan.eventUpdate
+    const checks = behaviourChecks('carry-teleport', kept.plan, kept.updates, { carryBreak: null, relocation: [0, 0, 0] })
+    expect(check(checks, 'carry-kept')).toMatchObject({ ok: true, saw: expect.stringContaining('a cleared carry would take other substeps') })
+    expect(check(checks, 'rigid-relocation')?.ok).toBe(true)
+    // A solver that dropped the carry at the teleport leaves the carry rule at some later update.
+    expect(check(behaviourChecks('carry-teleport', kept.plan, kept.updates, { carryBreak: e + 1, relocation: [0, 0] }), 'carry-kept')?.ok).toBe(false)
+    expect(check(behaviourChecks('carry-teleport', kept.plan, kept.updates, { carryBreak: null, relocation: [0, 0.01] }), 'rigid-relocation')?.ok).toBe(false)
+    const swept = updatesOf('teleport-no-reset', 60, interval => interval)
+    expect(check(behaviourChecks('teleport-no-reset', swept.plan, swept.updates, { carryBreak: null, relocation: [0.3, 0.2] }), 'sweep-detected')?.ok).toBe(true)
+    expect(check(behaviourChecks('teleport-no-reset', swept.plan, swept.updates, { carryBreak: null, relocation: [0, 0] }), 'sweep-detected')?.ok).toBe(false)
+  })
+})
+
 describe('turnDegrees', () => {
   it('reads a thousandth of a degree between float32 rotations', () => {
     const a = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), 1)

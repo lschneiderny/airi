@@ -1,5 +1,3 @@
-import type { ReplayResult } from './replay'
-
 import process from 'node:process'
 
 import { SECONDARY_MAX_SUBSTEPS } from '@proj-airi/motion-driver-humanoid/secondary-solver'
@@ -8,9 +6,9 @@ import { expect, it } from 'vitest'
 import { parsePoseRecording } from '../pose-recording'
 import { runMotion3dScenario } from '../runner/run'
 import { motion3dScenarios } from '../scenarios'
-import { planReplay } from './plan'
+import { planReplay, withoutTeleport } from './plan'
 import { ReplayInputReference, replayRecording } from './replay'
-import { commonSamples, inputGap } from './report'
+import { commonSamples, inputGap, RELOCATION_TOLERANCE, relocationDifference } from './report'
 
 const WARMUP = 1
 
@@ -49,14 +47,14 @@ it.runIf(process.env.AIRI_QA_MMD_MODEL)('replays a walk through the real service
   expect(wrap.window.first).toBeLessThanOrEqual(commonSamples(wrap.updates.wall, wrapPlan)[0].update!)
   expect(wrap.window.rotations.length).toBe((wrap.updates.wall.length - wrap.window.first) * wrap.simulatedBones.length * 4)
 
-  // A teleport without its reset sweeps the simulated points across the distance; the jump reading tells it apart.
-  const jump = (result: ReplayResult) => {
-    const e = result.plan.eventUpdate
-    return result.updates.speed[e] * (result.updates.wall[e] - result.updates.wall[e - 1])
-  }
-  const teleport = await replayRecording({ model, recording, plan: planReplay('teleport', 30, WARMUP) })
-  const swept = await replayRecording({ model, recording, plan: planReplay('teleport-no-reset', 30, WARMUP) })
-  expect(jump(swept)).toBeGreaterThan(jump(teleport))
+  // A teleport without its reset sweeps the simulated points across the distance: its output leaves the same plan's
+  // replay without the teleport, which a rigid relocation would match.
+  const sweptPlan = planReplay('teleport-no-reset', 30, WARMUP)
+  const swept = await replayRecording({ model, recording, plan: sweptPlan })
+  const control = await replayRecording({ model, recording, plan: withoutTeleport(sweptPlan) })
+  expect(relocationDifference(swept, control)[0]).toBeGreaterThan(RELOCATION_TOLERANCE)
+  expect(swept.carryBreak).toBeNull()
+  expect(stall.carryBreak).toBeNull()
 
   const reference = await ReplayInputReference.load(model, recording, [], { colliders: stall.colliderBones, anchors: stall.anchorBones })
   try {
