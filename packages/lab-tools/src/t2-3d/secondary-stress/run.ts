@@ -116,7 +116,8 @@ export function driveSolver(built: BuiltRig, recipe: MotionRecipe, hz: number, r
   if (hz < MIN_HZ - 1e-9)
     throw new Error(`${hz} Hz updates exceed the solver's ${SECONDARY_MAX_SUBSTEPS}-substep cap; use at least ${MIN_HZ} Hz`)
   const solver = new SecondarySolver(rig, { gravity: [0, -GRAVITY, 0] })
-  const updates = Math.round(recipe.duration * hz)
+  // At custom rates the reference can end between updates. Include only updates through its final state.
+  const updates = Math.floor(recipe.duration * hz + ON_GRID)
   const run: RateRun = { hz, times: [], inputs: [], stateTimes: [], stateInputs: [], positions: [], substeps: [], stretch: [] }
   let simulated = 0
   for (let k = 0; k <= updates; k++) {
