@@ -16,6 +16,7 @@ interface Options {
   faults?: unknown[]
   faultReadings?: unknown[]
   movementStatus?: 'measured' | 'missing'
+  limits?: unknown[]
 }
 
 /** A secondary report v3 with the fields the ranking reads, clean unless the options say otherwise. */
@@ -42,7 +43,7 @@ function report(options: Options = {}) {
         },
         flips: { hair: { episodes: options.flips?.length ?? 0, worst: options.flips ?? [] }, cloth: { episodes: 0, worst: [] } },
         skirt: null,
-        limits: { readings: [] },
+        limits: { readings: options.limits ?? [] },
         faults: options.faultReadings ?? [],
       },
     },
@@ -54,7 +55,7 @@ describe('worstMoments', () => {
     const reading = worstMoments(report())
     expect(reading.status).toBe('complete')
     expect(reading.moments).toEqual([])
-    expect(reading.ordinary).toEqual({ from: 0, to: ORDINARY_FRAMES - 1, clearFrames: 2400 })
+    expect(reading.ordinary).toEqual({ from: 0, to: ORDINARY_FRAMES - 1, clearFrames: 2400, overlaps: 0 })
     expect(reading.untimed.map(entry => entry.part)).toEqual(['hair'])
     expect(reading.missing).toEqual(['collapse: the rig has no skirt the measure reads'])
   })
@@ -82,10 +83,19 @@ describe('worstMoments', () => {
       faults: [{ kind: 'flip', bone: 'hairX', frame: 1200 }, { kind: 'freeze', bone: 'hairY', from: 1800, to: 1901 }],
       faultReadings: [{ flips: [flip], frozen: [] }, { flips: [], frozen: [freeze] }],
     }))
-    const injected = reading.moments.filter(entry => entry.injected)
-    expect(injected.map(entry => [entry.kind, entry.part, entry.peak])).toEqual([['spike', 'hair hairX', 1200], ['frozen', 'hair hairY', 1850]])
-    expect(reading.moments.filter(entry => entry.kind === 'spike' && !entry.injected)).toHaveLength(3)
+    const found = reading.moments.filter(entry => entry.source.startsWith('movement.reading.faults'))
+    expect(found.map(entry => [entry.kind, entry.part, entry.peak])).toEqual([['spike', 'hair hairX', 1200], ['frozen', 'hair hairY', 1850]])
+    expect(reading.moments.filter(entry => entry.kind === 'spike' && entry.source.startsWith('movement.reading.flips'))).toHaveLength(3)
     expect(reading.injectedFaults).toEqual(['flip:hairX@frame 1200', 'freeze:hairY@frames 1800-1901'])
+    // The faults reach the whole movement measure, so its other readings are detector checks too.
+    expect(reading.moments.every(entry => entry.injected)).toBe(true)
+    expect(Object.keys(reading.totals).filter(key => key.startsWith('hair'))).toEqual([])
+  })
+
+  it('ranks no limit moment for a bone that never passed its limit', () => {
+    const limit = (bone: string, degrees: number) => ({ bone, part: 'hair', max: { ...at(100), degrees }, longest: degrees > 0 ? { from: at(90), to: at(110), frames: 21 } : null })
+    const reading = worstMoments(report({ limits: [limit('calm', 0), limit('past', 12)] }))
+    expect(reading.moments.filter(entry => entry.kind === 'limit-excess').map(entry => entry.part)).toEqual(['hair past'])
   })
 
   it('makes an incomplete run visible: a short measure, a missing movement reading, and a report it cannot read', () => {
