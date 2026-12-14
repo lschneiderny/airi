@@ -45,6 +45,14 @@ describe('behaviourChecks', () => {
     expect(checks.every(entry => entry.ok), JSON.stringify(checks)).toBe(true)
   })
 
+  it('fails a direct stall whose service gets 50 ms although the pose advanced 100 ms', () => {
+    const short = updatesOf('stall-direct', 60, interval => Math.min(interval, 0.05))
+    short.updates.advance[short.plan.zeroUpdate] = 0.1
+    const checks = behaviourChecks('stall-direct', short.plan, short.updates)
+    expect(check(checks, 'eight-substeps')?.ok).toBe(true)
+    expect(check(checks, 'service-delta')).toMatchObject({ ok: false, saw: '50.000 ms' })
+  })
+
   it('finds a catch-up: an update after the stall that delivers more than its own interval', () => {
     const { plan, updates } = updatesOf('stall-direct', 60, (interval, k) => k === 0 ? interval : interval + (k === 800 ? 0.05 : 0))
     expect(catchUp(updates, plan.zeroUpdate).ok).toBe(false)
@@ -66,7 +74,11 @@ describe('carry-kept and rigid-relocation', () => {
     const kept = updatesOf('carry-teleport', 144, interval => interval)
     const e = kept.plan.eventUpdate
     const checks = behaviourChecks('carry-teleport', kept.plan, kept.updates, { carryBreak: null, relocation: [0, 0, 0] })
-    expect(check(checks, 'carry-kept')).toMatchObject({ ok: true, saw: expect.stringContaining('a cleared carry would take other substeps') })
+    expect(check(checks, 'carry-kept')).toMatchObject({ ok: true, saw: expect.stringContaining('the carry was kept') })
+    // A solver that clears the carry at the teleport without a reset takes the cleared count at the probe.
+    const dropped = updatesOf('carry-teleport', 144, interval => interval, k => k === e)
+    dropped.updates.reset[e] = false
+    expect(check(behaviourChecks('carry-teleport', dropped.plan, dropped.updates, { carryBreak: null, relocation: [0, 0] }), 'carry-kept')).toMatchObject({ ok: false, saw: expect.stringContaining('the carry was cleared') })
     expect(check(checks, 'rigid-relocation')?.ok).toBe(true)
     // A solver that dropped the carry at the teleport leaves the carry rule at some later update.
     expect(check(behaviourChecks('carry-teleport', kept.plan, kept.updates, { carryBreak: e + 1, relocation: [0, 0] }), 'carry-kept')?.ok).toBe(false)

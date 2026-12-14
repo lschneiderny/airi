@@ -107,27 +107,38 @@ function rigidRelocation(updates: ReplayUpdates, e: number, relocation: readonly
 }
 
 /**
- * The solver does not expose its carry, so keeping it is seen in its substeps: from the event on, the observed
- * substeps must follow the carry kept through the teleport, and some update must take a count that a carry cleared
- * at the teleport would not, or the substeps could not tell the two apart.
+ * The solver does not expose its carry, so keeping it is seen in its substeps. From the event on, it runs the carry
+ * rule twice over the observed deltas, once keeping the carry through the teleport and once clearing it, finds the
+ * first update where the two take different counts, and reads which one the service's observed count follows there.
  */
 function carryKept(updates: ReplayUpdates, e: number, carryBreak: number | null): BehaviourCheck {
+  const before = updates.carry[e - 1]
+  let kept = before
   let cleared = 0
-  let tells: number | null = null
+  let tells: { update: number, kept: number, cleared: number } | null = null
   for (let k = e; k < updates.wall.length && tells === null; k++) {
-    const step = carryStep(updates.reset[k] && k !== e ? 0 : cleared, updates.delta[k] ?? 0)
-    if (updates.delta[k] !== null && step.substeps !== updates.substeps[k])
-      tells = k
-    cleared = updates.delta[k] === null ? cleared : step.carry
+    const delta = updates.delta[k]
+    if (delta === null)
+      continue
+    // A later reset clears both.
+    if (k > e && updates.reset[k])
+      kept = cleared = 0
+    const a = carryStep(kept, delta)
+    const b = carryStep(cleared, delta)
+    if (a.substeps !== b.substeps)
+      tells = { update: k, kept: a.substeps, cleared: b.substeps }
+    kept = a.carry
+    cleared = b.carry
   }
-  const follows = carryBreak === null || carryBreak < e
   // With no carry before the teleport, keeping and clearing it are the same.
-  const nothing = updates.carry[e - 1] < 1e-9
+  const nothing = before < 1e-9
+  const observed = tells && updates.substeps[tells.update]
+  const follows = tells === null ? 'neither' : observed === tells.kept ? 'kept' : observed === tells.cleared ? 'cleared' : 'neither'
   return {
     id: 'carry-kept',
     wants: 'keep the fractional carry through the teleport',
-    saw: `${updates.reset[e] ? 'reset; ' : ''}carry ${ms(updates.carry[e - 1])} before; substeps ${follows ? 'follow the kept carry' : `leave the kept carry at update ${carryBreak}`}; ${nothing ? 'no carry to keep' : tells === null ? 'no update tells a cleared carry apart' : `a cleared carry would take other substeps at update ${tells}`}`,
-    ok: !updates.reset[e] && follows && (nothing || tells !== null),
+    saw: `${updates.reset[e] ? 'reset; ' : ''}carry ${ms(before)} before; ${nothing ? 'no carry to keep' : tells === null ? 'no update tells a kept carry from a cleared one' : `at update ${tells.update} a kept carry takes ${tells.kept} substeps, a cleared one ${tells.cleared}, and the service took ${observed}: the carry was ${follows === 'neither' ? 'neither' : follows}`}`,
+    ok: !updates.reset[e] && (carryBreak === null || carryBreak < e) && (nothing || follows === 'kept'),
   }
 }
 
@@ -145,6 +156,7 @@ export function behaviourChecks(recipe: ReplayRecipe, plan: ReplayPlan, updates:
     case 'stall-direct': {
       const advance = recipe === 'stall-live' ? 0.05 : 0.1
       checks.push({ id: 'playback-advance', wants: `the pose advances ${advance * 1000} ms`, saw: `${(updates.advance[z] * 1000).toFixed(3)} ms`, ok: Math.abs(updates.advance[z] - advance) < 1e-12 })
+      checks.push({ id: 'service-delta', wants: `the service receives the ${advance * 1000} ms the pose advanced`, saw: ms(updates.delta[z]), ok: updates.delta[z] !== null && Math.abs(updates.delta[z] - advance) < 1e-12 })
       checks.push({ id: 'eight-substeps', wants: `the service spans the displayed change in ${SECONDARY_MAX_SUBSTEPS} substeps, drops the rest and clears the carry`, saw: substeps(z), ok: updates.substeps[z] === SECONDARY_MAX_SUBSTEPS && updates.carry[z] === 0 })
       checks.push({ id: 'no-reset', wants: 'a stall does not reset', saw: updates.reset[z] ? 'reset' : 'no reset', ok: !updates.reset[z] })
       checks.push(catchUp(updates, z))
