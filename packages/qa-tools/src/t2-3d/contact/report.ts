@@ -1,4 +1,8 @@
+import type { ClearanceAnalysis, ClearanceUnmeasurable } from '../clearance/analysis'
+import type { Motion3dCue } from '../scenarios'
 import type { ArmContactResult } from './arm-contact'
+
+import { cueFrame } from '../runner/cues'
 
 export const SECONDARY_REPORT_KIND = 'motion3d-secondary-report'
 export const SECONDARY_REPORT_VERSION = 1
@@ -27,6 +31,7 @@ export type SecondaryReportMissing
   = | 'no-body-model'
     | 'no-garment-under-test'
     | `no-arm:${'left' | 'right'}`
+    | 'no-body-triangle'
     | 'frames-short'
     | 'non-finite-pose'
 
@@ -34,7 +39,8 @@ export interface SecondaryReportArmGarment {
   readonly status: 'crossed' | 'clean' | 'missing'
   readonly missing: readonly SecondaryReportMissing[]
   readonly garments: readonly SecondaryReportGarment[]
-  readonly contact: ArmContactResult
+  /** Null when the clearance analysis found no arm or no body triangle to test, so nothing was measured. */
+  readonly contact: ArmContactResult | null
 }
 
 /** The vertex morphs that move a vertex of a triangle tested below the neck or crossed: the headless run drives no morph. */
@@ -67,7 +73,7 @@ export interface Motion3dSecondaryReport {
      * The input timeline the run applied: each scenario cue as the scenario resolved it for this seed and length, with
      * `frame`, the run frame (warm-up included) on which the runner applied it. Every update advances 1/60 s.
      */
-    readonly timeline: readonly (Record<string, unknown> & { readonly frame: number })[]
+    readonly timeline: readonly (Motion3dCue & { readonly frame: number })[]
     /** The pose discontinuities in the input: the frames of one-frame turns of the held skeleton (`hold-turn` cues). */
     readonly discontinuities: readonly { readonly kind: 'hold-turn', readonly frame: number, readonly degrees: number }[]
   }
@@ -86,9 +92,9 @@ export interface Motion3dSecondaryReport {
     readonly posed: string
     readonly deformed: string
     readonly omitted: readonly string[]
-    /** Tested vertices the model skins with SDEF, which the measure skins with linear blend weights. */
-    readonly sdefVertices: number
-    readonly morphs: SecondaryReportMorphs
+    /** Tested vertices the model skins with SDEF, which the measure skins with linear blend weights; null without a reading. */
+    readonly sdefVertices: number | null
+    readonly morphs: SecondaryReportMorphs | null
   }
   readonly frames: { readonly warmup: number, readonly scored: number, readonly measured: number }
   /** Digests of the run, warm-up included. */
@@ -110,8 +116,42 @@ export interface Motion3dSecondaryReport {
 }
 
 /** The status of an arm and garment reading: missing for any reason, else crossed or clean. */
-export function armGarmentStatus(missing: readonly SecondaryReportMissing[], contact: ArmContactResult): SecondaryReportArmGarment['status'] {
-  if (missing.length)
+export function armGarmentStatus(missing: readonly SecondaryReportMissing[], contact: ArmContactResult | null): SecondaryReportArmGarment['status'] {
+  if (missing.length || !contact)
     return 'missing'
   return contact.crossedFrames > 0 ? 'crossed' : 'clean'
+}
+
+/**
+ * Why an arm and garment reading is missing. `unmeasurable` is the clearance analysis's refusal of the model, which
+ * leaves nothing to measure; otherwise the reasons come from the measured analysis and run.
+ */
+export function armGarmentMissing(input: {
+  readonly unmeasurable: ClearanceUnmeasurable['reason'] | null
+  readonly arms: ClearanceAnalysis['arms'] | null
+  readonly bodyModel: boolean
+  readonly garmentTriangles: number
+  readonly measured: number
+  readonly scored: number
+  readonly nonFinite: boolean
+}): SecondaryReportMissing[] {
+  if (input.unmeasurable === 'no-arm')
+    return ['no-arm:left', 'no-arm:right']
+  if (input.unmeasurable === 'no-body-triangle')
+    return ['no-body-triangle']
+  return [
+    ...input.bodyModel ? [] : ['no-body-model' as const],
+    ...input.garmentTriangles > 0 ? [] : ['no-garment-under-test' as const],
+    ...(['left', 'right'] as const).flatMap(side => input.arms?.[side] ? [] : [`no-arm:${side}` as const]),
+    ...input.measured === input.scored ? [] : ['frames-short' as const],
+    ...input.nonFinite ? ['non-finite-pose' as const] : [],
+  ]
+}
+
+/** The cues the runner applies in a run of `frames` frames, with the frame it applies each on: a cue due later is left out. */
+export function appliedTimeline(timeline: readonly Motion3dCue[], warmupSeconds: number, frames: number): (Motion3dCue & { readonly frame: number })[] {
+  return timeline.flatMap((cue) => {
+    const frame = cueFrame(cue.at, warmupSeconds)
+    return frame < frames ? [{ ...cue, frame }] : []
+  })
 }

@@ -66,8 +66,8 @@ describe('requireMeasurable', () => {
   it('refuses a model without an arm chain, and one without a body triangle to test', () => {
     const analysis = analyseClearanceMesh(testMesh())
     expect(requireMeasurable(analysis)).toBe(analysis)
-    expect(() => requireMeasurable({ ...analysis, arms: { left: null, right: null } })).toThrow('no arm')
-    expect(() => requireMeasurable(withoutStructural(analysis, new Set(analysis.original)))).toThrow('no body triangle')
+    expect(() => requireMeasurable({ ...analysis, arms: { left: null, right: null } })).toThrow(expect.objectContaining({ reason: 'no-arm' }))
+    expect(() => requireMeasurable(withoutStructural(analysis, new Set(analysis.original)))).toThrow(expect.objectContaining({ reason: 'no-body-triangle' }))
     // Head and hair alone are no measure: their crossings never count as pierced.
     expect(() => requireMeasurable({ ...analysis, classes: analysis.classes.map(() => 5) })).toThrow('no body triangle')
   })

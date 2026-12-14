@@ -289,15 +289,24 @@ export function withoutStructural(analysis: ClearanceAnalysis, crossed: Readonly
   }
 }
 
+/** A model the clearance measure cannot judge, and why: no arm with an elbow and a wrist, or no body triangle to test. */
+export class ClearanceUnmeasurable extends Error {
+  override readonly name = 'ClearanceUnmeasurable'
+
+  constructor(readonly reason: 'no-arm' | 'no-body-triangle', message: string) {
+    super(message)
+  }
+}
+
 /**
  * Refuses a model the measure cannot judge: without an arm chain or without a body triangle to test, every frame would
  * read as unpierced, and a sweep would pass a rig it never measured.
  */
 export function requireMeasurable(analysis: ClearanceAnalysis): ClearanceAnalysis {
   if (!analysis.arms.left && !analysis.arms.right)
-    throw new Error('the clearance measure found no arm with an elbow and a wrist on this model')
+    throw new ClearanceUnmeasurable('no-arm', 'the clearance measure found no arm with an elbow and a wrist on this model')
   // Head and hair crossings are reported by class and never count as pierced, so they are no measure by themselves.
   if (!analysis.classes.some(cls => PIERCED_CLASSES.has(cls)))
-    throw new Error('the clearance measure found no body triangle to test on this model')
+    throw new ClearanceUnmeasurable('no-body-triangle', 'the clearance measure found no body triangle to test on this model')
   return analysis
 }

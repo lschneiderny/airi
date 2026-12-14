@@ -2,6 +2,7 @@ import type { SkinnedMesh } from 'three'
 
 import type { Motion3dCliContext } from '../../../bin/motion3d'
 import type { RunHandle } from '../../evidence/run'
+import type { ClearanceAnalysis } from '../clearance/analysis'
 import type { Motion3dSecondaryReport } from '../contact/report'
 
 import { createHash } from 'node:crypto'
@@ -10,11 +11,12 @@ import { writeFileSync } from 'node:fs'
 import { errorMessageFrom } from '@moeru/std'
 
 import { createRun, readGitStateFromRepo } from '../../evidence/run'
+import { ClearanceUnmeasurable } from '../clearance/analysis'
 import { analyseClearanceModel, MMDClearanceRecorder } from '../clearance/mmd'
 import { garmentOfTriangles } from '../contact/arm-contact'
 import { baselineRuntimeDiff } from '../contact/baseline'
 import { describeGarments, MMDArmContactRecorder, movingMorphs, sdefVertices } from '../contact/mmd'
-import { armGarmentStatus, SECONDARY_REPORT_FILE, SECONDARY_REPORT_KIND, SECONDARY_REPORT_VERSION } from '../contact/report'
+import { appliedTimeline, armGarmentMissing, armGarmentStatus, SECONDARY_REPORT_FILE, SECONDARY_REPORT_KIND, SECONDARY_REPORT_VERSION } from '../contact/report'
 import { performerSha256 } from '../performer-digest'
 import { parsePoseRecording, POSE_RECORDING_FILES } from '../pose-recording'
 import { parseRunArguments } from '../runner/arguments'
@@ -45,7 +47,20 @@ export async function runMotion3d(args: readonly string[], context: Motion3dCliC
     // The measure reads each frame through the read-only hook; the determinism replay runs without it, so a measure that
     // wrote to the run would fail that check.
     const { warmupFrames, frames } = runFrames(options.warmupSeconds, options.seconds)
-    const analysis = options.clearance || options.secondaryReport ? await analyseClearanceModel(options.model, options.solver) : null
+    // The report records a model the clearance analysis refuses as missing and fails the run once it is written; that
+    // refusal alone is caught, and a run without the report refuses the model before it starts, as before.
+    let analysis: ClearanceAnalysis | null = null
+    let unmeasurable: ClearanceUnmeasurable | null = null
+    if (options.clearance || options.secondaryReport) {
+      try {
+        analysis = await analyseClearanceModel(options.model, options.solver)
+      }
+      catch (error) {
+        if (!(error instanceof ClearanceUnmeasurable) || !options.secondaryReport)
+          throw error
+        unmeasurable = error
+      }
+    }
     const clearance = analysis && options.clearance ? new MMDClearanceRecorder(analysis, warmupFrames) : null
     const contact = analysis && options.secondaryReport ? new MMDArmContactRecorder(analysis, warmupFrames) : null
     // The determinism replay of a secondary solver run compares the simulated bones too, with or without the measures.
@@ -95,16 +110,19 @@ export async function runMotion3d(args: readonly string[], context: Motion3dCliC
     }
     writeFileSync(run.path('summary.json'), `${JSON.stringify(result.summary, null, 2)}\n`)
     run.addArtifact('summary.json', 'motion3d-run-summary')
-    if (contact && analysis && result.pose && digests) {
-      const garmentOf = result.bodyModel ? garmentOfTriangles(analysis, result.bodyModel.garments) : new Int32Array(analysis.classes.length).fill(-1)
-      const armContact = contact.measure.finish(garmentOf)
-      const missing = [
-        ...result.bodyModel ? [] : ['no-body-model' as const],
-        ...garmentOf.some(garment => garment >= 0) ? [] : ['no-garment-under-test' as const],
-        ...(['left', 'right'] as const).flatMap(side => analysis.arms[side] ? [] : [`no-arm:${side}` as const]),
-        ...armContact.frames === frames - warmupFrames ? [] : ['frames-short' as const],
-        ...contact.nonFinite ? ['non-finite-pose' as const] : [],
-      ]
+    if (options.secondaryReport && result.pose && digests) {
+      const garmentOf = analysis && garmentOfTriangles(analysis, result.bodyModel?.garments ?? [])
+      const armContact = contact && garmentOf && contact.measure.finish(garmentOf)
+      const missing = armGarmentMissing({
+        unmeasurable: unmeasurable?.reason ?? null,
+        arms: analysis?.arms ?? null,
+        bodyModel: result.bodyModel !== null,
+        garmentTriangles: garmentOf?.filter(garment => garment >= 0).length ?? 0,
+        measured: armContact?.frames ?? 0,
+        scored: frames - warmupFrames,
+        nonFinite: contact?.nonFinite ?? false,
+      })
+      const applied = appliedTimeline(timeline, options.warmupSeconds, frames)
       const report: Motion3dSecondaryReport = {
         kind: SECONDARY_REPORT_KIND,
         version: SECONDARY_REPORT_VERSION,
@@ -117,8 +135,8 @@ export async function runMotion3d(args: readonly string[], context: Motion3dCliC
           hz: 60,
           solver: options.solver,
           knobs: runRecipeDetail(options),
-          timeline: timeline.map(cue => ({ ...cue, frame: cueFrame(cue.at, options.warmupSeconds) })),
-          discontinuities: timeline.flatMap(cue => cue.kind === 'hold-turn' ? [{ kind: 'hold-turn' as const, frame: cueFrame(cue.at, options.warmupSeconds), degrees: cue.degrees }] : []),
+          timeline: applied,
+          discontinuities: applied.flatMap(cue => cue.kind === 'hold-turn' ? [{ kind: 'hold-turn' as const, frame: cue.frame, degrees: cue.degrees }] : []),
         },
         revision: { harness: { gitSha: git.gitSha, dirty: git.dirty }, baseline },
         rig: { assetSha256: result.pose.header.rig.assetSha256 ?? '', bones: result.pmx.bones.length, vertices: result.pmx.vertices.length },
@@ -126,10 +144,10 @@ export async function runMotion3d(args: readonly string[], context: Motion3dCliC
           posed: 'pose.json and pose.bin: local bone transforms once grants and IK are solved and before physics, every frame with the warm-up',
           deformed: 'every scored frame after the pipeline step: the final bone transforms, physics-owned and after-physics bones included, skinned with linear blend weights into buffers the measure owns',
           omitted: [...omitted],
-          sdefVertices: sdefVertices(result.geometry, analysis),
-          morphs: movingMorphs(result.pmx, result.geometry, analysis, armContact),
+          sdefVertices: analysis && sdefVertices(result.geometry, analysis),
+          morphs: analysis && armContact && movingMorphs(result.pmx, result.geometry, analysis, armContact),
         },
-        frames: { warmup: warmupFrames, scored: frames - warmupFrames, measured: armContact.frames },
+        frames: { warmup: warmupFrames, scored: frames - warmupFrames, measured: armContact?.frames ?? 0 },
         digests: {
           traceBlocks: hash,
           performer: performerSha256(parsePoseRecording(result.pose.header, result.pose.data)),
@@ -140,13 +158,15 @@ export async function runMotion3d(args: readonly string[], context: Motion3dCliC
         armGarment: {
           status: armGarmentStatus(missing, armContact),
           missing,
-          garments: result.bodyModel ? describeGarments(result.bodyModel, analysis, garmentOf) : [],
+          garments: result.bodyModel && analysis && garmentOf ? describeGarments(result.bodyModel, analysis, garmentOf) : [],
           contact: armContact,
         },
       }
       writeFileSync(run.path(SECONDARY_REPORT_FILE), `${JSON.stringify(report, null, 2)}\n`)
       run.addArtifact(SECONDARY_REPORT_FILE, SECONDARY_REPORT_KIND)
     }
+    if (unmeasurable)
+      throw unmeasurable
     const { collisions } = result.summary
     if (collisions.count > 0) {
       const message = `${collisions.count} performer ticks without a clear arm pose; last ${JSON.stringify(collisions.last)}`
