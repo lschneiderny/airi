@@ -7,6 +7,8 @@ import type { OverlayLayer } from '../inspect/overlay'
 import type { InspectorSnapshot } from '../inspect/side-inspector'
 import type { MeasuredReport } from '../measured-contact'
 import type { PhysicsBackend } from '../player/motion-player'
+import type { WorstReading } from '../worst-moments'
+import type { StartAt } from './address'
 import type { FollowedPart, FollowTarget } from './follow'
 import type { SideHeading } from './sides'
 import type { StageModel } from './stage'
@@ -19,6 +21,7 @@ import { Vector3 } from 'three'
 import { onBeforeUnmount, onMounted, reactive, ref, shallowRef, useTemplateRef, watch } from 'vue'
 
 import RigInspectorPanel from './rig-inspector-panel.vue'
+import WorstMomentsPanel from './worst-moments-panel.vue'
 
 import { BODY_PART_NAMES, BODY_PARTS } from '../body-parts'
 import { SideInspector } from '../inspect/side-inspector'
@@ -43,7 +46,7 @@ const props = defineProps<{
    * and asks with `wholeRun` for a clock from the first frame, warm-up included, in place of the scored part.
    * The view calls it when it loads, and again when the owner tries a failed load again.
    */
-  read: () => Promise<{ recordings: PoseRecording[], held: Float32Array, backends?: readonly PhysicsBackend[], wholeRun?: boolean, reports?: readonly (MeasuredReport | null)[] }>
+  read: () => Promise<{ recordings: PoseRecording[], held: Float32Array, backends?: readonly PhysicsBackend[], wholeRun?: boolean, reports?: readonly (MeasuredReport | null)[], worst?: readonly (WorstReading | null)[] }>
   /** Whose average pose a hidden part holds, as the line under the view says it: "the generated side". */
   heldFrom: string
   /** The physics that moves hair and cloth on each side, in the order of `sides`. Bullet where it names none. */
@@ -53,6 +56,8 @@ const props = defineProps<{
    * only a replay's sides show the skeleton the solver wrote; a live scene simulates in the page.
    */
   inspectable?: boolean
+  /** The run frame to open paused at, and a loop to set, as the address names them. Only a replay's clock counts run frames. */
+  startAt?: StartAt | null
 }>()
 
 const root = useTemplateRef('root')
@@ -89,6 +94,8 @@ const selectedBody = ref<number | null>(null)
 const canInspect = ref(false)
 /** What opening the inspector needs of the loaded sides: their models, reports and warm-ups. */
 let inspectable: { models: StageModel[], reports: readonly (MeasuredReport | null)[], warmupFrames: number[], hz: number, frames: number } | undefined
+/** Each side's worst moments, from its secondary report; empty until a replay with a report loads. */
+const worst = shallowRef<readonly (WorstReading | null)[]>([])
 /** The physics each side ran, as its capture names it. */
 const sideSolvers = ref<readonly string[]>([])
 
@@ -259,7 +266,7 @@ async function load() {
   try {
     loadingStep.value = 'Reading the recordings'
     // The first side's recording sets the clock, and the others start their scored part with it.
-    const { recordings, held, backends = props.backends, wholeRun = false, reports = [] } = await props.read()
+    const { recordings, held, backends = props.backends, wholeRun = false, reports = [], worst: worstRead = [] } = await props.read()
     loadingStep.value = 'Finding the model'
     const modelUrl = await fetchModelUrl(props.modelHash)
     loadingStep.value = 'Loading the model'
@@ -289,6 +296,9 @@ async function load() {
     })
     canInspect.value = props.inspectable
     transport.value = reactive(new TransportClock(timing.span, timing.hz))
+    worst.value = worstRead.some(Boolean) ? worstRead : []
+    if (props.startAt && wholeRun)
+      goTo(props.startAt.frame, props.startAt.loop)
     loadingStep.value = undefined
     cancelAnimationFrame(animationFrame)
     animationFrame = requestAnimationFrame(draw)
@@ -379,6 +389,21 @@ async function play(id: number, clock: TransportClock) {
   }
 }
 
+/**
+ * Pauses at run frame `frame` and loops over `loop`, run frames first and last inclusive, or clears the loop. Only a
+ * replay's clock starts at run frame 0.
+ */
+function goTo(frame: number, loop: readonly [number, number] | null) {
+  const clock = transport.value
+  if (!clock)
+    return
+  clock.playing = false
+  clock.clearLoop()
+  if (loop)
+    clock.loop = { from: Math.max(loop[0] / clock.hz, clock.span.from), to: Math.min((loop[1] + 1) / clock.hz, clock.span.to) }
+  clock.seek(frame / clock.hz)
+}
+
 /** Draws the sides as they are posed now, on every display frame, so the view turns smoothly while a pose is under way. */
 function draw(nowMs: number) {
   animationFrame = requestAnimationFrame(draw)
@@ -387,6 +412,9 @@ function draw(nowMs: number) {
   lastDrawMs = nowMs
   stage?.render()
   shownSeconds = posedSeconds
+  // The frame on the canvas, for a tool that exports frames: it waits for this before it takes a picture.
+  if (shownSeconds !== undefined && transport.value)
+    root.value?.setAttribute('data-shown-frame', String(Math.floor(shownSeconds * transport.value.hz + 1e-6)))
 }
 
 defineExpose({
@@ -452,7 +480,7 @@ onBeforeUnmount(() => {
       </template>
     </Alert>
 
-    <div :class="['relative min-h-0 flex-1']">
+    <div data-stage :class="['relative min-h-0 flex-1']">
       <div
         :class="['grid h-full min-h-60 gap-3']"
         :style="{ gridTemplateColumns: `repeat(${sides.length}, minmax(0, 1fr))` }"
@@ -476,7 +504,7 @@ onBeforeUnmount(() => {
       <canvas ref="canvas" :class="['absolute inset-0 z-1 h-full w-full', 'cursor-grab active:cursor-grabbing']" />
     </div>
 
-    <div :class="['flex flex-wrap items-center gap-2']">
+    <div data-transport :class="['flex flex-wrap items-center gap-2']">
       <Button
         :class="['min-w-24']"
         color="primary"
@@ -598,6 +626,15 @@ onBeforeUnmount(() => {
         @seek="(frame: number) => transport?.seek(frame / transport.hz)"
       />
     </div>
+
+    <WorstMomentsPanel
+      v-if="worst.length && transport"
+      :class="['max-h-72 overflow-y-auto']"
+      :sides="sides"
+      :readings="worst"
+      :hz="transport.hz"
+      @go="(frame: number, loop: readonly [number, number]) => goTo(frame, loop)"
+    />
 
     <p :class="['text-xs text-neutral-500 dark:text-neutral-400']">
       A part with its motion hidden holds its average pose from {{ heldFrom }}, on every side.
