@@ -1,8 +1,8 @@
 import type { ReplaySideKey, ReplayView } from '../replay-view'
-import type { WorstMoment, WorstReading } from '../worst-moments'
+import type { WorstMoment, WorstNeed, WorstReading, WorstSection } from '../worst-moments'
 
 import { itemAddress } from '../page/address'
-import { formatValue, momentWindow, ORDINARY_FRAMES, ordinaryWindow, WORST_KIND_NAMES } from '../worst-moments'
+import { formatValue, measuredAll, momentWindow, ORDINARY_FRAMES, ordinaryWindow, totalNeeds, WORST_KIND_NAMES } from '../worst-moments'
 
 export const WORST_PACKAGE_KIND = 'motion-review-worst-package'
 export const WORST_PACKAGE_VERSION = 1
@@ -60,7 +60,11 @@ export interface PackageCase {
    */
   readonly ordinary: { readonly from: number, readonly to: number, readonly overlaps: number, readonly address: string } | null
   /** Per kind, the worst value of each side, and per whole-run total, each side's value. */
-  readonly regression: readonly { readonly measure: string, readonly unit: string, readonly baseline: number | null, readonly candidate: number | null }[]
+  /**
+   * `needs` names the readings a row's values come from. A side whose report lacks one reads unmeasured, or its value
+   * is marked incomplete; a missing movement value of a faulted report reads as a detector check, and none otherwise.
+   */
+  readonly regression: readonly { readonly measure: string, readonly unit: string, readonly needs: readonly WorstNeed[], readonly baseline: number | null, readonly candidate: number | null }[]
   readonly reproduce: readonly string[]
 }
 
@@ -97,7 +101,7 @@ function worstOf(reading: WorstReading | null, kind: WorstMoment['kind'], source
   return reading?.moments.find(entry => entry.kind === kind && entry.source.startsWith(source) && !entry.injected)
 }
 
-const SOURCES = [['surface', 'surface'], ['armGarment', 'arm centreline'], ['movement', 'movement']] as const
+const SOURCES = [['surface', 'surface'], ['armGarment', 'arm centreline'], ['movement', 'movement']] as const satisfies readonly (readonly [WorstSection, string])[]
 
 /**
  * Builds one case from a replay: side `baselineKey` is the baseline and the other the candidate. Every moment of each
@@ -140,14 +144,15 @@ export function buildCase(input: CaseInput, baselineKey: ReplaySideKey, readingO
   const kinds = [...new Set(moments.filter(entry => !entry.injected).map(entry => `${entry.kind}|${SOURCES.find(([source]) => entry.source.startsWith(source))?.[0] ?? 'movement'}`))]
   const regression = [
     ...kinds.map((key) => {
-      const [kind, source] = key.split('|') as [WorstMoment['kind'], string]
+      const [kind, source] = key.split('|') as [WorstMoment['kind'], WorstSection]
       const baseline = worstOf(sides.baseline.reading, kind, source)
       const candidate = worstOf(sides.candidate.reading, kind, source)
-      return { measure: `${WORST_KIND_NAMES[kind]}, ${SOURCES.find(([name]) => name === source)?.[1] ?? source}`, unit: (baseline ?? candidate)!.unit, baseline: baseline?.value ?? null, candidate: candidate?.value ?? null }
+      return { measure: `${WORST_KIND_NAMES[kind]}, ${SOURCES.find(([name]) => name === source)?.[1] ?? source}`, unit: (baseline ?? candidate)!.unit, needs: kind === 'collapse' ? [source, 'collapse'] as const : [source] as const, baseline: baseline?.value ?? null, candidate: candidate?.value ?? null }
     }),
     ...[...new Set([...Object.keys(sides.baseline.reading?.totals ?? {}), ...Object.keys(sides.candidate.reading?.totals ?? {})])].map(measure => ({
       measure,
       unit: '',
+      needs: totalNeeds(measure),
       baseline: sides.baseline.reading?.totals[measure] ?? null,
       candidate: sides.candidate.reading?.totals[measure] ?? null,
     })),
@@ -242,8 +247,14 @@ export function summaryMarkdown(cases: readonly PackageCase[], notes: { readonly
     }
     lines.push('', '| Measure | Baseline | Candidate |', '| --- | --- | --- |')
     for (const row of entry.regression) {
-      const show = (value: number | null) => value === null ? 'none' : row.unit ? formatValue(value, row.unit as WorstMoment['unit']) : String(Number(value.toFixed(4)))
-      lines.push(`| ${row.measure} | ${show(row.baseline)} | ${show(row.candidate)} |`)
+      const show = (value: number | null, side: PackageCase['sides']['baseline']) => {
+        const measured = side.reading !== null && measuredAll(side.reading, row.needs)
+        if (value === null)
+          return !measured ? 'unmeasured' : row.needs.includes('movement') && side.reading!.injectedFaults.length ? 'detector check' : 'none'
+        const shown = row.unit ? formatValue(value, row.unit as WorstMoment['unit']) : String(Number(value.toFixed(4)))
+        return measured ? shown : `${shown} (incomplete)`
+      }
+      lines.push(`| ${row.measure} | ${show(row.baseline, baseline)} | ${show(row.candidate, candidate)} |`)
     }
     lines.push('', '| Side | Kind | Part | Value | Peak | Window | Other side | Address | Clips |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- |')
     for (const moment of entry.moments) {

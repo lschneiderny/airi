@@ -69,6 +69,30 @@ describe('buildCase', () => {
     const built = buildCase({ view, reports: { a: 'clean', b: 'faulted' }, faults: { a: [], b: ['flip:hairA@15'] }, recipes: { a: recipes.a, b: 'scenario gone' } }, 'a', json => readings.get(json)!)
     expect(built.moments.map(entry => entry.match.kind)).toEqual(['other-unmeasured', 'detector-check'])
     expect(built.reproduce).toContain(`# side B at ${'b'.repeat(40)}: no reproduction command, scenario gone`)
+    expect(summaryMarkdown([built], { perf: [], site: 'http://127.0.0.1:1' })).toContain('| One-frame spike, movement | 90.0° | detector check |')
+  })
+
+  it('reads a total as unmeasured where the report lacks its section, and as none where it measured nothing', () => {
+    const measured = { ...reading([]), totals: { 'surface crossing cases': 3, 'hair fast swing episodes': 2 } }
+    const lacking = { ...reading([]), status: 'incomplete' as const, missing: ['surface: no contact'], totals: { 'surface crossing cases': null, 'hair fast swing episodes': null } }
+    const readings = new Map<unknown, WorstReading>([['measured', measured], ['lacking', lacking]])
+    const built = buildCase({ view, reports: { a: 'measured', b: 'lacking' }, faults: { a: [], b: [] }, recipes }, 'a', json => readings.get(json)!)
+    const summary = summaryMarkdown([built], { perf: [], site: 'http://127.0.0.1:1' })
+    expect(summary).toContain('| surface crossing cases | 3 | unmeasured |')
+    expect(summary).toContain('| hair fast swing episodes | 2 | none |')
+  })
+
+  it('marks a value of a section the report lists missing incomplete, and a total of a rig without a skirt unmeasured', () => {
+    const measured = { ...reading([]), totals: { 'hair fast swing episodes': 2, 'narrowest skirt, share of bind width': 0.9 } }
+    const short = { ...reading([]), status: 'incomplete' as const, missing: ['movement: frames-short'], totals: { 'hair fast swing episodes': 1, 'narrowest skirt, share of bind width': 0.8 } }
+    const skirtless = { ...reading([]), missing: ['collapse: the rig has no skirt the measure reads'], totals: { 'hair fast swing episodes': 2, 'narrowest skirt, share of bind width': null } }
+    const unreadable = { ...reading([]), status: 'incomplete' as const, missing: ['report: not a secondary report v3'], totals: {} }
+    const readings = new Map<unknown, WorstReading>([['measured', measured], ['short', short], ['skirtless', skirtless], ['unreadable', unreadable]])
+    const summary = (b: string) => summaryMarkdown([buildCase({ view, reports: { a: 'measured', b }, faults: { a: [], b: [] }, recipes }, 'a', json => readings.get(json)!)], { perf: [], site: 'http://127.0.0.1:1' })
+    expect(summary('short')).toContain('| hair fast swing episodes | 2 | 1 (incomplete) |')
+    expect(summary('skirtless')).toContain('| narrowest skirt, share of bind width | 0.9 | unmeasured |')
+    expect(summary('skirtless')).toContain('| hair fast swing episodes | 2 | 2 |')
+    expect(summary('unreadable')).toContain('| hair fast swing episodes | 2 | unmeasured |')
   })
 
   it('makes no comparison row of an injected fault, and keeps one ordinary window clear of both sides', () => {
