@@ -1,6 +1,7 @@
 import type { ClipMaskGroup } from '@proj-airi/motion-driver-humanoid/clip-mask'
 
 import type { ClearanceAnalysis, ClearanceUnmeasurable, Side } from '../clearance/analysis'
+import type { SecondaryReportMovement } from '../movement/report'
 import type { Motion3dCue } from '../scenarios'
 import type { ArmContactResult } from './arm-contact'
 import type { SurfaceCase, SurfaceContactResult } from './surface-contact'
@@ -8,7 +9,7 @@ import type { SurfaceCase, SurfaceContactResult } from './surface-contact'
 import { cueFrame } from '../runner/cues'
 
 export const SECONDARY_REPORT_KIND = 'motion3d-secondary-report'
-export const SECONDARY_REPORT_VERSION = 2
+export const SECONDARY_REPORT_VERSION = 3
 export const SECONDARY_REPORT_FILE = 'secondary-report.json'
 
 /** A garment of the body model as the report describes it, so a reader can tell which piece `garment-<index>` is. */
@@ -92,9 +93,9 @@ export interface SecondaryReportSurface {
 }
 
 /**
- * `motion3d-secondary-report` v2: what hair, cloth and the arms did in one headless run, beside the run's own
+ * `motion3d-secondary-report` v3: what hair, cloth and the arms did in one headless run, beside the run's own
  * `summary.json`. Version 1 held the arm and garment contact of the arm centreline (#332); version 2 adds `surface`,
- * crossings of the deformed surfaces (#333).
+ * crossings of the deformed surfaces (#333); version 3 adds `movement`, how hair and cloth move (#334).
  */
 export interface Motion3dSecondaryReport {
   readonly kind: typeof SECONDARY_REPORT_KIND
@@ -155,6 +156,7 @@ export interface Motion3dSecondaryReport {
   readonly equivalence: { readonly checked: boolean }
   readonly armGarment: SecondaryReportArmGarment
   readonly surface: SecondaryReportSurface
+  readonly movement: SecondaryReportMovement
 }
 
 /** The status of an arm and garment reading: missing for any reason, else crossed or clean. */
