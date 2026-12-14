@@ -8,7 +8,7 @@ import type { MotionQaBridgeClient } from '../t3/bridge-client'
 import type { BenchLaunch, BenchScenario } from './matrix'
 import type { PowerLimit } from './power'
 import type { MMDPhysicsBackend, WalkResult } from './probe'
-import type { MeasuredWindows } from './summarize'
+import type { MeasuredWindows, RawRun } from './summarize'
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -90,17 +90,26 @@ export interface BenchRunOutcome {
   readonly probe?: BenchProbe
 }
 
-/** Ends the whole bench with `exitCode` after the current launch is torn down. */
+/**
+ * Ends the whole bench with `exitCode` after the current launch is torn down. `launchBroke` marks a stop caused by that
+ * launch alone (a hung mount, a session that could not open), which a caller that repeats launches may count as broken.
+ */
 class BenchStop extends Error {
-  constructor(message: string, readonly exitCode: number) {
+  constructor(message: string, readonly exitCode: number, readonly launchBroke = false) {
     super(message)
   }
+}
+
+/** Why `runBench` stopped before its last launch. */
+export interface BenchStopReason {
+  readonly message: string
+  readonly launchBroke: boolean
 }
 
 async function withinMountDeadline<T>(work: Promise<T>): Promise<T> {
   let timer: NodeJS.Timeout | undefined
   const deadline = new Promise<never>((_, reject) => {
-    timer = globalThis.setTimeout(reject, MOUNT_TIMEOUT_MS, new BenchStop(`the model did not mount within ${MOUNT_TIMEOUT_MS / 60_000} min; the launch was torn down`, BUSY_OR_HUNG_EXIT))
+    timer = globalThis.setTimeout(reject, MOUNT_TIMEOUT_MS, new BenchStop(`the model did not mount within ${MOUNT_TIMEOUT_MS / 60_000} min; the launch was torn down`, BUSY_OR_HUNG_EXIT, true))
   })
   try {
     return await Promise.race([work, deadline])
@@ -175,7 +184,7 @@ async function benchLaunch(launch: BenchLaunch, context: LaunchContext): Promise
   catch (error) {
     if (signal.aborted)
       throw error
-    throw new BenchStop(`${scenario.id} run ${run} could not start: ${errorMessageFrom(error) ?? 'unknown error'}`, error instanceof WorktreeBusyError ? 2 : 1)
+    throw new BenchStop(`${scenario.id} run ${run} could not start: ${errorMessageFrom(error) ?? 'unknown error'}`, error instanceof WorktreeBusyError ? 2 : 1, !(error instanceof WorktreeBusyError))
   }
   let measured: { startMs: number, endMs: number } | undefined
   let powerLimit: PowerLimit | null = null
@@ -266,7 +275,13 @@ async function benchLaunch(launch: BenchLaunch, context: LaunchContext): Promise
   }
   if (failure !== undefined || measured === undefined)
     return outcome(null, errorMessageFrom(failure) ?? 'the launch broke')
-  const raw = await readRawRun(perfDir)
+  let raw: RawRun
+  try {
+    raw = await readRawRun(perfDir)
+  }
+  catch (error) {
+    return outcome(null, `the perf recording is unreadable: ${errorMessageFrom(error) ?? 'unknown error'}`)
+  }
   const summary = summarizeBenchRun(raw, { scenario, run, modelFingerprint: model.fingerprint, measured, powerLimit, matrix: context.matrix })
   probe.windows = measuredWindowFacts(raw, measured) ?? undefined
   if (!summary.ok)
@@ -282,7 +297,7 @@ async function benchLaunch(launch: BenchLaunch, context: LaunchContext): Promise
  * (both stop the bench), 3 a host that stays busy or a hung mount (stops the bench), 4 `notAfter` passed before a
  * launch (stops the bench), 130 interrupted.
  */
-export async function runBench(options: BenchOptions): Promise<{ exitCode: number, outcomes: BenchRunOutcome[] }> {
+export async function runBench(options: BenchOptions): Promise<{ exitCode: number, outcomes: BenchRunOutcome[], stop?: BenchStopReason }> {
   const outcomes: BenchRunOutcome[] = []
   const scratch = mkdtempSync(join(tmpdir(), 'airi-qa-bench-'))
   let exitCode = 0
@@ -307,7 +322,7 @@ export async function runBench(options: BenchOptions): Promise<{ exitCode: numbe
           return { exitCode: 130, outcomes }
         if (error instanceof BenchStop) {
           options.log(`qa:bench: ${error.message}`)
-          return { exitCode: error.exitCode, outcomes }
+          return { exitCode: error.exitCode, outcomes, stop: { message: error.message, launchBroke: error.launchBroke } }
         }
         throw error
       }

@@ -7,7 +7,7 @@ import process from 'node:process'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
 import { errorMessageFrom } from '@moeru/std'
@@ -91,6 +91,8 @@ function parse(argv: readonly string[], cwd: string) {
   catch (error) {
     throw new UsageError(`--list ${values.list}: ${errorMessageFrom(error) ?? 'unreadable'}`)
   }
+  if (rigs.length === 0)
+    throw new UsageError(`--list ${values.list} names no rig`)
   if (values.rig) {
     const unknown = values.rig.filter(label => !rigs.some(rig => rig.label === label))
     if (unknown.length > 0)
@@ -173,6 +175,8 @@ async function main(): Promise<number> {
     writeFileSync(join(out, 'matched.json'), `${JSON.stringify(value, null, 2)}\n`)
     writeFileSync(join(out, 'matched.md'), formatMatchedReport(value))
   }
+  const scrub = (text: string) => [[out, '<out>'], [options.reference, '<reference>'], [options.candidate, '<candidate>'], [homedir(), '~']]
+    .reduce((result, [path, name]) => result.replaceAll(path, name), text)
   const log = (line: string) => process.stderr.write(`${line}\n`)
   log(`qa:bench-matched: ${options.rigs.length} rigs x ${options.scenarios.length} scenarios; out ${out}`)
   let stopped: string | null = null
@@ -198,11 +202,16 @@ async function main(): Promise<number> {
               physicsBackend: 'secondary',
               frameIntervals: true,
             })
-            const [outcome] = bench.outcomes
-            // 2: a busy worktree or a launch that could not open; 3: a busy host or a hung mount; 4 and 130: stop.
-            if (controller.signal.aborted || !outcome || [2, 3, 4, 130].includes(bench.exitCode) || !outcome.teardownOk)
-              throw new MatchedStop(`${side} run ${run} of ${rig.label} ${scenario.id} stopped the bench (exit ${bench.exitCode}${outcome && !outcome.teardownOk ? ', processes left behind' : ''})`)
-            return outcome
+            const runDir = join(out, rig.label, scenario.id, `group-${group}`, side, `${scenario.id}-${run}`)
+            // A hung mount or a session that could not open broke this launch only: it is excluded and replaced.
+            const [outcome] = bench.outcomes.length > 0 || !bench.stop?.launchBroke || controller.signal.aborted
+              ? bench.outcomes
+              : [{ scenario: scenario.id, run, runDir, record: null, error: bench.stop.message, teardownOk: true }]
+            // A busy worktree, a host that stays busy, a deadline, an interrupt or processes left behind stop the bench.
+            if (controller.signal.aborted || !outcome || !outcome.teardownOk)
+              throw new MatchedStop(`${side} run ${run} of ${rig.label} ${scenario.id} stopped the bench (exit ${bench.exitCode}${bench.stop ? `: ${scrub(bench.stop.message)}` : ''}${outcome && !outcome.teardownOk ? ', processes left behind' : ''})`)
+            // The reports name run folders relative to --out and no local path.
+            return { ...outcome, runDir: relative(out, outcome.runDir), ...(outcome.error === undefined ? {} : { error: scrub(outcome.error) }) }
           },
           onProgress: (current) => {
             cases[index] = { ...cases[index], result: current }
