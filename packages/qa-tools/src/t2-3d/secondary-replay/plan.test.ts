@@ -1,7 +1,7 @@
 import { SECONDARY_MAX_SUBSTEPS, SECONDARY_SUBSTEP } from '@proj-airi/motion-driver-humanoid/secondary-solver'
 import { describe, expect, it } from 'vitest'
 
-import { carryStep, LEAD_SECONDS, planReplay, RECOVERY_SECONDS, REPLAY_RATES, REPLAY_RECIPES, SAMPLES_PER_SECOND, TRANSITION_AT } from './plan'
+import { carryStep, LEAD_SECONDS, PIPELINE_PHYSICS_CAP, planReplay, RECOVERY_SECONDS, REPLAY_RATES, REPLAY_RECIPES, SAMPLES_PER_SECOND, TRANSITION_AT } from './plan'
 import { commonSamples } from './report'
 
 const WARMUP = 10
@@ -67,6 +67,9 @@ describe('planReplay', () => {
     // On the recording's grid, but after the live stall's 50 ms the 30 Hz updates show 12.1833 s and 12.2167 s.
     expect(() => planReplay('stall-live', 30, WARMUP, [AT + 0.2])).toThrow(RangeError)
     expect(planReplay('stall-live', 60, WARMUP, [AT + 0.2]).updates).toHaveLength(planReplay('stall-live', 60, WARMUP).updates.length)
+    // After a cut the root clock plays on from the event while the pose clock shows half a second later.
+    expect(() => planReplay('cut', 30, WARMUP, [AT + 1 / 60])).toThrow(/root clock/)
+    expect(() => planReplay('cut', 60, WARMUP, [AT + 1 / 60])).not.toThrow()
   })
 
   it('jumps the pose and the root as each recipe names', () => {
@@ -78,6 +81,25 @@ describe('planReplay', () => {
     expect(event('teleport')).toEqual({ kind: 'teleport', reset: true })
     expect(event('teleport-no-reset')).toEqual({ kind: 'teleport', reset: false })
     expect(event('none')).toBeUndefined()
+  })
+
+  it('follows the constructed teleport with an update whose substeps tell a kept carry from a cleared one, with the pipeline\'s cap and without it', () => {
+    for (const rate of REPLAY_RATES) {
+      for (const cap of [PIPELINE_PHYSICS_CAP, Number.POSITIVE_INFINITY]) {
+        const plan = planReplay('carry-teleport', rate, WARMUP)
+        const deliver = (k: number) => Math.min(plan.updates[k].interval, cap)
+        let carry = 0
+        for (let k = 0; k < plan.eventUpdate; k++)
+          carry = carryStep(carry, deliver(k)).carry
+        const e = plan.eventUpdate
+        const kept = carryStep(carryStep(carry, deliver(e)).carry, deliver(e + 1)).substeps
+        const cleared = carryStep(carryStep(0, deliver(e)).carry, deliver(e + 1)).substeps
+        expect(kept, `${rate} Hz, cap ${cap}`).not.toBe(cleared)
+        // The probe and the update after it return to the recovery clock's grid.
+        expect(plan.updates[e + 2].wall - plan.updates[e].wall).toBeCloseTo(2 / rate, 12)
+        expect(plan.updates[e + 1].interval).toBeLessThan(Math.min(1 / rate, PIPELINE_PHYSICS_CAP))
+      }
+    }
   })
 
   it('carries time into the constructed teleport at every rate', () => {

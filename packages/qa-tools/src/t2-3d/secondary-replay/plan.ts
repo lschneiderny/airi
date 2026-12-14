@@ -1,4 +1,5 @@
 import { SECONDARY_MAX_SUBSTEPS, SECONDARY_SUBSTEP } from '@proj-airi/motion-driver-humanoid/secondary-solver'
+import { MMD_PHYSICS_FIXED_STEP, MMD_PHYSICS_MAX_STEPS_PER_FRAME } from '@proj-airi/stage-ui-mmd/composables/mmd/frame-pipeline'
 
 /** The display rates a recording is replayed at, updates per second. */
 export const REPLAY_RATES = [30, 60, 144] as const
@@ -18,7 +19,8 @@ export const REFERENCE_RATE = 60
  * - `cut`: the pose jumps half a second ahead while the root keeps its place; the scene asks for a reset.
  * - `wrap`: a mixer loop wraps, the pose returns to the start of a two-second loop, and the pipeline resets on the loop.
  * - `teleport`: the root moves one bind height along the ground line; the scene asks for a reset, as the app does today.
- * - `carry-teleport`: `teleport` one substep fraction after a frame half a substep late, so the solver carries time into it.
+ * - `carry-teleport`: `teleport` one substep fraction after a frame half a substep late, so the solver carries time into
+ *   it; the update after it lasts a probe interval whose substeps tell a kept carry from a cleared one.
  * - `teleport-no-reset`: `teleport` without the reset: an injected fault in which the solver sweeps across the jump.
  */
 export const REPLAY_RECIPES = ['none', 'stall-live', 'stall-direct', 'pause', 'seek-forward', 'seek-backward', 'cut', 'wrap', 'teleport', 'carry-teleport', 'teleport-no-reset'] as const
@@ -184,21 +186,60 @@ export function planReplay(recipe: ReplayRecipe, rate: number, warmup: number, s
     }
   }
   const total = Math.round(RECOVERY_SECONDS * rate)
-  for (let j = 1; j <= total; j++)
-    push(zeroWall + j * step, step)
-  // The recording time each update shows: the elapsed time before the recovery clock, and the destination's time plus
-  // the time since the recovery clock from it on. A step inside one ordinary advance after the inserted ones would show
-  // at a different instant at each rate.
-  const shows = updates.map((update, k) => k < zeroUpdate ? update.wall : destination.pose + update.wall - zeroWall)
-  for (let k = 1; k < updates.length; k++) {
-    const [from, to] = [shows[k - 1], shows[k]]
-    if (to - from > 1e-9 && to - from <= updates[k].interval + 1e-9) {
-      const inside = steps.find(time => time > from + 1e-9 && time < to - 1e-9)
-      if (inside !== undefined)
-        throw new RangeError(`the step at ${inside} s falls inside the ${rate} Hz update ${k}, from ${from} s to ${to} s of the recording`)
+  const probe = recipe === 'carry-teleport' ? carryProbe(updates, step) : null
+  for (let j = 1; j <= total; j++) {
+    // The probe update and the one after it return to the grid of the recovery clock.
+    if (probe !== null && j <= 2)
+      push(j === 1 ? zeroWall + probe : zeroWall + 2 * step, j === 1 ? probe : 2 * step - probe)
+    else
+      push(zeroWall + j * step, step)
+  }
+  // Each update shows the elapsed time before the recovery clock, then the destination's time plus the time since. A
+  // step inside one ordinary advance of the pose or root clock would show at a different instant at each rate.
+  for (const [clock, start] of [['pose', destination.pose], ['root', destination.root]] as const) {
+    const shows = updates.map((update, k) => k < zeroUpdate ? update.wall : start + update.wall - zeroWall)
+    for (let k = 1; k < updates.length; k++) {
+      const [from, to] = [shows[k - 1], shows[k]]
+      if (to - from > 1e-9 && to - from <= updates[k].interval + 1e-9) {
+        const inside = steps.find(time => time > from + 1e-9 && time < to - 1e-9)
+        if (inside !== undefined)
+          throw new RangeError(`the step at ${inside} s falls inside the ${rate} Hz update ${k} of the ${clock} clock, from ${from} s to ${to} s of the recording`)
+      }
     }
   }
   return { recipe, rate, updates, eventUpdate, zeroUpdate, leadWall: at, destination, before }
+}
+
+/** The largest delta the frame pipeline hands the physics service, seconds. */
+export const PIPELINE_PHYSICS_CAP = MMD_PHYSICS_MAX_STEPS_PER_FRAME * MMD_PHYSICS_FIXED_STEP
+
+/**
+ * The interval of the update after `carry-teleport`'s event, chosen so its substep count tells a carry kept through
+ * the teleport from a cleared one. It follows the carry through `updates`, the plan up to and including the event, and
+ * works out the carry after the event both ways, once with the service receiving each interval as today's pipeline
+ * caps it and once uncapped, as the secondary cutover (#320) delivers it. The probe's fraction of a substep puts a
+ * substep boundary between the two carries in both cases, and its whole substeps keep it under the cap and the frame
+ * interval, so the pipeline delivers all of it.
+ */
+export function carryProbe(updates: readonly PlannedUpdate[], step: number): number {
+  const h = SECONDARY_SUBSTEP
+  // Each delivery gives the fractions of a substep that land a boundary between the kept and the cleared carry.
+  const windows = [PIPELINE_PHYSICS_CAP, Number.POSITIVE_INFINITY].map((cap) => {
+    const deliver = (interval: number) => Math.min(interval, cap)
+    let carry = 0
+    for (const update of updates.slice(0, -1))
+      carry = carryStep(carry, deliver(update.interval)).carry
+    const event = deliver(updates[updates.length - 1].interval)
+    const kept = carryStep(carry, event).carry / h
+    const cleared = carryStep(0, event).carry / h
+    return { from: 1 - Math.max(kept, cleared), to: 1 - Math.min(kept, cleared) }
+  })
+  const from = Math.max(...windows.map(window => window.from))
+  const to = Math.min(...windows.map(window => window.to))
+  // Without a common fraction, today's pipeline decides.
+  const fraction = from < to ? (from + to) / 2 : (windows[0].from + windows[0].to) / 2
+  const whole = Math.max(0, Math.floor(Math.min(step, PIPELINE_PHYSICS_CAP) / h + 1e-9) - 1)
+  return (whole + fraction) * h
 }
 
 /** What the solver owes and carries after one update, as `SecondarySolver.step` counts it. */

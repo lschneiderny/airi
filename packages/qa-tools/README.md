@@ -1672,7 +1672,8 @@ rotations along the shortest arc. A frame that begins with a step, such as a
 `hold-turn` cue's turn, is held until its own time; a step that falls between a
 rate's updates before the event gets an update of its own, so every rate shows
 it at the same instant. A step that any other ordinary update would span, on the
-recording times the recipe shows after its event, is refused. The `walk` has no
+recording times the recipe shows after its event on the pose or the root
+clock, is refused. The `walk` has no
 steps. The pipeline caps and
 delivers the physics delta and runs any reset exactly as in the app. A
 read-only probe in front of the service records the delta it received, each
@@ -1691,7 +1692,7 @@ start of the recovery clock:
 | `cut` | the pose jumps 0.5 s while the root stays; the reset request | at the event |
 | `wrap` | a trackless looping action on the mixer wraps, the pose returns to scored second 0, and the pipeline resets on the mixer's loop event | at the event |
 | `teleport` | the root moves one bind height along the ground line; the reset request, as the app's teleport does today | at the event |
-| `carry-teleport` | `teleport`, after a frame half a substep late, so the solver carries time into it | at the event |
+| `carry-teleport` | `teleport`, after a frame half a substep late, so the solver carries time into it; the next update lasts a probe interval whose substeps differ for a kept and a cleared carry, with today's physics cap and without it, and the one after returns to the grid | at the event |
 | `teleport-no-reset` | `teleport` without the reset: an injected fault, so the solver sweeps across the jump | at the event |
 
 `<out>/<label>/recording/` holds the recording. `<out>/<label>/replays/` holds
@@ -1739,8 +1740,8 @@ leaves every anchor-relative position as that replay has it. `relocation` holds
 the largest difference from it on the event's update, the next one, and through
 the recovery.
 
-`behaviour` lists what each event does against what #331 asks: eight substeps
-and an empty carry for a stall, no catch-up after a stall or a pause, a reset
+`behaviour` lists what each event does against what #331 asks: for a stall, a
+service delta equal to the pose's advance, eight substeps and an empty carry; no catch-up after a stall or a pause, a reset
 on the destination for a seek, cut or wrap, and a rigid relocation that keeps
 the carry for a teleport. `rigid-relocation` passes when no reset ran and the
 output on the event's update and the next matches the replay without the
