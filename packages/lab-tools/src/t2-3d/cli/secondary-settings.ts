@@ -36,6 +36,7 @@ function git(cwd: string, args: string[]): string | null {
 export async function secondarySettingsMotion3d(args: string[], context: Motion3dCliContext): Promise<number> {
   const only: string[] = []
   const configs: SettingsConfig[] = []
+  const merging = args.includes('--merge')
   const merge: string[] = []
   let baselineOnly = false
   let seed = 1
@@ -45,6 +46,8 @@ export async function secondarySettingsMotion3d(args: string[], context: Motion3
   try {
     for (let k = 0; k < args.length; k++) {
       const flag = args[k]
+      if (merging && flag !== '--merge' && flag !== '--out')
+        throw new Error(`--merge reads saved reports and cannot use ${flag}`)
       if (flag === '--list') {
         for (const stressCase of allCases())
           console.info(stressCase.id)
@@ -56,7 +59,7 @@ export async function secondarySettingsMotion3d(args: string[], context: Motion3
         continue
       }
       const value = args[++k]
-      if (value === undefined)
+      if (value === undefined || value.startsWith('--'))
         throw new Error(`${flag} needs a value`)
       if (flag === '--case')
         only.push(value)
@@ -75,6 +78,10 @@ export async function secondarySettingsMotion3d(args: string[], context: Motion3
       else
         throw new Error(`unknown flag ${flag}`)
     }
+    if (merging && merge.length < 2)
+      throw new Error('--merge needs at least two reports')
+    if (merge.includes(out))
+      throw new Error('--out would overwrite a source report')
     if (baselineOnly && configs.length > 0)
       throw new Error('--config baseline runs the baseline alone; leave out the other configurations')
   }
@@ -91,9 +98,7 @@ export async function secondarySettingsMotion3d(args: string[], context: Motion3
   let run: Record<string, unknown>
   let code = 0
   try {
-    if (merge.length > 0) {
-      if (only.length > 0 || configs.length > 0 || baselineOnly)
-        throw new Error('--merge takes reports only; it runs nothing')
+    if (merging) {
       const saved: SavedReport[] = await Promise.all(merge.map(async (path) => {
         const { run: _run, ...savedReport } = JSON.parse(await readFile(path, 'utf8')) as SettingsReport & { run: unknown }
         return { path, report: savedReport }
