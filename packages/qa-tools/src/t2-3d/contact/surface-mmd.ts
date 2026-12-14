@@ -58,7 +58,12 @@ export function readSurfaceSource(mmd: MMD): SurfaceMeshSource {
     return index < 0 ? null : index
   }
   const follows = mmd.pmx.bones.map(bone => bone.appendTransform && (bone.flag & PmxObject.Bone.Flag.HasAppendRotate) !== 0 && bone.appendTransform.ratio === 1 ? bone.appendTransform.parentIndex : -1)
-  return { ...readClearanceSource(mmd), legs: { left: legOf('left'), right: legOf('right') }, follows }
+  const clothJoints = mmd.pmx.joints.flatMap((joint) => {
+    const a = mmd.pmx.rigidBodies[joint.rigidbodyIndexA]
+    const b = mmd.pmx.rigidBodies[joint.rigidbodyIndexB]
+    return a && b && a.physicsMode !== 0 && b.physicsMode !== 0 ? [[a.boneIndex, b.boneIndex] as const] : []
+  })
+  return { ...readClearanceSource(mmd), clothJoints, legs: { left: legOf('left'), right: legOf('right') }, follows }
 }
 
 /** The secondary solver's collision tables of a loaded model, as its physics service reads them, in bind space. */

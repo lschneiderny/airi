@@ -21,6 +21,8 @@ export interface SurfaceGarment {
 
 /** The clearance source and the leg bones, so a leg's surface has a side. */
 export interface SurfaceMeshSource extends ClearanceMeshSource {
+  /** Bone pairs joined by a PMX joint between two simulated bodies. */
+  readonly clothJoints: readonly (readonly [number, number])[]
   readonly legs: Record<Side, number | null>
   /**
    * Per bone, the bone whose rotation it copies in full through an append (grant) transform, or -1. Such a bone moves
@@ -30,7 +32,7 @@ export interface SurfaceMeshSource extends ClearanceMeshSource {
 }
 
 export interface SurfacePart {
-  /** `garment-<index>` for a garment, `cloth-upper` or `cloth-lower` for loose cloth, else the kind, with `:<side>` when it has one. */
+  /** `garment-<index>` for a garment, `cloth-upper` or `cloth-lower` with a component bone index for loose cloth, else the kind, with `:<side>` when it has one. */
   readonly name: string
   readonly kind: SurfaceKind
   readonly side: Side | null
@@ -138,12 +140,63 @@ function boneLabels(source: SurfaceMeshSource, garments: readonly SurfaceGarment
   return { label, kind }
 }
 
+/**
+ * Separate loose panels only where both the rig and mesh are disconnected. Joining through all nonzero skin
+ * weights on a face keeps neighboring chains of a single sheet together, even across a material boundary.
+ * A shared rigid anchor does not connect the panels hanging from it.
+ */
+function separateLooseCloth(source: SurfaceMeshSource, { label, kind }: ReturnType<typeof boneLabels>): void {
+  const root = label.map((name, i) => name && kind.get(name)?.kind === 'cloth' ? i : -1)
+  const find = (i: number): number => {
+    while (root[i] !== i) {
+      root[i] = root[root[i]]
+      i = root[i]
+    }
+    return i
+  }
+  const join = (a: number, b: number) => {
+    if (root[a] >= 0 && root[b] >= 0 && label[a] === label[b]) {
+      const x = find(a)
+      const y = find(b)
+      root[Math.max(x, y)] = Math.min(x, y)
+    }
+  }
+  for (const [a, b] of source.clothJoints)
+    join(a, b)
+  const last = new Map<string, number>()
+  for (let t = 0; t < source.triangles.length; t += 3) {
+    last.clear()
+    for (let corner = t; corner < t + 3; corner++) {
+      const start = 4 * source.triangles[corner]
+      for (let slot = start; slot < start + 4; slot++) {
+        const bone = source.skinIndex[slot]
+        const name = label[bone]
+        if (!name || root[bone] < 0 || source.skinWeight[slot] <= 0)
+          continue
+        const previous = last.get(name)
+        if (previous !== undefined)
+          join(previous, bone)
+        last.set(name, bone)
+      }
+    }
+  }
+  label.forEach((name, bone) => {
+    if (name && root[bone] >= 0) {
+      const part = `${name}-${find(bone)}`
+      kind.set(part, { kind: 'cloth', side: null })
+      label[bone] = part
+    }
+  })
+}
+
 /** Classifies every triangle of the mesh into its part (`SurfaceParts`). */
 export function analyseSurfaceParts(source: SurfaceMeshSource, garments: readonly SurfaceGarment[]): SurfaceParts {
   const regions = regionsOf(source)
   const dominant = dominantBones(source)
   const wearing = armsWearing(source, sleeveOf(source, regions, dominant))
-  const { label: boneLabel, kind } = boneLabels(source, garments, regions)
+  const labels = boneLabels(source, garments, regions)
+  separateLooseCloth(source, labels)
+  const { label: boneLabel, kind } = labels
   const vertexCount = source.positions.length / 3
   const partIndex = new Map<string, number>()
   const parts: { name: string, kind: SurfaceKind, side: Side | null, simulated: boolean, triangles: number }[] = []

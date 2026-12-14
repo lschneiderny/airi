@@ -1656,7 +1656,11 @@ triangle.
   in three parts. Five checks test pairs of parts: `arm-clothing` (upper arm, forearm and hand against garments and
   loose cloth), `arm-body` (forearm and hand against the torso, hips and legs), `garment-body`, `hair-head` (hair
   against the head and neck, shoulders and torso) and `garment-layers` (each garment or loose cloth part against each
-  other one; loose cloth is one part per region, so layers inside it are not told apart). A check is `absent` when the model has no part
+  other one). Within each body region, loose panels form separate parts unless joints between simulated bodies or
+  skin weights on the same triangle connect them. A shared rigid anchor alone leaves them separate. The part name
+  ends in the lowest bone index of the connected set. Layer pairs keep the same order across frames even when the
+  crossing moves to a different triangle. Layers joined into one part remain indistinguishable.
+  A check is `absent` when the model has no part
   of a kind it needs; `triangles` shows the counts behind that. An absent check is not a missing measurement: `missing`
   lists `frames-short`, `non-finite-pose`, `no-rest-pose` or `non-finite-rest-pose` (a rest frame left out), and any
   reason makes `status` missing; otherwise `status` is `crossed` with any case, a deeper-than-rest one included, else

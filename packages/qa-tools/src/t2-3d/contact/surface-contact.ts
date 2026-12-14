@@ -40,7 +40,8 @@ export function surfaceCheck(a: SurfacePart, b: SurfacePart): { check: SurfaceCh
   for (const check of SURFACE_CHECKS) {
     const [first, second] = CHECK_KINDS[check]
     if (first.includes(a.kind) && second.includes(b.kind))
-      return { check, swap: false }
+      // Either layer can own the lower triangle index. Keep one time series for the unordered pair.
+      return { check, swap: check === 'garment-layers' && a.name > b.name }
     if (first.includes(b.kind) && second.includes(a.kind))
       return { check, swap: true }
   }

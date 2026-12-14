@@ -52,6 +52,7 @@ export function surfaceTestMesh(): SurfaceMeshSource {
     bones,
     regionRoots: { arm: [3, 4], head: [2], upper: [1], lower: [0] },
     arms: { left: { upper: 4, elbow: 5, wrist: 6, tip: null }, right: null },
+    clothJoints: [],
     legs: { left: 9, right: null },
     follows: bones.map((_, bone) => bone === 10 ? 9 : -1),
     hips: 0,
