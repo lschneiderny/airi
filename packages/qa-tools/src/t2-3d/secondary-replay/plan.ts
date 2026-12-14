@@ -79,10 +79,11 @@ export interface ReplayPlan {
   readonly zeroUpdate: number
   readonly destination: PlannedDestination
   /**
-   * The last update on the regular grid at or before the event. Common samples before the recovery clock starts count
-   * back from it, so they fall on updates at every rate although a stall, a pause or a late frame shifts the grid.
+   * The event's time on the regular grid, the same at every rate. Common samples before the recovery clock starts count
+   * back from it, so they fall on regular updates at every rate although a stall, a pause or a late frame shifts the
+   * clock after it.
    */
-  readonly leadUpdate: number
+  readonly leadWall: number
   /** For a stall, the update before it and where its pose was: the stall's first endpoint. */
   readonly before: { readonly update: number, readonly pose: number } | null
 }
@@ -94,8 +95,8 @@ export interface ReplayPlan {
  * event the update at elapsed time `t` shows recording time `t`, at every rate.
  *
  * `steps` are recording times at which the pose steps. One that falls between this rate's updates before the event
- * gets an update of its own, so every rate shows the step at the same instant and no solver step spans it. A step at or
- * after the update before the event, off this rate's grid, is refused: its time on the replay's clock depends on the event.
+ * gets an update of its own, so every rate shows the step at the same instant and no solver step spans it. A step that
+ * any other ordinary update would span, on the recording times the recipe shows, is refused.
  */
 export function planReplay(recipe: ReplayRecipe, rate: number, warmup: number, steps: readonly number[] = []): ReplayPlan {
   if (!Number.isInteger(rate / SAMPLES_PER_SECOND) || !Number.isInteger(warmup * SAMPLES_PER_SECOND))
@@ -109,10 +110,7 @@ export function planReplay(recipe: ReplayRecipe, rate: number, warmup: number, s
   const lastRegular = recipe === 'carry-teleport' ? eventIndex - 2 : eventIndex - 1
   const onGrid = (time: number) => Math.abs(time * rate - Math.round(time * rate)) < 1e-6
   const offGrid = [...new Set(steps.filter(time => !onGrid(time)))].sort((a, b) => a - b)
-  const late = offGrid.find(time => time > lastRegular * step - 1e-9)
-  if (late !== undefined)
-    throw new RangeError(`the step at ${late} s falls between ${rate} Hz updates at or after the event`)
-  const walls = [...Array.from({ length: lastRegular + 1 }, (_, k) => k * step), ...offGrid.filter(time => time > 0)].sort((a, b) => a - b)
+  const walls = [...Array.from({ length: lastRegular + 1 }, (_, k) => k * step), ...offGrid.filter(time => time > 0 && time < lastRegular * step)].sort((a, b) => a - b)
   walls.forEach((wall, k) => push(wall, k === 0 ? step : wall - walls[k - 1]))
   let zeroWall: number
   let destination: PlannedDestination = { pose: at, root: at, teleported: false }
@@ -188,7 +186,19 @@ export function planReplay(recipe: ReplayRecipe, rate: number, warmup: number, s
   const total = Math.round(RECOVERY_SECONDS * rate)
   for (let j = 1; j <= total; j++)
     push(zeroWall + j * step, step)
-  return { recipe, rate, updates, eventUpdate, zeroUpdate, leadUpdate: walls.length - (recipe === 'carry-teleport' ? 1 : 0), destination, before }
+  // The recording time each update shows: the elapsed time before the recovery clock, and the destination's time plus
+  // the time since the recovery clock from it on. A step inside one ordinary advance after the inserted ones would show
+  // at a different instant at each rate.
+  const shows = updates.map((update, k) => k < zeroUpdate ? update.wall : destination.pose + update.wall - zeroWall)
+  for (let k = 1; k < updates.length; k++) {
+    const [from, to] = [shows[k - 1], shows[k]]
+    if (to - from > 1e-9 && to - from <= updates[k].interval + 1e-9) {
+      const inside = steps.find(time => time > from + 1e-9 && time < to - 1e-9)
+      if (inside !== undefined)
+        throw new RangeError(`the step at ${inside} s falls inside the ${rate} Hz update ${k}, from ${from} s to ${to} s of the recording`)
+    }
+  }
+  return { recipe, rate, updates, eventUpdate, zeroUpdate, leadWall: at, destination, before }
 }
 
 /** What the solver owes and carries after one update, as `SecondarySolver.step` counts it. */
@@ -210,4 +220,13 @@ export function carryStep(carry: number, delta: number): CarryStep {
   if (substeps > SECONDARY_MAX_SUBSTEPS)
     return { substeps: SECONDARY_MAX_SUBSTEPS, capped: true, carry: 0 }
   return { substeps, capped: false, carry: Math.max(owed - substeps * SECONDARY_SUBSTEP, 0) }
+}
+
+/** The same plan with its teleport left out: the control a teleport's replay is compared with. */
+export function withoutTeleport(plan: ReplayPlan): ReplayPlan {
+  return {
+    ...plan,
+    updates: plan.updates.map(update => update.event?.kind === 'teleport' ? { ...update, event: null } : update),
+    destination: { ...plan.destination, teleported: false },
+  }
 }

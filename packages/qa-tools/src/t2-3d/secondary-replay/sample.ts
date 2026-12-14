@@ -13,14 +13,15 @@ export interface RecordingPoint {
 }
 
 /**
- * Places recording time `seconds` between two recorded frames. A time past either end holds that end's frame. A frame in
- * `steps` begins with a step: the time before it holds the frame before, and the step's own time shows the new frame.
+ * Places recording time `seconds` between two recorded frames. A time outside the recording is refused, so a short
+ * recording cannot pass for a frozen pose. A frame in `steps` begins with a step: the time before it holds the frame
+ * before, and the step's own time shows the new frame.
  */
 export function recordingPoint(seconds: number, hz: number, frames: number, steps: ReadonlySet<number>): RecordingPoint {
   const position = seconds * hz
   const frame = Math.floor(position + 1e-9)
-  if (frame < 0)
-    return { frame: 0, share: 0 }
+  if (position < -1e-9 || position > frames - 1 + 1e-9)
+    throw new RangeError(`recording time ${seconds} s lies outside the recording's ${((frames - 1) / hz).toFixed(4)} s`)
   if (frame >= frames - 1)
     return { frame: frames - 1, share: 0 }
   const share = Math.max(position - frame, 0)

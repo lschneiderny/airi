@@ -19,9 +19,9 @@ import { parsePoseRecording, POSE_RECORDING_FILES } from '../pose-recording'
 import { cueFrame } from '../runner/cues'
 import { runMotion3dScenario } from '../runner/run'
 import { motion3dScenarios } from '../scenarios'
-import { isReplayRecipe, planReplay, RECOVERY_SECONDS, REFERENCE_RATE, REPLAY_RATES, REPLAY_RECIPES, TRANSITION_AT } from '../secondary-replay/plan'
+import { isReplayRecipe, planReplay, RECOVERY_SECONDS, REFERENCE_RATE, REPLAY_RATES, REPLAY_RECIPES, TRANSITION_AT, withoutTeleport } from '../secondary-replay/plan'
 import { ReplayInputReference, replayRecording } from '../secondary-replay/replay'
-import { caseReport, integrityFailures, SECONDARY_REPLAY_KIND, SECONDARY_REPLAY_VERSION, sweepContrast, turnDegrees } from '../secondary-replay/report'
+import { caseReport, integrityFailures, SECONDARY_REPLAY_KIND, SECONDARY_REPLAY_VERSION, turnDegrees } from '../secondary-replay/report'
 import { Refusal } from './clearance'
 
 const usage = 'Usage: qa:motion3d secondary-replay (--model <pmx> [--label <name>] [--recording <run dir>] | --list <file>) --out <new directory> [--recipes <id,...>] [--rates 30,60,144]'
@@ -183,6 +183,8 @@ async function replayRig(model: ClearanceModel, options: Options, git: ReturnTyp
   let runFrames: Float32Array[] | null = null
   if (options.recording) {
     recording = await readRecording(options.recording)
+    if (recording.header.hz !== REFERENCE_RATE)
+      throw new Refusal(`--recording: the replay takes a ${REFERENCE_RATE} Hz recording; this one is ${recording.header.hz} Hz`)
   }
   else {
     await mkdir(join(dir, 'recording'), { recursive: true })
@@ -192,7 +194,7 @@ async function replayRig(model: ClearanceModel, options: Options, git: ReturnTyp
   }
   const steps = stepFrames(recording)
   const warmup = recording.header.scoredFrom
-  const results = new Map<string, { result: ReplayResult, rerun: string }>()
+  const results = new Map<string, { result: ReplayResult, rerun: string, control: ReplayResult | null }>()
   for (const recipe of options.recipes) {
     for (const rate of [REFERENCE_RATE, ...options.rates.filter(rate => rate !== REFERENCE_RATE)]) {
       signal.throwIfAborted()
@@ -201,31 +203,28 @@ async function replayRig(model: ClearanceModel, options: Options, git: ReturnTyp
       const started = performance.now()
       const result = await replayRecording({ model: model.path, recording, plan, steps, keepRotations })
       const rerun = await replayRecording({ model: model.path, recording, plan, steps })
+      // A teleport is compared with the same plan replayed without it: a rigid relocation leaves the output unchanged.
+      const control = plan.updates[plan.eventUpdate].event?.kind === 'teleport' ? await replayRecording({ model: model.path, recording, plan: withoutTeleport(plan), steps }) : null
       await writeReplay(join(dir, 'replays'), result)
-      results.set(`${recipe}-${rate}`, { result, rerun: rerun.digest })
-      console.info(`${model.label} ${recipe} ${rate} Hz: ${plan.updates.length} updates twice in ${((performance.now() - started) / 1000).toFixed(1)} s`)
+      results.set(`${recipe}-${rate}`, { result, rerun: rerun.digest, control })
+      console.info(`${model.label} ${recipe} ${rate} Hz: ${plan.updates.length} updates ${control ? 'twice and once without the teleport' : 'twice'} in ${((performance.now() - started) / 1000).toFixed(1)} s`)
     }
   }
   const any = [...results.values()][0].result
   const reference = await ReplayInputReference.load(model.path, recording, steps, { colliders: any.colliderBones, anchors: any.anchorBones })
   try {
     const cases: ReplayCaseReport[] = []
-    for (const [, { result, rerun }] of results) {
+    for (const [, { result, rerun, control }] of results) {
       const { destination, before } = result.plan
       const offset = destination.teleported ? result.bindHeight : 0
       const expected = { zero: reference.inputsAt(destination.pose, destination.root, offset), before: before ? reference.inputsAt(before.pose, before.pose) : null }
-      cases.push(caseReport(result, rerun, expected, results.get(`${result.plan.recipe}-${REFERENCE_RATE}`)?.result ?? null))
+      cases.push(caseReport(result, rerun, expected, results.get(`${result.plan.recipe}-${REFERENCE_RATE}`)?.result ?? null, control))
     }
     const at = warmup + TRANSITION_AT
     const pathGap = options.rates.filter(rate => rate !== REFERENCE_RATE).map((rate) => {
       const [coarse, fine] = rate < REFERENCE_RATE ? [rate, REFERENCE_RATE] : [REFERENCE_RATE, rate]
       const gap = reference.pathGap(at, at + RECOVERY_SECONDS, coarse, fine)
       return { rate, coarse, fine, largest: gap.largest / any.bindHeight, mean: gap.mean / any.bindHeight }
-    })
-    const sweep = options.rates.flatMap((rate) => {
-      const teleport = cases.find(entry => entry.recipe === 'teleport' && entry.rate === rate)
-      const swept = cases.find(entry => entry.recipe === 'teleport-no-reset' && entry.rate === rate)
-      return teleport && swept ? [sweepContrast(teleport, swept)] : []
     })
     const none60 = results.get(`none-${REFERENCE_RATE}`)?.result
     const report = {
@@ -234,19 +233,16 @@ async function replayRig(model: ClearanceModel, options: Options, git: ReturnTyp
       rig: model.label,
       assetSha256: recording.header.rig.assetSha256,
       performerSha256: performerSha256(recording),
-      input: { ...REPLAY_INPUT, hz: recording.header.hz, frames: recording.header.frames, source: recording.header.source, steps, recorded: runFrames !== null },
+      // What the recording holds, read from its own header, whether this command recorded it or read it.
+      input: { scenario: recording.header.source.scenario.id, seed: recording.header.source.scenario.seed, warmupSeconds: warmup, seconds: recording.header.frames / recording.header.hz - warmup, hz: recording.header.hz, frames: recording.header.frames, source: recording.header.source, steps, recorded: runFrames !== null },
       bindHeight: any.bindHeight,
       points: any.points.length,
       fidelity60: runFrames && none60 ? fidelity(runFrames, none60) : null,
       pathGap,
-      sweep,
       cases,
     }
     await writeFile(join(dir, 'report.json'), `${JSON.stringify(report, null, 2)}\n`)
-    const integrity = [
-      ...cases.flatMap(entry => integrityFailures(entry, model.label)),
-      ...sweep.filter(entry => !entry.detected).map(entry => `${model.label} ${entry.rate} Hz: the jump reading does not tell the injected sweep (${entry.swept}) from the teleport (${entry.teleport})`),
-    ]
+    const integrity = cases.flatMap(entry => integrityFailures(entry, model.label))
     return { report, integrity }
   }
   finally {
@@ -263,7 +259,7 @@ function printRig(report: Awaited<ReturnType<typeof replayRig>>['report']) {
     const zero = entry.atZero
     const largest = entry.against60?.reduce((worst, sample) => Math.max(worst, sample.largest ?? 0), 0)
     const failed = entry.behaviour.filter(check => !check.ok).map(check => check.id)
-    console.info(`  ${entry.recipe.padEnd(17)} ${String(entry.rate).padStart(4)}  ${entry.deterministic ? 'yes' : 'NO '}  ${`${zero.substeps} ${fixed((zero.delta ?? Number.NaN) * 1000, 2)} ms ${fixed(zero.carry * 1000, 3)} ms${zero.reset ? ' reset' : ''}`.padEnd(37)} ${`${fixed(entry.peaks.speed.value, 3)}@${fixed(entry.peaks.speed.seconds, 3)}`.padEnd(19)} ${fixed(largest, 5).padEnd(22)} ${failed.length ? `FAILS ${failed.join(',')}` : entry.recipe === 'teleport-no-reset' ? 'fault injected' : 'as #331 asks'}`)
+    console.info(`  ${entry.recipe.padEnd(17)} ${String(entry.rate).padStart(4)}  ${entry.deterministic ? 'yes' : 'NO '}  ${`${zero.substeps} ${fixed((zero.delta ?? Number.NaN) * 1000, 2)} ms ${fixed(zero.carry * 1000, 3)} ms${zero.reset ? ' reset' : ''}`.padEnd(37)} ${`${fixed(entry.peaks.speed.value, 3)}@${fixed(entry.peaks.speed.seconds, 3)}`.padEnd(19)} ${fixed(largest, 5).padEnd(22)} ${failed.length ? `FAILS ${failed.join(',')}` : entry.recipe === 'teleport-no-reset' ? 'injected sweep seen' : 'as #331 asks'}`)
   }
 }
 
@@ -294,7 +290,7 @@ export async function secondaryReplayMotion3d(args: readonly string[], context: 
         console.error(`qa:motion3d secondary-replay: ${model.label}: ${errorMessageFrom(error) ?? 'unknown failure'}`)
       }
     }
-    await writeFile(join(options.out, 'secondary-replay.json'), `${JSON.stringify({ kind: SECONDARY_REPLAY_KIND, version: SECONDARY_REPLAY_VERSION, gitSha: git.gitSha, dirty: git.dirty, input: REPLAY_INPUT, recipes: options.recipes, rates: options.rates, rigs }, null, 2)}\n`)
+    await writeFile(join(options.out, 'secondary-replay.json'), `${JSON.stringify({ kind: SECONDARY_REPLAY_KIND, version: SECONDARY_REPLAY_VERSION, gitSha: git.gitSha, dirty: git.dirty, input: options.recording ? null : REPLAY_INPUT, recipes: options.recipes, rates: options.rates, rigs }, null, 2)}\n`)
     const failures = rigs.flatMap(rig => rig.error ? [`${rig.label}: ${rig.error}`] : rig.integrity)
     failures.forEach(failure => console.error(`qa:motion3d secondary-replay: ${failure}`))
     console.info(`results: ${join(options.out, 'secondary-replay.json')}`)

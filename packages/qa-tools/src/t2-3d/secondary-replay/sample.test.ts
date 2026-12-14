@@ -84,12 +84,13 @@ describe('recordingSampler', () => {
 })
 
 describe('recordingPoint', () => {
-  it('lands on a frame despite rounding in an accumulated clock, and holds the ends', () => {
+  it('lands on a frame despite rounding in an accumulated clock, and refuses times outside the recording', () => {
     let clock = 0
     for (let k = 0; k < 720; k++)
       clock += 1 / 60
     expect(recordingPoint(clock, 60, 1000, new Set())).toEqual({ frame: 720, share: 0 })
-    expect(recordingPoint(-1, 60, 10, new Set())).toEqual({ frame: 0, share: 0 })
-    expect(recordingPoint(1, 60, 10, new Set())).toEqual({ frame: 9, share: 0 })
+    expect(recordingPoint(9 / 60, 60, 10, new Set())).toEqual({ frame: 9, share: 0 })
+    expect(() => recordingPoint(-1, 60, 10, new Set())).toThrow(RangeError)
+    expect(() => recordingPoint(1, 60, 10, new Set())).toThrow(RangeError)
   })
 })

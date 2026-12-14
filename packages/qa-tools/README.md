@@ -1659,7 +1659,9 @@ The module is `src/t2-3d/secondary-replay/`. For each model it first runs the
 seconds, on the runner's unchanged 60 Hz clock, and keeps its
 [pose recording](#pose-recording): the pose after grants and IK and before
 physics. With `--model` and `--recording <run dir>` it reads a
-`qa:motion3d run` directory's recording instead. It then replays that one
+`qa:motion3d run` directory's recording instead; it must be 60 Hz, and a
+replay that asks for a time outside it stops with an error rather than holding
+the last frame. The report's `input` is read from the recording's header. It then replays that one
 recording for each recipe at each rate, twice, on a freshly loaded copy of the
 model, through the app's `MMDFramePipeline` and the secondary solver's physics
 service. A pose stage sets the recording at the replay's clock, which advances
@@ -1669,7 +1671,8 @@ translations, the root's position and morph weights interpolate linearly and
 rotations along the shortest arc. A frame that begins with a step, such as a
 `hold-turn` cue's turn, is held until its own time; a step that falls between a
 rate's updates before the event gets an update of its own, so every rate shows
-it at the same instant, and one after the event is refused. The `walk` has no
+it at the same instant. A step that any other ordinary update would span, on the
+recording times the recipe shows after its event, is refused. The `walk` has no
 steps. The pipeline caps and
 delivers the physics delta and runs any reset exactly as in the app. A
 read-only probe in front of the service records the delta it received, each
@@ -1714,32 +1717,43 @@ copy of the model independently of the replay's clock; the peaks of speed and
 deflection at native update times; and, against the 60 Hz replay of the same
 recipe, the largest and mean difference of the anchor-relative positions at
 common samples every sixth of a second, from 1 s before the recovery clock to
-5 s after it. Samples before the recovery clock count back from the last
-update on the regular grid, so a stall's or a pause's gap is left out. It also
+5 s after it. Samples before the recovery clock count back from scored
+second 2 on the regular grid, so a stall's or a pause's gap or the late frame
+before `carry-teleport` is left out. It also
 holds `fidelity60`, the largest turn between the 60 Hz `none` replay's
 simulated bones and the recorded run's, and `pathGap`: how far the input path a
-finer rate sees between updates lies from the straight chords of the coarser
-rate's updates, which its solver interpolates along. Equal inputs at the common
-samples do not make the paths between them equal, so a rate difference no
-larger than what this gap explains is a sampling effect, not the solver's. The
-path is measured on what the solver reads: each particle's base on its anchor
-and each collider's shape points, a capsule's two ends and a box's centre and
-axes.
+finer rate sees between updates lies from the path the coarser rate's solver
+interpolates between its updates. Equal inputs at the common samples do not make
+the paths between them equal. The path is measured on what the solver reads and interpolates as it does: each
+particle's base, sphere centre and capsule end along straight chords, and each
+box's centre along a chord with its orientation along the shortest arc.
+`pathGap` is an input diagnostic. It shows how far sampling alone moves the
+solver's input between rates; it gives no bound on how the solver responds, so
+it cannot split an output difference into sampling and solver shares.
 
 `atEvent.jump` is the largest distance a simulated point moved relative to its
-anchor on the event's update, in bind heights. `sweep` compares it per rate
-between `teleport` and the injected `teleport-no-reset`: the reading must be
-larger for the injected sweep, which shows it can see one. It sets no limit.
+anchor on the event's update, in bind heights, as a diagnostic. Each teleport
+recipe is also replayed once more with the same plan and no teleport. The
+solver's forces do not depend on where the body stands, so a rigid relocation
+leaves every anchor-relative position as that replay has it. `relocation` holds
+the largest difference from it on the event's update, the next one, and through
+the recovery.
 
 `behaviour` lists what each event does against what #331 asks: eight substeps
 and an empty carry for a stall, no catch-up after a stall or a pause, a reset
 on the destination for a seek, cut or wrap, and a rigid relocation that keeps
-the carry for a teleport. `rigid-relocation` checks only that the solver ran no
-reset; its `saw` carries the jump reading, the observed part. The table marks
-`teleport-no-reset` as an injected fault, not as a pass. A failing check is a
-finding, not a failure of the command. The exit code is 1 when a replay did not repeat itself, read inputs
-away from its destination, the jump reading missed the injected sweep, or a
-model failed, and 2 on invalid arguments. A label must be one path segment.
+the carry for a teleport. `rigid-relocation` passes when no reset ran and the
+output on the event's update and the next matches the replay without the
+teleport to within `RELOCATION_TOLERANCE`, an equality tolerance for float
+rounding. `teleport-no-reset` must fail that check (`sweep-detected`), which
+shows the check can see a sweep. The solver does not expose its carry, so the
+carry columns are what its carry rule expects from the deltas and resets
+observed, and they hold while the observed substeps match: `carryBreak` names
+the first update where they do not. `carry-kept` passes only when the observed
+substeps follow the kept carry and some update takes a count a cleared carry
+would not. A failing check is a finding, not a failure of the command. The exit code is 1 when a replay did not repeat itself, read inputs
+away from its destination, left the carry rule outside a teleport, did not see
+the injected sweep, or a model failed, and 2 on invalid arguments. A label must be one path segment.
 
 ### Trace format
 

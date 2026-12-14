@@ -44,7 +44,11 @@ export interface ReplayUpdates {
   readonly reset: boolean[]
   /** Substeps the service took, from its own count. */
   readonly substeps: number[]
-  /** The solver's owed time after the update and whether the update hit the substep cap, counted as the solver counts them. */
+  /**
+   * The solver's owed time after the update and whether the update hit the substep cap, as the solver's carry rule
+   * expects them from the deltas received and the resets seen. The solver does not expose its carry: the expectation
+   * holds while the observed substeps match it, and `carryBreak` names the first update where they do not.
+   */
   readonly carry: number[]
   readonly capped: boolean[]
   /** The largest distance of a simulated point from its drawn place relative to its anchor, in bind heights. */
@@ -73,6 +77,8 @@ export interface ReplayResult {
   readonly inputs: { readonly before: ReplayInputs | null, readonly event: ReplayInputs, readonly zero: ReplayInputs, readonly reset: ReplayInputs | null }
   /** SHA-256 of the update sequence and every simulated bone's local rotation after every update, for determinism. */
   readonly digest: string
+  /** The first update whose observed substeps differ from the carry rule's expectation, or null. */
+  readonly carryBreak: number | null
   /** Every update's simulated bone rotations, only when asked for. */
   readonly rotations: Float64Array | null
   /** Indices into `boneNames` of the bones whose rotations the window and `rotations` hold. */
@@ -253,8 +259,7 @@ export async function replayRecording(options: ReplayOptions): Promise<ReplayRes
     const count = plan.updates.length
     const updates: ReplayUpdates = { wall: [], interval: [], advance: [], pose: [], root: [], offsetX: [], event: [], delta: [], reset: [], substeps: [], carry: [], capped: [], deflection: [], speed: [] }
     const zeroWall = plan.updates[plan.zeroUpdate].wall
-    const leadWall = plan.updates[plan.leadUpdate].wall
-    const first = plan.updates.findIndex(update => update.wall >= Math.min(leadWall, zeroWall) - LEAD_SECONDS - 1e-9)
+    const first = plan.updates.findIndex(update => update.wall >= Math.min(plan.leadWall, zeroWall) - LEAD_SECONDS - 1e-9)
     const window = new Float32Array((count - first) * segmentCount * 3)
     const hash = createHash('sha256')
     const local = new Float64Array(simulatedBones.length * 4)
@@ -262,6 +267,7 @@ export async function replayRecording(options: ReplayOptions): Promise<ReplayRes
     const windowRotations = new Float32Array((count - first) * local.length)
     const inputs: { before: ReplayInputs | null, event: ReplayInputs | null, zero: ReplayInputs | null, reset: ReplayInputs | null } = { before: null, event: null, zero: null, reset: null }
     let carry = 0
+    let carryBreak: number | null = null
     let substepsSoFar = 0
     for (let k = 0; k < count; k++) {
       const planned = plan.updates[k]
@@ -283,7 +289,7 @@ export async function replayRecording(options: ReplayOptions): Promise<ReplayRes
       // The solver's own first step resets it, as a reset does.
       const counted = probe.delta === null ? { substeps: 0, capped: false, carry } : carryStep(probe.resetSeen || k === 0 ? 0 : carry, probe.delta)
       if (counted.substeps !== substeps)
-        throw new Error(`update ${k}: the service took ${substeps} substeps, the carry count expects ${counted.substeps}`)
+        carryBreak ??= k
       carry = counted.carry
       if (k === plan.before?.update)
         inputs.before = probe.seen
@@ -340,6 +346,7 @@ export async function replayRecording(options: ReplayOptions): Promise<ReplayRes
       window: { first, positions: window, rotations: windowRotations },
       inputs: { before: inputs.before, event: inputs.event, zero: inputs.zero, reset: inputs.reset },
       digest: hash.digest('hex'),
+      carryBreak,
       rotations,
       simulatedBones,
       boneNames: bones.map(bone => bone.name),
@@ -359,8 +366,10 @@ export async function replayRecording(options: ReplayOptions): Promise<ReplayRes
  * independently of a replay's clock: the destination a replay should have read, and the input path between updates.
  */
 export class ReplayInputReference {
-  /** The points the solver interpolates between updates, each fixed in a bone's frame (-1: the mesh's): every particle's base, carried by its anchor, and each collider's centre, capsule ends or box axes. */
+  /** Points the solver interpolates linearly between updates, each fixed in a bone's frame (-1: the mesh's): every particle's base, carried by its anchor, and each sphere's centre and capsule's ends. */
   private readonly solverPoints: { readonly bone: number, readonly local: Vector3 }[]
+  /** Box colliders, whose centre the solver interpolates linearly and whose orientation along the shortest arc: each box's frame in its bone's and its half axes. */
+  private readonly solverBoxes: { readonly bone: number, readonly offset: Matrix4, readonly axes: readonly Vector3[] }[] = []
 
   private constructor(private readonly loaded: Awaited<ReturnType<typeof loadHeadlessMMD>>, private readonly sampler: RecordingSampler, private readonly colliders: number[], private readonly anchors: number[]) {
     const { mmd } = loaded
@@ -375,11 +384,13 @@ export class ReplayInputReference {
       const offset = inBone(body.boneIndex).multiply(new Matrix4().compose(new Vector3(...body.shapePosition), new Quaternion().setFromEuler(new Euler(x, y, z, 'YXZ')), new Vector3(1, 1, 1)))
       const [sx, sy, sz] = body.shapeSize
       // PMX shapes: 0 sphere, 1 box, 2 capsule. A capsule's axis is its local y; its ends are what the solver reads.
-      const ends = body.shapeType === 2
-        ? [new Vector3(0, sy / 2, 0), new Vector3(0, -sy / 2, 0)]
-        : body.shapeType === 1 ? [new Vector3(), new Vector3(sx, 0, 0), new Vector3(0, sy, 0), new Vector3(0, 0, sz)] : [new Vector3()]
-      for (const end of ends)
-        this.solverPoints.push({ bone: body.boneIndex, local: end.applyMatrix4(offset) })
+      if (body.shapeType === 1) {
+        this.solverBoxes.push({ bone: body.boneIndex, offset, axes: [new Vector3(sx, 0, 0), new Vector3(0, sy, 0), new Vector3(0, 0, sz)] })
+      }
+      else {
+        for (const end of body.shapeType === 2 ? [new Vector3(0, sy / 2, 0), new Vector3(0, -sy / 2, 0)] : [new Vector3()])
+          this.solverPoints.push({ bone: body.boneIndex, local: end.applyMatrix4(offset) })
+      }
     }
   }
 
@@ -415,34 +426,51 @@ export class ReplayInputReference {
     return { root: [mesh.position.x, mesh.position.y, mesh.position.z], colliders: transforms(this.colliders), anchors: transforms(this.anchors) }
   }
 
-  /** World positions of the solver's interpolated points at recording time `t`, three values each. */
-  private solverPointsAt(t: number): number[] {
+  /** The solver's inputs at recording time `t`, in world space: its linear points, and each box's centre, rotation and scale. */
+  private solverInputsAt(t: number): { points: number[], boxes: { centre: Vector3, rotation: Quaternion, scale: Vector3 }[] } {
     this.inputsAt(t, t)
     const { mesh } = this.loaded.mmd
+    const world = (bone: number) => bone < 0 ? mesh.matrixWorld : mesh.skeleton.bones[bone].matrixWorld
     const point = new Vector3()
-    return this.solverPoints.flatMap(({ bone, local }) => point.copy(local).applyMatrix4(bone < 0 ? mesh.matrixWorld : mesh.skeleton.bones[bone].matrixWorld).toArray())
+    const points = this.solverPoints.flatMap(({ bone, local }) => point.copy(local).applyMatrix4(world(bone)).toArray())
+    const boxes = this.solverBoxes.map(({ bone, offset }) => {
+      const frame = { centre: new Vector3(), rotation: new Quaternion(), scale: new Vector3() }
+      new Matrix4().multiplyMatrices(world(bone), offset).decompose(frame.centre, frame.rotation, frame.scale)
+      return frame
+    })
+    return { points, boxes }
   }
 
   /**
-   * How far the input path a `fine` replay sees between updates lies from the straight chords between the updates of a
-   * `coarse` replay, along which its solver interpolates, from recording time `from` to `to` without events: the
-   * largest and the mean distance, model units, over every particle base and collider point the solver reads. It
-   * measures what sampling alone changes between rates: equal inputs at the common samples do not make the paths
-   * between them equal. It is no bound on the output difference.
+   * How far the input path a `fine` replay sees between updates lies from the path a `coarse` replay's solver
+   * interpolates between its updates, from recording time `from` to `to` without events: the largest and the mean
+   * distance, model units, over every particle base, sphere centre and capsule end (interpolated linearly), and each
+   * box's centre and axis ends (its centre linearly, its orientation along the shortest arc). It is an input
+   * diagnostic: it shows how much sampling alone changes what the solver reads between rates, and gives no bound on how
+   * the solver responds.
    */
   pathGap(from: number, to: number, coarse: number, fine: number): { largest: number, mean: number } {
     let largest = 0
     let sum = 0
     let count = 0
-    const at = new Map<number, number[]>()
+    const add = (d: number) => {
+      largest = Math.max(largest, d)
+      sum += d
+      count++
+    }
+    const at = new Map<number, ReturnType<ReplayInputReference['solverInputsAt']>>()
     const chordEnd = (k: number) => {
       let value = at.get(k)
       if (!value) {
-        value = this.solverPointsAt(k / coarse)
+        value = this.solverInputsAt(k / coarse)
         at.set(k, value)
       }
       return value
     }
+    const centre = new Vector3()
+    const rotation = new Quaternion()
+    const expected = new Vector3()
+    const actualEnd = new Vector3()
     for (let j = Math.ceil(from * fine - 1e-9); j <= Math.floor(to * fine + 1e-9); j++) {
       const t = j / fine
       const k = Math.floor(t * coarse + 1e-9)
@@ -451,13 +479,20 @@ export class ReplayInputReference {
         continue
       const a = chordEnd(k)
       const b = chordEnd(k + 1)
-      const actual = this.solverPointsAt(t)
-      for (let i = 0; i < actual.length; i += 3) {
-        const d = Math.hypot(...[0, 1, 2].map(n => actual[i + n] - (a[i + n] + (b[i + n] - a[i + n]) * share)))
-        largest = Math.max(largest, d)
-        sum += d
-        count++
-      }
+      const actual = this.solverInputsAt(t)
+      for (let i = 0; i < actual.points.length; i += 3)
+        add(Math.hypot(...[0, 1, 2].map(n => actual.points[i + n] - (a.points[i + n] + (b.points[i + n] - a.points[i + n]) * share))))
+      this.solverBoxes.forEach(({ axes }, n) => {
+        const box = actual.boxes[n]
+        centre.lerpVectors(a.boxes[n].centre, b.boxes[n].centre, share)
+        rotation.slerpQuaternions(a.boxes[n].rotation, b.boxes[n].rotation, share)
+        add(box.centre.distanceTo(centre))
+        for (const axis of axes) {
+          expected.copy(axis).multiply(box.scale).applyQuaternion(rotation).add(centre)
+          actualEnd.copy(axis).multiply(box.scale).applyQuaternion(box.rotation).add(box.centre)
+          add(actualEnd.distanceTo(expected))
+        }
+      })
     }
     return { largest, mean: count ? sum / count : 0 }
   }
