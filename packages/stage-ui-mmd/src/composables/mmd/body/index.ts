@@ -38,8 +38,11 @@ import { MMDBodyPose } from './pose'
 import { buildBodyRigTraits, fitMMDArmVolumes } from './rig-traits'
 import { readMMDArmCollisionReport } from './secondary-motion'
 
+export type { MMDBodyModel } from './body-model'
+export { readMMDBodyModel } from './body-model'
 export type { MMDBodyRoot, MMDLocomotionGoal } from './locomotion'
 export type { MMDBodyEvent } from './performer'
+export type { MMDArmCollisionReport } from './secondary-motion'
 export { prepareMMDSecondaryMotion } from './secondary-motion'
 
 /** The body model as the diagnostics snapshot publishes it (`arms.bodyModel`); `MMDArms` fills `armCollisions` once the setup ran. */
