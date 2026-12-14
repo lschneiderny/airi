@@ -177,21 +177,33 @@ function follow(part: FollowTarget | undefined) {
 // A part that holds still is not followed: hiding the followed part goes back to the whole body.
 watch(hidden, parts => followed.value && followed.value !== 'inspected' && parts.includes(followed.value) && follow(undefined))
 
-/** Draws the overlays for the poses the models hold now, at motion time `seconds`. */
-function updateInspector(seconds: number) {
-  if (!inspectable || !inspectors.value.length)
+/**
+ * Draws the overlays for the poses the models hold now, at motion time `seconds`, while the inspector is open. A pose
+ * with a hidden part is not the recording the report measured, so its crossings are left out.
+ */
+function updateInspector(seconds: number, parts: readonly BodyPart[] = hidden.value) {
+  if (!inspectable || !inspectorOpen.value || !inspectors.value.length)
     return
   const { hz, frames } = inspectable
-  snapshots.value = inspectors.value.map((inspector, side) => inspector.update(Math.min(Math.max(Math.floor((seconds + (players[side]?.offsetSeconds ?? 0)) * hz + 1e-6), 0), frames - 1)))
+  snapshots.value = inspectors.value.map((inspector, side) => inspector.update(Math.min(Math.max(Math.floor((seconds + (players[side]?.offsetSeconds ?? 0)) * hz + 1e-6), 0), frames - 1), parts.length > 0))
 }
 
-/** Opens the rig inspector: reads each side's rig once. Its overlays stay off until a layer is switched on. */
+/**
+ * Opens the rig inspector, reading each side's rig the first time; its overlays stay off until a layer is switched on.
+ * Closing it takes its overlays and its camera focus away until it opens again.
+ */
 function openInspector() {
   inspectorOpen.value = !inspectorOpen.value
-  if (!inspectorOpen.value || inspectors.value.length || !inspectable)
+  if (!inspectorOpen.value) {
+    if (followed.value === 'inspected')
+      follow(undefined)
+    return
+  }
+  if (!inspectable)
     return
   const { models, reports, warmupFrames } = inspectable
-  inspectors.value = models.map((model, side) => new SideInspector(model.mesh, model.pmx, reports[side] ?? null, warmupFrames[side]))
+  if (!inspectors.value.length)
+    inspectors.value = models.map((model, side) => new SideInspector(model.mesh, model.pmx, reports[side] ?? null, warmupFrames[side]))
   if (posedSeconds !== undefined)
     updateInspector(posedSeconds)
 }
@@ -207,18 +219,20 @@ function closeInspectors() {
   canInspect.value = false
 }
 
-// An overlay joins a side only while a layer is on, so with every layer off the sides draw what they drew before.
-watch([overlayLayers, inspectors], ([layers, list]) => {
+// An overlay joins a side only while the inspector is open and a layer is on, so otherwise the sides draw what they
+// drew before.
+watch([overlayLayers, inspectors, inspectorOpen], ([layers, list, open]) => {
   list.forEach((inspector, side) => {
     inspector.overlay.setLayers(layers)
-    stage?.setOverlay(side, layers.size ? inspector.overlay.group : undefined)
+    stage?.setOverlay(side, open && layers.size ? inspector.overlay.group : undefined)
   })
 })
 
 watch(selectedBody, (body) => {
   for (const inspector of inspectors.value)
     inspector.overlay.select(body)
-  if (body === null && followed.value === 'inspected')
+  // A body without a bone has nothing to follow.
+  if (followed.value === 'inspected' && (body === null || !inspectors.value[0]?.inspection.rig.bodies[body]?.boneName))
     follow(undefined)
   else if (followed.value === 'inspected')
     follow('inspected')
@@ -350,7 +364,7 @@ async function play(id: number, clock: TransportClock) {
       }
       posedSeconds = seconds
       updateFollow(seconds)
-      updateInspector(seconds)
+      updateInspector(seconds, parts)
       // A pose nobody has seen yet waits for the display, unless an input came during the turn. A hidden tab draws
       // nothing, so the loop rests there too.
       if (drawn === drawnBefore && !inputWaits(clock))

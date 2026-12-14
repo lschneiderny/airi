@@ -27,6 +27,8 @@ export interface InspectedContact {
 export interface InspectedFrame {
   /** Per collider, its world matrix, 16 numbers each. */
   readonly colliders: Float64Array
+  /** Per solver particle, where the bone that carries it puts its rest position, 3 numbers each. */
+  readonly particles: Float64Array
   /** Per sample, its centre in world space, 3 numbers each. */
   readonly samples: Float64Array
   /** Deepest first. */
@@ -149,6 +151,6 @@ export class FrameInspector {
       }
     }
     contacts.sort((a, b) => b.beyondRest - a.beyondRest)
-    return { colliders, samples, contacts }
+    return { colliders, particles, samples, contacts }
   }
 }

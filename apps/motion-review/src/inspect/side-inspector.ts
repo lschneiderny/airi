@@ -17,8 +17,10 @@ export interface InspectorSnapshot {
   /** The run's frame, warm-up included, and its scored frame, or null in the warm-up. */
   readonly frame: number
   readonly scoredFrame: number | null
-  /** What the report measured on the deformed mesh at this frame; empty without a report. */
+  /** What the report measured on the deformed mesh at this frame; empty without a report or while a part is held. */
   readonly crossings: readonly MeasuredCrossing[]
+  /** A hidden part holds the pose, so it is not the recording the report measured. */
+  readonly held: boolean
   /** What the rig's shapes infer at this frame, deepest first. */
   readonly contacts: readonly InspectedContact[]
 }
@@ -43,17 +45,20 @@ export class SideInspector {
     this.skins = mesh.skeleton.bones.map(() => new Matrix4())
   }
 
-  /** Reads the pose the model holds now, at the run's frame `frame`, and draws it. */
-  update(frame: number): InspectorSnapshot {
+  /**
+   * Reads the pose the model holds now, at the run's frame `frame`, and draws it. `held`: a hidden part holds the pose,
+   * so the report's crossings, measured on the recording, are left out.
+   */
+  update(frame: number, held = false): InspectorSnapshot {
     const { mesh } = this
     mesh.updateMatrixWorld(true)
     const { bones, boneInverses } = mesh.skeleton
     bones.forEach((bone, index) => this.skins[index].multiplyMatrices(bone.matrixWorld, boneInverses[index]))
     const inspected = this.frames.inspect(bone => this.skins[bone])
     const scoredFrame = frame >= this.warmupFrames ? frame - this.warmupFrames : null
-    const crossings = scoredFrame === null || !this.measured ? [] : this.measured.at(scoredFrame)
+    const crossings = held || scoredFrame === null || !this.measured ? [] : this.measured.at(scoredFrame)
     this.overlay.update(inspected, crossings)
-    return { frame, scoredFrame, crossings, contacts: inspected.contacts }
+    return { frame, scoredFrame, crossings, held, contacts: inspected.contacts }
   }
 
   /** The bind-pose geometry the side draws, whose triangles a report names. */
