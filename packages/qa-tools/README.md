@@ -1617,8 +1617,9 @@ triangle.
   `discontinuities` in it (one-frame turns of the held skeleton). Every update advances 1/60 s.
 - `revision`: `harness`, the checkout that ran and measured, and `baseline`. `--baseline <revision>` claims that the
   run's runtime is that commit's: the run is refused with exit 2 when any file outside `packages/qa-tools`,
-  `packages/lab-tools` (research, which a run never loads), `docs` and Markdown differs between that commit and the
-  working tree, untracked files included, so a stored report always holds an empty `runtimeDiff`.
+  `packages/lab-tools` and `apps/motion-review` (research and the review site, which a run never loads), `docs` and
+  Markdown differs between that commit and the working tree, untracked files included, so a stored report always holds
+  an empty `runtimeDiff`.
 - `rig`: the model's hash and its bone and vertex counts.
 - `observations`: what the pose recording (`pose.json`) and the deformed reading observe, the stages the runner omits
   (`omitted`, surface morphs included), the tested vertices the model skins with SDEF, and `morphs`: the vertex morphs
