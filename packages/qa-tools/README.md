@@ -831,6 +831,33 @@ The rendered units hold local paths and stay on the machine.
 pnpm -F @proj-airi/qa-tools exec vitest run --project node src/track
 ```
 
+## Matched secondary bench
+
+`pnpm qa:bench-matched` compares the app frame cost of two builds on the secondary solver, per rig and per activity. Use it for the secondary motion milestone (#331): a reference build and a candidate build, both on the solver. Use `pnpm qa:bench` and `pnpm perf compare --bench` for the app's own backend and for commit history.
+
+```bash
+pnpm qa:display run --name <name> -- pnpm qa:bench-matched --reference <checkout> --candidate <checkout> \
+  --list rigs.tsv [--rig <label>]... [--scenario mmd-idle|mmd-talk|mmd-walk]... [--require <commit>]... [--out <dir>]
+```
+
+The app ships Bullet until the cutover in #320, so both builds need the QA backend flag of `stage-ui-mmd` (`setDebugFlag` with `physicsBackend`, honoured in development builds only). A reference without it gets the same wiring by cherry-pick: for the milestone's reference, create a worktree at `d1483838d`, which contains the plate fix `f64878687`, and cherry-pick the commit that adds the flag. Record its sha and tree; `matched.json` names both for each side. Both checkouts must be clean and contain each `--require` commit.
+
+`--list` is the list format of [Arm clearance](#arm-clearance), one model path and label per line. The bench zips the model's folder, so it refuses a folder with more than one PMX; list a copy of the folder that holds only the main model, as for Ellen's weapon.
+
+Per rig and scenario, each launch is a `qa:bench` launch of one side's checkout with this checkout's harness: a fresh profile, the window stage, the model import, the settle, the measured span, and teardown. Before the import it requests the secondary solver; at both ends of the span it reads the installed backend from the stage's diagnostics snapshot and requires `secondary` with a growing update count, or the launch is broken. The stage's frame measurement covers the same span. The scenarios are bench-v1's `mmd-idle` (120 s) and `mmd-talk` (three replayed turns), and `mmd-walk`, which walks her for 120 s between goals three leg lengths either side of where she starts, asking for the next goal each time she stands. `mmd-walk` is not part of bench-v1, so the nightly tracker does not run it.
+
+The sides alternate reference, candidate, candidate, reference, until each has 3 valid runs. A launch that is invalid under the bench rules (host contended, an excluded window, a power limit) or broken is left out and replaced by another launch of that side; a group gives up after 12 launches, and its case is incomparable. Each launch waits for a calm host like `qa:bench`, so run it when no other heavy check is running.
+
+A group is judged on `fps` and `p95FrameMsApprox` with the bench rules of `compareBench`: the difference must exceed 2 sigma of the pair-local noise and the practical floor (1 fps, 0.5 ms), with all 3 candidate runs on its side of the reference median. A regression in the first group runs a fresh group; when the second does not agree, a third runs. Two regression verdicts confirm it (`confirmed-regression`), which fails the case; otherwise the metric is `unconfirmed-regression` and the case passes. A case whose first group cannot be compared is `incomparable` and fails, as does a bench that stopped before a case finished.
+
+The report also prints, per side, the median exact p95 frame interval, the median count and share of frames over 16.67 ms, and the worst stall, from the stage's frame measurement. They are readings and do not gate. A 60 fps miss alone does not fail a case. At 60 Hz the share over 16.67 ms includes vsync jitter of a fraction of a millisecond, so read it next to the p95 and the worst stall.
+
+Each run goes to `<out>/<rig>/<scenario>/group-<n>/<side>/<scenario>-<run>` with its perf records and `summary.json`, which holds the record and the stage readings (`probe`: backend and update counts, intervals, walk goals, and the measured windows' displays). Records go to `<out>/bench.jsonl`, never to the machine's bench history. `matched.json` (`qa-bench-matched` v1) and `matched.md` hold labels, hashes and numbers, including the host's CPU, memory and GPU labels and the display size, scale and refresh rate, with no model or checkout path; they are rewritten after every launch, so an interrupted bench keeps its record. Exit codes: 0 every case passed, 1 a confirmed regression, an incomparable or undecided case, or a stopped bench, 2 invalid arguments or refused setup, 130 interrupted.
+
+```bash
+pnpm -F @proj-airi/qa-tools exec vitest run --project node src/bench/matched.test.ts
+```
+
 ## Agent MCP server
 
 `pnpm qa:mcp` serves the `airi-qa` MCP server over stdio. It drives one disposable app session with the same launch, seed, onboarding, import, send, screenshot, and teardown helpers as `qa:app`, and the error collector of `qa:smoke`. The repository's `.mcp.json` registers it for Claude Code. For another client, register the command `pnpm --silent qa:mcp` with the repository as its working directory; for example, `codex mcp add airi-qa -- pnpm --silent --dir <repo> qa:mcp`.

@@ -20,7 +20,7 @@ runs.
 | Rendered smoke (`pnpm qa:smoke`) | `pnpm release` runs it before each release; run it by hand when app runtime code changed and you need it sooner | The app starts from a fresh profile with no renderer or main-process error in any window. | Chat, speech, or motion behavior. |
 | Rendered sessions (`pnpm qa:app`, the `airi-qa` MCP server) | A visible change to motion, expression, or speech | A real chat turn in the running app, with events and screenshots that show the change works. Use a Live2D or MMD model that matches the change. | Whether the motion looks natural; that is [motion review](#motion-review)'s job. |
 
-On Linux, start `qa:smoke`, `qa:app`, `qa:bench`, and every other command
+On Linux, start `qa:smoke`, `qa:app`, `qa:bench`, `qa:bench-matched`, and every other command
 that opens app windows through `pnpm qa:display run --`. On macOS, the same
 `pnpm qa:display run -- pnpm qa:bench` runs the bench on your desktop. Plug the
 Mac in and turn Low Power Mode off, or every run is invalid.
@@ -135,8 +135,8 @@ worktrees. A load test on 2026-11-19 (three lanes of typecheck and tests on a
 CPU pressure under 10%, at least 7 GB free, and no desktop stall. Keep no more
 than three heavy lanes active at once.
 
-Frame-timing work needs a calm host instead: `qa:bench` launches, launched
-`qa:stage measure` pairs, and `qa:stage capture` wait for one, judged by
+Frame-timing work needs a calm host instead: `qa:bench` and `qa:bench-matched`
+launches, launched `qa:stage measure` pairs, and `qa:stage capture` wait for one, judged by
 `decideHostContended` in `@proj-airi/stage-shared/perf/usage`, and a bench
 run sampled on a contended host is invalid. Start such work only when no
 other heavy check is running.
