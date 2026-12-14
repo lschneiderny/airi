@@ -203,11 +203,12 @@ function episodes(kind: 'spike' | 'frozen', source: string, list: readonly v.Inf
 }
 
 function movement(reading: NonNullable<WorstReport['movement']['reading']>): Draft[] {
-  const drafts: Draft[] = []
-  for (const part of ['hair', 'cloth'] as const) {
-    drafts.push(...worst(episodes('spike', `movement.reading.flips.${part}.worst`, reading.flips[part].worst, 'degrees'), draft => draft.value ?? 0))
-    drafts.push(...worst(episodes('frozen', `movement.reading.follow.${part}.frozen.longest`, reading.follow[part]?.frozen.longest ?? [], 'frames'), draft => draft.value ?? 0))
-  }
+  // Retain each part's worst episodes even when the other part has several larger ones.
+  const score = (draft: Draft) => draft.value ?? 0
+  const drafts = (['hair', 'cloth'] as const).flatMap(part => [
+    ...worst(episodes('spike', `movement.reading.flips.${part}.worst`, reading.flips[part].worst, 'degrees'), score),
+    ...worst(episodes('frozen', `movement.reading.follow.${part}.frozen.longest`, reading.follow[part]?.frozen.longest ?? [], 'frames'), score),
+  ]).sort((a, b) => score(b) - score(a) || a.peak - b.peak)
   drafts.push(...worst(reading.limits.readings.flatMap((entry, index): Draft[] => {
     if (entry.max.degrees <= 0)
       return []
