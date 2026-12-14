@@ -49,6 +49,18 @@ describe('buildCase', () => {
     expect(built.regression.find(row => row.measure === 'hair fast swing episodes')).toMatchObject({ baseline: 2, candidate: 3 })
   })
 
+  it('distinguishes a hold that never settles from an absent recovery episode', () => {
+    const hold: WorstMoment = { ...spike(1500), kind: 'slow-recovery', source: 'movement.reading.turns[1].settle.hair', unit: 'seconds', value: null }
+    const built = buildCase({ view, reports: { a: 'hold', b: 'absent' }, faults: { a: [], b: [] }, recipes }, 'a', json => reading(json === 'hold' ? [hold] : []))
+    expect(summaryMarkdown([built], { perf: [], site: 'site' })).toContain('| Slow recovery, movement | never settles | none |')
+  })
+
+  it('does not count a partial measurement as a matching moment', () => {
+    const short = { ...reading([spike(30)]), status: 'incomplete' as const, missing: ['movement: frames-short'] }
+    const built = buildCase({ view, reports: { a: 'clean', b: 'short' }, faults: { a: [], b: [] }, recipes }, 'a', json => json === 'short' ? short : reading([spike(30)]))
+    expect(built.moments[0].match.kind).toBe('other-unmeasured')
+  })
+
   it('marks a case incomplete when a side has no report, and says so in the summary', () => {
     const built = buildCase({ view, reports: { a: 'A', b: null }, faults: { a: ['flip:hairA@15'], b: [] }, recipes }, 'a', () => reading([spike(900)]))
     expect(built.status).toBe('incomplete')

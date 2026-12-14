@@ -12,6 +12,7 @@ interface Options {
   armCases?: unknown[]
   surfaceCases?: unknown[]
   flips?: unknown[]
+  clothFlips?: unknown[]
   frozen?: unknown[]
   faults?: unknown[]
   faultReadings?: unknown[]
@@ -41,7 +42,7 @@ function report(options: Options = {}) {
           hair: { lag: { median: 0.01, p95: 0.05 }, rebound: { perSecond: 4 }, frozen: { frames: 0, longest: options.frozen ?? [] } },
           cloth: null,
         },
-        flips: { hair: { episodes: options.flips?.length ?? 0, worst: options.flips ?? [] }, cloth: { episodes: 0, worst: [] } },
+        flips: { hair: { episodes: options.flips?.length ?? 0, worst: options.flips ?? [] }, cloth: { episodes: options.clothFlips?.length ?? 0, worst: options.clothFlips ?? [] } },
         skirt: null,
         limits: { readings: options.limits ?? [] },
         faults: options.faultReadings ?? [],
@@ -72,6 +73,14 @@ describe('worstMoments', () => {
     // The ordinary window stays clear of every peak.
     const { from, to } = reading.ordinary!
     expect([900, 1550, 1444].every(peak => peak < from || peak > to)).toBe(true)
+  })
+
+  it('ranks the largest swing first across hair and cloth', () => {
+    const reading = worstMoments(report({
+      flips: [episode('braid', 'hair', 12, 12, 12, 52)],
+      clothFlips: [episode('hem', 'cloth', 18, 18, 18, 110)],
+    }))
+    expect(reading.moments.map(moment => moment.value)).toEqual([110, 52])
   })
 
   it('lists injected faults apart from the worst lists, even when a worse real swing fills them', () => {

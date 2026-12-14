@@ -33,6 +33,14 @@ export interface PackageMoment extends WorstMoment {
   clips?: { readonly realTime: string, readonly frames: string, readonly peak: string, readonly shownFrames: readonly number[] }
 }
 
+type ComparisonValue = number | 'never settles' | null
+
+function comparisonValue(moment: WorstMoment | undefined): ComparisonValue {
+  if (moment?.kind === 'slow-recovery' && moment.value === null)
+    return 'never settles'
+  return moment?.value ?? null
+}
+
 /** One case of a package: one replay, which holds the baseline and the candidate run of one recipe on one rig. */
 export interface PackageCase {
   readonly replay: string
@@ -64,7 +72,7 @@ export interface PackageCase {
    * `needs` names the readings a row's values come from. A side whose report lacks one reads unmeasured, or its value
    * is marked incomplete; a missing movement value of a faulted report reads as a detector check, and none otherwise.
    */
-  readonly regression: readonly { readonly measure: string, readonly unit: string, readonly needs: readonly WorstNeed[], readonly baseline: number | null, readonly candidate: number | null }[]
+  readonly regression: readonly { readonly measure: string, readonly unit: string, readonly needs: readonly WorstNeed[], readonly baseline: ComparisonValue, readonly candidate: ComparisonValue }[]
   readonly reproduce: readonly string[]
 }
 
@@ -78,6 +86,8 @@ export interface CaseInput {
   readonly recipes: Record<ReplaySideKey, readonly string[] | string>
 }
 
+const SOURCES = [['surface', 'surface'], ['armGarment', 'arm centreline'], ['movement', 'movement']] as const satisfies readonly (readonly [WorstSection, string])[]
+
 /**
  * What the other side holds of a moment. A detector check matches nothing: it describes the measure's faulted copy.
  * A movement moment of footage meets a side whose movement reading is a detector check as unmeasured.
@@ -85,7 +95,8 @@ export interface CaseInput {
 function matchOf(moment: WorstMoment, other: WorstReading | null): MomentMatch {
   if (moment.injected)
     return { kind: 'detector-check' }
-  if (!other || (moment.source.startsWith('movement.') && other.injectedFaults.length))
+  const source = SOURCES.find(([name]) => moment.source.startsWith(name))?.[0] ?? 'movement'
+  if (!other || !measuredAll(other, moment.kind === 'collapse' ? [source, 'collapse'] : [source]) || (source === 'movement' && other.injectedFaults.length))
     return { kind: 'other-unmeasured' }
   const peers = other.moments.filter(entry => !entry.injected && entry.kind === moment.kind && entry.part === moment.part)
   const near = peers.find(entry => entry.from - SAME_MOMENT_FRAMES <= moment.to && moment.from <= entry.to + SAME_MOMENT_FRAMES)
@@ -100,8 +111,6 @@ function matchOf(moment: WorstMoment, other: WorstReading | null): MomentMatch {
 function worstOf(reading: WorstReading | null, kind: WorstMoment['kind'], source: string): WorstMoment | undefined {
   return reading?.moments.find(entry => entry.kind === kind && entry.source.startsWith(source) && !entry.injected)
 }
-
-const SOURCES = [['surface', 'surface'], ['armGarment', 'arm centreline'], ['movement', 'movement']] as const satisfies readonly (readonly [WorstSection, string])[]
 
 /**
  * Builds one case from a replay: side `baselineKey` is the baseline and the other the candidate. Every moment of each
@@ -147,7 +156,7 @@ export function buildCase(input: CaseInput, baselineKey: ReplaySideKey, readingO
       const [kind, source] = key.split('|') as [WorstMoment['kind'], WorstSection]
       const baseline = worstOf(sides.baseline.reading, kind, source)
       const candidate = worstOf(sides.candidate.reading, kind, source)
-      return { measure: `${WORST_KIND_NAMES[kind]}, ${SOURCES.find(([name]) => name === source)?.[1] ?? source}`, unit: (baseline ?? candidate)!.unit, needs: kind === 'collapse' ? [source, 'collapse'] as const : [source] as const, baseline: baseline?.value ?? null, candidate: candidate?.value ?? null }
+      return { measure: `${WORST_KIND_NAMES[kind]}, ${SOURCES.find(([name]) => name === source)?.[1] ?? source}`, unit: (baseline ?? candidate)!.unit, needs: kind === 'collapse' ? [source, 'collapse'] as const : [source] as const, baseline: comparisonValue(baseline), candidate: comparisonValue(candidate) }
     }),
     ...[...new Set([...Object.keys(sides.baseline.reading?.totals ?? {}), ...Object.keys(sides.candidate.reading?.totals ?? {})])].map(measure => ({
       measure,
@@ -247,11 +256,11 @@ export function summaryMarkdown(cases: readonly PackageCase[], notes: { readonly
     }
     lines.push('', '| Measure | Baseline | Candidate |', '| --- | --- | --- |')
     for (const row of entry.regression) {
-      const show = (value: number | null, side: PackageCase['sides']['baseline']) => {
+      const show = (value: ComparisonValue, side: PackageCase['sides']['baseline']) => {
         const measured = side.reading !== null && measuredAll(side.reading, row.needs)
         if (value === null)
           return !measured ? 'unmeasured' : row.needs.includes('movement') && side.reading!.injectedFaults.length ? 'detector check' : 'none'
-        const shown = row.unit ? formatValue(value, row.unit as WorstMoment['unit']) : String(Number(value.toFixed(4)))
+        const shown = typeof value === 'string' ? value : row.unit ? formatValue(value, row.unit as WorstMoment['unit']) : String(Number(value.toFixed(4)))
         return measured ? shown : `${shown} (incomplete)`
       }
       lines.push(`| ${row.measure} | ${show(row.baseline, baseline)} | ${show(row.candidate, candidate)} |`)
@@ -264,7 +273,7 @@ export function summaryMarkdown(cases: readonly PackageCase[], notes: { readonly
     if (entry.ordinary)
       lines.push('', `Ordinary motion for comparison: run frames ${entry.ordinary.from}–${entry.ordinary.to}${entry.ordinary.overlaps ? `, which still overlaps ${entry.ordinary.overlaps} ranked interval(s): no window of the run is clear of them` : ''}, \`${entry.ordinary.address}\`${clips?.ordinary ? `, ${clips.ordinary}` : ''}.`)
     if (clips)
-      lines.push('', `Clips drawn on the textured model by the review page with WebGL renderer ${clips.renderer}; each shows both sides and the transport row with the run frame. A real-time clip keeps its peak frame; the frame-by-frame clip shows every recorded frame within half a second of it.`)
+      lines.push('', `Clips drawn on the textured model by the review page with WebGL renderer ${clips.renderer}; each shows both sides and the transport row with the run frame. A real-time clip keeps its peak frame; the frame-by-frame clip shows up to 15 recorded frames on each side of it.`)
     for (const side of [baseline, candidate]) {
       for (const untimed of side.reading?.untimed ?? [])
         lines.push('', `Untimed on side ${side.key.toUpperCase()}: ${WORST_KIND_NAMES[untimed.kind]}, ${untimed.part}, ${formatValue(untimed.value, untimed.unit)} (${untimed.reason}).`)
