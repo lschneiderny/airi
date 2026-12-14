@@ -91,16 +91,27 @@ export function canonicalJson(value: unknown): string {
 
 const same = (a: unknown, b: unknown) => canonicalJson(a) === canonicalJson(b)
 
+/** Whether every number in a decoded JSON value is finite, so its canonical JSON says what it holds. */
+function finiteJson(value: unknown): boolean {
+  if (typeof value === 'number')
+    return Number.isFinite(value)
+  if (value !== null && typeof value === 'object')
+    return Object.values(value).every(finiteJson)
+  return true
+}
+
 /**
  * A recipe as a value to compare: a knob that holds JSON, such as a walk style or a mood, is compared as what it
- * encodes, so the order of its keys does not count.
+ * encodes, so the order of its keys does not count. A knob whose JSON holds a number too large to be finite is compared
+ * as written, since its canonical JSON would turn that number into null.
  */
 function recipeValue(recipe: Record<string, string | number>): Record<string, unknown> {
   const decoded = (value: string | number) => {
     if (typeof value !== 'string')
       return value
     try {
-      return { json: JSON.parse(value) as unknown }
+      const json = JSON.parse(value) as unknown
+      return finiteJson(json) ? { json } : value
     }
     catch {
       return value
