@@ -21,6 +21,7 @@
     "./motion/cache/key": "./src/motion/cache/key.ts",
     "./stage/frame-gap": "./src/stage/frame-gap.ts",
     "./stage/gates": "./src/stage/gates.ts",
+    "./t2-3d/contact/report": "./src/t2-3d/contact/report.ts",
     "./t2-3d/diff": "./src/t2-3d/diff.ts",
     "./t2-3d/idle-drive": "./src/t2-3d/idle-drive.ts",
     "./t2-3d/metrics/math": "./src/t2-3d/metrics/math.ts",
