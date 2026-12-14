@@ -109,7 +109,7 @@ export interface BenchStopReason {
 async function withinMountDeadline<T>(work: Promise<T>): Promise<T> {
   let timer: NodeJS.Timeout | undefined
   const deadline = new Promise<never>((_, reject) => {
-    timer = globalThis.setTimeout(reject, MOUNT_TIMEOUT_MS, new BenchStop(`the model did not mount within ${MOUNT_TIMEOUT_MS / 60_000} min; the launch was torn down`, BUSY_OR_HUNG_EXIT, true))
+    timer = globalThis.setTimeout(reject, MOUNT_TIMEOUT_MS, new BenchStop(`the model did not mount within ${MOUNT_TIMEOUT_MS / 60_000} min`, BUSY_OR_HUNG_EXIT, true))
   })
   try {
     return await Promise.race([work, deadline])
@@ -270,7 +270,7 @@ async function benchLaunch(launch: BenchLaunch, context: LaunchContext): Promise
     throw failure
   // A broken launch may be replaced only when it left nothing behind; otherwise the next launch would meet its processes.
   if (failure instanceof BenchStop)
-    throw failure.launchBroke && !teardownOk ? new BenchStop(`${failure.message}, and its teardown left processes behind`, failure.exitCode) : failure
+    throw failure.launchBroke && !teardownOk ? new BenchStop(`${failure.message}; its teardown did not finish cleanly`, failure.exitCode) : failure
   const outcome = (record: BenchRunRecord | null, error?: string): BenchRunOutcome => {
     const result = { scenario: scenario.id, run, runDir, record, ...(error === undefined ? {} : { error }), teardownOk, ...(Object.keys(probe).length > 0 ? { probe } : {}) }
     writeFileSync(join(runDir, 'summary.json'), `${JSON.stringify(result, null, 2)}\n`)

@@ -132,7 +132,7 @@ describe('runBench launch directories', () => {
       const result = await pending
 
       expect(result).toMatchObject({ exitCode: 3, outcomes: [], stop: { launchBroke: false } })
-      expect(result.stop?.message).toContain('left processes behind')
+      expect(result.stop?.message).toContain('teardown did not finish cleanly')
     }
     finally {
       vi.useRealTimers()
