@@ -4,7 +4,7 @@ import type { DisabledPairReason, InspectedBody, RigFinding } from '../inspect/r
 import type { InspectorSnapshot, SideInspector } from '../inspect/side-inspector'
 import type { SideHeading } from './sides'
 
-import { GhostButton } from '@proj-airi/ui'
+import { GhostButton, Select } from '@proj-airi/ui'
 import { computed } from 'vue'
 
 import { bodiesOfTriangle } from '../inspect/model-inspection'
@@ -135,6 +135,19 @@ function findingText(finding: RigFinding): string {
   }
 }
 
+/** Every body a reviewer may look for, grouped: each garment, each side's sleeves and ornaments, the arm colliders. */
+const bodyOptions = computed(() => {
+  const bodies = first.value?.inspection.rig.bodies ?? []
+  const option = (body: InspectedBody) => ({ label: body.name || `body ${body.index}`, value: body.index, description: `#${body.index} · ${body.boneName}` })
+  const simulated = bodies.filter(body => body.role === 'simulated')
+  const garments = [...new Set(simulated.flatMap(body => body.wear.kind === 'garment' ? [body.wear.garment] : []))].sort((a, b) => a - b)
+  return [
+    { groupLabel: 'Arm colliders', children: bodies.filter(body => body.role === 'collider' && body.arm).map(option) },
+    ...garments.map(garment => ({ groupLabel: `garment-${garment}`, children: simulated.filter(body => body.wear.kind === 'garment' && body.wear.garment === garment).map(option) })),
+    ...(['left', 'right'] as const).map(side => ({ groupLabel: `Hangs from the ${side} arm`, children: simulated.filter(body => body.wear.kind === 'sleeve' && body.wear.side === side).map(option) })),
+  ].filter(group => group.children.length)
+})
+
 const css = (hexColor: number) => `#${hexColor.toString(16).padStart(6, '0')}`
 </script>
 
@@ -152,9 +165,21 @@ const css = (hexColor: number) => `#${hexColor.toString(16).padStart(6, '0')}`
       >
         {{ LAYER_NAMES[layer] }}
       </GhostButton>
-      <GhostButton size="sm" :class="['ml-auto']" :disabled="!layers.size" @click="emit('update:layers', new Set())">
+      <GhostButton size="sm" :disabled="!layers.size" @click="emit('update:layers', new Set())">
         All off
       </GhostButton>
+      <!-- Select hands its attributes to a root that renders nothing, so a label names its trigger. -->
+      <label :class="['ml-auto w-72 max-w-full']">
+        <span :class="['sr-only']">Find a body</span>
+        <Select
+          :model-value="selected ?? undefined"
+          :options="bodyOptions"
+          placeholder="Find a body"
+          size="sm"
+          :content-min-width="288"
+          @update:model-value="(body) => emit('select', typeof body === 'number' ? body : null)"
+        />
+      </label>
     </div>
     <p :class="['text-neutral-500 dark:text-neutral-400']">
       <span :style="{ color: css(OVERLAY_COLORS.measured) }">Magenta</span> triangles are measured: a report of this run found an arm's centreline crossing them on the deformed mesh.
