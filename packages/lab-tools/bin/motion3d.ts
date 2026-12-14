@@ -91,8 +91,9 @@ async function dispatch(command: string | undefined, args: string[], context: Mo
     case 'walk-strides': return (await import('../src/t2-3d/cli/walk-strides')).walkStridesMotion3d(args, context)
     case 'talk': return (await import('../src/t2-3d/cli/talk')).talkMotion3d(args, context)
     case 'stand': return (await import('../src/t2-3d/cli/stand')).standMotion3d(args, context)
+    case 'physics-reference': return (await import('../src/t2-3d/cli/physics-reference')).physicsReferenceMotion3d(args, context)
     default:
-      console.error('Usage: lab:motion3d <gate|reference|captured|report <topic>|verdicts|frames|clip|vmd|review|hands|fingers|inject|matrix|realism|gesture-model|walk-head|walk-pitch|walk-travel|walk-arms|walk-hands|walk-legs|walk-strides|talk|stand> [arguments] [--json <verdict file>]\nRuns, diffs, and affected checks are qa:motion3d commands.')
+      console.error('Usage: lab:motion3d <gate|reference|captured|report <topic>|verdicts|frames|clip|vmd|review|hands|fingers|inject|matrix|realism|gesture-model|walk-head|walk-pitch|walk-travel|walk-arms|walk-hands|walk-legs|walk-strides|talk|stand|physics-reference> [arguments] [--json <verdict file>]\nRuns, diffs, and affected checks are qa:motion3d commands.')
       return 2
   }
 }
