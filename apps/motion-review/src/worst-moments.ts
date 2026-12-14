@@ -63,8 +63,11 @@ export interface WorstReading {
   /** Worst first within each kind and measure, in `WORST_KINDS` order. */
   readonly moments: readonly WorstMoment[]
   readonly untimed: readonly UntimedReading[]
-  /** A window of `ORDINARY_FRAMES` as far as the run allows from every moment's peak, for comparison; null in a shorter run. */
-  readonly ordinary: { readonly from: number, readonly to: number, readonly clearFrames: number } | null
+  /**
+   * A window of `ORDINARY_FRAMES` as far as the run allows from every moment, for comparison; `overlaps` counts the
+   * moment intervals it still overlaps, as a long crossing can cover the whole run. Null in a shorter run.
+   */
+  readonly ordinary: { readonly from: number, readonly to: number, readonly clearFrames: number, readonly overlaps: number } | null
   /** The faults the report injected into its own measure: every moment is then a detector check of a clean run. */
   readonly injectedFaults: readonly string[]
   /** The production stages the headless run left out, and the vertex morphs that move a tested or crossed triangle. */
@@ -188,9 +191,11 @@ function movement(reading: NonNullable<WorstReport['movement']['reading']>): Dra
     drafts.push(...worst(episodes('spike', `movement.reading.flips.${part}.worst`, reading.flips[part].worst, 'degrees'), draft => draft.value ?? 0))
     drafts.push(...worst(episodes('frozen', `movement.reading.follow.${part}.frozen.longest`, reading.follow[part]?.frozen.longest ?? [], 'frames'), draft => draft.value ?? 0))
   }
-  drafts.push(...worst(reading.limits.readings.map((entry, index): Draft => {
+  drafts.push(...worst(reading.limits.readings.flatMap((entry, index): Draft[] => {
+    if (entry.max.degrees <= 0)
+      return []
     const over = entry.longest && entry.longest.from.frame <= entry.max.frame && entry.max.frame <= entry.longest.to.frame
-    return { kind: 'limit-excess', source: `movement.reading.limits.readings[${index}]`, part: `${entry.part} ${entry.bone}`, value: entry.max.degrees, unit: 'degrees', peak: entry.max.frame, from: over ? entry.longest!.from.frame : entry.max.frame, to: over ? entry.longest!.to.frame : entry.max.frame }
+    return [{ kind: 'limit-excess', source: `movement.reading.limits.readings[${index}]`, part: `${entry.part} ${entry.bone}`, value: entry.max.degrees, unit: 'degrees', peak: entry.max.frame, from: over ? entry.longest!.from.frame : entry.max.frame, to: over ? entry.longest!.to.frame : entry.max.frame }]
   }), draft => draft.value ?? 0))
   const jitter: Draft[] = []
   const recovery: Draft[] = []
@@ -228,17 +233,23 @@ function injected(reading: NonNullable<WorstReport['movement']['reading']>): Dra
   ])
 }
 
-/** The window of `length` frames whose nearest moment peak lies farthest away; the earliest such window on ties. */
-function ordinaryWindow(peaks: readonly number[], scored: number, length: number): WorstReading['ordinary'] {
+/**
+ * The window of `length` scored frames farthest from every moment: its distance to the nearest moment interval, or,
+ * when every window touches one, to the nearest peak, with the intervals it overlaps counted. The earliest wins ties.
+ */
+export function ordinaryWindow(moments: readonly Pick<WorstMoment, 'peak' | 'from' | 'to'>[], scored: number, length: number): WorstReading['ordinary'] {
   if (scored < length)
     return null
-  let best = { from: 0, clear: -1 }
+  const gap = (from: number, lo: number, hi: number) => hi < from ? from - hi : lo > from + length - 1 ? lo - (from + length - 1) : 0
+  let best = { from: 0, clear: -1, overlaps: 0, byPeak: -1 }
   for (let from = 0; from + length <= scored; from++) {
-    const clear = Math.min(scored, ...peaks.map(peak => peak < from ? from - peak : peak >= from + length ? peak - (from + length - 1) : 0))
-    if (clear > best.clear)
-      best = { from, clear }
+    const clear = Math.min(scored, ...moments.map(entry => gap(from, entry.from, entry.to)))
+    const overlaps = moments.filter(entry => gap(from, entry.from, entry.to) === 0).length
+    const byPeak = Math.min(scored, ...moments.map(entry => gap(from, entry.peak, entry.peak)))
+    if (clear > best.clear || (clear === best.clear && (overlaps < best.overlaps || (overlaps === best.overlaps && byPeak > best.byPeak))))
+      best = { from, clear, overlaps, byPeak }
   }
-  return { from: best.from, to: best.from + length - 1, clearFrames: best.clear }
+  return { from: best.from, to: best.from + length - 1, clearFrames: best.clear, overlaps: best.overlaps }
 }
 
 /**
@@ -259,9 +270,13 @@ export function worstMoments(json: unknown): WorstReading {
     ...reading && !reading.skirt ? ['collapse: the rig has no skirt the measure reads'] : [],
   ]
   const faults = reading ? injected(reading) : []
+  // The faults are written into the pose the whole movement measure reads, so every movement reading of a faulted
+  // report is a detector check, not the footage's motion. The surface and arm readings measure the run as recorded.
+  const faulted = report.movement.faults.length > 0
   const same = (a: Draft, b: Draft) => a.kind === b.kind && a.part === b.part && a.peak === b.peak
   const drafts = [
-    ...[...crossings(report), ...reading ? movement(reading) : []].filter(draft => !faults.some(found => same(found, draft))).map(draft => ({ ...draft, injected: false })),
+    ...crossings(report).map(draft => ({ ...draft, injected: false })),
+    ...(reading ? movement(reading) : []).filter(draft => !faults.some(found => same(found, draft))).map(draft => ({ ...draft, injected: faulted })),
     ...faults.map(draft => ({ ...draft, injected: true })),
   ]
   const moments = WORST_KINDS.flatMap(kind => drafts.filter(draft => draft.kind === kind)).map((draft): WorstMoment => ({
@@ -269,7 +284,7 @@ export function worstMoments(json: unknown): WorstReading {
     id: `${draft.kind}:${draft.source.split('.')[0]}:${draft.part}@${draft.peak}${draft.injected ? ':injected' : ''}`,
   }))
   const untimed: UntimedReading[] = []
-  if (reading && !reading.turns.length) {
+  if (reading && !faulted && !reading.turns.length) {
     for (const part of ['hair', 'cloth'] as const) {
       const follow = reading.follow[part]
       if (follow)
@@ -283,21 +298,23 @@ export function worstMoments(json: unknown): WorstReading {
     scoredFrames: report.frames.scored,
     moments,
     untimed,
-    ordinary: ordinaryWindow(moments.map(entry => entry.peak), report.frames.scored, ORDINARY_FRAMES),
+    ordinary: ordinaryWindow(moments, report.frames.scored, ORDINARY_FRAMES),
     injectedFaults: report.movement.faults.map(entry => entry.kind === 'flip' ? `flip:${entry.bone}@frame ${entry.frame}` : `freeze:${entry.bone}@frames ${entry.from}-${entry.to}`),
     omitted: report.observations.omitted,
     morphs: report.observations.morphs,
     totals: {
       'arm centreline crossed frames': report.armGarment.contact?.crossedFrames ?? null,
       'surface crossing cases': report.surface.contact?.cases.length ?? null,
-      ...Object.fromEntries((['hair', 'cloth'] as const).flatMap(part => [
-        [`${part} fast swing episodes`, reading?.flips[part].episodes ?? null],
-        [`${part} frozen tip frames`, reading?.follow[part]?.frozen.frames ?? null],
-        [`${part} tip lag median, bind heights`, reading?.follow[part]?.lag.median ?? null],
-        [`${part} tip lag p95, bind heights`, reading?.follow[part]?.lag.p95 ?? null],
-        [`${part} swing-backs per tip and second`, reading?.follow[part]?.rebound.perSecond ?? null],
-      ])),
-      'narrowest skirt, share of bind width': reading?.skirt?.min.share ?? null,
+      ...Object.fromEntries((['hair', 'cloth'] as const).flatMap(part => faulted
+        ? []
+        : [
+            [`${part} fast swing episodes`, reading?.flips[part].episodes ?? null],
+            [`${part} frozen tip frames`, reading?.follow[part]?.frozen.frames ?? null],
+            [`${part} tip lag median, bind heights`, reading?.follow[part]?.lag.median ?? null],
+            [`${part} tip lag p95, bind heights`, reading?.follow[part]?.lag.p95 ?? null],
+            [`${part} swing-backs per tip and second`, reading?.follow[part]?.rebound.perSecond ?? null],
+          ])),
+      ...faulted ? {} : { 'narrowest skirt, share of bind width': reading?.skirt?.min.share ?? null },
     },
   }
 }

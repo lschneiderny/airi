@@ -21,10 +21,12 @@ const view: ReplayView & { problem: null } = {
   sides: [side('a'), side('b')],
 }
 
+const recipes = { a: ['--scenario=speak', '--seed=3', '--seconds=40', '--warmup=10', '--pep=0.5'], b: ['--scenario=speak', '--seed=3', '--seconds=40', '--warmup=10', '--pep=0.5'] }
+
 const spike = (peak: number, part = 'hair hairA'): WorstMoment => ({ id: `spike:movement:${part}@${peak}`, kind: 'spike', source: 'movement.reading.flips.hair.worst', part, value: 90, unit: 'degrees', peak, from: peak, to: peak, injected: false })
 
 function reading(moments: WorstMoment[]): WorstReading {
-  return { status: 'complete', missing: [], warmupFrames: 600, scoredFrames: 2400, moments, untimed: [], ordinary: { from: 0, to: 179, clearFrames: 100 }, injectedFaults: [], omitted: ['morphs'], morphs: null, totals: { 'hair fast swing episodes': moments.length } }
+  return { status: 'complete', missing: [], warmupFrames: 600, scoredFrames: 2400, moments, untimed: [], ordinary: { from: 0, to: 179, clearFrames: 100, overlaps: 0 }, injectedFaults: [], omitted: ['morphs'], morphs: null, totals: { 'hair fast swing episodes': moments.length } }
 }
 
 describe('buildCase', () => {
@@ -33,7 +35,7 @@ describe('buildCase', () => {
       ['A', reading([spike(900), spike(1500, 'hair hairB')])],
       ['B', reading([spike(910), spike(2000, 'hair hairB'), spike(300, 'hair hairC')])],
     ])
-    const built = buildCase({ view, reports: { a: 'A', b: 'B' }, faults: { a: [], b: [] } }, 'a', json => readings.get(json)!)
+    const built = buildCase({ view, reports: { a: 'A', b: 'B' }, faults: { a: [], b: [] }, recipes }, 'a', json => readings.get(json)!)
     expect(built.status).toBe('complete')
     expect(built.moments.map(entry => [entry.side, entry.part, entry.peak, entry.match.kind])).toEqual([
       ['baseline', 'hair hairA', 900, 'both'],
@@ -48,16 +50,31 @@ describe('buildCase', () => {
   })
 
   it('marks a case incomplete when a side has no report, and says so in the summary', () => {
-    const built = buildCase({ view, reports: { a: 'A', b: null }, faults: { a: ['flip:hairA@15'], b: [] } }, 'a', () => reading([spike(900)]))
+    const built = buildCase({ view, reports: { a: 'A', b: null }, faults: { a: ['flip:hairA@15'], b: [] }, recipes }, 'a', () => reading([spike(900)]))
     expect(built.status).toBe('incomplete')
     expect(built.missing).toEqual(['candidate: no secondary report, so its moments are unmeasured'])
     expect(built.moments[0].match.kind).toBe('other-unmeasured')
     expect(built.reproduce.join('\n')).toContain('--secondary-report --inject-fault flip:hairA@15')
+    expect(built.reproduce[1]).toBe(`pnpm qa:motion3d capture --model <the model with SHA-256 ${'f'.repeat(64)}> --scenario=speak --seed=3 --seconds=40 --warmup=10 --pep=0.5 --solver secondary --hang 8 --out <capture a>`)
     expect(built.reproduce.at(-1)).toBe('pnpm -F @proj-airi/motion-review replay <capture a> <capture b> --report-a <report a>/secondary-report.json')
     const summary = summaryMarkdown([built], { perf: [], site: 'site' })
     expect(summary).toContain('Status: **incomplete**')
     expect(summary).toContain('Performance evidence: none given for this package.')
     expect(summary).not.toMatch(/\/home\/|\/opt\//)
+  })
+
+  it('makes no comparison row of an injected fault, and keeps one ordinary window clear of both sides', () => {
+    const injected = { ...spike(1200, 'hair hairX'), id: 'injected', injected: true }
+    const readings = new Map<unknown, WorstReading>([
+      ['clean', reading([])],
+      ['faulted', reading([injected, { ...spike(0, 'hair hairB'), to: 400 }])],
+    ])
+    const built = buildCase({ view, reports: { a: 'clean', b: 'faulted' }, faults: { a: [], b: ['flip:hairX@20'] }, recipes }, 'a', json => readings.get(json)!)
+    expect(built.regression.find(row => row.measure.startsWith('One-frame spike'))).toMatchObject({ baseline: null, candidate: 90 })
+    expect(built.moments.find(entry => entry.injected)?.part).toBe('hair hairX')
+    // The candidate's interval covers the first scored frames, so the shared window leaves them.
+    expect(built.ordinary!.from).toBeGreaterThan(600 + 400)
+    expect(built.ordinary!.overlaps).toBe(0)
   })
 })
 

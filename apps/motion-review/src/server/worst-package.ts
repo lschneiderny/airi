@@ -2,7 +2,7 @@ import type { ReplaySideKey, ReplayView } from '../replay-view'
 import type { WorstMoment, WorstReading } from '../worst-moments'
 
 import { itemAddress } from '../page/address'
-import { formatValue, momentWindow, WORST_KIND_NAMES } from '../worst-moments'
+import { formatValue, momentWindow, ORDINARY_FRAMES, ordinaryWindow, WORST_KIND_NAMES } from '../worst-moments'
 
 export const WORST_PACKAGE_KIND = 'motion-review-worst-package'
 export const WORST_PACKAGE_VERSION = 1
@@ -53,8 +53,11 @@ export interface PackageCase {
   readonly status: 'complete' | 'incomplete'
   readonly missing: readonly string[]
   readonly moments: readonly PackageMoment[]
-  /** The ordinary window of the baseline, else the candidate, in run frames, for comparison. */
-  readonly ordinary: { readonly from: number, readonly to: number, readonly address: string } | null
+  /**
+   * One window for both sides, in run frames, as far as the run allows from every moment of either side; `overlaps`
+   * counts the moment intervals it still overlaps.
+   */
+  readonly ordinary: { readonly from: number, readonly to: number, readonly overlaps: number, readonly address: string } | null
   /** Per kind, the worst value of each side, and per whole-run total, each side's value. */
   readonly regression: readonly { readonly measure: string, readonly unit: string, readonly baseline: number | null, readonly candidate: number | null }[]
   readonly reproduce: readonly string[]
@@ -66,6 +69,8 @@ export interface CaseInput {
   readonly reports: Record<ReplaySideKey, unknown | null>
   /** The `--inject-fault` arguments each side's report was run with, from its `movement.faults`. */
   readonly faults: Record<ReplaySideKey, readonly string[]>
+  /** Each side's recipe as `qa:motion3d` arguments, from its capture's recorded scenario, lengths and knobs. */
+  readonly recipes: Record<ReplaySideKey, readonly string[]>
 }
 
 function matchOf(moment: WorstMoment, other: WorstReading | null): MomentMatch {
@@ -117,11 +122,15 @@ export function buildCase(input: CaseInput, baselineKey: ReplaySideKey, readingO
       return { ...entry, side: name, match: matchOf(entry, other), window, address: itemAddress(view.id, { frame: window.peak, loop: [window.from, window.to] }) }
     })
   })
-  const ordinarySource = sides.baseline.reading?.ordinary ? sides.baseline.reading : sides.candidate.reading
-  const ordinary = ordinarySource?.ordinary
-    ? { from: warmupFrames + ordinarySource.ordinary.from, to: warmupFrames + ordinarySource.ordinary.to, address: itemAddress(view.id, { frame: warmupFrames + ordinarySource.ordinary.from, loop: [warmupFrames + ordinarySource.ordinary.from, warmupFrames + ordinarySource.ordinary.to] }) }
-    : null
-  const kinds = [...new Set(moments.map(entry => `${entry.kind}|${SOURCES.find(([source]) => entry.source.startsWith(source))?.[0] ?? 'movement'}`))]
+  const shared = ordinaryWindow(moments.filter(entry => !entry.injected), Math.round(view.frames - warmupFrames), ORDINARY_FRAMES)
+  const ordinary = shared && {
+    from: warmupFrames + shared.from,
+    to: warmupFrames + shared.to,
+    overlaps: shared.overlaps,
+    address: itemAddress(view.id, { frame: warmupFrames + shared.from, loop: [warmupFrames + shared.from, warmupFrames + shared.to] }),
+  }
+  // A detector check's moments describe the measure's faulted copy, not the run, so they make no row.
+  const kinds = [...new Set(moments.filter(entry => !entry.injected).map(entry => `${entry.kind}|${SOURCES.find(([source]) => entry.source.startsWith(source))?.[0] ?? 'movement'}`))]
   const regression = [
     ...kinds.map((key) => {
       const [kind, source] = key.split('|') as [WorstMoment['kind'], string]
@@ -138,7 +147,7 @@ export function buildCase(input: CaseInput, baselineKey: ReplaySideKey, readingO
   ]
   const recipe = (key: ReplaySideKey) => {
     const listed = sides[key === baselineKey ? 'baseline' : 'candidate']
-    const common = `--model <the model with SHA-256 ${view.assetSha256}> --scenario ${view.scenario.id} --seed ${view.scenario.seed ?? 'none'} --seconds ${(view.frames - warmupFrames) / view.hz} --warmup ${warmupFrames / view.hz} --solver ${listed.solver}`
+    const common = `--model <the model with SHA-256 ${view.assetSha256}> ${input.recipes[key].join(' ')} --solver ${listed.solver}`
     return [
       `# side ${key.toUpperCase()} (${key === baselineKey ? 'baseline' : 'candidate'}) at a clean checkout of ${listed.gitSha ?? 'an unrecorded commit'}`,
       `pnpm qa:motion3d capture ${common}${listed.hangDegrees === null ? '' : ` --hang ${listed.hangDegrees}`} --out <capture ${key}>`,
@@ -217,7 +226,7 @@ export function summaryMarkdown(cases: readonly PackageCase[], notes: { readonly
     )
     for (const [name, side] of [['baseline', baseline], ['candidate', candidate]] as const) {
       if (side.reading?.injectedFaults.length)
-        lines.push('', `The ${name} report injected ${side.reading.injectedFaults.join(', ')} into its own measure only. The footage shows the run without them, so its clips cannot show these faults.`)
+        lines.push('', `The ${name} report injected ${side.reading.injectedFaults.join(', ')} into its own measure only. The footage shows the run without them, so its clips cannot show these faults, and every hair and cloth movement reading of this report is a detector check: none of them makes a row of the comparison.`)
       lines.push('', `The ${name} run left out: ${side.omitted.join(', ') || 'nothing'}${side.reading?.morphs ? `; ${side.reading.morphs.movingTested.length} of ${side.reading.morphs.vertexMorphs} vertex morphs move a tested triangle and were not driven` : ''}.`)
     }
     lines.push('', '| Measure | Baseline | Candidate |', '| --- | --- | --- |')
@@ -231,7 +240,7 @@ export function summaryMarkdown(cases: readonly PackageCase[], notes: { readonly
     }
     const clips = notes.clips?.get(entry.replay)
     if (entry.ordinary)
-      lines.push('', `Ordinary motion for comparison: run frames ${entry.ordinary.from}–${entry.ordinary.to}, \`${entry.ordinary.address}\`${clips?.ordinary ? `, ${clips.ordinary}` : ''}.`)
+      lines.push('', `Ordinary motion for comparison: run frames ${entry.ordinary.from}–${entry.ordinary.to}${entry.ordinary.overlaps ? `, which still overlaps ${entry.ordinary.overlaps} ranked interval(s): no window of the run is clear of them` : ''}, \`${entry.ordinary.address}\`${clips?.ordinary ? `, ${clips.ordinary}` : ''}.`)
     if (clips)
       lines.push('', `Clips drawn on the textured model by the review page with WebGL renderer ${clips.renderer}; each shows both sides and the transport row with the run frame. A real-time clip keeps its peak frame; the frame-by-frame clip shows every recorded frame within half a second of it.`)
     for (const side of [baseline, candidate]) {

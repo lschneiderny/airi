@@ -47,7 +47,7 @@ function go(reading: WorstReading, moment: { peak: number, from: number, to: num
             Incomplete, passes nothing: {{ readings[index]!.missing.join('; ') }}
           </p>
           <p v-if="readings[index]!.injectedFaults.length" :class="['text-amber-700 dark:text-amber-300']">
-            Faults injected into the measure only, not into the footage: {{ readings[index]!.injectedFaults.join(', ') }}
+            Faults injected into the measure only, not into the footage: {{ readings[index]!.injectedFaults.join(', ') }}. Every hair and cloth movement reading of this report is a detector check.
           </p>
           <ul :class="['flex flex-col gap-1']">
             <li v-for="moment in readings[index]!.moments" :key="moment.id" :class="['flex flex-wrap items-baseline gap-1']">
@@ -57,10 +57,10 @@ function go(reading: WorstReading, moment: { peak: number, from: number, to: num
               </GhostButton>
             </li>
             <li v-if="!readings[index]!.moments.length" :class="['text-neutral-500 dark:text-neutral-400']">
-              No moment: every timed reading is clean.
+              No ranked moments.
             </li>
             <li v-if="readings[index]!.ordinary" :class="['flex flex-wrap items-baseline gap-1']">
-              <span>Ordinary motion for comparison: {{ seconds(readings[index]!.ordinary!.from / hz) }}–{{ seconds(readings[index]!.ordinary!.to / hz) }}</span>
+              <span>Ordinary motion for comparison: {{ seconds(readings[index]!.ordinary!.from / hz) }}–{{ seconds(readings[index]!.ordinary!.to / hz) }}{{ readings[index]!.ordinary!.overlaps ? `, overlapping ${readings[index]!.ordinary!.overlaps} ranked interval(s)` : '' }}</span>
               <GhostButton size="sm" @click="emit('go', readings[index]!.warmupFrames + readings[index]!.ordinary!.from, [readings[index]!.warmupFrames + readings[index]!.ordinary!.from, readings[index]!.warmupFrames + readings[index]!.ordinary!.to])">
                 Go
               </GhostButton>

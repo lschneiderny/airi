@@ -13,6 +13,9 @@ import { errorMessageFrom } from '@moeru/std'
 import { findOnPath, isExecutableFile } from '@proj-airi/lab-tools/t2-3d/frames/clip'
 import { FolderReviewStore } from '@proj-airi/lab-tools/t2-3d/review/folder-store'
 import { loadQaEnv } from '@proj-airi/qa-tools/env/load'
+import { recordedKnobs, runRecipeArguments } from '@proj-airi/qa-tools/t2-3d/runner/recipe'
+import { motion3dScenarios } from '@proj-airi/qa-tools/t2-3d/scenarios'
+import { parseSimulatedCapture } from '@proj-airi/qa-tools/t2-3d/simulated-capture'
 
 import { REPLAY_REPORT_FILE } from '../measured-contact'
 import { REPLAY_SIDES } from '../replay-view'
@@ -111,7 +114,17 @@ async function main(): Promise<number> {
       return [side, bytes ? JSON.parse(Buffer.from(bytes).toString('utf8')) as unknown : null] as const
     }))) as Record<ReplaySideKey, unknown | null>
     const faults = { a: faultArguments(reports.a), b: faultArguments(reports.b) }
-    cases.push(buildCase({ view, reports, faults }, options.baseline, worstMoments))
+    const recipes = Object.fromEntries(await Promise.all(REPLAY_SIDES.map(async (side) => {
+      const [header, data] = await Promise.all([folder.file(id, side, 'simulated.json'), folder.file(id, side, 'simulated.bin')])
+      if (!header || !data)
+        throw new Error(`the replay ${id} lost side ${side.toUpperCase()}'s capture while it was read`)
+      const { source } = parseSimulatedCapture(JSON.parse(Buffer.from(header).toString('utf8')), data).header
+      const scenario = motion3dScenarios.find(entry => entry.id === source.scenario.id)
+      if (!scenario || source.scenario.seed === null)
+        throw new Error(`the replay ${id} names a scenario the runner does not know or no seed`)
+      return [side, runRecipeArguments({ scenario, seed: source.scenario.seed, seconds: source.seconds, warmupSeconds: source.warmupSeconds, ...recordedKnobs(source.recipe) })] as const
+    }))) as Record<ReplaySideKey, string[]>
+    cases.push(buildCase({ view, reports, faults, recipes }, options.baseline, worstMoments))
   }
   await mkdir(options.out, { recursive: true })
 
