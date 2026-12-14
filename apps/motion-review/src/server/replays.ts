@@ -10,6 +10,7 @@ import { join } from 'node:path'
 
 import { errorMessageFrom } from '@moeru/std'
 import { DEFAULT_HANG_DEGREES } from '@proj-airi/motion-driver-humanoid/secondary-solver'
+import { SECONDARY_REPORT_VERSION } from '@proj-airi/qa-tools/t2-3d/contact/report'
 import { POSE_RECORDING_FILES } from '@proj-airi/qa-tools/t2-3d/pose-recording'
 import { checkReplayPair, SIMULATED_CAPTURE_FILES } from '@proj-airi/qa-tools/t2-3d/simulated-capture'
 import { checkReplaySide } from '@proj-airi/qa-tools/t2-3d/simulated-capture-check'
@@ -85,7 +86,7 @@ function checkFiles(files: ReplayFiles): [CheckedSide, CheckedSide] {
       return { ...side, report: null }
     const parsed = v.safeParse(MeasuredReportSchema, json(bytes))
     if (!parsed.success)
-      throw new Error(`side ${key.toUpperCase()}'s ${REPLAY_REPORT_FILE} is not a secondary report v2: ${v.summarize(parsed.issues)}`)
+      throw new Error(`side ${key.toUpperCase()}'s ${REPLAY_REPORT_FILE} is not a secondary report v${SECONDARY_REPORT_VERSION}: ${v.summarize(parsed.issues)}`)
     const { header } = side.capture
     try {
       checkReportBelongs(parsed.output, {
@@ -94,6 +95,8 @@ function checkFiles(files: ReplayFiles): [CheckedSide, CheckedSide] {
         assetSha256: header.rig.assetSha256,
         scenario: header.source.scenario,
         scenarioVersion: header.source.scenarioVersion,
+        hz: header.hz,
+        frames: header.frames,
         seconds: header.source.seconds,
         warmupSeconds: header.source.warmupSeconds,
         solver: header.solver.backend,

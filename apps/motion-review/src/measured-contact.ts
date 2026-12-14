@@ -1,18 +1,21 @@
+import { SECONDARY_REPORT_FILE, SECONDARY_REPORT_KIND, SECONDARY_REPORT_VERSION } from '@proj-airi/qa-tools/t2-3d/contact/report'
+
 import * as v from 'valibot'
 
 /** The optional file of a replay side: the `qa:motion3d run --secondary-report` report of the same run. */
-export const REPLAY_REPORT_FILE = 'secondary-report.json'
+export const REPLAY_REPORT_FILE = SECONDARY_REPORT_FILE
 
 const intervalSchema = v.object({ from: v.number(), to: v.number(), seconds: v.number(), peakDepth: v.number() })
 
 /**
- * The parts of a `motion3d-secondary-report` v2 the inspector reads: the run it measured and the arm crossings of
+ * The parts of a `motion3d-secondary-report` the inspector reads: the run it measured and the arm crossings of
  * the deformed mesh (`armGarment`). Other fields, the surface crossings among them, are left as the report holds them.
  */
 export const MeasuredReportSchema = v.object({
-  kind: v.literal('motion3d-secondary-report'),
-  version: v.literal(2),
+  kind: v.literal(SECONDARY_REPORT_KIND),
+  version: v.literal(SECONDARY_REPORT_VERSION),
   recipe: v.object({
+    hz: v.literal(60),
     scenario: v.string(),
     scenarioVersion: v.number(),
     seed: v.number(),
@@ -101,6 +104,8 @@ export interface ReportBinding {
   readonly assetSha256: string | null
   readonly scenario: { readonly id: string, readonly seed: number | null }
   readonly scenarioVersion: number
+  readonly hz: number
+  readonly frames: number
   readonly seconds: number
   readonly warmupSeconds: number
   readonly solver: 'bullet' | 'secondary'
@@ -132,6 +137,18 @@ export function checkReportBelongs(report: MeasuredReport, side: ReportBinding):
   const { harness } = report.revision
   if (harness.dirty || side.dirty !== false || side.gitSha === null || harness.gitSha !== side.gitSha)
     refuse('it ran at another commit, or a dirty one')
-  if (report.frames.warmup !== Math.round(recipe.warmupSeconds * 60) || report.frames.scored !== Math.round(recipe.seconds * 60))
-    refuse('its frames do not match its recipe')
+  const { warmup, scored, measured } = report.frames
+  if (recipe.hz !== side.hz || side.frames !== Math.round((recipe.warmupSeconds + recipe.seconds) * side.hz)
+    || warmup !== Math.round(recipe.warmupSeconds * side.hz) || scored !== side.frames - warmup) {
+    refuse('its frames do not match the capture')
+  }
+  const { status, contact } = report.armGarment
+  if (status !== 'missing' && (measured !== scored || contact?.frames !== scored))
+    refuse('its arm measurement is incomplete')
+  const outside = (interval: v.InferOutput<typeof intervalSchema>) =>
+    interval.from < 0 || interval.to < interval.from || Math.round(interval.to * side.hz) >= scored
+  for (const entry of contact?.cases ?? []) {
+    if (outside(entry.longest) || entry.triangles.some(triangle => triangle.intervals.some(outside)))
+      refuse('a crossing lies outside the scored frames')
+  }
 }
