@@ -1,12 +1,14 @@
 import type { SecondaryRig } from '@proj-airi/motion-driver-humanoid/secondary-solver'
 
 import type { BaseMotion, Polyline, Vec3 } from '../physics-reference/model'
+import type { Clock } from '../secondary-profile/instrument'
 import type { BodyState, MotionRecipe } from './motion'
 import type { Attach, BuiltRig, WatchedPair } from './rigs'
 
 import { SECONDARY_MAX_SUBSTEPS, SECONDARY_SUBSTEP, SecondarySolver } from '@proj-airi/motion-driver-humanoid/secondary-solver'
 
 import { simulateReference } from '../physics-reference/reference'
+import { outputDigest } from '../secondary-profile/replay'
 import { bodyState, eventAt, GRAVITY } from './motion'
 import { HIP_JOINT, referenceModel, segmentDistance } from './rigs'
 
@@ -97,6 +99,9 @@ export interface RateRun {
   positions: Float64Array[]
   substeps: number[]
   stretch: number[]
+  /** With a clock only: per update after the reset, the `step` call's milliseconds and a digest of the solver's outputs after it. */
+  stepMs: number[]
+  outputs: string[]
 }
 
 /** The lowest rate whose updates never exceed the solver's substep cap, so no simulated time is dropped. */
@@ -110,15 +115,16 @@ function lerpInputs(a: FrameInputs, b: FrameInputs, u: number): FrameInputs {
 /**
  * Drives the public `SecondarySolver` at `hz`. Each update writes the exact prescribed inputs for its own time, then
  * steps by 1 / hz, as the scene does; the solver interpolates them straight between updates at its substeps. The
- * first update resets.
+ * first update resets. With `clock`, each `step` is timed from outside and the outputs are digested after the timer
+ * stops.
  */
-export function driveSolver(built: BuiltRig, recipe: MotionRecipe, hz: number, rig: SecondaryRig = built.rig): RateRun {
+export function driveSolver(built: BuiltRig, recipe: MotionRecipe, hz: number, rig: SecondaryRig = built.rig, clock?: Clock): RateRun {
   if (hz < MIN_HZ - 1e-9)
     throw new Error(`${hz} Hz updates exceed the solver's ${SECONDARY_MAX_SUBSTEPS}-substep cap; use at least ${MIN_HZ} Hz`)
   const solver = new SecondarySolver(rig, { gravity: [0, -GRAVITY, 0] })
   // At custom rates the reference can end between updates. Include only updates through its final state.
   const updates = Math.floor(recipe.duration * hz + ON_GRID)
-  const run: RateRun = { hz, times: [], inputs: [], stateTimes: [], stateInputs: [], positions: [], substeps: [], stretch: [] }
+  const run: RateRun = { hz, times: [], inputs: [], stateTimes: [], stateInputs: [], positions: [], substeps: [], stretch: [], stepMs: [], outputs: [] }
   let simulated = 0
   for (let k = 0; k <= updates; k++) {
     const t = k / hz
@@ -131,10 +137,18 @@ export function driveSolver(built: BuiltRig, recipe: MotionRecipe, hz: number, r
     solver.colliderA.set(inputs.colliderA)
     solver.colliderB.set(inputs.colliderB)
     let substeps = 0
-    if (k === 0)
+    if (k === 0) {
       solver.reset()
-    else
+    }
+    else if (clock) {
+      const started = clock()
       substeps = solver.step(1 / hz)
+      run.stepMs.push(clock() - started)
+      run.outputs.push(outputDigest(solver))
+    }
+    else {
+      substeps = solver.step(1 / hz)
+    }
     run.times.push(t)
     run.inputs.push(inputs)
     if (k === 0) {
