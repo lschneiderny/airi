@@ -497,6 +497,7 @@ The owner judges motion on the motion review site (`apps/motion-review`); its RE
 - Marks and ratings ([PR 206](https://github.com/lschneiderny/airi/pull/206)). `pnpm lab:motion3d review findings` turns a scene's marks into findings an agent can file as issues ([PR 220](https://github.com/lschneiderny/airi/pull/220)).
 - Fix reviews ([PR 226](https://github.com/lschneiderny/airi/pull/226)). `pnpm lab:motion3d review fix` puts the recordings before and after a fix on two sides without names and asks whether the fault is gone; `pnpm lab:motion3d review answers` reads the answers back. The site names the sides only once the answer is stored, and since 2026-12-12 it serves each recording's header without its run's commit.
 - Word examples ([PR 275](https://github.com/lschneiderny/airi/pull/275)). `pnpm lab:motion3d review examples` makes, for each mark word, a run broken on purpose beside the run without the fault.
+- Replays ([issue 346](https://github.com/lschneiderny/airi/issues/346), 2026-12-13). `pnpm qa:motion3d capture` records a headless run's final skeleton on every frame, and `pnpm -F @proj-airi/motion-review replay` puts two captured runs of one body motion side by side, each with the hair and cloth its own build and settings produced. A seek shows what playing through shows. The [motion review README](../../../apps/motion-review/README.md#replaying-captured-runs) has the steps.
 
 ## Where generated motion stands (2026-12-12)
 

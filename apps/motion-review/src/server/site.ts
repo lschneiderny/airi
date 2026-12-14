@@ -3,7 +3,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Example, ReviewStore, SceneFile, StoredFixReview, StoredScene } from '@proj-airi/lab-tools/t2-3d/review/store'
 
 import type { FixReviewView } from '../fix-review-view'
+import type { ReplayView } from '../replay-view'
 import type { ModelIndex } from './model-index'
+import type { ReplayFolder } from './replays'
 
 import { Buffer } from 'node:buffer'
 import { once } from 'node:events'
@@ -21,6 +23,7 @@ import * as v from 'valibot'
 
 import { fixReviewView } from '../fix-review-view'
 import { meanPose } from '../player/mean-pose'
+import { REPLAY_FILES, REPLAY_SIDES } from '../replay-view'
 
 /** What the page reads once, before it lists the scenes. */
 export interface SiteState {
@@ -38,6 +41,8 @@ export interface ReviewSiteOptions {
   judge: string
   /** The directory of the built page, which holds its `index.html`. */
   page: string
+  /** The replays of captured runs; none are listed without it. */
+  replays?: Pick<ReplayFolder, 'list' | 'file'>
 }
 
 /** The types the browser must be told. Everything else, a model or a texture included, is sent as bytes. */
@@ -72,7 +77,7 @@ function blindHeader(bytes: Uint8Array): Uint8Array {
 
 /**
  * The motion review site's server: the built page, the scenes, the fix reviews and the word examples of the review
- * store, and the models they name. It holds no listing of its own. Every request reads the store again, so a scene made while it runs shows
+ * store, the replays of captured runs, and the models they name. It holds no listing of its own. Every request reads the store again, so a scene made while it runs shows
  * on the next reload.
  *
  * A fix review reaches the page without the names of its sides: its recordings are served as `left` and `right`, the
@@ -185,6 +190,19 @@ export class ReviewSite {
         const bytes = name && (await store.examples()).some(example => example.id === third) && await store.file(third, name)
         if (!bytes)
           throw new HttpError(404, `The word example ${third} has no file ${fifth}`)
+        response.writeHead(200, { 'Content-Type': contentType(fifth), 'Content-Length': String(bytes.byteLength), 'Cache-Control': 'no-store' })
+        response.end(bytes)
+      }
+      else if (first === 'api' && second === 'replays' && segments.length === 2) {
+        json(200, (await this.options.replays?.list() ?? []) satisfies ReplayView[])
+      }
+      else if (first === 'api' && second === 'replays' && fourth === 'files' && segments.length === 5) {
+        // `a.simulated.bin`: the side, then one of its run's four files.
+        const side = REPLAY_SIDES.find(known => fifth.startsWith(`${known}.`))
+        const file = side && REPLAY_FILES.find(known => fifth === `${side}.${known}`)
+        const bytes = side && file && await this.options.replays?.file(third, side, file)
+        if (!bytes)
+          throw new HttpError(404, `The replay ${third} has no file ${fifth}`)
         response.writeHead(200, { 'Content-Type': contentType(fifth), 'Content-Length': String(bytes.byteLength), 'Cache-Control': 'no-store' })
         response.end(bytes)
       }

@@ -1,6 +1,7 @@
 import type { Scene } from '@proj-airi/lab-tools/t2-3d/review/store'
 
 import type { SecondaryBackend } from '../player/motion-player'
+import type { ReplaySideView } from '../replay-view'
 
 import { DEFAULT_HANG_DEGREES } from '@proj-airi/motion-driver-humanoid/secondary-solver'
 
@@ -46,4 +47,29 @@ export function solverSides(scene: Scene, hangDegrees: number): (SideHeading & {
     { key: 'bullet', title: 'Bullet', detail },
     { key: 'secondary', title: 'Secondary solver', detail: `hang ${hangDegrees}° · ${detail}` },
   ]
+}
+
+/** What moved hair and cloth in a captured run, as a side's heading names it. */
+function physicsName(side: Pick<ReplaySideView, 'solver' | 'hangDegrees'>): string {
+  return side.solver === 'bullet' ? 'Bullet' : `Secondary solver, hang ${side.hangDegrees}°`
+}
+
+/**
+ * The sides of a replay: two captured runs, A on the left. Each heading names the physics and its settings, then the
+ * commit of the build that ran it; the replay is named, not blind.
+ */
+export function replaySides(sides: readonly ReplaySideView[]): SideHeading[] {
+  return sides.map(side => ({
+    key: side.key,
+    title: `${side.key.toUpperCase()} · ${physicsName(side)}`,
+    detail: `${shortCommit(side.gitSha)}${side.dirty ? ' with changes' : ''} · recorded`,
+  }))
+}
+
+/** The line that names what the replay's runs left out: once when both sides left out the same, else per side. */
+export function replayOmissions(sides: readonly ReplaySideView[]): string {
+  const list = (omitted: readonly string[]) => omitted.join(', ') || 'nothing'
+  if (sides.every(side => side.omitted.join() === sides[0].omitted.join()))
+    return `Not in these runs, so on neither side: ${list(sides[0].omitted)}.`
+  return sides.map(side => `Not in run ${side.key.toUpperCase()}: ${list(side.omitted)}.`).join(' ')
 }

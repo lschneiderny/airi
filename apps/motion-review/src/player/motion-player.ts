@@ -1,10 +1,12 @@
 import type { PoseRecording } from '@proj-airi/qa-tools/t2-3d/pose-recording'
+import type { SimulatedCapture } from '@proj-airi/qa-tools/t2-3d/simulated-capture'
 import type { Object3D, SkinnedMesh } from 'three'
 
 import type { BodyPart } from '../body-parts'
 import type { PartBones } from './body-part-bones'
 
 import { applyPoseAfterPhysics, applyPoseFrame } from '@proj-airi/qa-tools/t2-3d/pose-recording'
+import { applySimulatedFrame, checkCaptureBelongs, checkCaptureRig } from '@proj-airi/qa-tools/t2-3d/simulated-capture'
 import { Quaternion, Vector3 } from 'three'
 
 import { bodyPartBones } from './body-part-bones'
@@ -39,11 +41,13 @@ export const LONGEST_STEP_SECONDS = 0.05
 export const EASE_SECONDS = 0.2
 
 /**
- * Which physics moves hair and cloth on a side: Bullet, as the app runs it, or the secondary solver with its hang
- * setting, the degrees gravity may bend a joint at rest.
+ * Which physics moves hair and cloth on a side: Bullet, as the app runs it, the secondary solver with its hang
+ * setting, the degrees gravity may bend a joint at rest, or none: the run's own final skeleton, recorded frame by frame
+ * in a simulated capture of the same run as the recording.
  */
-export type PhysicsBackend = { readonly solver: 'bullet' } | SecondaryBackend
+export type PhysicsBackend = { readonly solver: 'bullet' } | SecondaryBackend | RecordedBackend
 export interface SecondaryBackend { readonly solver: 'secondary', readonly hangDegrees: number }
+export interface RecordedBackend { readonly solver: 'recorded', readonly capture: SimulatedCapture }
 
 export const BULLET: PhysicsBackend = { solver: 'bullet' }
 
@@ -117,6 +121,11 @@ export class MotionPlayer {
   load(model: PlayerModel, recording: PoseRecording, held?: Float32Array, backend: PhysicsBackend = BULLET): void {
     if (held && held.length !== model.mesh.skeleton.bones.length * MEAN_POSE_WIDTH)
       throw new Error(`The held pose is of ${held.length / MEAN_POSE_WIDTH} bones, the model has ${model.mesh.skeleton.bones.length}: the two are not the same rig`)
+    // The capture holds the skeleton and the recording the mesh's own pose: both must be of one run.
+    if (backend.solver === 'recorded') {
+      checkCaptureRig(backend.capture, model.mesh)
+      checkCaptureBelongs(recording, backend.capture)
+    }
     this.model = model
     this.recording = recording
     this.held = held
@@ -150,8 +159,9 @@ export class MotionPlayer {
       this.hidden = [...hidden]
     // The margin keeps a step of exactly the longest length a step, whatever the sum of two times rounds to.
     const playsOn = stepSeconds > 0 && stepSeconds <= LONGEST_STEP_SECONDS + 1e-6
-    // A jump has no motion time to ease over: every part is held or shown at once.
-    this.ease(playsOn ? stepSeconds / EASE_SECONDS : 1)
+    // A jump has no motion time to ease over: every part is held or shown at once. A recorded run eases nothing, so
+    // its frame never depends on how it was reached.
+    this.ease(playsOn && this.backend.solver !== 'recorded' ? stepSeconds / EASE_SECONDS : 1)
     // The step of a jump moves nothing: a reset holds every body in place for the step after it. It must be a whole
     // fixed step all the same. A shorter update, as slow motion gives, can run no step at all and still release the
     // bodies, and their first real step would then throw them by the length of the jump.
@@ -168,6 +178,12 @@ export class MotionPlayer {
     const { model, recording } = this
     if (!model || !recording)
       return
+    if (this.backend.solver === 'recorded') {
+      applyPoseFrame(recording, frame, model.mesh)
+      applySimulatedFrame(this.backend.capture, frame, model.mesh)
+      this.hold()
+      return
+    }
     // NOTICE:
     // On a jump, physics resets twice: before the model moves, and after.
     // A reset puts each body on its bone and makes it kinematic for one step. Ammo sweeps the bounds of a body that is

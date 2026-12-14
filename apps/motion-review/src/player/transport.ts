@@ -17,9 +17,12 @@ interface RecordingTiming {
 /**
  * The motion time a scene plays: the scored part of the recording, on the recording's own clock, cut to the scored
  * part of the reference when that is shorter. `referenceOffsetSeconds` is added to the scene's time to get the
- * reference's, so both sides start their scored part together whatever their warm-ups.
+ * reference's, so both sides start their scored part together whatever their warm-ups. With `wholeRun`, as a replay
+ * asks, both play from their first frame, warm-up included.
  */
-export function sceneTiming(recording: RecordingTiming, reference?: RecordingTiming): { span: TimeSpan, hz: number, referenceOffsetSeconds: number } {
+export function sceneTiming(recording: RecordingTiming, reference?: RecordingTiming, wholeRun = false): { span: TimeSpan, hz: number, referenceOffsetSeconds: number } {
+  if (wholeRun)
+    return sceneTiming({ ...recording, scoredFrom: 0 }, reference && { ...reference, scoredFrom: 0 })
   const scoredSeconds = (timing: RecordingTiming) => timing.frames / timing.hz - timing.scoredFrom
   const seconds = Math.min(scoredSeconds(recording), reference ? scoredSeconds(reference) : Infinity)
   return {

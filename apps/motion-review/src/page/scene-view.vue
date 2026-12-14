@@ -33,9 +33,11 @@ const props = defineProps<{
   modelHash: string
   /**
    * Reads the recording of each side, in the order of `sides`, and the pose a hidden body part holds on every side.
+   * It may also give each side's physics, which then takes the place of `backends`: a replay reads its captures here,
+   * and asks with `wholeRun` for a clock from the first frame, warm-up included, in place of the scored part.
    * The view calls it when it loads, and again when the owner tries a failed load again.
    */
-  read: () => Promise<{ recordings: PoseRecording[], held: Float32Array }>
+  read: () => Promise<{ recordings: PoseRecording[], held: Float32Array, backends?: readonly PhysicsBackend[], wholeRun?: boolean }>
   /** Whose average pose a hidden part holds, as the line under the view says it: "the generated side". */
   heldFrom: string
   /** The physics that moves hair and cloth on each side, in the order of `sides`. Bullet where it names none. */
@@ -169,7 +171,7 @@ async function load() {
   try {
     loadingStep.value = 'Reading the recordings'
     // The first side's recording sets the clock, and the others start their scored part with it.
-    const { recordings, held } = await props.read()
+    const { recordings, held, backends = props.backends, wholeRun = false } = await props.read()
     loadingStep.value = 'Finding the model'
     const modelUrl = await fetchModelUrl(props.modelHash)
     loadingStep.value = 'Loading the model'
@@ -180,12 +182,12 @@ async function load() {
     // A hidden part holds one pose on every side, so the sides differ only in what moves.
     await Promise.all(recordings.map((recording, index) => {
       loading.push(new RemoteMotionPlayer())
-      return loading[index].load(modelUrl, recording, held, props.backends?.[index])
+      return loading[index].load(modelUrl, recording, held, backends?.[index])
     }))
     if (id !== loadId || !canvas.value || !frames.value)
       throw new Error('The scene was closed while it loaded')
 
-    const timing = sceneTiming(recordings[0].header, recordings[1]?.header)
+    const timing = sceneTiming(recordings[0].header, recordings[1]?.header, wholeRun)
     const follows = recordings.map((recording, index) => sideFollow(models[index], recording))
     players = loading.map((player, index) => ({ player, mesh: models[index].mesh, offsetSeconds: index === 0 ? 0 : timing.referenceOffsetSeconds, follow: follows[index] }))
     followable.value = FOLLOWED_PARTS.filter(part => follows.every(side => side.hips >= 0 && side.parts[part].length > 0))

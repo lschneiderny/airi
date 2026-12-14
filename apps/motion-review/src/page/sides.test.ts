@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { secondaryFromAddress } from './sides'
+import { replayOmissions, replaySides, secondaryFromAddress } from './sides'
 
 describe('secondaryFromAddress', () => {
   it('asks for nothing without the option', () => {
@@ -19,5 +19,21 @@ describe('secondaryFromAddress', () => {
     expect(secondaryFromAddress('?secondary&hang=-3')?.hangDegrees).toBe(0)
     expect(secondaryFromAddress('?secondary&hang=12.6')?.hangDegrees).toBe(13)
     expect(secondaryFromAddress('?secondary&hang=soft')?.hangDegrees).toBe(8)
+  })
+})
+
+describe('replay sides', () => {
+  const side = (key: 'a' | 'b', hangDegrees: number, omitted: string[]) => ({ key, gitSha: 'c0ffee00aabb', dirty: false, solver: 'secondary' as const, hangDegrees, capturedAt: '2026-12-13T10:00:00.000Z', omitted })
+
+  it('names each side\'s physics, hang and commit', () => {
+    expect(replaySides([side('a', 0, []), side('b', 30, [])]).map(heading => [heading.title, heading.detail])).toEqual([
+      ['A · Secondary solver, hang 0°', 'c0ffee00a · recorded'],
+      ['B · Secondary solver, hang 30°', 'c0ffee00a · recorded'],
+    ])
+  })
+
+  it('names what the runs left out once when they agree, and per side when they do not', () => {
+    expect(replayOmissions([side('a', 0, ['morphs']), side('b', 30, ['morphs'])])).toBe('Not in these runs, so on neither side: morphs.')
+    expect(replayOmissions([side('a', 0, ['morphs']), side('b', 30, ['morphs', 'lip-sync'])])).toBe('Not in run A: morphs. Not in run B: morphs, lip-sync.')
   })
 })

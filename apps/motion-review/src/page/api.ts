@@ -1,15 +1,19 @@
 import type { Example, FixReviewEntry, ReviewEntry, Side, StoredScene } from '@proj-airi/lab-tools/t2-3d/review/store'
 import type { PoseRecording } from '@proj-airi/qa-tools/t2-3d/pose-recording'
+import type { SimulatedCapture } from '@proj-airi/qa-tools/t2-3d/simulated-capture'
 
 import type { FixReviewView } from '../fix-review-view'
+import type { ReplaySideKey, ReplayView } from '../replay-view'
 import type { ModelLocation, SiteState } from '../server/site'
 
 import { ExampleSchema, MarkSchema, RatingSchema, SceneSchema } from '@proj-airi/lab-tools/t2-3d/review/store'
 import { parsePoseRecording } from '@proj-airi/qa-tools/t2-3d/pose-recording'
+import { checkCaptureBelongs, checkReplayPair, parseSimulatedCapture } from '@proj-airi/qa-tools/t2-3d/simulated-capture'
 
 import * as v from 'valibot'
 
 import { FixReviewViewSchema } from '../fix-review-view'
+import { ReplayViewSchema } from '../replay-view'
 
 const stateSchema = v.object({ judge: v.string() }) satisfies v.GenericSchema<unknown, SiteState>
 const storedSceneSchema = v.object({
@@ -95,6 +99,41 @@ export function fetchFixReviewRecording(id: string, side: Side): Promise<PoseRec
 /** One side of a word example: the broken run or the unbroken run. */
 export function fetchExampleRecording(id: string, side: 'broken' | 'unbroken'): Promise<PoseRecording> {
   return recording(`/api/examples/${encodeURIComponent(id)}/files/${side}`)
+}
+
+/** Every replay of captured runs, oldest first, a replay that cannot play with its reason. */
+export async function fetchReplays(): Promise<ReplayView[]> {
+  return v.parse(v.array(ReplayViewSchema), await (await get('/api/replays')).json())
+}
+
+/** One side of a replay: its run's pose recording and the capture of its run's final skeleton. */
+async function fetchReplaySide(id: string, side: ReplaySideKey): Promise<{ recording: PoseRecording, capture: SimulatedCapture }> {
+  const path = `/api/replays/${encodeURIComponent(id)}/files/${side}`
+  const [recording, header, block] = await Promise.all([
+    get(`${path}.pose.json`).then(async header => parsePoseRecording(await header.json(), new Uint8Array(await (await get(`${path}.pose.bin`)).arrayBuffer()))),
+    get(`${path}.simulated.json`),
+    get(`${path}.simulated.bin`),
+  ])
+  return { recording, capture: parseSimulatedCapture(await header.json(), new Uint8Array(await block.arrayBuffer())) }
+}
+
+/**
+ * Both sides of a listed replay, refused when what arrived does not hold together or is not what the list showed:
+ * the server checks each answer whole, but the files arrive in separate answers, and a replay can change between them.
+ */
+export async function fetchReplay(view: ReplayView & { problem: null }): Promise<{ recording: PoseRecording, capture: SimulatedCapture }[]> {
+  const sides = await Promise.all(view.sides.map(side => fetchReplaySide(view.id, side.key)))
+  sides.forEach(({ recording, capture }, index) => {
+    checkCaptureBelongs(recording, capture)
+    const { source, solver, capturedAt, omitted, rig, frames } = capture.header
+    const listed = view.sides[index]
+    if (source.gitSha !== listed.gitSha || source.dirty !== listed.dirty || solver.backend !== listed.solver || solver.hangDegrees !== listed.hangDegrees
+      || capturedAt !== listed.capturedAt || omitted.join() !== listed.omitted.join() || rig.assetSha256 !== view.assetSha256 || frames !== view.frames) {
+      throw new Error('The replay changed after the list was read; reload the page')
+    }
+  })
+  checkReplayPair(sides[0].capture, sides[1].capture)
+  return sides
 }
 
 /** The pose a hidden body part holds on both sides of a fix review, as `meanPose` lays it out. */

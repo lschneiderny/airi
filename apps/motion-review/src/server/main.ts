@@ -9,6 +9,7 @@ import { loadQaEnv } from '@proj-airi/qa-tools/env/load'
 
 import { readConfig } from './config'
 import { ModelIndex } from './model-index'
+import { ReplayFolder } from './replays'
 import { BUILT_PAGE, ReviewSite } from './site'
 
 /** Serves the motion review site until interrupted. Its configuration is the environment; see the README. */
@@ -21,10 +22,12 @@ async function main(): Promise<void> {
     models: new ModelIndex(config.modelFolders),
     judge: config.judge,
     page: BUILT_PAGE,
+    replays: new ReplayFolder(config.replays),
   })
   const url = await site.listen(config.port, config.host)
   console.info(`motion review: ${url}`)
   console.info(`  scenes from ${config.store}`)
+  console.info(`  replays from ${config.replays}`)
   console.info(config.modelFolders.length ? `  models from ${config.modelFolders.join(', ')}` : '  no model folder is set, so no scene can show its model; set AIRI_MOTION_REVIEW_MODELS')
   if (!existsSync(join(BUILT_PAGE, 'index.html')))
     console.info('  the page is not built; run `pnpm -F @proj-airi/motion-review build`')

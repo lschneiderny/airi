@@ -9,6 +9,7 @@
     "build": "vite build",
     "start": "vite build && node --import tsx src/server/main.ts",
     "serve": "node --import tsx src/server/main.ts",
+    "replay": "node --import tsx src/server/replay.ts",
     "typecheck": "vue-tsc --noEmit",
     "test:run": "vitest run"
   },
