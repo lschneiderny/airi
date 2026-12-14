@@ -1,0 +1,56 @@
+import process from 'node:process'
+
+import { SECONDARY_MAX_SUBSTEPS } from '@proj-airi/motion-driver-humanoid/secondary-solver'
+import { expect, it } from 'vitest'
+
+import { parsePoseRecording } from '../pose-recording'
+import { runMotion3dScenario } from '../runner/run'
+import { motion3dScenarios } from '../scenarios'
+import { planReplay } from './plan'
+import { ReplayInputReference, replayRecording } from './replay'
+import { inputGap } from './report'
+
+const WARMUP = 1
+
+it.runIf(process.env.AIRI_QA_MMD_MODEL)('replays a walk through the real service: repeatably, a direct stall in eight capped substeps, a wrap reset by the mixer\'s own loop', async () => {
+  const model = process.env.AIRI_QA_MMD_MODEL
+  if (!model)
+    throw new Error('AIRI_QA_MMD_MODEL is required')
+  const scenario = motion3dScenarios.find(candidate => candidate.id === 'walk')
+  if (!scenario)
+    throw new Error('no walk scenario')
+  const { pose } = await runMotion3dScenario({ model, scenario, seed: 1, seconds: 8, warmupSeconds: WARMUP, acts: 'on', git: { gitSha: 'test', dirty: false }, signal: new AbortController().signal, recordPose: true, solver: 'secondary' })
+  if (!pose)
+    throw new Error('the run returned no pose recording')
+  const recording = parsePoseRecording(JSON.parse(JSON.stringify(pose.header)), pose.data)
+
+  const stallPlan = planReplay('stall-direct', 30, WARMUP)
+  const stall = await replayRecording({ model, recording, plan: stallPlan })
+  const again = await replayRecording({ model, recording, plan: stallPlan })
+  expect(again.digest).toBe(stall.digest)
+  const z = stallPlan.zeroUpdate
+  expect(stall.updates.delta[z]).toBe(0.1)
+  expect(stall.updates.advance[z]).toBe(0.1)
+  expect(stall.updates.substeps[z]).toBe(SECONDARY_MAX_SUBSTEPS)
+  expect(stall.updates.reset[z]).toBe(false)
+  // Every later update gets its own interval, as the pipeline caps it, and never more.
+  for (let k = z + 1; k < stall.updates.wall.length; k++)
+    expect(stall.updates.delta[k]).toBeLessThanOrEqual(stall.updates.interval[k])
+
+  const wrapPlan = planReplay('wrap', 30, WARMUP)
+  const wrap = await replayRecording({ model, recording, plan: wrapPlan })
+  // Only the event's update resets: the replay asked for nothing, so the mixer's loop did.
+  expect(wrap.updates.reset.flatMap((reset, k) => reset ? [k] : [])).toEqual([wrapPlan.eventUpdate])
+  expect(wrap.inputs.reset).not.toBeNull()
+
+  const reference = await ReplayInputReference.load(model, recording, [], { colliders: stall.colliderBones, anchors: stall.anchorBones })
+  try {
+    const exact = { root: 0, position: 0, degrees: expect.closeTo(0, 9) }
+    expect(inputGap(stall.inputs.zero, reference.inputsAt(stallPlan.destination.pose, stallPlan.destination.root))).toEqual(exact)
+    expect(inputGap(stall.inputs.before!, reference.inputsAt(stallPlan.before!.pose, stallPlan.before!.pose))).toEqual(exact)
+    expect(inputGap(wrap.inputs.reset!, reference.inputsAt(wrapPlan.destination.pose, wrapPlan.destination.root))).toEqual(exact)
+  }
+  finally {
+    reference.dispose()
+  }
+}, 300_000)

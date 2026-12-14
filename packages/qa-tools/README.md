@@ -283,6 +283,7 @@ Every root `qa:*` script runs its entry directly with `node --import tsx`, from 
 | `pnpm qa:live2d-rig --idle <seconds> [--rig <folder>] [--pep 0] [--hz 60] [--seed 1] [--out <trace.json>]` | Run Natural's idle on a headless Live2D rig with mesh deformation and print how the picture moved, in % of model height. `--rig` measures a rig folder other than ForBOOTH. See [Live2D idle on screen](#live2d-idle-on-screen). |
 | `pnpm qa:motion3d clearance (--models <dir> \| --list <file>) --out <new dir> [--scenarios idle-drive,speak,walk] [--seconds 40] [--seed 1] [--parallel 1-3] [--compare <clearance.json>] [--fail-above <share>] [--solver bullet\|secondary]` | Measure how often the arms pass through her body and clothing on every model of a folder or list, and compare two sweeps rig by rig. See [Arm clearance](#arm-clearance). |
 | `pnpm qa:motion3d secondary --list <file> --out <new dir> [--solver bullet\|secondary] [--backend <label>] [--parallel 1-2] [--compare <secondary.json>]` | Run the secondary solver's gate runs on every model of a list on either backend and write their measures, cost and performer digests; with `--compare`, judge them against a Bullet sweep. See [Gate sweep and the Bullet baseline](#gate-sweep-and-the-bullet-baseline). |
+| `pnpm qa:motion3d secondary-replay (--model <pmx> [--label <name>] [--recording <run dir>] \| --list <file>) --out <new dir> [--recipes <id,...>] [--rates 30,60,144]` | Replay one 60 Hz walk recording through the frame pipeline and the secondary solver's service at 30, 60 and 144 Hz, through stalls, a pause, seeks, a cut, a mixer wrap and teleports, and report each update and the differences from 60 Hz. See [Secondary motion at other rates](#secondary-motion-at-other-rates). |
 | `pnpm qa:motion3d secondary-gate --solver <secondary.json> --bullet <secondary.json> [--clearance <clearance.json> --bullet-clearance <clearance.json>, once per seed]` | Judge a solver sweep against a Bullet sweep per rig, run and measure. See [The cutover gate](#the-cutover-gate). |
 | `pnpm qa:host smoke [--xwayland] [--expect-idle verified\|unverified] [--expect-backend <backend>] [--expect-verified <proofs>]` | Launch a temporary Electron profile and compare host signals with the runner's capabilities, then observe idle delivery every 5 seconds for 180 seconds. On Linux, also check the desktop backend and the signals it verifies. |
 | `pnpm qa:smoke [--model <path>] [--stage-host window\|desktop] [--expect-host window\|desktop] [--xwayland] [--electron-arg=<switch>...] [--settle <seconds>] [--allow <json>] [--out <dir>]` | Start the app from a fresh profile and fail on any renderer exception, `console.error`, browser error, or main-process error in any window. See [Clean-start smoke](#clean-start-smoke). |
@@ -1645,6 +1646,82 @@ triangle.
 
 A run that takes the report also takes the simulated rotation digest; the trace, the pose recording and the summary
 are those of a run without it. Like `--clearance`, the report refuses a scenario in which a clip claims an arm.
+
+### Secondary motion at other rates
+
+```bash
+pnpm qa:motion3d secondary-replay --list rigs.tsv --out .temp/qa/secondary-replay
+pnpm qa:motion3d secondary-replay --model "/models/rig.pmx" --label rig --out .temp/qa/secondary-replay-rig --recipes none,stall-live --rates 30,60
+```
+
+The module is `src/t2-3d/secondary-replay/`. For each model it first runs the
+`walk` scenario with `--solver secondary`, seed 1, 10 s of warm-up and 10 scored
+seconds, on the runner's unchanged 60 Hz clock, and keeps its
+[pose recording](#pose-recording): the pose after grants and IK and before
+physics. With `--model` and `--recording <run dir>` it reads a
+`qa:motion3d run` directory's recording instead. It then replays that one
+recording for each recipe at each rate, twice, on a freshly loaded copy of the
+model, through the app's `MMDFramePipeline` and the secondary solver's physics
+service. A pose stage sets the recording at the replay's clock, which advances
+by the delta the pipeline hands its stages, as clip playback does. Grants and
+IK stay off, because the recording holds their result. Between updates,
+translations, the root's position and morph weights interpolate linearly and
+rotations along the shortest arc. A frame that begins with a step, such as a
+`hold-turn` cue's turn, is held until its own time. The pipeline caps and
+delivers the physics delta and runs any reset exactly as in the app. A
+read-only probe in front of the service records the delta it received, each
+reset and the transforms it read.
+
+Every recipe's event comes at scored second 2, and 5 s of playback follow the
+start of the recovery clock:
+
+| Recipe | Event | Recovery clock starts |
+| --- | --- | --- |
+| `none` | none | at scored second 2 |
+| `stall-live` | one 100 ms frame interval; the pose plays on by the pipeline's 50 ms cap and the service gets what the pipeline delivers | at the end of the stall |
+| `stall-direct` | one 100 ms frame whose pose advances 100 ms and whose service delta is 100 ms, past the pipeline's caps | at the end of the stall |
+| `pause` | no update for 1 s, then one ordinary interval | at the resume |
+| `seek-forward`, `seek-backward` | pose and root jump 1 s; the scene's reset request | at the event |
+| `cut` | the pose jumps 0.5 s while the root stays; the reset request | at the event |
+| `wrap` | a trackless looping action on the mixer wraps, the pose returns to scored second 0, and the pipeline resets on the mixer's loop event | at the event |
+| `teleport` | the root moves one bind height along the ground line; the reset request, as the app's teleport does today | at the event |
+| `carry-teleport` | `teleport`, after a frame half a substep late, so the solver carries time into it | at the event |
+| `teleport-no-reset` | `teleport` without the reset: an injected fault, so the solver sweeps across the jump | at the event |
+
+`<out>/<label>/recording/` holds the recording. `<out>/<label>/replays/` holds
+per recipe and rate `<recipe>-<rate>.json`, with the update sequence (elapsed
+time, frame interval, playback advance, recording times of pose and root,
+teleport offset, event, delta received, reset, substeps, the carry and cap as
+the solver counts them, and per-update deflection and speed), the service's
+inputs on the event's update, at the start of the recovery clock and on the
+stall's first endpoint, and `<recipe>-<rate>.bin`, the anchor-relative position
+of every simulated point (the end of each simulated bone) on every update from
+1 s before the recovery clock, as float32. Deflection is the largest distance of
+a simulated point from its drawn place relative to its anchor and speed its
+largest anchor-relative speed, in bind heights and bind heights per second.
+
+`<out>/<label>/report.json` (`motion3d-secondary-replay` v1) holds per case:
+whether the rerun repeated the update sequence and every simulated bone's
+rotations; the service's inputs against the destination worked out on another
+copy of the model independently of the replay's clock; the peaks of speed and
+deflection at native update times; and, against the 60 Hz replay of the same
+recipe, the largest and mean difference of the anchor-relative positions at
+common samples every sixth of a second, from 1 s before the recovery clock to
+5 s after it. Samples before the recovery clock count back from the last
+update on the regular grid, so a stall's or a pause's gap is left out. It also
+holds `fidelity60`, the largest turn between the 60 Hz `none` replay's
+simulated bones and the recorded run's, and `pathGap`: how far the input path a
+finer rate sees between updates lies from the straight chords of the coarser
+rate's updates, which its solver interpolates along. Equal inputs at the common
+samples do not make the paths between them equal, so a rate difference no
+larger than what this gap explains is a sampling effect, not the solver's.
+
+`behaviour` lists what each event does against what #331 asks: eight substeps
+and an empty carry for a stall, no catch-up after a stall or a pause, a reset
+on the destination for a seek, cut or wrap, and a rigid relocation that keeps
+the carry for a teleport. A failing check is a finding, not a failure of the
+command. The exit code is 1 when a replay did not repeat itself, read inputs
+away from its destination, or a model failed, and 2 on invalid arguments.
 
 ### Trace format
 
