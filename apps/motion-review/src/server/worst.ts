@@ -120,10 +120,13 @@ async function main(): Promise<number> {
         throw new Error(`the replay ${id} lost side ${side.toUpperCase()}'s capture while it was read`)
       const { source } = parseSimulatedCapture(JSON.parse(Buffer.from(header).toString('utf8')), data).header
       const scenario = motion3dScenarios.find(entry => entry.id === source.scenario.id)
-      if (!scenario || source.scenario.seed === null)
-        throw new Error(`the replay ${id} names a scenario the runner does not know or no seed`)
+      // The commands run at the recorded commit, so a scenario this checkout lacks leaves only the command out.
+      if (!scenario)
+        return [side, `this checkout's runner does not know scenario ${source.scenario.id}`] as const
+      if (source.scenario.seed === null)
+        return [side, `the run of scenario ${source.scenario.id} has no seed`] as const
       return [side, runRecipeArguments({ scenario, seed: source.scenario.seed, seconds: source.seconds, warmupSeconds: source.warmupSeconds, ...recordedKnobs(source.recipe) })] as const
-    }))) as Record<ReplaySideKey, string[]>
+    }))) as Record<ReplaySideKey, string[] | string>
     cases.push(buildCase({ view, reports, faults, recipes }, options.baseline, worstMoments))
   }
   await mkdir(options.out, { recursive: true })

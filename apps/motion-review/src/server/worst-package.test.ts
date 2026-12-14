@@ -63,6 +63,14 @@ describe('buildCase', () => {
     expect(summary).not.toMatch(/\/home\/|\/opt\//)
   })
 
+  it('compares no footage moment with a side whose movement reading is a detector check', () => {
+    const faulted = { ...reading([{ ...spike(900), injected: true }]), injectedFaults: ['flip:hairA@frame 900'] }
+    const readings = new Map<unknown, WorstReading>([['clean', reading([spike(900)])], ['faulted', faulted]])
+    const built = buildCase({ view, reports: { a: 'clean', b: 'faulted' }, faults: { a: [], b: ['flip:hairA@15'] }, recipes: { a: recipes.a, b: 'scenario gone' } }, 'a', json => readings.get(json)!)
+    expect(built.moments.map(entry => entry.match.kind)).toEqual(['other-unmeasured', 'detector-check'])
+    expect(built.reproduce).toContain(`# side B at ${'b'.repeat(40)}: no reproduction command, scenario gone`)
+  })
+
   it('makes no comparison row of an injected fault, and keeps one ordinary window clear of both sides', () => {
     const injected = { ...spike(1200, 'hair hairX'), id: 'injected', injected: true }
     const readings = new Map<unknown, WorstReading>([
@@ -71,7 +79,7 @@ describe('buildCase', () => {
     ])
     const built = buildCase({ view, reports: { a: 'clean', b: 'faulted' }, faults: { a: [], b: ['flip:hairX@20'] }, recipes }, 'a', json => readings.get(json)!)
     expect(built.regression.find(row => row.measure.startsWith('One-frame spike'))).toMatchObject({ baseline: null, candidate: 90 })
-    expect(built.moments.find(entry => entry.injected)?.part).toBe('hair hairX')
+    expect(built.moments.find(entry => entry.injected)).toMatchObject({ part: 'hair hairX', match: { kind: 'detector-check' } })
     // The candidate's interval covers the first scored frames, so the shared window leaves them.
     expect(built.ordinary!.from).toBeGreaterThan(600 + 400)
     expect(built.ordinary!.overlaps).toBe(0)
