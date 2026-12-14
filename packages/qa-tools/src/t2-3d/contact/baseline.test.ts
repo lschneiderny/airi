@@ -28,6 +28,7 @@ function repository() {
 it('accepts harness and documentation changes and names every runtime file that differs, untracked ones included', () => {
   const { root, write } = repository()
   write('packages/qa-tools/src/report.ts', 'export {}\n')
+  write('packages/lab-tools/src/lab.ts', 'export {}\n')
   write('docs/notes.md', 'notes\n')
   expect(baselineRuntimeDiff(root, 'HEAD').runtimeDiff).toEqual([])
   write('packages/runtime/solver.ts', 'export const a = 2\n')

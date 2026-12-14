@@ -1613,12 +1613,12 @@ named by its clearance class. Crossings of the head and hair are left out, and n
 triangle.
 
 - `recipe`: scenario and its version, seed, scored seconds, warm-up, rate, the solver (always named, Bullet included),
-  the recipe's other knobs, the input `timeline` (each cue with the run frame it was applied on) and the
+  the recipe's other knobs, the input `timeline` (each cue the run applied, with the run frame it was applied on) and the
   `discontinuities` in it (one-frame turns of the held skeleton). Every update advances 1/60 s.
 - `revision`: `harness`, the checkout that ran and measured, and `baseline`. `--baseline <revision>` claims that the
-  run's runtime is that commit's: the run is refused with exit 2 when any file outside `packages/qa-tools`, `docs` and
-  Markdown differs between that commit and the working tree, untracked files included, so a stored report always holds
-  an empty `runtimeDiff`.
+  run's runtime is that commit's: the run is refused with exit 2 when any file outside `packages/qa-tools`,
+  `packages/lab-tools` (research, which a run never loads), `docs` and Markdown differs between that commit and the
+  working tree, untracked files included, so a stored report always holds an empty `runtimeDiff`.
 - `rig`: the model's hash and its bone and vertex counts.
 - `observations`: what the pose recording (`pose.json`) and the deformed reading observe, the stages the runner omits
   (`omitted`, surface morphs included), the tested vertices the model skins with SDEF, and `morphs`: the vertex morphs
@@ -1629,8 +1629,11 @@ triangle.
 - `equivalence.checked`: with `--verify-determinism`, the replay without any measure also records its pose and must give
   the same four digests; a mismatch fails the run with exit 1. Without the flag, `checked` is false.
 - `armGarment.status`: `crossed`, `clean` or `missing`. `missing` lists its reasons: no body model, no garment triangle
-  under test, an arm without an elbow and a wrist, fewer measured frames than scored ones, or a non-finite bone matrix.
-  A clean reading is only one with no reason. `garments` describes each garment: its anchor, bone count, whether the
+  under test, an arm without an elbow and a wrist, no body triangle to test, fewer measured frames than scored ones, or a
+  non-finite bone matrix. A clean reading is only one with no reason. When the clearance analysis refuses the model
+  (no arm on either side, or no body triangle left after the structural crossings), the run still records the scenario
+  and its digests, writes the report with `contact`, `sdefVertices` and `morphs` null and both arms or
+  `no-body-triangle` missing, and then exits 1, as `--clearance` refuses such a model. `garments` describes each garment: its anchor, bone count, whether the
   body model found a resting arm inside it (`pinched`), how many of its bones may collide with an arm body, and its
   tested triangles and main materials.
 - `armGarment.contact`: per side, segment and piece, the crossed frames and their share, the first crossed moment, the
