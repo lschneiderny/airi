@@ -10,6 +10,7 @@
     "start": "vite build && node --import tsx src/server/main.ts",
     "serve": "node --import tsx src/server/main.ts",
     "replay": "node --import tsx src/server/replay.ts",
+    "worst": "node --import tsx src/server/worst.ts",
     "typecheck": "vue-tsc --noEmit",
     "test:run": "vitest run"
   },
@@ -24,6 +25,7 @@
     "@proj-airi/ui": "workspace:^",
     "@vueuse/core": "catalog:",
     "date-fns": "catalog:",
+    "playwright": "catalog:",
     "three": "catalog:",
     "three-stdlib": "catalog:",
     "valibot": "catalog:",
