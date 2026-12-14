@@ -48,20 +48,30 @@ function parse(args: readonly string[], cwd: string): Options {
       i++
       return value
     }
-    if (args[i] === '--out')
+    if (args[i] === '--out') {
       options.out = resolve(cwd, take())
-    else if (args[i] === '--baseline')
-      options.baseline = take() === 'b' ? 'b' : 'a'
-    else if (args[i] === '--perf')
+    }
+    else if (args[i] === '--baseline') {
+      const side = take()
+      if (side !== 'a' && side !== 'b')
+        throw new Error('--baseline takes a or b')
+      options.baseline = side
+    }
+    else if (args[i] === '--perf') {
       options.perf.push(resolve(cwd, take()))
-    else if (args[i] === '--clips')
+    }
+    else if (args[i] === '--clips') {
       options.clips = Number(take())
-    else if (args[i] === '--video-hz')
+    }
+    else if (args[i] === '--video-hz') {
       options.videoHz = Number(take())
-    else if (args[i].startsWith('--'))
+    }
+    else if (args[i].startsWith('--')) {
       throw new Error(`unknown option ${args[i]}`)
-    else
+    }
+    else {
       options.replays.push(args[i])
+    }
   }
   if (!options.replays.length || !options.out)
     throw new Error('give at least one replay id and --out')
@@ -132,10 +142,11 @@ async function main(): Promise<number> {
   await mkdir(options.out, { recursive: true })
 
   const perf = []
-  for (const file of options.perf) {
+  for (const [index, file] of options.perf.entries()) {
     const bytes = await readFile(file)
-    const name = join('perf', basename(file))
-    await mkdir(join(options.out, 'perf'), { recursive: true })
+    const folder = join('perf', String(index + 1))
+    const name = join(folder, basename(file))
+    await mkdir(join(options.out, folder), { recursive: true })
     await writeFile(join(options.out, name), bytes)
     perf.push({ file: name, sha256: sha256(bytes) })
   }
@@ -177,7 +188,7 @@ async function main(): Promise<number> {
   }
 
   const clips = new Map([...renderers].map(([replay, renderer]) => [replay, { renderer, ordinary: ordinaryClips.get(replay) ?? null }]))
-  const summary = summaryMarkdown(cases, { perf: perf.map(entry => `${entry.file} (SHA-256 ${entry.sha256.slice(0, 12)})`), site: 'pnpm -F @proj-airi/motion-review serve', clips })
+  const summary = summaryMarkdown(cases, { perf: perf.map((entry, index) => `file ${index + 1} (SHA-256 ${entry.sha256.slice(0, 12)})`), site: 'pnpm -F @proj-airi/motion-review serve', clips })
   await writeFile(join(options.out, 'summary.md'), summary)
   const files = await Promise.all((await filesUnder(options.out)).sort().map(async (file) => {
     const bytes = await readFile(join(options.out, file))
