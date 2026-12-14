@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto'
 
 import { MMDFramePipeline } from '@proj-airi/stage-ui-mmd/composables/mmd/frame-pipeline'
 import { readMMDSecondaryRig } from '@proj-airi/stage-ui-mmd/composables/mmd/secondary'
-import { AnimationClip, AnimationMixer, LoopRepeat, Matrix4, Vector3 } from 'three'
+import { AnimationClip, AnimationMixer, Euler, LoopRepeat, Matrix4, Quaternion, Vector3 } from 'three'
 
 import { loadHeadlessMMD } from '../runner/loader'
 import { carryStep, LEAD_SECONDS } from './plan'
@@ -63,17 +63,21 @@ export interface ReplayResult {
   readonly colliderBones: readonly string[]
   readonly anchorBones: readonly string[]
   /**
-   * Anchor-relative positions of every simulated point, model units, on each update from `LEAD_SECONDS` before the
-   * recovery clock starts: update `first + i` holds `points.length * 3` values from `i * points.length * 3`.
+   * The observed updates, from `LEAD_SECONDS` before the first common sample to the end. `positions`: the
+   * anchor-relative position of every simulated point, model units, `points.length * 3` values per update. `rotations`:
+   * the local rotation of every bone of `simulatedBones` after the update, 4 values each. With the recording at each
+   * update's `pose`, `root` and `offsetX`, they give back the final skeleton of every observed update.
    */
-  readonly window: { readonly first: number, readonly positions: Float32Array }
+  readonly window: { readonly first: number, readonly positions: Float32Array, readonly rotations: Float32Array }
   /** The service's inputs on the stall's first endpoint, on the event's update and where the recovery clock starts. */
   readonly inputs: { readonly before: ReplayInputs | null, readonly event: ReplayInputs, readonly zero: ReplayInputs, readonly reset: ReplayInputs | null }
   /** SHA-256 of the update sequence and every simulated bone's local rotation after every update, for determinism. */
   readonly digest: string
   /** Every update's simulated bone rotations, only when asked for. */
   readonly rotations: Float64Array | null
+  /** Indices into `boneNames` of the bones whose rotations the window and `rotations` hold. */
   readonly simulatedBones: readonly number[]
+  readonly boneNames: readonly string[]
   readonly assetSha256: string
 }
 
@@ -249,11 +253,13 @@ export async function replayRecording(options: ReplayOptions): Promise<ReplayRes
     const count = plan.updates.length
     const updates: ReplayUpdates = { wall: [], interval: [], advance: [], pose: [], root: [], offsetX: [], event: [], delta: [], reset: [], substeps: [], carry: [], capped: [], deflection: [], speed: [] }
     const zeroWall = plan.updates[plan.zeroUpdate].wall
-    const first = plan.updates.findIndex(update => update.wall >= zeroWall - LEAD_SECONDS - 1e-9)
+    const leadWall = plan.updates[plan.leadUpdate].wall
+    const first = plan.updates.findIndex(update => update.wall >= Math.min(leadWall, zeroWall) - LEAD_SECONDS - 1e-9)
     const window = new Float32Array((count - first) * segmentCount * 3)
     const hash = createHash('sha256')
     const local = new Float64Array(simulatedBones.length * 4)
     const rotations = options.keepRotations ? new Float64Array(count * local.length) : null
+    const windowRotations = new Float32Array((count - first) * local.length)
     const inputs: { before: ReplayInputs | null, event: ReplayInputs | null, zero: ReplayInputs | null, reset: ReplayInputs | null } = { before: null, event: null, zero: null, reset: null }
     let carry = 0
     let substepsSoFar = 0
@@ -316,6 +322,8 @@ export async function replayRecording(options: ReplayOptions): Promise<ReplayRes
       updates.speed.push(speed / height / gap)
       simulatedBones.forEach((bone, i) => bones[bone].quaternion.toArray(local, i * 4))
       rotations?.set(local, k * local.length)
+      if (k >= first)
+        windowRotations.set(local, (k - first) * local.length)
       hash.update(new Float64Array([planned.wall, planned.interval, state.advance, state.pose, state.root, state.offsetX, probe.delta ?? -1, probe.resetSeen ? 1 : 0, substeps]))
       hash.update(local)
     }
@@ -329,11 +337,12 @@ export async function replayRecording(options: ReplayOptions): Promise<ReplayRes
       points: names(Array.from(tables.segmentBone)),
       colliderBones: names(colliderBones),
       anchorBones: names(anchorBones),
-      window: { first, positions: window },
+      window: { first, positions: window, rotations: windowRotations },
       inputs: { before: inputs.before, event: inputs.event, zero: inputs.zero, reset: inputs.reset },
       digest: hash.digest('hex'),
       rotations,
       simulatedBones,
+      boneNames: bones.map(bone => bone.name),
       assetSha256: loaded.assetSha256,
     }
   }
@@ -350,7 +359,29 @@ export async function replayRecording(options: ReplayOptions): Promise<ReplayRes
  * independently of a replay's clock: the destination a replay should have read, and the input path between updates.
  */
 export class ReplayInputReference {
-  private constructor(private readonly loaded: Awaited<ReturnType<typeof loadHeadlessMMD>>, private readonly sampler: RecordingSampler, private readonly colliders: number[], private readonly anchors: number[]) {}
+  /** The points the solver interpolates between updates, each fixed in a bone's frame (-1: the mesh's): every particle's base, carried by its anchor, and each collider's centre, capsule ends or box axes. */
+  private readonly solverPoints: { readonly bone: number, readonly local: Vector3 }[]
+
+  private constructor(private readonly loaded: Awaited<ReturnType<typeof loadHeadlessMMD>>, private readonly sampler: RecordingSampler, private readonly colliders: number[], private readonly anchors: number[]) {
+    const { mmd } = loaded
+    const { mesh, pmx } = mmd
+    const tables = readMMDSecondaryRig(pmx)
+    // Bone space of a model-space point, as the service computes it.
+    const inBone = (bone: number) => bone < 0 ? new Matrix4() : new Matrix4().copy(mesh.skeleton.boneInverses[bone]).multiply(mesh.bindMatrix)
+    this.solverPoints = Array.from(tables.particleAnchor, (bone, i) => ({ bone, local: new Vector3().fromArray(tables.restPosition, i * 3).applyMatrix4(inBone(bone)) }))
+    for (const index of tables.colliderBody) {
+      const body = pmx.rigidBodies[index]
+      const [x, y, z] = body.shapeRotation
+      const offset = inBone(body.boneIndex).multiply(new Matrix4().compose(new Vector3(...body.shapePosition), new Quaternion().setFromEuler(new Euler(x, y, z, 'YXZ')), new Vector3(1, 1, 1)))
+      const [sx, sy, sz] = body.shapeSize
+      // PMX shapes: 0 sphere, 1 box, 2 capsule. A capsule's axis is its local y; its ends are what the solver reads.
+      const ends = body.shapeType === 2
+        ? [new Vector3(0, sy / 2, 0), new Vector3(0, -sy / 2, 0)]
+        : body.shapeType === 1 ? [new Vector3(), new Vector3(sx, 0, 0), new Vector3(0, sy, 0), new Vector3(0, 0, sz)] : [new Vector3()]
+      for (const end of ends)
+        this.solverPoints.push({ bone: body.boneIndex, local: end.applyMatrix4(offset) })
+    }
+  }
 
   static async load(model: string, recording: PoseRecording, steps: readonly number[], bones: { colliders: readonly string[], anchors: readonly string[] }): Promise<ReplayInputReference> {
     const loaded = await loadHeadlessMMD(model, 'secondary')
@@ -384,22 +415,30 @@ export class ReplayInputReference {
     return { root: [mesh.position.x, mesh.position.y, mesh.position.z], colliders: transforms(this.colliders), anchors: transforms(this.anchors) }
   }
 
+  /** World positions of the solver's interpolated points at recording time `t`, three values each. */
+  private solverPointsAt(t: number): number[] {
+    this.inputsAt(t, t)
+    const { mesh } = this.loaded.mmd
+    const point = new Vector3()
+    return this.solverPoints.flatMap(({ bone, local }) => point.copy(local).applyMatrix4(bone < 0 ? mesh.matrixWorld : mesh.skeleton.bones[bone].matrixWorld).toArray())
+  }
+
   /**
    * How far the input path a `fine` replay sees between updates lies from the straight chords between the updates of a
-   * `coarse` replay, which its solver interpolates along, from recording time `from` to `to` without events: the largest
-   * and the mean distance of an anchor or collider bone, model units. It measures what sampling alone changes between
-   * rates; equal inputs at the common samples do not make the paths between them equal.
+   * `coarse` replay, along which its solver interpolates, from recording time `from` to `to` without events: the
+   * largest and the mean distance, model units, over every particle base and collider point the solver reads. It
+   * measures what sampling alone changes between rates: equal inputs at the common samples do not make the paths
+   * between them equal. It is no bound on the output difference.
    */
   pathGap(from: number, to: number, coarse: number, fine: number): { largest: number, mean: number } {
     let largest = 0
     let sum = 0
     let count = 0
     const at = new Map<number, number[]>()
-    const points = (k: number) => {
+    const chordEnd = (k: number) => {
       let value = at.get(k)
       if (!value) {
-        const inputs = this.inputsAt(k / coarse, k / coarse)
-        value = [...inputs.colliders, ...inputs.anchors]
+        value = this.solverPointsAt(k / coarse)
         at.set(k, value)
       }
       return value
@@ -410,11 +449,10 @@ export class ReplayInputReference {
       const share = t * coarse - k
       if (share < 1e-9)
         continue
-      const a = points(k)
-      const b = points(k + 1)
-      const inputs = this.inputsAt(t, t)
-      const actual = [...inputs.colliders, ...inputs.anchors]
-      for (let i = 0; i < actual.length; i += 7) {
+      const a = chordEnd(k)
+      const b = chordEnd(k + 1)
+      const actual = this.solverPointsAt(t)
+      for (let i = 0; i < actual.length; i += 3) {
         const d = Math.hypot(...[0, 1, 2].map(n => actual[i + n] - (a[i + n] + (b[i + n] - a[i + n]) * share)))
         largest = Math.max(largest, d)
         sum += d

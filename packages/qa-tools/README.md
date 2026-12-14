@@ -1667,7 +1667,10 @@ by the delta the pipeline hands its stages, as clip playback does. Grants and
 IK stay off, because the recording holds their result. Between updates,
 translations, the root's position and morph weights interpolate linearly and
 rotations along the shortest arc. A frame that begins with a step, such as a
-`hold-turn` cue's turn, is held until its own time. The pipeline caps and
+`hold-turn` cue's turn, is held until its own time; a step that falls between a
+rate's updates before the event gets an update of its own, so every rate shows
+it at the same instant, and one after the event is refused. The `walk` has no
+steps. The pipeline caps and
 delivers the physics delta and runs any reset exactly as in the app. A
 read-only probe in front of the service records the delta it received, each
 reset and the transforms it read.
@@ -1680,7 +1683,7 @@ start of the recovery clock:
 | `none` | none | at scored second 2 |
 | `stall-live` | one 100 ms frame interval; the pose plays on by the pipeline's 50 ms cap and the service gets what the pipeline delivers | at the end of the stall |
 | `stall-direct` | one 100 ms frame whose pose advances 100 ms and whose service delta is 100 ms, past the pipeline's caps | at the end of the stall |
-| `pause` | no update for 1 s, then one ordinary interval | at the resume |
+| `pause` | playback to the first common sample after scored second 2, no update for 1 s, then one ordinary interval that shows that sample at every rate | at the resume |
 | `seek-forward`, `seek-backward` | pose and root jump 1 s; the scene's reset request | at the event |
 | `cut` | the pose jumps 0.5 s while the root stays; the reset request | at the event |
 | `wrap` | a trackless looping action on the mixer wraps, the pose returns to scored second 0, and the pipeline resets on the mixer's loop event | at the event |
@@ -1694,9 +1697,13 @@ time, frame interval, playback advance, recording times of pose and root,
 teleport offset, event, delta received, reset, substeps, the carry and cap as
 the solver counts them, and per-update deflection and speed), the service's
 inputs on the event's update, at the start of the recovery clock and on the
-stall's first endpoint, and `<recipe>-<rate>.bin`, the anchor-relative position
-of every simulated point (the end of each simulated bone) on every update from
-1 s before the recovery clock, as float32. Deflection is the largest distance of
+stall's first endpoint, and two float32 files over every update from 1 s before
+the first common sample: `<recipe>-<rate>.bin`, the anchor-relative position of
+every simulated point (the end of each simulated bone), and
+`<recipe>-<rate>.rotations.bin`, the local rotation of every bone the JSON's
+`simulatedBones` names. Applying the recording at an update's pose and root
+times and teleport offset, then those rotations, gives back that update's final
+skeleton. Deflection is the largest distance of
 a simulated point from its drawn place relative to its anchor and speed its
 largest anchor-relative speed, in bind heights and bind heights per second.
 
@@ -1714,14 +1721,25 @@ simulated bones and the recorded run's, and `pathGap`: how far the input path a
 finer rate sees between updates lies from the straight chords of the coarser
 rate's updates, which its solver interpolates along. Equal inputs at the common
 samples do not make the paths between them equal, so a rate difference no
-larger than what this gap explains is a sampling effect, not the solver's.
+larger than what this gap explains is a sampling effect, not the solver's. The
+path is measured on what the solver reads: each particle's base on its anchor
+and each collider's shape points, a capsule's two ends and a box's centre and
+axes.
+
+`atEvent.jump` is the largest distance a simulated point moved relative to its
+anchor on the event's update, in bind heights. `sweep` compares it per rate
+between `teleport` and the injected `teleport-no-reset`: the reading must be
+larger for the injected sweep, which shows it can see one. It sets no limit.
 
 `behaviour` lists what each event does against what #331 asks: eight substeps
 and an empty carry for a stall, no catch-up after a stall or a pause, a reset
 on the destination for a seek, cut or wrap, and a rigid relocation that keeps
-the carry for a teleport. A failing check is a finding, not a failure of the
-command. The exit code is 1 when a replay did not repeat itself, read inputs
-away from its destination, or a model failed, and 2 on invalid arguments.
+the carry for a teleport. `rigid-relocation` checks only that the solver ran no
+reset; its `saw` carries the jump reading, the observed part. The table marks
+`teleport-no-reset` as an injected fault, not as a pass. A failing check is a
+finding, not a failure of the command. The exit code is 1 when a replay did not repeat itself, read inputs
+away from its destination, the jump reading missed the injected sweep, or a
+model failed, and 2 on invalid arguments. A label must be one path segment.
 
 ### Trace format
 

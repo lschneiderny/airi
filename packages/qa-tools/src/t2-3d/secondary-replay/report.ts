@@ -111,7 +111,9 @@ export function behaviourChecks(recipe: ReplayRecipe, plan: ReplayPlan, updates:
     case 'teleport':
     case 'carry-teleport': {
       const carried = updates.carry[e - 1]
-      checks.push({ id: 'rigid-relocation', wants: 'carry shape and motion through the teleport without a reset (#342)', saw: substeps(e), ok: !updates.reset[e] })
+      // The mechanism only: whether the solver skipped its reset. Whether the shape held is the `atEvent.jump` reading,
+      // which the `sweep` contrast with `teleport-no-reset` shows can see a sweep.
+      checks.push({ id: 'rigid-relocation', wants: 'relocate rigidly, without a reset, so shape and motion carry through the teleport (#342)', saw: `${substeps(e)}; jump ${(updates.speed[e] * (updates.wall[e] - updates.wall[e - 1])).toFixed(4)} bind heights`, ok: !updates.reset[e] })
       checks.push({ id: 'carry-kept', wants: 'keep the fractional carry through the teleport', saw: `carry ${ms(carried)} before, ${ms(updates.carry[e])} after`, ok: Math.abs(updates.carry[e] - carryStep(carried, updates.delta[e] ?? 0).carry) < 1e-12 && !updates.reset[e] })
       if (recipe === 'carry-teleport')
         checks.push({ id: 'nonzero-carry', wants: 'the solver carries time into the teleport', saw: `carry ${ms(carried)}`, ok: carried > 1e-9 })
@@ -216,8 +218,12 @@ export interface ReplayCaseReport {
   readonly peaks: { readonly speed: NativePeak, readonly deflection: NativePeak }
   /** What the service did where the recovery clock starts. */
   readonly atZero: { readonly delta: number | null, readonly substeps: number, readonly carry: number, readonly reset: boolean }
-  /** Readings on the event's update and the one after it. */
-  readonly atEvent: { readonly speed: readonly number[], readonly deflection: readonly number[] }
+  /**
+   * Readings on the event's update and the one after it. `jump` is the largest distance a simulated point moved
+   * relative to its anchor on the event's update, bind heights: a solver that sweeps across a relocation leaves its
+   * points behind by a share of the distance, while a reset only returns them to their drawn place.
+   */
+  readonly atEvent: { readonly speed: readonly number[], readonly deflection: readonly number[], readonly jump: number }
   /** Against the 60 Hz replay of the same recipe; null for the 60 Hz replay itself. */
   readonly against60: readonly SampleDifference[] | null
   /** The pipeline's ordinary delta at this rate against the frame interval. */
@@ -247,7 +253,7 @@ export function caseReport(result: ReplayResult, rerunDigest: string, expected: 
     behaviour: behaviourChecks(plan.recipe, plan, updates),
     peaks: { speed: nativePeak(updates.speed, updates.wall, z, zeroWall), deflection: nativePeak(updates.deflection, updates.wall, z, zeroWall) },
     atZero: { delta: updates.delta[z], substeps: updates.substeps[z], carry: updates.carry[z], reset: updates.reset[z] },
-    atEvent: { speed: updates.speed.slice(e, e + 2), deflection: updates.deflection.slice(e, e + 2) },
+    atEvent: { speed: updates.speed.slice(e, e + 2), deflection: updates.deflection.slice(e, e + 2), jump: updates.speed[e] * (updates.wall[e] - updates.wall[e - 1]) },
     against60: reference && plan.rate !== REFERENCE_RATE ? sampleDifferences(result, reference) : null,
     regular: { interval: updates.interval[regular], delta: updates.delta[regular], substeps: updates.substeps[regular] },
   }
@@ -266,8 +272,16 @@ export function integrityFailures(report: ReplayCaseReport, rigLabel: string): s
     failures.push(`${name}: the stall's first endpoint is ${JSON.stringify(report.inputs.before)} away from its time`)
   if (far(report.inputs.reset))
     failures.push(`${name}: the reset read ${JSON.stringify(report.inputs.reset)} away from the destination`)
-  // A resume plays on by one ordinary frame, so after a pause each rate shows the recording one of its own frames later.
-  if (report.recipe !== 'pause' && report.against60?.some(sample => sample.clock !== null && sample.clock > 1e-9))
+  if (report.against60?.some(sample => sample.clock !== null && sample.clock > 1e-9))
     failures.push(`${name}: the input at a common sample differs from the 60 Hz replay's`)
   return failures
+}
+
+/**
+ * Whether the jump reading tells the injected sweep from the teleport at one rate: the teleport without its reset must
+ * move the simulated points further on its update than the teleport with it. It compares two readings of one replay
+ * pair and sets no limit.
+ */
+export function sweepContrast(teleport: ReplayCaseReport, swept: ReplayCaseReport): { rate: number, teleport: number, swept: number, detected: boolean } {
+  return { rate: teleport.rate, teleport: teleport.atEvent.jump, swept: swept.atEvent.jump, detected: swept.atEvent.jump > teleport.atEvent.jump }
 }
