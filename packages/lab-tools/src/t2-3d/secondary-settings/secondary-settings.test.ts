@@ -1,8 +1,10 @@
 import type { SavedReport } from './compare'
+import type { Settings, SettingsConfig } from './settings'
 
 import { describe, expect, it } from 'vitest'
 
 import { rigDigest } from '../secondary-profile/replay'
+import { digestOf } from '../secondary-stress/report'
 import { buildRig, RIGS } from '../secondary-stress/rigs'
 import { buildSettingsReport, mergeSettingsReports } from './compare'
 import { applySettings, parseConfig } from './settings'
@@ -17,7 +19,8 @@ function noisyClock() {
   return () => (now += Math.random())
 }
 
-const saved = (path: string, report: SavedReport['report']): SavedReport => ({ path, report, run: { revision: 'abc123', dirty: false } })
+const BUILD = { revision: 'abc123', dirty: false }
+const saved = (path: string, report: SavedReport['report']): SavedReport => ({ path, report })
 
 describe('secondary settings comparison', { timeout: 20_000 }, () => {
   it('flags a clearance won by freezing the hair as a false win', () => {
@@ -42,7 +45,7 @@ describe('secondary settings comparison', { timeout: 20_000 }, () => {
     expect(digests(backward.report.rows)).toEqual(digests(forward.report.rows))
     for (const row of alone.report.rows)
       expect(digests(forward.report.rows).get(`${row.case}@${row.hz}@${row.key}`)).toBe(row.digest)
-    expect(forward.determinism).toMatchObject({ checked: true, identical: true })
+    expect(forward.report.determinism).toMatchObject({ checked: true, identical: true })
     const timing = forward.timings['twin-braids/reversal/3@144@damped']
     expect(timing.repeats).toHaveLength(2)
     expect(Number.isFinite(timing.spread)).toBe(true)
@@ -54,18 +57,31 @@ describe('secondary settings comparison', { timeout: 20_000 }, () => {
 
   it('merges separately run configurations and refuses rows fed different inputs', () => {
     const only = ['long-coat/crouch/3']
-    const together = buildSettingsReport({ seed: 1, rates: [60], only, configs: [FROZEN, DAMPED], repeats: 1 }).report
-    const a = buildSettingsReport({ seed: 1, rates: [60], only, configs: [FROZEN], repeats: 1 }).report
-    const b = buildSettingsReport({ seed: 1, rates: [60], only, configs: [DAMPED], repeats: 1 }).report
-    expect(mergeSettingsReports([saved('a', a), saved('b', b)]).comparisons).toEqual(together.comparisons)
+    const run = (configs: SettingsConfig[], seed = 1, build = BUILD) => buildSettingsReport({ seed, rates: [60], only, configs, repeats: 1, build }).report
+    const a = run([FROZEN])
+    const b = run([DAMPED])
+    expect(mergeSettingsReports([saved('a', a), saved('b', b)]).comparisons).toEqual(run([FROZEN, DAMPED]).comparisons)
 
-    const otherSeed = buildSettingsReport({ seed: 4, rates: [60], only, configs: [DAMPED], repeats: 1 }).report
-    expect(() => mergeSettingsReports([saved('a', a), saved('c', otherSeed)])).toThrow(/input mismatch in long-coat\/crouch\/3 at 60 Hz: .* differ in seed .*recipe .*frames/)
-    expect(() => mergeSettingsReports([saved('a', a), { ...saved('b', b), run: { revision: 'def456', dirty: false } }])).toThrow(/different builds/)
-    expect(() => mergeSettingsReports([saved('a', a), { ...saved('b', b), run: { revision: 'abc123', dirty: true } }])).toThrow(/uncommitted/)
+    expect(() => mergeSettingsReports([saved('a', a), saved('c', run([DAMPED], 4))])).toThrow(/input mismatch in long-coat\/crouch\/3 at 60 Hz: .* differ in seed .*recipe .*frames/)
+    expect(() => mergeSettingsReports([saved('a', a), saved('b', run([DAMPED], 1, { revision: 'def456', dirty: false }))])).toThrow(/different builds/)
+    expect(() => mergeSettingsReports([saved('a', a), saved('b', run([DAMPED], 1, { revision: 'abc123', dirty: true }))])).toThrow(/uncommitted/)
     const damaged = structuredClone(b)
     damaged.rows[1].readings.contact.episodes += 1
     expect(() => mergeSettingsReports([saved('a', a), saved('b', damaged)])).toThrow(/digest/)
+    const moved = structuredClone(b)
+    moved.build.revision = 'def456'
+    expect(() => mergeSettingsReports([saved('a', a), saved('b', moved)])).toThrow(/digest/)
+    const { digest: _digest, ...body } = structuredClone(b)
+    body.determinism = { ...body.determinism, identical: false, disagreements: [{ case: only[0], hz: 60, config: 'damped', repeat: 1 }] }
+    expect(() => mergeSettingsReports([saved('a', a), saved('b', { ...body, digest: digestOf(body) })])).toThrow(/repeats that read differently/)
+  })
+
+  it('reads the same settings alike whatever order their keys were given in', () => {
+    const run = (settings: Settings) => buildSettingsReport({ seed: 1, rates: [60], only: ['ponytail/control'], configs: [{ name: 'both', settings }], repeats: 1, build: BUILD }).report
+    const typed = run({ radius: 1.25, damping: 0.99 })
+    const replayed = run(parseConfig('both:damping=0.99,radius=1.25').settings)
+    expect(typed.rows.map(row => row.digest)).toEqual(replayed.rows.map(row => row.digest))
+    expect(mergeSettingsReports([saved('typed', typed), saved('replayed', replayed)]).rows).toHaveLength(2)
   })
 
   it('states missing and inapplicable readings instead of dropping them', () => {

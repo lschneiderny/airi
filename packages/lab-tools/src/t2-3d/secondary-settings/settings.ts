@@ -34,6 +34,11 @@ export function settingsKey(settings: Settings): string {
   return SETTING_KEYS.filter(key => settings[key] !== undefined).map(key => `${key}=${settings[key]}`).join(',')
 }
 
+/** The same settings with their keys in `SETTING_KEYS` order, so equal settings hash and print alike. */
+export function canonicalSettings(settings: Settings): Settings {
+  return Object.fromEntries(SETTING_KEYS.filter(key => settings[key] !== undefined).map(key => [key, settings[key]]))
+}
+
 /** Parses `name:key=value,...`. */
 export function parseConfig(text: string): SettingsConfig {
   const colon = text.indexOf(':')
@@ -56,7 +61,7 @@ export function parseConfig(text: string): SettingsConfig {
       throw new Error(`configuration ${name}: ${setting} is given twice`)
     settings[setting] = number
   }
-  return { name, settings }
+  return { name, settings: canonicalSettings(settings) }
 }
 
 /** Checks a set of configurations: distinct names and distinct settings, none equal to the baseline, at most `MAX_CONFIGS`. */

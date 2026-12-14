@@ -95,25 +95,22 @@ export async function secondarySettingsMotion3d(args: string[], context: Motion3
       if (only.length > 0 || configs.length > 0 || baselineOnly)
         throw new Error('--merge takes reports only; it runs nothing')
       const saved: SavedReport[] = await Promise.all(merge.map(async (path) => {
-        const parsed = JSON.parse(await readFile(path, 'utf8')) as SettingsReport & { run: SavedReport['run'] }
-        const { run: savedRun, ...savedReport } = parsed
-        return { path, report: savedReport, run: savedRun }
+        const { run: _run, ...savedReport } = JSON.parse(await readFile(path, 'utf8')) as SettingsReport & { run: unknown }
+        return { path, report: savedReport }
       }))
       report = mergeSettingsReports(saved)
-      run = { revision: saved[0].run.revision, dirty: false, command, merged: saved.map(entry => ({ path: entry.path, digest: entry.report.digest })), timings: 'kept in each merged report' }
+      run = { command, merged: saved.map(entry => ({ path: entry.path, digest: entry.report.digest })), timings: 'kept in each merged report' }
     }
     else {
-      const built = buildSettingsReport({ seed, rates, only, configs: baselineOnly ? [] : configs.length > 0 ? configs : [...DEFAULT_CONFIGS], repeats })
+      const build = { revision, dirty: dirty === null ? null : dirty !== '' }
+      const built = buildSettingsReport({ seed, rates, only, configs: baselineOnly ? [] : configs.length > 0 ? configs : [...DEFAULT_CONFIGS], repeats, build })
       report = built.report
-      code = built.determinism.identical ? 0 : 1
+      code = report.determinism.identical ? 0 : 1
       run = {
-        revision,
-        dirty: dirty === null ? null : dirty !== '',
         node: process.version,
         cpu: os.cpus()[0]?.model ?? null,
         loadAverage: os.loadavg().map(value => Number(value.toFixed(2))),
         command,
-        determinism: built.determinism,
         timings: built.timings,
       }
     }
@@ -127,7 +124,7 @@ export async function secondarySettingsMotion3d(args: string[], context: Motion3
   for (const line of summary(report))
     console.info(line)
   if (code !== 0)
-    console.error('repeats read differently; see run.determinism')
+    console.error('repeats read differently; see determinism')
   console.info(`digest ${report.digest}`)
   console.info(`report ${out}`)
   return code
