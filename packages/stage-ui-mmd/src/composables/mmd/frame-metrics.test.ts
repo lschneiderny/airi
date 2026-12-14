@@ -54,6 +54,17 @@ describe('mmd frame metrics', () => {
     expect(metrics.timings().pose).toEqual({ lastMs: 1, p95Ms: 1 })
   })
 
+  it('counts frames over the 60 fps budget and the longest interval once the measurement stops', () => {
+    const metrics = new MMDFrameMetrics()
+    metrics.startMeasurement()
+    for (let frame = 0; frame < 100; frame++)
+      metrics.recordFrame(frame === 10 ? 0.12 : frame < 20 ? 1 / 30 : 1 / 60)
+    expect(metrics.measurement()?.intervals).toBeUndefined()
+    metrics.stopMeasurement()
+    // Frames 0-19 are slow and one of them is a 120 ms stall; exactly 1/60 s is on budget, not over it.
+    expect(metrics.measurement()?.intervals).toEqual({ overBudget: 20, p95Ms: 1000 / 30, maxMs: 120 })
+  })
+
   it('computes full-interval percentiles independently of rolling samples and restarts captures', () => {
     const metrics = new MMDFrameMetrics()
     metrics.startMeasurement()

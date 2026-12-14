@@ -159,6 +159,26 @@ describe('createMMDAnimationManager', () => {
     }
   })
 
+  it('installs the secondary solver when QA selects it and reports the backend and its updates', async () => {
+    const { mmd } = bodyFixture(0, Math.PI, { hair: true })
+    const bullet = createMMDAnimationManager(new RecordingMMD())
+    const secondary = createMMDAnimationManager(mmd, { physicsBackend: 'secondary' })
+    try {
+      expect(secondary.snapshot().physics).toBeNull()
+      await bullet.init()
+      await secondary.init()
+      expect(bullet.snapshot().physics).toEqual({ backend: 'bullet', updates: null })
+      expect(secondary.snapshot().physics).toEqual({ backend: 'secondary', updates: 0 })
+      secondary.update(1 / 60)
+      secondary.update(1 / 60)
+      expect(secondary.snapshot().physics).toEqual({ backend: 'secondary', updates: 2 })
+    }
+    finally {
+      bullet.dispose()
+      secondary.dispose()
+    }
+  })
+
   it('returns a completed one-shot action to the configured idle motion', async () => {
     const mmd = new RecordingMMD()
     const manager = createMMDAnimationManager(mmd)

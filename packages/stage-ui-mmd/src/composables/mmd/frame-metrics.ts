@@ -15,6 +15,20 @@ export interface FrameMeasurement {
   readbackMs?: { meanMs: number, maxMs: number }
   /** Physics resets that a caller requested during the run; resets on an animation loop wrap are not counted. */
   physicsResets: number
+  /**
+   * Once stopped, the run's frame intervals: how many exceeded {@link MMD_FRAME_BUDGET_MS}, their 95th percentile and the
+   * longest. Absent while running.
+   */
+  intervals?: MeasuredIntervals
+}
+
+/** The 60 fps frame budget in milliseconds; a frame interval above it missed the budget. */
+export const MMD_FRAME_BUDGET_MS = 1000 / 60
+
+export interface MeasuredIntervals {
+  overBudget: number
+  p95Ms: number
+  maxMs: number
 }
 
 const readbackWindowMs = 1000
@@ -168,6 +182,7 @@ export class MMDFrameMetrics {
   private state: FrameMeasurement['state'] = 'idle'
   private readonly readbacks: { atMs: number, ms: number }[] = []
   private physicsResets = 0
+  private measuredSummary: MeasuredIntervals | undefined
   private readonly usage = new MMDUsageTotals()
   private readonly frameRing = new MMDFrameRing()
   private frameStageMs = 0
@@ -289,12 +304,19 @@ export class MMDFrameMetrics {
     this.measuredStages.clear()
     this.durationMs = 0
     this.physicsResets = 0
+    this.measuredSummary = undefined
     this.state = 'running'
   }
 
   stopMeasurement(): void {
     if (this.state === 'running')
       this.state = 'done'
+  }
+
+  private summarizeIntervals(): MeasuredIntervals {
+    const sorted = Float64Array.from(this.measuredIntervals, seconds => seconds * 1000)
+    const p95Ms = sortedPercentile95(sorted)
+    return { overBudget: sorted.filter(ms => ms > MMD_FRAME_BUDGET_MS).length, p95Ms, maxMs: sorted.at(-1) ?? 0 }
   }
 
   /** While running, a stage's `p95Ms` covers its last 600 frames; once stopped, it covers the whole run. */
@@ -317,6 +339,7 @@ export class MMDFrameMetrics {
       frames,
       fps: this.durationMs > 0 ? frames / (this.durationMs / 1000) : 0,
       physicsResets: this.physicsResets,
+      ...(this.state === 'done' ? { intervals: this.measuredSummary ??= this.summarizeIntervals() } : {}),
       stages,
       ...(this.readbacks.length > 0
         ? {

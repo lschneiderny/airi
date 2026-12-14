@@ -814,7 +814,7 @@ function renderLoop(now = performance.now()) {
       arms: motionDriver.value === 'natural' ? body?.diagnostics.arms ?? null : null,
       touch: touch && canvasRef.value ? touch.diagnostics(activeCamera, canvasRef.value.getBoundingClientRect()) : null,
       director: capabilities.value.body && stance ? { ...stance.diagnostics, clockOffsetMs: diagnostics.directorClockOffsetMs, centerY: centerModelY() } : null,
-      animation: animation?.snapshot() ?? { idle: null, currentAction: null, actionsStarted: 0, layer: null },
+      animation: animation?.snapshot() ?? { idle: null, currentAction: null, actionsStarted: 0, layer: null, physics: null },
       action: actionSnapshot(),
       clips: clipsSnapshot(),
       characterPlacement: characterPlacement.value,
@@ -977,7 +977,7 @@ function disposeModel() {
   characterPlacement.value = null
   stageModel.value = null
   diagnostics.setMetrics(new MMDFrameMetrics())
-  diagnostics.publish({ loadedModelKey: null, rig: null, natural: null, feet: null, lookAt: null, director: null, animation: { idle: null, currentAction: null, actionsStarted: 0, layer: null }, action: actionSnapshot(), clips: [], characterPlacement: null, stageModel: null, locomotion: null, ownership: null })
+  diagnostics.publish({ loadedModelKey: null, rig: null, natural: null, feet: null, lookAt: null, director: null, animation: { idle: null, currentAction: null, actionsStarted: 0, layer: null, physics: null }, action: actionSnapshot(), clips: [], characterPlacement: null, stageModel: null, locomotion: null, ownership: null })
   mmdStore.isModelLoaded = false
 }
 
@@ -1330,7 +1330,8 @@ async function loadModel(src: string) {
       quaternion: { x: bone.quaternion.x, y: bone.quaternion.y, z: bone.quaternion.z, w: bone.quaternion.w },
     }))
 
-    animation = createMMDAnimationManager(resolved.mmd, { physicsEnabled: physicsEnabled.value, maskBones: mmdClipMaskBones(rig) })
+    // The QA backend flag is honoured only in development builds; production always installs Bullet until the cutover (#320).
+    animation = createMMDAnimationManager(resolved.mmd, { physicsEnabled: physicsEnabled.value, maskBones: mmdClipMaskBones(rig), physicsBackend: import.meta.env.DEV ? diagnostics.debugFlags.physicsBackend : 'bullet' })
     animation.onLayerEvent((event) => {
       // The director reads only the end of a performance; `playing` needs no answer.
       if (event.state !== 'playing')

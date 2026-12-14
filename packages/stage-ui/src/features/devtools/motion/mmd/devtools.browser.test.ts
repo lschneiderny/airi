@@ -313,7 +313,7 @@ describe('mmd motion lab', () => {
         { name: 'empty', kind: 'unusable', layer: 'none', loop: false, label: null, exposed: false, downgraded: false, notes: ['no-animated-bones'] },
       ],
       action: { performing: { name: 'dance-long', layer: 'full', phase: 'playing', seq: 4 }, lastActionSeq: 4, refusal: 'busy', retryAfterMs: 1_500, drops: { unknown: 1, notExposed: 2, notGesture: 0, superseded: 3 } },
-      animation: { idle: 'idle', currentAction: null, actionsStarted: 2, layer: { seq: 4, name: 'dance-long', state: 'playing' } },
+      animation: { idle: 'idle', currentAction: null, actionsStarted: 2, layer: { seq: 4, name: 'dance-long', state: 'playing' }, physics: null },
       ownership: { root: 1, leftLegIk: 1, rightLegIk: 0.5, lowerBody: 0, leftArm: 0.25, rightArm: 0.75, leftFingers: 0, rightFingers: 0, upperBody: 1, head: 0 },
     })
 
