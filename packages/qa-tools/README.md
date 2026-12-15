@@ -1947,6 +1947,12 @@ pooled share never clears a failing case. A missing or broken reading fails like
 for is `inapplicable`, with its geometry as evidence. The milestone passes only when nothing fails or is missing and
 the limits' `status` is `approved`; until then every verdict is diagnostic. A limit never moves to clear a result.
 
+Two kinds of limit apply together. The quality limits judge every reading against one bar for all rigs. With
+`judge --reference <approved baseline judgement.json>`, each reading is also judged against the same case's baseline
+reading, as `regress:<check>`, within the limits' `regression` tolerance for its check family. A case or reading the
+baseline lacks counts as missing. Regression protection never clears a quality limit: a defect the baseline had still
+fails it. `locked:<part>` lists the chains the author locked to their anchor, which `frozen` leaves out, as a reading.
+
 ### Trace format
 
 The shared type and codec are exported from

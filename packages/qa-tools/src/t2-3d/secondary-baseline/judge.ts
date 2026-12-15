@@ -163,6 +163,7 @@ export function judgeNative(input: NativeInput, limits: SecondaryLimits): Baseli
       else {
         const longest = follow.frozen.longest[0]
         out.push(verdict(base(`frozen:${part}`), follow.frozen.episodes, native.frozen, longest ? `${fixed(longest.from.seconds, 2)}-${fixed(longest.to.seconds, 2)} s ${longest.bone}` : null, `${follow.frozen.frames} frames`))
+        out.push({ ...base(`locked:${part}`), status: 'reading', value: follow.locked.length, limit: null, at: null, note: follow.locked.length ? `authored locked chains, left out of frozen: ${follow.locked.join(', ')}` : 'none' })
       }
     }
     if (!reading)
@@ -254,18 +255,25 @@ function agreementVerdicts(base: (check: string) => Pick<BaselineVerdict, 'case'
     out.push(verdict(base(`positions-mean:${part}`), positions.mean, limits.positionsMean, null))
     const lag = agreement.lag[part]
     out.push(lag ? verdict(base(`lag:${part}`), lag.largest, limits.lag, `${fixed(lag.at, 2)} s`) : inapplicable(base(`lag:${part}`), `no ${part} chain tip`))
-    const own = peaks.travel[part]
-    const theirs = reference.travel[part]
-    if (!own || !theirs) {
-      out.push(missing(base(`peak:${part}`), 'no native travel peak'))
-    }
-    else {
+    // The speed peak and the one-update move: over an instantaneous step a finer rate reads a higher speed for a like move.
+    for (const [check, read, limit, unit] of [['peak', 'travel', limits.peakRatio, 'bind heights/s'], ['step', 'step', limits.stepRatio, 'bind heights']] as const) {
+      const own = peaks[read][part]
+      const theirs = reference[read][part]
+      if (!own || !theirs) {
+        out.push(missing(base(`${check}:${part}`), `no native ${read} peak`))
+        continue
+      }
       const ratio = own.value === 0 || theirs.value === 0 ? (own.value === theirs.value ? 1 : Number.POSITIVE_INFINITY) : Math.max(own.value / theirs.value, theirs.value / own.value)
-      out.push(verdict(base(`peak:${part}`), ratio, limits.peakRatio, `${fixed(own.value, 2)} at ${fixed(own.seconds, 2)} s against ${fixed(theirs.value, 2)} at ${fixed(theirs.seconds, 2)} s`))
+      out.push(verdict(base(`${check}:${part}`), ratio, limit, `${fixed(own.value, 4)} ${unit} at ${fixed(own.seconds, 3)} s against ${fixed(theirs.value, 4)} at ${fixed(theirs.seconds, 3)} s`))
     }
   }
   out.push(agreement.skirtWidth ? verdict(base('skirt-width'), agreement.skirtWidth.largest, limits.skirtWidth, `${fixed(agreement.skirtWidth.at, 2)} s`) : inapplicable(base('skirt-width'), 'no skirt'))
-  out.push(verdict(base('contact-state'), compared ? agreement.contactMismatch / compared : 0, limits.contactMismatch, agreement.contactMismatchAt.length ? `${agreement.contactMismatchAt.slice(0, 5).map(at => fixed(at, 2)).join(', ')} s` : null, `${agreement.contactMismatch} of ${compared} samples; largest shared-case depth difference ${fixed(agreement.contactDepth?.largest ?? 0, 4)} bind heights`))
+  // Judged at the limits' depth floor; every floor's count stays in the note, the raw one (floor 0) first.
+  const floored = agreement.contactMismatchByFloor.find(entry => entry.floor === limits.contactFloor)
+  const sensitivity = agreement.contactMismatchByFloor.map(entry => `${entry.samples} deeper than ${entry.floor}`).join(', ')
+  out.push(floored
+    ? verdict(base('contact-state'), compared ? floored.samples / compared : 0, limits.contactMismatch, agreement.contactMismatchAt.length ? `${agreement.contactMismatchAt.slice(0, 5).map(at => fixed(at, 2)).join(', ')} s` : null, `of ${compared} samples, mismatched: ${sensitivity} model units; largest shared-case depth difference ${fixed(agreement.contactDepth?.largest ?? 0, 4)} bind heights`)
+    : missing(base('contact-state'), `no mismatch count at the ${limits.contactFloor} floor`))
   return out
 }
 
@@ -319,17 +327,19 @@ export function judgeTransitions(input: ReplayInput, limits: SecondaryLimits): B
       continue
     }
     if (entry.recipe !== 'none') {
+      // `teleport-no-reset` injects the sweep a missing reset leaves, so its checks pass when they trip the limit.
+      const detector = entry.recipe === 'teleport-no-reset'
       for (const part of MOVEMENT_PARTS) {
-        const peak = own.peaks.travel[part]
-        const calm = none.peaks.travel[part]
-        if (!peak || !calm) {
-          out.push(inapplicable(b(`recovery:${part}`), `no measured ${part} vertex`))
-          continue
+        for (const [check, read, limit] of [['recovery', 'travel', limits.transitions.recoveryPeakRatio], ['recovery-step', 'step', limits.transitions.recoveryStepRatio]] as const) {
+          const peak = own.peaks[read][part]
+          const calm = none.peaks[read][part]
+          if (!peak || !calm) {
+            out.push(inapplicable(b(`${check}:${part}`), `no measured ${part} vertex`))
+            continue
+          }
+          const ratio = calm.value > 0 ? peak.value / calm.value : peak.value > 0 ? Number.POSITIVE_INFINITY : 1
+          out.push(verdict(b(`${check}:${part}`), ratio, limit, `${fixed(peak.value, 4)} at ${fixed(peak.seconds, 3)} s against ${fixed(calm.value, 4)} without the event`, detector ? 'injected sweep: a detector check, passes above the limit' : '', !detector))
         }
-        const ratio = calm.value > 0 ? peak.value / calm.value : peak.value > 0 ? Number.POSITIVE_INFINITY : 1
-        // `teleport-no-reset` injects the sweep a missing reset leaves, so its check passes when it trips the limit.
-        const detector = entry.recipe === 'teleport-no-reset'
-        out.push(verdict(b(`recovery:${part}`), ratio, limits.transitions.recoveryPeakRatio, `${fixed(peak.value, 2)} at ${fixed(peak.seconds, 2)} s against ${fixed(calm.value, 2)} without the event`, detector ? 'injected sweep: a detector check, passes above the limit' : '', !detector))
       }
     }
     if (entry.rate !== 60) {
@@ -377,4 +387,34 @@ export function overall(verdicts: readonly BaselineVerdict[], limits: SecondaryL
   const absent = verdicts.filter(entry => entry.status === 'missing').length
   const inapplicableCount = verdicts.filter(entry => entry.status === 'inapplicable').length
   return { pass: failing === 0 && absent === 0 && limits.status === 'approved', failing, missing: absent, inapplicable: inapplicableCount, diagnostic: limits.status !== 'approved' }
+}
+
+/** The check family a regression tolerance is keyed by: the check id before its first `:`, without rate or recipe. */
+export function checkFamily(check: string): string {
+  return check.split(':').filter(part => !/^\d+hz$/.test(part) && !REPLAY_RECIPE_NAMES.has(part))[0] ?? check
+}
+
+/** Checks where a lower reading is the worse one. */
+const LOWER_IS_WORSE = new Set(['skirt'])
+
+/**
+ * Per-rig regression protection: each judged reading of a candidate against the same case's reading in an approved
+ * baseline judgement. A reading the baseline lacks, or that either side could not make, is `missing`, so a new or
+ * broken case never passes for want of a reference. Readings without a limit and detector checks are left out.
+ */
+export function judgeRegression(candidate: readonly BaselineVerdict[], reference: readonly BaselineVerdict[], limits: SecondaryLimits): BaselineVerdict[] {
+  const key = (entry: BaselineVerdict) => `${entry.stage}|${entry.case}|${entry.check}`
+  const baseline = new Map(reference.map(entry => [key(entry), entry]))
+  return candidate.filter(entry => entry.status !== 'reading' && entry.status !== 'inapplicable' && entry.check !== 'integrity' && !entry.note.includes('detector check')).map((entry) => {
+    const base = { case: entry.case, stage: entry.stage, check: `regress:${entry.check}` }
+    const before = baseline.get(key(entry))
+    const tolerance = limits.regression[checkFamily(entry.check)]
+    if (!tolerance)
+      return missing(base, `no regression tolerance for ${checkFamily(entry.check)}`)
+    if (!before || before.value === null || entry.value === null)
+      return missing(base, before ? 'a side has no reading' : 'the baseline has no such reading')
+    const lower = LOWER_IS_WORSE.has(checkFamily(entry.check))
+    const slack = Math.abs(before.value) * tolerance.relative + tolerance.absolute
+    return verdict(base, entry.value, lower ? before.value - slack : before.value + slack, entry.at, `baseline ${fixed(before.value, 4)}`, !lower)
+  })
 }

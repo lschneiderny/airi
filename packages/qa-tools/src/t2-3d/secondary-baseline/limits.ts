@@ -45,12 +45,25 @@ export interface SecondaryLimits {
     readonly skirtWidth: number
     /** The share of common samples whose crossing cases differ from 60 Hz. */
     readonly contactMismatch: number
+    /** The depth floor, model units, one of `CONTACT_FLOORS`, below which an unmatched crossing case does not count. */
+    readonly contactFloor: number
     /** The native travel peak against 60 Hz's, as a factor either way. */
     readonly peakRatio: number
+    /** The largest one-update vertex move against 60 Hz's, as a factor either way. */
+    readonly stepRatio: number
   }
+  /**
+   * Per-rig regression protection, against an approved baseline judgement of the same cases: per check family (the
+   * check id before its first `:`, rate and recipe prefixes dropped), how much worse than the case's baseline reading a
+   * candidate may read, as `relative` times the baseline plus `absolute` in the check's own unit. It adds to the
+   * quality limits above and never replaces them: a defect the baseline already had still fails its quality limit.
+   */
+  readonly regression: Readonly<Record<string, { readonly relative: number, readonly absolute: number }>>
   readonly transitions: {
     /** The native travel peak after the event against the same window of the `none` replay at the same rate, as a factor. */
     readonly recoveryPeakRatio: number
+    /** The largest one-update move after the event against the `none` replay's, as a factor. */
+    readonly recoveryStepRatio: number
   }
 }
 
@@ -79,9 +92,31 @@ export const SECONDARY_LIMITS: SecondaryLimits = {
     lag: 0.05,
     skirtWidth: 0.1,
     contactMismatch: 0.25,
+    contactFloor: 0,
     peakRatio: 2,
+    stepRatio: 2,
+  },
+  regression: {
+    'contact': { relative: 0.1, absolute: 0.01 },
+    'flips': { relative: 0, absolute: 0 },
+    'travel': { relative: 0.1, absolute: 0.1 },
+    'frozen': { relative: 0, absolute: 0 },
+    'skirt': { relative: 0.05, absolute: 0 },
+    'settle': { relative: 0.1, absolute: 0.1 },
+    'shake': { relative: 0.1, absolute: 0.005 },
+    'rest-jitter': { relative: 0.1, absolute: 0.01 },
+    'positions': { relative: 0.1, absolute: 0.01 },
+    'positions-mean': { relative: 0.1, absolute: 0.001 },
+    'lag': { relative: 0.1, absolute: 0.005 },
+    'peak': { relative: 0.1, absolute: 0.1 },
+    'step': { relative: 0.1, absolute: 0.1 },
+    'skirt-width': { relative: 0.1, absolute: 0.01 },
+    'contact-state': { relative: 0.1, absolute: 0.02 },
+    'recovery': { relative: 0.1, absolute: 0.1 },
+    'recovery-step': { relative: 0.1, absolute: 0.1 },
   },
   transitions: {
     recoveryPeakRatio: 2,
+    recoveryStepRatio: 2,
   },
 }
