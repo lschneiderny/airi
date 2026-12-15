@@ -1,5 +1,6 @@
 import type { Motion3dSecondaryReport } from '../contact/report'
 import type { MeshAgreement, MeshPeaks } from '../secondary-replay/mesh'
+import type { ReplayRecipe } from '../secondary-replay/plan'
 import type { BehaviourCheck } from '../secondary-replay/report'
 import type { SecondaryLimits } from './limits'
 import type { BaselineCase } from './matrix'
@@ -7,7 +8,10 @@ import type { BaselineCase } from './matrix'
 import { SECONDARY_REPORT_KIND, SECONDARY_REPORT_VERSION } from '../contact/report'
 import { SURFACE_CHECKS } from '../contact/surface-contact'
 import { MOVEMENT_PARTS } from '../movement/measure'
+import { meshSampleTimes } from '../secondary-replay/mesh'
+import { planReplay, planScoredReplay, REFERENCE_RATE, REPLAY_RATES, REPLAY_RECIPES } from '../secondary-replay/plan'
 import { SECONDARY_REPLAY_KIND, SECONDARY_REPLAY_VERSION } from '../secondary-replay/report'
+import { limitsProblem } from './limits'
 import { BASELINE_RUNTIME } from './matrix'
 
 /**
@@ -45,8 +49,33 @@ export interface ReplayReportInput {
   readonly kind: string
   readonly version: number
   readonly span?: 'event' | 'scored'
+  readonly assetSha256: string | null
+  readonly performerSha256: string | null
+  /** The recording the replay read, from its header. */
+  readonly input: {
+    readonly scenario: string
+    readonly seed: number | null
+    readonly seconds: number
+    readonly warmupSeconds: number
+    readonly hz: number
+    readonly frames: number
+    readonly source: { readonly gitSha: string | null, readonly dirty: boolean | null }
+  }
   readonly cases: readonly { readonly recipe: string, readonly rate: number, readonly deterministic: boolean, readonly behaviour: readonly BehaviourCheck[] }[]
   readonly mesh: { readonly cases: readonly { readonly recipe: string, readonly rate: number, readonly peaks: MeshPeaks, readonly agreement: MeshAgreement | null }[] } | null
+}
+
+/** What a replay must have read: its native case's model, recording and run, from the plan and the native run's own files. */
+export interface ReplayIdentity {
+  readonly assetSha256: string
+  /** The performer digest of the native run's pose recording, or null when it could not be read. */
+  readonly performerSha256: string | null
+  readonly scenario: string
+  readonly seed: number
+  readonly seconds: number
+  readonly warmupSeconds: number
+  /** The plan's harness commit: the native run that wrote the recording ran there, clean. */
+  readonly harness: string
 }
 
 export interface ReplayInput {
@@ -54,6 +83,7 @@ export interface ReplayInput {
   readonly name: string
   readonly record: BaselineCaseRecord | null
   readonly report: ReplayReportInput | null
+  readonly expect: ReplayIdentity
 }
 
 const fixed = (value: number, digits = 3) => Number(value.toFixed(digits)).toString()
@@ -221,12 +251,17 @@ export function judgeNative(input: NativeInput, limits: SecondaryLimits): Baseli
   return out
 }
 
+/**
+ * Why a replay cannot be read, or null. Besides a run that exited 0 with a mesh reading of the right span, the replay
+ * must have read its own native case: the same model file, the recording of that case's scenario, seed and lengths at
+ * 60 Hz, written by the plan's clean harness, with the performer digest of the native run's pose recording.
+ */
 function replayIntegrity(input: ReplayInput, span: 'event' | 'scored'): string | null {
   if (!input.record)
     return 'the replay never ran'
   if (input.record.exit !== 0)
     return `the replay exited ${input.record.exit}`
-  const { report } = input
+  const { report, expect } = input
   if (!report)
     return 'no replay report'
   if (report.kind !== SECONDARY_REPLAY_KIND || report.version !== SECONDARY_REPLAY_VERSION)
@@ -235,16 +270,57 @@ function replayIntegrity(input: ReplayInput, span: 'event' | 'scored'): string |
     return `the replay spans ${report.span}, not ${span}`
   if (!report.mesh)
     return 'the replay did not read the mesh'
+  // Replays from before the one-update move and the contact floors were read keep the same version on this branch.
+  if (!Array.isArray(report.cases) || !Array.isArray(report.mesh.cases) || report.mesh.cases.some(entry => !entry.peaks?.step || (entry.agreement && !Array.isArray(entry.agreement.contactMismatchByFloor))))
+    return 'the replay has no one-update move or contact floor reading'
+  if (report.assetSha256 !== expect.assetSha256)
+    return `the replay read model ${String(report.assetSha256).slice(0, 12)}, not the case's`
+  const { input: read } = report
+  if (read?.scenario !== expect.scenario || read.seed !== expect.seed || read.seconds !== expect.seconds || read.warmupSeconds !== expect.warmupSeconds || read.hz !== REFERENCE_RATE || read.frames !== (expect.seconds + expect.warmupSeconds) * REFERENCE_RATE)
+    return `the replay read a recording of ${read?.scenario} s${read?.seed} ${read?.seconds} s at ${read?.hz} Hz, not the case's`
+  if (read.source.gitSha !== expect.harness || read.source.dirty !== false)
+    return `the recording comes from ${read.source.gitSha?.slice(0, 9)}${read.source.dirty ? ' with changes' : ''}, not the plan's clean harness`
+  if (!expect.performerSha256)
+    return 'the native run\'s pose recording could not be read'
+  if (report.performerSha256 !== expect.performerSha256)
+    return 'the replay read another performance than the native run recorded'
   return null
 }
 
-function agreementVerdicts(base: (check: string) => Pick<BaselineVerdict, 'case' | 'stage' | 'check'>, agreement: MeshAgreement | null, peaks: MeshPeaks, reference: MeshPeaks | null, limits: SecondaryLimits['rates'], gapsAllowed: boolean): BaselineVerdict[] {
+/**
+ * The replays a report must hold, each once, as `recipe@rate`, and why the report's set differs, or null. A missing,
+ * extra or repeated case makes the whole report unreadable, so no swapped or partial set passes.
+ */
+function caseSetProblem(report: ReplayReportInput, recipes: readonly string[]): string | null {
+  const expected = recipes.flatMap(recipe => REPLAY_RATES.map(rate => `${recipe}@${rate}`)).sort()
+  for (const [what, list] of [['replays', report.cases], ['mesh readings', report.mesh!.cases]] as const) {
+    const seen = list.map(entry => `${entry.recipe}@${entry.rate}`).sort()
+    if (seen.join() !== expected.join()) {
+      const extra = seen.filter((key, i) => !expected.includes(key) || seen.indexOf(key) !== i)
+      const absent = expected.filter(key => !seen.includes(key))
+      return `the ${what} are not each of ${recipes.length === 1 ? recipes[0] : `${recipes.length} recipes`} at ${REPLAY_RATES.join(', ')} Hz once: ${absent.length ? `missing ${absent.join(', ')}` : ''}${absent.length && extra.length ? '; ' : ''}${extra.length ? `extra or repeated ${extra.join(', ')}` : ''}`
+    }
+  }
+  return null
+}
+
+/** How many common samples a replay of `recipe` at `rate` compares, from the plan the replay runs. */
+function expectedSamples(identity: ReplayIdentity, recipe: ReplayRecipe, rate: number, span: 'event' | 'scored'): number {
+  const lastTime = ((identity.seconds + identity.warmupSeconds) * REFERENCE_RATE - 1) / REFERENCE_RATE
+  return meshSampleTimes(span === 'scored' ? planScoredReplay(rate, identity.warmupSeconds, lastTime) : planReplay(recipe, rate, identity.warmupSeconds)).length
+}
+
+function agreementVerdicts(base: (check: string) => Pick<BaselineVerdict, 'case' | 'stage' | 'check'>, agreement: MeshAgreement | null, peaks: MeshPeaks, reference: MeshPeaks | null, limits: SecondaryLimits['rates'], gapsAllowed: boolean, samples: number): BaselineVerdict[] {
   const out: BaselineVerdict[] = []
   if (!agreement || !reference)
     return [missing(base('agreement'), 'no 60 Hz replay to compare with')]
+  if (agreement.samples !== samples)
+    return [missing(base('agreement'), `${agreement.samples} common samples, not the plan's ${samples}`)]
   if (agreement.missing > 0 || (!gapsAllowed && agreement.gaps > 0))
     return [missing(base('agreement'), `${agreement.missing} common samples without a reading and ${agreement.gaps} in a gap`)]
   const compared = agreement.samples - agreement.gaps
+  if (compared <= 0)
+    return [missing(base('agreement'), 'no common sample was compared')]
   for (const part of MOVEMENT_PARTS) {
     const positions = agreement.positions[part]
     if (!positions) {
@@ -284,6 +360,9 @@ export function judgeRates(input: ReplayInput, limits: SecondaryLimits): Baselin
   if (broken)
     return [missing(base(0)('integrity'), broken)]
   const report = input.report!
+  const set = caseSetProblem(report, ['none'])
+  if (set)
+    return [missing(base(0)('integrity'), set)]
   const out: BaselineVerdict[] = []
   const nondeterministic = report.cases.filter(entry => !entry.deterministic)
   out.push(nondeterministic.length ? { ...base(0)('determinism'), status: 'fail', value: null, limit: null, at: null, note: nondeterministic.map(entry => `${entry.rate} Hz`).join(', ') } : { ...base(0)('determinism'), status: 'pass', value: null, limit: null, at: null, note: 'every rate repeated itself' })
@@ -297,7 +376,7 @@ export function judgeRates(input: ReplayInput, limits: SecondaryLimits): Baselin
     }
     if (own.peaks.nonFinite || reference.peaks.nonFinite)
       out.push(missing(base(rate)('pose'), 'a replayed pose was not finite'))
-    out.push(...agreementVerdicts(base(rate), own.agreement, own.peaks, reference.peaks, limits.rates, false))
+    out.push(...agreementVerdicts(base(rate), own.agreement, own.peaks, reference.peaks, limits.rates, false, expectedSamples(input.expect, 'none', rate, 'scored')))
   }
   return out
 }
@@ -312,6 +391,9 @@ export function judgeTransitions(input: ReplayInput, limits: SecondaryLimits): B
   if (broken)
     return [missing(base('all', 0)('integrity'), broken)]
   const report = input.report!
+  const set = caseSetProblem(report, REPLAY_RECIPES)
+  if (set)
+    return [missing(base('all', 0)('integrity'), set)]
   const mesh = report.mesh!.cases
   const out: BaselineVerdict[] = []
   for (const entry of report.cases) {
@@ -344,7 +426,7 @@ export function judgeTransitions(input: ReplayInput, limits: SecondaryLimits): B
     }
     if (entry.rate !== 60) {
       const reference = mesh.find(other => other.recipe === entry.recipe && other.rate === 60)
-      out.push(...agreementVerdicts(b, own.agreement, own.peaks, reference?.peaks ?? null, limits.rates, GAP_RECIPES.has(entry.recipe)))
+      out.push(...agreementVerdicts(b, own.agreement, own.peaks, reference?.peaks ?? null, limits.rates, GAP_RECIPES.has(entry.recipe), expectedSamples(input.expect, entry.recipe as ReplayRecipe, entry.rate, 'event')))
     }
   }
   return out
@@ -364,7 +446,7 @@ const REPLAY_RECIPE_NAMES = new Set(['none', 'stall-live', 'stall-direct', 'paus
 
 /** The check id without its rate or recipe prefix, so cases pool by what they measure. */
 function pooledKey(entry: BaselineVerdict): string {
-  return `${entry.stage}:${entry.check.split(':').filter(part => !/^\d+hz$/.test(part) && !REPLAY_RECIPE_NAMES.has(part)).join(':')}`
+  return `${entry.stage}:${exemptionCheck(entry.check)}`
 }
 
 export function pooledShares(verdicts: readonly BaselineVerdict[]): PooledShare[] {
@@ -381,12 +463,32 @@ export function pooledShares(verdicts: readonly BaselineVerdict[]): PooledShare[
   }).sort((a, b) => a.check.localeCompare(b.check))
 }
 
-/** The milestone's verdict: it passes only when every applicable check of every case passes and the limits are approved. */
-export function overall(verdicts: readonly BaselineVerdict[], limits: SecondaryLimits): { readonly pass: boolean, readonly failing: number, readonly missing: number, readonly inapplicable: number, readonly diagnostic: boolean } {
+/** The case's rig: the label before a native case's first `--`, or the whole name of a rig's transition replay. */
+export function verdictRig(entry: BaselineVerdict): string {
+  return entry.case.split('--')[0]
+}
+
+/** The check without its rate or recipe parts, such as `contact:hair-head` or `recovery:cloth`, which an exemption names. */
+export function exemptionCheck(check: string): string {
+  return check.split(':').filter(part => !/^\d+hz$/.test(part) && !REPLAY_RECIPE_NAMES.has(part)).join(':')
+}
+
+/**
+ * The milestone's verdict. It passes only when every check of every case passes, the limits are approved with a
+ * recorded approval, and every inapplicable check has an exemption for its rig that names it or its family. Proposed
+ * limits keep the verdict diagnostic.
+ */
+export function overall(verdicts: readonly BaselineVerdict[], limits: SecondaryLimits): { readonly pass: boolean, readonly failing: number, readonly missing: number, readonly inapplicable: number, readonly unexempt: readonly string[], readonly limitsProblem: string | null, readonly diagnostic: boolean } {
   const failing = verdicts.filter(entry => entry.status === 'fail').length
   const absent = verdicts.filter(entry => entry.status === 'missing').length
-  const inapplicableCount = verdicts.filter(entry => entry.status === 'inapplicable').length
-  return { pass: failing === 0 && absent === 0 && limits.status === 'approved', failing, missing: absent, inapplicable: inapplicableCount, diagnostic: limits.status !== 'approved' }
+  const inapplicableEntries = verdicts.filter(entry => entry.status === 'inapplicable')
+  const unexempt = [...new Set(inapplicableEntries.filter((entry) => {
+    const check = exemptionCheck(entry.check)
+    return !limits.exemptions.some(exemption => exemption.rig === verdictRig(entry) && (exemption.check === check || exemption.check === checkFamily(entry.check)))
+  }).map(entry => `${entry.case} ${entry.check}`))]
+  const problem = limitsProblem(limits)
+  const approved = limits.status === 'approved' && problem === null
+  return { pass: approved && verdicts.length > 0 && failing === 0 && absent === 0 && unexempt.length === 0, failing, missing: absent, inapplicable: inapplicableEntries.length, unexempt, limitsProblem: problem, diagnostic: !approved }
 }
 
 /** The check family a regression tolerance is keyed by: the check id before its first `:`, without rate or recipe. */
@@ -397,24 +499,72 @@ export function checkFamily(check: string): string {
 /** Checks where a lower reading is the worse one. */
 const LOWER_IS_WORSE = new Set(['skirt'])
 
+/** Checks without a number to compare: they regress when their status gets worse. */
+export const CATEGORICAL_FAMILIES: ReadonlySet<string> = new Set(['integrity', 'determinism', 'behaviour', 'mesh', 'pose', 'agreement', 'movement', 'rig', 'plan'])
+
+const STATUS_RANK: Record<BaselineVerdict['status'], number> = { pass: 0, reading: 0, inapplicable: 0, fail: 1, missing: 1 }
+
 /**
- * Per-rig regression protection: each judged reading of a candidate against the same case's reading in an approved
- * baseline judgement. A reading the baseline lacks, or that either side could not make, is `missing`, so a new or
- * broken case never passes for want of a reference. Readings without a limit and detector checks are left out.
+ * Per-rig regression protection: every judged check of the candidate against the same check of an approved baseline
+ * judgement, over the checks either side has, so a check only one side holds is `missing`. A check that changed between
+ * applicable and inapplicable is `missing` until judged again. Checks without a number regress when their status gets
+ * worse; numbers compare against the baseline plus the family's tolerance, in the direction that is worse for the
+ * check (lower for skirt, and for the injected-sweep detectors, which must keep tripping). Readings without a limit are
+ * left out.
  */
 export function judgeRegression(candidate: readonly BaselineVerdict[], reference: readonly BaselineVerdict[], limits: SecondaryLimits): BaselineVerdict[] {
   const key = (entry: BaselineVerdict) => `${entry.stage}|${entry.case}|${entry.check}`
-  const baseline = new Map(reference.map(entry => [key(entry), entry]))
-  return candidate.filter(entry => entry.status !== 'reading' && entry.status !== 'inapplicable' && entry.check !== 'integrity' && !entry.note.includes('detector check')).map((entry) => {
-    const base = { case: entry.case, stage: entry.stage, check: `regress:${entry.check}` }
-    const before = baseline.get(key(entry))
-    const tolerance = limits.regression[checkFamily(entry.check)]
-    if (!tolerance)
-      return missing(base, `no regression tolerance for ${checkFamily(entry.check)}`)
-    if (!before || before.value === null || entry.value === null)
-      return missing(base, before ? 'a side has no reading' : 'the baseline has no such reading')
-    const lower = LOWER_IS_WORSE.has(checkFamily(entry.check))
-    const slack = Math.abs(before.value) * tolerance.relative + tolerance.absolute
-    return verdict(base, entry.value, lower ? before.value - slack : before.value + slack, entry.at, `baseline ${fixed(before.value, 4)}`, !lower)
-  })
+  const judged = (list: readonly BaselineVerdict[]) => {
+    const map = new Map<string, BaselineVerdict | null>()
+    for (const entry of list) {
+      if (entry.status !== 'reading')
+        map.set(key(entry), map.has(key(entry)) ? null : entry)
+    }
+    return map
+  }
+  const after = judged(candidate)
+  const before = judged(reference)
+  const out: BaselineVerdict[] = []
+  for (const id of new Set([...after.keys(), ...before.keys()])) {
+    const now = after.get(id)
+    const then = before.get(id)
+    const any = (now ?? then)!
+    const base = { case: any.case, stage: any.stage, check: `regress:${any.check}` }
+    const family = checkFamily(any.check)
+    if (now === null || then === null) {
+      out.push(missing(base, `the ${now === null ? 'candidate' : 'baseline'} judges the check more than once`))
+      continue
+    }
+    if (!now || !then) {
+      out.push(missing(base, now ? 'the baseline has no such check' : 'the candidate no longer judges the check'))
+      continue
+    }
+    if ((now.status === 'inapplicable') !== (then.status === 'inapplicable')) {
+      out.push(missing(base, `applicability changed: ${then.status} at baseline, ${now.status} now`))
+      continue
+    }
+    if (now.status === 'inapplicable') {
+      out.push({ ...base, status: 'pass', value: null, limit: null, at: null, note: 'inapplicable on both sides' })
+      continue
+    }
+    if (now.status === 'missing' || then.status === 'missing') {
+      out.push(missing(base, `the ${now.status === 'missing' ? 'candidate' : 'baseline'} could not read the check`))
+      continue
+    }
+    if (CATEGORICAL_FAMILIES.has(family) || now.value === null || then.value === null) {
+      // A failure without a number, such as a hold that never settles, is worse than any failing number.
+      const worse = STATUS_RANK[now.status] > STATUS_RANK[then.status] || (now.status === 'fail' && now.value === null && then.value !== null)
+      out.push({ ...base, status: worse ? 'fail' : 'pass', value: null, limit: null, at: now.at, note: `${then.status} at baseline, ${now.status} now` })
+      continue
+    }
+    const tolerance = limits.regression[family]
+    if (!tolerance) {
+      out.push(missing(base, `no regression tolerance for ${family}`))
+      continue
+    }
+    const lower = LOWER_IS_WORSE.has(family) || now.note.includes('detector check')
+    const slack = Math.abs(then.value) * tolerance.relative + tolerance.absolute
+    out.push(verdict(base, now.value, lower ? then.value - slack : then.value + slack, now.at, `baseline ${fixed(then.value, 4)}`, !lower))
+  }
+  return out
 }

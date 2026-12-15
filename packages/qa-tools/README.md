@@ -284,7 +284,7 @@ Every root `qa:*` script runs its entry directly with `node --import tsx`, from 
 | `pnpm qa:motion3d clearance (--models <dir> \| --list <file>) --out <new dir> [--scenarios idle-drive,speak,walk] [--seconds 40] [--seed 1] [--parallel 1-3] [--compare <clearance.json>] [--fail-above <share>] [--solver bullet\|secondary]` | Measure how often the arms pass through her body and clothing on every model of a folder or list, and compare two sweeps rig by rig. See [Arm clearance](#arm-clearance). |
 | `pnpm qa:motion3d secondary --list <file> --out <new dir> [--solver bullet\|secondary] [--backend <label>] [--parallel 1-2] [--compare <secondary.json>]` | Run the secondary solver's gate runs on every model of a list on either backend and write their measures, cost and performer digests; with `--compare`, judge them against a Bullet sweep. See [Gate sweep and the Bullet baseline](#gate-sweep-and-the-bullet-baseline). |
 | `pnpm qa:motion3d secondary-replay (--model <pmx> [--label <name>] [--recording <run dir>] \| --list <file>) --out <new dir> [--recipes <id,...>] [--rates 30,60,144]` | Replay one 60 Hz walk recording through the frame pipeline and the secondary solver's service at 30, 60 and 144 Hz, through stalls, a pause, seeks, a cut, a mixer wrap and teleports, and report each update and the differences from 60 Hz. `--span scored` replays the whole scored span and `--mesh` reads the skinned mesh. See [Secondary motion at other rates](#secondary-motion-at-other-rates). |
-| `pnpm qa:motion3d secondary-baseline run --list <rigs.tsv> --out <dir> [--rigs <label,...>] [--stages native,rates,transitions] [--parallel 1-3] [--retry-failed]`, `pnpm qa:motion3d secondary-baseline judge <dir> [--limits <file>]` | Run and judge the #337 secondary motion baseline. See [Secondary motion baseline](#secondary-motion-baseline). |
+| `pnpm qa:motion3d secondary-baseline run --list <rigs.tsv> --out <dir> [--rigs <label,...>] [--stages native,rates,transitions] [--parallel 1-3] [--retry-failed]`, `pnpm qa:motion3d secondary-baseline judge <dir> [--limits <file>] [--reference <judgement.json>]` | Run and judge the #337 secondary motion baseline. See [Secondary motion baseline](#secondary-motion-baseline). |
 | `pnpm qa:motion3d secondary-gate --solver <secondary.json> --bullet <secondary.json> [--clearance <clearance.json> --bullet-clearance <clearance.json>, once per seed]` | Judge a solver sweep against a Bullet sweep per rig, run and measure. See [The cutover gate](#the-cutover-gate). |
 | `pnpm qa:host smoke [--xwayland] [--expect-idle verified\|unverified] [--expect-backend <backend>] [--expect-verified <proofs>]` | Launch a temporary Electron profile and compare host signals with the runner's capabilities, then observe idle delivery every 5 seconds for 180 seconds. On Linux, also check the desktop backend and the signals it verifies. |
 | `pnpm qa:smoke [--model <path>] [--stage-host window\|desktop] [--expect-host window\|desktop] [--xwayland] [--electron-arg=<switch>...] [--settle <seconds>] [--allow <json>] [--out <dir>]` | Start the app from a fresh profile and fail on any renderer exception, `console.error`, browser error, or main-process error in any window. See [Clean-start smoke](#clean-start-smoke). |
@@ -1944,14 +1944,29 @@ cases) and refuses another plan in the same directory. Then it runs three stages
 A rerun skips cases with a `case.json`; `--retry-failed` moves a failed attempt aside and runs it again. `judge`
 writes `judgement.json` and `judgement.md`: each check of each case on its own, then each check's pooled share. A
 pooled share never clears a failing case. A missing or broken reading fails like a limit. A check the rig has no part
-for is `inapplicable`, with its geometry as evidence. The milestone passes only when nothing fails or is missing and
-the limits' `status` is `approved`; until then every verdict is diagnostic. A limit never moves to clear a result.
+for is `inapplicable`, with its geometry as evidence. A limit never moves to clear a result.
+
+`judge` refuses a `plan.json` that is not the full matrix of its rigs, and a rig of the seven the plan left out is
+missing. A replay counts only when it read its own native case: the plan's model digest, the case's scenario, seed and
+lengths at 60 Hz, a recording the plan's harness wrote clean, and the performer digest of the native run's
+`pose.json`. Its report must hold each expected recipe at 30, 60 and 144 Hz exactly once (`none` for `rates`, every
+recipe for `transitions`), and each comparison the plan's number of common samples, at least one of them compared.
+Anything else reads as missing.
+
+The milestone passes only when nothing fails or is missing, the limits' `status` is `approved` with an approval that
+names who, when and an https link to the decision, and every inapplicable check has an `exemptions` entry for its rig
+that names the check (`contact:hair-head`) or its family (`skirt-width`) with a reason. Until then every verdict is
+diagnostic, and `--limits` refuses a file that breaks these rules.
 
 Two kinds of limit apply together. The quality limits judge every reading against one bar for all rigs. With
-`judge --reference <approved baseline judgement.json>`, each reading is also judged against the same case's baseline
-reading, as `regress:<check>`, within the limits' `regression` tolerance for its check family. A case or reading the
-baseline lacks counts as missing. Regression protection never clears a quality limit: a defect the baseline had still
-fails it. `locked:<part>` lists the chains the author locked to their anchor, which `frozen` leaves out, as a reading.
+`judge --reference <baseline judgement.json>`, each check is also judged against the same check of a baseline judged
+under approved limits of the same version, as `regress:<check>`. The comparison runs over the checks either side has,
+so a check only one side has, a check one side could not read, and a change between applicable and inapplicable are
+missing. A number may be worse than its baseline by the limits' `regression` tolerance for its check family: higher
+for most checks, lower for `skirt` and for the injected no-reset sweep, which must keep tripping its limit. A check
+without a number (determinism, behaviour, integrity, a hold that never settles) regresses when its status gets worse.
+Regression protection never clears a quality limit: a defect the baseline had still fails it. `locked:<part>` lists
+the chains the author locked to their anchor, which `frozen` leaves out, as a reading.
 
 ### Trace format
 
