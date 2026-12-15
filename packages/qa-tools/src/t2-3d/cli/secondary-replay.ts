@@ -1,3 +1,5 @@
+import type { MotionTraceSource } from '@proj-airi/motion-driver-humanoid/motion-trace'
+
 import type { Motion3dCliContext } from '../../../bin/motion3d'
 import type { ClearanceModel } from '../clearance/results'
 import type { SurfaceAnalysis } from '../contact/surface-mmd'
@@ -6,6 +8,7 @@ import type { PoseRecording } from '../pose-recording'
 import type { ReplayPlan, ReplayRecipe } from '../secondary-replay/plan'
 import type { ReplayResult } from '../secondary-replay/replay'
 import type { ReplayCaseReport } from '../secondary-replay/report'
+import type { SimulatedCaptureV1 } from '../simulated-capture'
 
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -21,16 +24,19 @@ import { loadMovementSource } from '../movement/mmd'
 import { performerSha256 } from '../performer-digest'
 import { parsePoseRecording, POSE_RECORDING_FILES } from '../pose-recording'
 import { cueFrame } from '../runner/cues'
+import { readRunRecipe, runRecipeDetail } from '../runner/recipe'
 import { runMotion3dScenario } from '../runner/run'
 import { motion3dScenarios } from '../scenarios'
+import { ReplayCapture, replayCaptureRig } from '../secondary-replay/capture'
 import { meshAgreement, meshDifferences, meshPeaks, ReplayMeshProbe } from '../secondary-replay/mesh'
 import { isReplayRecipe, planReplay, planScoredReplay, RECOVERY_SECONDS, REFERENCE_RATE, REPLAY_RATES, REPLAY_RECIPES, TRANSITION_AT, withoutTeleport } from '../secondary-replay/plan'
 import { ReplayInputReference, replayRecording } from '../secondary-replay/replay'
 import { caseReport, integrityFailures, SECONDARY_REPLAY_KIND, SECONDARY_REPLAY_VERSION, turnDegrees } from '../secondary-replay/report'
+import { SIMULATED_CAPTURE_FILES } from '../simulated-capture'
 import { Refusal } from './clearance'
 
 const summaryFile = 'secondary-replay.json'
-const usage = 'Usage: qa:motion3d secondary-replay (--model <pmx> [--label <name>] [--recording <run dir>] | --list <file>) --out <new directory> [--recipes <id,...>] [--rates 30,60,144] [--span event|scored] [--mesh]'
+const usage = 'Usage: qa:motion3d secondary-replay (--model <pmx> [--label <name>] [--recording <run dir>] | --list <file>) --out <new directory> [--recipes <id,...>] [--rates 30,60,144] [--span event|scored] [--mesh] [--capture]'
 
 /** The recorded input: the #331 walk, seed 1, 10 s of warm-up, on the secondary solver at the runner's 60 Hz. */
 export const REPLAY_INPUT = { scenario: 'walk', seed: 1, warmupSeconds: 10, seconds: 10 } as const
@@ -41,6 +47,8 @@ interface Options {
   readonly out: string
   readonly recipes: readonly ReplayRecipe[]
   readonly rates: readonly number[]
+  /** Also write each primary replay as a pose recording and simulated capture at its own rate, for the review site. */
+  readonly capture: boolean
   /** `event`: the recipe's window around its event. `scored`: the recording's whole scored span, recipe `none` only. */
   readonly span: 'event' | 'scored'
   /** Read the deformed mesh on every update and compare it with the 60 Hz replay's. */
@@ -58,6 +66,7 @@ async function parseOptions(args: readonly string[], cwd: string): Promise<Optio
     rates: { type: 'string', default: REPLAY_RATES.join(',') },
     span: { type: 'string', default: 'event' },
     mesh: { type: 'boolean', default: false },
+    capture: { type: 'boolean', default: false },
   } })
   if (!values.out || (values.model === undefined) === (values.list === undefined) || (values.recording !== undefined && values.list !== undefined))
     throw new Refusal(usage)
@@ -95,7 +104,9 @@ async function parseOptions(args: readonly string[], cwd: string): Promise<Optio
   const missing = models.filter(model => !existsSync(model.path))
   if (!models.length || missing.length)
     throw new Refusal(models.length ? `model files not found: ${missing.map(model => model.path).join(', ')}` : 'the list names no model')
-  return { models, recording: values.recording === undefined ? null : resolve(cwd, values.recording), out, recipes, rates, span, mesh: values.mesh }
+  if (values.capture && (span !== 'scored' || values.recording === undefined))
+    throw new Refusal('--capture records a recorded run\'s whole-span replays: it needs --span scored and --recording')
+  return { models, recording: values.recording === undefined ? null : resolve(cwd, values.recording), out, recipes, rates, span, mesh: values.mesh, capture: values.capture }
 }
 
 /** The frames of a recording that begin with a step: the one-frame turns of its scenario's `hold-turn` cues. */
@@ -137,6 +148,20 @@ async function record(model: ClearanceModel, dir: string, git: ReturnType<typeof
   await writeFile(join(dir, POSE_RECORDING_FILES.header), `${JSON.stringify(pose.header)}\n`)
   await writeFile(join(dir, POSE_RECORDING_FILES.data), pose.data)
   return { recording: parsePoseRecording(JSON.parse(JSON.stringify(pose.header)), pose.data), frames }
+}
+
+/**
+ * What a capture of a replay says of its run: the recorded run's scenario, lengths and knobs from its trace and summary,
+ * and the checkout that replayed it, which is what drew the replay's physics.
+ */
+async function recordedSource(dir: string, git: ReturnType<typeof readGitStateFromRepo>): Promise<{ source: SimulatedCaptureV1['source'], omitted: string[] }> {
+  const trace = JSON.parse(await readFile(join(dir, 'trace.json'), 'utf8')) as { source: MotionTraceSource }
+  const summary = JSON.parse(await readFile(join(dir, 'summary.json'), 'utf8')) as { scenario: { id: string, seed: number, seconds: number, warmupSeconds: number } }
+  const recipe = readRunRecipe(trace.source, summary.scenario)
+  return {
+    source: { scenario: { ...trace.source.scenario }, scenarioVersion: recipe.scenario.version, seconds: recipe.seconds, warmupSeconds: recipe.warmupSeconds, recipe: runRecipeDetail(recipe), gitSha: git.gitSha, dirty: git.dirty },
+    omitted: [...trace.source.omitted ?? []],
+  }
 }
 
 async function readRecording(dir: string): Promise<PoseRecording> {
@@ -215,6 +240,8 @@ async function replayRig(model: ClearanceModel, options: Options, git: ReturnTyp
   const mesh: { analysis: SurfaceAnalysis, source: MovementSource } | null = options.mesh
     ? { analysis: await analyseSurfaceModel(model.path, 'secondary'), source: await loadMovementSource(model.path, 'secondary', []) }
     : null
+  const captureRig = options.capture ? await replayCaptureRig(model.path) : null
+  const captureSource = options.capture && options.recording ? await recordedSource(options.recording, git) : null
   const probes = new Map<string, { probe: ReplayMeshProbe, plan: ReplayPlan }>()
   const results = new Map<string, { result: ReplayResult, rerun: string, control: ReplayResult | null }>()
   for (const recipe of options.recipes) {
@@ -225,7 +252,18 @@ async function replayRig(model: ClearanceModel, options: Options, git: ReturnTyp
       const keepRotations = recipe === 'none' && rate === REFERENCE_RATE && runFrames !== null
       const started = performance.now()
       const probe = mesh ? new ReplayMeshProbe(mesh.analysis, mesh.source, plan) : null
-      const result = await replayRecording({ model: model.path, recording, plan, steps, keepRotations, observe: probe?.observe })
+      const capture = captureRig ? new ReplayCapture(captureRig, plan) : null
+      const observers = [probe?.observe, capture?.observe].filter(observe => observe !== undefined)
+      const result = await replayRecording({ model: model.path, recording, plan, steps, keepRotations, observe: observers.length ? (k, posed, interval) => observers.forEach(observe => observe(k, posed, interval)) : undefined })
+      if (capture && captureSource) {
+        const written = capture.finish(recording, rate, captureSource.source, captureSource.omitted)
+        const into = join(dir, 'captures', `${recipe}-${rate}`)
+        await mkdir(into, { recursive: true })
+        await writeFile(join(into, POSE_RECORDING_FILES.header), `${JSON.stringify(written.pose.header)}\n`)
+        await writeFile(join(into, POSE_RECORDING_FILES.data), written.pose.data)
+        await writeFile(join(into, SIMULATED_CAPTURE_FILES.header), `${JSON.stringify(written.capture.header)}\n`)
+        await writeFile(join(into, SIMULATED_CAPTURE_FILES.data), written.capture.data)
+      }
       if (probe) {
         probes.set(`${recipe}-${rate}`, { probe, plan })
         await writeFile(join(dir, 'replays', `${recipe}-${rate}.mesh.json`), `${JSON.stringify({ zeroUpdate: plan.zeroUpdate, updates: probe.updates })}\n`)

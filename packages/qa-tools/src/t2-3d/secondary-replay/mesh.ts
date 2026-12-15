@@ -14,11 +14,16 @@ import { LEAD_SECONDS, SAMPLES_PER_SECOND } from './plan'
 /** One case's crossing as the mesh reading keys it: check, kind and both parts. */
 export type ContactKey = string
 
+/** The depth floors, model units, at which rate agreement also counts crossing-case differences. */
+export const CONTACT_FLOORS = [0, 0.02, 0.05, 0.1] as const
+
 /** What the deformed mesh shows on one replay update. */
 export interface MeshUpdate {
   readonly update: number
   /** Elapsed time since the replay's first update, seconds. */
   readonly wall: number
+  /** The frame interval into this update, seconds. */
+  readonly interval: number
   /** Per part, the largest anchor-relative vertex speed into this update, bind heights per second; null without vertices. */
   readonly travel: Readonly<Record<MovementPart, number | null>>
   /** Per part, the largest single-bone swing into this update, degrees. */
@@ -121,6 +126,7 @@ export class ReplayMeshProbe {
     const reading: MeshUpdate = {
       update: k,
       wall: this.plan.updates[k].wall,
+      interval,
       ...motion,
       crossingDepth: crossing.reduce((deepest, hit) => Math.max(deepest, hit.depth), 0),
       crossings: crossing.length,
@@ -160,6 +166,8 @@ export interface MeshSampleDifference {
   /** Crossing cases at this rate and not at 60 Hz, and the reverse. */
   readonly contactOnlyHere: readonly ContactKey[] | null
   readonly contactOnlyThere: readonly ContactKey[] | null
+  /** The deepest crossing case either side has and the other lacks, model units; 0 when they agree. */
+  readonly contactOnlyDepth: number | null
   /** The largest difference in depth of a case crossing on both sides, bind heights. */
   readonly contactDepth: number | null
 }
@@ -171,7 +179,7 @@ export function meshDifferences(own: ReplayMeshProbe, reference: ReplayMeshProbe
     const other = reference.samples[i]
     if (!other || Math.abs(other.seconds - sample.seconds) > 1e-9)
       throw new Error(`the 60 Hz replay has no common sample at ${sample.seconds} s`)
-    const empty = { seconds: sample.seconds, positions: null, lag: null, skirtWidth: null, contactOnlyHere: null, contactOnlyThere: null, contactDepth: null }
+    const empty = { seconds: sample.seconds, positions: null, lag: null, skirtWidth: null, contactOnlyHere: null, contactOnlyThere: null, contactOnlyDepth: null, contactDepth: null }
     if (sample.update === null || other.update === null)
       return { ...empty, status: 'gap' as const }
     if (!sample.reading || !other.reading || !sample.positions || !other.positions || !sample.contacts || !other.contacts)
@@ -209,6 +217,7 @@ export function meshDifferences(own: ReplayMeshProbe, reference: ReplayMeshProbe
       skirtWidth: skirtWidth !== null && other.reading.skirtWidth !== null ? Math.abs(skirtWidth - other.reading.skirtWidth) : null,
       contactOnlyHere: [...here.keys()].filter(key => !there.has(key)).sort(),
       contactOnlyThere: [...there.keys()].filter(key => !here.has(key)).sort(),
+      contactOnlyDepth: Math.max(0, ...[...here].filter(([key]) => !there.has(key)).map(([, d]) => d), ...[...there].filter(([key]) => !here.has(key)).map(([, d]) => d)),
       contactDepth: depth,
     }
   })
@@ -220,6 +229,11 @@ export interface MeshPeak { readonly value: number, readonly update: number, rea
 /** The native peaks of one replay's mesh: the readings a common sample could miss, such as a one-frame pop. */
 export interface MeshPeaks {
   readonly travel: Readonly<Record<MovementPart, MeshPeak | null>>
+  /**
+   * Per part, the largest anchor-relative vertex move within one update, bind heights: the speed times the update's
+   * interval. Over an instantaneous step a finer rate reads a higher speed for a like move, so both are kept.
+   */
+  readonly step: Readonly<Record<MovementPart, MeshPeak | null>>
   readonly swing: Readonly<Record<MovementPart, MeshPeak | null>>
   readonly crossingDepth: MeshPeak | null
   /** Updates read from the recovery clock on, and those with a `crossing` case. */
@@ -244,6 +258,7 @@ export function meshPeaks(probe: ReplayMeshProbe, plan: ReplayPlan): MeshPeaks {
   const byPart = (read: (entry: MeshUpdate, part: MovementPart) => number | null) => Object.fromEntries(MOVEMENT_PARTS.map(name => [name, peak(entry => read(entry, name))])) as Record<MovementPart, MeshPeak | null>
   return {
     travel: byPart((entry, part) => entry.travel[part]),
+    step: byPart((entry, part) => entry.travel[part] === null ? null : entry.travel[part]! * entry.interval),
     swing: byPart((entry, part) => entry.swing[part]),
     crossingDepth: peak(entry => entry.crossings ? entry.crossingDepth : null),
     updates: from.length,
@@ -264,6 +279,11 @@ export interface MeshAgreement {
   /** Samples whose crossing cases differ from the 60 Hz replay's, and the largest depth difference of a shared case. */
   readonly contactMismatch: number
   readonly contactMismatchAt: readonly number[]
+  /**
+   * Per depth floor in `CONTACT_FLOORS`, model units: the samples whose unmatched crossing cases reach deeper than the
+   * floor. Floor 0 is `contactMismatch`; the others show how much of it shallow crossings make.
+   */
+  readonly contactMismatchByFloor: readonly { readonly floor: number, readonly samples: number }[]
   readonly contactDepth: { readonly largest: number, readonly at: number } | null
 }
 
@@ -292,6 +312,7 @@ export function meshAgreement(differences: readonly MeshSampleDifference[]): Mes
     skirtWidth: largest(entry => entry.skirtWidth),
     contactMismatch: mismatched.length,
     contactMismatchAt: mismatched.slice(0, 20).map(entry => entry.seconds),
+    contactMismatchByFloor: CONTACT_FLOORS.map(floor => ({ floor, samples: mismatched.filter(entry => (entry.contactOnlyDepth ?? 0) > floor).length })),
     contactDepth: largest(entry => entry.contactDepth),
   }
 }

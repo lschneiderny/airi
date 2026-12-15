@@ -11,12 +11,12 @@ import { SECONDARY_LIMITS } from './limits'
 const peak = (value: number) => ({ value, update: 0, seconds: 0 })
 
 function peaks(travel = 1): MeshPeaks {
-  return { travel: { hair: peak(travel), cloth: peak(travel) }, swing: { hair: peak(1), cloth: peak(1) }, crossingDepth: null, updates: 10, crossedUpdates: 0, nonFinite: 0 }
+  return { travel: { hair: peak(travel), cloth: peak(travel) }, step: { hair: peak(travel / 60), cloth: peak(travel / 60) }, swing: { hair: peak(1), cloth: peak(1) }, crossingDepth: null, updates: 10, crossedUpdates: 0, nonFinite: 0 }
 }
 
 function agreement(largest = 0.01, extra: Partial<MeshAgreement> = {}): MeshAgreement {
   const spread = { largest, mean: largest / 10, at: 1 }
-  return { samples: 10, gaps: 0, missing: 0, positions: { hair: spread, cloth: spread }, lag: { hair: { largest: 0, at: 1 }, cloth: { largest: 0, at: 1 } }, skirtWidth: null, contactMismatch: 0, contactMismatchAt: [], contactDepth: null, ...extra }
+  return { samples: 10, gaps: 0, missing: 0, positions: { hair: spread, cloth: spread }, lag: { hair: { largest: 0, at: 1 }, cloth: { largest: 0, at: 1 } }, skirtWidth: null, contactMismatch: 0, contactMismatchAt: [], contactMismatchByFloor: [0, 0.02, 0.05, 0.1].map(floor => ({ floor, samples: 0 })), contactDepth: null, ...extra }
 }
 
 function scored(name: string, at30: MeshAgreement): ReplayInput {

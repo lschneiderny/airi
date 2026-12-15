@@ -1806,10 +1806,19 @@ recovery clock at the start of the scored span: each rate updates on its own gri
 recording step between them. `--mesh` also reads the skinned mesh of each primary replay on every update, with the
 measures of the [secondary report](#secondary-report): the surface contact cases and the movement reading's travel,
 swing, lag and skirt width. It writes `replays/<recipe>-<rate>.mesh.json` and adds `mesh.cases` to the report: per
-case, the measures' cost, the native peaks from the recovery clock on (travel, swing, crossing depth, updates with a
-crossing, non-finite updates), and, against the 60 Hz replay, the largest and mean anchor-relative vertex distance per
-part, lag, skirt width and crossing-case differences at the common samples. A common sample in a stall's or a pause's
-gap counts as a `gap`; a sample both sides updated at without a reading counts as `missing`.
+case, the measures' cost, the native peaks from the recovery clock on (travel, the one-update move `step`, swing,
+crossing depth, updates with a crossing, non-finite updates), and, against the 60 Hz replay, the largest and mean
+anchor-relative vertex distance per part, lag, skirt width and crossing-case differences at the common samples. `step`
+is the speed times the update's interval: over an instantaneous step a finer rate reads a higher speed for a like
+move, so a speed ratio alone does not show a larger jump. Crossing-case differences are also counted at the depth
+floors 0, 0.02, 0.05 and 0.1 model units (`contactMismatchByFloor`); floor 0 is the raw count. A common sample in a
+stall's or a pause's gap counts as a `gap`; a sample both sides updated at without a reading counts as `missing`.
+
+`--capture`, with `--span scored` and `--recording`, also writes each primary replay to
+`captures/<recipe>-<rate>/` as a pose recording and a simulated capture at the replay's own rate, frame `n` at
+`n / rate`. `pnpm -F @proj-airi/motion-review replay` plays them on the textured model, so a 30 or 144 Hz replay is
+seen as the solver ran it, not as a 60 Hz run. An update that a recording step adds between two of the rate's own is
+played and not shown. The files name the replaying checkout and the recorded run's scenario, lengths and knobs.
 
 The module is `src/t2-3d/secondary-replay/`. For each model it first runs the
 `walk` scenario with `--solver secondary`, seed 1, 10 s of warm-up and 10 scored
