@@ -46,8 +46,8 @@ function git(repoRoot: string, ...args: string[]): string {
 function checkout(path: string, require: readonly string[]): MatchedCheckout {
   if (!existsSync(join(path, 'apps/stage-tamagotchi/package.json')))
     throw new UsageError(`${path} is not an AIRI checkout`)
-  if (git(path, 'status', '--porcelain', '--untracked-files=no') !== '')
-    throw new UsageError(`${path} has uncommitted changes to tracked files; bench a clean commit`)
+  if (git(path, 'status', '--porcelain', '--untracked-files=normal') !== '')
+    throw new UsageError(`${path} has uncommitted changes or untracked files. Bench a clean commit.`)
   const contains = Object.fromEntries(require.map(commit => [commit, spawnSync('git', ['-C', path, 'merge-base', '--is-ancestor', commit, 'HEAD']).status === 0]))
   const missing = Object.entries(contains).filter(([, has]) => !has).map(([commit]) => commit)
   if (missing.length > 0)
@@ -186,6 +186,7 @@ async function main(): Promise<number> {
       for (const scenario of options.scenarios) {
         const index = cases.push({ rig: rig.label, modelFingerprint: model.fingerprint, scenario: scenario.id, result: { groups: [], verdict: 'incomparable', metrics: { fps: 'incomparable', p95IntervalMs: 'incomparable' } } }) - 1
         const result = await runMatchedCase({
+          builds: sides,
           launch: async (side, group, run) => {
             log(`qa:bench-matched: ${rig.label} ${scenario.id} group ${group} ${side} run ${run}`)
             const bench = await runBench({

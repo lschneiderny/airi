@@ -840,7 +840,7 @@ pnpm qa:display run --name <name> -- pnpm qa:bench-matched --reference <checkout
   --list rigs.tsv [--rig <label>]... [--scenario mmd-idle|mmd-talk|mmd-walk]... [--require <commit>]... [--out <dir>]
 ```
 
-The app ships Bullet until the cutover in #320, so both builds need the QA backend flag of `stage-ui-mmd` (`setDebugFlag` with `physicsBackend`, honoured in development builds only). A reference without it gets the same wiring by cherry-pick: for the milestone's reference, create a worktree at `d1483838d`, which contains the plate fix `f64878687`, and cherry-pick the commit that adds the flag. Record its sha and tree; `matched.json` names both for each side. Both checkouts must be clean and contain each `--require` commit.
+The app ships Bullet until the cutover in #320, so both builds need the QA backend flag of `stage-ui-mmd` (`setDebugFlag` with `physicsBackend`, honoured in development builds only). A reference without it gets the same wiring by cherry-pick: for the milestone's reference, create a worktree at `d1483838d`, which contains the plate fix `f64878687`, and cherry-pick the commit that adds the flag. Record its sha and tree; `matched.json` names both for each side. Both checkouts must be clean, including untracked files, and contain each `--require` commit. The bench stops if the app recorder sees a dirty checkout or a different commit during a launch.
 
 `--list` is the list format of [Arm clearance](#arm-clearance), one model path and label per line. The bench zips the model's folder, so it refuses a folder with more than one PMX; list a copy of the folder that holds only the main model, as for Ellen's weapon.
 
