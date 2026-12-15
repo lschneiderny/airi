@@ -235,6 +235,7 @@ function summarizeCase(groups: MatchedCase['groups']): MatchedCase {
  * the group from 1. `onProgress` receives the case after every launch, so an interrupted bench keeps its record.
  */
 export async function runMatchedCase(options: {
+  readonly builds: Readonly<Record<MatchedSide, { readonly sha: string }>>
   readonly launch: (side: MatchedSide, group: number, run: number) => Promise<BenchRunOutcome>
   readonly onProgress?: (current: MatchedCase) => void
 }): Promise<MatchedCase> {
@@ -248,7 +249,10 @@ export async function runMatchedCase(options: {
       if (side === null)
         break
       const run = entry.launches.filter(launch => launch.side === side).length + 1
-      entry.launches.push({ side, outcome: await options.launch(side, group, run) })
+      const outcome = await options.launch(side, group, run)
+      if (outcome.record && (outcome.record.dirty || outcome.record.sha !== options.builds[side].sha))
+        throw new MatchedStop(`${side} run ${run} differs from the pinned clean build in group ${group}`)
+      entry.launches.push({ side, outcome })
       entry.judgement = judgeGroup(group, entry.launches)
       options.onProgress?.(summarizeCase(groups))
     }
