@@ -19,13 +19,13 @@ import { errorMessageFrom } from '@moeru/std'
 import { readGitStateFromRepo } from '../../evidence/run'
 import { modelsFromList } from '../clearance/results'
 import { SECONDARY_REPORT_FILE } from '../contact/report'
-import { judgeNative, judgeRates, judgeTransitions, overall, pooledShares } from '../secondary-baseline/judge'
+import { judgeNative, judgeRates, judgeRegression, judgeTransitions, overall, pooledShares } from '../secondary-baseline/judge'
 import { SECONDARY_LIMITS } from '../secondary-baseline/limits'
 import { BASELINE_RIGS, BASELINE_RUNTIME, baselineCases, nativeArguments, ratesArguments, transitionArguments } from '../secondary-baseline/matrix'
 import { Refusal } from './clearance'
 
 const usage = `Usage: qa:motion3d secondary-baseline run --list <rigs.tsv> --out <dir> [--rigs <label,...>] [--stages native,rates,transitions] [--parallel 1-3] [--retry-failed]
-       qa:motion3d secondary-baseline judge <dir> [--limits <limits.json>]`
+       qa:motion3d secondary-baseline judge <dir> [--limits <limits.json>] [--reference <baseline judgement.json>]`
 
 const PLAN_FILE = 'plan.json'
 const RECORD_FILE = 'case.json'
@@ -230,7 +230,7 @@ function markdown(plan: Plan, limits: SecondaryLimits, verdicts: readonly Baseli
 }
 
 async function judge(args: readonly string[], context: Motion3dCliContext): Promise<number> {
-  const { values, positionals } = parseArgs({ args: [...args], strict: true, allowPositionals: true, options: { limits: { type: 'string' } } })
+  const { values, positionals } = parseArgs({ args: [...args], strict: true, allowPositionals: true, options: { limits: { type: 'string' }, reference: { type: 'string' } } })
   if (positionals.length !== 1)
     throw new Refusal(usage)
   const out = resolve(context.cwd, positionals[0])
@@ -257,8 +257,20 @@ async function judge(args: readonly string[], context: Motion3dCliContext): Prom
       verdicts.push(...judgeTransitions({ name: entry.rig, record: await readJson(join(transitions, RECORD_FILE)), report: await readJson<ReplayReportInput>(join(transitions, 'replay', entry.rig, 'report.json')) }, limits))
     }
   }
+  // Per-rig regression protection against an approved baseline's judgement, beside the quality limits.
+  if (values.reference) {
+    const reference = await readJson<{ readonly kind: string, readonly rigs: Plan['rigs'], readonly verdicts: readonly BaselineVerdict[] }>(resolve(context.cwd, values.reference))
+    if (reference?.kind !== 'motion3d-secondary-baseline-judgement')
+      throw new Refusal('--reference is not a secondary baseline judgement')
+    // A reading compares only with the same model's: another file under a rig's label is no reference for it.
+    const before = new Map(reference.rigs.map(rig => [rig.label, rig.assetSha256]))
+    const changed = plan.rigs.filter(rig => before.get(rig.label) !== rig.assetSha256).map(rig => rig.label)
+    if (changed.length)
+      throw new Refusal(`the reference measured other models for ${changed.join(', ')}`)
+    verdicts.push(...judgeRegression(verdicts, reference.verdicts, limits))
+  }
   const result = overall(verdicts, limits)
-  await writeFile(join(out, 'judgement.json'), `${JSON.stringify({ kind: 'motion3d-secondary-baseline-judgement', version: 1, harness: plan.harness, runtime: plan.runtime, limits, overall: result, pooled: pooledShares(verdicts), verdicts }, null, 2)}\n`)
+  await writeFile(join(out, 'judgement.json'), `${JSON.stringify({ kind: 'motion3d-secondary-baseline-judgement', version: 1, harness: plan.harness, runtime: plan.runtime, rigs: plan.rigs, limits, overall: result, pooled: pooledShares(verdicts), verdicts }, null, 2)}\n`)
   await writeFile(join(out, 'judgement.md'), markdown(plan, limits, verdicts))
   console.info(`secondary-baseline: ${result.pass ? 'pass' : `${result.failing} failing, ${result.missing} missing, ${result.inapplicable} inapplicable`}${result.diagnostic ? ' (diagnostic: limits not approved)' : ''}; ${join(out, 'judgement.md')}`)
   return result.pass ? 0 : 1

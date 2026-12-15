@@ -5,7 +5,7 @@ import type { SecondaryLimits } from './limits'
 import { describe, expect, it } from 'vitest'
 
 import { SECONDARY_REPLAY_KIND, SECONDARY_REPLAY_VERSION } from '../secondary-replay/report'
-import { judgeRates, judgeTransitions, overall, pooledShares } from './judge'
+import { judgeRates, judgeRegression, judgeTransitions, overall, pooledShares } from './judge'
 import { SECONDARY_LIMITS } from './limits'
 
 const peak = (value: number) => ({ value, update: 0, seconds: 0 })
@@ -72,7 +72,25 @@ describe('judging the baseline', () => {
       },
     })
     const status = (sweep: number) => judgeTransitions(transitions(sweep), approved).filter(entry => entry.check.startsWith('teleport')).map(entry => `${entry.check} ${entry.status}`)
-    expect(status(50)).toEqual(['teleport:60hz:determinism pass', 'teleport:60hz:recovery:hair pass', 'teleport:60hz:recovery:cloth pass', 'teleport-no-reset:60hz:determinism pass', 'teleport-no-reset:60hz:recovery:hair pass', 'teleport-no-reset:60hz:recovery:cloth pass'])
+    expect(status(50)).toEqual(['teleport:60hz:determinism pass', 'teleport:60hz:recovery:hair pass', 'teleport:60hz:recovery-step:hair pass', 'teleport:60hz:recovery:cloth pass', 'teleport:60hz:recovery-step:cloth pass', 'teleport-no-reset:60hz:determinism pass', 'teleport-no-reset:60hz:recovery:hair pass', 'teleport-no-reset:60hz:recovery-step:hair pass', 'teleport-no-reset:60hz:recovery:cloth pass', 'teleport-no-reset:60hz:recovery-step:cloth pass'])
     expect(status(1)).toContain('teleport-no-reset:60hz:recovery:hair fail')
+  })
+})
+
+describe('regression against a baseline', () => {
+  const reading = (check: string, value: number | null, status: 'pass' | 'fail' | 'missing' = 'pass') => ({ case: 'rig--walk--s1--30s', stage: 'native' as const, check, status, value, limit: 1, at: null, note: '' })
+
+  it('fails a reading worse than its own baseline though it meets the quality limit, and a defect the baseline shared still fails its quality limit', () => {
+    const reference = [reading('travel:cloth', 2), reading('flips:hair', 3, 'fail'), reading('skirt', 0.8)]
+    const candidate = [reading('travel:cloth', 2.5), reading('flips:hair', 3, 'fail'), reading('skirt', 0.7)]
+    const regression = judgeRegression(candidate, reference, approved)
+    expect(regression.map(entry => `${entry.check} ${entry.status}`)).toEqual(['regress:travel:cloth fail', 'regress:flips:hair pass', 'regress:skirt fail'])
+    expect(overall([...candidate, ...regression], approved).pass).toBe(false)
+    expect(overall([reading('flips:hair', 3, 'fail'), ...judgeRegression([reading('flips:hair', 3, 'fail')], reference, approved)], approved).pass).toBe(false)
+  })
+
+  it('reads a case the baseline lacks, or a reading either side lacks, as missing', () => {
+    const regression = judgeRegression([reading('travel:cloth', 1), reading('travel:hair', null, 'missing'), { ...reading('travel:cloth', 1), case: 'rig--walk--s9--30s' }], [reading('travel:cloth', 1), reading('travel:hair', 1)], approved)
+    expect(regression.map(entry => entry.status)).toEqual(['pass', 'missing', 'missing'])
   })
 })
