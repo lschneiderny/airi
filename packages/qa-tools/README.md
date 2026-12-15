@@ -283,7 +283,7 @@ Every root `qa:*` script runs its entry directly with `node --import tsx`, from 
 | `pnpm qa:live2d-rig --idle <seconds> [--rig <folder>] [--pep 0] [--hz 60] [--seed 1] [--out <trace.json>]` | Run Natural's idle on a headless Live2D rig with mesh deformation and print how the picture moved, in % of model height. `--rig` measures a rig folder other than ForBOOTH. See [Live2D idle on screen](#live2d-idle-on-screen). |
 | `pnpm qa:motion3d clearance (--models <dir> \| --list <file>) --out <new dir> [--scenarios idle-drive,speak,walk] [--seconds 40] [--seed 1] [--parallel 1-3] [--compare <clearance.json>] [--fail-above <share>] [--solver bullet\|secondary]` | Measure how often the arms pass through her body and clothing on every model of a folder or list, and compare two sweeps rig by rig. See [Arm clearance](#arm-clearance). |
 | `pnpm qa:motion3d secondary --list <file> --out <new dir> [--solver bullet\|secondary] [--backend <label>] [--parallel 1-2] [--compare <secondary.json>]` | Run the secondary solver's gate runs on every model of a list on either backend and write their measures, cost and performer digests; with `--compare`, judge them against a Bullet sweep. See [Gate sweep and the Bullet baseline](#gate-sweep-and-the-bullet-baseline). |
-| `pnpm qa:motion3d secondary-replay (--model <pmx> [--label <name>] [--recording <run dir>] \| --list <file>) --out <new dir> [--recipes <id,...>] [--rates 30,60,144]` | Replay one 60 Hz walk recording through the frame pipeline and the secondary solver's service at 30, 60 and 144 Hz, through stalls, a pause, seeks, a cut, a mixer wrap and teleports, and report each update and the differences from 60 Hz. See [Secondary motion at other rates](#secondary-motion-at-other-rates). |
+| `pnpm qa:motion3d secondary-replay (--model <pmx> [--label <name>] [--recording <run dir>] \| --list <file>) --out <new dir> [--recipes <id,...>] [--rates 30,60,144]` | Replay one 60 Hz walk recording through the frame pipeline and the secondary solver's service at 30, 60 and 144 Hz, through stalls, a pause, seeks, a cut, a mixer wrap and teleports, and report each update and the differences from 60 Hz. `--span scored` replays the whole scored span and `--mesh` reads the skinned mesh. See [Secondary motion at other rates](#secondary-motion-at-other-rates). |
 | `pnpm qa:motion3d secondary-gate --solver <secondary.json> --bullet <secondary.json> [--clearance <clearance.json> --bullet-clearance <clearance.json>, once per seed]` | Judge a solver sweep against a Bullet sweep per rig, run and measure. See [The cutover gate](#the-cutover-gate). |
 | `pnpm qa:host smoke [--xwayland] [--expect-idle verified\|unverified] [--expect-backend <backend>] [--expect-verified <proofs>]` | Launch a temporary Electron profile and compare host signals with the runner's capabilities, then observe idle delivery every 5 seconds for 180 seconds. On Linux, also check the desktop backend and the signals it verifies. |
 | `pnpm qa:smoke [--model <path>] [--stage-host window\|desktop] [--expect-host window\|desktop] [--xwayland] [--electron-arg=<switch>...] [--settle <seconds>] [--allow <json>] [--out <dir>]` | Start the app from a fresh profile and fail on any renderer exception, `console.error`, browser error, or main-process error in any window. See [Clean-start smoke](#clean-start-smoke). |
@@ -1788,7 +1788,18 @@ are those of a run without it. `--clearance` refuses a scenario in which a clip 
 ```bash
 pnpm qa:motion3d secondary-replay --list rigs.tsv --out .temp/qa/secondary-replay
 pnpm qa:motion3d secondary-replay --model "/models/rig.pmx" --label rig --out .temp/qa/secondary-replay-rig --recipes none,stall-live --rates 30,60
+pnpm qa:motion3d secondary-replay --model "/models/rig.pmx" --recording .temp/qa/run --out .temp/qa/secondary-replay-scored --span scored --mesh
 ```
+
+`--span scored` replays the recording's whole scored span with recipe `none` instead of the event window, with the
+recovery clock at the start of the scored span: each rate updates on its own grid, plus an update of its own at every
+recording step between them. `--mesh` also reads the skinned mesh of each primary replay on every update, with the
+measures of the [secondary report](#secondary-report): the surface contact cases and the movement reading's travel,
+swing, lag and skirt width. It writes `replays/<recipe>-<rate>.mesh.json` and adds `mesh.cases` to the report: per
+case, the measures' cost, the native peaks from the recovery clock on (travel, swing, crossing depth, updates with a
+crossing, non-finite updates), and, against the 60 Hz replay, the largest and mean anchor-relative vertex distance per
+part, lag, skirt width and crossing-case differences at the common samples. A common sample in a stall's or a pause's
+gap counts as a `gap`; a sample both sides updated at without a reading counts as `missing`.
 
 The module is `src/t2-3d/secondary-replay/`. For each model it first runs the
 `walk` scenario with `--solver secondary`, seed 1, 10 s of warm-up and 10 scored
@@ -1847,7 +1858,7 @@ skeleton. Deflection is the largest distance of
 a simulated point from its drawn place relative to its anchor and speed its
 largest anchor-relative speed, in bind heights and bind heights per second.
 
-`<out>/<label>/report.json` (`motion3d-secondary-replay` v1) holds per case:
+`<out>/<label>/report.json` (`motion3d-secondary-replay` v2, with `span` and `mesh`) holds per case:
 whether the rerun repeated the update sequence and every simulated bone's
 rotations; the service's inputs against the destination worked out on another
 copy of the model independently of the replay's clock; the peaks of speed and

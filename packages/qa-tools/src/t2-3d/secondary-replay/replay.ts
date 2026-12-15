@@ -1,5 +1,6 @@
 import type { MMD, PhysicsService } from '@moeru/three-mmd'
 import type { MMDSecondaryPhysics } from '@proj-airi/stage-ui-mmd/composables/mmd/secondary'
+import type { SkinnedMesh } from 'three'
 
 import type { PoseRecording } from '../pose-recording'
 import type { ReplayEvent, ReplayPlan } from './plan'
@@ -152,6 +153,11 @@ export interface ReplayOptions {
   readonly steps?: readonly number[]
   /** Also returns every update's simulated bone rotations. */
   readonly keepRotations?: boolean
+  /**
+   * Called after every update with the posed mesh, after-physics bones included, and the update's frame interval. It
+   * must only read: the replay's digest covers what the solver wrote, so an observer that writes shows as another digest.
+   */
+  readonly observe?: (update: number, mesh: SkinnedMesh, interval: number) => void
 }
 
 /**
@@ -332,6 +338,7 @@ export async function replayRecording(options: ReplayOptions): Promise<ReplayRes
         windowRotations.set(local, (k - first) * local.length)
       hash.update(new Float64Array([planned.wall, planned.interval, state.advance, state.pose, state.root, state.offsetX, probe.delta ?? -1, probe.resetSeen ? 1 : 0, substeps]))
       hash.update(local)
+      options.observe?.(k, mesh, planned.interval)
     }
     if (!inputs.event || !inputs.zero)
       throw new Error('the service was not called on the event or the recovery update')

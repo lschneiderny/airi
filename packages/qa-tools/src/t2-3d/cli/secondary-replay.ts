@@ -1,7 +1,9 @@
 import type { Motion3dCliContext } from '../../../bin/motion3d'
 import type { ClearanceModel } from '../clearance/results'
+import type { SurfaceAnalysis } from '../contact/surface-mmd'
+import type { MovementSource } from '../movement/measure'
 import type { PoseRecording } from '../pose-recording'
-import type { ReplayRecipe } from '../secondary-replay/plan'
+import type { ReplayPlan, ReplayRecipe } from '../secondary-replay/plan'
 import type { ReplayResult } from '../secondary-replay/replay'
 import type { ReplayCaseReport } from '../secondary-replay/report'
 
@@ -14,18 +16,21 @@ import { errorMessageFrom } from '@moeru/std'
 
 import { readGitStateFromRepo } from '../../evidence/run'
 import { modelsFromList } from '../clearance/results'
+import { analyseSurfaceModel } from '../contact/surface-mmd'
+import { loadMovementSource } from '../movement/mmd'
 import { performerSha256 } from '../performer-digest'
 import { parsePoseRecording, POSE_RECORDING_FILES } from '../pose-recording'
 import { cueFrame } from '../runner/cues'
 import { runMotion3dScenario } from '../runner/run'
 import { motion3dScenarios } from '../scenarios'
-import { isReplayRecipe, planReplay, RECOVERY_SECONDS, REFERENCE_RATE, REPLAY_RATES, REPLAY_RECIPES, TRANSITION_AT, withoutTeleport } from '../secondary-replay/plan'
+import { meshAgreement, meshDifferences, meshPeaks, ReplayMeshProbe } from '../secondary-replay/mesh'
+import { isReplayRecipe, planReplay, planScoredReplay, RECOVERY_SECONDS, REFERENCE_RATE, REPLAY_RATES, REPLAY_RECIPES, TRANSITION_AT, withoutTeleport } from '../secondary-replay/plan'
 import { ReplayInputReference, replayRecording } from '../secondary-replay/replay'
 import { caseReport, integrityFailures, SECONDARY_REPLAY_KIND, SECONDARY_REPLAY_VERSION, turnDegrees } from '../secondary-replay/report'
 import { Refusal } from './clearance'
 
 const summaryFile = 'secondary-replay.json'
-const usage = 'Usage: qa:motion3d secondary-replay (--model <pmx> [--label <name>] [--recording <run dir>] | --list <file>) --out <new directory> [--recipes <id,...>] [--rates 30,60,144]'
+const usage = 'Usage: qa:motion3d secondary-replay (--model <pmx> [--label <name>] [--recording <run dir>] | --list <file>) --out <new directory> [--recipes <id,...>] [--rates 30,60,144] [--span event|scored] [--mesh]'
 
 /** The recorded input: the #331 walk, seed 1, 10 s of warm-up, on the secondary solver at the runner's 60 Hz. */
 export const REPLAY_INPUT = { scenario: 'walk', seed: 1, warmupSeconds: 10, seconds: 10 } as const
@@ -36,6 +41,10 @@ interface Options {
   readonly out: string
   readonly recipes: readonly ReplayRecipe[]
   readonly rates: readonly number[]
+  /** `event`: the recipe's window around its event. `scored`: the recording's whole scored span, recipe `none` only. */
+  readonly span: 'event' | 'scored'
+  /** Read the deformed mesh on every update and compare it with the 60 Hz replay's. */
+  readonly mesh: boolean
 }
 
 async function parseOptions(args: readonly string[], cwd: string): Promise<Options> {
@@ -47,15 +56,22 @@ async function parseOptions(args: readonly string[], cwd: string): Promise<Optio
     out: { type: 'string' },
     recipes: { type: 'string', default: REPLAY_RECIPES.join(',') },
     rates: { type: 'string', default: REPLAY_RATES.join(',') },
+    span: { type: 'string', default: 'event' },
+    mesh: { type: 'boolean', default: false },
   } })
   if (!values.out || (values.model === undefined) === (values.list === undefined) || (values.recording !== undefined && values.list !== undefined))
     throw new Refusal(usage)
   const out = resolve(cwd, values.out)
   if (existsSync(out))
     throw new Refusal(`--out already exists: ${out}`)
-  const recipes = values.recipes.split(',')
+  const span = values.span === 'scored' ? 'scored' : values.span === 'event' ? 'event' : null
+  if (!span)
+    throw new Refusal('--span must be event or scored')
+  const recipes = span === 'scored' && values.recipes === REPLAY_RECIPES.join(',') ? ['none'] : values.recipes.split(',')
   if (!recipes.every(isReplayRecipe) || new Set(recipes).size !== recipes.length)
     throw new Refusal(`--recipes must name each recipe once, among: ${REPLAY_RECIPES.join(', ')}`)
+  if (span === 'scored' && (recipes.length !== 1 || recipes[0] !== 'none'))
+    throw new Refusal('--span scored replays the recording without an event: --recipes none only')
   const rates = values.rates.split(',').map(Number)
   if (!rates.every(rate => (REPLAY_RATES as readonly number[]).includes(rate)) || !rates.includes(REFERENCE_RATE) || new Set(rates).size !== rates.length)
     throw new Refusal(`--rates must name each rate once among ${REPLAY_RATES.join(', ')}, and ${REFERENCE_RATE}`)
@@ -79,7 +95,7 @@ async function parseOptions(args: readonly string[], cwd: string): Promise<Optio
   const missing = models.filter(model => !existsSync(model.path))
   if (!models.length || missing.length)
     throw new Refusal(models.length ? `model files not found: ${missing.map(model => model.path).join(', ')}` : 'the list names no model')
-  return { models, recording: values.recording === undefined ? null : resolve(cwd, values.recording), out, recipes, rates }
+  return { models, recording: values.recording === undefined ? null : resolve(cwd, values.recording), out, recipes, rates, span, mesh: values.mesh }
 }
 
 /** The frames of a recording that begin with a step: the one-frame turns of its scenario's `hold-turn` cues. */
@@ -195,14 +211,25 @@ async function replayRig(model: ClearanceModel, options: Options, git: ReturnTyp
   }
   const steps = stepFrames(recording)
   const warmup = recording.header.scoredFrom
+  const lastTime = (recording.header.frames - 1) / recording.header.hz
+  const mesh: { analysis: SurfaceAnalysis, source: MovementSource } | null = options.mesh
+    ? { analysis: await analyseSurfaceModel(model.path, 'secondary'), source: await loadMovementSource(model.path, 'secondary', []) }
+    : null
+  const probes = new Map<string, { probe: ReplayMeshProbe, plan: ReplayPlan }>()
   const results = new Map<string, { result: ReplayResult, rerun: string, control: ReplayResult | null }>()
   for (const recipe of options.recipes) {
     for (const rate of [REFERENCE_RATE, ...options.rates.filter(rate => rate !== REFERENCE_RATE)]) {
       signal.throwIfAborted()
-      const plan = planReplay(recipe, rate, warmup, steps.map(frame => frame / recording.header.hz))
+      const stepTimes = steps.map(frame => frame / recording.header.hz)
+      const plan = options.span === 'scored' ? planScoredReplay(rate, warmup, lastTime, stepTimes) : planReplay(recipe, rate, warmup, stepTimes)
       const keepRotations = recipe === 'none' && rate === REFERENCE_RATE && runFrames !== null
       const started = performance.now()
-      const result = await replayRecording({ model: model.path, recording, plan, steps, keepRotations })
+      const probe = mesh ? new ReplayMeshProbe(mesh.analysis, mesh.source, plan) : null
+      const result = await replayRecording({ model: model.path, recording, plan, steps, keepRotations, observe: probe?.observe })
+      if (probe) {
+        probes.set(`${recipe}-${rate}`, { probe, plan })
+        await writeFile(join(dir, 'replays', `${recipe}-${rate}.mesh.json`), `${JSON.stringify({ zeroUpdate: plan.zeroUpdate, updates: probe.updates })}\n`)
+      }
       const rerun = await replayRecording({ model: model.path, recording, plan, steps })
       // A teleport is compared with the same plan replayed without it: a rigid relocation leaves the output unchanged.
       const control = plan.updates[plan.eventUpdate].event?.kind === 'teleport' ? await replayRecording({ model: model.path, recording, plan: withoutTeleport(plan), steps }) : null
@@ -228,6 +255,13 @@ async function replayRig(model: ClearanceModel, options: Options, git: ReturnTyp
       return { rate, coarse, fine, largest: gap.largest / any.bindHeight, mean: gap.mean / any.bindHeight }
     })
     const none60 = results.get(`none-${REFERENCE_RATE}`)?.result
+    const meshCases = mesh
+      ? [...probes].map(([key, { probe, plan }]) => {
+          const reference = probes.get(`${plan.recipe}-${REFERENCE_RATE}`)?.probe
+          const differences = reference && plan.rate !== REFERENCE_RATE ? meshDifferences(probe, reference, mesh.source) : null
+          return { key, recipe: plan.recipe, rate: plan.rate, cost: probe.cost, peaks: meshPeaks(probe, plan), agreement: differences && meshAgreement(differences), samples: differences }
+        })
+      : null
     const report = {
       kind: SECONDARY_REPLAY_KIND,
       version: SECONDARY_REPLAY_VERSION,
@@ -240,6 +274,10 @@ async function replayRig(model: ClearanceModel, options: Options, git: ReturnTyp
       points: any.points.length,
       fidelity60: runFrames && none60 ? fidelity(runFrames, none60) : null,
       pathGap,
+      span: options.span,
+      // Each case's deformed mesh on every update from a second before its lead: native peaks from the recovery clock on,
+      // and against the 60 Hz replay of the same recipe at every common sample. Null without --mesh.
+      mesh: meshCases && { vertices: mesh!.source.vertices.part.length, bindHeight: mesh!.source.height, cases: meshCases },
       cases,
     }
     await writeFile(join(dir, 'report.json'), `${JSON.stringify(report, null, 2)}\n`)
@@ -291,7 +329,7 @@ export async function secondaryReplayMotion3d(args: readonly string[], context: 
         console.error(`qa:motion3d secondary-replay: ${model.label}: ${errorMessageFrom(error) ?? 'unknown failure'}`)
       }
     }
-    await writeFile(join(options.out, summaryFile), `${JSON.stringify({ kind: SECONDARY_REPLAY_KIND, version: SECONDARY_REPLAY_VERSION, gitSha: git.gitSha, dirty: git.dirty, input: options.recording ? null : REPLAY_INPUT, recipes: options.recipes, rates: options.rates, rigs }, null, 2)}\n`)
+    await writeFile(join(options.out, summaryFile), `${JSON.stringify({ kind: SECONDARY_REPLAY_KIND, version: SECONDARY_REPLAY_VERSION, gitSha: git.gitSha, dirty: git.dirty, input: options.recording ? null : REPLAY_INPUT, recipes: options.recipes, rates: options.rates, span: options.span, mesh: options.mesh, rigs }, null, 2)}\n`)
     const failures = rigs.flatMap(rig => rig.error ? [`${rig.label}: ${rig.error}`] : rig.integrity)
     failures.forEach(failure => console.error(`qa:motion3d secondary-replay: ${failure}`))
     console.info(`results: ${join(options.out, summaryFile)}`)

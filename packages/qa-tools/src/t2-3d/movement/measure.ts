@@ -329,6 +329,21 @@ interface LimitTrack {
 }
 
 /**
+ * One measured frame's readings, for a replay that compares frames across display rates. `travel` and `swing` are the
+ * step into the frame, so they read 0 on a frame without one before it.
+ */
+export interface MovementFrameReading {
+  /** Per part: the largest vertex speed against the vertex's anchor, bind heights per second; null for a part without measured vertices. */
+  readonly travel: Readonly<Record<MovementPart, number | null>>
+  /** Per part: the largest single-bone swing against its parent, degrees. */
+  readonly swing: Readonly<Record<MovementPart, number>>
+  /** Per part: how far the chain tips sit from their drawn place against their anchors, bind heights; null without a tip. */
+  readonly lag: Readonly<Record<MovementPart, { readonly mean: number, readonly max: number } | null>>
+  /** The skirt's width as a share of its bind width; null without a skirt. */
+  readonly skirtWidth: number | null
+}
+
+/**
  * Measures how hair and cloth move over a run, from the posed skeleton alone: vertex travel relative to each chain's
  * anchor, to the root bone and in world space; single-bone swings and flips; how chain tips trail, swing back or stand
  * frozen; the skirt's width; and each limited bone's turn past its limit. It reads one pose per frame and writes nothing
@@ -368,6 +383,10 @@ export class MovementMeasure {
   private readonly relative = new Float64Array(16)
   private readonly tips: Tip[]
   private readonly lag: Numbers[]
+  /** Per part, this frame's tip lag: sum, count and largest. */
+  private readonly frameLag = MOVEMENT_PARTS.map(() => ({ sum: 0, count: 0, max: 0 }))
+  /** The interval into the frame being sampled, seconds: `dt` unless `sample` names another. */
+  private interval: number
   private readonly lagMax: { value: number, frame: number, bone: number }[]
   private readonly excursions: Numbers[]
   private readonly reversals: number[]
@@ -379,6 +398,7 @@ export class MovementMeasure {
 
   constructor(private readonly source: MovementSource, private readonly scoredFrames: number, private readonly dt: number, private readonly turns: readonly MovementTurn[] = [], private readonly faults: readonly MovementFault[] = []) {
     const { vertices, chains, bones } = source
+    this.interval = dt
     this.vertexCount = vertices.part.length
     this.now = new Float64Array(this.vertexCount * 3 * SPACES)
     this.before = new Float64Array(this.vertexCount * 3 * SPACES)
@@ -487,10 +507,16 @@ export class MovementMeasure {
   private priming = false
   private primed = false
 
-  /** Measures one posed frame: `frame` is the scored frame, which grows by one per call; `skin` holds each bone's skinning matrix. */
-  sample(frame: number, skin: Float64Array): void {
+  /**
+   * Measures one posed frame: `frame` is the scored frame, which grows by one per call; `skin` holds each bone's skinning
+   * matrix. `interval` is the time since the frame before, `dt` unless a replay's frame came late.
+   */
+  sample(frame: number, skin: Float64Array, interval = this.dt): void {
     if (frame !== this.lastFrame + 1 || frame >= this.scoredFrames)
       throw new RangeError(`scored frame ${frame} after ${this.lastFrame} in a run of ${this.scoredFrames}`)
+    if (!(interval > 0))
+      throw new RangeError(`scored frame ${frame} needs a positive interval, not ${interval}`)
+    this.interval = interval
     this.lastFrame = frame
     this.frames++
     for (const bone of this.frameBones)
@@ -532,7 +558,7 @@ export class MovementMeasure {
       transform(inverses, root, wx, wy, wz, now, p + 6)
     }
     if (this.hasBefore && !this.priming) {
-      const scale = 1 / (this.source.height * this.dt)
+      const scale = 1 / (this.source.height * this.interval)
       for (let partIndex = 0; partIndex < MOVEMENT_PARTS.length; partIndex++) {
         for (let space = 0; space < SPACES; space++) {
           let count = 0
@@ -607,6 +633,11 @@ export class MovementMeasure {
     const point = new Float64Array(6)
     const joint = new Float64Array(6)
     const scale = 1 / this.source.height
+    for (const lag of this.frameLag) {
+      lag.sum = 0
+      lag.count = 0
+      lag.max = 0
+    }
     for (const tip of this.tips) {
       const rest = this.source.bodyRest.get(tip.bone)!
       transform(skin, tip.bone * 16, rest[12], rest[13], rest[14], point, 0)
@@ -618,6 +649,10 @@ export class MovementMeasure {
       }
       const lag = Math.hypot(point[3] - tip.rest[0], point[4] - tip.rest[1], point[5] - tip.rest[2]) * scale
       this.lag[tip.part].push(lag)
+      const now = this.frameLag[tip.part]
+      now.sum += lag
+      now.count++
+      now.max = Math.max(now.max, lag)
       const max = this.lagMax[tip.part]
       if (lag > max.value) {
         max.value = lag
@@ -628,14 +663,14 @@ export class MovementMeasure {
         const dx = point[3] - tip.last[0]
         const dy = point[4] - tip.last[1]
         const dz = point[5] - tip.last[2]
-        const speed = Math.hypot(dx, dy, dz) * scale / this.dt
+        const speed = Math.hypot(dx, dy, dz) * scale / this.interval
         // The anchor's joint where this frame's and the last frame's skinning matrices carry its bind position.
         const a = tip.anchor * 16
         const [jx, jy, jz] = this.source.bones[tip.anchor].position
         transform(skin, a, jx, jy, jz, joint, 0)
         transform(anchorBefore, a, jx, jy, jz, joint, 3)
-        const anchorSpeed = Math.hypot(joint[0] - joint[3], joint[1] - joint[4], joint[2] - joint[5]) * scale / this.dt
-        const anchorTurn = turnBetween(anchorBefore, a, skin, a) / this.dt
+        const anchorSpeed = Math.hypot(joint[0] - joint[3], joint[1] - joint[4], joint[2] - joint[5]) * scale / this.interval
+        const anchorTurn = turnBetween(anchorBefore, a, skin, a) / this.interval
         const moving = anchorSpeed > ANCHOR_MOVING || anchorTurn > ANCHOR_TURNING
         tip.frozen.step(frame, moving && speed < FROZEN_SPEED, Math.max(anchorSpeed, anchorTurn))
         if (speed >= FROZEN_SPEED) {
@@ -700,6 +735,32 @@ export class MovementMeasure {
         track.swingFrame = frame
       }
     }
+  }
+
+  /** The readings of scored frame `frame`, the last one sampled. */
+  frameReading(frame: number): MovementFrameReading {
+    if (frame !== this.lastFrame)
+      throw new RangeError(`the measure holds scored frame ${this.lastFrame}, not ${frame}`)
+    const byPart = <T>(read: (part: number) => T) => Object.fromEntries(MOVEMENT_PARTS.map((name, part) => [name, read(part)])) as Record<MovementPart, T>
+    return {
+      travel: byPart(part => this.source.vertices.part.includes(part) ? this.peak[part * SPACES + 1][frame] : null),
+      swing: byPart(part => this.swing[part][frame]),
+      lag: byPart(part => this.frameLag[part].count ? { mean: this.frameLag[part].sum / this.frameLag[part].count, max: this.frameLag[part].max } : null),
+      skirtWidth: this.skirt ? this.skirt.widths[frame] : null,
+    }
+  }
+
+  /** Every measured vertex's position against its anchor on the last sampled frame, model units, 3 per vertex in `MovementSource.vertices` order. */
+  anchorPositions(out = new Float32Array(this.vertexCount * 3)): Float32Array {
+    // `before` holds the last frame's positions once `sampleVertices` swapped the buffers.
+    const positions = this.before
+    for (let v = 0; v < this.vertexCount; v++) {
+      const p = v * 3 * SPACES + 3
+      out[v * 3] = positions[p]
+      out[v * 3 + 1] = positions[p + 1]
+      out[v * 3 + 2] = positions[p + 2]
+    }
+    return out
   }
 
   private moment(frame: number): MovementMoment {

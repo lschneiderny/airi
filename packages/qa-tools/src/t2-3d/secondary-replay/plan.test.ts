@@ -1,7 +1,7 @@
 import { SECONDARY_MAX_SUBSTEPS, SECONDARY_SUBSTEP } from '@proj-airi/motion-driver-humanoid/secondary-solver'
 import { describe, expect, it } from 'vitest'
 
-import { carryStep, LEAD_SECONDS, PIPELINE_PHYSICS_CAP, planReplay, RECOVERY_SECONDS, REPLAY_RATES, REPLAY_RECIPES, SAMPLES_PER_SECOND, TRANSITION_AT } from './plan'
+import { carryStep, LEAD_SECONDS, PIPELINE_PHYSICS_CAP, planReplay, planScoredReplay, RECOVERY_SECONDS, REPLAY_RATES, REPLAY_RECIPES, SAMPLES_PER_SECOND, TRANSITION_AT } from './plan'
 import { commonSamples } from './report'
 
 const WARMUP = 10
@@ -121,5 +121,32 @@ describe('carryStep', () => {
     expect(stalled.carry).toBeCloseTo(0.001 + 2 / 65 - 7 * SECONDARY_SUBSTEP, 12)
     expect(carryStep(0.003, 0.1)).toEqual({ substeps: SECONDARY_MAX_SUBSTEPS, capped: true, carry: 0 })
     expect(carryStep(0.002, 0)).toEqual({ substeps: 0, capped: false, carry: 0.002 })
+  })
+})
+
+describe('planScoredReplay', () => {
+  it('steps every rate through the whole recording and puts every common sample of the scored span on an update', () => {
+    for (const rate of REPLAY_RATES) {
+      const plan = planScoredReplay(rate, WARMUP, WARMUP + 5)
+      expect(plan.recipe).toBe('none')
+      expect(plan.updates.at(-1)!.wall).toBeCloseTo(WARMUP + 5, 9)
+      expect(plan.updates[plan.zeroUpdate].wall).toBeCloseTo(WARMUP, 9)
+      const samples = commonSamples(plan.updates.map(update => update.wall), plan)
+      expect(samples.filter(sample => sample.update === null)).toEqual([])
+    }
+  })
+
+  it('adds the recording\'s off-grid steps between the rate\'s own and keeps each interval the time since the update before', () => {
+    const plan = planScoredReplay(30, WARMUP, WARMUP + 1, [WARMUP + 0.01, WARMUP + 0.5, WARMUP + 0.01])
+    const walls = plan.updates.map(update => update.wall)
+    expect(walls.filter(wall => Math.abs(wall - (WARMUP + 0.01)) < 1e-9)).toHaveLength(1)
+    // 0.5 s is on the 30 Hz grid, so it adds no update.
+    expect(walls).toHaveLength(30 * (WARMUP + 1) + 2)
+    for (let k = 1; k < walls.length; k++)
+      expect(plan.updates[k].interval).toBeCloseTo(walls[k] - walls[k - 1], 12)
+  })
+
+  it('refuses a recording that ends before its scored span starts', () => {
+    expect(() => planScoredReplay(60, WARMUP, WARMUP)).toThrow(RangeError)
   })
 })
