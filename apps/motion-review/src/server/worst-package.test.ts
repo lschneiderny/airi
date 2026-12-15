@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { buildCase, faultArguments, summaryMarkdown } from './worst-package'
 
 function side(key: 'a' | 'b'): ReplaySideView {
-  return { key, gitSha: key.repeat(40), dirty: false, solver: 'secondary', hangDegrees: 8, capturedAt: '2026-12-14T00:00:00.000Z', omitted: ['morphs'], measured: null }
+  return { key, gitSha: key.repeat(40), dirty: false, solver: 'secondary', hangDegrees: 8, capturedAt: '2026-12-14T00:00:00.000Z', omitted: ['morphs'], secondaryFault: null, measured: null }
 }
 
 const view: ReplayView & { problem: null } = {

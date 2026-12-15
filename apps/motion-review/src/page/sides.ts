@@ -56,13 +56,14 @@ function physicsName(side: Pick<ReplaySideView, 'solver' | 'hangDegrees'>): stri
 
 /**
  * The sides of a replay: two captured runs, A on the left. Each heading names the physics and its settings, then the
- * commit of the build that ran it; the replay is named, not blind.
+ * commit of the build that ran it; the replay is named, not blind. A side whose skeleton took injected faults says so
+ * first, and names them.
  */
 export function replaySides(sides: readonly ReplaySideView[]): SideHeading[] {
   return sides.map(side => ({
     key: side.key,
-    title: `${side.key.toUpperCase()} · ${physicsName(side)}`,
-    detail: `${shortCommit(side.gitSha)}${side.dirty ? ' with changes' : ''} · recorded`,
+    title: `${side.key.toUpperCase()} · ${side.secondaryFault ? 'Injected fault · ' : ''}${physicsName(side)}`,
+    detail: `${shortCommit(side.gitSha)}${side.dirty ? ' with changes' : ''} · recorded${side.secondaryFault ? ` · ${side.secondaryFault}` : ''}`,
   }))
 }
 

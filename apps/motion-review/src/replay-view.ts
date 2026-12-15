@@ -17,6 +17,8 @@ const sideSchema = v.strictObject({
   capturedAt: v.string(),
   /** The production stages this side's run left out, so it lacks their effect. */
   omitted: v.array(v.string()),
+  /** The faults `qa:motion3d run --secondary-fault` wrote into this side's skeleton after physics, or null. */
+  secondaryFault: v.nullable(v.string()),
   /**
    * The arm crossings a secondary report of the same run measured on its deformed mesh, or null without a report.
    * `crossedFrames` is null when the report measured nothing.
