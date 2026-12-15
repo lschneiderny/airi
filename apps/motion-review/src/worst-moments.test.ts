@@ -20,12 +20,12 @@ interface Options {
   limits?: unknown[]
 }
 
-/** A secondary report v3 with the fields the ranking reads, clean unless the options say otherwise. */
+/** A secondary report v4 with the fields the ranking reads, clean unless the options say otherwise. */
 function report(options: Options = {}) {
   const scored = options.scored ?? 2400
   return {
     kind: 'motion3d-secondary-report',
-    version: 3,
+    version: 4,
     recipe: { hz: 60 },
     frames: { warmup: 600, scored, measured: options.measured ?? scored },
     observations: { omitted: ['morphs'], morphs: { vertexMorphs: 10, movingTested: ['smile'], movingCrossed: [] } },
@@ -121,7 +121,7 @@ describe('worstMoments', () => {
     expect(short.missing).toEqual(expect.arrayContaining(['frames: measured 1200 of 2400 scored', 'movement: frames-short']))
     const unreadable = worstMoments({ kind: 'motion3d-secondary-report', version: 2 })
     expect(unreadable.status).toBe('incomplete')
-    expect(unreadable.missing[0]).toMatch(/not a secondary report v3/)
+    expect(unreadable.missing[0]).toMatch(/not a secondary report v4/)
   })
 })
 

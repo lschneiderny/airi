@@ -186,6 +186,20 @@ describe('movement measure', () => {
     expect(flipped.flips.cloth.episodes).toBe(0)
   })
 
+  it('reads a chain whose every hang joint allows no turn as locked, not frozen', () => {
+    const zero = [0, 0, 0] as [number, number, number]
+    const lockedRig: SecondarySource = { ...RIG, joints: RIG.joints.map((joint, i) => i >= 2 ? { ...joint, rotationMin: zero, rotationMax: zero } : joint) }
+    const chains = readSecondaryChains(lockedRig)
+    expect([...chains.locked].map((locked, bone) => locked ? BONES[bone].name : null).filter(Boolean)).toEqual(['skirt1', 'skirt2'])
+    // One free joint above breaks the lock: the hair's first joint allows 10 degrees.
+    const halfLocked = readSecondaryChains({ ...RIG, joints: RIG.joints.map((joint, i) => i === 1 ? { ...joint, rotationMin: zero, rotationMax: zero } : joint) })
+    expect(halfLocked.locked[4]).toBe(0)
+    const reading = measure(240, sway, { rig: { ...source(), chains }, faults: [{ kind: 'freeze', bone: 'skirt1', from: 60, to: 180 }] })
+    expect(reading.follow.cloth!.frozen.episodes).toBe(0)
+    expect(reading.follow.cloth!.locked).toEqual(['skirt2'])
+    expect(reading.follow.hair!.locked).toEqual([])
+  })
+
   it('finds an injected frozen chain while its anchor moves, and spares a chain at rest under a still anchor', () => {
     const clean = measure(240, sway)
     expect(clean.follow.hair!.frozen.episodes).toBe(0)
