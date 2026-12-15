@@ -1,7 +1,7 @@
 import type { Motion3dCliContext } from '../../../bin/motion3d'
 import type { ClearanceModel } from '../clearance/results'
 import type { Motion3dSecondaryReport } from '../contact/report'
-import type { BaselineCaseRecord, BaselineVerdict, NativeInput, ReplayInput, ReplayReportInput } from '../secondary-baseline/judge'
+import type { BaselineCaseRecord, BaselineVerdict, NativeInput, ReplayIdentity, ReplayReportInput } from '../secondary-baseline/judge'
 import type { SecondaryLimits } from '../secondary-baseline/limits'
 import type { BaselineCase } from '../secondary-baseline/matrix'
 
@@ -19,9 +19,11 @@ import { errorMessageFrom } from '@moeru/std'
 import { readGitStateFromRepo } from '../../evidence/run'
 import { modelsFromList } from '../clearance/results'
 import { SECONDARY_REPORT_FILE } from '../contact/report'
+import { performerSha256 } from '../performer-digest'
+import { parsePoseRecording, POSE_RECORDING_FILES } from '../pose-recording'
 import { judgeNative, judgeRates, judgeRegression, judgeTransitions, overall, pooledShares } from '../secondary-baseline/judge'
-import { SECONDARY_LIMITS } from '../secondary-baseline/limits'
-import { BASELINE_RIGS, BASELINE_RUNTIME, baselineCases, nativeArguments, ratesArguments, transitionArguments } from '../secondary-baseline/matrix'
+import { limitsProblem, SECONDARY_LIMITS } from '../secondary-baseline/limits'
+import { BASELINE_RIGS, BASELINE_RUNTIME, baselineCases, nativeArguments, ratesArguments, transitionArguments, WARMUP_SECONDS } from '../secondary-baseline/matrix'
 import { Refusal } from './clearance'
 
 const usage = `Usage: qa:motion3d secondary-baseline run --list <rigs.tsv> --out <dir> [--rigs <label,...>] [--stages native,rates,transitions] [--parallel 1-3] [--retry-failed]
@@ -187,11 +189,23 @@ async function run(args: readonly string[], context: Motion3dCliContext): Promis
   return failed || blocked ? 1 : 0
 }
 
-function parseLimits(value: unknown): SecondaryLimits {
+function parseLimits(value: unknown, flag: string): SecondaryLimits {
   const limits = value as SecondaryLimits
-  if (limits?.kind !== 'motion3d-secondary-limits' || !Number.isInteger(limits.version) || !['proposed', 'approved'].includes(limits.status))
-    throw new Refusal('--limits is not a motion3d-secondary-limits file')
+  const problem = limits && typeof limits === 'object' ? limitsProblem(limits) : 'not an object'
+  if (problem)
+    throw new Refusal(`${flag} is not valid secondary limits: ${problem}`)
   return limits
+}
+
+/** The performer digest of a native run's pose recording, or null when it cannot be read. */
+async function nativePerformer(run: string): Promise<string | null> {
+  try {
+    const header = JSON.parse(await readFile(join(run, POSE_RECORDING_FILES.header), 'utf8')) as unknown
+    return performerSha256(parsePoseRecording(header, new Uint8Array(await readFile(join(run, POSE_RECORDING_FILES.data)))))
+  }
+  catch {
+    return null
+  }
 }
 
 const cell = (value: number | null) => value === null ? '-' : Math.abs(value) >= 100 || Number.isInteger(value) ? String(Number(value.toFixed(2))) : value.toPrecision(3)
@@ -237,8 +251,14 @@ async function judge(args: readonly string[], context: Motion3dCliContext): Prom
   const plan = await readJson<Plan>(join(out, PLAN_FILE))
   if (!plan)
     throw new Refusal(`${out} has no ${PLAN_FILE}`)
-  const limits = values.limits ? parseLimits(await readJson(resolve(context.cwd, values.limits))) : SECONDARY_LIMITS
+  const limits = values.limits ? parseLimits(await readJson(resolve(context.cwd, values.limits)), '--limits') : SECONDARY_LIMITS
+  // The plan must name the whole matrix of its rigs, so a case left out of plan.json cannot drop out of the judgement.
+  const labels = plan.rigs.map(rig => rig.label)
+  if (JSON.stringify(plan.cases) !== JSON.stringify(baselineCases(labels)) || plan.runtime !== BASELINE_RUNTIME || !plan.harness.gitSha)
+    throw new Refusal(`${join(out, PLAN_FILE)} is not the baseline matrix of its rigs at runtime ${BASELINE_RUNTIME} from a recorded harness`)
   const verdicts: BaselineVerdict[] = []
+  for (const label of BASELINE_RIGS.filter(rig => !labels.includes(rig)))
+    verdicts.push({ case: label, stage: 'native', check: 'plan', status: 'missing', value: null, limit: null, at: null, note: 'the matrix did not run this rig' })
   const rigs = new Map(plan.rigs.map(rig => [rig.label, rig.assetSha256]))
   for (const entry of plan.cases) {
     const dir = join(out, 'native', entry.id)
@@ -249,19 +269,26 @@ async function judge(args: readonly string[], context: Motion3dCliContext): Prom
     if (report && report.rig.assetSha256 !== rigs.get(entry.rig))
       judged.unshift({ case: entry.id, stage: 'native', check: 'rig', status: 'missing', value: null, limit: null, at: null, note: `the report measured model ${report.rig.assetSha256.slice(0, 12)}, not the plan's` })
     verdicts.push(...judged)
+    // Each replay must have read this native case's recording, on its model, from the plan's harness.
+    const expect: ReplayIdentity = { assetSha256: rigs.get(entry.rig)!, performerSha256: await nativePerformer(join(dir, 'run')), scenario: entry.scenario, seed: entry.seed, seconds: entry.seconds, warmupSeconds: WARMUP_SECONDS, harness: plan.harness.gitSha }
     const rates = join(out, 'rates', entry.id)
-    const ratesInput: ReplayInput = { name: entry.id, record: await readJson(join(rates, RECORD_FILE)), report: await readJson<ReplayReportInput>(join(rates, 'replay', entry.rig, 'report.json')) }
-    verdicts.push(...judgeRates(ratesInput, limits))
+    verdicts.push(...judgeRates({ name: entry.id, record: await readJson<BaselineCaseRecord>(join(rates, RECORD_FILE)), report: await readJson<ReplayReportInput>(join(rates, 'replay', entry.rig, 'report.json')), expect }, limits))
     if (entry.transitions) {
       const transitions = join(out, 'transitions', entry.rig)
-      verdicts.push(...judgeTransitions({ name: entry.rig, record: await readJson(join(transitions, RECORD_FILE)), report: await readJson<ReplayReportInput>(join(transitions, 'replay', entry.rig, 'report.json')) }, limits))
+      verdicts.push(...judgeTransitions({ name: entry.rig, record: await readJson<BaselineCaseRecord>(join(transitions, RECORD_FILE)), report: await readJson<ReplayReportInput>(join(transitions, 'replay', entry.rig, 'report.json')), expect }, limits))
     }
   }
   // Per-rig regression protection against an approved baseline's judgement, beside the quality limits.
   if (values.reference) {
-    const reference = await readJson<{ readonly kind: string, readonly rigs: Plan['rigs'], readonly verdicts: readonly BaselineVerdict[] }>(resolve(context.cwd, values.reference))
-    if (reference?.kind !== 'motion3d-secondary-baseline-judgement')
+    const reference = await readJson<{ readonly kind: string, readonly version: number, readonly rigs: Plan['rigs'], readonly limits: unknown, readonly verdicts: readonly BaselineVerdict[] }>(resolve(context.cwd, values.reference))
+    if (reference?.kind !== 'motion3d-secondary-baseline-judgement' || reference.version !== 1 || !Array.isArray(reference.verdicts) || !Array.isArray(reference.rigs))
       throw new Refusal('--reference is not a secondary baseline judgement')
+    // Only a baseline judged under approved limits of the same version protects a rig: a proposed one is diagnostic.
+    const judgedUnder = parseLimits(reference.limits, '--reference limits')
+    if (judgedUnder.status !== 'approved')
+      throw new Refusal('--reference was judged under proposed limits: only an approved baseline protects a rig')
+    if (judgedUnder.version !== limits.version)
+      throw new Refusal(`--reference was judged under limits v${judgedUnder.version}, not v${limits.version}`)
     // A reading compares only with the same model's: another file under a rig's label is no reference for it.
     const before = new Map(reference.rigs.map(rig => [rig.label, rig.assetSha256]))
     const changed = plan.rigs.filter(rig => before.get(rig.label) !== rig.assetSha256).map(rig => rig.label)

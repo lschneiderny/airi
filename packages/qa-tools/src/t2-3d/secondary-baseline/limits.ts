@@ -6,12 +6,24 @@ import type { MovementPart } from '../movement/measure'
  * then every verdict the judge gives is diagnostic and the milestone cannot close. An approved version records who
  * approved it and when, and later PRs judge their candidate against it unchanged: a limit never moves to clear a result.
  */
+/** One rig's approved absence of a check: `check` is the check id without rate or recipe, as `checkFamily` keys it with its part. */
+export interface SecondaryExemption {
+  readonly rig: string
+  readonly check: string
+  readonly reason: string
+}
+
 export interface SecondaryLimits {
   readonly kind: 'motion3d-secondary-limits'
   readonly version: number
   readonly status: 'proposed' | 'approved'
   /** Set on approval: who approved the version, when, and the decision's link. */
   readonly approval: { readonly by: string, readonly at: string, readonly decision: string } | null
+  /**
+   * The checks a rig may skip because it has no part the check reads, each with the geometry reason the owner accepts.
+   * An `inapplicable` verdict that no exemption of approved limits covers keeps the milestone open.
+   */
+  readonly exemptions: readonly SecondaryExemption[]
   readonly native: {
     /**
      * Per surface check: the deepest crossing allowed, model units (about 8 cm each), of a `crossing` case or beyond rest
@@ -76,6 +88,7 @@ export const SECONDARY_LIMITS: SecondaryLimits = {
   version: 1,
   status: 'proposed',
   approval: null,
+  exemptions: [],
   native: {
     contactDepth: { 'arm-clothing': 0.05, 'arm-body': 0.05, 'garment-body': 0.05, 'hair-head': 0.05, 'garment-layers': 0.05 },
     flips: 0,
@@ -119,4 +132,29 @@ export const SECONDARY_LIMITS: SecondaryLimits = {
     recoveryPeakRatio: 2,
     recoveryStepRatio: 2,
   },
+}
+
+/**
+ * Why a limits value cannot be used, or null. Approved limits need a complete approval record and a reason for every
+ * exemption; proposed limits may carry neither, and the judge reads them as diagnostic.
+ */
+export function limitsProblem(limits: SecondaryLimits): string | null {
+  if (limits.kind !== 'motion3d-secondary-limits' || !Number.isInteger(limits.version) || limits.version < 1)
+    return 'not a motion3d-secondary-limits value'
+  if (limits.status !== 'proposed' && limits.status !== 'approved')
+    return `unknown status ${String(limits.status)}`
+  if (limits.status === 'approved') {
+    const { approval } = limits
+    if (!approval || typeof approval.by !== 'string' || !approval.by.trim() || typeof approval.at !== 'string' || Number.isNaN(Date.parse(approval.at)) || !/^https:\/\/\S+$/.test(approval.decision))
+      return 'approved limits need who approved them, when, and a link to the decision'
+  }
+  else if (limits.approval) {
+    return 'proposed limits carry no approval'
+  }
+  if (!Array.isArray(limits.exemptions) || typeof limits.regression !== 'object' || !limits.native || !limits.rates || !limits.transitions)
+    return 'missing native, rates, transitions, regression or exemptions'
+  const unexplained = limits.exemptions.filter(entry => ![entry.rig, entry.check, entry.reason].every(text => typeof text === 'string' && text.trim()))
+  if (unexplained.length)
+    return `${unexplained.length} exemptions lack a rig, check or reason`
+  return null
 }
