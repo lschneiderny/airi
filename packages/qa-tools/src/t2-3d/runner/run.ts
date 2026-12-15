@@ -32,6 +32,7 @@ import { AnimationMixer, LoopOnce, Matrix4, Quaternion } from 'three'
 import * as v from 'valibot'
 
 import { GROOVE_LOCK_MARKER, idleDriveDetail, idleMarkerLabel } from '../idle-drive'
+import { readMovementSource } from '../movement/mmd'
 import { PoseRecorder } from '../pose-recording'
 import { scriptBeats } from '../scenarios'
 import { CLAIM_CLIP_NAME, CLAIM_TRACE_BONES, Motion3dClaimClip } from './claim-clip'
@@ -42,6 +43,7 @@ import { loadHeadlessMMD } from './loader'
 import { Motion3dLookTarget } from './look-target'
 import { Motion3dMeasurement } from './measurement'
 import { runRecipeDetail } from './recipe'
+import { parseSecondaryFaults, SecondaryFaultStage } from './secondary-fault'
 import { Motion3dStage } from './stage'
 
 const motion3dStep = 1 / 60
@@ -236,6 +238,11 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
         throw new TypeError(`the fault ${options.fault.name} names the stage ${options.fault.stage}, which this run does not compose`)
       stages.pose[index] = new Motion3dFaultStage(options.fault, mmd.mesh.skeleton.bones).wrap(stages.pose[index])
     }
+    // A secondary fault writes hair or cloth faults into the run after physics; without one the surface stages are the app's.
+    const { warmupFrames: faultWarmup, frames: faultFrames } = runFrames(options.warmupSeconds, options.seconds)
+    const secondaryFault = options.secondaryFault ? new SecondaryFaultStage(mmd.mesh, readMovementSource(mmd), parseSecondaryFaults(options.secondaryFault), faultFrames - faultWarmup) : null
+    if (secondaryFault)
+      stages.surface.push({ id: secondaryFault.id, run: secondaryFault.run })
     pipeline = new MMDFramePipeline({ mmd, mixer, metrics, poseStages: stages.pose, surfaceStages: stages.surface })
     if (claim)
       pipeline.registerClip(CLAIM_CLIP_NAME, claim.clip)
@@ -370,6 +377,8 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
           })
         }
       }
+      if (secondaryFault)
+        secondaryFault.frame = frame - faultWarmup
       pipeline.step(motion3dStep)
       recorder?.stepped()
       options.onFrame?.(frame, mmd.mesh)

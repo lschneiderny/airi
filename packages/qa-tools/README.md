@@ -1780,6 +1780,13 @@ motion, and `reading.faults` holds, for each, every flip or frozen episode at or
 it, apart from the worst-first lists. With `--verify-determinism` its digests equal those of the same run without the
 fault.
 
+`--secondary-fault flip:<bone>@<seconds>;freeze:<bone>@<from>-<to>` (one value, faults separated by `;`, scored
+seconds, the same bones and turns as `--inject-fault`) writes the faults into the run's own skeleton after physics, so
+the hair or cloth really flips or freezes: the report measures it as it measures any run, and a `capture` of the run
+records it for a textured replay. The faults are a recipe knob, recorded in the trace and in the report's
+`recipe.knobs.secondaryFault`; the next frame's physics overwrites a flip. Use it for visible fault evidence, and
+`--inject-fault` for a detector check that leaves the run unchanged.
+
 A run that takes the report also takes the simulated rotation digest; the trace, the pose recording and the summary
 are those of a run without it. `--clearance` refuses a scenario in which a clip claims an arm; the report does not.
 

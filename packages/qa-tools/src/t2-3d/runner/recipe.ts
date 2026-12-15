@@ -11,6 +11,7 @@ import * as v from 'valibot'
 
 import { motion3dScenarios } from '../scenarios'
 import { MOTION3D_FAULTS, motion3dFault } from './faults'
+import { parseSecondaryFaults } from './secondary-fault'
 
 /** A run recipe that cannot be parsed or read back; `qa:motion3d run`, `frames` and `clip` refuse it with exit 2. */
 export class Motion3dUsageError extends Error {
@@ -41,6 +42,12 @@ export interface Motion3dRunKnobs {
    * QA-only: no card or setting of the app can reach it.
    */
   readonly fault?: Motion3dFault | null
+  /**
+   * Hair or cloth faults written into the run's skeleton after physics (`flip:<bone>@<s>` or `freeze:<bone>@<from>-<to>`,
+   * `;`-separated, scored seconds), so a textured replay of the run shows the fault its report finds. QA-only, recorded
+   * in the trace source as written when set.
+   */
+  readonly secondaryFault?: string | null
 }
 
 /** Everything that decides a headless MMD run's motion besides the model and the checkout. */
@@ -72,6 +79,7 @@ export const RUN_RECIPE_OPTIONS = {
   'energy': { type: 'string' },
   'pep': { type: 'string' },
   'fault': { type: 'string' },
+  'secondary-fault': { type: 'string' },
 } as const
 
 export type RunRecipeValues = { readonly [K in keyof typeof RUN_RECIPE_OPTIONS]?: string }
@@ -153,6 +161,12 @@ function parseFault(name: string): Motion3dFault {
   return fault
 }
 
+/** A `--secondary-fault` value, checked and written back with single `;` separators. */
+function parseSecondaryFault(text: string): string {
+  usage('--secondary-fault', () => parseSecondaryFaults(text))
+  return text.split(';').map(part => part.trim()).join(';')
+}
+
 /** Runs `read`, turning any failure into a `Motion3dUsageError` that names what was read. */
 function usage<T>(what: string, read: () => T): T {
   try {
@@ -196,6 +210,7 @@ export function runRecipeFrom(values: RunRecipeValues): Motion3dRunRecipe & Requ
     energy: values.energy === undefined ? null : parseUnit('energy', values.energy),
     pep: values.pep === undefined ? 0 : parseUnit('pep', values.pep),
     fault: values.fault === undefined ? null : parseFault(values.fault),
+    secondaryFault: values['secondary-fault'] === undefined ? null : parseSecondaryFault(values['secondary-fault']),
   }
 }
 
@@ -255,6 +270,11 @@ const RUN_RECIPE_KNOBS: { readonly [K in keyof Motion3dRunKnobs]-?: {
     label: knobs => knobs.fault ? `fault ${knobs.fault.name}` : null,
     argument: knobs => knobs.fault ? `--fault=${knobs.fault.name}` : null,
   },
+  secondaryFault: {
+    detail: knobs => knobs.secondaryFault ?? null,
+    label: knobs => knobs.secondaryFault ? `secondary fault ${knobs.secondaryFault}` : null,
+    argument: knobs => knobs.secondaryFault ? `--secondary-fault=${knobs.secondaryFault}` : null,
+  },
 }
 
 /** The trace source detail keys the knobs record under, in recorded order. */
@@ -297,6 +317,7 @@ export function recordedKnobs(detail: MotionTraceSource['detail']): Required<Mot
     energy: typeof detail.energy === 'number' ? detail.energy : null,
     pep: typeof detail.pep === 'number' ? detail.pep : 0,
     fault: typeof detail.fault === 'string' ? usage('recorded fault', () => parseFault(String(detail.fault))) : null,
+    secondaryFault: typeof detail.secondaryFault === 'string' ? parseSecondaryFault(detail.secondaryFault) : null,
   }
 }
 

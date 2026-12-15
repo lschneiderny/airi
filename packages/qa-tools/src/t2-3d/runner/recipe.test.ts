@@ -81,14 +81,20 @@ describe('recorded knobs', () => {
   })
 
   it('reads back every knob a run recorded', () => {
-    const recipe = runRecipeFrom({ 'scenario': 'walk', 'acts': 'off', 'walk-style': 'armSwing=0.5,head=10', 'mood': '-0.5,0.25,0.75', 'energy': '0', 'pep': '0.5', 'fault': 'feet-travel-x0.5' })
-    const knobs = { acts: recipe.acts, walkStyle: recipe.walkStyle, mood: recipe.mood, energy: recipe.energy, pep: recipe.pep, fault: recipe.fault }
+    const recipe = runRecipeFrom({ 'scenario': 'walk', 'acts': 'off', 'walk-style': 'armSwing=0.5,head=10', 'mood': '-0.5,0.25,0.75', 'energy': '0', 'pep': '0.5', 'fault': 'feet-travel-x0.5', 'secondary-fault': 'flip:hair_1@5' })
+    const knobs = { acts: recipe.acts, walkStyle: recipe.walkStyle, mood: recipe.mood, energy: recipe.energy, pep: recipe.pep, fault: recipe.fault, secondaryFault: recipe.secondaryFault }
     expect(recordedKnobs(stored(runRecipeDetail(recipe)))).toEqual(knobs)
     expect(readRunRecipe(source(stored(runRecipeDetail(recipe))), { id: 'walk', seed: 3, seconds: 20, warmupSeconds: 2 })).toEqual({ ...knobs, scenario: recipe.scenario, seed: 3, seconds: 20, warmupSeconds: 2 })
   })
 
   it('refuses an unknown scenario id', () => {
     expect(() => readRunRecipe(source({}), { id: 'missing', seed: 1, seconds: 20, warmupSeconds: 2 })).toThrow(Motion3dUsageError)
+  })
+
+  it('records secondary faults joined without spaces, and refuses a malformed one', () => {
+    expect(runRecipeDetail(runRecipeFrom({ 'scenario': 'walk', 'secondary-fault': 'flip:hair_1@5 ; freeze:skirt_0@10-15' }))).toEqual({ secondaryFault: 'flip:hair_1@5;freeze:skirt_0@10-15' })
+    expect(() => runRecipeFrom({ 'scenario': 'walk', 'secondary-fault': 'freeze:skirt_0@15-10' })).toThrow(Motion3dUsageError)
+    expect(() => recordedKnobs({ secondaryFault: 'spin:hair_1@5' })).toThrow(Motion3dUsageError)
   })
 
   it('refuses a malformed recorded mood', () => {
@@ -109,6 +115,7 @@ describe('runRecipeArguments', () => {
     ['angles built from degrees', { ...runRecipeFrom({ scenario: 'walk' }), walkStyle: { ...NEUTRAL_GAIT_STYLE, elbowCarry: degrees(33.3), armOut: degrees(-4), fold: degrees(11.25) } }],
     ['pep 0 and energy 0', runRecipeFrom({ scenario: 'speak', pep: '0', energy: '0' })],
     ['a fault', runRecipeFrom({ scenario: 'talk', fault: 'arms-lag' })],
+    ['secondary faults, two of them', runRecipeFrom({ 'scenario': 'walk', 'secondary-fault': 'flip:hair_1@5; freeze:skirt_0@10-15' })],
   ])('parses back to the recipe it came from: %s', (_, recipe) => {
     const argv = runRecipeArguments(recipe)
     expect(parse(argv)).toEqual(recipe)
