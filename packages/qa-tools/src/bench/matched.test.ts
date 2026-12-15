@@ -31,7 +31,7 @@ function outcome(side: MatchedSide, run: number, fps: number | null, invalidReas
     electronVersion: '43.8.13',
     valid: invalidReason === undefined,
     ...(invalidReason === undefined ? {} : { invalidReason }),
-    metrics: { fps, p50FrameMs: 16, p95FrameMsApprox: 1000 / fps, share21: 0, share36: 0, share100: 0, stageWindowCpuPct: 40, stageWindowCpuMsPerFrame: 4, gpuCpuPct: 10, browserCpuPct: 5, stageWindowWorkingSetKb: 300_000, stageSumMeanMs: null, recorderMs: 1 },
+    metrics: { fps, p50FrameMs: 16, p95FrameMsApprox: 18, share21: 0, share36: 0, share100: 0, stageWindowCpuPct: 40, stageWindowCpuMsPerFrame: 4, gpuCpuPct: 10, browserCpuPct: 5, stageWindowWorkingSetKb: 300_000, stageSumMeanMs: null, recorderMs: 1 },
   }
   const windows = { count: 24, frameMaxMs: 40 + run, displays: [{ width: 1920, height: 1080, scale: 1, refreshHz: display(side) }] }
   return { scenario: 'mmd-walk', run, runDir: `${side}-${run}`, record, teardownOk: true, probe: { intervals: { frames: 7200, overBudget: 72, p95Ms: 1000 / fps, maxMs: 40 + run }, windows } }
@@ -56,7 +56,7 @@ describe('runMatchedCase', () => {
 
     expect(order).toEqual(['1:r1', '1:c1', '1:c2', '1:r2', '1:r3', '1:c3', '1:c4'])
     expect(result.verdict).toBe('pass')
-    expect(result.metrics).toEqual({ fps: 'within-noise', p95FrameMsApprox: 'within-noise' })
+    expect(result.metrics).toEqual({ fps: 'within-noise', p95IntervalMs: 'within-noise' })
     const [{ judgement }] = result.groups
     expect(judgement.complete).toBe(true)
     expect(judgement.sides.candidate).toMatchObject({ validRuns: 3, excluded: [{ run: 2, reason: 'invalid: host-contended' }], medianFps: 59.8, medianFramesOverBudget: 72, worstStallMs: 44 })
@@ -69,8 +69,47 @@ describe('runMatchedCase', () => {
 
     expect(result.groups).toHaveLength(2)
     expect(order.filter(entry => entry.startsWith('2:'))).toHaveLength(6)
-    expect(result.metrics).toEqual({ fps: 'confirmed-regression', p95FrameMsApprox: 'confirmed-regression' })
+    expect(result.metrics).toEqual({ fps: 'confirmed-regression', p95IntervalMs: 'confirmed-regression' })
     expect(result.verdict).toBe('confirmed-regression')
+  })
+
+  it('blocks an exact p95 regression inside one histogram bucket even at constant fps', async () => {
+    const result = await runMatchedCase({
+      launch: async (side, _group, run) => {
+        const sample = outcome(side, run, 60)
+        const intervals = { ...sample.probe!.intervals!, p95Ms: side === 'reference' ? 16.8 : 17.6 }
+        return { ...sample, probe: { ...sample.probe, intervals } }
+      },
+    })
+
+    expect(result.verdict).toBe('confirmed-regression')
+    expect(result.groups).toHaveLength(2)
+    expect(result.groups[0].judgement.metrics.p95IntervalMs).toMatchObject({ comparison: { medianA: 16.8, medianB: 17.6 } })
+  })
+
+  it('cannot clear a case from the histogram alone when a launch lacks exact intervals', async () => {
+    const result = await runMatchedCase({
+      launch: async (side, _group, run) => {
+        const sample = outcome(side, run, 60)
+        return side === 'candidate' && run === 2 ? { ...sample, probe: { windows: sample.probe!.windows } } : sample
+      },
+    })
+
+    expect(result.verdict).toBe('incomparable')
+    expect(result.metrics).toEqual({ fps: 'within-noise', p95IntervalMs: 'incomparable' })
+  })
+
+  it('blocks two p95 regressions found while rechecking an fps drop', async () => {
+    const result = await runMatchedCase({
+      launch: async (side, group, run) => {
+        const sample = outcome(side, run, side === 'candidate' && group === 1 ? 58 : 60)
+        const intervals = { ...sample.probe!.intervals!, p95Ms: side === 'candidate' && group > 1 ? 17.6 : 16.8 }
+        return { ...sample, probe: { ...sample.probe, intervals } }
+      },
+    })
+
+    expect(result.verdict).toBe('confirmed-regression')
+    expect(result.metrics).toEqual({ fps: 'unconfirmed-regression', p95IntervalMs: 'confirmed-regression' })
   })
 
   it('runs a third group when the first two disagree and needs two regressions of three', async () => {

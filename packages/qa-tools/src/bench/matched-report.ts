@@ -52,14 +52,14 @@ export function formatMatchedReport(report: MatchedReport): string {
     `Display: ${report.displays.map(display => `${display.width}x${display.height} at scale ${display.scale}, ${display.refreshHz} Hz`).join('; ') || 'not recorded'}.`,
     ...(report.stopped ? ['', `**Stopped early:** ${report.stopped}`] : []),
     '',
-    '| rig | scenario | verdict | fps | p95 | group | side | valid | median fps | p95 approx ms | p95 exact ms | frames > 16.67 ms | worst stall ms |',
+    '| rig | scenario | verdict | fps | exact p95 | group | side | valid | median fps | p95 approx ms | p95 exact ms | frames > 16.67 ms | worst stall ms |',
     '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
   ]
   const excluded: string[] = []
   for (const { rig, scenario, result } of report.cases) {
     for (const { judgement } of result.groups) {
       for (const side of ['reference', 'candidate'] as const) {
-        const head = side === 'reference' && judgement.group === 1 ? [rig, scenario, result.verdict, result.metrics.fps, result.metrics.p95FrameMsApprox] : ['', '', '', '', '']
+        const head = side === 'reference' && judgement.group === 1 ? [rig, scenario, result.verdict, result.metrics.fps, result.metrics.p95IntervalMs] : ['', '', '', '', '']
         const verdicts = side === 'candidate'
           ? Object.values(judgement.metrics).map(metric => metric.status === 'compared' ? metric.verdict : 'incomparable').join(' / ')
           : ''

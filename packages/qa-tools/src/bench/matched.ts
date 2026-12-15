@@ -1,9 +1,9 @@
-import type { BenchComparison, BenchRunRecord } from '@proj-airi/stage-shared/perf/usage'
+import type { BenchComparison, BenchRunRecord, BenchRunValue } from '@proj-airi/stage-shared/perf/usage'
 
 import type { BenchScenario } from './matrix'
 import type { BenchRunOutcome } from './run'
 
-import { compareBench } from '@proj-airi/stage-shared/perf/usage'
+import { BENCH_PRACTICAL_FLOORS, compareBench, judgeDifference } from '@proj-airi/stage-shared/perf/usage'
 
 import { BENCH_MMD_WALK, BENCH_V1 } from './matrix'
 
@@ -21,7 +21,7 @@ export const MATCHED_VALID_RUNS = 3
 export const MATCHED_MAX_LAUNCHES = 12
 export const MATCHED_MAX_GROUPS = 3
 /** The judged metrics: frame rate and frame time. CPU and memory stay readings. */
-export const MATCHED_METRICS = ['fps', 'p95FrameMsApprox'] as const
+export const MATCHED_METRICS = ['fps', 'p95IntervalMs'] as const
 export type MatchedMetric = (typeof MATCHED_METRICS)[number]
 
 export type MatchedSide = 'reference' | 'candidate'
@@ -54,8 +54,10 @@ export interface MatchedLaunch {
 
 const isValid = (launch: MatchedLaunch) => launch.outcome.record?.valid === true
 
+type MatchedComparison = Omit<Extract<BenchComparison, { status: 'compared' }>, 'metric'> & { readonly metric: MatchedMetric }
+
 export type MetricJudgement
-  = | { readonly status: 'compared', readonly verdict: Extract<BenchComparison, { status: 'compared' }>['verdict'], readonly comparison: Extract<BenchComparison, { status: 'compared' }> }
+  = | { readonly status: 'compared', readonly verdict: MatchedComparison['verdict'], readonly comparison: MatchedComparison }
     | { readonly status: 'incomparable', readonly reasons: readonly string[] }
 
 export interface SideReadings {
@@ -107,7 +109,16 @@ function readingsOf(launches: readonly MatchedLaunch[]): SideReadings {
   }
 }
 
-/** Judges one group: each metric with `compareBench` (reference as A, no history, so the noise is pair-local). */
+function exactIntervals(launches: readonly MatchedLaunch[]): BenchRunValue[] {
+  return launches.filter(isValid).flatMap(({ outcome }) => {
+    const intervals = outcome.probe?.intervals
+    if (!intervals || !Number.isInteger(intervals.frames) || intervals.frames <= 0 || !Number.isFinite(intervals.p95Ms) || intervals.p95Ms <= 0)
+      return []
+    return [{ run: outcome.record!.run, t: outcome.record!.t, value: intervals.p95Ms }]
+  })
+}
+
+/** Both metrics use the same matched runs and pair-local noise rules. Only the stage probe has exact intervals. */
 export function judgeGroup(group: number, launches: readonly MatchedLaunch[]): GroupJudgement {
   const side = (which: MatchedSide) => launches.filter(launch => launch.side === which)
   const runs = (which: MatchedSide): BenchRunRecord[] => side(which).filter(isValid).map(launch => launch.outcome.record!)
@@ -117,16 +128,39 @@ export function judgeGroup(group: number, launches: readonly MatchedLaunch[]): G
   const displayRefusal = displays.some(entry => entry.length === 0)
     ? 'display-missing: a valid run recorded no display'
     : displayKeys.size > 1 ? `display-mismatch: ${[...displayKeys].join(' vs ')}` : null
-  const metrics = Object.fromEntries(MATCHED_METRICS.map((metric) => {
-    const comparison = compareBench({ runsA: runs('reference'), runsB: runs('candidate'), history: [], metric })
-    const judgement: MetricJudgement = comparison.status === 'compared' && displayRefusal === null
-      ? { status: 'compared', verdict: comparison.verdict, comparison }
-      : { status: 'incomparable', reasons: [...(comparison.status === 'refused' ? comparison.refusals.map(refusal => `${refusal.reason}: ${refusal.detail}`) : []), ...(displayRefusal === null ? [] : [displayRefusal])] }
-    return [metric, judgement]
-  })) as Record<MatchedMetric, MetricJudgement>
+  const runsA = runs('reference')
+  const runsB = runs('candidate')
+  const comparison = compareBench({ runsA, runsB, history: [], metric: 'fps' })
+  let metrics: GroupJudgement['metrics']
+  if (comparison.status === 'refused' || displayRefusal !== null) {
+    const reasons = comparison.status === 'refused' ? comparison.refusals.map(refusal => `${refusal.reason}: ${refusal.detail}`) : []
+    if (displayRefusal !== null)
+      reasons.push(displayRefusal)
+    const refused: MetricJudgement = { status: 'incomparable', reasons }
+    metrics = { fps: refused, p95IntervalMs: refused }
+  }
+  else {
+    const fps: MetricJudgement = { status: 'compared', verdict: comparison.verdict, comparison: { ...comparison, metric: 'fps' } }
+    const valuesA = exactIntervals(side('reference'))
+    const valuesB = exactIntervals(side('candidate'))
+    if (valuesA.length !== runsA.length || valuesB.length !== runsB.length) {
+      metrics = { fps, p95IntervalMs: { status: 'incomparable', reasons: ['intervals-missing: a valid run lacks an exact p95'] } }
+    }
+    else {
+      const result = judgeDifference({
+        valuesA: valuesA.map(entry => entry.value),
+        valuesB: valuesB.map(entry => entry.value),
+        historyGroups: [],
+        floor: BENCH_PRACTICAL_FLOORS.p95FrameMsApprox,
+        higherIsWorse: true,
+      })
+      const p95: MatchedComparison = { ...comparison, metric: 'p95IntervalMs', valuesA, valuesB, ...result }
+      metrics = { fps, p95IntervalMs: { status: 'compared', verdict: p95.verdict, comparison: p95 } }
+    }
+  }
   return {
     group,
-    complete: runs('reference').length >= MATCHED_VALID_RUNS && runs('candidate').length >= MATCHED_VALID_RUNS,
+    complete: runsA.length >= MATCHED_VALID_RUNS && runsB.length >= MATCHED_VALID_RUNS,
     metrics,
     sides: { reference: readingsOf(side('reference')), candidate: readingsOf(side('candidate')) },
   }
@@ -148,11 +182,11 @@ export function metricVerdict(groups: readonly GroupJudgement[], metric: Matched
   const [first] = verdicts
   if (first === undefined || first === null)
     return 'incomparable'
-  if (first !== 'regression')
-    return first
   const regressions = verdicts.filter(verdict => verdict === 'regression').length
   if (regressions >= 2)
     return 'confirmed-regression'
+  if (first !== 'regression')
+    return first
   // One regression so far: a second group confirms it by agreeing; a second that disagrees or cannot compare calls a third.
   if (verdicts.length < MATCHED_MAX_GROUPS)
     return 'needs-confirmation'
