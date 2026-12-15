@@ -184,7 +184,7 @@ async function main(): Promise<number> {
     for (const rig of options.rigs) {
       const model = models.get(rig.label)!
       for (const scenario of options.scenarios) {
-        const index = cases.push({ rig: rig.label, modelFingerprint: model.fingerprint, scenario: scenario.id, result: { groups: [], verdict: 'incomparable', metrics: { fps: 'incomparable', p95FrameMsApprox: 'incomparable' } } }) - 1
+        const index = cases.push({ rig: rig.label, modelFingerprint: model.fingerprint, scenario: scenario.id, result: { groups: [], verdict: 'incomparable', metrics: { fps: 'incomparable', p95IntervalMs: 'incomparable' } } }) - 1
         const result = await runMatchedCase({
           launch: async (side, group, run) => {
             log(`qa:bench-matched: ${rig.label} ${scenario.id} group ${group} ${side} run ${run}`)
