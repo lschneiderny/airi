@@ -172,4 +172,14 @@ describe('checkReplaySide and checkReplayPair', () => {
     expect(() => checkReplayPair(withRecipe({ walkStyle: '{"armSwing":1}' }).capture, withRecipe({ walkStyle: '{"armSwing":0.5}' }).capture)).toThrow(/recipes/)
     expect(() => checkReplayPair(withRecipe({ walkStyle: '{"armSwing":1e400}' }).capture, withRecipe({ walkStyle: '{"armSwing":null}' }).capture)).toThrow(/recipes/)
   })
+
+  it('pairs a run whose skeleton took a secondary fault with its clean control, and nothing else that differs', () => {
+    const withRecipe = (recipe: Record<string, string | number>) => {
+      const { simulated, files } = run()
+      const { sha256: _seal, ...header } = simulated.header
+      return checkReplaySide({ ...files, captureHeader: sealCapture({ header: { ...header, source: { ...header.source, recipe } }, data: simulated.data }).header })
+    }
+    expect(() => checkReplayPair(withRecipe({ secondaryFault: 'flip:hair_1@5' }).capture, withRecipe({}).capture)).not.toThrow()
+    expect(() => checkReplayPair(withRecipe({ secondaryFault: 'flip:hair_1@5', pep: 0.5 }).capture, withRecipe({}).capture)).toThrow(/recipes/)
+  })
 })

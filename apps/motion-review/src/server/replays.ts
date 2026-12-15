@@ -284,5 +284,6 @@ export class ReplayFolder {
 function sideView(key: ReplaySideKey, side: CheckedSide) {
   const { source, solver, capturedAt, omitted } = side.capture.header
   const measured = side.report && { status: side.report.armGarment.status, crossedFrames: side.report.armGarment.contact?.crossedFrames ?? null, scoredFrames: side.report.frames.scored }
-  return { key, gitSha: source.gitSha, dirty: source.dirty, solver: solver.backend, hangDegrees: solver.hangDegrees, capturedAt, omitted, measured }
+  const secondaryFault = typeof source.recipe.secondaryFault === 'string' ? source.recipe.secondaryFault : null
+  return { key, gitSha: source.gitSha, dirty: source.dirty, solver: solver.backend, hangDegrees: solver.hangDegrees, capturedAt, omitted, secondaryFault, measured }
 }

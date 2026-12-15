@@ -23,12 +23,19 @@ describe('secondaryFromAddress', () => {
 })
 
 describe('replay sides', () => {
-  const side = (key: 'a' | 'b', hangDegrees: number, omitted: string[]) => ({ key, gitSha: 'c0ffee00aabb', dirty: false, solver: 'secondary' as const, hangDegrees, capturedAt: '2026-12-13T10:00:00.000Z', omitted, measured: null })
+  const side = (key: 'a' | 'b', hangDegrees: number, omitted: string[]) => ({ key, gitSha: 'c0ffee00aabb', dirty: false, solver: 'secondary' as const, hangDegrees, capturedAt: '2026-12-13T10:00:00.000Z', omitted, secondaryFault: null, measured: null })
 
   it('names each side\'s physics, hang and commit', () => {
     expect(replaySides([side('a', 0, []), side('b', 30, [])]).map(heading => [heading.title, heading.detail])).toEqual([
       ['A · Secondary solver, hang 0°', 'c0ffee00a · recorded'],
       ['B · Secondary solver, hang 30°', 'c0ffee00a · recorded'],
+    ])
+  })
+
+  it('names the faults injected into a side\'s skeleton', () => {
+    expect(replaySides([{ ...side('a', 8, []), secondaryFault: 'flip:hair_1@5' }, side('b', 8, [])]).map(heading => [heading.title, heading.detail])).toEqual([
+      ['A · Injected fault · Secondary solver, hang 8°', 'c0ffee00a · recorded · flip:hair_1@5'],
+      ['B · Secondary solver, hang 8°', 'c0ffee00a · recorded'],
     ])
   })
 

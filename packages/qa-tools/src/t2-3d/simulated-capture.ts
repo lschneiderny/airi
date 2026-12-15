@@ -105,6 +105,11 @@ function finiteJson(value: unknown): boolean {
  * encodes, so the order of its keys does not count. A knob whose JSON holds a number too large to be finite is compared
  * as written, since its canonical JSON would turn that number into null.
  */
+/** A recipe without the knob that writes after physics, which a comparison may differ in. */
+function withoutFault({ secondaryFault: _fault, ...recipe }: Record<string, string | number>): Record<string, string | number> {
+  return recipe
+}
+
 function recipeValue(recipe: Record<string, string | number>): Record<string, unknown> {
   const decoded = (value: string | number) => {
     if (typeof value !== 'string')
@@ -297,7 +302,8 @@ export function checkCaptureBelongs(pose: PoseRecording, capture: SimulatedCaptu
 /**
  * Refuses two captures that cannot be compared: another model, rig, scenario, recipe or clock, or another performer
  * digest, which means the runs fed their physics different body motion. The checkout and the physics may differ: that
- * is what a comparison shows.
+ * is what a comparison shows. So may `secondaryFault`, which writes into the skeleton after physics: a faulted run
+ * beside its clean control shows the fault, and the performer digest still holds the body motion equal.
  */
 export function checkReplayPair(a: SimulatedCapture, b: SimulatedCapture): void {
   const [x, y] = [a.header, b.header]
@@ -306,7 +312,7 @@ export function checkReplayPair(a: SimulatedCapture, b: SimulatedCapture): void 
   }
   if (x.rig.assetSha256 !== y.rig.assetSha256 || !same(x.rig.bones, y.rig.bones))
     refuse('they are of different models')
-  if (!same(x.source.scenario, y.source.scenario) || x.source.scenarioVersion !== y.source.scenarioVersion || !same(recipeValue(x.source.recipe), recipeValue(y.source.recipe))
+  if (!same(x.source.scenario, y.source.scenario) || x.source.scenarioVersion !== y.source.scenarioVersion || !same(recipeValue(withoutFault(x.source.recipe)), recipeValue(withoutFault(y.source.recipe)))
     || x.source.seconds !== y.source.seconds || x.source.warmupSeconds !== y.source.warmupSeconds) {
     refuse('they ran different recipes')
   }
