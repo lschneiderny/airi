@@ -29,9 +29,10 @@ async function main(): Promise<number> {
     case 'clearance': return (await import('../src/t2-3d/cli/clearance')).clearanceMotion3d(args, context)
     case 'secondary': return (await import('../src/t2-3d/cli/secondary')).secondaryMotion3d(args, context)
     case 'secondary-replay': return (await import('../src/t2-3d/cli/secondary-replay')).secondaryReplayMotion3d(args, context)
+    case 'secondary-baseline': return (await import('../src/t2-3d/cli/secondary-baseline')).secondaryBaselineMotion3d(args, context)
     case 'secondary-gate': return (await import('../src/t2-3d/cli/secondary-gate')).secondaryGateMotion3d(args, context)
     default:
-      console.error('Usage: qa:motion3d <run|capture|diff|affected|clearance|secondary|secondary-replay|secondary-gate> [arguments]\nScoring and rendering (gate, report, verdicts, frames, clip, inject, matrix, reference) are lab:motion3d commands.')
+      console.error('Usage: qa:motion3d <run|capture|diff|affected|clearance|secondary|secondary-replay|secondary-baseline|secondary-gate> [arguments]\nScoring and rendering (gate, report, verdicts, frames, clip, inject, matrix, reference) are lab:motion3d commands.')
       return 2
   }
 }
