@@ -6,7 +6,7 @@ import { SECONDARY_MAX_SUBSTEPS, SECONDARY_SUBSTEP } from '@proj-airi/motion-dri
 import { carryStep, LEAD_SECONDS, RECOVERY_SECONDS, REFERENCE_RATE, SAMPLES_PER_SECOND } from './plan'
 
 export const SECONDARY_REPLAY_KIND = 'motion3d-secondary-replay'
-export const SECONDARY_REPLAY_VERSION = 1
+export const SECONDARY_REPLAY_VERSION = 2
 
 /** How far two sets of service inputs lie apart: positions in model units, rotations in degrees. */
 export interface InputGap {

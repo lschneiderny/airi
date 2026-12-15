@@ -210,6 +210,27 @@ export function planReplay(recipe: ReplayRecipe, rate: number, warmup: number, s
   return { recipe, rate, updates, eventUpdate, zeroUpdate, leadWall: at, destination, before }
 }
 
+/**
+ * Plans a replay of a recording's whole scored span with no event, for comparing rates over every scored second: an
+ * update at every `1 / rate` seconds from 0 to the recording's last frame, and an update of its own at each step that
+ * falls between them, as `planReplay` places steps before its event. The recovery clock starts at the first scored
+ * frame, at `warmup` seconds, and the plan's recipe is `none`. `lastTime` is the recording's last frame time.
+ */
+export function planScoredReplay(rate: number, warmup: number, lastTime: number, steps: readonly number[] = []): ReplayPlan {
+  if (!Number.isInteger(rate / SAMPLES_PER_SECOND) || !Number.isInteger(warmup * SAMPLES_PER_SECOND))
+    throw new RangeError(`rate ${rate} or warm-up ${warmup} s does not put an update on every common sample`)
+  if (!(lastTime > warmup))
+    throw new RangeError(`the recording ends at ${lastTime} s, before its scored span starts at ${warmup} s`)
+  const step = 1 / rate
+  const last = Math.floor(lastTime * rate + 1e-9)
+  const onGrid = (time: number) => Math.abs(time * rate - Math.round(time * rate)) < 1e-6
+  const offGrid = [...new Set(steps.filter(time => !onGrid(time) && time > 0 && time < last * step))]
+  const walls = [...Array.from({ length: last + 1 }, (_, k) => k * step), ...offGrid].sort((a, b) => a - b)
+  const updates = walls.map((wall, k) => ({ wall, interval: k === 0 ? step : wall - walls[k - 1], event: null }))
+  const zero = walls.findIndex(wall => Math.abs(wall - warmup) < 1e-9)
+  return { recipe: 'none', rate, updates, eventUpdate: zero, zeroUpdate: zero, leadWall: warmup, destination: { pose: warmup, root: warmup, teleported: false }, before: null }
+}
+
 /** The largest delta the frame pipeline hands the physics service, seconds. */
 export const PIPELINE_PHYSICS_CAP = MMD_PHYSICS_MAX_STEPS_PER_FRAME * MMD_PHYSICS_FIXED_STEP
 

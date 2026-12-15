@@ -131,6 +131,15 @@ export interface SurfaceCase {
   readonly triangles: { readonly a: readonly SurfaceTriangle[], readonly b: readonly SurfaceTriangle[], readonly totalA: number, readonly totalB: number }
 }
 
+/** One case's crossing in the last sampled frame: its check, kind and parts by name, and its depth as `SurfaceCase.deepest` reads it. */
+export interface SurfaceFrameHit {
+  readonly check: SurfaceCheck
+  readonly kind: SurfaceCase['kind']
+  readonly a: string
+  readonly b: string
+  readonly depth: number
+}
+
 export interface SurfaceCheckResult {
   /** `absent`: the model has no part of a kind the check needs, so there is nothing to test. */
   readonly status: 'measured' | 'absent'
@@ -208,6 +217,7 @@ export class SurfaceContactMeasure {
   private readonly frameSets: Record<SurfaceCheck, { crossed: Set<number>, deeper: Set<number>, spared: Set<number> }>
   private previous: ClearancePose | null = null
   private sampled = 0
+  private hitsNow: SurfaceFrameHit[] = []
   private readonly point = new Float64Array(3)
 
   constructor(private readonly parts: SurfaceParts, private readonly judge: SurfaceCauseJudge) {
@@ -345,8 +355,17 @@ export class SurfaceContactMeasure {
       }
       this.lastFrame.set(key, frame)
     }
+    this.hitsNow = [...hits].map(([key, hit]) => {
+      const state = this.cases.get(key)!
+      return { check: state.check, kind: state.kind, a: this.parts.parts[state.a].name, b: this.parts.parts[state.b].name, depth: hit.depth }
+    })
     this.previous = { skin: Float64Array.from(pose.skin), joints: Float64Array.from(pose.joints) }
     this.sampled++
+  }
+
+  /** The cases that crossed in the last sampled frame, so a replay can compare contact frame by frame. */
+  frameHits(): readonly SurfaceFrameHit[] {
+    return this.hitsNow
   }
 
   /** Whether clothing triangle `t` is worn by the arm whose part triangle `arm` belongs to; skin is never worn. */
