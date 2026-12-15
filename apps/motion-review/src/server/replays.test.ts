@@ -166,7 +166,7 @@ async function writeReport(run: string, change: (report: MeasuredReport) => void
   const interval = { from: 0.5, to: 0.55, seconds: 0.0667, peakDepth: 0.2 }
   const written = {
     kind: 'motion3d-secondary-report' as const,
-    version: 3 as const,
+    version: 4 as const,
     recipe: { scenario: 'walk', scenarioVersion: 3, seed: 1, seconds: 1, warmupSeconds: 0, hz: 60 as const, solver: 'secondary' as 'bullet' | 'secondary', knobs: {}, timeline: [], discontinuities: [] },
     revision: { harness: { gitSha: 'c0ffee00aa', dirty: false }, baseline: null },
     rig: { assetSha256: ASSET, bones: 2, vertices: 0 },
@@ -213,8 +213,8 @@ describe('replay reports', () => {
       [report => report.digests.poseRecording = '0'.repeat(64), /another pose recording/],
       [report => report.recipe.seed = 2, /another recipe/],
       [report => report.recipe.solver = 'bullet', /it ran bullet/],
-      [report => Object.assign(report, { kind: 'motion3d-run-summary' }), /not a secondary report v3/],
-      [report => Object.assign(report, { version: 2 }), /not a secondary report v3/],
+      [report => Object.assign(report, { kind: 'motion3d-run-summary' }), /not a secondary report v4/],
+      [report => Object.assign(report, { version: 2 }), /not a secondary report v4/],
       [report => report.frames.scored = 59, /frames do not match/],
       [report => report.frames.measured = 59, /incomplete/],
       [report => report.armGarment.contact!.cases[0].triangles[0].intervals[0].to = 1, /outside the scored frames/],

@@ -252,6 +252,11 @@ export interface SecondaryChains {
   readonly swung: Uint8Array
   /** The swung simulated bones whose hang joint limits every axis, in joint file order. */
   readonly limited: readonly SecondaryHangLimit[]
+  /**
+   * Per bone: 1 when it is swung and every hang joint from it up to its anchor allows no turn on any axis, so the
+   * author locked the chain to move with its anchor; such a tip stands still against its anchor by design.
+   */
+  readonly locked: Uint8Array
 }
 
 /**
@@ -295,6 +300,7 @@ export function readSecondaryChains(source: SecondarySource): SecondaryChains {
   }
   const limited: SecondaryHangLimit[] = []
   const hung = new Set<number>()
+  const hangWidest = new Map<number, number | null>()
   for (const joint of joints) {
     const hangs = (child: number, other: number) => {
       if (!firstOf.has(bodies[child]?.bone) || firstOf.get(bodies[child].bone) !== child || !isSwung(bodies[child].bone) || !bodies[other] || !validBone(bodies[other]))
@@ -308,10 +314,28 @@ export function readSecondaryChains(source: SecondarySource): SecondaryChains {
     const bone = bodies[child].bone
     hung.add(bone)
     const limit = widestLimit(joint)
+    hangWidest.set(bone, limit)
     if (limit !== null && limit < Math.PI)
       limited.push({ bone, parent: bones[bone].parent, limit, axis: [bodies[child].rest[4], bodies[child].rest[5], bodies[child].rest[6]] })
   }
-  return { firstOf, anchor, headHung, swung: Uint8Array.from(bones, (_, bone) => isSwung(bone) ? 1 : 0), limited }
+  const lockedOf = new Map<number, boolean>()
+  const isLocked = (bone: number): boolean => {
+    let value = lockedOf.get(bone)
+    if (value === undefined) {
+      const parent = bones[bone].parent
+      value = isSwung(bone) && hangWidest.get(bone) === 0 && (!firstOf.has(parent) || isLocked(parent))
+      lockedOf.set(bone, value)
+    }
+    return value
+  }
+  return {
+    firstOf,
+    anchor,
+    headHung,
+    swung: Uint8Array.from(bones, (_, bone) => isSwung(bone) ? 1 : 0),
+    limited,
+    locked: Uint8Array.from(bones, (_, bone) => isLocked(bone) ? 1 : 0),
+  }
 }
 
 /**

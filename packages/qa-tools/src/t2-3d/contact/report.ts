@@ -9,7 +9,7 @@ import type { SurfaceCase, SurfaceContactResult } from './surface-contact'
 import { cueFrame } from '../runner/cues'
 
 export const SECONDARY_REPORT_KIND = 'motion3d-secondary-report'
-export const SECONDARY_REPORT_VERSION = 3
+export const SECONDARY_REPORT_VERSION = 4
 export const SECONDARY_REPORT_FILE = 'secondary-report.json'
 
 /** A garment of the body model as the report describes it, so a reader can tell which piece `garment-<index>` is. */

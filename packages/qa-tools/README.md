@@ -1627,7 +1627,7 @@ on invalid arguments or a file that is not a sweep.
 pnpm qa:motion3d run --model "/models/rig.pmx" --scenario idle-drive --seconds 40 --solver secondary --secondary-report --baseline d1483838d --verify-determinism --out .temp/qa/idle-report
 ```
 
-`--secondary-report` writes `secondary-report.json` (`motion3d-secondary-report` v3, `Motion3dSecondaryReport` in
+`--secondary-report` writes `secondary-report.json` (`motion3d-secondary-report` v4, `Motion3dSecondaryReport` in
 `src/t2-3d/contact/report.ts`) beside `summary.json`. `armGarment` measures where the arm centrelines cross her body and
 clothing, by side, segment and garment, so a reviewer can replay the moment a forearm or a hand enters a coat when every
 simulated body centre is clear. `surface`, added in version 2, measures where the deformed surfaces themselves cross:
@@ -1756,7 +1756,9 @@ pnpm qa:motion3d run --model "/models/rig.pmx" --scenario jump --seconds 30 --so
   measured vertex, read at its body's centre, so a helper such as a weight bone that no vertex follows is no tip): `lag`, how far a tip sits from its drawn place against its anchor in bind heights; `rebound`, reversals of a
   tip's step against its anchor per tip and second and the distance between two reversals; and `frozen`, episodes of
   half a second or more in which a tip stands still against its anchor (under 1e-4 bind heights per second) while the
-  anchor moves (its joint over 1e-3 bind heights or 0.05° per second).
+  anchor moves (its joint over 1e-3 bind heights or 0.05° per second). `frozen` leaves out the tips in `locked`: the
+  tips of chains whose every hang joint, from the tip up to its anchor, allows no turn on any axis. The author locked
+  such a chain to move with its anchor, so it stands still against it by design; whether it looks stiff is for review.
 - `flips` per part: every run of frames in which one bone swings more than `FAST_SWING_DEG` (45°) between two frames,
   with the worst ten and their intervals.
 - `skirt`: the width along X, in the lower body's frame, of cloth vertices below the lower body bone at the bind pose

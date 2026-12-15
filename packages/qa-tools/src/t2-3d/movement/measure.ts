@@ -155,8 +155,13 @@ export interface MovementFollow {
    * counts reversals per tip and second; an excursion is the distance between two reversals, bind heights.
    */
   readonly rebound: { readonly perSecond: number, readonly excursion: { readonly median: number, readonly p95: number, readonly max: number } }
-  /** Episodes of `FROZEN_MIN_FRAMES` or more in which a tip stood still against its anchor while the anchor moved, longest first. */
+  /**
+   * Episodes of `FROZEN_MIN_FRAMES` or more in which a tip stood still against its anchor while the anchor moved, longest
+   * first. Tips of chains the author locked to their anchor are left out: they stand still by design.
+   */
   readonly frozen: { readonly episodes: number, readonly frames: number, readonly longest: readonly MovementEpisode[] }
+  /** The tips of chains whose every hang joint allows no turn, which `frozen` leaves out, by bone name. */
+  readonly locked: readonly string[]
 }
 
 /** Swings of single bones against their parent faster than `FAST_SWING_DEG` between two frames. */
@@ -851,6 +856,8 @@ export class MovementMeasure {
     const max = this.lagMax[part]
     const frozen = tips.flatMap((tip) => {
       tip.frozen.close()
+      if (this.source.chains.locked[tip.bone])
+        return []
       return tip.frozen.done.filter(e => e.to - e.from + 1 >= FROZEN_MIN_FRAMES).map(e => ({ tip, e }))
     })
     frozen.sort((a, b) => (b.e.to - b.e.from) - (a.e.to - a.e.from) || a.e.from - b.e.from || a.tip.bone - b.tip.bone)
@@ -866,6 +873,7 @@ export class MovementMeasure {
         frames: frozen.reduce((sum, { e }) => sum + e.to - e.from + 1, 0),
         longest: frozen.slice(0, LIST_LENGTH).map(({ tip, e }) => this.episode(tip.bone, part, e)),
       },
+      locked: tips.filter(tip => this.source.chains.locked[tip.bone]).map(tip => this.source.bones[tip.bone].name),
     }
   }
 
