@@ -1,0 +1,380 @@
+import type { Motion3dSecondaryReport } from '../contact/report'
+import type { MeshAgreement, MeshPeaks } from '../secondary-replay/mesh'
+import type { BehaviourCheck } from '../secondary-replay/report'
+import type { SecondaryLimits } from './limits'
+import type { BaselineCase } from './matrix'
+
+import { SECONDARY_REPORT_KIND, SECONDARY_REPORT_VERSION } from '../contact/report'
+import { SURFACE_CHECKS } from '../contact/surface-contact'
+import { MOVEMENT_PARTS } from '../movement/measure'
+import { SECONDARY_REPLAY_KIND, SECONDARY_REPLAY_VERSION } from '../secondary-replay/report'
+import { BASELINE_RUNTIME } from './matrix'
+
+/**
+ * One check of one case. `missing`: the reading the check needs is absent or broken, which fails like `fail`.
+ * `inapplicable`: the rig has no part the check reads, with the geometry evidence in `note`; it needs the owner's
+ * approved reason before it counts. `reading`: reported without a limit.
+ */
+export interface BaselineVerdict {
+  readonly case: string
+  readonly stage: 'native' | 'rates' | 'transitions'
+  readonly check: string
+  readonly status: 'pass' | 'fail' | 'missing' | 'inapplicable' | 'reading'
+  readonly value: number | null
+  readonly limit: number | null
+  /** Where the worst reading is: scored seconds, or seconds after the recovery clock, with what it names. */
+  readonly at: string | null
+  readonly note: string
+}
+
+/** The run record the matrix writes beside each output: the command's exit code. */
+export interface BaselineCaseRecord {
+  readonly exit: number | null
+}
+
+/** What a judged native case gives the judge: its run record, report and summary, each null when absent. */
+export interface NativeInput {
+  readonly entry: BaselineCase
+  readonly record: BaselineCaseRecord | null
+  readonly report: Motion3dSecondaryReport | null
+  readonly summary: { readonly secondary?: { readonly restJitter?: { readonly degPerFrame: number, readonly bone: string | null } } } | null
+}
+
+/** The parts of a `qa:motion3d secondary-replay` report the judge reads. */
+export interface ReplayReportInput {
+  readonly kind: string
+  readonly version: number
+  readonly span?: 'event' | 'scored'
+  readonly cases: readonly { readonly recipe: string, readonly rate: number, readonly deterministic: boolean, readonly behaviour: readonly BehaviourCheck[] }[]
+  readonly mesh: { readonly cases: readonly { readonly recipe: string, readonly rate: number, readonly peaks: MeshPeaks, readonly agreement: MeshAgreement | null }[] } | null
+}
+
+export interface ReplayInput {
+  /** The case or rig the replay belongs to. */
+  readonly name: string
+  readonly record: BaselineCaseRecord | null
+  readonly report: ReplayReportInput | null
+}
+
+const fixed = (value: number, digits = 3) => Number(value.toFixed(digits)).toString()
+
+function verdict(base: Pick<BaselineVerdict, 'case' | 'stage' | 'check'>, value: number, limit: number, at: string | null, note = '', higherFails = true): BaselineVerdict {
+  const ok = higherFails ? value <= limit : value >= limit
+  return { ...base, status: ok ? 'pass' : 'fail', value, limit, at, note }
+}
+
+const missing = (base: Pick<BaselineVerdict, 'case' | 'stage' | 'check'>, note: string): BaselineVerdict => ({ ...base, status: 'missing', value: null, limit: null, at: null, note })
+const inapplicable = (base: Pick<BaselineVerdict, 'case' | 'stage' | 'check'>, note: string): BaselineVerdict => ({ ...base, status: 'inapplicable', value: null, limit: null, at: null, note })
+
+/** Why a native case cannot be read at all, or null when its report is complete and pinned to the baseline runtime. */
+export function nativeIntegrity(input: NativeInput): string | null {
+  const { record, report, entry } = input
+  if (!record)
+    return 'the case never ran'
+  if (record.exit !== 0)
+    return `the run exited ${record.exit}`
+  if (!report)
+    return 'no secondary report'
+  if (report.kind !== SECONDARY_REPORT_KIND || report.version !== SECONDARY_REPORT_VERSION)
+    return `report ${report.kind} v${report.version} is not ${SECONDARY_REPORT_KIND} v${SECONDARY_REPORT_VERSION}`
+  if (report.revision.harness.dirty)
+    return 'the harness checkout was dirty'
+  if (!report.revision.baseline || !report.revision.baseline.revision.startsWith(BASELINE_RUNTIME) || report.revision.baseline.runtimeDiff.length)
+    return `the run is not pinned to the ${BASELINE_RUNTIME} runtime`
+  if (!report.equivalence.checked)
+    return 'the run did not verify that the report left it unchanged'
+  if (report.recipe.scenario !== entry.scenario || report.recipe.seed !== entry.seed || report.recipe.seconds !== entry.seconds || report.recipe.solver !== 'secondary')
+    return `the report's recipe ${report.recipe.scenario} s${report.recipe.seed} ${report.recipe.seconds} s ${report.recipe.solver} is not the case's`
+  const knobs = Object.entries(report.recipe.knobs)
+  if (knobs.length)
+    return `the run set ${knobs.map(([name, value]) => `${name}=${value}`).join(', ')}, which a baseline case leaves at the default`
+  if (report.frames.measured !== report.frames.scored)
+    return `${report.frames.measured} of ${report.frames.scored} scored frames measured`
+  return null
+}
+
+/** Judges one native 60 Hz case against the limits, each check on its own. */
+export function judgeNative(input: NativeInput, limits: SecondaryLimits): BaselineVerdict[] {
+  const name = input.entry.id
+  const base = (check: string) => ({ case: name, stage: 'native' as const, check })
+  const broken = nativeIntegrity(input)
+  const out: BaselineVerdict[] = [broken ? missing(base('integrity'), broken) : { ...base('integrity'), status: 'pass', value: null, limit: null, at: null, note: 'pinned, deterministic, every scored frame measured' }]
+  const report = broken ? null : input.report
+  const { native } = limits
+
+  for (const check of SURFACE_CHECKS) {
+    const b = base(`contact:${check}`)
+    const surface = report?.surface
+    if (!surface || surface.status === 'missing' || !surface.contact) {
+      out.push(missing(b, surface ? `surface reading missing: ${surface.missing.join(', ')}` : 'no report'))
+      continue
+    }
+    const result = surface.contact.checks[check]
+    if (result.status === 'absent') {
+      out.push(inapplicable(b, `no part of a kind the check needs: tested triangles ${result.triangles.join(' and ')}`))
+      continue
+    }
+    const cases = surface.contact.cases.filter(entry => entry.check === check)
+    const worst = cases.reduce<typeof cases[number] | null>((deepest, entry) => !deepest || entry.deepest.depth > deepest.deepest.depth ? entry : deepest, null)
+    out.push(verdict(b, worst?.deepest.depth ?? 0, native.contactDepth[check], worst ? `${fixed(worst.deepest.at, 2)} s ${worst.kind} ${worst.a.part} / ${worst.b.part}` : null, `${cases.length} cases, ${result.crossedFrames} crossed and ${result.deeperFrames} deeper-than-rest frames of ${surface.contact.frames}`))
+  }
+
+  const movement = report?.movement
+  const reading = movement?.status === 'measured' ? movement.reading : null
+  const movementMissing = movement ? `movement reading missing: ${movement.missing.join(', ')}` : 'no report'
+  if (reading && movement && movement.faults.length) {
+    out.push(missing(base('movement'), 'the report injected faults into its own measure: a detector check, not a reading of the run'))
+  }
+  else {
+    for (const part of MOVEMENT_PARTS) {
+      if (!reading) {
+        for (const check of ['flips', 'travel', 'frozen'])
+          out.push(missing(base(`${check}:${part}`), movementMissing))
+        continue
+      }
+      const flips = reading.flips[part]
+      if (reading.bones[part] === 0) {
+        out.push(inapplicable(base(`flips:${part}`), `no simulated ${part} bone`))
+      }
+      else {
+        const worst = flips.worst[0]
+        out.push(verdict(base(`flips:${part}`), flips.episodes, native.flips, worst ? `${fixed(worst.from.seconds, 2)} s ${worst.bone} ${fixed(worst.peak.value, 1)} deg` : null, `${flips.frames} frames`))
+      }
+      if (reading.vertices[part] === 0) {
+        out.push(inapplicable(base(`travel:${part}`), `no measured ${part} vertex (${reading.bones[part]} simulated bones)`))
+      }
+      else {
+        const windows = input.entry.scenario === 'jump' && reading.turns.length ? reading.turns.map(turn => turn.firstSecond) : [reading.run]
+        let value = 0
+        let at: string | null = null
+        for (const window of windows) {
+          const peak = window.parts[part]?.travel?.anchor.peak
+          if (peak && peak.value > value) {
+            value = peak.value
+            at = `${fixed(peak.seconds, 2)} s vertex ${peak.vertex}`
+          }
+        }
+        out.push(verdict(base(`travel:${part}`), value, native.travel[part], at, windows.length > 1 ? 'first second after each turn' : 'whole run'))
+      }
+      const follow = reading.follow[part]
+      if (!follow) {
+        out.push(inapplicable(base(`frozen:${part}`), `no ${part} chain tip`))
+      }
+      else {
+        const longest = follow.frozen.longest[0]
+        out.push(verdict(base(`frozen:${part}`), follow.frozen.episodes, native.frozen, longest ? `${fixed(longest.from.seconds, 2)}-${fixed(longest.to.seconds, 2)} s ${longest.bone}` : null, `${follow.frozen.frames} frames`))
+      }
+    }
+    if (!reading)
+      out.push(missing(base('skirt'), movementMissing))
+    else if (!reading.skirt)
+      out.push(inapplicable(base('skirt'), 'no cloth vertex below the lower body hangs from the trunk'))
+    else
+      out.push(verdict(base('skirt'), reading.skirt.min.share, native.skirtMin, `${fixed(reading.skirt.min.seconds, 2)} s`, `median ${fixed(reading.skirt.median)}`, false))
+
+    if (input.entry.scenario === 'jump') {
+      for (const part of MOVEMENT_PARTS) {
+        if (!reading) {
+          out.push(missing(base(`settle:${part}`), movementMissing), missing(base(`shake:${part}`), movementMissing))
+          continue
+        }
+        if (!reading.turns.length) {
+          out.push(missing(base(`settle:${part}`), 'the jump run reports no turn'))
+          continue
+        }
+        if (reading.vertices[part] === 0) {
+          out.push(inapplicable(base(`settle:${part}`), `no measured ${part} vertex`), inapplicable(base(`shake:${part}`), `no measured ${part} vertex`))
+          continue
+        }
+        let settle = 0
+        let settleAt = ''
+        let never = false
+        let shake = 0
+        let shakeAt = ''
+        for (const turn of reading.turns) {
+          const s = turn.settle[part]
+          if (!s || s.seconds === null)
+            never = true
+          else if (s.seconds > settle)
+            [settle, settleAt] = [s.seconds, `${turn.degrees} deg turn`]
+          const peak = turn.final.parts[part]?.travel?.anchor.peak
+          if (peak && peak.value > shake)
+            [shake, shakeAt] = [peak.value, `${turn.degrees} deg hold ${fixed(peak.seconds, 2)} s`]
+        }
+        out.push(never
+          ? { ...base(`settle:${part}`), status: 'fail', value: null, limit: native.settleSeconds, at: null, note: 'a hold never settles' }
+          : verdict(base(`settle:${part}`), settle, native.settleSeconds, settleAt))
+        out.push(verdict(base(`shake:${part}`), shake, native.shake, shakeAt || null, 'last two seconds of each hold'))
+      }
+    }
+    if (input.entry.scenario === 'settle') {
+      const jitter = input.summary?.secondary?.restJitter
+      out.push(jitter ? verdict(base('rest-jitter'), jitter.degPerFrame, native.restJitter, jitter.bone) : missing(base('rest-jitter'), 'the summary has no rest jitter'))
+    }
+    if (reading) {
+      for (const limit of reading.limits.readings) {
+        out.push({ ...base(`joint-limit:${limit.bone}`), status: 'reading', value: limit.max.degrees, limit: null, at: `${fixed(limit.max.seconds, 2)} s`, note: `${limit.part}, limit ${fixed(limit.limit, 1)} deg, median past it ${fixed(limit.median, 1)} deg, longest ${limit.longest?.frames ?? 0} frames, largest swing ${fixed(limit.swing.degrees, 1)} deg` })
+      }
+    }
+  }
+  return out
+}
+
+function replayIntegrity(input: ReplayInput, span: 'event' | 'scored'): string | null {
+  if (!input.record)
+    return 'the replay never ran'
+  if (input.record.exit !== 0)
+    return `the replay exited ${input.record.exit}`
+  const { report } = input
+  if (!report)
+    return 'no replay report'
+  if (report.kind !== SECONDARY_REPLAY_KIND || report.version !== SECONDARY_REPLAY_VERSION)
+    return `report ${report.kind} v${report.version} is not ${SECONDARY_REPLAY_KIND} v${SECONDARY_REPLAY_VERSION}`
+  if ((report.span ?? 'event') !== span)
+    return `the replay spans ${report.span}, not ${span}`
+  if (!report.mesh)
+    return 'the replay did not read the mesh'
+  return null
+}
+
+function agreementVerdicts(base: (check: string) => Pick<BaselineVerdict, 'case' | 'stage' | 'check'>, agreement: MeshAgreement | null, peaks: MeshPeaks, reference: MeshPeaks | null, limits: SecondaryLimits['rates'], gapsAllowed: boolean): BaselineVerdict[] {
+  const out: BaselineVerdict[] = []
+  if (!agreement || !reference)
+    return [missing(base('agreement'), 'no 60 Hz replay to compare with')]
+  if (agreement.missing > 0 || (!gapsAllowed && agreement.gaps > 0))
+    return [missing(base('agreement'), `${agreement.missing} common samples without a reading and ${agreement.gaps} in a gap`)]
+  const compared = agreement.samples - agreement.gaps
+  for (const part of MOVEMENT_PARTS) {
+    const positions = agreement.positions[part]
+    if (!positions) {
+      out.push(inapplicable(base(`positions:${part}`), `no measured ${part} vertex`))
+      continue
+    }
+    out.push(verdict(base(`positions:${part}`), positions.largest, limits.positions, `${fixed(positions.at, 2)} s`))
+    out.push(verdict(base(`positions-mean:${part}`), positions.mean, limits.positionsMean, null))
+    const lag = agreement.lag[part]
+    out.push(lag ? verdict(base(`lag:${part}`), lag.largest, limits.lag, `${fixed(lag.at, 2)} s`) : inapplicable(base(`lag:${part}`), `no ${part} chain tip`))
+    const own = peaks.travel[part]
+    const theirs = reference.travel[part]
+    if (!own || !theirs) {
+      out.push(missing(base(`peak:${part}`), 'no native travel peak'))
+    }
+    else {
+      const ratio = own.value === 0 || theirs.value === 0 ? (own.value === theirs.value ? 1 : Number.POSITIVE_INFINITY) : Math.max(own.value / theirs.value, theirs.value / own.value)
+      out.push(verdict(base(`peak:${part}`), ratio, limits.peakRatio, `${fixed(own.value, 2)} at ${fixed(own.seconds, 2)} s against ${fixed(theirs.value, 2)} at ${fixed(theirs.seconds, 2)} s`))
+    }
+  }
+  out.push(agreement.skirtWidth ? verdict(base('skirt-width'), agreement.skirtWidth.largest, limits.skirtWidth, `${fixed(agreement.skirtWidth.at, 2)} s`) : inapplicable(base('skirt-width'), 'no skirt'))
+  out.push(verdict(base('contact-state'), compared ? agreement.contactMismatch / compared : 0, limits.contactMismatch, agreement.contactMismatchAt.length ? `${agreement.contactMismatchAt.slice(0, 5).map(at => fixed(at, 2)).join(', ')} s` : null, `${agreement.contactMismatch} of ${compared} samples; largest shared-case depth difference ${fixed(agreement.contactDepth?.largest ?? 0, 4)} bind heights`))
+  return out
+}
+
+/** Judges one case's whole-span replay: each rate other than 60 Hz against 60 Hz. */
+export function judgeRates(input: ReplayInput, limits: SecondaryLimits): BaselineVerdict[] {
+  const broken = replayIntegrity(input, 'scored')
+  const base = (rate: number) => (check: string) => ({ case: input.name, stage: 'rates' as const, check: `${rate}hz:${check}` })
+  if (broken)
+    return [missing(base(0)('integrity'), broken)]
+  const report = input.report!
+  const out: BaselineVerdict[] = []
+  const nondeterministic = report.cases.filter(entry => !entry.deterministic)
+  out.push(nondeterministic.length ? { ...base(0)('determinism'), status: 'fail', value: null, limit: null, at: null, note: nondeterministic.map(entry => `${entry.rate} Hz`).join(', ') } : { ...base(0)('determinism'), status: 'pass', value: null, limit: null, at: null, note: 'every rate repeated itself' })
+  const mesh = report.mesh!.cases
+  const reference = mesh.find(entry => entry.rate === 60)
+  for (const rate of [30, 144]) {
+    const own = mesh.find(entry => entry.rate === rate)
+    if (!own || !reference) {
+      out.push(missing(base(rate)('agreement'), `no ${own ? 60 : rate} Hz replay`))
+      continue
+    }
+    if (own.peaks.nonFinite || reference.peaks.nonFinite)
+      out.push(missing(base(rate)('pose'), 'a replayed pose was not finite'))
+    out.push(...agreementVerdicts(base(rate), own.agreement, own.peaks, reference.peaks, limits.rates, false))
+  }
+  return out
+}
+
+/** The recipes whose recovery has stall or pause gaps at the common samples, which agreement leaves out on purpose. */
+const GAP_RECIPES = new Set(['stall-live', 'stall-direct', 'pause', 'carry-teleport'])
+
+/** Judges one rig's transition replays: the #331 behaviour of each event, the recovery against an event-free replay, and rate agreement. */
+export function judgeTransitions(input: ReplayInput, limits: SecondaryLimits): BaselineVerdict[] {
+  const broken = replayIntegrity(input, 'event')
+  const base = (recipe: string, rate: number) => (check: string) => ({ case: input.name, stage: 'transitions' as const, check: `${recipe}:${rate}hz:${check}` })
+  if (broken)
+    return [missing(base('all', 0)('integrity'), broken)]
+  const report = input.report!
+  const mesh = report.mesh!.cases
+  const out: BaselineVerdict[] = []
+  for (const entry of report.cases) {
+    const b = base(entry.recipe, entry.rate)
+    out.push(entry.deterministic ? { ...b('determinism'), status: 'pass', value: null, limit: null, at: null, note: '' } : { ...b('determinism'), status: 'fail', value: null, limit: null, at: null, note: 'a rerun differed' })
+    const failed = entry.behaviour.filter(check => !check.ok)
+    if (entry.behaviour.length)
+      out.push({ ...b('behaviour'), status: failed.length ? 'fail' : 'pass', value: failed.length, limit: 0, at: null, note: failed.length ? failed.map(check => `${check.id}: ${check.saw}`).join('; ') : entry.behaviour.map(check => check.id).join(', ') })
+    const own = mesh.find(other => other.recipe === entry.recipe && other.rate === entry.rate)
+    const none = mesh.find(other => other.recipe === 'none' && other.rate === entry.rate)
+    if (!own || !none) {
+      out.push(missing(b('mesh'), `no mesh reading of ${own ? 'none' : entry.recipe} at ${entry.rate} Hz`))
+      continue
+    }
+    if (entry.recipe !== 'none') {
+      for (const part of MOVEMENT_PARTS) {
+        const peak = own.peaks.travel[part]
+        const calm = none.peaks.travel[part]
+        if (!peak || !calm) {
+          out.push(inapplicable(b(`recovery:${part}`), `no measured ${part} vertex`))
+          continue
+        }
+        const ratio = calm.value > 0 ? peak.value / calm.value : peak.value > 0 ? Number.POSITIVE_INFINITY : 1
+        // `teleport-no-reset` injects the sweep a missing reset leaves, so its check passes when it trips the limit.
+        const detector = entry.recipe === 'teleport-no-reset'
+        out.push(verdict(b(`recovery:${part}`), ratio, limits.transitions.recoveryPeakRatio, `${fixed(peak.value, 2)} at ${fixed(peak.seconds, 2)} s against ${fixed(calm.value, 2)} without the event`, detector ? 'injected sweep: a detector check, passes above the limit' : '', !detector))
+      }
+    }
+    if (entry.rate !== 60) {
+      const reference = mesh.find(other => other.recipe === entry.recipe && other.rate === 60)
+      out.push(...agreementVerdicts(b, own.agreement, own.peaks, reference?.peaks ?? null, limits.rates, GAP_RECIPES.has(entry.recipe)))
+    }
+  }
+  return out
+}
+
+/** Per check, how many applicable cases pass, beside the verdict: a pooled share never clears a failing case. */
+export interface PooledShare {
+  readonly check: string
+  readonly cases: number
+  readonly passing: number
+  readonly share: number
+  /** The cases that fail or miss the check. */
+  readonly failing: readonly string[]
+}
+
+const REPLAY_RECIPE_NAMES = new Set(['none', 'stall-live', 'stall-direct', 'pause', 'seek-forward', 'seek-backward', 'cut', 'wrap', 'teleport', 'carry-teleport', 'teleport-no-reset', 'all'])
+
+/** The check id without its rate or recipe prefix, so cases pool by what they measure. */
+function pooledKey(entry: BaselineVerdict): string {
+  return `${entry.stage}:${entry.check.split(':').filter(part => !/^\d+hz$/.test(part) && !REPLAY_RECIPE_NAMES.has(part)).join(':')}`
+}
+
+export function pooledShares(verdicts: readonly BaselineVerdict[]): PooledShare[] {
+  const groups = new Map<string, BaselineVerdict[]>()
+  for (const entry of verdicts) {
+    if (entry.status === 'reading' || entry.status === 'inapplicable')
+      continue
+    const key = pooledKey(entry)
+    groups.set(key, [...groups.get(key) ?? [], entry])
+  }
+  return [...groups].map(([check, entries]) => {
+    const passing = entries.filter(entry => entry.status === 'pass').length
+    return { check, cases: entries.length, passing, share: passing / entries.length, failing: [...new Set(entries.filter(entry => entry.status === 'fail' || entry.status === 'missing').map(entry => entry.case))] }
+  }).sort((a, b) => a.check.localeCompare(b.check))
+}
+
+/** The milestone's verdict: it passes only when every applicable check of every case passes and the limits are approved. */
+export function overall(verdicts: readonly BaselineVerdict[], limits: SecondaryLimits): { readonly pass: boolean, readonly failing: number, readonly missing: number, readonly inapplicable: number, readonly diagnostic: boolean } {
+  const failing = verdicts.filter(entry => entry.status === 'fail').length
+  const absent = verdicts.filter(entry => entry.status === 'missing').length
+  const inapplicableCount = verdicts.filter(entry => entry.status === 'inapplicable').length
+  return { pass: failing === 0 && absent === 0 && limits.status === 'approved', failing, missing: absent, inapplicable: inapplicableCount, diagnostic: limits.status !== 'approved' }
+}

@@ -284,6 +284,7 @@ Every root `qa:*` script runs its entry directly with `node --import tsx`, from 
 | `pnpm qa:motion3d clearance (--models <dir> \| --list <file>) --out <new dir> [--scenarios idle-drive,speak,walk] [--seconds 40] [--seed 1] [--parallel 1-3] [--compare <clearance.json>] [--fail-above <share>] [--solver bullet\|secondary]` | Measure how often the arms pass through her body and clothing on every model of a folder or list, and compare two sweeps rig by rig. See [Arm clearance](#arm-clearance). |
 | `pnpm qa:motion3d secondary --list <file> --out <new dir> [--solver bullet\|secondary] [--backend <label>] [--parallel 1-2] [--compare <secondary.json>]` | Run the secondary solver's gate runs on every model of a list on either backend and write their measures, cost and performer digests; with `--compare`, judge them against a Bullet sweep. See [Gate sweep and the Bullet baseline](#gate-sweep-and-the-bullet-baseline). |
 | `pnpm qa:motion3d secondary-replay (--model <pmx> [--label <name>] [--recording <run dir>] \| --list <file>) --out <new dir> [--recipes <id,...>] [--rates 30,60,144]` | Replay one 60 Hz walk recording through the frame pipeline and the secondary solver's service at 30, 60 and 144 Hz, through stalls, a pause, seeks, a cut, a mixer wrap and teleports, and report each update and the differences from 60 Hz. `--span scored` replays the whole scored span and `--mesh` reads the skinned mesh. See [Secondary motion at other rates](#secondary-motion-at-other-rates). |
+| `pnpm qa:motion3d secondary-baseline run --list <rigs.tsv> --out <dir> [--rigs <label,...>] [--stages native,rates,transitions] [--parallel 1-3] [--retry-failed]`, `pnpm qa:motion3d secondary-baseline judge <dir> [--limits <file>]` | Run and judge the #337 secondary motion baseline. See [Secondary motion baseline](#secondary-motion-baseline). |
 | `pnpm qa:motion3d secondary-gate --solver <secondary.json> --bullet <secondary.json> [--clearance <clearance.json> --bullet-clearance <clearance.json>, once per seed]` | Judge a solver sweep against a Bullet sweep per rig, run and measure. See [The cutover gate](#the-cutover-gate). |
 | `pnpm qa:host smoke [--xwayland] [--expect-idle verified\|unverified] [--expect-backend <backend>] [--expect-verified <proofs>]` | Launch a temporary Electron profile and compare host signals with the runner's capabilities, then observe idle delivery every 5 seconds for 180 seconds. On Linux, also check the desktop backend and the signals it verifies. |
 | `pnpm qa:smoke [--model <path>] [--stage-host window\|desktop] [--expect-host window\|desktop] [--xwayland] [--electron-arg=<switch>...] [--settle <seconds>] [--allow <json>] [--out <dir>]` | Start the app from a fresh profile and fail on any renderer exception, `console.error`, browser error, or main-process error in any window. See [Clean-start smoke](#clean-start-smoke). |
@@ -1909,6 +1910,31 @@ substeps follow the kept carry and some update takes a count a cleared carry
 would not. A failing check is a finding, not a failure of the command. The exit code is 1 when a replay did not repeat itself, read inputs
 away from its destination, left the carry rule outside a teleport, did not see
 the injected sweep, or a model failed, and 2 on invalid arguments. The model filename without its extension supplies the default label. Labels accept Unicode letters, numbers, spaces, dots, hyphens and underscores. A label cannot start with a dot or space or equal the summary filename `secondary-replay.json` (case insensitive).
+
+### Secondary motion baseline
+
+```bash
+pnpm qa:motion3d secondary-baseline run --list rigs.tsv --out .temp/qa/secondary-baseline --parallel 3
+pnpm qa:motion3d secondary-baseline judge .temp/qa/secondary-baseline
+```
+
+The #337 baseline: every case of the matrix in `src/t2-3d/secondary-baseline/matrix.ts` on the seven rigs, judged
+against the limits in `limits.ts`. Run it from a clean commit whose runtime equals `d1483838d`: each native run takes
+`--baseline d1483838d`, which refuses a runtime difference. `run` writes `plan.json` (harness commit, rig digests,
+cases) and refuses another plan in the same directory. Then it runs three stages, each case a child
+`qa:motion3d` process with its own `log.txt` and `case.json` (exit code, arguments without the model path, times):
+
+- `native/<case>/run/`: `qa:motion3d run` with the secondary solver, `--secondary-report`, `--verify-determinism`
+  and the tracked bones: `idle-drive`, `speak`, `walk`, `settle` and `jump` for 30 s, seeds 1 to 3 of `idle-drive`,
+  `speak` and `walk` for 40 s, and seeds 4 to 6 of `idle-drive` on the coat rig.
+- `rates/<case>/`: `secondary-replay --span scored --mesh` of the case's recording at 30, 60 and 144 Hz.
+- `transitions/<rig>/`: `secondary-replay --mesh`, every recipe at every rate, on the rig's `walk` recording.
+
+A rerun skips cases with a `case.json`; `--retry-failed` moves a failed attempt aside and runs it again. `judge`
+writes `judgement.json` and `judgement.md`: each check of each case on its own, then each check's pooled share. A
+pooled share never clears a failing case. A missing or broken reading fails like a limit. A check the rig has no part
+for is `inapplicable`, with its geometry as evidence. The milestone passes only when nothing fails or is missing and
+the limits' `status` is `approved`; until then every verdict is diagnostic. A limit never moves to clear a result.
 
 ### Trace format
 
