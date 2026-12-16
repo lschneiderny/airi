@@ -27,14 +27,15 @@ function repositoryFiles(): string[] {
   return result.stdout.split('\n').filter(path => path && existsSync(join(repoRoot, path)))
 }
 
-const app: WorkspacePackage = { dir: 'apps/stage-tamagotchi', name: 'app', dependencies: ['@proj-airi/motion-library'] }
+const app: WorkspacePackage = { dir: 'apps/stage-tamagotchi', name: 'app', dependencies: ['@proj-airi/motion-library', '@proj-airi/stage-ui-three'] }
 const library: WorkspacePackage = { dir: 'packages/motion-library', name: '@proj-airi/motion-library', dependencies: [] }
+const three: WorkspacePackage = { dir: 'packages/stage-ui-three', name: '@proj-airi/stage-ui-three', dependencies: ['@proj-airi/motion-library'] }
 const original = { source: 'original', authors: ['AIRI fork contributors'], method: 'authored key poses', license: 'MIT', attribution: 'Original motion.', permittedUses: ['transform', 'repository', 'package', 'redistribute'] }
 const walk = JSON.stringify({ format: 'airi-motion-library/track@1', id: 'walk', root: Array.from({ length: 300 }, (_, index) => index / 7) })
 
 /** Runs the check on a repository holding only the app, the library package, and `files`. */
 function findIn(files: Record<string, string>): string[] {
-  return findRecordedMotion([app, library], Object.keys(files), path => files[path]!).map(finding => `${finding.path}: ${finding.reason}`)
+  return findRecordedMotion([app, library, three], Object.keys(files), path => files[path]!).map(finding => `${finding.path}: ${finding.reason}`)
 }
 
 function manifest(...entries: Record<string, unknown>[]): string {
@@ -83,15 +84,25 @@ describe('the curated library', () => {
   })
 
   it('rejects a motion file anywhere in a shipped package, VRMA included, and a take embedded in its code', () => {
+    const take = `export const TAKE = [${Array.from({ length: 300 }, (_, index) => (index / 7).toFixed(4)).join(', ')}]`
     expect(findIn({
       'apps/stage-tamagotchi/src/renderer/public/idle_loop.vrma': '',
       'packages/motion-library/src/walk.vmd': '',
-      'packages/motion-library/src/take.ts': `export const TAKE = [${Array.from({ length: 300 }, (_, index) => (index / 7).toFixed(4)).join(', ')}]`,
+      'packages/motion-library/src/take.ts': take,
+      'packages/stage-ui-three/src/take.ts': take,
     })).toEqual([
       'apps/stage-tamagotchi/src/renderer/public/idle_loop.vrma: is a motion data file in a shipped package; ship motion through the curated library',
       'packages/motion-library/src/walk.vmd: is a motion data file in a shipped package; ship motion through the curated library',
       'packages/motion-library/src/take.ts: holds a run of 300 numbers (more than 64), which reads as a recorded take',
+      'packages/stage-ui-three/src/take.ts: holds a run of 300 numbers (more than 64), which reads as a recorded take',
     ])
+  })
+
+  it('rejects a motion file in the library even when the manifest lists it', () => {
+    expect(findIn({
+      [libraryManifest]: manifest({ id: 'idle', file: 'v1/tracks/idle.vrma', contentId: contentIdOf(walk), provenance: original }),
+      [`${libraryDir}/v1/tracks/idle.vrma`]: walk,
+    })).toContain(`${libraryDir}/v1/tracks/idle.vrma: is a motion data file in a shipped package; ship motion through the curated library`)
   })
 })
 
