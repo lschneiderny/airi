@@ -12,7 +12,7 @@ import { meshSampleTimes } from '../secondary-replay/mesh'
 import { planReplay, planScoredReplay, REFERENCE_RATE, REPLAY_RATES, REPLAY_RECIPES } from '../secondary-replay/plan'
 import { SECONDARY_REPLAY_KIND, SECONDARY_REPLAY_VERSION } from '../secondary-replay/report'
 import { limitsProblem } from './limits'
-import { BASELINE_RUNTIME } from './matrix'
+import { BASELINE_RUNTIME, WARMUP_SECONDS } from './matrix'
 
 /**
  * One check of one case. `missing`: the reading the check needs is absent or broken, which fails like `fail`.
@@ -118,6 +118,10 @@ export function nativeIntegrity(input: NativeInput): string | null {
   const knobs = Object.entries(report.recipe.knobs)
   if (knobs.length)
     return `the run set ${knobs.map(([name, value]) => `${name}=${value}`).join(', ')}, which a baseline case leaves at the default`
+  if (report.recipe.hz !== REFERENCE_RATE || report.recipe.warmupSeconds !== WARMUP_SECONDS
+    || report.frames.warmup !== WARMUP_SECONDS * REFERENCE_RATE || report.frames.scored !== entry.seconds * REFERENCE_RATE) {
+    return 'the native report does not cover the planned warm-up and scored frames at 60 Hz'
+  }
   if (report.frames.measured !== report.frames.scored)
     return `${report.frames.measured} of ${report.frames.scored} scored frames measured`
   return null
@@ -515,24 +519,29 @@ const STATUS_RANK: Record<BaselineVerdict['status'], number> = { pass: 0, readin
 export function judgeRegression(candidate: readonly BaselineVerdict[], reference: readonly BaselineVerdict[], limits: SecondaryLimits): BaselineVerdict[] {
   const key = (entry: BaselineVerdict) => `${entry.stage}|${entry.case}|${entry.check}`
   const judged = (list: readonly BaselineVerdict[]) => {
-    const map = new Map<string, BaselineVerdict | null>()
+    const entries = new Map<string, BaselineVerdict>()
+    const duplicates = new Set<string>()
     for (const entry of list) {
-      if (entry.status !== 'reading')
-        map.set(key(entry), map.has(key(entry)) ? null : entry)
+      if (entry.status === 'reading')
+        continue
+      const id = key(entry)
+      if (entries.has(id))
+        duplicates.add(id)
+      else
+        entries.set(id, entry)
     }
-    return map
+    return { entries, duplicates }
   }
   const after = judged(candidate)
   const before = judged(reference)
   const out: BaselineVerdict[] = []
-  for (const id of new Set([...after.keys(), ...before.keys()])) {
-    const now = after.get(id)
-    const then = before.get(id)
-    const any = (now ?? then)!
-    const base = { case: any.case, stage: any.stage, check: `regress:${any.check}` }
-    const family = checkFamily(any.check)
-    if (now === null || then === null) {
-      out.push(missing(base, `the ${now === null ? 'candidate' : 'baseline'} judges the check more than once`))
+  for (const [id, entry] of new Map([...after.entries, ...before.entries])) {
+    const now = after.entries.get(id)
+    const then = before.entries.get(id)
+    const base = { case: entry.case, stage: entry.stage, check: `regress:${entry.check}` }
+    const family = checkFamily(entry.check)
+    if (after.duplicates.has(id) || before.duplicates.has(id)) {
+      out.push(missing(base, `the ${after.duplicates.has(id) ? 'candidate' : 'baseline'} judges the check more than once`))
       continue
     }
     if (!now || !then) {

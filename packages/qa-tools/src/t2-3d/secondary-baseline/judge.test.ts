@@ -146,6 +146,15 @@ describe('regression against a baseline', () => {
     expect(judgeRegression([], [reading('travel:cloth', 1)], approved).map(entry => entry.status)).toEqual(['missing'])
   })
 
+  it('reports duplicate checks even when neither side has a unique reading', () => {
+    const repeated = [reading('travel:cloth', 1), reading('travel:cloth', 2)]
+    for (const [candidate, reference] of [[repeated, repeated], [repeated, []], [[], repeated]]) {
+      expect(judgeRegression(candidate, reference, approved)).toMatchObject([
+        { check: 'regress:travel:cloth', status: 'missing', note: expect.stringMatching(/more than once/) },
+      ])
+    }
+  })
+
   it('passes a full judgement compared with itself, with a tolerance or a status rule for every check it makes', () => {
     const verdicts: BaselineVerdict[] = [...judgeRates(scored('rig--walk--s1--30s', agreement()), approved), ...judgeTransitions(transitions(), approved), reading('travel:cloth', 2), reading('skirt', 0.8), { ...reading('settle:hair', null, 'fail'), note: 'a hold never settles' }]
     const regression = judgeRegression(verdicts, verdicts, approved)

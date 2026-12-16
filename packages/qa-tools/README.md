@@ -1959,8 +1959,9 @@ that names the check (`contact:hair-head`) or its family (`skirt-width`) with a 
 diagnostic, and `--limits` refuses a file that breaks these rules.
 
 Two kinds of limit apply together. The quality limits judge every reading against one bar for all rigs. With
-`judge --reference <baseline judgement.json>`, each check is also judged against the same check of a baseline judged
-under approved limits of the same version, as `regress:<check>`. The comparison runs over the checks either side has,
+`judge <dir> --limits <approved limits.json> --reference <baseline judgement.json>`, each `regress:<check>` compares
+a check with its baseline. Both sides must use the same limits, exemptions and approval record. The judge compares
+the full contents of the limits file, including the version. It checks every measurement on either side,
 so a check only one side has, a check one side could not read, and a change between applicable and inapplicable are
 missing. A number may be worse than its baseline by the limits' `regression` tolerance for its check family: higher
 for most checks, lower for `skirt` and for the injected no-reset sweep, which must keep tripping its limit. A check
