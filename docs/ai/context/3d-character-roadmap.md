@@ -19,7 +19,7 @@ The draft's three 3D-only tiers are not recorded in any of these sources, so the
 
 The 3D work is on `main`. It landed from `luke/feat/fullscreen-stage` on 2026-11-06 in six slices (PRs #13 to #17 and this page's update), under the trunk-and-flag structure in [Lazy 3D renderers](../adr/2026-11-04-lazy-3d-renderers.md):
 
-- The MMD and VRM scenes load only when such a model is selected. `pnpm check:bundle` fails if three, three-mmd, three-vrm, or Tres reach the Live2D startup chunks, and the `airi/lazy-3d-renderers` lint rule rejects static imports of the 3D renderers outside their lazy entries.
+- The MMD and VRM scenes load only when such a model is selected. `pnpm check:bundle` fails if three, three-mmd, three-vrm, Tres, or the motion library reach the Live2D startup chunks, and the `airi/lazy-3d-renderers` lint rule rejects static imports of the 3D renderers outside their lazy entries.
 - The Desktop stage setting is off by default and gates only the desktop stage host: the transparent full-screen window, click-through, dragging, locomotion, home persistence, and floating-chat anchoring. MMD clips, curation, and the body work in the classic window whenever an MMD model is selected.
 - `AIRI_STAGE_HOST=desktop` overrides the setting in development builds only.
 
@@ -539,7 +539,7 @@ The first launch in a fresh checkout can fail while Vite optimizes the Three.js 
 
 ## Where generated motion stands (2026-12-12)
 
-The runtime holds no recorded take. `scripts/dev-tools/recorded-motion.test.ts`, which `pnpm verify` runs, fails if the shipped app gains a lab dependency, a motion file or a long numeric table in a body-motion package. Each fitted constant is held equal to its fixture by a lab-tools test, and `pnpm verify` runs that test when the fixture alone changes.
+The runtime holds no recorded take. `scripts/dev-tools/recorded-motion.test.ts`, which `pnpm verify` runs, fails if the shipped app gains a lab dependency, a motion file or a long numeric table in a body-motion package. Since 2026-12-16 it also approves the curated motion library's files by their manifest (next section). Each fitted constant is held equal to its fixture by a lab-tools test, and `pnpm verify` runs that test when the fixture alone changes.
 
 What is fitted, by scene:
 
@@ -558,6 +558,19 @@ Open follow-up issues on the tracker on 2026-12-12:
 - Talk: 240, 242, 243, 244, 248, 265, 266, 269, 274, 279.
 - Site: none.
 - Still open on the tracker though a merged pull request answered them: 202 (PR 233), 203 (PR 286), 204 (PR 224), 207 (PR 239), 219 (PRs 249 and 280), 230 (PR 264), 238 (PR 278), 273 (PR 290).
+
+## Library-driven acting (2026-12-16)
+
+The [whole-body acting spec](https://github.com/lschneiderny/airi/issues/365) replaces generated-only motion with a curated offline library: motion matching for travel and directed selection for acting, played by a shared performer on MMD and Three.js VRM. The [curated motion library ADR](../adr/2026-12-16-curated-motion-library.md) records the source rule. The generated motion stays as the comparison.
+
+| Ticket | Scope | Status |
+| --- | --- | --- |
+| [366](https://github.com/lschneiderny/airi/issues/366) | The 30-second performance and current MMD and VRM baselines | Open |
+| [367](https://github.com/lschneiderny/airi/issues/367) | The approved offline starter library: policy, tracks, travel index, validation, loading and the guard | Built: `packages/motion-library` holds starts, three strides and stops on both feet, a directed wave with either hand, and the idle the VRM stage now plays in place of `idle_loop.vrma` |
+| [368](https://github.com/lschneiderny/airi/issues/368) | Match a walk and direct a wave on MMD and Three.js VRM | Open |
+| [369](https://github.com/lschneiderny/airi/issues/369) to [376](https://github.com/lschneiderny/airi/issues/376) | New humanoid imports, weight through turns and stops, gaze and rest, speech timing, VRM desktop walking, interruptions, display hand-off, platform verification | Open |
+
+Done is the spec's 30-second performance on both formats, unseen rigs included, and live desktop walking and interruptions on both renderers, rated by the owner.
 
 ## Open across milestones
 
