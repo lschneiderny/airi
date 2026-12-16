@@ -1,11 +1,13 @@
-import type { Motion3dSecondaryReport } from '../contact/report'
+import type { Motion3dSecondaryReport, SecondaryReportClipSpan } from '../contact/report'
 import type { MeshAgreement, MeshPeaks, MeshSampleDifference } from '../secondary-replay/mesh'
 import type { ReplayRecipe } from '../secondary-replay/plan'
 import type { BehaviourCheck } from '../secondary-replay/report'
 import type { SecondaryLimits } from './limits'
 import type { BaselineCase } from './matrix'
 
-import { SECONDARY_REPORT_KIND, SECONDARY_REPORT_VERSION } from '../contact/report'
+import { isDeepStrictEqual } from 'node:util'
+
+import { clipSpans, SECONDARY_REPORT_KIND, SECONDARY_REPORT_VERSION } from '../contact/report'
 import { SURFACE_CHECKS } from '../contact/surface-contact'
 import { MOVEMENT_PARTS } from '../movement/measure'
 import { cueFrame } from '../runner/cues'
@@ -14,7 +16,7 @@ import { meshAgreement, meshSampleTimes } from '../secondary-replay/mesh'
 import { planReplay, planScoredReplay, REFERENCE_RATE, REPLAY_RATES, REPLAY_RECIPES } from '../secondary-replay/plan'
 import { SECONDARY_REPLAY_KIND, SECONDARY_REPLAY_VERSION } from '../secondary-replay/report'
 import { limitsProblem } from './limits'
-import { BASELINE_RUNTIME, WARMUP_SECONDS } from './matrix'
+import { WARMUP_SECONDS } from './matrix'
 
 /**
  * One check of one case. `missing`: the reading the check needs is absent or broken, which fails like `fail`.
@@ -40,10 +42,14 @@ export interface BaselineCaseRecord {
 
 /** What a judged native case gives the judge: its run record, report and summary, each null when absent. */
 export interface NativeInput {
+  readonly runtime: string
   readonly entry: BaselineCase
   readonly record: BaselineCaseRecord | null
   readonly report: Motion3dSecondaryReport | null
-  readonly summary: { readonly secondary?: { readonly restJitter?: { readonly degPerFrame: number, readonly bone: string | null } } } | null
+  readonly summary: {
+    readonly owned?: Parameters<typeof clipSpans>[0]
+    readonly secondary?: { readonly restJitter?: { readonly degPerFrame: number, readonly bone: string | null } }
+  } | null
 }
 
 /** The parts of a `qa:motion3d secondary-replay` report the judge reads. */
@@ -109,7 +115,16 @@ function scenarioTurns(entry: BaselineCase): { degrees: number, frame: number }[
   return (scenario?.timeline(entry.seed, entry.seconds) ?? []).flatMap(cue => cue.kind === 'hold-turn' ? [{ degrees: cue.degrees, frame: cueFrame(cue.at, WARMUP_SECONDS) - WARMUP_SECONDS * REFERENCE_RATE }] : [])
 }
 
-/** Why a native case cannot be read at all, or null when its report is complete and pinned to the baseline runtime. */
+export function clipFixtureProblem(owned: Parameters<typeof clipSpans>[0] | undefined, frames: number, reported: readonly SecondaryReportClipSpan[]): string | null {
+  if (!owned || owned.perFrame?.length !== frames)
+    return 'the clip fixture lacks a complete arm ownership recording'
+  const spans = clipSpans(owned)
+  if (spans.filter(span => span.side === 'right').length !== 2 || !isDeepStrictEqual(spans, reported))
+    return 'the clip fixture must record both right-arm claims in the summary and the contact report'
+  return null
+}
+
+/** Why a native case cannot be read at all, or null when its report is complete and pinned to the planned runtime. */
 export function nativeIntegrity(input: NativeInput): string | null {
   const { record, report, entry } = input
   if (!record)
@@ -122,8 +137,8 @@ export function nativeIntegrity(input: NativeInput): string | null {
     return `report ${report.kind} v${report.version} is not ${SECONDARY_REPORT_KIND} v${SECONDARY_REPORT_VERSION}`
   if (report.revision.harness.dirty)
     return 'the harness checkout was dirty'
-  if (!report.revision.baseline || !report.revision.baseline.revision.startsWith(BASELINE_RUNTIME) || report.revision.baseline.runtimeDiff.length)
-    return `the run is not pinned to the ${BASELINE_RUNTIME} runtime`
+  if (!report.revision.baseline || !report.revision.baseline.revision.startsWith(input.runtime) || report.revision.baseline.runtimeDiff.length)
+    return `the run is not pinned to the ${input.runtime} runtime`
   if (!report.equivalence.checked)
     return 'the run did not verify that the report left it unchanged'
   if (report.recipe.scenario !== entry.scenario || report.recipe.seed !== entry.seed || report.recipe.seconds !== entry.seconds || report.recipe.solver !== 'secondary')
@@ -137,6 +152,8 @@ export function nativeIntegrity(input: NativeInput): string | null {
   }
   if (report.frames.measured !== report.frames.scored)
     return `${report.frames.measured} of ${report.frames.scored} scored frames measured`
+  if (entry.scenario === 'gesture-under-clip')
+    return clipFixtureProblem(input.summary?.owned, report.frames.scored, report.surface?.clip)
   return null
 }
 

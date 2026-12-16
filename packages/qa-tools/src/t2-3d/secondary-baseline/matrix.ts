@@ -1,5 +1,7 @@
 import type { ClearanceModel } from '../clearance/results'
 
+import { isDeepStrictEqual } from 'node:util'
+
 /**
  * The #331 matrix: what the secondary motion baseline and every later comparison run on each rig. Each case is one
  * native 60 Hz `qa:motion3d run` with the secondary report, then one replay of its pre-physics recording at 30, 60 and
@@ -32,20 +34,34 @@ export interface BaselineCase {
 const id = (rig: string, scenario: string, seed: number, seconds: number) => `${rig}--${scenario}--s${seed}--${seconds}s`
 
 /**
- * The cases of the matrix for the given rigs: the five scenarios with seed 1 for 30 scored seconds; the arm clearance
+ * The cases of the matrix for the given rigs: the six scenarios with seed 1 for 30 scored seconds; the arm clearance
  * cases idle-drive, speak and walk with seeds 1 to 3 for 40 scored seconds; and on the coat rig of #303, idle-drive with
  * seeds 4 to 6 for 40 scored seconds. Every case has 10 s of warm-up.
  */
 export function baselineCases(rigs: readonly string[], coatRig = 'chisa'): BaselineCase[] {
   return rigs.flatMap(rig => [
-    ...(['idle-drive', 'speak', 'walk', 'settle', 'jump'] as const).map(scenario => ({ id: id(rig, scenario, 1, 30), rig, scenario, seed: 1, seconds: 30, source: 'scenario' as const, transitions: scenario === 'walk' })),
+    ...(['idle-drive', 'speak', 'walk', 'settle', 'jump', 'gesture-under-clip'] as const).map(scenario => ({ id: id(rig, scenario, 1, 30), rig, scenario, seed: 1, seconds: 30, source: 'scenario' as const, transitions: scenario === 'walk' })),
     ...(['idle-drive', 'speak', 'walk'] as const).flatMap(scenario => [1, 2, 3].map(seed => ({ id: id(rig, scenario, seed, 40), rig, scenario, seed, seconds: 40, source: 'clearance' as const, transitions: false }))),
     ...rig === coatRig ? [4, 5, 6].map(seed => ({ id: id(rig, 'idle-drive', seed, 40), rig, scenario: 'idle-drive', seed, seconds: 40, source: 'coat-seeds' as const, transitions: false })) : [],
   ])
 }
 
-/** The arguments after `qa:motion3d` that run one case natively, pinned to the baseline runtime. */
-export function nativeArguments(entry: BaselineCase, model: ClearanceModel, out: string): string[] {
+export interface MatrixInputs {
+  readonly runtime: string
+  readonly performers: Readonly<Record<string, string>>
+}
+
+/** Compare only the recorded performer. The solver's own motion is expected to change. */
+export function referenceProblem(cases: readonly BaselineCase[], performers: MatrixInputs['performers'], reference: MatrixInputs): string | null {
+  if (reference.runtime !== BASELINE_RUNTIME)
+    return `--reference must use the original ${BASELINE_RUNTIME} runtime`
+  if (!isDeepStrictEqual(reference.performers, performers) || cases.some(entry => !performers[entry.id]))
+    return '--reference and the judged matrix must have identical pre-physics recordings for every case'
+  return null
+}
+
+/** The arguments after `qa:motion3d` that run one case natively, pinned to the planned runtime. */
+export function nativeArguments(entry: BaselineCase, model: ClearanceModel, out: string, runtime: string): string[] {
   return [
     'run',
     `--model=${model.path}`,
@@ -57,7 +73,7 @@ export function nativeArguments(entry: BaselineCase, model: ClearanceModel, out:
     '--secondary-report',
     // The settle scenario's rest jitter comes from the secondary measure, which reads only.
     ...entry.scenario === 'settle' ? ['--secondary'] : [],
-    `--baseline=${BASELINE_RUNTIME}`,
+    `--baseline=${runtime}`,
     '--verify-determinism',
     ...TRACKED_BONES.map(bone => `--track-bone=${bone}`),
     `--out=${out}`,
