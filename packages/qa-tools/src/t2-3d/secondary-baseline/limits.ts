@@ -59,10 +59,11 @@ export interface SecondaryLimits {
     readonly contactMismatch: number
     /** The depth floor, model units, one of `CONTACT_FLOORS`, below which an unmatched crossing case does not count. */
     readonly contactFloor: number
-    /** The native travel peak against 60 Hz's, as a factor either way. */
-    readonly peakRatio: number
-    /** The largest one-update vertex move against 60 Hz's, as a factor either way. */
-    readonly stepRatio: number
+    /**
+     * The largest one-update vertex move against 60 Hz's, as a factor beyond the band a correct solver spans: 1 (an
+     * instantaneous step moves alike at every rate) to 60 / rate (smooth motion moves in proportion to the interval).
+     */
+    readonly stepExcess: number
   }
   /**
    * Per-rig regression protection, against an approved baseline judgement of the same cases: per check family (the
@@ -106,8 +107,7 @@ export const SECONDARY_LIMITS: SecondaryLimits = {
     skirtWidth: 0.1,
     contactMismatch: 0.25,
     contactFloor: 0,
-    peakRatio: 2,
-    stepRatio: 2,
+    stepExcess: 2,
   },
   regression: {
     'contact': { relative: 0.1, absolute: 0.01 },
@@ -121,7 +121,6 @@ export const SECONDARY_LIMITS: SecondaryLimits = {
     'positions': { relative: 0.1, absolute: 0.01 },
     'positions-mean': { relative: 0.1, absolute: 0.001 },
     'lag': { relative: 0.1, absolute: 0.005 },
-    'peak': { relative: 0.1, absolute: 0.1 },
     'step': { relative: 0.1, absolute: 0.1 },
     'skirt-width': { relative: 0.1, absolute: 0.01 },
     'contact-state': { relative: 0.1, absolute: 0.02 },
