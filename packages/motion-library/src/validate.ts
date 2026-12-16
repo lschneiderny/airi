@@ -2,7 +2,7 @@ import type { BodyGroup, Foot, LibraryBone, Track, TravelEntry, TravelFeatures, 
 import type { Vec3 } from './math'
 
 import { angleBetween, length3, sub } from './math'
-import { trackDuration, trackFrame } from './sample'
+import { sampleTrack, trackDuration, trackFrame } from './sample'
 import { footPoint, solveWorld } from './skeleton'
 
 /** The group each bone belongs to. A track writes only the bones of the groups it declares. */
@@ -35,6 +35,8 @@ export const BONE_GROUP: Readonly<Record<LibraryBone, BodyGroup>> = {
 export const CONTACT_SLIP = 0.012
 /** How far a planted pivot may sit above or below the ground. */
 export const CONTACT_HEIGHT = 0.012
+/** Samples per frame interval at which planted pivots are checked. */
+const CONTACT_SAMPLES = 4
 /** The fastest a bone may turn, degrees per second, and the largest change of that speed between frames. */
 export const MAX_ANGULAR_SPEED = 900
 export const MAX_ANGULAR_ACCELERATION = 30000
@@ -86,6 +88,8 @@ function checkStructure(track: Track, problems: string[]): void {
   const writesRoot = track.groups.includes('hips')
   if (track.root.length !== (writesRoot ? track.frameCount * 3 : 0))
     problems.push(writesRoot ? `has ${track.root.length / 3} root frames, not ${track.frameCount}` : 'moves the root without the hips group')
+  if (track.kind === 'travel' && (!writesRoot || !track.groups.includes('legs')))
+    problems.push('travels without writing the hips and legs')
   for (const bone of track.bones) {
     if (!track.groups.includes(BONE_GROUP[bone]))
       problems.push(`writes ${bone} outside its declared groups`)
@@ -152,20 +156,23 @@ function checkContacts(track: Track, duration: number, problems: string[]): void
       }
     }
   }
+  // A performer samples between frames, so each pivot is checked at several points of every frame interval. A flat foot
+  // keeps both its heel and its ball down.
+  const step = 1 / (track.fps * CONTACT_SAMPLES)
   for (const contact of track.contacts) {
     for (const pivot of contact.pivots) {
-      const point = pivot.kind === 'ball' ? 'ball' : 'heel'
-      let anchor: Vec3 | undefined
-      for (let index = 0; index < track.frameCount; index++) {
-        if (!within(frameTime(track, index), pivot.start, pivot.end))
-          continue
-        const { root, rotations } = trackFrame(track, index)
-        const position = footPoint(solveWorld(root!, rotations), contact.foot, point)
-        anchor ??= position
-        const slip = length3(sub([position[0], 0, position[2]], [anchor[0], 0, anchor[2]]))
-        if (slip > CONTACT_SLIP || Math.abs(position[1]) > CONTACT_HEIGHT) {
-          problems.push(`${contact.foot} ${point} slides ${slip.toFixed(4)} L or sits ${position[1].toFixed(4)} L off the ground at ${frameTime(track, index).toFixed(3)} s`)
-          break
+      const points = pivot.kind === 'flat' ? (['heel', 'ball'] as const) : ([pivot.kind] as const)
+      for (const point of points) {
+        let anchor: Vec3 | undefined
+        for (let time = pivot.start; time <= pivot.end + EPSILON; time += step) {
+          const { root, rotations } = sampleTrack(track, Math.min(time, pivot.end))
+          const position = footPoint(solveWorld(root!, rotations), contact.foot, point)
+          anchor ??= position
+          const slip = length3(sub([position[0], 0, position[2]], [anchor[0], 0, anchor[2]]))
+          if (slip > CONTACT_SLIP || Math.abs(position[1]) > CONTACT_HEIGHT) {
+            problems.push(`${contact.foot} ${point} slides ${slip.toFixed(4)} L or sits ${position[1].toFixed(4)} L off the ground at ${time.toFixed(3)} s`)
+            break
+          }
         }
       }
     }
@@ -267,7 +274,10 @@ export function chains(exit: TravelFeatures, entry: TravelFeatures): boolean {
     && Math.hypot(exit.right[0] - entry.right[0], exit.right[1] - entry.right[1]) <= CHAIN_FOOT_TOLERANCE
 }
 
-/** Every reason the travel index disagrees with its tracks or leaves a travel entry without a way on. */
+/**
+ * Every reason the travel index disagrees with its tracks or leaves a travel entry without a way on. A successor counts
+ * only while it is itself accepted, so removing one entry can leave another without a way on.
+ */
 export function validateTravelIndex(index: TravelIndex, tracks: ReadonlyMap<string, Track>): Map<string, string[]> {
   const problems = new Map<string, string[]>()
   const note = (id: string, problem: string) => problems.set(id, [...(problems.get(id) ?? []), problem])
@@ -284,9 +294,6 @@ export function validateTravelIndex(index: TravelIndex, tracks: ReadonlyMap<stri
     const expected = travelFeatures(track, entry.role, entry.foot)
     if (JSON.stringify(expected) !== JSON.stringify(entry))
       note(entry.id, 'index features disagree with the track')
-    const successorRoles: readonly TravelEntry['role'][] = entry.role === 'stop' ? ['start'] : ['stride', 'stop']
-    if (!index.entries.some(next => successorRoles.includes(next.role) && chains(entry.exit, next.entry)))
-      note(entry.id, 'ends in a pose no indexed entry starts from')
     if (entry.role === 'start' && Math.abs(entry.entry.speed) > CHAIN_SPEED_TOLERANCE)
       note(entry.id, 'starts while already moving')
     if (entry.role === 'stop' && Math.abs(entry.exit.speed) > CHAIN_SPEED_TOLERANCE)
@@ -295,6 +302,18 @@ export function validateTravelIndex(index: TravelIndex, tracks: ReadonlyMap<stri
   for (const track of tracks.values()) {
     if (track.kind === 'travel' && !index.entries.some(entry => entry.id === track.id))
       note(track.id, 'is a travel track missing from the travel index')
+  }
+  for (let changed = true; changed;) {
+    changed = false
+    for (const entry of index.entries) {
+      if (problems.has(entry.id))
+        continue
+      const successorRoles: readonly TravelEntry['role'][] = entry.role === 'stop' ? ['start'] : ['stride', 'stop']
+      if (!index.entries.some(next => !problems.has(next.id) && successorRoles.includes(next.role) && chains(entry.exit, next.entry))) {
+        note(entry.id, 'ends in a pose no accepted entry starts from')
+        changed = true
+      }
+    }
   }
   return problems
 }
