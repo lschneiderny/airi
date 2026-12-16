@@ -484,8 +484,8 @@ const relocation = new Matrix4()
 /**
  * Moves the root along the floor line in model units, for drags and teleports. The body re-plants both feet beside the
  * new root and drops its walk goal, so the next gait frame never undoes the move. `teleport: true` relocates physics
- * rigidly with her, so hair and cloth keep their shape and motion and nothing sweeps the jump (Bullet resets instead);
- * `teleport: false` leaves physics simulating the drag. Locomotion moves the root through the body's root handle instead.
+ * rigidly with her, so hair and cloth keep their shape and motion and nothing sweeps the jump (Bullet resets instead),
+ * unless the rebase cut a stride or step, which resets; `teleport: false` leaves physics simulating the drag. Locomotion moves the root through the body's root handle instead.
  */
 function setRootX(x: number, options: { teleport: boolean }) {
   dragging = !options.teleport
@@ -495,8 +495,11 @@ function setRootX(x: number, options: { teleport: boolean }) {
   // The host placed her, so the director drops its goal and held goal; the body drops its own in `rebase`.
   stance?.clearGoal()
   moveRootX(modelGroup, x, relocation)
-  body?.rebase(x)
-  if (options.teleport)
+  const cut = body?.rebase(x) ?? false
+  // A teleport that stops a stride also cuts the pose, and a cut resets at the destination.
+  if (options.teleport && cut)
+    animation?.pipeline.requestPhysicsReset()
+  else if (options.teleport)
     animation?.pipeline.requestPhysicsRelocation(relocation)
   publishPlacement()
 }
@@ -1789,6 +1792,8 @@ watch(motionDriver, () => {
   if (mesh && rig)
     replaceNatural(new MMDNaturalAdapter(props.modelId ?? props.modelSrc ?? ''))
   body?.resetPerformance()
+  // The switch cuts the pose without a fade, so physics starts again from the new one.
+  animation?.pipeline.requestPhysicsReset()
   observeTraceEvents()
 })
 

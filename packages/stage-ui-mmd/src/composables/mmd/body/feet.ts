@@ -149,8 +149,9 @@ export class MMDFootContact {
     }
   }
 
-  /** The caller moved the root to `root`: re-plant both feet at their bind offsets beside it. */
-  rebase(root: MMDRootPose): void {
+  /** The caller moved the root to `root`: re-plant both feet at their bind offsets beside it. Answers whether a foot was mid-step. */
+  rebase(root: MMDRootPose): boolean {
+    const stepping = sides.some(side => this.steps[side] !== undefined)
     this.root = root
     const bind = this.bindAnchors()
     for (const side of sides) {
@@ -159,6 +160,7 @@ export class MMDFootContact {
       this.planted[side] = toGroundAnchor(bind[side], root)
     }
     this.planner?.setAnchors(bind)
+    return stepping
   }
 
   private bindAnchors(): Record<Foot, FootAnchor> {

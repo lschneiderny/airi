@@ -85,8 +85,6 @@ export class MMDFramePipeline {
   private resetRequested = false
   /** Rigid relocations asked for since the last physics stage, composed in order; null for none. */
   private relocation: Matrix4 | null = null
-  /** Whether physics ran on the last step, so turning it back on resets it at the pose it returns to; null before any step. */
-  private physicsWasOn: boolean | null = null
   private readonly onLoop = () => {
     this.resetPhysics = true
   }
@@ -133,6 +131,13 @@ export class MMDFramePipeline {
    */
   requestPhysicsRelocation(transform: Matrix4): void {
     this.relocation = (this.relocation ?? new Matrix4()).premultiply(transform)
+  }
+
+  /** Turns physics on or off. Turned back on, it starts again from the pose it returns to: its state is from before it stopped. */
+  setPhysicsEnabled(enabled: boolean): void {
+    if (enabled && this.options.physics === false)
+      this.resetPhysics = true
+    this.options.physics = enabled
   }
 
   step(delta: number): void {
@@ -183,17 +188,13 @@ export class MMDFramePipeline {
     this.metrics.measure('beforePhysics', () => mmd.beforePhysics(this.options))
     this.metrics.measure('physics.reset', () => {
       const physics = mmd.physics
-      const on = this.options.physics !== false
-      // Turned back on, physics starts again from the pose it returns to: its own state is from before it stopped.
-      const reenabled = on && this.physicsWasOn === false
-      this.physicsWasOn = on
-      const relocation = on ? this.relocation : null
+      const relocation = this.options.physics !== false ? this.relocation : null
       this.relocation = null
       const carried = relocation !== null && isTransitionPhysics(physics)
       // A reset asked for in the same step wins over a relocation: the pose changed beyond a rigid move. Bullet cannot
       // carry its bodies, so a relocation resets it, as a requested reset.
       const requested = this.resetRequested || (relocation !== null && !carried)
-      if (this.resetPhysics || requested || reenabled) {
+      if (this.resetPhysics || requested) {
         physics?.reset?.()
         if (requested)
           this.metrics.recordPhysicsReset()

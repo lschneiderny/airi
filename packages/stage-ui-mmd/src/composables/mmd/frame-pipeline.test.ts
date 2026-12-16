@@ -184,19 +184,26 @@ describe('mmd frame pipeline', () => {
       update: () => events.push('physics'),
     }
     mmd.physics = physics
-    pipeline.options.physics = true
+    pipeline.setPhysicsEnabled(true)
     pipeline.step(1 / 60)
-    pipeline.options.physics = false
+    pipeline.setPhysicsEnabled(false)
     pipeline.step(1 / 60)
     pipeline.requestPhysicsRelocation(new Matrix4().makeTranslation(1, 0, 0))
     pipeline.step(1 / 60)
-    expect(events).toEqual(['physics'])
+    expect(events).toEqual(['reset', 'physics'])
 
     events.length = 0
-    pipeline.options.physics = true
+    pipeline.setPhysicsEnabled(true)
     pipeline.step(1 / 60)
     pipeline.step(1 / 60)
     expect(events).toEqual(['reset', 'physics', 'physics'])
+
+    // Off and on again between two frames, as while paused, it still starts again.
+    events.length = 0
+    pipeline.setPhysicsEnabled(false)
+    pipeline.setPhysicsEnabled(true)
+    pipeline.step(1 / 60)
+    expect(events).toEqual(['reset', 'physics'])
   })
 
   it('counts requested physics resets once per applied reset and never counts a loop wrap', () => {

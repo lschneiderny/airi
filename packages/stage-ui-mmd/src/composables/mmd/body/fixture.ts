@@ -182,11 +182,13 @@ export function bodyFixture(eyeBindYaw = 0, kneeMax = Math.PI, options: { hair?:
   const setInput = (next: Partial<MMDBodyInput>) => {
     current = { ...current, ...next }
   }
-  /** Mirrors `MMD.vue`'s `setRootX`: a drag or teleport moves the root, re-bases the body, and only a teleport relocates physics. */
+  /** Mirrors `MMD.vue`'s `setRootX`: a drag or teleport moves the root, re-bases the body, and only a teleport relocates physics, or resets it when the rebase cut the pose. */
   const setRootX = (x: number, { teleport }: { teleport: boolean }) => {
     const move = moveRootX(mesh, x, new Matrix4())
-    body.rebase(x)
-    if (teleport)
+    const cut = body.rebase(x)
+    if (teleport && cut)
+      pipeline.requestPhysicsReset()
+    else if (teleport)
       pipeline.requestPhysicsRelocation(move)
   }
   pipeline.poseStages.push({ id: 'natural', run: () => {} }, ...body.poseStages)

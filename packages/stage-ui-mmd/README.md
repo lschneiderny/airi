@@ -331,9 +331,10 @@ rule is split: per-frame root motion from the `locomotion` stage and a drag
 feel the travel. A teleport asks for a rigid relocation
 (`requestPhysicsRelocation` with the root's world move): the secondary solver
 carries hair and cloth there with their shape, motion and fractional time, and
-sweeps nothing across the jump; Bullet cannot, so it resets once. A reset asked
-for in the same frame, a loop wrap, or physics turned back on resets at the
-destination instead. During a measurement, `measurement.physicsResets` counts
+sweeps nothing across the jump; Bullet cannot, so it resets once. A teleport
+that stops a stride or a step cuts the pose as well, so it resets. A reset asked
+for in the same frame, a loop wrap, a motion driver switch, or physics turned
+back on (`setPhysicsEnabled`) resets at the destination instead. During a measurement, `measurement.physicsResets` counts
 the resets that callers requested (`requestPhysicsReset`, and a relocation that
 Bullet turns into a reset); loop wraps and re-enables are not counted.
 
