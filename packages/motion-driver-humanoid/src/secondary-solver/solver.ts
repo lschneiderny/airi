@@ -102,6 +102,11 @@ export class SecondarySolver {
   private contactPairs: Int32Array
   private contactDistance: Float64Array
   private contactCount = 0
+  /**
+   * Where the contact grid's cells start, moved by `relocate`: the grid sets the order in which contact pairs are found
+   * and solved, so a body relocated by a translation keeps its cells and solves its contacts in the same order.
+   */
+  private readonly gridOrigin = new Float64Array(3)
   /** Per bucket, the last sample (plus one) that searched it, so a search visits each bucket once. */
   private readonly bucketStamp: Int32Array
   private gravity: [number, number, number]
@@ -229,6 +234,69 @@ export class SecondarySolver {
   }
 
   /**
+   * Moves the whole simulation by one rigid transform: the unit quaternion `rotation` (`x, y, z, w`) about the origin,
+   * then `translation`. Particles, the frame inputs of the last update and of this one, and the collider ends and box
+   * frames move with it; velocities, swings and the other directions it keeps turn with it. The carry, the contact pairs
+   * and the sides they keep stay as they are, and the contact grid moves along. So the next update, whose inputs the
+   * caller writes at the destination, steps as if the body had stood there all along, and nothing sweeps the distance
+   * between. Gravity stays the world's. The grid's cells stay square to the world, so after a turn the contacts may be
+   * found in another order and the output differs by the order's rounding; a translation alone repeats it exactly.
+   */
+  relocate(rotation: readonly [number, number, number, number], translation: readonly [number, number, number]): void {
+    if (!this.started)
+      return
+    const [qx, qy, qz, qw] = rotation
+    const [tx, ty, tz] = translation
+    // v + 2w (q x v) + 2 q x (q x v), the rotation of `v` by the unit quaternion `q`, then the translation for a point.
+    const turn = (list: Float64Array, move: boolean): void => {
+      for (let i = 0; i < list.length; i += 3) {
+        const x = list[i]
+        const y = list[i + 1]
+        const z = list[i + 2]
+        const ux = 2 * (qy * z - qz * y)
+        const uy = 2 * (qz * x - qx * z)
+        const uz = 2 * (qx * y - qy * x)
+        list[i] = x + qw * ux + (qy * uz - qz * uy) + (move ? tx : 0)
+        list[i + 1] = y + qw * uy + (qz * ux - qx * uz) + (move ? ty : 0)
+        list[i + 2] = z + qw * uz + (qx * uy - qy * ux) + (move ? tz : 0)
+      }
+    }
+    // `q * r` for each rotation `r` of the list; with `conjugate`, `q * r * q⁻¹`, for a turn measured in world space.
+    const compose = (list: Float64Array, conjugate: boolean): void => {
+      for (let i = 0; i < list.length; i += 4) {
+        const x = list[i]
+        const y = list[i + 1]
+        const z = list[i + 2]
+        const w = list[i + 3]
+        let rx = qw * x + qx * w + qy * z - qz * y
+        let ry = qw * y - qx * z + qy * w + qz * x
+        let rz = qw * z + qx * y - qy * x + qz * w
+        let rw = qw * w - qx * x - qy * y - qz * z
+        if (conjugate) {
+          const cx = rx * qw - rw * qx - ry * qz + rz * qy
+          const cy = ry * qw - rw * qy - rz * qx + rx * qz
+          const cz = rz * qw - rw * qz - rx * qy + ry * qx
+          rw = rw * qw + rx * qx + ry * qy + rz * qz
+          rx = cx
+          ry = cy
+          rz = cz
+        }
+        list[i] = rx
+        list[i + 1] = ry
+        list[i + 2] = rz
+        list[i + 3] = rw
+      }
+    }
+    for (const points of [this.gridOrigin, this.position, this.previous, this.base, this.basePosition, this.lastBase, this.sampleBase, this.lastSampleBase, this.colliderA, this.colliderB, this.lastColliderA, this.lastColliderB, this.nowA, this.nowB, this.wasA, this.wasB, this.sampleCentre])
+      turn(points, true)
+    for (const directions of [this.velocity, this.lengthCorrection, this.target, this.sampleMove, this.nowAxes, this.wasAxes])
+      turn(directions, false)
+    compose(this.colliderQuaternion, false)
+    compose(this.lastColliderQuaternion, false)
+    compose(this.swing, true)
+  }
+
+  /**
    * Advances by `seconds` and answers how many substeps it took. Substeps run at fixed simulated times; the time left
    * over carries to the next update. An update with more than `SECONDARY_MAX_SUBSTEPS` substeps in it runs that many
    * across its whole change of pose, drops the rest of the time and empties the carry.
@@ -344,6 +412,7 @@ export class SecondarySolver {
     const cell = this.contactCell
     const start = this.bucketStart
     const mask = start.length - 2
+    const [ox, oy, oz] = this.gridOrigin
     start.fill(0)
     for (let s = 0; s < count; s++) {
       const a = samples.a[s] * 3
@@ -353,7 +422,7 @@ export class SecondarySolver {
       centre[s3] = p[a] + (p[b] - p[a]) * t
       centre[s3 + 1] = p[a + 1] + (p[b + 1] - p[a + 1]) * t
       centre[s3 + 2] = p[a + 2] + (p[b + 2] - p[a + 2]) * t
-      const bucket = cellHash(Math.floor(centre[s3] / cell), Math.floor(centre[s3 + 1] / cell), Math.floor(centre[s3 + 2] / cell)) & mask
+      const bucket = cellHash(Math.floor((centre[s3] - ox) / cell), Math.floor((centre[s3 + 1] - oy) / cell), Math.floor((centre[s3 + 2] - oz) / cell)) & mask
       this.sampleBucket[s] = bucket
       start[bucket + 1]++
     }
@@ -404,9 +473,9 @@ export class SecondarySolver {
     this.contactCount = 0
     for (let i = 0; i < count; i++) {
       const i3 = i * 3
-      const xi = centre[i3]
-      const yi = centre[i3 + 1]
-      const zi = centre[i3 + 2]
+      const xi = centre[i3] - ox
+      const yi = centre[i3 + 1] - oy
+      const zi = centre[i3 + 2] - oz
       const far = 2 * radius[i] + CONTACT_MARGIN + Math.hypot(move[i3], move[i3 + 1], move[i3 + 2]) + largestMove
       const x0 = Math.floor((xi - far) / cell)
       const x1 = Math.floor((xi + far) / cell)

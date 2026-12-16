@@ -854,6 +854,56 @@ describe('secondarySolver', () => {
       expect(directionDifferenceDegrees(smooth.solver, stalled.solver, segment)).toBeLessThan(0.5)
   })
 
+  it('carries shape, motion, carry and collider history through a rigid relocation, without sweeping the jump', () => {
+    // A quarter turn about the vertical, gravity's axis, and a move of several rig sizes.
+    const half = Math.PI / 4
+    const rotation = [0, Math.sin(half), 0, Math.cos(half)] as const
+    const translation = [7, 0.5, -3] as const
+    const relocate = (list: Float64Array): void => {
+      for (let i = 0; i < list.length; i += 3) {
+        const [x, y, z] = [list[i], list[i + 1], list[i + 2]]
+        // A quarter turn about y takes x to -z and z to x.
+        list[i] = z + translation[0]
+        list[i + 1] = y + translation[1]
+        list[i + 2] = -x + translation[2]
+      }
+    }
+    const still = withHang(latticeWithCapsule())
+    const moved = withHang(latticeWithCapsule())
+    const swept = withHang(latticeWithCapsule())
+    // 50 Hz leaves a carry of 0.8 substeps after every update; the capsule moves through the lattice the whole time.
+    const frame = (k: number, solver: SecondarySolver, rest: Float64Array, away: boolean): number => {
+      placeCapsule(solver, -2 + k / 25)
+      placeRig(solver, rest, sway(k / 50))
+      if (away) {
+        relocate(solver.basePosition)
+        relocate(solver.colliderA)
+        relocate(solver.colliderB)
+      }
+      return solver.step(1 / 50)
+    }
+    for (let k = 1; k <= 40; k++) {
+      for (const { solver, rest } of [still, moved, swept])
+        frame(k, solver, rest, false)
+    }
+    moved.solver.relocate(rotation, translation)
+    const counts: number[][] = [[], []]
+    for (let k = 41; k <= 70; k++) {
+      counts[0].push(frame(k, still.solver, still.rest, false))
+      counts[1].push(frame(k, moved.solver, moved.rest, true))
+      frame(k, swept.solver, swept.rest, true)
+    }
+    const expected = still.solver.position.slice()
+    relocate(expected)
+    const gap = (solver: SecondarySolver): number => Math.max(...Array.from(expected, (value, i) => Math.abs(value - solver.position[i])))
+
+    // The same substeps, so the carry came through, and the same shape where the body now stands.
+    expect(counts[1]).toEqual(counts[0])
+    expect(gap(moved.solver)).toBeLessThan(1e-9)
+    // Without the relocation the solver drags the lattice across the jump.
+    expect(gap(swept.solver)).toBeGreaterThan(0.1)
+  })
+
   it('returns a bent chain to its rest direction without gravity', () => {
     const { solver, rest } = withHang(chainSketch(4, [1, 0, 0], { length: 0.5 }))
     hold(solver, rest, 2)
