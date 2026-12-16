@@ -942,6 +942,54 @@ describe('contact between simulated bodies', () => {
     expect(crossChains().worst).toBeGreaterThan(-0.02)
   })
 
+  it('solves competing contacts in the same order after a rigid move, so the shape comes through', () => {
+    // A move that is no whole number of grid cells: the grid's cells must move along, or the contacts change order.
+    const translation = [3.3, 0.7, -1.9] as const
+    const relocate = (list: Float64Array): void => {
+      for (let i = 0; i < list.length; i += 3) {
+        for (let axis = 0; axis < 3; axis++)
+          list[i + axis] += translation[axis]
+      }
+    }
+    // Chain A's samples come between two of chain B's, 0.125 from each, and both push them at once.
+    const sketch = twoChains([0, 0, 0], [0, -1, 0], [-0.875, -0.75, -1], [1, 0, 0])
+    // The skeleton places all of chain B, so it sweeps through chain A as a bar.
+    sketch.particles.slice(4).forEach((particle) => {
+      particle.mass = 0
+    })
+    // Still, placed chains far off, so the rig has more samples than a search cube has cells and the grid is searched.
+    for (let chain = 0; chain < 14; chain++) {
+      const first = sketch.particles.length
+      for (let i = 0; i < 4; i++)
+        sketch.particles.push({ at: [20 + chain, -0.5 * i, 0], mass: 0 })
+      for (let i = 0; i < 3; i++) {
+        sketch.segments.push({ from: first + i, to: first + i + 1, parent: i === 0 ? -1 : sketch.segments.length - 1 })
+        for (const t of [0.5, 1])
+          sketch.samples!.push({ a: first + i, b: first + i + 1, t, radius: 0.1, colliders: [], group: 2 })
+      }
+    }
+    const run = (away: boolean): SecondarySolver => {
+      const { rig, rest } = buildRig(sketch)
+      const solver = new SecondarySolver(rig, { gravity: [0, 0, 0] })
+      // The jump comes mid-sweep.
+      for (let frame = 1; frame <= 60; frame++) {
+        if (away && frame === 28)
+          solver.relocate([0, 0, 0, 1], translation)
+        solver.basePosition.set(rest)
+        placeChains(solver, rest, [0, 0, 0], [0, 0, frame / 30])
+        if (away && frame >= 28)
+          relocate(solver.basePosition)
+        solver.step(1 / 60)
+      }
+      return solver
+    }
+    const expected = run(false).position.slice()
+    relocate(expected)
+    const moved = run(true).position
+
+    expect(Math.max(...Array.from(expected, (value, i) => Math.abs(value - moved[i])))).toBeLessThan(1e-9)
+  })
+
   it('meets a chain the skeleton moves into another from past the search margin in one update', () => {
     const sketch = twoChains([0, 0, 0], [0, -1, 0], [-1, -0.75, -1], [1, 0, 0])
     // The skeleton places all of chain B, as it places a bone-following sleeve.
