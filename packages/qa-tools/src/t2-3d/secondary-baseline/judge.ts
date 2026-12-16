@@ -564,9 +564,9 @@ export function judgeTransitions(input: ReplayInput, limits: SecondaryLimits): B
       out.push(missing(b('pose'), posed))
       continue
     }
+    // The injected sweep must trip the detector. Only real transitions need to agree across rates.
+    const detector = entry.recipe === 'teleport-no-reset'
     if (entry.recipe !== 'none') {
-      // `teleport-no-reset` injects the sweep a missing reset leaves, so its checks pass when they trip the limit.
-      const detector = entry.recipe === 'teleport-no-reset'
       for (const part of MOVEMENT_PARTS) {
         for (const [check, read, limit] of [['recovery', 'travel', limits.transitions.recoveryPeakRatio], ['recovery-step', 'step', limits.transitions.recoveryStepRatio]] as const) {
           const peak = own.peaks[read][part]
@@ -582,7 +582,13 @@ export function judgeTransitions(input: ReplayInput, limits: SecondaryLimits): B
     }
     if (entry.rate !== 60) {
       const reference = mesh.find(other => other.recipe === entry.recipe && other.rate === 60)
-      out.push(...agreementVerdicts(b, own.agreement, own.samples, entry.rate, own.peaks, reference?.peaks ?? null, limits.rates, expected.times))
+      const agreement = agreementVerdicts(b, own.agreement, own.samples, entry.rate, own.peaks, reference?.peaks ?? null, limits.rates, expected.times)
+      for (const row of agreement) {
+        if (detector && (row.status === 'pass' || row.status === 'fail'))
+          out.push({ ...row, status: 'reading', limit: null, note: `Injected sweep. ${row.note}`.trim() })
+        else
+          out.push(row)
+      }
     }
   }
   return out
