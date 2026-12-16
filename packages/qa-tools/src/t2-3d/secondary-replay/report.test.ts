@@ -6,10 +6,10 @@ import { describe, expect, it } from 'vitest'
 import { carryStep, planReplay } from './plan'
 import { behaviourChecks, catchUp, turnDegrees } from './report'
 
-/** The update sequence a plan gives when the service receives `deliver(interval)` on each update and resets where asked. */
-function updatesOf(recipe: Parameters<typeof planReplay>[0], rate: number, deliver: (interval: number, k: number) => number, resetAt: (k: number) => boolean = () => false): { plan: ReturnType<typeof planReplay>, updates: ReplayUpdates } {
+/** The update sequence a plan gives when the service receives `deliver(interval)` on each update, and resets and relocates where asked. */
+function updatesOf(recipe: Parameters<typeof planReplay>[0], rate: number, deliver: (interval: number, k: number) => number, resetAt: (k: number) => boolean = () => false, relocatedAt: (k: number) => boolean = () => false): { plan: ReturnType<typeof planReplay>, updates: ReplayUpdates } {
   const plan = planReplay(recipe, rate, 10)
-  const updates: ReplayUpdates = { wall: [], interval: [], advance: [], pose: [], root: [], offsetX: [], event: [], delta: [], reset: [], substeps: [], carry: [], capped: [], deflection: [], speed: [] }
+  const updates: ReplayUpdates = { wall: [], interval: [], advance: [], pose: [], root: [], offsetX: [], event: [], delta: [], reset: [], relocated: [], substeps: [], carry: [], capped: [], deflection: [], speed: [] }
   let carry = 0
   plan.updates.forEach((planned, k) => {
     const delta = deliver(planned.interval, k)
@@ -25,6 +25,7 @@ function updatesOf(recipe: Parameters<typeof planReplay>[0], rate: number, deliv
     updates.event.push(planned.event?.kind ?? null)
     updates.delta.push(delta)
     updates.reset.push(reset)
+    updates.relocated.push(relocatedAt(k))
     updates.substeps.push(step.substeps)
     updates.carry.push(step.carry)
     updates.capped.push(step.capped)
@@ -71,8 +72,8 @@ describe('behaviourChecks', () => {
 
 describe('carry-kept and rigid-relocation', () => {
   it('passes a kept carry only when the substeps can tell it from a cleared one, and a relocation only when the output matches', () => {
-    const kept = updatesOf('carry-teleport', 144, interval => interval)
-    const e = kept.plan.eventUpdate
+    const e = planReplay('carry-teleport', 144, 10).eventUpdate
+    const kept = updatesOf('carry-teleport', 144, interval => interval, () => false, k => k === e)
     const checks = behaviourChecks('carry-teleport', kept.plan, kept.updates, { carryBreak: null, relocation: [0, 0, 0] })
     expect(check(checks, 'carry-kept')).toMatchObject({ ok: true, saw: expect.stringContaining('the carry was kept') })
     // A solver that clears the carry at the teleport without a reset takes the cleared count at the probe.
@@ -80,6 +81,9 @@ describe('carry-kept and rigid-relocation', () => {
     dropped.updates.reset[e] = false
     expect(check(behaviourChecks('carry-teleport', dropped.plan, dropped.updates, { carryBreak: null, relocation: [0, 0] }), 'carry-kept')).toMatchObject({ ok: false, saw: expect.stringContaining('the carry was cleared') })
     expect(check(checks, 'rigid-relocation')?.ok).toBe(true)
+    // Matching output proves nothing when the service was never told: the relocation must have reached it.
+    const silent = updatesOf('carry-teleport', 144, interval => interval)
+    expect(check(behaviourChecks('carry-teleport', silent.plan, silent.updates, { carryBreak: null, relocation: [0, 0] }), 'rigid-relocation')).toMatchObject({ ok: false, saw: expect.stringContaining('not relocated') })
     // A solver that dropped the carry at the teleport leaves the carry rule at some later update.
     expect(check(behaviourChecks('carry-teleport', kept.plan, kept.updates, { carryBreak: e + 1, relocation: [0, 0] }), 'carry-kept')?.ok).toBe(false)
     expect(check(behaviourChecks('carry-teleport', kept.plan, kept.updates, { carryBreak: null, relocation: [0, 0.01] }), 'rigid-relocation')?.ok).toBe(false)

@@ -101,8 +101,8 @@ function rigidRelocation(updates: ReplayUpdates, e: number, relocation: readonly
   return {
     id: 'rigid-relocation',
     wants: 'relocate rigidly, without a reset: shape and motion as if the body had not moved (#342)',
-    saw: `${updates.reset[e] ? 'reset; ' : ''}${largest === null ? 'no replay without the teleport' : `${largest.toExponential(3)} bind heights from the replay without the teleport on the event's update and the next`}`,
-    ok: !updates.reset[e] && largest !== null && largest <= RELOCATION_TOLERANCE,
+    saw: `${updates.reset[e] ? 'reset; ' : updates.relocated[e] ? 'relocated; ' : 'not relocated; '}${largest === null ? 'no replay without the teleport' : `${largest.toExponential(3)} bind heights from the replay without the teleport on the event's update and the next`}`,
+    ok: !updates.reset[e] && updates.relocated[e] && largest !== null && largest <= RELOCATION_TOLERANCE,
   }
 }
 
@@ -186,8 +186,10 @@ export function behaviourChecks(recipe: ReplayRecipe, plan: ReplayPlan, updates:
     }
     case 'teleport-no-reset': {
       // The injected fault must fail the relocation check: this shows the check can see a sweep.
+      // The output itself must differ: an unannounced teleport alone already fails rigid-relocation.
       const relocation = rigidRelocation(updates, e, observed.relocation)
-      checks.push({ id: 'sweep-detected', wants: 'rigid-relocation sees the injected sweep', saw: relocation.saw, ok: !relocation.ok && !updates.reset[e] && observed.relocation !== null })
+      const largest = observed.relocation ? Math.max(observed.relocation[0], observed.relocation[1] ?? 0) : null
+      checks.push({ id: 'sweep-detected', wants: 'rigid-relocation sees the injected sweep', saw: relocation.saw, ok: !relocation.ok && !updates.reset[e] && !updates.relocated[e] && largest !== null && largest > RELOCATION_TOLERANCE })
       break
     }
     case 'none':
@@ -289,7 +291,7 @@ export interface ReplayCaseReport {
   /** The largest reading in the recovery window, at native update times. */
   readonly peaks: { readonly speed: NativePeak, readonly deflection: NativePeak }
   /** What the service did where the recovery clock starts. */
-  readonly atZero: { readonly delta: number | null, readonly substeps: number, readonly carry: number, readonly reset: boolean }
+  readonly atZero: { readonly delta: number | null, readonly substeps: number, readonly carry: number, readonly reset: boolean, readonly relocated: boolean }
   /**
    * Readings on the event's update and the one after it. `jump` is the largest distance a simulated point moved
    * relative to its anchor on the event's update, bind heights: a solver that sweeps across a relocation leaves its
@@ -346,7 +348,7 @@ export function caseReport(result: ReplayResult, rerunDigest: string, expected: 
     relocation: relocation && { atEvent: relocation[0], next: relocation[1], recovery: Math.max(...relocation) },
     behaviour: behaviourChecks(plan.recipe, plan, updates, { carryBreak: result.carryBreak, relocation }),
     peaks: { speed: nativePeak(updates.speed, updates.wall, z, zeroWall), deflection: nativePeak(updates.deflection, updates.wall, z, zeroWall) },
-    atZero: { delta: updates.delta[z], substeps: updates.substeps[z], carry: updates.carry[z], reset: updates.reset[z] },
+    atZero: { delta: updates.delta[z], substeps: updates.substeps[z], carry: updates.carry[z], reset: updates.reset[z], relocated: updates.relocated[z] },
     atEvent: { speed: updates.speed.slice(e, e + 2), deflection: updates.deflection.slice(e, e + 2), jump: updates.speed[e] * (updates.wall[e] - updates.wall[e - 1]) },
     against60: reference && plan.rate !== REFERENCE_RATE ? sampleDifferences(result, reference) : null,
     regular: { interval: updates.interval[regular], delta: updates.delta[regular], substeps: updates.substeps[regular] },

@@ -344,7 +344,7 @@ function printRig(report: Awaited<ReturnType<typeof replayRig>>['report']) {
     const zero = entry.atZero
     const largest = entry.against60?.reduce((worst, sample) => Math.max(worst, sample.largest ?? 0), 0)
     const failed = entry.behaviour.filter(check => !check.ok).map(check => check.id)
-    console.info(`  ${entry.recipe.padEnd(17)} ${String(entry.rate).padStart(4)}  ${entry.deterministic ? 'yes' : 'NO '}  ${`${zero.substeps} ${fixed((zero.delta ?? Number.NaN) * 1000, 2)} ms ${fixed(zero.carry * 1000, 3)} ms${zero.reset ? ' reset' : ''}`.padEnd(37)} ${`${fixed(entry.peaks.speed.value, 3)}@${fixed(entry.peaks.speed.seconds, 3)}`.padEnd(19)} ${fixed(largest, 5).padEnd(22)} ${failed.length ? `FAILS ${failed.join(',')}` : entry.recipe === 'teleport-no-reset' ? 'injected sweep seen' : 'as #331 asks'}`)
+    console.info(`  ${entry.recipe.padEnd(17)} ${String(entry.rate).padStart(4)}  ${entry.deterministic ? 'yes' : 'NO '}  ${`${zero.substeps} ${fixed((zero.delta ?? Number.NaN) * 1000, 2)} ms ${fixed(zero.carry * 1000, 3)} ms${zero.reset ? ' reset' : zero.relocated ? ' relocated' : ''}`.padEnd(37)} ${`${fixed(entry.peaks.speed.value, 3)}@${fixed(entry.peaks.speed.seconds, 3)}`.padEnd(19)} ${fixed(largest, 5).padEnd(22)} ${failed.length ? `FAILS ${failed.join(',')}` : entry.recipe === 'teleport-no-reset' ? 'injected sweep seen' : 'as #331 asks'}`)
   }
 }
 

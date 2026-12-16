@@ -18,10 +18,12 @@ export const REFERENCE_RATE = 60
  * - `seek-forward`, `seek-backward`: pose and root jump one second along the recording; the scene asks for a reset.
  * - `cut`: the pose jumps half a second ahead while the root keeps its place; the scene asks for a reset.
  * - `wrap`: a mixer loop wraps, the pose returns to the start of a two-second loop, and the pipeline resets on the loop.
- * - `teleport`: the root moves one bind height along the ground line; the scene asks for a reset, as the app does today.
+ * - `teleport`: the root moves one bind height along the ground line; the replay announces it to the pipeline as a rigid
+ *   relocation, as the scene's teleport does.
  * - `carry-teleport`: `teleport` one substep fraction after a frame half a substep late, so the solver carries time into
  *   it; the update after it lasts a probe interval whose substeps tell a kept carry from a cleared one.
- * - `teleport-no-reset`: `teleport` without the reset: an injected fault in which the solver sweeps across the jump.
+ * - `teleport-no-reset`: `teleport` unannounced, with neither a relocation nor a reset: an injected fault in which the
+ *   solver sweeps across the jump.
  */
 export const REPLAY_RECIPES = ['none', 'stall-live', 'stall-direct', 'pause', 'seek-forward', 'seek-backward', 'cut', 'wrap', 'teleport', 'carry-teleport', 'teleport-no-reset'] as const
 export type ReplayRecipe = typeof REPLAY_RECIPES[number]
@@ -57,7 +59,7 @@ export type ReplayEvent
     | { readonly kind: 'stall-direct' }
     | { readonly kind: 'resume' }
     | { readonly kind: 'jump', readonly reason: 'seek' | 'cut' | 'wrap', readonly pose: number, readonly root: number }
-    | { readonly kind: 'teleport', readonly reset: boolean }
+    | { readonly kind: 'teleport', readonly announced: boolean }
 
 export interface PlannedUpdate {
   /** Elapsed time of the update since the replay's first update, seconds. */
@@ -143,7 +145,7 @@ export function planReplay(recipe: ReplayRecipe, rate: number, warmup: number, s
               ? { kind: 'jump', reason: 'cut', pose: at + CUT_SECONDS, root: at }
               : recipe === 'wrap'
                 ? { kind: 'jump', reason: 'wrap', pose: at - WRAP_SECONDS, root: at }
-                : { kind: 'teleport', reset: recipe === 'teleport' }
+                : { kind: 'teleport', announced: recipe === 'teleport' }
       push(at, step, event)
       eventUpdate = zeroUpdate = updates.length - 1
       zeroWall = at
@@ -185,7 +187,7 @@ export function planReplay(recipe: ReplayRecipe, rate: number, warmup: number, s
       const late = SECONDARY_SUBSTEP / 2
       push(at - step + late, step + late)
       zeroWall = at + late
-      push(zeroWall, step, { kind: 'teleport', reset: true })
+      push(zeroWall, step, { kind: 'teleport', announced: true })
       eventUpdate = zeroUpdate = updates.length - 1
       destination = { pose: zeroWall, root: zeroWall, teleported: true }
       break
@@ -237,14 +239,14 @@ export function planScoredReplay(rate: number, warmup: number, lastTime: number,
   return { recipe: 'none', rate, updates, eventUpdate: zero, zeroUpdate: zero, leadWall: warmup, destination: { pose: warmup, root: warmup, teleported: false }, before: null }
 }
 
-/** The largest delta the frame pipeline hands the physics service, seconds. */
+/** The largest delta the frame pipeline hands a physics service that does not bound its own substeps (Bullet), seconds. */
 export const PIPELINE_PHYSICS_CAP = MMD_PHYSICS_MAX_STEPS_PER_FRAME * MMD_PHYSICS_FIXED_STEP
 
 /**
  * The interval of the update after `carry-teleport`'s event, chosen so its substep count tells a carry kept through
  * the teleport from a cleared one. It follows the carry through `updates`, the plan up to and including the event, and
- * works out the carry after the event both ways, once with the service receiving each interval as today's pipeline
- * caps it and once uncapped, as the secondary cutover (#320) delivers it. The probe's fraction of a substep puts a
+ * works out the carry after the event both ways, once with the service receiving each interval as the pipeline caps it
+ * for Bullet and once uncapped, as the pipeline delivers it to the secondary solver since #342. The probe's fraction of a substep puts a
  * substep boundary between the two carries in both cases, and its whole substeps keep it under the cap and the frame
  * interval, so the pipeline delivers all of it.
  */
@@ -263,7 +265,7 @@ export function carryProbe(updates: readonly PlannedUpdate[], step: number): num
   })
   const from = Math.max(...windows.map(window => window.from))
   const to = Math.min(...windows.map(window => window.to))
-  // Without a common fraction, today's pipeline decides.
+  // Without a common fraction, the capped delivery decides, as it did when the plans were frozen.
   const fraction = from < to ? (from + to) / 2 : (windows[0].from + windows[0].to) / 2
   const whole = Math.max(0, Math.floor(Math.min(step, PIPELINE_PHYSICS_CAP) / h + 1e-9) - 1)
   return (whole + fraction) * h

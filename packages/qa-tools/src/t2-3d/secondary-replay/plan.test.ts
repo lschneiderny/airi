@@ -85,8 +85,8 @@ describe('planReplay', () => {
     expect(event('seek-backward')).toEqual({ kind: 'jump', reason: 'seek', pose: AT - 1, root: AT - 1 })
     expect(event('cut')).toEqual({ kind: 'jump', reason: 'cut', pose: AT + 0.5, root: AT })
     expect(event('wrap')).toEqual({ kind: 'jump', reason: 'wrap', pose: WARMUP, root: AT })
-    expect(event('teleport')).toEqual({ kind: 'teleport', reset: true })
-    expect(event('teleport-no-reset')).toEqual({ kind: 'teleport', reset: false })
+    expect(event('teleport')).toEqual({ kind: 'teleport', announced: true })
+    expect(event('teleport-no-reset')).toEqual({ kind: 'teleport', announced: false })
     expect(event('none')).toBeUndefined()
   })
 
