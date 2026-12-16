@@ -93,10 +93,10 @@ export class ReplayMeshProbe {
     // The update before the first sample primes the movement measure, so the first sample has a step into it.
     const firstSample = walls.findIndex(wall => wall > times[0].wall - 1e-9)
     this.first = Math.max(0, firstSample - 1)
-    this.samples = times.map(({ seconds, wall }) => {
+    this.samples = times.map(({ seconds, wall }, i) => {
       const k = walls.findIndex(time => Math.abs(time - wall) < 1e-9)
       if (k >= 0)
-        this.sampleAt.set(k, this.sampleAt.size)
+        this.sampleAt.set(k, i)
       return { seconds, update: k >= 0 ? k : null, reading: null, contacts: null, positions: null }
     })
     this.movement = new MovementMeasure(source, plan.updates.length - this.first, 1 / plan.rate)
