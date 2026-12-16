@@ -1,0 +1,69 @@
+import type { Track, TravelIndex } from './format'
+
+import { beforeAll, describe, expect, it } from 'vitest'
+
+import { loadMotionLibrary } from './load'
+import { validateTrack, validateTravelIndex } from './validate'
+
+let tracks: ReadonlyMap<string, Track>
+let travel: TravelIndex
+
+beforeAll(async () => {
+  ({ tracks, travel } = await loadMotionLibrary())
+})
+
+function copyOf(id: string): Track {
+  return structuredClone(tracks.get(id)!)
+}
+
+describe('validateTrack', () => {
+  it('rejects root travel that drags a planted foot', () => {
+    const stride = copyOf('walk-stride-left')
+    for (let index = 8; index < stride.frameCount; index++)
+      stride.root[index * 3 + 2]! += 0.05
+    expect(validateTrack(stride).join('\n')).toMatch(/slides/)
+  })
+
+  it('rejects a pose that pops between frames', () => {
+    const stride = copyOf('walk-stride-left')
+    const knee = stride.bones.indexOf('leftLowerLeg')
+    stride.rotations[knee]!.splice(8 * 4, 4, 0.7071, 0, 0, 0.7071)
+    expect(validateTrack(stride).join('\n')).toMatch(/leftLowerLeg turns/)
+  })
+
+  it('rejects a broken joint mapping', () => {
+    const stride = copyOf('walk-stride-left')
+    stride.bones[1] = 'hips'
+    expect(validateTrack(stride)).toContain('maps a bone twice')
+  })
+
+  it('rejects a gesture that writes outside its groups', () => {
+    const wave = copyOf('wave-right')
+    wave.groups = wave.groups.filter(group => group !== 'head')
+    expect(validateTrack(wave)).toEqual(['writes neck outside its declared groups', 'writes head outside its declared groups'])
+  })
+
+  it('rejects a gesture whose phases and accents disagree', () => {
+    const wave = copyOf('wave-right')
+    wave.phases!.hold = [wave.phases!.hold[0] + 0.1, wave.phases!.hold[1]]
+    wave.accents = [0.01]
+    expect(validateTrack(wave)).toEqual(['phases are not back to back', 'accent 0.01 s is outside the stroke'])
+  })
+
+  it('rejects a travel track that ends without a planted foot or exit', () => {
+    const stop = copyOf('walk-stop-left')
+    stop.exits = [0.2]
+    expect(validateTrack(stop)).toContain('does not list its end as an exit')
+  })
+})
+
+describe('validateTravelIndex', () => {
+  it('rejects features that disagree with the track and exits that lead nowhere', () => {
+    const index = structuredClone(travel)
+    index.entries.find(entry => entry.id === 'walk-stride-short-left')!.distance = 0.9
+    const withoutShortRight = { ...index, entries: index.entries.filter(entry => entry.id !== 'walk-stride-short-right') }
+    const problems = validateTravelIndex(withoutShortRight, tracks)
+    expect(problems.get('walk-stride-short-left')).toEqual(['index features disagree with the track', 'ends in a pose no indexed entry starts from'])
+    expect(problems.get('walk-stride-short-right')).toEqual(['is a travel track missing from the travel index'])
+  })
+})

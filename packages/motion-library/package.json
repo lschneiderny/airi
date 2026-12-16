@@ -1,0 +1,25 @@
+{
+  "name": "@proj-airi/motion-library",
+  "type": "module",
+  "private": true,
+  "description": "The curated offline motion library: authored humanoid tracks, their travel index, and the loader that validates them",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "bake": "tsx authoring/bake.ts",
+    "bake:check": "tsx authoring/bake.ts --check",
+    "test": "vitest run",
+    "test:run": "vitest run --config vitest.config.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "valibot": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "tsx": "catalog:",
+    "vitest": "catalog:vitest"
+  }
+}
