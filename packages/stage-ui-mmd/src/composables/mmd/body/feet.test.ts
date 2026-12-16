@@ -117,6 +117,37 @@ it('sets a placed re-plant down at its offset from the standing place, and the s
   expect(feet.anchors().left.position.z).toBeCloseTo(after.left.position.z, 6)
 })
 
+it('answers that a rebase cut the pose only when it moved a foot that was mid-step or planted away from its bind offset', () => {
+  const fixture = bodyFixture(0, Math.PI, { toes: true })
+  const feet = new MMDFootContact(new MMDBodyPose(fixture.mmd, fixture.rig))
+  fixture.pipeline.poseStages.length = 0
+  fixture.pipeline.surfaceStages.length = 0
+  const dt = 1 / 60
+  let now = 0
+  let footSteps: BodyFootStep[] = []
+  fixture.pipeline.poseStages.push({ id: 'foot-contact', run: context => feet.apply(context, { offset: new Vector3(), duck: 1, contactDuck: 1, disabled: false, turnSteps: [], footSteps, now, clips: new Map(), root: { x: 0, yaw: 0 }, gait: null }) })
+  const frames = (count: number) => {
+    for (let frame = 0; frame < count; frame++) {
+      fixture.pipeline.step(dt)
+      footSteps = []
+      now += dt
+    }
+  }
+  const step = (): BodyFootStep[] => [{ foot: 'left', startTime: now, duration: 0.5, yaw: 0.3, lift: 0.2, offset: { x: 0.3, z: 0.4 } }]
+  frames(60)
+  expect(feet.rebase({ x: 0, yaw: 0 })).toBe(false)
+
+  footSteps = step()
+  frames(15)
+  expect(feet.rebase({ x: 0, yaw: 0 })).toBe(true)
+
+  // Set down a step away from its bind offset, the foot snaps back on a rebase: that too is a cut.
+  footSteps = step()
+  frames(45)
+  expect(feet.rebase({ x: 0, yaw: 0 })).toBe(true)
+  expect(feet.rebase({ x: 0, yaw: 0 })).toBe(false)
+})
+
 it('turns a standing foot toe-down about its ball for the performer\'s foot pitch, and leaves the other foot flat', () => {
   const fixture = bodyFixture(0, Math.PI, { toes: true })
   // Roll geometry needs a toe IK bone on each foot, which the fixture does not name.

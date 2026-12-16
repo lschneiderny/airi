@@ -465,7 +465,7 @@ export class MMDBody {
   /**
    * The host has put the root at `x` (a drag or a teleport). The gait returns to idle there, both feet re-plant beside
    * the new root and the goal is cleared, so the next gait frame never undoes the move. Physics is the host's call:
-   * answers whether the pose was cut, because the gait was not idle or a foot was mid-step, so a teleport resets.
+   * answers whether the pose was cut, because the gait was not idle or re-planting moved a foot, so a teleport resets.
    */
   rebase(x: number, yaw = this.rootYaw): boolean {
     const moving = this.gait !== null && this.gait.mode !== 'idle'

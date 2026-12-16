@@ -128,7 +128,7 @@ export function applyStageRoot(group: Group, rootX: number, footBaselineY: numbe
  * teleport (`MMDFramePipeline.requestPhysicsRelocation`). Everything under `root` moves with it, the mesh included.
  */
 export function moveRootX(root: Object3D, x: number, move: Matrix4): Matrix4 {
-  root.updateMatrixWorld(true)
+  root.updateWorldMatrix(true, false)
   move.copy(root.matrixWorld).invert()
   root.position.x = x
   root.updateMatrixWorld(true)
