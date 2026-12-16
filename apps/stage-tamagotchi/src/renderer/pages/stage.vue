@@ -273,7 +273,7 @@ const frame = useStageFramePlacement({
   save: saveHome,
 })
 
-// Once she is measured, she teleports to her home on the display the window covers, with one physics reset, and again
+// Once she is measured, she teleports to her home on the display the window covers, physics relocated with her, and again
 // when the row is laid out anew or the hand-off asks for it. A confirmed walk to another display and a home change
 // alone never move her.
 watch([row, () => measuredModelHeight.value !== null, handOff.teleportSeq], ([, measured]) => {

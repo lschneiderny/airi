@@ -1,6 +1,6 @@
 import type { PlacementRect } from '@proj-airi/stage-shared/stage-placement'
 import type { CameraCalibration, GroundLine, StageRow, WorldFrame } from '@proj-airi/stage-shared/stage-world'
-import type { Group, PerspectiveCamera } from 'three'
+import type { Group, Matrix4, Object3D, PerspectiveCamera } from 'three'
 
 import { nearestRowSlot, screenToRowX, slotScreenToWorldX, worldToDip } from '@proj-airi/stage-shared/stage-world'
 
@@ -121,6 +121,18 @@ export function applyStageRoot(group: Group, rootX: number, footBaselineY: numbe
   group.scale.setScalar(1)
   group.rotation.y = yaw
   group.position.set(rootX, -footBaselineY, 0)
+}
+
+/**
+ * Moves `root` to ground `x` and writes the rigid world move it made into `move`, for the physics relocation of a
+ * teleport (`MMDFramePipeline.requestPhysicsRelocation`). Everything under `root` moves with it, the mesh included.
+ */
+export function moveRootX(root: Object3D, x: number, move: Matrix4): Matrix4 {
+  root.updateMatrixWorld(true)
+  move.copy(root.matrixWorld).invert()
+  root.position.x = x
+  root.updateMatrixWorld(true)
+  return move.premultiply(root.matrixWorld)
 }
 
 /** A goal x on the reachable ground line: a goal beyond either edge stops at that edge. */

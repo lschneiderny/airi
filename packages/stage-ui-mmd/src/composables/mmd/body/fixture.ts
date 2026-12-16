@@ -2,11 +2,12 @@ import type { MMDBodyInput } from './index'
 
 import { MMD, PmxObject } from '@moeru/three-mmd'
 import { NaturalMotion } from '@proj-airi/motion-driver-natural/natural-motion'
-import { AnimationMixer, Bone, BufferGeometry, Float32BufferAttribute, MeshBasicMaterial, Quaternion, Skeleton, SkinnedMesh, Uint16BufferAttribute, Vector3 } from 'three'
+import { AnimationMixer, Bone, BufferGeometry, Float32BufferAttribute, Matrix4, MeshBasicMaterial, Quaternion, Skeleton, SkinnedMesh, Uint16BufferAttribute, Vector3 } from 'three'
 
 import { createModel } from '../__fixtures__/model'
 import { MMDFramePipeline } from '../frame-pipeline'
 import { readMMDRigProfile } from '../rig'
+import { moveRootX } from '../stage-world'
 import { MMDBody } from './index'
 
 /**
@@ -181,13 +182,12 @@ export function bodyFixture(eyeBindYaw = 0, kneeMax = Math.PI, options: { hair?:
   const setInput = (next: Partial<MMDBodyInput>) => {
     current = { ...current, ...next }
   }
-  /** Mirrors `MMD.vue`'s `setRootX`: a drag or teleport moves the root, re-bases the body, and only a teleport resets physics. */
+  /** Mirrors `MMD.vue`'s `setRootX`: a drag or teleport moves the root, re-bases the body, and only a teleport relocates physics. */
   const setRootX = (x: number, { teleport }: { teleport: boolean }) => {
-    mesh.position.x = x
-    mesh.updateMatrixWorld(true)
+    const move = moveRootX(mesh, x, new Matrix4())
     body.rebase(x)
     if (teleport)
-      pipeline.requestPhysicsReset()
+      pipeline.requestPhysicsRelocation(move)
   }
   pipeline.poseStages.push({ id: 'natural', run: () => {} }, ...body.poseStages)
   pipeline.surfaceStages.push(body.surfaceStage)

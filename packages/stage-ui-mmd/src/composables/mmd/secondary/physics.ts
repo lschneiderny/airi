@@ -1,5 +1,6 @@
-import type { MMD, PhysicsService } from '@moeru/three-mmd'
+import type { MMD } from '@moeru/three-mmd'
 
+import type { MMDTransitionPhysics } from '../frame-pipeline'
 import type { MMDSecondaryRigReport, MMDSecondaryRigTables } from './rig-reader'
 
 import { applyHang, COLLIDER_CAPSULE, DEFAULT_HANG_DEGREES, SecondarySolver } from '@proj-airi/motion-driver-humanoid/secondary-solver'
@@ -20,7 +21,7 @@ export interface MMDSecondaryPhysicsStats {
   boneStretch: number
 }
 
-export interface MMDSecondaryPhysics extends PhysicsService {
+export interface MMDSecondaryPhysics extends MMDTransitionPhysics {
   readonly report: MMDSecondaryRigReport
   /** Puts every simulated bone at its drawn rotation on the current skeleton, and the solver at rest. */
   reset: () => void
@@ -43,6 +44,8 @@ export function createMMDSecondaryPhysics(mmd: MMD, options: MMDSecondaryPhysics
 
 class SecondaryPhysicsService implements MMDSecondaryPhysics {
   readonly affectsIK = true
+  /** The solver runs at most `SECONDARY_MAX_SUBSTEPS` across one update and drops the rest, so it takes the whole delta. */
+  readonly boundsOwnSteps = true
   readonly report: MMDSecondaryRigReport
   private readonly solver: SecondarySolver
   private readonly anchors: number[]
@@ -78,6 +81,7 @@ class SecondaryPhysicsService implements MMDSecondaryPhysics {
   private readonly unit = new Vector3(1, 1, 1)
   private readonly swing = new Quaternion()
   private readonly parent = new Quaternion()
+  private readonly turn = new Quaternion()
 
   constructor(private readonly mmd: MMD, private readonly tables: MMDSecondaryRigTables, hangDegrees: number) {
     const { rig } = tables
@@ -135,6 +139,16 @@ class SecondaryPhysicsService implements MMDSecondaryPhysics {
     this.read()
     this.solver.reset()
     this.write()
+  }
+
+  /**
+   * Carries the simulation through a rigid move of the mesh. It simulates in world orientation and position with the
+   * mesh's scale taken out about the mesh's own origin, so when the mesh moves with everything else, the same transform
+   * moves the simulation. A scale in `transform` is ignored: a relocation is rigid.
+   */
+  relocate(transform: Matrix4): void {
+    transform.decompose(this.point, this.turn, this.scale)
+    this.solver.relocate([this.turn.x, this.turn.y, this.turn.z, this.turn.w], [this.point.x, this.point.y, this.point.z])
   }
 
   update(delta: number): void {
