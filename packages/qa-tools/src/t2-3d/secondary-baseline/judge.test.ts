@@ -129,7 +129,9 @@ describe('judging the baseline', () => {
     const hidden = comparison()
     const broken = { ...hidden, samples: hidden.samples.map((row, i) => i === 40 ? { ...row, status: 'missing' as const } : row) }
     const blank = { ...hidden, samples: hidden.samples.map((row, i) => i === 12 ? { ...row, positions: null, lag: null, contactOnlyDepth: null } : row) }
-    for (const input of [atZero, broken, blank])
+    const partial = { ...hidden, samples: hidden.samples.map((row, i) => i === 15 ? { ...row, positions: { ...row.positions!, hair: null } } : row) }
+    const nonFinite = { ...hidden, samples: hidden.samples.map((row, i) => i === 18 ? { ...row, lag: { ...row.lag!, cloth: null } } : row) }
+    for (const input of [atZero, broken, blank, partial, nonFinite])
       expect(judgeRates(scored('rows', input), approved).filter(entry => entry.status === 'missing').map(entry => entry.check)).toEqual(['30hz:agreement'])
   })
 
