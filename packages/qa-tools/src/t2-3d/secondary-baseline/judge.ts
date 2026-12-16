@@ -8,6 +8,8 @@ import type { BaselineCase } from './matrix'
 import { SECONDARY_REPORT_KIND, SECONDARY_REPORT_VERSION } from '../contact/report'
 import { SURFACE_CHECKS } from '../contact/surface-contact'
 import { MOVEMENT_PARTS } from '../movement/measure'
+import { cueFrame } from '../runner/cues'
+import { motion3dScenarios } from '../scenarios'
 import { meshAgreement, meshSampleTimes } from '../secondary-replay/mesh'
 import { planReplay, planScoredReplay, REFERENCE_RATE, REPLAY_RATES, REPLAY_RECIPES } from '../secondary-replay/plan'
 import { SECONDARY_REPLAY_KIND, SECONDARY_REPLAY_VERSION } from '../secondary-replay/report'
@@ -100,6 +102,12 @@ const inapplicable = (base: Pick<BaselineVerdict, 'case' | 'stage' | 'check'>, n
 
 /** The #315 bones per rig, each read past its authored limit in every first-seed scenario run of its rig. */
 export const NAMED_BONES: Readonly<Record<string, readonly string[]>> = { vivian: ['左袖_1_4'], ellen: ['Q_0_12', '右D_17_1'], carlotta: ['左Sleeve_10'] }
+
+/** The turns of a case's scenario, scored frames: what a jump run's movement reading must report, in order. */
+function scenarioTurns(entry: BaselineCase): { degrees: number, frame: number }[] {
+  const scenario = motion3dScenarios.find(candidate => candidate.id === entry.scenario)
+  return (scenario?.timeline(entry.seed, entry.seconds) ?? []).flatMap(cue => cue.kind === 'hold-turn' ? [{ degrees: cue.degrees, frame: cueFrame(cue.at, WARMUP_SECONDS) - WARMUP_SECONDS * REFERENCE_RATE }] : [])
+}
 
 /** Why a native case cannot be read at all, or null when its report is complete and pinned to the baseline runtime. */
 export function nativeIntegrity(input: NativeInput): string | null {
@@ -226,8 +234,9 @@ export function judgeNative(input: NativeInput, limits: SecondaryLimits): Baseli
           out.push(missing(base(`settle:${part}`), movementMissing), missing(base(`shake:${part}`), movementMissing))
           continue
         }
-        if (!reading.turns.length) {
-          out.push(missing(base(`settle:${part}`), 'the jump run reports no turn'))
+        const turns = scenarioTurns(input.entry)
+        if (!turns.length || JSON.stringify(reading.turns.map(turn => [turn.degrees, turn.frame])) !== JSON.stringify(turns.map(turn => [turn.degrees, turn.frame]))) {
+          out.push(missing(base(`settle:${part}`), `the jump run reports turns ${reading.turns.map(turn => `${turn.degrees} deg at frame ${turn.frame}`).join(', ') || 'none'}, not its scenario's`), missing(base(`shake:${part}`), 'turns not the scenario\'s'))
           continue
         }
         if (reading.vertices[part] === 0) {
