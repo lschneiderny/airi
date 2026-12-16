@@ -500,6 +500,10 @@ The owner judges motion on the motion review site (`apps/motion-review`); its RE
 - Replays ([issue 346](https://github.com/lschneiderny/airi/issues/346), 2026-12-13). `pnpm qa:motion3d capture` records a headless run's final skeleton on every frame, and `pnpm -F @proj-airi/motion-review replay` puts two captured runs of one body motion side by side, each with the hair and cloth its own build and settings produced. A seek shows what playing through shows. The [motion review README](../../../apps/motion-review/README.md#replaying-captured-runs) has the steps.
 - Rig inspector ([issue 347](https://github.com/lschneiderny/airi/issues/347), 2026-12-14). A replay side can carry the secondary report of its run, and the replay overlays bones, colliders, samples, inferred contacts and measured crossings on the recorded pose, with each body's pairs, rest allowances and the rule behind a disabled arm pair. The [motion review README](../../../apps/motion-review/README.md#inspecting-the-rig-behind-a-crossing) has the steps.
 
+## The secondary motion baseline (2026-12-15)
+
+[Issue 337](https://github.com/lschneiderny/airi/issues/337), a slice of the secondary motion spec ([331](https://github.com/lschneiderny/airi/issues/331)), measures hair and cloth on the seven rigs before any solver tuning. `pnpm qa:motion3d secondary-baseline run` runs every rig, scenario, seed and replay rate on the pinned runtime, and `judge` reads each case against quality limits and per-rig regression limits; the [qa-tools README](../../../packages/qa-tools/README.md) has the steps and the proposed limits. Status: the matrix is measured and the limits are proposed, not approved. They become a gate only when the owner approves them, and until then the judgement is diagnostic.
+
 ## Where generated motion stands (2026-12-12)
 
 The runtime holds no recorded take. `scripts/dev-tools/recorded-motion.test.ts`, which `pnpm verify` runs, fails if the shipped app gains a lab dependency, a motion file or a long numeric table in a body-motion package. Each fitted constant is held equal to its fixture by a lab-tools test, and `pnpm verify` runs that test when the fixture alone changes.
