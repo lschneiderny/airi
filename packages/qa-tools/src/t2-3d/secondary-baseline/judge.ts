@@ -1,5 +1,5 @@
 import type { Motion3dSecondaryReport } from '../contact/report'
-import type { MeshAgreement, MeshPeaks } from '../secondary-replay/mesh'
+import type { MeshAgreement, MeshPeaks, MeshSampleDifference } from '../secondary-replay/mesh'
 import type { ReplayRecipe } from '../secondary-replay/plan'
 import type { BehaviourCheck } from '../secondary-replay/report'
 import type { SecondaryLimits } from './limits'
@@ -8,7 +8,7 @@ import type { BaselineCase } from './matrix'
 import { SECONDARY_REPORT_KIND, SECONDARY_REPORT_VERSION } from '../contact/report'
 import { SURFACE_CHECKS } from '../contact/surface-contact'
 import { MOVEMENT_PARTS } from '../movement/measure'
-import { meshSampleTimes } from '../secondary-replay/mesh'
+import { meshAgreement, meshSampleTimes } from '../secondary-replay/mesh'
 import { planReplay, planScoredReplay, REFERENCE_RATE, REPLAY_RATES, REPLAY_RECIPES } from '../secondary-replay/plan'
 import { SECONDARY_REPLAY_KIND, SECONDARY_REPLAY_VERSION } from '../secondary-replay/report'
 import { limitsProblem } from './limits'
@@ -62,7 +62,7 @@ export interface ReplayReportInput {
     readonly source: { readonly gitSha: string | null, readonly dirty: boolean | null }
   }
   readonly cases: readonly { readonly recipe: string, readonly rate: number, readonly deterministic: boolean, readonly behaviour: readonly BehaviourCheck[] }[]
-  readonly mesh: { readonly cases: readonly { readonly recipe: string, readonly rate: number, readonly peaks: MeshPeaks, readonly agreement: MeshAgreement | null }[] } | null
+  readonly mesh: { readonly cases: readonly { readonly recipe: string, readonly rate: number, readonly peaks: MeshPeaks, readonly agreement: MeshAgreement | null, readonly samples?: readonly MeshSampleDifference[] | null }[] } | null
 }
 
 /** What a replay must have read: its native case's model, recording and run, from the plan and the native run's own files. */
@@ -314,17 +314,37 @@ function expectedSamples(identity: ReplayIdentity, recipe: ReplayRecipe, rate: n
   return meshSampleTimes(span === 'scored' ? planScoredReplay(rate, identity.warmupSeconds, lastTime) : planReplay(recipe, rate, identity.warmupSeconds)).length
 }
 
-function agreementVerdicts(base: (check: string) => Pick<BaselineVerdict, 'case' | 'stage' | 'check'>, agreement: MeshAgreement | null, peaks: MeshPeaks, reference: MeshPeaks | null, limits: SecondaryLimits['rates'], gapsAllowed: boolean, samples: number): BaselineVerdict[] {
+/**
+ * How far a cross-rate ratio of a peak lies outside the band a correct solver spans, as a factor, 1 inside it. Over an
+ * instantaneous step the one-update move is alike at every rate and the speed scales with the rate; over smooth motion
+ * the speed is alike and the one-update move scales with the update interval. So the move at `rate` against 60 Hz lies
+ * between 1 and 60 / rate, and the speed between 1 and rate / 60; only the part beyond that says the rates disagree.
+ */
+export function bandExcess(ratio: number, expected: number): number {
+  const low = Math.min(1, expected)
+  const high = Math.max(1, expected)
+  if (ratio === 0 || !Number.isFinite(ratio))
+    return Number.POSITIVE_INFINITY
+  return ratio < low ? low / ratio : ratio > high ? ratio / high : 1
+}
+
+function agreementVerdicts(base: (check: string) => Pick<BaselineVerdict, 'case' | 'stage' | 'check'>, full: MeshAgreement | null, rows: readonly MeshSampleDifference[] | null | undefined, rate: number, peaks: MeshPeaks, reference: MeshPeaks | null, limits: SecondaryLimits['rates'], gapsAllowed: boolean, samples: number): BaselineVerdict[] {
   const out: BaselineVerdict[] = []
-  if (!agreement || !reference)
+  if (!full || !reference)
     return [missing(base('agreement'), 'no 60 Hz replay to compare with')]
-  if (agreement.samples !== samples)
-    return [missing(base('agreement'), `${agreement.samples} common samples, not the plan's ${samples}`)]
-  if (agreement.missing > 0 || (!gapsAllowed && agreement.gaps > 0))
-    return [missing(base('agreement'), `${agreement.missing} common samples without a reading and ${agreement.gaps} in a gap`)]
-  const compared = agreement.samples - agreement.gaps
+  if (full.samples !== samples || rows?.length !== samples)
+    return [missing(base('agreement'), `${full.samples} common samples and ${rows?.length ?? 'no'} saved, not the plan's ${samples}`)]
+  if (full.missing > 0 || (!gapsAllowed && full.gaps > 0))
+    return [missing(base('agreement'), `${full.missing} common samples without a reading and ${full.gaps} in a gap`)]
+  // Verdicts read the samples from the scored start or the event on; the lead second before it is reported apart.
+  const agreement = meshAgreement(rows.filter(row => row.seconds >= 0))
+  const lead = meshAgreement(rows.filter(row => row.seconds < 0))
+  const compared = agreement.samples - agreement.gaps - agreement.missing
   if (compared <= 0)
     return [missing(base('agreement'), 'no common sample was compared')]
+  const leadCompared = lead.samples - lead.gaps - lead.missing
+  const leadPositions = MOVEMENT_PARTS.map(part => `${part} ${fixed(lead.positions[part]?.largest ?? 0, 4)}`).join(', ')
+  out.push({ ...base('lead'), status: 'reading', value: leadCompared ? lead.contactMismatch / leadCompared : null, limit: null, at: null, note: `the second before zero, left out of the verdicts: ${leadCompared} samples, ${lead.contactMismatch} contact mismatches, largest position difference ${leadPositions} bind heights` })
   for (const part of MOVEMENT_PARTS) {
     const positions = agreement.positions[part]
     if (!positions) {
@@ -335,17 +355,22 @@ function agreementVerdicts(base: (check: string) => Pick<BaselineVerdict, 'case'
     out.push(verdict(base(`positions-mean:${part}`), positions.mean, limits.positionsMean, null))
     const lag = agreement.lag[part]
     out.push(lag ? verdict(base(`lag:${part}`), lag.largest, limits.lag, `${fixed(lag.at, 2)} s`) : inapplicable(base(`lag:${part}`), `no ${part} chain tip`))
-    // The speed peak and the one-update move: over an instantaneous step a finer rate reads a higher speed for a like move.
-    for (const [check, read, limit, unit] of [['peak', 'travel', limits.peakRatio, 'bind heights/s'], ['step', 'step', limits.stepRatio, 'bind heights']] as const) {
-      const own = peaks[read][part]
-      const theirs = reference[read][part]
-      if (!own || !theirs) {
-        out.push(missing(base(`${check}:${part}`), `no native ${read} peak`))
-        continue
-      }
-      const ratio = own.value === 0 || theirs.value === 0 ? (own.value === theirs.value ? 1 : Number.POSITIVE_INFINITY) : Math.max(own.value / theirs.value, theirs.value / own.value)
-      out.push(verdict(base(`${check}:${part}`), ratio, limit, `${fixed(own.value, 4)} ${unit} at ${fixed(own.seconds, 3)} s against ${fixed(theirs.value, 4)} at ${fixed(theirs.seconds, 3)} s`))
+    // The one-update move is judged beyond the band a correct solver spans; the speed peak's excess is the same number,
+    // since the move is the speed times the interval, so it stays a reading beside it.
+    const move = peaks.step[part]
+    const moveThere = reference.step[part]
+    const speed = peaks.travel[part]
+    const speedThere = reference.travel[part]
+    if (!move || !moveThere || !speed || !speedThere) {
+      out.push(missing(base(`step:${part}`), 'no native one-update move or speed peak'))
+      continue
     }
+    const ratio = (own: number, theirs: number) => own === 0 && theirs === 0 ? 1 : theirs === 0 ? Number.POSITIVE_INFINITY : own / theirs
+    const moveRatio = ratio(move.value, moveThere.value)
+    const speedRatio = ratio(speed.value, speedThere.value)
+    const band = REFERENCE_RATE / rate
+    out.push(verdict(base(`step:${part}`), moveRatio === 1 ? 1 : bandExcess(moveRatio, band), limits.stepExcess, `${fixed(move.value, 4)} bind heights at ${fixed(move.seconds, 3)} s against ${fixed(moveThere.value, 4)} at ${fixed(moveThere.seconds, 3)} s`, `ratio ${fixed(moveRatio, 3)}, outside the 1 to ${fixed(band, 3)} band of a correct solver`))
+    out.push({ ...base(`peak:${part}`), status: 'reading', value: speedRatio, limit: null, at: `${fixed(speed.value, 4)} bind heights/s at ${fixed(speed.seconds, 3)} s against ${fixed(speedThere.value, 4)} at ${fixed(speedThere.seconds, 3)} s`, note: 'speed peak ratio, read beside step' })
   }
   out.push(agreement.skirtWidth ? verdict(base('skirt-width'), agreement.skirtWidth.largest, limits.skirtWidth, `${fixed(agreement.skirtWidth.at, 2)} s`) : inapplicable(base('skirt-width'), 'no skirt'))
   // Judged at the limits' depth floor; every floor's count stays in the note, the raw one (floor 0) first.
@@ -380,7 +405,7 @@ export function judgeRates(input: ReplayInput, limits: SecondaryLimits): Baselin
     }
     if (own.peaks.nonFinite || reference.peaks.nonFinite)
       out.push(missing(base(rate)('pose'), 'a replayed pose was not finite'))
-    out.push(...agreementVerdicts(base(rate), own.agreement, own.peaks, reference.peaks, limits.rates, false, expectedSamples(input.expect, 'none', rate, 'scored')))
+    out.push(...agreementVerdicts(base(rate), own.agreement, own.samples, rate, own.peaks, reference.peaks, limits.rates, false, expectedSamples(input.expect, 'none', rate, 'scored')))
   }
   return out
 }
@@ -430,7 +455,7 @@ export function judgeTransitions(input: ReplayInput, limits: SecondaryLimits): B
     }
     if (entry.rate !== 60) {
       const reference = mesh.find(other => other.recipe === entry.recipe && other.rate === 60)
-      out.push(...agreementVerdicts(b, own.agreement, own.peaks, reference?.peaks ?? null, limits.rates, GAP_RECIPES.has(entry.recipe), expectedSamples(input.expect, entry.recipe as ReplayRecipe, entry.rate, 'event')))
+      out.push(...agreementVerdicts(b, own.agreement, own.samples, entry.rate, own.peaks, reference?.peaks ?? null, limits.rates, GAP_RECIPES.has(entry.recipe), expectedSamples(input.expect, entry.recipe as ReplayRecipe, entry.rate, 'event')))
     }
   }
   return out

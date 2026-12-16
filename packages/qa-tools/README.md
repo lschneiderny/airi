@@ -1953,6 +1953,13 @@ lengths at 60 Hz, a recording the plan's harness wrote clean, and the performer 
 recipe for `transitions`), and each comparison the plan's number of common samples, at least one of them compared.
 Anything else reads as missing.
 
+Agreement with 60 Hz is judged from the report's saved per-sample rows from zero on: the scored start for `rates`, the
+event for `transitions`. The lead second before zero stays in the report and in a `lead` reading, apart from the
+verdicts. The one-update move `step` at another rate against 60 Hz is judged by how far it lies outside the band a
+correct solver spans: 1 for an instantaneous jump, which moves alike at every rate, to 60 / rate for smooth motion,
+which moves in proportion to the update interval. The speed peak's excess is the same number, since the move is the
+speed times the interval, so its raw ratio is kept as a `peak` reading.
+
 The milestone passes only when nothing fails or is missing, the limits' `status` is `approved` with an approval that
 names who, when and an https link to the decision, and every inapplicable check has an `exemptions` entry for its rig
 that names the check (`contact:hair-head`) or its family (`skirt-width`) with a reason. Until then every verdict is

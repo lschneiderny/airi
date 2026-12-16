@@ -1,13 +1,13 @@
-import type { MeshAgreement, MeshPeaks } from '../secondary-replay/mesh'
+import type { MeshAgreement, MeshPeaks, MeshSampleDifference } from '../secondary-replay/mesh'
 import type { BaselineVerdict, ReplayIdentity, ReplayInput, ReplayReportInput } from './judge'
 import type { SecondaryLimits } from './limits'
 
 import { describe, expect, it } from 'vitest'
 
-import { meshSampleTimes } from '../secondary-replay/mesh'
+import { meshAgreement, meshSampleTimes } from '../secondary-replay/mesh'
 import { planReplay, planScoredReplay, REPLAY_RATES, REPLAY_RECIPES } from '../secondary-replay/plan'
 import { SECONDARY_REPLAY_KIND, SECONDARY_REPLAY_VERSION } from '../secondary-replay/report'
-import { CATEGORICAL_FAMILIES, checkFamily, judgeRates, judgeRegression, judgeTransitions, overall, pooledShares } from './judge'
+import { bandExcess, CATEGORICAL_FAMILIES, checkFamily, judgeRates, judgeRegression, judgeTransitions, overall, pooledShares } from './judge'
 import { limitsProblem, SECONDARY_LIMITS } from './limits'
 
 const peak = (value: number) => ({ value, update: 0, seconds: 0 })
@@ -18,12 +18,31 @@ function peaks(travel = 1): MeshPeaks {
 
 const identity: ReplayIdentity = { assetSha256: 'model', performerSha256: 'performer', scenario: 'walk', seed: 1, seconds: 30, warmupSeconds: 10, harness: 'harness' }
 
-/** The common samples a whole-span replay at `rate` compares. */
-const scoredSamples = (rate: number) => meshSampleTimes(planScoredReplay(rate, identity.warmupSeconds, ((identity.seconds + identity.warmupSeconds) * 60 - 1) / 60)).length
+/** The common sample times a replay compares: the whole span at `rate`, or a recipe's event window. */
+const scoredTimes = (rate: number) => meshSampleTimes(planScoredReplay(rate, identity.warmupSeconds, ((identity.seconds + identity.warmupSeconds) * 60 - 1) / 60))
+const eventTimes = (recipe: typeof REPLAY_RECIPES[number], rate: number) => meshSampleTimes(planReplay(recipe, rate, identity.warmupSeconds))
 
-function agreement(largest = 0.01, extra: Partial<MeshAgreement> = {}, samples = scoredSamples(30)): MeshAgreement {
-  const spread = { largest, mean: largest / 10, at: 1 }
-  return { samples, gaps: 0, missing: 0, positions: { hair: spread, cloth: spread }, lag: { hair: { largest: 0, at: 1 }, cloth: { largest: 0, at: 1 } }, skirtWidth: null, contactMismatch: 0, contactMismatchAt: [], contactMismatchByFloor: [0, 0.02, 0.05, 0.1].map(floor => ({ floor, samples: 0 })), contactDepth: null, ...extra }
+/** One rate's comparison with 60 Hz as the report saves it: its per-sample rows and their agreement. */
+interface Comparison { readonly agreement: MeshAgreement, readonly samples: MeshSampleDifference[] }
+
+/**
+ * Rows at `times` whose position difference is `largest`; `lead` overrides it in the second before zero. `missing` and
+ * `gaps` mark that many scored rows broken or in a gap, and `mismatches` gives that many scored rows a contact mismatch.
+ */
+function comparison(largest = 0.01, options: { lead?: number, missing?: number, gaps?: number, mismatches?: number, leadMismatches?: number } = {}, times = scoredTimes(30)): Comparison {
+  let [broken, gapped, mismatched, leadMismatched] = [options.missing ?? 0, options.gaps ?? 0, options.mismatches ?? 0, options.leadMismatches ?? 0]
+  const samples = times.map(({ seconds }): MeshSampleDifference => {
+    const empty = { seconds, positions: null, lag: null, skirtWidth: null, contactOnlyHere: null, contactOnlyThere: null, contactOnlyDepth: null, contactDepth: null }
+    if (seconds >= 0 && broken-- > 0)
+      return { ...empty, status: 'missing' }
+    if (seconds >= 0 && gapped-- > 0)
+      return { ...empty, status: 'gap' }
+    const size = seconds < 0 ? options.lead ?? largest : largest
+    const spread = { largest: size, mean: size / 10 }
+    const crossed = seconds < 0 ? leadMismatched-- > 0 : mismatched-- > 0
+    return { seconds, status: 'compared', positions: { hair: spread, cloth: spread }, lag: { hair: { mean: 0, max: 0 }, cloth: { mean: 0, max: 0 } }, skirtWidth: null, contactOnlyHere: crossed ? ['arm-clothing|0|1|crossing' as never] : [], contactOnlyThere: [], contactOnlyDepth: crossed ? 0.03 : 0, contactDepth: null }
+  })
+  return { agreement: meshAgreement(samples), samples }
 }
 
 function reportOf(span: 'scored' | 'event', cases: ReplayReportInput['cases'], mesh: NonNullable<ReplayReportInput['mesh']>['cases']): ReplayReportInput {
@@ -39,8 +58,8 @@ function reportOf(span: 'scored' | 'event', cases: ReplayReportInput['cases'], m
   }
 }
 
-function scored(name: string, at30: MeshAgreement): ReplayInput {
-  const report = reportOf('scored', REPLAY_RATES.map(rate => ({ recipe: 'none', rate, deterministic: true, behaviour: [] })), [{ recipe: 'none', rate: 30, peaks: peaks(), agreement: at30 }, { recipe: 'none', rate: 60, peaks: peaks(), agreement: null }, { recipe: 'none', rate: 144, peaks: peaks(), agreement: agreement(0.01, {}, scoredSamples(144)) }])
+function scored(name: string, at30: Comparison): ReplayInput {
+  const report = reportOf('scored', REPLAY_RATES.map(rate => ({ recipe: 'none', rate, deterministic: true, behaviour: [] })), [{ recipe: 'none', rate: 30, peaks: peaks(), ...at30 }, { recipe: 'none', rate: 60, peaks: peaks(), agreement: null, samples: null }, { recipe: 'none', rate: 144, peaks: peaks(), ...comparison(0.01, {}, scoredTimes(144)) }])
   return { name, record: { exit: 0 }, report, expect: identity }
 }
 
@@ -48,8 +67,8 @@ function scored(name: string, at30: MeshAgreement): ReplayInput {
 function transitions(sweep = 50): ReplayInput {
   const cases = REPLAY_RECIPES.flatMap(recipe => REPLAY_RATES.map(rate => ({ recipe: recipe as string, rate, deterministic: true, behaviour: [] })))
   const mesh = cases.map(({ recipe, rate }) => {
-    const samples = meshSampleTimes(planReplay(recipe as typeof REPLAY_RECIPES[number], rate, identity.warmupSeconds)).length
-    return { recipe, rate, peaks: peaks(recipe === 'teleport-no-reset' ? sweep : 1), agreement: rate === 60 ? null : agreement(0.01, {}, samples) }
+    const compared = rate === 60 ? { agreement: null, samples: null } : comparison(0.01, {}, eventTimes(recipe as typeof REPLAY_RECIPES[number], rate))
+    return { recipe, rate, peaks: peaks(recipe === 'teleport-no-reset' ? sweep : 1), ...compared }
   })
   return { name: 'rig', record: { exit: 0 }, report: reportOf('event', cases, mesh), expect: identity }
 }
@@ -58,7 +77,7 @@ const approved: SecondaryLimits = { ...SECONDARY_LIMITS, status: 'approved', app
 
 describe('judging the baseline', () => {
   it('fails the one case over a limit though the pooled check passes nearly everywhere', () => {
-    const verdicts = Array.from({ length: 20 }, (_, i) => judgeRates(scored(`case-${i}`, agreement(i === 7 ? 1 : 0.01)), approved)).flat()
+    const verdicts = Array.from({ length: 20 }, (_, i) => judgeRates(scored(`case-${i}`, comparison(i === 7 ? 1 : 0.01)), approved)).flat()
     const pooled = pooledShares(verdicts).find(entry => entry.check === 'rates:positions:cloth')!
     // Each case gives a 30 Hz and a 144 Hz reading, and they pool under one check.
     expect(pooled.share).toBe(39 / 40)
@@ -69,16 +88,16 @@ describe('judging the baseline', () => {
   it('counts a missing reading as a failure, never a pass', () => {
     const verdicts = [
       ...judgeRates({ name: 'never-ran', record: null, report: null, expect: identity }, approved),
-      ...judgeRates(scored('broken-sample', agreement(0.01, { missing: 1 })), approved),
-      ...judgeRates(scored('gap', agreement(0.01, { gaps: 1 })), approved),
+      ...judgeRates(scored('broken-sample', comparison(0.01, { missing: 1 })), approved),
+      ...judgeRates(scored('gap', comparison(0.01, { gaps: 1 })), approved),
     ]
     expect(verdicts.filter(entry => entry.status === 'missing').map(entry => entry.case)).toEqual(['never-ran', 'broken-sample', 'gap'])
     expect(overall(verdicts, approved)).toMatchObject({ pass: false, missing: 3 })
   })
 
   it('stays diagnostic until the limits are approved', () => {
-    const verdicts = judgeRates(scored('clean', agreement()), SECONDARY_LIMITS)
-    expect(verdicts.filter(entry => entry.status !== 'pass' && entry.status !== 'inapplicable')).toEqual([])
+    const verdicts = judgeRates(scored('clean', comparison()), SECONDARY_LIMITS)
+    expect(verdicts.filter(entry => entry.status === 'fail' || entry.status === 'missing')).toEqual([])
     expect(overall(verdicts, SECONDARY_LIMITS)).toMatchObject({ pass: false, diagnostic: true })
     // Its skirt-width check reads no skirt, which passes only under the owner's exemption.
     expect(overall(verdicts, approved).pass).toBe(false)
@@ -92,20 +111,41 @@ describe('judging the baseline', () => {
     expect(overall(judgeTransitions(transitions(), approved), approved).failing).toBe(0)
   })
 
+  it('judges agreement from zero on and reports the lead second apart', () => {
+    const status = (input: Comparison) => Object.fromEntries(judgeRates(scored('lead', input), approved).filter(entry => entry.check.startsWith('30hz:')).map(entry => [entry.check, entry.status]))
+    const leadOnly = status(comparison(0.01, { lead: 1, leadMismatches: 6 }))
+    expect(leadOnly).toMatchObject({ '30hz:positions:cloth': 'pass', '30hz:contact-state': 'pass', '30hz:lead': 'reading' })
+    const lead = judgeRates(scored('lead', comparison(0.01, { lead: 1, leadMismatches: 6 })), approved).find(entry => entry.check === '30hz:lead')!
+    expect(lead.value).toBe(1)
+    expect(lead.note).toMatch(/cloth 1 bind/)
+    const scoredCount = scoredTimes(30).filter(time => time.seconds >= 0).length
+    expect(status(comparison(0.01, { mismatches: Math.ceil(scoredCount * 0.3) }))['30hz:contact-state']).toBe('fail')
+  })
+
+  it('judges the cross-rate step and speed peaks only beyond the band a correct solver spans', () => {
+    // Smooth motion: the 144 Hz move is 60/144 of the 60 Hz one; an instantaneous step: alike at both rates.
+    expect(bandExcess(0.0064 / 0.0128, 60 / 144)).toBe(1)
+    expect(bandExcess(0.1106 / 0.1106, 60 / 144)).toBe(1)
+    expect(bandExcess(0.1262 / 0.1106, 60 / 144)).toBeCloseTo(1.141, 3)
+    expect(bandExcess(12.7353 / 5.1243, 144 / 60)).toBeCloseTo(1.036, 3)
+    expect(bandExcess(0.1, 60 / 30)).toBe(10)
+    expect(bandExcess(0, 2)).toBe(Number.POSITIVE_INFINITY)
+  })
+
   it('reads an empty, partial, repeated or swapped replay set as missing', () => {
     const full = transitions()
     const withCases = (input: ReplayInput, edit: (report: ReplayReportInput) => ReplayReportInput): ReplayInput => ({ ...input, report: edit(input.report!) })
     const empty = withCases(full, report => ({ ...report, cases: [], mesh: { cases: [] } }))
     const partial = withCases(full, report => ({ ...report, cases: report.cases.filter(entry => entry.recipe !== 'cut') }))
     const repeated = withCases(full, report => ({ ...report, mesh: { cases: [...report.mesh!.cases.slice(1), report.mesh!.cases[1]] } }))
-    const rates = scored('rates', agreement())
+    const rates = scored('rates', comparison())
     const swapped = withCases(rates, report => ({ ...report, cases: report.cases.map(entry => entry.rate === 144 ? { ...entry, rate: 120 } : entry) }))
     for (const verdicts of [judgeTransitions(empty, approved), judgeTransitions(partial, approved), judgeTransitions(repeated, approved), judgeRates(swapped, approved)])
       expect(verdicts.map(entry => `${entry.check} ${entry.status}`)).toEqual([expect.stringMatching(/integrity missing$/)])
   })
 
   it('reads a replay of another model, recording, performance or checkout, or with too few samples, as missing', () => {
-    const rates = scored('rates', agreement())
+    const rates = scored('rates', comparison())
     const report = rates.report!
     const broken: ReplayInput[] = [
       { ...rates, report: { ...report, assetSha256: 'other' } },
@@ -118,9 +158,9 @@ describe('judging the baseline', () => {
     ]
     for (const input of broken)
       expect(judgeRates(input, approved).map(entry => entry.status)).toEqual(['missing'])
-    const short = judgeRates(scored('short', agreement(0.01, {}, scoredSamples(30) - 1)), approved)
+    const short = judgeRates(scored('short', { ...comparison(), samples: comparison().samples.slice(1) }), approved)
     expect(short.filter(entry => entry.status === 'missing').map(entry => entry.check)).toEqual(['30hz:agreement'])
-    const uncompared = judgeRates(scored('uncompared', agreement(0.01, {}, 0)), approved)
+    const uncompared = judgeRates(scored('uncompared', comparison(0.01, {}, scoredTimes(30).filter(time => time.seconds < 0))), approved)
     expect(uncompared.some(entry => entry.status === 'missing')).toBe(true)
   })
 })
@@ -156,11 +196,11 @@ describe('regression against a baseline', () => {
   })
 
   it('passes a full judgement compared with itself, with a tolerance or a status rule for every check it makes', () => {
-    const verdicts: BaselineVerdict[] = [...judgeRates(scored('rig--walk--s1--30s', agreement()), approved), ...judgeTransitions(transitions(), approved), reading('travel:cloth', 2), reading('skirt', 0.8), { ...reading('settle:hair', null, 'fail'), note: 'a hold never settles' }]
+    const verdicts: BaselineVerdict[] = [...judgeRates(scored('rig--walk--s1--30s', comparison()), approved), ...judgeTransitions(transitions(), approved), reading('travel:cloth', 2), reading('skirt', 0.8), { ...reading('settle:hair', null, 'fail'), note: 'a hold never settles' }]
     const regression = judgeRegression(verdicts, verdicts, approved)
     expect(regression.filter(entry => entry.status !== 'pass')).toEqual([])
     expect(regression).toHaveLength(verdicts.filter(entry => entry.status !== 'reading').length)
-    const families = new Set(verdicts.map(entry => checkFamily(entry.check)))
+    const families = new Set(verdicts.filter(entry => entry.status !== 'reading').map(entry => checkFamily(entry.check)))
     expect([...families].filter(family => !CATEGORICAL_FAMILIES.has(family) && !approved.regression[family])).toEqual([])
   })
 
