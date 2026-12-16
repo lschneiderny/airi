@@ -25,6 +25,7 @@ async function main(): Promise<number> {
     case 'run': return (await import('../src/t2-3d/cli/run')).runMotion3d(args, context)
     case 'capture': return (await import('../src/t2-3d/cli/capture')).captureMotion3d(args, context)
     case 'diff': return (await import('../src/t2-3d/cli/diff')).diffMotion3d(args, context)
+    case 'timeline': return (await import('../src/t2-3d/cli/timeline')).timelineMotion3d(args, context)
     case 'affected': return (await import('../src/t2-3d/cli/affected')).affectedMotion3d(args, context)
     case 'clearance': return (await import('../src/t2-3d/cli/clearance')).clearanceMotion3d(args, context)
     case 'secondary': return (await import('../src/t2-3d/cli/secondary')).secondaryMotion3d(args, context)
@@ -32,7 +33,7 @@ async function main(): Promise<number> {
     case 'secondary-baseline': return (await import('../src/t2-3d/cli/secondary-baseline')).secondaryBaselineMotion3d(args, context)
     case 'secondary-gate': return (await import('../src/t2-3d/cli/secondary-gate')).secondaryGateMotion3d(args, context)
     default:
-      console.error('Usage: qa:motion3d <run|capture|diff|affected|clearance|secondary|secondary-replay|secondary-baseline|secondary-gate> [arguments]\nScoring and rendering (gate, report, verdicts, frames, clip, inject, matrix, reference) are lab:motion3d commands.')
+      console.error('Usage: qa:motion3d <run|capture|diff|timeline|affected|clearance|secondary|secondary-replay|secondary-baseline|secondary-gate> [arguments]\nScoring and rendering (gate, report, verdicts, frames, clip, inject, matrix, reference) are lab:motion3d commands.')
       return 2
   }
 }
