@@ -1976,6 +1976,33 @@ without a number (determinism, behaviour, integrity, a hold that never settles) 
 Regression protection never clears a quality limit: a defect the baseline had still fails it. `locked:<part>` lists
 the chains the author locked to their anchor, which `frozen` leaves out, as a reading.
 
+#### Proposed limits, version 1
+
+`SECONDARY_LIMITS` in `limits.ts` is version 1 with `status: 'proposed'`: no owner has approved it, so every
+judgement under it is diagnostic. Each limit says what a viewer would call a fault, not where the current solver
+lands; many baseline cases fail it, and those failures are the work the solver tuning starts from. Units: model units
+are MMD units (about 8 cm); bind heights (BH) are the rig's bind-pose height, so readings compare across rigs.
+
+| Check | Limit | Unit | Why |
+| --- | --- | --- | --- |
+| `contact:<check>` | 0.05 | model units | About 4 mm: a crossing deeper than that shows as a hand or a layer inside another surface at normal viewing size. An arm never counts against what it wears, and overlap the rig has at rest counts only beyond its rest depth. |
+| `flips:<part>` | 0 | one-frame swings past 45° | A single-frame swing of that size reads as a pop. |
+| `travel:<part>` | 8 | BH/s | Faster than a whip-like follow-through of the body's own motion; in `jump` runs judged in each turn's first second. |
+| `frozen:<part>` | 0 | episodes | A tip that stops following its anchor reads as a stuck garment. Authored locked chains are left out. |
+| `skirt` | 0.5 | share of bind width | A skirt narrower than half its width has collapsed onto the legs. |
+| `settle:<part>` | 2.5 | s | After a turn, hair and cloth come to rest within the hold. |
+| `shake:<part>` | 0.05 | BH/s | Motion in the last two seconds of a hold reads as shaking. |
+| `rest-jitter` | 0.5 | degrees per frame | A still pose has no visible bone jitter. |
+| rates `positions:<part>` | 0.1 | BH | The same instant at another rate shows hair and cloth in another place. |
+| rates `positions-mean:<part>` | 0.01 | BH | The whole outfit drifts at another rate. |
+| rates `lag:<part>` | 0.05 | BH | Tips trail by a different amount, so the outfit feels heavier or lighter. |
+| rates `skirt-width` | 0.1 | share of bind width | The skirt opens differently. |
+| rates `contact-state` | 0.25 at floor 0 | share of samples | A quarter of the instants cross differently from 60 Hz. The counts at the floors 0.02, 0.05 and 0.1 stay in the note; no depth filter is proposed. |
+| rates `step:<part>` | 2 | factor beyond the solver band | A one-update move twice past what an instantaneous jump or smooth motion gives at that rate is a rate-dependent pop. |
+| transitions `recovery`, `recovery-step` | 2 | factor of the `none` replay | After a stall, pause, seek, cut, wrap or teleport, hair and cloth move no more than twice as hard as without the event. |
+
+The `regression` tolerances apply only against a baseline judged under approved limits of the same version.
+
 ### Trace format
 
 The shared type and codec are exported from
