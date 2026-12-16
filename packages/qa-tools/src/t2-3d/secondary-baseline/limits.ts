@@ -1,6 +1,10 @@
 import type { SurfaceCheck } from '../contact/surface-contact'
 import type { MovementPart } from '../movement/measure'
 
+import * as v from 'valibot'
+
+import { CONTACT_FLOORS } from '../secondary-replay/mesh'
+
 /**
  * The secondary motion acceptance limits of #337. `status` stays `proposed` until the owner approves a version; until
  * then every verdict the judge gives is diagnostic and the milestone cannot close. An approved version records who
@@ -137,6 +141,28 @@ export const SECONDARY_LIMITS: SecondaryLimits = {
  * Why a limits value cannot be used, or null. Approved limits need a complete approval record and a reason for every
  * exemption; proposed limits may carry neither, and the judge reads them as diagnostic.
  */
+const threshold = v.pipe(v.number(), v.finite(), v.minValue(0))
+const text = v.pipe(v.string(), v.trim(), v.nonEmpty())
+const partLimits = v.strictObject({ hair: threshold, cloth: threshold })
+
+/** The shape every limits file must have: each threshold a finite, non-negative number. */
+const limitsSchema = v.object({
+  exemptions: v.array(v.object({ rig: text, check: text, reason: text })),
+  native: v.strictObject({
+    contactDepth: v.strictObject({ 'arm-clothing': threshold, 'arm-body': threshold, 'garment-body': threshold, 'hair-head': threshold, 'garment-layers': threshold }),
+    flips: threshold,
+    travel: partLimits,
+    frozen: threshold,
+    skirtMin: threshold,
+    settleSeconds: threshold,
+    shake: threshold,
+    restJitter: threshold,
+  }),
+  rates: v.strictObject({ positions: threshold, positionsMean: threshold, lag: threshold, skirtWidth: threshold, contactMismatch: threshold, contactFloor: v.picklist(CONTACT_FLOORS), stepExcess: threshold }),
+  regression: v.record(v.string(), v.strictObject({ relative: threshold, absolute: threshold })),
+  transitions: v.strictObject({ recoveryPeakRatio: threshold, recoveryStepRatio: threshold }),
+})
+
 export function limitsProblem(limits: SecondaryLimits): string | null {
   if (limits.kind !== 'motion3d-secondary-limits' || !Number.isInteger(limits.version) || limits.version < 1)
     return 'not a motion3d-secondary-limits value'
@@ -150,8 +176,9 @@ export function limitsProblem(limits: SecondaryLimits): string | null {
   else if (limits.approval) {
     return 'proposed limits carry no approval'
   }
-  if (!Array.isArray(limits.exemptions) || typeof limits.regression !== 'object' || !limits.native || !limits.rates || !limits.transitions)
-    return 'missing native, rates, transitions, regression or exemptions'
+  const shape = v.safeParse(limitsSchema, limits)
+  if (!shape.success)
+    return `malformed limits: ${v.summarize(shape.issues)}`
   const unexplained = limits.exemptions.filter(entry => ![entry.rig, entry.check, entry.reason].every(text => typeof text === 'string' && text.trim()))
   if (unexplained.length)
     return `${unexplained.length} exemptions lack a rig, check or reason`
