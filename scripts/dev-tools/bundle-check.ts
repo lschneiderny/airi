@@ -7,7 +7,7 @@ import { join, relative, resolve, sep } from 'node:path'
 
 import { checkEagerChunks, findMotionFiles, findMotionQaMarkers } from './bundle-check-plan'
 
-const rendererOut = resolve(import.meta.dirname, '../../apps/stage-tamagotchi/out/renderer')
+const rendererOut = resolve(import.meta.dirname, '../../apps/stage-tamagotchi/out/bundle/renderer')
 const indexHtml = join(rendererOut, 'index.html')
 
 /** Every file of the renderer build, as POSIX paths relative to the output directory. */
