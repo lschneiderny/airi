@@ -145,6 +145,8 @@ async function run(args: readonly string[], context: Motion3dCliContext): Promis
     rigs: await Promise.all(labels.map(async label => ({ label, assetSha256: await sha256(models.get(label)!.path) }))),
     cases: baselineCases(labels),
   }
+  if (new Set(plan.rigs.map(rig => rig.assetSha256)).size !== plan.rigs.length)
+    throw new Refusal('the list gives one model to two rigs')
   await mkdir(out, { recursive: true })
   const stored = await readJson<Plan>(join(out, PLAN_FILE))
   if (stored && JSON.stringify(stored) !== JSON.stringify(plan))
@@ -267,6 +269,8 @@ async function judge(args: readonly string[], context: Motion3dCliContext): Prom
   const labels = plan.rigs.map(rig => rig.label)
   if (new Set(labels).size !== labels.length)
     throw new Refusal(`${join(out, PLAN_FILE)} names a rig twice`)
+  if (new Set(plan.rigs.map(rig => rig.assetSha256)).size !== labels.length)
+    throw new Refusal(`${join(out, PLAN_FILE)} gives one model to two rigs`)
   if (JSON.stringify(plan.cases) !== JSON.stringify(baselineCases(labels)) || plan.runtime !== BASELINE_RUNTIME || !plan.harness.gitSha)
     throw new Refusal(`${join(out, PLAN_FILE)} is not the baseline matrix of its rigs at runtime ${BASELINE_RUNTIME} from a recorded harness`)
   const verdicts: BaselineVerdict[] = []

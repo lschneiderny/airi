@@ -364,13 +364,35 @@ function peaksProblem(peaks: MeshPeaks, expected: ExpectedReplay): string | null
   return null
 }
 
-/** Whether a compared row carries every measurement a comparison makes. */
-function rowComplete(row: MeshSampleDifference): boolean {
-  if (row.status !== 'compared')
-    return true
-  const finite = (value: number | null | undefined) => typeof value === 'number' && Number.isFinite(value)
-  return !!row.positions && !!row.lag && Array.isArray(row.contactOnlyHere) && Array.isArray(row.contactOnlyThere) && finite(row.contactOnlyDepth)
-    && MOVEMENT_PARTS.every(part => !row.positions![part] || (finite(row.positions![part]!.largest) && finite(row.positions![part]!.mean)))
+/**
+ * Which measurements a compared row carries, or null when one it carries is not finite. A case measures the same parts
+ * at every sample, so every compared row of a case must carry the same set; a value lost to `null`, as JSON writes a
+ * non-finite number, changes it.
+ */
+function rowShape(row: MeshSampleDifference): string | null {
+  const finite = (...values: unknown[]) => values.every(value => typeof value === 'number' && Number.isFinite(value))
+  if (!row.positions || !row.lag || !Array.isArray(row.contactOnlyHere) || !Array.isArray(row.contactOnlyThere) || !finite(row.contactOnlyDepth))
+    return null
+  const shape: string[] = []
+  for (const part of MOVEMENT_PARTS) {
+    const positions = row.positions[part]
+    const lag = row.lag[part]
+    if (positions && !finite(positions.largest, positions.mean))
+      return null
+    if (lag && !finite(lag.mean, lag.max))
+      return null
+    shape.push(`${part}:${positions ? 'p' : ''}${lag ? 'l' : ''}`)
+  }
+  if (row.skirtWidth !== null && !finite(row.skirtWidth))
+    return null
+  shape.push(row.skirtWidth === null ? '' : 'skirt')
+  return shape.join(',')
+}
+
+/** How many compared rows lack a measurement or carry another set of them than the case's first compared row. */
+function incompleteRows(rows: readonly MeshSampleDifference[]): number {
+  const shapes = rows.filter(row => row.status === 'compared').map(rowShape)
+  return shapes.filter(shape => shape === null || shape !== shapes[0]).length
 }
 
 /**
@@ -396,7 +418,7 @@ function agreementVerdicts(base: (check: string) => Pick<BaselineVerdict, 'case'
     return [missing(base('agreement'), `${full.samples} common samples and ${rows?.length ?? 'no'} saved, not at the plan's ${times.length} times`)]
   // Every common sample lands on an update at each rate, so a gap is as broken as a missing reading.
   const checked = meshAgreement(rows)
-  const incomplete = rows.filter(row => !rowComplete(row)).length
+  const incomplete = incompleteRows(rows)
   if (checked.missing > 0 || checked.gaps > 0 || incomplete > 0)
     return [missing(base('agreement'), `${checked.missing} common samples without a reading, ${checked.gaps} in a gap and ${incomplete} compared without every measurement`)]
   // Verdicts read the samples from the scored start or the event on; the lead second before it is reported apart.
