@@ -28,7 +28,7 @@ export const shippedApp = 'apps/stage-tamagotchi'
 export const labPackages = ['@proj-airi/lab-tools', '@proj-airi/qa-tools'] as const
 
 /** The packages that move the 3D body. Their sources must hold no long numeric table. */
-export const bodyMotionPackage = /^packages\/(?:motion-driver-[^/]+|motion-library|stage-ui-mmd)$/
+export const bodyMotionPackage = /^packages\/(?:motion-driver-[^/]+|motion-library|stage-ui-mmd|stage-ui-three)$/
 
 const motionFile = /\.(?:vmd|vpd|bvh|vrma)$/i
 
@@ -66,7 +66,7 @@ export const mostNumbers = 4000
  * The paths whose change makes `pnpm verify` run this check (`fileGuards` in `verify-plan.ts`): any file of a body-motion
  * package or the library, any package source, which may import the lab by path, any manifest, and any motion file.
  */
-export const recordedMotionGuarded = /^(?:packages\/(?:motion-driver-[^/]+|motion-library|stage-ui-mmd)\/.+|(?:packages|apps)\/.+\.(?:[cm]?[jt]sx?|vue|vmd|vpd|bvh|vrma)|(?:packages|apps)\/[^/]+\/package\.json)$/i
+export const recordedMotionGuarded = /^(?:packages\/(?:motion-driver-[^/]+|motion-library|stage-ui-mmd|stage-ui-three)\/.+|(?:packages|apps)\/.+\.(?:[cm]?[jt]sx?|vue|vmd|vpd|bvh|vrma)|(?:packages|apps)\/[^/]+\/package\.json)$/i
 
 export interface WorkspacePackage {
   /** Directory relative to the repository root, such as `packages/stage-ui-mmd`. */
@@ -232,12 +232,14 @@ export function findRecordedMotion(packages: readonly WorkspacePackage[], files:
   const shippedDirs = [...shipped.keys()].filter(dir => !packages.some(entry => entry.dir === dir && (labPackages as readonly string[]).includes(entry.name)))
   for (const path of files) {
     const dir = shippedDirs.find(candidate => path.startsWith(`${candidate}/`))
-    if (!dir || testOnly.test(path.slice(dir.length + 1)) || path.startsWith(`${libraryDir}/`))
+    if (!dir || testOnly.test(path.slice(dir.length + 1)))
       continue
     if (motionFile.test(path)) {
       findings.push({ path, reason: 'is a motion data file in a shipped package; ship motion through the curated library' })
       continue
     }
+    if (path.startsWith(`${libraryDir}/`))
+      continue
     if (!scannedText.test(path))
       continue
     const text = read(path)
