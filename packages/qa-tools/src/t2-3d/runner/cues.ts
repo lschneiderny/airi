@@ -63,6 +63,7 @@ export interface Motion3dCueStage {
  * player decides nothing about them.
  */
 export class Motion3dCueDriver {
+  directedLook = false
   cursor: { x: number, y: number } | null = null
   /** User energy for Natural and the body; 0.5 until an `energy` cue. */
   energy = 0.5
@@ -99,12 +100,16 @@ export class Motion3dCueDriver {
   apply(cue: Motion3dCue, t: number): void {
     switch (cue.kind) {
       case 'gaze':
+        this.directedLook = cue.directed === true && cue.cursor !== null
         this.cursor = cue.cursor
-        this.held = cue.cursor ? { cursor: cue.cursor, since: t } : null
+        this.held = cue.cursor && !this.directedLook ? { cursor: cue.cursor, since: t } : null
         this.activity.attention = cue.cursor ? 'cursor' : 'camera'
         this.event(cue.cursor
           ? { t, kind: 'gaze-jump', yaw: Math.asin(cue.cursor.x / 3), pitch: Math.asin(cue.cursor.y / 3), source: 'scenario' }
           : { t, kind: 'marker', label: 'gaze-clear' })
+        // Trace v1 has no field for it, so a staged look is told apart from an ordinary attention request here.
+        if (this.directedLook)
+          this.event({ t, kind: 'marker', label: 'directed-look' })
         return
       case 'voice':
         this.speech = { cue, start: t, peak: 0 }

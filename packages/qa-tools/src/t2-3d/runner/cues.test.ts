@@ -31,6 +31,20 @@ it('maps gaze head widths and clearing to attention and labelled events', () => 
   expect(driver.performance.attention).toBe('camera')
 })
 
+it('holds a directed look still, labels it and returns control on the next gaze cue', () => {
+  const { driver, events } = boundary()
+  const cursor = { x: -2, y: 0.2 }
+  driver.apply({ at: 0, kind: 'gaze', cursor, directed: true }, 10)
+  driver.step(10.5)
+  expect(driver.directedLook).toBe(true)
+  expect(driver.cursor).toEqual(cursor)
+  expect(events.map(event => event.kind === 'marker' ? event.label : event.kind)).toEqual(['gaze-jump', 'directed-look'])
+  driver.apply({ at: 1, kind: 'gaze', cursor: null }, 11)
+  driver.step(11.5)
+  expect(driver.directedLook).toBe(false)
+  expect(driver.cursor).toBeNull()
+})
+
 it('keeps a held gaze cursor moving by Natural\'s move step, as a hand on the mouse does', () => {
   for (const degrees of [0, 15, 80, -80]) {
     const { driver } = boundary()

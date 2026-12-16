@@ -12,7 +12,7 @@ import { IDLE_ACT_CUES, IDLE_HANDS_CUES, IDLE_POSTURE_EMOTIONS, IDLE_POSTURE_PLA
 
 describe('motion3d scenario timelines', () => {
   // Default seed-1 counts; gaze count varies with seeded hold/return durations.
-  const counts = { 'idle': 1, 'idle-drive': 1, 'music': 1, 'music-beat': 1, 'gaze-shift': 18, 'speak': 11, 'speak-phrases': 5, 'talk': 6, 'gesture-under-clip': 9, 'emotions': 13, 'walk': 6, 'settle': 3, 'jump': 4, 'walk-mood-arc': 13, 'touch': 10, 'sleepy-no-clip': 5, 'emotion-bands': 22, 'touch-sides': 9, 'emotion-compose': 12, 'idle-acts': 14, 'idle-self-touch': 18, 'idle-hands': 14, 'idle-postures': 22, 'idle-scripted': 12 } as const
+  const counts = { 'idle': 1, 'idle-drive': 1, 'music': 1, 'music-beat': 1, 'gaze-shift': 18, 'speak': 11, 'speak-phrases': 5, 'talk': 6, 'gesture-under-clip': 9, 'emotions': 13, 'walk': 6, 'performance': 13, 'performance-attention': 13, 'settle': 3, 'jump': 4, 'walk-mood-arc': 13, 'touch': 10, 'sleepy-no-clip': 5, 'emotion-bands': 22, 'touch-sides': 9, 'emotion-compose': 12, 'idle-acts': 14, 'idle-self-touch': 18, 'idle-hands': 14, 'idle-postures': 22, 'idle-scripted': 12 } as const
   it.each(motion3dScenarios)('replays $id for equal seeds and varies for another seed', (scenario) => {
     const first = scenario.timeline(1, scenario.seconds)
     expect(scenario.timeline(1, scenario.seconds)).toEqual(first)
@@ -23,6 +23,15 @@ describe('motion3d scenario timelines', () => {
     expect(first).toHaveLength(expected)
     expect(first.every(cue => cue.at >= 0 && cue.at < scenario.seconds)).toBe(true)
     expect(first.map(cue => cue.at)).toEqual(first.map(cue => cue.at).sort((a, b) => a - b))
+  })
+
+  it('sends the performance\'s looks as ordinary attention in its attention take and changes nothing else', () => {
+    const take = (id: string) => motion3dScenarios.find(scenario => scenario.id === id)!.timeline(2, 30)
+    const directed = take('performance')
+    const attention = take('performance-attention')
+    expect(directed.filter(cue => cue.kind === 'gaze' && cue.directed)).toHaveLength(3)
+    expect(attention.some(cue => cue.kind === 'gaze' && cue.directed)).toBe(false)
+    expect(attention).toEqual(directed.map(cue => cue.kind === 'gaze' ? { at: cue.at, kind: cue.kind, cursor: cue.cursor } : cue))
   })
 
   it('holds all six gaze angles for three to five seconds with two to four seconds forward between them', () => {

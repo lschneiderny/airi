@@ -154,11 +154,13 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
       input: () => {
         // A scenario's `mood` cue replaces `--mood` from its time on.
         const mood = cues.bodyMood ?? options.mood
+        const intent = natural.bodyFrame.intent
+        const gaze = cues.directedLook ? { ...intent.gaze, on: 'cursor' as const, held: true } : intent.gaze
         return {
           enabled: true,
           rootMotion: true,
           frame: natural.bodyFrame.frame,
-          intent: mood ? { ...natural.bodyFrame.intent, mood } : natural.bodyFrame.intent,
+          intent: mood || cues.directedLook ? { ...intent, mood: mood ?? intent.mood, gaze } : intent,
           energy: cues.energy,
           ...options.walkStyle ? { walkStyle: options.walkStyle } : {},
           stance: stance.intent?.stance,

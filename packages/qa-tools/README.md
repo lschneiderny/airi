@@ -115,6 +115,25 @@ While a cue holds a cursor, the runner circles it around the target by one
 degree of visual angle at 1 Hz, as a hand resting on the mouse does. Natural keeps its
 cursor attention only while the cursor moves, so a cursor held perfectly
 still would lose her gaze after about a second and a half, as it does in the app.
+`performance` (version 1) is the controlled 30 s scene of [spec 365](https://github.com/lschneiderny/airi/issues/365),
+after a 10 s warm-up. She notices something to her right at 2.25 s, leans in, starts a walk of 6.8 leg lengths at
+4.25 s, glances back at the viewer around 8 s, and turns to face the viewer as she stops (the walk's own arrival
+turn). A questioning tilt follows at 15 s, then three phrases from 17.4 s and a nod at 28.3 s. Seed 1 gives the reference timing. The seed varies the glance and the performer's own choices.
+Its three looks are directed: each holds a fixed point relative to the character through travel until the next gaze
+cue, and the trace marks each with a `directed-look` marker. Only the runner supplies this override; the app has no
+such look. `performance-attention` sends the same cues with the looks as ordinary held cursors, so Natural's attention
+and travel arbitrate them as in the app. Speech uses a synthetic level envelope with silent pauses. The recording
+contains no audio.
+
+```bash
+pnpm qa:motion3d run --model "$AIRI_QA_MMD_MODEL" --scenario performance --seed 1 --out .temp/qa/performance
+pnpm qa:motion3d run --model "$AIRI_QA_MMD_MODEL" --scenario performance-attention --seed 1 --out .temp/qa/performance-attention
+```
+
+For a body preview use `pnpm lab:motion3d clip .temp/qa/performance --model "$AIRI_QA_MMD_MODEL" --window 10:40 --pose trace --camera progress --out .temp/qa/performance.mp4`;
+the window is on the trace clock, so the scored take is 10 to 40. `capture` in place of `run` also records the
+simulated skeleton for textured replay.
+
 `walk` (version 3, goal 4) defaults to 60 s, every goal at walk urgency (0.6): a leg to
 +19.5 leg lengths at 0.5 s (about 22 s of walking, enough for three 10 s gate
 windows), back to the left toward +8 at 28 s, a goal behind her at +19 at
@@ -1034,7 +1053,7 @@ load and gaze integration tests use `AIRI_QA_MMD_MODEL` when set.
 
 `--model`, `--scenario` and `--out` are required. Scenarios are `idle`,
 `idle-drive`, `music`, `music-beat`, `gaze-shift`, `speak`, `talk`, `speak-phrases`, `gesture-under-clip`, `emotions`, `walk`, `settle`, `jump`,
-`walk-mood-arc`, `touch`, `sleepy-no-clip`, `emotion-bands`, `touch-sides`, `emotion-compose`, `idle-acts`, `idle-self-touch`, `idle-hands`, `idle-postures` and `idle-scripted`. Seed defaults to 1;
+`performance`, `performance-attention`, `walk-mood-arc`, `touch`, `sleepy-no-clip`, `emotion-bands`, `touch-sides`, `emotion-compose`, `idle-acts`, `idle-self-touch`, `idle-hands`, `idle-postures` and `idle-scripted`. Seed defaults to 1;
 duration and warm-up default to the scenario's values (10 s warm-up).
 Scored duration is capped at 120 s, except for `walk-mood-arc` (150 s), `emotion-bands` (200 s), `touch-sides` and `emotion-compose` (50 s each) and the idle-class `idle`, `idle-drive`, `music`, `music-beat` and
 `sleepy-no-clip` scenarios, which accept up to 600 s (owner decision O1, goal 4: a ten-minute idle). A
