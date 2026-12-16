@@ -266,8 +266,9 @@ export function judgeNative(input: NativeInput, limits: SecondaryLimits): Baseli
       // The #315 bones must be read on their rig in each first-seed scenario run, so a dropped reading cannot pass.
       if (input.entry.seed === 1 && input.entry.source === 'scenario') {
         for (const bone of NAMED_BONES[input.entry.rig] ?? []) {
-          if (!reading.limits.readings.some(limit => limit.bone === bone))
-            out.push(missing(base(`joint-limit:${bone}`), `no reading of the #315 bone ${bone}`))
+          const found = reading.limits.readings.filter(limit => limit.bone === bone)
+          if (found.length !== 1 || ![found[0].max.degrees, found[0].max.seconds, found[0].limit, found[0].median, found[0].swing.degrees].every(Number.isFinite))
+            out.push(missing(base(`joint-limit:${bone}`), found.length ? `${found.length} readings of the #315 bone ${bone}, not one complete reading` : `no reading of the #315 bone ${bone}`))
         }
       }
       for (const limit of reading.limits.readings) {
@@ -333,10 +334,34 @@ function caseSetProblem(report: ReplayReportInput, recipes: readonly string[]): 
   return null
 }
 
-/** The common sample times, seconds from zero, a replay of `recipe` at `rate` compares, from the plan the replay runs. */
-function expectedSamples(identity: ReplayIdentity, recipe: ReplayRecipe, rate: number, span: 'event' | 'scored'): number[] {
+/** What a replay of `recipe` at `rate` must read, from the plan it runs: its common sample times, seconds from zero, and its updates from zero on. */
+interface ExpectedReplay {
+  readonly times: readonly number[]
+  readonly updates: number
+}
+
+function expectedReplay(identity: ReplayIdentity, recipe: ReplayRecipe, rate: number, span: 'event' | 'scored'): ExpectedReplay {
   const lastTime = ((identity.seconds + identity.warmupSeconds) * REFERENCE_RATE - 1) / REFERENCE_RATE
-  return meshSampleTimes(span === 'scored' ? planScoredReplay(rate, identity.warmupSeconds, lastTime) : planReplay(recipe, rate, identity.warmupSeconds)).map(time => time.seconds)
+  const plan = span === 'scored' ? planScoredReplay(rate, identity.warmupSeconds, lastTime) : planReplay(recipe, rate, identity.warmupSeconds)
+  return { times: meshSampleTimes(plan).map(time => time.seconds), updates: plan.updates.length - plan.zeroUpdate }
+}
+
+/** Why a replay's mesh peaks cannot be read, or null: every planned update from zero on was read, each with a finite pose. */
+function peaksProblem(peaks: MeshPeaks, expected: ExpectedReplay): string | null {
+  if (peaks.updates !== expected.updates)
+    return `${peaks.updates} updates read from zero on, not the plan's ${expected.updates}`
+  if (peaks.nonFinite)
+    return `${peaks.nonFinite} updates with a pose that was not finite`
+  return null
+}
+
+/** Whether a compared row carries every measurement a comparison makes. */
+function rowComplete(row: MeshSampleDifference): boolean {
+  if (row.status !== 'compared')
+    return true
+  const finite = (value: number | null | undefined) => typeof value === 'number' && Number.isFinite(value)
+  return !!row.positions && !!row.lag && Array.isArray(row.contactOnlyHere) && Array.isArray(row.contactOnlyThere) && finite(row.contactOnlyDepth)
+    && MOVEMENT_PARTS.every(part => !row.positions![part] || (finite(row.positions![part]!.largest) && finite(row.positions![part]!.mean)))
 }
 
 /**
@@ -353,16 +378,18 @@ export function bandExcess(ratio: number, expected: number): number {
   return ratio < low ? low / ratio : ratio > high ? ratio / high : 1
 }
 
-function agreementVerdicts(base: (check: string) => Pick<BaselineVerdict, 'case' | 'stage' | 'check'>, full: MeshAgreement | null, rows: readonly MeshSampleDifference[] | null | undefined, rate: number, peaks: MeshPeaks, reference: MeshPeaks | null, limits: SecondaryLimits['rates'], gapsAllowed: boolean, times: readonly number[]): BaselineVerdict[] {
+function agreementVerdicts(base: (check: string) => Pick<BaselineVerdict, 'case' | 'stage' | 'check'>, full: MeshAgreement | null, rows: readonly MeshSampleDifference[] | null | undefined, rate: number, peaks: MeshPeaks, reference: MeshPeaks | null, limits: SecondaryLimits['rates'], times: readonly number[]): BaselineVerdict[] {
   const out: BaselineVerdict[] = []
   if (!full || !reference)
     return [missing(base('agreement'), 'no 60 Hz replay to compare with')]
   // The saved rows, not the report's totals, are what the verdicts read: each must sit at the plan's own sample time.
   if (full.samples !== times.length || rows?.length !== times.length || rows.some((row, i) => Math.abs(row.seconds - times[i]) > 1e-9))
     return [missing(base('agreement'), `${full.samples} common samples and ${rows?.length ?? 'no'} saved, not at the plan's ${times.length} times`)]
+  // Every common sample lands on an update at each rate, so a gap is as broken as a missing reading.
   const checked = meshAgreement(rows)
-  if (checked.missing > 0 || (!gapsAllowed && checked.gaps > 0))
-    return [missing(base('agreement'), `${checked.missing} common samples without a reading and ${checked.gaps} in a gap`)]
+  const incomplete = rows.filter(row => !rowComplete(row)).length
+  if (checked.missing > 0 || checked.gaps > 0 || incomplete > 0)
+    return [missing(base('agreement'), `${checked.missing} common samples without a reading, ${checked.gaps} in a gap and ${incomplete} compared without every measurement`)]
   // Verdicts read the samples from the scored start or the event on; the lead second before it is reported apart.
   const agreement = meshAgreement(rows.filter(row => row.seconds >= 0))
   const lead = meshAgreement(rows.filter(row => row.seconds < 0))
@@ -430,11 +457,13 @@ export function judgeRates(input: ReplayInput, limits: SecondaryLimits): Baselin
       out.push(missing(base(rate)('agreement'), `no ${own ? 60 : rate} Hz replay`))
       continue
     }
-    if (own.peaks.nonFinite || reference.peaks.nonFinite || own.peaks.updates <= 0 || reference.peaks.updates <= 0) {
-      out.push(missing(base(rate)('pose'), 'a replay read no update or a pose that was not finite'))
+    const expected = expectedReplay(input.expect, 'none', rate, 'scored')
+    const posed = peaksProblem(own.peaks, expected) ?? peaksProblem(reference.peaks, expectedReplay(input.expect, 'none', 60, 'scored'))
+    if (posed) {
+      out.push(missing(base(rate)('pose'), posed))
       continue
     }
-    out.push(...agreementVerdicts(base(rate), own.agreement, own.samples, rate, own.peaks, reference.peaks, limits.rates, false, expectedSamples(input.expect, 'none', rate, 'scored')))
+    out.push(...agreementVerdicts(base(rate), own.agreement, own.samples, rate, own.peaks, reference.peaks, limits.rates, expected.times))
   }
   return out
 }
@@ -453,9 +482,6 @@ const BEHAVIOUR_IDS: Readonly<Record<string, readonly string[]>> = {
   'carry-teleport': ['rigid-relocation', 'carry-kept', 'nonzero-carry'],
   'teleport-no-reset': ['sweep-detected'],
 }
-
-/** The recipes whose recovery has stall or pause gaps at the common samples, which agreement leaves out on purpose. */
-const GAP_RECIPES = new Set(['stall-live', 'stall-direct', 'pause', 'carry-teleport'])
 
 /** Judges one rig's transition replays: the #331 behaviour of each event, the recovery against an event-free replay, and rate agreement. */
 export function judgeTransitions(input: ReplayInput, limits: SecondaryLimits): BaselineVerdict[] {
@@ -484,8 +510,10 @@ export function judgeTransitions(input: ReplayInput, limits: SecondaryLimits): B
       out.push(missing(b('mesh'), `no mesh reading of ${own ? 'none' : entry.recipe} at ${entry.rate} Hz`))
       continue
     }
-    if (own.peaks.updates <= 0 || own.peaks.nonFinite > 0) {
-      out.push(missing(b('pose'), own.peaks.updates <= 0 ? 'no update was read' : `${own.peaks.nonFinite} updates with a pose that was not finite`))
+    const expected = expectedReplay(input.expect, entry.recipe as ReplayRecipe, entry.rate, 'event')
+    const posed = peaksProblem(own.peaks, expected)
+    if (posed) {
+      out.push(missing(b('pose'), posed))
       continue
     }
     if (entry.recipe !== 'none') {
@@ -506,7 +534,7 @@ export function judgeTransitions(input: ReplayInput, limits: SecondaryLimits): B
     }
     if (entry.rate !== 60) {
       const reference = mesh.find(other => other.recipe === entry.recipe && other.rate === 60)
-      out.push(...agreementVerdicts(b, own.agreement, own.samples, entry.rate, own.peaks, reference?.peaks ?? null, limits.rates, GAP_RECIPES.has(entry.recipe), expectedSamples(input.expect, entry.recipe as ReplayRecipe, entry.rate, 'event')))
+      out.push(...agreementVerdicts(b, own.agreement, own.samples, entry.rate, own.peaks, reference?.peaks ?? null, limits.rates, expected.times))
     }
   }
   return out

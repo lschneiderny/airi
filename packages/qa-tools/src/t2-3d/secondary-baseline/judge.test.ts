@@ -12,8 +12,8 @@ import { limitsProblem, SECONDARY_LIMITS } from './limits'
 
 const peak = (value: number) => ({ value, update: 0, seconds: 0 })
 
-function peaks(travel = 1): MeshPeaks {
-  return { travel: { hair: peak(travel), cloth: peak(travel) }, step: { hair: peak(travel / 60), cloth: peak(travel / 60) }, swing: { hair: peak(1), cloth: peak(1) }, crossingDepth: null, updates: 10, crossedUpdates: 0, nonFinite: 0 }
+function peaks(updates: number, travel = 1): MeshPeaks {
+  return { travel: { hair: peak(travel), cloth: peak(travel) }, step: { hair: peak(travel / 60), cloth: peak(travel / 60) }, swing: { hair: peak(1), cloth: peak(1) }, crossingDepth: null, updates, crossedUpdates: 0, nonFinite: 0 }
 }
 
 const identity: ReplayIdentity = { assetSha256: 'model', performerSha256: 'performer', scenario: 'walk', seed: 1, seconds: 30, warmupSeconds: 10, harness: 'harness' }
@@ -21,6 +21,10 @@ const identity: ReplayIdentity = { assetSha256: 'model', performerSha256: 'perfo
 /** The common sample times a replay compares: the whole span at `rate`, or a recipe's event window. */
 const scoredTimes = (rate: number) => meshSampleTimes(planScoredReplay(rate, identity.warmupSeconds, ((identity.seconds + identity.warmupSeconds) * 60 - 1) / 60))
 const eventTimes = (recipe: typeof REPLAY_RECIPES[number], rate: number) => meshSampleTimes(planReplay(recipe, rate, identity.warmupSeconds))
+/** The updates a replay reads from zero on, from the same plans. */
+const fromZero = (plan: { updates: readonly unknown[], zeroUpdate: number }) => plan.updates.length - plan.zeroUpdate
+const scoredUpdates = (rate: number) => fromZero(planScoredReplay(rate, identity.warmupSeconds, ((identity.seconds + identity.warmupSeconds) * 60 - 1) / 60))
+const eventUpdates = (recipe: typeof REPLAY_RECIPES[number], rate: number) => fromZero(planReplay(recipe, rate, identity.warmupSeconds))
 
 /** One rate's comparison with 60 Hz as the report saves it: its per-sample rows and their agreement. */
 interface Comparison { readonly agreement: MeshAgreement, readonly samples: MeshSampleDifference[] }
@@ -61,7 +65,7 @@ function reportOf(span: 'scored' | 'event', cases: ReplayReportInput['cases'], m
 const producer = { gitSha: 'harness', dirty: false }
 
 function scored(name: string, at30: Comparison): ReplayInput {
-  const report = reportOf('scored', REPLAY_RATES.map(rate => ({ recipe: 'none', rate, deterministic: true, behaviour: [] })), [{ recipe: 'none', rate: 30, peaks: peaks(), ...at30 }, { recipe: 'none', rate: 60, peaks: peaks(), agreement: null, samples: null }, { recipe: 'none', rate: 144, peaks: peaks(), ...comparison(0.01, {}, scoredTimes(144)) }])
+  const report = reportOf('scored', REPLAY_RATES.map(rate => ({ recipe: 'none', rate, deterministic: true, behaviour: [] })), [{ recipe: 'none', rate: 30, peaks: peaks(scoredUpdates(30)), ...at30 }, { recipe: 'none', rate: 60, peaks: peaks(scoredUpdates(60)), agreement: null, samples: null }, { recipe: 'none', rate: 144, peaks: peaks(scoredUpdates(144)), ...comparison(0.01, {}, scoredTimes(144)) }])
   return { name, record: { exit: 0 }, report, producer, expect: identity }
 }
 
@@ -74,10 +78,10 @@ function behaviourOf(recipe: typeof REPLAY_RECIPES[number]): ReplayReportInput['
 /** A rig's full transition replay: every recipe at every rate, `sweep` the injected no-reset recovery peak. */
 function transitions(sweep = 50): ReplayInput {
   const cases = REPLAY_RECIPES.flatMap(recipe => REPLAY_RATES.map(rate => ({ recipe: recipe as string, rate, deterministic: true, behaviour: behaviourOf(recipe) })))
-  const mesh = cases.map(({ recipe, rate }) => {
-    const compared = rate === 60 ? { agreement: null, samples: null } : comparison(0.01, {}, eventTimes(recipe as typeof REPLAY_RECIPES[number], rate))
-    return { recipe, rate, peaks: peaks(recipe === 'teleport-no-reset' ? sweep : 1), ...compared }
-  })
+  const mesh = REPLAY_RECIPES.flatMap(recipe => REPLAY_RATES.map((rate) => {
+    const compared = rate === 60 ? { agreement: null, samples: null } : comparison(0.01, {}, eventTimes(recipe, rate))
+    return { recipe: recipe as string, rate, peaks: peaks(eventUpdates(recipe, rate), recipe === 'teleport-no-reset' ? sweep : 1), ...compared }
+  }))
   return { name: 'rig', record: { exit: 0 }, report: reportOf('event', cases, mesh), producer, expect: identity }
 }
 
@@ -119,12 +123,13 @@ describe('judging the baseline', () => {
     expect(overall(judgeTransitions(transitions(), approved), approved).failing).toBe(0)
   })
 
-  it('reads saved rows away from the plan\'s sample times, or a broken row the totals hide, as missing', () => {
+  it('reads saved rows away from the plan\'s sample times, or a broken or blank row the totals hide, as missing', () => {
     const shifted = comparison()
     const atZero = { ...shifted, samples: shifted.samples.map(row => ({ ...row, seconds: 0 })) }
     const hidden = comparison()
     const broken = { ...hidden, samples: hidden.samples.map((row, i) => i === 40 ? { ...row, status: 'missing' as const } : row) }
-    for (const input of [atZero, broken])
+    const blank = { ...hidden, samples: hidden.samples.map((row, i) => i === 12 ? { ...row, positions: null, lag: null, contactOnlyDepth: null } : row) }
+    for (const input of [atZero, broken, blank])
       expect(judgeRates(scored('rows', input), approved).filter(entry => entry.status === 'missing').map(entry => entry.check)).toEqual(['30hz:agreement'])
   })
 
@@ -135,7 +140,8 @@ describe('judging the baseline', () => {
     const missingChecks = (input: ReplayInput) => judgeTransitions(input, approved).filter(entry => entry.status === 'missing').map(entry => entry.check)
     expect(missingChecks(silent)).toContain('teleport:60hz:behaviour')
     expect(missingChecks(edit(entry => ({ ...entry, peaks: { ...entry.peaks, nonFinite: 1 } })))).toEqual(['cut:144hz:pose'])
-    expect(missingChecks(edit(entry => ({ ...entry, peaks: { ...entry.peaks, updates: 0 } })))).toEqual(['cut:144hz:pose'])
+    expect(missingChecks(edit(entry => ({ ...entry, peaks: { ...entry.peaks, updates: 1 } })))).toEqual(['cut:144hz:pose'])
+    expect(missingChecks(edit(entry => ({ ...entry, peaks: { ...entry.peaks, updates: entry.peaks.updates - 1 } })))).toEqual(['cut:144hz:pose'])
   })
 
   it('judges agreement from zero on and reports the lead second apart', () => {
@@ -270,6 +276,7 @@ describe('the milestone verdict', () => {
     expect(limitsProblem(approved)).toBeNull()
     expect(limitsProblem({ ...SECONDARY_LIMITS, approval: approved.approval })).toMatch(/proposed/)
     expect(limitsProblem({ ...approved, approval: { ...approved.approval!, decision: 'decided' } })).toMatch(/decision/)
+    expect(limitsProblem(JSON.parse(JSON.stringify({ ...approved, approval: { ...approved.approval!, decision: [approved.approval!.decision] } })))).toMatch(/decision/)
     expect(limitsProblem({ ...approved, exemptions: [{ rig: 'aha', check: 'skirt', reason: '' }] })).toMatch(/exemption/)
     expect(limitsProblem({ ...approved, rates: { ...approved.rates, positions: -1 } })).toMatch(/malformed/)
     expect(limitsProblem({ ...approved, native: { ...approved.native, flips: Number.POSITIVE_INFINITY } })).toMatch(/malformed/)
