@@ -24,6 +24,20 @@ describe('validateTrack', () => {
     expect(validateTrack(stride).join('\n')).toMatch(/slides/)
   })
 
+  it('rejects a foot that lifts between frames while its contact still holds it', () => {
+    const stride = copyOf('walk-stride-left')
+    const trailing = stride.contacts.find(contact => contact.pivots.length === 1 && contact.pivots[0]!.kind === 'ball')!
+    trailing.end += 0.5 / stride.fps
+    trailing.pivots[0]!.end = trailing.end
+    expect(validateTrack(stride).join('\n')).toMatch(/ball slides/)
+  })
+
+  it('rejects a travel track that does not move the hips and legs', () => {
+    const wave = copyOf('wave-right')
+    wave.kind = 'travel'
+    expect(validateTrack(wave)).toContain('travels without writing the hips and legs')
+  })
+
   it('rejects a pose that pops between frames', () => {
     const stride = copyOf('walk-stride-left')
     const knee = stride.bones.indexOf('leftLowerLeg')
@@ -63,7 +77,15 @@ describe('validateTravelIndex', () => {
     index.entries.find(entry => entry.id === 'walk-stride-short-left')!.distance = 0.9
     const withoutShortRight = { ...index, entries: index.entries.filter(entry => entry.id !== 'walk-stride-short-right') }
     const problems = validateTravelIndex(withoutShortRight, tracks)
-    expect(problems.get('walk-stride-short-left')).toEqual(['index features disagree with the track', 'ends in a pose no indexed entry starts from'])
+    expect(problems.get('walk-stride-short-left')).toEqual(['index features disagree with the track'])
     expect(problems.get('walk-stride-short-right')).toEqual(['is a travel track missing from the travel index'])
+  })
+
+  it('rejects an entry whose only successor was rejected', () => {
+    const index = structuredClone(travel)
+    index.entries.find(entry => entry.id === 'walk-stride-short-right')!.distance = 0.9
+    const problems = validateTravelIndex(index, tracks)
+    expect(problems.get('walk-stride-short-right')).toEqual(['index features disagree with the track'])
+    expect(problems.get('walk-stride-short-left')).toEqual(['ends in a pose no accepted entry starts from'])
   })
 })

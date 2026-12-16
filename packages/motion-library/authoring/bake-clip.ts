@@ -103,6 +103,23 @@ function round(values: number[], digits: number): number[] {
   return values.map(value => Math.round(value * factor) / factor)
 }
 
+/**
+ * The last frame at or before `time`, in seconds. Contacts change on frames, so a sample between two planted frames
+ * stays planted, and a pivot never outlasts the keys that hold its point down.
+ */
+function onFrame(time: number): number {
+  return Math.floor(time * FPS + 1e-6) / FPS
+}
+
+function contactsOnFrames(contacts: readonly Contact[]): Contact[] {
+  return contacts.map(contact => ({
+    ...contact,
+    start: onFrame(contact.start),
+    end: onFrame(contact.end),
+    pivots: contact.pivots.map(pivot => ({ ...pivot, start: onFrame(pivot.start), end: onFrame(pivot.end) })).filter(pivot => pivot.end > pivot.start),
+  }))
+}
+
 interface Plant {
   pivot: Pivot
   anchor: Vec3
@@ -117,9 +134,10 @@ export function bakeClip(clip: AuthoredClip): Track {
   if (Math.abs(clip.duration * FPS - Math.round(clip.duration * FPS)) > 1e-6)
     throw new Error(`${clip.id} lasts ${clip.duration} s, not a whole number of frames at ${FPS} fps`)
   const frameCount = Math.round(clip.duration * FPS) + (clip.loop ? 0 : 1)
+  const contacts = contactsOnFrames(clip.contacts)
   const times = Array.from({ length: frameCount }, (_, index) => index / FPS)
   const writesRoot = clip.groups.includes('hips')
-  const solvesRoot = writesRoot && clip.contacts.length > 0
+  const solvesRoot = writesRoot && contacts.length > 0
   const authored = times.map(time => authoredLocals(clip, time))
   const legs = times.map(() => ({}) as Partial<Record<LibraryBone, Quat>>)
   const roots: Vec3[] = times.map(time => writesRoot && clip.keys.some(key => key.root) ? evaluate(clip, 'root', time) : [0, REST_HIPS_HEIGHT, 0])
@@ -130,7 +148,7 @@ export function bakeClip(clip: AuthoredClip): Track {
     if (!solvesRoot)
       return
     const pose = solveWorld(roots[index]!, authored[index]!)
-    for (const contact of clip.contacts) {
+    for (const contact of contacts) {
       const pivot = activePivot(contact, time)
       if (!pivot)
         continue
@@ -149,11 +167,11 @@ export function bakeClip(clip: AuthoredClip): Track {
   if (solvesRoot) {
     // A foot lands from the air and lifts into it. Its leg carries the correction IK made at the first or last planted
     // frame, faded in before the landing and out after the lift, so the swing keeps its keyed path.
-    for (const contact of clip.contacts) {
+    for (const contact of contacts) {
       const first = Math.max(0, Math.round(contact.start * FPS))
       const last = Math.min(frameCount - 1, Math.round(contact.end * FPS))
       times.forEach((time, index) => {
-        if (activePivot(contact, time) || clip.contacts.some(other => other.foot === contact.foot && activePivot(other, time)))
+        if (activePivot(contact, time) || contacts.some(other => other.foot === contact.foot && activePivot(other, time)))
           return
         const before = time < contact.start
         const weight = before ? smooth(1 - (contact.start - time) / FADE) : smooth(1 - (time - contact.end) / FADE)
@@ -188,7 +206,7 @@ export function bakeClip(clip: AuthoredClip): Track {
       return q[3] < 0 ? [-q[0], -q[1], -q[2], -q[3]] : [...q]
     }), 5)),
     root: round(root, 5),
-    contacts: clip.contacts,
+    contacts,
     groups: clip.groups,
     ...(clip.phases ? { phases: clip.phases } : {}),
     ...(clip.accents ? { accents: clip.accents } : {}),
