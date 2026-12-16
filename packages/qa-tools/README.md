@@ -1842,9 +1842,10 @@ move, so a speed ratio alone does not show a larger jump. Crossing-case differen
 floors 0, 0.02, 0.05 and 0.1 model units (`contactMismatchByFloor`); floor 0 is the raw count. A common sample in a
 stall's or a pause's gap counts as a `gap`; a sample both sides updated at without a reading counts as `missing`.
 
-`--capture`, with `--span scored` and `--recording`, also writes each primary replay to
+`--capture`, with `--recording`, also writes each primary replay to
 `captures/<recipe>-<rate>/` as a pose recording and a simulated capture at the replay's own rate, frame `n` at
-`n / rate`. `pnpm -F @proj-airi/motion-review replay` plays them on the textured model, so a 30 or 144 Hz replay is
+`n / rate`. With `--span event` it takes only the recipes whose updates all fall on that grid (`GRID_RECIPES`:
+`none`, the seeks, `cut`, `wrap`, `teleport` and `teleport-no-reset`); a teleport's recording carries the root's move. `pnpm -F @proj-airi/motion-review replay` plays them on the textured model, so a 30 or 144 Hz replay is
 seen as the solver ran it, not as a 60 Hz run. An update that a recording step adds between two of the rate's own is
 played and not shown. The files name the replaying checkout and the recorded run's scenario, lengths and knobs.
 

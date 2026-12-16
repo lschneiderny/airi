@@ -26,6 +26,12 @@ export const REFERENCE_RATE = 60
 export const REPLAY_RECIPES = ['none', 'stall-live', 'stall-direct', 'pause', 'seek-forward', 'seek-backward', 'cut', 'wrap', 'teleport', 'carry-teleport', 'teleport-no-reset'] as const
 export type ReplayRecipe = typeof REPLAY_RECIPES[number]
 
+/**
+ * The recipes whose every update falls on the rate's regular grid, so `--capture` can record them frame by frame for
+ * the review site. A stall, a pause and the late frame before `carry-teleport` leave the grid.
+ */
+export const GRID_RECIPES: readonly ReplayRecipe[] = ['none', 'seek-forward', 'seek-backward', 'cut', 'wrap', 'teleport', 'teleport-no-reset']
+
 export function isReplayRecipe(value: string): value is ReplayRecipe {
   return (REPLAY_RECIPES as readonly string[]).includes(value)
 }

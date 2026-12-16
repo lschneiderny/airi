@@ -1,7 +1,7 @@
 import { SECONDARY_MAX_SUBSTEPS, SECONDARY_SUBSTEP } from '@proj-airi/motion-driver-humanoid/secondary-solver'
 import { describe, expect, it } from 'vitest'
 
-import { carryStep, LEAD_SECONDS, PIPELINE_PHYSICS_CAP, planReplay, planScoredReplay, RECOVERY_SECONDS, REPLAY_RATES, REPLAY_RECIPES, SAMPLES_PER_SECOND, TRANSITION_AT } from './plan'
+import { carryStep, GRID_RECIPES, LEAD_SECONDS, PIPELINE_PHYSICS_CAP, planReplay, planScoredReplay, RECOVERY_SECONDS, REPLAY_RATES, REPLAY_RECIPES, SAMPLES_PER_SECOND, TRANSITION_AT } from './plan'
 import { commonSamples } from './report'
 
 const WARMUP = 10
@@ -70,6 +70,13 @@ describe('planReplay', () => {
     // After a cut the root clock plays on from the event while the pose clock shows half a second later.
     expect(() => planReplay('cut', 30, WARMUP, [AT + 1 / 60])).toThrow(/root clock/)
     expect(() => planReplay('cut', 60, WARMUP, [AT + 1 / 60])).not.toThrow()
+  })
+
+  it('lists as grid recipes exactly those with an update at every frame of the rate\'s grid and none between', () => {
+    for (const rate of REPLAY_RATES) {
+      const onGrid = REPLAY_RECIPES.filter(recipe => planReplay(recipe, rate, WARMUP).updates.every((update, k) => Math.abs(update.wall * rate - k) < 1e-6))
+      expect(onGrid).toEqual(GRID_RECIPES)
+    }
   })
 
   it('jumps the pose and the root as each recipe names', () => {
