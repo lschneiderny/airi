@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { checkEagerChunks, entryScripts, findMotionQaMarkers, staticImports } from './bundle-check-plan'
+import { checkEagerChunks, entryScripts, findMotionFiles, findMotionQaMarkers, staticImports } from './bundle-check-plan'
 
 const html = '<head><script type="module" crossorigin src="./assets/main-a1.js"></script><link rel="modulepreload" href="./assets/vendor-b2.js"></head>'
 
@@ -33,12 +33,26 @@ describe('bundle check', () => {
     expect(checkEagerChunks(html, chunks)).toEqual({ eager: ['assets/main-a1.js', 'assets/vendor-b2.js'], heavy: ['assets/vendor-b2.js'], missing: [] })
   })
 
+  it('reports the motion library reached through static imports', () => {
+    const chunks = new Map([
+      ['assets/main-a1.js', 'import{x}from"./library-c3.js";'],
+      ['assets/library-c3.js', 'const t="airi-motion-library/track@1";export const x=1'],
+    ])
+    expect(checkEagerChunks(html, chunks).heavy).toEqual(['assets/library-c3.js'])
+  })
+
   it('passes when three loads only on demand, and reports missing chunks', () => {
     const chunks = new Map([
       ['assets/main-a1.js', 'import"./gone-f6.js";const m=()=>import("./three.core-e5.js");'],
       ['assets/three.core-e5.js', 'window.__THREE__="180"'],
     ])
     expect(checkEagerChunks(html, chunks)).toEqual({ eager: ['assets/main-a1.js'], heavy: [], missing: ['assets/gone-f6.js'] })
+  })
+})
+
+describe('findMotionFiles', () => {
+  it('finds motion data files, VRMA included, and nothing else', () => {
+    expect(findMotionFiles(['assets/idle_loop-a1.vrma', 'assets/walk.VMD', 'assets/idle-breathe-b2.js', 'assets/AvatarSample_A-c3.vrm'])).toEqual(['assets/idle_loop-a1.vrma', 'assets/walk.VMD'])
   })
 })
 

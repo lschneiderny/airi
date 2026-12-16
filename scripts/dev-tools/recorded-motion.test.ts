@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
-import { findRecordedMotion, numericTableIn } from './lib/recorded-motion'
+import { contentIdOf, findRecordedMotion, libraryDir, libraryManifest, numericTableIn } from './lib/recorded-motion'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 
@@ -27,8 +27,76 @@ function repositoryFiles(): string[] {
   return result.stdout.split('\n').filter(path => path && existsSync(join(repoRoot, path)))
 }
 
+const app: WorkspacePackage = { dir: 'apps/stage-tamagotchi', name: 'app', dependencies: ['@proj-airi/motion-library'] }
+const library: WorkspacePackage = { dir: 'packages/motion-library', name: '@proj-airi/motion-library', dependencies: [] }
+const original = { source: 'original', authors: ['AIRI fork contributors'], method: 'authored key poses', license: 'MIT', attribution: 'Original motion.', permittedUses: ['transform', 'repository', 'package', 'redistribute'] }
+const walk = JSON.stringify({ format: 'airi-motion-library/track@1', id: 'walk', root: Array.from({ length: 300 }, (_, index) => index / 7) })
+
+/** Runs the check on a repository holding only the app, the library package, and `files`. */
+function findIn(files: Record<string, string>): string[] {
+  return findRecordedMotion([app, library], Object.keys(files), path => files[path]!).map(finding => `${finding.path}: ${finding.reason}`)
+}
+
+function manifest(...entries: Record<string, unknown>[]): string {
+  return JSON.stringify({ format: 'airi-motion-library/manifest@1', version: 1, entries })
+}
+
+describe('the curated library', () => {
+  it('ships an approved original entry, numbers and all', () => {
+    expect(findIn({
+      [libraryManifest]: manifest({ id: 'walk', file: 'v1/tracks/walk.json', contentId: contentIdOf(walk), provenance: original }),
+      [`${libraryDir}/v1/tracks/walk.json`]: walk,
+    })).toEqual([])
+  })
+
+  it('rejects an entry the manifest does not list, and one that changed after approval', () => {
+    const changed = walk.replace('"id":"walk"', '"id":"walk2"')
+    expect(findIn({
+      [libraryManifest]: manifest({ id: 'walk', file: 'v1/tracks/walk.json', contentId: contentIdOf(walk), provenance: original }),
+      [`${libraryDir}/v1/tracks/walk.json`]: changed,
+      [`${libraryDir}/v1/tracks/extra.json`]: walk,
+    })).toEqual([
+      `${libraryDir}/v1/tracks/walk.json: has changed since it was approved: it is ${contentIdOf(changed)}, the manifest lists ${contentIdOf(walk)}`,
+      `${libraryDir}/v1/tracks/extra.json: is in the motion library but not listed in its manifest`,
+    ])
+  })
+
+  it('rejects private or research provenance and an entry that may not be redistributed', () => {
+    const entry = (id: string, provenance: Record<string, unknown>) => ({ id, file: `v1/tracks/${id}.json`, contentId: contentIdOf(walk), provenance })
+    expect(findIn({
+      [libraryManifest]: manifest(
+        entry('private', { ...original, source: 'private' }),
+        entry('styled', { ...original, attribution: 'Solved from 100STYLE.' }),
+        entry('borrowed', { ...original, source: 'redistributable' }),
+        entry('local', { ...original, permittedUses: ['transform', 'repository'] }),
+      ),
+      [`${libraryDir}/v1/tracks/private.json`]: walk,
+      [`${libraryDir}/v1/tracks/styled.json`]: walk,
+      [`${libraryDir}/v1/tracks/borrowed.json`]: walk,
+      [`${libraryDir}/v1/tracks/local.json`]: walk,
+    })).toEqual([
+      `${libraryDir}/v1/tracks/private.json: private comes from a private source; only original or verified redistributable motion ships`,
+      `${libraryDir}/v1/tracks/styled.json: styled names the research dataset 100STYLE`,
+      `${libraryDir}/v1/tracks/borrowed.json: borrowed is redistributable but names no licence, source address, or verification`,
+      `${libraryDir}/v1/tracks/local.json: local does not permit package, redistribute`,
+    ])
+  })
+
+  it('rejects a motion file anywhere in a shipped package, VRMA included, and a take embedded in its code', () => {
+    expect(findIn({
+      'apps/stage-tamagotchi/src/renderer/public/idle_loop.vrma': '',
+      'packages/motion-library/src/walk.vmd': '',
+      'packages/motion-library/src/take.ts': `export const TAKE = [${Array.from({ length: 300 }, (_, index) => (index / 7).toFixed(4)).join(', ')}]`,
+    })).toEqual([
+      'apps/stage-tamagotchi/src/renderer/public/idle_loop.vrma: is a motion data file in a shipped package; ship motion through the curated library',
+      'packages/motion-library/src/walk.vmd: is a motion data file in a shipped package; ship motion through the curated library',
+      'packages/motion-library/src/take.ts: holds a run of 300 numbers (more than 64), which reads as a recorded take',
+    ])
+  })
+})
+
 describe('recorded motion in the shipped app', () => {
-  it('finds no recorded take, lab dependency, or motion file', { timeout: 30_000 }, () => {
+  it('finds no unapproved motion, lab dependency, or motion file', { timeout: 30_000 }, () => {
     const findings = findRecordedMotion(workspacePackages(), repositoryFiles(), path => readFileSync(join(repoRoot, path), 'utf8'))
     expect(findings).toEqual([])
   })

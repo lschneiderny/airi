@@ -7,6 +7,15 @@ import { posix } from 'node:path'
  */
 const threeMarker = '__THREE__'
 
+/**
+ * The format ids of the curated motion library (`packages/motion-library/src/format.ts`). Its loader and every track
+ * chunk hold one, so a chunk with it at startup brings the 3D payload into the Live2D startup.
+ */
+const libraryMarker = 'airi-motion-library/'
+
+/** Motion data files. The app ships motion only as curated library tracks, so a build output holds none. */
+const motionFile = /\.(?:vmd|vpd|bvh|vrma)$/i
+
 /** Strings that exist only in the dev-only motion QA bridge: its globals, its Eventa contract ids, and its installer. */
 export const motionQaMarkers = ['__airiMotionQa', 'motion-qa:', 'installMotionQaDispatcher'] as const
 
@@ -21,7 +30,7 @@ export interface MarkerLeak {
 export interface BundleCheckResult {
   /** Chunks the window loads before any dynamic import, relative to the output directory. */
   eager: string[]
-  /** Eager chunks that contain three. */
+  /** Eager chunks that contain three or the motion library. */
   heavy: string[]
   /** Statically imported chunks that are missing from the output. */
   missing: string[]
@@ -69,7 +78,7 @@ export function staticImports(code: string): string[] {
   return specifiers
 }
 
-/** Follows static imports from the HTML entry and reports eager chunks that contain three. */
+/** Follows static imports from the HTML entry and reports eager chunks that contain three or the motion library. */
 export function checkEagerChunks(html: string, chunks: ReadonlyMap<string, string>): BundleCheckResult {
   const eager: string[] = []
   const heavy: string[] = []
@@ -87,7 +96,7 @@ export function checkEagerChunks(html: string, chunks: ReadonlyMap<string, strin
       continue
     }
     eager.push(file)
-    if (code.includes(threeMarker))
+    if (code.includes(threeMarker) || code.includes(libraryMarker))
       heavy.push(file)
     for (const specifier of staticImports(code))
       queue.push(posix.join(posix.dirname(file), specifier))
@@ -103,4 +112,9 @@ export function findMotionQaMarkers(file: string, text: string): MarkerLeak[] {
       leaks.push({ file, marker, offset, excerpt: text.slice(Math.max(0, offset - 40), offset + marker.length + 40) })
   }
   return leaks
+}
+
+/** The motion data files in a build output, by path. A production build must contain none. */
+export function findMotionFiles(paths: readonly string[]): string[] {
+  return paths.filter(path => motionFile.test(path))
 }
