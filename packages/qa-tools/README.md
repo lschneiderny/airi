@@ -134,6 +134,13 @@ For a body preview use `pnpm lab:motion3d clip .temp/qa/performance --model "$AI
 the window is on the trace clock, so the scored take is 10 to 40. `capture` in place of `run` also records the
 simulated skeleton for textured replay.
 
+`pnpm qa:motion3d timeline <run> [--from <s>] [--to <s>]` prints a run's events and every heel strike in the window
+on the scored clock, as one JSON object. Each strike carries its time on the trace clock (`traceT`, for `frames` and
+`clip` windows), the other foot's next lift-off, the landing foot's largest error over its swing (`landingError`,
+from the `feetErrorL` and `feetErrorR` columns; null in a summary without them), the largest error of either foot
+over the same frames, and the contact-point skate from the strike to the frame before that lift-off (peak and sum).
+It exits 2 on a usage error or an unreadable run.
+
 `walk` (version 3, goal 4) defaults to 60 s, every goal at walk urgency (0.6): a leg to
 +19.5 leg lengths at 0.5 s (about 22 s of walking, enough for three 10 s gate
 windows), back to the left toward +8 at 28 s, a goal behind her at +19 at
@@ -1116,8 +1123,8 @@ Measured on 2026-11-12 on both rigs and every scenario (two timings each), a run
 - `summary.json`: `motion3d-run-summary` v1 with provenance, scored per-stage
   mean/p50/p95/p99/max timings, pose and AIRI p95 sums, per-frame arm
   penetration, cloth contact, foot skate, foot error and contact-point skate
-  (`perFrameSeries` columns `t_ms`, `mode`, `skate`, `feetMaxError` and the
-  appended `skateContact`), and `collisions`: the
+  (`perFrameSeries` columns `t_ms`, `mode`, `skate`, `feetMaxError`, and the
+  appended `skateContact`, `rootSpeed`, `feetErrorL` and `feetErrorR`), and `collisions`: the
   performer ticks, warm-up included, on which an arm had no clear pose and kept
   its previous one. A run with any such tick writes its outputs and exits 1.
   It also carries `corrector` (`capHits`, `guardScans` and `holds`: the arm
