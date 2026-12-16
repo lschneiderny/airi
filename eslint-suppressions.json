@@ -699,11 +699,6 @@
       "count": 8
     }
   },
-  "packages/stage-ui-three/src/composables/vrm/animation.ts": {
-    "ts/no-explicit-any": {
-      "count": 1
-    }
-  },
   "packages/stage-ui-three/src/composables/vrm/core.ts": {
     "ts/no-explicit-any": {
       "count": 1

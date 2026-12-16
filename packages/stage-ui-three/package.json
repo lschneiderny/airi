@@ -15,7 +15,6 @@
     "directory": "packages/stage-ui-three"
   },
   "exports": {
-    "./assets/vrm": "./src/assets/vrm/index.ts",
     "./components/ThreeScene.vue": "./src/components/ThreeScene.vue",
     "./composables/hit-test": "./src/composables/hit-test.ts",
     "./composables/vrm": "./src/composables/vrm/index.ts",
@@ -35,6 +34,7 @@
     "@pixiv/three-vrm-animation": "catalog:",
     "@pixiv/three-vrm-core": "catalog:",
     "@proj-airi/model-driver-lipsync": "workspace:*",
+    "@proj-airi/motion-library": "workspace:*",
     "@proj-airi/stage-shared": "workspace:*",
     "@proj-airi/ui": "workspace:*",
     "@tresjs/cientos": "catalog:",

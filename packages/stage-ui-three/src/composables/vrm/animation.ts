@@ -1,50 +1,55 @@
-import type { VRMAnimation } from '@pixiv/three-vrm-animation'
 import type { VRMCore } from '@pixiv/three-vrm-core'
-import type { AnimationClip } from 'three'
+import type { Track } from '@proj-airi/motion-library'
 import type { Ref } from 'vue'
 
-import { createVRMAnimationClip } from '@pixiv/three-vrm-animation'
-import { Object3D, Vector3, VectorKeyframeTrack } from 'three'
+import { loadMotionTrack, REST_HIPS_HEIGHT, trackDuration } from '@proj-airi/motion-library'
+import { AnimationClip, Object3D, QuaternionKeyframeTrack, Vector3, VectorKeyframeTrack } from 'three'
 import { randFloat } from 'three/src/math/MathUtils.js'
 import { ref } from 'vue'
 
-import { useVRMLoader } from './loader'
 import { randomSaccadeInterval } from './utils/eye-motions'
 
-export interface GLTFUserdata extends Record<string, any> {
-  vrmAnimations: VRMAnimation[]
+/** The motion library track every VRM idles on. */
+export const VRM_IDLE_TRACK = 'idle-breathe'
+
+/**
+ * Turns a motion library track into a clip on the VRM's normalized humanoid, whose rest pose is the T-pose the
+ * library is authored against. Root travel is in leg lengths of the reference body; it is scaled by the ratio of the
+ * rig's hips height to the reference's, as three-vrm scales a VRMA. A VRM 0.x rig faces -Z, so X and Z are mirrored
+ * the way `createVRMAnimationClip` mirrors them. A looping track repeats its first frame at the end so the clip wraps.
+ */
+export function clipFromLibraryTrack(track: Track, vrm: VRMCore): AnimationClip {
+  const flip = vrm.meta?.metaVersion === '0' ? -1 : 1
+  const frames = track.loop ? track.frameCount + 1 : track.frameCount
+  const times = Array.from({ length: frames }, (_, index) => index / track.fps)
+  const frameOf = (index: number) => index % track.frameCount
+  const tracks: (QuaternionKeyframeTrack | VectorKeyframeTrack)[] = []
+  track.bones.forEach((bone, slot) => {
+    const node = vrm.humanoid.getNormalizedBoneNode(bone)
+    if (!node)
+      return
+    const source = track.rotations[slot]!
+    const values = times.flatMap((_, index) => {
+      const at = frameOf(index) * 4
+      return [source[at]! * flip, source[at + 1]!, source[at + 2]! * flip, source[at + 3]!]
+    })
+    tracks.push(new QuaternionKeyframeTrack(`${node.name}.quaternion`, times, values))
+  })
+  const hips = vrm.humanoid.getNormalizedBoneNode('hips')
+  if (hips && track.root.length > 0) {
+    const scale = (vrm.humanoid.normalizedRestPose.hips?.position?.[1] ?? REST_HIPS_HEIGHT) / REST_HIPS_HEIGHT
+    const values = times.flatMap((_, index) => {
+      const at = frameOf(index) * 3
+      return [track.root[at]! * scale * flip, track.root[at + 1]! * scale, track.root[at + 2]! * scale * flip]
+    })
+    tracks.push(new VectorKeyframeTrack(`${hips.name}.position`, times, values))
+  }
+  return new AnimationClip(track.id, trackDuration(track), tracks)
 }
 
-export async function loadVRMAnimation(url: string) {
-  const loader = useVRMLoader()
-
-  // load VRM Animation .vrma file
-  const gltf = await loader.loadAsync(url)
-
-  const userData = gltf.userData as GLTFUserdata
-  if (!userData.vrmAnimations) {
-    console.warn('No VRM animations found in the .vrma file')
-    return
-  }
-  if (userData.vrmAnimations.length === 0) {
-    console.warn('No VRM animations found in the .vrma file')
-    return
-  }
-
-  return userData.vrmAnimations[0]
-}
-
-export async function clipFromVRMAnimation(vrm?: VRMCore, animation?: VRMAnimation) {
-  if (!vrm) {
-    console.warn('No VRM found')
-    return
-  }
-  if (!animation) {
-    return
-  }
-
-  // create animation clip
-  return createVRMAnimationClip(animation, vrm)
+/** Loads the library idle as a clip for `vrm`. The library is a lazy chunk, fetched with the first VRM. */
+export async function loadIdleClip(vrm: VRMCore): Promise<AnimationClip> {
+  return clipFromLibraryTrack(await loadMotionTrack(VRM_IDLE_TRACK), vrm)
 }
 
 /**

@@ -68,8 +68,7 @@ import {
 } from '../../composables/shader/ibl'
 // From stage-ui-three package
 import {
-  clipFromVRMAnimation,
-  loadVRMAnimation,
+  loadIdleClip,
   reAnchorRootPositionTrack,
   useBlink,
   useIdleEyeSaccades,
@@ -101,7 +100,6 @@ import {
   * Props:
   * - modelId: stable display model identity
   * - modelSrc: model src string to load model asset
-  * - idleAnimation: animation src for model
   * - loadAnimations: TBC
   * - paused: if the animation is paused
   * - nprIrrSH: Spherical Harmonics computed from the sky box, used for IBL
@@ -122,7 +120,6 @@ const props = withDefaults(defineProps<{
   /** Stable display model identity. Runtime resource URLs can change across reloads. */
   modelId: string
   modelSrc?: string
-  idleAnimation: string
   // loadAnimations?: string[]
   paused?: boolean
 
@@ -163,7 +160,6 @@ const {
   lastCommittedModelId,
   modelId,
   modelSrc,
-  idleAnimation,
   // loadAnimations, // TBC
   paused,
 
@@ -824,8 +820,10 @@ async function loadModel() {
     /*
       * Animation setting
     */
-    const animation = await loadVRMAnimation(idleAnimation.value)
-    const clip = await clipFromVRMAnimation(_vrm, animation)
+    const clip = await loadIdleClip(_vrm).catch((error: unknown) => {
+      console.warn('No VRM animation loaded:', error)
+      return undefined
+    })
     if (!isLoadRequestCurrent(requestId)) {
       disposeDetachedVrm(nextVrm, nextVrmGroup)
       return
@@ -833,7 +831,6 @@ async function loadModel() {
     if (!clip) {
       disposeDetachedVrm(nextVrm, nextVrmGroup)
       emitVrmLoadError(currentLoadReason, loadStartedAt, 'No VRM animation loaded')
-      console.warn('No VRM animation loaded')
       if (isLoadRequestCurrent(requestId))
         emit('error', new Error('No VRM animation loaded'))
       return
