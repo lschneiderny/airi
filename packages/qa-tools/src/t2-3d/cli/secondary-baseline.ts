@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream, existsSync } from 'node:fs'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import { parseArgs } from 'node:util'
+import { isDeepStrictEqual, parseArgs } from 'node:util'
 
 import { errorMessageFrom } from '@moeru/std'
 
@@ -265,12 +265,15 @@ async function judge(args: readonly string[], context: Motion3dCliContext): Prom
     const report = await readJson<Motion3dSecondaryReport>(join(dir, 'run', SECONDARY_REPORT_FILE))
     const input: NativeInput = { entry, record: await readJson(join(dir, RECORD_FILE)), report, summary: await readJson(join(dir, 'run', 'summary.json')) }
     const judged = judgeNative(input, limits)
+    const performer = await nativePerformer(join(dir, 'run'))
+    if (report && (report.revision.harness.gitSha !== plan.harness.gitSha || !performer || report.digests.performer !== performer))
+      judged.unshift({ case: entry.id, stage: 'native', check: 'recording', status: 'missing', value: null, limit: null, at: null, note: 'the native report does not match the planned harness and recorded performance' })
     // A report of another model than the plan hashed is a broken observation, whatever it measured.
     if (report && report.rig.assetSha256 !== rigs.get(entry.rig))
       judged.unshift({ case: entry.id, stage: 'native', check: 'rig', status: 'missing', value: null, limit: null, at: null, note: `the report measured model ${report.rig.assetSha256.slice(0, 12)}, not the plan's` })
     verdicts.push(...judged)
     // Each replay must have read this native case's recording, on its model, from the plan's harness.
-    const expect: ReplayIdentity = { assetSha256: rigs.get(entry.rig)!, performerSha256: await nativePerformer(join(dir, 'run')), scenario: entry.scenario, seed: entry.seed, seconds: entry.seconds, warmupSeconds: WARMUP_SECONDS, harness: plan.harness.gitSha }
+    const expect: ReplayIdentity = { assetSha256: rigs.get(entry.rig)!, performerSha256: performer, scenario: entry.scenario, seed: entry.seed, seconds: entry.seconds, warmupSeconds: WARMUP_SECONDS, harness: plan.harness.gitSha }
     const rates = join(out, 'rates', entry.id)
     verdicts.push(...judgeRates({ name: entry.id, record: await readJson<BaselineCaseRecord>(join(rates, RECORD_FILE)), report: await readJson<ReplayReportInput>(join(rates, 'replay', entry.rig, 'report.json')), expect }, limits))
     if (entry.transitions) {
@@ -289,6 +292,8 @@ async function judge(args: readonly string[], context: Motion3dCliContext): Prom
       throw new Refusal('--reference was judged under proposed limits: only an approved baseline protects a rig')
     if (judgedUnder.version !== limits.version)
       throw new Refusal(`--reference was judged under limits v${judgedUnder.version}, not v${limits.version}`)
+    if (!isDeepStrictEqual(judgedUnder, limits))
+      throw new Refusal('--reference and --limits must use the same approved limits, exemptions and decision')
     // A reading compares only with the same model's: another file under a rig's label is no reference for it.
     const before = new Map(reference.rigs.map(rig => [rig.label, rig.assetSha256]))
     const changed = plan.rigs.filter(rig => before.get(rig.label) !== rig.assetSha256).map(rig => rig.label)
