@@ -14,6 +14,7 @@ import { errorMessageFrom } from '@moeru/std'
 import { memoryReport, SystemMemorySampler } from '../host-memory/sampler'
 import { loadScript } from '../llm/script'
 import { AppSessionCore } from '../session/app-session'
+import { recordStage } from '../t3/screencast'
 import { captureStagePng } from '../t3/screenshot'
 import { appLaunchEnv, buildPlan } from './plan'
 import { sendMessage } from './send'
@@ -98,6 +99,8 @@ export async function runApp(options: AppOptions, repoRoot: string, signal: Abor
     details.state = await bounded(client.call('state', undefined, options.timeoutMs))
     await bounded(captureStagePng(page, run.path('stage.png')))
     screenshot = run.path('stage.png')
+    if (options.recordSeconds)
+      details.recording = await session.whileRunning('stage recording', recordStage(page, run.path('recording'), options.recordSeconds, signal))
     exitCode = 0
     if (options.keepOpen) {
       keepingOpen = true

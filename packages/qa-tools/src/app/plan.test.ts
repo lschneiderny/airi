@@ -21,6 +21,13 @@ describe('app session planning', () => {
     expect(plan.steps).toContain('teardown owned processes and remove temporary profile')
   })
 
+  it('records the stage only when --record asks for it and refuses an unbounded recording', () => {
+    expect(buildPlan(parseAppArgs(['run', '--dry-run', '--model', 'a.vrm', '--say', 'x'], '/work'), '/run').steps.some(step => step.startsWith('record'))).toBe(false)
+    const plan = buildPlan(parseAppArgs(['run', '--dry-run', '--model', 'a.vrm', '--say', 'x', '--record', '30'], '/work'), '/run')
+    expect(plan.steps).toContain('record the stage for 30 s into recording/')
+    expect(() => parseAppArgs(['run', '--model', 'a.vrm', '--say', 'x', '--record', '0'], '/work')).toThrow('--record')
+  })
+
   it('keeps perf recording off by default and turns it on with an absolute --perf-dir', () => {
     const off = buildPlan(parseAppArgs(['run', '--dry-run', '--model', 'a.zip', '--say', 'x'], '/work'), '/run')
     expect(off.env.AIRI_PERF_RECORD).toBe('0')

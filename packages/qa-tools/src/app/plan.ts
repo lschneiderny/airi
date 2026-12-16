@@ -32,6 +32,7 @@ export function buildPlan(options: AppOptions, runDir: string) {
       'import model through bridge file input and await mounted renderer',
       'send each message and poll events with a fresh sequence cursor',
       'save screenshot diagnostics replay requests and timings',
+      ...(options.recordSeconds ? [`record the stage for ${options.recordSeconds} s into recording/`] : []),
       ...(options.keepOpen ? ['wait for interrupt while retaining the app and replay server'] : []),
       'teardown owned processes and remove temporary profile',
     ],
