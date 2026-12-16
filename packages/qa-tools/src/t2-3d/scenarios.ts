@@ -50,13 +50,14 @@ export interface Motion3dScenario {
 
 export type Motion3dCue
   /**
+   * A directed look holds the target over travel until the next gaze cue.
    * Gaze cursor is in head widths: x=3*sin(yaw), y=3*sin(pitch).
    * Targets are three head widths from the head; yaw/pitch are in [-90,90].
    * Reconstruct degrees as yaw=asin(x/3)*180/pi, pitch=asin(y/3)*180/pi,
    * then use design 10.1's world-point formula.
    * A zero cursor explicitly targets forward; null clears the target.
    */
-  = | { at: number, kind: 'gaze', cursor: { x: number, y: number } | null }
+  = | { at: number, kind: 'gaze', cursor: { x: number, y: number } | null, directed?: boolean }
     | { at: number, kind: 'voice', seconds: number, envelope: number[], emphasis: { at: number, strength: number }[] }
     | { at: number, kind: 'emotion', emotion: PerformanceEmotion, band: Band, trialId?: string }
     | { at: number, kind: 'placebo', trialId: string }
@@ -295,6 +296,57 @@ const idleTimeline: Motion3dScenario['timeline'] = (seed, seconds) => seconds > 
  * comes 5 s after the second, behind her while she walks left (the turn-around); the last fires only in runs over 60 s.
  */
 const WALK_GOALS = [[0.5, 19.5], [28, 8], [33, 19], [45, 16], [54.5, 19], [64, 16]] as const
+
+/**
+ * The 30 s performance, version 1: one take of the controlled scene in spec #365. A directed take stages each look as a
+ * fixed point relative to the character that travel cannot override; an attention take sends the same looks as
+ * ordinary held cursors, which Natural's attention and travel arbitrate as in the app.
+ */
+function performanceTimeline(directed: boolean): Motion3dScenario['timeline'] {
+  return (seed) => {
+    const random = createRandomStream(seed)
+    const look = (at: number, yaw: number, pitch: number): Motion3dCue => ({
+      at,
+      kind: 'gaze',
+      ...directed ? { directed: true } : {},
+      cursor: { x: 3 * Math.sin(yaw * Math.PI / 180), y: 3 * Math.sin(pitch * Math.PI / 180) },
+    })
+    const glance = 8.1 + random() * 0.45
+    return [
+    // She catches sight of something, leans in and commits to the walk.
+      look(2.25, 58, 7),
+      { at: 2.52, kind: 'emotion', emotion: 'curious', band: 'clear' },
+      { at: 4.25, kind: 'goal', x: 6.8, urgency: WALK_URGENCY },
+      // Keep looking through the first step until travel can take over the turn.
+      { at: 4.85, kind: 'gaze', cursor: null },
+      look(glance, -46, 3),
+      { at: glance + 1.18, kind: 'gaze', cursor: null },
+      // The walk's arrival turn faces her to the viewer; a questioning tilt, then three phrases.
+      { at: 15, kind: 'emotion', emotion: 'question', band: 'clear' },
+      { at: 17.05, kind: 'energy', level: 0.78 },
+      phrasedVoiceCue(17.4, 10.55, [
+        { start: 0, end: 2.7 },
+        { start: 3.45, end: 6.65 },
+        { start: 7.5, end: 10.55 },
+      ], [
+        { at: 0.58, strength: 0.79 },
+        { at: 1.32, strength: 0.51 },
+        { at: 2.25, strength: 0.7 },
+        { at: 3.74, strength: 0.62 },
+        { at: 4.83, strength: 0.92 },
+        { at: 5.49, strength: 0.52 },
+        { at: 6.21, strength: 0.65 },
+        { at: 7.83, strength: 0.73 },
+        { at: 8.78, strength: 0.54 },
+        { at: 9.94, strength: 0.87 },
+      ]),
+      look(20.15, 31, 6),
+      { at: 21.22, kind: 'gaze', cursor: null },
+      { at: 28.15, kind: 'energy', level: 0.5 },
+      { at: 28.3, kind: 'gesture', gesture: 'nod' },
+    ]
+  }
+}
 
 /**
  * Walk mood arc version 1: the `walk` route's long first leg, 19.5 leg lengths, walked out and back five times at walk
@@ -678,6 +730,16 @@ export const motion3dScenarios: readonly Motion3dScenario[] = [
       ]
     },
   },
+  ...([['performance', true], ['performance-attention', false]] as const).map(([id, directed]): Motion3dScenario => ({
+    version: 1,
+    id,
+    class: 'walk',
+    seconds: 30,
+    minSeconds: 30,
+    maxSeconds: 30,
+    warmupSeconds: 10,
+    timeline: performanceTimeline(directed),
+  })),
   {
     /**
      * Version 3 (goal 4, plan D1 as unit M revised it, with 2 s of slack after each leg): every goal at walk urgency (owner
