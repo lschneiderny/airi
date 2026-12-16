@@ -4,8 +4,7 @@ import type { Group, Material, Object3D } from 'three'
 import { VRMUtils } from '@pixiv/three-vrm'
 import { AmbientLight, AnimationMixer, DirectionalLight, PerspectiveCamera, Scene, WebGLRenderer } from 'three'
 
-import { animations } from '../assets/vrm'
-import { clipFromVRMAnimation, loadVrm, loadVRMAnimation, reAnchorRootPositionTrack } from '../composables/vrm'
+import { loadIdleClip, loadVrm, reAnchorRootPositionTrack } from '../composables/vrm'
 
 function disposePreviewVrm(vrm?: VRM, group?: Group) {
   group?.removeFromParent()
@@ -79,15 +78,12 @@ export async function loadVrmModelPreview(file: File) {
     camera.updateProjectionMatrix()
 
     try {
-      const animation = await loadVRMAnimation(animations.idleLoop.toString())
-      const clip = await clipFromVRMAnimation(vrmData._vrm, animation)
-      if (clip) {
-        reAnchorRootPositionTrack(clip, vrmData._vrm)
-        mixer = new AnimationMixer(vrmData._vrm.scene)
-        const action = mixer.clipAction(clip)
-        action.play()
-        mixer.update(previewDelta)
-      }
+      const clip = await loadIdleClip(vrmData._vrm)
+      reAnchorRootPositionTrack(clip, vrmData._vrm)
+      mixer = new AnimationMixer(vrmData._vrm.scene)
+      const action = mixer.clipAction(clip)
+      action.play()
+      mixer.update(previewDelta)
     }
     catch (err) {
       console.warn('Failed to load VRM animation for preview:', err)

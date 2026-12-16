@@ -4538,6 +4538,9 @@ importers:
       '@proj-airi/model-driver-lipsync':
         specifier: workspace:*
         version: link:../model-driver-lipsync
+      '@proj-airi/motion-library':
+        specifier: workspace:*
+        version: link:../motion-library
       '@proj-airi/stage-shared':
         specifier: workspace:*
         version: link:../stage-shared

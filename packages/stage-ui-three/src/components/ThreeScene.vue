@@ -87,13 +87,11 @@ const props = withDefaults(defineProps<{
    */
   enableOrbitControls?: boolean
   showAxes?: boolean
-  idleAnimation?: string
   paused?: boolean
 }>(), {
   presence: () => presenceBubbleIdle,
   enableOrbitControls: true,
   showAxes: false,
-  idleAnimation: new URL('../assets/vrm/animations/idle_loop.vrma', import.meta.url).href,
   paused: false,
 })
 
@@ -1086,7 +1084,6 @@ defineExpose({
         :last-committed-model-id="lastCommittedModelId"
         :model-id="requestedModelIdentity?.modelId ?? props.modelId"
         :model-src="requestedModelIdentity?.modelSrc"
-        :idle-animation="props.idleAnimation"
         :paused="props.paused"
         :env-select="envSelect"
         :sky-box-intensity="skyBoxIntensity"

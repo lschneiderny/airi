@@ -1,13 +1,14 @@
 import type { VRMCore } from '@pixiv/three-vrm-core'
 
 import { VRMCore as Core, VRMHumanoid } from '@pixiv/three-vrm-core'
-import { AnimationClip, AnimationMixer, Group, Object3D, QuaternionKeyframeTrack, VectorKeyframeTrack } from 'three'
+import { loadMotionTrack } from '@proj-airi/motion-library'
+import { AnimationClip, AnimationMixer, Group, Object3D, QuaternionKeyframeTrack, Vector3, VectorKeyframeTrack } from 'three'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { reAnchorRootPositionTrack, useBlink } from './animation'
+import { clipFromLibraryTrack, loadIdleClip, reAnchorRootPositionTrack, useBlink, VRM_IDLE_TRACK } from './animation'
 
 /** Creates a real normalized rig without a model file or a renderer. */
-function createRig() {
+function createRig(metaVersion: '0' | '1' = '1') {
   const scene = new Group()
   function bone(parent: Object3D, x: number, y: number) {
     const node = new Object3D()
@@ -25,7 +26,7 @@ function createRig() {
   const leftLowerArm = bone(leftUpperArm.node, 0.2, 0)
   const rightUpperArm = bone(spine.node, -0.2, 0.1)
   const rightLowerArm = bone(rightUpperArm.node, -0.2, 0)
-  const humanoid = new VRMHumanoid({
+  const bones = {
     hips,
     spine,
     head: bone(spine.node, 0, 0.3),
@@ -41,12 +42,16 @@ function createRig() {
     rightUpperArm,
     rightLowerArm,
     rightHand: bone(rightLowerArm.node, -0.2, 0),
-  })
+  }
+  // A mixer binds tracks by node name, so each normalized bone needs its own.
+  for (const [name, { node }] of Object.entries(bones))
+    node.name = name
+  const humanoid = new VRMHumanoid(bones)
   scene.add(humanoid.normalizedHumanBonesRoot)
   const vrm = new Core({
     scene,
     humanoid,
-    meta: { metaVersion: '1', name: 'Test rig', authors: ['AIRI'], licenseUrl: 'https://opensource.org/license/mit' },
+    meta: { metaVersion, name: 'Test rig', authors: ['AIRI'], licenseUrl: 'https://opensource.org/license/mit' },
   })
   const normalizedHips = humanoid.getNormalizedBoneNode('hips')!
   const group = new Group()
@@ -60,6 +65,35 @@ function createPositionClip(hips: Object3D) {
   const track = new VectorKeyframeTrack(`${hips.name}.position`, [0, 1], [...first.toArray(), ...second.toArray()])
   return { track, clip: new AnimationClip('motion', 1, [track]) }
 }
+
+describe('the library idle', () => {
+  it('plays on a normalized rig from the bundled library', async () => {
+    const { vrm, group, hips } = createRig()
+    const clip = await loadIdleClip(vrm)
+    reAnchorRootPositionTrack(clip, vrm)
+    const mixer = new AnimationMixer(group)
+    mixer.clipAction(clip).play()
+    mixer.update(1.3)
+    group.updateMatrixWorld(true)
+
+    expect(clip.duration).toBeCloseTo(6.4)
+    // The arms hang at her sides instead of holding the T-pose, and the hips stay over the feet.
+    const leftHand = vrm.humanoid.getNormalizedBoneNode('leftHand')!.getWorldPosition(new Vector3())
+    const leftArm = vrm.humanoid.getNormalizedBoneNode('leftUpperArm')!.getWorldPosition(new Vector3())
+    expect(leftHand.y).toBeLessThan(leftArm.y - 0.3)
+    expect(hips.position.distanceTo(new Vector3(0, 0.9, 0))).toBeLessThan(0.05)
+  })
+
+  it('mirrors X and Z for a VRM 0.x rig, as three-vrm does for a VRMA', async () => {
+    const track = await loadMotionTrack(VRM_IDLE_TRACK)
+    const modern = clipFromLibraryTrack(track, createRig('1').vrm)
+    const legacy = clipFromLibraryTrack(track, createRig('0').vrm)
+    const name = 'Normalized_leftUpperArm.quaternion'
+    const a = modern.tracks.find(entry => entry.name === name)!.values
+    const b = legacy.tracks.find(entry => entry.name === name)!.values
+    expect([b[0], b[1], b[2], b[3]]).toEqual([-a[0]!, a[1], -a[2]!, a[3]])
+  })
+})
 
 describe('reAnchorRootPositionTrack', () => {
   // ROOT CAUSE:
