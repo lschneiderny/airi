@@ -3,7 +3,7 @@ import type { ClearanceModel } from '../clearance/results'
 import type { Motion3dSecondaryReport } from '../contact/report'
 import type { BaselineCaseRecord, BaselineVerdict, NativeInput, ReplayIdentity, ReplayReportInput } from '../secondary-baseline/judge'
 import type { SecondaryLimits } from '../secondary-baseline/limits'
-import type { BaselineCase } from '../secondary-baseline/matrix'
+import type { BaselineCase, MatrixInputs } from '../secondary-baseline/matrix'
 
 import process from 'node:process'
 
@@ -24,11 +24,11 @@ import { performerSha256 } from '../performer-digest'
 import { parsePoseRecording, POSE_RECORDING_FILES } from '../pose-recording'
 import { judgeNative, judgeRates, judgeRegression, judgeTransitions, overall, pooledShares } from '../secondary-baseline/judge'
 import { limitsProblem, SECONDARY_LIMITS } from '../secondary-baseline/limits'
-import { BASELINE_RIGS, BASELINE_RUNTIME, baselineCases, nativeArguments, ratesArguments, transitionArguments, WARMUP_SECONDS } from '../secondary-baseline/matrix'
+import { BASELINE_RIGS, BASELINE_RUNTIME, baselineCases, nativeArguments, ratesArguments, referenceProblem, transitionArguments, WARMUP_SECONDS } from '../secondary-baseline/matrix'
 import { Refusal } from './clearance'
 import { REPLAY_SUMMARY_FILE } from './secondary-replay'
 
-const usage = `Usage: qa:motion3d secondary-baseline run --list <rigs.tsv> --out <dir> [--rigs <label,...>] [--stages native,rates,transitions] [--parallel 1-3] [--retry-failed]
+const usage = `Usage: qa:motion3d secondary-baseline run --list <rigs.tsv> --out <dir> [--rigs <label,...>] [--stages native,rates,transitions] [--parallel 1-3] [--retry-failed] [--candidate]
        qa:motion3d secondary-baseline judge <dir> [--limits <limits.json>] [--reference <baseline judgement.json>]`
 
 const PLAN_FILE = 'plan.json'
@@ -76,7 +76,7 @@ function jobs(plan: Plan, models: ReadonlyMap<string, ClearanceModel>, out: stri
     const model = models.get(entry.rig)!
     const native = join(out, 'native', entry.id)
     if (stages.includes('native'))
-      list.push({ stage: 'native', name: entry.id, dir: native, args: nativeArguments(entry, model, join(native, 'run')) })
+      list.push({ stage: 'native', name: entry.id, dir: native, args: nativeArguments(entry, model, join(native, 'run'), plan.runtime) })
     if (stages.includes('rates'))
       list.push({ stage: 'rates', name: entry.id, dir: join(out, 'rates', entry.id), args: ratesArguments(model, join(native, 'run'), join(out, 'rates', entry.id, 'replay')) })
     if (stages.includes('transitions') && entry.transitions)
@@ -110,6 +110,7 @@ async function run(args: readonly string[], context: Motion3dCliContext): Promis
     'rigs': { type: 'string' },
     'stages': { type: 'string', default: STAGES.join(',') },
     'parallel': { type: 'string', default: '1' },
+    'candidate': { type: 'boolean', default: false },
     'retry-failed': { type: 'boolean', default: false },
   } })
   if (!values.list || !values.out)
@@ -134,14 +135,15 @@ async function run(args: readonly string[], context: Motion3dCliContext): Promis
   if (git.dirty || !git.gitSha)
     throw new Refusal('run the matrix from a clean commit: every case records the harness revision')
   // Each native case refuses a runtime that differs from the pin, so refuse here before queuing any of them.
-  const { runtimeDiff } = baselineRuntimeDiff(context.repoRoot, BASELINE_RUNTIME)
+  const runtime = values.candidate ? git.gitSha : BASELINE_RUNTIME
+  const { runtimeDiff } = baselineRuntimeDiff(context.repoRoot, runtime)
   if (runtimeDiff.length)
-    throw new Refusal(`the runtime differs from ${BASELINE_RUNTIME} in ${runtimeDiff.join(', ')}: run the matrix from a harness checkout whose runtime matches the pin`)
+    throw new Refusal(`the runtime differs from ${runtime} in ${runtimeDiff.join(', ')}: run the matrix from a harness checkout whose runtime matches the pin`)
   const plan: Plan = {
     kind: 'motion3d-secondary-baseline-plan',
     version: 1,
     harness: { gitSha: git.gitSha },
-    runtime: BASELINE_RUNTIME,
+    runtime,
     rigs: await Promise.all(labels.map(async label => ({ label, assetSha256: await sha256(models.get(label)!.path) }))),
     cases: baselineCases(labels),
   }
@@ -211,10 +213,13 @@ function parseLimits(value: unknown, flag: string): SecondaryLimits {
 }
 
 /** The performer digest of a native run's pose recording, or null when it cannot be read. */
-async function nativePerformer(run: string): Promise<string | null> {
+async function nativePerformer(run: string, expectedHash: string | undefined): Promise<string | null> {
   try {
-    const header = JSON.parse(await readFile(join(run, POSE_RECORDING_FILES.header), 'utf8')) as unknown
-    return performerSha256(parsePoseRecording(header, new Uint8Array(await readFile(join(run, POSE_RECORDING_FILES.data)))))
+    const header = await readFile(join(run, POSE_RECORDING_FILES.header), 'utf8')
+    const data = await readFile(join(run, POSE_RECORDING_FILES.data))
+    if (createHash('sha256').update(header).update(data).digest('hex') !== expectedHash)
+      return null
+    return performerSha256(parsePoseRecording(JSON.parse(header), data))
   }
   catch {
     return null
@@ -271,8 +276,15 @@ async function judge(args: readonly string[], context: Motion3dCliContext): Prom
     throw new Refusal(`${join(out, PLAN_FILE)} names a rig twice`)
   if (new Set(plan.rigs.map(rig => rig.assetSha256)).size !== labels.length)
     throw new Refusal(`${join(out, PLAN_FILE)} gives one model to two rigs`)
-  if (JSON.stringify(plan.cases) !== JSON.stringify(baselineCases(labels)) || plan.runtime !== BASELINE_RUNTIME || !plan.harness.gitSha)
-    throw new Refusal(`${join(out, PLAN_FILE)} is not the baseline matrix of its rigs at runtime ${BASELINE_RUNTIME} from a recorded harness`)
+  if (plan.kind !== 'motion3d-secondary-baseline-plan' || plan.version !== 1 || !plan.harness.gitSha || !/^[a-f0-9]{40}$/.test(plan.harness.gitSha) || !isDeepStrictEqual(plan.cases, baselineCases(labels)))
+    throw new Refusal(`${join(out, PLAN_FILE)} is not the full matrix of its rigs from a recorded harness`)
+  if (plan.runtime !== BASELINE_RUNTIME) {
+    if (plan.runtime !== plan.harness.gitSha)
+      throw new Refusal('the candidate runtime must be the clean harness commit')
+    if (!values.reference)
+      throw new Refusal('a candidate requires --reference and the same approved --limits')
+  }
+  const performers: Record<string, string> = {}
   const verdicts: BaselineVerdict[] = []
   for (const label of BASELINE_RIGS.filter(rig => !labels.includes(rig)))
     verdicts.push({ case: label, stage: 'native', check: 'plan', status: 'missing', value: null, limit: null, at: null, note: 'the matrix did not run this rig' })
@@ -280,9 +292,11 @@ async function judge(args: readonly string[], context: Motion3dCliContext): Prom
   for (const entry of plan.cases) {
     const dir = join(out, 'native', entry.id)
     const report = await readJson<Motion3dSecondaryReport>(join(dir, 'run', SECONDARY_REPORT_FILE))
-    const input: NativeInput = { entry, record: await readJson(join(dir, RECORD_FILE)), report, summary: await readJson(join(dir, 'run', 'summary.json')) }
+    const input: NativeInput = { runtime: plan.runtime, entry, record: await readJson(join(dir, RECORD_FILE)), report, summary: await readJson(join(dir, 'run', 'summary.json')) }
     const judged = judgeNative(input, limits)
-    const performer = await nativePerformer(join(dir, 'run'))
+    const performer = await nativePerformer(join(dir, 'run'), report?.digests.poseRecording)
+    if (performer)
+      performers[entry.id] = performer
     if (report && (report.revision.harness.gitSha !== plan.harness.gitSha || !performer || report.digests.performer !== performer))
       judged.unshift({ case: entry.id, stage: 'native', check: 'recording', status: 'missing', value: null, limit: null, at: null, note: 'the native report does not match the planned harness and recorded performance' })
     // A report of another model than the plan hashed is a broken observation, whatever it measured.
@@ -300,7 +314,7 @@ async function judge(args: readonly string[], context: Motion3dCliContext): Prom
   }
   // Per-rig regression protection against an approved baseline's judgement, beside the quality limits.
   if (values.reference) {
-    const reference = await readJson<{ readonly kind: string, readonly version: number, readonly rigs: Plan['rigs'], readonly limits: unknown, readonly verdicts: readonly BaselineVerdict[] }>(resolve(context.cwd, values.reference))
+    const reference = await readJson<MatrixInputs & { readonly kind: string, readonly version: number, readonly rigs: Plan['rigs'], readonly limits: unknown, readonly verdicts: readonly BaselineVerdict[] }>(resolve(context.cwd, values.reference))
     if (reference?.kind !== 'motion3d-secondary-baseline-judgement' || reference.version !== 1 || !Array.isArray(reference.verdicts) || !Array.isArray(reference.rigs))
       throw new Refusal('--reference is not a secondary baseline judgement')
     // Only a baseline judged under approved limits of the same version protects a rig: a proposed one is diagnostic.
@@ -311,6 +325,9 @@ async function judge(args: readonly string[], context: Motion3dCliContext): Prom
       throw new Refusal(`--reference was judged under limits v${judgedUnder.version}, not v${limits.version}`)
     if (!isDeepStrictEqual(judgedUnder, limits))
       throw new Refusal('--reference and --limits must use the same approved limits, exemptions and decision')
+    const problem = referenceProblem(plan.cases, performers, reference)
+    if (problem)
+      throw new Refusal(problem)
     // A reading compares only with the same model's: another file under a rig's label is no reference for it.
     const before = new Map(reference.rigs.map(rig => [rig.label, rig.assetSha256]))
     const changed = plan.rigs.filter(rig => before.get(rig.label) !== rig.assetSha256).map(rig => rig.label)
@@ -319,7 +336,7 @@ async function judge(args: readonly string[], context: Motion3dCliContext): Prom
     verdicts.push(...judgeRegression(verdicts, reference.verdicts, limits))
   }
   const result = overall(verdicts, limits)
-  await writeFile(join(out, 'judgement.json'), `${JSON.stringify({ kind: 'motion3d-secondary-baseline-judgement', version: 1, harness: plan.harness, runtime: plan.runtime, rigs: plan.rigs, limits, overall: result, pooled: pooledShares(verdicts), verdicts }, null, 2)}\n`)
+  await writeFile(join(out, 'judgement.json'), `${JSON.stringify({ kind: 'motion3d-secondary-baseline-judgement', version: 1, harness: plan.harness, runtime: plan.runtime, rigs: plan.rigs, performers, limits, overall: result, pooled: pooledShares(verdicts), verdicts }, null, 2)}\n`)
   await writeFile(join(out, 'judgement.md'), markdown(plan, limits, verdicts))
   console.info(`secondary-baseline: ${result.pass ? 'pass' : `${result.failing} failing, ${result.missing} missing, ${result.inapplicable} inapplicable`}${result.diagnostic ? ' (diagnostic: limits not approved)' : ''}; ${join(out, 'judgement.md')}`)
   return result.pass ? 0 : 1
