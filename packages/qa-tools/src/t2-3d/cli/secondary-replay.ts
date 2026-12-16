@@ -35,7 +35,9 @@ import { caseReport, integrityFailures, SECONDARY_REPLAY_KIND, SECONDARY_REPLAY_
 import { SIMULATED_CAPTURE_FILES } from '../simulated-capture'
 import { Refusal } from './clearance'
 
-const summaryFile = 'secondary-replay.json'
+/** The run summary beside each model's folder: the replaying checkout and what ran. */
+export const REPLAY_SUMMARY_FILE = 'secondary-replay.json'
+const summaryFile = REPLAY_SUMMARY_FILE
 const usage = 'Usage: qa:motion3d secondary-replay (--model <pmx> [--label <name>] [--recording <run dir>] | --list <file>) --out <new directory> [--recipes <id,...>] [--rates 30,60,144] [--span event|scored] [--mesh] [--capture]'
 
 /** The recorded input: the #331 walk, seed 1, 10 s of warm-up, on the secondary solver at the runner's 60 Hz. */

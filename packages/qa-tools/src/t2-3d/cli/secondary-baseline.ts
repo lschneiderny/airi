@@ -25,6 +25,7 @@ import { judgeNative, judgeRates, judgeRegression, judgeTransitions, overall, po
 import { limitsProblem, SECONDARY_LIMITS } from '../secondary-baseline/limits'
 import { BASELINE_RIGS, BASELINE_RUNTIME, baselineCases, nativeArguments, ratesArguments, transitionArguments, WARMUP_SECONDS } from '../secondary-baseline/matrix'
 import { Refusal } from './clearance'
+import { REPLAY_SUMMARY_FILE } from './secondary-replay'
 
 const usage = `Usage: qa:motion3d secondary-baseline run --list <rigs.tsv> --out <dir> [--rigs <label,...>] [--stages native,rates,transitions] [--parallel 1-3] [--retry-failed]
        qa:motion3d secondary-baseline judge <dir> [--limits <limits.json>] [--reference <baseline judgement.json>]`
@@ -122,6 +123,8 @@ async function run(args: readonly string[], context: Motion3dCliContext): Promis
     throw new Refusal(`--stages must name some of ${STAGES.join(', ')}`)
   const listed = modelsFromList(await readFile(list, 'utf8'), dirname(list))
   const labels = values.rigs ? values.rigs.split(',') : [...BASELINE_RIGS]
+  if (new Set(labels).size !== labels.length)
+    throw new Refusal('--rigs names a rig twice')
   const models = new Map(listed.map(model => [model.label, model]))
   const absent = labels.filter(label => !models.has(label) || !existsSync(models.get(label)!.path))
   if (absent.length)
@@ -150,8 +153,11 @@ async function run(args: readonly string[], context: Motion3dCliContext): Promis
   const pending: Job[] = []
   for (const job of queue) {
     const record = await readJson<BaselineCaseRecord>(join(job.dir, RECORD_FILE))
-    if (record && (record.exit === 0 || !values['retry-failed']))
+    if (record && (record.exit === 0 || !values['retry-failed'])) {
+      // A failure kept from an earlier attempt still fails this run.
+      failed += record.exit === 0 ? 0 : 1
       continue
+    }
     // A partial or failed attempt is moved aside, never deleted, so its log stays for diagnosis.
     if (existsSync(job.dir))
       await rename(job.dir, `${job.dir}.attempt-${Date.now()}`)
@@ -254,6 +260,8 @@ async function judge(args: readonly string[], context: Motion3dCliContext): Prom
   const limits = values.limits ? parseLimits(await readJson(resolve(context.cwd, values.limits)), '--limits') : SECONDARY_LIMITS
   // The plan must name the whole matrix of its rigs, so a case left out of plan.json cannot drop out of the judgement.
   const labels = plan.rigs.map(rig => rig.label)
+  if (new Set(labels).size !== labels.length)
+    throw new Refusal(`${join(out, PLAN_FILE)} names a rig twice`)
   if (JSON.stringify(plan.cases) !== JSON.stringify(baselineCases(labels)) || plan.runtime !== BASELINE_RUNTIME || !plan.harness.gitSha)
     throw new Refusal(`${join(out, PLAN_FILE)} is not the baseline matrix of its rigs at runtime ${BASELINE_RUNTIME} from a recorded harness`)
   const verdicts: BaselineVerdict[] = []
@@ -275,10 +283,10 @@ async function judge(args: readonly string[], context: Motion3dCliContext): Prom
     // Each replay must have read this native case's recording, on its model, from the plan's harness.
     const expect: ReplayIdentity = { assetSha256: rigs.get(entry.rig)!, performerSha256: performer, scenario: entry.scenario, seed: entry.seed, seconds: entry.seconds, warmupSeconds: WARMUP_SECONDS, harness: plan.harness.gitSha }
     const rates = join(out, 'rates', entry.id)
-    verdicts.push(...judgeRates({ name: entry.id, record: await readJson<BaselineCaseRecord>(join(rates, RECORD_FILE)), report: await readJson<ReplayReportInput>(join(rates, 'replay', entry.rig, 'report.json')), expect }, limits))
+    verdicts.push(...judgeRates({ name: entry.id, record: await readJson<BaselineCaseRecord>(join(rates, RECORD_FILE)), report: await readJson<ReplayReportInput>(join(rates, 'replay', entry.rig, 'report.json')), producer: await readJson(join(rates, 'replay', REPLAY_SUMMARY_FILE)), expect }, limits))
     if (entry.transitions) {
       const transitions = join(out, 'transitions', entry.rig)
-      verdicts.push(...judgeTransitions({ name: entry.rig, record: await readJson<BaselineCaseRecord>(join(transitions, RECORD_FILE)), report: await readJson<ReplayReportInput>(join(transitions, 'replay', entry.rig, 'report.json')), expect }, limits))
+      verdicts.push(...judgeTransitions({ name: entry.rig, record: await readJson<BaselineCaseRecord>(join(transitions, RECORD_FILE)), report: await readJson<ReplayReportInput>(join(transitions, 'replay', entry.rig, 'report.json')), producer: await readJson(join(transitions, 'replay', REPLAY_SUMMARY_FILE)), expect }, limits))
     }
   }
   // Per-rig regression protection against an approved baseline's judgement, beside the quality limits.

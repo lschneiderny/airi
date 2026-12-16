@@ -58,19 +58,27 @@ function reportOf(span: 'scored' | 'event', cases: ReplayReportInput['cases'], m
   }
 }
 
+const producer = { gitSha: 'harness', dirty: false }
+
 function scored(name: string, at30: Comparison): ReplayInput {
   const report = reportOf('scored', REPLAY_RATES.map(rate => ({ recipe: 'none', rate, deterministic: true, behaviour: [] })), [{ recipe: 'none', rate: 30, peaks: peaks(), ...at30 }, { recipe: 'none', rate: 60, peaks: peaks(), agreement: null, samples: null }, { recipe: 'none', rate: 144, peaks: peaks(), ...comparison(0.01, {}, scoredTimes(144)) }])
-  return { name, record: { exit: 0 }, report, expect: identity }
+  return { name, record: { exit: 0 }, report, producer, expect: identity }
+}
+
+/** The behaviour checks a replay of `recipe` makes, all passing. */
+function behaviourOf(recipe: typeof REPLAY_RECIPES[number]): ReplayReportInput['cases'][number]['behaviour'] {
+  const ids: Record<typeof REPLAY_RECIPES[number], string[]> = { 'none': [], 'stall-live': ['playback-advance', 'service-delta', 'eight-substeps', 'no-reset', 'no-catch-up'], 'stall-direct': ['playback-advance', 'service-delta', 'eight-substeps', 'no-reset', 'no-catch-up'], 'pause': ['frozen', 'resume-delta', 'no-catch-up'], 'seek-forward': ['reset-at-destination'], 'seek-backward': ['reset-at-destination'], 'cut': ['reset-at-destination'], 'wrap': ['reset-at-destination'], 'teleport': ['rigid-relocation', 'carry-kept'], 'carry-teleport': ['rigid-relocation', 'carry-kept', 'nonzero-carry'], 'teleport-no-reset': ['sweep-detected'] }
+  return ids[recipe].map(id => ({ id, wants: '', saw: '', ok: true }))
 }
 
 /** A rig's full transition replay: every recipe at every rate, `sweep` the injected no-reset recovery peak. */
 function transitions(sweep = 50): ReplayInput {
-  const cases = REPLAY_RECIPES.flatMap(recipe => REPLAY_RATES.map(rate => ({ recipe: recipe as string, rate, deterministic: true, behaviour: [] })))
+  const cases = REPLAY_RECIPES.flatMap(recipe => REPLAY_RATES.map(rate => ({ recipe: recipe as string, rate, deterministic: true, behaviour: behaviourOf(recipe) })))
   const mesh = cases.map(({ recipe, rate }) => {
     const compared = rate === 60 ? { agreement: null, samples: null } : comparison(0.01, {}, eventTimes(recipe as typeof REPLAY_RECIPES[number], rate))
     return { recipe, rate, peaks: peaks(recipe === 'teleport-no-reset' ? sweep : 1), ...compared }
   })
-  return { name: 'rig', record: { exit: 0 }, report: reportOf('event', cases, mesh), expect: identity }
+  return { name: 'rig', record: { exit: 0 }, report: reportOf('event', cases, mesh), producer, expect: identity }
 }
 
 const approved: SecondaryLimits = { ...SECONDARY_LIMITS, status: 'approved', approval: { by: 'owner', at: '2026-01-01', decision: 'https://example.com/decision' } }
@@ -87,7 +95,7 @@ describe('judging the baseline', () => {
 
   it('counts a missing reading as a failure, never a pass', () => {
     const verdicts = [
-      ...judgeRates({ name: 'never-ran', record: null, report: null, expect: identity }, approved),
+      ...judgeRates({ name: 'never-ran', record: null, report: null, producer, expect: identity }, approved),
       ...judgeRates(scored('broken-sample', comparison(0.01, { missing: 1 })), approved),
       ...judgeRates(scored('gap', comparison(0.01, { gaps: 1 })), approved),
     ]
@@ -109,6 +117,25 @@ describe('judging the baseline', () => {
     expect(status(50)).toEqual(['teleport-no-reset:60hz:recovery:hair pass', 'teleport-no-reset:60hz:recovery-step:hair pass', 'teleport-no-reset:60hz:recovery:cloth pass', 'teleport-no-reset:60hz:recovery-step:cloth pass'])
     expect(status(1)).toContain('teleport-no-reset:60hz:recovery:hair fail')
     expect(overall(judgeTransitions(transitions(), approved), approved).failing).toBe(0)
+  })
+
+  it('reads saved rows away from the plan\'s sample times, or a broken row the totals hide, as missing', () => {
+    const shifted = comparison()
+    const atZero = { ...shifted, samples: shifted.samples.map(row => ({ ...row, seconds: 0 })) }
+    const hidden = comparison()
+    const broken = { ...hidden, samples: hidden.samples.map((row, i) => i === 40 ? { ...row, status: 'missing' as const } : row) }
+    for (const input of [atZero, broken])
+      expect(judgeRates(scored('rows', input), approved).filter(entry => entry.status === 'missing').map(entry => entry.check)).toEqual(['30hz:agreement'])
+  })
+
+  it('reads a transition replay without its behaviour checks, updates or finite poses as missing', () => {
+    const full = transitions()
+    const edit = (change: (entry: NonNullable<ReplayReportInput['mesh']>['cases'][number]) => NonNullable<ReplayReportInput['mesh']>['cases'][number]): ReplayInput => ({ ...full, report: { ...full.report!, mesh: { cases: full.report!.mesh!.cases.map(entry => entry.recipe === 'cut' && entry.rate === 144 ? change(entry) : entry) } } })
+    const silent: ReplayInput = { ...full, report: { ...full.report!, cases: full.report!.cases.map(entry => ({ ...entry, behaviour: [] })) } }
+    const missingChecks = (input: ReplayInput) => judgeTransitions(input, approved).filter(entry => entry.status === 'missing').map(entry => entry.check)
+    expect(missingChecks(silent)).toContain('teleport:60hz:behaviour')
+    expect(missingChecks(edit(entry => ({ ...entry, peaks: { ...entry.peaks, nonFinite: 1 } })))).toEqual(['cut:144hz:pose'])
+    expect(missingChecks(edit(entry => ({ ...entry, peaks: { ...entry.peaks, updates: 0 } })))).toEqual(['cut:144hz:pose'])
   })
 
   it('judges agreement from zero on and reports the lead second apart', () => {
@@ -155,6 +182,8 @@ describe('judging the baseline', () => {
       { ...rates, report: { ...report, input: { ...report.input, source: { gitSha: 'harness', dirty: true } } } },
       { ...rates, report: { ...report, input: { ...report.input, source: { gitSha: 'other', dirty: false } } } },
       { ...rates, expect: { ...identity, performerSha256: null } },
+      { ...rates, producer: { gitSha: 'harness', dirty: true } },
+      { ...rates, producer: null },
     ]
     for (const input of broken)
       expect(judgeRates(input, approved).map(entry => entry.status)).toEqual(['missing'])
@@ -242,5 +271,7 @@ describe('the milestone verdict', () => {
     expect(limitsProblem({ ...SECONDARY_LIMITS, approval: approved.approval })).toMatch(/proposed/)
     expect(limitsProblem({ ...approved, approval: { ...approved.approval!, decision: 'decided' } })).toMatch(/decision/)
     expect(limitsProblem({ ...approved, exemptions: [{ rig: 'aha', check: 'skirt', reason: '' }] })).toMatch(/exemption/)
+    expect(limitsProblem({ ...approved, rates: { ...approved.rates, positions: -1 } })).toMatch(/malformed/)
+    expect(limitsProblem({ ...approved, native: { ...approved.native, flips: Number.POSITIVE_INFINITY } })).toMatch(/malformed/)
   })
 })
