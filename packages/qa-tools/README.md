@@ -2011,7 +2011,31 @@ are MMD units (about 8 cm); bind heights (BH) are the rig's bind-pose height, so
 | rates `step:<part>` | 2 | factor beyond the solver band | A one-update move twice past what an instantaneous jump or smooth motion gives at that rate is a rate-dependent pop. |
 | transitions `recovery`, `recovery-step` | 2 | factor of the `none` replay | After a stall, pause, seek, cut, wrap or teleport, hair and cloth move no more than twice as hard as without the event. |
 
-The `regression` tolerances apply only against a baseline judged under approved limits of the same version.
+The `teleport-no-reset` replay deliberately sweeps across a teleport. It must trigger the sweep detector and reach
+at least 2× the ordinary peak speed and step for both hair and cloth. The judge reports its cross-rate differences
+for inspection. It still requires complete samples, finite poses and deterministic repeats. Both real teleport
+recipes must meet the ordinary rate and recovery limits.
+
+For each case, the allowed regression is the absolute value of its baseline reading times the percentage below,
+plus the fixed allowance in that reading's units. The candidate must also satisfy the quality limit. The judge
+treats a smaller skirt width or weaker injected sweep as worse. Integrity, determinism and behaviour checks must
+pass independently.
+
+| Check | Relative allowance | Fixed allowance |
+| --- | --- | --- |
+| Contact depth | 10% | 0.01 model units |
+| Flips and frozen episodes | 0% | 0 |
+| Travel | 10% | 0.1 BH/s |
+| Minimum skirt width | 5% | 0 |
+| Settle time | 10% | 0.1 s |
+| Shake | 10% | 0.005 BH/s |
+| Rest jitter | 10% | 0.01° per frame |
+| Maximum position difference | 10% | 0.01 BH |
+| Mean position difference | 10% | 0.001 BH |
+| Tip lag difference | 10% | 0.005 BH |
+| Skirt width difference | 10% | 0.01 of bind width |
+| Contact disagreement | 10% | 0.02 of samples |
+| Step excess, recovery speed and recovery step | 10% | 0.1 in the ratio |
 
 ### Trace format
 

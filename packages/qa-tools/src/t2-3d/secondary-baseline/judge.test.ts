@@ -123,6 +123,21 @@ describe('judging the baseline', () => {
     expect(overall(judgeTransitions(transitions(), approved), approved).failing).toBe(0)
   })
 
+  it('reports rate differences in the injected sweep but still requires complete evidence and normal teleport agreement', () => {
+    const input = transitions()
+    const report = input.report!
+    const judge = (missing = 0) => {
+      const cases = report.mesh!.cases.map(entry => entry.rate === 30 && (entry.recipe === 'teleport' || entry.recipe === 'teleport-no-reset')
+        ? { ...entry, ...comparison(1, { missing }, eventTimes(entry.recipe, 30)) }
+        : entry)
+      return judgeTransitions({ ...input, report: { ...report, mesh: { cases } } }, approved)
+    }
+    const result = judge()
+    expect(result.find(row => row.check === 'teleport-no-reset:30hz:positions:hair')).toMatchObject({ status: 'reading', value: 1, limit: null })
+    expect(result.find(row => row.check === 'teleport:30hz:positions:hair')?.status).toBe('fail')
+    expect(judge(1).find(row => row.check === 'teleport-no-reset:30hz:agreement')?.status).toBe('missing')
+  })
+
   it('reads saved rows away from the plan\'s sample times, or a broken or blank row the totals hide, as missing', () => {
     const shifted = comparison()
     const atZero = { ...shifted, samples: shifted.samples.map(row => ({ ...row, seconds: 0 })) }
