@@ -21,12 +21,13 @@ export function parseAppArgs(argv: readonly string[], cwd: string) {
       'timeout': { type: 'string', default: '60' },
       'out': { type: 'string' },
       'perf-dir': { type: 'string' },
+      'record': { type: 'string' },
       'keep-open': { type: 'boolean', default: false },
       'dry-run': { type: 'boolean', default: false },
     },
   })
   if (positionals.length !== 1 || positionals[0] !== 'run' || !values.model?.trim() || !values.say?.length)
-    throw new AppUsageError('Usage: pnpm qa:app run --model <path> --say <text> [--say <text>] [--kind live2d|mmd|vrm] [--stage-host window|desktop] [--script file|--set id] [--expect act,tts] [--timeout seconds] [--out dir] [--perf-dir dir] [--keep-open] [--dry-run]')
+    throw new AppUsageError('Usage: pnpm qa:app run --model <path> --say <text> [--say <text>] [--kind live2d|mmd|vrm] [--stage-host window|desktop] [--script file|--set id] [--expect act,tts] [--timeout seconds] [--out dir] [--perf-dir dir] [--record seconds] [--keep-open] [--dry-run]')
   if (values.script !== undefined && values.set !== undefined)
     throw new AppUsageError('--script and --set are mutually exclusive')
   for (const value of [...values.say, values.script, values.set, values.out, values['perf-dir']]) {
@@ -36,6 +37,9 @@ export function parseAppArgs(argv: readonly string[], cwd: string) {
   const timeout = Number(values.timeout)
   if (!Number.isFinite(timeout) || timeout <= 0 || timeout > 3600)
     throw new AppUsageError('--timeout must be greater than zero and at most 3600 seconds')
+  const record = values.record === undefined ? undefined : Number(values.record)
+  if (record !== undefined && (!Number.isFinite(record) || record <= 0 || record > 600))
+    throw new AppUsageError('--record must be greater than zero and at most 600 seconds')
   const extension = extname(values.model).toLowerCase()
   const inferred = extension === '.vrm' ? 'vrm' : ['.pmx', '.pmd'].includes(extension) ? 'mmd' : 'live2d'
   const kind = parse(picklist(['live2d', 'mmd', 'vrm']), values.kind ?? inferred)
@@ -55,6 +59,7 @@ export function parseAppArgs(argv: readonly string[], cwd: string) {
     timeoutMs: timeout * 1000,
     out: values.out ? resolve(cwd, values.out) : undefined,
     perfDir: values['perf-dir'] ? resolve(cwd, values['perf-dir']) : undefined,
+    recordSeconds: record,
     keepOpen: values['keep-open'],
     dryRun: values['dry-run'],
   }
