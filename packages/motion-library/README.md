@@ -1,0 +1,46 @@
+# `@proj-airi/motion-library`
+
+The curated offline motion library: humanoid tracks authored for this repository, their travel index, and the loader that validates them before a renderer uses them. The [curated motion library ADR](../../docs/ai/adr/2026-12-16-curated-motion-library.md) states what may enter it.
+
+## What it holds
+
+`library/manifest.json` lists every file with its provenance, permitted uses, attribution and content identity. `library/v1/tracks/*.json` are the tracks; `library/v1/travel-index.json` lists each travel track's role, stepping foot, distance, duration and the features it starts and ends with.
+
+A track's rotations are local to the parent bone and relative to the T-pose rest, as on a normalized VRM humanoid. Library space is Y up, the character faces +Z, and +X is her left. Root travel is the hips position in leg lengths of the reference body in `src/skeleton.ts`, so a performer scales it by the rig's own leg length.
+
+| Kind | Entries |
+| --- | --- |
+| Travel | `walk-start-*`, `walk-stride-*`, `walk-stride-lively-*`, `walk-stride-short-*`, `walk-stop-*`, each on the left and right foot |
+| Gesture | `wave-right`, `wave-left` |
+| Rest | `idle-breathe`, the loop the VRM stage idles on |
+
+## Usage
+
+```ts
+import { loadMotionLibrary, loadMotionTrack, sampleTrack } from '@proj-airi/motion-library'
+
+const { tracks, travel, rejected } = await loadMotionLibrary()
+const wave = await loadMotionTrack('wave-right')
+const pose = sampleTrack(wave, 0.6)
+```
+
+`loadMotionLibrary` validates every listed track and the travel index, leaves out what fails, and reports it in `rejected`. `loadMotionTrack` loads one track and throws `MotionLibraryError` when it fails. Each track is its own dynamic import, so a build emits one lazy chunk per track.
+
+To add or change motion, edit the key poses in `authoring/` and run:
+
+```bash
+pnpm -F @proj-airi/motion-library bake
+```
+
+The bake refuses to write when an entry fails validation. `bake:check` reports whether the committed files match the keys. Do not edit files under `library/` by hand: the package test and `scripts/dev-tools/recorded-motion.test.ts` compare them with the bake and the manifest.
+
+## When to use
+
+- A 3D renderer or performer needs authored travel, gesture or rest motion with its contacts, phases and exits.
+- Validating a track or travel index, or sampling a track's pose at a time.
+
+## When not to use
+
+- Clips a user imports stay local and go through the renderer's clip actions, never into this library.
+- Capture data and research recordings never enter the library; fits and references read them offline in `packages/lab-tools`.
+- Generated motion lives in `motion-driver-humanoid` and `motion-driver-natural`.
