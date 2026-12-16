@@ -18,6 +18,7 @@ import { errorMessageFrom } from '@moeru/std'
 
 import { readGitStateFromRepo } from '../../evidence/run'
 import { modelsFromList } from '../clearance/results'
+import { baselineRuntimeDiff } from '../contact/baseline'
 import { SECONDARY_REPORT_FILE } from '../contact/report'
 import { performerSha256 } from '../performer-digest'
 import { parsePoseRecording, POSE_RECORDING_FILES } from '../pose-recording'
@@ -132,6 +133,10 @@ async function run(args: readonly string[], context: Motion3dCliContext): Promis
   const git = readGitStateFromRepo(context.repoRoot)
   if (git.dirty || !git.gitSha)
     throw new Refusal('run the matrix from a clean commit: every case records the harness revision')
+  // Each native case refuses a runtime that differs from the pin, so refuse here before queuing any of them.
+  const { runtimeDiff } = baselineRuntimeDiff(context.repoRoot, BASELINE_RUNTIME)
+  if (runtimeDiff.length)
+    throw new Refusal(`the runtime differs from ${BASELINE_RUNTIME} in ${runtimeDiff.join(', ')}: run the matrix from a harness checkout whose runtime matches the pin`)
   const plan: Plan = {
     kind: 'motion3d-secondary-baseline-plan',
     version: 1,

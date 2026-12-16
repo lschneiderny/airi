@@ -137,10 +137,6 @@ export const SECONDARY_LIMITS: SecondaryLimits = {
   },
 }
 
-/**
- * Why a limits value cannot be used, or null. Approved limits need a complete approval record and a reason for every
- * exemption; proposed limits may carry neither, and the judge reads them as diagnostic.
- */
 const threshold = v.pipe(v.number(), v.finite(), v.minValue(0))
 const text = v.pipe(v.string(), v.trim(), v.nonEmpty())
 const partLimits = v.strictObject({ hair: threshold, cloth: threshold })
@@ -163,6 +159,10 @@ const limitsSchema = v.object({
   transitions: v.strictObject({ recoveryPeakRatio: threshold, recoveryStepRatio: threshold }),
 })
 
+/**
+ * Why a limits value cannot be used, or null. Approved limits need a complete approval record and a reason for every
+ * exemption; proposed limits may carry neither, and the judge reads them as diagnostic.
+ */
 export function limitsProblem(limits: SecondaryLimits): string | null {
   if (limits.kind !== 'motion3d-secondary-limits' || !Number.isInteger(limits.version) || limits.version < 1)
     return 'not a motion3d-secondary-limits value'
@@ -170,7 +170,7 @@ export function limitsProblem(limits: SecondaryLimits): string | null {
     return `unknown status ${String(limits.status)}`
   if (limits.status === 'approved') {
     const { approval } = limits
-    if (!approval || typeof approval.by !== 'string' || !approval.by.trim() || typeof approval.at !== 'string' || Number.isNaN(Date.parse(approval.at)) || !/^https:\/\/\S+$/.test(approval.decision))
+    if (!approval || typeof approval.by !== 'string' || !approval.by.trim() || typeof approval.at !== 'string' || Number.isNaN(Date.parse(approval.at)) || typeof approval.decision !== 'string' || !/^https:\/\/\S+$/.test(approval.decision))
       return 'approved limits need who approved them, when, and a link to the decision'
   }
   else if (limits.approval) {

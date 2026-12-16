@@ -160,6 +160,9 @@ async function recordedSource(dir: string, git: ReturnType<typeof readGitStateFr
   const trace = JSON.parse(await readFile(join(dir, 'trace.json'), 'utf8')) as { source: MotionTraceSource }
   const summary = JSON.parse(await readFile(join(dir, 'summary.json'), 'utf8')) as { scenario: { id: string, seed: number, seconds: number, warmupSeconds: number } }
   const recipe = readRunRecipe(trace.source, summary.scenario)
+  // The fault is written into the native run's skeleton after physics; a replay reruns physics and never applies it.
+  if (recipe.secondaryFault)
+    throw new Refusal(`the run injected the secondary fault ${recipe.secondaryFault}, which a replay does not reproduce: capture the faulted run itself with qa:motion3d capture`)
   return {
     source: { scenario: { ...trace.source.scenario }, scenarioVersion: recipe.scenario.version, seconds: recipe.seconds, warmupSeconds: recipe.warmupSeconds, recipe: runRecipeDetail(recipe), gitSha: git.gitSha, dirty: git.dirty },
     omitted: [...trace.source.omitted ?? []],

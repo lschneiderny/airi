@@ -1931,7 +1931,7 @@ pnpm qa:motion3d secondary-baseline judge .temp/qa/secondary-baseline
 
 The #337 baseline: every case of the matrix in `src/t2-3d/secondary-baseline/matrix.ts` on the seven rigs, judged
 against the limits in `limits.ts`. Run it from a clean commit whose runtime equals `d1483838d`: each native run takes
-`--baseline d1483838d`, which refuses a runtime difference. `run` writes `plan.json` (harness commit, rig digests,
+`--baseline d1483838d`, which refuses a runtime difference, and `run` refuses one before it queues a case. `run` writes `plan.json` (harness commit, rig digests,
 cases) and refuses another plan in the same directory. Then it runs three stages, each case a child
 `qa:motion3d` process with its own `log.txt` and `case.json` (exit code, arguments without the model path, times):
 
@@ -1949,9 +1949,11 @@ for is `inapplicable`, with its geometry as evidence. A limit never moves to cle
 `judge` refuses a `plan.json` that is not the full matrix of its rigs, and a rig of the seven the plan left out is
 missing. A replay counts only when it read its own native case: the plan's model digest, the case's scenario, seed and
 lengths at 60 Hz, a recording the plan's harness wrote clean, and the performer digest of the native run's
-`pose.json`. Its report must hold each expected recipe at 30, 60 and 144 Hz exactly once (`none` for `rates`, every
-recipe for `transitions`), and each comparison the plan's number of common samples, at least one of them compared.
-Anything else reads as missing.
+`pose.json`, and the replay itself must have run at the plan's harness, clean. Its report must hold each expected
+recipe at 30, 60 and 144 Hz exactly once (`none` for `rates`, every recipe for `transitions`), each with every update
+its plan makes from zero on and a finite pose, and each comparison a row at every one of the plan's common sample
+times, each compared with every measurement. Every common sample lands on an update at each rate, so a row in a gap is
+broken too. Anything else reads as missing.
 
 Agreement with 60 Hz is judged from the report's saved per-sample rows from zero on: the scored start for `rates`, the
 event for `transitions`. The lead second before zero stays in the report and in a `lead` reading, apart from the
