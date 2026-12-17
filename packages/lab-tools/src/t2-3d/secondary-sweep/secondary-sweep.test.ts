@@ -68,6 +68,18 @@ describe('swept clearance', () => {
     expect(sampledMinimum(share => pair.clearance(share), 256)).toBeGreaterThan(0.3)
   })
 
+  it('bounds the dip it could not rule out on a sample sliding along a face', () => {
+    // A face at y = 0.1 and a sample 1e-8 clear of it, sliding a whole unit along it: no dip, but none can be ruled out
+    // by the bound until the steps are tiny.
+    const pair = moving(COLLIDER_BOX, { a: [0, 0, 0] }, { a: [0, 0, 0] }, [-0.05, 0.15 + 1e-8, 0], [0.05, 0.15 + 1e-8, 0])
+    pair.from.axes.set([1, 0, 0, 0, 1, 0, 0, 0, 1])
+    const found = minimumOf(pair)
+    expect(found.exhausted).toBe(true)
+    expect(found.minimum).toBeGreaterThan(0)
+    expect(found.floor).toBeLessThan(0)
+    expect(found.floor).toBeGreaterThan(-1e-4)
+  })
+
   it('measures two samples passing each other by their relative path', () => {
     const passing = sweptPairDistance([-1, 0, 0], [1, 0, 0], [1, 0.1, 0], [-1, 0.1, 0])
     expect(passing.distance).toBeCloseTo(0.1, 9)

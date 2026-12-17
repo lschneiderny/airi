@@ -5,7 +5,7 @@ import { COLLIDER_BOX, COLLIDER_CAPSULE } from '@proj-airi/motion-driver-humanoi
 /** Below this a clearance counts as contact, model units; above it rounding. Matches the gap trace. */
 export const SWEEP_TOLERANCE = 1e-6
 /** The most clearance evaluations one sweep may spend; the search is depth-first and stops there deterministically. */
-const MOST_EVALUATIONS = 4096
+const MOST_EVALUATIONS = 1024
 
 /** One collider's place at one instant, in the solver's frame. A box uses `a` as its centre and `axes` as its x, y and z axes. */
 export interface ColliderPlace {
@@ -158,6 +158,11 @@ export interface SweptMinimum {
   readonly share: number
   /** Whether the search ran out of evaluations before it could rule out a deeper dip. */
   readonly exhausted: boolean
+  /**
+   * The lowest the path could still dip where the search stopped: the smallest bound of the intervals it left unsplit
+   * when it ran out, or `minimum` when it did not. A dip the search missed is no deeper than this.
+   */
+  readonly floor: number
 }
 
 /**
@@ -170,20 +175,24 @@ export interface SweptMinimum {
 export function sweptMinimum(clearance: (share: number) => number, lipschitz: number, start: number, end: number): SweptMinimum {
   let best = Math.min(start, end)
   let bestShare = start <= end ? 0 : 1
-  // Depth-first, so the result depends only on the inputs.
-  const stack: number[] = [0, 1, start, end]
+  // Breadth-first, so a search that runs out has split the path evenly, and the result depends only on the inputs.
+  const queue: number[] = [0, 1, start, end]
+  let head = 0
   let evaluations = 0
   let exhausted = false
-  while (stack.length) {
-    const f1 = stack.pop()!
-    const f0 = stack.pop()!
-    const t1 = stack.pop()!
-    const t0 = stack.pop()!
+  let unsplit = Infinity
+  while (head < queue.length) {
+    const t0 = queue[head]
+    const t1 = queue[head + 1]
+    const f0 = queue[head + 2]
+    const f1 = queue[head + 3]
+    head += 4
     const floor = (f0 + f1 - lipschitz * (t1 - t0)) / 2
     if (floor >= Math.min(best, 0) - SWEEP_TOLERANCE)
       continue
     if (evaluations >= MOST_EVALUATIONS) {
       exhausted = true
+      unsplit = Math.min(unsplit, floor)
       continue
     }
     const middle = (t0 + t1) / 2
@@ -193,9 +202,9 @@ export function sweptMinimum(clearance: (share: number) => number, lipschitz: nu
       best = value
       bestShare = middle
     }
-    stack.push(middle, t1, value, f1, t0, middle, f0, value)
+    queue.push(t0, middle, f0, value, middle, t1, value, f1)
   }
-  return { minimum: best, share: bestShare, exhausted }
+  return { minimum: best, share: bestShare, exhausted, floor: Math.min(best, unsplit) }
 }
 
 /**
