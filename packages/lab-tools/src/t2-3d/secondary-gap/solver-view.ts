@@ -153,6 +153,13 @@ export class SolverView {
     return false
   }
 
+  /** Whether a push on sample `s` can move its particles; `solveCollisions` skips a sample that cannot before testing it. */
+  mobile(s: number): boolean {
+    const { samples, inverseMass } = this.rig
+    const t = samples.t[s]
+    return inverseMass[samples.a[s]] * (1 - t) * (1 - t) + inverseMass[samples.b[s]] * t * t > 0
+  }
+
   get at(): number {
     return this.view.at
   }
