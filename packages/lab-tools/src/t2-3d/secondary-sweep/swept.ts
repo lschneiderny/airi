@@ -82,9 +82,10 @@ export class SweptPair {
   /**
    * Loads sample `sample` moving from its place in `from` to its place in `to`, and its candidate entry's collider
    * moving from where it stood at the previous substep to where it stands now, or standing still where it stands now
-   * when not `moving`.
+   * when not `moving`. Both arrays hold three numbers per sample, unless `toAt` gives where in `to` the end place starts,
+   * as for the per-entry tested places.
    */
-  load(substep: SweepSubstep, sample: number, entry: number, from: Float64Array, to: Float64Array, moving: boolean): void {
+  load(substep: SweepSubstep, sample: number, entry: number, from: Float64Array, to: Float64Array, moving: boolean, toAt = sample * 3): void {
     const { samples, colliders } = substep.view.rig
     const c = samples.candidates[entry]
     const { was, now } = substep.view.colliderPlaces
@@ -95,7 +96,7 @@ export class SweptPair {
       this.to.a[k] = now.a[c * 3 + k]
       this.to.b[k] = now.b[c * 3 + k]
       this.start[k] = from[sample * 3 + k]
-      this.end[k] = to[sample * 3 + k]
+      this.end[k] = to[toAt + k]
     }
     for (let k = 0; k < 9; k++) {
       this.from.axes[k] = first.axes[c * 9 + k]

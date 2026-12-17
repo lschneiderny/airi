@@ -128,12 +128,12 @@ describe('sweep verdicts', () => {
   })
 })
 
-/** One mobile sample of radius 0.1 with one candidate sphere of radius 0.5 at the origin, in a stub substep. */
+/** Mobile sample 1, of radius 0.1, with one candidate sphere of radius 0.5 at the origin, in a stub substep. */
 function dropped(from: Vec3, to: Vec3): SweepSubstep {
   const { rig } = pendulum()
-  rig.samples.radius[0] = 0.1
+  rig.samples.radius[1] = 0.1
   rig.colliders.radius[0] = 0.5
-  const place = (at: Vec3) => Float64Array.from(at)
+  const place = (at: Vec3) => Float64Array.of(0, 1, 0, ...at)
   const collider = { a: new Float64Array(3), b: new Float64Array(3), axes: Float64Array.of(1, 0, 0, 0, 1, 0, 0, 0, 1) }
   // NOTICE:
   // The census reads only the rig, collider places and contacts from the view, and a real solver cannot drop a
@@ -148,7 +148,7 @@ function dropped(from: Vec3, to: Vec3): SweepSubstep {
     view,
     places: { start: place(from), integrated: place(to), collided: place(to), final: place(to) },
     active: Uint8Array.of(0),
-    mobile: Uint8Array.of(1),
+    mobile: Uint8Array.of(0, 1),
     tested: new Float64Array(3),
     read: Uint8Array.of(0),
     pairTested: new Float64Array(0),
@@ -170,7 +170,10 @@ describe('sweep census of a dropped entry', () => {
   })
 })
 
-/** One free particle under a held one, carrying one sample that may touch a sphere collider. No gravity. */
+/**
+ * One free particle under a held one. Sample 0 sits on the held particle with no candidate; sample 1, on the free
+ * particle, may touch a sphere collider as its only candidate entry, 0, so sample and entry numbers differ.
+ */
 function pendulum(): { rig: SecondaryRig, rest: Float64Array } {
   const rest = Float64Array.of(0, 1, 0, 0, 0, 0)
   const rig: SecondaryRig = {
@@ -181,22 +184,22 @@ function pendulum(): { rig: SecondaryRig, rest: Float64Array } {
     links: { count: 0, a: new Int32Array(0), b: new Int32Array(0), rest: new Float64Array(0), shorten: new Float64Array(0), lengthen: new Float64Array(0), compliance: new Float64Array(0) },
     bends: { count: 0, a: new Int32Array(0), b: new Int32Array(0), c: new Int32Array(0), segment: new Int32Array(0), low: new Float64Array(0), high: new Float64Array(0) },
     samples: {
-      count: 1,
-      a: Int32Array.of(1),
-      b: Int32Array.of(1),
-      t: Float64Array.of(0),
-      radius: Float64Array.of(0.05),
-      carrier: Int32Array.of(-1),
-      candidateStart: Int32Array.of(0),
-      candidateCount: Int32Array.of(1),
+      count: 2,
+      a: Int32Array.of(0, 1),
+      b: Int32Array.of(0, 1),
+      t: Float64Array.of(0, 0),
+      radius: Float64Array.of(0.05, 0.05),
+      carrier: Int32Array.of(-1, -1),
+      candidateStart: Int32Array.of(0, 0),
+      candidateCount: Int32Array.of(0, 1),
       candidates: Int32Array.of(0),
       allowance: Float64Array.of(0),
       hangsFrom: new Uint8Array(1),
       ringSide: new Int8Array(1),
-      group: Int32Array.of(0),
-      collisionGroups: Int32Array.of(1),
-      collisionMask: Int32Array.of(-1),
-      rest: Float64Array.of(0, 0, 0),
+      group: Int32Array.of(0, 0),
+      collisionGroups: Int32Array.of(1, 1),
+      collisionMask: Int32Array.of(-1, -1),
+      rest: Float64Array.of(0, 1, 0, 0, 0, 0),
     },
     colliders: { count: 1, kind: Uint8Array.of(COLLIDER_SPHERE), radius: Float64Array.of(0.1), halfExtents: new Float64Array(3), boundRadius: Float64Array.of(0.1) },
   }
@@ -227,7 +230,7 @@ function runWith({ kind = COLLIDER_SPHERE, place, base = () => [0, 0, 0], free =
   const census = new SweepCensus(rig, () => 'all', () => true)
   const readings: ReturnType<typeof readTarget>[] = []
   const reference = { droppedTouching: 0 }
-  const items = [{ kind: 'collider' as const, sample: 0, entry: 0, collider: 0 }]
+  const items = [{ kind: 'collider' as const, sample: 1, entry: 0, collider: 0 }]
   const tracer = traced ? new SweepTracer(solver) : null
   tracer?.listen(census.onSubstep)
   tracer?.listen((substep: SweepSubstep) => readings.push(readTarget(substep, items)))
@@ -236,7 +239,7 @@ function runWith({ kind = COLLIDER_SPHERE, place, base = () => [0, 0, 0], free =
     if (substep.active[0])
       return
     const probe = new SweptPair()
-    probe.load(substep, 0, 0, substep.places.start, substep.places.final, true)
+    probe.load(substep, 1, 0, substep.places.start, substep.places.final, true)
     if (sampledMinimum(probe.clearanceAt, 1024) < -1e-6)
       reference.droppedTouching++
   })
