@@ -503,7 +503,7 @@ The owner judges motion on the motion review site (`apps/motion-review`); its RE
 
 ## The secondary motion baseline (2026-12-15)
 
-[Issue 337](https://github.com/lschneiderny/airi/issues/337), a slice of the secondary motion spec ([331](https://github.com/lschneiderny/airi/issues/331)), measures hair and cloth on the seven rigs before any solver tuning. `pnpm qa:motion3d secondary-baseline run` runs every rig, scenario, seed and replay rate on the pinned runtime, and `judge` reads each case against quality limits and per-rig regression limits; the [qa-tools README](../../../packages/qa-tools/README.md) has the steps and the proposed limits. Status: the matrix is measured and the limits are proposed, not approved. They become a gate only when the owner approves them, and until then the judgement is diagnostic.
+[Issue 337](https://github.com/lschneiderny/airi/issues/337), a slice of the secondary motion spec ([331](https://github.com/lschneiderny/airi/issues/331)), measures hair and cloth on the seven rigs before any solver tuning. `pnpm qa:motion3d secondary-baseline run` runs every rig, scenario, seed and replay rate on the pinned runtime, and `judge` reads each case against quality limits and per-rig regression limits. The owner [approved version 1](https://github.com/lschneiderny/airi/pull/364#baseline-decision) on 2026-12-16 without exemptions. Each applicable case must pass both checks. The [qa-tools README](../../../packages/qa-tools/README.md) explains how to judge a candidate. The final textured review remains open under [issue 344](https://github.com/lschneiderny/airi/issues/344).
 
 ## The 30-second baseline before the motion library (2026-12-16)
 
