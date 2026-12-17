@@ -132,6 +132,7 @@ function checkVelocity(track: Track, problems: string[]): void {
 }
 
 function checkContacts(track: Track, duration: number, problems: string[]): void {
+  const before = problems.length
   for (const contact of track.contacts) {
     if (contact.start < -EPSILON || contact.end > duration + EPSILON || contact.end <= contact.start) {
       problems.push(`${contact.foot} contact ${contact.start}-${contact.end} s is outside the track`)
@@ -146,7 +147,8 @@ function checkContacts(track: Track, duration: number, problems: string[]): void
     if (Math.abs(cursor - contact.end) > EPSILON)
       problems.push(`${contact.foot} contact pivots end at ${cursor} s, not ${contact.end} s`)
   }
-  if (!track.groups.includes('legs') || !track.groups.includes('hips'))
+  // Sampling assumes every pivot lies inside the track.
+  if (problems.length > before || !track.groups.includes('legs') || !track.groups.includes('hips'))
     return
   if (track.kind !== 'gesture') {
     for (let index = 0; index < track.frameCount; index++) {
@@ -156,16 +158,17 @@ function checkContacts(track: Track, duration: number, problems: string[]): void
       }
     }
   }
-  // A performer samples between frames, so each pivot is checked at several points of every frame interval. A flat foot
-  // keeps both its heel and its ball down.
-  const step = 1 / (track.fps * CONTACT_SAMPLES)
+  // A performer samples between frames, so each pivot is checked at several points of every frame interval, its ends
+  // included. A flat foot keeps both its heel and its ball down.
   for (const contact of track.contacts) {
     for (const pivot of contact.pivots) {
       const points = pivot.kind === 'flat' ? (['heel', 'ball'] as const) : ([pivot.kind] as const)
+      const samples = Math.ceil((pivot.end - pivot.start) * track.fps * CONTACT_SAMPLES)
       for (const point of points) {
         let anchor: Vec3 | undefined
-        for (let time = pivot.start; time <= pivot.end + EPSILON; time += step) {
-          const { root, rotations } = sampleTrack(track, Math.min(time, pivot.end))
+        for (let sample = 0; sample <= samples; sample++) {
+          const time = pivot.start + (pivot.end - pivot.start) * sample / samples
+          const { root, rotations } = sampleTrack(track, time)
           const position = footPoint(solveWorld(root!, rotations), contact.foot, point)
           anchor ??= position
           const slip = length3(sub([position[0], 0, position[2]], [anchor[0], 0, anchor[2]]))
