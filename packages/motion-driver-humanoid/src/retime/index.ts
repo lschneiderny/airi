@@ -130,6 +130,8 @@ export function planRetime(request: RetimeRequest): TimeMap {
   const knot = (playbackSeconds: number, sourceSeconds: number) => {
     if (sourceSeconds <= source[source.length - 1])
       return
+    if (!Number.isFinite(playbackSeconds) || playbackSeconds <= playback[playback.length - 1])
+      throw new RangeError('pace weights must produce finite, strictly increasing playback times')
     playback.push(playbackSeconds)
     source.push(sourceSeconds)
   }
@@ -149,8 +151,8 @@ export function planRetime(request: RetimeRequest): TimeMap {
       .sort((a, b) => a - b)
       .filter((edge, index, sorted) => index === 0 || edge > sorted[index - 1])
     const shares = edges.slice(1).map((edge, index) => {
-      const middle = (edges[index] + edge) / 2
-      return (edge - edges[index]) * (pace.find(span => middle >= span.start && middle < span.end)?.weight ?? 1)
+      const left = edges[index]
+      return (edge - left) * (pace.find(span => left >= span.start && left < span.end)?.weight ?? 1)
     })
     const total = shares.reduce((sum, share) => sum + share, 0)
     let elapsed = 0
@@ -158,7 +160,7 @@ export function planRetime(request: RetimeRequest): TimeMap {
       elapsed += share
       // The last knot lands exactly on the gap end, so the protected time after it stays exact.
       const last = index === shares.length - 1
-      knot(last ? playbackEnd : start + playbackLength * elapsed / total, edges[index + 1])
+      knot(last ? playbackEnd : start + playbackLength * (elapsed / total), edges[index + 1])
     })
   }
 

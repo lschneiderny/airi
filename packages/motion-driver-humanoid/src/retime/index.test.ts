@@ -74,6 +74,28 @@ describe('planRetime', () => {
     expect(map.playback[3]).toBe(1)
   })
 
+  it('uses the left edge of each half-open pace span even when no midpoint is representable', () => {
+    const start = 1 + Number.EPSILON
+    const end = start + Number.EPSILON
+    const map = planRetime({
+      sourceSeconds: 2,
+      timing: { audio: 'none', points: [], intervals: [] },
+      pace: [{ start, end, weight: 1 / Number.EPSILON }],
+    })
+
+    expect(map.playback[2] - map.playback[1]).toBeCloseTo(2 / 3, 12)
+  })
+
+  it('rejects weights that overflow or collapse distinct playback times', () => {
+    for (const weight of [Number.MAX_VALUE, 1e30]) {
+      expect(() => planRetime({
+        sourceSeconds: 2,
+        timing: { audio: 'none', points: [], intervals: [] },
+        pace: [{ start: 0, end: 1.5, weight }],
+      })).toThrow(RangeError)
+    }
+  })
+
   it('keeps the length of a clip whose protected time reaches its end', () => {
     const map: TimeMap = planRetime({ sourceSeconds: 2, timing: { audio: 'none', points: [2], intervals: [] }, endSeconds: 2.5, pace })
 
