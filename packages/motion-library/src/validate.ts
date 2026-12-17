@@ -131,6 +131,19 @@ function checkVelocity(track: Track, problems: string[]): void {
   }
 }
 
+/** The pivot's ends and every quarter frame between them, so each stored frame inside the pivot is among the samples. */
+function pivotSampleTimes(track: Track, start: number, end: number): number[] {
+  const rate = track.fps * CONTACT_SAMPLES
+  const times = [start]
+  for (let sample = Math.ceil(start * rate - EPSILON); sample <= Math.floor(end * rate + EPSILON); sample++) {
+    const time = sample / rate
+    if (time > start && time < end)
+      times.push(time)
+  }
+  times.push(end)
+  return times
+}
+
 function checkContacts(track: Track, duration: number, problems: string[]): void {
   const before = problems.length
   for (const contact of track.contacts) {
@@ -163,11 +176,10 @@ function checkContacts(track: Track, duration: number, problems: string[]): void
   for (const contact of track.contacts) {
     for (const pivot of contact.pivots) {
       const points = pivot.kind === 'flat' ? (['heel', 'ball'] as const) : ([pivot.kind] as const)
-      const samples = Math.ceil((pivot.end - pivot.start) * track.fps * CONTACT_SAMPLES)
+      const times = pivotSampleTimes(track, pivot.start, pivot.end)
       for (const point of points) {
         let anchor: Vec3 | undefined
-        for (let sample = 0; sample <= samples; sample++) {
-          const time = pivot.start + (pivot.end - pivot.start) * sample / samples
+        for (const time of times) {
           const { root, rotations } = sampleTrack(track, time)
           const position = footPoint(solveWorld(root!, rotations), contact.foot, point)
           anchor ??= position

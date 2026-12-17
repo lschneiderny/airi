@@ -41,6 +41,18 @@ describe('validateTrack', () => {
     expect(validateTrack(start).join('\n')).toMatch(/ball slides/)
   })
 
+  it('checks every stored frame inside a planted pivot', () => {
+    const stride = copyOf('walk-stride-left')
+    const pivots = stride.contacts.find(contact => contact.pivots.length === 3)!.pivots
+    const pivot = pivots[1]!
+    // A flat pivot that starts off the frame grid, so an evenly spaced grid over it misses the stored frame at 5,
+    // which is nudged just past the slip limit.
+    pivot.start += 0.004
+    pivots[0]!.end = pivot.start
+    stride.root[5 * 3 + 2]! += 0.0125
+    expect(validateTrack(stride).join('\n')).toMatch(/slides/)
+  })
+
   it('rejects a pivot outside the track without sampling it', () => {
     const stride = copyOf('walk-stride-left')
     stride.contacts[0]!.pivots[0]!.start = -1e20
