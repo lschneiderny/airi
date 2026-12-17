@@ -344,7 +344,9 @@ async function runPass(setup: PassSetup) {
         }
         if (frame === target.onsetFrame) {
           const point = toSim(target.interval.onset.point)
-          const nearest = target.samples.map(s => ({ sample: s, distance: distance(view.sample(s), point), radius: solverRig.samples.radius[s] }))
+          // One sample can touch several colliders of this part. Only samples with a candidate can cover it.
+          const eligibleSamples = new Set(target.entries.map(entry => entry.sample))
+          const nearest = Array.from(eligibleSamples, s => ({ sample: s, distance: distance(view.sample(s), point), radius: solverRig.samples.radius[s] }))
             .sort((x, y) => x.distance / x.radius - y.distance / y.radius)
           const cells = sheetCells(view.rig, target.particles).map((cell) => {
             const places = cell.corners.map(p => view.particle(p))
