@@ -4,7 +4,7 @@ import { COLLIDER_BOX, COLLIDER_CAPSULE } from '@proj-airi/motion-driver-humanoi
 
 /** Below this a clearance counts as contact, model units; above it rounding. Matches the gap trace. */
 export const SWEEP_TOLERANCE = 1e-6
-/** The most clearance evaluations one sweep may spend; the search is depth-first and stops there deterministically. */
+/** The most clearance evaluations one sweep may spend; the search is breadth-first and stops there deterministically. */
 const MOST_EVALUATIONS = 1024
 
 /** One collider's place at one instant, in the solver's frame. A box uses `a` as its centre and `axes` as its x, y and z axes. */
@@ -57,8 +57,9 @@ export function placedDistance(shape: ColliderShape, place: ColliderPlace, x: nu
 
 /**
  * A collider moving through one substep and a sample moving through it, both straight from where they stood at its
- * start (`share` 0) to where they stand at its end (`share` 1). A box's axes blend and renormalise, which turns them along
- * the shortest arc. Reused across pairs, so a census allocates nothing per test.
+ * start (`share` 0) to where they stand at its end (`share` 1). A box turns rigidly along the shortest arc, the spherical
+ * interpolation the solver uses between updates; `turnBox` reads that turn after `from` and `to` change. Reused across
+ * pairs, so a census allocates nothing per test.
  */
 export class SweptPair {
   readonly from = { a: new Float64Array(3), b: new Float64Array(3), axes: new Float64Array(9) }
@@ -69,6 +70,10 @@ export class SweptPair {
   reach = 0
   shape: ColliderShape = { kind: 0, radius: 0, half: [0, 0, 0] }
   private readonly now = { a: new Float64Array(3), b: new Float64Array(3), axes: new Float64Array(9) }
+  /** A box's rotation at the start and end of the substep, `x, y, z, w` on the same hemisphere, and the angle it turns. */
+  private readonly fromTurn = new Float64Array(4)
+  private readonly toTurn = new Float64Array(4)
+  private angle = 0
   /** Clearance evaluations so far; a test may zero it. */
   evaluations = 0
   /** `clearance` bound to this pair, for `sweptMinimum` and `sampledMinimum`. */
@@ -98,6 +103,23 @@ export class SweptPair {
     }
     this.shape = { kind: colliders.kind[c], radius: colliders.radius[c], half: colliders.halfExtents.subarray(c * 3, c * 3 + 3) }
     this.reach = samples.radius[sample] - samples.allowance[entry]
+    if (this.shape.kind === COLLIDER_BOX)
+      this.turnBox()
+  }
+
+  /** Reads the box's turn from `from.axes` to `to.axes` as two shortest-arc quaternions and the angle between them. */
+  turnBox(): void {
+    axesQuaternion(this.from.axes, this.fromTurn)
+    axesQuaternion(this.to.axes, this.toTurn)
+    const a = this.fromTurn
+    const b = this.toTurn
+    let cos = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]
+    if (cos < 0) {
+      for (let k = 0; k < 4; k++)
+        a[k] = -a[k]
+      cos = -cos
+    }
+    this.angle = 2 * Math.acos(Math.min(cos, 1))
   }
 
   /** The sample's clearance at `share` of the way through: distance to the surface less `reach`, negative in contact. */
@@ -108,21 +130,8 @@ export class SweptPair {
       now.a[k] = from.a[k] + (to.a[k] - from.a[k]) * share
       now.b[k] = from.b[k] + (to.b[k] - from.b[k]) * share
     }
-    if (this.shape.kind === COLLIDER_BOX) {
-      for (let axis = 0; axis < 3; axis++) {
-        const o = axis * 3
-        let x = from.axes[o] + (to.axes[o] - from.axes[o]) * share
-        let y = from.axes[o + 1] + (to.axes[o + 1] - from.axes[o + 1]) * share
-        let z = from.axes[o + 2] + (to.axes[o + 2] - from.axes[o + 2]) * share
-        const n = Math.hypot(x, y, z) || 1
-        x /= n
-        y /= n
-        z /= n
-        now.axes[o] = x
-        now.axes[o + 1] = y
-        now.axes[o + 2] = z
-      }
-    }
+    if (this.shape.kind === COLLIDER_BOX)
+      boxAxes(this.fromTurn, this.toTurn, this.angle, share, now.axes)
     const { start, end } = this
     return placedDistance(this.shape, now, start[0] + (end[0] - start[0]) * share, start[1] + (end[1] - start[1]) * share, start[2] + (end[2] - start[2]) * share) - this.reach
   }
@@ -139,16 +148,85 @@ export class SweptPair {
       const moveB = this.shape.kind === COLLIDER_CAPSULE ? Math.hypot(to.b[0] - from.b[0], to.b[1] - from.b[1], to.b[2] - from.b[2]) : 0
       return sample + Math.max(moveA, moveB)
     }
-    // A blended, renormalised axis turns no faster than its chord over the blend's shortest length, the midpoint's.
-    let turn = 0
-    for (let axis = 0; axis < 3; axis++) {
-      const o = axis * 3
-      const chord = Math.hypot(to.axes[o] - from.axes[o], to.axes[o + 1] - from.axes[o + 1], to.axes[o + 2] - from.axes[o + 2])
-      const middle = Math.hypot(from.axes[o] + to.axes[o], from.axes[o + 1] + to.axes[o + 1], from.axes[o + 2] + to.axes[o + 2]) / 2
-      turn += this.shape.half[axis] * chord / Math.max(middle * middle, 1e-6)
-    }
-    return sample + moveA + turn
+    // A point of the box at offset r from its centre turns by at most `angle * |r|`, and |r| is at most the half-diagonal.
+    const half = this.shape.half
+    return sample + moveA + this.angle * Math.hypot(half[0], half[1], half[2])
   }
+}
+
+/** The unit quaternion `x, y, z, w` of a rotation whose x, y and z axes are `axes`, as the solver lays them out. */
+export function axesQuaternion(axes: ArrayLike<number>, out: Float64Array): void {
+  // Column i of the rotation is axis i: m[row][column] = axes[column * 3 + row].
+  const m00 = axes[0]
+  const m11 = axes[4]
+  const m22 = axes[8]
+  const trace = m00 + m11 + m22
+  let x: number
+  let y: number
+  let z: number
+  let w: number
+  if (trace > 0) {
+    const s = 2 * Math.sqrt(trace + 1)
+    w = s / 4
+    x = (axes[5] - axes[7]) / s
+    y = (axes[6] - axes[2]) / s
+    z = (axes[1] - axes[3]) / s
+  }
+  else if (m00 > m11 && m00 > m22) {
+    const s = 2 * Math.sqrt(1 + m00 - m11 - m22)
+    w = (axes[5] - axes[7]) / s
+    x = s / 4
+    y = (axes[3] + axes[1]) / s
+    z = (axes[6] + axes[2]) / s
+  }
+  else if (m11 > m22) {
+    const s = 2 * Math.sqrt(1 + m11 - m00 - m22)
+    w = (axes[6] - axes[2]) / s
+    x = (axes[3] + axes[1]) / s
+    y = s / 4
+    z = (axes[7] + axes[5]) / s
+  }
+  else {
+    const s = 2 * Math.sqrt(1 + m22 - m00 - m11)
+    w = (axes[1] - axes[3]) / s
+    x = (axes[6] + axes[2]) / s
+    y = (axes[7] + axes[5]) / s
+    z = s / 4
+  }
+  const n = Math.hypot(x, y, z, w) || 1
+  out[0] = x / n
+  out[1] = y / n
+  out[2] = z / n
+  out[3] = w / n
+}
+
+/** Writes the axes of the rotation `share` of the way from `a` to `b`, which turn `angle` apart on one hemisphere. */
+function boxAxes(a: Float64Array, b: Float64Array, angle: number, share: number, out: Float64Array): void {
+  let wa = 1 - share
+  let wb = share
+  const sin = Math.sin(angle / 2)
+  if (sin > 1e-9) {
+    wa = Math.sin((1 - share) * angle / 2) / sin
+    wb = Math.sin(share * angle / 2) / sin
+  }
+  let qx = a[0] * wa + b[0] * wb
+  let qy = a[1] * wa + b[1] * wb
+  let qz = a[2] * wa + b[2] * wb
+  let qw = a[3] * wa + b[3] * wb
+  const n = 1 / (Math.hypot(qx, qy, qz, qw) || 1)
+  qx *= n
+  qy *= n
+  qz *= n
+  qw *= n
+  out[0] = 1 - 2 * (qy * qy + qz * qz)
+  out[1] = 2 * (qx * qy + qz * qw)
+  out[2] = 2 * (qx * qz - qy * qw)
+  out[3] = 2 * (qx * qy - qz * qw)
+  out[4] = 1 - 2 * (qx * qx + qz * qz)
+  out[5] = 2 * (qy * qz + qx * qw)
+  out[6] = 2 * (qx * qz + qy * qw)
+  out[7] = 2 * (qy * qz - qx * qw)
+  out[8] = 1 - 2 * (qx * qx + qy * qy)
 }
 
 export interface SweptMinimum {

@@ -13,8 +13,10 @@ const KEPT_EVENTS = 200
  * What happened to one sample and one of its candidate colliders, or to one contact pair, in one substep.
  *
  * - `missed-impact`: the pair was tested, clear where the previous substep left the sample and clear where collisions
- *   test it, but their relative path between those instants dipped into contact: the solver missed the time of contact.
- * - `missed-candidate`: the update's broad phase dropped the pair while it touched or its path did.
+ *   tested it, after the pushes of the entries tested before it, but their relative path between those instants dipped
+ *   into contact: the solver missed the time of contact.
+ * - `missed-candidate`: the update's broad phase dropped the pair while it touched, at any instant of the substep or on
+ *   either path between them. Counted once per pair and substep.
  * - `missed-after-collisions`: clear after collisions and after the last length pass, with contact on the way between.
  */
 export type SweepEventKind = 'missed-impact' | 'missed-candidate' | 'missed-after-collisions' | 'missed-pair-impact'
@@ -53,17 +55,23 @@ export interface ColliderCounts {
   /** Entry-substeps of mobile samples the broad phase kept, and those it dropped. */
   tested: number
   untested: number
-  /** Tested entries inside where collisions test them: the solver saw the contact and pushed. */
+  /**
+   * Tested entries inside where `solveCollisions` tested them, which is the solver's own condition to push, and of those
+   * the ones whose sample did not move in the pass, which would be a test without a response.
+   */
   caught: number
-  /** Tested entries clear at both instants, and of those the ones whose bound already ruled out a dip. */
+  caughtUnmoved: number
+  /** Tested entries the pass never read: the solver skipped a test the broad phase kept. */
+  unread: number
+  /** Tested entries clear at both ends of their path to the test, and of those the ones whose path dipped: missed impacts. */
   bothClear: number
-  ruledOut: number
-  /** Those the selective sweep searched, and those whose path dipped: missed impacts. */
-  swept: number
   missedImpact: number
+  /** Paths with clear ends, of any entry and either part of the substep, that the bound ruled out, and that the selective search searched. */
+  ruledOut: number
+  swept: number
   /** Entries the broad phase dropped that touched, or whose path did. */
   missedCandidate: number
-  /** Entries already inside where the previous substep left them. */
+  /** Tested entries already inside where the previous substep left them and clear where they were tested. */
   startedInside: number
   /** Entries left inside after the last length pass: already inside after collisions, or put inside after them. */
   insideAfterCollisions: number
@@ -79,7 +87,7 @@ export interface ColliderCounts {
 }
 
 export interface PairCounts {
-  /** Pair-substeps of the update's contact list, and those inside the distance they keep where contacts test them. */
+  /** Pair-substeps of the update's contact list, and those inside the distance they keep where the contact pass tested them. */
   tested: number
   caught: number
   bothClear: number
@@ -96,7 +104,10 @@ export interface SweepCounts {
   sweepsPerSubstep: number[]
   /** Per substep, the search's wall time in milliseconds; read as an upper bound, since the trace adds its own work. */
   sweepMsPerSubstep: number[]
-  /** Under the plain sampled check, run on every tested both-clear entry when the census checks: dips it found, and dips the selective search missed. */
+  /**
+   * Under the plain sampled check, run on every entry clear at both ends of its path to the test, tested or dropped,
+   * when the census checks: dips it found, and dips the selective search missed.
+   */
   checked: number
   checkedDips: number
   selectiveMissed: number
@@ -105,7 +116,7 @@ export interface SweepCounts {
 function emptyCounts(): SweepCounts {
   return {
     substeps: 0,
-    collider: { tested: 0, untested: 0, caught: 0, bothClear: 0, ruledOut: 0, swept: 0, missedImpact: 0, missedCandidate: 0, startedInside: 0, insideAfterCollisions: 0, putInsideAfterCollisions: 0, missedAfterCollisions: 0, exhausted: 0, exhaustedFloor: 0 },
+    collider: { tested: 0, untested: 0, caught: 0, bothClear: 0, ruledOut: 0, swept: 0, missedImpact: 0, missedCandidate: 0, caughtUnmoved: 0, unread: 0, startedInside: 0, insideAfterCollisions: 0, putInsideAfterCollisions: 0, missedAfterCollisions: 0, exhausted: 0, exhaustedFloor: 0 },
     pair: { tested: 0, caught: 0, bothClear: 0, missedImpact: 0, overlappingAfter: 0 },
     sweepsPerSubstep: [],
     sweepMsPerSubstep: [],
@@ -128,6 +139,7 @@ export class SweepCensus {
   /** Per bucket and kind, the depth of its events. */
   readonly depths = new Map<string, Partial<Record<SweepEventKind, EventDepth>>>()
   private bucket = ''
+  private sweeps = 0
   private readonly pair = new SweptPair()
 
   constructor(
@@ -174,73 +186,89 @@ export class SweepCensus {
       this.events.push(event)
   }
 
+  /** Searches the loaded path for a dip, counting the search and its floor when it runs out. */
+  private search(c: ColliderCounts, start: number, end: number): { minimum: number, share: number } {
+    const lipschitz = this.pair.lipschitz()
+    if (start + end > lipschitz)
+      return { minimum: Math.min(start, end), share: start <= end ? 0 : 1 }
+    this.sweeps++
+    const found = sweptMinimum(this.pair.clearanceAt, lipschitz, start, end)
+    if (found.exhausted) {
+      c.exhausted++
+      c.exhaustedFloor = Math.min(c.exhaustedFloor, found.floor)
+    }
+    return found
+  }
+
   private colliders(substep: SweepSubstep, counts: SweepCounts, check: boolean): number {
     const { samples } = this.rig
-    const { places, active, mobile } = substep
+    const { places, active, mobile, tested: testedAt, read } = substep
     const c = counts.collider
-    let sweeps = 0
+    this.sweeps = 0
     for (let s = 0; s < samples.count; s++) {
       if (!mobile[s])
         continue
       const end = samples.candidateStart[s] + samples.candidateCount[s]
       for (let entry = samples.candidateStart[s]; entry < end; entry++) {
         const tested = active[entry] === 1
+        const event = (kind: SweepEventKind, startClearance: number, endClearance: number, minimum: number, share: number) => this.record({ kind, update: substep.update, substep: substep.index, sample: s, other: entry, collider: samples.candidates[entry], startClearance, endClearance, minimum, share, reach: this.pair.reach })
+        if (tested && !read[entry]) {
+          c.unread++
+          continue
+        }
         if (tested)
           c.tested++
         else
           c.untested++
-        // Through the substep, to where collisions test it: the collider moves from its last place.
-        this.pair.load(substep, s, entry, places.start, places.integrated, true)
+        // To where collisions tested it, or for a dropped entry where they began; the collider moves from its last place.
+        this.pair.load(substep, s, entry, places.start, tested ? testedAt : places.integrated, true)
         const before = this.pair.clearance(0)
         const after = this.pair.clearance(1)
-        const event = (kind: SweepEventKind, minimum: number, share: number) => this.record({ kind, update: substep.update, substep: substep.index, sample: s, other: entry, collider: samples.candidates[entry], startClearance: before, endClearance: after, minimum, share, reach: this.pair.reach })
+        let path = { minimum: Math.min(before, after), share: before <= after ? 0 : 1 }
+        if (before >= -SWEEP_TOLERANCE && after >= -SWEEP_TOLERANCE) {
+          path = this.search(c, before, after)
+          if (check) {
+            counts.checked++
+            if (sampledMinimum(this.pair.clearanceAt, CHECK_STEPS) < -SWEEP_TOLERANCE) {
+              counts.checkedDips++
+              if (path.minimum >= -SWEEP_TOLERANCE)
+                counts.selectiveMissed++
+            }
+          }
+        }
+        if (!tested) {
+          // A dropped entry touches if it does anywhere: on the way to collisions, or after them on the way to the end.
+          let touched = path.minimum < -SWEEP_TOLERANCE ? { ...path, from: before, to: after } : null
+          if (!touched) {
+            this.pair.load(substep, s, entry, places.collided, places.final, false)
+            const collided = this.pair.clearance(0)
+            const final = this.pair.clearance(1)
+            const later = collided < -SWEEP_TOLERANCE || final < -SWEEP_TOLERANCE ? { minimum: Math.min(collided, final), share: collided <= final ? 0 : 1 } : this.search(c, collided, final)
+            if (later.minimum < -SWEEP_TOLERANCE)
+              touched = { ...later, from: collided, to: final }
+          }
+          if (touched) {
+            c.missedCandidate++
+            event('missed-candidate', touched.from, touched.to, touched.minimum, touched.share)
+          }
+          continue
+        }
         if (after < -SWEEP_TOLERANCE) {
-          if (tested)
-            c.caught++
-          else
-            event('missed-candidate', after, 1)
+          c.caught++
+          const s3 = s * 3
+          if (places.integrated[s3] === places.collided[s3] && places.integrated[s3 + 1] === places.collided[s3 + 1] && places.integrated[s3 + 2] === places.collided[s3 + 2])
+            c.caughtUnmoved++
         }
         else if (before < -SWEEP_TOLERANCE) {
           c.startedInside++
         }
         else {
-          if (tested)
-            c.bothClear++
-          const lipschitz = this.pair.lipschitz()
-          if (before + after > lipschitz) {
-            if (tested)
-              c.ruledOut++
-          }
-          else {
-            sweeps++
-            if (tested)
-              c.swept++
-            const found = sweptMinimum(this.pair.clearanceAt, lipschitz, before, after)
-            if (found.exhausted) {
-              c.exhausted++
-              c.exhaustedFloor = Math.min(c.exhaustedFloor, found.floor)
-            }
-            if (found.minimum < -SWEEP_TOLERANCE) {
-              if (tested)
-                c.missedImpact++
-              else
-                c.missedCandidate++
-              event(tested ? 'missed-impact' : 'missed-candidate', found.minimum, found.share)
-            }
-          }
-          if (check && tested) {
-            counts.checked++
-            const sampled = sampledMinimum(this.pair.clearanceAt, CHECK_STEPS)
-            if (sampled < -SWEEP_TOLERANCE) {
-              counts.checkedDips++
-              const found = sweptMinimum(this.pair.clearanceAt, lipschitz, before, after)
-              if (found.minimum >= -SWEEP_TOLERANCE)
-                counts.selectiveMissed++
-            }
+          c.bothClear++
+          if (path.minimum < -SWEEP_TOLERANCE) {
+            c.missedImpact++
+            event('missed-impact', before, after, path.minimum, path.share)
           }
         }
-        if (!tested)
-          continue
         // After collisions the collider stands still; contacts and the length pass move the sample.
         this.pair.load(substep, s, entry, places.collided, places.final, false)
         const collided = this.pair.clearance(0)
@@ -252,51 +280,45 @@ export class SweepCensus {
             c.putInsideAfterCollisions++
         }
         else if (collided >= -SWEEP_TOLERANCE) {
-          const lipschitz = this.pair.lipschitz()
-          if (collided + final <= lipschitz) {
-            sweeps++
-            const found = sweptMinimum(this.pair.clearanceAt, lipschitz, collided, final)
-            if (found.exhausted) {
-              c.exhausted++
-              c.exhaustedFloor = Math.min(c.exhaustedFloor, found.floor)
-            }
-            if (found.minimum < -SWEEP_TOLERANCE) {
-              c.missedAfterCollisions++
-              this.record({ kind: 'missed-after-collisions', update: substep.update, substep: substep.index, sample: s, other: entry, collider: samples.candidates[entry], startClearance: collided, endClearance: final, minimum: found.minimum, share: found.share, reach: this.pair.reach })
-            }
+          const found = this.search(c, collided, final)
+          if (found.minimum < -SWEEP_TOLERANCE) {
+            c.missedAfterCollisions++
+            event('missed-after-collisions', collided, final, found.minimum, found.share)
           }
         }
       }
     }
-    return sweeps
+    return this.sweeps
   }
 
   private pairs(substep: SweepSubstep, counts: SweepCounts): void {
     const { pairs, keep, count } = substep.view.contacts
-    const { places } = substep
+    const { places, pairTested } = substep
     const p = counts.pair
     const at = (array: Float64Array, s: number) => array.subarray(s * 3, s * 3 + 3)
+    const apart = (one: ArrayLike<number>, other: ArrayLike<number>) => Math.hypot(one[0] - other[0], one[1] - other[1], one[2] - other[2])
     for (let k = 0; k < count; k++) {
       const i = pairs[k * 2]
       const j = pairs[k * 2 + 1]
       p.tested++
       const distance = keep[k]
-      // Contacts run after collisions, on the places collisions left.
-      const swept = sweptPairDistance(at(places.start, i), at(places.collided, i), at(places.start, j), at(places.collided, j))
-      const before = sweptPairDistance(at(places.start, i), at(places.start, i), at(places.start, j), at(places.start, j)).distance - distance
-      const after = sweptPairDistance(at(places.collided, i), at(places.collided, i), at(places.collided, j), at(places.collided, j)).distance - distance
+      // From where the previous substep left them to where the contact pass tested the pair.
+      const testedI = pairTested.subarray(k * 6, k * 6 + 3)
+      const testedJ = pairTested.subarray(k * 6 + 3, k * 6 + 6)
+      const before = apart(at(places.start, i), at(places.start, j)) - distance
+      const after = apart(testedI, testedJ) - distance
       if (after < -SWEEP_TOLERANCE) {
         p.caught++
       }
       else if (before >= -SWEEP_TOLERANCE) {
         p.bothClear++
+        const swept = sweptPairDistance(at(places.start, i), testedI, at(places.start, j), testedJ)
         if (swept.distance - distance < -SWEEP_TOLERANCE) {
           p.missedImpact++
           this.record({ kind: 'missed-pair-impact', update: substep.update, substep: substep.index, sample: i, other: j, collider: null, startClearance: before, endClearance: after, minimum: swept.distance - distance, share: swept.share, reach: distance })
         }
       }
-      const final = sweptPairDistance(at(places.final, i), at(places.final, i), at(places.final, j), at(places.final, j)).distance - distance
-      if (final < -SWEEP_TOLERANCE)
+      if (apart(at(places.final, i), at(places.final, j)) - distance < -SWEEP_TOLERANCE)
         p.overlappingAfter++
     }
   }
