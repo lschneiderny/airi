@@ -13,7 +13,6 @@ import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
 import { errorMessageFrom } from '@moeru/std'
-import { SecondarySolver } from '@proj-airi/motion-driver-humanoid/secondary-solver'
 import { readGitStateFromRepo } from '@proj-airi/qa-tools/evidence/run'
 import { ClearancePoseReader } from '@proj-airi/qa-tools/t2-3d/clearance/mmd'
 import { SolverCauseJudge } from '@proj-airi/qa-tools/t2-3d/contact/surface-cause'
@@ -25,6 +24,7 @@ import { runMotion3dScenario } from '@proj-airi/qa-tools/t2-3d/runner/run'
 import { loadSecondarySource, SimulatedRotationDigest } from '@proj-airi/qa-tools/t2-3d/secondary/mmd'
 import { Matrix4, Quaternion, Vector3 } from 'three'
 
+import { attachRunSolver, nativeRecipeArguments } from '../secondary-gap/native-run'
 import { cellOffset, sheetCells } from '../secondary-gap/sheet-cells'
 import { SolverGapTracer } from '../secondary-gap/tracer'
 import { summarizeGap } from '../secondary-gap/verdict'
@@ -33,8 +33,6 @@ const usage = 'Usage: lab:motion3d secondary-gap --native <run dir> --onset <par
 const DEFAULT_OUT = '.temp/secondary-gap/report.json'
 const REPORT_KIND = 'motion3d-secondary-gap-trace'
 const REPORT_VERSION = 1
-/** Run flags of `qa:motion3d run` that take measures or name outputs; the trace reruns the recipe without them. */
-const DROPPED_FLAGS = ['--out', '--verify-determinism', '--secondary-report', '--baseline', '--track-bone', '--model', '--solver', '--clearance', '--secondary']
 /** The scored frame rate of `qa:motion3d run`. */
 const HZ = 60
 
@@ -69,25 +67,6 @@ function count(text: string | undefined, fallback: number, name: string): number
   if (!Number.isSafeInteger(value) || value < 0)
     throw new Motion3dUsageError(`--${name} must be a whole number of frames`)
   return value
-}
-
-/** The recipe flags of a native run's recorded command, without the flags that take measures or name outputs. */
-export function nativeRecipeArguments(command: readonly string[]): { recipe: string[], model: string | null } {
-  const start = command.indexOf('run')
-  if (start < 0)
-    throw new Motion3dUsageError('the native run.json command is no `qa:motion3d run`')
-  let model: string | null = null
-  const recipe: string[] = []
-  for (const arg of command.slice(start + 1)) {
-    const name = arg.split('=')[0]
-    if (name === '--model')
-      model = arg.slice('--model='.length)
-    if (name === '--solver' && arg !== '--solver=secondary')
-      throw new Motion3dUsageError('the native run did not use the secondary solver')
-    if (!DROPPED_FLAGS.includes(name))
-      recipe.push(arg)
-  }
-  return { recipe, model }
 }
 
 /**
@@ -238,34 +217,10 @@ async function runPass(setup: PassSetup) {
   const digest = new SimulatedRotationDigest(setup.source)
   const windowOf = (frame: number) => targets.filter(target => frame >= target.onsetFrame - before && frame <= target.onsetFrame + after)
 
-  // The shipped class is patched only to find the run's one solver on its first call; then the instance is wrapped.
-  const proto = SecondarySolver.prototype
-  const originals = { step: proto.step, reset: proto.reset, setGravity: proto.setGravity }
-  let shipped: SecondarySolver | null = null
   let tracer: SolverGapTracer | null = null
-  const restore = () => Object.assign(proto, originals)
-  const discover = (instance: SecondarySolver) => {
-    if (shipped) {
-      if (shipped !== instance)
-        throw new Error('a second secondary solver ran during the trace')
-      return
-    }
-    shipped = instance
-    restore()
+  const restore = attachRunSolver((instance) => {
     tracer = new SolverGapTracer(instance, targets.flatMap(target => target.entries))
-  }
-  proto.step = function (this: SecondarySolver, seconds: number) {
-    discover(this)
-    return this.step(seconds)
-  }
-  proto.reset = function (this: SecondarySolver) {
-    discover(this)
-    return this.reset()
-  }
-  proto.setGravity = function (this: SecondarySolver, x: number, y: number, z: number) {
-    discover(this)
-    return this.setGravity(x, y, z)
-  }
+  })
 
   let reader: ClearancePoseReader | null = null
   // The scored frame before, as the native measure hands its judge: none before the first scored frame.

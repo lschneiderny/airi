@@ -10,6 +10,12 @@ interface SolverInternals {
   readonly nowA: Float64Array
   readonly nowB: Float64Array
   readonly nowAxes: Float64Array
+  readonly wasA: Float64Array
+  readonly wasB: Float64Array
+  readonly wasAxes: Float64Array
+  readonly contactPairs: Int32Array
+  readonly contactDistance: Float64Array
+  readonly contactCount: number
   readonly activeStart: Int32Array
   readonly activeCount: Int32Array
   readonly active: Int32Array
@@ -36,16 +42,18 @@ function internals(solver: SecondarySolver): SolverInternals {
 export function assertTraceShape(solver: SecondarySolver): void {
   const proto = Object.getPrototypeOf(solver) as Record<string, unknown>
   const missing: string[] = [...TRACED_METHODS, 'placeCarried'].filter(name => typeof proto[name] !== 'function')
-  for (const field of ['position', 'nowA', 'nowB', 'nowAxes', 'carried']) {
+  for (const field of ['position', 'nowA', 'nowB', 'nowAxes', 'wasA', 'wasB', 'wasAxes', 'carried', 'contactDistance']) {
     if (!(Reflect.get(solver, field) instanceof Float64Array))
       missing.push(field)
   }
-  for (const field of ['activeStart', 'activeCount', 'active']) {
+  for (const field of ['activeStart', 'activeCount', 'active', 'contactPairs']) {
     if (!(Reflect.get(solver, field) instanceof Int32Array))
       missing.push(field)
   }
-  if (typeof Reflect.get(solver, 'at') !== 'number')
-    missing.push('at')
+  for (const field of ['at', 'contactCount']) {
+    if (typeof Reflect.get(solver, field) !== 'number')
+      missing.push(field)
+  }
   if (!Array.isArray(Reflect.get(solver, 'gravity')))
     missing.push('gravity')
   if (missing.length)
@@ -162,5 +170,38 @@ export class SolverView {
 
   get at(): number {
     return this.view.at
+  }
+
+  /** Where the colliders stand at the current substep (`now`) and stood at the one before it (`was`): ends and box axes. */
+  get colliderPlaces(): { readonly now: { a: Float64Array, b: Float64Array, axes: Float64Array }, readonly was: { a: Float64Array, b: Float64Array, axes: Float64Array } } {
+    const { view } = this
+    return { now: { a: view.nowA, b: view.nowB, axes: view.nowAxes }, was: { a: view.wasA, b: view.wasB, axes: view.wasAxes } }
+  }
+
+  /** The update's contact pairs: two samples each, the distance each keeps, and how many there are. */
+  get contacts(): { readonly pairs: Int32Array, readonly keep: Float64Array, readonly count: number } {
+    return { pairs: this.view.contactPairs, keep: this.view.contactDistance, count: this.view.contactCount }
+  }
+
+  /** Writes every sample's place now into `out`, three numbers each, as `sample` reads one. */
+  samplesInto(out: Float64Array): void {
+    const { samples } = this.rig
+    const p = this.view.position
+    for (let s = 0; s < samples.count; s++) {
+      const s3 = s * 3
+      if (samples.carrier[s] >= 0) {
+        this.view.placeCarried(s, this.view.at)
+        out[s3] = this.view.carried[0]
+        out[s3 + 1] = this.view.carried[1]
+        out[s3 + 2] = this.view.carried[2]
+        continue
+      }
+      const a = samples.a[s] * 3
+      const b = samples.b[s] * 3
+      const t = samples.t[s]
+      out[s3] = p[a] + (p[b] - p[a]) * t
+      out[s3 + 1] = p[a + 1] + (p[b + 1] - p[a + 1]) * t
+      out[s3 + 2] = p[a + 2] + (p[b + 2] - p[a + 2]) * t
+    }
   }
 }
