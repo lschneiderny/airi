@@ -183,25 +183,50 @@ export class SolverView {
     return { pairs: this.view.contactPairs, keep: this.view.contactDistance, count: this.view.contactCount }
   }
 
-  /** Writes every sample's place now into `out`, three numbers each, as `sample` reads one. */
-  samplesInto(out: Float64Array): void {
+  /** Writes sample `s`'s place now into `out` at `offset`, as `sample` reads it. */
+  sampleInto(s: number, out: Float64Array, offset: number): void {
     const { samples } = this.rig
     const p = this.view.position
-    for (let s = 0; s < samples.count; s++) {
-      const s3 = s * 3
-      if (samples.carrier[s] >= 0) {
-        this.view.placeCarried(s, this.view.at)
-        out[s3] = this.view.carried[0]
-        out[s3 + 1] = this.view.carried[1]
-        out[s3 + 2] = this.view.carried[2]
-        continue
-      }
-      const a = samples.a[s] * 3
-      const b = samples.b[s] * 3
-      const t = samples.t[s]
-      out[s3] = p[a] + (p[b] - p[a]) * t
-      out[s3 + 1] = p[a + 1] + (p[b + 1] - p[a + 1]) * t
-      out[s3 + 2] = p[a + 2] + (p[b + 2] - p[a + 2]) * t
+    if (samples.carrier[s] >= 0) {
+      this.view.placeCarried(s, this.view.at)
+      out[offset] = this.view.carried[0]
+      out[offset + 1] = this.view.carried[1]
+      out[offset + 2] = this.view.carried[2]
+      return
     }
+    const a = samples.a[s] * 3
+    const b = samples.b[s] * 3
+    const t = samples.t[s]
+    out[offset] = p[a] + (p[b] - p[a]) * t
+    out[offset + 1] = p[a + 1] + (p[b + 1] - p[a + 1]) * t
+    out[offset + 2] = p[a + 2] + (p[b + 2] - p[a + 2]) * t
+  }
+
+  /** Writes every sample's place now into `out`, three numbers each. */
+  samplesInto(out: Float64Array): void {
+    for (let s = 0; s < this.rig.samples.count; s++)
+      this.sampleInto(s, out, s * 3)
+  }
+
+  /**
+   * Calls `onRead` with the index and value of every element the solver reads from its broad-phase list (`active`) or
+   * its contact list (`contactPairs`) until the returned function puts the list back. Each pass reads an element right
+   * before it tests that entry or pair, so the call sees the solver's state at the test. The values are unchanged.
+   */
+  interceptReads(field: 'active' | 'contactPairs', onRead: (index: number, value: number) => void): () => void {
+    const { solver } = this
+    const list = Reflect.get(solver, field) as Int32Array
+    Reflect.set(solver, field, new Proxy(list, {
+      get(target, key) {
+        const value = Reflect.get(target, key) as unknown
+        if (typeof key === 'string' && typeof value === 'number') {
+          const index = Number(key)
+          if (Number.isInteger(index))
+            onRead(index, value)
+        }
+        return value
+      },
+    }))
+    return () => Reflect.set(solver, field, list)
   }
 }

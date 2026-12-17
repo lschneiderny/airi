@@ -28,6 +28,14 @@ export interface SweepSubstep {
   readonly active: Uint8Array
   /** Per sample, 1 when a push can move it; `solveCollisions` skips the rest. */
   readonly mobile: Uint8Array
+  /**
+   * Per candidate entry, the sample's place where `solveCollisions` tested that entry, after the pushes of the entries
+   * it tested before; three numbers each. Valid where `read` is 1.
+   */
+  readonly tested: Float64Array
+  readonly read: Uint8Array
+  /** Per contact pair of the update, both samples' places where `solveContacts` tested the pair: six numbers each. */
+  readonly pairTested: Float64Array
 }
 
 export type SweepListener = (substep: SweepSubstep) => void
@@ -48,6 +56,11 @@ export class SweepTracer {
   private places: SubstepPlaces
   private readonly active: Uint8Array
   private readonly mobile: Uint8Array
+  private readonly tested: Float64Array
+  private readonly read: Uint8Array
+  private pairTested = new Float64Array(0)
+  /** Per candidate entry, its sample. */
+  private readonly entrySample: Int32Array
   private index = 0
   private known = false
 
@@ -58,6 +71,12 @@ export class SweepTracer {
     this.places = { start: places(), integrated: places(), collided: places(), final: places() }
     this.active = new Uint8Array(samples.candidates.length)
     this.mobile = Uint8Array.from({ length: samples.count }, (_, s) => this.view.mobile(s) ? 1 : 0)
+    this.tested = new Float64Array(samples.candidates.length * 3)
+    this.read = new Uint8Array(samples.candidates.length)
+    this.entrySample = new Int32Array(samples.candidates.length)
+    for (let s = 0; s < samples.count; s++)
+      this.entrySample.fill(s, samples.candidateStart[s], samples.candidateStart[s] + samples.candidateCount[s])
+    let restore: (() => void) | null = null
     const proto = Object.getPrototypeOf(solver) as Record<string, (...args: unknown[]) => unknown>
     const wrap = (method: typeof TRACED_METHODS[number] | 'reset', before: (args: unknown[]) => void, after: (args: unknown[]) => void) => {
       const original = proto[method]
@@ -87,13 +106,39 @@ export class SweepTracer {
       if (this.index === 0)
         this.markActive()
       this.view.samplesInto(this.places.integrated)
-    }, () => this.view.samplesInto(this.places.collided))
+      this.read.fill(0)
+      // The pass reads an entry right before it tests it; the last read of an entry is its test.
+      restore = this.view.interceptReads('active', (_, entry) => {
+        this.view.sampleInto(this.entrySample[entry], this.tested, entry * 3)
+        this.read[entry] = 1
+      })
+    }, () => {
+      restore?.()
+      restore = null
+      this.view.samplesInto(this.places.collided)
+    })
+    wrap('solveContacts', () => {
+      const { count } = this.view.contacts
+      if (this.pairTested.length < count * 6)
+        this.pairTested = new Float64Array(count * 6)
+      // The pass reads a pair's two samples right before it tests the pair.
+      restore = this.view.interceptReads('contactPairs', (index, j) => {
+        if (index % 2 === 0)
+          return
+        const k = (index - 1) / 2
+        this.view.sampleInto(this.view.contacts.pairs[index - 1], this.pairTested, k * 6)
+        this.view.sampleInto(j, this.pairTested, k * 6 + 3)
+      })
+    }, () => {
+      restore?.()
+      restore = null
+    })
     wrap('solveSegments', () => {}, (args) => {
       if (args[0] !== 'lengths')
         return
       this.view.samplesInto(this.places.final)
       if (this.known) {
-        const substep: SweepSubstep = { update: this.updates, index: this.index, at: this.view.at, view: this.view, places: this.places, active: this.active, mobile: this.mobile }
+        const substep: SweepSubstep = { update: this.updates, index: this.index, at: this.view.at, view: this.view, places: this.places, active: this.active, mobile: this.mobile, tested: this.tested, read: this.read, pairTested: this.pairTested }
         for (const listener of this.listeners)
           listener(substep)
         this.substeps++

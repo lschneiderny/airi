@@ -324,7 +324,7 @@ async function sweep(options: Options, context: Motion3dCliContext): Promise<num
   await writeFile(options.out, `${JSON.stringify(out, null, 2)}\n`)
   console.info(`lab:motion3d secondary-sweep: wrote ${options.out}`)
   for (const [name, counts] of done.buckets)
-    console.info(`  ${name}: ${counts.substeps} substeps; collider tested ${counts.collider.tested}, caught ${counts.collider.caught}, swept ${counts.collider.swept}, missed impacts ${counts.collider.missedImpact}, missed candidates ${counts.collider.missedCandidate}, missed after collisions ${counts.collider.missedAfterCollisions}; pairs tested ${counts.pair.tested}, missed ${counts.pair.missedImpact}; sampled check ${counts.checked} (${counts.checkedDips} dips, ${counts.selectiveMissed} missed by the selective sweep)`)
+    console.info(`  ${name}: ${counts.substeps} substeps; collider tested ${counts.collider.tested}, caught ${counts.collider.caught} (${counts.collider.caughtUnmoved} unmoved), unread ${counts.collider.unread}, swept ${counts.collider.swept}, missed impacts ${counts.collider.missedImpact}, missed candidates ${counts.collider.missedCandidate}, missed after collisions ${counts.collider.missedAfterCollisions}; pairs tested ${counts.pair.tested}, missed ${counts.pair.missedImpact}; sampled check ${counts.checked} (${counts.checkedDips} dips, ${counts.selectiveMissed} missed by the selective sweep)`)
   for (const [name, depths] of done.depths) {
     for (const [kind, depth] of Object.entries(depths))
       console.info(`  ${name} ${kind}: ${depth.count}, ${depth.pastHalf} past half the reach, deepest ${depth.deepest.toPrecision(3)} (${(depth.deepestShare * 100).toFixed(1)}% of reach)`)

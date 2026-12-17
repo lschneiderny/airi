@@ -9,10 +9,12 @@ export type TargetItem
     | { readonly kind: 'pair', readonly sample: number, readonly other: number, readonly keep: number }
 
 /**
- * One item in one substep. Clearances: `start` where the previous substep left it, `integrated` where collisions (for a
- * pair, contacts) test it, `final` after the last length pass. `swept` is the smallest clearance on the straight
- * relative path from `start` to `integrated`, exact below 0; `closest` the same path read at even steps, to show how
- * near a clear path came. `tested` says whether the update's broad phase kept the item.
+ * One item in one substep. Clearances: `start` where the previous substep left it, `integrated` where the solver tested
+ * it (collisions for a body, after the pushes before it; contacts for a pair), or for an item the solver did not test
+ * where that pass began, and `final` after the last length pass. `swept` is the smallest clearance on the straight
+ * relative path from `start` to `integrated`, exact below 0 unless the search was `exhausted`, when an unseen dip is
+ * no deeper than `floor`; `closest` reads the same path at even steps, to show how near a clear path came. `tested`
+ * says whether the update's broad phase kept the item.
  */
 export interface ItemReading {
   readonly tested: boolean
@@ -22,6 +24,8 @@ export interface ItemReading {
   readonly final: number
   readonly swept: number
   readonly closest: number
+  readonly exhausted: boolean
+  readonly floor: number
 }
 
 export interface TargetReading {
@@ -34,79 +38,102 @@ const pair = new SweptPair()
 
 /** Reads every item of a crossing at one substep. */
 export function readTarget(substep: SweepSubstep, items: readonly TargetItem[]): TargetReading {
-  const { places, active, mobile } = substep
+  const { places, active, mobile, tested: testedAt, read, pairTested } = substep
   const { pairs, count } = substep.view.contacts
   const at = (array: Float64Array, s: number) => array.subarray(s * 3, s * 3 + 3)
-  const listed = new Set<number>()
+  const listed = new Map<number, number>()
   const samples = substep.view.rig.samples.count
   for (let k = 0; k < count; k++)
-    listed.add(pairs[k * 2] * samples + pairs[k * 2 + 1])
+    listed.set(pairs[k * 2] * samples + pairs[k * 2 + 1], k)
   return {
     update: substep.update,
     substep: substep.index,
     items: items.map((item): ItemReading => {
       if (item.kind === 'pair') {
         const { sample: i, other: j, keep } = item
-        const apart = (array: Float64Array) => Math.hypot(array[i * 3] - array[j * 3], array[i * 3 + 1] - array[j * 3 + 1], array[i * 3 + 2] - array[j * 3 + 2]) - keep
-        const swept = sweptPairDistance(at(places.start, i), at(places.collided, i), at(places.start, j), at(places.collided, j)).distance - keep
-        return { tested: listed.has(i * samples + j), mobile: mobile[i] === 1 || mobile[j] === 1, start: apart(places.start), integrated: apart(places.collided), final: apart(places.final), swept, closest: swept }
+        const k = listed.get(i * samples + j)
+        const testedI = k === undefined ? at(places.collided, i) : pairTested.subarray(k * 6, k * 6 + 3)
+        const testedJ = k === undefined ? at(places.collided, j) : pairTested.subarray(k * 6 + 3, k * 6 + 6)
+        const apart = (one: ArrayLike<number>, other: ArrayLike<number>) => Math.hypot(one[0] - other[0], one[1] - other[1], one[2] - other[2]) - keep
+        const swept = sweptPairDistance(at(places.start, i), testedI, at(places.start, j), testedJ).distance - keep
+        return { tested: k !== undefined, mobile: mobile[i] === 1 || mobile[j] === 1, start: apart(at(places.start, i), at(places.start, j)), integrated: apart(testedI, testedJ), final: apart(at(places.final, i), at(places.final, j)), swept, closest: swept, exhausted: false, floor: swept }
       }
-      pair.load(substep, item.sample, item.entry, places.start, places.integrated, true)
+      const tested = active[item.entry] === 1
+      pair.load(substep, item.sample, item.entry, places.start, tested && read[item.entry] ? testedAt : places.integrated, true)
       const start = pair.clearance(0)
       const integrated = pair.clearance(1)
-      const swept = sweptMinimum(pair.clearanceAt, pair.lipschitz(), start, integrated).minimum
+      const found = sweptMinimum(pair.clearanceAt, pair.lipschitz(), start, integrated)
       const closest = sampledMinimum(pair.clearanceAt, CHECK_STEPS)
       pair.load(substep, item.sample, item.entry, places.final, places.final, false)
-      return { tested: active[item.entry] === 1, mobile: mobile[item.sample] === 1, start, integrated, final: pair.clearance(1), swept, closest }
+      return { tested, mobile: mobile[item.sample] === 1, start, integrated, final: pair.clearance(1), swept: found.minimum, closest, exhausted: found.exhausted, floor: found.floor }
     }),
   }
 }
 
 /**
- * How the solver met a crossing in a window of substeps.
+ * How the solver met a crossing in a window of substeps, the first that holds.
  *
- * - `missed-candidate`: an item the broad phase dropped touched, or its path did.
- * - `missed-impact`: a tested item, clear where the previous substep left it and where the solver tests it, met on the
- *   relative path between: the solver missed the time of contact.
- * - `caught`: a tested item was in contact where the solver tests it, so the solver pushed; no impact was missed.
- * - `clear`: no item touched on the paths the samples and bodies actually took, so nothing was there to miss.
+ * - `no-data`: the window holds no substep or the crossing no item.
+ * - `missed-candidate`: a mobile item the broad phase dropped touched, at an instant or on its path.
+ * - `missed-impact`: a tested mobile item, clear where the previous substep left it and where the solver tested it, met
+ *   on the relative path between: the solver missed the time of contact.
+ * - `inconclusive`: no miss was found, but a search that ran out leaves room for an unseen dip.
+ * - `caught`: a tested mobile item was in contact where the solver tested it, which is the solver's condition to push.
+ * - `separated`: a tested mobile item in contact where the previous substep left it was clear where the solver tested
+ *   it: the contact ended before the test.
+ * - `entered-after-test`: a tested mobile item clear where the solver tested it ended inside after the length pass.
  * - `immobile`: every item that touched belongs to samples a push cannot move.
+ * - `clear`: no item touched on the paths the samples and bodies actually took, so nothing was there to miss.
  */
-export type SweepVerdict = 'missed-candidate' | 'missed-impact' | 'caught' | 'clear' | 'immobile'
+export type SweepVerdict = 'no-data' | 'missed-candidate' | 'missed-impact' | 'inconclusive' | 'caught' | 'separated' | 'entered-after-test' | 'immobile' | 'clear'
 
 export interface SweepSummary {
   readonly verdict: SweepVerdict
   readonly reason: string
   readonly substeps: number
-  /** Substeps with a tested item in contact where the solver tests it. */
+  /** Substeps with a tested mobile item in contact where the solver tested it. */
   readonly caughtSubsteps: number
   /** The smallest clearance any item reached on its swept path, and at its tested instants. */
   readonly minimumSwept: number | null
   readonly minimumTested: number | null
   /** The smallest clearance after the last length pass. */
   readonly minimumFinal: number | null
+  /** The deepest an unseen dip could be on a search that ran out, or null when every search finished. */
+  readonly unresolvedFloor: number | null
 }
 
 export function judgeSweep(readings: readonly TargetReading[], items: readonly TargetItem[]): SweepSummary {
   const all = readings.flatMap(reading => reading.items)
   const least = (values: number[]) => values.length ? Math.min(...values) : null
+  const inside = (value: number) => value < -SWEEP_TOLERANCE
   const facts = {
     substeps: readings.length,
-    caughtSubsteps: readings.filter(reading => reading.items.some(item => item.tested && item.mobile && item.integrated < -SWEEP_TOLERANCE)).length,
+    caughtSubsteps: readings.filter(reading => reading.items.some(item => item.tested && item.mobile && inside(item.integrated))).length,
     minimumSwept: least(all.map(item => item.swept)),
     minimumTested: least(all.map(item => item.integrated)),
     minimumFinal: least(all.map(item => item.final)),
+    unresolvedFloor: least(all.filter(item => item.exhausted).map(item => item.floor)),
   }
-  const touched = (item: ItemReading) => item.integrated < -SWEEP_TOLERANCE || item.swept < -SWEEP_TOLERANCE
-  if (!items.length)
-    return { verdict: 'clear', reason: 'the crossing has no item to follow', ...facts }
+  const touched = (item: ItemReading) => inside(item.start) || inside(item.integrated) || inside(item.final) || inside(item.swept)
+  const clearEnds = (item: ItemReading) => !inside(item.start) && !inside(item.integrated)
+  if (!items.length || !readings.length)
+    return { verdict: 'no-data', reason: items.length ? 'the window holds no substep' : 'the crossing has no item to follow', ...facts }
   if (all.some(item => item.mobile && !item.tested && touched(item)))
     return { verdict: 'missed-candidate', reason: 'an item the broad phase dropped touched in the window', ...facts }
-  if (all.some(item => item.mobile && item.tested && item.start >= -SWEEP_TOLERANCE && item.integrated >= -SWEEP_TOLERANCE && item.swept < -SWEEP_TOLERANCE))
+  if (all.some(item => item.mobile && item.tested && clearEnds(item) && inside(item.swept)))
     return { verdict: 'missed-impact', reason: 'a tested item clear at both instants met on the path between them', ...facts }
+  if (all.some(item => item.mobile && clearEnds(item) && item.exhausted && inside(item.floor)))
+    return { verdict: 'inconclusive', reason: 'a search ran out with room left for an unseen dip', ...facts }
   if (facts.caughtSubsteps > 0)
-    return { verdict: 'caught', reason: 'a tested item was in contact where the solver tests it, so the solver pushed', ...facts }
-  if (all.some(touched))
+    return { verdict: 'caught', reason: 'a tested item was in contact where the solver tested it, its condition to push', ...facts }
+  if (all.some(item => item.mobile && item.tested && inside(item.start) && !inside(item.integrated)))
+    return { verdict: 'separated', reason: 'a tested item in contact at the substep start was clear where the solver tested it', ...facts }
+  if (all.some(item => item.mobile && item.tested && inside(item.final)))
+    return { verdict: 'entered-after-test', reason: 'a tested item clear where the solver tested it was inside after the length pass', ...facts }
+  const touching = all.filter(touched)
+  if (touching.length && touching.every(item => !item.mobile))
     return { verdict: 'immobile', reason: 'only samples a push cannot move touched', ...facts }
+  if (touching.length)
+    throw new Error('a touching item fits no sweep verdict')
   return { verdict: 'clear', reason: 'no item touched on the paths the samples and bodies took', ...facts }
 }
