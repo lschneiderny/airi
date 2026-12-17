@@ -1,10 +1,15 @@
 import type { MMDUpdateOptions, PhysicsFactory } from '@moeru/three-mmd'
 import type { ClipMaskBones } from '@proj-airi/motion-driver-humanoid/clip-mask'
+import type { BodyActionRequest, BodyDirectorReport } from '@proj-airi/motion-driver-humanoid/director'
+import type { MotionTiming, TimeMap } from '@proj-airi/motion-driver-humanoid/retime'
 import type { AnimationAction, AnimationMixer } from 'three'
 
 import type { LayerEvent } from './animation-manager'
 
 import { MMD, PmxObject } from '@moeru/three-mmd'
+import { decideBody, initialBodyDirectorMemory, NO_BODY_REFRACTORY, NO_WORLD_BODY_INPUT } from '@proj-airi/motion-driver-humanoid/director'
+import { planRetime, sourceAt, timeMapDuration } from '@proj-airi/motion-driver-humanoid/retime'
+import { WALK_URGENCY } from '@proj-airi/motion-driver-humanoid/types'
 import {
   AnimationClip,
   Bone,
@@ -456,5 +461,243 @@ describe('createMMDAnimationManager layers', () => {
       expect(body.diagnostics.locomotion?.enabled).toBe(true)
     }
     expect(body.ownership().leftArm).toBeGreaterThan(0)
+  })
+})
+
+/**
+ * The #331 retiming fixture. A two-second full-body clip with a speech cue at 0.37 s, a beat at 0.83 s and a foot plant
+ * from 1.1 to 1.4 s, all in seconds from the clip start. The director accepts the request and the scene plays the
+ * layer once it reaches `playing`, feeding layer events back on the next frame as `MMD.vue` does.
+ */
+const ACT_TIMING: MotionTiming = { audio: 'common-start', points: [0.37, 0.83], intervals: [[1.1, 1.4]] }
+const ACT_CUES = [0.37, 0.83, 1.1, 1.4]
+const RATES = [30, 60, 144]
+
+interface DirectedRun {
+  /** Updates of the director and the mixer, each with its director time, playback seconds and shown clip time. */
+  updates: { nowMs: number, playback: number | null, clipTime: number | null, goalX: number | null }[]
+  /** The director time each phase began, the feedback events, and what the director reported. */
+  phases: { phase: string, nowMs: number }[]
+  events: LayerEvent[]
+  reports: BodyDirectorReport[]
+  /** Busy refusals of a probe request sent each update, with the director time they were sent. */
+  retries: { nowMs: number, retryAfterMs: number | null }[]
+}
+
+async function directedRun(options: { rate: number, timeMap: TimeMap | undefined, durationMs: number, speakingUntilMs?: number, seconds?: number, walkGoal?: boolean }): Promise<DirectedRun> {
+  const mmd = new RecordingMMD(boneNames)
+  const manager = createMMDAnimationManager(mmd, { maskBones })
+  const events: LayerEvent[] = []
+  manager.onLayerEvent(event => events.push(event))
+  manager.registerClip('base', new AnimationClip('base', 2, [hold('左腕', 2, BASE_POSE), hold('右腕', 2, BASE_POSE)]))
+  const act = new AnimationClip('act', 2, [hold('左腕', 2, WAVE_POSE), hold('右腕', 2, WAVE2_POSE)])
+  manager.registerClip('act', act, { layer: 'full', split: true, animatedBones: ['左腕', '右腕'] })
+  await manager.init()
+  manager.setIdleMotion('base', 0)
+
+  const request: BodyActionRequest = { seq: 1, clipId: 'act', kind: 'action', layer: 'full', loop: false, durationMs: options.durationMs, source: 'tool' }
+  const run: DirectedRun = { updates: [], phases: [], events, reports: [], retries: [] }
+  let memory = initialBodyDirectorMemory
+  let feedback: LayerEvent | null = null
+  let played = false
+  let playback: number | null = null
+  const frames = Math.round((options.seconds ?? 6) * options.rate)
+  // With a walk goal she starts walking first and the action arrives on the next frame.
+  const requestFrame = options.walkGoal ? 1 : 0
+  for (let frame = 0; frame < frames; frame++) {
+    const nowMs = frame * 1000 / options.rate
+    const speaking = nowMs < (options.speakingUntilMs ?? 0)
+    // A probe request one sequence ahead reads the director's retry time without replacing the performance.
+    const probe: BodyActionRequest = { ...request, seq: frame + 2, clipId: 'other' }
+    const decided = decideBody({
+      ...NO_WORLD_BODY_INPUT,
+      // A walk goal requested with the action waits as a pending goal and is issued again once the clip ends.
+      ...(options.walkGoal ? { ground: { minX: -20, maxX: 20 }, rootX: 4, locomotionMode: frame <= requestFrame ? 'walking' : 'idle', debugGoal: { seq: 1, x: 10, urgency: WALK_URGENCY } } : {}),
+      nowMs,
+      speaking,
+      performance: { mode: speaking ? 'talking' : 'idle' },
+      away: false,
+      slots: { sit: true, sleep: true },
+      attend: { untilMs: null, touchSeq: 0, chatSeq: 0, chatOpenSeq: 0 },
+      refractory: NO_BODY_REFRACTORY,
+      dragging: false,
+      idle: { settled: false, asleep: false },
+      // No probe on the frame feedback ends the action, which the director would then accept.
+      actionRequest: frame === requestFrame ? request : memory.performing?.request.seq === 1 && (feedback === null || feedback.state === 'playing') ? probe : null,
+      actionFeedback: feedback === null || feedback.state === 'playing' ? null : { seq: feedback.seq, state: feedback.state },
+    }, memory)
+    memory = decided.memory
+    run.reports.push(...decided.reports)
+    if (frame > requestFrame && decided.memory.lastActionSeq === probe.seq && decided.memory.actionRefusal === 'busy')
+      run.retries.push({ nowMs, retryAfterMs: decided.memory.actionRetryAfterMs })
+    const phase = decided.intent.action?.seq === 1 ? decided.intent.action.phase : 'none'
+    if (run.phases.at(-1)?.phase !== phase)
+      run.phases.push({ phase, nowMs })
+    if (phase === 'playing' && !played) {
+      played = true
+      playback = 0
+      manager.playLayer('act', { seq: 1, layer: 'full', kind: 'action', timeMap: options.timeMap })
+    }
+    const before = events.length
+    manager.update(1 / options.rate)
+    if (playback !== null)
+      playback = (frame + 1 - Math.round(run.phases.find(entry => entry.phase === 'playing')!.nowMs * options.rate / 1000)) / options.rate
+    feedback = events.length > before ? events[events.length - 1] : null
+    const action = mmd.mixer?.existingAction(act)
+    run.updates.push({ nowMs, playback, clipTime: action && played ? action.time : null, goalX: decided.intent.locomotion.goalX })
+  }
+  manager.dispose()
+  return run
+}
+
+/**
+ * Emits each scheduled cue once, on the first update whose clock reaches it, and records the update it emitted on.
+ * `clock` reads an update's time on the cue schedule's clock, or null before that clock starts.
+ */
+function emitCues<T>(schedule: readonly number[], updates: readonly T[], clock: (update: T) => number | null): { cue: number, update: T }[] {
+  const emitted: { cue: number, update: T }[] = []
+  let previous = Number.NEGATIVE_INFINITY
+  for (const update of updates) {
+    const now = clock(update)
+    if (now === null)
+      continue
+    for (const cue of schedule) {
+      if (cue - 1e-9 > previous && cue - 1e-9 <= now)
+        emitted.push({ cue, update })
+    }
+    previous = now
+  }
+  return emitted
+}
+
+/** The playback seconds of the update that delivers each cue: the first at or after its time. */
+function firstEligible(updates: DirectedRun['updates'], cue: number): DirectedRun['updates'][number] {
+  return updates.find(update => update.playback !== null && update.playback >= cue - 1e-9)!
+}
+
+/**
+ * An unretimed clip ends on the mixer's own clock: on the first update at or after 2 s, or the one after it when the
+ * mixer's summed steps land a rounding error short of the clip's end.
+ */
+function expectOriginalEnd(updates: DirectedRun['updates'], frame: number): void {
+  const end = updates.find(update => update.clipTime === 2)!
+  expect(end.playback).toBeGreaterThanOrEqual(2 - 1e-9)
+  expect(end.playback! - 2).toBeLessThan(frame + 1e-9)
+}
+
+describe('createMMDAnimationManager retimed actions', () => {
+  it.each(RATES)('plays the #331 clip on its map at %i Hz: each protected cue once on its first eligible update, ending at 2.2 s', async (rate) => {
+    const map = planRetime({ sourceSeconds: 2, timing: ACT_TIMING, endSeconds: 2.2, pace: [{ start: 0.5, end: 0.7, weight: 3 }] })
+    const durationMs = timeMapDuration(map) * 1000
+    const run = await directedRun({ rate, timeMap: map, durationMs, walkGoal: true })
+    const frame = 1 / rate
+
+    // The director accepted the retimed duration and the clip shows the map's source time on every update.
+    expect(durationMs).toBeCloseTo(2200, 9)
+    for (const update of run.updates.filter(entry => entry.playback !== null && entry.playback <= 2.2))
+      expect(update.clipTime).toBeCloseTo(sourceAt(map, update.playback!), 9)
+    // With a common start the cues run on the playback clock; each is emitted once.
+    const emitted = emitCues(ACT_CUES, run.updates, update => update.playback)
+    expect(emitted.map(entry => entry.cue)).toEqual(ACT_CUES)
+    for (const { cue, update } of emitted) {
+      expect(update).toBe(firstEligible(run.updates, cue))
+      // Less than one update of quantization: the clip shows a time at or after the protected one, short of where the
+      // map stands one update after the cue.
+      expect(update.playback! - cue).toBeLessThan(frame)
+      expect(update.clipTime!).toBeGreaterThanOrEqual(cue - 1e-9)
+      expect(update.clipTime!).toBeLessThan(sourceAt(map, cue + frame))
+    }
+    // A free gap plays off the identity between the protected cue and beat.
+    expect(run.updates.some(update => update.playback !== null && update.playback > 0.37 && update.playback < 0.83 && Math.abs(update.clipTime! - update.playback) > 0.02)).toBe(true)
+
+    // The mixer finishes on the first update at or after 2.2 s, and the director ends the performance the next frame.
+    const finished = run.events.findIndex(event => event.state === 'finished')
+    expect(run.events.map(event => event.state)).toEqual(['playing', 'finished'])
+    expect(finished).toBe(1)
+    const end = run.updates.find(update => update.clipTime === 2)!
+    expect(end.playback).toBeGreaterThanOrEqual(2.2 - 1e-9)
+    expect(end.playback! - frame).toBeLessThan(2.2 - 1e-9)
+    expect(firstEligible(run.updates, 2.2)).toBe(end)
+    const started = run.phases.find(entry => entry.phase === 'playing')!.nowMs
+    const ended = run.phases.find(entry => entry.phase === 'none' && entry.nowMs > started)!.nowMs
+    expect(ended - started).toBeGreaterThanOrEqual(2200 - 1e-6)
+    expect(ended - started).toBeLessThan(2200 + 2 * 1000 * frame)
+    expect(run.reports).toEqual([{ kind: 'clip-ended', clip: 'action', source: 'tool' }])
+    // The walk waits through the whole retimed action and resumes on the frame the director lets go.
+    expect(run.updates[0].goalX).toBe(10)
+    expect(run.updates.slice(1).filter(update => update.nowMs < ended).every(update => update.goalX === null)).toBe(true)
+    expect(run.updates.find(update => update.nowMs === ended)?.goalX).toBe(10)
+    // A request during playback is refused with the retimed time left; the watchdog would allow 2 s beyond it.
+    const playingRetries = run.retries.filter(entry => entry.nowMs > started && entry.nowMs < ended)
+    expect(playingRetries.length).toBeGreaterThan(2 * rate)
+    for (const retry of playingRetries)
+      expect(retry.retryAfterMs).toBeCloseTo(Math.max(0, 2200 - (retry.nowMs - started)), 6)
+  })
+
+  it.each(RATES)('keeps an unmarked clip on its own timing at %i Hz, identical to a layer played without a map', async (rate) => {
+    const map = planRetime({ sourceSeconds: 2, timing: null, endSeconds: 2.2 })
+    const mapped = await directedRun({ rate, timeMap: map, durationMs: timeMapDuration(map) * 1000 })
+    const plain = await directedRun({ rate, timeMap: undefined, durationMs: 2000 })
+
+    expect(timeMapDuration(map)).toBe(2)
+    expect(mapped).toEqual(plain)
+    expectOriginalEnd(mapped.updates, 1 / rate)
+  })
+
+  it.each(RATES)('holds an action behind independently playing speech past the beat at %i Hz with its original two seconds', async (rate) => {
+    // Audio starts with the request on its own clock; speech holds the full-body action in settling until 1 s.
+    const audio = Object.freeze([0.37, 0.83])
+    const map = planRetime({ sourceSeconds: 2, timing: { ...ACT_TIMING, audio: 'independent' }, endSeconds: 2.2 })
+    const run = await directedRun({ rate, timeMap: map, durationMs: timeMapDuration(map) * 1000, speakingUntilMs: 1000 })
+    const frame = 1 / rate
+
+    expect(map).toEqual({ playback: [0, 2], source: [0, 2] })
+    const started = run.phases.find(entry => entry.phase === 'playing')!.nowMs
+    expect(run.phases[0]).toEqual({ phase: 'settling', nowMs: 0 })
+    expect(started).toBeGreaterThanOrEqual(1000)
+    // While she waits the director keeps the full original duration, and the beat has already played on the audio clock.
+    const waitingRetries = run.retries.filter(entry => entry.nowMs < started)
+    expect(waitingRetries.length).toBeGreaterThan(rate - 2)
+    for (const retry of waitingRetries)
+      expect(retry.retryAfterMs).toBe(2000)
+    for (const retry of run.retries.filter(entry => entry.nowMs >= started))
+      expect(retry.retryAfterMs).toBeCloseTo(Math.max(0, 2000 - (retry.nowMs - started)), 6)
+    // The audio's cues run on its own clock from the request; each is emitted once, both before the clip starts, and
+    // nothing replays them when it does.
+    const emitted = emitCues(audio, run.updates, update => update.nowMs / 1000)
+    expect(emitted.map(entry => entry.cue)).toEqual([0.37, 0.83])
+    for (const { cue, update } of emitted) {
+      expect(update.nowMs / 1000 - cue).toBeLessThan(frame)
+      expect(update.nowMs / 1000 - cue).toBeGreaterThanOrEqual(-1e-9)
+      expect(update.nowMs).toBeLessThan(started)
+      expect(update.clipTime).toBeNull()
+    }
+    // Nothing on the clip replays an expired cue: the clip runs at its own speed from its actual start.
+    for (const update of run.updates.filter(entry => entry.playback !== null && entry.playback <= 2))
+      expect(update.clipTime).toBeCloseTo(update.playback!, 9)
+    expectOriginalEnd(run.updates, frame)
+    const ended = run.phases.find(entry => entry.phase === 'none' && entry.nowMs > started)!.nowMs
+    expect(ended - started).toBeGreaterThanOrEqual(2000 - 1e-6)
+    expect(ended - started).toBeLessThan(2000 + 2 * 1000 * frame)
+    expect(audio).toEqual([0.37, 0.83])
+  })
+
+  it('stops a retimed layer early with failed and replaces it like any other layer', async () => {
+    const { manager, events, run } = await layerRig()
+    const map = planRetime({ sourceSeconds: 0.5, timing: { audio: 'none', points: [0.2], intervals: [] }, endSeconds: 1 })
+    manager.playLayer('wave', { seq: 1, layer: 'upper', timeMap: map })
+    run(5, FRAME)
+    manager.playLayer('wave2', { seq: 2, layer: 'upper', timeMap: map })
+    run(5, FRAME)
+    manager.stopLayer(2)
+    run(30, FRAME)
+
+    expect(events).toEqual([
+      { seq: 1, state: 'playing' },
+      { seq: 1, state: 'failed' },
+      { seq: 2, state: 'playing' },
+      { seq: 2, state: 'failed' },
+    ])
+    expect(manager.snapshot().layer).toBeNull()
   })
 })

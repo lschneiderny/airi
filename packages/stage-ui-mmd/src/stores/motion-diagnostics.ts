@@ -20,8 +20,9 @@ import { createContext as createBroadcastChannelContext } from '@moeru/eventa/ad
 import { WALK_URGENCY } from '@proj-airi/motion-driver-humanoid/types'
 import { GaitBaselineSchema } from '@proj-airi/stage-shared/character-state'
 import { defineStore } from 'pinia'
-import { safeParse } from 'valibot'
 import { onScopeDispose, ref, shallowRef } from 'vue'
+
+import * as v from 'valibot'
 
 import { MMDFrameMetrics, MMDUsageTotals } from '../composables/mmd/frame-metrics'
 import { isMMDOverlayFlags, mmdOverlayFlagNames, mmdOverlaysOff } from '../composables/mmd/overlay-flags'
@@ -173,11 +174,24 @@ export type MMDMotionCommand
     | { type: 'command', name: 'requestGoal', value: { x: number, urgency: number } }
     | { type: 'command', name: 'setHome', value: { x: number } }
     | { type: 'command', name: 'setRoamMode', value: { mode: MMDRoamMode } }
-    | { type: 'command', name: 'playClip', value: { name: string, loop?: boolean } }
+    | { type: 'command', name: 'playClip', value: { name: string, loop?: boolean, timing?: v.InferInput<typeof MMDClipTimingFixtureSchema> } }
     | { type: 'command', name: 'stopClip', value?: undefined }
     | { type: 'command', name: 'setPerformanceLayer', value: { layer: string, enabled: boolean } }
     | { type: 'command', name: 'previewWalk', value: { baseline: GaitBaseline } }
     | MMDMotionTraceCommand
+
+/**
+ * A QA timing fixture for one clip play, in seconds from the clip start: protected `points` and closed `intervals` the
+ * scene plans its time map around, the playback end of the free tail, and pace spans of source time. Development builds
+ * only. It asserts no audio: the scene plans it as motion with no audio dependency.
+ */
+export const MMDClipTimingFixtureSchema = v.strictObject({
+  points: v.optional(v.array(v.pipe(v.number(), v.finite())), []),
+  intervals: v.optional(v.array(v.tuple([v.pipe(v.number(), v.finite()), v.pipe(v.number(), v.finite())])), []),
+  endSeconds: v.optional(v.pipe(v.number(), v.finite())),
+  pace: v.optional(v.array(v.strictObject({ start: v.pipe(v.number(), v.finite()), end: v.pipe(v.number(), v.finite()), weight: v.pipe(v.number(), v.finite()) })), []),
+})
+export type MMDClipTimingFixture = v.InferOutput<typeof MMDClipTimingFixtureSchema>
 
 function isRoamMode(value: unknown): value is MMDRoamMode {
   return value === 'stay' || value === 'roam'
@@ -252,7 +266,7 @@ export const useMMDMotionDiagnostics = defineStore('mmd-motion-diagnostics', () 
    * The latest lab clip request; a new `seq` marks a new request, and `name: null` is a stop. The stage queues it on the
    * director as a `debug` request; `loop` unset keeps the clip's own loop setting.
    */
-  const clipRequest = shallowRef<{ seq: number, name: string | null, loop: boolean | undefined } | null>(null)
+  const clipRequest = shallowRef<{ seq: number, name: string | null, loop: boolean | undefined, timing?: MMDClipTimingFixture } | null>(null)
   /** The latest lab request to turn one performance layer on or off; a new `seq` marks a new request. */
   const performanceLayerRequest = shallowRef<{ seq: number, layer: string, enabled: boolean } | null>(null)
   /** The card editor's latest walk preview; a new `seq` marks a new preview, which the stage walks with `baseline`. */
@@ -385,7 +399,14 @@ export const useMMDMotionDiagnostics = defineStore('mmd-motion-diagnostics', () 
           warn()
           return
         }
-        clipRequest.value = { seq: (clipRequest.value?.seq ?? 0) + 1, name: value.name, loop }
+        const timing = 'timing' in value && value.timing !== undefined ? v.safeParse(MMDClipTimingFixtureSchema, value.timing) : null
+        if (timing && !timing.success) {
+          warn()
+          return
+        }
+        clipRequest.value = timing
+          ? { seq: (clipRequest.value?.seq ?? 0) + 1, name: value.name, loop, timing: timing.output }
+          : { seq: (clipRequest.value?.seq ?? 0) + 1, name: value.name, loop }
         break
       }
       case 'stopClip':
@@ -400,7 +421,7 @@ export const useMMDMotionDiagnostics = defineStore('mmd-motion-diagnostics', () 
         performanceLayerRequest.value = { seq: (performanceLayerRequest.value?.seq ?? 0) + 1, layer: value.layer, enabled: value.enabled }
         break
       case 'previewWalk': {
-        const baseline = typeof value === 'object' && value !== null && 'baseline' in value ? safeParse(GaitBaselineSchema, value.baseline) : null
+        const baseline = typeof value === 'object' && value !== null && 'baseline' in value ? v.safeParse(GaitBaselineSchema, value.baseline) : null
         if (!baseline?.success) {
           warn()
           return

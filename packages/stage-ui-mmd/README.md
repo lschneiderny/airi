@@ -684,7 +684,7 @@ holds) and `wanderAnswer { seq, accepted }`. `nextWanderAtMs` was removed on
 | `requestGoal` | `{ x, urgency }` | The director's `debugGoal`: walks her to `x` on the ground line, clamped to `ground`, at `urgency` in [0, 1]. An urgency outside [0, 1] is rejected with one warning. |
 | `setHome` | `{ x }` | Moves the resting root x the director returns to. |
 | `setRoamMode` | `{ mode: 'stay' \| 'roam' }` | Awaits a leader action that updates `roamMode` in `settings/mmd/performance`. |
-| `playClip` | `{ name, loop? }` | Queues the clip on the director as a `debug` request. The asleep, dragging, refractory and busy rules apply; `loop: true` skips only the gesture repeat cooldown. `loop` unset keeps the clip's curated or derived loop. An empty or non-string name is rejected with one warning. |
+| `playClip` | `{ name, loop?, timing? }` | Queues the clip on the director as a `debug` request. The asleep, dragging, refractory and busy rules apply; `loop: true` skips only the gesture repeat cooldown. `loop` unset keeps the clip's curated or derived loop. An empty or non-string name is rejected with one warning. `timing` (development builds only) is a QA fixture, `{ points?, intervals?, endSeconds?, pace? }` in seconds from the clip start (`MMDClipTimingFixtureSchema`): the scene retimes the one-shot around it as motion with no audio dependency, and the director's `performing.durationMs` reads the planned duration. A malformed fixture is rejected with one warning, and one the clip cannot hold skips the play. |
 | `stopClip` | none | Stops the running performance (a `debug` stop request). |
 | `previewWalk` | `{ baseline: GaitBaseline }` | The card editor's walk preview: for 12 s on the director clock, the body walks with `baseline` in place of the card's walking baseline (the `walkBaseline` prop). The store's `previewWalk(baseline)` also sends `requestGoal` to a point `walkPreviewGoalX(snapshot)` picks, up to three leg lengths toward the side of the ground with more room, and sends nothing when the snapshot shows no stage world, Natural body or rig. A baseline outside `GaitBaselineSchema` is rejected with one warning. |
 | `startTrace` | `{ scenario: { id, class, seed }, maxSeconds }` | Replaces stopped data and records final bones, up to 130 s. Refuses with `measurement-running`, `trace-recording`, `no-mmd-model` or `invalid-trace-request`. |
@@ -743,6 +743,17 @@ base recombines when the layer ends (in 0.25 s, out 0.3 s). A `full` layer
 eases the whole clip in over 0.4 s, or 0.6 s for a dance. Dances never loop,
 because the frame pipeline resets physics on every mixer loop; `playLayer`
 ignores `loop` for a dance and reports `loop-ignored`.
+
+A one-shot request can carry a time map from `planRetime`
+(`@proj-airi/motion-driver-humanoid/retime`). `requestPerform` plans it before
+the director reads the request and sends the map's duration as `durationMs`,
+so retries, remaining time and the watchdog use the same duration as playback.
+`playLayer` takes the map as `timeMap` and sets the layer's speed before each
+mixer step so the clip shows `sourceAt(map, elapsed)`, measured from the
+action's own time so rounding does not accumulate. The step that reaches the
+map's end overshoots the clip, so the mixer reports `finished` on that step.
+An absent or identity map, and a looping layer, leave the clip at its own
+speed. Only a development build's `playClip` timing fixture plans a map today.
 
 `MMDActionPort` (`composables/mmd/action-port.ts`) answers `perform_action`. It
 submits the request and settles when the director's `lastActionSeq` reaches

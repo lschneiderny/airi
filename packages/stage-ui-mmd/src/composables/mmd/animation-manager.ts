@@ -1,10 +1,12 @@
 import type { MMD } from '@moeru/three-mmd'
 import type { ClipMaskBones } from '@proj-airi/motion-driver-humanoid/clip-mask'
+import type { TimeMap } from '@proj-airi/motion-driver-humanoid/retime'
 import type { AnimationAction, AnimationClip } from 'three'
 
 import type { LayerFade } from './layer-fade'
 import type { MMDSecondaryPhysics } from './secondary'
 
+import { isIdentityTimeMap, sourceAt, timeMapDuration } from '@proj-airi/motion-driver-humanoid/retime'
 import { AnimationMixer, LoopOnce, LoopRepeat, Vector3 } from 'three'
 
 import { ensureAmmo } from '../../utils/ammo'
@@ -62,6 +64,9 @@ export interface RegisterClipOptions {
   animatedBones?: readonly string[]
 }
 
+/** How far short of a time map's end summed steps may land and still end the clip on that step. */
+const END_TOLERANCE_SECONDS = 1e-6
+
 export interface PlayLayerOptions {
   /** Caller-chosen id echoed by layer events and `snapshot().layer`. */
   seq: number
@@ -73,6 +78,11 @@ export interface PlayLayerOptions {
   crossfade?: number
   /** Dances never loop. @default 'action' */
   kind?: 'action' | 'dance'
+  /**
+   * The source time to show at each playback second, planned before the director accepted the action. Applies to a
+   * one-shot layer only; an absent or identity map plays the clip at its own speed.
+   */
+  timeMap?: TimeMap
 }
 
 export interface LayerEvent {
@@ -115,6 +125,9 @@ interface Layer {
   ending: boolean
   tearing: boolean
   notes?: string[]
+  /** A non-identity map of a one-shot layer, and the playback seconds it has advanced. */
+  timeMap: TimeMap | null
+  elapsed: number
 }
 
 export interface PlayActionOptions {
@@ -158,6 +171,8 @@ export function createMMDAnimationManager(mmd: MMD, options: MMDAnimationManager
   /** Live layers, oldest first. More than one only while a replaced layer eases out. */
   const layers: Layer[] = []
   let nextLayerId = 0
+  /** The clamped seconds of the current step, so a layer that starts inside it is paced for it. */
+  let stepSeconds = 0
 
   let idleAction: AnimationAction | undefined
   let currentAction: AnimationAction | undefined
@@ -667,8 +682,11 @@ export function createMMDAnimationManager(mmd: MMD, options: MMDAnimationManager
         ending: false,
         tearing: false,
         notes,
+        timeMap: !loop && layerOptions.timeMap && !isIdentityTimeMap(layerOptions.timeMap) ? layerOptions.timeMap : null,
+        elapsed: 0,
       }
       layers.push(active)
+      paceLayer(active, stepSeconds)
 
       const carriers = new Set<AnimationAction>(splits.keys())
       if (idleAction)
@@ -719,12 +737,33 @@ export function createMMDAnimationManager(mmd: MMD, options: MMDAnimationManager
     pipeline.options.grant = enabled
   }
 
+  /**
+   * Sets a retimed layer's speed for the next mixer step so its clip time lands on the map. The speed is measured from
+   * the action's own time, so rounding never accumulates; past the map's end the step overshoots the clip, which the
+   * mixer clamps and reports `finished`.
+   */
+  function paceLayer(active: Layer, seconds: number): void {
+    if (!active.timeMap || active.state !== 'playing' || seconds <= 0)
+      return
+    const next = active.elapsed + seconds
+    // Summed steps can land a rounding error short of the end; the end still belongs to this step.
+    const target = next >= timeMapDuration(active.timeMap) - END_TOLERANCE_SECONDS
+      ? active.action.getClip().duration + seconds
+      : sourceAt(active.timeMap, next)
+    active.action.timeScale = (target - active.action.time) / seconds
+    active.elapsed = next
+  }
+
   function update(delta: number): void {
     if (!initialized || disposed)
       return
     // Match the pipeline's own dt clamp so fades and clips advance together.
-    advanceBaseFades(Math.min(delta, 1 / 20))
-    advanceLayers(Math.min(delta, 1 / 20))
+    stepSeconds = Math.min(delta, 1 / 20)
+    advanceBaseFades(stepSeconds)
+    advanceLayers(stepSeconds)
+    // A layer that starts in this step's commands is paced when it starts.
+    for (const active of layers)
+      paceLayer(active, stepSeconds)
     pipeline.step(delta)
   }
 
