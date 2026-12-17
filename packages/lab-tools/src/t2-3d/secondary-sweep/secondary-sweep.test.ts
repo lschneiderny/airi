@@ -274,6 +274,8 @@ describe('sweep census on a constructed rig', () => {
     expect(census.events[0]).toMatchObject({ kind: 'missed-impact', reach: 0.05 })
     expect(census.depths.get('all')!['missed-impact']).toMatchObject({ count: 1, pastHalf: 1 })
     expect(judgeSweep(readings, items).verdict).toBe('missed-impact')
+    expect(counts.collider.swept).toBeGreaterThan(0)
+    expect(counts.collider.swept).toBe(counts.sweepsPerSubstep.reduce((sum, n) => sum + n, 0))
     expect(counts.checkedDips).toBeGreaterThan(0)
     expect(counts.selectiveMissed).toBe(0)
   })

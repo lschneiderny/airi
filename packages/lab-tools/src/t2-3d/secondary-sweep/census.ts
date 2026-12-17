@@ -189,8 +189,11 @@ export class SweepCensus {
   /** Searches the loaded path for a dip, counting the search and its floor when it runs out. */
   private search(c: ColliderCounts, start: number, end: number): { minimum: number, share: number } {
     const lipschitz = this.pair.lipschitz()
-    if (start + end > lipschitz)
+    if (start + end > lipschitz) {
+      c.ruledOut++
       return { minimum: Math.min(start, end), share: start <= end ? 0 : 1 }
+    }
+    c.swept++
     this.sweeps++
     const found = sweptMinimum(this.pair.clearanceAt, lipschitz, start, end)
     if (found.exhausted) {
