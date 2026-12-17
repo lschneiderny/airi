@@ -12,12 +12,16 @@ export interface TracedEntry {
   readonly entry: number
 }
 
-/** One substep of an armed update: per traced entry, its clearance at each stage and whether the solver tested it. */
+/**
+ * One substep of an armed update: per traced entry, its clearance at each stage, whether the update's broad phase kept
+ * the pair, and whether a push could move the sample. The solver tests a pair only when both hold.
+ */
 export interface TracedSubstep {
   readonly at: number
   /** Per traced entry, the clearance before collisions, after them, after contacts and after the last length pass. */
   readonly clearance: Record<SubstepStage, number[]>
   readonly active: boolean[]
+  readonly mobile: boolean[]
 }
 
 /** One update of the solver. */
@@ -77,6 +81,7 @@ export class SolverGapTracer {
         at: this.view.at,
         clearance: { integrated: [], collided: [], contacted: [], final: [] },
         active: this.entries.map(({ sample, entry }) => this.view.active(sample, entry)),
+        mobile: this.entries.map(({ sample }) => this.view.mobile(sample)),
       }
       read('integrated')
     }, () => read('collided'))

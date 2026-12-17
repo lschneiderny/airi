@@ -16,10 +16,12 @@ export interface GapFrame {
 export type GapVerdict
   /** The crossing lies deeper inside a body of the part that no sample of the triangle may touch than inside any it may. */
   = | 'disabled-body'
-  /** An eligible sample reached the body while the solver did not test that pair in the update. */
+  /** An eligible sample reached the body while the update's broad phase dropped that pair. */
     | 'candidate-missed'
   /** No eligible sample reached the body in the window while the mesh entered it, and none sits within its radius of the crossing. */
     | 'support-gap'
+  /** No eligible sample reached the body, and the crossing lies outside every body the triangle may touch: no sample there could push it. */
+    | 'outside-bodies'
   /** As `support-gap`, but the crossing lies off the plane of the sheet cell under it by more than the nearest sample's radius: the mesh hangs outside the sheet's sample volume, which no sample inside the cell covers. */
     | 'mesh-off-sheet'
   /** No eligible sample reached the body, but one sits within its radius of the crossing: the mesh lies off the sample's volume. */
@@ -36,11 +38,11 @@ export type GapVerdict
 export interface GapSummary {
   readonly verdict: GapVerdict
   readonly reason: string
-  /** Frames on which some traced entry started a substep inside its body (the solver had to push). */
+  /** Frames on which some traced entry the solver tested started a substep inside its body (the solver had to push). */
   readonly engagedFrames: readonly number[]
   /** The smallest clearance of any traced entry at each stage over the window. */
   readonly minClearance: Record<SubstepStage, number | null>
-  /** Substeps in which an entry inside its body was not among the solver's tested pairs. */
+  /** Substeps in which an entry inside its body was not among the pairs the update's broad phase kept. */
   readonly missedTests: number
   /** Substeps traced in the window. */
   readonly substeps: number
@@ -82,14 +84,15 @@ export function summarizeGap(frames: readonly GapFrame[], entries: number, onset
           minClearance[stage] = Math.min(minClearance[stage] ?? Infinity, value)
       }
       substep.clearance.integrated.forEach((value, k) => {
+        // A sample no push can move, pinned with its particles, is skipped by the solver, neither missed nor engaged.
         if (value < -CONTACT_TOLERANCE) {
-          if (substep.active[k])
-            engaged.add(frame)
-          else
+          if (!substep.active[k])
             missedTests++
+          else if (substep.mobile[k])
+            engaged.add(frame)
         }
       })
-      if (substep.clearance.final.some((value, k) => substep.active[k] && value < -UNRESOLVED))
+      if (substep.clearance.final.some((value, k) => substep.active[k] && substep.mobile[k] && value < -UNRESOLVED))
         unresolved = true
     }
   }
@@ -107,6 +110,8 @@ export function summarizeGap(frames: readonly GapFrame[], entries: number, onset
     return { ...base, verdict: 'held-sample-mesh-crossed', reason: `eligible samples reached the body on ${engaged.size} frames and the solver pushed them out; the mesh crossed anyway` }
   if (nearestShare === null)
     return { ...base, verdict: 'no-contact', reason: 'no eligible sample reached the body' }
+  if (eligibleDepth === null || eligibleDepth <= 0)
+    return { ...base, verdict: 'outside-bodies', reason: `no eligible sample reached the body, and the crossing lies outside every body the triangle may touch (${eligibleDepth?.toPrecision(3) ?? 'none'})` }
   if (nearestShare <= 1)
     return { ...base, verdict: 'mesh-off-sample', reason: 'no eligible sample reached the body, yet one covers the crossing point: the mesh lies outside that sample\'s volume' }
   if (sheetOffset !== null && nearestRadius !== null && sheetOffset > nearestRadius)

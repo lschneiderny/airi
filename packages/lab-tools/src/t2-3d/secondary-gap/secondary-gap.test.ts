@@ -6,7 +6,7 @@ import type { GapFrame, GapOnset } from './verdict'
 import { COLLIDER_SPHERE, SecondarySolver } from '@proj-airi/motion-driver-humanoid/secondary-solver'
 import { describe, expect, it } from 'vitest'
 
-import { cellCoordinates, sheetCells, withPanelSamples } from './panel'
+import { cellOffset, sheetCells } from './sheet-cells'
 import { colliderDistance } from './solver-view'
 import { SolverGapTracer } from './tracer'
 import { summarizeGap } from './verdict'
@@ -71,27 +71,16 @@ function pose(solver: SecondarySolver, rest: Float64Array, collider: readonly [n
   solver.colliderQuaternion.set([0, 0, 0, 1])
 }
 
-describe('panel samples', () => {
-  it('finds the cell two linked bones span and adds one sample on each diagonal, after the shipped ones', () => {
-    const { rig } = sheet()
-    const cells = sheetCells(rig, new Set([3]))
-    expect(cells).toEqual([{ segments: [0, 1], corners: [0, 1, 2, 3] }])
-    const { rig: panel, added } = withPanelSamples(rig, cells)
-    expect(added).toEqual([4, 5])
-    expect(Array.from(panel.samples.a.slice(0, 4))).toEqual(Array.from(rig.samples.a))
-    expect([panel.samples.a[4], panel.samples.b[4], panel.samples.a[5], panel.samples.b[5]]).toEqual([0, 2, 1, 3])
-    // The smallest radius of the cell's samples, the collider all of them share, and the deepest allowance among them.
-    expect(panel.samples.radius[4]).toBe(0.1)
-    expect(Array.from(panel.samples.candidates.slice(4))).toEqual([0, 0])
-    expect(panel.samples.allowance[4]).toBe(0.05)
-    expect(panel.samples.candidateStart[5]).toBe(5)
+describe('sheet cells', () => {
+  it('finds the cell two linked bones span', () => {
+    expect(sheetCells(sheet().rig, new Set([3]))).toEqual([{ segments: [0, 1], corners: [0, 1, 2, 3] }])
   })
 
-  it('places a point on a cell by its shares along the cell and its offset off the cell plane', () => {
-    const at = cellCoordinates([[0, 0, 0], [1, 0, 0], [1, -1, 0], [0, -1, 0]], [0.25, -0.5, 0.7])
-    expect(at?.across).toBeCloseTo(0.25)
-    expect(at?.down).toBeCloseTo(0.5)
-    expect(Math.abs(at!.offset)).toBeCloseTo(0.7)
+  it('measures a point off a tapered cell only where the cell lies under it', () => {
+    const tapered = [[0, 0, 0], [1, 0, 0], [0.6, -1, 0], [0.4, -1, 0]] as const
+    expect(Math.abs(cellOffset(tapered, [0.5, -0.5, 0.3])!)).toBeCloseTo(0.3)
+    // Inside the parallelogram of the first three corners, outside the narrowing cell.
+    expect(cellOffset(tapered, [0.9, -0.9, 0.3])).toBeNull()
   })
 })
 
@@ -133,6 +122,7 @@ describe('solver gap tracer', () => {
     const last = first[3]
     expect(last.at).toBe(1)
     expect(last.active).toEqual([true, true])
+    expect(last.mobile).toEqual([true, true])
     expect(last.clearance.integrated[0]).toBeLessThan(0)
     expect(last.clearance.collided[0]).toBeGreaterThan(last.clearance.integrated[0])
     // The second traced sample is a radius 0.2 sample on the other bone, clear of the collider.
@@ -142,7 +132,7 @@ describe('solver gap tracer', () => {
 })
 
 describe('summarizeGap', () => {
-  const substep = (integrated: number, final: number, active = true): TracedSubstep => ({ at: 1, active: [active], clearance: { integrated: [integrated], collided: [final], contacted: [final], final: [final] } })
+  const substep = (integrated: number, final: number, active = true, mobile = true): TracedSubstep => ({ at: 1, active: [active], mobile: [mobile], clearance: { integrated: [integrated], collided: [final], contacted: [final], final: [final] } })
   const frame = (n: number, meshDepth: number, ...substeps: TracedSubstep[]): GapFrame => ({ frame: n, meshDepth, substeps })
   const onset: GapOnset = { nearestShare: 3, eligibleDepth: 0.1, disabledDepth: null, nearestRadius: 0.3, sheetOffset: null }
 
@@ -163,6 +153,15 @@ describe('summarizeGap', () => {
     expect(summarizeGap([frame(1, 0.1, substep(-0.1, -0.1, false))], 1, onset).verdict).toBe('candidate-missed')
     expect(summarizeGap([frame(1, 0.1, substep(-0.1, 0))], 1, onset).verdict).toBe('held-sample-mesh-crossed')
     expect(summarizeGap([frame(1, 0.1, substep(-0.1, -0.05))], 1, onset).verdict).toBe('unresolved-contact')
+  })
+
+  it('counts a pinned sample inside a body neither as missed nor as pushed, since the solver skips it', () => {
+    const summary = summarizeGap([frame(1, 0.1, substep(-0.1, -0.1, true, false))], 1, onset)
+    expect([summary.missedTests, summary.engagedFrames.length, summary.verdict]).toEqual([0, 0, 'support-gap'])
+  })
+
+  it('calls no coverage gap where the crossing lies outside every body the triangle may touch', () => {
+    expect(summarizeGap([frame(1, 0.1, substep(0.3, 0.3))], 1, { ...onset, eligibleDepth: -0.05 }).verdict).toBe('outside-bodies')
   })
 
   it('says only that no sample reached the body when the crossing\'s place is unknown', () => {
