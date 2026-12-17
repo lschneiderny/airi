@@ -27,6 +27,8 @@ deterministic motion algorithms for reusable character motion drivers.
 - `./look-at`: `createTurnPlanner`, the turn-step contracts, and `aimEyes`.
 - `./locomotion`: `createLocomotion`, a deterministic procedural gait with root
   motion, planted world foot anchors, body channels, and arm swing.
+- `./retime`: `planRetime`, `sourceAt` and the `TimeMap` contract, which plan a clip's playback time around trusted
+  cue times and contact intervals before the director accepts it.
 - `./performance`: `createBodyPerformer`, a pure whole-body performer on a
   120 Hz grid, its rig/input/frame contracts, channels, FK, arm-key solver,
   collision corrector, and extensible `PerformanceLayer` contract. Its act
@@ -631,6 +633,25 @@ an upper-only clip is a `gesture` up to `GESTURE_MAX_MS` (6 s) and an `action` a
 gestures never loop; actions loop when the name contains loop, ループ, repeat or ends in `_l`.
 `slugLabel` gives the ascii label (`CLIP_LABEL_PATTERN`), or `null` with the `non-ascii-name` note.
 `effectiveLayer(meta, kindOverride)` keeps any gesture on the `upper` layer.
+
+## Retiming
+
+`planRetime({ sourceSeconds, timing, endSeconds?, pace? })` plans one playback of a clip before the director accepts
+it. It returns a `TimeMap`: monotonic, piecewise-linear knots from playback seconds to source seconds, both starting at
+0. `timeMapDuration(map)` is the effective duration the request carries, and `sourceAt(map, t)` is the source time shown
+at playback time `t`.
+
+- `timing: null`, an unmarked import or a cue without a reliable schedule, keeps the original timing. So does
+  `audio: 'independent'`, because settling or speech can delay the clip while that audio advances.
+- Otherwise every protected point and every moment inside a protected interval plays at its original time. Overlapping
+  or touching protected spans merge. Inside each free gap, `pace` spans of source time redistribute playback time
+  while both gap ends stay fixed. The free tail after the last protected time stretches to `endSeconds`, which may not
+  be shorter than the clip.
+- Timing outside the clip, an inverted interval, a shortened end or a non-positive pace weight throws `RangeError`.
+
+No app source supplies trusted timing yet. Imported clips carry no contact marks, and speech audio has no start shared
+with the motion, so every app request keeps its original timing. A development build's `playClip` diagnostics command
+can carry a QA timing fixture, which the scene plans as motion with no audio dependency.
 
 ## Dynamics primitives
 
