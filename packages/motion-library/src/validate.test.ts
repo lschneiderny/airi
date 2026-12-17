@@ -3,6 +3,7 @@ import type { Track, TravelIndex } from './format'
 import { beforeAll, describe, expect, it } from 'vitest'
 
 import { loadMotionLibrary } from './load'
+import { trackDuration } from './sample'
 import { validateTrack, validateTravelIndex } from './validate'
 
 let tracks: ReadonlyMap<string, Track>
@@ -30,6 +31,20 @@ describe('validateTrack', () => {
     trailing.end += 0.5 / stride.fps
     trailing.pivots[0]!.end = trailing.end
     expect(validateTrack(stride).join('\n')).toMatch(/ball slides/)
+  })
+
+  it('checks a planted pivot at its end, between samples', () => {
+    const start = copyOf('walk-start-left')
+    const lifting = start.contacts.find(contact => contact.pivots.at(-1)!.kind === 'ball' && contact.end < trackDuration(start) - 0.1)!
+    lifting.end += 0.008
+    lifting.pivots.at(-1)!.end = lifting.end
+    expect(validateTrack(start).join('\n')).toMatch(/ball slides/)
+  })
+
+  it('rejects a pivot outside the track without sampling it', () => {
+    const stride = copyOf('walk-stride-left')
+    stride.contacts[0]!.pivots[0]!.start = -1e20
+    expect(validateTrack(stride).join('\n')).toMatch(/gap or overlap/)
   })
 
   it('rejects a travel track that does not move the hips and legs', () => {
