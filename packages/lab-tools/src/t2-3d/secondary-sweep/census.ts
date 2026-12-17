@@ -18,6 +18,8 @@ const KEPT_EVENTS = 200
  * - `missed-candidate`: the update's broad phase dropped the pair while it touched, at any instant of the substep or on
  *   either path between them. Counted once per pair and substep.
  * - `missed-after-collisions`: clear after collisions and after the last length pass, with contact on the way between.
+ * - `missed-pair-impact`: a contact pair apart by at least the distance it keeps at both ends of its path to the contact
+ *   pass's read, and closer between. A distance event: the trace does not follow the pass's response to a pair.
  */
 export type SweepEventKind = 'missed-impact' | 'missed-candidate' | 'missed-after-collisions' | 'missed-pair-impact'
 
@@ -86,8 +88,12 @@ export interface ColliderCounts {
   exhaustedFloor: number
 }
 
+/**
+ * Contact pairs by distance alone, not by the solver's response: `solveContacts` skips a near-coincident pair and pushes
+ * a pair that crossed a sheet beyond the distance it keeps, so `caught` and `missedImpact` are geometric events.
+ */
 export interface PairCounts {
-  /** Pair-substeps of the update's contact list, and those inside the distance they keep where the contact pass tested them. */
+  /** Pair-substeps of the update's contact list, and those closer than the distance they keep where the contact pass read them. */
   tested: number
   caught: number
   bothClear: number
@@ -124,6 +130,30 @@ function emptyCounts(): SweepCounts {
     checkedDips: 0,
     selectiveMissed: 0,
   }
+}
+
+/** A swept path's ends and its smallest clearance. */
+export interface PathMinimum {
+  readonly from: number
+  readonly to: number
+  readonly minimum: number
+  readonly share: number
+}
+
+/**
+ * Where a dropped entry touched first in a substep: on its path to where collisions began, `early`, or on its path
+ * after collisions, from where they left it to the end of the substep with the body standing still. `search` sweeps the
+ * path `pair` has loaded when both ends are clear. Null when it touched nowhere. It reloads `pair`.
+ */
+export function droppedTouch(pair: SweptPair, substep: SweepSubstep, sample: number, entry: number, early: PathMinimum, search: (start: number, end: number) => { minimum: number, share: number }): PathMinimum | null {
+  const inside = (value: number) => value < -SWEEP_TOLERANCE
+  if (inside(early.minimum))
+    return early
+  pair.load(substep, sample, entry, substep.places.collided, substep.places.final, false)
+  const from = pair.clearance(0)
+  const to = pair.clearance(1)
+  const late = inside(from) || inside(to) ? { minimum: Math.min(from, to), share: from <= to ? 0 : 1 } : search(from, to)
+  return inside(late.minimum) ? { from, to, ...late } : null
 }
 
 /**
@@ -241,15 +271,7 @@ export class SweepCensus {
         }
         if (!tested) {
           // A dropped entry touches if it does anywhere: on the way to collisions, or after them on the way to the end.
-          let touched = path.minimum < -SWEEP_TOLERANCE ? { ...path, from: before, to: after } : null
-          if (!touched) {
-            this.pair.load(substep, s, entry, places.collided, places.final, false)
-            const collided = this.pair.clearance(0)
-            const final = this.pair.clearance(1)
-            const later = collided < -SWEEP_TOLERANCE || final < -SWEEP_TOLERANCE ? { minimum: Math.min(collided, final), share: collided <= final ? 0 : 1 } : this.search(c, collided, final)
-            if (later.minimum < -SWEEP_TOLERANCE)
-              touched = { ...later, from: collided, to: final }
-          }
+          const touched = droppedTouch(this.pair, substep, s, entry, { ...path, from: before, to: after }, (start, end) => this.search(c, start, end))
           if (touched) {
             c.missedCandidate++
             event('missed-candidate', touched.from, touched.to, touched.minimum, touched.share)
