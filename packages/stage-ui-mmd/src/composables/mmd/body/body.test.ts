@@ -1,6 +1,7 @@
 import type { ClipMaskGroup } from '@proj-airi/motion-driver-humanoid/clip-mask'
 
 import type { LayerEvent } from '../animation-manager'
+import type { MMDTransitionPhysics } from '../frame-pipeline'
 import type { MMDBodyEvent, MMDBodyInput } from './index'
 
 import { NO_BODY_REFRACTORY, NO_WORLD_BODY_INPUT } from '@proj-airi/motion-driver-humanoid/director'
@@ -391,16 +392,22 @@ describe('mmd full-body stages', () => {
     expect(bones.find(bone => bone.name === '右目')?.quaternion.y).toBeGreaterThan(0)
   })
 
-  it('walks the root to the goal with world-planted feet and resets physics only on a teleport', () => {
+  it('walks the root to the goal with world-planted feet and moves physics only on a teleport, resetting it mid-stride', () => {
     const { pipeline, body, mmd, mesh, setInput, setRootX } = bodyFixture()
     let resets = 0
-    mmd.physics = {
+    let relocations = 0
+    const physics: MMDTransitionPhysics = {
+      boundsOwnSteps: true,
       createHelper: () => { throw new Error('Unused helper') },
       reset: () => {
         resets++
       },
+      relocate: () => {
+        relocations++
+      },
       update: () => {},
     }
+    mmd.physics = physics
     pipeline.options.physics = true
     setInput({ rootMotion: true })
     for (let frame = 0; frame < 30; frame++)
@@ -442,11 +449,23 @@ describe('mmd full-body stages', () => {
     expect(body.diagnostics.feet.contact).toBe(1)
     expect(body.diagnostics.feet.maxError).toBeLessThan(0.01)
     expect(resets).toBe(0)
+    expect(relocations).toBe(0)
 
+    // Standing, a teleport moves her rigidly, and physics comes along.
     setRootX(3, { teleport: true })
     pipeline.step(1 / 60)
-    expect(resets).toBe(1)
+    expect([resets, relocations]).toEqual([0, 1])
     expect(body.diagnostics.locomotion?.position.x).toBe(3)
+
+    // Mid-stride, the rebase drops the stride: the pose is cut as well as moved, so physics resets at the destination.
+    body.setLocomotionGoal({ goalX: 8, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'debug' })
+    for (let frame = 0; frame < 600 && (body.diagnostics.locomotion?.position.x ?? 0) < 4; frame++)
+      pipeline.step(1 / 60)
+    expect(body.diagnostics.locomotion?.position.x).toBeGreaterThan(4)
+    expect(body.diagnostics.locomotion?.mode).not.toBe('idle')
+    setRootX(2, { teleport: true })
+    pipeline.step(1 / 60)
+    expect([resets, relocations]).toEqual([1, 1])
   })
 
   it.each([-1, 1])('forwards a corrective sidestep to the gait on side %i', (direction) => {

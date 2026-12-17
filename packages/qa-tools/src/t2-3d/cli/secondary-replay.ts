@@ -29,7 +29,7 @@ import { runMotion3dScenario } from '../runner/run'
 import { motion3dScenarios } from '../scenarios'
 import { ReplayCapture, replayCaptureRig } from '../secondary-replay/capture'
 import { meshAgreement, meshDifferences, meshPeaks, ReplayMeshProbe } from '../secondary-replay/mesh'
-import { isReplayRecipe, planReplay, planScoredReplay, RECOVERY_SECONDS, REFERENCE_RATE, REPLAY_RATES, REPLAY_RECIPES, TRANSITION_AT, withoutTeleport } from '../secondary-replay/plan'
+import { GRID_RECIPES, isReplayRecipe, planReplay, planScoredReplay, RECOVERY_SECONDS, REFERENCE_RATE, REPLAY_RATES, REPLAY_RECIPES, TRANSITION_AT, withoutTeleport } from '../secondary-replay/plan'
 import { ReplayInputReference, replayRecording } from '../secondary-replay/replay'
 import { caseReport, integrityFailures, SECONDARY_REPLAY_KIND, SECONDARY_REPLAY_VERSION, turnDegrees } from '../secondary-replay/report'
 import { SIMULATED_CAPTURE_FILES } from '../simulated-capture'
@@ -106,8 +106,11 @@ async function parseOptions(args: readonly string[], cwd: string): Promise<Optio
   const missing = models.filter(model => !existsSync(model.path))
   if (!models.length || missing.length)
     throw new Refusal(models.length ? `model files not found: ${missing.map(model => model.path).join(', ')}` : 'the list names no model')
-  if (values.capture && (span !== 'scored' || values.recording === undefined))
-    throw new Refusal('--capture records a recorded run\'s whole-span replays: it needs --span scored and --recording')
+  if (values.capture && values.recording === undefined)
+    throw new Refusal('--capture records a recorded run\'s replays: it needs --recording')
+  const offGrid = recipes.filter(recipe => !GRID_RECIPES.includes(recipe))
+  if (values.capture && span === 'event' && offGrid.length)
+    throw new Refusal(`--capture records each update as a frame on the rate's grid, which ${offGrid.join(', ')} leave: capture ${GRID_RECIPES.join(', ')}`)
   return { models, recording: values.recording === undefined ? null : resolve(cwd, values.recording), out, recipes, rates, span, mesh: values.mesh, capture: values.capture }
 }
 
@@ -341,7 +344,7 @@ function printRig(report: Awaited<ReturnType<typeof replayRig>>['report']) {
     const zero = entry.atZero
     const largest = entry.against60?.reduce((worst, sample) => Math.max(worst, sample.largest ?? 0), 0)
     const failed = entry.behaviour.filter(check => !check.ok).map(check => check.id)
-    console.info(`  ${entry.recipe.padEnd(17)} ${String(entry.rate).padStart(4)}  ${entry.deterministic ? 'yes' : 'NO '}  ${`${zero.substeps} ${fixed((zero.delta ?? Number.NaN) * 1000, 2)} ms ${fixed(zero.carry * 1000, 3)} ms${zero.reset ? ' reset' : ''}`.padEnd(37)} ${`${fixed(entry.peaks.speed.value, 3)}@${fixed(entry.peaks.speed.seconds, 3)}`.padEnd(19)} ${fixed(largest, 5).padEnd(22)} ${failed.length ? `FAILS ${failed.join(',')}` : entry.recipe === 'teleport-no-reset' ? 'injected sweep seen' : 'as #331 asks'}`)
+    console.info(`  ${entry.recipe.padEnd(17)} ${String(entry.rate).padStart(4)}  ${entry.deterministic ? 'yes' : 'NO '}  ${`${zero.substeps} ${fixed((zero.delta ?? Number.NaN) * 1000, 2)} ms ${fixed(zero.carry * 1000, 3)} ms${zero.reset ? ' reset' : zero.relocated ? ' relocated' : ''}`.padEnd(37)} ${`${fixed(entry.peaks.speed.value, 3)}@${fixed(entry.peaks.speed.seconds, 3)}`.padEnd(19)} ${fixed(largest, 5).padEnd(22)} ${failed.length ? `FAILS ${failed.join(',')}` : entry.recipe === 'teleport-no-reset' ? 'injected sweep seen' : 'as #331 asks'}`)
   }
 }
 

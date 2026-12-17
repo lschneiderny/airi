@@ -1,4 +1,6 @@
-import { AnimationClip, AnimationMixer, LoopRepeat, NumberKeyframeTrack, Quaternion, QuaternionKeyframeTrack, Vector3, VectorKeyframeTrack } from 'three'
+import type { MMDTransitionPhysics } from './frame-pipeline'
+
+import { AnimationClip, AnimationMixer, LoopRepeat, Matrix4, NumberKeyframeTrack, Quaternion, QuaternionKeyframeTrack, Vector3, VectorKeyframeTrack } from 'three'
 import { describe, expect, it, vi } from 'vitest'
 
 import { createModel } from './__fixtures__/model'
@@ -118,6 +120,90 @@ describe('mmd frame pipeline', () => {
     pipeline.step(1)
     expect(physicsDt).toEqual([1 / 60, 2 / 65, 2 / 65, 2 / 65])
     expect(stageDt).toEqual([1 / 60, 2 / 65, 1 / 30, 1 / 20])
+  })
+
+  it('hands a service that bounds its own substeps the frame\'s whole capped delta', () => {
+    const { mmd, pipeline } = fixture()
+    const physicsDt: number[] = []
+    const physics: MMDTransitionPhysics = {
+      boundsOwnSteps: true,
+      createHelper: () => { throw new Error('Unused helper') },
+      relocate: () => {},
+      reset: () => {},
+      update: dt => physicsDt.push(dt),
+    }
+    mmd.physics = physics
+    pipeline.options.physics = true
+    pipeline.step(1 / 60)
+    pipeline.step(1 / 30)
+    pipeline.step(0.1)
+    expect(physicsDt).toEqual([1 / 60, 1 / 30, 1 / 20])
+  })
+
+  it('relocates a transition service by the composed moves, lets a reset win, and resets Bullet instead', () => {
+    const { mmd, pipeline } = fixture()
+    const events: string[] = []
+    const transition: MMDTransitionPhysics = {
+      boundsOwnSteps: true,
+      createHelper: () => { throw new Error('Unused helper') },
+      relocate: transform => events.push(`relocate ${new Vector3().setFromMatrixPosition(transform).toArray().join(',')}`),
+      reset: () => events.push('reset'),
+      update: () => events.push('physics'),
+    }
+    mmd.physics = transition
+    pipeline.options.physics = true
+    pipeline.step(1 / 60)
+    events.length = 0
+    pipeline.requestPhysicsRelocation(new Matrix4().makeTranslation(1, 0, 0))
+    pipeline.requestPhysicsRelocation(new Matrix4().makeTranslation(0, 0, 2))
+    pipeline.step(1 / 60)
+    expect(events).toEqual(['relocate 1,0,2', 'physics'])
+
+    events.length = 0
+    pipeline.requestPhysicsRelocation(new Matrix4().makeTranslation(1, 0, 0))
+    pipeline.requestPhysicsReset()
+    pipeline.step(1 / 60)
+    pipeline.step(1 / 60)
+    expect(events).toEqual(['reset', 'physics', 'physics'])
+
+    events.length = 0
+    mmd.physics = { createHelper: transition.createHelper, reset: transition.reset, update: transition.update }
+    pipeline.requestPhysicsRelocation(new Matrix4().makeTranslation(1, 0, 0))
+    pipeline.step(1 / 60)
+    expect(events).toEqual(['reset', 'physics'])
+  })
+
+  it('resets physics when it is turned back on, and drops a relocation asked for while it was off', () => {
+    const { mmd, pipeline } = fixture()
+    const events: string[] = []
+    const physics: MMDTransitionPhysics = {
+      boundsOwnSteps: true,
+      createHelper: () => { throw new Error('Unused helper') },
+      relocate: () => events.push('relocate'),
+      reset: () => events.push('reset'),
+      update: () => events.push('physics'),
+    }
+    mmd.physics = physics
+    pipeline.setPhysicsEnabled(true)
+    pipeline.step(1 / 60)
+    pipeline.setPhysicsEnabled(false)
+    pipeline.step(1 / 60)
+    pipeline.requestPhysicsRelocation(new Matrix4().makeTranslation(1, 0, 0))
+    pipeline.step(1 / 60)
+    expect(events).toEqual(['reset', 'physics'])
+
+    events.length = 0
+    pipeline.setPhysicsEnabled(true)
+    pipeline.step(1 / 60)
+    pipeline.step(1 / 60)
+    expect(events).toEqual(['reset', 'physics', 'physics'])
+
+    // Off and on again between two frames, as while paused, it still starts again.
+    events.length = 0
+    pipeline.setPhysicsEnabled(false)
+    pipeline.setPhysicsEnabled(true)
+    pipeline.step(1 / 60)
+    expect(events).toEqual(['reset', 'physics'])
   })
 
   it('counts requested physics resets once per applied reset and never counts a loop wrap', () => {

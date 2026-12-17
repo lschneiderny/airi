@@ -1,4 +1,5 @@
-import type { MMD, PhysicsService } from '@moeru/three-mmd'
+import type { MMD } from '@moeru/three-mmd'
+import type { MMDTransitionPhysics } from '@proj-airi/stage-ui-mmd/composables/mmd/frame-pipeline'
 import type { MMDSecondaryPhysics } from '@proj-airi/stage-ui-mmd/composables/mmd/secondary'
 import type { SkinnedMesh } from 'three'
 
@@ -43,6 +44,8 @@ export interface ReplayUpdates {
   readonly delta: (number | null)[]
   /** Whether the service reset on this update, before its step. */
   readonly reset: boolean[]
+  /** Whether the service relocated rigidly on this update, before its step. */
+  readonly relocated: boolean[]
   /** Substeps the service took, from its own count. */
   readonly substeps: number[]
   /**
@@ -89,14 +92,17 @@ export interface ReplayResult {
 }
 
 /**
- * Stands in the physics slot in front of the secondary service. It forwards every call unchanged and records what the
- * pipeline asked: the delta each update received, each reset, and, on the updates the replay watches, the transforms the
- * service reads. A direct stall replaces the pipeline's delta for one update.
+ * Stands in the physics slot in front of the secondary service. It forwards every call unchanged, including the
+ * transition contract the pipeline reads, and records what the pipeline asked: the delta each update received, each
+ * reset and relocation, and, on the updates the replay watches, the transforms the service reads. A direct stall
+ * replaces the pipeline's delta for one update.
  */
-class ServiceProbe implements PhysicsService {
+class ServiceProbe implements MMDTransitionPhysics {
   readonly affectsIK: boolean
+  readonly boundsOwnSteps: true
   delta: number | null = null
   resetSeen = false
+  relocatedSeen = false
   /** A delta to deliver instead of the pipeline's on the next update. */
   override: number | null = null
   watch = false
@@ -105,6 +111,12 @@ class ServiceProbe implements PhysicsService {
 
   constructor(private readonly service: MMDSecondaryPhysics, private readonly read: () => ReplayInputs) {
     this.affectsIK = service.affectsIK ?? false
+    this.boundsOwnSteps = service.boundsOwnSteps
+  }
+
+  relocate(transform: Matrix4): void {
+    this.relocatedSeen = true
+    this.service.relocate(transform)
   }
 
   createHelper<T>(): T {
@@ -164,9 +176,10 @@ export interface ReplayOptions {
  * Replays a pose recording at the plan's rate through the app's frame pipeline and the secondary solver's physics
  * service, on a freshly loaded copy of the model. One pose stage sets the recording's pose at the replay's own clock,
  * which advances by the delta the pipeline hands its stages, as clip playback does; grants and IK stay off, because the
- * recording holds their result. The pipeline then caps and delivers its physics delta and runs any reset, exactly as in
- * the app. A seek, cut or teleport asks the pipeline for a reset as the scene does; a wrap plays a trackless looping
- * action on the mixer, so the pipeline resets on the mixer's own loop event.
+ * recording holds their result. The pipeline then caps and delivers its physics delta and runs any reset or relocation,
+ * exactly as in the app. A seek or cut asks the pipeline for a reset; an announced teleport asks it for a rigid
+ * relocation by the root's move, through the call the scene's teleport makes; a wrap plays a trackless looping action on
+ * the mixer, so the pipeline resets on the mixer's own loop event.
  */
 export async function replayRecording(options: ReplayOptions): Promise<ReplayResult> {
   const { recording, plan } = options
@@ -263,7 +276,7 @@ export async function replayRecording(options: ReplayOptions): Promise<ReplayRes
     }
 
     const count = plan.updates.length
-    const updates: ReplayUpdates = { wall: [], interval: [], advance: [], pose: [], root: [], offsetX: [], event: [], delta: [], reset: [], substeps: [], carry: [], capped: [], deflection: [], speed: [] }
+    const updates: ReplayUpdates = { wall: [], interval: [], advance: [], pose: [], root: [], offsetX: [], event: [], delta: [], reset: [], relocated: [], substeps: [], carry: [], capped: [], deflection: [], speed: [] }
     const zeroWall = plan.updates[plan.zeroUpdate].wall
     const first = plan.updates.findIndex(update => update.wall >= Math.min(plan.leadWall, zeroWall) - LEAD_SECONDS - 1e-9)
     const window = new Float32Array((count - first) * segmentCount * 3)
@@ -282,12 +295,16 @@ export async function replayRecording(options: ReplayOptions): Promise<ReplayRes
       state.interval = planned.interval
       probe.delta = null
       probe.resetSeen = false
+      probe.relocatedSeen = false
       probe.override = event?.kind === 'stall-direct' ? planned.interval : null
       probe.watch = k === plan.eventUpdate || k === plan.zeroUpdate || k === plan.before?.update
       probe.seen = null
       probe.seenAtReset = null
-      if ((event?.kind === 'jump' && event.reason !== 'wrap') || (event?.kind === 'teleport' && event.reset))
+      if (event?.kind === 'jump' && event.reason !== 'wrap')
         pipeline.requestPhysicsReset()
+      // The pose stage moves the mesh one bind height along x on this update; the scene's teleport asks the same way.
+      if (event?.kind === 'teleport' && event.announced)
+        pipeline.requestPhysicsRelocation(new Matrix4().makeTranslation(height, 0, 0))
       pipeline.step(planned.interval)
       const stats = service.stats()
       const substeps = stats.substeps - substepsSoFar
@@ -327,6 +344,7 @@ export async function replayRecording(options: ReplayOptions): Promise<ReplayRes
       updates.event.push(event?.kind ?? null)
       updates.delta.push(probe.delta)
       updates.reset.push(probe.resetSeen)
+      updates.relocated.push(probe.relocatedSeen)
       updates.substeps.push(substeps)
       updates.carry.push(carry)
       updates.capped.push(counted.capped)

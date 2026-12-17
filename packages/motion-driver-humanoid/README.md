@@ -1718,7 +1718,12 @@ current skeleton to its simulated one. The solver adds no twist and moves no bon
   the mass below each segment at the hang angle under MMD's gravity of 98 (`REST_SAG_GRAVITY`), or the author's spring
   where that is stiffer. The solver reads the table every substep, so a new hang angle applies without a reset.
 - `reset()` puts every particle at its base position and every swing at identity, and clears velocities, the carry
-  and the last frame inputs. The first `step` resets by itself.
+  and the last frame inputs. The first `step` resets by itself. Use it for a seek, a cut or any jump of the pose.
+- `relocate(rotation, translation)` moves the whole simulation by one rigid transform for a teleport: particles, the
+  last and current frame inputs and the collider history move, velocities and swings turn, and the carry and contact
+  sides stay, and the contact grid moves and turns along so contacts are solved in the same order. Call it before
+  writing the destination's inputs; the next `step` continues as if the body had stood there all along and sweeps
+  nothing across the jump. `reset` puts the grid back square to the world.
 - `boneStretch()` reports the largest share by which a segment's length differs from its rest length.
 
 The solver uses `Float64Array` positions, no clock and no randomness, so two runs give identical arrays. The

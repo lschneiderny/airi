@@ -1842,9 +1842,10 @@ move, so a speed ratio alone does not show a larger jump. Crossing-case differen
 floors 0, 0.02, 0.05 and 0.1 model units (`contactMismatchByFloor`); floor 0 is the raw count. A common sample in a
 stall's or a pause's gap counts as a `gap`; a sample both sides updated at without a reading counts as `missing`.
 
-`--capture`, with `--span scored` and `--recording`, also writes each primary replay to
+`--capture`, with `--recording`, also writes each primary replay to
 `captures/<recipe>-<rate>/` as a pose recording and a simulated capture at the replay's own rate, frame `n` at
-`n / rate`. `pnpm -F @proj-airi/motion-review replay` plays them on the textured model, so a 30 or 144 Hz replay is
+`n / rate`. With `--span event` it takes only the recipes whose updates all fall on that grid (`GRID_RECIPES`:
+`none`, the seeks, `cut`, `wrap`, `teleport` and `teleport-no-reset`); a teleport's recording carries the root's move. `pnpm -F @proj-airi/motion-review replay` plays them on the textured model, so a 30 or 144 Hz replay is
 seen as the solver ran it, not as a 60 Hz run. An update that a recording step adds between two of the rate's own is
 played and not shown. The files name the replaying checkout and the recorded run's scenario, lengths and knobs.
 
@@ -1885,14 +1886,14 @@ start of the recovery clock:
 | `seek-forward`, `seek-backward` | pose and root jump 1 s; the scene's reset request | at the event |
 | `cut` | the pose jumps 0.5 s while the root stays; the reset request | at the event |
 | `wrap` | a trackless looping action on the mixer wraps, the pose returns to scored second 0, and the pipeline resets on the mixer's loop event | at the event |
-| `teleport` | the root moves one bind height along the ground line; the reset request, as the app's teleport does today | at the event |
-| `carry-teleport` | `teleport`, after a frame half a substep late, so the solver carries time into it; the next update lasts a probe interval whose substeps differ for a kept and a cleared carry, with today's physics cap and without it, and the one after returns to the grid | at the event |
-| `teleport-no-reset` | `teleport` without the reset: an injected fault, so the solver sweeps across the jump | at the event |
+| `teleport` | the root moves one bind height along the ground line; the replay asks the pipeline for a rigid relocation by that move (`requestPhysicsRelocation`), as the scene's teleport does | at the event |
+| `carry-teleport` | `teleport`, after a frame half a substep late, so the solver carries time into it; the next update lasts a probe interval whose substeps differ for a kept and a cleared carry, with Bullet's physics cap and without it, and the one after returns to the grid | at the event |
+| `teleport-no-reset` | `teleport` unannounced, with neither a relocation nor a reset: an injected fault, so the solver sweeps across the jump | at the event |
 
 `<out>/<label>/recording/` holds the recording. `<out>/<label>/replays/` holds
 per recipe and rate `<recipe>-<rate>.json`, with the update sequence (elapsed
 time, frame interval, playback advance, recording times of pose and root,
-teleport offset, event, delta received, reset, substeps, the carry and cap as
+teleport offset, event, delta received, reset, relocation, substeps, the carry and cap as
 the solver counts them, and per-update deflection and speed), the service's
 inputs on the event's update, at the start of the recovery clock and on the
 stall's first endpoint, and two float32 files over every update from 1 s before
@@ -1937,11 +1938,11 @@ the recovery.
 `behaviour` lists what each event does against what #331 asks: for a stall, a
 service delta equal to the pose's advance, eight substeps and an empty carry; no catch-up after a stall or a pause, a reset
 on the destination for a seek, cut or wrap, and a rigid relocation that keeps
-the carry for a teleport. `rigid-relocation` passes when no reset ran and the
-output on the event's update and the next matches the replay without the
+the carry for a teleport. `rigid-relocation` passes when no reset ran, the
+service relocated on the event's update, and the output on the event's update and the next matches the replay without the
 teleport to within `RELOCATION_TOLERANCE`, an equality tolerance for float
-rounding. `teleport-no-reset` must fail that check (`sweep-detected`), which
-shows the check can see a sweep. The solver does not expose its carry, so the
+rounding. `teleport-no-reset` must fail that check with an output that differs
+beyond that tolerance (`sweep-detected`), which shows the check can see a sweep. The solver does not expose its carry, so the
 carry columns are what its carry rule expects from the deltas and resets
 observed, and they hold while the observed substeps match: `carryBreak` names
 the first update where they do not. `carry-kept` passes only when the observed

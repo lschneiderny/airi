@@ -245,7 +245,7 @@ drawing buffer at one pixel per DIP (`stagePixelRatio`), and stands the root at
 `(homeX, -footBaselineY, 0)` with one physics reset. The calibration needs the
 model height, so the host reads it from the `stageModel` diagnostics field
 after the load. `setRootX(x, { teleport })` writes the root x (`teleport: true`
-resets physics once, `false` never does). `characterPlacement`, the projected
+relocates physics rigidly with her once, `false` never does). `characterPlacement`, the projected
 rect of the skeleton bounds in work-area DIP, is exposed on the scene,
 published in the diagnostics snapshot and emitted as a `placement` event.
 `body/attention.ts` resolves cursor and chat points onto the plane `0.6 * D`
@@ -328,10 +328,15 @@ stages apply expressions, blink, and lip-sync after physics. User edits of the
 model transform and animation loops request a physics reset. In stage mode the
 rule is split: per-frame root motion from the `locomotion` stage and a drag
 (`setRootX` with `teleport: false`) never reset physics, so hair and skirts
-feel the travel, and a teleport resets it once. During a measurement,
-`measurement.physicsResets` counts the resets that callers requested
-(`requestPhysicsReset`, for example a stage teleport); loop wraps are not
-counted.
+feel the travel. A teleport asks for a rigid relocation
+(`requestPhysicsRelocation` with the root's world move): the secondary solver
+carries hair and cloth there with their shape, motion and fractional time, and
+sweeps nothing across the jump; Bullet cannot, so it resets once. A teleport
+that stops a stride or a step cuts the pose as well, so it resets. A reset asked
+for in the same frame, a loop wrap, a motion driver switch, or physics turned
+back on (`setPhysicsEnabled`) resets at the destination instead. During a measurement, `measurement.physicsResets` counts
+the resets that callers requested (`requestPhysicsReset`, and a relocation that
+Bullet turns into a reset); loop wraps and re-enables are not counted.
 
 The pipeline clamps a frame's time to 1/20 s and lets physics catch up by at
 most two of Ammo's fixed 1/65 s steps per frame
@@ -341,7 +346,10 @@ drops the simulated time beyond two steps instead of carrying it into later
 frames. One Ammo step costs about 10 ms of main-thread time for a full model,
 so an uncapped catch-up after one late frame made the next frames late as well.
 Pose stages keep the full clamped time; only the physics clock slows on those
-late frames.
+late frames. The secondary solver bounds its own work instead
+(`MMDTransitionPhysics`): it gets the frame's whole clamped time, at most
+50 ms, spans the displayed change in at most eight 1/240 s substeps, and drops
+the rest with its carry. Neither playback nor physics catches up later.
 
 The scene registers these pose stages in order: `natural`, `locomotion`,
 `body-torso`, `foot-contact`, `body-head`, `body-arms`, `eyes`, `classic-gaze`,

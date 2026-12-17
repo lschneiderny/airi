@@ -854,6 +854,56 @@ describe('secondarySolver', () => {
       expect(directionDifferenceDegrees(smooth.solver, stalled.solver, segment)).toBeLessThan(0.5)
   })
 
+  it('carries shape, motion, carry and collider history through a rigid relocation, without sweeping the jump', () => {
+    // A quarter turn about the vertical, gravity's axis, and a move of several rig sizes.
+    const half = Math.PI / 4
+    const rotation = [0, Math.sin(half), 0, Math.cos(half)] as const
+    const translation = [7, 0.5, -3] as const
+    const relocate = (list: Float64Array): void => {
+      for (let i = 0; i < list.length; i += 3) {
+        const [x, y, z] = [list[i], list[i + 1], list[i + 2]]
+        // A quarter turn about y takes x to -z and z to x.
+        list[i] = z + translation[0]
+        list[i + 1] = y + translation[1]
+        list[i + 2] = -x + translation[2]
+      }
+    }
+    const still = withHang(latticeWithCapsule())
+    const moved = withHang(latticeWithCapsule())
+    const swept = withHang(latticeWithCapsule())
+    // 50 Hz leaves a carry of 0.8 substeps after every update; the capsule moves through the lattice the whole time.
+    const frame = (k: number, solver: SecondarySolver, rest: Float64Array, away: boolean): number => {
+      placeCapsule(solver, -2 + k / 25)
+      placeRig(solver, rest, sway(k / 50))
+      if (away) {
+        relocate(solver.basePosition)
+        relocate(solver.colliderA)
+        relocate(solver.colliderB)
+      }
+      return solver.step(1 / 50)
+    }
+    for (let k = 1; k <= 40; k++) {
+      for (const { solver, rest } of [still, moved, swept])
+        frame(k, solver, rest, false)
+    }
+    moved.solver.relocate(rotation, translation)
+    const counts: number[][] = [[], []]
+    for (let k = 41; k <= 70; k++) {
+      counts[0].push(frame(k, still.solver, still.rest, false))
+      counts[1].push(frame(k, moved.solver, moved.rest, true))
+      frame(k, swept.solver, swept.rest, true)
+    }
+    const expected = still.solver.position.slice()
+    relocate(expected)
+    const gap = (solver: SecondarySolver): number => Math.max(...Array.from(expected, (value, i) => Math.abs(value - solver.position[i])))
+
+    // The same substeps, so the carry came through, and the same shape where the body now stands.
+    expect(counts[1]).toEqual(counts[0])
+    expect(gap(moved.solver)).toBeLessThan(1e-9)
+    // Without the relocation the solver drags the lattice across the jump.
+    expect(gap(swept.solver)).toBeGreaterThan(0.1)
+  })
+
   it('returns a bent chain to its rest direction without gravity', () => {
     const { solver, rest } = withHang(chainSketch(4, [1, 0, 0], { length: 0.5 }))
     hold(solver, rest, 2)
@@ -890,6 +940,89 @@ describe('contact between simulated bodies', () => {
     expect(crossChains(true).worst).toBeLessThan(-0.15)
 
     expect(crossChains().worst).toBeGreaterThan(-0.02)
+  })
+
+  /** Chain B, placed, sweeps through chain A so that A's samples come between two of B's, 0.125 from each, and both push them at once. */
+  function competingContacts(): RigSketch {
+    const sketch = twoChains([0, 0, 0], [0, -1, 0], [-0.875, -0.75, -1], [1, 0, 0])
+    sketch.particles.slice(4).forEach((particle) => {
+      particle.mass = 0
+    })
+    // Still, placed chains far off, so the rig has more samples than a search cube has cells and the grid is searched.
+    for (let chain = 0; chain < 14; chain++) {
+      const first = sketch.particles.length
+      for (let i = 0; i < 4; i++)
+        sketch.particles.push({ at: [20 + chain, -0.5 * i, 0], mass: 0 })
+      for (let i = 0; i < 3; i++) {
+        sketch.segments.push({ from: first + i, to: first + i + 1, parent: i === 0 ? -1 : sketch.segments.length - 1 })
+        for (const t of [0.5, 1])
+          sketch.samples!.push({ a: first + i, b: first + i + 1, t, radius: 0.1, colliders: [], group: 2 })
+      }
+    }
+    return sketch
+  }
+
+  /** A move of no whole number of grid cells, after a quarter turn about y (x to -z, z to x) when `turned`. */
+  function rigidMove(turned: boolean): { rotation: [number, number, number, number], apply: (list: Float64Array) => void } {
+    const translation = [3.3, 0.7, -1.9]
+    const half = turned ? Math.PI / 4 : 0
+    return {
+      rotation: [0, Math.sin(half), 0, Math.cos(half)],
+      apply: (list) => {
+        for (let i = 0; i < list.length; i += 3) {
+          const [x, y, z] = [list[i], list[i + 1], list[i + 2]]
+          list[i] = (turned ? z : x) + translation[0]
+          list[i + 1] = y + translation[1]
+          list[i + 2] = (turned ? -x : z) + translation[2]
+        }
+      },
+    }
+  }
+
+  it.each([false, true])('solves competing contacts in the same order after a rigid move (turned: %s), so the shape comes through', (turned) => {
+    const move = rigidMove(turned)
+    const run = (away: boolean): SecondarySolver => {
+      const { rig, rest } = buildRig(competingContacts())
+      const solver = new SecondarySolver(rig, { gravity: [0, 0, 0] })
+      // The jump comes mid-sweep.
+      for (let frame = 1; frame <= 60; frame++) {
+        if (away && frame === 28)
+          solver.relocate(move.rotation, [3.3, 0.7, -1.9])
+        solver.basePosition.set(rest)
+        placeChains(solver, rest, [0, 0, 0], [0, 0, frame / 30])
+        if (away && frame >= 28)
+          move.apply(solver.basePosition)
+        solver.step(1 / 60)
+      }
+      return solver
+    }
+    const expected = run(false).position.slice()
+    move.apply(expected)
+    const moved = run(true).position
+
+    expect(Math.max(...Array.from(expected, (value, i) => Math.abs(value - moved[i])))).toBeLessThan(1e-9)
+  })
+
+  it('puts the contact grid back square to the world on a reset, as a fresh solver has it', () => {
+    const move = rigidMove(true)
+    const run = (relocated: boolean): SecondarySolver => {
+      const { rig, rest } = buildRig(competingContacts())
+      const solver = new SecondarySolver(rig, { gravity: [0, 0, 0] })
+      placeChains(solver, rest, [0, 0, 0], [0, 0, 0])
+      solver.step(1 / 60)
+      if (relocated)
+        solver.relocate(move.rotation, [3.3, 0.7, -1.9])
+      for (let frame = 1; frame <= 30; frame++) {
+        solver.basePosition.set(rest)
+        placeChains(solver, rest, [0, 0, 0], [0, 0, (frame + 20) / 30])
+        if (frame === 1)
+          solver.reset()
+        solver.step(1 / 60)
+      }
+      return solver
+    }
+
+    expect(run(true).position).toEqual(run(false).position)
   })
 
   it('meets a chain the skeleton moves into another from past the search margin in one update', () => {

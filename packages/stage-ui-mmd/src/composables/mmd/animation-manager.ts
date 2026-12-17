@@ -720,7 +720,7 @@ export function createMMDAnimationManager(mmd: MMD, options: MMDAnimationManager
   }
 
   function setPhysicsEnabled(enabled: boolean): void {
-    pipeline.options.physics = enabled
+    pipeline.setPhysicsEnabled(enabled)
   }
 
   /** Sets physics gravity to `(0, -magnitude, 0)`, including during init. */

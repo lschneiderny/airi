@@ -1,7 +1,8 @@
-import { Quaternion, Vector3 } from 'three'
+import { Group, Matrix4, Quaternion, Vector3 } from 'three'
 import { describe, expect, it } from 'vitest'
 
 import { bodyFixture } from '../body/fixture'
+import { moveRootX } from '../stage-world'
 import { createMMDSecondaryPhysics } from './physics'
 
 /** The fixture's hair pendulum: a simulated bone hanging two units below the head, pointing straight down at rest. */
@@ -45,5 +46,43 @@ describe('createMMDSecondaryPhysics', () => {
     physics.reset()
     expect(hair.quaternion.angleTo(new Quaternion())).toBeLessThan(1e-9)
     expect(hairDirection().angleTo(drawn)).toBeLessThan(1e-6)
+  })
+
+  it('carries the swinging hair through a teleport of its stage group, through the pipeline, as if she had not moved', () => {
+    /** The fixture under a scaled, turned group, with the secondary service installed and the head swaying in a pose stage. */
+    const stage = () => {
+      const fixture = bodyFixture(0, Math.PI, { hair: true })
+      const group = new Group()
+      group.scale.setScalar(0.5)
+      group.rotation.y = 0.7
+      group.add(fixture.mesh)
+      fixture.mmd.setPhysics(model => createMMDSecondaryPhysics(model))
+      fixture.pipeline.options.physics = true
+      let t = 0
+      fixture.pipeline.poseStages.push({ id: 'sway', run: ({ dt }) => {
+        t += dt
+        fixture.bone('頭').quaternion.setFromAxisAngle(new Vector3(0, 0, 1), 0.6 * Math.sin(5 * t))
+      } })
+      return { ...fixture, group }
+    }
+    const still = stage()
+    const moved = stage()
+    // 50 Hz leaves the solver a fractional carry at every update.
+    for (let frame = 0; frame < 40; frame++) {
+      still.pipeline.step(1 / 50)
+      moved.pipeline.step(1 / 50)
+    }
+    moved.pipeline.requestPhysicsRelocation(moveRootX(moved.group, 40, new Matrix4()))
+    let largest = 0
+    for (let frame = 0; frame < 20; frame++) {
+      still.pipeline.step(1 / 50)
+      moved.pipeline.step(1 / 50)
+      largest = Math.max(largest, still.bone('髪').quaternion.angleTo(moved.bone('髪').quaternion))
+    }
+
+    // `angleTo` reads through `acos`, which resolves no finer than about 3e-8 near equal rotations.
+    expect(largest).toBeLessThan(1e-6)
+    // The hair was swinging, so a reset or a sweep would show.
+    expect(still.bone('髪').quaternion.angleTo(new Quaternion())).toBeGreaterThan(0.01)
   })
 })

@@ -47,6 +47,13 @@ export interface MMDRootPose {
   readonly yaw: number
 }
 
+/**
+ * How far, in model units or radians, a planted foot may lie from its bind offset for a rebase to leave the pose whole.
+ * A walk's last step settles about 0.015 units off, which re-planting moves as ordinary motion; a step set down
+ * elsewhere lies tenths of a unit and of a radian off.
+ */
+const REBASE_TOLERANCE = 0.05
+
 /** Ground frame (world x and z, model-unit heights) to the mesh-local frame of a root at `root`. */
 function toMeshAnchor(anchor: FootAnchor, root: MMDRootPose): FootAnchor {
   const dx = anchor.position.x - root.x
@@ -149,16 +156,30 @@ export class MMDFootContact {
     }
   }
 
-  /** The caller moved the root to `root`: re-plant both feet at their bind offsets beside it. */
-  rebase(root: MMDRootPose): void {
-    this.root = root
+  /**
+   * The caller moved the root to `root`: re-plant both feet at their bind offsets beside it. Answers whether that moved a
+   * foot against the root, mid-step or planted elsewhere, as after a standing turn.
+   */
+  rebase(root: MMDRootPose): boolean {
     const bind = this.bindAnchors()
+    const moved = sides.some((side) => {
+      const planted = this.planted[side]
+      if (this.steps[side] !== undefined)
+        return true
+      if (!planted)
+        return false
+      const local = toMeshAnchor(planted, this.root)
+      const { x, y, z } = bind[side].position
+      return Math.hypot(local.position.x - x, local.position.y - y, local.position.z - z) > REBASE_TOLERANCE || Math.abs(local.yaw - bind[side].yaw) > REBASE_TOLERANCE
+    })
+    this.root = root
     for (const side of sides) {
       delete this.steps[side]
       delete this.carried[side]
       this.planted[side] = toGroundAnchor(bind[side], root)
     }
     this.planner?.setAnchors(bind)
+    return moved
   }
 
   private bindAnchors(): Record<Foot, FootAnchor> {
