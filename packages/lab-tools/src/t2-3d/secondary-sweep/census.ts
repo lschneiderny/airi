@@ -221,7 +221,7 @@ export class SweepCensus {
         else
           c.untested++
         // To where collisions tested it, or for a dropped entry where they began; the collider moves from its last place.
-        this.pair.load(substep, s, entry, places.start, tested ? testedAt : places.integrated, true)
+        this.pair.load(substep, s, entry, places.start, tested ? testedAt : places.integrated, true, tested ? entry * 3 : s * 3)
         const before = this.pair.clearance(0)
         const after = this.pair.clearance(1)
         let path = { minimum: Math.min(before, after), share: before <= after ? 0 : 1 }

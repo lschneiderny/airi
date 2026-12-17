@@ -59,7 +59,8 @@ export function readTarget(substep: SweepSubstep, items: readonly TargetItem[]):
         return { tested: k !== undefined, mobile: mobile[i] === 1 || mobile[j] === 1, start: apart(at(places.start, i), at(places.start, j)), integrated: apart(testedI, testedJ), final: apart(at(places.final, i), at(places.final, j)), swept, closest: swept, exhausted: false, floor: swept }
       }
       const tested = active[item.entry] === 1
-      pair.load(substep, item.sample, item.entry, places.start, tested && read[item.entry] ? testedAt : places.integrated, true)
+      const atTest = tested && read[item.entry] === 1
+      pair.load(substep, item.sample, item.entry, places.start, atTest ? testedAt : places.integrated, true, atTest ? item.entry * 3 : item.sample * 3)
       const start = pair.clearance(0)
       const integrated = pair.clearance(1)
       const found = sweptMinimum(pair.clearanceAt, pair.lipschitz(), start, integrated)
