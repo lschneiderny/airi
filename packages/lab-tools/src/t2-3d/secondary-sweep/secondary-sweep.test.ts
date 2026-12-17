@@ -129,7 +129,7 @@ describe('sweep verdicts', () => {
 })
 
 /** Mobile sample 1, of radius 0.1, with one candidate sphere of radius 0.5 at the origin, in a stub substep. */
-function dropped(from: Vec3, to: Vec3): SweepSubstep {
+function dropped(from: Vec3, to: Vec3, after: Vec3 = to): SweepSubstep {
   const { rig } = pendulum()
   rig.samples.radius[1] = 0.1
   rig.colliders.radius[0] = 0.5
@@ -146,7 +146,7 @@ function dropped(from: Vec3, to: Vec3): SweepSubstep {
     index: 0,
     at: 1,
     view,
-    places: { start: place(from), integrated: place(to), collided: place(to), final: place(to) },
+    places: { start: place(from), integrated: place(to), collided: place(to), final: place(after) },
     active: Uint8Array.of(0),
     mobile: Uint8Array.of(0, 1),
     tested: new Float64Array(3),
@@ -161,6 +161,16 @@ describe('sweep census of a dropped entry', () => {
     census.onSubstep(dropped([1, 0, 0], [0.3, 0, 0]))
     expect(census.eventCounts['missed-candidate']).toBe(1)
     expect(census.buckets.get('all')!.collider.missedCandidate).toBe(1)
+  })
+
+  it('counts a dropped entry that crosses the body only after collisions, in the census and the crossing verdict alike', () => {
+    // Clear until collisions end; the length pass carries it through the sphere and out the far side.
+    const substep = dropped([1, 0, 0], [1, 0, 0], [-1, 0, 0])
+    const census = new SweepCensus(pendulum().rig, () => 'all')
+    census.onSubstep(substep)
+    expect(census.buckets.get('all')!.collider.missedCandidate).toBe(1)
+    const items = [{ kind: 'collider' as const, sample: 1, entry: 0, collider: 0 }]
+    expect(judgeSweep([readTarget(substep, items)], items).verdict).toBe('missed-candidate')
   })
 
   it('counts nothing for a dropped entry that stays clear', () => {

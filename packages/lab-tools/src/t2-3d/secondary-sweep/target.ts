@@ -1,6 +1,6 @@
 import type { SweepSubstep } from './sweep-tracer'
 
-import { CHECK_STEPS } from './census'
+import { CHECK_STEPS, droppedTouch } from './census'
 import { sampledMinimum, SWEEP_TOLERANCE, sweptMinimum, SweptPair, sweptPairDistance } from './swept'
 
 /** One thing a crossing's trace follows: a sample against one candidate collider entry, or a pair of samples. */
@@ -12,8 +12,8 @@ export type TargetItem
  * One item in one substep. Clearances: `start` where the previous substep left it, `integrated` where the solver tested
  * it (collisions for a body, after the pushes before it; contacts for a pair), or for an item the solver did not test
  * where that pass began, and `final` after the last length pass. `swept` is the smallest clearance on the straight
- * relative path from `start` to `integrated`, exact below 0 unless the search was `exhausted`, when an unseen dip is
- * no deeper than `floor`; `closest` reads the same path at even steps, to show how near a clear path came. `tested`
+ * relative path from `start` to `integrated`, and for a dropped body also on its path after collisions; it is exact
+ * below 0 unless a search was `exhausted`, when an unseen dip is no deeper than `floor`; `closest` reads the same path at even steps, to show how near a clear path came. `tested`
  * says whether the update's broad phase kept the item.
  */
 export interface ItemReading {
@@ -65,8 +65,19 @@ export function readTarget(substep: SweepSubstep, items: readonly TargetItem[]):
       const integrated = pair.clearance(1)
       const found = sweptMinimum(pair.clearanceAt, pair.lipschitz(), start, integrated)
       const closest = sampledMinimum(pair.clearanceAt, CHECK_STEPS)
+      let { minimum: swept, exhausted, floor } = found
+      if (!tested) {
+        // A dropped item may touch after collisions too, as the census counts it.
+        const touched = droppedTouch(pair, substep, item.sample, item.entry, { from: start, to: integrated, ...found }, (from, to) => {
+          const late = sweptMinimum(pair.clearanceAt, pair.lipschitz(), from, to)
+          exhausted ||= late.exhausted
+          floor = Math.min(floor, late.floor)
+          return late
+        })
+        swept = Math.min(swept, touched?.minimum ?? swept)
+      }
       pair.load(substep, item.sample, item.entry, places.final, places.final, false)
-      return { tested, mobile: mobile[item.sample] === 1, start, integrated, final: pair.clearance(1), swept: found.minimum, closest, exhausted: found.exhausted, floor: found.floor }
+      return { tested, mobile: mobile[item.sample] === 1, start, integrated, final: pair.clearance(1), swept, closest, exhausted, floor }
     }),
   }
 }
