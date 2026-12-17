@@ -145,8 +145,11 @@ describe('summarizeGap', () => {
     expect(summarizeGap([frame(1, 0.1, substep(0.3, 0.3))], 1, { ...onset, sheetOffset: 0.1 }).verdict).toBe('support-gap')
   })
 
-  it('puts a crossing deeper in a body the triangle may not touch first', () => {
-    expect(summarizeGap([frame(1, 0.1, substep(-0.1, 0))], 1, { ...onset, disabledDepth: 0.5 }).verdict).toBe('disabled-body')
+  it('puts a crossing deeper in a body the triangle may not touch before a sample the solver pushed out, not before its own failures', () => {
+    const deeper = { ...onset, disabledDepth: 0.5 }
+    expect(summarizeGap([frame(1, 0.1, substep(-0.1, 0))], 1, deeper).verdict).toBe('disabled-body')
+    expect(summarizeGap([frame(1, 0.1, substep(-0.1, -0.05))], 1, deeper).verdict).toBe('unresolved-contact')
+    expect(summarizeGap([frame(1, 0.1, substep(-0.1, -0.1, false))], 1, deeper).verdict).toBe('candidate-missed')
   })
 
   it('tells a sample the solver did not test from one it pushed out or left inside', () => {
@@ -156,8 +159,10 @@ describe('summarizeGap', () => {
   })
 
   it('counts a pinned sample inside a body neither as missed nor as pushed, since the solver skips it', () => {
-    const summary = summarizeGap([frame(1, 0.1, substep(-0.1, -0.1, true, false))], 1, onset)
-    expect([summary.missedTests, summary.engagedFrames.length, summary.verdict]).toEqual([0, 0, 'support-gap'])
+    for (const active of [true, false]) {
+      const summary = summarizeGap([frame(1, 0.1, substep(-0.1, -0.1, active, false))], 1, onset)
+      expect([summary.missedTests, summary.engagedFrames.length, summary.verdict]).toEqual([0, 0, 'support-gap'])
+    }
   })
 
   it('calls no coverage gap where the crossing lies outside every body the triangle may touch', () => {
