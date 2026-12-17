@@ -448,6 +448,14 @@ describe('mmd motion diagnostics channel', () => {
 
       store.command({ type: 'command', name: 'stopClip' })
       expect(store.clipRequest).toEqual({ seq: 3, name: null, loop: undefined })
+
+      // A QA timing fixture travels with the play; absent lists default to empty, and a malformed one is refused.
+      store.command({ type: 'command', name: 'playClip', value: { name: 'act', timing: { points: [0.37, 0.83], intervals: [[1.1, 1.4]], endSeconds: 2.2 } } })
+      expect(store.clipRequest).toEqual({ seq: 4, name: 'act', loop: undefined, timing: { points: [0.37, 0.83], intervals: [[1.1, 1.4]], endSeconds: 2.2, pace: [] } })
+      for (const timing of [{ points: ['0.3'] }, { intervals: [[1]] }, { endSeconds: Number.NaN }, { pace: [{ start: 0, end: 1 }] }, { audio: 'common-start' }])
+        store.command({ type: 'command', name: 'playClip', value: { name: 'act', timing } } as unknown as MMDMotionCommand)
+      expect(store.clipRequest?.seq).toBe(4)
+      expect(warning).toHaveBeenCalledTimes(1)
     }
     finally {
       warning.mockRestore()

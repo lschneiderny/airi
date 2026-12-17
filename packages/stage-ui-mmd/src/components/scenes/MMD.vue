@@ -15,6 +15,7 @@ import type { BodyActionKind, BodyActionRequest, BodyDirectorReport } from '@pro
 import type { IdleClipCandidate, IdleClipHistory } from '@proj-airi/motion-driver-humanoid/idle-clips'
 import type { GaitBaseline } from '@proj-airi/motion-driver-humanoid/locomotion'
 import type { MotionTraceEvent } from '@proj-airi/motion-driver-humanoid/motion-trace'
+import type { TimeMap } from '@proj-airi/motion-driver-humanoid/retime'
 import type { BodyIntent } from '@proj-airi/motion-driver-humanoid/types'
 import type { CursorReport } from '@proj-airi/motion-driver-natural/cursor-notice'
 import type { NaturalEmotionStrengths } from '@proj-airi/motion-driver-natural/emotion-strengths'
@@ -36,7 +37,7 @@ import type { MMDOverlayStage } from '../../composables/mmd/overlays'
 import type { MMDHostWorld } from '../../composables/mmd/stage-performer'
 import type { MMDStageExtent, MMDStageWorld } from '../../composables/mmd/stage-world'
 import type { MMDStanceDirector } from '../../composables/mmd/stance'
-import type { MMDMotionSnapshot } from '../../stores/motion-diagnostics'
+import type { MMDClipTimingFixture, MMDMotionSnapshot } from '../../stores/motion-diagnostics'
 import type { MMDMotionTraceSource } from '../../stores/motion-trace'
 import type { ResolvedMMDModel } from '../../utils/mmd-loader'
 
@@ -45,6 +46,7 @@ import { NO_CAPABILITIES } from '@proj-airi/character-mind'
 import { deriveClipMeta, effectiveLayer } from '@proj-airi/motion-driver-humanoid/clip-meta'
 import { initialIdleClipHistory, pickIdleClip } from '@proj-airi/motion-driver-humanoid/idle-clips'
 import { LOCOMOTION_MODE_CODES } from '@proj-airi/motion-driver-humanoid/motion-trace'
+import { planRetime, timeMapDuration } from '@proj-airi/motion-driver-humanoid/retime'
 import { dormantIdleView } from '@proj-airi/motion-driver-natural/idle-schedule'
 import { coverRect } from '@proj-airi/stage-shared'
 import { defaultExpressionPerformanceSettings, Emotion, EMOTION_VALUES, selectManualHold } from '@proj-airi/stage-shared/expression-performance'
@@ -245,6 +247,8 @@ let cardWalkBaseline: GaitBaseline | undefined
 /** The walking baseline the body reads this frame: a running preview's, otherwise the card's. */
 let walkBaseline: GaitBaseline | undefined
 const requestedKinds = new Map<number, BodyActionKind>()
+/** The time map planned for a request before the director read it; only a QA timing fixture plans one. */
+const requestedTimeMaps = new Map<number, TimeMap>()
 const loadedClips = new Map<string, { clip: AnimationClip, mask: ClipBoneMask }>()
 const actionDrops = { unknown: 0, notExposed: 0, notGesture: 0, superseded: 0 }
 const ACT_DROP_COUNTER: Record<ActActionDropReason, keyof typeof actionDrops> = {
@@ -944,6 +948,7 @@ function disposeModel() {
   registeredMotions.clear()
   loadedClips.clear()
   requestedKinds.clear()
+  requestedTimeMaps.clear()
   pendingAction = null
   actionFeedback = null
   playedActionSeq = null
@@ -1171,7 +1176,7 @@ function isBaseEligible(name: string): boolean {
  * Queues a clip for the director (or a stop with `null`). Returns false when the clip is not usable on this model.
  * Kind, layer and loop come from the derived metadata and the user's curation; an unknown clip defaults to an upper gesture.
  */
-function requestPerform(name: string | null, options: { loop?: boolean, source: BodyActionRequest['source'] }): boolean {
+function requestPerform(name: string | null, options: { loop?: boolean, source: BodyActionRequest['source'], timing?: MMDClipTimingFixture }): boolean {
   if (!capabilities.value.body || !stance || !loadedModelKey)
     return false
   // A request the director has not read yet gives way to this one.
@@ -1196,18 +1201,41 @@ function requestPerform(name: string | null, options: { loop?: boolean, source: 
   }
   const layer = meta ? effectiveLayer(meta, curation.kind) : 'upper'
   const actionKind: BodyActionKind = kind === 'stance' ? 'action' : kind
+  const loop = options.loop ?? curation.loop ?? meta?.loop ?? false
+  // The map and its duration are planned before the director reads the request, which then holds that duration for
+  // retries, remaining time and the watchdog. Only a one-shot with a QA timing fixture is retimed; it asserts no audio.
+  let timeMap: TimeMap | null = null
+  if (options.timing && !loop && meta) {
+    try {
+      timeMap = planRetime({
+        sourceSeconds: meta.durationMs / 1000,
+        timing: { audio: 'none', points: options.timing.points, intervals: options.timing.intervals },
+        endSeconds: options.timing.endSeconds,
+        pace: options.timing.pace,
+      })
+    }
+    catch (error) {
+      console.warn(`[mmd] perform skipped: "${name}" timing fixture refused: ${errorMessageFrom(error) ?? 'invalid timing'}`)
+      return false
+    }
+  }
   pendingAction = {
     seq,
     clipId: name,
     kind: actionKind,
     layer: layer === 'full' ? 'full' : 'upper',
-    loop: options.loop ?? curation.loop ?? meta?.loop ?? false,
-    durationMs: meta?.durationMs ?? 0,
+    loop,
+    durationMs: timeMap ? timeMapDuration(timeMap) * 1000 : meta?.durationMs ?? 0,
     source: options.source,
   }
   requestedKinds.set(seq, actionKind)
   if (requestedKinds.size > 16)
     requestedKinds.delete(requestedKinds.keys().next().value as number)
+  if (timeMap) {
+    requestedTimeMaps.set(seq, timeMap)
+    if (requestedTimeMaps.size > 16)
+      requestedTimeMaps.delete(requestedTimeMaps.keys().next().value as number)
+  }
   return true
 }
 
@@ -1224,6 +1252,7 @@ function obeyAction() {
         layer: action.layer,
         loop: action.loop,
         kind: requestedKinds.get(action.seq) === 'dance' ? 'dance' : 'action',
+        timeMap: requestedTimeMaps.get(action.seq),
       })
     }
     return
@@ -1691,7 +1720,7 @@ watch(() => diagnostics.performanceLayerRequest, (request) => {
 // gesture repeat cooldown so QA can replay a gesture.
 watch(() => diagnostics.clipRequest, (request) => {
   if (request)
-    requestPerform(request.name, { source: 'debug', loop: request.loop })
+    requestPerform(request.name, { source: 'debug', loop: request.loop, timing: import.meta.env.DEV ? request.timing : undefined })
 })
 
 useEventListener(canvasRef, ['pointerdown', 'pointermove', 'pointerup', 'pointerleave', 'pointercancel'], (event: PointerEvent) => {
