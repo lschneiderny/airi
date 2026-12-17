@@ -94,7 +94,7 @@ export class SolverCauseJudge implements SurfaceCauseJudge {
     if (a.simulated && b.simulated)
       return this.judgeCloths(input)
     const [cloth, clothTriangle, part] = a.simulated ? [a, input.triangleA, b] : [b, input.triangleB, a]
-    const colliders = this.collidersOfPart.get(part.name) ?? []
+    const colliders = this.collidersOf(part.name)
     if (!colliders.length)
       return { cause: 'no-collider', reason: `${part.name} has no bone-following body`, evidence: { colliders: 0 } }
     const samples = this.samplesOf(clothTriangle)
@@ -185,8 +185,13 @@ export class SolverCauseJudge implements SurfaceCauseJudge {
     return { cause: 'between-samples', reason: 'the cloths cross where no eligible pair of samples meets', evidence: { sampleClearance: clearance, pairs: pairs.length } }
   }
 
+  /** The colliders of a part: the bone-following bodies on the bones that give the part its name. */
+  collidersOf(part: string): readonly number[] {
+    return this.collidersOfPart.get(part) ?? []
+  }
+
   /** The samples carried or ended by the simulated bones that skin a tested triangle. */
-  private samplesOf(triangle: number): number[] {
+  samplesOf(triangle: number): number[] {
     const { parts } = this
     const found = new Set<number>()
     for (let corner = 0; corner < 3; corner++) {
