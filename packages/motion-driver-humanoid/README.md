@@ -648,6 +648,7 @@ at playback time `t`.
   while both gap ends stay fixed. The free tail after the last protected time stretches to `endSeconds`, which may not
   be shorter than the clip.
 - Timing outside the clip, an inverted interval, a shortened end or a non-positive pace weight throws `RangeError`.
+  The planner also rejects weights that overflow or collapse distinct playback times.
 
 No app source supplies trusted timing yet. Imported clips carry no contact marks, and speech audio has no start shared
 with the motion, so every app request keeps its original timing. A development build's `playClip` diagnostics command
