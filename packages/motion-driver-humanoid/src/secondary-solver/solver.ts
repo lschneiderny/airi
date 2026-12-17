@@ -103,10 +103,14 @@ export class SecondarySolver {
   private contactDistance: Float64Array
   private contactCount = 0
   /**
-   * Where the contact grid's cells start, moved by `relocate`: the grid sets the order in which contact pairs are found
-   * and solved, so a body relocated by a translation keeps its cells and solves its contacts in the same order.
+   * Where the contact grid's cells start and its x, y and z axes, moved and turned by `relocate`: the grid sets the order
+   * in which contact pairs are found and solved, so a relocated body keeps its cells and solves its contacts in the same
+   * order. A reset puts the grid back square to the world at its origin, and ordinary playback never moves it.
    */
   private readonly gridOrigin = new Float64Array(3)
+  private readonly gridAxes = new Float64Array([1, 0, 0, 0, 1, 0, 0, 0, 1])
+  /** Each sample's centre in the grid's frame, for this update's search. */
+  private readonly gridCentre: Float64Array
   /** Per bucket, the last sample (plus one) that searched it, so a search visits each bucket once. */
   private readonly bucketStamp: Int32Array
   private gravity: [number, number, number]
@@ -188,6 +192,7 @@ export class SecondarySolver {
     this.bucketSamples = new Int32Array(samples.count)
     this.sampleBucket = new Int32Array(samples.count)
     this.sampleCentre = new Float64Array(samples.count * 3)
+    this.gridCentre = new Float64Array(samples.count * 3)
     this.sampleMove = new Float64Array(samples.count * 3)
     this.contactPairs = new Int32Array(Math.max(samples.count, 16) * 2)
     this.contactDistance = new Float64Array(Math.max(samples.count, 16))
@@ -227,6 +232,8 @@ export class SecondarySolver {
     this.rememberInputs()
     this.interpolateColliders(1)
     this.carry = 0
+    this.gridOrigin.fill(0)
+    this.gridAxes.set([1, 0, 0, 0, 1, 0, 0, 0, 1])
     this.started = true
     this.swing.fill(0)
     for (let s = 0; s < this.rig.segments.count; s++)
@@ -237,10 +244,9 @@ export class SecondarySolver {
    * Moves the whole simulation by one rigid transform: the unit quaternion `rotation` (`x, y, z, w`) about the origin,
    * then `translation`. Particles, the frame inputs of the last update and of this one, and the collider ends and box
    * frames move with it; velocities, swings and the other directions it keeps turn with it. The carry, the contact pairs
-   * and the sides they keep stay as they are, and the contact grid moves along. So the next update, whose inputs the
-   * caller writes at the destination, steps as if the body had stood there all along, and nothing sweeps the distance
-   * between. Gravity stays the world's. The grid's cells stay square to the world, so after a turn the contacts may be
-   * found in another order and the output differs by the order's rounding; a translation alone repeats it exactly.
+   * and the sides they keep stay as they are, and the contact grid moves and turns along, so the contacts are solved in
+   * the same order. So the next update, whose inputs the caller writes at the destination, steps as if the body had
+   * stood there all along, and nothing sweeps the distance between. Gravity stays the world's.
    */
   relocate(rotation: readonly [number, number, number, number], translation: readonly [number, number, number]): void {
     if (!this.started)
@@ -289,7 +295,7 @@ export class SecondarySolver {
     }
     for (const points of [this.gridOrigin, this.position, this.previous, this.base, this.basePosition, this.lastBase, this.sampleBase, this.lastSampleBase, this.colliderA, this.colliderB, this.lastColliderA, this.lastColliderB, this.nowA, this.nowB, this.wasA, this.wasB, this.sampleCentre])
       turn(points, true)
-    for (const directions of [this.velocity, this.lengthCorrection, this.target, this.sampleMove, this.nowAxes, this.wasAxes])
+    for (const directions of [this.gridAxes, this.velocity, this.lengthCorrection, this.target, this.sampleMove, this.nowAxes, this.wasAxes])
       turn(directions, false)
     compose(this.colliderQuaternion, false)
     compose(this.lastColliderQuaternion, false)
@@ -413,6 +419,8 @@ export class SecondarySolver {
     const start = this.bucketStart
     const mask = start.length - 2
     const [ox, oy, oz] = this.gridOrigin
+    const g = this.gridAxes
+    const local = this.gridCentre
     start.fill(0)
     for (let s = 0; s < count; s++) {
       const a = samples.a[s] * 3
@@ -422,7 +430,14 @@ export class SecondarySolver {
       centre[s3] = p[a] + (p[b] - p[a]) * t
       centre[s3 + 1] = p[a + 1] + (p[b + 1] - p[a + 1]) * t
       centre[s3 + 2] = p[a + 2] + (p[b + 2] - p[a + 2]) * t
-      const bucket = cellHash(Math.floor((centre[s3] - ox) / cell), Math.floor((centre[s3 + 1] - oy) / cell), Math.floor((centre[s3 + 2] - oz) / cell)) & mask
+      // Square to the world the axes are exact, so ordinary playback buckets as it always has.
+      const dx = centre[s3] - ox
+      const dy = centre[s3 + 1] - oy
+      const dz = centre[s3 + 2] - oz
+      local[s3] = dx * g[0] + dy * g[1] + dz * g[2]
+      local[s3 + 1] = dx * g[3] + dy * g[4] + dz * g[5]
+      local[s3 + 2] = dx * g[6] + dy * g[7] + dz * g[8]
+      const bucket = cellHash(Math.floor(local[s3] / cell), Math.floor(local[s3 + 1] / cell), Math.floor(local[s3 + 2] / cell)) & mask
       this.sampleBucket[s] = bucket
       start[bucket + 1]++
     }
@@ -473,9 +488,9 @@ export class SecondarySolver {
     this.contactCount = 0
     for (let i = 0; i < count; i++) {
       const i3 = i * 3
-      const xi = centre[i3] - ox
-      const yi = centre[i3 + 1] - oy
-      const zi = centre[i3 + 2] - oz
+      const xi = local[i3]
+      const yi = local[i3 + 1]
+      const zi = local[i3 + 2]
       const far = 2 * radius[i] + CONTACT_MARGIN + Math.hypot(move[i3], move[i3 + 1], move[i3 + 2]) + largestMove
       const x0 = Math.floor((xi - far) / cell)
       const x1 = Math.floor((xi + far) / cell)

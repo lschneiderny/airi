@@ -942,18 +942,9 @@ describe('contact between simulated bodies', () => {
     expect(crossChains().worst).toBeGreaterThan(-0.02)
   })
 
-  it('solves competing contacts in the same order after a rigid move, so the shape comes through', () => {
-    // A move that is no whole number of grid cells: the grid's cells must move along, or the contacts change order.
-    const translation = [3.3, 0.7, -1.9] as const
-    const relocate = (list: Float64Array): void => {
-      for (let i = 0; i < list.length; i += 3) {
-        for (let axis = 0; axis < 3; axis++)
-          list[i + axis] += translation[axis]
-      }
-    }
-    // Chain A's samples come between two of chain B's, 0.125 from each, and both push them at once.
+  /** Chain B, placed, sweeps through chain A so that A's samples come between two of B's, 0.125 from each, and both push them at once. */
+  function competingContacts(): RigSketch {
     const sketch = twoChains([0, 0, 0], [0, -1, 0], [-0.875, -0.75, -1], [1, 0, 0])
-    // The skeleton places all of chain B, so it sweeps through chain A as a bar.
     sketch.particles.slice(4).forEach((particle) => {
       particle.mass = 0
     })
@@ -968,26 +959,70 @@ describe('contact between simulated bodies', () => {
           sketch.samples!.push({ a: first + i, b: first + i + 1, t, radius: 0.1, colliders: [], group: 2 })
       }
     }
+    return sketch
+  }
+
+  /** A move of no whole number of grid cells, after a quarter turn about y (x to -z, z to x) when `turned`. */
+  function rigidMove(turned: boolean): { rotation: [number, number, number, number], apply: (list: Float64Array) => void } {
+    const translation = [3.3, 0.7, -1.9]
+    const half = turned ? Math.PI / 4 : 0
+    return {
+      rotation: [0, Math.sin(half), 0, Math.cos(half)],
+      apply: (list) => {
+        for (let i = 0; i < list.length; i += 3) {
+          const [x, y, z] = [list[i], list[i + 1], list[i + 2]]
+          list[i] = (turned ? z : x) + translation[0]
+          list[i + 1] = y + translation[1]
+          list[i + 2] = (turned ? -x : z) + translation[2]
+        }
+      },
+    }
+  }
+
+  it.each([false, true])('solves competing contacts in the same order after a rigid move (turned: %s), so the shape comes through', (turned) => {
+    const move = rigidMove(turned)
     const run = (away: boolean): SecondarySolver => {
-      const { rig, rest } = buildRig(sketch)
+      const { rig, rest } = buildRig(competingContacts())
       const solver = new SecondarySolver(rig, { gravity: [0, 0, 0] })
       // The jump comes mid-sweep.
       for (let frame = 1; frame <= 60; frame++) {
         if (away && frame === 28)
-          solver.relocate([0, 0, 0, 1], translation)
+          solver.relocate(move.rotation, [3.3, 0.7, -1.9])
         solver.basePosition.set(rest)
         placeChains(solver, rest, [0, 0, 0], [0, 0, frame / 30])
         if (away && frame >= 28)
-          relocate(solver.basePosition)
+          move.apply(solver.basePosition)
         solver.step(1 / 60)
       }
       return solver
     }
     const expected = run(false).position.slice()
-    relocate(expected)
+    move.apply(expected)
     const moved = run(true).position
 
     expect(Math.max(...Array.from(expected, (value, i) => Math.abs(value - moved[i])))).toBeLessThan(1e-9)
+  })
+
+  it('puts the contact grid back square to the world on a reset, as a fresh solver has it', () => {
+    const move = rigidMove(true)
+    const run = (relocated: boolean): SecondarySolver => {
+      const { rig, rest } = buildRig(competingContacts())
+      const solver = new SecondarySolver(rig, { gravity: [0, 0, 0] })
+      placeChains(solver, rest, [0, 0, 0], [0, 0, 0])
+      solver.step(1 / 60)
+      if (relocated)
+        solver.relocate(move.rotation, [3.3, 0.7, -1.9])
+      for (let frame = 1; frame <= 30; frame++) {
+        solver.basePosition.set(rest)
+        placeChains(solver, rest, [0, 0, 0], [0, 0, (frame + 20) / 30])
+        if (frame === 1)
+          solver.reset()
+        solver.step(1 / 60)
+      }
+      return solver
+    }
+
+    expect(run(true).position).toEqual(run(false).position)
   })
 
   it('meets a chain the skeleton moves into another from past the search margin in one update', () => {
