@@ -246,9 +246,7 @@ const walkPreview = new MMDWalkPreview()
 let cardWalkBaseline: GaitBaseline | undefined
 /** The walking baseline the body reads this frame: a running preview's, otherwise the card's. */
 let walkBaseline: GaitBaseline | undefined
-const requestedKinds = new Map<number, BodyActionKind>()
-/** The time map planned for a request before the director read it; only a QA timing fixture plans one. */
-const requestedTimeMaps = new Map<number, TimeMap>()
+const requestedLayers = new Map<number, { kind: BodyActionKind, timeMap?: TimeMap }>()
 const loadedClips = new Map<string, { clip: AnimationClip, mask: ClipBoneMask }>()
 const actionDrops = { unknown: 0, notExposed: 0, notGesture: 0, superseded: 0 }
 const ACT_DROP_COUNTER: Record<ActActionDropReason, keyof typeof actionDrops> = {
@@ -947,8 +945,7 @@ function disposeModel() {
   resolved?.dispose()
   registeredMotions.clear()
   loadedClips.clear()
-  requestedKinds.clear()
-  requestedTimeMaps.clear()
+  requestedLayers.clear()
   pendingAction = null
   actionFeedback = null
   playedActionSeq = null
@@ -1204,7 +1201,7 @@ function requestPerform(name: string | null, options: { loop?: boolean, source: 
   const loop = options.loop ?? curation.loop ?? meta?.loop ?? false
   // The map and its duration are planned before the director reads the request, which then holds that duration for
   // retries, remaining time and the watchdog. Only a one-shot with a QA timing fixture is retimed; it asserts no audio.
-  let timeMap: TimeMap | null = null
+  let timeMap: TimeMap | undefined
   if (options.timing && !loop && meta) {
     try {
       timeMap = planRetime({
@@ -1228,14 +1225,13 @@ function requestPerform(name: string | null, options: { loop?: boolean, source: 
     durationMs: timeMap ? timeMapDuration(timeMap) * 1000 : meta?.durationMs ?? 0,
     source: options.source,
   }
-  requestedKinds.set(seq, actionKind)
-  if (requestedKinds.size > 16)
-    requestedKinds.delete(requestedKinds.keys().next().value as number)
-  if (timeMap) {
-    requestedTimeMaps.set(seq, timeMap)
-    if (requestedTimeMaps.size > 16)
-      requestedTimeMaps.delete(requestedTimeMaps.keys().next().value as number)
+  // While a clip settles, later requests can be refused. Keep its layer settings alongside the new request.
+  const acceptedSeq = stance.intent?.action?.seq
+  for (const previous of requestedLayers.keys()) {
+    if (previous !== acceptedSeq)
+      requestedLayers.delete(previous)
   }
+  requestedLayers.set(seq, { kind: actionKind, timeMap })
   return true
 }
 
@@ -1247,12 +1243,13 @@ function obeyAction() {
   if (action?.phase === 'playing') {
     if (playedActionSeq !== action.seq) {
       playedActionSeq = action.seq
+      const layer = requestedLayers.get(action.seq)
       animation.playLayer(action.clipId, {
         seq: action.seq,
         layer: action.layer,
         loop: action.loop,
-        kind: requestedKinds.get(action.seq) === 'dance' ? 'dance' : 'action',
-        timeMap: requestedTimeMaps.get(action.seq),
+        kind: layer?.kind === 'dance' ? 'dance' : 'action',
+        timeMap: layer?.timeMap,
       })
     }
     return
