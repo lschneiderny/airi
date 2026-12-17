@@ -12,9 +12,11 @@ export type TargetItem
  * One item in one substep. Clearances: `start` where the previous substep left it, `integrated` where the solver tested
  * it (collisions for a body, after the pushes before it; contacts for a pair), or for an item the solver did not test
  * where that pass began, and `final` after the last length pass. `swept` is the smallest clearance on the straight
- * relative path from `start` to `integrated`, and for a dropped body also on its path after collisions; it is exact
- * below 0 unless a search was `exhausted`, when an unseen dip is no deeper than `floor`; `closest` reads the same path at even steps, to show how near a clear path came. `tested`
- * says whether the update's broad phase kept the item.
+ * relative path from `start` to `integrated`; for a dropped body whose path there stays clear, it is the first touch on
+ * its path after collisions instead, when there is one. It is exact below 0 unless a search was `exhausted`, when an
+ * unseen dip is no deeper than `floor`; above 0 it only says the path stayed clear. `closest` reads the path to
+ * `integrated` at even steps, to show how near a clear path came. `tested` says whether the update's broad phase kept
+ * the item.
  */
 export interface ItemReading {
   readonly tested: boolean
