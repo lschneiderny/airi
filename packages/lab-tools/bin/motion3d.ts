@@ -94,9 +94,10 @@ async function dispatch(command: string | undefined, args: string[], context: Mo
     case 'physics-reference': return (await import('../src/t2-3d/cli/physics-reference')).physicsReferenceMotion3d(args, context)
     case 'secondary-stress': return (await import('../src/t2-3d/cli/secondary-stress')).secondaryStressMotion3d(args, context)
     case 'secondary-profile': return (await import('../src/t2-3d/cli/secondary-profile')).secondaryProfileMotion3d(args, context)
+    case 'secondary-gap': return (await import('../src/t2-3d/cli/secondary-gap')).secondaryGapMotion3d(args, context)
     case 'secondary-settings': return (await import('../src/t2-3d/cli/secondary-settings')).secondarySettingsMotion3d(args, context)
     default:
-      console.error('Usage: lab:motion3d <gate|reference|captured|report <topic>|verdicts|frames|clip|vmd|review|hands|fingers|inject|matrix|realism|gesture-model|walk-head|walk-pitch|walk-travel|walk-arms|walk-hands|walk-legs|walk-strides|talk|stand|physics-reference|secondary-stress|secondary-profile|secondary-settings> [arguments] [--json <verdict file>]\nRuns, diffs, and affected checks are qa:motion3d commands.')
+      console.error('Usage: lab:motion3d <gate|reference|captured|report <topic>|verdicts|frames|clip|vmd|review|hands|fingers|inject|matrix|realism|gesture-model|walk-head|walk-pitch|walk-travel|walk-arms|walk-hands|walk-legs|walk-strides|talk|stand|physics-reference|secondary-stress|secondary-profile|secondary-gap|secondary-settings> [arguments] [--json <verdict file>]\nRuns, diffs, and affected checks are qa:motion3d commands.')
       return 2
   }
 }

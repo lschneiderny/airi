@@ -1,0 +1,159 @@
+import type { SecondaryRig, SecondarySolver } from '@proj-airi/motion-driver-humanoid/secondary-solver'
+
+import { COLLIDER_BOX, COLLIDER_CAPSULE } from '@proj-airi/motion-driver-humanoid/secondary-solver'
+
+export type Vec3 = [number, number, number]
+
+/** Fields and helpers of the solver this lab tool reads although the solver keeps them private. */
+interface SolverInternals {
+  readonly position: Float64Array
+  readonly nowA: Float64Array
+  readonly nowB: Float64Array
+  readonly nowAxes: Float64Array
+  readonly activeStart: Int32Array
+  readonly activeCount: Int32Array
+  readonly active: Int32Array
+  readonly carried: Float64Array
+  readonly at: number
+  readonly gravity: readonly [number, number, number]
+  placeCarried: (s: number, at: number) => void
+}
+
+/** The solver methods the trace wraps on one instance. */
+export const TRACED_METHODS = ['step', 'substep', 'solveCollisions', 'solveContacts', 'solveSegments'] as const
+export type TracedMethod = typeof TRACED_METHODS[number]
+
+// NOTICE:
+// Reads private solver state and wraps private methods by name, so the shipped solver has no trace hook.
+// Root cause: the solver exposes no per-substep view of samples, candidates or colliders.
+// Source: motion-driver-humanoid secondary-solver/solver.ts; `assertTraceShape` fails on a rename.
+// Removal condition: the solver gains a zero-cost public diagnostics view.
+function internals(solver: SecondarySolver): SolverInternals {
+  return solver as unknown as SolverInternals
+}
+
+/** Throws unless every wrapped method and read field exists on the solver, so a rename fails here and not silently. */
+export function assertTraceShape(solver: SecondarySolver): void {
+  const proto = Object.getPrototypeOf(solver) as Record<string, unknown>
+  const missing: string[] = [...TRACED_METHODS, 'placeCarried'].filter(name => typeof proto[name] !== 'function')
+  for (const field of ['position', 'nowA', 'nowB', 'nowAxes', 'carried']) {
+    if (!(Reflect.get(solver, field) instanceof Float64Array))
+      missing.push(field)
+  }
+  for (const field of ['activeStart', 'activeCount', 'active']) {
+    if (!(Reflect.get(solver, field) instanceof Int32Array))
+      missing.push(field)
+  }
+  if (typeof Reflect.get(solver, 'at') !== 'number')
+    missing.push('at')
+  if (!Array.isArray(Reflect.get(solver, 'gravity')))
+    missing.push('gravity')
+  if (missing.length)
+    throw new Error(`the secondary solver no longer has ${missing.join(', ')}; update the gap trace`)
+}
+
+/**
+ * Signed distance from a point to a collider's surface as the solver places it at the current substep: negative inside.
+ * Sphere and capsule by their radius, a box by its half extents along the substep's axes.
+ */
+export function colliderDistance(rig: SecondaryRig, nowA: ArrayLike<number>, nowB: ArrayLike<number>, nowAxes: ArrayLike<number>, c: number, x: number, y: number, z: number): number {
+  const { colliders } = rig
+  const c3 = c * 3
+  if (colliders.kind[c] === COLLIDER_BOX) {
+    const rx = x - nowA[c3]
+    const ry = y - nowA[c3 + 1]
+    const rz = z - nowA[c3 + 2]
+    let outside = 0
+    let inside = -Infinity
+    for (let axis = 0; axis < 3; axis++) {
+      const o = c * 9 + axis * 3
+      const past = Math.abs(rx * nowAxes[o] + ry * nowAxes[o + 1] + rz * nowAxes[o + 2]) - colliders.halfExtents[c3 + axis]
+      if (past > 0)
+        outside += past * past
+      inside = Math.max(inside, past)
+    }
+    return outside > 0 ? Math.sqrt(outside) : inside
+  }
+  let ax = nowA[c3]
+  let ay = nowA[c3 + 1]
+  let az = nowA[c3 + 2]
+  if (colliders.kind[c] === COLLIDER_CAPSULE) {
+    const sx = nowB[c3] - ax
+    const sy = nowB[c3 + 1] - ay
+    const sz = nowB[c3 + 2] - az
+    const ss = sx * sx + sy * sy + sz * sz
+    const u = ss > 0 ? Math.min(Math.max(((x - ax) * sx + (y - ay) * sy + (z - az) * sz) / ss, 0), 1) : 0
+    ax += sx * u
+    ay += sy * u
+    az += sz * u
+  }
+  return Math.hypot(x - ax, y - ay, z - az) - colliders.radius[c]
+}
+
+/** A read-only view of one solver instance: where its samples and colliders are now, and which pairs it tests. */
+export class SolverView {
+  private readonly view: SolverInternals
+
+  constructor(readonly solver: SecondarySolver) {
+    assertTraceShape(solver)
+    this.view = internals(solver)
+  }
+
+  get rig(): SecondaryRig {
+    return this.solver.rig
+  }
+
+  /** Where the solver has sample `s` now, from its particles, or for a carried sample from its bone at the substep's time. */
+  sample(s: number): Vec3 {
+    const { samples } = this.rig
+    const p = this.view.position
+    if (samples.carrier[s] >= 0) {
+      // Writes only the solver's scratch `carried`, which it refills before every read of its own.
+      this.view.placeCarried(s, this.view.at)
+      return [this.view.carried[0], this.view.carried[1], this.view.carried[2]]
+    }
+    const a = samples.a[s] * 3
+    const b = samples.b[s] * 3
+    const t = samples.t[s]
+    return [p[a] + (p[b] - p[a]) * t, p[a + 1] + (p[b + 1] - p[a + 1]) * t, p[a + 2] + (p[b + 2] - p[a + 2]) * t]
+  }
+
+  /** Where the solver has particle `p` now. */
+  particle(p: number): Vec3 {
+    const { position } = this.view
+    return [position[p * 3], position[p * 3 + 1], position[p * 3 + 2]]
+  }
+
+  /** The gravity the solver steps with. */
+  get gravity(): [number, number, number] {
+    return [...this.view.gravity]
+  }
+
+  /** Signed distance from a point to collider `c` at the current substep. */
+  distance(c: number, point: Vec3): number {
+    return colliderDistance(this.rig, this.view.nowA, this.view.nowB, this.view.nowAxes, c, point[0], point[1], point[2])
+  }
+
+  /**
+   * How far sample `s` stands clear of the collider of candidate entry `entry`, as the solver tests it: the distance to
+   * the surface less the sample's radius plus its rest allowance. Negative means the solver pushes it.
+   */
+  clearance(s: number, entry: number): number {
+    const { samples } = this.rig
+    return this.distance(samples.candidates[entry], this.sample(s)) - samples.radius[s] + samples.allowance[entry]
+  }
+
+  /** Whether the solver tests candidate entry `entry` of sample `s` in this update. */
+  active(s: number, entry: number): boolean {
+    const start = this.view.activeStart[s]
+    for (let k = start; k < start + this.view.activeCount[s]; k++) {
+      if (this.view.active[k] === entry)
+        return true
+    }
+    return false
+  }
+
+  get at(): number {
+    return this.view.at
+  }
+}
