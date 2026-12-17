@@ -38,10 +38,12 @@ export interface SweepEvent {
 /**
  * Per kind of event, the deepest dip in model units and as a share of the reach, and how many dipped past half the
  * reach. A dip of the whole reach puts a sample's centre on the body's surface, or two samples' centres together.
+ * `noReach` counts events on entries whose rest allowance is at least the sample's radius; they have no share.
  */
 export interface EventDepth {
   count: number
   pastHalf: number
+  noReach: number
   deepest: number
   deepestShare: number
 }
@@ -68,8 +70,12 @@ export interface ColliderCounts {
   putInsideAfterCollisions: number
   /** Clear after collisions and after the length pass, with a dip between. */
   missedAfterCollisions: number
-  /** Selective sweeps that ran out of evaluations. */
+  /**
+   * Selective sweeps that ran out of evaluations, which happens on a sample sliding along a surface at a clearance near
+   * 0, and the lowest such a sweep could still have dipped unseen.
+   */
   exhausted: number
+  exhaustedFloor: number
 }
 
 export interface PairCounts {
@@ -99,7 +105,7 @@ export interface SweepCounts {
 function emptyCounts(): SweepCounts {
   return {
     substeps: 0,
-    collider: { tested: 0, untested: 0, caught: 0, bothClear: 0, ruledOut: 0, swept: 0, missedImpact: 0, missedCandidate: 0, startedInside: 0, insideAfterCollisions: 0, putInsideAfterCollisions: 0, missedAfterCollisions: 0, exhausted: 0 },
+    collider: { tested: 0, untested: 0, caught: 0, bothClear: 0, ruledOut: 0, swept: 0, missedImpact: 0, missedCandidate: 0, startedInside: 0, insideAfterCollisions: 0, putInsideAfterCollisions: 0, missedAfterCollisions: 0, exhausted: 0, exhaustedFloor: 0 },
     pair: { tested: 0, caught: 0, bothClear: 0, missedImpact: 0, overlappingAfter: 0 },
     sweepsPerSubstep: [],
     sweepMsPerSubstep: [],
@@ -152,13 +158,17 @@ export class SweepCensus {
     let depths = this.depths.get(this.bucket)
     if (!depths)
       this.depths.set(this.bucket, depths = {})
-    const depth = depths[event.kind] ??= { count: 0, pastHalf: 0, deepest: 0, deepestShare: 0 }
+    const depth = depths[event.kind] ??= { count: 0, pastHalf: 0, noReach: 0, deepest: 0, deepestShare: 0 }
     depth.count++
-    if (event.minimum < -event.reach / 2)
-      depth.pastHalf++
     depth.deepest = Math.min(depth.deepest, event.minimum)
-    if (event.reach > 0)
+    if (event.reach > 0) {
       depth.deepestShare = Math.min(depth.deepestShare, event.minimum / event.reach)
+      if (event.minimum < -event.reach / 2)
+        depth.pastHalf++
+    }
+    else {
+      depth.noReach++
+    }
     this.eventCounts[event.kind]++
     if (this.eventCounts[event.kind] <= KEPT_EVENTS)
       this.events.push(event)
@@ -206,8 +216,10 @@ export class SweepCensus {
             if (tested)
               c.swept++
             const found = sweptMinimum(this.pair.clearanceAt, lipschitz, before, after)
-            if (found.exhausted)
+            if (found.exhausted) {
               c.exhausted++
+              c.exhaustedFloor = Math.min(c.exhaustedFloor, found.floor)
+            }
             if (found.minimum < -SWEEP_TOLERANCE) {
               if (tested)
                 c.missedImpact++
@@ -244,6 +256,10 @@ export class SweepCensus {
           if (collided + final <= lipschitz) {
             sweeps++
             const found = sweptMinimum(this.pair.clearanceAt, lipschitz, collided, final)
+            if (found.exhausted) {
+              c.exhausted++
+              c.exhaustedFloor = Math.min(c.exhaustedFloor, found.floor)
+            }
             if (found.minimum < -SWEEP_TOLERANCE) {
               c.missedAfterCollisions++
               this.record({ kind: 'missed-after-collisions', update: substep.update, substep: substep.index, sample: s, other: entry, collider: samples.candidates[entry], startClearance: collided, endClearance: final, minimum: found.minimum, share: found.share, reach: this.pair.reach })
