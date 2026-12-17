@@ -85,11 +85,11 @@ export function summarizeGap(frames: readonly GapFrame[], entries: number, onset
       }
       substep.clearance.integrated.forEach((value, k) => {
         // A sample no push can move, pinned with its particles, is skipped by the solver, neither missed nor engaged.
-        if (value < -CONTACT_TOLERANCE) {
-          if (!substep.active[k])
-            missedTests++
-          else if (substep.mobile[k])
+        if (value < -CONTACT_TOLERANCE && substep.mobile[k]) {
+          if (substep.active[k])
             engaged.add(frame)
+          else
+            missedTests++
         }
       })
       if (substep.clearance.final.some((value, k) => substep.active[k] && substep.mobile[k] && value < -UNRESOLVED))
@@ -100,12 +100,13 @@ export function summarizeGap(frames: readonly GapFrame[], entries: number, onset
   const base = { engagedFrames: [...engaged].sort((a, b) => a - b), minClearance, missedTests, substeps, meshInsideFrames }
   if (entries === 0)
     return { ...base, verdict: 'no-entry', reason: 'no sample of the triangle may touch a body of the crossed part' }
-  if (disabledDepth !== null && disabledDepth > 0 && disabledDepth > (eligibleDepth ?? -Infinity))
-    return { ...base, verdict: 'disabled-body', reason: `the crossing lies ${disabledDepth.toPrecision(3)} inside a body no sample of the triangle may touch, deeper than inside any it may (${eligibleDepth?.toPrecision(3) ?? 'none'})` }
   if (missedTests > 0)
     return { ...base, verdict: 'candidate-missed', reason: `${missedTests} substep tests found an eligible sample inside a body the solver did not test in that update` }
   if (unresolved)
     return { ...base, verdict: 'unresolved-contact', reason: 'an eligible sample stayed inside its body after the last length pass' }
+  // The solver's own failures on eligible pairs come first; a deeper body the triangle may not touch explains the rest.
+  if (disabledDepth !== null && disabledDepth > 0 && disabledDepth > (eligibleDepth ?? -Infinity))
+    return { ...base, verdict: 'disabled-body', reason: `the crossing lies ${disabledDepth.toPrecision(3)} inside a body no sample of the triangle may touch, deeper than inside any it may (${eligibleDepth?.toPrecision(3) ?? 'none'})` }
   if (engaged.size)
     return { ...base, verdict: 'held-sample-mesh-crossed', reason: `eligible samples reached the body on ${engaged.size} frames and the solver pushed them out; the mesh crossed anyway` }
   if (nearestShare === null)
