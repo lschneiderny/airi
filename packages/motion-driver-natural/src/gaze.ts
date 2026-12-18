@@ -90,9 +90,10 @@ export const GLANCE_PRIORITY: Readonly<Record<GlanceSource, number>> = {
 }
 
 /**
- * Where walking ranks among glances while she travels ({@link NaturalGazeLayer.setTravel}): below the touch, wake, and
- * chat classes, above the model's cues. A glance below it is refused while she walks, so the eyes follow the travel
- * line; a glance at or above it holds over the walk, briefly ({@link TRAVEL_GLANCE_MAX_SECONDS}).
+ * Where walking ranks among glances while she travels on a gait that does not guard her attention
+ * ({@link NaturalGazeLayer.setTravel}): below the touch, wake, and chat classes, above the model's cues. A glance below
+ * it is refused while she walks, so the eyes follow the travel line; a glance at or above it holds over the walk,
+ * briefly ({@link TRAVEL_GLANCE_MAX_SECONDS}). A walk that guards her attention itself admits every glance, capped.
  */
 export const TRAVEL_PRIORITY = 4.5
 
@@ -198,6 +199,8 @@ export class NaturalGazeLayer {
   private claimed: { source: GlanceSource, until: number } | null = null
   /** The body walks; the renderer that owns the gait sets it ({@link NaturalGazeLayer.setTravel}). */
   private traveling = false
+  /** The walk turns her attention back before each step that needs it, so the arbiter need not keep the eyes on the way. */
+  private travelGuarded = false
 
   /**
    * @param report Receives every glance the arbiter starts or refuses, and every typing fixation on the chat. It draws
@@ -251,7 +254,7 @@ export class NaturalGazeLayer {
       this.report?.({ at, source: 'cursor-notice', outcome: 'refused', point: { ...this.cursor }, hold: null })
       return false
     }
-    this.saccadeTo('cursor', at)
+    this.saccadeTo('cursor', at, this.traveling ? Math.min(this.drawHold(), TRAVEL_GLANCE_MAX_SECONDS) : undefined)
     this.claimed = { source: 'cursor-notice', until: this.nextFixationAt }
     this.report?.({ at, source: 'cursor-notice', outcome: 'started', point: { ...this.cursor }, hold: null })
     return true
@@ -271,18 +274,28 @@ export class NaturalGazeLayer {
   }
 
   /**
-   * Makes walking an input of the arbiter from `at`: while `walking`, a request below {@link TRAVEL_PRIORITY} is
-   * refused and a granted hold is capped at {@link TRAVEL_GLANCE_MAX_SECONDS}. A walk that starts under a lower claim
-   * ends it at `at`; a higher claim keeps holding, capped from `at`. Ending the walk lifts both limits for later
-   * requests and does not lengthen a capped hold.
+   * Makes walking an input of the arbiter from `at`: while `walking`, a granted hold is capped at
+   * {@link TRAVEL_GLANCE_MAX_SECONDS}, and an autonomous fixation never picks the cursor, so a glance at it returns to
+   * the way. Unless the walk is `guarded`, a request below {@link TRAVEL_PRIORITY} is also refused, and a walk that
+   * starts under such a claim ends it at `at`. A walk is guarded when it turns her attention back before each step that
+   * needs it, as library travel does; ordinary attention then glances during the safe parts of the walk. A claim that
+   * survives the start keeps holding, capped from `at`. Ending the walk lifts every limit for later requests and does
+   * not lengthen a capped hold.
    */
-  setTravel(walking: boolean, at: number) {
+  setTravel(walking: boolean, at: number, guarded = false) {
+    this.travelGuarded = walking && guarded
     if (walking === this.traveling)
       return
     this.traveling = walking
-    if (!walking || this.claimed === null)
+    if (!walking)
       return
-    if (!this.held) {
+    if (this.claimed === null) {
+      // An autonomous look at the cursor that the walk finds running ends as a capped glance would.
+      if (this.onCursor)
+        this.nextFixationAt = Math.min(this.nextFixationAt, at + TRAVEL_GLANCE_MAX_SECONDS)
+      return
+    }
+    if (!this.held && !this.travelGuarded) {
       this.nextFixationAt = Math.min(this.nextFixationAt, at)
       this.claimed = null
       return
@@ -326,7 +339,7 @@ export class NaturalGazeLayer {
   private admits(source: GlanceSource) {
     if (this.override && source !== 'pet-end')
       return false
-    if (this.traveling && GLANCE_PRIORITY[source] < TRAVEL_PRIORITY)
+    if (this.traveling && !this.travelGuarded && GLANCE_PRIORITY[source] < TRAVEL_PRIORITY)
       return false
     return this.claimed === null || GLANCE_PRIORITY[this.claimed.source] <= GLANCE_PRIORITY[source]
   }
@@ -378,8 +391,8 @@ export class NaturalGazeLayer {
    * Asks the gaze arbiter for a held glance at `at`. When it starts, the gaze saccades to the request's point and holds
    * it for its hold before autonomous fixations resume, and the request holds the claim until then. Returns the
    * active-time end of the hold, including the approach saccade, or null when the arbiter refused the request: a
-   * running glance ranks higher, an override holds, she walks and the source ranks below travel, or the target is
-   * missing. A refusal is dropped, never queued. While she walks the hold is capped at {@link TRAVEL_GLANCE_MAX_SECONDS},
+   * running glance ranks higher, an override holds, she walks unguarded and the source ranks below travel, or the
+   * target is missing. A refusal is dropped, never queued. While she walks the hold is capped at {@link TRAVEL_GLANCE_MAX_SECONDS},
    * and the report carries the capped hold. A chat read relinquishes its hold when the chat target is cleared,
    * including while talking.
    */
@@ -543,7 +556,9 @@ export class NaturalGazeLayer {
     this.catchingUp = catchUp
     this.saccadeStart = at
     this.saccadeDuration = saccadeSeconds(amplitude)
-    this.nextFixationAt = at + this.saccadeDuration + (hold ?? this.drawHold())
+    // While she walks a catch-up keeps the glance's end, so a moving cursor cannot stretch it past the travel cap.
+    if (!catchUp || !this.traveling)
+      this.nextFixationAt = at + this.saccadeDuration + (hold ?? this.drawHold())
     this.saccadeSize = amplitude / 20
     this.saccadeCount++
   }
@@ -565,7 +580,8 @@ export class NaturalGazeLayer {
       this.targetKind = 'chat'
       return this.jitteredWith(this.chatPoint, this.chatRandom)
     }
-    if (this.cursor && this.weight > 0 && this.random() < cursorWeight * this.weight)
+    // While she walks the cursor gets her eyes only through a notice, which holds briefly and returns to the way.
+    if (this.cursor && this.weight > 0 && this.random() < cursorWeight * this.weight && !this.traveling)
       return 'cursor'
     const choice = this.random()
     if (choice < this.cameraFixationProbability) {

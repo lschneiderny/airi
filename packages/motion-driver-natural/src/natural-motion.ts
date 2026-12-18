@@ -110,6 +110,11 @@ export interface NaturalFrameInput {
   heldEmotion?: { readonly emotion: PerformanceEmotion, readonly strength: number } | null
   /** Whether the body walks. Only a renderer that owns a gait sets it; it ranks travel among glances (`gaze.ts`). */
   traveling?: boolean
+  /**
+   * Whether the walk turns her attention back before each step that needs it, as library travel does. Ordinary glances
+   * then hold briefly during the walk instead of being refused (`NaturalGazeLayer.setTravel`). Kept until changed.
+   */
+  travelGuarded?: boolean
   /** The cursor's eye-anchored offset in head widths, Y up, or `null` when there is none. */
   cursor?: GazePoint | null
   /** With `cursor`: attention is switched off or looks away from it, which also ends a pursuit at once. */
@@ -232,6 +237,8 @@ export class NaturalMotion {
   private chatGlanceUntil = 0
   /** The renderer's gait moves her; the gaze arbiter reads it from the next grid step. */
   private traveling = false
+  /** The gait guards her attention itself; see `NaturalMotionInput.travelGuarded`. */
+  private travelGuarded = false
   /** The mind settled her in; the idle layer ends a held posture and refuses one while it holds. */
   private settled = false
   private readonly cursorAttention: NaturalCursorAttention
@@ -607,6 +614,8 @@ export class NaturalMotion {
       this.hold.set(driving ? this.hostHeld : null)
     if (input.traveling !== undefined)
       this.traveling = input.traveling
+    if (input.travelGuarded !== undefined)
+      this.travelGuarded = input.travelGuarded
     if (input.cursor !== undefined)
       this.setCursor(input.cursor, input.cursorDismissed ? 'dismissed' : 'live')
     // A repeated value would be a no-op, but every `null` stamps a placement event into an observed capture.
@@ -1044,7 +1053,7 @@ export class NaturalMotion {
     this.gaze.setInward(this.placement.value)
     this.gaze.setScreenPointActive(this.energy.screen || this.energy.watching)
     // Before any glance of this step, so a walk that started refuses the lower ones.
-    this.gaze.setTravel(this.traveling, stepStart)
+    this.gaze.setTravel(this.traveling, stepStart, this.travelGuarded)
     const chatTarget = this.chat?.target
     this.gaze.setChatTarget(chatTarget && !this.energy.talking ? mapCursor(chatTarget).eye : null, this.chat?.typing === true && !this.energy.talking, stepStart)
     if (this.energy.talking) {
