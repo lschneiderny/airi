@@ -20,15 +20,16 @@ const stageUsage = `Usage:
   stage measure --mode <window|desktop> --port <cdp port> [--seconds 60] [--attempts 3] --out <json>
   stage measure --pairs <n> --profile <profile dir> [--seconds 60] [--settle 10] [--attempts 3] --out <json>
   stage measure --mode <window|desktop> --port <cdp port> --scenario <gesture-walk|action-preempt> --clip <clip name> [--seconds 12] [--attempts 3] --out <json>
-  stage handoff --model <MMD model> [--seconds 120] --out <json>
+  stage handoff --model <MMD or .vrm model> [--seconds 120] --out <json>
   stage gate <json> [<json>...]
 
 measure --port attaches to a running app started with APP_REMOTE_DEBUG=true and an MMD model mounted.
 measure --pairs launches the app per run (window, desktop, window, ...) on a copy of the profile.
 measure --scenario walks her 600 DIP and plays the imported clip over the walk (gesture-walk, looped) or into it
 (action-preempt, with a second goal and a stop after --seconds of playing).
-handoff launches the desktop stage on a fresh profile, imports the model, and walks her to another display. It needs
-a session with more than one display: pnpm qa:display run --outputs 2 -- pnpm qa:stage handoff ...
+handoff launches the desktop stage on a fresh profile, imports the model (a .vrm file walks the VRM stage, anything
+else MMD), and walks her to another display and back; each leg ends once she has settled, arrival turn included, or
+fails after --seconds. It needs a session with more than one display: pnpm qa:display run --outputs 2 -- pnpm qa:stage handoff ...
 capture first samples the host's load average, CPU pressure and CPU use, and exits 2 with the reading while the host
 is busy; --wait-quiet waits up to <s> seconds for it to calm down, and --allow-busy captures anyway.
 gate prints PASS, FAIL or NO INPUT for stage-walk-skate, stage-arm-penetration, stage-frame-budget,
@@ -165,7 +166,7 @@ export async function runStageCli(argv: readonly string[], context: { repoRoot: 
     if (command === 'handoff') {
       const { values } = parse(() => parseArgs({ args: [...rest], options: { model: { type: 'string' }, seconds: { type: 'string' }, out: { type: 'string' } }, strict: true }))
       if (!values.model)
-        throw new UsageError('handoff needs --model <MMD model>')
+        throw new UsageError('handoff needs --model <MMD or .vrm model>')
       if (!values.out)
         throw new UsageError('--out is required')
       const limitSeconds = positiveInteger('seconds', values.seconds, 120)
