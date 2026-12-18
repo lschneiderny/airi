@@ -1,0 +1,8 @@
+export { ARRIVE_TOLERANCE, chooseTravel, chooseWave, MAX_START_HEADING, MAX_STEER, MAX_WARP, styleOf } from './matching'
+export type { CandidateRejection, TravelCandidate, TravelChoice, TravelQuery, WaveCandidate, WaveChoice, WaveQuery } from './matching'
+export { createLibraryPerformer } from './performer'
+export type { LibraryEvent, LibraryIntent, LibraryPerformer, LibraryPerformerFrame, LibraryPerformerOptions, LibraryPose } from './performer'
+export { buildLibraryRig, createRigSolver, LibraryRigError, localRotations, REQUIRED_BONES } from './rig'
+export type { LibraryRig, LibraryRigRest, RigPose, RigSolveReport } from './rig'
+export { createLibraryTrial, WAVE_CLIP_ID } from './trial'
+export type { LibraryTrialCue, LibraryTrialFrame, LibraryTrialOptions } from './trial'
