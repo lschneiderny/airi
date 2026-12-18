@@ -174,10 +174,14 @@ describe('mmd library travel', () => {
     expect(handBackDrift).toBeLessThan(0.002)
   })
 
-  it('keeps each planted heel or ball where it stands while Natural takes her legs back', () => {
+  it.each([
+    { rig: 'a groove bone', groove: true },
+    { rig: 'no groove bone, whose center carries the pelvis', groove: false },
+  ])('keeps each planted heel or ball where it stands while Natural takes her legs back, on a rig with $rig', ({ groove }) => {
     // Natural's leg IK took each foot back by its ankle on the stance's foot baseline with the foot flat, so a heel
-    // that the library held raised or a ball it held lowered jumped as the release began.
-    const { pipeline, body, mmd, rig, bone, setInput } = bodyFixture(0, Math.PI, { toeIk: true })
+    // that the library held raised or a ball it held lowered jumped as the release began. Without a groove bone the
+    // foot contact also moved the center from the clean pose, dropping the library's share of it.
+    const { pipeline, body, mmd, rig, bone, setInput } = bodyFixture(0, Math.PI, { toeIk: true, groove })
     setInput({ rootMotion: true })
     body.setLibraryTravel(library)
     const pivots = buildLibraryRig(readMMDLibraryRest(new MMDBodyPose(mmd, rig))).travel
@@ -231,6 +235,43 @@ describe('mmd library travel', () => {
     expect(releasing).toBeGreaterThan(5)
     expect(natural).toBe(30)
     // The desktop gate's limits in model units, through the release and Natural's first half second.
+    expect(skate).toBeLessThan(0.05)
+    expect(error).toBeLessThan(0.05)
+  })
+
+  it('keeps her planted feet when a new walk takes her legs back while Natural is still taking them', () => {
+    const { pipeline, body, setInput } = bodyFixture(0, Math.PI, { toeIk: true })
+    setInput({ rootMotion: true })
+    body.setLibraryTravel(library)
+    for (let frame = 0; frame < 30; frame++)
+      pipeline.step(1 / 60)
+    body.setLocomotionGoal({ goalX: 12, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'debug' })
+    let weight = 0
+    let releasing = 0
+    let retaken = false
+    let skate = 0
+    let error = 0
+    for (let frame = 0; frame < 3000; frame++) {
+      pipeline.step(1 / 60)
+      const locomotion = body.diagnostics.locomotion!
+      if (!retaken && locomotion.goalX !== null && Math.abs(locomotion.position.x - 12) < 2)
+        body.setLocomotionGoal(null)
+      if (!retaken && locomotion.goalX === null && locomotion.weight < weight && ++releasing === 6) {
+        retaken = true
+        body.setLocomotionGoal({ goalX: -6, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'debug' })
+      }
+      weight = locomotion.weight
+      // The gate's frames: from the release into the new walk and through it.
+      if (releasing > 0) {
+        skate = Math.max(skate, locomotion.skateContactPeak)
+        error = Math.max(error, body.diagnostics.feet.maxError)
+      }
+      body.resetSkateContactPeak()
+      if (retaken && locomotion.mode === 'idle' && Math.abs(locomotion.position.x + 6) < 2)
+        break
+    }
+    expect(retaken).toBe(true)
+    expect(body.diagnostics.locomotion!.position.x).toBeCloseTo(-6, 0)
     expect(skate).toBeLessThan(0.05)
     expect(error).toBeLessThan(0.05)
   })

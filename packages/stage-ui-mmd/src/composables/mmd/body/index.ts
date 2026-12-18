@@ -309,6 +309,7 @@ export class MMDBody {
         this.applyFacing(context.clean)
         this.feet.apply(context, {
           offset: this.offset,
+          translationBase: this.frameClean ?? undefined,
           duck: 1 - this.torsoWeights().pelvis,
           contactDuck: this.contactDuck,
           disabled: this.input.disableFootContact,
