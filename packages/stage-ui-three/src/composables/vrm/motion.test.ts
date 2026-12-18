@@ -71,6 +71,24 @@ describe('vrm motion', () => {
     expect(Math.abs(hand() - resting)).toBeLessThan(0.05)
   })
 
+  it('faces the viewer again in the animation mode after an act turned her, and keeps her attention across modes', async () => {
+    const { motion, play, vrm } = setup()
+    await motion.setMode('natural')
+    play(0.5)
+    const head = () => vrm.humanoid.getNormalizedBoneNode('head')!.getWorldDirection(new Vector3())
+    const ahead = head()
+    expect(motion.perform({ kind: 'wave', target: motion.toLibrary(new Vector3(-4, 1.5, 0))! })).toBe(true)
+    play(2)
+    await motion.setMode('animation')
+    play(0.1)
+    expect(vrm.scene.rotation.y).toBe(0)
+    // A look the host set stays across a mode switch; the host sends it again only when the point moves.
+    motion.look(new Vector3(2, 1.4, 1))
+    await motion.setMode('natural')
+    play(1)
+    expect(head().angleTo(ahead)).toBeGreaterThan(15 * Math.PI / 180)
+  })
+
   it('holds a safe standing pose when the library is unavailable and recovers on retry', async () => {
     let fail = true
     const { motion, play, handDrop, statuses } = setup({

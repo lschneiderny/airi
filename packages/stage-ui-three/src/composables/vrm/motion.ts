@@ -220,8 +220,9 @@ export class VRMMotion {
     this.travel = null
     this.travelRequest = NO_TRAVEL
     this.act = null
-    this.lookPoint = null
-    // The animation mode and the safe pose stand at the root's last place, which the stage host still reports.
+    // The animation mode and the safe pose stand at the root's last place, which the stage host still reports, facing
+    // the viewer: a turn an act or a walk left belongs to Natural. The look point stays, as the host sets it only on change.
+    this.placeRoot({ x: this.travelState?.rootX ?? 0, z: 0, yaw: 0 })
     this.vrm.humanoid.resetNormalizedPose()
   }
 
