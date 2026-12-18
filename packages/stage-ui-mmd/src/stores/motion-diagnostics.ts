@@ -95,6 +95,11 @@ export interface MMDMotionSnapshot {
     skateContact: number
     /** The largest per-frame `skateContact` since the previous published snapshot, model units per frame. */
     skateContactPeak: number
+    /**
+     * Who walks her: `generated` is the procedural gait, `library` is matched library travel on the desktop stage, where
+     * `phase` and `leashClamps` read 0 and `skate` is measured where each planted foot pivots.
+     */
+    source: 'generated' | 'library'
   } | null
   /**
    * The arm rest layer. `weight` is one minus the larger arm ownership, `owned` the clip ownership per group (0-1),

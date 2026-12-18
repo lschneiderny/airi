@@ -85,6 +85,13 @@ export class MMDFootContact {
   private readonly planted: Partial<Record<Foot, FootAnchor>> = {}
   private readonly steps: Partial<Record<Foot, { start: number, arc: { readonly duration: number, sample: (elapsed: number) => FootAnchor } }>> = {}
   private readonly last: Record<Foot, Vector3>
+  /** Each ankle's mesh-local yaw at the last measurement. */
+  private readonly lastYaw: Record<Foot, number> = { left: 0, right: 0 }
+  private readonly meshQuat = new Quaternion()
+  private readonly ankleQuat = new Quaternion()
+  private readonly yawEuler = new Euler()
+  private readonly scratch = new Vector3()
+  private readonly scale = new Vector3()
   private plannedYaw = 0
   private root: MMDRootPose = { x: 0, yaw: 0 }
   /** Feet that carry weight this frame, and their solved world ankles and ankle matrices from the previous measurement. */
@@ -159,6 +166,22 @@ export class MMDFootContact {
       this.planted[side] = toGroundAnchor(bind[side], root)
     }
     this.planner?.setAnchors(bind)
+  }
+
+  /**
+   * Re-plants both feet where the last measurement found their ankles, on the foot baseline, as when library travel hands
+   * the legs back: the stance takes them up where they stand instead of pulling them to the bind stance.
+   */
+  plantInPlace(root: MMDRootPose): void {
+    this.root = root
+    const anchors = this.bindAnchors()
+    for (const side of sides) {
+      delete this.steps[side]
+      delete this.carried[side]
+      anchors[side] = { position: { x: this.last[side].x, y: anchors[side].position.y, z: this.last[side].z }, yaw: this.lastYaw[side] }
+      this.planted[side] = toGroundAnchor(anchors[side], root)
+    }
+    this.planner?.setAnchors(anchors)
   }
 
   private bindAnchors(): Record<Foot, FootAnchor> {
@@ -409,6 +432,10 @@ export class MMDFootContact {
       }
       const solved = this.pose.localPosition(leg.ankle)
       this.last[leg.side].copy(solved)
+      // `localPosition` brought both world matrices up to date; read them without another update.
+      this.pose.mmd.mesh.matrixWorld.decompose(this.scratch, this.meshQuat, this.scale)
+      leg.ankle.matrixWorld.decompose(this.scratch, this.ankleQuat, this.scale)
+      this.lastYaw[leg.side] = this.yawEuler.setFromQuaternion(this.meshQuat.invert().multiply(this.ankleQuat), 'YXZ').y
       const target = this.targets[leg.side]
       const error = target ? solved.distanceTo(new Vector3().copy(target.position)) : 0
       if (leg.side === 'left')

@@ -19,12 +19,10 @@ import { dipToPlane, rowInputs } from '@proj-airi/stage-shared/stage-world'
 import { useMMDMotionDiagnostics } from '../../stores/motion-diagnostics'
 import { useMMDPerformanceSettings } from '../../stores/performance-settings'
 import { MMDBodyToolPort } from './body-tool-port'
+import { LIBRARY_ARRIVAL_LEGS } from './body/library-travel'
 import { MMDNaturalAdapter } from './natural/adapter'
 import { MMDStagePerformer } from './stage-performer'
 import { chatStandX, frameClocks } from './stance'
-
-/** Matched travel stops within a fraction of a step of its goal; the director counts this many leg lengths as there. */
-const ARRIVAL_LEGS = 0.25
 
 /**
  * Her travel after the last frame, as a renderer whose own motion plays matched travel reports it: her root x in model
@@ -273,7 +271,7 @@ export class TravelStageHost {
       debugGoal: this.sources.debugGoal(),
       legLength,
       seed: 1,
-      arrivalTolerance: ARRIVAL_LEGS * legLength,
+      arrivalTolerance: LIBRARY_ARRIVAL_LEGS * legLength,
     }
   }
 
