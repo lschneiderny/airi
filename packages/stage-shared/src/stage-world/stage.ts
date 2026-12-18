@@ -154,6 +154,38 @@ export function clampToGround(ground: WorldFrame['ground'], x: number): number {
   return Math.min(ground.maxX, Math.max(ground.minX, x))
 }
 
+/**
+ * The root x range in which a drag keeps her drawn rectangle on the work area and her root on the ground line.
+ *
+ * Use when:
+ * - A drag moves her root, and the pose she shows is wider than the half width the ground line assumes
+ *
+ * Expects:
+ * - `rect` is her placement rectangle in work-area DIP with her root at `rootX`
+ *
+ * Returns:
+ * - The ground line narrowed so that `rect`, moved with the root, stays within `widthDip`. A rectangle wider than the
+ *   work area keeps its center on the work area's center, clamped to the ground line.
+ */
+export function dragRangeOf(calibration: CameraCalibration, ground: WorldFrame['ground'], widthDip: number, rect: PlacementRect, rootX: number): WorldFrame['ground'] {
+  // On the z = 0 plane one DIP is `unitsPerDip` units at any depth of the root; her depth extent shifts the edges by a
+  // few percent of a step, which the next move corrects from the rectangle drawn there.
+  const fitMinX = rootX - rect.x * calibration.unitsPerDip
+  const fitMaxX = rootX + (widthDip - rect.x - rect.width) * calibration.unitsPerDip
+  if (fitMinX > fitMaxX) {
+    const x = clampToGround(ground, (fitMinX + fitMaxX) / 2)
+    return { minX: x, maxX: x }
+  }
+  const minX = Math.max(ground.minX, fitMinX)
+  const maxX = Math.min(ground.maxX, fitMaxX)
+  // A rectangle that fits only beyond the ground line keeps the ground line's nearer end.
+  if (minX > maxX) {
+    const x = fitMinX > ground.maxX ? ground.maxX : ground.minX
+    return { minX: x, maxX: x }
+  }
+  return { minX, maxX }
+}
+
 /** Splits skeleton frame bounds, measured with the root at the origin, into the root-relative extent and the foot baseline. */
 export function measureStageExtent(bounds: { center: readonly number[], size: readonly number[] }): { extent: StageExtent, footBaselineY: number } {
   const [centerX, centerY, centerZ] = bounds.center

@@ -6,6 +6,7 @@ import {
   calibrateCamera,
   defaultHomeDipX,
   dipToPlane,
+  dragRangeOf,
   groundLineOf,
   homeDipToWorldX,
   worldToDip,
@@ -198,5 +199,29 @@ describe('calibration origin', () => {
     const ground = groundLineOf(narrow, calibrateCamera({ ...base, workArea: narrow, originX }), 5)
     expect(ground.minX).toBeCloseTo(originX + 0.5, 9)
     expect(ground.maxX).toBeCloseTo(originX + 0.5, 9)
+  })
+})
+
+describe('drag range', () => {
+  const ground = groundLineOf(workArea, offAxis, 1.5)
+  const u = offAxis.unitsPerDip
+
+  it('narrows the ground line to keep a rectangle wider than its half width on the work area', () => {
+    // 60 DIP each side of a root at 10 units: wider than the 45 DIP the ground line assumes.
+    const rootDip = 10 / u
+    const range = dragRangeOf(offAxis, ground, workArea.width, { x: rootDip - 60, y: 0, width: 120, height: 600 }, 10)
+    expect(range.minX).toBeCloseTo(60 * u, 9)
+    expect(range.maxX).toBeCloseTo((workArea.width - 60) * u, 9)
+  })
+
+  it('keeps the ground line for a rectangle narrower than its half width', () => {
+    const rootDip = 10 / u
+    expect(dragRangeOf(offAxis, ground, workArea.width, { x: rootDip - 20, y: 0, width: 40, height: 600 }, 10)).toEqual(ground)
+  })
+
+  it('centers a rectangle wider than the work area', () => {
+    const range = dragRangeOf(offAxis, ground, workArea.width, { x: -100, y: 0, width: workArea.width + 200, height: 600 }, 30)
+    expect(range.minX).toBeCloseTo(range.maxX, 9)
+    expect(range.minX).toBeCloseTo(30, 9)
   })
 })
