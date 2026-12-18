@@ -4544,6 +4544,9 @@ importers:
       '@proj-airi/model-driver-lipsync':
         specifier: workspace:*
         version: link:../model-driver-lipsync
+      '@proj-airi/motion-driver-humanoid':
+        specifier: workspace:^
+        version: link:../motion-driver-humanoid
       '@proj-airi/motion-library':
         specifier: workspace:*
         version: link:../motion-library

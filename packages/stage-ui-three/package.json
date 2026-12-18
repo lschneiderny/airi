@@ -15,14 +15,15 @@
     "directory": "packages/stage-ui-three"
   },
   "exports": {
+    ".": "./src/index.ts",
     "./components/ThreeScene.vue": "./src/components/ThreeScene.vue",
     "./composables/hit-test": "./src/composables/hit-test.ts",
     "./composables/vrm": "./src/composables/vrm/index.ts",
+    "./composables/vrm/library": "./src/composables/vrm/library.ts",
     "./stores/model-store": "./src/stores/model-store.ts",
     "./stores/view-control": "./src/stores/view-control.ts",
     "./trace": "./src/trace/index.ts",
-    "./utils/vrm-preview": "./src/utils/vrm-preview.ts",
-    ".": "./src/index.ts"
+    "./utils/vrm-preview": "./src/utils/vrm-preview.ts"
   },
   "scripts": {
     "test:run": "vitest run --config vitest.config.ts",
@@ -34,6 +35,7 @@
     "@pixiv/three-vrm-animation": "catalog:",
     "@pixiv/three-vrm-core": "catalog:",
     "@proj-airi/model-driver-lipsync": "workspace:*",
+    "@proj-airi/motion-driver-humanoid": "workspace:^",
     "@proj-airi/motion-library": "workspace:*",
     "@proj-airi/stage-shared": "workspace:*",
     "@proj-airi/ui": "workspace:*",
