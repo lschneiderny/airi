@@ -35,7 +35,10 @@ deterministic motion algorithms for reusable character motion drivers.
   every switch. A goal more than 100 degrees round, which needs a turn the library lacks, is a `needs-turn` fallback:
   she stays at rest and the frame reports it. A goal within the 12-degree steer range that every start and stop
   would overshoot is a `too-near` fallback; one past it that staying still still beats needs a turn too. `buildLibraryRig` reads a rig's rest joints (library axes, rest rotations
-  at the identity, as MMD bones and the normalized VRM humanoid rest), and `createRigSolver` turns library frames into
+  at the identity, as MMD bones and the normalized VRM humanoid rest) and calibrates it: only hips are required, a
+  missing trunk bone passes its turn to the bone below, and `travel` is withheld with a reason (`travelStatus`) when a
+  leg bone is missing, a leg is collapsed, the legs are uneven, or an ankle rests off the floor; such a rig still
+  stands and waves, and `restingLibraryPose` is its calm standing pose. `createRigSolver` turns library frames into
   that rig's world rotations: each limb through its rest turn from the T-pose, root travel scaled by the rig's leg
   length, and each planted heel or ball anchored on the ground where it landed by a two-bone leg solve, lowering the
   hips when a leg cannot reach. `createLibraryTrial` drives a controlled scene through `decideBody`: goal cues are

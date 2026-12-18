@@ -2,14 +2,27 @@ import type { Foot, LibraryBone, Quat, Vec3 } from '@proj-airi/motion-library'
 
 import type { LibraryPose } from './performer'
 
-import { add, IDENTITY, length3, LIBRARY_BONES, multiply, REFERENCE_BONES, REST_HIPS_HEIGHT, rotate, sub } from '@proj-airi/motion-library'
+import { add, IDENTITY, length3, LIBRARY_BONES, multiply, REFERENCE_BONES, REST_HIPS_HEIGHT, rotate, slerp, sub } from '@proj-airi/motion-library'
 
 import { conjugateQ, dot3, fromTo, scale3, unit3 } from './math'
 
 const FEET = ['left', 'right'] as const
 
+/** The bones a rig must have for the library to pose it at all. */
+export const REQUIRED_BONES: readonly LibraryBone[] = ['hips']
+
 /** The bones a rig must have for the library to walk it. */
-export const REQUIRED_BONES: readonly LibraryBone[] = ['hips', 'spine', 'leftUpperLeg', 'leftLowerLeg', 'leftFoot', 'rightUpperLeg', 'rightLowerLeg', 'rightFoot']
+export const LEG_BONES: readonly LibraryBone[] = ['leftUpperLeg', 'leftLowerLeg', 'leftFoot', 'rightUpperLeg', 'rightLowerLeg', 'rightFoot']
+
+/** The trunk chain, hips first. A missing bone's turn is shared between its present neighbours on this chain. */
+const TRUNK: readonly LibraryBone[] = ['hips', 'spine', 'chest', 'upperChest', 'neck', 'head']
+
+/** A leg segment shorter than this share of the hips height cannot carry a step. */
+const MIN_SEGMENT = 0.1
+/** Legs whose lengths differ by more than this share of their mean cannot share one gait. */
+const MAX_LEG_DIFFERENCE = 0.2
+/** An ankle higher than this share of a leg length above the rig's origin does not stand on the floor there. */
+const MAX_ANKLE_HEIGHT = 0.3
 
 /**
  * A rig's rest pose as a renderer reads it: joint positions in model units, in library axes (Y up, facing +Z, +X her
@@ -18,6 +31,39 @@ export const REQUIRED_BONES: readonly LibraryBone[] = ['hips', 'spine', 'leftUpp
  */
 export interface LibraryRigRest {
   joints: Partial<Record<LibraryBone, Vec3>>
+}
+
+/** Why a rig cannot walk. It still stands, breathes and gestures. */
+export type LibraryTravelBlock
+  = | { reason: 'missing-leg-bones', bones: LibraryBone[] }
+    /** A thigh or shin is too short, or a knee is not between its hip and ankle. */
+    | { reason: 'collapsed-leg', side: Foot }
+    /** The legs differ in length too much for one gait. */
+    | { reason: 'uneven-legs' }
+    /** An ankle rests below the origin or far above it, so the origin is not her floor. */
+    | { reason: 'feet-off-floor', side: Foot }
+
+export interface LibraryLegs {
+  readonly legs: Readonly<Record<Foot, { upper: number, lower: number }>>
+  /** The heel and ball under each ankle, relative to the ankle at rest, in model units. */
+  readonly pivots: Readonly<Record<Foot, { heel: Vec3, ball: Vec3 }>>
+}
+
+/** Whether the library may walk this rig: its legs and contact points, or why not. */
+export type LibraryTravel = ({ available: true } & LibraryLegs) | ({ available: false } & LibraryTravelBlock)
+
+/**
+ * Whether a host lets her walk, as settings and diagnostics show it. Besides the library's own blocks, an MMD rig whose
+ * legs its renderer cannot solve (no leg IK) reports `leg-ik-missing`.
+ */
+export type TravelStatus = { available: true } | ({ available: false } & (LibraryTravelBlock | { reason: 'leg-ik-missing' }))
+
+/** The library's travel calibration without its measurements, for a status. */
+export function travelStatus(travel: LibraryTravel): TravelStatus {
+  if (travel.available)
+    return { available: true }
+  const { available: _available, ...block } = travel
+  return { available: false, ...block }
 }
 
 export class LibraryRigError extends Error {
@@ -49,11 +95,14 @@ export interface LibraryRig {
   readonly rest: Readonly<Partial<Record<LibraryBone, Vec3>>>
   /** The rotation that turns the library's T-pose direction of a limb bone onto the rig's rest direction. */
   readonly restTurn: Readonly<Partial<Record<LibraryBone, Quat>>>
-  /** Hip joint to ankle, straight, in model units: one library leg length on this rig. */
+  /** Library bones the rig lacks; the performer shares a missing trunk bone's turn with its neighbours. */
+  readonly missing: readonly LibraryBone[]
+  /**
+   * Hip joint to ankle, straight, in model units: one library leg length on this rig. A rig that cannot walk scales by
+   * its hips height instead, as the reference body's hips stand {@link REST_HIPS_HEIGHT} leg lengths high.
+   */
   readonly legLength: number
-  readonly legs: Readonly<Record<Foot, { upper: number, lower: number }>>
-  /** The heel and ball under each ankle, relative to the ankle at rest, in model units. */
-  readonly pivots: Readonly<Record<Foot, { heel: Vec3, ball: Vec3 }>>
+  readonly travel: LibraryTravel
 }
 
 function libraryChildOffset(bone: LibraryBone, chain: readonly LibraryBone[]): Vec3 {
@@ -69,9 +118,9 @@ function libraryChildOffset(bone: LibraryBone, chain: readonly LibraryBone[]): V
 
 /** Reads what the library needs from a rig's rest pose; throws {@link LibraryRigError} when a required bone is missing. */
 export function buildLibraryRig(rest: LibraryRigRest): LibraryRig {
-  const missing = REQUIRED_BONES.filter(bone => !rest.joints[bone])
-  if (missing.length > 0)
-    throw new LibraryRigError(missing)
+  const required = REQUIRED_BONES.filter(bone => !rest.joints[bone])
+  if (required.length > 0)
+    throw new LibraryRigError(required)
   const bones = LIBRARY_BONES.filter(bone => rest.joints[bone])
   const parent: Partial<Record<LibraryBone, LibraryBone>> = {}
   for (const bone of bones) {
@@ -96,12 +145,43 @@ export function buildLibraryRig(rest: LibraryRigRest): LibraryRig {
     if (turn && rest.joints[`${side}Hand`])
       restTurn[`${side}Hand`] = turn
   }
+  const missing = LIBRARY_BONES.filter(bone => !rest.joints[bone])
+  const travel = calibrateLegs(rest)
+  const hipsHeight = rest.joints.hips![1]
+  const legLength = travel.available
+    ? (travel.legs.left.upper + travel.legs.left.lower + travel.legs.right.upper + travel.legs.right.lower) / 2
+    : hipsHeight / REST_HIPS_HEIGHT
+  return { bones, parent, rest: rest.joints, restTurn, missing, legLength, travel }
+}
+
+/** Measures the legs and their floor contact, or says why the library cannot walk them. */
+function calibrateLegs(rest: LibraryRigRest): LibraryTravel {
+  const absent = LEG_BONES.filter(bone => !rest.joints[bone])
+  if (absent.length > 0)
+    return { available: false, reason: 'missing-leg-bones', bones: absent }
   const joint = (bone: LibraryBone) => rest.joints[bone]!
-  const legs = Object.fromEntries(FEET.map(side => [side, {
-    upper: length3(sub(joint(`${side}LowerLeg`), joint(`${side}UpperLeg`))),
-    lower: length3(sub(joint(`${side}Foot`), joint(`${side}LowerLeg`))),
-  }])) as Record<Foot, { upper: number, lower: number }>
-  const legLength = (legs.left.upper + legs.left.lower + legs.right.upper + legs.right.lower) / 2
+  const hipsHeight = Math.max(joint('hips')[1], 1e-9)
+  const legs = {} as Record<Foot, { upper: number, lower: number }>
+  for (const side of FEET) {
+    const hip = joint(`${side}UpperLeg`)
+    const knee = joint(`${side}LowerLeg`)
+    const ankle = joint(`${side}Foot`)
+    const upper = length3(sub(knee, hip))
+    const lower = length3(sub(ankle, knee))
+    if (upper < MIN_SEGMENT * hipsHeight || lower < MIN_SEGMENT * hipsHeight || !(hip[1] > knee[1]) || !(knee[1] > ankle[1]))
+      return { available: false, reason: 'collapsed-leg', side }
+    legs[side] = { upper, lower }
+  }
+  const left = legs.left.upper + legs.left.lower
+  const right = legs.right.upper + legs.right.lower
+  if (Math.abs(left - right) > MAX_LEG_DIFFERENCE * (left + right) / 2)
+    return { available: false, reason: 'uneven-legs' }
+  const legLength = (left + right) / 2
+  for (const side of FEET) {
+    const height = joint(`${side}Foot`)[1]
+    if (height <= 0 || height > MAX_ANKLE_HEIGHT * legLength)
+      return { available: false, reason: 'feet-off-floor', side }
+  }
   const pivots = Object.fromEntries(FEET.map((side) => {
     const ankle = joint(`${side}Foot`)
     const toes = rest.joints[`${side}Toes`]
@@ -110,7 +190,47 @@ export function buildLibraryRig(rest: LibraryRigRest): LibraryRig {
     const ball: Vec3 = toes ? [toes[0] - ankle[0], -ankle[1], toes[2] - ankle[2]] : [0, -ankle[1], 0.13 * legLength]
     return [side, { heel, ball }]
   })) as Record<Foot, { heel: Vec3, ball: Vec3 }>
-  return { bones, parent, rest: rest.joints, restTurn, legLength, legs, pivots }
+  return { available: true, legs, pivots }
+}
+
+/**
+ * A rig without some trunk bones bends only at the ones it has. Each present trunk bone takes its share of the turns of
+ * the missing bones above it, so the bend spreads along the chain instead of folding at one joint. The bone above the
+ * gap keeps its world rotation, so the head and arms still point where the library put them. The hips never take a
+ * share, because they carry the legs.
+ */
+function spreadMissingTrunk(rig: LibraryRig, libraryWorld: Partial<Record<LibraryBone, Quat>>, world: Partial<Record<LibraryBone, Quat>>): void {
+  let below: LibraryBone | null = null
+  let skipped = 0
+  for (const bone of TRUNK) {
+    if (!rig.rest[bone]) {
+      skipped += below ? 1 : 0
+      continue
+    }
+    if (below && skipped > 0 && below !== 'hips') {
+      const libraryParent = REFERENCE_BONES[bone].parent!
+      const gap = multiply(conjugateQ(libraryWorld[below]!), libraryWorld[libraryParent]!)
+      world[below] = multiply(world[below]!, slerp(IDENTITY, gap, skipped / (skipped + 1)))
+    }
+    below = bone
+    skipped = 0
+  }
+}
+
+/**
+ * A safe standing pose on the reference body: upright at the origin, facing +Z, arms lowered from the T-pose to hang by
+ * the sides, no planted contact. A host shows it when no library motion can play, so the model stays visible and calm.
+ */
+export function restingLibraryPose(): LibraryPose {
+  const drop = 65 * Math.PI / 180
+  // +X is her left: the left arm turns down about -Z, the right about +Z.
+  const down = (sign: number): Quat => [0, 0, sign * Math.sin(drop / 2), Math.cos(drop / 2)]
+  return {
+    root: [0, REST_HIPS_HEIGHT, 0],
+    facing: IDENTITY,
+    rotations: { leftUpperArm: down(-1), rightUpperArm: down(1) },
+    contacts: { left: null, right: null },
+  }
 }
 
 /** What a renderer writes: the hips position and every present bone's world rotation, in model units and library axes. */
@@ -146,8 +266,8 @@ export function createRigSolver(rig: LibraryRig) {
   const release: Record<Foot, { offset: Vec3, left: number } | null> = { left: null, right: null }
   let hipsDrop = 0
 
-  function worldPivot(ankle: Vec3, foot: Quat, side: Foot, pivot: 'heel' | 'ball'): Vec3 {
-    return add(ankle, rotate(foot, rig.pivots[side][pivot]))
+  function worldPivot(legs: LibraryLegs, ankle: Vec3, foot: Quat, side: Foot, pivot: 'heel' | 'ball'): Vec3 {
+    return add(ankle, rotate(foot, legs.pivots[side][pivot]))
   }
 
   function solve(pose: LibraryPose, dt: number): { pose: RigPose, report: RigSolveReport } {
@@ -164,8 +284,15 @@ export function createRigSolver(rig: LibraryRig) {
       const turn = rig.restTurn[bone]
       world[bone] = turn ? multiply(libraryWorld[bone]!, conjugateQ(turn)) : libraryWorld[bone]!
     }
+    spreadMissingTrunk(rig, libraryWorld, world)
     const restHips = rig.rest.hips!
     const hips: Vec3 = [pose.root[0] * s + restHips[0], restHips[1] + (pose.root[1] - REST_HIPS_HEIGHT) * s, pose.root[2] * s + restHips[2]]
+    const reach: Record<Foot, number> = { left: 0, right: 0 }
+    const correction: Record<Foot, number> = { left: 0, right: 0 }
+    const travel = rig.travel
+    // A rig the library cannot walk stands on its own legs: no anchors, no leg solve, the track's leg turns as they come.
+    if (!travel.available)
+      return { pose: { hips, rotations: world }, report: { reach, anchors: { left: null, right: null }, correction, hipsDrop: 0 } }
 
     const position = (from: Vec3, bone: LibraryBone, child: LibraryBone, rotations: Partial<Record<LibraryBone, Quat>>): Vec3 =>
       add(from, rotate(rotations[bone]!, sub(rig.rest[child]!, rig.rest[bone]!)))
@@ -181,8 +308,6 @@ export function createRigSolver(rig: LibraryRig) {
 
     // Where each leg's ankle must go: on its anchor while planted, easing back to the track after release.
     const targets: Partial<Record<Foot, Vec3>> = {}
-    const reach: Record<Foot, number> = { left: 0, right: 0 }
-    const correction: Record<Foot, number> = { left: 0, right: 0 }
     for (const side of FEET) {
       const contact = pose.contacts[side]
       const footRotation = world[`${side}Foot`]!
@@ -191,19 +316,19 @@ export function createRigSolver(rig: LibraryRig) {
         const held = anchors[side]
         const point = contact.pivot === 'flat' ? 'heel' : contact.pivot
         if (!held || held.contact !== contact.id) {
-          const at = worldPivot(ankle, footRotation, side, point)
+          const at = worldPivot(travel, ankle, footRotation, side, point)
           anchors[side] = { point: [at[0], 0, at[2]], pivot: contact.pivot, contact: contact.id }
         }
         else if (held.pivot !== contact.pivot) {
           // The foot rolls onto another point: anchor it where it stands on the solved foot.
           const fromHeld = held.pivot === 'flat' ? 'heel' : held.pivot
-          const solvedAnkle = sub(held.point, rotate(footRotation, rig.pivots[side][fromHeld]))
-          const rolled = worldPivot(solvedAnkle, footRotation, side, point)
+          const solvedAnkle = sub(held.point, rotate(footRotation, travel.pivots[side][fromHeld]))
+          const rolled = worldPivot(travel, solvedAnkle, footRotation, side, point)
           anchors[side] = { point: [rolled[0], 0, rolled[2]], pivot: contact.pivot, contact: contact.id }
         }
         const anchor = anchors[side]!
         const point2 = anchor.pivot === 'flat' ? 'heel' : anchor.pivot
-        targets[side] = sub(anchor.point, rotate(footRotation, rig.pivots[side][point2]))
+        targets[side] = sub(anchor.point, rotate(footRotation, travel.pivots[side][point2]))
         correction[side] = length3(sub(targets[side]!, ankle)) / s
         release[side] = null
       }
@@ -211,7 +336,7 @@ export function createRigSolver(rig: LibraryRig) {
         const held = anchors[side]
         if (held) {
           const point = held.pivot === 'flat' ? 'heel' : held.pivot
-          const solved = sub(held.point, rotate(footRotation, rig.pivots[side][point]))
+          const solved = sub(held.point, rotate(footRotation, travel.pivots[side][point]))
           release[side] = { offset: sub(solved, ankle), left: RELEASE_SECONDS }
           anchors[side] = null
         }
@@ -233,7 +358,7 @@ export function createRigSolver(rig: LibraryRig) {
       if (!target || !pose.contacts[side])
         continue
       const { hip } = legJoints(side, hips)
-      const limit = (rig.legs[side].upper + rig.legs[side].lower) * MAX_EXTENSION
+      const limit = (travel.legs[side].upper + travel.legs[side].lower) * MAX_EXTENSION
       const delta = sub(target, hip)
       const horizontal = Math.hypot(delta[0], delta[2])
       if (horizontal < limit) {
@@ -252,7 +377,7 @@ export function createRigSolver(rig: LibraryRig) {
       const upper = `${side}UpperLeg` as const
       const lower = `${side}LowerLeg` as const
       const { hip, knee } = legJoints(side, solvedHips)
-      const { upper: a, lower: b } = rig.legs[side]
+      const { upper: a, lower: b } = travel.legs[side]
       const toTarget = sub(target, hip)
       const wanted = length3(toTarget)
       const distance = Math.min(Math.max(wanted, Math.abs(a - b) + 1e-6), (a + b) * MAX_EXTENSION)

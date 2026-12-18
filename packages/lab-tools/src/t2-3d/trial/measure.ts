@@ -27,6 +27,10 @@ export interface ContactMeasure {
  * constraints and springs, against the world anchor the shared solver held. The pivot is the rig's heel or ball point carried by the final ankle's rotation from rest.
  */
 export function createContactMeasure(body: TrialBody) {
+  const travel = body.rig.travel
+  if (!travel.available)
+    throw new Error(`the trial walks, and this rig cannot (${travel.reason})`)
+  const { pivots } = travel
   const open: Record<Foot, string | null> = { left: null, right: null }
   const drifts: number[] = []
   let segments = 0
@@ -44,7 +48,7 @@ export function createContactMeasure(body: TrialBody) {
 
   function pivotPoint(foot: Foot, pivot: 'heel' | 'ball'): Vec3 {
     const { position, turn } = body.ankle(foot)
-    const offset = rotate(turn as Quat, body.rig.pivots[foot][pivot])
+    const offset = rotate(turn as Quat, pivots[foot][pivot])
     return [position[0] + offset[0], position[1] + offset[1], position[2] + offset[2]]
   }
 
