@@ -43,7 +43,8 @@ deterministic motion algorithms for reusable character motion drivers.
   and back over its recovery, the trunk and head add the act's turn, and an act that interrupts another eases the arms
   over 0.3 s. A whole-body act (the bow) plays in place of her rest, holds a goal until it ends, and returns to her rest
   from where it left her. A wave to someone more than 50 degrees round her side first takes a step that turns her on the
-  spot until they are 15 degrees off her front, so the waving hand stays off her face as they see it; a host that
+  spot until they are 15 degrees off her front, so the waving hand stays off her face as they see it. Someone behind her
+  takes a second turn, and the wave is chosen when it ends. A host that
   keeps her feet and facing passes `turnToWave: false`. `cancel()` ends the act that plays from where it is, easing a
   layered act out and blending a whole-body act back into her rest. At rest she changes which leg carries her at a loop exit after a few breaths, chosen from the
   seed. Ordinary attention (`look`) leads with the eyes and lets the head follow with a spring, within limits that
