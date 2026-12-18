@@ -39,7 +39,7 @@ import { isStageClickThroughUsable } from '../../shared/stage-click-through'
 import { createMainStageModelSettingsSnapshot } from '../composables/main-stage-model-settings-snapshot'
 import { useModelSettingsRuntimeOwner } from '../composables/model-settings-runtime-owner'
 import { contradictStageCursor, createStageClickThroughState, createStageCursorTrust, createStageHitReadState, isInsidePaddedRect, observeStageCursor, planStageHitRead, resolveStageClickThrough, StageCanvasHitReader, trustedStageCursor } from '../composables/stage-click-through'
-import { createFollowMeState, followCursor } from '../composables/stage-hand-off'
+import { createFollowMeState, followCursor, isStageHandOffLive } from '../composables/stage-hand-off'
 import { useScreenAmbientLight } from '../composables/use-screen-ambient-light'
 import { useStageFramePlacement } from '../composables/use-stage-frame-placement'
 import { useStageHandOff } from '../composables/use-stage-hand-off'
@@ -152,7 +152,7 @@ const handOff = useStageHandOff({
   row,
   stageSlot,
   rootX,
-  live: () => hostCapabilities.status('windowOrigin')?.kind === 'live' && hostCapabilities.status('cursorScreenPoint')?.kind === 'live',
+  live: () => isStageHandOffLive(hostCapabilities.status),
   move: async (displayId) => {
     const state = await moveToDisplay(displayId)
     acceptHostState(state)

@@ -1,9 +1,11 @@
+import type { HostSignal, SignalStatus } from '@proj-airi/stage-shared/host-capabilities'
+
 import type { StageHandOffState } from './stage-hand-off'
 
 import { layoutStageRow } from '@proj-airi/stage-shared/stage-world'
 import { describe, expect, it } from 'vitest'
 
-import { createFollowMeState, createStageHandOffState, followCursor, followMeDwellMs, isStageCharacterUnseen, observeStageDisplay, planStageMove, settleStageMove } from './stage-hand-off'
+import { createFollowMeState, createStageHandOffState, followCursor, followMeDwellMs, isStageCharacterUnseen, isStageHandOffLive, observeStageDisplay, planStageMove, settleStageMove } from './stage-hand-off'
 
 const row = layoutStageRow({
   displays: [
@@ -35,6 +37,20 @@ function walk(state: StageHandOffState, xs: number[], enabled = true) {
   }
   return { state: current, moves }
 }
+
+describe('isStageHandOffLive', () => {
+  const live: SignalStatus = { kind: 'live' }
+  const verifying: SignalStatus = { kind: 'degraded', reason: 'linux-cursor-verifying' }
+  const statusOf = (signals: Partial<Record<HostSignal, SignalStatus>>) => (signal: HostSignal) => signals[signal] ?? null
+
+  it('needs a live window origin and a live cursor', () => {
+    expect(isStageHandOffLive(statusOf({ windowOrigin: live, cursorScreenPoint: live }))).toBe(true)
+    expect(isStageHandOffLive(statusOf({ windowOrigin: live, cursorScreenPoint: verifying }))).toBe(false)
+    expect(isStageHandOffLive(statusOf({ windowOrigin: verifying, cursorScreenPoint: live }))).toBe(false)
+    expect(isStageHandOffLive(statusOf({ cursorScreenPoint: live }))).toBe(false)
+    expect(isStageHandOffLive(statusOf({ windowOrigin: live }))).toBe(false)
+  })
+})
 
 describe('observeStageDisplay', () => {
   it('tells a confirmed walk from a window the main process placed', () => {
