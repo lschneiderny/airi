@@ -648,6 +648,32 @@ defaults them. Classic receives no attends and keeps `away` false. Dragging
 in progress remains world and keeps its existing clip rules. The resolved
 performance mode stays a continuous world input.
 
+Stop walking (`stopWalkingSeq`, a counter the host raises) and every frame of a
+drag cancel her travel at once: the goal in progress, the goal a full clip holds,
+the corrective step onto the cursor and a wander she was asked for, which is
+refused. A drag also issues no goal while it lasts. She then holds a
+`standstill` until a new goal is issued, and the walk home waits. The stop, the
+drag and the user's own walk request (`tool`, `debug`) each answer the attend
+window open at that moment (`answeredAttendUntilMs`): the chase answers only
+another window, so a cursor left resting cannot pull her off the user's answer.
+While the standstill holds, the chase also waits until the cursor moves a chase
+stop distance from where it was when she was stopped or dropped
+(`standstillCursorX`), so the attend window a drag release opens does not walk
+her to a cursor that stayed where it let her go. The end of a drag
+(`dragEnd`, a counter the host raises on release with the pointer's release
+position) does the same cancel and standstill on the next frame, so a drag that
+began and ended between two frames still settles her, and the release position
+is the cursor baseline, since the frame's own cursor sample can lag it. Unlike
+the stop it leaves the attend window open, so a cursor that moves after the drop
+can still walk her.
+The user's request also replaces a goal in progress at once, without waiting out
+`GOAL_MIN_DWELL_MS`; locomotion turns her at her first safe support. A fresh
+request, a new attend, a new wander and the walk back onto a display she was
+left off still walk her; the last keeps the standstill. Stop walking leaves a
+clip playing, and Stop clip (an empty `clipId`) then releases no walk, because
+the held goal went with the stop. Stop clip alone still releases a goal the clip
+holds.
+
 The director's performance input contains only `mode`; resolver attention and
 point geometry belong to the diagnostic mapper and the gaze performer. An
 accepted look tool produces `BodyIntent.look { seq, target, holdMs }` while
