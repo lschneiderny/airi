@@ -16,6 +16,7 @@ Three.js runtime components, stores, composables, and diagnostics used by AIRI s
 - `useModelStore`: Pinia store for Three scene and model configuration.
 - `@proj-airi/stage-ui-three/trace`: local Eventa trace bus and snapshot helpers.
 - `@proj-airi/stage-ui-three/composables/vrm`: VRM loading and animation helpers.
+- `@proj-airi/stage-ui-three/composables/vrm/library`: `readVRMLibraryRest` and `applyVRMLibraryPose`, which read the normalized humanoid's rest for the library rig solver and write a library rig pose to it before `vrm.update`. No Vue or Tres import, so Node tools load it. Only `pnpm lab:motion3d trial` uses it so far; the scene does not.
 - `@proj-airi/stage-ui-three/utils/vrm-preview`: one-off VRM preview rendering.
 - `composables/hit-test` and `composables/render-target`: renderer readback helpers.
 - `@proj-airi/stage-ui-three/components/ThreeScene.vue`, `/stores/model-store`, `/stores/view-control`, and `/composables/hit-test`: direct subpaths for code that must not load the VRM scene. The package root re-exports `ThreeScene`, so importing anything from the root loads three-vrm and the Tres scene graph. Stores and hit-test helpers on a Live2D path use these subpaths, and hosts load `ThreeScene.vue` with `defineAsyncComponent`.

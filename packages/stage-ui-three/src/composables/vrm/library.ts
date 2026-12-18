@@ -1,0 +1,68 @@
+import type { VRMCore } from '@pixiv/three-vrm-core'
+import type { LibraryRigRest, RigPose } from '@proj-airi/motion-driver-humanoid/library'
+import type { LibraryBone, Vec3 } from '@proj-airi/motion-library'
+
+import { LIBRARY_BONES } from '@proj-airi/motion-library'
+import { Quaternion, Vector3 } from 'three'
+
+/**
+ * A VRM 0.x humanoid faces -Z and a VRM 1.0 humanoid +Z, as library space does. A rig that faces -Z is turned half a
+ * turn about Y, which negates X and Z of positions and of rotation axes, as `clipFromLibraryTrack` mirrors them.
+ */
+function facingFlip(vrm: VRMCore): boolean {
+  return vrm.meta?.metaVersion === '0'
+}
+
+/**
+ * The normalized humanoid's rest joints in library axes, for `buildLibraryRig`. The normalized rest is a T-pose with
+ * every bone's world rotation at the identity, so the library's rotations apply through it without a rest turn. Resets
+ * the normalized pose.
+ */
+export function readVRMLibraryRest(vrm: VRMCore): LibraryRigRest {
+  const flip = facingFlip(vrm)
+  vrm.humanoid.resetNormalizedPose()
+  vrm.scene.updateMatrixWorld(true)
+  const origin = vrm.scene.getWorldPosition(new Vector3())
+  const joints: Partial<Record<LibraryBone, Vec3>> = {}
+  for (const bone of LIBRARY_BONES) {
+    const node = vrm.humanoid.getNormalizedBoneNode(bone)
+    if (!node)
+      continue
+    const at = node.getWorldPosition(new Vector3()).sub(origin)
+    joints[bone] = flip ? [-at.x, at.y, -at.z] : [at.x, at.y, at.z]
+  }
+  return { joints }
+}
+
+const parentQuat = new Quaternion()
+const value = new Quaternion()
+
+/**
+ * Writes a library rig pose to the normalized humanoid: the hips position and each mapped bone's world rotation. The
+ * caller then runs `vrm.update`, which copies the normalized pose to the raw bones and applies the model's node
+ * constraints and spring bones after it, so they follow the performance.
+ */
+export function applyVRMLibraryPose(vrm: VRMCore, pose: RigPose): void {
+  const flip = facingFlip(vrm)
+  const hips = vrm.humanoid.getNormalizedBoneNode('hips')
+  if (hips) {
+    const target = new Vector3(flip ? -pose.hips[0] : pose.hips[0], pose.hips[1], flip ? -pose.hips[2] : pose.hips[2])
+    vrm.scene.localToWorld(target)
+    hips.parent?.updateWorldMatrix(true, false)
+    hips.position.copy(hips.parent ? hips.parent.worldToLocal(target) : target)
+  }
+  const scene = vrm.scene.getWorldQuaternion(new Quaternion())
+  for (const bone of LIBRARY_BONES) {
+    const node = vrm.humanoid.getNormalizedBoneNode(bone)
+    const rotation = pose.rotations[bone]
+    if (!node || !rotation)
+      continue
+    value.set(flip ? -rotation[0] : rotation[0], rotation[1], flip ? -rotation[2] : rotation[2], rotation[3])
+    if (node.parent)
+      node.parent.getWorldQuaternion(parentQuat)
+    else
+      parentQuat.identity()
+    node.quaternion.copy(parentQuat.invert().multiply(scene).multiply(value))
+    node.updateWorldMatrix(false, true)
+  }
+}
