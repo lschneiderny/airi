@@ -17,7 +17,7 @@ function facingFlip(pose: MMDBodyPose): boolean {
   return pose.forward.z < 0
 }
 
-/** The MMD rig's rest joints in library axes, for `buildLibraryRig`. Physics-owned bones are left out. */
+/** The MMD rig's bind-pose joints in library axes, for `buildLibraryRig`, whatever pose she shows. Physics-owned bones are left out. */
 export function readMMDLibraryRest(pose: MMDBodyPose): LibraryRigRest {
   const flip = facingFlip(pose)
   const joints: Partial<Record<LibraryBone, Vec3>> = {}
@@ -25,7 +25,7 @@ export function readMMDLibraryRest(pose: MMDBodyPose): LibraryRigRest {
     const node = pose.bone(pose.rig.bones[bone])
     if (!node)
       continue
-    const at = pose.localPosition(node)
+    const at = pose.restPosition(node)
     joints[bone] = flip ? [-at.x, at.y, -at.z] : [at.x, at.y, at.z]
   }
   return { joints }
@@ -52,7 +52,7 @@ export function createMMDLibraryStage(pose: MMDBodyPose, rig: LibraryRig) {
     ...(['left', 'right'] as const).map(side => pose.indices.get(pose.rig.toeIk[side] ?? '')),
   ].filter((index): index is number => index !== undefined)
   const translator = pose.rig.hipsTranslation.center ?? pose.rig.hipsTranslation.groove ?? pose.rig.bones.hips ?? null
-  const restHips = pose.localPosition(nodes.get('hips')!)
+  const restHips = pose.restPosition(nodes.get('hips')!)
   let target: RigPose | null = null
   let disabled = false
 

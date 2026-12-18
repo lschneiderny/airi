@@ -4,7 +4,7 @@ import type { Bone } from 'three'
 import type { MMDCleanPose } from '../frame-pipeline'
 import type { MMDRigProfile } from '../rig'
 
-import { Euler, Quaternion, Vector3 } from 'three'
+import { Euler, Matrix4, Quaternion, Vector3 } from 'three'
 
 /** Bone indices and bind axes are resolved once, after the PMX Z conversion. */
 export class MMDBodyPose {
@@ -13,6 +13,8 @@ export class MMDBodyPose {
   readonly up = new Vector3(0, 1, 0)
   readonly right = new Vector3(1, 0, 0)
   private readonly delta = new Quaternion()
+  private readonly rest = new Matrix4()
+  private readonly bind = new Matrix4()
   private readonly angles = new Euler(0, 0, 0, 'YXZ')
 
   constructor(readonly mmd: MMD, readonly rig: MMDRigProfile) {
@@ -39,6 +41,18 @@ export class MMDBodyPose {
 
   localPosition(bone: Bone): Vector3 {
     return this.mmd.mesh.worldToLocal(bone.getWorldPosition(new Vector3()))
+  }
+
+  /**
+   * Where `bone` stands in the skeleton's bind pose, in mesh-local units, whatever the bones show now. Calibrations read
+   * this: a host can calibrate after Natural already holds her in a stance.
+   */
+  restPosition(bone: Bone): Vector3 {
+    const mesh = this.mmd.mesh
+    const index = mesh.skeleton.bones.indexOf(bone)
+    // Not `bindMatrixInverse`: an attached mesh overwrites it with its current world matrix every frame.
+    this.bind.copy(mesh.bindMatrix).invert()
+    return new Vector3().setFromMatrixPosition(this.rest.copy(mesh.skeleton.boneInverses[index]!).invert().premultiply(this.bind))
   }
 
   /** Rest-relative local overlay; every call starts at the pipeline snapshot. */

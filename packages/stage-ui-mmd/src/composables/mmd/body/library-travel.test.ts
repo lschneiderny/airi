@@ -276,6 +276,43 @@ describe('mmd library travel', () => {
     expect(error).toBeLessThan(0.05)
   })
 
+  it('calibrates her legs from the bind pose when the library takes over while she stands posed', () => {
+    // The desktop stage attaches library travel once it has measured the stage, when Natural already holds her in a
+    // stance. Reading the rest joints from that pose gave the solver bent legs and lowered hips, so it stood each planted
+    // foot off its anchor.
+    const { pipeline, body, bones, setInput } = bodyFixture()
+    setInput({ rootMotion: true })
+    const index = (name: string) => bones.findIndex(bone => bone.name === name)
+    const center = index('センター')
+    const bent = ['左ひざ', '右ひざ'].map(index)
+    pipeline.poseStages[0] = { id: 'natural', run: () => {
+      bones[center]!.position.y -= 0.8
+      for (const knee of bent)
+        bones[knee]!.quaternion.setFromAxisAngle(new Vector3(1, 0, 0), 0.5)
+    } }
+    pipeline.step(1 / 60)
+    expect(body.setLibraryTravel(library)).toBe(true)
+    pipeline.poseStages[0] = { id: 'natural', run: () => {} }
+    for (let frame = 0; frame < 30; frame++)
+      pipeline.step(1 / 60)
+    body.setLocomotionGoal({ goalX: 12, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'debug' })
+    const modes = new Set<string>()
+    let error = 0
+    for (let frame = 0; frame < 900; frame++) {
+      pipeline.step(1 / 60)
+      const locomotion = body.diagnostics.locomotion!
+      if (locomotion.mode !== 'idle' && locomotion.weight >= 1) {
+        modes.add(locomotion.mode)
+        error = Math.max(error, body.diagnostics.feet.maxError)
+      }
+      if (locomotion.goalX !== null && Math.abs(locomotion.position.x - 12) < 2)
+        body.setLocomotionGoal(null)
+    }
+    expect(modes).toContain('walking')
+    // The desktop gate's limit in model units. Before, a planted foot stood 3.8 off its anchor.
+    expect(error).toBeLessThan(0.05)
+  })
+
   it('glances at what Natural fixates while she walks, eyes first, and keeps her feet where they land', () => {
     const { pipeline, body, mesh, mmd, setInput, input } = bodyFixture()
     const legLength = readMMDRigProfile(mmd.pmx).legLength!
