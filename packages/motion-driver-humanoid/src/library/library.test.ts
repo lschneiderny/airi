@@ -59,11 +59,56 @@ describe('library trial', () => {
     expect(first(-0.2)).toBe('walk-start-right')
   })
 
-  it('turns on the spot toward a goal far round that steering cannot reach', () => {
+  it('turns on the spot toward a goal far round that steering cannot reach, pivoting on the foot nearer it', () => {
     const start = library.travel.entries.find(entry => entry.role === 'start')!.entry
     const first = (heading: number) => chooseTravel(library.travel, { from: 'rest', current: null, pose: { ...start, support: 'both' }, lean: 0, goal: { distance: 2, heading, urgency: 0.5 }, repeats: 0 }, () => 0.5).entry?.id
-    expect(first(1.48)).toBe('turn-step-left')
-    expect(first(-1.48)).toBe('turn-step-right')
+    // Turning left, she pivots on the left foot and steps round with the right, so her hips orbit toward the goal.
+    expect(first(1.48)).toBe('turn-step-right')
+    expect(first(-1.48)).toBe('turn-step-left')
+  })
+
+  it('keeps her hips moving toward the goal through the opening and return pivots, the stop and the final turn', () => {
+    // The largest root step against the goal over each 0.1 s, in leg lengths, by what plays. Before the pivots turned
+    // on the foot nearer the goal and carried the hips along the chord, a turn stepped back 0.137.
+    const journey = (side: number, seed: number) => {
+      const performer = createLibraryPerformer({ library, seed, start: { x: 0, z: 0, yaw: 0, restPhase: 0 } })
+      const back: Record<string, number> = {}
+      const shifts: number[] = []
+      for (const goalX of [4 * side, 0]) {
+        let goal: { x: number, z: number, urgency: number } | null = { x: goalX, z: 0, urgency: 0.5 }
+        let previous = performer.step(DT, { goal, act: null, facing: 0 }).pose.root[0]
+        let arrived: number | null = null
+        let x = previous
+        for (let index = 1; index < 1200; index++) {
+          const frame = performer.step(DT, { goal, act: null, facing: 0 })
+          x = frame.pose.root[0]
+          if (frame.events.some(event => event.kind === 'arrive')) {
+            goal = null
+            arrived = x
+          }
+          if (index % 6 === 0) {
+            const phase = arrived !== null ? 'final' : frame.travel.id.replace(/-(?:left|right)$/, '')
+            back[phase] = Math.max(back[phase] ?? 0, -(x - previous) * Math.sign(goalX - previous))
+            previous = x
+          }
+          if (arrived !== null && frame.travel.id.startsWith('idle') && Math.abs(2 * Math.atan2(frame.pose.facing[1], frame.pose.facing[3])) < 0.35)
+            break
+        }
+        expect(arrived).not.toBeNull()
+        shifts.push(Math.abs(x - arrived!))
+      }
+      return { back, shifts }
+    }
+    for (const side of [1, -1]) {
+      for (const seed of [1, 2]) {
+        const { back, shifts } = journey(side, seed)
+        expect(back['turn-step']).toBeLessThan(0.025)
+        expect(back['walk-stop'] ?? back['walk-stop-short']).toBeLessThan(0.02)
+        expect(Math.max(back['walk-start'], back['walk-stride'])).toBeLessThan(0.002)
+        // The turn to face the viewer moves her no further than a pivot must, along the way she came.
+        expect(Math.max(...shifts)).toBeLessThan(0.06)
+      }
+    }
   })
 
   it('prefers the lively stride when the goal is urgent', () => {
@@ -76,7 +121,7 @@ describe('library trial', () => {
   it('turns round on the spot and walks to a goal behind her', () => {
     const frames = run({ seconds: 12, cues: [{ at: 0.1, kind: 'goal', x: -4, urgency: 0.5 }] })
     const picks = chosen(frames)
-    expect(picks.slice(0, 2)).toEqual(['turn-step-left', 'turn-step-left'])
+    expect(picks.slice(0, 2).every(id => id.startsWith('turn-step-'))).toBe(true)
     expect(picks.at(-1)).toMatch(/^walk-stop-/)
     expect(frames.at(-1)!.travel.id).toBe('idle-breathe')
     expect(Math.abs(frames.at(-1)!.pose.root[0] + 4)).toBeLessThan(0.1)
@@ -140,6 +185,22 @@ describe('library trial', () => {
     expect(last.travel.id).toBe('idle-breathe')
     expect(Math.abs(2 * Math.atan2(last.pose.facing[1], last.pose.facing[3]))).toBeLessThan((20 * Math.PI) / 180)
     expect(Math.abs(last.pose.root[0] - 4)).toBeLessThan(0.3)
+  })
+
+  it('turns to face the viewer with the foot on that side once a walk is withdrawn short of its goal', () => {
+    for (const side of [1, -1]) {
+      const performer = createLibraryPerformer({ library, seed: 1, start: START })
+      const frames = Array.from({ length: 900 }, (_, index) => performer.step(DT, {
+        goal: index < 150 ? { x: 6 * side, z: 0, urgency: 0.5 } : null,
+        act: null,
+        facing: 0,
+      }))
+      const stop = frames.findIndex(frame => frame.events.some(event => event.kind === 'arrive'))
+      expect(Math.abs(frames[stop]!.pose.root[0] - 6 * side)).toBeGreaterThan(1)
+      const turns = chosen(frames.slice(stop))
+      expect(turns.length).toBeGreaterThan(0)
+      expect(turns.every(id => id === (side > 0 ? 'turn-step-right' : 'turn-step-left'))).toBe(true)
+    }
   })
 
   it('varies the strides of a long walk by seed and replays each seed', () => {
