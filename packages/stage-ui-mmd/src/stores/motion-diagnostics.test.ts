@@ -47,6 +47,7 @@ describe('mmd motion diagnostics channel', () => {
           world: null,
           ownership: null,
           trace: null,
+          travel: null,
           performance: null,
         },
       })

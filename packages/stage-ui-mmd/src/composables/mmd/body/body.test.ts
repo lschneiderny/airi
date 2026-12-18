@@ -386,9 +386,19 @@ describe('mmd full-body stages', () => {
     pipeline.surfaceStages.splice(0, pipeline.surfaceStages.length, body.surfaceStage)
     pipeline.step(1 / 30)
     expect(body.diagnostics.feet.contact).toBe(0)
+    expect(body.travel).toEqual({ available: false, reason: 'leg-ik-missing' })
     expect(bones.find(bone => bone.name === '頭')?.quaternion.toArray()).toEqual([0, 0, 0, 1])
     expect(bones.find(bone => bone.name === '左目')?.quaternion.toArray()).toEqual([0, 0, 0, 1])
     expect(bones.find(bone => bone.name === '右目')?.quaternion.y).toBeGreaterThan(0)
+  })
+
+  it('withholds walking from a rig whose shin the calibration cannot find', () => {
+    const { mmd, rig, input } = bodyFixture()
+    expect(new MMDBody(mmd, rig, { modelKey: 'whole', input: () => input }).travel).toEqual({ available: true })
+    delete rig.bones.leftLowerLeg
+    const body = new MMDBody(mmd, rig, { modelKey: 'no-shin', input: () => input })
+    expect(body.travel).toEqual({ available: false, reason: 'missing-leg-bones', bones: ['leftLowerLeg'] })
+    expect(body.locomotionFrame).toBeNull()
   })
 
   it('walks the root to the goal with world-planted feet and resets physics only on a teleport', () => {

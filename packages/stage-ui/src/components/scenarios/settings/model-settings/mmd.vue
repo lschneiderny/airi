@@ -5,7 +5,7 @@ import type { SelectTabOption } from '@proj-airi/ui'
 import type { ExpressionPanelCommand, ExpressionPanelSnapshot, ExpressionPanelSource } from './expressions/source'
 import type { ModelSettingsRuntimeSnapshot } from './runtime'
 
-import { CLIP_LABEL_PATTERN, controlConfig, effectiveLayer, useMMD, useMMDClipMetadata, useMMDExpressionStore, useMMDNaturalSettings, useMMDPerformanceSettings } from '@proj-airi/stage-ui-mmd/stores'
+import { CLIP_LABEL_PATTERN, controlConfig, effectiveLayer, useMMD, useMMDClipMetadata, useMMDExpressionStore, useMMDMotionDiagnostics, useMMDNaturalSettings, useMMDPerformanceSettings } from '@proj-airi/stage-ui-mmd/stores'
 import { Button, Checkbox, FieldCheckbox, FieldCombobox, FieldRange, GhostButton, Input, Select, SelectTab } from '@proj-airi/ui'
 import { useFileDialog } from '@vueuse/core'
 import { storeToRefs } from 'pinia'
@@ -16,6 +16,7 @@ import { RouterLink } from 'vue-router'
 import DesktopStageSection from './desktop-stage-section.vue'
 import ExpressionPanel from './expressions/panel.vue'
 import NaturalEmotionStrength from './natural-emotion-strength.vue'
+import TravelNote from './travel-note.vue'
 
 import { useCharacterBehaviorSettings } from '../../../../features/character-behavior/settings'
 import { useSettingsStageModel } from '../../../../stores/settings/stage-model'
@@ -96,6 +97,13 @@ const {
 } = storeToRefs(mmdStore)
 
 const naturalSettings = useMMDNaturalSettings()
+const motionDiagnostics = useMMDMotionDiagnostics()
+/** Why the selected model's rig cannot walk, from the stage's calibration; null when it can or another model is loaded. */
+const travelUnavailable = computed(() => {
+  const snapshot = motionDiagnostics.snapshot
+  const travel = snapshot.loadedModelKey === stageModelSelected.value ? snapshot.travel : null
+  return travel && !travel.available ? travel : null
+})
 const behaviorSettings = useCharacterBehaviorSettings()
 // `update` is a leader-routed synced action, so callers await it instead of dropping the promise.
 async function updateNaturalSettings(patch: Parameters<typeof naturalSettings.update>[0]) {
@@ -525,6 +533,7 @@ async function removeMotion(id: string) {
         @update:model-value="setMotionDriver"
       />
     </label>
+    <TravelNote v-if="motionDriver === 'natural' && travelUnavailable" :travel="travelUnavailable" />
     <RouterLink to="/settings/behavior" :class="['text-sm text-primary-600 dark:text-primary-400 hover:underline']">
       {{ t('settings.pages.behavior.link') }}
     </RouterLink>

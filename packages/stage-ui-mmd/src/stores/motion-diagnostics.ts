@@ -1,6 +1,7 @@
 import type { BroadcastChannelEmitOptions } from '@moeru/eventa/adapters/broadcast-channel'
 import type { ClipMaskGroup } from '@proj-airi/motion-driver-humanoid/clip-mask'
 import type { ClipKind, ClipLayer, ClipMetaNote } from '@proj-airi/motion-driver-humanoid/clip-meta'
+import type { TravelStatus } from '@proj-airi/motion-driver-humanoid/library'
 import type { GaitBaseline, LocomotionFrame } from '@proj-airi/motion-driver-humanoid/locomotion'
 import type { BodyCapabilities } from '@proj-airi/motion-driver-humanoid/performance'
 import type { BodyLocomotionReason } from '@proj-airi/motion-driver-humanoid/types'
@@ -139,6 +140,8 @@ export interface MMDMotionSnapshot {
   /** The body's clip ownership per mask group (0-1) while the Natural driver runs; `arms.owned` repeats the arm groups. */
   ownership: Record<ClipMaskGroup, number> | null
   trace: MMDMotionTraceSnapshot | null
+  /** Whether the loaded rig may walk, from the shared calibration when it loaded, or why not; null without a body. */
+  travel: TravelStatus | null
   /**
    * The body performer while the Natural driver runs. `tick` counts 120 Hz ticks since its reset; `layers` maps each
    * performance layer to 1 on or 0 off; `support` is the weight support, +1 on the right foot; `shift` the scheduled
@@ -296,6 +299,7 @@ export const useMMDMotionDiagnostics = defineStore('mmd-motion-diagnostics', () 
     world: null,
     ownership: null,
     trace: null,
+    travel: null,
     performance: null,
   })
 

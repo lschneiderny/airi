@@ -2,6 +2,7 @@ import type { MMD } from '@moeru/three-mmd'
 import type { BodyModel } from '@proj-airi/motion-driver-humanoid/body-model'
 import type { ClipBoneMask, ClipMaskGroup } from '@proj-airi/motion-driver-humanoid/clip-mask'
 import type { BodyDirectorInput } from '@proj-airi/motion-driver-humanoid/director'
+import type { TravelStatus } from '@proj-airi/motion-driver-humanoid/library'
 import type { GaitBaseline, GaitStyle, LocomotionFrame, MutableGaitStyle } from '@proj-airi/motion-driver-humanoid/locomotion'
 import type { BodyCapabilities, BodyGazeGoal, BodyPerformanceInput, BodyRigTraits } from '@proj-airi/motion-driver-humanoid/performance'
 import type { BodyIntent, Vec3 } from '@proj-airi/motion-driver-humanoid/types'
@@ -18,11 +19,13 @@ import type { MMDBodyModel } from './body-model'
 import type { MMDBodyRoot, MMDLocomotionGoal } from './locomotion'
 import type { MMDBodyEvent, MMDBodyWeights } from './performer'
 
+import { buildLibraryRig, travelStatus } from '@proj-airi/motion-driver-humanoid/library'
 import { NEUTRAL_GAIT_STYLE, walkStyleFrom } from '@proj-airi/motion-driver-humanoid/locomotion'
 import { BODY_CHANNELS, BODY_TICK, createPerformanceLayers, writeGaitChannels } from '@proj-airi/motion-driver-humanoid/performance'
 import { WALK_URGENCY } from '@proj-airi/motion-driver-humanoid/types'
 import { Quaternion, Vector3 } from 'three'
 
+import { readMMDLibraryRest } from '../library'
 import { fnv1a32 } from '../natural/seed'
 import { buildMMDClipMask, toRigTraits } from '../rig'
 import { buildMMDClothColliders, buildMMDHeadColliders } from '../touch/colliders'
@@ -165,6 +168,8 @@ export class MMDBody {
   private readonly eyes: MMDEyes
   private readonly feet: MMDFootContact
   private readonly locomotion: MMDLocomotion | null
+  /** Whether she may walk, calibrated from the rig when the model loads; without it she stands and acts in place. */
+  readonly travel: TravelStatus
   private readonly performer: MMDBodyPerformer | null
   private readonly arms: MMDArms
   private readonly clock = new MMDBodyClock()
@@ -226,7 +231,8 @@ export class MMDBody {
     this.eyes = new MMDEyes(this.pose)
     this.feet = new MMDFootContact(this.pose)
     const legs = this.feet.bindLegs
-    this.locomotion = legs ? new MMDLocomotion(legs, toRigTraits(rig), fnv1a32(`${options.modelKey}:locomotion`), this.feet.rollGeometry) : null
+    this.travel = calibrateTravel(this.pose, legs !== null)
+    this.locomotion = legs && this.travel.available ? new MMDLocomotion(legs, toRigTraits(rig), fnv1a32(`${options.modelKey}:locomotion`), this.feet.rollGeometry) : null
     if (this.locomotion)
       this.rootPosition.copy(this.locomotion.frame.root.position)
     this.root = options.root
@@ -732,4 +738,22 @@ export class MMDBody {
         : null,
     }
   }
+}
+
+/**
+ * The shared library calibration of the rig's legs, which every humanoid import gets: missing or collapsed legs, legs
+ * of different lengths, or feet off the model's floor withhold walking. A rig whose leg IK the generated gait cannot
+ * bind cannot walk either. A rig without hips keeps the generated gait's own answer.
+ */
+function calibrateTravel(pose: MMDBodyPose, legIk: boolean): TravelStatus {
+  let library: TravelStatus = { available: true }
+  try {
+    library = travelStatus(buildLibraryRig(readMMDLibraryRest(pose)).travel)
+  }
+  catch {
+    // No hips: nothing for the library to calibrate.
+  }
+  if (!library.available)
+    return library
+  return legIk ? library : { available: false, reason: 'leg-ik-missing' }
 }
