@@ -712,6 +712,11 @@ export function useStagePerformanceConductor(options: Pick<StagePerformanceCondu
   actionPort?: () => ActionToolPort | undefined
   /** The labeled clips of the active scene, exposed or not; read reactively. */
   listActions?: () => readonly ListedAction[]
+  /**
+   * Whether the scene can perform its listed actions now; defaults to body declared. VRM Natural plays its library
+   * acts without declaring body, so the stage answers for it.
+   */
+  performsActions?: () => boolean
   /** Reads the Natural mood of the mounted model, or `null` when none runs. */
   mood: () => PerformanceMoodSnapshot | null
   /**
@@ -767,7 +772,8 @@ export function useStagePerformanceConductor(options: Pick<StagePerformanceCondu
   watch([() => options.scene(), () => options.capabilities()], () => conductor.syncScene(), { immediate: true })
 
   const exposed = computed(() => options.capabilities().face ? toExposedExpressions(expressions.llmEligibleEntries) : [])
-  const exposedActions = computed(() => options.capabilities().body ? toExposedActions(options.listActions?.() ?? []) : [])
+  const performsActions = () => options.performsActions?.() ?? options.capabilities().body
+  const exposedActions = computed(() => performsActions() ? toExposedActions(options.listActions?.() ?? []) : [])
   const active = computed(() => activeExpressionsOf(expressions))
   const moodWanted = computed(() => settings.value.stateFeedback && settings.value.mood && options.capabilities().posture)
   const mood = shallowRef<PerformanceMoodSnapshot | null>(null)

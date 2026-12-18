@@ -570,7 +570,8 @@ The [whole-body acting spec](https://github.com/lschneiderny/airi/issues/365) re
 | [368](https://github.com/lschneiderny/airi/issues/368) | Match a walk and direct a wave on MMD and Three.js VRM | Built as a controlled trial: `@proj-airi/motion-driver-humanoid/library` and `pnpm lab:motion3d trial` (below). No app host plays it yet. |
 | [369](https://github.com/lschneiderny/airi/issues/369) | New humanoid imports: calibration, the VRM Natural and Animation modes, failure and recovery | Built (below) |
 | [370](https://github.com/lschneiderny/airi/issues/370) | Weight through short walks, turns, reversals and stops | Built in the controlled trial: turns on the spot, short steps, pivot stops, stride changes and reversals at a heel strike (below). In the app, the VRM stage's Natural mode stands in place; walking there is issue 373. |
-| [371](https://github.com/lschneiderny/airi/issues/371) to [376](https://github.com/lschneiderny/airi/issues/376) | Gaze and rest, speech timing, VRM desktop walking, interruptions, display hand-off, platform verification | Open |
+| [371](https://github.com/lschneiderny/airi/issues/371) | Everyday acting: rests, support changes, glances, waves, nods, a bow, touch reactions, ordinary travel attention, a per-model style | Built: in the trial on both formats, and as directed acts in the app on MMD Natural and VRM Natural (below) |
+| [372](https://github.com/lschneiderny/airi/issues/372) to [376](https://github.com/lschneiderny/airi/issues/376) | Speech timing, VRM desktop walking, interruptions, display hand-off, platform verification | Open |
 
 Done is the spec's 30-second performance on both formats, unseen rigs included, and live desktop walking and interruptions on both renderers, rated by the owner.
 
@@ -609,6 +610,27 @@ Issue 370 extends the library and its performer. The travel index has a `step` r
 In the reversals, the first choice after the cue was never a stride, and it came before the next free foot lifted. One update before the right heel strike she lands the step and stops over it. In the other three probes, she pivots over the newly loaded foot. She ran on 0.55 to 0.59 leg lengths toward the old goal: the rest of the landing stride and the brake. In the matching tests, the performer alone gets the reversal one update before and after both heel strikes of the walk's first strides, and brakes or pivots before the next free foot lifts. A seed 2 walk of 6.8 leg lengths chose `walk-start-left`, everyday strides, three lively strides at the end that land her nearer the goal, and `walk-stop-left`. Seeds 1 to 4 of a walk of 9 give different sequences.
 
 Open: the owner has not watched the takes. The pivot through a 90-degree turn moves a long-footed rig's ankle up to 0.11 leg lengths from the track, because its ball sits further from its ankle than the reference body's. The contact measures still read the rig's heel and ball points carried by the final ankle, not the mesh's sole.
+
+### Everyday acting (2026-12-18)
+
+Issue 371 gives the performer everyday acting. The library adds two weight-shifted rests, a nod, a full-body bow, touch reactions on either arm and on the head, and a small wave with either hand; the directed wave now varies its three beats in height and reach, and the hand trails the forearm. `chooseAct` picks a track by intent: the side and direction of a wave, the region of a touch, and whether she is walking, which takes the small wave and refuses the bow. While she rests she changes support and rest after a varied hold, and every act eases in and back out over the pose she is in. Ordinary attention leads with the eyes, the head follows, and the gaze returns before a step that needs it, without changing the route or the footing. A per-model style, energy and arm carry, scales the acts and the hang of the resting arms within fixed limits, and the settings reset it to the calibrated default.
+
+In the app, the same performer plays the acts. On VRM under Natural it owns the body as before: ACT's wave, nod and bow (VRM has no `perform_action` port yet, so the bow is offered as a gesture), touches on the arms and head, and the cursor or camera it looks at. On MMD under Natural the generated body, gaze, touch and travel stay as they were; a `library-act` pose stage after the eyes layers the director's accepted wave, nod or bow over them, so there is still one writer per bone at a time. A label the user gave one of their own clips keeps that clip.
+
+`pnpm lab:motion3d trial` ran seed 1 on the development MMD rig with AvatarSample A, and on the untuned MMD and VRM 0.x imports from issue 368. The `performance` scene walks 6.8 leg lengths, glances mid-walk at 8.38 s, watches the viewer, nods, waves, takes a touch on her right arm and nods again. `idle` holds 90 s of rests with looks, touches, a nod, a bow and a wave. `bow` asks for a walk during the bow, and a wave at 6.8 leg lengths runs over the matched walk. Every scene passed its checks on all four bodies: no contact drift, no reach error, no forearm inside the head front on or in profile, and the glance changed neither the route nor the footing. `--repeat` reproduced every bone transform.
+
+| Measure | Before | After |
+| --- | --- | --- |
+| Glance at 8.38 s while walking, ordinary attention | Missed ([issue 366](https://github.com/lschneiderny/airi/issues/366) baseline); only forced gaze turned her, to 46.7 degrees | Eyes after 0.02 s, head after 0.14 s, peak gaze 43.4 degrees with the head at 22.6; returned before the next demanding step |
+| Forearm clearance of the head in profile during a wave | Overlapped ([issue 368](https://github.com/lschneiderny/airi/issues/368)) | At least 0.086 leg lengths in the `performance` scene and 0.070 at the ends of the style range; measured in the head's own front and profile views |
+| Wave beats | Three identical high beats from 3.0 to 4.2 s | Beats that vary in height and reach, with the wrist lagging; the small wave while walking |
+| Wave over a walk | Not run | 68 frames, all travelling with a foot planted |
+| Resting arm hang | Wide, as the issue 368 takes showed | 11.6 to 14.6 degrees from the side at the default style; 10.1 to 20.3 at arm carry -6 and +6 |
+| Rests in a 90 s idle | The one idle loop | Eleven changes between three rests, on both support sides, holds of 6.4 to 12.9 s |
+
+In the running app on Linux, an untuned MMD import (Natural) waved, nodded and bowed from replayed chat turns, the bow through `perform_action`; an untuned VRM import (Natural) waved with either hand, nodded and bowed from ACT, and answered a touch on the arm and on the head.
+
+Open: the owner has not watched the takes. In the app, MMD acts are refused while she counts the user as away, as every director action is; a fresh QA display starts away until its pointer moves. Seen from her side while she faces the viewer, the waving hand covers her face; in 3D it clears the head. VRM attention in the app is checked by tests only. The nod is small on both formats.
 
 ## Open across milestones
 

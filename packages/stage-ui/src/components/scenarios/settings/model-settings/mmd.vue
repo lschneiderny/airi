@@ -15,6 +15,7 @@ import { RouterLink } from 'vue-router'
 
 import DesktopStageSection from './desktop-stage-section.vue'
 import ExpressionPanel from './expressions/panel.vue'
+import LibraryStyleControls from './library-style.vue'
 import NaturalEmotionStrength from './natural-emotion-strength.vue'
 import TravelNote from './travel-note.vue'
 
@@ -561,6 +562,12 @@ async function removeMotion(id: string) {
       :model-value="naturalSettings.document.emotionStrength"
       :model-id="stageModelSelected"
       @update:model-value="updateNaturalSettings({ emotionStrength: $event })"
+    />
+    <LibraryStyleControls
+      v-if="motionDriver === 'natural' && stageModelSelected"
+      :model-value="performanceSettings.libraryStyleFor(stageModelSelected)"
+      :arm-carry="false"
+      @update:model-value="performanceSettings.setLibraryStyle(stageModelSelected, $event)"
     />
     <p :class="['mt-2', 'text-xs', 'text-neutral-500', 'dark:text-neutral-400']">
       {{ t('settings.mmd.motion.stance.description') }}

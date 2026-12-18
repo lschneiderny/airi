@@ -1760,6 +1760,30 @@ describe('stage performance conductor', () => {
     expect(usePerformanceRuntimeState().exposedActions).toEqual([])
   })
 
+  it('exposes a scene\'s actions without body when the stage says it performs them, and never lends the action port', async () => {
+    setActivePinia(createPinia())
+    const performs = ref(true)
+    const actionPort = vi.fn((): ActionToolPort => ({ exposed: () => [], perform: async () => ({ success: true }), state: () => ({ performing: null }) }))
+    const scope = effectScope()
+    onTestFinished(() => scope.stop())
+    scope.run(() => useStagePerformanceConductor({
+      renderer: () => 'vrm',
+      scene: () => undefined,
+      capabilities: () => NO_CAPABILITIES,
+      expressionBackend: () => undefined,
+      actionPort,
+      listActions: () => [{ label: 'wave', kind: 'gesture', exposed: true }],
+      performsActions: () => performs.value,
+      mind: naturalMind({ seed: 1 }),
+      mood: () => null,
+    }))
+    expect(usePerformanceRuntimeState().exposedActions).toEqual([{ label: 'wave', kind: 'gesture' }])
+    performs.value = false
+    await nextTick()
+    expect(usePerformanceRuntimeState().exposedActions).toEqual([])
+    expect(actionPort).not.toHaveBeenCalled()
+  })
+
   it('action tools follow the exposed set: add, change, remove, and publish every exposed clip to the runtime state', async () => {
     setActivePinia(createPinia())
     const tools = useLlmToolsStore()

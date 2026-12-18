@@ -11,6 +11,7 @@ import { storeToRefs } from 'pinia'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import LibraryStyleControls from './library-style.vue'
 import TravelNote from './travel-note.vue'
 
 import { useSettingsStageModel } from '../../../../stores/settings/stage-model'
@@ -159,6 +160,11 @@ const envOptions = computed(() => [
       </template>
     </Alert>
     <TravelNote v-if="motionTravel" :travel="motionTravel" />
+    <LibraryStyleControls
+      v-if="motionModelId && motionMode === 'natural'"
+      :model-value="motionSettings.styleFor(motionModelId)"
+      @update:model-value="motionSettings.setStyle(motionModelId, $event)"
+    />
   </Container>
   <Container
     :title="t('settings.pages.models.sections.section.scene')"
