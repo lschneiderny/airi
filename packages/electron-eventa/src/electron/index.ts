@@ -9,6 +9,7 @@ import { window } from './window'
 export type { ForegroundWindowRequest, ForegroundWindowSample } from './foreground-window'
 export { getHostCapabilities, hostCapabilitiesChanged, reportPointerSample, reportSystemAudioHeard } from './host-capabilities'
 export { cursorScreenPoint, startLoopGetCursorScreenPoint } from './screen'
+export type { CursorSample } from './screen'
 export { bounds, startLoopGetBounds } from './window'
 export type { BackgroundMaterialType, ResizeDirection, VibrancyType } from './window'
 

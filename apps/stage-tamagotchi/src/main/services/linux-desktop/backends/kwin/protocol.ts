@@ -35,7 +35,8 @@ const outputs = pipe(array(strictObject({
   height: pipe(coordinate, minValue(1)),
   scale: pipe(coordinate, minValue(Number.MIN_VALUE)),
 })), maxLength(16))
-const cursor = strictObject({ x: coordinate, y: coordinate })
+// `at` is when the script read the position, in epoch milliseconds.
+const cursor = strictObject({ x: coordinate, y: coordinate, at: coordinate })
 const ownPids = pipe(array(pipe(pid, minValue(1))), maxLength(256))
 
 class KwinProtocolError extends Error {

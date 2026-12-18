@@ -98,6 +98,8 @@ export class HyprlandBackend {
     const request = this.requests
     if (!request)
       return Promise.resolve()
+    // A reply can describe the pointer at any moment after the request, so the request time is the safe stamp.
+    const requestedAt = Date.now()
     const pending = request.request('j/cursorpos', AbortSignal.any([signal, stream]))
       .then((reply) => {
         if (signal.aborted || stream.aborted)
@@ -105,7 +107,7 @@ export class HyprlandBackend {
         const point = parseCursor(reply)
         if (point) {
           this.point = point
-          this.options.onMessage({ method: 'Cursor', payload: point })
+          this.options.onMessage({ method: 'Cursor', payload: { ...point, at: requestedAt } })
         }
         else {
           this.reportFailure(new HyprlandBackendError('transport-failed'), signal)

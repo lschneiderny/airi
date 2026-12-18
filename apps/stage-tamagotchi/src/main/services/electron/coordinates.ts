@@ -1,3 +1,4 @@
+import type { CursorSample } from '@proj-airi/electron-eventa'
 import type { BrowserWindow, Display, Point, Rectangle } from 'electron'
 
 import type { LinuxDesktopBridge, LinuxDesktopBridgeState } from '../linux-desktop'
@@ -18,7 +19,7 @@ import { getCurrentHostCapabilities, reportLinuxDesktop, setPointerSampleSink } 
 
 export type CoordinateWindow = Pick<BrowserWindow, 'getBounds'>
 
-export type LinuxCoordinateBridge = Pick<LinuxDesktopBridge, 'backend' | 'ready' | 'cursor' | 'ownWindows' | 'outputs' | 'onCursor' | 'onOwnWindows' | 'onOutputs' | 'onState' | 'setCursorStreaming' | 'requestCursor' | 'setKeepAbove' | 'placeWindow'>
+export type LinuxCoordinateBridge = Pick<LinuxDesktopBridge, 'backend' | 'ready' | 'cursor' | 'cursorAt' | 'ownWindows' | 'outputs' | 'onCursor' | 'onOwnWindows' | 'onOutputs' | 'onState' | 'setCursorStreaming' | 'requestCursor' | 'setKeepAbove' | 'placeWindow'>
 
 type OwnWindowEntry = NonNullable<ReturnType<LinuxCoordinateBridge['ownWindows']>>[number]
 
@@ -412,6 +413,27 @@ export function setCursorLoopActive(loop: object, active: boolean) {
 /** One tick of the cursor loop: pull-based compositors read the cursor now; the result arrives through `onCursor`. */
 export function requestBridgeCursor() {
   void linux?.bridge.requestCursor()
+}
+
+// The Electron reading last published with its stamp; Electron reads live, so a position keeps the time main first read it.
+let electronReading: CursorSample | null = null
+
+/**
+ * `readCursor` with when its source read it, in epoch milliseconds from `Date.now()`: the compositor's stamp for a bridge
+ * reading, and the time main first read the position for Electron. A renderer compares it with its own events.
+ */
+export function readCursorSample(): CursorSample | null {
+  // Taken before the read, so main paused between the two cannot stamp an old position as a later one.
+  const readAt = Date.now()
+  const point = readCursor()
+  if (!point)
+    return null
+  const bridgeAt = owners().cursor === 'bridge' ? linux?.bridge.cursorAt() : null
+  if (bridgeAt != null)
+    return { x: point.x, y: point.y, sampledAt: bridgeAt }
+  if (electronReading?.x !== point.x || electronReading.y !== point.y)
+    electronReading = { x: point.x, y: point.y, sampledAt: readAt }
+  return electronReading
 }
 
 /** The global cursor from its owner, or `null` while the host cannot vouch for it. */

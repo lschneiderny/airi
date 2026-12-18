@@ -62,6 +62,7 @@ vi.mock('@proj-airi/electron-vueuse', async () => {
     useElectronAllDisplays: () => ref([display]),
     useElectronWindowBounds: () => ({ x: boundsX, y: boundsY, width: boundsWidth, height: boundsHeight, available: boundsAvailable }),
     useElectronRelativeMouse: () => ({ x: ref(20), y: ref(30), available: computed(() => cursorAvailable.value && boundsAvailable.value) }),
+    useElectronCursorSampledAt: () => ref(null),
     useElectronMouseInElement: () => ({ isOutside: ref(true) }),
     useElectronMouseInWindow: () => ({ isOutside: outsideWindow }),
     useElectronMouseAroundWindowBorder: () => ({ isNearAnyBorder: ref(false) }),

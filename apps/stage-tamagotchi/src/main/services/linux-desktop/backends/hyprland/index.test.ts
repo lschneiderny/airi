@@ -104,8 +104,13 @@ describe('hyprland socket backend', () => {
     eventSocket.write('2>>abc\n')
     expect(await active).toMatchObject({ method: 'Active', payload: { resourceClass: 'new.app' } })
     await backend.setCursorStreaming(true)
+    const requestedAt = Date.now()
     await backend.requestCursor()
     expect(backend.cursor()).toEqual({ x: -120, y: 340 })
+    // The reply carries the request time, since it may describe any moment after it.
+    const at = messages.findLast(message => message.method === 'Cursor')?.payload?.at ?? 0
+    expect(at).toBeGreaterThanOrEqual(requestedAt)
+    expect(at).toBeLessThanOrEqual(Date.now())
     // This guards the read-only compositor protocol boundary.
     expect(requests.every(command => ['j/activewindow', 'j/clients', 'j/cursorpos', 'j/monitors'].includes(command))).toBe(true)
     expect(new Set(requests)).toEqual(new Set(['j/activewindow', 'j/clients', 'j/cursorpos', 'j/monitors']))

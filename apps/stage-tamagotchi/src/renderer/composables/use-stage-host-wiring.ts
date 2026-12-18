@@ -6,6 +6,7 @@ import type { ChatAttentionTarget } from '../../shared/eventa'
 import { errorMessageFrom } from '@moeru/std'
 import {
   useElectronAllDisplays,
+  useElectronCursorSampledAt,
   useElectronEventaContext,
   useElectronEventaInvoke,
   useElectronRelativeMouse,
@@ -40,6 +41,8 @@ export interface StageHostWiring {
   canUseCursor: Readonly<Ref<boolean>>
   /** The relative cursor while `canUseCursor` is true, otherwise `undefined`. */
   cursorPosition: Readonly<Ref<{ x: number, y: number } | undefined>>
+  /** When main received `cursorPosition`'s reading, in epoch milliseconds, or null before one. */
+  cursorSampledAt: Readonly<Ref<number | null>>
   /**
    * Where this window sits among the displays. Natural turns the character toward the screen interior from it.
    * `undefined` until the host trusts the window origin, because raw bounds may hide the origin on Wayland.
@@ -153,5 +156,6 @@ export function useStageHostWiring(page: 'index' | 'stage'): StageHostWiring {
     .catch(error => console.warn('[Stage Host] Failed to read the chat attention target; Natural treats the chat as hidden:', errorMessageFrom(error)))
   const chatTarget = computed(() => latestChatTarget.value ?? { visible: false, bounds: null })
 
-  return { relativeMouseX, relativeMouseY, canUseCursor, cursorPosition, screenPlacement, chatTarget, chatTargetRead }
+  const cursorSampledAt = useElectronCursorSampledAt()
+  return { relativeMouseX, relativeMouseY, canUseCursor, cursorPosition, cursorSampledAt, screenPlacement, chatTarget, chatTargetRead }
 }

@@ -8,7 +8,7 @@
   let latest = null
 
   function send() {
-    if (inFlight || !latest || (sent && sent.x === latest.x && sent.y === latest.y))
+    if (inFlight || !latest || latest === sent)
       return
     sent = latest
     inFlight = true
@@ -20,7 +20,8 @@
 
   function changed() {
     const position = workspace.cursorPos
-    latest = { x: position.x, y: position.y }
+    // Stamped when read, so a reading still queued behind a call cannot pass for a later one.
+    latest = { x: position.x, y: position.y, at: Date.now() }
     send()
   }
 

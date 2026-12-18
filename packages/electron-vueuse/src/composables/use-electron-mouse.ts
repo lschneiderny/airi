@@ -8,10 +8,10 @@ import { ref } from 'vue'
 import { getElectronEventaContext } from './use-electron-eventa-context'
 
 let sharedEventTarget: EventTarget | undefined
-// The main process sends a position only when it changes. A consumer that mounts while the cursor stays still starts
-// from this position, because no later message brings it one.
+// A new consumer needs the last position because a resting cursor may send no further samples.
 let lastPosition: Position | undefined
 const cursorAvailable = ref(false)
+const cursorSampledAt = ref<number | null>(null)
 let startedTracking = false
 
 export function useElectronMouseEventTarget() {
@@ -25,6 +25,7 @@ export function useElectronMouseEventTarget() {
       if (!event.body)
         return
       lastPosition = { x: event.body.x, y: event.body.y }
+      cursorSampledAt.value = event.body.sampledAt
       const e = new MouseEvent('mousemove', { screenX: event.body.x, screenY: event.body.y })
       sharedEventTarget?.dispatchEvent(e)
     })
@@ -41,6 +42,15 @@ export function useElectronMouseEventTarget() {
 export function useElectronMouse(options?: UseMouseOptions) {
   const eventTarget = useElectronMouseEventTarget()
   return useMouse({ ...options, initialValue: lastPosition ?? options?.initialValue, target: eventTarget, type: 'screen' })
+}
+
+/**
+ * The latest cursor sample time in epoch milliseconds, or null before the first sample. Compare it with
+ * `Date.now()` in the pointer handler to tell whether the source sampled the cursor after that event.
+ */
+export function useElectronCursorSampledAt() {
+  useElectronMouseEventTarget()
+  return cursorSampledAt
 }
 
 /** False until a trusted point arrives, and after a withheld reading. Coordinates stay cached. */
