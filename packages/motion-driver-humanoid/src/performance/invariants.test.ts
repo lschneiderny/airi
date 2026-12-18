@@ -274,21 +274,23 @@ describe('performer invariants', () => {
     expect(maxDepth).toBe(0)
   })
 
-  it('clears the arms against another writer\'s trunk, which it shows as given', () => {
+  it('clears the arms against the trunk another writer shows, and keeps its own trunk', () => {
     // Another writer leans her trunk well over to her left: the left arm would hang into the hips and thigh.
     const trunk = new Float32Array(BODY_CHANNELS.length)
     trunk[c('hipsRoll')] = 6 * DEG
     for (const name of ['lowerRoll', 'midRoll', 'upperRoll'] as const)
       trunk[c(name)] = -8 * DEG
     const checker = new BodyCollision(chisaTraits, createBodyPerformer({ traits: chisaTraits, seed: 1 }).restChannels())
+    const alone = createBodyPerformer({ traits: chisaTraits, seed: 1 })
     const depth = (given: boolean) => {
       const performer = createBodyPerformer({ traits: chisaTraits, seed: 1 })
       let deepest = 0
       for (let tick = 0; tick < 2 * 120; tick++) {
-        const frame = performer.step({ ...quietInput(tick / 120), trunk: given ? { weight: 1, channels: trunk } : null })
+        const frame = performer.step({ ...quietInput(tick / 120), trunk: given ? trunk : null })
         if (given) {
+          const own = alone.step(quietInput(tick / 120)).channels
           for (let k = c('hipsYaw'); k <= c('headRoll'); k++)
-            expect(frame.channels[k]).toBeCloseTo(trunk[k], 6)
+            expect(frame.channels[k]).toBe(own[k])
         }
         // Measured against the trunk she shows, whoever drives it.
         const shown = frame.channels.slice()

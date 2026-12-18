@@ -70,7 +70,7 @@ describe('mmd body performer adapter', () => {
     expect(top.getWorldQuaternion(new Quaternion()).angleTo(expected)).toBeLessThan(1e-6)
   })
 
-  it('reads a trunk it wrote back into the same channels, so another writer\'s trunk reaches the core', () => {
+  it('reads a trunk it wrote back into the same channels, so the corrector sees the trunk she shows', () => {
     const fixture = bodyFixture(0, Math.PI, { spine: 3 })
     const { performer } = performerOf(fixture)
     const written = channels({ hipsYaw: 0.05, hipsRoll: -0.04, lowerPitch: 0.06, midRoll: -0.05, upperYaw: 0.08, neckPitch: 0.1, headYaw: -0.2 })
