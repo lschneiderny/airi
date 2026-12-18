@@ -32,7 +32,7 @@ deterministic motion algorithms for reusable character motion drivers.
   out greedily to the goal through the entries that chain from it, so a short walk takes the strides that land on it,
   a goal behind her turns on the spot first, and one too near for a walk takes short steps. A stride that suits the
   urgency carries on; another style plays as an accent or where its stride lands her nearer the goal, and the seed
-  breaks near ties. `chooseAct` is directed selection for a wave, nod, bow or touch reaction: the hand whose aim points
+  breaks near ties. `chooseAct` is directed selection for a wave, nod, bow, touch reaction or speech beat (by stress strength: the offer for the strongest, the small beat for weak ones): the hand whose aim points
   at the person, timed to the asked beat, preferring the arm the gait swings forward and the small wave while she
   walks; the reaction for the touched region; never a whole-body act while she walks; and the seed and the last choice
   vary near ties.
@@ -47,7 +47,13 @@ deterministic motion algorithms for reusable character motion drivers.
   spot until they are 15 degrees off her front, so the waving hand stays off her face as they see it. Someone behind her
   takes a second turn, and the wave is chosen when it ends. A host that
   keeps her feet and facing passes `turnToWave: false`. `cancel()` ends the act that plays from where it is, easing a
-  layered act out and blending a whole-body act back into her rest. At rest she changes which leg carries her at a loop exit after a few breaths, chosen from the
+  layered act out and blending a whole-body act back into her rest. Speech (`LibraryIntent.speech`)
+  hands it the stresses still to come, seconds from now, and it times a speech beat to each one strong enough: it
+  chooses the beat once the stress is within the beat's preparation and starts it so the stroke lands on the stress
+  within a frame, with the hips shifting first, the ribs next and the hand last. A stress that moves while its beat
+  prepares retimes that beat, one that goes drops it, and a stress too close for any preparation is skipped.
+  `speechLead(stress, allowance)` says how long her first sound should wait for the opening beat to prepare, within the
+  allowance, and `cancelSpeech()` eases out a beat that has not struck. At rest she changes which leg carries her at a loop exit after a few breaths, chosen from the
   seed. Ordinary attention (`look`) leads with the eyes and lets the head follow with a spring, within limits that
   narrow while she walks, and it returns to her way before a start, stop, turn or nearby goal. A per-model style
   (`energy`, `armCarry`) scales acts and the rest hang, and zero for both is the calibrated default. A 0.3 s blend

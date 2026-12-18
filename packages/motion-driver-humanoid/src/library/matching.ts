@@ -383,8 +383,11 @@ export function chooseTravel(index: TravelIndex, query: TravelQuery, random: () 
   return { entry, candidates, warp, steer, fallback }
 }
 
-/** The acts a person or the mind can ask for. Each is a family of library tracks; the performer picks one. */
-export type ActKind = 'wave' | 'nod' | 'bow' | 'touch'
+/**
+ * The acts a person or the mind can ask for, and `beat`, the speech beat the performer places on a stress of her own
+ * speech. Each is a family of library tracks; the performer picks one.
+ */
+export type ActKind = 'wave' | 'nod' | 'bow' | 'touch' | 'beat'
 
 /** Where a touch landed, seen from her: on the head, or on her left or right side. */
 export type TouchRegion = 'head' | 'left' | 'right'
@@ -398,6 +401,8 @@ export interface ActQuery {
   region?: TouchRegion
   /** Seconds from now until the first beat should land; 0 means as soon as it can. */
   accentIn: number
+  /** Speech beats: how strong the stress is, 0 to 1. A strong one takes both hands, a weak one the small beat. */
+  strength?: number
   /** Whether each arm is swinging forward now, from the gait. A forward swing carries into a raise. */
   swingingForward: Record<Foot, boolean>
   /** She is walking: a whole-body act cannot start, and a small wave suits better than a big one. */
@@ -423,6 +428,9 @@ export interface ActChoice {
 }
 
 const ACT_WEIGHTS = { direction: 2, timing: 1, swing: 0.15, size: 0.25, repetition: 0.2, variety: 0.12 }
+/** A speech stress at least this strong takes both hands; one weaker than `BEAT_SMALL` the small beat. */
+const BEAT_BOTH_HANDS = 0.9
+const BEAT_SMALL = 0.5
 
 /** The library tracks of an act kind, by id prefix. */
 export function actFamily(kind: ActKind, id: string): boolean {
@@ -431,6 +439,7 @@ export function actFamily(kind: ActKind, id: string): boolean {
     case 'nod': return id === 'nod' || id.startsWith('nod-')
     case 'bow': return id === 'bow' || id.startsWith('bow-')
     case 'touch': return id.startsWith('react-')
+    case 'beat': return id.startsWith('beat-')
   }
 }
 
@@ -487,6 +496,12 @@ export function chooseAct(tracks: readonly Track[], query: ActQuery, random: () 
       terms.swing = aim && query.swingingForward[aim.hand] ? 0 : 1
       const small = track.id.includes('small')
       terms.size = query.travelling === small ? 0 : 1
+    }
+    if (query.kind === 'beat') {
+      const strength = query.strength ?? 0.6
+      const wanted = strength >= BEAT_BOTH_HANDS ? 'beat-offer' : strength < BEAT_SMALL ? 'beat-small' : 'beat-'
+      const form = track.id === 'beat-offer' ? 'beat-offer' : track.id.startsWith('beat-small') ? 'beat-small' : 'beat-'
+      terms.size = form === wanted ? 0 : 1
     }
     const firstBeat = track.accents?.[0] ?? 0
     timings.set(track.id, Math.max(0, query.accentIn - firstBeat))
