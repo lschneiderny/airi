@@ -410,6 +410,13 @@ play only through `perform_action`). When the label plays, the ACT's cue
 the rig profile and Natural event count, requested energy and the head bone's
 local yaw in radians.
 
+### Library pose stage
+
+`createMMDLibraryStage(pose, rig)` (`./composables/mmd/library`) is the pose stage that plays a library rig pose from
+`@proj-airi/motion-driver-humanoid/library`, and `readMMDLibraryRest(pose)` reads the rest joints the rig solver needs.
+While a pose is set it writes the center translation and every mapped humanoid bone and turns the leg and toe IK
+chains off; `release()` turns them on again. Only `pnpm lab:motion3d trial` registers it so far; the scene does not.
+
 ### Body layers
 
 `MMDBody` (`src/composables/mmd/body/`) owns the `locomotion`, `body-torso`,
