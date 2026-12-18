@@ -304,6 +304,29 @@ const MAX_EXTENSION = 0.995
 /** The most a heel or ball roll is re-pitched to fit the rig's own foot, radians. */
 const MAX_REPITCH = (25 * Math.PI) / 180
 
+/**
+ * Where a two-bone leg puts its knee and ankle to reach `target` from `hip`, bending in the plane its `knee` already
+ * bends in (`fallbackBend` when the leg is straight). The ankle stops short of a target past `MAX_EXTENSION` of the leg;
+ * `short` is by how much, in the inputs' units.
+ */
+export function placeLeg(hip: Vec3, knee: Vec3, target: Vec3, lengths: { readonly upper: number, readonly lower: number }, fallbackBend: Vec3): { knee: Vec3, ankle: Vec3, short: number } {
+  const { upper: a, lower: b } = lengths
+  const toTarget = sub(target, hip)
+  const wanted = length3(toTarget)
+  const distance = Math.min(Math.max(wanted, Math.abs(a - b) + 1e-6), (a + b) * MAX_EXTENSION)
+  const along = unit3(toTarget)
+  let bend = sub(sub(knee, hip), scale3(along, dot3(sub(knee, hip), along)))
+  if (length3(bend) < 1e-6 * (a + b))
+    bend = fallbackBend
+  bend = unit3(sub(bend, scale3(along, dot3(bend, along))))
+  const cos = Math.min(1, Math.max(-1, (a * a + distance * distance - b * b) / (2 * a * distance)))
+  return {
+    knee: add(hip, add(scale3(along, a * cos), scale3(bend, a * Math.sqrt(1 - cos * cos)))),
+    ankle: add(hip, scale3(along, distance)),
+    short: Math.max(0, wanted - (a + b) * MAX_EXTENSION),
+  }
+}
+
 /** A rotation of `radians` about unit `axis`. */
 function axisAngle(axis: Vec3, radians: number): Quat {
   const half = radians / 2
@@ -513,20 +536,9 @@ export function createRigSolver(rig: LibraryRig) {
       const upper = `${side}UpperLeg` as const
       const lower = `${side}LowerLeg` as const
       const { hip, knee } = legJoints(side, solvedHips)
-      const { upper: a, lower: b } = travel.legs[side]
-      const toTarget = sub(target, hip)
-      const wanted = length3(toTarget)
-      const distance = Math.min(Math.max(wanted, Math.abs(a - b) + 1e-6), (a + b) * MAX_EXTENSION)
-      reach[side] = Math.max(0, wanted - (a + b) * MAX_EXTENSION) / s
-      const along = unit3(toTarget)
-      // Bend in the plane the track's knee already bends in.
-      let bend = sub(sub(knee, hip), scale3(along, dot3(sub(knee, hip), along)))
-      if (length3(bend) < 1e-6 * s)
-        bend = rotate(world[upper]!, [0, 0, 1])
-      bend = unit3(sub(bend, scale3(along, dot3(bend, along))))
-      const cos = Math.min(1, Math.max(-1, (a * a + distance * distance - b * b) / (2 * a * distance)))
-      const newKnee = add(hip, add(scale3(along, a * cos), scale3(bend, a * Math.sqrt(1 - cos * cos))))
-      const newAnkle = add(hip, scale3(along, distance))
+      const leg = placeLeg(hip, knee, target, travel.legs[side], rotate(world[upper]!, [0, 0, 1]))
+      reach[side] = leg.short / s
+      const { knee: newKnee, ankle: newAnkle } = leg
       world[upper] = multiply(fromTo(unit3(sub(knee, hip)), unit3(sub(newKnee, hip))), world[upper]!)
       world[lower] = multiply(fromTo(unit3(rotate(world[lower]!, sub(rig.rest[`${side}Foot`]!, rig.rest[lower]!))), unit3(sub(newAnkle, newKnee))), world[lower]!)
     }

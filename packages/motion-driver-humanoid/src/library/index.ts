@@ -10,7 +10,7 @@ export { actDurationMs, actFamily, ARRIVE_TOLERANCE, chooseAct, chooseTravel, is
 export type { ActCandidate, ActChoice, ActKind, ActQuery, ActRejection, CandidateRejection, TouchRegion, TravelCandidate, TravelChoice, TravelQuery } from './matching'
 export { createLibraryPerformer, FACE_SETTLE_SECONDS, FACE_TOLERANCE, remainingSpeech } from './performer'
 export type { LibraryActRequest, LibraryEvent, LibraryIntent, LibraryPerformer, LibraryPerformerFrame, LibraryPerformerOptions, LibraryPose, LibrarySpeech } from './performer'
-export { buildLibraryRig, createRigSolver, LEG_BONES, LIBRARY_ARM_HANG, LibraryRigError, localRotations, REQUIRED_BONES, restingLibraryPose, travelStatus } from './rig'
+export { buildLibraryRig, createRigSolver, LEG_BONES, LIBRARY_ARM_HANG, LibraryRigError, localRotations, placeLeg, REQUIRED_BONES, restingLibraryPose, travelStatus } from './rig'
 export type { FootPoints, LibraryLegs, LibraryRig, LibraryRigRest, LibraryTravel, LibraryTravelBlock, RigPose, RigSolveReport, TravelStatus } from './rig'
 export { createStageTravel, FACE_TURN_SECONDS, facingTurnPending } from './stage-travel'
 export type { StageTravel, StageTravelFrame, StageTravelMeasure, StageTravelOptions, StageTravelRequest } from './stage-travel'
