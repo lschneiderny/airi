@@ -112,7 +112,7 @@ import { readMMDRigProfile } from '../../composables/mmd/rig'
 import { buildMMDClipMask, mmdClipMaskBones } from '../../composables/mmd/rig/clip-mask'
 import { composeMMDStages } from '../../composables/mmd/stage-composition'
 import { MMDStagePerformer } from '../../composables/mmd/stage-performer'
-import { chatStandX, frameClocks } from '../../composables/mmd/stance'
+import { chatStand, cursorSampleDirectorMs, frameClocks } from '../../composables/mmd/stance'
 import { buildMMDTouchColliders, MMDTouch, mmdTouchRegionRoots } from '../../composables/mmd/touch'
 import { MMDWalkPreview } from '../../composables/mmd/walk-preview'
 import { useMMDClipMetadata } from '../../stores/clip-metadata'
@@ -138,7 +138,8 @@ const props = withDefaults(defineProps<{
   modelSrc?: string
   modelId?: string
   paused?: boolean
-  cursorPosition?: { x: number, y: number }
+  /** The cursor in window DIP; `sampledAt` is when its source read it, in epoch milliseconds from `Date.now()`. */
+  cursorPosition?: { x: number, y: number, sampledAt?: number }
   performance?: PerformanceState
   naturalEnergy?: number
   /** The active card's pep for the Natural driver, in [0, 1]; 0 is the calm default. */
@@ -796,7 +797,7 @@ function renderLoop(now = performance.now()) {
       idleMotionName: idleMotionName.value,
       isRegistered: name => registeredMotions.has(name),
       baseEligible: isBaseEligible,
-      world: props.stageWorld ? directorWorld(props.stageWorld, loadedModelKey) : undefined,
+      world: props.stageWorld ? directorWorld(props.stageWorld, loadedModelKey, clocks.directorMs) : undefined,
       actionRequest: pendingAction,
       actionFeedback,
       dragging,
@@ -900,7 +901,7 @@ function overlayStage(): MMDOverlayStage | null {
 }
 
 /** The scene's half of the director's world for this frame; only called in stage mode. */
-function directorWorld(world: StageWorld, modelKey: string): MMDHostWorld {
+function directorWorld(world: StageWorld, modelKey: string, directorMs: number): MMDHostWorld {
   const { calibration } = world
   const placement = props.screenPlacement
   const dipScale = placement ? placement.windowBounds.width / document.documentElement.clientWidth : 0
@@ -918,8 +919,8 @@ function directorWorld(world: StageWorld, modelKey: string): MMDHostWorld {
     : chat && placement && dipScale > 0
       ? [chat.x, chat.x + chat.width].map(x => dipToPlane(calibration, { x: (x - placement.windowBounds.x) / dipScale, y: calibration.floorRowDip }, 0).x)
       : null
-  const chatX = edges ? chatStandX({ minX: edges[0], maxX: edges[1] }, stageRootX, world.homeX, halfWidth, legLength, onRow?.chat?.ground ?? world.ground) : null
-  chatStandSpotX = chatX === null ? null : chatX + Math.sign(world.homeX - chatX) * legLength
+  const chatAt = edges ? chatStand({ minX: edges[0], maxX: edges[1] }, stageRootX, halfWidth, legLength, onRow?.chat?.ground ?? world.ground) : null
+  chatStandSpotX = chatAt?.standX ?? null
   return {
     ground: world.ground,
     reach: onRow?.reach,
@@ -927,8 +928,9 @@ function directorWorld(world: StageWorld, modelKey: string): MMDHostWorld {
     homeX: world.homeX,
     speaking: props.nowSpeaking || props.performance.mode === 'talking',
     roamMode: roamMode.value,
-    chatX,
+    chat: chatAt,
     cursorX: onRow ? onRow.cursorX : cursor ? dipToPlane(calibration, cursor, 0).x : null,
+    cursorSampledAtMs: cursorSampleDirectorMs(directorMs, cursor?.sampledAt, Date.now()),
     cursorOnStage: onRow ? onRow.cursorOnStage : !!cursor && cursor.x >= 0 && cursor.y >= 0 && cursor.x <= world.workArea.width && cursor.y <= world.workArea.height,
     toolRequest: bodyToolPort.request,
     debugGoal: diagnostics.goalRequest,

@@ -92,7 +92,12 @@ reaching feature parity with the Live2D and VRM renderers:
   true until something new walks her. `dragEnded(cursorX)` on `MMDStagePerformer`
   and `TravelStageHost` (the scene calls it when `setDragging` turns off, with
   the release point) settles her the same way on the next frame, even after a
-  drag no frame saw, and measures a later cursor move from the release point. Under library travel `MMDBody`
+  drag no frame saw, and measures a later cursor move from the release point.
+  `director.goalEnd` is the director's own record of how its last walk goal
+  ended and `director.arrivalHold` the cursor baseline that keeps the chase off
+  after the user's walk arrives; the VRM host maps `goalEnd` into
+  `locomotion.goalEnd`. Both hosts give the director the chat's stand spot from
+  `chatStand` and the cursor's reading time from `cursorPosition.sampledAt`. Under library travel `MMDBody`
   `travelGuarded` lets Natural's gaze arbiter admit ordinary glances while she
   walks, capped at 1.5 s, because the travel performer returns her gaze before
   each step that needs it; the generated gait keeps the eyes on the travel line.

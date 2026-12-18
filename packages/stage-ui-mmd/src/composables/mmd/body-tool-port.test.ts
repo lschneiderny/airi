@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { MMDBodyToolPort } from './body-tool-port'
 import { MMD_NATURAL_CAPABILITIES } from './natural/adapter'
-import { CHAT_STAND_GAP_LEGS, chatStandX, MMDRefractoryInbox, MMDStanceDirector } from './stance'
+import { CHAT_STAND_GAP_LEGS, chatStand, MMDRefractoryInbox, MMDStanceDirector } from './stance'
 
 const idle: Pick<PerformanceState, 'mode' | 'attention' | 'away'> = { mode: 'idle', attention: 'camera', away: false }
 const EPOCH_MS = 1_000_000
@@ -34,7 +34,7 @@ function stage({ rootX, homeX }: Setup) {
   mind.receive({ kind: 'performer', capabilities: MMD_NATURAL_CAPABILITIES })
   const refractory = new MMDRefractoryInbox()
   const port = new MMDBodyToolPort()
-  const standX = chatStandX(chat, rootX, homeX, halfWidth, legLength, { minX: -80, maxX: 80 })
+  const chatAt = chatStand(chat, rootX, halfWidth, legLength, { minX: -80, maxX: 80 })
   function frame(atMs: number, patch: Partial<MMDStanceWorld> = {}, interaction: MMDStanceInteraction = quiet) {
     const world: MMDStanceWorld = {
       ...NO_WORLD_BODY_INPUT,
@@ -42,7 +42,7 @@ function stage({ rootX, homeX }: Setup) {
       legLength,
       rootX,
       homeX,
-      chatX: standX,
+      chat: chatAt,
       toolRequest: port.request,
       ...patch,
     }
@@ -57,7 +57,7 @@ function stage({ rootX, homeX }: Setup) {
     port.observe({
       rootX,
       homeX,
-      standX: world.chatX === null ? null : standX + Math.sign(homeX - standX) * legLength,
+      standX: world.chat?.standX ?? null,
       locomotionMode: world.locomotionMode,
       directorMs,
       diagnostics: director.diagnostics,
@@ -131,10 +131,10 @@ describe('mmd body tool port with the stance director', () => {
 
   it('refuses come_here while the chat is folded and names the chat', async () => {
     const { director, port, frame } = stage({ rootX: 30, homeX: 40 })
-    frame(0, { chatX: null })
+    frame(0, { chat: null })
 
     const answer = port.comeHere()
-    frame(100, { chatX: null })
+    frame(100, { chat: null })
 
     expect(await answer).toEqual({ success: false, error: 'The chat window is closed, so there is no spot beside it to walk to.' })
     expect(director.diagnostics.goalX).toBeNull()
