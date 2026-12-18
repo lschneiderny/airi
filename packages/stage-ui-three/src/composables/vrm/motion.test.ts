@@ -15,8 +15,8 @@ beforeAll(async () => {
   library = await loadMotionLibrary()
 })
 
-function setup(options: { omit?: Parameters<typeof createRig>[1], loadLibrary?: () => Promise<MotionLibrary> } = {}) {
-  const rig = createRig('1', options.omit)
+function setup(options: { omit?: Parameters<typeof createRig>[1], loadLibrary?: () => Promise<MotionLibrary>, metaVersion?: '0' | '1' } = {}) {
+  const rig = createRig(options.metaVersion ?? '1', options.omit)
   const mixer = new AnimationMixer(rig.group)
   const statuses: Omit<VRMMotionStatus, 'modelId'>[] = []
   const motion = new VRMMotion(rig.vrm, mixer, { loadLibrary: options.loadLibrary ?? (async () => library) })
@@ -128,6 +128,23 @@ describe('vrm motion', () => {
     play(1)
     expect(motion.status).toMatchObject({ state: 'ready', travel: { available: false, reason: 'missing-leg-bones', bones: ['leftLowerLeg'] } })
     expect(handDrop()).toBeGreaterThan(0.2)
+  })
+
+  it.each(['0', '1'] as const)('walks a VRM %s root to the stage host\'s goal on the scene node and places it on a drag', async (metaVersion) => {
+    const { motion, play, vrm } = setup({ metaVersion })
+    await motion.setMode('natural')
+    const goalX = 3 * motion.travelRoot.legLength
+    motion.setTravel({ goal: { x: goalX, urgency: 0.5 }, facing: 0 })
+    play(8)
+    expect(motion.walks).toBe(true)
+    const { rootX, mode } = motion.travelRoot
+    expect(mode).toBe('idle')
+    expect(Math.abs(rootX - goalX)).toBeLessThan(0.3 * motion.travelRoot.legLength)
+    // A rig that faces -Z carries a negated root; the stage turns its group half a turn, so both stand at +x.
+    expect(vrm.scene.position.x).toBeCloseTo(metaVersion === '0' ? -rootX : rootX, 6)
+    motion.place(-1)
+    expect(motion.travelRoot).toMatchObject({ rootX: -1, mode: 'idle' })
+    expect(vrm.scene.position.x).toBeCloseTo(metaVersion === '0' ? 1 : -1, 6)
   })
 
   it('ignores a load that a newer mode replaced', async () => {
