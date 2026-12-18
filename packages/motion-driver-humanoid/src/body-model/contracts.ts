@@ -96,6 +96,11 @@ export interface BodyGarment {
    * around an arm that rests inside it; it bounces on the arm. A host must not let this garment collide with the arms.
    */
   readonly pinched: boolean
+  /**
+   * Its joints let it move 0.05 of the shoulder span or less (README rule 7): it cannot swing off its rest shape, so it
+   * moves with `anchor` as rigid clothing does, and the arm guard clears it (`lockedClothing`).
+   */
+  readonly locked: boolean
 }
 
 /**

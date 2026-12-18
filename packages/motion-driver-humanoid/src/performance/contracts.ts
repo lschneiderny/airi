@@ -140,6 +140,12 @@ export interface BodyRigTraits {
   readonly eyePitchLimit: number
   /** Empty means use proportional torso and head proxies. Dynamic bodies never enter this list. */
   readonly colliders: readonly BodyCollider[]
+  /**
+   * Rigid clothing the arm guard clears each tick, as it clears `colliders`: a garment that moves with the bone it hangs
+   * from, which the trunk can carry into a hanging arm. The arms plan without it, so it changes no key, capability or
+   * back swing. Absent means none.
+   */
+  readonly clothing?: readonly BodyCollider[]
 }
 
 export interface BodyGazeGoal {

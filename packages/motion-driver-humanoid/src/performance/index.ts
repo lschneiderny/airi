@@ -7,7 +7,7 @@ import { createTurnPlanner } from '../look-at'
 import { BodyArms } from './arms'
 import { BodyBreath } from './breath'
 import { ARM_START, BODY_CHANNELS, BODY_TICK, channelIndex, DEG, limitChannel, NECK_HEAD_SPLIT, ONE_BONE_TRUNK_SHARE, SIDES } from './channels'
-import { BodyCollision, easeBackSwing } from './collision'
+import { BodyCollision, easeBackSwing, guardBody } from './collision'
 import { BodyRigError } from './contracts'
 import { BodyGaze } from './gaze'
 import { followerInverse } from './gesture-arms'
@@ -164,7 +164,7 @@ class BodyPerformer {
       rest[c] = limitChannel(c, rest[c])
     this.degrade(rest)
     const reach = bodyReach(traits, rest)
-    const collision = new BodyCollision(traits, rest, reach.body)
+    const collision = new BodyCollision(traits, rest, guardBody(traits, rest, reach.body))
     const fingered = traits.arms.left.fingers !== 'none' && traits.arms.right.fingers !== 'none'
     const fullHands = traits.arms.left.fingers === 'full' && traits.arms.right.fingers === 'full'
     const capabilities: BodyCapabilities = {
@@ -509,11 +509,11 @@ class BodyPerformer {
   }
 
   /**
-   * The scale the corrector fitted each rig collider to (`FittedBody.fit`), keyed by the `traits.colliders` entry
-   * itself, and 0 for a collider fitted to nothing, which the corrector leaves out.
+   * The scale the corrector fitted each rig collider to (`FittedBody.fit`), keyed by the `traits.colliders` or
+   * `traits.clothing` entry itself, and 0 for a collider fitted to nothing, which the corrector leaves out.
    */
   colliderFit(): ReadonlyMap<BodyCollider, number> {
-    return this.state.reach.body.fit
+    return this.state.collision.body.fit
   }
 
   /** Rewinds random streams, time, plans, corrections and velocities; invalidates borrowed frames. */

@@ -4,8 +4,9 @@ import type { BodyMeshSource, BodyModel } from './contracts'
 import { describe, expect, it } from 'vitest'
 
 import { BODY_CHANNELS, BodyColliders, BodyCollision, createBodyPerformer, DEFAULT_ARM_REST_POSE } from '../performance'
+import { quietInput } from '../performance/performance.test-fixtures'
 import { bareBody } from './body-model.test-fixtures'
-import { buildBodyModel, REST_GARMENT_CLEARANCE_MAX } from './index'
+import { buildBodyModel, lockedClothing, REST_GARMENT_CLEARANCE_MAX } from './index'
 import { restTraits, solveRest } from './rest'
 
 const DEG = Math.PI / 180
@@ -387,6 +388,39 @@ describe('buildBodyModel', () => {
     const free = buildBodyModel(skirted(2.8, 3).mesh.build())
     for (const side of SIDES)
       expect(free.rest[side].abduct - locked.rest[side].abduct).toBeCloseTo(3 * DEG, 9)
+  })
+
+  it('guards the arms against a locked skirt, which a hip jutting under a hanging arm carries into it, and keeps the rest', () => {
+    const locked = skirted(2.2, 0).mesh.build()
+    const model = buildBodyModel(locked)
+    const free = buildBodyModel(skirted(2.2, 3).mesh.build())
+    expect(model.garments.map(garment => garment.locked)).toEqual([true])
+    expect(free.garments.map(garment => garment.locked)).toEqual([false])
+    expect(lockedClothing(model)).toEqual(model.garments[0].silhouette)
+    expect(lockedClothing(free)).toEqual([])
+
+    // Another writer shows her weight on her left leg: the hips roll that hip out under the hanging left arm, and the
+    // locked skirt goes with them.
+    const trunk = new Float32Array(BODY_CHANNELS.length)
+    trunk[BODY_CHANNELS.indexOf('hipsRoll')] = 12 * DEG
+    const skirt = new BodyColliders(restTraits(locked), model.garments[0].silhouette)
+    const run = (clothing: readonly BodyCollider[], shown: Float32Array | null) => {
+      const performer = createBodyPerformer({ traits: { ...rigTraits(locked, model), clothing }, seed: 1 })
+      let deepest = 0
+      let channels = new Float32Array(BODY_CHANNELS.length)
+      for (let tick = 0; tick < 240; tick++) {
+        channels = performer.step({ ...quietInput(tick / 120), trunk: shown }).channels.slice()
+        if (shown)
+          channels.set(shown.subarray(BODY_CHANNELS.indexOf('hipsYaw'), BODY_CHANNELS.indexOf('headRoll') + 1), BODY_CHANNELS.indexOf('hipsYaw'))
+        skirt.prepare(channels)
+        deepest = Math.max(deepest, skirt.measure('left', channels).depth)
+      }
+      return { deepest, channels }
+    }
+    expect(run([], trunk).deepest).toBeGreaterThan(0)
+    expect(run(lockedClothing(model), trunk).deepest).toBe(0)
+    // Standing square, the guard fits the skirt to the rest hang, so the arms rest as they did without it.
+    expect(run(lockedClothing(model), null)).toEqual(run([], null))
   })
 
   it('takes simulated flesh for a hard volume, and the same shape on a chain of three bones for a garment', () => {

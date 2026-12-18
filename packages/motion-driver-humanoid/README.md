@@ -6,7 +6,8 @@ deterministic motion algorithms for reusable character motion drivers.
 ## Entry points
 
 - `./body-model`: `buildBodyModel`, which fits her hard volumes, soft garments, limb radii and rest arm clearance to a
-  skinned mesh in its bind pose, and the `BodyMeshSource` and `BodyModel` contracts.
+  skinned mesh in its bind pose; `lockedClothing`, the locked garments' rest shapes the arm guard also clears; and the `BodyMeshSource` and
+  `BodyModel` contracts.
 - `./clip-mask`: `buildClipBoneMask`, which reports which bone groups a clip animates.
 - `./clip-meta`: `deriveClipMeta`, `effectiveLayer` and `slugLabel`, which turn a clip bone mask, duration and name into a layer, kind, loop flag and label.
 - `./director` exports the pure stance, locomotion, clip, and look-request director. It also issues
@@ -1542,7 +1543,7 @@ whose scale reaches 0 is left out, since the arm's own sampling radius round
 its centre would still repel the arm. The MMD adapter scales its own copies of
 the bodies by the same factors, which it reads from the performer
 (`colliderFit`), and leaves out the same ones. The fit is keyed by each
-`traits.colliders` entry itself, not by its place in the list, so a host looks
+`traits.colliders` or `traits.clothing` entry itself, not by its place in the list, so a host looks
 up each copy's scale by the collider it made the copy with, and the order of the
 colliders cannot hand one collider's fit to another. Each collider is fitted
 alone, so a collider object listed twice has one scale and one key. The fit belongs to the rig's
@@ -1554,7 +1555,11 @@ because some keys' searches read the caller's pose. The keys searched from the
 rest clavicles (the fingertip forms, the hand on the hip, the two-hand keys and
 the hair tuck's pair) are the rig's, and every fork shares them. So a rig is
 fitted once, and each of those keys is searched once, by the capability probe or
-by whichever performer on the rig asks first.
+by whichever performer on the rig asks first. A rig with `traits.clothing` gives
+the corrector a second fit (`guardBody`): the same colliders and the clothing,
+each fitted alone to the rest hang, with the reach's back swing and
+capabilities, so the guard clears the clothing and the arms still plan on the
+body.
 Which colliders a pose enters is a query of its own (`BodyColliders`): it
 poses a set of colliders with the trunk and the legs (`prepare`) and measures
 an arm's sampled capsules against them (`measure`, `distance`). The fit, the
@@ -1616,11 +1621,11 @@ assert signs, ordering, bounds, clearance, replay and response shape.
 ## Body model
 
 ```ts
-import { buildBodyModel } from '@proj-airi/motion-driver-humanoid/body-model'
+import { buildBodyModel, lockedClothing } from '@proj-airi/motion-driver-humanoid/body-model'
 
 const model = buildBodyModel(source)
 const arm = (side: BodySide) => ({ ...skeleton.arms[side], restAbduct: model.rest[side].abduct })
-const traits: BodyRigTraits = { ...skeleton, arms: { left: arm('left'), right: arm('right') }, colliders: [...model.volumes, ...headBodies] }
+const traits: BodyRigTraits = { ...skeleton, arms: { left: arm('left'), right: arm('right') }, colliders: [...model.volumes, ...headBodies], clothing: lockedClothing(model) }
 ```
 
 `buildBodyModel` tells every part of the character where her body is. An adapter fills a `BodyMeshSource` once at
@@ -1632,7 +1637,7 @@ pure and deterministic.
 | Part | Meaning |
 | --- | --- |
 | `volumes` | Hard obstacles as `BodyCollider`s on the hips and the spine bones, from the hips to the shoulders, and on the thighs: her body, her rigid clothing, and flesh on simulated bones. A thigh volume keeps the hips as its bone and carries `leg`, so the corrector turns it with the gait. The neck and the head have none (rule 4). |
-| `garments` | Simulated geometry that hangs from the hips or the spine, one entry a piece: its bones, the canonical bone it hangs from, its rest shape as colliders, the mobility of most of its cloth, and `pinched`. |
+| `garments` | Simulated geometry that hangs from the hips or the spine, one entry a piece: its bones, the canonical bone it hangs from, its rest shape as colliders, the mobility of most of its cloth, `pinched`, and `locked` (rule 9). |
 | `limbs` | Each arm segment's measured radius as a share of its length. |
 | `rest` | Per arm: the rest abduction in radians, and what limited it: a volume that had to shrink, by its index, or by a null index when the solve dropped it; or a garment the arm still overlaps. |
 | `report` | Vertex counts by kind, and every volume that was narrowed, shrunk or dropped with its reason. |
@@ -1690,9 +1695,19 @@ The rules, in the order the build applies them:
    because the simulator pushes the garment off the arm on every step. A garment that holds the arm's centreline is
    left out of the test, because the simulator drapes its cloth around the arm; the arm can still open to clear the
    others. An arm that no abduction up to 30 degrees clears of all of them stays where rule 7 left it.
+9. A locked garment is rigid clothing to the arm guard. Its joints hold it where it was bound (rule 7's mobility of
+   0.05 of the shoulder span or less), so it moves with the bone it hangs from and cannot swing off a hanging arm.
+   `lockedClothing` lists their rest shapes, and a host hands them to the performer as `BodyRigTraits.clothing`.
+   The guard clears them each tick as it clears the volumes, fitted to the rest hang (`guardBody`), so the resting
+   arm stays where it rests and the guard moves the arm only when the trunk carries the garment toward it, as when a
+   weight shift juts the hip under a hanging hand. The arms do not plan around them: a rest shape is coarser than the
+   cloth, so the keys, the capabilities and the back swing come from the volumes alone, and the rest solve treats
+   the garments by rule 7 only. A free-swinging garment stays out of
+   the guard: the simulator moves it, and rules 7, 8 and 10 of the body model ADR decide how the arm and the cloth meet.
 
-The model reaches the performer as two rig traits: `volumes` as the first entries of `BodyRigTraits.colliders`, before
-the host's head and neck bodies, and `rest[side].abduct` as each arm's `BodyArmTraits.restAbduct`. The performer then
+The model reaches the performer as three rig traits: its volumes as the first entries of `BodyRigTraits.colliders`,
+before the host's head and neck bodies, `lockedClothing` as `BodyRigTraits.clothing`, and `rest[side].abduct` as each
+arm's `BodyArmTraits.restAbduct`. The performer then
 rests the arm where the model says, fits its proxies to that rest (`fitBody`, which by rule 6 finds among
 the model's volumes only what the seed's own rest pose leans on), and starts every arm form from it. The rest solve
 measures the volumes unfitted. The MMD adapter of `@proj-airi/stage-ui-mmd` builds both traits, with the author's

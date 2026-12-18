@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 import { otherShoulderBranch, solveArmKey } from './arm-key'
 import { ARM_START, BODY_CHANNELS, channelIndex, DEG } from './channels'
-import { BodyCollision, colliderDistance, easeBackSwing, proxyColliders } from './collision'
+import { BodyCollision, colliderDistance, easeBackSwing, fitBody, guardBody, proxyColliders } from './collision'
 import { createBodyPerformer } from './index'
 import { fixtureRigs } from './performance.test-fixtures'
 import { BodySkeleton, spineWeights } from './skeleton'
@@ -419,10 +419,9 @@ describe('canonical geometry', () => {
     expect(collision.distance(elbow.x, elbow.y, elbow.z)).toBeLessThan(0)
   })
 
-  it('measures the room behind the hip outward, so a body on the arm\'s sweep ends it', () => {
-    const rest = createBodyPerformer({ traits, seed: 1 }).restChannels()
+  /** A small sphere where the left elbow passes 16 degrees into the back swing: the walk's trail of 10 and its narrowest hang of 14. */
+  const onBackSwing = (rest: Float32Array): BodyCollider => {
     const start = ARM_START.left
-    // The probe's pose 16 degrees into the back swing: the walk's trail of 10 degrees and its narrowest hang of 14.
     const swung = rest.slice()
     swung[start + 3] = Math.max(swung[start + 3], 14 * DEG)
     swung[start + 2] = rest[start + 2] - 10 * DEG - 16 * DEG
@@ -430,16 +429,31 @@ describe('canonical geometry', () => {
     skeleton.update(rest)
     const { elbow } = skeleton.arm('left', swung)
     const origin = traits.spineChain[0]!
-    const collider: BodyCollider = {
+    return {
       bone: 'spine0',
       shape: 'sphere',
       radius: 0.05,
       centre: { x: elbow.x - origin.x, y: elbow.y - origin.y, z: elbow.z - origin.z },
       rotation: { yaw: 0, pitch: 0, roll: 0 },
     }
-    const collision = new BodyCollision({ ...traits, colliders: [collider] }, rest)
+  }
+
+  it('measures the room behind the hip outward, so a body on the arm\'s sweep ends it', () => {
+    const rest = createBodyPerformer({ traits, seed: 1 }).restChannels()
+    const collision = new BodyCollision({ ...traits, colliders: [onBackSwing(rest)] }, rest)
     expect(collision.backSwing.left).toBeLessThan(16 * DEG)
     expect(collision.backSwing.right).toBe(36 * DEG)
+  })
+
+  it('guards the arm against rigid clothing on its sweep and keeps the back swing it planned without it', () => {
+    const rest = createBodyPerformer({ traits, seed: 1 }).restChannels()
+    const clothing = onBackSwing(rest)
+    const planned = fitBody(traits, rest)
+    const guarded = guardBody({ ...traits, clothing: [clothing] }, rest, planned)
+    expect(guarded.backSwing).toEqual(planned.backSwing)
+    expect(guarded.capabilities).toEqual(planned.capabilities)
+    expect(guarded.fit.get(clothing)).toBe(1)
+    expect(guarded.colliders).toHaveLength(planned.colliders.length + 1)
   })
 
   it('eases a back swing into the room behind the hip without a step in its speed', () => {

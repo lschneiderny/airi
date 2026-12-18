@@ -158,6 +158,20 @@ function headProbe(query: BodyColliders, traits: BodyRigTraits, side: BodySide, 
 }
 
 /**
+ * The body the arm guard clears each tick: `planned`, the body the arms plan on (`fitBody`), with the rig's rigid
+ * clothing (`BodyRigTraits.clothing`) fitted to the rest hang as its colliders are. The back swing and the capabilities
+ * stay `planned`'s: a garment's rest shape is coarser than the cloth, so the hands meet in front of a coat and swing
+ * back past a skirt, and the guard keeps those paths only as far out of it as it pushes each tick. Without clothing it is
+ * `planned`.
+ */
+export function guardBody(traits: BodyRigTraits, rest: Float32Array, planned: FittedBody): FittedBody {
+  if (!traits.clothing?.length)
+    return planned
+  const colliders = [...(traits.colliders.length ? traits.colliders : proxyColliders(traits)), ...traits.clothing]
+  return { ...fitBody({ ...traits, colliders }, rest), backSwing: planned.backSwing, capabilities: planned.capabilities }
+}
+
+/**
  * Fits the rig's colliders (`traits.colliders`, or the proxies) to its rest pose (`rest`, the performer's
  * `restChannels`), and probes what the fitted body leaves the arms.
  *

@@ -22,7 +22,7 @@ function body(boneIndex: number, physicsMode: number, collisionGroup: number, co
 function modelOf(...garments: Pick<BodyGarment, 'bones' | 'pinched'>[]): BodyModel {
   return {
     volumes: [],
-    garments: garments.map(garment => ({ ...garment, anchor: 'hips', silhouette: [], mobility: 1 })),
+    garments: garments.map(garment => ({ ...garment, anchor: 'hips', silhouette: [], mobility: 1, locked: false })),
     limbs: { left: { upperArm: 0.15, forearm: 0.15 }, right: { upperArm: 0.15, forearm: 0.15 } },
     rest: { left: { abduct: 0.2, limit: null }, right: { abduct: 0.2, limit: null } },
     report: { vertices: { hard: 0, flesh: 0, garment: 0, arm: 0, ignored: 0 }, adjustments: [] },
