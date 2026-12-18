@@ -59,7 +59,10 @@ deterministic motion algorithms for reusable character motion drivers.
   (`energy`, `armCarry`) scales acts and the rest hang, and zero for both is the calibrated default. A 0.3 s blend
   smooths every switch. A library without turns reports a goal behind her as a `needs-turn` fallback and stays at rest; keeping
   still answers a goal she has not reached only when no entry would bring her within `ARRIVE_TOLERANCE` of it, and
-  that is a `too-near` fallback. `buildLibraryRig` reads a rig's rest joints
+  that is a `too-near` fallback. A step from a stance swings her round its planted foot's pivot, and the matcher plans
+  with where that orbit leaves her hips: a turn on the spot pivots on the foot nearer the goal, so her hips move toward
+  it, and through the turn they cross along the orbit's chord. After a walk, the turn to `facing` pivots on the foot
+  that keeps her where she arrived along the way she came. `buildLibraryRig` reads a rig's rest joints
   (library axes, rest rotations at the identity, as MMD bones and the normalized VRM humanoid rest) and calibrates it:
   only hips are required, a missing trunk bone passes its turn to the bone below, and `travel` is withheld with a reason
   (`travelStatus`) when a leg bone is missing, a leg is collapsed, the legs are uneven, or an ankle rests off the floor;

@@ -23,6 +23,11 @@ export interface TravelQuery {
    * entries that begin the same way may take over at the same phase; keeping the current entry is a candidate.
    */
   redirect?: boolean
+  /**
+   * For each step from a stance, by entry id, how far the point its turn pivots on lies from its planted ankle as it
+   * begins, in her heading frame: the planted foot's ball or heel. An entry without one pivots on the ankle.
+   */
+  pivotOffsets?: ReadonlyMap<string, readonly [number, number]>
 }
 
 /**
@@ -88,6 +93,48 @@ function poseDistance(a: TravelFeatures, b: TravelFeatures): number {
 
 function clampTurn(entry: TravelEntry, heading: number): number {
   return Math.max(-entry.turn.max, Math.min(entry.turn.max, heading))
+}
+
+/** An entry that turns her on the spot: it swings her round its planted foot without carrying her anywhere. */
+function turnsInPlace(entry: TravelEntry): boolean {
+  return entry.role === 'step' && entry.distance === 0 && entry.turn.max > SMALL_TURN
+}
+
+/**
+ * Where turning `turn` radians about `pivot` carries her hips: the performer swings a step from a stance round the planted
+ * foot's pivot, so the hips orbit it. `pivot` and the result are in her heading frame at the decision, +X her left and +Z
+ * ahead, leg lengths from the hips.
+ */
+export function pivotShift(pivot: readonly [number, number], turn: number): { x: number, z: number } {
+  const [px, pz] = pivot
+  const turned = turnVector(px, pz, turn)
+  return { x: px - turned.x, z: pz - turned.z }
+}
+
+/** A vector in a heading frame, seen from a frame turned `turn` radians the other way, as `advance` turns a heading. */
+function turnVector(x: number, z: number, turn: number): { x: number, z: number } {
+  const cos = Math.cos(turn)
+  const sin = Math.sin(turn)
+  return { x: x * cos + z * sin, z: -x * sin + z * cos }
+}
+
+/**
+ * The point a step from `stance` turns about, relative to her hips in her heading frame: the planted foot's ankle and,
+ * from `offsets`, the step's own offset from it to the pivot.
+ */
+export function stepPivot(stance: Pick<TravelFeatures, 'left' | 'right'>, entry: TravelEntry, offsets: ReadonlyMap<string, readonly [number, number]> | undefined): readonly [number, number] {
+  const [x, z] = entry.foot === 'left' ? stance.right : stance.left
+  const offset = offsets?.get(entry.id) ?? [0, 0]
+  return [x + offset[0], z + offset[1]]
+}
+
+/** Plays a step from a stance in a plan: it turns her `turn` about its pivot, then carries her `distance` on. */
+function stepFrom(state: PlanState, stance: Pick<TravelFeatures, 'left' | 'right'>, entry: TravelEntry, turn: number, distance: number, offsets: TravelQuery['pivotOffsets']): void {
+  const shift = pivotShift(stepPivot(stance, entry, offsets), turn)
+  const along = turnVector(shift.x, shift.z, state.heading)
+  advance(state, turn, distance)
+  state.x += along.x
+  state.z += along.z
 }
 
 function isMoving(role: TravelQuery['from']): boolean {
@@ -180,10 +227,11 @@ function endingsAfter(index: TravelIndex, last: TravelEntry, strides: number): E
  * family, steering toward the goal, until stopping lands her nearest it, and brakes into a turn when the goal has
  * swung too far round. It estimates how long the journey takes and how close it ends, so candidates compare on both.
  */
-function rollout(index: TravelIndex, goal: { x: number, z: number }, state: PlanState, time: number, walked: number): Plan {
+function rollout(index: TravelIndex, goal: { x: number, z: number }, state: PlanState, time: number, walked: number, offsets: TravelQuery['pivotOffsets']): Plan {
   let stretch = 0
   const startEntry = successor(index, null, ['start'])
-  const turnStep = index.entries.filter(entry => entry.role === 'step').sort((a, b) => b.turn.max - a.turn.max)[0]
+  const widest = Math.max(0, ...index.entries.filter(entry => entry.role === 'step').map(entry => entry.turn.max))
+  const turnSteps = index.entries.filter(entry => entry.role === 'step' && entry.turn.max === widest)
   const shortStep = index.entries.filter(entry => entry.role === 'step').sort((a, b) => b.distance - a.distance)[0]
   for (let guard = 0; guard < 40 && time < 60; guard++) {
     const dx = goal.x - state.x
@@ -194,9 +242,17 @@ function rollout(index: TravelIndex, goal: { x: number, z: number }, state: Plan
     if (!state.last) {
       if (distance < ARRIVE_TOLERANCE)
         break
-      if (turnStep && Math.abs(off) > (startEntry?.turn.max ?? 0) + SMALL_TURN) {
-        advance(state, clampTurn(turnStep, off), turnStep.distance)
-        time += turnStep.duration
+      if (turnSteps.length > 0 && Math.abs(off) > (startEntry?.turn.max ?? 0) + SMALL_TURN) {
+        // She turns on whichever foot leaves her nearest the goal, as a turn on the spot is chosen.
+        let best: PlanState | null = null
+        for (const step of turnSteps) {
+          const next = { ...state }
+          stepFrom(next, step.entry, step, clampTurn(step, off), step.distance, offsets)
+          if (!best || Math.hypot(goal.x - next.x, goal.z - next.z) < Math.hypot(goal.x - best.x, goal.z - best.z))
+            best = next
+        }
+        Object.assign(state, best)
+        time += turnSteps[0]!.duration
         continue
       }
       // The shortest walk: a start, one stride and a stop.
@@ -206,7 +262,7 @@ function rollout(index: TravelIndex, goal: { x: number, z: number }, state: Plan
         // Too near to walk: a step closes it, unless half a step is more than is left.
         if (!shortStep || distance < shortStep.distance / 2)
           break
-        advance(state, clampTurn(shortStep, off), Math.min(shortStep.distance * (1 + MAX_WARP), Math.max(shortStep.distance * (1 - MAX_WARP), ahead)))
+        stepFrom(state, shortStep.entry, shortStep, clampTurn(shortStep, off), Math.min(shortStep.distance * (1 + MAX_WARP), Math.max(shortStep.distance * (1 - MAX_WARP), ahead)), offsets)
         walked += shortStep.distance
         time += shortStep.duration
         continue
@@ -322,7 +378,11 @@ export function chooseTravel(index: TravelIndex, query: TravelQuery, random: () 
     const steer = goal ? clampTurn(entry, goal.heading) : 0
     if (goal && target) {
       const state: PlanState = { x: 0, z: 0, heading: 0, last: entry.role === 'start' || entry.role === 'stride' ? entry : null }
+      // A step from a stance turns round its planted foot, so her hips end where that orbit leaves them.
+      const shift = entry.role === 'step' ? pivotShift(stepPivot(query.pose, entry, query.pivotOffsets), steer) : { x: 0, z: 0 }
       advance(state, steer, entry.distance)
+      state.x += shift.x
+      state.z += shift.z
       // An entry that ends at rest is the last of this walk: it stretches toward the goal itself.
       let landing = 0
       if (entry.role === 'stop' || entry.role === 'step') {
@@ -330,15 +390,22 @@ export function chooseTravel(index: TravelIndex, query: TravelQuery, random: () 
         landing = Math.max(-MAX_WARP * entry.distance, Math.min(MAX_WARP * entry.distance, along))
         advance(state, 0, landing)
       }
-      const after = rollout(index, target, state, entry.duration, entry.distance)
+      const after = rollout(index, target, state, entry.duration, entry.distance, query.pivotOffsets)
       if (landing !== 0)
         after.stretch = landing
       plans.set(entry.id, after)
       terms.trajectory = after.error
       terms.time = after.time
-      // Facing: a turn opens best with the foot on its side, so turning left favours stepping out with the left foot.
+      // Facing: a step that travels opens a turn best with the foot on its side. A turn on the spot pivots on the foot
+      // nearer the goal instead, so her hips orbit toward the goal and never back from it.
       const side = entry.foot === 'left' ? 1 : -1
-      terms.facing = entry.turn.max > 0 ? Math.max(0, -side * steer / entry.turn.max) : 0
+      if (turnsInPlace(entry)) {
+        const length = Math.hypot(shift.x, shift.z)
+        terms.facing = length > 1e-9 ? Math.max(0, -(shift.x * target.x + shift.z * target.z) / (length * goal.distance)) : 0
+      }
+      else {
+        terms.facing = entry.turn.max > 0 ? Math.max(0, -side * steer / entry.turn.max) : 0
+      }
     }
     else {
       terms.trajectory = entry.distance + 1

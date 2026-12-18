@@ -9,7 +9,7 @@ import { add, BONE_GROUP, footPoint, IDENTITY, LIBRARY_BONES, multiply, rotate, 
 import { clampStyle, DEFAULT_STYLE } from '../acting'
 import { createRandomStream } from '../random'
 import { createAttention, REST_ATTENTION, TRAVEL_ATTENTION } from './attention'
-import { actFamily, ARRIVE_TOLERANCE, chooseAct, chooseTravel, isWholeBody, styleOf } from './matching'
+import { actFamily, ARRIVE_TOLERANCE, chooseAct, chooseTravel, isWholeBody, pivotShift, stepPivot, styleOf } from './matching'
 import { conjugateQ, difference, partial, smoothstep, unit3, wrapAngle, yawQuat } from './math'
 
 const FEET = ['left', 'right'] as const
@@ -198,6 +198,14 @@ function pivotAt(contacts: Track['contacts'], foot: Foot, time: number): Pivot['
   return null
 }
 
+/** The track-space ground point a travel entry turns about: the planted foot's pivot as the turn window opens. */
+function turnCenter(track: Track, entry: TravelEntry, foot: Foot): Vec3 {
+  const opening = sampleTrack(track, entry.turn.start)
+  const kind = pivotAt(track.contacts, foot, entry.turn.start)
+  const point = footPoint(solveWorld(opening.root ?? [0, 0, 0], opening.rotations), foot, kind === 'ball' ? 'ball' : 'heel')
+  return [point[0], 0, point[2]]
+}
+
 function instanceYaw(instance: Instance, local: number): number {
   const turn = instance.entry?.turn
   if (!turn || turn.end <= turn.start)
@@ -214,6 +222,26 @@ function placeAt(instance: Instance, point: Vec3, local: number): Vec3 {
   const center = rotate(yawQuat(instance.yaw0), scaled(instance.center, instance.pivot))
   const turned = rotate(yawQuat(instanceYaw(instance, local)), scaled(point, instance.center))
   return [instance.origin[0] + center[0] + turned[0], point[1], instance.origin[2] + center[2] + turned[2]]
+}
+
+/**
+ * The hips' world point at `local` seconds into the instance. Through a pivot's turn her hips cross along the chord
+ * between where the orbit round the planted pivot starts and ends instead of along the orbit itself, so her weight goes
+ * straight to where the turn leaves her and never swings out and back.
+ */
+function placeRootAt(instance: Instance, point: Vec3, local: number): Vec3 {
+  const placed = placeAt(instance, point, local)
+  const turn = instance.yaw1 - instance.yaw0
+  if (!instance.entry || instance.entry.turn.max <= SMALL_TURN || Math.abs(turn) < 1e-9)
+    return placed
+  const progress = (instanceYaw(instance, local) - instance.yaw0) / turn
+  if (progress <= 0 || progress >= 1)
+    return placed
+  const offset: Vec3 = [(point[0] - instance.center[0]) * instance.warp, 0, (point[2] - instance.center[2]) * instance.warp]
+  const arc = rotate(yawQuat(instanceYaw(instance, local)), offset)
+  const from = rotate(yawQuat(instance.yaw0), offset)
+  const to = rotate(yawQuat(instance.yaw1), offset)
+  return [placed[0] - arc[0] + from[0] + (to[0] - from[0]) * progress, placed[1], placed[2] - arc[2] + from[2] + (to[2] - from[2]) * progress]
 }
 
 /** The reference-body world pose of a library pose. */
@@ -281,7 +309,25 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
   let deferredWave: LibraryActRequest | null = null
   /** The goal the playing entry was chosen for. */
   let decidedGoal: { x: number, z: number } | null = null
+  /** The last goal she was given. */
+  let lastGoal: { x: number, z: number } | null = null
+  /** The goal she last arrived at, which a turn to `facing` keeps her at until she is given another. */
+  let arrivedGoal: { x: number, z: number } | null = null
   let previous: LibraryPose | null = null
+  /**
+   * For each step from a stance, how far its turn's pivot lies from the planted ankle at its start, in the track's frame,
+   * which is her heading frame when the step begins.
+   */
+  const pivotOffsets = new Map(library.travel.entries.filter(entry => entry.role === 'step').flatMap((entry) => {
+    const track = library.tracks.get(entry.id)
+    if (!track)
+      return []
+    const foot: Foot = entry.foot === 'left' ? 'right' : 'left'
+    const opening = sampleTrack(track, 0)
+    const ankle = solveWorld(opening.root ?? [0, 0, 0], opening.rotations).position[`${foot}Foot`]
+    const center = turnCenter(track, entry, foot)
+    return [[entry.id, [center[0] - ankle[0], center[2] - ankle[2]] as const]]
+  }))
   /** The entry that plays turns her to `facing`; it ends in a stance, not an arrival. */
   const turnSteps = library.travel.entries.filter(entry => entry.role === 'step' && entry.turn.max > SMALL_TURN)
   let previousArm: Record<Foot, Quat> | null = null
@@ -300,7 +346,7 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
   function sampleInstance(instance: Instance, at: number): { root: Vec3, facing: Quat, rotations: Partial<Record<LibraryBone, Quat>> } {
     const local = trackLocalTime(instance, at)
     const sample = sampleTrack(instance.track, local)
-    return { root: placeAt(instance, sample.root ?? [0, 0, 0], local), facing: yawQuat(instanceYaw(instance, local)), rotations: sample.rotations }
+    return { root: placeRootAt(instance, sample.root ?? [0, 0, 0], local), facing: yawQuat(instanceYaw(instance, local)), rotations: sample.rotations }
   }
 
   function heading(): number {
@@ -334,13 +380,7 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
       ? [(pose.position.leftFoot[0] + pose.position.rightFoot[0]) / 2, 0, (pose.position.leftFoot[2] + pose.position.rightFoot[2]) / 2]
       : [pose.position[`${anchorFoot}Foot`][0], 0, pose.position[`${anchorFoot}Foot`][2]]
     const pivot = pick(trackWorld)
-    let center = pivot
-    if (entry && entry.turn.max > 0 && anchorFoot !== 'both') {
-      const opening = sampleTrack(track, entry.turn.start)
-      const kind = pivotAt(track.contacts, anchorFoot, entry.turn.start)
-      const point = footPoint(solveWorld(opening.root ?? [0, 0, 0], opening.rotations), anchorFoot, kind === 'ball' ? 'ball' : 'heel')
-      center = [point[0], 0, point[2]]
-    }
+    const center = entry && entry.turn.max > 0 && anchorFoot !== 'both' ? turnCenter(track, entry, anchorFoot) : pivot
     const yaw = heading()
     facingTurn = false
     current = { track, entry, start: at - phase / tempo, pivot, origin: pick(world), center, yaw0: yaw, yaw1: yaw + steer, warp, tempo }
@@ -368,7 +408,7 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     const goal = goalQuery(intent, pose)
     decidedGoal = goalOf(intent)
     const from = current.entry ? current.entry.role : 'rest'
-    const choice = chooseTravel(library.travel, { from, current: current.entry, pose: live, lean, goal, repeats }, random)
+    const choice = chooseTravel(library.travel, { from, current: current.entry, pose: live, lean, goal, repeats, pivotOffsets }, random)
     if (choice.fallback) {
       if (lastFallback !== choice.fallback)
         events.push({ kind: 'fallback', time: at, reason: choice.fallback })
@@ -383,8 +423,11 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     if (!choice.entry) {
       if (ended) {
         // A stop ends in a stance: hand over to the rest loop on both feet. A goal still out of reach was reported as a fallback.
-        if (!facingTurn && (!goal || goal.distance < ARRIVE_TOLERANCE))
+        if (!facingTurn && (!goal || goal.distance < ARRIVE_TOLERANCE)) {
           events.push({ kind: 'arrive', time: at, error: goal ? goal.distance : 0 })
+          // A walk whose goal was withdrawn far from it arrived nowhere.
+          arrivedGoal = lastGoal && Math.hypot(lastGoal.x - pose.root[0], lastGoal.z - pose.root[2]) < ARRIVE_TOLERANCE ? lastGoal : null
+        }
         begin(restTrack(), null, at, pose, 'both', 1, 0)
       }
       return
@@ -444,8 +487,10 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
   }
 
   /**
-   * At rest without a goal, she turns on the spot toward `facing` once she has settled: a turn step on the foot on the
-   * side she turns to, unless that foot carries her. A wider turn than one step takes the next step after it.
+   * At rest without a goal, she turns on the spot toward `facing` once she has settled, stepping with a foot that does
+   * not carry her. A turn step swings her round its planted foot, so a turn after a walk pivots on the foot that keeps her
+   * where she arrived along the way she came: neither past her last goal nor back from it. Otherwise she steps with the
+   * foot on the side she turns to. A wider turn than one step takes the next step after it.
    */
   function face(events: LibraryEvent[], facing: number, dt: number): void {
     if (wholeBody || time - current.start < FACE_SETTLE_SECONDS)
@@ -454,9 +499,16 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     if (Math.abs(off) <= FACE_TOLERANCE)
       return
     const pose: LibraryPose = { ...compose(time, false).pose, contacts: previous!.contacts }
-    const { support } = features(pose, dt).features
-    const free = turnSteps.filter(entry => support === 'both' || support !== entry.foot)
-    const entry = free.find(candidate => candidate.foot === (off > 0 ? 'left' : 'right')) ?? free[0]
+    const live = features(pose, dt).features
+    const free = turnSteps.filter(entry => live.support === 'both' || live.support !== entry.foot)
+    const sided = free.find(candidate => candidate.foot === (off > 0 ? 'left' : 'right')) ?? free[0]
+    const inPlace = free.filter(entry => entry.distance === 0)
+    let entry = sided
+    if (arrivedGoal && inPlace.length > 0) {
+      const ahead = rotate(yawQuat(-heading()), sub([arrivedGoal.x, 0, arrivedGoal.z], [pose.root[0], 0, pose.root[2]]))[2]
+      const miss = (candidate: TravelEntry): number => Math.abs(ahead - pivotShift(stepPivot(live, candidate, pivotOffsets), Math.max(-candidate.turn.max, Math.min(candidate.turn.max, off))).z)
+      entry = inPlace.reduce((best, candidate) => miss(candidate) < miss(best) - 1e-9 ? candidate : best, inPlace.includes(sided!) ? sided! : inPlace[0]!)
+    }
     const track = entry && library.tracks.get(entry.id)
     if (!entry || !track)
       return
@@ -968,6 +1020,11 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
   function step(dt: number, intent: LibraryIntent): LibraryPerformerFrame {
     const events: LibraryEvent[] = []
     time += dt
+    if (intent.goal) {
+      lastGoal = goalOf(intent)
+      if (arrivedGoal && Math.hypot(lastGoal!.x - arrivedGoal.x, lastGoal!.z - arrivedGoal.z) > GOAL_CHANGE)
+        arrivedGoal = null
+    }
     if (cancelling)
       endActNow(events)
     if (previous && goalChanged(intent) && time - current.start <= redirectWindow(current) + 1e-9)
