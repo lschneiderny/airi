@@ -1365,8 +1365,7 @@ defineExpose({
     if (stageModelRenderer.value === 'vrm') {
       vrmDragging = !options.teleport
       vrmStage.value?.host.placed()
-      vrmViewerRef.value?.setRootX(x, options)
-      if (options.teleport)
+      if (vrmViewerRef.value?.setRootX(x, options))
         vrmStage.value?.physicsReset()
       return
     }
