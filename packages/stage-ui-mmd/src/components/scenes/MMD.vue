@@ -1893,9 +1893,12 @@ watch(motionDriver, () => {
     const action = stance?.intent?.action
     if (action)
       actionFeedback = { seq: action.seq, state: 'failed' }
-    if (playedActionSeq !== null)
+    if (playedActionSeq !== null && playedLibraryAct)
+      libraryActs?.acts.stop(playedActionSeq)
+    else if (playedActionSeq !== null)
       animation?.stopLayer(playedActionSeq)
     playedActionSeq = null
+    playedLibraryAct = false
     animation?.setBaseMotion(null, 0)
     animation?.playIdle(0)
     playClassicIdle()

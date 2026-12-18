@@ -95,17 +95,39 @@ describe('mMD library body', () => {
 
   it('answers a poke with a touch reaction only while it owns her', async () => {
     const { body, input, step } = await libraryFixture()
+    step(0.1)
     input.poke = { seq: 1, region: 'body', x: 0.4 }
-    step(0.2)
-    input.poke = { seq: 2, region: 'body', x: 0.4 }
     step(0.3)
     expect(body.diagnostics.act).toBeNull()
     input.own = 1
-    input.poke = { seq: 3, region: 'body', x: 0.4 }
+    input.poke = { seq: 2, region: 'body', x: 0.4 }
     let reacted: string | null = null
     step(0.6, () => {
       reacted ??= body.diagnostics.act
     })
     expect(reacted).toBe('react-touch-left')
+  })
+
+  it('answers the first poke after it takes her', async () => {
+    const { body, input, step } = await libraryFixture()
+    input.own = 1
+    step(0.3)
+    input.poke = { seq: 1, region: 'head', x: 0 }
+    let reacted: string | null = null
+    step(0.6, () => {
+      reacted ??= body.diagnostics.act
+    })
+    expect(reacted).toBe('react-head-pat')
+  })
+
+  it('never starts a directed act stopped before its first frame', async () => {
+    const { body, step } = await libraryFixture()
+    body.play(1, { kind: 'nod' })
+    body.stop(1)
+    let played: string | null = null
+    step(1, () => {
+      played ??= body.diagnostics.act
+    })
+    expect(played).toBeNull()
   })
 })
