@@ -3,7 +3,7 @@ import type { MotionLibrary } from '@proj-airi/motion-library'
 import { buildLibraryRig, FACE_TOLERANCE } from '@proj-airi/motion-driver-humanoid/library'
 import { WALK_URGENCY } from '@proj-airi/motion-driver-humanoid/types'
 import { loadMotionLibrary } from '@proj-airi/motion-library'
-import { Vector3 } from 'three'
+import { Quaternion, Vector3 } from 'three'
 import { beforeAll, describe, expect, it } from 'vitest'
 
 import { createMMDLibraryBody, readMMDLibraryRest } from '../library'
@@ -172,6 +172,67 @@ describe('mmd library travel', () => {
       expect(drift[mode], mode).toBeLessThan(0.035)
     expect(handBack).not.toBeNull()
     expect(handBackDrift).toBeLessThan(0.002)
+  })
+
+  it('keeps each planted heel or ball where it stands while Natural takes her legs back', () => {
+    // Natural's leg IK took each foot back by its ankle on the stance's foot baseline with the foot flat, so a heel
+    // that the library held raised or a ball it held lowered jumped as the release began.
+    const { pipeline, body, mmd, rig, bone, setInput } = bodyFixture(0, Math.PI, { toeIk: true })
+    setInput({ rootMotion: true })
+    body.setLibraryTravel(library)
+    const pivots = buildLibraryRig(readMMDLibraryRest(new MMDBodyPose(mmd, rig))).travel
+    if (!pivots.available)
+      throw new Error('the fixture cannot walk')
+    const ankles = { left: bone('左足首'), right: bone('右足首') }
+    const flip = new MMDBodyPose(mmd, rig).forward.z < 0
+    const pivotAt = (side: 'left' | 'right', kind: 'heel' | 'ball') => {
+      const [x, y, z] = pivots.pivots[side][kind]
+      const ankle = ankles[side]
+      return new Vector3(flip ? -x : x, y, flip ? -z : z).applyQuaternion(ankle.getWorldQuaternion(new Quaternion())).add(ankle.getWorldPosition(new Vector3()))
+    }
+    for (let frame = 0; frame < 30; frame++)
+      pipeline.step(1 / 60)
+    body.setLocomotionGoal({ goalX: 12, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'debug' })
+    let held: { side: 'left' | 'right', kind: 'heel' | 'ball', at: Vector3 }[] = []
+    let releasing = 0
+    let natural = 0
+    let error = 0
+    let skate = 0
+    for (let frame = 0; frame < 1800 && natural < 30; frame++) {
+      const before = held.map(({ side, kind }) => pivotAt(side, kind))
+      pipeline.step(1 / 60)
+      const locomotion = body.diagnostics.locomotion!
+      if (locomotion.goalX !== null && Math.abs(locomotion.position.x - 12) < 2)
+        body.setLocomotionGoal(null)
+      // Which heel or ball the library's solver plants is not public; the diagnostics carry only the skate it measures.
+      const travel = (body as unknown as { libraryTravel: { holding: boolean, weight: number, frame: { performer: { pose: { contacts: Record<'left' | 'right', { pivot: string } | null> } } } | null } }).libraryTravel
+      if (travel.holding) {
+        // The last frame the library holds her legs: the pivots each planted foot stands on.
+        const contacts = travel.frame?.performer.pose.contacts
+        held = (['left', 'right'] as const).flatMap((side) => {
+          const contact = contacts?.[side]
+          const kind = contact?.pivot === 'ball' ? 'ball' : 'heel'
+          return contact ? [{ side, kind, at: pivotAt(side, kind) }] : []
+        })
+        continue
+      }
+      if (!held.length)
+        continue
+      if (travel.weight > 0)
+        releasing++
+      else
+        natural++
+      for (const [index, { side, kind, at }] of held.entries()) {
+        const now = pivotAt(side, kind)
+        error = Math.max(error, now.distanceTo(at))
+        skate = Math.max(skate, Math.hypot(now.x - before[index]!.x, now.z - before[index]!.z))
+      }
+    }
+    expect(releasing).toBeGreaterThan(5)
+    expect(natural).toBe(30)
+    // The desktop gate's limits in model units, through the release and Natural's first half second.
+    expect(skate).toBeLessThan(0.05)
+    expect(error).toBeLessThan(0.05)
   })
 
   it.each([

@@ -309,7 +309,7 @@ export class MMDBody {
         this.applyFacing(context.clean)
         this.feet.apply(context, {
           offset: this.offset,
-          duck: 1 - this.weights.pelvis,
+          duck: 1 - this.torsoWeights().pelvis,
           contactDuck: this.contactDuck,
           disabled: this.input.disableFootContact,
           turnSteps: this.performer?.turnSteps ?? [],
@@ -606,8 +606,10 @@ export class MMDBody {
    * The ownership the torso stage writes under. While library travel holds her legs it owns the pelvis offset and the
    * hips outright, from the first frame of its engagement: both carry the legs, and with the leg IK off nothing
    * re-plants a foot that Natural's sway or hip turn moved. The stance it eases from already holds the pelvis and hips
-   * Natural last wrote, so a share of Natural's on top would move them twice. The spine and head cross-fade with the
-   * library's weight: its walk and attention turn them, so Natural's gaze does not turn them a second time.
+   * Natural last wrote, so a share of Natural's on top would move them twice. Letting go, it hands them back with its
+   * weight, as the foot contact eases the legs back, so the hips do not jump under the planted feet. The spine and head
+   * cross-fade with the library's weight: its walk and attention turn them, so Natural's gaze does not turn them a
+   * second time.
    */
   private torsoWeights(): MMDBodyWeights {
     const travel = this.libraryTravel
@@ -615,10 +617,8 @@ export class MMDBody {
       return this.weights
     Object.assign(this.heldWeights, this.weights)
     this.heldWeights.torso = Math.max(this.weights.torso, travel.weight)
-    if (!travel.holding)
-      return this.heldWeights
-    this.heldWeights.pelvis = 1
-    this.heldWeights.hips = 1
+    this.heldWeights.pelvis = travel.holding ? 1 : Math.max(this.weights.pelvis, travel.weight)
+    this.heldWeights.hips = travel.holding ? 1 : Math.max(this.weights.hips, travel.weight)
     return this.heldWeights
   }
 
@@ -775,7 +775,7 @@ export class MMDBody {
       this.locomotion?.rebase(this.rootX, this.rootYaw, this.clock.time)
       // Fading out, she stands where the library put her feet; a clip that took her body at once starts from the stance.
       if (library.weight > 0)
-        this.feet.plantInPlace({ x: this.rootX, yaw: this.rootYaw })
+        this.feet.plantInPlace({ x: this.rootX, yaw: this.rootYaw }, library.heldPivots())
       else
         this.feet.rebase({ x: this.rootX, yaw: this.rootYaw })
     }

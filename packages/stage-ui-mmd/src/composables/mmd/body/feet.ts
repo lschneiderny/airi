@@ -41,6 +41,16 @@ function contactPoints(pose: MMDBodyPose, ankle: Bone, side: Foot): Record<'heel
   return { heel: heel.applyMatrix4(local), ball: ball.applyMatrix4(local) }
 }
 
+/**
+ * A planted heel or ball another writer hands back, in the ankle's local frame (mesh axes at bind), and how long the
+ * hand-back takes (`MMDFootContact.plantInPlace`).
+ */
+export interface MMDHeldPivot {
+  readonly pivot: 'heel' | 'ball'
+  readonly point: { readonly x: number, readonly y: number, readonly z: number }
+  readonly seconds: number
+}
+
 /** The model root on the ground line: world x, and yaw about +Y. The root never leaves z = 0. */
 export interface MMDRootPose {
   readonly x: number
@@ -87,6 +97,13 @@ export class MMDFootContact {
   private readonly last: Record<Foot, Vector3>
   /** Each ankle's mesh-local yaw at the last measurement. */
   private readonly lastYaw: Record<Foot, number> = { left: 0, right: 0 }
+  /** Each ankle's mesh-local turn at the last measurement. */
+  private readonly lastTurn: Record<Foot, Quaternion> = { left: new Quaternion(), right: new Quaternion() }
+  /**
+   * Feet taken back on a held heel or ball (`plantInPlace`): the point in the ankle's frame and on the ground, and the
+   * foot's mesh-local turn then. The hand-back starts on the first frame that applies it.
+   */
+  private readonly handBacks: Partial<Record<Foot, { point: Vector3, ground: FootAnchor, turn: Quaternion, seconds: number, start: number | null }>> = {}
   private readonly meshQuat = new Quaternion()
   private readonly ankleQuat = new Quaternion()
   private readonly yawEuler = new Euler()
@@ -163,22 +180,39 @@ export class MMDFootContact {
     for (const side of sides) {
       delete this.steps[side]
       delete this.carried[side]
+      delete this.handBacks[side]
       this.planted[side] = toGroundAnchor(bind[side], root)
     }
     this.planner?.setAnchors(bind)
   }
 
   /**
-   * Re-plants both feet where the last measurement found their ankles, on the foot baseline, as when library travel hands
-   * the legs back: the stance takes them up where they stand instead of pulling them to the bind stance.
+   * Re-plants both feet where the last measurement found their ankles, as when library travel hands the legs back: the
+   * stance takes them up where they stand instead of pulling them to the bind stance. A foot lands flat on the foot
+   * baseline, except on a rig with toe IK a foot on a `held` heel or ball: over the hand-back's seconds the leg IK starts
+   * from the legs as the other writer left them and eases to its own seeds, the foot's turn eases from the held one to
+   * its own yaw and pitch, and the ankle moves so that point stays where it stands. Neither the point nor the turn jumps.
    */
-  plantInPlace(root: MMDRootPose): void {
+  plantInPlace(root: MMDRootPose, held: Partial<Record<Foot, MMDHeldPivot>> = {}): void {
     this.root = root
     const anchors = this.bindAnchors()
     for (const side of sides) {
       delete this.steps[side]
       delete this.carried[side]
-      anchors[side] = { position: { x: this.last[side].x, y: anchors[side].position.y, z: this.last[side].z }, yaw: this.lastYaw[side] }
+      delete this.handBacks[side]
+      const at = this.last[side]
+      const yaw = this.lastYaw[side]
+      // Only a rig whose leg IK turns the foot (a toe IK) can keep a pivot through the turn it hands back.
+      const hold = this.rollGeometry ? held[side] : undefined
+      if (hold) {
+        const point = new Vector3().copy(hold.point)
+        const pivot = point.clone().applyQuaternion(this.lastTurn[side]).add(at)
+        this.handBacks[side] = { point, ground: toGroundAnchor({ position: pivot, yaw }, root), turn: this.lastTurn[side].clone(), seconds: hold.seconds, start: null }
+        anchors[side] = { position: { x: at.x, y: at.y, z: at.z }, yaw }
+      }
+      else {
+        anchors[side] = { position: { x: at.x, y: anchors[side].position.y, z: at.z }, yaw }
+      }
       this.planted[side] = toGroundAnchor(anchors[side], root)
     }
     this.planner?.setAnchors(anchors)
@@ -247,6 +281,7 @@ export class MMDFootContact {
         const target = input.gait.feet[side].target
         this.planted[side] = { position: { ...target.position }, yaw: target.yaw }
         delete this.steps[side]
+        delete this.handBacks[side]
       }
       // The gait leaves facing on the root, so the hip yaw that turn steps track is zero again.
       this.plannedYaw = 0
@@ -302,14 +337,17 @@ export class MMDFootContact {
       const contact = this.result.feet[side]
       const step = this.steps[side]
       if (step) {
+        // A step lifts the foot off the pivot it was handed back on.
+        delete this.handBacks[side]
         this.planted[side] = step.arc.sample(input.now - step.start)
         if (input.now - step.start >= step.arc.duration)
           delete this.steps[side]
       }
       const roll = input.gait ? input.gait.feet[side].roll : this.standingRoll(side, input.footPitch)
+      const handBack = input.gait ? null : this.handBack(side, input.now, roll, root)
       this.pivots[side] = !input.gait && roll?.pivot === 'ball' ? 'ball' : 'flat'
       const ground = this.planted[side] ?? toGroundAnchor(contact.anchor, root)
-      const anchor = meshAnkleTarget(ground, roll, root)
+      const anchor = handBack?.anchor ?? meshAnkleTarget(ground, roll, root)
       this.targets[side] = anchor
       this.carrying[side] = !input.disabled && contact.c >= 1 && (input.gait ? input.gait.feet[side].planted : !this.steps[side])
       if (input.disabled) {
@@ -323,6 +361,8 @@ export class MMDFootContact {
       const kneeIndex = this.pose.indices.get(knee.name)
       const kneeWeight = samples[side].kneeTrackWeight
       if (kneeIndex !== undefined && kneeWeight < 1 && (!samples[side].kneeAnimated || contact.c >= 1)) {
+        const handedHip = handBack && leg.hip.quaternion.clone()
+        const handedKnee = handBack && knee.quaternion.clone()
         const hipIndex = this.pose.indices.get(leg.hip.name)
         if (hipIndex !== undefined)
           leg.hip.quaternion.copy(clean.quaternions[hipIndex])
@@ -351,6 +391,11 @@ export class MMDFootContact {
         align.slerp(new Quaternion(), kneeWeight)
         const local = parent.clone().invert().multiply(align).multiply(parent)
         leg.hip.quaternion.premultiply(local)
+        // Handed back, the solve starts from the legs as the other writer left them and eases to these seeds.
+        if (handBack) {
+          leg.hip.quaternion.slerp(handedHip!, 1 - handBack.share)
+          knee.quaternion.slerp(handedKnee!, 1 - handBack.share)
+        }
         leg.hip.updateWorldMatrix(false, true)
       }
       ik.parent?.updateWorldMatrix(true, false)
@@ -359,10 +404,15 @@ export class MMDFootContact {
       ik.position.copy(clean.positions[chain.ikBoneIndex]).lerp(planted, contact.c)
       const parent = ik.parent?.getWorldQuaternion(new Quaternion()) ?? new Quaternion()
       const worldYaw = mmd.mesh.getWorldQuaternion(new Quaternion())
-        .multiply(new Quaternion().setFromAxisAngle(this.pose.up, anchor.yaw))
-      // Pitch about the foot's lateral axis after its yaw; positive lifts the toes (+Z forward toward +Y up).
-      if (roll && roll.pitch !== 0)
-        worldYaw.multiply(new Quaternion().setFromAxisAngle(FOOT_LATERAL, roll.pitch))
+      if (handBack) {
+        worldYaw.multiply(handBack.turn)
+      }
+      else {
+        worldYaw.multiply(new Quaternion().setFromAxisAngle(this.pose.up, anchor.yaw))
+        // Pitch about the foot's lateral axis after its yaw; positive lifts the toes (+Z forward toward +Y up).
+        if (roll && roll.pitch !== 0)
+          worldYaw.multiply(new Quaternion().setFromAxisAngle(FOOT_LATERAL, roll.pitch))
+      }
       ik.quaternion.copy(clean.quaternions[chain.ikBoneIndex]).slerp(parent.invert().multiply(worldYaw), contact.c)
       ik.updateWorldMatrix(false, true)
     }
@@ -380,6 +430,37 @@ export class MMDFootContact {
     const x = bind.position.x + offset.x
     const z = bind.position.z + offset.z
     return toGroundAnchor({ position: { x: cos * x + sin * z, y: bind.position.y, z: -sin * x + cos * z }, yaw: this.plannedYaw + yaw }, root)
+  }
+
+  /**
+   * A foot handed back on a held pivot this frame: the eased share of the hand-back, the leg IK bone's mesh-local turn
+   * from the foot's held turn to its own yaw and pitch, and the ankle target that keeps the pivot where it stands under
+   * the ankle's last measured turn. The turn changes a little each frame, so the pivot moves only by that frame's
+   * change. Null once the hand-back has ended, when the foot is planted where its own roll stands it.
+   */
+  private handBack(side: Foot, now: number, own: LocomotionFoot['roll'] | undefined, root: MMDRootPose): { share: number, turn: Quaternion, anchor: FootAnchor } | null {
+    const hold = this.handBacks[side]
+    if (!hold)
+      return null
+    hold.start ??= now
+    const progress = Math.min(1, (now - hold.start) / hold.seconds)
+    const share = progress * progress * (3 - 2 * progress)
+    const yaw = this.planted[side]?.yaw ?? hold.ground.yaw
+    const pivot = toMeshAnchor(hold.ground, root).position
+    const offset = this.scratch.copy(hold.point).applyQuaternion(this.lastTurn[side])
+    const anchor: FootAnchor = { position: { x: pivot.x - offset.x, y: pivot.y - offset.y, z: pivot.z - offset.z }, yaw: yaw - root.yaw }
+    const turn = new Quaternion().setFromAxisAngle(this.pose.up, anchor.yaw)
+    if (own && own.pitch !== 0)
+      turn.multiply(new Quaternion().setFromAxisAngle(FOOT_LATERAL, own.pitch))
+    turn.slerp(hold.turn, 1 - share)
+    if (progress >= 1) {
+      // The foot stands here on its own roll from now on.
+      delete this.handBacks[side]
+      const [forward, up] = own?.ankleOffset ?? [0, 0]
+      const flat = { x: anchor.position.x - Math.sin(anchor.yaw) * forward, y: anchor.position.y - up, z: anchor.position.z - Math.cos(anchor.yaw) * forward }
+      this.planted[side] = toGroundAnchor({ position: flat, yaw: anchor.yaw }, root)
+    }
+    return { share, turn, anchor }
   }
 
   /** A standing foot's roll about its ball for the performer's toe-down pitch; undefined while the foot stays flat. */
@@ -435,7 +516,8 @@ export class MMDFootContact {
       // `localPosition` brought both world matrices up to date; read them without another update.
       this.pose.mmd.mesh.matrixWorld.decompose(this.scratch, this.meshQuat, this.scale)
       leg.ankle.matrixWorld.decompose(this.scratch, this.ankleQuat, this.scale)
-      this.lastYaw[leg.side] = this.yawEuler.setFromQuaternion(this.meshQuat.invert().multiply(this.ankleQuat), 'YXZ').y
+      this.lastTurn[leg.side].copy(this.meshQuat.invert().multiply(this.ankleQuat))
+      this.lastYaw[leg.side] = this.yawEuler.setFromQuaternion(this.lastTurn[leg.side], 'YXZ').y
       const target = this.targets[leg.side]
       const error = target ? solved.distanceTo(new Vector3().copy(target.position)) : 0
       if (leg.side === 'left')
