@@ -121,6 +121,19 @@ describe('pCM speech', () => {
     expect(wav.readUInt32LE(40) / 48000).toBe(seconds)
     expect(wav.readUInt32LE(4) + 8).toBe(wav.length)
     expect(wav.length).toBe(44 + seconds * 48000)
-    expect(wav.subarray(44).every(byte => byte === 0)).toBe(true)
+  })
+
+  it('hums one syllable per word, louder on a stressed word, silent between words', () => {
+    // "so" 0-0.1 s, a space, "wonderful" 0.15-0.6 s: a word of six or more letters is stressed.
+    const wav = encodeSpeech('so wonderful')
+    const peak = (from: number, to: number) => {
+      let most = 0
+      for (let i = Math.round(from * 24000); i < Math.round(to * 24000); i++)
+        most = Math.max(most, Math.abs(wav.readInt16LE(44 + i * 2)))
+      return most / 32767
+    }
+    expect(peak(0, 0.1)).toBeGreaterThan(0.1)
+    expect(peak(0.1, 0.15)).toBe(0)
+    expect(peak(0.15, 0.6)).toBeGreaterThan(2 * peak(0, 0.1))
   })
 })

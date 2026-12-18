@@ -93,6 +93,11 @@ export class Motion3dCueDriver {
   ) {}
 
   get voice(): NaturalMotionVoice { return this.currentVoice }
+  /**
+   * The voice cue that plays and when it started, on the run's clock; a new object for each cue and null once it ends.
+   * Its emphasis peaks are the stresses the app would find in the played audio before they sound.
+   */
+  get speaking(): { readonly cue: Extract<Motion3dCue, { kind: 'voice' }>, readonly start: number } | null { return this.speech }
   get performance(): PerformanceState {
     return { ...this.activity, mode: this.currentVoice.speaking ? 'talking' : this.activity.mode }
   }
