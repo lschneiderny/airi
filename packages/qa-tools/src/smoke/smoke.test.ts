@@ -86,11 +86,11 @@ describe('smoke arguments', () => {
     expect(() => parseSmokeArgs(['--settle', '601'], '/repo')).toThrow(SmokeUsageError)
   })
 
-  it('runs the desktop stage host only for an MMD or a Live2D model', () => {
+  it('runs the desktop stage host for an MMD, a VRM or a Live2D model', () => {
     expect(parseSmokeArgs(['--stage-host', 'desktop', '--model', 'm/a.pmx'], '/repo')).toMatchObject({ stageHost: 'desktop', kind: 'mmd' })
     expect(parseSmokeArgs(['--stage-host', 'desktop', '--model', 'm/a.zip'], '/repo')).toMatchObject({ stageHost: 'desktop', kind: 'live2d' })
-    expect(() => parseSmokeArgs(['--stage-host', 'desktop'], '/repo')).toThrow('--stage-host desktop needs an MMD or a Live2D --model')
-    expect(() => parseSmokeArgs(['--stage-host', 'desktop', '--model', 'm/a.vrm'], '/repo')).toThrow('--stage-host desktop needs an MMD or a Live2D --model')
+    expect(parseSmokeArgs(['--stage-host', 'desktop', '--model', 'm/a.vrm'], '/repo')).toMatchObject({ stageHost: 'desktop', kind: 'vrm' })
+    expect(() => parseSmokeArgs(['--stage-host', 'desktop'], '/repo')).toThrow('--stage-host desktop needs a --model')
     expect(() => parseSmokeArgs(['--stage-host', 'stage'], '/repo')).toThrow()
   })
 
