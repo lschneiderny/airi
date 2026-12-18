@@ -57,8 +57,9 @@ deterministic motion algorithms for reusable character motion drivers.
   seed. Ordinary attention (`look`) leads with the eyes and lets the head follow with a spring, within limits that
   narrow while she walks, and it returns to her way before a start, stop, turn or nearby goal. A per-model style
   (`energy`, `armCarry`) scales acts and the rest hang, and zero for both is the calibrated default. A 0.3 s blend
-  smooths every switch. A library without turns reports a goal behind her as a `needs-turn` fallback and stays at rest; a goal
-  so near that keeping still beats every step is a `too-near` fallback. `buildLibraryRig` reads a rig's rest joints
+  smooths every switch. A library without turns reports a goal behind her as a `needs-turn` fallback and stays at rest; keeping
+  still answers a goal she has not reached only when no entry would bring her within `ARRIVE_TOLERANCE` of it, and
+  that is a `too-near` fallback. `buildLibraryRig` reads a rig's rest joints
   (library axes, rest rotations at the identity, as MMD bones and the normalized VRM humanoid rest) and calibrates it:
   only hips are required, a missing trunk bone passes its turn to the bone below, and `travel` is withheld with a reason
   (`travelStatus`) when a leg bone is missing, a leg is collapsed, the legs are uneven, or an ankle rests off the floor;

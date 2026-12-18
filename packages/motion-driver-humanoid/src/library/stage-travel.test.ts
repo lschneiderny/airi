@@ -1,8 +1,11 @@
 import type { LibraryBone, MotionLibrary, Vec3 } from '@proj-airi/motion-library'
 
+import type { BodyDirectorInput } from '../director'
+
 import { LIBRARY_BONES, loadMotionLibrary, multiply, REST_HIPS_HEIGHT, rotate, solveWorld } from '@proj-airi/motion-library'
 import { beforeAll, describe, expect, it } from 'vitest'
 
+import { decideBody, initialBodyDirectorMemory, NO_BODY_REFRACTORY, NO_WORLD_BODY_INPUT } from '../director'
 import { yawQuat } from './math'
 import { createLibraryPerformer } from './performer'
 import { buildLibraryRig, createRigSolver } from './rig'
@@ -77,5 +80,91 @@ describe('stage travel', () => {
     const still = createStageTravel({ library, rig: lame, seed: 1 })
     for (let index = 0; index < 120; index++)
       expect(still.step(DT, { act: null }, { goal: { x: 4, urgency: 0.5 }, facing: null }).mode).toBe('idle')
+  })
+})
+
+describe('stage travel under the director', () => {
+  /** What a stage host hands the director each update besides the root and the mode it feeds back. */
+  function stageInput(nowMs: number, legLength: number, patch: Partial<BodyDirectorInput>): BodyDirectorInput {
+    return {
+      ...NO_WORLD_BODY_INPUT,
+      nowMs,
+      performance: { mode: 'idle' },
+      away: false,
+      slots: { sit: false, sleep: false },
+      attend: { untilMs: null, touchSeq: 0, chatSeq: 0, chatOpenSeq: 0 },
+      actionRequest: null,
+      actionFeedback: null,
+      refractory: NO_BODY_REFRACTORY,
+      dragging: false,
+      idle: { settled: false, asleep: false },
+      ground: { minX: -20 * legLength, maxX: 20 * legLength },
+      legLength,
+      seed: 1,
+      // The tolerance both renderers pass for matched travel: a quarter of a leg.
+      arrivalTolerance: 0.25 * legLength,
+      ...patch,
+    }
+  }
+
+  /**
+   * Plays the director and stage travel together at 60 Hz, feeding the stage root and locomotion mode back as a host
+   * does, until the director holds no goal. Returns the updates it took, or null when a goal is still held at `limit`.
+   */
+  function settle(travel: ReturnType<typeof createStageTravel>, patch: (update: number) => Partial<BodyDirectorInput>, limit: number) {
+    let memory = initialBodyDirectorMemory
+    let mode: BodyDirectorInput['locomotionMode'] = 'idle'
+    const startX = travel.root.x
+    let moved = 0
+    for (let update = 0; update < limit; update++) {
+      const decision = decideBody(stageInput(update * 1000 / 60, travel.legLength, { rootX: travel.root.x, locomotionMode: mode, ...patch(update) }), memory)
+      memory = decision.memory
+      const { goalX, urgency, arriveFacing } = decision.intent.locomotion
+      if (goalX === null && update > 0)
+        return { updates: update, moved }
+      const frame = travel.step(DT, { act: null }, { goal: goalX === null ? null : { x: goalX, urgency }, facing: arriveFacing })
+      mode = frame.mode
+      moved = Math.max(moved, Math.abs(frame.root.x - startX))
+    }
+    return null
+  }
+
+  it('walks the short way home it once stood still for, from either side and facing away, and settles there', () => {
+    // From a quarter of a leg and a little more, facing away from home, a single Go home once left her resting with
+    // the goal held: no step reached the matcher's arrival, yet the director's quarter of a leg was not met either.
+    const rig = bigRig()
+    for (const side of [1, -1]) {
+      const travel = createStageTravel({ library, rig, seed: 1, start: { x: side * 0.26 * rig.legLength, yaw: side * Math.PI / 2 } })
+      const settled = settle(travel, update => ({ toolRequest: update === 0 ? { seq: 1, kind: 'go-home' } : null }), 600)
+      expect(settled).not.toBeNull()
+      expect(settled!.moved).toBeGreaterThan(0.1 * rig.legLength)
+      expect(Math.abs(travel.root.x)).toBeLessThanOrEqual(0.25 * rig.legLength)
+    }
+  })
+
+  it('catches up with a cursor a short way off from either side, long before attention lapses', () => {
+    const rig = bigRig()
+    for (const side of [1, -1]) {
+      const travel = createStageTravel({ library, rig, seed: 1, start: { x: side * 0.26 * rig.legLength, yaw: side * Math.PI / 2 } })
+      // The cursor stands a leg beyond home, so the chase ends a leg short of it: at home, a quarter of a leg away.
+      const settled = settle(travel, () => ({ attend: { untilMs: 12_000, touchSeq: 1, chatSeq: 0, chatOpenSeq: 0 }, cursorOnStage: true, cursorX: -side * rig.legLength }), 600)
+      expect(settled).not.toBeNull()
+      expect(Math.abs(travel.root.x)).toBeLessThanOrEqual(0.25 * rig.legLength)
+    }
+  })
+
+  it('settles after a walk turns back on itself and after a short walk the other way', () => {
+    const rig = bigRig()
+    const legs = rig.legLength
+    const travel = createStageTravel({ library, rig, seed: 2, start: { x: 0, yaw: 0 } })
+    // Two legs out, then back home a second and a half in, while she walks.
+    const reversed = settle(travel, update => ({ debugGoal: update < 90 ? { seq: 1, x: 2 * legs, urgency: 0.5 } : { seq: 2, x: 0, urgency: 0.5 } }), 1200)
+    expect(reversed).not.toBeNull()
+    expect(Math.abs(travel.root.x)).toBeLessThanOrEqual(0.25 * legs)
+    // Then a third of a leg the other way from where she stands.
+    const goal = travel.root.x - 0.3 * legs
+    const short = settle(travel, () => ({ debugGoal: { seq: 3, x: goal, urgency: 0.5 } }), 600)
+    expect(short).not.toBeNull()
+    expect(Math.abs(travel.root.x - goal)).toBeLessThanOrEqual(0.25 * legs)
   })
 })
