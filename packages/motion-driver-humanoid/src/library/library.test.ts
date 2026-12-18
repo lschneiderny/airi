@@ -1,12 +1,13 @@
-import type { Foot, MotionLibrary, Vec3 } from '@proj-airi/motion-library'
+import type { Foot, LibraryBone, MotionLibrary, Vec3 } from '@proj-airi/motion-library'
 
+import type { LibraryRigRest } from './rig'
 import type { LibraryTrialCue, LibraryTrialFrame } from './trial'
 
-import { loadMotionLibrary, REST_HIPS_HEIGHT, rotate, solveWorld } from '@proj-airi/motion-library'
+import { angleBetween, fromEulerDegrees, IDENTITY, loadMotionLibrary, multiply, REST_HIPS_HEIGHT, rotate, solveWorld } from '@proj-airi/motion-library'
 import { beforeAll, describe, expect, it } from 'vitest'
 
 import { chooseTravel } from './matching'
-import { buildLibraryRig, createRigSolver } from './rig'
+import { buildLibraryRig, createRigSolver, restingLibraryPose } from './rig'
 import { createLibraryTrial } from './trial'
 
 let library: MotionLibrary
@@ -154,6 +155,9 @@ describe('rig solver', () => {
 
   it.each([[0.5, 0], [0.6, 0.7]])('keeps planted pivots on the ground on a rig with shin %s and arm drop %s', (shin, armDrop) => {
     const rig = buildLibraryRig(restOf(shin, armDrop))
+    if (!rig.travel.available)
+      throw new Error(`expected a rig that walks, got ${rig.travel.reason}`)
+    const { pivots } = rig.travel
     const solver = createRigSolver(rig)
     const frames = run({ seconds: 7, cues: [{ at: 0.2, kind: 'goal', x: 4, urgency: 0.5 }, { at: 2, kind: 'wave', target: [4, 1.4, 2] }] })
     let worst = 0
@@ -177,7 +181,7 @@ describe('rig solver', () => {
           continue
         }
         const pivot = contact.pivot === 'ball' ? 'ball' : 'heel'
-        const at = rotate(pose.rotations[`${foot}Foot`]!, rig.pivots[foot][pivot])
+        const at = rotate(pose.rotations[`${foot}Foot`]!, pivots[foot][pivot])
         const point: Vec3 = [position[`${foot}Foot`]![0] + at[0], position[`${foot}Foot`]![1] + at[1], position[`${foot}Foot`]![2] + at[2]]
         const same = held[foot] && held[foot]!.id === contact.id && held[foot]!.pivot === pivot
         if (!same)
@@ -186,5 +190,50 @@ describe('rig solver', () => {
       }
     }
     expect(worst).toBeLessThan(0.005)
+  })
+
+  /** The reference body's rest with some bones taken away, or moved, to stand in for an untuned import. */
+  type Joints = Partial<Record<LibraryBone, Vec3>>
+
+  function referenceRest(change: (joints: Joints) => void = () => {}): LibraryRigRest {
+    const joints: Joints = { ...solveWorld([0, REST_HIPS_HEIGHT, 0], {}).position }
+    change(joints)
+    return { joints }
+  }
+
+  function lower(joints: Joints, by: number) {
+    for (const bone of Object.keys(joints) as LibraryBone[])
+      joints[bone] = [joints[bone]![0], joints[bone]![1] - by, joints[bone]![2]]
+  }
+
+  it.each([
+    ['a missing shin', (j: Joints) => delete j.leftLowerLeg, { reason: 'missing-leg-bones', bones: ['leftLowerLeg'] }],
+    ['a collapsed knee', (j: Joints) => { j.rightLowerLeg = j.rightFoot }, { reason: 'collapsed-leg', side: 'right' }],
+    ['legs of different lengths', (j: Joints) => { j.leftFoot = [j.leftFoot![0], j.leftFoot![1] + 0.3, j.leftFoot![2]] }, { reason: 'uneven-legs' }],
+    ['feet below the origin', (j: Joints) => lower(j, 0.2), { reason: 'feet-off-floor', side: 'left' }],
+  ])('withholds travel from a rig with %s and still poses it standing', (_name, change, block) => {
+    const rig = buildLibraryRig(referenceRest(change))
+    expect(rig.travel).toEqual({ available: false, ...block })
+    expect(rig.legLength).toBeGreaterThan(0)
+    const solved = createRigSolver(rig).solve(restingLibraryPose(), DT)
+    expect(solved.report.anchors).toEqual({ left: null, right: null })
+    expect(solved.pose.hips[1]).toBeCloseTo(rig.rest.hips![1], 6)
+  })
+
+  it('walks the untouched reference body', () => {
+    expect(buildLibraryRig(referenceRest()).travel.available).toBe(true)
+  })
+
+  it('spreads a missing chest turn along the trunk and keeps the neck where the library put it', () => {
+    const full = buildLibraryRig(referenceRest())
+    const gapped = buildLibraryRig(referenceRest(j => delete j.chest))
+    expect(gapped.missing).toContain('chest')
+    const bow = fromEulerDegrees([30, 0, 0])
+    const pose = { ...restingLibraryPose(), rotations: { spine: bow, chest: bow, upperChest: IDENTITY } }
+    const a = createRigSolver(full).solve(pose, DT).pose.rotations
+    const b = createRigSolver(gapped).solve(pose, DT).pose.rotations
+    // The bone above the gap points as on the full rig; the spine below it takes half of the chest's 30 degrees.
+    expect(angleBetween(b.upperChest!, a.upperChest!)).toBeLessThan(1e-6)
+    expect(angleBetween(b.spine!, multiply(a.spine!, fromEulerDegrees([15, 0, 0])))).toBeLessThan(1e-6)
   })
 })
