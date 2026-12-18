@@ -74,6 +74,7 @@ async function dispatch(command: string | undefined, args: string[], context: Mo
     case 'verdicts': return (await import('../src/t2-3d/cli/verdicts')).verdictsMotion3d(args, context)
     case 'frames': return (await import('../src/t2-3d/cli/frames')).framesMotion3d(args, context)
     case 'clip': return (await import('../src/t2-3d/cli/clip')).clipMotion3d(args, context)
+    case 'trial': return (await import('../src/t2-3d/cli/trial')).trialMotion3d(args, context)
     case 'vmd': return (await import('../src/t2-3d/cli/vmd')).vmdMotion3d(args, context)
     case 'review': return (await import('../src/t2-3d/cli/review')).reviewMotion3d(args, context)
     case 'hands': return (await import('../src/t2-3d/cli/hands')).handsMotion3d(args, context)
