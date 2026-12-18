@@ -824,6 +824,7 @@ function renderLoop(now = performance.now()) {
       world: worldSnapshot(),
       ownership: motionDriver.value === 'natural' && body ? { ...body.ownership() } : null,
       performance: motionDriver.value === 'natural' ? body?.diagnostics.performance ?? null : null,
+      travel: body?.travel ?? null,
     })
     body?.resetSkateContactPeak()
   }
@@ -979,7 +980,7 @@ function disposeModel() {
   characterPlacement.value = null
   stageModel.value = null
   diagnostics.setMetrics(new MMDFrameMetrics())
-  diagnostics.publish({ loadedModelKey: null, rig: null, natural: null, feet: null, lookAt: null, director: null, animation: { idle: null, currentAction: null, actionsStarted: 0, layer: null, physics: null }, action: actionSnapshot(), clips: [], characterPlacement: null, stageModel: null, locomotion: null, ownership: null })
+  diagnostics.publish({ loadedModelKey: null, rig: null, natural: null, feet: null, lookAt: null, director: null, animation: { idle: null, currentAction: null, actionsStarted: 0, layer: null, physics: null }, action: actionSnapshot(), clips: [], characterPlacement: null, stageModel: null, locomotion: null, ownership: null, travel: null })
   mmdStore.isModelLoaded = false
 }
 
@@ -1398,6 +1399,7 @@ async function loadModel(src: string) {
         publishPlacement()
       } },
     })
+    bodyToolPort.setTravel(body.travel)
     // Reads the rig's capabilities while the model loads: the first read searches the clasp and hair-tuck forms, which
     // must not happen inside a frame.
     void body.capabilities

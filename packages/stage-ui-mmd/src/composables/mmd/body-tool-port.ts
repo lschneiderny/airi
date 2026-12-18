@@ -1,4 +1,5 @@
 import type { BodyToolRequest } from '@proj-airi/motion-driver-humanoid/director'
+import type { TravelStatus } from '@proj-airi/motion-driver-humanoid/library'
 
 import type { MMDStanceDiagnostics } from './stance'
 
@@ -50,6 +51,7 @@ export class MMDBodyToolPort {
   private frame: MMDBodyToolFrame | null = null
   private pending: PendingRequest | null = null
   private latest: BodyToolRequest | null = null
+  private travel: TravelStatus = { available: true }
 
   /** The newest request, which the director input carries until a newer one replaces it. */
   get request(): BodyToolRequest | null {
@@ -66,6 +68,11 @@ export class MMDBodyToolPort {
       moving: frame.locomotionMode !== 'idle' || frame.diagnostics.goalX !== null,
       refractorySeconds: Math.ceil(Math.max(0, frame.diagnostics.moveRefractoryUntilMs - frame.directorMs) / 1000),
     }
+  }
+
+  /** The loaded rig's walking calibration. A rig that cannot walk refuses walk requests at once, with the reason. */
+  setTravel(travel: TravelStatus): void {
+    this.travel = travel
   }
 
   comeHere(): Promise<MMDBodyToolResult> {
@@ -104,6 +111,8 @@ export class MMDBodyToolPort {
   }
 
   private submit(kind: BodyToolRequest['kind'], target?: BodyToolRequest['target']): Promise<MMDBodyToolResult> {
+    if (kind !== 'look-at' && !this.travel.available)
+      return Promise.resolve({ success: false, error: travelRefusal(this.travel) })
     if (this.pending)
       this.settle(this.pending, { success: false, error: 'A newer body request replaced this one.' })
     const request: BodyToolRequest = { seq: ++this.seq, kind, ...(target ? { target } : {}) }
@@ -136,5 +145,21 @@ function refusal(frame: MMDBodyToolFrame): MMDBodyToolResult {
     case 'no-world':
     case null:
       return { success: false, error: 'The character cannot walk on this stage now.' }
+  }
+}
+
+/** Why this model cannot walk, in words the chat model can pass on. */
+function travelRefusal(travel: Extract<TravelStatus, { available: false }>): string {
+  switch (travel.reason) {
+    case 'missing-leg-bones':
+      return `The character cannot walk with this model: its rig lacks the leg bones ${travel.bones.join(', ')}.`
+    case 'collapsed-leg':
+      return `The character cannot walk with this model: its ${travel.side} leg is too short or bends the wrong way.`
+    case 'uneven-legs':
+      return 'The character cannot walk with this model: its legs differ too much in length.'
+    case 'feet-off-floor':
+      return `The character cannot walk with this model: its ${travel.side} foot does not rest on the model's floor.`
+    case 'leg-ik-missing':
+      return 'The character cannot walk with this model: its rig has no leg IK to plant the feet with.'
   }
 }

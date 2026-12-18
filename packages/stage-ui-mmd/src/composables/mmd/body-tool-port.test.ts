@@ -194,4 +194,12 @@ describe('mmd body tool port with the stance director', () => {
     await expect(pending).resolves.toMatchObject({ success: false })
     expect(port.request).toBeNull()
   })
+
+  it('refuses a walk at once on a rig that cannot walk', async () => {
+    const { port } = stage({ rootX: 0, homeX: 10 })
+    port.setTravel({ available: false, reason: 'missing-leg-bones', bones: ['leftLowerLeg'] })
+    await expect(port.comeHere()).resolves.toEqual({ success: false, error: expect.stringContaining('leftLowerLeg') })
+    await expect(port.goHome()).resolves.toMatchObject({ success: false })
+    expect(port.request).toBeNull()
+  })
 })

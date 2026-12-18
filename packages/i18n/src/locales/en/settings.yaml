@@ -713,6 +713,16 @@ natural:
     title: Emotion strength
     description: How strongly Natural performs each emotion for this model. 0 turns that emotion off, and 1× is the standard strength.
     reset: Reset to default
+  travel:
+    sides:
+      left: left
+      right: right
+    unavailable:
+      missing-leg-bones: 'Walking is off for this model because its rig has no {bones}. She still stands, gestures, and reacts.'
+      collapsed-leg: Walking is off for this model because its {side} leg is too short or bends the wrong way. She still stands, gestures, and reacts.
+      uneven-legs: Walking is off for this model because its legs differ too much in length. She still stands, gestures, and reacts.
+      feet-off-floor: Walking is off for this model because its {side} foot does not rest on the model's floor. She still stands, gestures, and reacts.
+      leg-ik-missing: Walking is off for this model because its rig has no leg IK to plant the feet with. She still stands, gestures, and reacts.
 microphone: Microphone
 models: Model
 pages:
