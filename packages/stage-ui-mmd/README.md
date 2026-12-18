@@ -235,7 +235,7 @@ only when 頭, 首 or both ankles are missing.
 
 ### Stage mode
 
-`MMD.vue` accepts an optional `stageWorld` prop (`MMDStageWorld`: work area,
+`MMD.vue` accepts an optional `stageWorld` prop (`StageWorld` from `@proj-airi/stage-shared/stage-world`: work area,
 `CameraCalibration`, ground line and `homeX`, from `@proj-airi/stage-shared/stage-world`).
 Without it every classic code path is unchanged. With it the scene builds an
 off-axis camera from the calibration (`applyStageCamera`, using
@@ -251,7 +251,7 @@ published in the diagnostics snapshot and emitted as a `placement` event.
 `body/attention.ts` resolves cursor and chat points onto the plane `0.6 * D`
 in front of her and uses the calibration eye as the camera point.
 
-`MMDStageWorld.row` is optional: a `StageRow` of every display she can walk to.
+`StageWorld.row` is optional: a `StageRow` of every display she can walk to.
 The host sets it only while it can move the stage window between displays.
 With it, `rowInputs` gives the director every display's ground line as `reach`
 and places the cursor and the chat by their screen positions, so they count on
