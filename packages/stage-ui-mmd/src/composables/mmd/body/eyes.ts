@@ -1,3 +1,5 @@
+import type { Bone } from 'three'
+
 import type { MMDCleanPose } from '../frame-pipeline'
 import type { MMDBodyPose } from './pose'
 
@@ -48,10 +50,29 @@ export class MMDEyes {
       this.reference.copy(bone.getWorldQuaternion(this.reference)).multiply(basis).invert()
       this.direction.copy(input.point).sub(this.position).applyQuaternion(this.reference)
       const { yaw, pitch } = aimEyes({ leftEye: this.origin, rightEye: this.origin }, this.direction, this.limits).leftEye
-      this.delta.setFromEuler(this.euler.set(pitch * input.weight, yaw * input.weight, 0, 'YXZ'))
-      this.delta.premultiply(basis).multiply(this.inverseBasis.copy(basis).invert())
-      bone.quaternion.copy(clean.quaternions[index]).multiply(this.delta)
+      this.turn(bone, index, basis, clean, yaw * input.weight, pitch * input.weight)
       bone.updateWorldMatrix(false, true)
     }
+  }
+
+  /**
+   * Turns every eye in its head by the angles a performer chose, radians: yaw toward her left, pitch down, within the
+   * rig's eye limits. The eyes then ease as the performer's attention does, through a glance and back.
+   */
+  applyAngles(clean: MMDCleanPose, angles: { yaw: number, pitch: number }): void {
+    const yawLimit = this.limits.eyeYawLimit ?? Infinity
+    const pitchLimit = this.limits.eyePitchLimit ?? Infinity
+    const yaw = Math.max(-yawLimit, Math.min(yawLimit, angles.yaw))
+    const pitch = Math.max(-pitchLimit, Math.min(pitchLimit, angles.pitch))
+    for (const { bone, index, basis } of this.eyes) {
+      this.turn(bone, index, basis, clean, yaw, pitch)
+      bone.updateWorldMatrix(true, true)
+    }
+  }
+
+  private turn(bone: Bone, index: number, basis: Quaternion, clean: MMDCleanPose, yaw: number, pitch: number): void {
+    this.delta.setFromEuler(this.euler.set(pitch, yaw, 0, 'YXZ'))
+    this.delta.premultiply(basis).multiply(this.inverseBasis.copy(basis).invert())
+    bone.quaternion.copy(clean.quaternions[index]).multiply(this.delta)
   }
 }

@@ -219,9 +219,9 @@ export class MMDLibraryTravel {
     this.turnOrigin = center && this.stance.kept ? center.getWorldPosition(this.origin) : null
   }
 
-  /** Whether the performer's attention turns her toward the look point now, rather than along her way. */
-  get looking(): boolean {
-    return this.frame?.performer.attention.looking ?? false
+  /** The performer's eyes in her head, radians (yaw toward her left, pitch down); null before her first frame. */
+  get eyeAngles(): { yaw: number, pitch: number } | null {
+    return this.frame?.performer.attention.eyes ?? null
   }
 
   /** The performer's attention for diagnostics: whether it looks, and its eye and head yaw in degrees; null at rest. */
