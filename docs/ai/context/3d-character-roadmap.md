@@ -565,12 +565,20 @@ The [whole-body acting spec](https://github.com/lschneiderny/airi/issues/365) re
 
 | Ticket | Scope | Status |
 | --- | --- | --- |
-| [366](https://github.com/lschneiderny/airi/issues/366) | The 30-second performance and current MMD and VRM baselines | Open |
+| [366](https://github.com/lschneiderny/airi/issues/366) | The 30-second performance and current MMD and VRM baselines | Done ([PR 377](https://github.com/lschneiderny/airi/pull/377)) |
 | [367](https://github.com/lschneiderny/airi/issues/367) | The approved offline starter library: policy, tracks, travel index, validation, loading and the guard | Built: `packages/motion-library` holds starts, three strides and stops on both feet, a directed wave with either hand, and the idle the VRM stage now plays in place of `idle_loop.vrma` |
-| [368](https://github.com/lschneiderny/airi/issues/368) | Match a walk and direct a wave on MMD and Three.js VRM | Open |
+| [368](https://github.com/lschneiderny/airi/issues/368) | Match a walk and direct a wave on MMD and Three.js VRM | Built as a controlled trial: `@proj-airi/motion-driver-humanoid/library` and `pnpm lab:motion3d trial` (below). No app host plays it yet. |
 | [369](https://github.com/lschneiderny/airi/issues/369) to [376](https://github.com/lschneiderny/airi/issues/376) | New humanoid imports, weight through turns and stops, gaze and rest, speech timing, VRM desktop walking, interruptions, display hand-off, platform verification | Open |
 
 Done is the spec's 30-second performance on both formats, unseen rigs included, and live desktop walking and interruptions on both renderers, rated by the owner.
+
+### The first matched walk and wave (2026-12-17)
+
+Issue 368 plays the library on both formats in a controlled scene, through `decideBody` and one shared performer. The performer and its rig solver are in `@proj-airi/motion-driver-humanoid/library`; the MMD pose stage and the VRM writer are thin adapters. `pnpm lab:motion3d trial` runs the scene on real models in Node, with MMD grants and Ammo physics and VRM constraints and spring bones, and draws the final bodies ([lab-tools README](../../../packages/lab-tools/README.md#library-trial)).
+
+Default scene, seed 1: a walk goal 4.6 leg lengths ahead at 1 s and a wave toward a point on her right at 2.4 s. On the development MMD rig and AvatarSample A, and on an untuned MMD import and an untuned VRM 0.x import, the performer chose `walk-start-left`, six everyday strides on alternating feet and `walk-stop-right`, and `wave-right` at 2.4 s; she arrived 0.038 leg lengths short. All 118 frames in which the wave owned more than half the arm also walked with a foot planted. Planted pivots on the final ankles stayed within 1e-5 leg lengths of the solver's world anchors, the leg solve never fell short (it moved an anchored ankle up to 0.09 to 0.14 leg lengths from where the retargeted track put it), and a second run on freshly loaded models reproduced the choices and every bone transform. Changing the inputs changed the choices: the rest loop's phase at 3.2 s started on the right foot, a goal 2.4 ahead took two strides fewer (and arrived 0.17 short, since a start, whole strides and a stop cannot land closer), urgency 0.9 chose the lively strides, a target on her left chose `wave-left`, in the matching tests a goal off to one side steps off with the foot on that side, and a goal behind her was refused as `needs-turn` and she stayed at rest. A goal one leg length ahead is overshot: the shortest walk with a stride runs 1.33, the goal then lies behind her, and she reports `needs-turn` instead of arriving.
+
+Open: the owner has not watched the takes. The contact measures read the rig's heel and ball points carried by the final ankle, not the mesh's sole. No VRM 1.0 file was available, so that facing path has not run on a real model. The library has no turn, so the scene starts her facing her goal. Import calibration and the user rollout are issue 369; longer walks, turns and stops are issue 370.
 
 ## Open across milestones
 
