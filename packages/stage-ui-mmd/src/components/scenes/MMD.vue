@@ -1893,9 +1893,8 @@ watch(motionDriver, () => {
     const action = stance?.intent?.action
     if (action)
       actionFeedback = { seq: action.seq, state: 'failed' }
-    if (playedActionSeq !== null && playedLibraryAct)
-      libraryActs?.acts.stop(playedActionSeq)
-    else if (playedActionSeq !== null)
+    // A library act ends with the body's reset below.
+    if (playedActionSeq !== null && !playedLibraryAct)
       animation?.stopLayer(playedActionSeq)
     playedActionSeq = null
     playedLibraryAct = false

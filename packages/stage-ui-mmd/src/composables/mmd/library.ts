@@ -130,6 +130,8 @@ export interface MMDLibraryBody {
   play: (seq: number, act: LibraryActBody) => void
   /** Ends performance `seq` from where it is, when the director stops it before the act did. */
   stop: (seq: number) => void
+  /** Drops whatever plays and starts again from her rest, as when Natural resumes after another driver. */
+  reset: () => void
   setStyle: (style: LibraryStyle) => void
   /** A world point in the library's frame for this rig, in leg lengths, as she faces now: where a wave aims. */
   toLibrary: (point: Vector3) => Vec3
@@ -162,8 +164,10 @@ export function createMMDLibraryBody(pose: MMDBodyPose, rig: LibraryRig, library
   const translator = pose.rig.hipsTranslation.center ?? pose.rig.hipsTranslation.groove ?? pose.rig.bones.hips ?? null
   const restHips = rig.rest.hips ?? [0, 0, 0]
   // Her facing and feet stay with the body, so she does not turn on the spot to wave.
-  const performer = createLibraryPerformer({ library, seed: 1, start: { x: 0, z: 0, yaw: 0, restPhase: 0 }, style: options.style, turnToWave: false })
-  const solver = createRigSolver(rig)
+  let style = options.style
+  const createPerformer = () => createLibraryPerformer({ library, seed: 1, start: { x: 0, z: 0, yaw: 0, restPhase: 0 }, style, turnToWave: false })
+  let performer = createPerformer()
+  let solver = createRigSolver(rig)
   let requestSeq = 0
   let request: LibraryActRequest | null = null
   /** The director's performance that plays now, and whether its act has shown yet. */
@@ -332,7 +336,19 @@ export function createMMDLibraryBody(pose: MMDBodyPose, rig: LibraryRig, library
       request = null
       performer.cancel()
     },
-    setStyle: style => performer.setStyle(style),
+    reset() {
+      performer = createPerformer()
+      solver = createRigSolver(rig)
+      request = null
+      directed = null
+      shown = null
+      release = null
+      lastPoke = undefined
+    },
+    setStyle(next) {
+      style = next
+      performer.setStyle(next)
+    },
     toLibrary,
     diagnostics,
   }
