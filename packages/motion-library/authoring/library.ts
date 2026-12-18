@@ -7,6 +7,7 @@ import { travelFeatures, validateTrack, validateTravelIndex } from '../src/valid
 import { actingClips, restClips } from './acting'
 import { bakeClip } from './bake-clip'
 import { idleClip } from './idle'
+import { speechClips } from './speech'
 import { travelClips } from './walk'
 import { gestureClips } from './wave'
 
@@ -36,7 +37,7 @@ export function bakeLibrary(): BakedLibrary {
   const problems = new Map<string, string[]>()
   const tracks = new Map<string, Track>()
   const travel = travelClips()
-  for (const clip of [...travel.map(entry => entry.clip), ...gestureClips(), ...actingClips(), idleClip(), ...restClips()]) {
+  for (const clip of [...travel.map(entry => entry.clip), ...gestureClips(), ...actingClips(), ...speechClips(), idleClip(), ...restClips()]) {
     const track = bakeClip(clip)
     const found = validateTrack(track)
     if (found.length > 0)

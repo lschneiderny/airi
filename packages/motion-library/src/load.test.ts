@@ -8,6 +8,11 @@ describe('the bundled library', () => {
     const library = await loadMotionLibrary()
     expect(library.rejected).toEqual([])
     expect([...library.tracks.keys()].sort()).toEqual([
+      'beat-left',
+      'beat-offer',
+      'beat-right',
+      'beat-small-left',
+      'beat-small-right',
       'bow',
       'idle-breathe',
       'nod',

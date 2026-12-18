@@ -654,6 +654,111 @@
       }
     },
     {
+      "id": "beat-right",
+      "kind": "gesture",
+      "file": "v1/tracks/beat-right.json",
+      "contentId": "sha256:d503eef21b0572a05326930ff750998d40777428bbbde00fd28427cebb0b6cce",
+      "provenance": {
+        "source": "original",
+        "authors": [
+          "AIRI fork contributors"
+        ],
+        "method": "Key poses authored in packages/motion-library/authoring and baked by `pnpm -F @proj-airi/motion-library bake`; no capture, recording or third-party clip is read.",
+        "license": "MIT",
+        "attribution": "Original motion authored for the AIRI fork.",
+        "permittedUses": [
+          "transform",
+          "repository",
+          "package",
+          "redistribute"
+        ]
+      }
+    },
+    {
+      "id": "beat-left",
+      "kind": "gesture",
+      "file": "v1/tracks/beat-left.json",
+      "contentId": "sha256:bb2b5b2ea5b0d7aaf7103975f183f9ce5c9c0a4ff5aa320854bb30220083b641",
+      "provenance": {
+        "source": "original",
+        "authors": [
+          "AIRI fork contributors"
+        ],
+        "method": "Key poses authored in packages/motion-library/authoring and baked by `pnpm -F @proj-airi/motion-library bake`; no capture, recording or third-party clip is read.",
+        "license": "MIT",
+        "attribution": "Original motion authored for the AIRI fork.",
+        "permittedUses": [
+          "transform",
+          "repository",
+          "package",
+          "redistribute"
+        ]
+      }
+    },
+    {
+      "id": "beat-small-right",
+      "kind": "gesture",
+      "file": "v1/tracks/beat-small-right.json",
+      "contentId": "sha256:c3258ca75c40ea9d8b1f17fc264daf2a95efba72fa82e4eddb16fc1715311d94",
+      "provenance": {
+        "source": "original",
+        "authors": [
+          "AIRI fork contributors"
+        ],
+        "method": "Key poses authored in packages/motion-library/authoring and baked by `pnpm -F @proj-airi/motion-library bake`; no capture, recording or third-party clip is read.",
+        "license": "MIT",
+        "attribution": "Original motion authored for the AIRI fork.",
+        "permittedUses": [
+          "transform",
+          "repository",
+          "package",
+          "redistribute"
+        ]
+      }
+    },
+    {
+      "id": "beat-small-left",
+      "kind": "gesture",
+      "file": "v1/tracks/beat-small-left.json",
+      "contentId": "sha256:c21af75b5d4e852f7f84734b98ec5e82b6251fe8803c2c571189d47448f09ce8",
+      "provenance": {
+        "source": "original",
+        "authors": [
+          "AIRI fork contributors"
+        ],
+        "method": "Key poses authored in packages/motion-library/authoring and baked by `pnpm -F @proj-airi/motion-library bake`; no capture, recording or third-party clip is read.",
+        "license": "MIT",
+        "attribution": "Original motion authored for the AIRI fork.",
+        "permittedUses": [
+          "transform",
+          "repository",
+          "package",
+          "redistribute"
+        ]
+      }
+    },
+    {
+      "id": "beat-offer",
+      "kind": "gesture",
+      "file": "v1/tracks/beat-offer.json",
+      "contentId": "sha256:fa268a88550e8572ffc8d10b9b84297c4a30a8f8621798fb24e94d153ecc7b9c",
+      "provenance": {
+        "source": "original",
+        "authors": [
+          "AIRI fork contributors"
+        ],
+        "method": "Key poses authored in packages/motion-library/authoring and baked by `pnpm -F @proj-airi/motion-library bake`; no capture, recording or third-party clip is read.",
+        "license": "MIT",
+        "attribution": "Original motion authored for the AIRI fork.",
+        "permittedUses": [
+          "transform",
+          "repository",
+          "package",
+          "redistribute"
+        ]
+      }
+    },
+    {
       "id": "idle-breathe",
       "kind": "rest",
       "file": "v1/tracks/idle-breathe.json",
