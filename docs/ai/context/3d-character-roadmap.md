@@ -634,12 +634,12 @@ A wave to someone more than 50 degrees round turns her on the spot to face them 
 
 | `qa:motion3d clearance`, share of frames with an arm through the clothes | Before | After |
 | --- | --- | --- |
-| Development rig with a coat: idle, speak, walk | 51.7, 25.3, 25.5% | 24.2, 46.8, 15.2% |
-| Untuned dress: idle, speak, walk | 46.0, 13.9, 9.8% | 23.3, 19.0, 8.5% |
-| Swimsuit: idle, speak, walk | 2.3, 2.3, 2.3% | 0.0, 2.7, 2.3% |
+| Development rig with a coat: idle, speak, walk | 51.7, 25.3, 25.5% | 23.6, 46.6, 17.7% |
+| Untuned dress: idle, speak, walk | 46.0, 13.9, 9.8% | 22.9, 18.1, 8.2% |
+| Swimsuit: idle, speak, walk | 2.3, 2.3, 2.3% | 0.0, 2.3, 2.3% |
 | Long coat: idle, speak, walk | 0, 0, 0% | 0, 0, 0% |
 
-Open: the owner has not watched the takes. Speech on the coated rig and the dress's deep piercing at idle (0.9 to 15.6% of frames) got worse: the library and the generated body lean her toward different sides, and the arm guard models the body, not the coat or the skirt. A glance at an ordinary cursor while the generated walk travels is still missed, because travel holds the gaze; issue 373 owns travel. In the app, MMD acts are refused while she counts the user as away, as every director action is; a fresh QA display starts away until its pointer moves. VRM attention in the app is checked by tests only. The nod is small on both formats.
+Open: the owner has not watched the takes. Speech on the coated rig and the dress's deep piercing at idle (0.9 to 15.7% of frames) got worse: the library and the generated body lean her toward different sides, and the arm guard models the body, not the coat or the skirt. A glance at an ordinary cursor while the generated walk travels is still missed, because travel holds the gaze; issue 373 owns travel. In the app, MMD acts are refused while she counts the user as away, as every director action is; a fresh QA display starts away until its pointer moves. VRM attention in the app is checked by tests only. The nod is small on both formats.
 
 ## Open across milestones
 
