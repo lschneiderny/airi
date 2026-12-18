@@ -736,7 +736,11 @@ export class MMDBody {
     if (this.stanceWeight > 0 || OWNERSHIP_GROUPS.some(group => this.oneShotOwned[group] > 0))
       return false
     const intent = input.intent
-    if (intent.voice.speaking || intent.touch.pet.active || intent.idle.behaviour !== null || intent.idle.groovePhase !== null)
+    if (intent.voice.speaking || intent.touch.pet.active || intent.idle.groovePhase !== null)
+      return false
+    // Natural keeps the latest idle behaviour after it ends; only one that still plays needs the generated body.
+    const idle = intent.idle.behaviour
+    if (idle && intent.time < (idle.releasedAt !== null && idle.releasedAt < idle.end ? idle.releasedAt + idle.releaseSeconds : idle.end))
       return false
     if (intent.gesture && intent.time < intent.gesture.at + intent.gesture.lifetime)
       return false

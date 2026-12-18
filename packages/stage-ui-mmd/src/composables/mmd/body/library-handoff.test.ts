@@ -1,3 +1,5 @@
+import type { IdleBehaviourRecord } from '@proj-airi/motion-driver-natural/idle-activities'
+
 import { buildLibraryRig } from '@proj-airi/motion-driver-humanoid/library'
 import { loadMotionLibrary } from '@proj-airi/motion-library'
 import { Vector3 } from 'three'
@@ -35,5 +37,21 @@ describe('mMD standing acting from the library', () => {
     for (let frame = 0; frame < 60; frame++)
       pipeline.step(1 / 60)
     expect(body.libraryShare).toBe(0)
+  })
+
+  it('waits while an idle behaviour plays, and takes her once it has ended though Natural still reports it', async () => {
+    const { mmd, rig, pipeline, body, input, setInput } = bodyFixture()
+    const pose = new MMDBodyPose(mmd, rig)
+    body.attachLibrary(createMMDLibraryBody(pose, buildLibraryRig(readMMDLibraryRest(pose)), await loadMotionLibrary(), { onEnd: () => {} }))
+    const lookUp: IdleBehaviourRecord = { seq: 1, kind: 'look-up', intentId: null, start: 0, end: 3, releasedAt: null, releaseSeconds: 0, side: 1, period: 2, tone: 0, count: 1, variant: 0, keys: [], glances: [], phases: [1, 1, 1] }
+    const at = (time: number) => setInput({ intent: { ...input.intent, time, idle: { ...input.intent.idle, behaviour: lookUp } } })
+    at(1)
+    for (let frame = 0; frame < 150; frame++)
+      pipeline.step(1 / 60)
+    expect(body.libraryShare).toBe(0)
+    at(4)
+    for (let frame = 0; frame < 150; frame++)
+      pipeline.step(1 / 60)
+    expect(body.libraryShare).toBe(1)
   })
 })
