@@ -365,6 +365,8 @@ const vrmStagePlacement = shallowRef<PlacementRect | null>(null)
 /** The model the host's director belongs to; a new one starts a new director. */
 const vrmStageModelKey = shallowRef<string | null>(null)
 let vrmDragging = false
+/** Natural on the VRM stage fixates the cursor; the model looks at it only then, while its tracking is off. */
+const vrmNoticesCursor = shallowRef(false)
 
 /** The conductor's view of the VRM stage: the mind's posture and body intents reach the host's director. */
 const vrmPerformanceScene: StagePerformanceScene = {
@@ -758,8 +760,14 @@ watch(vrmOnStage, async (on) => {
   if (!on || vrmStage.value)
     return
   const { createTravelStageHost } = await import('@proj-airi/stage-ui-mmd/composables/mmd/travel-stage-host')
-  if (vrmOnStage.value && !vrmStage.value)
-    vrmStage.value = createTravelStageHost({ reportIdle: reports => performanceConductor.idleReport(reports), reportBody: onBodyReports })
+  if (vrmOnStage.value && !vrmStage.value) {
+    vrmStage.value = createTravelStageHost({
+      reportIdle: reports => performanceConductor.idleReport(reports),
+      reportBody: onBodyReports,
+      reportCursor: reports => performanceConductor.cursor(reports),
+      cursorAttention: () => behaviorSettings.document.cursorAttention,
+    })
+  }
 }, { immediate: true })
 // A new model, or the same one loaded again from a new URL, is measured once it stands on the stage; until then the
 // director binds to no model, so it neither reads the old load's measurement nor hands the new one a goal issued while
@@ -787,8 +795,10 @@ onUnmounted(() => vrmStage.value?.host.unload())
 function vrmTravel(state: TravelStageState & TravelStageMeasured) {
   const stage = vrmStage.value
   const world = props.stageWorld
-  if (!stage || !world || !vrmStageModelKey.value)
+  if (!stage || !world || !vrmStageModelKey.value) {
+    vrmNoticesCursor.value = false
     return null
+  }
   const now = globalThis.performance.now()
   const request = stage.host.frame(state, {
     world,
@@ -801,6 +811,7 @@ function vrmTravel(state: TravelStageState & TravelStageMeasured) {
     dragging: vrmDragging,
     clientWidth: document.documentElement.clientWidth,
   }, now)
+  vrmNoticesCursor.value = stage.host.gazeOnCursor
   stage.publish(now, { modelKey: vrmStageModelKey.value, stageModel: vrmStageModel.value, placement: vrmStagePlacement.value, world, measured: state })
   return request
 }
@@ -1371,10 +1382,22 @@ defineExpose({
     }
     mmdSceneRef.value?.setRootX(x, options)
   },
-  /** Reports a drag in progress to the 3D scene's body director. A no-op for other renderers. */
-  setStageDragging: (on: boolean) => {
+  /**
+   * Reports a drag in progress to the 3D scene's body director, and at its end where the pointer let her go on the ground
+   * line. A no-op for other renderers.
+   */
+  setStageDragging: (on: boolean, releaseCursorX: number | null = null) => {
+    if (vrmDragging && !on)
+      vrmStage.value?.host.dragEnded(releaseCursorX)
     vrmDragging = on
-    mmdSceneRef.value?.setDragging(on)
+    mmdSceneRef.value?.setDragging(on, releaseCursorX)
+  },
+  /** Stop walking: the 3D scene's body director drops her walk and every queued one. A no-op for other renderers. */
+  stopStageWalking: () => {
+    if (stageModelRenderer.value === 'vrm')
+      vrmStage.value?.host.stopWalking()
+    else
+      mmdSceneRef.value?.stopWalking()
   },
   setExpression: async (expression: string, intensity = 1) => {
     if (stageModelRenderer.value === 'vrm') {
@@ -1446,6 +1469,7 @@ defineExpose({
         :speech-active="nowSpeaking"
         :stage-world="stageWorld"
         :travel="vrmOnStage ? vrmTravel : undefined"
+        :notice-cursor="vrmOnStage && vrmNoticesCursor"
         @error="reportStageRenderError"
         @vrm-interact="onVRMInteract"
         @stage-model="onVRMStageModel"

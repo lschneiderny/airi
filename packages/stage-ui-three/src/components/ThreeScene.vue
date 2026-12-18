@@ -101,7 +101,9 @@ const props = withDefaults(defineProps<{
    */
   stageWorld?: StageWorld
   /** The stage host's goal and facing for each Natural frame; see `travel` on the VRM model. */
-  travel?: (state: VRMTravelReport) => StageTravelRequest | null
+  travel?: (state: VRMTravelReport & { cursor: { x: number, y: number } | null }) => StageTravelRequest | null
+  /** Natural fixates the cursor: with tracking off she looks at it; see `noticeCursor` on the VRM model. */
+  noticeCursor?: boolean
 }>(), {
   presence: () => presenceBubbleIdle,
   enableOrbitControls: true,
@@ -1138,6 +1140,7 @@ defineExpose({
         :screen-bounding-box="getScreenBBox"
         :stage="props.stageWorld"
         :travel="props.travel"
+        :notice-cursor="props.noticeCursor"
         @stage-model="emit('stageModel', $event && { height: $event.extent.height, footBaselineY: $event.footBaselineY, src: $event.src })"
         @placement="emit('placement', $event)"
         @root="emit('root', $event)"

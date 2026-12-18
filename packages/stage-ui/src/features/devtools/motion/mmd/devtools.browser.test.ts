@@ -94,6 +94,8 @@ const fixture: Partial<MMDMotionSnapshot> = {
     pendingWander: null,
     wanderAnswer: null,
     wanderStay: null,
+    standstill: false,
+    lastStopWalkingSeq: 0,
     clockOffsetMs: 60_000,
     centerY: -6.512,
   },
