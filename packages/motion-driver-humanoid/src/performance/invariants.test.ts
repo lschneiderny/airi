@@ -274,6 +274,34 @@ describe('performer invariants', () => {
     expect(maxDepth).toBe(0)
   })
 
+  it('clears the arms against another writer\'s trunk, which it shows as given', () => {
+    // Another writer leans her trunk well over to her left: the left arm would hang into the hips and thigh.
+    const trunk = new Float32Array(BODY_CHANNELS.length)
+    trunk[c('hipsRoll')] = 6 * DEG
+    for (const name of ['lowerRoll', 'midRoll', 'upperRoll'] as const)
+      trunk[c(name)] = -8 * DEG
+    const checker = new BodyCollision(chisaTraits, createBodyPerformer({ traits: chisaTraits, seed: 1 }).restChannels())
+    const depth = (given: boolean) => {
+      const performer = createBodyPerformer({ traits: chisaTraits, seed: 1 })
+      let deepest = 0
+      for (let tick = 0; tick < 2 * 120; tick++) {
+        const frame = performer.step({ ...quietInput(tick / 120), trunk: given ? { weight: 1, channels: trunk } : null })
+        if (given) {
+          for (let k = c('hipsYaw'); k <= c('headRoll'); k++)
+            expect(frame.channels[k]).toBeCloseTo(trunk[k], 6)
+        }
+        // Measured against the trunk she shows, whoever drives it.
+        const shown = frame.channels.slice()
+        shown.set(trunk.subarray(c('hipsYaw'), c('headRoll') + 1), c('hipsYaw'))
+        checker.prepare(shown)
+        deepest = Math.max(deepest, checker.measure('left', shown).depth, checker.measure('right', shown).depth)
+      }
+      return deepest
+    }
+    expect(depth(false)).toBeGreaterThan(0)
+    expect(depth(true)).toBe(0)
+  })
+
   it('keeps follower state warm under clip ownership without scaling it twice', () => {
     const visible = createBodyPerformer({ traits, seed: 9 })
     const owned = createBodyPerformer({ traits, seed: 9 })

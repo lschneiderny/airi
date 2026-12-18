@@ -44,7 +44,7 @@ export { DRIFT_SLOW_SHARE, STAND_FIT } from './posture'
 export type { ArmPose } from './reach'
 export { BodyReach, bodyReach } from './reach'
 export type { BodyTransform } from './skeleton'
-export { BodySkeleton, spineWeights } from './skeleton'
+export { BodySkeleton, spineControls, spineWeights } from './skeleton'
 export type { LayerOutput, MergedPerformancePlan, PerformanceContext, PerformanceLayer, PerformanceModulation, PerformancePlan } from './stack'
 export type { TalkForm } from './talk-head'
 export { TALK_FORM, TALK_HEAD_AXES, TALK_HEAD_BANDS, TALK_HEAD_FIT, TALK_HEAD_VIGOUR, TalkHead } from './talk-head'
@@ -85,6 +85,9 @@ const SQUARE_UP_SUPPORT = 0.7
  * scenario takes aside.
  */
 const VIEWER_GOAL = 8 * DEG
+/** The trunk channels another writer may own (`BodyPerformanceInput.trunk`): hips, spine, neck and head. */
+const TRUNK_FIRST = channelIndex('hipsYaw')
+const TRUNK_LAST = channelIndex('headRoll')
 /** A held gaze's eye residue. */
 const HELD_MICRO = Object.freeze({ yaw: 0, pitch: 0 })
 const GAIT_SHAPED_CHANNELS: ReadonlySet<number> = new Set(SIDES.flatMap(side => [channelIndex(`${side}Abduct`), channelIndex(`${side}Flex`)]))
@@ -383,6 +386,11 @@ class BodyPerformer {
     state.arms.follow(effective, targets, stack.activation, stack.fed, state.unlinked)
     for (let c = 0; c < targets.length; c++)
       frame.channels[c] = limitChannel(c, targets[c])
+    const trunk = input.trunk
+    if (trunk && trunk.weight > 0) {
+      for (let c = TRUNK_FIRST; c <= TRUNK_LAST; c++)
+        frame.channels[c] += trunk.weight * (trunk.channels[c] - frame.channels[c])
+    }
     this.degrade(frame.channels)
     state.collision.correct(frame.channels, frame.tick + 1, gait)
     frame.tick++
