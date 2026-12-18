@@ -14,7 +14,7 @@ describe('mmd stage composition', () => {
   it('returns the documented pose and surface order, with host stages the host does not run left inert', () => {
     const natural = vi.fn()
     const stages = composeMMDStages({ body, host: { natural } })
-    expect(stages.pose.map(stage => stage.id)).toEqual(['natural', 'locomotion', 'body-torso', 'foot-contact', 'body-head', 'body-arms', 'eyes', 'classic-gaze', 'classic-face', 'lip-sync', 'bone-morphs'])
+    expect(stages.pose.map(stage => stage.id)).toEqual(['natural', 'locomotion', 'body-torso', 'foot-contact', 'body-head', 'body-arms', 'eyes', 'library-act', 'classic-gaze', 'classic-face', 'lip-sync', 'bone-morphs'])
     expect(stages.surface.map(stage => stage.id)).toEqual(['body-diagnostics', 'morphs', 'motion-trace'])
     expect(stages.pose[1]).toBe(body.poseStages[0])
     expect(stages.surface[0]).toBe(body.surfaceStage)

@@ -13,6 +13,7 @@ import type { AttendIntent, RefractoryRemaining, TouchReactionIntent, TouchRepor
 import type { ClipBoneMask, ClipMaskGroup } from '@proj-airi/motion-driver-humanoid/clip-mask'
 import type { BodyActionKind, BodyActionRequest, BodyDirectorReport } from '@proj-airi/motion-driver-humanoid/director'
 import type { IdleClipCandidate, IdleClipHistory } from '@proj-airi/motion-driver-humanoid/idle-clips'
+import type { LibraryActBody, LibraryActLabel } from '@proj-airi/motion-driver-humanoid/library'
 import type { GaitBaseline } from '@proj-airi/motion-driver-humanoid/locomotion'
 import type { MotionTraceEvent } from '@proj-airi/motion-driver-humanoid/motion-trace'
 import type { TimeMap } from '@proj-airi/motion-driver-humanoid/retime'
@@ -24,6 +25,7 @@ import type { IdleErrandKind, IdleErrandRecord } from '@proj-airi/motion-driver-
 import type { IdleReport } from '@proj-airi/motion-driver-natural/idle-schedule'
 import type { NaturalEpisode } from '@proj-airi/motion-driver-natural/mood'
 import type { NaturalOrders } from '@proj-airi/motion-driver-natural/natural-motion'
+import type { MotionLibrary } from '@proj-airi/motion-library'
 import type { ExpressionPerformanceSettings, HoldCommand, MoodDose, SlotCommand, SpeechEvent } from '@proj-airi/stage-shared/expression-performance'
 import type { PerformanceState } from '@proj-airi/stage-shared/performance-state'
 import type { SelfObservation } from '@proj-airi/stage-shared/situation'
@@ -33,21 +35,25 @@ import type { AnimationClip, SkinnedMesh, Texture } from 'three'
 import type { GazeOffset, MMDAnimationManager, MorphController } from '../../composables/mmd'
 import type { ActActionDropReason } from '../../composables/mmd/actions/resolve-act-action'
 import type { MMDBodyEvent } from '../../composables/mmd/body'
+import type { MMDLibraryActs } from '../../composables/mmd/library'
 import type { MMDOverlayStage } from '../../composables/mmd/overlays'
 import type { MMDHostWorld } from '../../composables/mmd/stage-performer'
 import type { MMDStageExtent, MMDStageWorld } from '../../composables/mmd/stage-world'
 import type { MMDStanceDirector } from '../../composables/mmd/stance'
 import type { MMDClipTimingFixture, MMDMotionSnapshot } from '../../stores/motion-diagnostics'
 import type { MMDMotionTraceSource } from '../../stores/motion-trace'
+import type { MMDLabeledClip } from '../../stores/performance-settings'
 import type { ResolvedMMDModel } from '../../utils/mmd-loader'
 
 import { errorMessageFrom } from '@moeru/std'
 import { NO_CAPABILITIES } from '@proj-airi/character-mind'
 import { deriveClipMeta, effectiveLayer } from '@proj-airi/motion-driver-humanoid/clip-meta'
 import { initialIdleClipHistory, pickIdleClip } from '@proj-airi/motion-driver-humanoid/idle-clips'
+import { buildLibraryRig, LIBRARY_ACT_LABELS, libraryActClipId, libraryActOfClip, libraryActRequest } from '@proj-airi/motion-driver-humanoid/library'
 import { LOCOMOTION_MODE_CODES } from '@proj-airi/motion-driver-humanoid/motion-trace'
 import { planRetime, timeMapDuration } from '@proj-airi/motion-driver-humanoid/retime'
 import { dormantIdleView } from '@proj-airi/motion-driver-natural/idle-schedule'
+import { loadMotionLibrary } from '@proj-airi/motion-library'
 import { coverRect } from '@proj-airi/stage-shared'
 import { defaultExpressionPerformanceSettings, Emotion, EMOTION_VALUES, selectManualHold } from '@proj-airi/stage-shared/expression-performance'
 import { screenInwardness } from '@proj-airi/stage-shared/stage-placement'
@@ -93,6 +99,7 @@ import { MMDBodyToolPort } from '../../composables/mmd/body-tool-port'
 import { bodyGazePoints, resolveBodyPoints } from '../../composables/mmd/body/attention'
 import { MMDBodyPose } from '../../composables/mmd/body/pose'
 import { ARM_SWING_REACH, resolveFrameBounds } from '../../composables/mmd/camera-bounds'
+import { createMMDLibraryActs, readMMDLibraryRest } from '../../composables/mmd/library'
 import { createMMDMorphRuntime } from '../../composables/mmd/morph-runtime'
 import { MotionRegistrations } from '../../composables/mmd/motion-registrations'
 import { createMMDMotionTraceSampler } from '../../composables/mmd/motion-trace'
@@ -240,6 +247,14 @@ let playedActionSeq: number | null = null
 /** A driver switch replaces the base outside the director; its next frame must reapply the selected stance. */
 let directorBaseApplied = false
 let layerClip: string | null = null
+/**
+ * Directed library acts (wave, nod, bow) layered over Natural, once the motion library has loaded for this model; a
+ * label the user gave one of their own clips stays theirs. `libraryActsReady` lets the action listings follow the load.
+ */
+let libraryActs: { acts: MMDLibraryActs, library: MotionLibrary } | undefined
+const libraryActsReady = shallowRef(false)
+/** Whether the performance playing now is a library act, so its end stops the act and not a clip layer. */
+let playedLibraryAct = false
 /** The card editor's walk preview; one sent before the scene mounted is not replayed. */
 const walkPreview = new MMDWalkPreview()
 /** The card's walking baseline, kept out of the props so the render loop reads a plain value. */
@@ -362,13 +377,18 @@ let lastDiagnosticsTime = 0
 let loadedModelKey: string | null = null
 // The same key, reactive, so a reader of the clip library (`listActions`, the action port) follows a model load.
 const libraryModelKey = shallowRef<string | null>(null)
+// The saved library style reaches the acts layer at once, from this window or a settings window.
+watch(() => libraryModelKey.value && performanceSettings.libraryStyleFor(libraryModelKey.value), (style) => {
+  if (style)
+    libraryActs?.acts.setStyle(style)
+})
 /** The clips the user allowed her to play on her own while idle. */
 const idleClips = computed<IdleClipCandidate[]>(() => libraryModelKey.value
   ? performanceSettings.labeledClips(libraryModelKey.value, availableMotions.value).flatMap(clip => clip.idle && clip.kind !== 'stance' && clip.kind !== 'unusable' ? [{ clipId: clip.name, kind: clip.kind }] : [])
   : [])
 // perform_action queues through `requestPerform` like every other clip, so the director reads one request queue.
 const actionPort = new MMDActionPort({
-  clips: () => libraryModelKey.value ? performanceSettings.labeledClips(libraryModelKey.value, availableMotions.value) : [],
+  clips: () => libraryModelKey.value ? labeledActions(libraryModelKey.value) : [],
   submit: name => requestPerform(name, { source: 'tool' }) ? performSeq : null,
   withdraw: (seq) => {
     if (pendingAction?.seq === seq)
@@ -950,6 +970,9 @@ function disposeModel() {
   pendingAction = null
   actionFeedback = null
   playedActionSeq = null
+  playedLibraryAct = false
+  libraryActs = undefined
+  libraryActsReady.value = false
   directorBaseApplied = false
   layerClip = null
   dragging = false
@@ -1185,6 +1208,14 @@ function requestPerform(name: string | null, options: { loop?: boolean, source: 
     pendingAction = { seq, clipId: '', kind: 'action', layer: 'full', loop: false, durationMs: 0, source: options.source === 'act' ? 'debug' : options.source }
     return true
   }
+  const libraryAct = libraryActOfClip(name)
+  if (libraryAct) {
+    const request = libraryActs && libraryActRequest(libraryActs.library, libraryAct, seq, options.source)
+    if (!request)
+      return false
+    pendingAction = request
+    return true
+  }
   if (!registeredMotions.has(name)) {
     actionDrops.unknown++
     console.warn(`[mmd] perform skipped: "${name}" is not registered on this model`)
@@ -1236,6 +1267,59 @@ function requestPerform(name: string | null, options: { loop?: boolean, source: 
   return true
 }
 
+/**
+ * Loads the shared motion library and builds the acts layer for this model, when the rig calibrates for it. Without
+ * one (no hips, the library unreachable) the model simply offers no library acts; Natural is unchanged either way.
+ */
+function loadLibraryActs(mmd: ResolvedMMDModel['mmd'], rig: ReturnType<typeof readMMDRigProfile>, owner: MMDBody) {
+  const pose = new MMDBodyPose(mmd, rig)
+  let libraryRig: ReturnType<typeof buildLibraryRig>
+  try {
+    libraryRig = buildLibraryRig(readMMDLibraryRest(pose))
+  }
+  catch {
+    return
+  }
+  void loadMotionLibrary().then((library) => {
+    if (body !== owner)
+      return
+    const acts = createMMDLibraryActs(pose, libraryRig, library, {
+      style: performanceSettings.libraryStyleFor(loadedModelKey ?? ''),
+      onEnd: (seq, state) => { actionFeedback = { seq, state } },
+    })
+    libraryActs = { acts, library }
+    libraryActsReady.value = true
+  }, (error) => {
+    console.warn('[mmd] library acts unavailable:', errorMessageFrom(error) ?? 'the motion library did not load')
+  })
+}
+
+/**
+ * The model's labeled clips, then the library acts for labels none of them took. A library act is always exposed:
+ * a wave and a nod are upper gestures ACT may ask for, and a bow is a full-body action for `perform_action`.
+ */
+function labeledActions(key: string): MMDLabeledClip[] {
+  const clips = performanceSettings.labeledClips(key, availableMotions.value)
+  if (!libraryActsReady.value)
+    return clips
+  const taken = new Set(clips.map(clip => clip.label))
+  return [...clips, ...LIBRARY_ACT_LABELS.filter(label => !taken.has(label)).map((label): MMDLabeledClip => ({
+    name: libraryActClipId(label),
+    label,
+    kind: label === 'bow' ? 'action' : 'gesture',
+    layer: label === 'bow' ? 'full' : 'upper',
+    exposed: true,
+    idle: false,
+  }))]
+}
+
+/** A library act as the acts layer plays it: a wave aims at the camera, where the person watching her is. */
+function libraryActBody(label: LibraryActLabel): LibraryActBody {
+  if (label === 'wave' && libraryActs && camera)
+    return { kind: 'wave', target: libraryActs.acts.toLibrary(camera.getWorldPosition(new Vector3())) }
+  return label === 'bow' ? { kind: 'bow' } : { kind: 'nod' }
+}
+
 /** Plays the layer the director accepted and ends it when the director lets go. */
 function obeyAction() {
   if (!animation || !stance)
@@ -1244,6 +1328,12 @@ function obeyAction() {
   if (action?.phase === 'playing') {
     if (playedActionSeq !== action.seq) {
       playedActionSeq = action.seq
+      const libraryAct = libraryActOfClip(action.clipId)
+      playedLibraryAct = libraryAct !== null
+      if (libraryAct) {
+        libraryActs?.acts.play(action.seq, libraryActBody(libraryAct))
+        return
+      }
       const layer = requestedLayers.get(action.seq)
       animation.playLayer(action.clipId, {
         seq: action.seq,
@@ -1257,8 +1347,12 @@ function obeyAction() {
   }
   // No performance, or one still settling: a layer of an earlier performance ends now.
   if (playedActionSeq !== null && playedActionSeq !== action?.seq) {
-    animation.stopLayer(playedActionSeq)
+    if (playedLibraryAct)
+      libraryActs?.acts.stop(playedActionSeq)
+    else
+      animation.stopLayer(playedActionSeq)
     playedActionSeq = null
+    playedLibraryAct = false
   }
 }
 
@@ -1400,6 +1494,7 @@ async function loadModel(src: string) {
       } },
     })
     bodyToolPort.setTravel(body.travel)
+    loadLibraryActs(resolved.mmd, rig, body)
     // Reads the rig's capabilities while the model loads: the first read searches the clasp and hair-tuck forms, which
     // must not happen inside a frame.
     void body.capabilities
@@ -1455,6 +1550,10 @@ async function loadModel(src: string) {
           // Channels must be prepared before bone-morph evaluation. Their surface
           // effects are applied after physics by the morph-runtime surface stage.
           natural.applySurface(runtime, morphOverrides.value, activeBody.lidClose)
+        },
+        'library-act': (context) => {
+          if (motionDriver.value === 'natural')
+            libraryActs?.acts.stage.run(context)
         },
         'classic-gaze': ({ dt, clean }) => {
           if (motionDriver.value === 'classic')
@@ -1924,11 +2023,11 @@ defineExpose({
   getMood: () => natural?.mood ?? null,
   listMorphs: () => morphs?.availableMorphs ?? [],
   listMotions: () => animation?.availableClips() ?? [],
-  listActions: () => libraryModelKey.value ? performanceSettings.labeledClips(libraryModelKey.value, availableMotions.value) : [],
+  listActions: () => libraryModelKey.value ? labeledActions(libraryModelKey.value) : [],
   action: (label: string, gesture?: { kind: string }) => {
     if (!loadedModelKey)
       return false
-    const { perform, drops } = resolveActAction(label, gesture, performanceSettings.labeledClips(loadedModelKey, availableMotions.value))
+    const { perform, drops } = resolveActAction(label, gesture, labeledActions(loadedModelKey))
     for (const drop of drops)
       actionDrops[ACT_DROP_COUNTER[drop.reason]]++
     return perform ? requestPerform(perform, { source: 'act' }) : false
