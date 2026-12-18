@@ -1027,8 +1027,11 @@ defineExpose({
     return tresContextRef.value?.renderer.instance.domElement
   },
   camera: () => camera.value,
-  /** Moves her root along the stage floor line, as after a drag or a teleport, which resets the spring bones once. A no-op without a model. */
-  setRootX: (x: number, options: { teleport: boolean }) => modelRef.value?.place(x, options),
+  /**
+   * Moves her root along the stage floor line, as after a drag or a teleport, which resets the spring bones once. Returns
+   * whether a spring reset ran; false without a model or spring bones.
+   */
+  setRootX: (x: number, options: { teleport: boolean }): boolean => modelRef.value?.place(x, options) ?? false,
   /** Her root and gait as of the last frame, or null without a model. */
   travelRoot: () => modelRef.value?.travelRoot() ?? null,
   renderer: () => tresContextRef.value?.renderer.instance,

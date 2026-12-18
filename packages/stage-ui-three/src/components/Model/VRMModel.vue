@@ -1312,15 +1312,17 @@ defineExpose({
   travelRoot: () => vrmMotion.value?.travelRoot ?? null,
   /**
    * Puts her root at `x` on the stage, as after a drag or a teleport. `teleport: true` resets the spring bones once, so
-   * hair and clothes start at rest where she now stands; a drag leaves them simulating.
+   * hair and clothes start at rest where she now stands; a drag leaves them simulating. Returns whether springs reset.
    */
-  place: (x: number, options: { teleport: boolean }) => {
+  place: (x: number, options: { teleport: boolean }): boolean => {
     vrmMotion.value?.place(x)
     const activeVrm = vrm.value
-    if (!options.teleport || !activeVrm)
-      return
+    const springs = activeVrm?.springBoneManager
+    if (!options.teleport || !activeVrm || !springs)
+      return false
     activeVrm.scene.updateMatrixWorld(true)
-    activeVrm.springBoneManager?.reset()
+    springs.reset()
+    return true
   },
   lookAtUpdate(target: Vec3) {
     idleEyeSaccades.instantUpdate(vrm.value, target)
