@@ -88,9 +88,9 @@ export function traceSpeechOutput(turn: TurnRef, actor: string, output: SpeechOu
   }
 
   const callbacks: Pick<SpeechOutput, 'onPlaybackStart' | 'onPlaybackEnd'> = {
-    onPlaybackStart: (clip) => {
+    onPlaybackStart: (clip, startedAtMs) => {
       playing.set(clip.id, { span: start(VoiceTracks.Playback, VoiceNames.Playback, { [VoiceAttributes.TTSText]: clip.text }, clip.id), startedAt: sink.now() })
-      output.onPlaybackStart?.(clip)
+      output.onPlaybackStart?.(clip, startedAtMs)
     },
     onPlaybackEnd: (clip, result) => {
       const entry = playing.get(clip.id)

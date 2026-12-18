@@ -166,6 +166,167 @@ it('starts a clip at a later time on the audio clock and reports its rendered in
   await context.close()
 })
 
+it('waits the lead-in a ready buffer asks for, within the cap, and announces the start when the sample plays', async () => {
+  const context = new AudioContext()
+  await context.resume()
+  const playback = new Playback(new BrowserPlayback(context))
+  const group = playback.openGroup('voice')
+  let playableAtMs = 0
+  let startedAtMs = 0
+  let announcedAt = 0
+  const ready = vi.fn((audio: { playableAtMs: number }) => {
+    playableAtMs = audio.playableAtMs
+    // Asks for more than the clip allows.
+    return 400
+  })
+  void group.enqueue({
+    id: 'tone',
+    audio: new Blob([toWav(new Float32Array(4800).fill(0.1).buffer, 48000)]),
+    maxLeadMs: 150,
+    onReady: ready,
+    onStart: (at) => {
+      startedAtMs = at
+      announcedAt = context.currentTime * 1000
+    },
+  })
+  const receipt = await group.finish()
+
+  expect(ready).toHaveBeenCalledOnce()
+  expect(startedAtMs - playableAtMs).toBeCloseTo(150, 0)
+  expect(receipt.played[0].interval!.startMs).toBeCloseTo(startedAtMs, 0)
+  // The start is announced on the audio clock once the sample plays, never while it is only scheduled.
+  expect(announcedAt).toBeGreaterThanOrEqual(startedAtMs)
+  await context.close()
+})
+
+it('keeps a clip stopped during its lead-in silent and never announces it', async () => {
+  const context = new AudioContext()
+  await context.resume()
+  const playback = new Playback(new BrowserPlayback(context))
+  const group = playback.openGroup('voice')
+  const scheduled = Promise.withResolvers<void>()
+  const started = vi.fn()
+  let startAtMs = 0
+  const result = group.enqueue({
+    id: 'tone',
+    audio: new Blob([toWav(new Float32Array(4800).fill(0.1).buffer, 48000)]),
+    maxLeadMs: 150,
+    onReady: (audio) => {
+      startAtMs = audio.playableAtMs + 150
+      scheduled.resolve()
+      return 150
+    },
+    onStart: started,
+  })
+  await scheduled.promise
+  const receipt = await group.stop({ fadeMs: 100 })
+
+  expect(await result).toBe('stopped')
+  expect(started).not.toHaveBeenCalled()
+  expect(receipt.played[0]?.throughMs ?? 0).toBe(0)
+  expect(receipt.played[0]?.interval).toBeUndefined()
+  // The announcement timer must not fire after the stop, once the audio clock is past where the sample would have played.
+  while (context.currentTime * 1000 < startAtMs + 50)
+    await new Promise(resolve => setTimeout(resolve, 10))
+  expect(started).not.toHaveBeenCalled()
+  await context.close()
+})
+
+it('announces and fades a clip stopped after its first sample played but before the announcement', async () => {
+  const context = new AudioContext()
+  await context.resume()
+  const playback = new Playback(new BrowserPlayback(context))
+  const group = playback.openGroup('voice')
+  const scheduled = Promise.withResolvers<void>()
+  const started = vi.fn()
+  let startAtMs = 0
+  const result = group.enqueue({
+    id: 'tone',
+    audio: new Blob([toWav(new Float32Array(48000).fill(0.1).buffer, 48000)]),
+    maxLeadMs: 150,
+    onReady: (audio) => {
+      startAtMs = audio.playableAtMs + 150
+      scheduled.resolve()
+      return 150
+    },
+    onStart: started,
+  })
+  await scheduled.promise
+  // Hold the main thread past onset, so the announcement timer cannot run before the stop.
+  while (context.currentTime * 1000 < startAtMs + 20) {
+    // The audio clock advances on its own thread.
+  }
+  const receipt = await group.stop({ fadeMs: 50 })
+
+  expect(await result).toBe('stopped')
+  expect(started).toHaveBeenCalledExactlyOnceWith(startAtMs)
+  expect(receipt.played[0]!.interval!.startMs).toBeCloseTo(startAtMs, 0)
+  await context.close()
+})
+
+it('still fades a clip out when its late start announcement throws during the stop', async () => {
+  const context = new AudioContext()
+  await context.resume()
+  const output = new BrowserPlayback(context)
+  const scheduled = Promise.withResolvers<void>()
+  let startAtMs = 0
+  const started = vi.fn(() => {
+    throw new Error('observer failed')
+  })
+  const clip = output.play({
+    id: 'tone',
+    audio: new Blob([toWav(new Float32Array(48000).fill(0.1).buffer, 48000)]),
+    maxLeadMs: 150,
+    onReady: (audio) => {
+      startAtMs = audio.playableAtMs + 150
+      scheduled.resolve()
+      return 150
+    },
+    onStart: started,
+  })
+  await scheduled.promise
+  while (context.currentTime * 1000 < startAtMs + 20) {
+    // Hold the main thread past onset, as above.
+  }
+  expect(() => clip.stop({ fadeMs: 50 })).toThrow('observer failed')
+  const played = await clip.done
+
+  expect(started).toHaveBeenCalledOnce()
+  // The fade ran: the clip ended about 50 ms after the stop, not after its full second.
+  expect(played.interval!.endMs - played.interval!.startMs).toBeLessThan(300)
+  await context.close()
+})
+
+it('streams blocks back to back after the opening lead-in, without a gap', async () => {
+  const context = new AudioContext()
+  await context.resume()
+  const playback = new Playback(new BrowserPlayback(context))
+  const group = playback.openGroup('voice')
+  const frames = createPushStream<PcmBlock>()
+  const ready: { first: boolean, offsetMs: number, playableAtMs: number }[] = []
+  void group.enqueue({
+    id: 'stream',
+    audio: frames.stream,
+    maxLeadMs: 150,
+    onReady: (audio) => {
+      ready.push({ first: audio.first, offsetMs: audio.offsetMs, playableAtMs: audio.playableAtMs })
+      return 100
+    },
+  })
+  const block = (startFrame: number): PcmBlock => ({ range: { sourceId: 'tts', startFrame, endFrame: startFrame + 2400 }, sampleRate: 48000, channels: [new Float32Array(2400).fill(0.1)] })
+  frames.write(block(0))
+  frames.write(block(2400))
+  frames.close()
+  const receipt = await group.finish()
+
+  expect(ready.map(entry => entry.first)).toEqual([true, false])
+  expect(ready[1].offsetMs).toBeCloseTo(50, 3)
+  // The second block plays where the first ends: the lead-in delays the first only, and adds no gap.
+  expect(ready[1].playableAtMs - ready[0].playableAtMs).toBeCloseTo(100 + 50, 0)
+  expect(receipt.played[0].interval!.endMs - receipt.played[0].interval!.startMs).toBeCloseTo(100, 0)
+  await context.close()
+})
+
 it('records real Web Audio into WAV without stopping borrowed tracks', async () => {
   const context = new AudioContext()
   await context.resume()

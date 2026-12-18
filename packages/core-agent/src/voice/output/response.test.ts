@@ -6,7 +6,7 @@ import { AudioInput, Playback } from '@proj-airi/pipelines-audio'
 import { createPushStream } from '@proj-airi/stream-kit'
 import { describe, expect, it, vi } from 'vitest'
 
-import { VoiceController } from '../../index'
+import { SPEECH_LEAD_LIMIT_MS, VoiceController } from '../../index'
 import { keepOpen, pcmSource } from '../../testing/audio'
 
 describe('voiceController output', () => {
@@ -14,7 +14,7 @@ describe('voiceController output', () => {
     const started = vi.fn()
     const ended = vi.fn()
     const playback = new Playback({ nowMs: () => 0, play: (clip) => {
-      clip.onStart?.()
+      clip.onStart?.(0)
       return { done: Promise.resolve({ throughMs: 1 }), stop: async () => ({ throughMs: 0 }) }
     } })
     const controller = new VoiceController({ speech: () => ({
@@ -41,7 +41,7 @@ describe('voiceController output', () => {
     const shown: string[] = []
     const requested: string[] = []
     const playback = new Playback({ nowMs: () => 0, play: (clip) => {
-      clip.onStart?.()
+      clip.onStart?.(0)
       return { done: Promise.resolve({ throughMs: 1 }), stop: async () => ({ throughMs: 0 }) }
     } })
     const controller = new VoiceController({ speech: () => ({
@@ -66,7 +66,7 @@ describe('voiceController output', () => {
   it('leaves streaming-provider sentence alignment undefined', async () => {
     const started = vi.fn()
     const playback = new Playback({ nowMs: () => 0, play: (clip) => {
-      clip.onStart?.()
+      clip.onStart?.(0)
       return { done: Promise.resolve({ throughMs: 1 }), stop: async () => ({ throughMs: 0 }) }
     } })
     const controller = new VoiceController({ speech: () => ({
@@ -94,12 +94,92 @@ describe('voiceController output', () => {
     await controller.close()
   })
 
+  it('offers the opening lead-in once per turn, capped, on buffered and streamed speech', async () => {
+    const leads: number[] = []
+    const openings: boolean[] = []
+    // A driver that reports one buffer per clip, as a decoded blob is, and records the lead each clip asked for.
+    const playback = new Playback({ nowMs: () => 0, play: (clip) => {
+      const lead = clip.onReady?.({ samples: new Float32Array(4), sampleRate: 4, offsetMs: 0, playableAtMs: 0, first: true })
+      leads.push(Math.min(typeof lead === 'number' ? lead : 0, clip.maxLeadMs ?? 0))
+      clip.onStart?.(0)
+      return { done: Promise.resolve({ throughMs: 1 }), stop: async () => ({ throughMs: 0 }) }
+    } })
+    const onPlaybackReady = vi.fn((_clip, audio: { opening: boolean }) => {
+      openings.push(audio.opening)
+      return 400
+    })
+    const buffered = new VoiceController({ speech: () => ({ playback, synthesize: async () => new Blob(['speech']), onPlaybackReady }) })
+    for (const turnId of ['first', 'second']) {
+      const response = buffered.openResponse({ sessionId: 'alice', turnId })
+      const speech = response.openSpeech({ purpose: 'answer' })
+      speech.write('One two three four, five six. Next sentence.')
+      speech.end()
+      expect(await response.finish()).toBe('finished')
+    }
+    // Three clips per turn: only each turn's first takes a lead, and never more than the limit.
+    expect(openings).toEqual([true, false, false, true, false, false])
+    expect(leads).toEqual([SPEECH_LEAD_LIMIT_MS, 0, 0, SPEECH_LEAD_LIMIT_MS, 0, 0])
+    await buffered.close()
+
+    leads.length = 0
+    openings.length = 0
+    const streamed = new VoiceController({ speech: () => ({ playback, onPlaybackReady, stream: async (text) => {
+      for await (const _part of text) {
+        // Consume the text before the parts are produced.
+      }
+      return new ReadableStream<SpeechAudio>({ start(controller) {
+        controller.enqueue({ text: 'Hello.', audio: new Blob(['a']) })
+        controller.enqueue({ text: 'Again.', audio: new Blob(['b']) })
+        controller.close()
+      } })
+    } }) })
+    const response = streamed.openResponse({ sessionId: 'alice', turnId: 'streamed' })
+    const speech = response.openSpeech({ purpose: 'answer' })
+    speech.write('Hello. Again.')
+    speech.end()
+    expect(await response.finish()).toBe('finished')
+    expect(openings).toEqual([true, false])
+    expect(leads).toEqual([SPEECH_LEAD_LIMIT_MS, 0])
+    await streamed.close()
+  })
+
+  it('withdraws a clip stopped during its lead-in without announcing it', async () => {
+    const started = vi.fn()
+    const ended = vi.fn()
+    const withdrawn = vi.fn()
+    // The driver schedules the first sample later and never reaches it: the clip waits in its lead-in.
+    const playback = new Playback({ nowMs: () => 0, play: (clip) => {
+      clip.onReady?.({ samples: new Float32Array(4), sampleRate: 4, offsetMs: 0, playableAtMs: 0, first: true })
+      return { done: new Promise<{ throughMs: number }>(() => {}), stop: async () => ({ throughMs: 0 }) }
+    } })
+    const controller = new VoiceController({ speech: () => ({
+      playback,
+      synthesize: async () => new Blob(['speech']),
+      onPlaybackReady: () => 120,
+      onPlaybackStart: started,
+      onPlaybackEnd: ended,
+      onPlaybackWithdrawn: withdrawn,
+    }) })
+    const response = controller.openResponse({ sessionId: 'alice', turnId: 'withdrawn' })
+    const speech = response.openSpeech({ purpose: 'answer' })
+    await speech.write('Hello.')
+    speech.end()
+    await expect.poll(() => withdrawn.mock.calls.length + started.mock.calls.length).toBe(0)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    speech.cancel('Interrupted')
+    await response.finish()
+    await expect.poll(() => withdrawn.mock.calls.length).toBe(1)
+    expect(started).not.toHaveBeenCalled()
+    expect(ended).not.toHaveBeenCalled()
+    await controller.close()
+  })
+
   it('ends the speaking indicator only after cancelled audio becomes silent', async () => {
     const silence = Promise.withResolvers<{ throughMs: number }>()
     const started = vi.fn()
     const ended = vi.fn()
     const playback = new Playback({ nowMs: () => 0, play: (clip) => {
-      clip.onStart?.()
+      clip.onStart?.(0)
       return { done: new Promise<{ throughMs: number }>(() => {}), stop: () => silence.promise }
     } })
     const controller = new VoiceController({
@@ -220,7 +300,7 @@ describe('voiceController output', () => {
     const playback = new Playback({ nowMs: () => 0, play: (clip) => {
       if (!(clip.audio instanceof ReadableStream))
         throw new Error('Expected streaming PCM')
-      clip.onStart?.()
+      clip.onStart?.(0)
       const reader = clip.audio.getReader()
       const done = (async () => {
         while (true) {

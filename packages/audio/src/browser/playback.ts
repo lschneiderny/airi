@@ -37,6 +37,6 @@ export class BrowserPlayback implements PlaybackDriver<AudioNode> {
   }
 
   play(clip: PlaybackClip): PlayingAudio {
-    return new AudioOutput(this.context, clip.audio, this.mix, { startAtMs: clip.startAtMs, onStart: clip.onStart })
+    return new AudioOutput(this.context, clip.audio, this.mix, { startAtMs: clip.startAtMs, onStart: clip.onStart, onReady: clip.onReady, maxLeadMs: clip.maxLeadMs })
   }
 }

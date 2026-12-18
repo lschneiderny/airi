@@ -32,8 +32,33 @@ export interface PlaybackClip {
    * A group still starts clips in order, so a clip never starts before the previous clip ends.
    */
   readonly startAtMs?: number
-  /** The driver calls this when the first audio is scheduled for playback. */
-  readonly onStart?: () => void
+  /**
+   * The driver calls this once, when the clip's first sample becomes audible on the driver clock: not when it is
+   * scheduled, so a sample scheduled for later announces nothing until it plays, and a clip stopped before then never
+   * starts. `startedAtMs` is the driver clock time of that sample.
+   */
+  readonly onStart?: (startedAtMs: number) => void
+  /**
+   * The driver calls this for each buffer of the clip once its samples are decoded and before it schedules them, in
+   * order. It returns the lead-in, in milliseconds, that the first buffer waits after it could otherwise play; the
+   * driver clamps it to `maxLeadMs` and ignores it for later buffers, which follow back to back.
+   */
+  readonly onReady?: (audio: ReadyAudio) => number | void
+  /** The most lead-in the clip's first buffer may take, milliseconds. Absent means none. */
+  readonly maxLeadMs?: number
+}
+
+/** One decoded buffer of a clip, before it is scheduled. */
+export interface ReadyAudio {
+  /** The first channel's samples. Read them during the call; the driver may reuse the memory afterwards. */
+  readonly samples: Float32Array
+  readonly sampleRate: number
+  /** Where this buffer starts in the clip, milliseconds of audio. */
+  readonly offsetMs: number
+  /** Driver clock time, milliseconds, at which this buffer would play without a lead-in. */
+  readonly playableAtMs: number
+  /** Whether this is the clip's first buffer, the only one a lead-in applies to. */
+  readonly first: boolean
 }
 
 /** Stop resolves only after silence. Driver failure rejects instead of reporting false silence. */

@@ -10,7 +10,7 @@ import { VoiceController } from '../../index'
 
 function finishedPlayback() {
   return new Playback({ nowMs: () => 0, play: (clip) => {
-    clip.onStart?.()
+    clip.onStart?.(0)
     return { done: Promise.resolve({ throughMs: 1 }), stop: async () => ({ throughMs: 0 }) }
   } })
 }

@@ -1,10 +1,11 @@
-import type { PcmBlock, PlayedAudio, PlayingAudio } from '@proj-airi/pipelines-audio'
+import type { PcmBlock, PlayedAudio, PlayingAudio, ReadyAudio } from '@proj-airi/pipelines-audio'
 
 /**
  * One clip on a Web Audio context.
  *
  * Blocks are scheduled back to back on the context clock. The rendered interval comes from scheduled
- * node times, not from JavaScript timers.
+ * node times, not from JavaScript timers. The first block may wait a lead-in that `onReady` asks for; the clip
+ * announces its start only once the context clock reaches its first sample, and a stop before then keeps it silent.
  */
 export class AudioOutput implements PlayingAudio {
   private readonly completion = Promise.withResolvers<PlayedAudio>()
@@ -21,12 +22,19 @@ export class AudioOutput implements PlayingAudio {
   private stoppedAt: number | undefined
   private settled = false
   private started = false
+  /** Whether `onStart` ran: the first sample became audible. */
+  private announced = false
+  private announceTimer: ReturnType<typeof setTimeout> | undefined
+  /** Seconds of audio scheduled so far, where the next buffer starts in the clip. */
+  private offset = 0
   readonly done = this.completion.promise
 
   constructor(private readonly context: AudioContext, audio: Blob | ReadableStream<PcmBlock>, destination: AudioNode, private readonly options?: {
     /** Earliest context time, in milliseconds, for the first sample. */
     startAtMs?: number
-    onStart?: () => void
+    onStart?: (startedAtMs: number) => void
+    onReady?: (audio: ReadyAudio) => number | void
+    maxLeadMs?: number
   }) {
     this.gain = context.createGain()
     this.gain.connect(destination)
@@ -72,7 +80,14 @@ export class AudioOutput implements PlayingAudio {
     const source = this.context.createBufferSource()
     source.buffer = buffer
     source.connect(this.gain)
-    const start = Math.max(this.context.currentTime, this.nextStart)
+    const playable = Math.max(this.context.currentTime, this.nextStart)
+    const first = this.firstStart === undefined
+    const lead = this.options?.onReady?.({ samples: buffer.getChannelData(0), sampleRate: buffer.sampleRate, offsetMs: this.offset * 1000, playableAtMs: playable * 1000, first })
+    this.offset += buffer.duration
+    // The callback may have stopped the clip.
+    if (this.stopped || this.settled)
+      return
+    const start = first && typeof lead === 'number' && lead > 0 ? playable + Math.min(lead, this.options?.maxLeadMs ?? 0) / 1000 : playable
     this.nextStart = start + buffer.duration
     this.nodes.set(source, { start, duration: buffer.duration })
     this.firstStart ??= start
@@ -96,13 +111,45 @@ export class AudioOutput implements PlayingAudio {
     source.start(start)
     if (!this.started) {
       this.started = true
-      this.options?.onStart?.()
+      this.announce(start)
     }
+  }
+
+  /** Calls `onStart` once the context clock reaches `start`, the first sample. */
+  private announce(start: number) {
+    if (this.stopped || this.settled)
+      return
+    const wait = start - this.context.currentTime
+    if (wait <= 0) {
+      this.announced = true
+      this.options?.onStart?.(start * 1000)
+      return
+    }
+    // A timer can fire before the audio clock gets there, so each wake checks the clock again.
+    this.announceTimer = setTimeout(() => {
+      this.announceTimer = undefined
+      this.announce(start)
+    }, Math.max(1, wait * 1000))
   }
 
   stop(options: { fadeMs: number }): Promise<PlayedAudio> {
     if (this.stopped || this.settled)
       return this.done
+    // The first sample may already be audible while the announcement timer still waits: it started, so it fades, and its
+    // start is announced once the stop is in place, so an observer that throws cannot leave the clip playing.
+    const unannounced = !this.announced && this.firstStart !== undefined && this.context.currentTime >= this.firstStart
+    if (unannounced)
+      this.announced = true
+    try {
+      return this.stopNow(options)
+    }
+    finally {
+      if (unannounced)
+        this.options?.onStart?.(this.firstStart! * 1000)
+    }
+  }
+
+  private stopNow(options: { fadeMs: number }): Promise<PlayedAudio> {
     this.stopped = true
     void this.reader?.cancel('Playback stopped').catch(() => {})
     if (!this.nodes.size) {
@@ -114,7 +161,10 @@ export class AudioOutput implements PlayingAudio {
       return this.done
     }
     const start = this.context.currentTime
-    const end = start + options.fadeMs / 1000
+    // A clip stopped before its first sample plays stays silent: no fade lets it in.
+    const end = start + (this.announced ? options.fadeMs / 1000 : 0)
+    clearTimeout(this.announceTimer)
+    this.announceTimer = undefined
     this.stoppedAt = end
     this.gain.gain.cancelScheduledValues(start)
     this.gain.gain.setValueAtTime(this.gain.gain.value, start)
@@ -134,6 +184,8 @@ export class AudioOutput implements PlayingAudio {
       return
     this.settled = true
     this.stopped = true
+    clearTimeout(this.announceTimer)
+    this.announceTimer = undefined
     void this.reader?.cancel(error).catch(() => {})
     this.context.removeEventListener('statechange', this.contextChanged)
     this.nodes.forEach((_entry, source) => {
