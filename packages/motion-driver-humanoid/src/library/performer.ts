@@ -1,11 +1,15 @@
-import type { BodyGroup, Foot, LibraryBone, MotionLibrary, Pivot, Quat, Track, TravelEntry, TravelFeatures, Vec3 } from '@proj-airi/motion-library'
+import type { Foot, LibraryBone, MotionLibrary, Pivot, Quat, Track, TravelEntry, TravelFeatures, Vec3 } from '@proj-airi/motion-library'
 
-import type { TravelCandidate, TravelQuery, WaveCandidate } from './matching'
+import type { LibraryStyle } from '../acting'
+import type { GazeAngles } from './attention'
+import type { ActCandidate, ActKind, TouchRegion, TravelCandidate, TravelQuery } from './matching'
 
-import { add, BONE_GROUP, footPoint, IDENTITY, LIBRARY_BONES, multiply, rotate, sampleTrack, slerp, solveWorld, sub, trackDuration } from '@proj-airi/motion-library'
+import { add, BONE_GROUP, footPoint, IDENTITY, LIBRARY_BONES, multiply, rotate, sampleTrack, slerp, SMALL_TURN, solveWorld, sub, trackDuration } from '@proj-airi/motion-library'
 
+import { clampStyle, DEFAULT_STYLE } from '../acting'
 import { createRandomStream } from '../random'
-import { ARRIVE_TOLERANCE, chooseTravel, chooseWave, styleOf } from './matching'
+import { createAttention, REST_ATTENTION, TRAVEL_ATTENTION } from './attention'
+import { ARRIVE_TOLERANCE, chooseAct, chooseTravel, isWholeBody, styleOf } from './matching'
 import { conjugateQ, difference, partial, smoothstep, unit3, yawQuat } from './math'
 
 const FEET = ['left', 'right'] as const
@@ -20,19 +24,37 @@ export interface LibraryPose {
   rotations: Partial<Record<LibraryBone, Quat>>
   /** Each planted foot, the pivot it stands on, and an id that changes when the foot lands anew. */
   contacts: Record<Foot, { pivot: Pivot['kind'], id: number } | null>
+  /**
+   * How much of each arm hangs or swings in the rest and travel carriage (1) rather than in an act (0). The rig solver
+   * moves that share of the arm to the rig's calibrated hang. Absent means none.
+   */
+  armRest?: Record<Foot, number>
+  /** The style's change to the calibrated arm hang, degrees away from the body. */
+  armCarry?: number
 }
 
 export type LibraryEvent
   = | { kind: 'travel-choice', time: number, from: string, chosen: string, warp: number, steer: number, candidates: TravelCandidate[], phase: number, goal: { x: number, z: number } | null }
-    | { kind: 'wave-choice', time: number, chosen: string | null, delay: number, candidates: WaveCandidate[] }
-    | { kind: 'fallback', time: number, reason: 'needs-turn' | 'too-near' | 'no-compatible-entry' | 'no-wave-for-target' | 'library-missing-track' }
+    | { kind: 'act-choice', time: number, request: ActKind, chosen: string | null, delay: number, candidates: ActCandidate[] }
+    | { kind: 'act-interrupted', time: number, id: string, by: string }
+    | { kind: 'rest-choice', time: number, from: string, chosen: string }
+    | { kind: 'fallback', time: number, reason: 'needs-turn' | 'too-near' | 'no-compatible-entry' | 'no-act-for-request' | 'library-missing-track' }
     | { kind: 'arrive', time: number, error: number }
+
+/** A directed act. A new `seq` asks again; the performer chooses which track plays it. */
+export type LibraryActRequest
+  = | { seq: number, kind: 'wave', target: Vec3, accentIn?: number }
+    | { seq: number, kind: 'nod', accentIn?: number }
+    | { seq: number, kind: 'bow' }
+    | { seq: number, kind: 'touch', region: TouchRegion }
 
 export interface LibraryIntent {
   /** Where to go, in leg lengths on the ground, and how urgently; null to stay. */
   goal: { x: number, z: number, urgency: number } | null
-  /** The latest wave request: a new `seq` asks again. `target` is the point to wave at, in leg lengths. */
-  wave: { seq: number, target: Vec3, accentIn?: number } | null
+  /** The latest directed act; null when none was asked for. */
+  act: LibraryActRequest | null
+  /** Ordinary attention: a point she looks at, in leg lengths; null looks along her way. */
+  look?: { target: Vec3 } | null
 }
 
 export interface LibraryPerformerFrame {
@@ -40,8 +62,13 @@ export interface LibraryPerformerFrame {
   pose: LibraryPose
   /** The playing travel or rest track and its local time. */
   travel: { id: string, time: number }
-  /** The playing wave, its local time and how much of the arm it owns; null when none. */
-  wave: { id: string, time: number, weight: number } | null
+  /** The playing act, its local time and how much of its groups it owns; null when none. */
+  act: { id: string, time: number, weight: number } | null
+  /**
+   * Where she looks: the eyes in the head and the head and neck on the trunk, radians in her heading frame, and whether
+   * attention was pulled back to her way before a demanding step. A host turns its eyes by `eyes`.
+   */
+  attention: { eyes: GazeAngles, head: GazeAngles, looking: boolean, returning: boolean }
   events: LibraryEvent[]
 }
 
@@ -50,6 +77,7 @@ export interface LibraryPerformerOptions {
   seed: number
   /** Where she stands at first, in leg lengths, her heading in radians from +Z toward +X, and the rest loop's phase. */
   start: { x: number, z: number, yaw: number, restPhase: number }
+  style?: LibraryStyle
 }
 
 interface Instance {
@@ -65,10 +93,29 @@ interface Instance {
   yaw0: number
   yaw1: number
   warp: number
+  /** A whole-body act's clock rate; 1 otherwise. */
+  tempo?: number
 }
 
 /** Seconds over which a switch carries the old pose's offset into the new motion. */
 const BLEND_SECONDS = 0.3
+/** A change of rest moves her weight across slowly, so the shift reads as a choice. */
+const REST_BLEND_SECONDS = 1.2
+/** Entering or leaving a whole-body act from wherever she is. */
+const WHOLE_BODY_BLEND_SECONDS = 0.5
+/** An act that another replaces eases out over this long from wherever it was. */
+const ACT_FADE_SECONDS = 0.3
+/** Halves of a rest loop she stays in one rest before she may change it, inclusive. */
+const REST_DWELL = [2, 4] as const
+/** A walk with less than this far to go, in leg lengths, brings her attention back to her way. */
+const RETURN_DISTANCE = 1.8
+/** A goal further round than this pulls her attention back to her way as well. */
+const RETURN_HEADING = Math.PI / 6
+/** How the head's turn is shared along the neck, radians of the whole. */
+const HEAD_SHARE = { upperChest: 0.15, neck: 0.35, head: 0.5 } as const
+const PITCH_SHARE = { upperChest: 0, neck: 0.4, head: 0.6 } as const
+/** The share of the style's amplitude change an act's arms take. */
+const ARM_AMPLITUDE_SHARE = 0.25
 /** How far the goal must move before a stride that has just landed is reconsidered, in leg lengths. */
 const GOAL_CHANGE = 0.05
 
@@ -106,13 +153,14 @@ function worldOf(pose: LibraryPose) {
 }
 
 function trackLocalTime(instance: Instance, time: number): number {
-  const local = time - instance.start
+  const local = (time - instance.start) * (instance.tempo ?? 1)
   return instance.track.loop ? local : Math.min(local, trackDuration(instance.track))
 }
 
 /**
- * The library performer: one timeline that plays travel entries chosen by motion matching, a rest loop between them,
- * and a directed wave layered on top. It works on the reference body in leg lengths; a rig solver turns its frames into
+ * The library performer: one timeline that plays travel entries chosen by motion matching, varied rests between them,
+ * directed acts chosen by intent (layered, or in place of the rest for a whole-body act) and ordinary attention that
+ * leads with the eyes. It works on the reference body in leg lengths; a rig solver turns its frames into
  * a rig's pose. Each frame advances by explicit seconds, and every choice draws from the seed, so equal inputs replay
  * equal frames.
  */
@@ -122,7 +170,7 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
   const rest = library.tracks.get('idle-breathe')
   if (!rest)
     throw new Error('the motion library has no idle-breathe rest track')
-  const waves = [...library.tracks.values()].filter(track => track.kind === 'gesture' && track.id.startsWith('wave-'))
+  const acts = [...library.tracks.values()].filter(track => track.kind === 'gesture')
 
   let time = 0
   let current: Instance = {
@@ -136,9 +184,21 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     yaw1: options.start.yaw,
     warp: 1,
   }
-  let blend: { rotations: Partial<Record<LibraryBone, Quat>>, root: Vec3, start: number } | null = null
-  let wave: { track: Track, start: number, seq: number } | null = null
-  let lastWaveSeq = 0
+  let blend: { rotations: Partial<Record<LibraryBone, Quat>>, root: Vec3, start: number, seconds: number } | null = null
+  /** The playing layered act and one that eases out under it. `tempo` scales its clock, `amplitude` its shape. */
+  interface Act { track: Track, start: number, tempo: number, amplitude: number, fade: { start: number, from: number } | null, takesOver: boolean }
+  let act: Act | null = null
+  let fading: Act | null = null
+  /** The whole-body act that plays in place of her rest, with its tempo and amplitude. */
+  let wholeBody: { tempo: number } | null = null
+  let lastActSeq = 0
+  const lastActOf: Partial<Record<ActKind, string>> = {}
+  const rests = [...library.tracks.values()].filter(track => track.kind === 'rest')
+  let restDwell = REST_DWELL[0]
+  let restHalf: number | null = null
+  let style: LibraryStyle = clampStyle(options.style ?? DEFAULT_STYLE)
+  const attention = createAttention()
+  let gaze = { eyes: { yaw: 0, pitch: 0 }, head: { yaw: 0, pitch: 0 }, looking: false, returning: false }
   let repeats = 0
   let lastFallback: string | null = null
   /** The goal the playing entry was chosen for. */
@@ -178,7 +238,7 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
    * Starts `track` at `at`, `phase` seconds in, aligned so `anchorFoot` (or both feet) stays where the current pose has
    * it. A turn swings her about the anchor's pivot as the turn window opens.
    */
-  function begin(track: Track, entry: TravelEntry | null, at: number, from: LibraryPose, anchorFoot: Foot | 'both', warp: number, steer: number, phase = 0): void {
+  function begin(track: Track, entry: TravelEntry | null, at: number, from: LibraryPose, anchorFoot: Foot | 'both', warp: number, steer: number, phase = 0, seconds = BLEND_SECONDS, tempo = 1): void {
     const world = worldOf(from)
     const sample = sampleTrack(track, phase)
     const trackWorld = solveWorld(sample.root ?? [0, 0, 0], sample.rotations)
@@ -194,7 +254,7 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
       center = [point[0], 0, point[2]]
     }
     const yaw = heading()
-    current = { track, entry, start: at - phase, pivot, origin: pick(world), center, yaw0: yaw, yaw1: yaw + steer, warp }
+    current = { track, entry, start: at - phase / tempo, pivot, origin: pick(world), center, yaw0: yaw, yaw1: yaw + steer, warp, tempo }
     const next = sampleInstance(current, at)
     const rotations: Partial<Record<LibraryBone, Quat>> = {}
     for (const bone of LIBRARY_BONES) {
@@ -202,7 +262,7 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
       const after = bone === 'hips' ? multiply(next.facing, next.rotations.hips ?? IDENTITY) : next.rotations[bone] ?? IDENTITY
       rotations[bone] = difference(before, after)
     }
-    blend = { rotations, root: sub(from.root, next.root), start: at }
+    blend = { rotations, root: sub(from.root, next.root), start: at, seconds }
   }
 
   /** The goal from her hips, in her heading frame. */
@@ -236,7 +296,7 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
         // A stop ends in a stance: hand over to the rest loop on both feet. A goal still out of reach was reported as a fallback.
         if (!goal || goal.distance < ARRIVE_TOLERANCE)
           events.push({ kind: 'arrive', time: at, error: goal ? goal.distance : 0 })
-        begin(rest!, null, at, pose, 'both', 1, 0)
+        begin(restTrack(), null, at, pose, 'both', 1, 0)
       }
       return
     }
@@ -294,14 +354,50 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     begin(track, choice.entry, at, pose, anchor, choice.warp, choice.steer, phase)
   }
 
-  /** The performance's own pose at `at`: the instance, its switch blend and, unless `withWave` is false, the wave layer. */
-  function compose(at: number, withWave = true): { pose: Omit<LibraryPose, 'contacts'>, waveWeight: number, waveLocal: number } {
+  /** The weight an act owns its groups with at `at`: eased in over its preparation, out over its recovery or a fade. */
+  function actWeightAt(layer: Act, at: number): number {
+    const local = (at - layer.start) * layer.tempo
+    const phases = layer.track.phases!
+    let weight = local < phases.prepare[1]
+      ? smoothstep(local / Math.max(phases.prepare[1], 1e-6))
+      : local < phases.recover[0] ? 1 : 1 - smoothstep((local - phases.recover[0]) / (phases.recover[1] - phases.recover[0]))
+    if (layer.fade)
+      weight = Math.min(weight, layer.fade.from * (1 - smoothstep((at - layer.fade.start) / ACT_FADE_SECONDS)))
+    return weight
+  }
+
+  /**
+   * One act over the pose. The arms it owns cross-fade from the pose into the act's, its shape scaled about its first
+   * frame by the style's amplitude; the trunk and head take the act's turn from its own start on top of the pose, so a
+   * nod or a wave's look carries over a breath or a walk.
+   */
+  function layerAct(rotations: Partial<Record<LibraryBone, Quat>>, layer: Act, local: number, weight: number, armWeight: number): Partial<Record<LibraryBone, Quat>> {
+    const sample = sampleTrack(layer.track, local)
+    const first = sampleTrack(layer.track, 0)
+    const out = { ...rotations }
+    for (const bone of layer.track.bones) {
+      const value = sample.rotations[bone]!
+      const origin = first.rotations[bone]!
+      const group = BONE_GROUP[bone]
+      const arm = group === 'leftArm' || group === 'rightArm'
+      // An arm grows less than the trunk, so a larger wave still clears the head.
+      const shaped = partial(multiply(conjugateQ(origin), value), arm ? 1 + (layer.amplitude - 1) * ARM_AMPLITUDE_SHARE : layer.amplitude)
+      if (arm)
+        out[bone] = slerp(out[bone] ?? IDENTITY, multiply(origin, shaped), armWeight)
+      else
+        out[bone] = multiply(out[bone] ?? IDENTITY, partial(shaped, weight))
+    }
+    return out
+  }
+
+  /** The performance's own pose at `at`: the instance, its switch blend and, unless `withActs` is false, the act layers. */
+  function compose(at: number, withActs = true): { pose: Omit<LibraryPose, 'contacts'>, actWeight: number, actLocal: number } {
     const base = sampleInstance(current, at)
     let rotations = { ...base.rotations }
     let root = base.root
     let facingHips = multiply(base.facing, rotations.hips ?? IDENTITY)
     if (blend) {
-      const weight = 1 - smoothstep((at - blend.start) / BLEND_SECONDS)
+      const weight = 1 - smoothstep((at - blend.start) / blend.seconds)
       if (weight <= 0) {
         blend = null
       }
@@ -317,37 +413,31 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
       }
     }
     rotations.hips = multiply(conjugateQ(base.facing), facingHips)
-    let waveWeight = 0
-    let waveLocal = 0
-    if (withWave && wave && at >= wave.start) {
-      waveLocal = at - wave.start
-      const duration = trackDuration(wave.track)
-      if (waveLocal >= duration) {
-        wave = null
-      }
-      else {
-        const phases = wave.track.phases!
-        waveWeight = waveLocal < phases.prepare[1]
-          ? smoothstep(waveLocal / phases.prepare[1])
-          : waveLocal < phases.recover[0] ? 1 : 1 - smoothstep((waveLocal - phases.recover[0]) / (phases.recover[1] - phases.recover[0]))
-        const sample = sampleTrack(wave.track, waveLocal)
-        const first = sampleTrack(wave.track, 0)
-        const owned = new Set<BodyGroup>(wave.track.groups.filter(group => group === 'leftArm' || group === 'rightArm'))
-        rotations = { ...rotations }
-        for (const bone of wave.track.bones) {
-          const value = sample.rotations[bone]!
-          if (owned.has(BONE_GROUP[bone])) {
-            // The waving arm: crossfade from the gait's swing into the wave and back.
-            rotations[bone] = slerp(rotations[bone] ?? IDENTITY, value, waveWeight)
-          }
-          else {
-            // Trunk and head: the wave's turn from its own start, on top of the gait.
-            rotations[bone] = multiply(rotations[bone] ?? IDENTITY, multiply(conjugateQ(first.rotations[bone]!), value))
-          }
+    let actWeight = 0
+    let actLocal = 0
+    if (withActs) {
+      for (const layer of [fading, act]) {
+        if (!layer || at < layer.start)
+          continue
+        const local = (at - layer.start) * layer.tempo
+        const weight = actWeightAt(layer, at)
+        if (local >= trackDuration(layer.track)) {
+          if (layer === act)
+            act = null
+          else
+            fading = null
+          continue
+        }
+        // An act that takes the arms from another eases them over, however fast its own preparation is.
+        const armWeight = layer.takesOver ? Math.min(weight, smoothstep((at - layer.start) / ACT_FADE_SECONDS)) : weight
+        rotations = layerAct(rotations, layer, local, weight, armWeight)
+        if (layer === act) {
+          actWeight = weight
+          actLocal = local
         }
       }
     }
-    return { pose: { root, facing: base.facing, rotations }, waveWeight, waveLocal }
+    return { pose: { root, facing: base.facing, rotations }, actWeight, actLocal }
   }
 
   function contactsAt(at: number): LibraryPose['contacts'] {
@@ -363,26 +453,135 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     return contacts
   }
 
-  function chooseWaveNow(events: LibraryEvent[], request: NonNullable<LibraryIntent['wave']>, pose: LibraryPose): void {
-    const world = worldOf(pose)
-    const chest = world.position.upperChest
-    const direction = unit3(rotate(yawQuat(-heading()), sub(request.target, chest)))
-    const swingingForward = { left: false, right: false }
+  function swingingForwardNow(world: ReturnType<typeof worldOf>): Record<Foot, boolean> {
+    const swinging = { left: false, right: false }
     if (previousArm) {
       for (const foot of FEET) {
         // An arm swings forward while its upper arm's tip moves toward +Z in her heading frame.
         const bone = `${foot}UpperArm` as const
-        const tip = (q: Quat) => rotate(q, [foot === 'left' ? 1 : -1, 0, 0])[2]
-        swingingForward[foot] = tip(world.rotation[bone]) > tip(previousArm[foot])
+        const unturn = yawQuat(-heading())
+        const tip = (q: Quat) => rotate(unturn, rotate(q, [foot === 'left' ? 1 : -1, 0, 0]))[2]
+        swinging[foot] = tip(world.rotation[bone]) > tip(previousArm[foot])
       }
     }
-    const choice = chooseWave(waves, { direction, accentIn: request.accentIn ?? 0, swingingForward })
-    events.push({ kind: 'wave-choice', time, chosen: choice.track?.id ?? null, delay: choice.delay, candidates: choice.candidates })
+    return swinging
+  }
+
+  function travelling(): boolean {
+    return current.entry !== null
+  }
+
+  function chooseActNow(events: LibraryEvent[], request: LibraryActRequest, pose: LibraryPose): void {
+    const world = worldOf(pose)
+    const direction = request.kind === 'wave' ? unit3(rotate(yawQuat(-heading()), sub(request.target, world.position.upperChest))) : undefined
+    const choice = chooseAct(acts, {
+      kind: request.kind,
+      direction,
+      region: request.kind === 'touch' ? request.region : undefined,
+      accentIn: 'accentIn' in request ? request.accentIn ?? 0 : 0,
+      swingingForward: swingingForwardNow(world),
+      travelling: travelling(),
+      last: lastActOf[request.kind] ?? null,
+    }, random)
+    events.push({ kind: 'act-choice', time, request: request.kind, chosen: choice.track?.id ?? null, delay: choice.delay, candidates: choice.candidates })
     if (!choice.track) {
-      events.push({ kind: 'fallback', time, reason: 'no-wave-for-target' })
+      events.push({ kind: 'fallback', time, reason: 'no-act-for-request' })
       return
     }
-    wave = { track: choice.track, start: time + choice.delay, seq: request.seq }
+    lastActOf[request.kind] = choice.track.id
+    const tempo = 1 + 0.12 * style.energy
+    const amplitude = 1 + 0.3 * style.energy
+    // Whatever plays now eases out from where it is, so nothing snaps back to rest.
+    if (wholeBody) {
+      events.push({ kind: 'act-interrupted', time, id: current.track.id, by: choice.track.id })
+      wholeBody = null
+      begin(restTrack(), null, time, pose, 'both', 1, 0, 0, WHOLE_BODY_BLEND_SECONDS)
+    }
+    const takesOver = act !== null
+    if (act) {
+      events.push({ kind: 'act-interrupted', time, id: act.track.id, by: choice.track.id })
+      fading = { ...act, fade: { start: time, from: actWeightAt(act, time) } }
+      act = null
+    }
+    if (isWholeBody(choice.track)) {
+      wholeBody = { tempo }
+      begin(choice.track, null, time, pose, 'both', 1, 0, 0, WHOLE_BODY_BLEND_SECONDS, tempo)
+      return
+    }
+    act = { track: choice.track, start: time + choice.delay, tempo, amplitude, fade: null, takesOver }
+  }
+
+  /** The rest she returns to: the one she rested in last, so a walk or an act ends where she was. */
+  let lastRest = rest
+  function restTrack(): Track {
+    return lastRest
+  }
+
+  /**
+   * At rest she changes how she stands now and then: after a few breaths, at one of the loop's exits, she moves her
+   * weight into another rest, chosen from the seed and never the one she is in.
+   */
+  function varyRest(events: LibraryEvent[], pose: LibraryPose): void {
+    if (current.entry || wholeBody || current.track.kind !== 'rest' || rests.length < 2)
+      return
+    const half = Math.floor(trackLocalTime(current, time) / (trackDuration(current.track) / 2))
+    if (restHalf === null || half === restHalf) {
+      restHalf = half
+      return
+    }
+    restHalf = half
+    if (--restDwell > 0)
+      return
+    const others = rests.filter(track => track !== current.track)
+    const next = others[Math.min(others.length - 1, Math.floor(random() * others.length))]!
+    restDwell = REST_DWELL[0] + Math.floor(random() * (REST_DWELL[1] - REST_DWELL[0] + 1))
+    events.push({ kind: 'rest-choice', time, from: current.track.id, chosen: next.id })
+    lastRest = next
+    restHalf = null
+    begin(next, null, time, pose, 'both', 1, 0, 0, REST_BLEND_SECONDS)
+  }
+
+  /**
+   * Whether a walk is about to ask for her attention: a start, stop, short step or turn plays, or the goal is near or
+   * far round, so the next step brakes or turns.
+   */
+  function demanding(intent: LibraryIntent, pose: LibraryPose): boolean {
+    const entry = current.entry
+    if (!entry)
+      return false
+    if (entry.role !== 'stride' || entry.turn.max > SMALL_TURN)
+      return true
+    const goal = goalQuery(intent, pose)
+    return goal !== null && (goal.distance < RETURN_DISTANCE || Math.abs(goal.heading) > RETURN_HEADING)
+  }
+
+  /** Turns the trunk's top, neck and head by the head's share of attention, on top of the composed pose. */
+  function lookWith(rotations: Partial<Record<LibraryBone, Quat>>, head: GazeAngles, weight: number): Partial<Record<LibraryBone, Quat>> {
+    const out = { ...rotations }
+    for (const bone of ['upperChest', 'neck', 'head'] as const) {
+      const yaw = head.yaw * HEAD_SHARE[bone] * weight
+      const pitch = head.pitch * PITCH_SHARE[bone] * weight
+      const turn = multiply(yawQuat(yaw), [Math.sin(pitch / 2), 0, 0, Math.cos(pitch / 2)])
+      out[bone] = multiply(turn, out[bone] ?? IDENTITY)
+    }
+    return out
+  }
+
+  function attend(intent: LibraryIntent, pose: LibraryPose, dt: number): void {
+    const returning = Boolean(intent.look) && demanding(intent, pose)
+    let goal: GazeAngles | null = null
+    if (intent.look && !returning) {
+      const world = worldOf(pose)
+      const toward = rotate(yawQuat(-heading()), sub(intent.look.target, world.position.head))
+      goal = { yaw: Math.atan2(toward[0], toward[2]), pitch: -Math.atan2(toward[1], Math.hypot(toward[0], toward[2])) }
+    }
+    const limits = travelling() ? TRAVEL_ATTENTION : REST_ATTENTION
+    const angles = attention.step(dt, goal, limits)
+    gaze = { ...angles, looking: goal !== null, returning }
+  }
+
+  function setStyle(next: LibraryStyle): void {
+    style = clampStyle(next)
   }
 
   function step(dt: number, intent: LibraryIntent): LibraryPerformerFrame {
@@ -390,25 +589,46 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     time += dt
     if (previous && goalChanged(intent) && time - current.start <= redirectWindow(current) + 1e-9)
       redirect(events, intent, time, { ...compose(time, false).pose, contacts: previous.contacts }, dt)
+    // A whole-body act holds a goal until it ends, then she returns to her rest from where it left her.
+    if (wholeBody && previous && trackLocalTime(current, time) >= trackDuration(current.track) - 1e-9) {
+      wholeBody = null
+      begin(restTrack(), null, time, { ...compose(time, false).pose, contacts: previous.contacts }, 'both', 1, 0, 0, BLEND_SECONDS)
+    }
     // Hand over at the end of a travel entry; at rest, a new goal may start a walk at once.
-    for (let guard = 0; guard < 4; guard++) {
+    // A whole-body act holds her where she is: no travel decision while it plays.
+    for (let guard = wholeBody === null ? 0 : 4; guard < 4; guard++) {
       const end = current.entry ? current.start + trackDuration(current.track) : null
       const due = end !== null ? time >= end - 1e-9 : intent.goal !== null
       if (!due || !previous)
         break
       const at = end ?? time
-      // The switch blends travel into travel; the wave is layered once, after the blend.
+      // The switch blends travel into travel; acts are layered once, after the blend.
       const before = { ...compose(at, false).pose, contacts: previous.contacts }
       const was = current
       decide(events, intent, at, before, dt)
       if (current === was)
         break
     }
+    if (previous && !intent.goal)
+      varyRest(events, { ...compose(time, false).pose, contacts: previous.contacts })
     const composed = compose(time)
-    const pose: LibraryPose = { ...composed.pose, contacts: contactsAt(time) }
-    if (intent.wave && intent.wave.seq > lastWaveSeq) {
-      lastWaveSeq = intent.wave.seq
-      chooseWaveNow(events, intent.wave, pose)
+    let pose: LibraryPose = { ...composed.pose, contacts: contactsAt(time) }
+    attend(intent, pose, dt)
+    const headFree = act && act.track.groups.includes('head') && !act.track.id.startsWith('nod') ? 1 - composed.actWeight : 1
+    pose = { ...pose, rotations: lookWith(pose.rotations, gaze.head, wholeBody ? 0.3 : headFree) }
+    const armActs = [act, fading].filter((layer): layer is Act => layer !== null && time >= layer.start)
+    const armRest = Object.fromEntries(FEET.map((foot) => {
+      let owned = wholeBody ? actWeightAt({ track: current.track, start: current.start, tempo: wholeBody.tempo, amplitude: 1, fade: null, takesOver: false }, time) : 0
+      for (const layer of armActs) {
+        if (layer.track.groups.includes(`${foot}Arm`))
+          owned = Math.max(owned, actWeightAt(layer, time))
+      }
+      return [foot, 1 - owned]
+    })) as Record<Foot, number>
+    pose = { ...pose, armRest, armCarry: style.armCarry }
+    if (intent.act && intent.act.seq > lastActSeq) {
+      lastActSeq = intent.act.seq
+      chooseActNow(events, intent.act, pose)
     }
     const world = worldOf(pose)
     previousArm = { left: world.rotation.leftUpperArm, right: world.rotation.rightUpperArm }
@@ -417,12 +637,15 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
       time,
       pose,
       travel: { id: current.track.id, time: trackLocalTime(current, time) },
-      wave: wave && time >= wave.start ? { id: wave.track.id, time: composed.waveLocal, weight: composed.waveWeight } : null,
+      act: wholeBody
+        ? { id: current.track.id, time: trackLocalTime(current, time), weight: 1 - armRest.left }
+        : act && time >= act.start ? { id: act.track.id, time: composed.actLocal, weight: composed.actWeight } : null,
+      attention: gaze,
       events,
     }
   }
 
-  return { step, heading }
+  return { step, heading, setStyle }
 }
 
 export type LibraryPerformer = ReturnType<typeof createLibraryPerformer>

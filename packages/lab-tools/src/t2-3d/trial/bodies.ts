@@ -1,6 +1,6 @@
 import type { VRM } from '@pixiv/three-vrm'
 import type { LibraryRig, RigPose } from '@proj-airi/motion-driver-humanoid/library'
-import type { Foot, Quat, Vec3 } from '@proj-airi/motion-library'
+import type { Foot, LibraryBone, Quat, Vec3 } from '@proj-airi/motion-library'
 import type { Object3D, SkinnedMesh } from 'three'
 
 import { buildLibraryRig } from '@proj-airi/motion-driver-humanoid/library'
@@ -23,6 +23,8 @@ export interface TrialBody {
   step: (pose: RigPose, dt: number) => void
   /** The final ankle of each foot after the format's frame: position and rotation from rest, in library axes and model units. */
   ankle: (foot: Foot) => { position: Vec3, turn: Quat }
+  /** A mapped bone's final world position after the format's frame, in library axes and model units; null when unmapped. */
+  joint: (bone: LibraryBone) => Vec3 | null
   /** Every skinned vertex in library axes and model units, and the triangle index over them. */
   mesh: () => { vertices: Float32Array, triangles: Uint32Array }
   /** Vertices of the bind pose, for framing. */
@@ -121,6 +123,10 @@ export async function loadMMDBody(path: string): Promise<TrialBody> {
       // PMX bones rest at the identity, so the world rotation is the turn from rest.
       return { position: toLibrary(flip, scratch), turn: toLibraryQuat(flip, turn) }
     },
+    joint(bone) {
+      const node = pose.bone(profile.bones[bone])
+      return node ? toLibrary(flip, node.getWorldPosition(scratch)) : null
+    },
     mesh: () => skinAll(meshes, flip),
     bind,
     digest: () => mmd.mesh.skeleton.bones.map(bone => [bone.position.x, bone.position.y, bone.position.z, bone.quaternion.x, bone.quaternion.y, bone.quaternion.z, bone.quaternion.w].map(round).join(',')).join(';'),
@@ -158,6 +164,10 @@ export async function loadVRMBody(path: string): Promise<TrialBody> {
       bone.getWorldPosition(scratch)
       bone.getWorldQuaternion(turn).multiply(restTurn[foot])
       return { position: toLibrary(flip, scratch), turn: toLibraryQuat(flip, turn) }
+    },
+    joint(bone) {
+      const node = vrm.humanoid.getRawBoneNode(bone)
+      return node ? toLibrary(flip, node.getWorldPosition(scratch)) : null
     },
     mesh: () => skinAll(meshes, flip),
     bind,

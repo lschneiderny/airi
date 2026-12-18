@@ -18,14 +18,18 @@ const WORLD_KEYED = /(?:Foot|Toes)$/
 type Locals = Partial<Record<LibraryBone, Quat>>
 
 function authoredLocals(clip: AuthoredClip, time: number, legs: Partial<Record<LibraryBone, Quat>> = {}): Locals {
+  return posedLocals(clip.bones, bone => evaluate(clip, bone, time), legs)
+}
+
+function posedLocals(bones: readonly LibraryBone[], angles: (bone: LibraryBone) => Vec3, legs: Partial<Record<LibraryBone, Quat>> = {}): Locals {
   const locals: Locals = {}
   const world: Partial<Record<LibraryBone, Quat>> = {}
   for (const bone of LIBRARY_BONES) {
     const parent = REFERENCE_BONES[bone].parent
     const parentWorld = parent ? world[parent] ?? IDENTITY : IDENTITY
     let local = IDENTITY
-    if (clip.bones.includes(bone)) {
-      const keyed = fromEulerDegrees(evaluate(clip, bone, time))
+    if (bones.includes(bone)) {
+      const keyed = fromEulerDegrees(angles(bone))
       local = legs[bone] ?? (WORLD_KEYED.test(bone) ? multiply(conjugate(parentWorld), keyed) : keyed)
       locals[bone] = local
     }
@@ -143,6 +147,7 @@ export function bakeClip(clip: AuthoredClip): Track {
   const roots: Vec3[] = times.map(time => writesRoot && clip.keys.some(key => key.root) ? evaluate(clip, 'root', time) : [0, REST_HIPS_HEIGHT, 0])
   const plants = new Map<Contact, Plant>()
   let previous: WorldPose | undefined
+  const planted = clip.plant && solveWorld(clip.plant.root, posedLocals(clip.bones, bone => clip.plant!.pose[bone] ?? [0, 0, 0]))
 
   times.forEach((time, index) => {
     if (!solvesRoot)
@@ -155,7 +160,7 @@ export function bakeClip(clip: AuthoredClip): Track {
       // A landing foot anchors where it touches down; a foot rolling onto another pivot, where that point stood a frame
       // earlier, so the roll does not drag it.
       if (plants.get(contact)?.pivot !== pivot) {
-        const where = footPoint(plants.has(contact) && previous ? previous : pose, contact.foot, pointOf(pivot))
+        const where = footPoint(plants.has(contact) && previous ? previous : planted ?? pose, contact.foot, pointOf(pivot))
         plants.set(contact, { pivot, anchor: [where[0], 0, where[2]] })
       }
       const plant = plants.get(contact)!

@@ -8,7 +8,14 @@ describe('the bundled library', () => {
     const library = await loadMotionLibrary()
     expect(library.rejected).toEqual([])
     expect([...library.tracks.keys()].sort()).toEqual([
+      'bow',
       'idle-breathe',
+      'nod',
+      'react-head-pat',
+      'react-touch-left',
+      'react-touch-right',
+      'rest-weight-left',
+      'rest-weight-right',
       'step-left',
       'step-right',
       'turn-step-left',
@@ -33,6 +40,8 @@ describe('the bundled library', () => {
       'walk-turn-right',
       'wave-left',
       'wave-right',
+      'wave-small-left',
+      'wave-small-right',
     ])
     expect(library.travel.entries.map(entry => entry.id)).toHaveLength(22)
   })

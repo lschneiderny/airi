@@ -1,0 +1,220 @@
+import type { MotionLibrary, Quat, Vec3 } from '@proj-airi/motion-library'
+
+import type { LibraryStyle } from '../acting'
+import type { LibraryActRequest, LibraryIntent, LibraryPerformerFrame } from './performer'
+import type { LibraryRigRest } from './rig'
+
+import { add, IDENTITY, loadMotionLibrary, MAX_ANGULAR_SPEED, multiply, REFERENCE_BONES, REST_HIPS_HEIGHT, rotate, solveWorld } from '@proj-airi/motion-library'
+import { beforeAll, describe, expect, it } from 'vitest'
+
+import { createLibraryPerformer } from './performer'
+import { buildLibraryRig, createRigSolver, LIBRARY_ARM_HANG } from './rig'
+
+let library: MotionLibrary
+
+beforeAll(async () => {
+  library = await loadMotionLibrary()
+})
+
+const DT = 1 / 60
+/** She faces +Z at the origin; her right is -X. */
+const START = { x: 0, z: 0, yaw: 0, restPhase: 0 }
+
+type Script = (index: number, frames: LibraryPerformerFrame[]) => Partial<LibraryIntent>
+
+function play(seconds: number, script: Script, options: { seed?: number, style?: LibraryStyle } = {}): LibraryPerformerFrame[] {
+  const performer = createLibraryPerformer({ library, seed: options.seed ?? 1, start: START, style: options.style })
+  const frames: LibraryPerformerFrame[] = []
+  for (let index = 0; index < Math.round(seconds / DT); index++)
+    frames.push(performer.step(DT, { goal: null, act: null, look: null, ...script(index, frames) }))
+  return frames
+}
+
+/** An act request without its sequence number. */
+type Ask = { [K in LibraryActRequest['kind']]: Omit<Extract<LibraryActRequest, { kind: K }>, 'seq'> }[LibraryActRequest['kind']]
+
+/** An act request from `at` seconds on, so it reaches the performer once. */
+function actAt(at: number, request: Ask, seq = 1): Script {
+  return index => index * DT >= at ? { act: { seq, ...request } as LibraryActRequest } : {}
+}
+
+function choices(frames: LibraryPerformerFrame[]): (string | null)[] {
+  return frames.flatMap(frame => frame.events.flatMap(event => event.kind === 'act-choice' ? [event.chosen] : []))
+}
+
+function angle(a: Quat, b: Quat): number {
+  return 2 * Math.acos(Math.min(1, Math.abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]))) * 180 / Math.PI
+}
+
+/** The largest turn of any bone between two updates, degrees. */
+function largestStep(frames: LibraryPerformerFrame[]): number {
+  let worst = 0
+  for (let i = 1; i < frames.length; i++) {
+    for (const [bone, rotation] of Object.entries(frames[i]!.pose.rotations))
+      worst = Math.max(worst, angle(frames[i - 1]!.pose.rotations[bone as keyof typeof frames[number]['pose']['rotations']] ?? IDENTITY, rotation))
+  }
+  return worst
+}
+
+/** A rest pose of the reference body, as a rig reads it. */
+function referenceRest(scale = 1, overrides: Partial<Record<string, Vec3>> = {}): LibraryRigRest {
+  const world = solveWorld([0, REST_HIPS_HEIGHT, 0], {})
+  const joints = Object.fromEntries(Object.keys(REFERENCE_BONES).map(bone => [bone, (overrides[bone] ?? world.position[bone as keyof typeof world.position]).map(value => value * scale) as unknown as Vec3]))
+  return { joints }
+}
+
+function segmentDistance(point: [number, number], a: [number, number], b: [number, number]): number {
+  const d = [b[0] - a[0], b[1] - a[1]]
+  const t = Math.max(0, Math.min(1, ((point[0] - a[0]) * d[0]! + (point[1] - a[1]) * d[1]!) / (d[0]! ** 2 + d[1]! ** 2)))
+  return Math.hypot(point[0] - a[0] - t * d[0]!, point[1] - a[1] - t * d[1]!)
+}
+
+/**
+ * How close the waving forearm and hand come to the head's centre, front on and in profile, on the reference body. The
+ * head's silhouette is about 0.11 leg lengths round its centre.
+ */
+function forearmClearance(frames: LibraryPerformerFrame[]): { front: number, profile: number } {
+  let front = Infinity
+  let profile = Infinity
+  for (const frame of frames.filter(candidate => candidate.act)) {
+    const w = solveWorld(frame.pose.root, { ...frame.pose.rotations, hips: multiply(frame.pose.facing, frame.pose.rotations.hips ?? IDENTITY) })
+    const head = add(w.position.head, rotate(w.rotation.head, [0, 0.1, 0.02]))
+    const elbow = w.position.rightLowerArm
+    const tip = add(w.position.rightHand, rotate(w.rotation.rightHand, [-0.08, 0, 0]))
+    front = Math.min(front, segmentDistance([head[0], head[1]], [elbow[0], elbow[1]], [tip[0], tip[1]]))
+    profile = Math.min(profile, segmentDistance([head[2], head[1]], [elbow[2], elbow[1]], [tip[2], tip[1]]))
+  }
+  return { front, profile }
+}
+
+const HEAD_RADIUS = 0.11
+
+describe('library acting', () => {
+  it('answers each request with the act its intent names', () => {
+    expect(choices(play(1, actAt(0.2, { kind: 'nod' })))).toEqual(['nod'])
+    expect(choices(play(1, actAt(0.2, { kind: 'touch', region: 'head' })))).toEqual(['react-head-pat'])
+    expect(choices(play(1, actAt(0.2, { kind: 'touch', region: 'left' })))).toEqual(['react-touch-left'])
+    expect(choices(play(1, actAt(0.2, { kind: 'touch', region: 'right' })))).toEqual(['react-touch-right'])
+    // At rest she waves the big wave with the hand on the target's side.
+    expect(choices(play(1, actAt(0.2, { kind: 'wave', target: [-2, 1.6, 3] })))).toEqual(['wave-right'])
+    expect(choices(play(1, actAt(0.2, { kind: 'wave', target: [2, 1.6, 3] })))).toEqual(['wave-left'])
+  })
+
+  it('bows in place with both feet planted and holds a goal until the bow ends', () => {
+    const rig = buildLibraryRig(referenceRest())
+    const solver = createRigSolver(rig)
+    const frames = play(5, index => ({ ...actAt(0.2, { kind: 'bow' })(index, []), goal: index * DT >= 0.8 ? { x: 0, z: 3, urgency: 0.5 } : null }))
+    const anchors = frames.map(frame => solver.solve(frame.pose, DT).report.anchors)
+    const bowing = frames.flatMap((frame, index) => frame.act?.id === 'bow' ? [index] : [])
+    expect(bowing.length).toBeGreaterThan(120)
+    for (const index of bowing) {
+      for (const foot of ['left', 'right'] as const)
+        expect(anchors[index]![foot]!.point).toEqual(anchors[bowing[0]!]![foot]!.point)
+    }
+    const walk = frames.findIndex(frame => frame.events.some(event => event.kind === 'travel-choice'))
+    expect(walk).toBeGreaterThan(bowing.at(-1)!)
+    // Her hips draw back over her heels as the trunk folds forward.
+    const deepest = frames[bowing[Math.floor(bowing.length / 2)]!]!
+    expect(deepest.pose.root[2]).toBeLessThan(frames[0]!.pose.root[2] - 0.04)
+  })
+
+  it('refuses a bow while she walks and keeps walking', () => {
+    const frames = play(4, index => ({ goal: { x: 0, z: 5, urgency: 0.5 }, ...actAt(1.5, { kind: 'bow' })(index, []) }))
+    expect(choices(frames)).toEqual([null])
+    expect(frames.some(frame => frame.events.some(event => event.kind === 'fallback' && event.reason === 'no-act-for-request'))).toBe(true)
+    expect(frames.at(-1)!.travel.id).toMatch(/^walk-/)
+  })
+
+  it('recovers from an interrupted act from where it was, without a snap', () => {
+    // A touch on her right cuts into the wave's stroke; the wave eases out under the reaction.
+    const frames = play(3, index => index * DT >= 0.9 ? { act: { seq: 2, kind: 'touch', region: 'right' } } : actAt(0.2, { kind: 'wave', target: [-2, 1.6, 3] })(index, []))
+    expect(frames.some(frame => frame.events.some(event => event.kind === 'act-interrupted' && event.id === 'wave-right'))).toBe(true)
+    // No bone turns faster than the library lets an authored track turn: 900 degrees a second, 15 an update.
+    expect(largestStep(frames)).toBeLessThan(MAX_ANGULAR_SPEED * DT)
+    // A touch during a bow hands her back to her rest from the bowed pose.
+    const bowed = play(3, index => index * DT >= 1.2 ? { act: { seq: 2, kind: 'touch', region: 'head' } } : actAt(0.2, { kind: 'bow' })(index, []))
+    expect(bowed.some(frame => frame.events.some(event => event.kind === 'act-interrupted' && event.id === 'bow'))).toBe(true)
+    expect(largestStep(bowed)).toBeLessThan(MAX_ANGULAR_SPEED * DT)
+  })
+
+  it('keeps the waving forearm clear of the head, front on and in profile, across the style range', () => {
+    for (const energy of [-1, 0, 1]) {
+      const clearance = forearmClearance(play(3, actAt(0.2, { kind: 'wave', target: [-2, 1.6, 3] }), { style: { energy, armCarry: 0 } }))
+      expect(clearance.front, `energy ${energy}`).toBeGreaterThan(HEAD_RADIUS)
+      expect(clearance.profile, `energy ${energy}`).toBeGreaterThan(HEAD_RADIUS)
+    }
+  })
+
+  it('leads a glance with the eyes and lets the head follow', () => {
+    // Something on her left, behind her shoulder line.
+    const frames = play(1.5, index => index * DT >= 0.2 ? { look: { target: [3, 1.6, 1] } } : {})
+    const onset = (pick: (frame: LibraryPerformerFrame) => number) => frames.findIndex(frame => pick(frame) > 5 * Math.PI / 180)
+    const eyes = onset(frame => frame.attention.eyes.yaw)
+    const head = onset(frame => frame.attention.head.yaw)
+    expect(eyes).toBeGreaterThan(0)
+    expect(head).toBeGreaterThan(eyes + 3)
+    const last = frames.at(-1)!.attention
+    expect(last.head.yaw + last.eyes.yaw).toBeCloseTo(Math.atan2(3, 1), 1)
+    expect(last.head.yaw).toBeGreaterThan(last.eyes.yaw)
+  })
+
+  it('glances mid-walk without changing her route or footing, and looks back before she stops', () => {
+    const goal = { x: 0, z: 6, urgency: 0.5 }
+    const plain = play(9, () => ({ goal }))
+    const looking = play(9, index => ({ goal, look: index * DT >= 2.5 && index * DT < 7 ? { target: [4, 1.6, 2] } : null }))
+    for (let i = 0; i < plain.length; i++) {
+      expect(looking[i]!.pose.root).toEqual(plain[i]!.pose.root)
+      expect(looking[i]!.pose.contacts).toEqual(plain[i]!.pose.contacts)
+    }
+    const glance = looking.filter((_, index) => index * DT > 3 && index * DT < 3.5)
+    expect(Math.max(...glance.map(frame => frame.attention.head.yaw + frame.attention.eyes.yaw))).toBeGreaterThan(0.6)
+    // Before the stop begins, attention is back on her way.
+    const stop = looking.findIndex(frame => frame.travel.id.startsWith('walk-stop-'))
+    expect(stop).toBeGreaterThan(0)
+    const returned = looking.findIndex(frame => frame.attention.returning)
+    expect(returned).toBeGreaterThan(0)
+    expect(returned).toBeLessThan(stop)
+    expect(Math.abs(looking[stop]!.attention.head.yaw)).toBeLessThan(0.2)
+  })
+
+  it('changes rest now and then without moving her feet, the same way for the same seed', () => {
+    const rig = buildLibraryRig(referenceRest())
+    const solver = createRigSolver(rig)
+    const frames = play(40, () => ({}), { seed: 3 })
+    const rests = frames.flatMap(frame => frame.events.flatMap(event => event.kind === 'rest-choice' ? [event.chosen] : []))
+    expect(new Set(rests).size).toBeGreaterThanOrEqual(2)
+    const anchors = frames.map(frame => solver.solve(frame.pose, DT).report.anchors)
+    for (const foot of ['left', 'right'] as const)
+      expect(new Set(anchors.map(anchor => anchor[foot]!.point.join(','))).size).toBe(1)
+    expect(largestStep(frames)).toBeLessThan(2)
+    expect(play(40, () => ({}), { seed: 3 }).map(frame => frame.travel.id)).toEqual(frames.map(frame => frame.travel.id))
+  })
+})
+
+describe('arm carriage', () => {
+  /** The hang of the solved left arm, radians out from straight down. */
+  function hang(rest: LibraryRigRest, armCarry: number): number {
+    const rig = buildLibraryRig(rest)
+    const solver = createRigSolver(rig)
+    const frame = play(0.1, () => ({}), { style: { energy: 0, armCarry } }).at(-1)!
+    const { pose } = solver.solve(frame.pose, DT)
+    const down = rotate(pose.rotations.leftUpperArm!, [1, 0, 0])
+    const lower = rotate(pose.rotations.leftLowerArm!, [1, 0, 0])
+    const along = [down[0] * 0.28 + lower[0] * 0.25, down[1] * 0.28 + lower[1] * 0.25]
+    return Math.atan2(along[0]!, -along[1]!)
+  }
+
+  it('hangs the arms closer on a rig with narrow hips and keeps the hands outside them', () => {
+    const world = solveWorld([0, REST_HIPS_HEIGHT, 0], {})
+    const narrow = referenceRest(1, { leftUpperLeg: [0.06, world.position.leftUpperLeg[1], 0], rightUpperLeg: [-0.06, world.position.rightUpperLeg[1], 0] })
+    const wide = referenceRest(1, { leftUpperLeg: [0.14, world.position.leftUpperLeg[1], 0], rightUpperLeg: [-0.14, world.position.rightUpperLeg[1], 0] })
+    const narrowRig = buildLibraryRig(narrow)
+    const wideRig = buildLibraryRig(wide)
+    expect(narrowRig.arms!.hang).toBeLessThan(LIBRARY_ARM_HANG)
+    expect(wideRig.arms!.hang).toBeGreaterThan(narrowRig.arms!.hang)
+    expect(hang(narrow, 0)).toBeLessThan(hang(wide, 0))
+    // The style moves the hang either way, never inside the clearance.
+    expect(hang(narrow, 6)).toBeGreaterThan(hang(narrow, 0))
+    expect(hang(wide, -6)).toBeGreaterThanOrEqual(wideRig.arms!.clear - 0.02)
+  })
+})

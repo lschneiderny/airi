@@ -11,8 +11,8 @@ A track's rotations are local to the parent bone and relative to the T-pose rest
 | Kind | Entries |
 | --- | --- |
 | Travel | `walk-start-*`, `walk-stride-*`, `walk-stride-lively-*`, `walk-stride-short-*`, `walk-stride-shorten-*` and `walk-stride-lengthen-*` (between the everyday and short strides), `walk-stop-*`, `walk-stop-short-*`, `walk-turn-*` (a stop that pivots 90 degrees on the braking foot's ball), `turn-step-*` (a 90-degree turn on the spot) and `step-*` (a short step from rest to rest), each on the left and right foot |
-| Gesture | `wave-right`, `wave-left` |
-| Rest | `idle-breathe`, the loop the VRM stage idles on |
+| Gesture | `wave-right`, `wave-left` (an arm raised beside the head with three beats of varied length and a trailing wrist), `wave-small-right`, `wave-small-left` (low, two beats, for while she walks), `nod`, `bow` (whole body: the hips fold and draw back over planted feet), `react-touch-right`, `react-touch-left` (a flinch from a touch on that arm) and `react-head-pat` |
+| Rest | `idle-breathe`, the loop the VRM stage idles on; `rest-weight-left` and `rest-weight-right`, contrapposto loops with the weight on one leg, which Natural moves between |
 
 ## Usage
 

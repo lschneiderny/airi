@@ -27,6 +27,11 @@ export interface AuthoredClip {
   keys: Key[]
   /** Contacts in seconds. A planted pivot stays where it landed while the keyed root moves over it. */
   contacts: Contact[]
+  /**
+   * Where planted feet stand, as a pose and hips position: a rest that shifts her weight keeps her feet where this pose
+   * puts them instead of where its own first key would. Without it a foot plants where it first touches down.
+   */
+  plant?: { root: Vec3, pose: KeyPose }
   exits: number[]
   phases?: Track['phases']
   accents?: number[]

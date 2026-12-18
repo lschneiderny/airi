@@ -3,6 +3,7 @@
   "type": "module",
   "private": true,
   "exports": {
+    "./acting": "./src/acting/index.ts",
     "./body-model": "./src/body-model/index.ts",
     "./clip-mask": "./src/clip-mask/index.ts",
     "./clip-meta": "./src/clip-meta/index.ts",

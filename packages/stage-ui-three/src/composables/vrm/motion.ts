@@ -110,7 +110,7 @@ export class VRMMotion {
       return
     }
     if (this.state === 'ready' && this.performer && this.solver) {
-      const frame = this.performer.step(delta, { goal: null, wave: null })
+      const frame = this.performer.step(delta, { goal: null, act: null })
       applyVRMLibraryPose(this.vrm, this.solver.solve(frame.pose, delta).pose)
       return
     }
