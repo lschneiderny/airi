@@ -56,7 +56,7 @@ const dragStartDip = 8
 const provisionalModelHeight = 20
 
 const settingsStore = useSettings()
-const { stageModelRenderer, stageModelSelectedUrl } = storeToRefs(settingsStore)
+const { stageModelRenderer, stageModelSelected, stageModelSelectedUrl } = storeToRefs(settingsStore)
 const { stageCharacterHeight } = storeToRefs(useMMDPerformanceSettings())
 const motionDiagnostics = useMMDMotionDiagnostics()
 const mmdExpressionStore = useMMDExpressionStore()
@@ -126,7 +126,8 @@ const rowDisplays = computed<StageRowDisplay[]>((previous) => {
     .map(display => ({ id: display.id, workArea: display.workArea }))
   return previous && isEqual(previous, next) ? previous : next
 })
-const measuredModelHeight = computed(() => motionDiagnostics.snapshot.stageModel?.height ?? null)
+// A measurement still published for the model a switch replaced does not size the new one.
+const measuredModelHeight = computed(() => motionDiagnostics.snapshot.loadedModelKey === stageModelSelected.value ? motionDiagnostics.snapshot.stageModel?.height ?? null : null)
 // Only MMD and VRM stand in the world, so without them there is no row, no world and no hand-off.
 const row = computed<StageRow | null>(() => {
   if (!standsInWorld.value || rowDisplays.value.length === 0)
