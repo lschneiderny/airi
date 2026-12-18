@@ -100,6 +100,38 @@ describe('library acting', () => {
     expect(choices(play(1, actAt(0.2, { kind: 'wave', target: [2, 1.6, 3] })))).toEqual(['wave-left'])
   })
 
+  it('turns on the spot toward someone far round her side before she waves, unless the host keeps her facing', () => {
+    // A person level with her right shoulder: 90 degrees round, past the 50 degrees she waves across.
+    const wave = actAt(0.2, { kind: 'wave', target: [-3, 1.6, 0] })
+    const frames = play(4, wave)
+    expect(choices(frames)).toEqual(['wave-right'])
+    const turn = frames.findIndex(frame => frame.events.some(event => event.kind === 'travel-choice' && event.chosen === 'turn-step-right'))
+    const waving = frames.findIndex(frame => frame.act?.id === 'wave-right')
+    expect(turn).toBeGreaterThanOrEqual(0)
+    expect(waving).toBeGreaterThan(turn)
+    // She turns until the person is 15 degrees off her front, not all the way round: about 90 - 15 degrees.
+    expect(angle(frames.at(-1)!.pose.facing, IDENTITY)).toBeCloseTo(75, 0)
+
+    const kept = createLibraryPerformer({ library, seed: 1, start: START, turnToWave: false })
+    const keptFrames = Array.from({ length: 240 }, (_, index) => kept.step(DT, { goal: null, act: null, look: null, ...wave(index, []) }))
+    expect(choices(keptFrames)).toEqual(['wave-right'])
+    expect(keptFrames.some(frame => frame.events.some(event => event.kind === 'travel-choice'))).toBe(false)
+  })
+
+  it('eases a cancelled wave out from where it was and reports it interrupted', () => {
+    const performer = createLibraryPerformer({ library, seed: 1, start: START })
+    const frames: LibraryPerformerFrame[] = []
+    for (let index = 0; index < 180; index++) {
+      if (index === 90)
+        performer.cancel()
+      frames.push(performer.step(DT, { goal: null, act: null, look: null, ...actAt(0.2, { kind: 'wave', target: [-2, 1.6, 3] })(index, frames) }))
+    }
+    expect(frames[89]!.act?.id).toBe('wave-right')
+    expect(frames.some(frame => frame.events.some(event => event.kind === 'act-interrupted' && event.id === 'wave-right' && event.by === 'cancel'))).toBe(true)
+    expect(frames.at(-1)!.act).toBeNull()
+    expect(largestStep(frames)).toBeLessThan(MAX_ANGULAR_SPEED * DT)
+  })
+
   it('bows in place with both feet planted and holds a goal until the bow ends', () => {
     const rig = buildLibraryRig(referenceRest())
     const solver = createRigSolver(rig)

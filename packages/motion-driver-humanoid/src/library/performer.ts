@@ -78,6 +78,11 @@ export interface LibraryPerformerOptions {
   /** Where she stands at first, in leg lengths, her heading in radians from +Z toward +X, and the rest loop's phase. */
   start: { x: number, z: number, yaw: number, restPhase: number }
   style?: LibraryStyle
+  /**
+   * Whether she may turn on the spot to face someone she waves to from far round her side; true when absent. A host
+   * that does not let the library place her feet and facing turns it off.
+   */
+  turnToWave?: boolean
 }
 
 interface Instance {
@@ -116,6 +121,13 @@ const HEAD_SHARE = { upperChest: 0.15, neck: 0.35, head: 0.5 } as const
 const PITCH_SHARE = { upperChest: 0, neck: 0.4, head: 0.6 } as const
 /** The share of the style's amplitude change an act's arms take. */
 const ARM_AMPLITUDE_SHARE = 0.25
+/**
+ * A wave toward someone further round than this from her heading, radians, turns her toward them first: from far round
+ * her side, the waving hand would come between their eyes and her face.
+ */
+const WAVE_FACING = 50 * Math.PI / 180
+/** How far round she leaves a wave's target after turning, radians: a turn need not face the person squarely. */
+const WAVE_FACING_SLACK = 15 * Math.PI / 180
 /** How far the goal must move before a stride that has just landed is reconsidered, in leg lengths. */
 const GOAL_CHANGE = 0.05
 
@@ -201,6 +213,8 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
   let gaze = { eyes: { yaw: 0, pitch: 0 }, head: { yaw: 0, pitch: 0 }, looking: false, returning: false }
   let repeats = 0
   let lastFallback: string | null = null
+  /** The playing travel entry turns her to face a wave's target, not toward a goal, so its end is no arrival. */
+  let facingTurn = false
   /** The goal the playing entry was chosen for. */
   let decidedGoal: { x: number, z: number } | null = null
   let previous: LibraryPose | null = null
@@ -254,6 +268,7 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
       center = [point[0], 0, point[2]]
     }
     const yaw = heading()
+    facingTurn = false
     current = { track, entry, start: at - phase / tempo, pivot, origin: pick(world), center, yaw0: yaw, yaw1: yaw + steer, warp, tempo }
     const next = sampleInstance(current, at)
     const rotations: Partial<Record<LibraryBone, Quat>> = {}
@@ -294,7 +309,7 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     if (!choice.entry) {
       if (ended) {
         // A stop ends in a stance: hand over to the rest loop on both feet. A goal still out of reach was reported as a fallback.
-        if (!goal || goal.distance < ARRIVE_TOLERANCE)
+        if (!facingTurn && (!goal || goal.distance < ARRIVE_TOLERANCE))
           events.push({ kind: 'arrive', time: at, error: goal ? goal.distance : 0 })
         begin(restTrack(), null, at, pose, 'both', 1, 0)
       }
@@ -471,9 +486,32 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     return current.entry !== null
   }
 
+  /**
+   * The turn on the spot toward a wave's target far round her side, at rest, and when the wave may begin, as the turn's
+   * window closes. Null when she need not or cannot turn.
+   */
+  function faceWave(target: Vec3, pose: LibraryPose): { entry: TravelEntry, track: Track, steer: number, delay: number } | null {
+    if (options.turnToWave === false || travelling() || wholeBody)
+      return null
+    const world = worldOf(pose)
+    const toward = rotate(yawQuat(-heading()), sub(target, world.position.upperChest))
+    const off = Math.atan2(toward[0], toward[2])
+    if (Math.abs(off) <= WAVE_FACING)
+      return null
+    // A turn opens best with the foot on its side: turning left, she steps out with the left foot.
+    const foot: Foot = off > 0 ? 'left' : 'right'
+    const entry = library.travel.entries.find(candidate => candidate.role === 'step' && candidate.distance === 0 && candidate.foot === foot && candidate.turn.max > 0)
+    const track = entry && library.tracks.get(entry.id)
+    if (!entry || !track || (pose.contacts.left === null) !== (pose.contacts.right === null))
+      return null
+    const steer = Math.sign(off) * Math.min(entry.turn.max, Math.abs(off) - WAVE_FACING_SLACK)
+    return { entry, track, steer, delay: entry.turn.end }
+  }
+
   function chooseActNow(events: LibraryEvent[], request: LibraryActRequest, pose: LibraryPose): void {
     const world = worldOf(pose)
-    const direction = request.kind === 'wave' ? unit3(rotate(yawQuat(-heading()), sub(request.target, world.position.upperChest))) : undefined
+    const facing = request.kind === 'wave' ? faceWave(request.target, pose) : null
+    const direction = request.kind === 'wave' ? unit3(rotate(yawQuat(-(heading() + (facing?.steer ?? 0))), sub(request.target, world.position.upperChest))) : undefined
     const choice = chooseAct(acts, {
       kind: request.kind,
       direction,
@@ -489,6 +527,11 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
       return
     }
     lastActOf[request.kind] = choice.track.id
+    if (facing) {
+      events.push({ kind: 'travel-choice', time, from: current.track.id, chosen: facing.entry.id, warp: 1, steer: facing.steer, candidates: [], phase: 0, goal: null })
+      begin(facing.track, facing.entry, time, pose, facing.entry.foot === 'left' ? 'right' : 'left', 1, facing.steer)
+      facingTurn = true
+    }
     const tempo = 1 + 0.12 * style.energy
     const amplitude = 1 + 0.3 * style.energy
     // Whatever plays now eases out from where it is, so nothing snaps back to rest.
@@ -508,7 +551,7 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
       begin(choice.track, null, time, pose, 'both', 1, 0, 0, WHOLE_BODY_BLEND_SECONDS, tempo)
       return
     }
-    act = { track: choice.track, start: time + choice.delay, tempo, amplitude, fade: null, takesOver }
+    act = { track: choice.track, start: time + choice.delay + (facing?.delay ?? 0), tempo, amplitude, fade: null, takesOver }
   }
 
   /** The rest she returns to: the one she rested in last, so a walk or an act ends where she was. */
@@ -584,9 +627,31 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     style = clampStyle(next)
   }
 
+  let cancelling = false
+  /** Ends the act that plays, from where it is: a layered act eases out, a whole-body act blends back into her rest. */
+  function cancel(): void {
+    cancelling = true
+  }
+
+  function endActNow(events: LibraryEvent[]): void {
+    cancelling = false
+    if (act) {
+      events.push({ kind: 'act-interrupted', time, id: act.track.id, by: 'cancel' })
+      fading = { ...act, fade: { start: time, from: actWeightAt(act, time) } }
+      act = null
+    }
+    if (wholeBody && previous) {
+      events.push({ kind: 'act-interrupted', time, id: current.track.id, by: 'cancel' })
+      wholeBody = null
+      begin(restTrack(), null, time, { ...compose(time, false).pose, contacts: previous.contacts }, 'both', 1, 0, 0, WHOLE_BODY_BLEND_SECONDS)
+    }
+  }
+
   function step(dt: number, intent: LibraryIntent): LibraryPerformerFrame {
     const events: LibraryEvent[] = []
     time += dt
+    if (cancelling)
+      endActNow(events)
     if (previous && goalChanged(intent) && time - current.start <= redirectWindow(current) + 1e-9)
       redirect(events, intent, time, { ...compose(time, false).pose, contacts: previous.contacts }, dt)
     // A whole-body act holds a goal until it ends, then she returns to her rest from where it left her.
@@ -645,7 +710,7 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     }
   }
 
-  return { step, heading, setStyle }
+  return { step, heading, setStyle, cancel }
 }
 
 export type LibraryPerformer = ReturnType<typeof createLibraryPerformer>
