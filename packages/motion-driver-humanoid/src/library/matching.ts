@@ -25,7 +25,11 @@ export interface TravelQuery {
   redirect?: boolean
 }
 
-export type CandidateRejection = 'role' | 'pose' | 'support' | 'facing'
+/**
+ * Why a candidate cannot play. `unreached` refuses keeping still at rest when an entry would bring her within
+ * `ARRIVE_TOLERANCE` of a goal she has not reached, so a reachable goal is never left waiting.
+ */
+export type CandidateRejection = 'role' | 'pose' | 'support' | 'facing' | 'unreached'
 
 export interface TravelCandidate {
   /** An index entry, or `continue` to keep the motion that plays (rest, or the end of a stop). */
@@ -360,7 +364,13 @@ export function chooseTravel(index: TravelIndex, query: TravelQuery, random: () 
     candidates.push({ id: query.redirect && entry.id === query.current?.id ? 'continue' : entry.id, cost, terms })
   }
 
-  const ranked = candidates.filter(candidate => candidate.rejected === undefined).sort((a, b) => a.cost - b.cost)
+  // Keeping still is no answer to a goal she has not reached while an entry would bring her within reach of it.
+  // She then takes one of those entries.
+  const stay = candidates.find(candidate => candidate.id === 'continue')
+  const reaches = candidates.filter(candidate => candidate.rejected === undefined && (plans.get(candidate.id)?.error ?? Infinity) < Math.min(ARRIVE_TOLERANCE, goal?.distance ?? 0))
+  if (stay && !arrived && reaches.length > 0)
+    stay.rejected = 'unreached'
+  const ranked = (stay?.rejected === 'unreached' ? reaches : candidates.filter(candidate => candidate.rejected === undefined)).sort((a, b) => a.cost - b.cost)
   const best = ranked[0]
   const entry = best && best.id !== 'continue' ? index.entries.find(candidate => candidate.id === best.id)! : null
   let fallback: TravelChoice['fallback'] = null
