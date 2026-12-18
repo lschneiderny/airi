@@ -1,0 +1,190 @@
+import type { Foot, MotionLibrary, Vec3 } from '@proj-airi/motion-library'
+
+import type { LibraryTrialCue, LibraryTrialFrame } from './trial'
+
+import { loadMotionLibrary, REST_HIPS_HEIGHT, rotate, solveWorld } from '@proj-airi/motion-library'
+import { beforeAll, describe, expect, it } from 'vitest'
+
+import { chooseTravel } from './matching'
+import { buildLibraryRig, createRigSolver } from './rig'
+import { createLibraryTrial } from './trial'
+
+let library: MotionLibrary
+
+beforeAll(async () => {
+  library = await loadMotionLibrary()
+})
+
+const DT = 1 / 60
+const START = { x: 0, z: 0, yaw: Math.PI / 2, restPhase: 0 }
+
+function run(options: { seconds: number, cues: LibraryTrialCue[], start?: typeof START, seed?: number }): LibraryTrialFrame[] {
+  const trial = createLibraryTrial({ library, seed: options.seed ?? 1, start: options.start ?? START, cues: options.cues })
+  return Array.from({ length: Math.round(options.seconds / DT) }, () => trial.step(DT))
+}
+
+function chosen(frames: LibraryTrialFrame[]): string[] {
+  return frames.flatMap(frame => frame.events.flatMap(event => event.kind === 'travel-choice' ? [event.chosen] : []))
+}
+
+describe('library trial', () => {
+  it('walks to a goal through matched entries and stops near it', () => {
+    const frames = run({ seconds: 8, cues: [{ at: 0.5, kind: 'goal', x: 4, urgency: 0.5 }] })
+    const picks = chosen(frames)
+    expect(picks[0]).toMatch(/^walk-start-/)
+    expect(picks.at(-1)).toMatch(/^walk-stop-/)
+    expect(picks.filter(id => id.includes('stride')).length).toBeGreaterThanOrEqual(3)
+    const last = frames.at(-1)!
+    expect(last.travel.id).toBe('idle-breathe')
+    expect(Math.abs(last.pose.root[0] - 4)).toBeLessThan(0.2)
+  })
+
+  it('changes the first step with her weight and the strides with the distance', () => {
+    const goal: LibraryTrialCue[] = [{ at: 0.1, kind: 'goal', x: 4, urgency: 0.5 }]
+    // The rest loop carries her weight to one foot and then the other; she steps off with the free foot.
+    const early = chosen(run({ seconds: 2, cues: goal, start: { ...START, restPhase: 1.6 } }))[0]
+    const late = chosen(run({ seconds: 2, cues: goal, start: { ...START, restPhase: 4.8 } }))[0]
+    expect(new Set([early, late])).toEqual(new Set(['walk-start-left', 'walk-start-right']))
+    const near = chosen(run({ seconds: 8, cues: [{ at: 0.1, kind: 'goal', x: 2, urgency: 0.5 }] }))
+    const far = chosen(run({ seconds: 10, cues: [{ at: 0.1, kind: 'goal', x: 6, urgency: 0.5 }] }))
+    expect(far.length).toBeGreaterThan(near.length)
+  })
+
+  it('steps off with the foot on the side of the goal', () => {
+    const start = library.travel.entries.find(entry => entry.role === 'start')!.entry
+    const first = (heading: number) => chooseTravel(library.travel, { from: 'rest', current: null, pose: { ...start, support: 'both' }, lean: 0, goal: { distance: 3, heading, urgency: 0.5 }, repeats: 0 }, () => 0.5).entry?.id
+    expect(first(0.2)).toBe('walk-start-left')
+    expect(first(-0.2)).toBe('walk-start-right')
+  })
+
+  it('reports a goal far round that steering cannot reach as needing a turn', () => {
+    const start = library.travel.entries.find(entry => entry.role === 'start')!.entry
+    const choice = chooseTravel(library.travel, { from: 'rest', current: null, pose: { ...start, support: 'both' }, lean: 0, goal: { distance: 0.65, heading: 1.48, urgency: 0.5 }, repeats: 0 }, () => 0.5)
+    expect(choice.entry).toBeNull()
+    expect(choice.fallback).toBe('needs-turn')
+  })
+
+  it('prefers the lively stride when the goal is urgent', () => {
+    const calm = chosen(run({ seconds: 6, cues: [{ at: 0.1, kind: 'goal', x: 5, urgency: 0.4 }] }))
+    const urgent = chosen(run({ seconds: 6, cues: [{ at: 0.1, kind: 'goal', x: 5, urgency: 0.9 }] }))
+    expect(calm.some(id => id.includes('lively'))).toBe(false)
+    expect(urgent.some(id => id.includes('lively'))).toBe(true)
+  })
+
+  it('reports a fallback and stays at rest when the goal needs a turn the library lacks', () => {
+    const frames = run({ seconds: 2, cues: [{ at: 0.1, kind: 'goal', x: -4, urgency: 0.5 }] })
+    const reasons = frames.flatMap(frame => frame.events.flatMap(event => event.kind === 'fallback' ? [event.reason] : []))
+    expect(reasons).toEqual(['needs-turn'])
+    expect(chosen(frames)).toEqual([])
+    expect(frames.at(-1)!.travel.id).toBe('idle-breathe')
+  })
+
+  it('reports a goal too near to step to and stays at rest', () => {
+    // Staying still beats a start and a stop, which would carry her past a goal 0.3 leg lengths ahead.
+    const frames = run({ seconds: 2, cues: [{ at: 0.1, kind: 'goal', x: 0.3, urgency: 0.5 }] })
+    const kinds = frames.flatMap(frame => frame.events.map(event => event.kind === 'fallback' ? event.reason : event.kind))
+    expect(kinds).toEqual(['too-near'])
+    expect(frames.at(-1)!.travel.id).toBe('idle-breathe')
+  })
+
+  it('does not report arrival when the walk overshoots the goal', () => {
+    // The shortest walk with a stride runs past a goal one leg length ahead, which then lies behind her.
+    const frames = run({ seconds: 6, cues: [{ at: 0.1, kind: 'goal', x: 1, urgency: 0.5 }] })
+    const kinds = frames.flatMap(frame => frame.events.map(event => event.kind === 'fallback' ? event.reason : event.kind))
+    expect(kinds).toContain('needs-turn')
+    expect(kinds).not.toContain('arrive')
+  })
+
+  it('waves with the hand on the target side while the legs keep walking', () => {
+    const wave = (target: Vec3) => run({ seconds: 5, cues: [{ at: 0.1, kind: 'goal', x: 5, urgency: 0.5 }, { at: 2, kind: 'wave', target }] })
+    // She heads along +X, so her left is -Z.
+    const leftSide = wave([4, 1.4, -2])
+    const rightSide = wave([4, 1.4, 2])
+    const hand = (frames: LibraryTrialFrame[]) => frames.flatMap(frame => frame.events.flatMap(event => event.kind === 'wave-choice' ? [event.chosen] : []))
+    expect(hand(leftSide)).toEqual(['wave-left'])
+    expect(hand(rightSide)).toEqual(['wave-right'])
+    const waving = rightSide.filter(frame => frame.wave)
+    expect(waving.length).toBeGreaterThan(100)
+    expect(waving.every(frame => frame.travel.id.startsWith('walk-'))).toBe(true)
+  })
+
+  it('layers the wave once through a travel switch', () => {
+    // A wave started just before the start-to-stride switch: the switch must not turn the arm or trunk by the wave twice.
+    const frames = run({ seconds: 4, cues: [{ at: 0.5, kind: 'goal', x: 4.6, urgency: 0.5 }, { at: 1.55, kind: 'wave', target: [3.5, 1.5, 3] }] })
+    let worst = 0
+    for (let i = 1; i < frames.length; i++) {
+      for (const bone of ['rightUpperArm', 'rightLowerArm', 'spine', 'chest', 'upperChest', 'neck', 'head'] as const) {
+        const a = frames[i - 1]!.pose.rotations[bone]!
+        const b = frames[i]!.pose.rotations[bone]!
+        const dot = Math.min(1, Math.abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]))
+        worst = Math.max(worst, 2 * Math.acos(dot) * 180 / Math.PI)
+      }
+    }
+    // The wave's own stroke turns the forearm about 8 degrees a frame; the doubled layer turned it about 23.
+    expect(worst).toBeLessThan(10)
+  })
+
+  it('replays the same frames from the same seed and inputs', () => {
+    const cues: LibraryTrialCue[] = [{ at: 0.3, kind: 'goal', x: 5, urgency: 0.6 }, { at: 2.4, kind: 'wave', target: [5, 1.4, 2] }]
+    const a = run({ seconds: 8, cues, seed: 7 })
+    const b = run({ seconds: 8, cues, seed: 7 })
+    expect(JSON.stringify(b)).toBe(JSON.stringify(a))
+  })
+})
+
+describe('rig solver', () => {
+  /** The reference body at rest, then the same body with longer shins and arms hanging in an A pose. */
+  function restOf(shin: number, armDrop: number) {
+    const world = solveWorld([0, REST_HIPS_HEIGHT, 0], {})
+    const joints = { ...world.position }
+    for (const side of ['left', 'right'] as const) {
+      const sign = side === 'left' ? 1 : -1
+      joints[`${side}Foot`] = [joints[`${side}Foot`][0], joints[`${side}LowerLeg`][1] - shin, 0]
+      joints[`${side}Toes`] = [joints[`${side}Foot`][0], joints[`${side}Foot`][1] - 0.06, 0.13]
+      const shoulder = joints[`${side}UpperArm`]
+      const along = (length: number): Vec3 => [sign * length * Math.cos(armDrop), -length * Math.sin(armDrop), 0]
+      joints[`${side}LowerArm`] = [shoulder[0] + along(0.28)[0], shoulder[1] + along(0.28)[1], 0]
+      joints[`${side}Hand`] = [shoulder[0] + along(0.53)[0], shoulder[1] + along(0.53)[1], 0]
+    }
+    const lift = joints.leftToes[1] - 0.02
+    for (const bone of Object.keys(joints) as (keyof typeof joints)[])
+      joints[bone] = [joints[bone][0], joints[bone][1] - lift, joints[bone][2]]
+    return { joints }
+  }
+
+  it.each([[0.5, 0], [0.6, 0.7]])('keeps planted pivots on the ground on a rig with shin %s and arm drop %s', (shin, armDrop) => {
+    const rig = buildLibraryRig(restOf(shin, armDrop))
+    const solver = createRigSolver(rig)
+    const frames = run({ seconds: 7, cues: [{ at: 0.2, kind: 'goal', x: 4, urgency: 0.5 }, { at: 2, kind: 'wave', target: [4, 1.4, 2] }] })
+    let worst = 0
+    const held: Record<Foot, { id: number, pivot: string, point: Vec3 } | null> = { left: null, right: null }
+    for (const frame of frames) {
+      const { pose, report } = solver.solve(frame.pose, DT)
+      // Forward kinematics of the solved rig, with each pivot measured where the rig's own foot puts it.
+      const position: Partial<Record<string, Vec3>> = { hips: pose.hips }
+      for (const bone of rig.bones) {
+        const parent = rig.parent[bone]
+        if (!parent)
+          continue
+        const offset = rotate(pose.rotations[parent]!, [rig.rest[bone]![0] - rig.rest[parent]![0], rig.rest[bone]![1] - rig.rest[parent]![1], rig.rest[bone]![2] - rig.rest[parent]![2]])
+        position[bone] = [position[parent]![0] + offset[0], position[parent]![1] + offset[1], position[parent]![2] + offset[2]]
+      }
+      for (const foot of ['left', 'right'] as const) {
+        const contact = frame.pose.contacts[foot]
+        expect(report.reach[foot]).toBeLessThan(0.01)
+        if (!contact) {
+          held[foot] = null
+          continue
+        }
+        const pivot = contact.pivot === 'ball' ? 'ball' : 'heel'
+        const at = rotate(pose.rotations[`${foot}Foot`]!, rig.pivots[foot][pivot])
+        const point: Vec3 = [position[`${foot}Foot`]![0] + at[0], position[`${foot}Foot`]![1] + at[1], position[`${foot}Foot`]![2] + at[2]]
+        const same = held[foot] && held[foot]!.id === contact.id && held[foot]!.pivot === pivot
+        if (!same)
+          held[foot] = { id: contact.id, pivot, point }
+        worst = Math.max(worst, Math.hypot(point[0] - held[foot]!.point[0], point[2] - held[foot]!.point[2]) / rig.legLength, Math.abs(point[1]) / rig.legLength)
+      }
+    }
+    expect(worst).toBeLessThan(0.005)
+  })
+})

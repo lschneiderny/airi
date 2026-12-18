@@ -10,8 +10,9 @@
     "./dynamics": "./src/dynamics/index.ts",
     "./foot-contact": "./src/foot-contact/index.ts",
     "./idle-clips": "./src/idle-clips/index.ts",
-    "./look-at": "./src/look-at/index.ts",
+    "./library": "./src/library/index.ts",
     "./locomotion": "./src/locomotion/index.ts",
+    "./look-at": "./src/look-at/index.ts",
     "./motion-trace": "./src/motion-trace/index.ts",
     "./noise": "./src/noise/index.ts",
     "./performance": "./src/performance/index.ts",
@@ -25,6 +26,7 @@
     "test:run": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
+    "@proj-airi/motion-library": "workspace:^",
     "@proj-airi/stage-shared": "workspace:^"
   },
   "devDependencies": {

@@ -24,6 +24,22 @@ deterministic motion algorithms for reusable character motion drivers.
 - `./foot-contact`: planted foot anchors, eased contact, shared pelvis reach
   correction, signed knee pre-bend, body-turn step arcs, and placed-step arcs
   (`planFootPlacement`).
+- `./library`: the library performer that plays `@proj-airi/motion-library` on any humanoid. `chooseTravel` is motion
+  matching over the travel index: from the live pose's ankles, speed and the lean that says which foot carries her,
+  the goal's distance, turn and urgency, and the entry that just ended, it scores every start, stride and stop the
+  role allows (or keeping still) and rejects entries by role, chaining, support and facing. `chooseWave` picks the hand
+  whose aim points at the target, timed to the asked beat, preferring the arm the gait swings forward.
+  `createLibraryPerformer` plays one timeline in leg lengths: travel entries aligned on the foot that stays planted,
+  stretched up to 8 % to land on the goal and turned up to 12 degrees toward it, the rest loop between walks, a wave
+  that crossfades the waving arm over its preparation and back to the arm swing over its recovery, and a 0.3 s blend at
+  every switch. A goal more than 100 degrees round, which needs a turn the library lacks, is a `needs-turn` fallback:
+  she stays at rest and the frame reports it. A goal within the 12-degree steer range that every start and stop
+  would overshoot is a `too-near` fallback; one past it that staying still still beats needs a turn too. `buildLibraryRig` reads a rig's rest joints (library axes, rest rotations
+  at the identity, as MMD bones and the normalized VRM humanoid rest), and `createRigSolver` turns library frames into
+  that rig's world rotations: each limb through its rest turn from the T-pose, root travel scaled by the rig's leg
+  length, and each planted heel or ball anchored on the ground where it landed by a two-bone leg solve, lowering the
+  hips when a leg cannot reach. `createLibraryTrial` drives a controlled scene through `decideBody`: goal cues are
+  debug walk goals and wave cues gesture requests, which the director accepts during a walk.
 - `./look-at`: `createTurnPlanner`, the turn-step contracts, and `aimEyes`.
 - `./locomotion`: `createLocomotion`, a deterministic procedural gait with root
   motion, planted world foot anchors, body channels, and arm swing.
