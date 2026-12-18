@@ -1,13 +1,14 @@
 import type { VRMCore } from '@pixiv/three-vrm-core'
-import type { LibraryActBody, LibraryActRequest, LibraryRig, LibrarySpeech, LibraryStyle, RigPose, StageTravel, StageTravelFrame, StageTravelRequest } from '@proj-airi/motion-driver-humanoid/library'
-import type { MotionLibrary, Vec3 } from '@proj-airi/motion-library'
-import type { AnimationClip, AnimationMixer, Vector3 } from 'three'
+import type { ContactPivot, LibraryActBody, LibraryActRequest, LibraryLegs, LibraryRig, LibrarySpeech, LibraryStyle, RigPose, StageTravel, StageTravelFrame, StageTravelMeasure, StageTravelRequest, TravelStatus } from '@proj-airi/motion-driver-humanoid/library'
+import type { Foot, MotionLibrary, Vec3 } from '@proj-airi/motion-library'
+import type { AnimationClip, AnimationMixer, Object3D } from 'three'
 
 import type { VRMMotionFailure, VRMMotionMode, VRMMotionStatus } from '../../stores/vrm-motion'
 
 import { errorMessageFrom } from '@moeru/std'
-import { buildLibraryRig, createRigSolver, createStageTravel, DEFAULT_STYLE, remainingSpeech, restingLibraryPose, travelStatus } from '@proj-airi/motion-driver-humanoid/library'
+import { buildLibraryRig, createContactMeter, createRigSolver, createStageTravel, DEFAULT_STYLE, facingTurnPending, remainingSpeech, restingLibraryPose, travelStatus } from '@proj-airi/motion-driver-humanoid/library'
 import { loadMotionLibrary } from '@proj-airi/motion-library'
+import { Quaternion, Vector3 } from 'three'
 
 import { loadIdleClip, reAnchorRootPositionTrack } from './animation'
 import { applyVRMLibraryPose, facingFlip, readVRMLibraryRest, vrmToLibrary } from './library'
@@ -27,7 +28,15 @@ export interface VRMTravelState {
   legLength: number
 }
 
+/**
+ * What the stage host reads of her travel each frame: her root and gait, whether she may walk, the rig's travel status,
+ * and `takeMeasure`, which
+ * returns her measured travel and starts a new skate peak window, so the host calls it only when it publishes.
+ */
+export type VRMTravelReport = VRMTravelState & { walks: boolean, travel: TravelStatus | null, takeMeasure: () => StageTravelMeasure | null }
+
 const NO_TRAVEL: StageTravelRequest = { goal: null, facing: null }
+const footPoint = new Vector3()
 
 /**
  * The one writer of a VRM's normalized humanoid pose. It plays the chosen mode: Natural through the shared library
@@ -47,6 +56,8 @@ const NO_TRAVEL: StageTravelRequest = { goal: null, facing: null }
 export class VRMMotion {
   /** The calibrated rig; null when the model lacks hips, so Natural cannot pose it. */
   readonly rig: LibraryRig | null
+  /** Whether the library may walk the rig, or why not; null without a rig. */
+  readonly travelStatus: TravelStatus | null
   /** Called whenever the status changes. The component that shows the model sets it, again when it reuses a cached one. */
   onStatus?: (status: Omit<VRMMotionStatus, 'modelId'>) => void
   private mode: VRMMotionMode | null = null
@@ -68,6 +79,17 @@ export class VRMMotion {
   private clock = 0
   private speechAt = 0
   private style: LibraryStyle = DEFAULT_STYLE
+  /** The last Natural frame, for `measure`; null outside Natural. */
+  private frame: StageTravelFrame | null = null
+  /** Seconds she has rested without a goal, for the arrival turn she has still to make. */
+  private restSeconds = 0
+  /** Her planted feet on the final skeleton, measured as MMD's are. */
+  private readonly meter = createContactMeter()
+  /** Each foot's raw bone with its heel and ball in that bone's frame; empty on a rig the library cannot walk. */
+  private readonly feet: { foot: Foot, node: Object3D, points: Record<ContactPivot, Vector3> }[] = []
+  private readonly feetNames: Foot[] = []
+  private feetMeasure: StageTravelMeasure['feet'] | null = null
+  private skatePeak = 0
   private readonly loadLibrary: () => Promise<MotionLibrary>
   private readonly loadIdle: (vrm: VRMCore) => Promise<AnimationClip>
 
@@ -82,12 +104,15 @@ export class VRMMotion {
       // three-vrm requires hips on every humanoid, so this is a malformed file; the status reports it.
     }
     this.rig = rig
+    this.travelStatus = rig ? travelStatus(rig.travel) : null
     if (rig)
       this.safePose = createRigSolver(rig).solve(restingLibraryPose(), 0).pose
+    if (rig?.travel.available)
+      this.bindFeet(rig.travel.pivots)
   }
 
   get status(): Omit<VRMMotionStatus, 'modelId'> {
-    return { mode: this.mode ?? 'natural', state: this.state, failure: this.failure, travel: this.rig ? travelStatus(this.rig.travel) : null }
+    return { mode: this.mode ?? 'natural', state: this.state, failure: this.failure, travel: this.travelStatus }
   }
 
   /** Plays `mode`, releasing the current one. Loading the same mode again is a retry. Never rejects. */
@@ -199,7 +224,10 @@ export class VRMMotion {
     }
     if (this.state === 'ready' && this.travel) {
       const target = this.lookPoint && this.toLibrary(this.lookPoint)
-      const frame = this.travel.step(delta, { act: this.act, look: target && { target }, speech: this.speech }, this.travelRequest)
+      const request = this.travelRequest
+      const frame = this.travel.step(delta, { act: this.act, look: target && { target }, speech: this.speech }, request)
+      this.frame = frame
+      this.restSeconds = request.goal === null && frame.mode === 'idle' ? this.restSeconds + delta : 0
       this.placeRoot(frame.root)
       this.travelState = { rootX: frame.root.x, mode: frame.mode, legLength: this.travel.legLength }
       applyVRMLibraryPose(this.vrm, frame.pose)
@@ -208,6 +236,50 @@ export class VRMMotion {
     // Loading or failed: a calm standing pose instead of the T-pose, so the model stays visible and usable.
     if (this.safePose)
       applyVRMLibraryPose(this.vrm, this.safePose)
+  }
+
+  /**
+   * Measures her planted feet on the final skeleton. Call once a frame after `vrm.humanoid.update()`, which moves the
+   * raw bones the renderer draws; outside Natural nothing is measured.
+   */
+  measure(): void {
+    const contacts = this.state === 'ready' ? this.frame?.performer.pose.contacts : undefined
+    if (!contacts || this.feet.length === 0) {
+      this.meter.clear()
+      this.feetMeasure = null
+      return
+    }
+    this.feetMeasure = this.meter.measure(contacts, this.feetNames, (foot, pivot) => {
+      const entry = this.feet.find(candidate => candidate.foot === foot)!
+      return entry.node.localToWorld(footPoint.copy(entry.points[pivot])).toArray()
+    })
+    this.skatePeak = Math.max(this.skatePeak, this.feetMeasure.skate)
+  }
+
+  /**
+   * Her matched travel as `measure` last read it, in model units, and starts a new window for its skate peak; null
+   * outside Natural or before a measured frame. Under Natural the travel supplies her whole pose, so `weight` is 1, and
+   * the mode reads `turning` while she rests short of the facing she still turns to, as MMD's does.
+   */
+  takeMeasure(): StageTravelMeasure | null {
+    const frame = this.frame
+    const feet = this.feetMeasure
+    if (this.state !== 'ready' || !this.travel || !frame || !feet)
+      return null
+    const skatePeak = this.skatePeak
+    this.skatePeak = 0
+    const root = this.travel.root
+    const attention = frame.performer.attention
+    const turning = frame.mode === 'idle' && this.travelRequest.goal === null && facingTurnPending(root.yaw, this.travelRequest.facing, this.restSeconds)
+    return {
+      mode: turning ? 'turning' : frame.mode,
+      root: { x: root.x, z: root.z, yaw: root.yaw },
+      speed: frame.speed,
+      weight: 1,
+      feet,
+      skatePeak,
+      attention: { looking: attention.looking, eyeYawDeg: attention.eyes.yaw * 180 / Math.PI, headYawDeg: attention.head.yaw * 180 / Math.PI },
+    }
   }
 
   /** The stage host's goal and facing for the next Natural frames; `null` stops her where she stands. */
@@ -229,6 +301,7 @@ export class VRMMotion {
   /** Puts her root at `x` facing the viewer, as after a drag or a teleport; the foot anchors start over there. */
   place(x: number): void {
     this.travel?.place(x, 0)
+    this.resetMeasure()
     this.ageSpeech()
     if (this.travel)
       this.placeRoot(this.travel.root)
@@ -248,12 +321,43 @@ export class VRMMotion {
     this.mixer.uncacheRoot(this.mixer.getRoot())
     this.travel = null
     this.travelRequest = NO_TRAVEL
+    this.resetMeasure()
     this.act = null
     this.speech = null
     // The animation mode and the safe pose stand at the root's last place, which the stage host still reports, facing
     // the viewer: a turn an act or a walk left belongs to Natural. The look point stays, as the host sets it only on change.
     this.placeRoot({ x: this.travelState?.rootX ?? 0, z: 0, yaw: 0 })
     this.vrm.humanoid.resetNormalizedPose()
+  }
+
+  /** A new travel, or one placed anew, starts without planted feet, facing or rest. */
+  private resetMeasure(): void {
+    this.frame = null
+    this.restSeconds = 0
+    this.meter.clear()
+    this.feetMeasure = null
+    this.skatePeak = 0
+  }
+
+  /**
+   * Finds each foot's raw bone and puts its heel and ball, measured at rest in library axes relative to the ankle, into
+   * that bone's frame, so `measure` reads them off the skeleton the renderer draws whatever rest turn the bone has.
+   */
+  private bindFeet(pivots: LibraryLegs['pivots']): void {
+    const flip = facingFlip(this.vrm)
+    this.vrm.humanoid.resetNormalizedPose()
+    this.vrm.humanoid.update()
+    this.vrm.scene.updateMatrixWorld(true)
+    const turn = this.vrm.scene.getWorldQuaternion(new Quaternion())
+    for (const foot of ['left', 'right'] as const) {
+      const node = this.vrm.humanoid.getRawBoneNode(foot === 'left' ? 'leftFoot' : 'rightFoot')
+      if (!node)
+        continue
+      const ankle = node.getWorldPosition(new Vector3())
+      const point = (offset: Vec3) => node.worldToLocal(new Vector3(flip ? -offset[0] : offset[0], offset[1], flip ? -offset[2] : offset[2]).applyQuaternion(turn).add(ankle))
+      this.feet.push({ foot, node, points: { heel: point(pivots[foot].heel), ball: point(pivots[foot].ball) } })
+      this.feetNames.push(foot)
+    }
   }
 
   /** A new performer has heard none of her speech: hand it only the stresses still to come. */

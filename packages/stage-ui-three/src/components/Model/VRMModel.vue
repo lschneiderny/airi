@@ -29,7 +29,7 @@ import type {
   VrmMaterialHookContext,
 } from '../../composables/vrm/hooks'
 import type { VrmInteractionColliderSet } from '../../composables/vrm/interaction'
-import type { VRMTravelState } from '../../composables/vrm/motion'
+import type { VRMTravelReport } from '../../composables/vrm/motion'
 import type { SceneBootstrap, TrackingMode, Vec3 } from '../../stores/model-store'
 import type { VrmLifecycleReason } from '../../trace'
 import type { ManagedVrmInstance } from './vrm-instance-cache'
@@ -150,7 +150,7 @@ const props = withDefaults(defineProps<{
    */
   stage?: StageWorld
   /** The stage host's goal and facing for the next Natural frame, from her root and gait after the last one. */
-  travel?: (state: VRMTravelState & { walks: boolean }) => StageTravelRequest | null
+  travel?: (state: VRMTravelReport) => StageTravelRequest | null
 }>(), {
   paused: false,
   reportsMotion: true,
@@ -566,7 +566,7 @@ function bindManagedVrmInstanceRenderLoop() {
     const animationMixerMs = measureFrameStep(tracingEnabled, () => {
       const motion = vrmMotion.value
       if (motion && props.travel)
-        motion.setTravel(props.travel({ ...motion.travelRoot, walks: motion.walks }))
+        motion.setTravel(props.travel({ ...motion.travelRoot, walks: motion.walks, travel: motion.travelStatus, takeMeasure: () => motion.takeMeasure() }))
       motion?.update(delta)
     })
     const activeVrm = vrm.value
@@ -588,6 +588,9 @@ function bindManagedVrmInstanceRenderLoop() {
     })
     const humanoidMs = measureFrameStep(tracingEnabled, () => {
       activeVrm?.humanoid.update()
+      // The raw bones now stand as drawn: her planted feet are measured on them.
+      if (props.travel)
+        vrmMotion.value?.measure()
     })
     if (stageMeasurePending && activeVrm && activeVrmGroup && vrmMotion.value && vrmMotion.value.status.state !== 'loading')
       measureStage(activeVrm, activeVrmGroup, vrmMotion.value.travelRoot.rootX)

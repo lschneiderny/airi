@@ -1,6 +1,7 @@
 import type { AttendIntent, RefractoryRemaining } from '@proj-airi/character-mind'
 import type { BodyDirectorInput, BodyDirectorReport } from '@proj-airi/motion-driver-humanoid/director'
-import type { StageTravelRequest } from '@proj-airi/motion-driver-humanoid/library'
+import type { StageTravelMeasure, StageTravelRequest, TravelStatus } from '@proj-airi/motion-driver-humanoid/library'
+import type { BodyLocomotionReason } from '@proj-airi/motion-driver-humanoid/types'
 import type { NaturalIdleDrive } from '@proj-airi/motion-driver-natural/idle-activities'
 import type { IdleReport } from '@proj-airi/motion-driver-natural/idle-schedule'
 import type { NaturalOrders } from '@proj-airi/motion-driver-natural/natural-motion'
@@ -33,6 +34,34 @@ export interface TravelStageState {
   mode: BodyDirectorInput['locomotionMode']
   legLength: number
   walks: boolean
+}
+
+/**
+ * How her last walk goal ended, read on the frame the director gave it up, in model units: where she stood, her gait
+ * mode, how far she was from the goal and within what distance the director counts her as there. `outcome` is
+ * `arrived` within that distance, `replaced` when a new goal took its place, `placed` when a drag or teleport put her
+ * elsewhere, `cannot-walk` when she lost the ability to walk, and `short` when the director ended it farther away, as a
+ * cursor chase ends once she reaches the cursor; for any other reason a `short` end is a dropped goal.
+ */
+export interface TravelGoalEnd {
+  goalX: number
+  reason: BodyLocomotionReason
+  rootX: number
+  mode: TravelStageState['mode']
+  distance: number
+  tolerance: number
+  outcome: 'arrived' | 'replaced' | 'placed' | 'cannot-walk' | 'short'
+  /** Director-clock time of the frame it ended, in milliseconds. */
+  atMs: number
+}
+
+/**
+ * What a renderer reports of its travel for the diagnostics: whether its rig may walk, or why not, and `takeMeasure`,
+ * which returns its measured travel and starts a new skate peak window, so the host calls it only when it publishes.
+ */
+export interface TravelStageMeasured {
+  travel: TravelStatus | null
+  takeMeasure: () => StageTravelMeasure | null
 }
 
 /** What the host reads from the stage for one director frame. */
@@ -116,6 +145,9 @@ export class TravelStageHost {
     this.natural = undefined
     this.stance = undefined
     this.goal = null
+    this.walkingTo = null
+    this.last = null
+    this.lastGoalEnd = null
     this.bodyToolPort.dispose()
   }
 
@@ -157,6 +189,7 @@ export class TravelStageHost {
   placed(): void {
     this.stance?.clearGoal()
     this.goal = null
+    this.endGoal('placed')
   }
 
   /**
@@ -170,6 +203,7 @@ export class TravelStageHost {
     const clocks = frameClocks(nowMs, this.sources.directorClockOffsetMs())
     const dt = this.lastMs === null ? 0 : Math.max(0, Math.min(0.1, (nowMs - this.lastMs) / 1000))
     this.lastMs = nowMs
+    this.last = { state, directorMs: clocks.directorMs }
     const roamMode = this.sources.roamMode()
     this.natural.setIdleDrive(this.resolveIdleDrive(roamMode))
     this.performer.advanceNatural(dt, {
@@ -204,8 +238,10 @@ export class TravelStageHost {
       // when she can again; the groundless world above refuses a pending tool request.
       stance.clearGoal()
       this.standX = null
+      this.endGoal('cannot-walk')
     }
     const base = this.performer.direct(frame)
+    this.followGoal()
     if (base.reports.length > 0)
       this.sources.reportBody(base.reports)
     this.performer.answerErrands(clocks.directorMs)
@@ -227,6 +263,50 @@ export class TravelStageHost {
   }
 
   private standX: number | null = null
+  /** The goal she walked to after the last frame, the state it was judged on, and how her last goal ended. */
+  private walkingTo: { goalX: number, reason: BodyLocomotionReason } | null = null
+  private last: { state: TravelStageState, directorMs: number } | null = null
+  private lastGoalEnd: TravelGoalEnd | null = null
+
+  /** How her last walk goal ended, or null before one has. */
+  get goalEnd(): TravelGoalEnd | null {
+    return this.lastGoalEnd
+  }
+
+  /** Within this distance of a goal the director counts her as there, model units; null before a frame. */
+  get arrivalTolerance(): number | null {
+    return this.last ? LIBRARY_ARRIVAL_LEGS * this.last.state.legLength : null
+  }
+
+  /** Records the end of the goal she walked to, when there was one. */
+  private endGoal(outcome: TravelGoalEnd['outcome'] | null): void {
+    const from = this.walkingTo
+    const last = this.last
+    this.walkingTo = null
+    if (!from || !last)
+      return
+    const distance = Math.abs(last.state.rootX - from.goalX)
+    const tolerance = LIBRARY_ARRIVAL_LEGS * last.state.legLength
+    this.lastGoalEnd = {
+      ...from,
+      rootX: last.state.rootX,
+      mode: last.state.mode,
+      distance,
+      tolerance,
+      outcome: outcome ?? (distance <= tolerance ? 'arrived' : 'short'),
+      atMs: last.directorMs,
+    }
+  }
+
+  /** Follows the director's goal after a frame: a goal that went or changed ended there. */
+  private followGoal(): void {
+    const goal = this.goal
+    const next = goal && goal.goalX !== null ? { goalX: goal.goalX, reason: goal.reason } : null
+    const from = this.walkingTo
+    if (from && (next === null || next.goalX !== from.goalX || next.reason !== from.reason))
+      this.endGoal(next === null ? null : 'replaced')
+    this.walkingTo = next
+  }
 
   private body(state: TravelStageState): MMDStageFrame['body'] {
     return {
@@ -310,8 +390,11 @@ export function createTravelStageHost(report: Pick<TravelStageSources, 'reportId
     host,
     /** Counts a spring reset of the VRM it walks, which a running measurement reports as `physicsResets`. */
     physicsReset: () => diagnostics.recordPhysicsReset(),
-    /** Publishes what the desktop stage reads to place her and what the lab reads, at most ten times a second. */
-    publish(nowMs: number, snapshot: { modelKey: string | null, stageModel: { height: number, footBaselineY: number } | null, placement: PlacementRect | null, world: StageWorld | undefined }, force = false) {
+    /**
+     * Publishes what the desktop stage reads to place her and what the lab reads, at most ten times a second, with the
+     * renderer's `measured` travel, so each snapshot carries the skate peak since the previous one.
+     */
+    publish(nowMs: number, snapshot: { modelKey: string | null, stageModel: { height: number, footBaselineY: number } | null, placement: PlacementRect | null, world: StageWorld | undefined, measured?: TravelStageMeasured }, force = false) {
       const roam = diagnostics.roamModeRequest
       if (roam && roam.seq !== roamSeq) {
         roamSeq = roam.seq
@@ -322,7 +405,31 @@ export function createTravelStageHost(report: Pick<TravelStageSources, 'reportId
       lastPublishMs = nowMs
       const { world, stageModel } = snapshot
       const director = host.diagnostics
+      const measure = snapshot.measured?.takeMeasure() ?? null
+      const goal = director && director.goalX !== null ? director : null
       diagnostics.publish({
+        travel: snapshot.measured?.travel ?? null,
+        feet: measure && { maxError: Math.max(measure.feet.errorL, measure.feet.errorR), errorL: measure.feet.errorL, errorR: measure.feet.errorR, contact: measure.feet.contact, pivots: measure.feet.pivots },
+        locomotion: measure && {
+          source: 'library',
+          mode: measure.mode,
+          position: { x: measure.root.x, z: measure.root.z },
+          yaw: measure.root.yaw,
+          goalX: goal?.goalX ?? null,
+          reason: goal?.reason ?? null,
+          urgency: goal?.urgency ?? null,
+          speed: measure.speed,
+          phase: 0,
+          weight: measure.weight,
+          skate: measure.feet.skate,
+          leashClamps: 0,
+          enabled: true,
+          skateContact: measure.feet.skate,
+          skateContactPeak: measure.skatePeak,
+          attention: measure.attention,
+          arrivalTolerance: host.arrivalTolerance,
+          goalEnd: host.goalEnd,
+        },
         loadedModelKey: snapshot.modelKey,
         stageModel,
         characterPlacement: snapshot.placement,

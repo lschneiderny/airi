@@ -13,6 +13,7 @@ import type { FrameMeasurement, MMDFrameRing, StageTiming } from '../composables
 import type { MMDOverlayFlags } from '../composables/mmd/overlay-flags'
 import type { MMDRigProfile } from '../composables/mmd/rig'
 import type { MMDStanceDiagnostics } from '../composables/mmd/stance'
+import type { TravelGoalEnd } from '../composables/mmd/travel-stage-host'
 import type { MMDMotionTraceCommand, MMDMotionTraceSnapshot, MMDMotionTraceSource } from './motion-trace'
 import type { MMDRoamMode } from './performance-settings'
 
@@ -41,7 +42,12 @@ export interface MMDMotionSnapshot {
   rig: (MMDRigProfile & { capabilities: BodyCapabilities | null }) | null
   /** `held` is the emotion the scene held in the last Natural frame. */
   natural: { events: number, energy: number, headYaw: number, held: EmotionHold | null } | null
-  feet: { maxError: number, errorL: number, errorR: number, contact: number } | null
+  /**
+   * Foot contact in model units: each foot's error from where it stood, the share of feet planted, and, appended, the
+   * point each planted foot stands on (heel, also while flat, or ball; null in the air) while matched library travel
+   * plants them, or null while the generated feet do.
+   */
+  feet: { maxError: number, errorL: number, errorR: number, contact: number, pivots: Record<'left' | 'right', 'heel' | 'ball' | null> | null } | null
   lookAt: { target: { x: number, y: number, z: number } | null, yaw: number, pitch: number, turning: boolean, turns: number } | null
   /**
    * The body director. `stanceReason` explains the stance; `reason` is the locomotion reason of the goal in progress
@@ -105,6 +111,12 @@ export interface MMDMotionSnapshot {
      * to rather than along her way, and the eye and head yaw it shows, degrees toward her left. Null for `generated`.
      */
     attention: { looking: boolean, eyeYawDeg: number, headYawDeg: number } | null
+    /**
+     * Appended. Within this distance of a goal the director counts her as there, model units, and how her last goal
+     * ended (see `TravelGoalEnd`). The VRM stage host reports both; null where a scene does not.
+     */
+    arrivalTolerance: number | null
+    goalEnd: TravelGoalEnd | null
   } | null
   /**
    * The arm rest layer. `weight` is one minus the larger arm ownership, `owned` the clip ownership per group (0-1),

@@ -16,7 +16,7 @@ import type { TresContext } from '@tresjs/core'
 import type { DirectionalLight, SphericalHarmonics3, Texture, WebGLRenderer, WebGLRenderTarget } from 'three'
 
 import type { VrmInteractionTarget } from '../composables/vrm/interaction'
-import type { VRMTravelState } from '../composables/vrm/motion'
+import type { VRMTravelReport } from '../composables/vrm/motion'
 import type { SceneBootstrap, ScenePhase, Vec3 } from '../stores/model-store'
 import type { VrmLifecycleReason } from '../trace'
 
@@ -101,7 +101,7 @@ const props = withDefaults(defineProps<{
    */
   stageWorld?: StageWorld
   /** The stage host's goal and facing for each Natural frame; see `travel` on the VRM model. */
-  travel?: (state: VRMTravelState & { walks: boolean }) => StageTravelRequest | null
+  travel?: (state: VRMTravelReport) => StageTravelRequest | null
 }>(), {
   presence: () => presenceBubbleIdle,
   enableOrbitControls: true,

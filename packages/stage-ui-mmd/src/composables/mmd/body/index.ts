@@ -2,7 +2,7 @@ import type { MMD } from '@moeru/three-mmd'
 import type { BodyModel } from '@proj-airi/motion-driver-humanoid/body-model'
 import type { ClipBoneMask, ClipMaskGroup } from '@proj-airi/motion-driver-humanoid/clip-mask'
 import type { BodyDirectorInput } from '@proj-airi/motion-driver-humanoid/director'
-import type { TravelStatus } from '@proj-airi/motion-driver-humanoid/library'
+import type { PlantedContacts, TravelStatus } from '@proj-airi/motion-driver-humanoid/library'
 import type { GaitBaseline, GaitStyle, LocomotionFrame, MutableGaitStyle } from '@proj-airi/motion-driver-humanoid/locomotion'
 import type { BodyCapabilities, BodyGazeGoal, BodyPerformanceInput, BodyRigTraits } from '@proj-airi/motion-driver-humanoid/performance'
 import type { BodyIntent, Vec3 } from '@proj-airi/motion-driver-humanoid/types'
@@ -232,7 +232,7 @@ export class MMDBody {
   private offset = new Vector3()
   private input: MMDBodyInput | null = null
   private readonly clips = new Map<string, AnimationClip>()
-  private feetSnapshot = { maxError: 0, errorL: 0, errorR: 0, contact: 0 }
+  private feetSnapshot: { maxError: number, errorL: number, errorR: number, contact: number, pivots: PlantedContacts['pivots'] | null } = { maxError: 0, errorL: 0, errorR: 0, contact: 0, pivots: null }
   private readonly gazeGoal = { yaw: 0, pitch: 0, kind: 'free' as BodyGazeGoal['kind'] }
   /** The camera direction in the stance frame, before Natural's fixation deflects it; the facing without points. */
   private viewerYaw = 0
@@ -385,8 +385,8 @@ export class MMDBody {
       // are what may slide or drift from where they landed.
       const library = this.libraryTravel && this.libraryTravel.weight > 0 ? this.libraryTravel.measure() : null
       this.feetSnapshot = library
-        ? { maxError: Math.max(library.errorL, library.errorR), errorL: library.errorL, errorR: library.errorR, contact: library.contact }
-        : feet
+        ? { maxError: Math.max(library.errorL, library.errorR), errorL: library.errorL, errorR: library.errorR, contact: library.contact, pivots: library.pivots }
+        : { ...feet, pivots: null }
       this.skate = library?.skate ?? skate
       this.skateContact = library?.skate ?? skateContact
       this.skateContactPeak = Math.max(this.skateContactPeak, this.skateContact)
@@ -1015,6 +1015,8 @@ export class MMDBody {
             skateContact: this.skateContact,
             skateContactPeak: this.skateContactPeak,
             attention: this.libraryTravel.attention,
+            arrivalTolerance: null,
+            goalEnd: null,
           }
         : this.gait && this.locomotion
           ? {
@@ -1034,6 +1036,8 @@ export class MMDBody {
               skateContact: this.skateContact,
               skateContactPeak: this.skateContactPeak,
               attention: null,
+              arrivalTolerance: null,
+              goalEnd: null,
             }
           : null,
     }

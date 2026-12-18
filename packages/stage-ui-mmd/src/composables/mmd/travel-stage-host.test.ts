@@ -22,10 +22,10 @@ const inputs: TravelStageInputs = {
   clientWidth: workArea.width,
 }
 
-function host() {
+function host(debugGoal: () => { seq: number, x: number, urgency: number } | null = () => null) {
   const travelHost = new TravelStageHost({
     roamMode: () => 'stay',
-    debugGoal: () => null,
+    debugGoal,
     directorClockOffsetMs: () => 0,
     reportIdle: () => {},
     reportBody: () => {},
@@ -52,5 +52,38 @@ describe('travelStageHost', () => {
     void travelHost.bodyTools.goHome()
     travelHost.frame(walking, inputs, 1_100)
     expect(Math.abs(travelHost.frame(walking, inputs, 1_200)?.goal?.x ?? Infinity)).toBeLessThan(walking.legLength)
+  })
+
+  it('tells an arrival from a goal that was replaced, placed away or lost when she could no longer walk', () => {
+    let goal: { seq: number, x: number, urgency: number } | null = null
+    const travelHost = host(() => goal)
+    const at = (rootX: number, mode: TravelStageState['mode'] = 'idle', walks = true): TravelStageState => ({ rootX, mode, legLength: 0.8, walks })
+    travelHost.frame(at(0), inputs, 1_000)
+    goal = { seq: 1, x: 1.5, urgency: 0.5 }
+    travelHost.frame(at(0), inputs, 1_050)
+    expect(travelHost.frame(at(0.5, 'walking'), inputs, 1_100)?.goal?.x).toBe(1.5)
+    expect(travelHost.goalEnd).toBeNull()
+    expect(travelHost.arrivalTolerance).toBeCloseTo(0.2)
+    // Idle 0.15 short of the goal is within the 0.2 tolerance: an arrival.
+    travelHost.frame(at(1.35), inputs, 1_200)
+    expect(travelHost.goalEnd).toMatchObject({ goalX: 1.5, reason: 'debug', rootX: 1.35, mode: 'idle', distance: expect.closeTo(0.15), tolerance: expect.closeTo(0.2), outcome: 'arrived' })
+
+    goal = { seq: 2, x: 3, urgency: 0.5 }
+    travelHost.frame(at(1.35), inputs, 1_300)
+    expect(travelHost.frame(at(1.5, 'walking'), inputs, 1_350)?.goal?.x).toBe(3)
+    // A new request is held until the current goal has had its minimum dwell.
+    goal = { seq: 3, x: 4, urgency: 0.5 }
+    travelHost.frame(at(2, 'walking'), inputs, 1_400)
+    expect(travelHost.frame(at(2.5, 'walking'), inputs, 5_000)?.goal?.x).toBe(4)
+    expect(travelHost.goalEnd).toMatchObject({ goalX: 3, outcome: 'replaced' })
+
+    travelHost.placed()
+    expect(travelHost.goalEnd).toMatchObject({ goalX: 4, rootX: 2.5, outcome: 'placed' })
+
+    goal = { seq: 4, x: 1, urgency: 0.5 }
+    travelHost.frame(at(3), inputs, 5_100)
+    expect(travelHost.frame(at(2.8, 'walking'), inputs, 5_150)?.goal?.x).toBe(1)
+    travelHost.frame(at(2.5, 'walking', false), inputs, 5_200)
+    expect(travelHost.goalEnd).toMatchObject({ goalX: 1, rootX: 2.5, outcome: 'cannot-walk' })
   })
 })
