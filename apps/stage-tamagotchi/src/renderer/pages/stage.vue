@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import type { PlacementRect } from '@proj-airi/stage-shared/stage-placement'
-import type { StageRow, StageRowDisplay, StageRowSlot } from '@proj-airi/stage-shared/stage-world'
-import type { MMDStageWorld } from '@proj-airi/stage-ui-mmd/composables/mmd'
+import type { StageRow, StageRowDisplay, StageRowSlot, StageWorld } from '@proj-airi/stage-shared/stage-world'
 import type { ModelSettingsRuntimeSnapshot } from '@proj-airi/stage-ui/components/scenarios/settings/model-settings/runtime'
 
 import type { StageCharacterPlacement, StageDisplayInfo, StageHostState } from '../../shared/eventa'
@@ -230,7 +229,7 @@ function homeXOn(slot: StageRowSlot): number | null {
 const restSlot = computed(() => handOff.on.value && homeSlot.value ? homeSlot.value : stageSlot.value)
 /** Where a teleport puts her: always on the display the window covers, so she is seen afterwards. */
 const stageHomeX = computed(() => stageSlot.value ? homeXOn(stageSlot.value) : null)
-const stageWorld = computed<MMDStageWorld | undefined>(() => {
+const stageWorld = computed<StageWorld | undefined>(() => {
   const slot = stageSlot.value
   const homeX = restSlot.value ? homeXOn(restSlot.value) : null
   if (!slot || homeX === null || stageHomeX.value === null)

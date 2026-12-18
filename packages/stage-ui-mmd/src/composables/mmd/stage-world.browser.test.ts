@@ -1,10 +1,9 @@
-import { calibrateCamera } from '@proj-airi/stage-shared/stage-world'
+import { applyStageCamera, applyStageRoot, calibrateCamera, measureStageExtent, projectCharacterPlacement, stagePixelRatio } from '@proj-airi/stage-shared/stage-world'
 import { Group, PerspectiveCamera, Vector3, WebGLRenderer } from 'three'
 import { describe, expect, it } from 'vitest'
 
 import { bodyFixture } from './body/fixture'
 import { resolveFrameBounds } from './camera-bounds'
-import { applyStageCamera, applyStageRoot, measureStageExtent, projectCharacterPlacement, stagePixelRatio } from './stage-world'
 
 const workArea = { width: 1280, height: 720 }
 const toeMargin = 8

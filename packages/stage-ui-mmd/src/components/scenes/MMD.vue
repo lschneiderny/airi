@@ -30,6 +30,7 @@ import type { ExpressionPerformanceSettings, HoldCommand, MoodDose, SlotCommand,
 import type { PerformanceState } from '@proj-airi/stage-shared/performance-state'
 import type { SelfObservation } from '@proj-airi/stage-shared/situation'
 import type { PlacementRect } from '@proj-airi/stage-shared/stage-placement'
+import type { StageExtent, StageWorld } from '@proj-airi/stage-shared/stage-world'
 import type { AnimationClip, SkinnedMesh, Texture } from 'three'
 
 import type { GazeOffset, MMDAnimationManager, MorphController } from '../../composables/mmd'
@@ -38,7 +39,6 @@ import type { MMDBodyEvent } from '../../composables/mmd/body'
 import type { MMDLibraryBody } from '../../composables/mmd/library'
 import type { MMDOverlayStage } from '../../composables/mmd/overlays'
 import type { MMDHostWorld } from '../../composables/mmd/stage-performer'
-import type { MMDStageExtent, MMDStageWorld } from '../../composables/mmd/stage-world'
 import type { MMDStanceDirector } from '../../composables/mmd/stance'
 import type { MMDClipTimingFixture, MMDMotionSnapshot } from '../../stores/motion-diagnostics'
 import type { MMDMotionTraceSource } from '../../stores/motion-trace'
@@ -57,7 +57,7 @@ import { loadMotionLibrary } from '@proj-airi/motion-library'
 import { coverRect } from '@proj-airi/stage-shared'
 import { defaultExpressionPerformanceSettings, Emotion, EMOTION_VALUES, selectManualHold } from '@proj-airi/stage-shared/expression-performance'
 import { screenInwardness } from '@proj-airi/stage-shared/stage-placement'
-import { dipToPlane, worldToDip } from '@proj-airi/stage-shared/stage-world'
+import { applyStageCamera, applyStageRoot, dipToPlane, measureStageExtent, projectCharacterPlacement, rowInputs, stagePixelRatio, worldToDip } from '@proj-airi/stage-shared/stage-world'
 import { Screen } from '@proj-airi/ui'
 import { useEventListener } from '@vueuse/core'
 import { storeToRefs } from 'pinia'
@@ -111,7 +111,6 @@ import { readMMDRigProfile } from '../../composables/mmd/rig'
 import { buildMMDClipMask, mmdClipMaskBones } from '../../composables/mmd/rig/clip-mask'
 import { composeMMDStages } from '../../composables/mmd/stage-composition'
 import { MMDStagePerformer } from '../../composables/mmd/stage-performer'
-import { applyStageCamera, applyStageRoot, measureStageExtent, projectCharacterPlacement, rowInputs, stagePixelRatio } from '../../composables/mmd/stage-world'
 import { chatStandX, frameClocks } from '../../composables/mmd/stance'
 import { buildMMDTouchColliders, MMDTouch, mmdTouchRegionRoots } from '../../composables/mmd/touch'
 import { MMDWalkPreview } from '../../composables/mmd/walk-preview'
@@ -168,7 +167,7 @@ const props = withDefaults(defineProps<{
    * stands at `homeX` on the floor line, and the classic scale, position and rotation settings are ignored. With a
    * `row`, a change of calibration moves the camera to another display and leaves the root where it is.
    */
-  stageWorld?: MMDStageWorld
+  stageWorld?: StageWorld
   /** The character's walking baseline, which her mood and energy move; the neutral walk's when absent. */
   walkBaseline?: GaitBaseline
 }>(), {
@@ -398,7 +397,7 @@ const actionPort = new MMDActionPort({
 })
 let loadGeneration = 0
 // Stage mode: the character's root-relative extent and foot baseline, measured once per load, and the live root x.
-let stageExtent: MMDStageExtent | undefined
+let stageExtent: StageExtent | undefined
 let stageFootBaselineY = 0
 let stageRootX = 0
 let stageRootYaw = 0
@@ -529,7 +528,7 @@ function setDragging(on: boolean) {
 const headScratch = new Vector3()
 
 /** The head bone's window DIP column, for screen inwardness in stage mode. */
-function stageHeadDipX(world: MMDStageWorld): number | null {
+function stageHeadDipX(world: StageWorld): number | null {
   const name = rig?.bones.head
   const bone = name ? mesh?.skeleton.bones.find(candidate => candidate.name === name) : undefined
   if (!bone)
@@ -888,7 +887,7 @@ function overlayStage(): MMDOverlayStage | null {
 }
 
 /** The scene's half of the director's world for this frame; only called in stage mode. */
-function directorWorld(world: MMDStageWorld, modelKey: string): MMDHostWorld {
+function directorWorld(world: StageWorld, modelKey: string): MMDHostWorld {
   const { calibration } = world
   const placement = props.screenPlacement
   const dipScale = placement ? placement.windowBounds.width / document.documentElement.clientWidth : 0

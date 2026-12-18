@@ -1,11 +1,37 @@
-import type { PlacementRect } from '@proj-airi/stage-shared/stage-placement'
-import type { CameraCalibration, GroundLine, StageRow, WorldFrame } from '@proj-airi/stage-shared/stage-world'
-import type { Group, PerspectiveCamera } from 'three'
+import type { PlacementRect } from '../stage-placement'
+import type { StageRow } from './row'
+import type { CameraCalibration, GroundLine, WorldFrame } from './types'
 
-import { nearestRowSlot, screenToRowX, slotScreenToWorldX, worldToDip } from '@proj-airi/stage-shared/stage-world'
+import { worldToDip } from './camera'
+import { nearestRowSlot, screenToRowX, slotScreenToWorldX } from './row'
+
+/** The part of a three `Matrix4` the stage camera writes its projection with. */
+export interface StageProjection {
+  makePerspective: (left: number, right: number, top: number, bottom: number, near: number, far: number) => unknown
+}
+
+/** The part of a three `PerspectiveCamera` the stage camera sets, so this module needs no renderer. */
+export interface StageCamera<Matrix extends StageProjection = StageProjection> {
+  position: { set: (x: number, y: number, z: number) => unknown }
+  aspect: number
+  near: number
+  far: number
+  fov: number
+  lookAt: (x: number, y: number, z: number) => void
+  projectionMatrix: Matrix
+  projectionMatrixInverse: { copy: (matrix: Matrix) => { invert: () => unknown } }
+  updateMatrixWorld: (force?: boolean) => void
+}
+
+/** The part of a three `Object3D` the stage root sets. */
+export interface StageRootNode {
+  scale: { setScalar: (scalar: number) => unknown }
+  rotation: { y: number }
+  position: { set: (x: number, y: number, z: number) => unknown }
+}
 
 /** The desktop stage's world for one scene: the work area, its camera calibration, the reachable ground and the resting root x. */
-export interface MMDStageWorld extends WorldFrame {
+export interface StageWorld extends WorldFrame {
   /** Resting root x in model units; the scene places the root here when the model loads. */
   readonly homeX: number
   /**
@@ -17,7 +43,7 @@ export interface MMDStageWorld extends WorldFrame {
 }
 
 /** The director inputs that come from screen positions while she can walk along a row of displays. */
-export interface MMDRowInputs {
+export interface StageRowInputs {
   /** Every display's ground line, for the director's `reach`. */
   reach: GroundLine[]
   /** The cursor's world x on the display under it; `null` without a cursor or in dead space. */
@@ -32,7 +58,7 @@ export interface MMDRowInputs {
  *
  * Both are in screen DIP. A chat that hangs off every work area belongs to the nearest display.
  */
-export function rowInputs(row: StageRow, screen: { cursor: { x: number, y: number } | null, chat: PlacementRect | null }): MMDRowInputs {
+export function rowInputs(row: StageRow, screen: { cursor: { x: number, y: number } | null, chat: PlacementRect | null }): StageRowInputs {
   const cursorX = screen.cursor ? screenToRowX(row, screen.cursor) : null
   const { chat } = screen
   const chatSlot = chat ? nearestRowSlot(row, { x: chat.x + chat.width / 2, y: chat.y + chat.height / 2 }) : null
@@ -47,7 +73,7 @@ export function rowInputs(row: StageRow, screen: { cursor: { x: number, y: numbe
 }
 
 /** Root-relative extent of the character, measured once per load with the root at the origin. */
-export interface MMDStageExtent {
+export interface StageExtent {
   readonly minX: number
   readonly maxX: number
   readonly minZ: number
@@ -98,7 +124,7 @@ export function applyCalibrationToCamera(calibration: CameraCalibration): Calibr
  * Points a three camera along -Z with the calibration's off-axis frustum.
  * `updateProjectionMatrix` would rebuild a symmetric frustum from `fov`, so callers must not invoke it afterwards.
  */
-export function applyStageCamera(camera: PerspectiveCamera, calibration: CameraCalibration): void {
+export function applyStageCamera<Matrix extends StageProjection>(camera: StageCamera<Matrix>, calibration: CameraCalibration): void {
   const { position, aspect, near, far } = applyCalibrationToCamera(calibration)
   camera.position.set(position.x, position.y, position.z)
   camera.aspect = aspect
@@ -117,7 +143,7 @@ export function applyStageCamera(camera: PerspectiveCamera, calibration: CameraC
  * The classic scale, rotation and position settings never apply in stage mode, so every stage placement of the root goes
  * through here.
  */
-export function applyStageRoot(group: Group, rootX: number, footBaselineY: number, yaw = 0): void {
+export function applyStageRoot(group: StageRootNode, rootX: number, footBaselineY: number, yaw = 0): void {
   group.scale.setScalar(1)
   group.rotation.y = yaw
   group.position.set(rootX, -footBaselineY, 0)
@@ -129,7 +155,7 @@ export function clampToGround(ground: WorldFrame['ground'], x: number): number {
 }
 
 /** Splits skeleton frame bounds, measured with the root at the origin, into the root-relative extent and the foot baseline. */
-export function measureStageExtent(bounds: { center: readonly number[], size: readonly number[] }): { extent: MMDStageExtent, footBaselineY: number } {
+export function measureStageExtent(bounds: { center: readonly number[], size: readonly number[] }): { extent: StageExtent, footBaselineY: number } {
   const [centerX, centerY, centerZ] = bounds.center
   const [sizeX, sizeY, sizeZ] = bounds.size
   return {
@@ -139,7 +165,7 @@ export function measureStageExtent(bounds: { center: readonly number[], size: re
 }
 
 /** Window DIP bounds of the character's extent with the root at `rootX`, feet on the floor line. */
-export function projectCharacterPlacement(calibration: CameraCalibration, extent: MMDStageExtent, rootX: number): PlacementRect {
+export function projectCharacterPlacement(calibration: CameraCalibration, extent: StageExtent, rootX: number): PlacementRect {
   let minX = Infinity
   let minY = Infinity
   let maxX = -Infinity

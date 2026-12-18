@@ -1,8 +1,6 @@
-import { calibrateCamera, layoutStageRow, worldToDip } from '@proj-airi/stage-shared/stage-world'
+import { applyCalibrationToCamera, applyStageCamera, calibrateCamera, clampToGround, layoutStageRow, projectCharacterPlacement, rowInputs, stagePixelRatio, worldToDip } from '@proj-airi/stage-shared/stage-world'
 import { Matrix4, PerspectiveCamera } from 'three'
 import { describe, expect, it } from 'vitest'
-
-import { applyCalibrationToCamera, applyStageCamera, clampToGround, projectCharacterPlacement, rowInputs, stagePixelRatio } from './stage-world'
 
 const workedExample = calibrateCamera({
   workArea: { width: 2560, height: 1400 },
