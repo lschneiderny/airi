@@ -26,19 +26,25 @@ deterministic motion algorithms for reusable character motion drivers.
   (`planFootPlacement`).
 - `./library`: the library performer that plays `@proj-airi/motion-library` on any humanoid. `chooseTravel` is motion
   matching over the travel index: from the live pose's ankles, speed and the lean that says which foot carries her,
-  the goal's distance, turn and urgency, and the entry that just ended, it scores every start, stride and stop the
-  role allows (or keeping still) and rejects entries by role, chaining, support and facing. `chooseWave` picks the hand
+  the goal's distance, turn and urgency, and the entry that just ended, it scores every start, stride, stop and step the
+  role allows (or keeping still) and rejects entries by role, chaining, support and facing. Each candidate is rolled
+  out greedily to the goal through the entries that chain from it, so a short walk takes the strides that land on it,
+  a goal behind her turns on the spot first, and one too near for a walk takes short steps. A stride that suits the
+  urgency carries on; another style plays as an accent or where its stride lands her nearer the goal, and the seed
+  breaks near ties. `chooseWave` picks the hand
   whose aim points at the target, timed to the asked beat, preferring the arm the gait swings forward.
   `createLibraryPerformer` plays one timeline in leg lengths: travel entries aligned on the foot that stays planted,
-  stretched up to 8 % to land on the goal and turned up to 12 degrees toward it, the rest loop between walks, a wave
+  stretched up to 5 % to land on the goal and turned toward it within each entry's turn window about the planted
+  foot's pivot, the rest loop between walks. When the goal changes before a stride's stepping foot has loaded, the
+  performer re-chooses at the same phase, so a reversal brakes or pivots over that foot instead of taking another
+  stride toward the old goal. Also a wave
   that crossfades the waving arm over its preparation and back to the arm swing over its recovery, and a 0.3 s blend at
-  every switch. A goal more than 100 degrees round, which needs a turn the library lacks, is a `needs-turn` fallback:
-  she stays at rest and the frame reports it. A goal within the 12-degree steer range that every start and stop
-  would overshoot is a `too-near` fallback; one past it that staying still still beats needs a turn too. `buildLibraryRig` reads a rig's rest joints (library axes, rest rotations
-  at the identity, as MMD bones and the normalized VRM humanoid rest) and calibrates it: only hips are required, a
-  missing trunk bone passes its turn to the bone below, and `travel` is withheld with a reason (`travelStatus`) when a
-  leg bone is missing, a leg is collapsed, the legs are uneven, or an ankle rests off the floor; such a rig still
-  stands and waves, and `restingLibraryPose` is its calm standing pose. `createRigSolver` turns library frames into
+  every switch. A library without turns reports a goal behind her as a `needs-turn` fallback and stays at rest; a goal
+  so near that keeping still beats every step is a `too-near` fallback. `buildLibraryRig` reads a rig's rest joints
+  (library axes, rest rotations at the identity, as MMD bones and the normalized VRM humanoid rest) and calibrates it:
+  only hips are required, a missing trunk bone passes its turn to the bone below, and `travel` is withheld with a reason
+  (`travelStatus`) when a leg bone is missing, a leg is collapsed, the legs are uneven, or an ankle rests off the floor;
+  such a rig still stands and waves, and `restingLibraryPose` is its calm standing pose. `createRigSolver` turns library frames into
   that rig's world rotations: each limb through its rest turn from the T-pose, root travel scaled by the rig's leg
   length, and each planted heel or ball anchored on the ground where it landed by a two-bone leg solve, lowering the
   hips when a leg cannot reach. A planted foot keeps the heading it landed with unless it pivots on its ball, and a

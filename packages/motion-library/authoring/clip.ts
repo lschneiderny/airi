@@ -35,8 +35,10 @@ export interface AuthoredClip {
 
 export interface AuthoredTravel {
   clip: AuthoredClip
-  role: 'start' | 'stride' | 'stop'
+  role: 'start' | 'stride' | 'stop' | 'step'
   foot: Foot
+  /** The widest heading change, degrees, and the seconds over which the foot that does not step carries it. */
+  turn: { max: number, start: number, end: number }
 }
 
 const MIRROR_BONE: Partial<Record<LibraryBone, LibraryBone>> = {}

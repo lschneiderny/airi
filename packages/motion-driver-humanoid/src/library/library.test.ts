@@ -7,6 +7,7 @@ import { angleBetween, fromEulerDegrees, IDENTITY, loadMotionLibrary, multiply, 
 import { beforeAll, describe, expect, it } from 'vitest'
 
 import { chooseTravel } from './matching'
+import { createLibraryPerformer } from './performer'
 import { buildLibraryRig, createRigSolver, restingLibraryPose } from './rig'
 import { createLibraryTrial } from './trial'
 
@@ -24,7 +25,7 @@ function run(options: { seconds: number, cues: LibraryTrialCue[], start?: typeof
   return Array.from({ length: Math.round(options.seconds / DT) }, () => trial.step(DT))
 }
 
-function chosen(frames: LibraryTrialFrame[]): string[] {
+function chosen(frames: Pick<LibraryTrialFrame, 'events'>[]): string[] {
   return frames.flatMap(frame => frame.events.flatMap(event => event.kind === 'travel-choice' ? [event.chosen] : []))
 }
 
@@ -58,11 +59,11 @@ describe('library trial', () => {
     expect(first(-0.2)).toBe('walk-start-right')
   })
 
-  it('reports a goal far round that steering cannot reach as needing a turn', () => {
+  it('turns on the spot toward a goal far round that steering cannot reach', () => {
     const start = library.travel.entries.find(entry => entry.role === 'start')!.entry
-    const choice = chooseTravel(library.travel, { from: 'rest', current: null, pose: { ...start, support: 'both' }, lean: 0, goal: { distance: 0.65, heading: 1.48, urgency: 0.5 }, repeats: 0 }, () => 0.5)
-    expect(choice.entry).toBeNull()
-    expect(choice.fallback).toBe('needs-turn')
+    const first = (heading: number) => chooseTravel(library.travel, { from: 'rest', current: null, pose: { ...start, support: 'both' }, lean: 0, goal: { distance: 2, heading, urgency: 0.5 }, repeats: 0 }, () => 0.5).entry?.id
+    expect(first(1.48)).toBe('turn-step-left')
+    expect(first(-1.48)).toBe('turn-step-right')
   })
 
   it('prefers the lively stride when the goal is urgent', () => {
@@ -72,28 +73,62 @@ describe('library trial', () => {
     expect(urgent.some(id => id.includes('lively'))).toBe(true)
   })
 
-  it('reports a fallback and stays at rest when the goal needs a turn the library lacks', () => {
-    const frames = run({ seconds: 2, cues: [{ at: 0.1, kind: 'goal', x: -4, urgency: 0.5 }] })
-    const reasons = frames.flatMap(frame => frame.events.flatMap(event => event.kind === 'fallback' ? [event.reason] : []))
-    expect(reasons).toEqual(['needs-turn'])
-    expect(chosen(frames)).toEqual([])
+  it('turns round on the spot and walks to a goal behind her', () => {
+    const frames = run({ seconds: 12, cues: [{ at: 0.1, kind: 'goal', x: -4, urgency: 0.5 }] })
+    const picks = chosen(frames)
+    expect(picks.slice(0, 2)).toEqual(['turn-step-left', 'turn-step-left'])
+    expect(picks.at(-1)).toMatch(/^walk-stop-/)
     expect(frames.at(-1)!.travel.id).toBe('idle-breathe')
+    expect(Math.abs(frames.at(-1)!.pose.root[0] + 4)).toBeLessThan(0.1)
   })
 
-  it('reports a goal too near to step to and stays at rest', () => {
-    // Staying still beats a start and a stop, which would carry her past a goal 0.3 leg lengths ahead.
-    const frames = run({ seconds: 2, cues: [{ at: 0.1, kind: 'goal', x: 0.3, urgency: 0.5 }] })
-    const kinds = frames.flatMap(frame => frame.events.map(event => event.kind === 'fallback' ? event.reason : event.kind))
-    expect(kinds).toEqual(['too-near'])
-    expect(frames.at(-1)!.travel.id).toBe('idle-breathe')
+  it('takes short steps to a goal too near for a walk and stays for one within half a step', () => {
+    const near = run({ seconds: 6, cues: [{ at: 0.1, kind: 'goal', x: 1, urgency: 0.5 }] })
+    expect(chosen(near).every(id => id.startsWith('step-'))).toBe(true)
+    expect(Math.abs(near.at(-1)!.pose.root[0] - 1)).toBeLessThan(0.1)
+    const kinds = (frames: LibraryTrialFrame[]) => frames.flatMap(frame => frame.events.map(event => event.kind === 'fallback' ? event.reason : event.kind))
+    expect(kinds(near).at(-1)).toBe('arrive')
+    const there = run({ seconds: 2, cues: [{ at: 0.1, kind: 'goal', x: 0.1, urgency: 0.5 }] })
+    expect(chosen(there)).toEqual([])
+    expect(there.at(-1)!.travel.id).toBe('idle-breathe')
   })
 
-  it('does not report arrival when the walk overshoots the goal', () => {
-    // The shortest walk with a stride runs past a goal one leg length ahead, which then lies behind her.
-    const frames = run({ seconds: 6, cues: [{ at: 0.1, kind: 'goal', x: 1, urgency: 0.5 }] })
-    const kinds = frames.flatMap(frame => frame.events.map(event => event.kind === 'fallback' ? event.reason : event.kind))
-    expect(kinds).toContain('needs-turn')
-    expect(kinds).not.toContain('arrive')
+  it('brakes over the landing foot when the goal reverses one update before or after either heel strike', () => {
+    // The performer directly, so the reversal reaches it on an exact update, early in the walk.
+    const play = (reverseAt: number | null) => {
+      const performer = createLibraryPerformer({ library, seed: 2, start: START })
+      return Array.from({ length: 360 }, (_, index) => performer.step(DT, { goal: reverseAt !== null && index >= reverseAt ? { x: 0, z: 0, urgency: 0.5 } : { x: 6, z: 0, urgency: 0.5 }, wave: null }))
+    }
+    const strikes: { index: number, foot: Foot }[] = []
+    const seen: Record<Foot, number | null> = { left: null, right: null }
+    play(null).forEach((frame, index) => {
+      for (const foot of ['left', 'right'] as const) {
+        const contact = frame.pose.contacts[foot]
+        if (contact && contact.id !== seen[foot] && contact.pivot === 'heel' && index > 60)
+          strikes.push({ index, foot })
+        seen[foot] = contact?.id ?? seen[foot]
+      }
+    })
+    expect(new Set(strikes.slice(0, 2).map(strike => strike.foot))).toEqual(new Set(['left', 'right']))
+    for (const strike of strikes.slice(0, 2)) {
+      for (const cue of [strike.index - 1, strike.index + 1]) {
+        const frames = play(cue)
+        const planted = (['left', 'right'] as const).filter(foot => frames[cue]!.pose.contacts[foot])
+        const lift = frames.findIndex((frame, index) => index > cue && planted.some(foot => !frame.pose.contacts[foot]))
+        const choice = frames.findIndex((frame, index) => index >= cue && frame.events.some(event => event.kind === 'travel-choice'))
+        // Before the next free step lifts, she brakes or pivots; no stride carries her on toward the goal she left.
+        expect(choice).toBeGreaterThanOrEqual(cue)
+        expect(choice).toBeLessThan(lift)
+        expect(chosen(frames.slice(choice))[0]).toMatch(/^walk-(stop|turn)-/)
+      }
+    }
+  })
+
+  it('varies the strides of a long walk by seed and replays each seed', () => {
+    const strides = (seed: number) => chosen(run({ seconds: 12, cues: [{ at: 0.1, kind: 'goal', x: 9, urgency: 0.5 }], seed })).join(' ')
+    const runs = [1, 2, 3, 4].map(strides)
+    expect(new Set(runs).size).toBeGreaterThan(1)
+    expect(strides(3)).toBe(runs[2])
   })
 
   it('waves with the hand on the target side while the legs keep walking', () => {

@@ -4,13 +4,13 @@ The curated offline motion library: humanoid tracks authored for this repository
 
 ## What it holds
 
-`library/manifest.json` lists every file with its provenance, permitted uses, attribution and content identity. `library/v1/tracks/*.json` are the tracks; `library/v1/travel-index.json` lists each travel track's role, stepping foot, distance, duration and the features it starts and ends with.
+`library/manifest.json` lists every file with its provenance, permitted uses, attribution and content identity. `library/v1/tracks/*.json` are the tracks; `library/v1/travel-index.json` lists each travel track's role (`start`, `stride`, `stop` or `step`, a step from rest back to rest), stepping foot, distance, duration, the features it starts and ends with, and its turn: the most it may be turned and the window in which the turn is laid in. The validator requires the other foot to stay planted through that window, and a turn wider than 15 degrees to pivot on that foot's ball.
 
 A track's rotations are local to the parent bone and relative to the T-pose rest, as on a normalized VRM humanoid. Library space is Y up, the character faces +Z, and +X is her left. Root travel is the hips position in leg lengths of the reference body in `src/skeleton.ts`, so a performer scales it by the rig's own leg length.
 
 | Kind | Entries |
 | --- | --- |
-| Travel | `walk-start-*`, `walk-stride-*`, `walk-stride-lively-*`, `walk-stride-short-*`, `walk-stop-*`, each on the left and right foot |
+| Travel | `walk-start-*`, `walk-stride-*`, `walk-stride-lively-*`, `walk-stride-short-*`, `walk-stride-shorten-*` and `walk-stride-lengthen-*` (between the everyday and short strides), `walk-stop-*`, `walk-stop-short-*`, `walk-turn-*` (a stop that pivots 90 degrees on the braking foot's ball), `turn-step-*` (a 90-degree turn on the spot) and `step-*` (a short step from rest to rest), each on the left and right foot |
 | Gesture | `wave-right`, `wave-left` |
 | Rest | `idle-breathe`, the loop the VRM stage idles on |
 

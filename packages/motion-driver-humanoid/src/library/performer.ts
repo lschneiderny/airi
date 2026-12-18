@@ -1,8 +1,8 @@
 import type { BodyGroup, Foot, LibraryBone, MotionLibrary, Pivot, Quat, Track, TravelEntry, TravelFeatures, Vec3 } from '@proj-airi/motion-library'
 
-import type { TravelCandidate, WaveCandidate } from './matching'
+import type { TravelCandidate, TravelQuery, WaveCandidate } from './matching'
 
-import { add, BONE_GROUP, IDENTITY, LIBRARY_BONES, multiply, rotate, sampleTrack, slerp, solveWorld, sub, trackDuration } from '@proj-airi/motion-library'
+import { add, BONE_GROUP, footPoint, IDENTITY, LIBRARY_BONES, multiply, rotate, sampleTrack, slerp, solveWorld, sub, trackDuration } from '@proj-airi/motion-library'
 
 import { createRandomStream } from '../random'
 import { ARRIVE_TOLERANCE, chooseTravel, chooseWave, styleOf } from './matching'
@@ -23,7 +23,7 @@ export interface LibraryPose {
 }
 
 export type LibraryEvent
-  = | { kind: 'travel-choice', time: number, from: string, chosen: string, warp: number, steer: number, candidates: TravelCandidate[] }
+  = | { kind: 'travel-choice', time: number, from: string, chosen: string, warp: number, steer: number, candidates: TravelCandidate[], phase: number, goal: { x: number, z: number } | null }
     | { kind: 'wave-choice', time: number, chosen: string | null, delay: number, candidates: WaveCandidate[] }
     | { kind: 'fallback', time: number, reason: 'needs-turn' | 'too-near' | 'no-compatible-entry' | 'no-wave-for-target' | 'library-missing-track' }
     | { kind: 'arrive', time: number, error: number }
@@ -60,6 +60,8 @@ interface Instance {
   /** The track-space ground point that maps onto `origin`. */
   pivot: Vec3
   origin: Vec3
+  /** The track-space ground point she turns about: the supporting foot's pivot when the turn begins. */
+  center: Vec3
   yaw0: number
   yaw1: number
   warp: number
@@ -67,8 +69,8 @@ interface Instance {
 
 /** Seconds over which a switch carries the old pose's offset into the new motion. */
 const BLEND_SECONDS = 0.3
-/** Seconds over which a heading change blends in, as a share of the entry. */
-const STEER_SHARE = 0.6
+/** How far the goal must move before a stride that has just landed is reconsidered, in leg lengths. */
+const GOAL_CHANGE = 0.05
 
 function pivotAt(contacts: Track['contacts'], foot: Foot, time: number): Pivot['kind'] | null {
   for (const contact of contacts) {
@@ -81,15 +83,21 @@ function pivotAt(contacts: Track['contacts'], foot: Foot, time: number): Pivot['
 }
 
 function instanceYaw(instance: Instance, local: number): number {
-  const duration = instance.entry ? trackDuration(instance.track) : 1
-  return instance.yaw0 + (instance.yaw1 - instance.yaw0) * smoothstep(local / (STEER_SHARE * duration))
+  const turn = instance.entry?.turn
+  if (!turn || turn.end <= turn.start)
+    return instance.yaw1
+  return instance.yaw0 + (instance.yaw1 - instance.yaw0) * smoothstep((local - turn.start) / (turn.end - turn.start))
 }
 
-/** A track-space point in the world at `local` seconds into the instance. */
+/**
+ * A track-space point in the world at `local` seconds into the instance: aligned so `pivot` lands on `origin` at the
+ * starting heading, and turned about `center`, so the supporting foot's pivot stays put through the turn.
+ */
 function placeAt(instance: Instance, point: Vec3, local: number): Vec3 {
-  const offset: Vec3 = [(point[0] - instance.pivot[0]) * instance.warp, point[1], (point[2] - instance.pivot[2]) * instance.warp]
-  const turned = rotate(yawQuat(instanceYaw(instance, local)), offset)
-  return [instance.origin[0] + turned[0], turned[1], instance.origin[2] + turned[2]]
+  const scaled = (a: Vec3, b: Vec3): Vec3 => [(a[0] - b[0]) * instance.warp, 0, (a[2] - b[2]) * instance.warp]
+  const center = rotate(yawQuat(instance.yaw0), scaled(instance.center, instance.pivot))
+  const turned = rotate(yawQuat(instanceYaw(instance, local)), scaled(point, instance.center))
+  return [instance.origin[0] + center[0] + turned[0], point[1], instance.origin[2] + center[2] + turned[2]]
 }
 
 /** The reference-body world pose of a library pose. */
@@ -123,6 +131,7 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     start: -options.start.restPhase,
     pivot: [0, 0, 0],
     origin: [options.start.x, 0, options.start.z],
+    center: [0, 0, 0],
     yaw0: options.start.yaw,
     yaw1: options.start.yaw,
     warp: 1,
@@ -132,6 +141,8 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
   let lastWaveSeq = 0
   let repeats = 0
   let lastFallback: string | null = null
+  /** The goal the playing entry was chosen for. */
+  let decidedGoal: { x: number, z: number } | null = null
   let previous: LibraryPose | null = null
   let previousArm: Record<Foot, Quat> | null = null
   const contactIds: Record<Foot, number> = { left: 0, right: 0 }
@@ -163,16 +174,27 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     return { features: { support, speed, left, right }, lean: -(left[0] + right[0]) / 2 }
   }
 
-  /** Starts `track` at `at`, aligned so `anchorFoot` (or both feet) stays where the current pose has it. */
-  function begin(track: Track, entry: TravelEntry | null, at: number, from: LibraryPose, anchorFoot: Foot | 'both', warp: number, steer: number): void {
+  /**
+   * Starts `track` at `at`, `phase` seconds in, aligned so `anchorFoot` (or both feet) stays where the current pose has
+   * it. A turn swings her about the anchor's pivot as the turn window opens.
+   */
+  function begin(track: Track, entry: TravelEntry | null, at: number, from: LibraryPose, anchorFoot: Foot | 'both', warp: number, steer: number, phase = 0): void {
     const world = worldOf(from)
-    const sample = sampleTrack(track, 0)
+    const sample = sampleTrack(track, phase)
     const trackWorld = solveWorld(sample.root ?? [0, 0, 0], sample.rotations)
     const pick = (pose: ReturnType<typeof solveWorld>): Vec3 => anchorFoot === 'both'
       ? [(pose.position.leftFoot[0] + pose.position.rightFoot[0]) / 2, 0, (pose.position.leftFoot[2] + pose.position.rightFoot[2]) / 2]
       : [pose.position[`${anchorFoot}Foot`][0], 0, pose.position[`${anchorFoot}Foot`][2]]
+    const pivot = pick(trackWorld)
+    let center = pivot
+    if (entry && entry.turn.max > 0 && anchorFoot !== 'both') {
+      const opening = sampleTrack(track, entry.turn.start)
+      const kind = pivotAt(track.contacts, anchorFoot, entry.turn.start)
+      const point = footPoint(solveWorld(opening.root ?? [0, 0, 0], opening.rotations), anchorFoot, kind === 'ball' ? 'ball' : 'heel')
+      center = [point[0], 0, point[2]]
+    }
     const yaw = heading()
-    current = { track, entry, start: at, pivot: pick(trackWorld), origin: pick(world), yaw0: yaw, yaw1: yaw + steer, warp }
+    current = { track, entry, start: at - phase, pivot, origin: pick(world), center, yaw0: yaw, yaw1: yaw + steer, warp }
     const next = sampleInstance(current, at)
     const rotations: Partial<Record<LibraryBone, Quat>> = {}
     for (const bone of LIBRARY_BONES) {
@@ -183,15 +205,21 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     blend = { rotations, root: sub(from.root, next.root), start: at }
   }
 
+  /** The goal from her hips, in her heading frame. */
+  function goalQuery(intent: LibraryIntent, pose: LibraryPose): TravelQuery['goal'] {
+    if (!intent.goal)
+      return null
+    const toGoal = sub([intent.goal.x, 0, intent.goal.z], [pose.root[0], 0, pose.root[2]])
+    const ahead = rotate(yawQuat(-heading()), toGoal)
+    return { distance: Math.hypot(ahead[0], ahead[2]), heading: Math.atan2(ahead[0], ahead[2]), urgency: intent.goal.urgency }
+  }
+
   function decide(events: LibraryEvent[], intent: LibraryIntent, at: number, pose: LibraryPose, dt: number): void {
     const { features: live, lean } = features(pose, dt)
-    const goalQuery = intent.goal && (() => {
-      const toGoal = sub([intent.goal.x, 0, intent.goal.z], [pose.root[0], 0, pose.root[2]])
-      const ahead = rotate(yawQuat(-heading()), toGoal)
-      return { distance: Math.hypot(ahead[0], ahead[2]), heading: Math.atan2(ahead[0], ahead[2]), urgency: intent.goal.urgency }
-    })()
+    const goal = goalQuery(intent, pose)
+    decidedGoal = goalOf(intent)
     const from = current.entry ? current.entry.role : 'rest'
-    const choice = chooseTravel(library.travel, { from, current: current.entry, pose: live, lean, goal: goalQuery ?? null, repeats }, random)
+    const choice = chooseTravel(library.travel, { from, current: current.entry, pose: live, lean, goal, repeats }, random)
     if (choice.fallback) {
       if (lastFallback !== choice.fallback)
         events.push({ kind: 'fallback', time: at, reason: choice.fallback })
@@ -206,8 +234,8 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     if (!choice.entry) {
       if (ended) {
         // A stop ends in a stance: hand over to the rest loop on both feet. A goal still out of reach was reported as a fallback.
-        if (!goalQuery || goalQuery.distance < ARRIVE_TOLERANCE)
-          events.push({ kind: 'arrive', time: at, error: goalQuery ? goalQuery.distance : 0 })
+        if (!goal || goal.distance < ARRIVE_TOLERANCE)
+          events.push({ kind: 'arrive', time: at, error: goal ? goal.distance : 0 })
         begin(rest!, null, at, pose, 'both', 1, 0)
       }
       return
@@ -217,12 +245,53 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
       events.push({ kind: 'fallback', time: at, reason: 'library-missing-track' })
       return
     }
-    events.push({ kind: 'travel-choice', time: at, from: current.entry?.id ?? rest!.id, chosen: choice.entry.id, warp: choice.warp, steer: choice.steer, candidates: choice.candidates })
+    events.push({ kind: 'travel-choice', time: at, from: current.entry?.id ?? rest!.id, chosen: choice.entry.id, warp: choice.warp, steer: choice.steer, candidates: choice.candidates, phase: 0, goal: decidedGoal })
     repeats = current.entry && styleOf(current.entry.id) === styleOf(choice.entry.id) ? repeats + 1 : 0
     // The foot that keeps its contact through the switch anchors the new entry.
     const stepping = choice.entry.foot
     const anchor: Foot = stepping === 'left' ? 'right' : 'left'
     begin(track, choice.entry, at, pose, anchor, choice.warp, choice.steer)
+  }
+
+  /** How long after a stride begins it still matches the entries that begin like it: while its stepping foot trails. */
+  function redirectWindow(instance: Instance): number {
+    const entry = instance.entry
+    if (!entry || entry.role !== 'stride')
+      return -1
+    return instance.track.contacts.find(contact => contact.foot === entry.foot && contact.start <= 1e-6)?.end ?? -1
+  }
+
+  function goalOf(intent: LibraryIntent): { x: number, z: number } | null {
+    return intent.goal && { x: intent.goal.x, z: intent.goal.z }
+  }
+
+  function goalChanged(intent: LibraryIntent): boolean {
+    const goal = goalOf(intent)
+    if (!goal || !decidedGoal)
+      return goal !== decidedGoal
+    return Math.hypot(goal.x - decidedGoal.x, goal.z - decidedGoal.z) > GOAL_CHANGE
+  }
+
+  /**
+   * A goal that changes just after a heel strike: the newly loaded foot already carries her, so the stride that plays
+   * may hand over at once, at the same phase, to an entry that begins the same way, such as a stop or a turn over that
+   * foot. Its free foot then brakes or redirects instead of carrying her a stride further toward the old goal.
+   */
+  function redirect(events: LibraryEvent[], intent: LibraryIntent, at: number, pose: LibraryPose, dt: number): void {
+    decidedGoal = goalOf(intent)
+    const phase = at - current.start
+    const { features: live, lean } = features(pose, dt)
+    const choice = chooseTravel(library.travel, { from: current.entry!.role, current: current.entry, pose: live, lean, goal: goalQuery(intent, pose), repeats, redirect: true }, random)
+    if (!choice.entry)
+      return
+    const track = library.tracks.get(choice.entry.id)
+    if (!track)
+      return
+    events.push({ kind: 'travel-choice', time: at, from: current.entry!.id, chosen: choice.entry.id, warp: choice.warp, steer: choice.steer, candidates: choice.candidates, phase, goal: decidedGoal })
+    if (styleOf(current.entry!.id) !== styleOf(choice.entry.id))
+      repeats = 0
+    const anchor: Foot = choice.entry.foot === 'left' ? 'right' : 'left'
+    begin(track, choice.entry, at, pose, anchor, choice.warp, choice.steer, phase)
   }
 
   /** The performance's own pose at `at`: the instance, its switch blend and, unless `withWave` is false, the wave layer. */
@@ -319,6 +388,8 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
   function step(dt: number, intent: LibraryIntent): LibraryPerformerFrame {
     const events: LibraryEvent[] = []
     time += dt
+    if (previous && goalChanged(intent) && time - current.start <= redirectWindow(current) + 1e-9)
+      redirect(events, intent, time, { ...compose(time, false).pose, contacts: previous.contacts }, dt)
     // Hand over at the end of a travel entry; at rest, a new goal may start a walk at once.
     for (let guard = 0; guard < 4; guard++) {
       const end = current.entry ? current.start + trackDuration(current.track) : null

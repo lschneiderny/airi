@@ -108,11 +108,20 @@ describe('validateTravelIndex', () => {
     expect(problems.get('walk-stride-short-right')).toEqual(['is a travel track missing from the travel index'])
   })
 
-  it('rejects an entry whose only successor was rejected', () => {
+  it('rejects an entry whose successors were all rejected', () => {
+    // The shortening stride leads only into a short stride, the lengthening one or the short stop on the other foot.
     const index = structuredClone(travel)
-    index.entries.find(entry => entry.id === 'walk-stride-short-right')!.distance = 0.9
+    for (const id of ['walk-stride-short-right', 'walk-stride-lengthen-right', 'walk-stop-short-right'])
+      index.entries.find(entry => entry.id === id)!.distance = 0.9
     const problems = validateTravelIndex(index, tracks)
     expect(problems.get('walk-stride-short-right')).toEqual(['index features disagree with the track'])
-    expect(problems.get('walk-stride-short-left')).toEqual(['ends in a pose no accepted entry starts from'])
+    expect(problems.get('walk-stride-shorten-left')).toEqual(['ends in a pose no accepted entry starts from'])
+  })
+
+  it('rejects a wide turn that does not pivot on the ball', () => {
+    const index = structuredClone(travel)
+    const step = index.entries.find(entry => entry.id === 'turn-step-left')!
+    step.turn = { ...step.turn, start: 0, end: step.turn.end }
+    expect(validateTravelIndex(index, tracks).get('turn-step-left')!.join('\n')).toMatch(/ball|planted/)
   })
 })

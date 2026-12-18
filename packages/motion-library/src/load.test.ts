@@ -9,20 +9,32 @@ describe('the bundled library', () => {
     expect(library.rejected).toEqual([])
     expect([...library.tracks.keys()].sort()).toEqual([
       'idle-breathe',
+      'step-left',
+      'step-right',
+      'turn-step-left',
+      'turn-step-right',
       'walk-start-left',
       'walk-start-right',
       'walk-stop-left',
       'walk-stop-right',
+      'walk-stop-short-left',
+      'walk-stop-short-right',
       'walk-stride-left',
+      'walk-stride-lengthen-left',
+      'walk-stride-lengthen-right',
       'walk-stride-lively-left',
       'walk-stride-lively-right',
       'walk-stride-right',
       'walk-stride-short-left',
       'walk-stride-short-right',
+      'walk-stride-shorten-left',
+      'walk-stride-shorten-right',
+      'walk-turn-left',
+      'walk-turn-right',
       'wave-left',
       'wave-right',
     ])
-    expect(library.travel.entries.map(entry => entry.id)).toHaveLength(10)
+    expect(library.travel.entries.map(entry => entry.id)).toHaveLength(22)
   })
 
   it('samples a track between its frames', async () => {
