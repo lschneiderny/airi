@@ -405,6 +405,7 @@ export class MMDBody {
    * one origin. The root, the gait and the planted feet stay where they are.
    */
   resetPerformance(): void {
+    this.library?.reset()
     this.libraryOwn = 0
     this.freeSeconds = 0
     this.libraryTrunk = null

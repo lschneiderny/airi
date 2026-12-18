@@ -120,6 +120,17 @@ describe('mMD library body', () => {
     expect(reacted).toBe('react-head-pat')
   })
 
+  it('drops a wave on reset, so the first frame after it writes nothing of the wave', async () => {
+    const { body, turn, step } = await libraryFixture()
+    body.play(7, { kind: 'wave', target: [-2, 1.5, 3] })
+    step(0.9)
+    expect(turn('右腕')).toBeGreaterThan(20 * Math.PI / 180)
+    body.reset()
+    step(DT)
+    expect(body.diagnostics.act).toBeNull()
+    expect(turn('右腕')).toBeLessThan(1e-6)
+  })
+
   it('never starts a directed act stopped before its first frame', async () => {
     const { body, step } = await libraryFixture()
     body.play(1, { kind: 'nod' })
