@@ -4,6 +4,7 @@ import type { MotionQaEvent, MotionQaEventsResult } from '@proj-airi/stage-share
 
 import type { PerformerRefusal } from '../../features/performance/runtime-state'
 import type { useChatStore } from '../../stores/chat'
+import type { SpeechActingReport } from './speech-acting'
 
 import { normalizeActPayload } from '@proj-airi/pipelines-audio'
 import { onScopeDispose, watch } from 'vue'
@@ -15,6 +16,9 @@ import { voiceDecisionOf } from '../../stores/character-mind'
 /** Subscribes to the stage's idle reports, as `createEventHook().on` does. */
 export type MotionQaIdleHook = (listener: (report: IdleBehaviourReport) => void) => { off: () => void }
 
+/** Subscribes to the stage's speech acting reports, as `createEventHook().on` does. */
+export type MotionQaSpeechActingHook = (listener: (report: SpeechActingReport) => void) => { off: () => void }
+
 export type MotionQaChatHooks = Pick<ReturnType<typeof useChatStore>, 'onBeforeMessageComposed' | 'onChatTurnComplete'>
 
 /** Window-local, dev-only recorder. Its subscriptions never dispatch or modify performance state. */
@@ -23,6 +27,7 @@ export function useMotionQaEvents(options: {
   voicing: () => boolean
   mind: Pick<CharacterMind, 'onStep'>
   onIdle: MotionQaIdleHook
+  onSpeechActing?: MotionQaSpeechActingHook
   onRefusal?: (listener: (refusal: PerformerRefusal) => void) => () => void
 }) {
   const events: MotionQaEvent[] = []
@@ -123,6 +128,7 @@ export function useMotionQaEvents(options: {
         ...chat && { chat: chat.cue },
       })
     }),
+    ...options.onSpeechActing ? [options.onSpeechActing(report => record('speech-act', { ...report })).off] : [],
     options.onIdle((report) => {
       record('idle', { phase: report.phase, behaviour: report.behaviour })
       if (report.groove)

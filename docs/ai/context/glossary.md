@@ -765,6 +765,13 @@ The short flat-bullet text that renders the situation into the prompt under a `[
 **Not to be confused with:** the character context (`packages/stage-shared/src/character-state/render.ts` `renderCharacterContext`), which renders her mood and relationship.
 **Avoid:** "situation prompt", "context block".
 
+### Speech beat
+
+A library act that strokes a hand on a stress of her speech: the hips shift, the ribs follow and the hand prepares, so the stroke lands on the stress. The stresses come from the played audio, found in each decoded buffer before it is scheduled, and reach the body on the playback clock. When the first stress of a turn comes sooner than its beat can prepare, her first sound waits for the rest of that preparation, the speech lead-in: at most 150 ms, once per spoken turn, less the time decoding already took; a stress that is not known adds no wait. Under Natural on VRM and on MMD while the library holds her standing.
+
+**Code:** `packages/motion-library/authoring/speech.ts` `speechClips`; `packages/motion-driver-humanoid/src/library/performer.ts` `speechLead`, `LibrarySpeech`; `packages/pipelines-audio/src/speech-accents.ts` `createSpeechAccentTracker`; `packages/core-agent/src/voice/output/response.ts` `SPEECH_LEAD_LIMIT_MS`; `packages/stage-ui/src/composables/performance/speech-acting.ts` `SpeechActing`.
+**Not to be confused with:** a speech onset, which the generated MMD body detects from the mouth level as the sound plays; and the [beat clock](#beat-clock) of music.
+
 ### Spark Notify
 
 Notebook reminders have trusted local `task-reminder` provenance, a stable schedule revision, priority, and effective due time. Before due they supply context only; due critical reminders outrank immediate plugin events, while other priorities enter the due hazard. One settled attempt consumes that occurrence. Protocol source names cannot grant local reminder authority. Upstream avatar notifies retain their original pacing under the CM8 D2 ruling.

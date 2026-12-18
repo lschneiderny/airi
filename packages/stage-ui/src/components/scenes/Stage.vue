@@ -5,7 +5,7 @@ import type { Live2DLipSync, Live2DLipSyncOptions } from '@proj-airi/model-drive
 import type { Profile } from '@proj-airi/model-driver-lipsync/shared/wlipsync'
 import type { TouchRegion } from '@proj-airi/motion-driver-humanoid/library'
 import type { IdleBehaviourReport } from '@proj-airi/motion-driver-natural/idle-activities'
-import type { StreamingControlLook } from '@proj-airi/pipelines-audio'
+import type { ReadyAudio, StreamingControlLook } from '@proj-airi/pipelines-audio'
 import type { CaptionChannelEvent, PresenceBubbleState } from '@proj-airi/stage-shared'
 import type { Moment } from '@proj-airi/stage-shared/expression-performance'
 import type { PerformanceCueAttention, PerformanceInputs, PerformanceState, ResolverMemory } from '@proj-airi/stage-shared/performance-state'
@@ -15,6 +15,7 @@ import type { TravelStage, TravelStageState } from '@proj-airi/stage-ui-mmd/comp
 import type { TachieEmotion } from '@proj-airi/stage-ui-tachie'
 import type { VrmInteractionTarget } from '@proj-airi/stage-ui-three'
 
+import type { SpeechActingReport } from '../../composables/performance/speech-acting'
 import type { ListedAction } from '../../composables/performance/stage-tools'
 import type { StagePerformanceScene } from '../../composables/performance/use-stage-performance-conductor'
 import type { EmotionPayload } from '../../constants/emotions'
@@ -25,6 +26,7 @@ import { defineInvokeHandler } from '@moeru/eventa'
 import { errorMessageFrom, sleep } from '@moeru/std'
 import { BrowserPlayback } from '@proj-airi/audio/browser'
 import { NO_CAPABILITIES } from '@proj-airi/character-mind'
+import { SPEECH_LEAD_LIMIT_MS } from '@proj-airi/core-agent'
 import { createLive2DLipSync } from '@proj-airi/model-driver-lipsync'
 import { wlipsyncProfile } from '@proj-airi/model-driver-lipsync/shared/wlipsync'
 import { isLibraryActLabel, LIBRARY_ACT_LABELS } from '@proj-airi/motion-driver-humanoid/acting'
@@ -53,6 +55,7 @@ import StageAvatarModelMissing from './stage-avatar-model-missing.vue'
 import StageRenderError from './stage-render-error.vue'
 
 import { useHostDataDeletion } from '../../composables/host-data-deletion'
+import { SpeechActing } from '../../composables/performance/speech-acting'
 import { useIdleProps } from '../../composables/performance/use-idle-props'
 import { useStagePerformanceConductor } from '../../composables/performance/use-stage-performance-conductor'
 import { useDataMaintenance } from '../../composables/use-data-maintenance'
@@ -728,6 +731,7 @@ const idleProps = useIdleProps({
   momentMarked: entryId => performanceConductor.performerReport({ kind: 'moment-marked', entryId }),
 })
 const idleReports = createEventHook<IdleBehaviourReport>()
+const speechActingReports = createEventHook<SpeechActingReport>()
 /**
  * Each idle report of the Live2D or MMD scene. A pastime ends before the sleep that follows it is reported, so the
  * situation closes them in order. The props follow only a Live2D model; for another one they have no backend.
@@ -923,6 +927,7 @@ if (import.meta.env.DEV && isMotionQaBridgeEnabled()) {
           mind: characterMind,
           onRefusal: listener => performanceConductor.onRefusal(listener),
           onIdle: idleReports.on,
+          onSpeechActing: speechActingReports.on,
           modelLoaded: () => componentState.value === 'mounted',
           prepareModelImport: () => { componentState.value = 'pending' },
           emotionsQueue,
@@ -988,6 +993,19 @@ watch(speechVolume, (volume) => {
   speechDestination.gain.setTargetAtTime(volume, audioContext.currentTime, 0.05)
 }, { immediate: true })
 const playback = new Playback(new BrowserPlayback(audioContext, { destination: speechDestination }))
+/**
+ * Times Natural's library speech acting on MMD and VRM to the played speech: a turn's first sound may wait up to
+ * `SPEECH_LEAD_LIMIT_MS` for an opening beat to prepare, and the body follows the stresses on the playback clock.
+ * Every other renderer and mode has no acting body, so its speech plays as before.
+ */
+const speechActing = new SpeechActing({
+  body: () => stageModelRenderer.value === 'mmd'
+    ? mmdSceneRef.value?.speechActing() ?? null
+    : stageModelRenderer.value === 'vrm' ? vrmViewerRef.value?.speechActing() ?? null : null,
+  nowMs: () => playback.nowMs(),
+  allowanceMs: SPEECH_LEAD_LIMIT_MS,
+  onReport: report => void speechActingReports.trigger(report),
+})
 
 function resetSpeakingState() {
   nowSpeaking.value = false
@@ -997,8 +1015,10 @@ function resetSpeakingState() {
 // A response leaves the active turns after its playback drains, or at once
 // when it is canceled or interrupted. Each turn that leaves ends its own speech leases.
 watch(() => voice.activeTurns, (turns) => {
-  if (turns.length === 0)
+  if (turns.length === 0) {
     speechVoicing.value = false
+    speechActing.clear()
+  }
   const cueTurnId = cueLook.value?.turnId
   if (cueLook.value && !turns.some(turn => turn.turnId === cueTurnId))
     cueLook.value = null
@@ -1025,7 +1045,9 @@ const disconnectVoiceOutput = voice.connectOutput((turn) => {
     onSpecial: (special: string) => void playSpecialToken(special, { turnId: turn.turnId }),
     // An ASCII face alone in a segment is never spoken, so no clip carries it to the caption.
     onDisplayText: showSpeechText,
-    onPlaybackStart: ({ id, text, sentenceStart }: SpeechClip) => {
+    onPlaybackReady: ({ id }: SpeechClip, audio: ReadyAudio & { readonly opening: boolean }) => speechActing.ready(id, audio),
+    onPlaybackStart: ({ id, text, sentenceStart }: SpeechClip, startedAtMs: number) => {
+      speechActing.started(id, startedAtMs)
       performanceConductor.clipStart(turn.turnId, id, sentenceStart)
       playingCount += 1
       nowSpeaking.value = true
@@ -1033,11 +1055,14 @@ const disconnectVoiceOutput = voice.connectOutput((turn) => {
       showSpeechText(text)
     },
     onPlaybackEnd: ({ id }: SpeechClip, end: SpeechClipEnd) => {
+      speechActing.ended(id, end.status)
       performanceConductor.clipEnd(turn.turnId, id, end.status)
       playingCount -= 1
       if (playingCount === 0)
         resetSpeakingState()
     },
+    // A clip stopped during its lead-in was never heard: nothing was announced, and its prepared beat eases out.
+    onPlaybackWithdrawn: ({ id }: SpeechClip) => speechActing.ended(id, 'withdrawn'),
   }
   if (speechMuted.value)
     return { ...output, synthesize: async () => null }

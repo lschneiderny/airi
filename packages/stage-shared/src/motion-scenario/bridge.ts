@@ -150,8 +150,13 @@ export const MotionQaEventSchema = strictObject({
    * `idle` is one idle report of the Natural scene: `phase` (`'start'` or `'end'`) and `behaviour`.
    * `groove-lock` follows the `idle` start of a sway that bound to Natural's beat clock: `beatSeconds`, the clock's beat
    * length, and `beatsPerCycle`.
+   * `speech-act` is one decoded speech buffer read for the body's speech acting: `opening` (the turn's first buffer),
+   * `acting` (the scene has a body that can act her speech), `leadMs` (the lead-in asked for, 0 while that body is not
+   * acting), `firstStressMs` (the first stress found, from when the buffer could play; null without one) and
+   * `stresses` (how many were found); or, with `phase` `'cancel'`, a clip that stopped before it ended, with its
+   * `status`.
    */
-  kind: picklist(['act', 'expression', 'clip', 'tts', 'turn', 'mind', 'idle', 'groove-lock']),
+  kind: picklist(['act', 'expression', 'clip', 'tts', 'turn', 'mind', 'idle', 'groove-lock', 'speech-act']),
   /** Bounded scalar fields only; reply text is truncated to 500 characters by the recorder. A `mind` event carries no text. */
   payload: record(string(), union([pipe(string(), maxLength(500)), number(), boolean(), nullable(string())])),
 })
