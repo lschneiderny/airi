@@ -138,7 +138,7 @@ export class MMDLibraryTravel {
     }
     const hips = pose.bone(pose.rig.bones.hips)
     this.hips = hips ?? null
-    this.restHips = hips ? pose.localPosition(hips) : new Vector3()
+    this.restHips = hips ? pose.restPosition(hips) : new Vector3()
     this.ikChains = [
       pose.rig.legIk.left?.ikBoneIndex,
       pose.rig.legIk.right?.ikBoneIndex,
