@@ -332,8 +332,12 @@ const cursorAwayFromCharacter = computed(() =>
 )
 // The anchor is a zero-height strip on her top edge: the Island's fixed position resolves against it (the transform
 // makes it the containing block), and her body stays canvas for the hit test's `elementFromPoint`.
+// While the pointer is on the Island, it stays where it is, so a button such as Stop walking can be hit as she walks.
+let heldAnchorRect: typeof characterRect.value = null
 const controlsAnchorStyle = computed(() => {
-  const rect = characterRect.value
+  if (!controlsHoldPointer.value || !heldAnchorRect || !characterRect.value)
+    heldAnchorRect = characterRect.value
+  const rect = heldAnchorRect
   return rect ? { left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.width}px`, height: '0px' } : undefined
 })
 
@@ -400,8 +404,11 @@ useEventListener(window, 'pointermove', (event: PointerEvent) => {
   const rect = placementRect.value
   const range = rect && placementRootX !== null ? dragRangeOf(world.calibration, world.ground, world.workArea.width, rect, placementRootX) : world.ground
   const x = clamp(current.rootStartX + cursorX - current.worldStartX, range.minX, range.maxX)
-  if (!current.dragging)
+  if (!current.dragging) {
     widgetStageRef.value?.setStageDragging(true)
+    // The drag takes her over: the cursor's stay on a display counts from the release, as after Stop walking.
+    resetFollowMe()
+  }
   press.value = { ...current, dragging: true, rootX: x }
   rootX.value = x
   widgetStageRef.value?.setStageRootX(x, { teleport: false })
@@ -411,9 +418,9 @@ function endPress(event: PointerEvent) {
   if (!current || event.pointerId !== current.pointerId)
     return
   press.value = null
-  if (current.dragging)
-    widgetStageRef.value?.setStageDragging(false)
   const world = stageWorld.value
+  if (current.dragging)
+    widgetStageRef.value?.setStageDragging(false, world ? dipToPlane(world.calibration, { x: event.clientX, y: event.clientY }, 0).x : null)
   const display = stageDisplay.value
   if (!current.dragging || !world || !display)
     return
@@ -462,6 +469,20 @@ let hitRead = createStageHitReadState()
 
 // Follow me: the display the cursor stays on becomes the home display, and her return home walks her there.
 let followMe = createFollowMeState()
+function resetFollowMe() {
+  followMe = createFollowMeState()
+}
+
+// Stop walking: offered while she walks or a goal waits for her, as when a clip holds one. The director drops both at
+// once and she stays where she stops; a stay the cursor began on another display starts over.
+const walkingOrHeld = computed(() => {
+  const director = motionDiagnostics.snapshot.loadedModelKey === stageModelSelected.value ? motionDiagnostics.snapshot.director : null
+  return standsInWorld.value && director !== null && (director.goalX !== null || director.pendingGoal !== null)
+})
+function stopWalking() {
+  resetFollowMe()
+  widgetStageRef.value?.stopStageWalking()
+}
 function cursorDisplayId(): string | null {
   const cursor = cursorPosition.value
   const origin = screenPlacement.value?.windowBounds
@@ -532,6 +553,7 @@ useRafFn(({ timestamp }) => {
           ref="controlsIslandRef"
           :cursor-away="cursorAwayFromCharacter"
           :move-character="moveCharacter"
+          :stop-walking="walkingOrHeld ? stopWalking : undefined"
           :[stageOpaqueAttribute]="true"
           @interaction-change="controlsIslandInteractionActive = $event"
         />
