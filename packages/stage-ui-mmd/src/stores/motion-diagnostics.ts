@@ -577,5 +577,7 @@ export const useMMDMotionDiagnostics = defineStore('mmd-motion-diagnostics', () 
     measure: (id: string, run: () => void) => metrics.measure(id, run),
     /** The host page times its alpha readback; the next published `measurement` carries the last second of samples. */
     reportReadback: (ms: number) => metrics.recordReadback(ms, performance.now()),
+    /** A scene that resets its physics outside the MMD frame pipeline, as the VRM stage does on a teleport, counts it here. */
+    recordPhysicsReset: () => metrics.recordPhysicsReset(),
   }
 })
