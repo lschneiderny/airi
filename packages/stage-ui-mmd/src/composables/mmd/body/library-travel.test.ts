@@ -236,6 +236,46 @@ describe('mmd library travel', () => {
     expect(worst.posedError).toBeLessThan(0.05)
   })
 
+  it('stands her hips where the library puts them while a stance clip moves the center and groove', () => {
+    // A stance clip keys the center and groove; the library's hips offset rode on top of them, so its legs, solved for
+    // its own hips, carried the planted feet with the clip.
+    const { pipeline, body, bones, setInput } = bodyFixture()
+    setInput({ rootMotion: true })
+    body.setLibraryTravel(library)
+    const moved = ['センター', 'グルーブ'].map(name => ({ index: bones.findIndex(bone => bone.name === name), rest: new Vector3() }))
+    let time = 0
+    pipeline.poseStages[0] = { id: 'natural', run: ({ clean, dt }) => {
+      time += dt
+      for (const [i, { index, rest }] of moved.entries()) {
+        if (time === dt)
+          rest.copy(clean.positions[index]!)
+        clean.positions[index]!.copy(rest).add(new Vector3(0.15 * Math.sin(time * (2.1 - i)), 0, 0.1 * Math.sin(time * (1.7 + i))))
+      }
+    } }
+    for (let frame = 0; frame < 30; frame++)
+      pipeline.step(1 / 60)
+    body.setLocomotionGoal({ goalX: 12, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'debug' })
+    const modes = new Set<string>()
+    let skate = 0
+    let error = 0
+    for (let frame = 0; frame < 900; frame++) {
+      pipeline.step(1 / 60)
+      const locomotion = body.diagnostics.locomotion!
+      if (locomotion.mode !== 'idle' && locomotion.weight >= 1) {
+        modes.add(locomotion.mode)
+        skate = Math.max(skate, locomotion.skateContactPeak)
+        error = Math.max(error, body.diagnostics.feet.maxError)
+      }
+      body.resetSkateContactPeak()
+      if (locomotion.goalX !== null && Math.abs(locomotion.position.x - 12) < 2)
+        body.setLocomotionGoal(null)
+    }
+    expect(modes).toContain('walking')
+    // The desktop gate's limits in model units. Before, a planted foot slid 0.32 in a frame and drifted 0.46.
+    expect(skate).toBeLessThan(0.05)
+    expect(error).toBeLessThan(0.05)
+  })
+
   it('glances at what Natural fixates while she walks, eyes first, and keeps her feet where they land', () => {
     const { pipeline, body, mesh, mmd, setInput, input } = bodyFixture()
     const legLength = readMMDRigProfile(mmd.pmx).legLength!

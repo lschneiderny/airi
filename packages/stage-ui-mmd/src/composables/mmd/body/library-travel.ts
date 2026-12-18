@@ -61,6 +61,8 @@ export class MMDLibraryTravel {
    * library writes nothing to it, so an engagement only eases it from the stance back to the clip.
    */
   private readonly groove: { node: Bone, index: number } | null
+  /** The rig's hips bone, which `placeHips` stands where the library puts it. */
+  private readonly hips: Bone | null
   private readonly restHips: Vector3
   private readonly ikChains: number[]
   /** The IK flags the animation set this frame, while the library overrides them; null otherwise. */
@@ -135,6 +137,7 @@ export class MMDLibraryTravel {
       }
     }
     const hips = pose.bone(pose.rig.bones.hips)
+    this.hips = hips ?? null
     this.restHips = hips ? pose.localPosition(hips) : new Vector3()
     this.ikChains = [
       pose.rig.legIk.left?.ikBoneIndex,
@@ -360,6 +363,8 @@ export class MMDLibraryTravel {
       this.groove.node.updateWorldMatrix(false, true)
       base.positions[this.groove.index]!.copy(this.groove.node.position)
     }
+    if (this.translator && this.hips)
+      this.placeHips(frame, weight, base)
     mesh.updateWorldMatrix(true, false)
     mesh.getWorldQuaternion(this.meshQuat)
     for (const { bone, node, index, carriesLegs } of this.nodes) {
@@ -379,6 +384,37 @@ export class MMDLibraryTravel {
     if (weight < 1 && this.holds)
       this.holdPlantedLegs(frame, base)
     return this.cleanView!
+  }
+
+  /**
+   * Moves the translator so the hips bone stands where the library puts it, by the library's weight. The translator
+   * carries the library's hips offset on top of the clip's own center, and a stance clip also moves the groove and the
+   * bones between it and the hips; the library's legs, solved for its own hips, would carry the planted feet with that
+   * motion.
+   */
+  private placeHips(frame: StageTravelFrame, weight: number, base: { positions: Vector3[] }): void {
+    const translator = this.translator!
+    const mesh = this.pose.mmd.mesh
+    const hips = frame.pose.hips
+    const wanted = this.lookAt.set(this.flip ? -hips[0] : hips[0], hips[1], this.flip ? -hips[2] : hips[2])
+    if (frame.root.z !== 0) {
+      mesh.updateWorldMatrix(true, false)
+      const origin = mesh.getWorldPosition(this.point)
+      wanted.add(mesh.worldToLocal(this.depth.set(origin.x, origin.y, origin.z + frame.root.z)))
+    }
+    // Mesh-local delta from where the hips stand now, turned into the translator's parent frame.
+    const delta = wanted.sub(this.pose.localPosition(this.hips!)).multiplyScalar(weight)
+    const from = mesh.localToWorld(this.point.set(0, 0, 0))
+    const to = mesh.localToWorld(this.depth.copy(delta))
+    const parent = translator.node.parent
+    if (parent) {
+      parent.updateWorldMatrix(true, false)
+      parent.worldToLocal(from)
+      parent.worldToLocal(to)
+    }
+    translator.node.position.add(to.sub(from))
+    translator.node.updateWorldMatrix(false, true)
+    base.positions[translator.index]!.copy(translator.node.position)
   }
 
   /**
