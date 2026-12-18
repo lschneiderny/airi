@@ -1,13 +1,15 @@
 import type { MotionLibrary } from '@proj-airi/motion-library'
 
-import { FACE_TOLERANCE } from '@proj-airi/motion-driver-humanoid/library'
+import { buildLibraryRig, FACE_TOLERANCE } from '@proj-airi/motion-driver-humanoid/library'
 import { WALK_URGENCY } from '@proj-airi/motion-driver-humanoid/types'
 import { loadMotionLibrary } from '@proj-airi/motion-library'
 import { Vector3 } from 'three'
 import { beforeAll, describe, expect, it } from 'vitest'
 
+import { createMMDLibraryBody, readMMDLibraryRest } from '../library'
 import { readMMDRigProfile } from '../rig/rig-profile'
 import { bodyFixture, cursorAt } from './fixture'
+import { MMDBodyPose } from './pose'
 
 let library: MotionLibrary
 
@@ -170,6 +172,36 @@ describe('mmd library travel', () => {
       expect(drift[mode], mode).toBeLessThan(0.035)
     expect(handBack).not.toBeNull()
     expect(handBackDrift).toBeLessThan(0.002)
+  })
+
+  it.each([
+    { name: 'Natural sways her pelvis', standing: false, cursor: false },
+    { name: 'the standing library shifts her weight and her stance faces a cursor', standing: true, cursor: true },
+  ])('takes her legs over where they stand when $name', ({ standing, cursor }) => {
+    // Natural's pelvis offset moves the groove, the standing library moves the center off the root's axis, and the
+    // stance yaw turns the center about that origin. The engagement starts from all of it, so the feet stay put.
+    const { pipeline, body, mmd, rig, bone, setInput, input } = bodyFixture()
+    const legLength = readMMDRigProfile(mmd.pmx).legLength!
+    if (standing)
+      body.attachLibrary(createMMDLibraryBody(new MMDBodyPose(mmd, rig), buildLibraryRig(readMMDLibraryRest(new MMDBodyPose(mmd, rig))), library, { onEnd: () => {} }))
+    setInput(cursor ? { rootMotion: true, ...cursorAt(input.intent, new Vector3(30, 18, 2)) } : { rootMotion: true })
+    body.setLibraryTravel(library)
+    for (let frame = 0; frame < 300; frame++)
+      pipeline.step(1 / 60)
+    expect(body.libraryShare).toBe(standing ? 1 : 0)
+    const ankles = [bone('左足首'), bone('右足首')]
+    const stood = ankles.map(ankle => ankle.getWorldPosition(new Vector3()))
+    body.setLocomotionGoal({ goalX: -10, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'debug' })
+    // The first frame of the engagement shows the stance with a twelfth of the library's pose; a foot that moves there
+    // jumped. Later frames pivot each foot on its heel or ball as the turn begins, which moves the ankle by design.
+    pipeline.step(1 / 60)
+    expect(body.diagnostics.locomotion?.weight).toBeGreaterThan(0)
+    const moved = Math.max(...ankles.map((ankle, index) => {
+      const at = ankle.getWorldPosition(new Vector3())
+      return Math.hypot(at.x - stood[index]!.x, at.z - stood[index]!.z) / legLength
+    }))
+    // Before, the groove snapped back by 0.13 leg; with the standing library and a stance yaw both feet moved 0.05.
+    expect(moved).toBeLessThan(0.025)
   })
 
   it('walks with the generated gait when no library is given', () => {

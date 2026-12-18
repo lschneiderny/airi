@@ -571,16 +571,16 @@ export class MMDBody {
 
   /**
    * The ownership the torso stage writes under. While library travel holds her legs it owns the pelvis offset and the
-   * hips as well: both carry the legs, and with the leg IK off nothing re-plants a foot that Natural's sway or hip turn
-   * moved. The spine above them stays Natural's.
+   * hips outright, from the first frame of its engagement: both carry the legs, and with the leg IK off nothing
+   * re-plants a foot that Natural's sway or hip turn moved. The stance it eases from already holds the pelvis and hips
+   * Natural last wrote, so a share of Natural's on top would move them twice. The spine above them stays Natural's.
    */
   private torsoWeights(): MMDBodyWeights {
-    const held = this.libraryTravel?.holding ? this.libraryTravel.weight : 0
-    if (held <= 0)
+    if (!this.libraryTravel?.holding)
       return this.weights
     Object.assign(this.heldWeights, this.weights)
-    this.heldWeights.pelvis = Math.max(this.weights.pelvis, held)
-    this.heldWeights.hips = Math.max(this.weights.hips, held)
+    this.heldWeights.pelvis = 1
+    this.heldWeights.hips = 1
     return this.heldWeights
   }
 
@@ -641,7 +641,7 @@ export class MMDBody {
         // she shows: the hip yaw turns the legs too, and with the leg IK off a planted foot would swing with it.
         const shown = this.facing * (1 - this.facingWeight)
         if (this.goal?.goalX != null && library.weight === 0 && shown !== 0) {
-          library.place(this.rootX, this.rootYaw + shown, library.root.z)
+          library.turnInPlace(shown)
           this.facing = 0
         }
         library.step(dt, this.goal)
