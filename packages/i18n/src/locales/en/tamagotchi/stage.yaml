@@ -36,6 +36,7 @@ docs:
   'enable-microphone': Turn on microphone
   'disable-microphone': Turn off microphone
   'drag-to-move-window': Drag to move window
+  'stop-walking': Stop walking
   'mute': Mute
   'unmute': Unmute
   'switch-to-light-mode': Switch to light mode

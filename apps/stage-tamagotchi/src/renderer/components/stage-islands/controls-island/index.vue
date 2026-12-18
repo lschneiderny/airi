@@ -45,9 +45,15 @@ const props = withDefaults(defineProps<{
    * the grip moves the window.
    */
   moveCharacter?: (event: PointerEvent) => void
+  /**
+   * Stops her walk, for a page where she walks: the desktop stage passes it while she walks or a goal waits for her,
+   * and the Island shows Stop walking only then.
+   */
+  stopWalking?: () => void
 }>(), {
   cursorAway: false,
   moveCharacter: undefined,
+  stopWalking: undefined,
 })
 
 const emit = defineEmits<Emits>()
@@ -342,6 +348,15 @@ function dragWindowFromGrip() {
       </DockButton>
 
       <ControlsIslandChatButton :icon-class="iconClass" />
+
+      <DockButton
+        v-if="props.stopWalking"
+        data-testid="controls-island-stop-walking"
+        :label="t('tamagotchi.stage.controls-island.stop-walking')"
+        @click="props.stopWalking()"
+      >
+        <span :class="['i-mingcute:stop-circle-line', iconClass]" />
+      </DockButton>
 
       <DockButton
         data-testid="controls-island-more"
