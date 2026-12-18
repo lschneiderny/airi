@@ -308,6 +308,8 @@ export function createTravelStageHost(report: Pick<TravelStageSources, 'reportId
   let roamSeq = diagnostics.roamModeRequest?.seq ?? 0
   return {
     host,
+    /** Counts a spring reset of the VRM it walks, which a running measurement reports as `physicsResets`. */
+    physicsReset: () => diagnostics.recordPhysicsReset(),
     /** Publishes what the desktop stage reads to place her and what the lab reads, at most ten times a second. */
     publish(nowMs: number, snapshot: { modelKey: string | null, stageModel: { height: number, footBaselineY: number } | null, placement: PlacementRect | null, world: StageWorld | undefined }, force = false) {
       const roam = diagnostics.roamModeRequest
