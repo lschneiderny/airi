@@ -140,8 +140,8 @@ export interface MMDLibraryBody {
 /**
  * Natural's standing acting from the motion library on an MMD rig. One standing library performer plays her varied
  * rests and changes of support, the director's acts, touch reactions and ordinary attention; the body tells it each frame
- * how much it owns. It turns the hips, trunk, head and arms toward the performer's pose by that share (an act's own
- * groups by at least the act's weight), each bone relative to its library parent as already posed, so the pose rides on
+ * how much it owns. It turns the hips, trunk and head toward the performer's pose by that share, and an act's own groups,
+ * the arms included, by at least the act's weight, each bone relative to its library parent as already posed, so the pose rides on
  * her facing. It moves the hips translation toward the library's, turned with her facing. The legs stay with MMD's IK
  * on the body's planted feet, the fingers with the body's arms, and the eyes with the body. `onEnd` reports each
  * directed performance's end for the director, as a clip layer does.
@@ -304,7 +304,10 @@ export function createMMDLibraryBody(pose: MMDBodyPose, rig: LibraryRig, library
     for (const group of BODY_GROUPS) {
       const acting = track?.groups.includes(group) ? frame.act!.weight : 0
       const releasing = release?.groups.includes(group) ? release.weight : 0
-      weights.set(group, group === 'legs' ? 0 : Math.max(input.own, acting, releasing))
+      // The resting arms stay with the body's arm guard, which hangs them clear of the model's own clothes; the
+      // library turns an arm only while an act plays on it.
+      const owned = group === 'leftArm' || group === 'rightArm' ? 0 : input.own
+      weights.set(group, group === 'legs' ? 0 : Math.max(owned, acting, releasing))
     }
     if (BODY_GROUPS.every(group => (weights.get(group) ?? 0) <= 0))
       return

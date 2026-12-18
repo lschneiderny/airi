@@ -64,18 +64,22 @@ describe('mMD library body', () => {
     expect(ends).toEqual([])
   })
 
-  it('owns her standing: it poses the trunk and arms from the rest, never the legs, and turns the head after a look', async () => {
+  it('owns her standing: it poses the trunk from the rest, leaves the resting arms and legs, and turns the head after a look', async () => {
     const { fixture, body, input, turn, step } = await libraryFixture()
     input.own = 1
     // The legs belong to MMD's IK; with the IK chains off, nothing turns them while the library moves the hips.
     for (const name of ['左足ＩＫ', '右足ＩＫ'])
       fixture.mmd.ikSolver.setEnabled(fixture.mmd.mesh.skeleton.bones.findIndex(bone => bone.name === name), false)
     let legs = 0
+    let arms = 0
     step(1, () => {
       legs = Math.max(legs, ...LEGS.map(turn))
+      arms = Math.max(arms, turn('左腕'), turn('右腕'))
     })
     expect(legs).toBeLessThan(1e-6)
-    expect(turn('左腕')).toBeGreaterThan(30 * Math.PI / 180)
+    // The resting arms stay with the body's arm guard.
+    expect(arms).toBeLessThan(1e-6)
+    expect(turn('上半身')).toBeGreaterThan(1e-3)
     expect(body.diagnostics.rest).toBe('idle-breathe')
     const head = fixture.bone('頭')
     const ahead = new Vector3(0, 0, 1).applyQuaternion(head.getWorldQuaternion(new Quaternion()))

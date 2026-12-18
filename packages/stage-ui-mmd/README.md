@@ -344,7 +344,7 @@ Pose stages keep the full clamped time; only the physics clock slows on those
 late frames.
 
 The scene registers these pose stages in order: `natural`, `locomotion`,
-`body-torso`, `foot-contact`, `body-head`, `body-arms`, `eyes`, `classic-gaze`,
+`body-torso`, `foot-contact`, `body-head`, `body-arms`, `library`, `eyes`, `classic-gaze`,
 `classic-face`, `lip-sync` and `bone-morphs`. Its surface stages are
 `body-diagnostics`, `morphs` and `motion-trace`.
 The Natural and body stages run only for the Natural driver; the classic
@@ -420,8 +420,8 @@ chains off; `release()` turns them on again. Only `pnpm lab:motion3d trial` regi
 `createMMDLibraryBody(pose, rig, library, { style, onEnd })` is the library performer under MMD Natural. `MMDBody`
 runs it in its `library` pose stage after `body-arms` once the scene or the headless runner attaches it with
 `attachLibrary`. While she stands free (no travel, speech, sitting, stance or user clip, drag, pet, idle act, gesture or
-cue), the body hands it the hips, trunk, head and arms over 0.5 s and back over 0.5 s when one of those starts; the legs,
-fingers, feet and facing stay generated. While it owns them it plays the library rest, the eyes lead its attention to
+cue), the body hands it the hips, trunk and head over 0.5 s and back over 0.5 s when one of those starts; the resting
+arms (with the arm guard), legs, fingers, feet and facing stay generated. `MMDBodyPerformer.readTrunk` reads the trunk the library showed back into trunk channels, and the body hands them to the performer as `BodyPerformanceInput.trunk`, so the resting arms are generated and cleared around that trunk. While it owns them it plays the library rest, the eyes lead its attention to
 Natural's target, and a poke plays the touch reaction for its region. `play(seq, act)` layers a directed wave, nod or
 bow over whatever owns the body, eased by the act's own weight, and `onEnd` reports its end or refusal; `stop(seq)` eases
 it out. The library never writes a leg bone on MMD, so foot contact and IK keep the feet.
