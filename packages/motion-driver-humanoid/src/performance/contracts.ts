@@ -274,6 +274,12 @@ export interface BodyPerformanceInput {
     readonly ankles: Readonly<Record<BodySide, Readonly<Vec3>>> | null
   } | null
   /**
+   * Another writer's trunk while it owns the hips, spine, neck and head: channels `hipsYaw` to `headRoll` in
+   * `BODY_CHANNELS` order, taking over the performer's own by `weight`, so the arms are generated around the trunk she
+   * shows and the collision corrector clears them against it. Absent or null keeps the performer's trunk.
+   */
+  readonly trunk?: { readonly weight: number, readonly channels: ArrayLike<number> } | null
+  /**
    * Per-side abduction added to the rig's rest (`BodyArmTraits.restAbduct`), radians: a host's override of the hang, 0
    * otherwise. It moves the arm only; the rest reference, the fitted proxies and the arm forms keep the rig's rest.
    */

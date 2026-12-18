@@ -1178,6 +1178,12 @@ layer moves; owned groups receive none. Drag is not realised yet.
 `gait.channels` is already mapped to this table (`writeGaitChannels`): pelvis, hips and feet override
 by gait weight, and torso/arm terms add. `armLift` is a host's per-side override
 of the hang, in radians added to the rig's rest abduction, and 0 otherwise. No gait or clip contract changes here.
+`trunk` hands the performer another writer's hipsYaw to headRoll channels and
+the weight it shows them at. The performer blends its own trunk channels toward
+them before the collision corrector, so the arms it generates are cleared around
+the trunk that is shown. `spineControls(weights, bones, out)` turns a rig's
+spine bone angles on one axis back into the lower, mid and upper controls, for
+a host that reads a trunk off the skeleton.
 Missing leg IK zeroes pelvis/foot channels and reduces weight rotations.
 One spine bone receives all controls at reduced amplitude and collapses the
 weight cascade to its longest torso delay. Missing clavicles/fingers/toe bend

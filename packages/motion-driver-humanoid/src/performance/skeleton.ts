@@ -223,3 +223,33 @@ export class BodySkeleton {
     return this.armPose
   }
 }
+
+/**
+ * The inverse of `spineWeights`: the lower, mid and upper control values (`out[0..2]`) that turn each chain bone by
+ * `bones[i]` about one axis, least squares with a small ridge. On a chain of three or more bones a pose the weights can
+ * make comes back exactly; on a shorter chain the turn splits evenly between the controls it cannot tell apart.
+ */
+export function spineControls(weights: Float64Array, bones: ArrayLike<number>, out: Float64Array): Float64Array {
+  const ridge = 1e-6
+  const a = new Float64Array(9)
+  const b = new Float64Array(3)
+  for (let i = 0; i < bones.length; i++) {
+    for (let r = 0; r < 3; r++) {
+      b[r] += weights[i * 3 + r] * bones[i]
+      for (let c = 0; c < 3; c++)
+        a[r * 3 + c] += weights[i * 3 + r] * weights[i * 3 + c]
+    }
+  }
+  for (let r = 0; r < 3; r++)
+    a[r * 4] += ridge
+  // Cramer's rule on the symmetric 3x3 system.
+  const det = (m: Float64Array) => m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6])
+  const whole = det(a)
+  for (let k = 0; k < 3; k++) {
+    const m = a.slice()
+    for (let r = 0; r < 3; r++)
+      m[r * 3 + k] = b[r]
+    out[k] = det(m) / whole
+  }
+  return out
+}
