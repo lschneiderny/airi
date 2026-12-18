@@ -2792,6 +2792,12 @@ importers:
       '@napi-rs/image':
         specifier: 'catalog:'
         version: 1.15.0
+      '@pixiv/three-vrm':
+        specifier: 'catalog:'
+        version: 3.5.5(@types/three@0.185.4)(three@0.185.1)
+      '@pixiv/three-vrm-core':
+        specifier: 'catalog:'
+        version: 3.5.5(@types/three@0.185.4)(three@0.185.1)
       '@proj-airi/core-agent':
         specifier: workspace:^
         version: link:../core-agent
@@ -2807,6 +2813,9 @@ importers:
       '@proj-airi/motion-driver-natural':
         specifier: workspace:^
         version: link:../motion-driver-natural
+      '@proj-airi/motion-library':
+        specifier: workspace:^
+        version: link:../motion-library
       '@proj-airi/pipelines-audio':
         specifier: workspace:^
         version: link:../pipelines-audio
@@ -2822,6 +2831,9 @@ importers:
       '@proj-airi/stage-ui-mmd':
         specifier: workspace:^
         version: link:../stage-ui-mmd
+      '@proj-airi/stage-ui-three':
+        specifier: workspace:^
+        version: link:../stage-ui-three
       date-fns:
         specifier: 'catalog:'
         version: 4.4.0
