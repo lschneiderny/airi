@@ -201,6 +201,7 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
     if (idleDrive)
       natural.setIdleDrive({ ...idleDrive.drive, unreachable: idleKindsOutOfReach(body.capabilities) })
     let motionTime = 0
+    let spoken: typeof cues.speaking = null
     body.onEvent(event => sampler.bodyEvent(event))
     natural.onEvent((event) => {
       if (event.kind === 'groove-lock')
@@ -326,6 +327,12 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
       while (nextBeat < beats.length && beats[nextBeat].at <= scoredTime + 1e-9)
         stage.conductor.beat(beats[nextBeat++].intervalSeconds)
       cues.step(naturalSeconds)
+      // The library acts her speech with beats on its stresses, which the app reads from the audio before it plays.
+      if (cues.speaking !== spoken) {
+        spoken = cues.speaking
+        const elapsed = spoken ? naturalSeconds - spoken.start : 0
+        body.speechActing?.speak(spoken ? spoken.cue.emphasis.flatMap(peak => peak.at >= elapsed ? [{ in: peak.at - elapsed, strength: peak.strength }] : []) : null)
+      }
       // Scripted presence must still reach stance diagnostics, through the same mind answer as the app.
       if (cues.performance.away !== stage.mind.state.presence.away)
         stage.conductor.desktop([{ kind: 'presence', away: cues.performance.away, wake: null }])
