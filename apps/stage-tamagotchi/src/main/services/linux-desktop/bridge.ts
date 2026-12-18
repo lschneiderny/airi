@@ -23,7 +23,7 @@ import { LockSource } from './session/lock'
 type Active = Extract<KwinMessage, { method: 'Active' }>['payload']
 type OwnWindow = NonNullable<Extract<KwinMessage | HyprlandMessage, { method: 'OwnWindows' }>['payload']>[number]
 type OwnWindows = readonly OwnWindow[] | null
-type Cursor = Extract<KwinMessage, { method: 'Cursor' }>['payload'] | null
+type Cursor = Omit<Extract<KwinMessage, { method: 'Cursor' }>['payload'], 'at'> | null
 type Outputs = Extract<KwinMessage, { method: 'Outputs' }>['payload'] | null
 export type LinuxDesktopBridgeState = 'starting' | 'ready' | 'failed' | 'stopped'
 
@@ -88,6 +88,8 @@ export class LinuxDesktopBridge {
   private active: Active = null
   private own: OwnWindows = null
   private pointer: Cursor = null
+  /** When the compositor read `pointer`, in epoch milliseconds, however late its message arrived. */
+  private pointerAt: number | null = null
   private screens: Outputs = null
   private status: LinuxDesktopBridgeState = 'starting'
   private cursorStreaming = false
@@ -123,6 +125,11 @@ export class LinuxDesktopBridge {
   cursor(): Cursor {
     const read = this.driver?.readCursor
     return read && this.pullReady ? read() : this.pointer
+  }
+
+  /** When the compositor read the cursor reading the bridge holds, in epoch milliseconds, or null without one. */
+  cursorAt(): number | null {
+    return this.pointer === null ? null : this.pointerAt
   }
 
   outputs(): Outputs { return this.screens }
@@ -378,7 +385,8 @@ export class LinuxDesktopBridge {
         // A push still in flight when streaming stopped must not resurrect a reading.
         if (!this.cursorStreaming)
           break
-        this.pointer = message.payload
+        this.pointer = { x: message.payload.x, y: message.payload.y }
+        this.pointerAt = message.payload.at
         this.events.emit('cursor', this.pointer)
         break
       case 'Outputs':

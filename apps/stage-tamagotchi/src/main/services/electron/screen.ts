@@ -1,5 +1,6 @@
 import type { createContext } from '@moeru/eventa/adapters/electron/main'
-import type { BrowserWindow, Point } from 'electron'
+import type { CursorSample } from '@proj-airi/electron-eventa'
+import type { BrowserWindow } from 'electron'
 
 import { defineInvokeHandler } from '@moeru/eventa'
 import { cursorScreenPoint, startLoopGetCursorScreenPoint } from '@proj-airi/electron-eventa'
@@ -9,16 +10,17 @@ import { screen } from 'electron'
 import { electron } from '../../../shared/eventa'
 import { onAppBeforeQuit, onAppWindowAllClosed } from '../../libs/bootkit/lifecycle'
 import { onWindowClosed } from '../../libs/electron/on-window-closed'
-import { readCursor, readDisplays, readPrimaryDisplay, readWindowRect, requestBridgeCursor, setCursorLoopActive } from './coordinates'
+import { readCursor, readCursorSample, readDisplays, readPrimaryDisplay, readWindowRect, requestBridgeCursor, setCursorLoopActive } from './coordinates'
 import { onHostCapabilitiesChange } from './host-capabilities'
 
 export function createScreenService(params: { context: ReturnType<typeof createContext>['context'], window: BrowserWindow }) {
-  // The last position that the renderer received. The renderer keeps it, so a cursor that did not move needs no
-  // message. Each message costs the renderer an IPC dispatch on its main thread, where the Stage renders.
-  let sent: Point | null | undefined
+  // The last reading that the renderer received. The renderer keeps it, so a cursor that did not move needs no
+  // message. Each message costs the renderer an IPC dispatch on its main thread, where the Stage renders. A newer
+  // reading at the same position still goes out, so a pointer that came back to it counts as a later reading.
+  let sent: CursorSample | null | undefined
   let running = false
-  function publishCursor(point: Point | null) {
-    if (point === null ? sent === null : sent?.x === point.x && sent?.y === point.y)
+  function publishCursor(point: CursorSample | null) {
+    if (point === null ? sent === null : sent?.x === point.x && sent?.y === point.y && sent.sampledAt === point.sampledAt)
       return
     sent = point
     params.context.emit(cursorScreenPoint, point)
@@ -28,7 +30,7 @@ export function createScreenService(params: { context: ReturnType<typeof createC
     window: params.window,
     run: () => {
       requestBridgeCursor()
-      publishCursor(readCursor())
+      publishCursor(readCursorSample())
     },
   })
 
@@ -37,7 +39,7 @@ export function createScreenService(params: { context: ReturnType<typeof createC
   const offCapabilities = onHostCapabilitiesChange(() => {
     sent = undefined
     if (running)
-      publishCursor(readCursor())
+      publishCursor(readCursorSample())
   })
 
   function dispose() {

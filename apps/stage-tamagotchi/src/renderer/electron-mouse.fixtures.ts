@@ -64,10 +64,10 @@ defineInvokeHandler(main, startLoopGetCursorScreenPoint, () => {})
 defineInvokeHandler(main, startLoopGetBounds, () => {})
 
 /** Await the exact renderer delivery, including nulls that must not dispatch a mousemove. */
-export async function sendCursor(point: Point | null) {
+export async function sendCursor(point: Point | null, sampledAt = Date.now()) {
   const received = Promise.withResolvers<void>()
   getElectronEventaContext().once(cursorScreenPoint, () => received.resolve())
-  await main.emit(cursorScreenPoint, point)
+  await main.emit(cursorScreenPoint, point && { ...point, sampledAt })
   await received.promise
   await nextTick()
 }

@@ -39,11 +39,12 @@ function destroy(window: Record<string, unknown>) {
     window[key] = undefined
 }
 
-function scriptHarness(source: string, workspace: object) {
+function scriptHarness(source: string, workspace: object, globals: object = {}) {
   const calls: { method: string, payload: string | undefined, reply: (value?: string) => void }[] = []
   // KWin swallows exceptions thrown inside a callDBus reply callback.
   const swallowed: unknown[] = []
   runInNewContext(source.replaceAll('__AIRI_BUS_NAME__', 'ai.moeru.airi.LinuxDesktop.p42'), {
+    ...globals,
     workspace,
     callDBus: (_bus: string, _path: string, _iface: string, method: string, ...args: unknown[]) => {
       const callback = args.at(-1)
@@ -74,19 +75,30 @@ function scriptHarness(source: string, workspace: object) {
 }
 
 describe('kwin scripts', () => {
-  it('coalesces cursor events and delivers the final position only after the reply', () => {
+  it('coalesces cursor events and delivers the final position, stamped when read, only after the reply', () => {
+    let now = 1000
     const workspace = { cursorPos: { x: 1, y: 2 }, cursorPosChanged: new Signal() }
-    const harness = scriptHarness(cursorSource, workspace)
-    expect(parseCursor(harness.calls[0]?.payload)).toEqual({ x: 1, y: 2 })
+    const harness = scriptHarness(cursorSource, workspace, { Date: { now: () => now } })
+    expect(parseCursor(harness.calls[0]?.payload)).toEqual({ x: 1, y: 2, at: 1000 })
     for (let x = 3; x <= 100; x++) {
+      now++
       workspace.cursorPos = { x, y: 2 }
       workspace.cursorPosChanged.emit()
     }
     expect(harness.calls).toHaveLength(1)
+    // A reading queued behind the call keeps when it was read, however late it is sent.
+    now = 5000
     harness.replyNext()
-    expect(parseCursor(harness.calls[0]?.payload)).toEqual({ x: 100, y: 2 })
-    harness.replyNext()
+    expect(parseCursor(harness.calls[0]?.payload)).toEqual({ x: 100, y: 2, at: 1098 })
+    // A pointer that leaves and comes back to the sent position is a later reading.
+    workspace.cursorPos = { x: 50, y: 2 }
     workspace.cursorPosChanged.emit()
+    now = 5001
+    workspace.cursorPos = { x: 100, y: 2 }
+    workspace.cursorPosChanged.emit()
+    harness.replyNext()
+    expect(parseCursor(harness.calls[0]?.payload)).toEqual({ x: 100, y: 2, at: 5001 })
+    harness.replyNext()
     expect(harness.calls).toHaveLength(0)
   })
 

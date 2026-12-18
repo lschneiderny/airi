@@ -16,8 +16,12 @@ Use them to learn which signals the host supplies. Do not derive host guarantees
 
 ## Cursor readings
 
-`cursorScreenPoint` carries `Point | null`; null means the host withholds an untrusted
-reading. An unchanged live cursor produces no event. `electron.screen.getCursorScreenPoint`
+`cursorScreenPoint` carries `CursorSample | null`: a point with `sampledAt`, the
+`Date.now()` epoch milliseconds when its source read the position. A Linux bridge
+reading keeps the compositor's stamp however late its message arrived; a live Electron
+reading carries when main first read that position. Compare it with `Date.now()` taken
+in a renderer event handler. Null means the host withholds an untrusted reading. An
+unchanged reading produces no event; a later bridge reading at the same position does. `electron.screen.getCursorScreenPoint`
 returns the same nullable result. Calling `dipToScreenPoint` or `screenToDipPoint` without
 a point reads that trusted cursor; supplying a point keeps the native conversion behavior.
 

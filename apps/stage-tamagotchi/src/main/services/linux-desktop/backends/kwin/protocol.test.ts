@@ -21,7 +21,7 @@ describe('kwin protocol', () => {
     expect(parseOwnWindows(JSON.stringify([ownWindow]))).toEqual([ownWindow])
     expect(parseOwnWindows(JSON.stringify(Array.from({ length: 32 }).fill(ownWindow)))).toHaveLength(32)
     expect(parseOwnWindows('[]')).toEqual([])
-    expect(parseCursor('{"x":-1.5,"y":0}')).toEqual({ x: -1.5, y: 0 })
+    expect(parseCursor('{"x":-1.5,"y":0,"at":1000}')).toEqual({ x: -1.5, y: 0, at: 1000 })
     expect(parseOwnPids('[42,43]')).toEqual([42, 43])
   })
 
@@ -66,6 +66,7 @@ describe('kwin protocol', () => {
     () => parseOutputs(JSON.stringify({ outputs: [output] })),
     () => parseCursor('{"x":1e999,"y":0}'),
     () => parseCursor('{"x":1}'),
+    () => parseCursor('{"x":1,"y":0}'),
     () => parseOwnPids('[0]'),
     () => parseOwnPids('[1.5]'),
     () => parseOwnPids('["42"]'),

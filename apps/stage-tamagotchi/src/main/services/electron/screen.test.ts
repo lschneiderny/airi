@@ -52,11 +52,16 @@ function setupScreen() {
     window.emit('closed')
   })
   const sent: Array<Point | null | undefined> = []
-  context.on(cursorScreenPoint, event => sent.push(event.body))
+  const sampledAt: number[] = []
+  context.on(cursorScreenPoint, (event) => {
+    sent.push(event.body && { x: event.body.x, y: event.body.y })
+    if (event.body)
+      sampledAt.push(event.body.sampledAt)
+  })
   const [loop] = vi.mocked(createRendererLoop).mock.calls.at(-1) ?? []
   if (!loop)
     throw new Error('Screen service did not register its renderer loop')
-  return { sent, window, context, tick: loop.run, startLoop: defineInvoke(context, startLoopGetCursorScreenPoint) }
+  return { sent, sampledAt, window, context, tick: loop.run, startLoop: defineInvoke(context, startLoopGetCursorScreenPoint) }
 }
 
 describe('screen service', () => {
@@ -65,6 +70,57 @@ describe('screen service', () => {
     vi.stubEnv('WAYLAND_DISPLAY', '')
     vi.stubEnv('XDG_SESSION_TYPE', 'x11')
     Object.assign(getCurrentHostCapabilities(), capabilitiesForHost('windows'))
+  })
+
+  it('stamps a live reading no later than main reads its position, and keeps the stamp while it rests', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+    vi.setSystemTime(1000)
+    const { sampledAt, tick, startLoop } = setupScreen()
+    // Main stalls inside the read: the position is older than the clock after it.
+    vi.mocked(screen.getCursorScreenPoint).mockImplementation(() => {
+      const point = { x: 10, y: 20 }
+      vi.setSystemTime(Date.now() + 500)
+      return point
+    })
+    await startLoop()
+    await tick()
+    await tick()
+    expect(sampledAt).toEqual([1000])
+  })
+
+  it('sends a bridge reading at an unchanged position again when the compositor read it later', async () => {
+    let at = 1000
+    const bridge = {
+      backend: 'x11-ewmh' as const,
+      ready: () => true,
+      cursor: () => ({ x: 20, y: 40 }),
+      cursorAt: () => at,
+      ownWindows: () => null,
+      outputs: () => null,
+      onCursor: () => () => {},
+      onOwnWindows: () => () => {},
+      onOutputs: () => () => {},
+      onState: () => () => {},
+      setCursorStreaming: vi.fn(async (_on: boolean) => {}),
+      requestCursor: vi.fn(async () => {}),
+      setKeepAbove: vi.fn(async () => {}),
+      placeWindow: vi.fn(async () => {}),
+    }
+    const detach = attachLinuxCoordinates(bridge)
+    onTestFinished(detach)
+    reportLinuxDesktop({ backend: 'x11-ewmh', bridge: 'ready', geometryVerified: true, cursorVerified: true })
+    const { sent, sampledAt, tick, startLoop } = setupScreen()
+    await startLoop()
+    await tick()
+    await tick()
+    // The pointer left and came back between ticks: same position, later reading.
+    at = 2000
+    await tick()
+    expect(sent).toEqual([{ x: 10, y: 20 }, { x: 10, y: 20 }])
+    expect(sampledAt).toEqual([1000, 2000])
   })
 
   it('resends the cursor when a status change invalidates the cached point', async () => {
@@ -83,6 +139,7 @@ describe('screen service', () => {
       backend: 'kwin' as const,
       ready: () => true,
       cursor: () => null,
+      cursorAt: () => null,
       ownWindows: () => null,
       outputs: () => null,
       onCursor: () => () => {},
@@ -114,6 +171,7 @@ describe('screen service', () => {
       backend: 'hyprland' as const,
       ready: () => true,
       cursor: () => null,
+      cursorAt: () => null,
       ownWindows: () => null,
       outputs: () => null,
       onCursor: () => () => {},

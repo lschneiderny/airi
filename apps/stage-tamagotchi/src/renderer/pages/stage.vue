@@ -4,6 +4,7 @@ import type { StageRow, StageRowDisplay, StageRowSlot, StageWorld } from '@proj-
 import type { ModelSettingsRuntimeSnapshot } from '@proj-airi/stage-ui/components/scenarios/settings/model-settings/runtime'
 
 import type { StageCharacterPlacement, StageDisplayInfo, StageHostState } from '../../shared/eventa'
+import type { StageRelease } from '../composables/stage-release-cursor'
 
 import { errorMessageFrom } from '@moeru/std'
 import { electron } from '@proj-airi/electron-eventa'
@@ -40,6 +41,7 @@ import { createMainStageModelSettingsSnapshot } from '../composables/main-stage-
 import { useModelSettingsRuntimeOwner } from '../composables/model-settings-runtime-owner'
 import { contradictStageCursor, createStageClickThroughState, createStageCursorTrust, createStageHitReadState, isInsidePaddedRect, observeStageCursor, planStageHitRead, resolveStageClickThrough, StageCanvasHitReader, trustedStageCursor } from '../composables/stage-click-through'
 import { createFollowMeState, followCursor, isStageHandOffLive } from '../composables/stage-hand-off'
+import { cursorAfterRelease } from '../composables/stage-release-cursor'
 import { useScreenAmbientLight } from '../composables/use-screen-ambient-light'
 import { useStageFramePlacement } from '../composables/use-stage-frame-placement'
 import { useStageHandOff } from '../composables/use-stage-hand-off'
@@ -84,7 +86,11 @@ until(() => componentStateStage.value === 'mounted' || unsupportedRenderer.value
 
 // The stage window owns the same app-wide services and Natural inputs as the classic page, because it replaces that
 // page in desktop mode.
-const { cursorPosition, screenPlacement, chatTarget, chatTargetRead } = useStageHostWiring('stage')
+const { cursorPosition, cursorSampledAt, screenPlacement, chatTarget, chatTargetRead } = useStageHostWiring('stage')
+/** The last drag's release, until main sends a cursor reading taken after it; see `cursorAfterRelease`. */
+const lastRelease = shallowRef<StageRelease | null>(null)
+/** The cursor the scene sees: after a drag, where it let her go until a reading from after the release arrives. */
+const stageCursor = computed(() => cursorAfterRelease(lastRelease.value, cursorPosition.value, cursorSampledAt.value))
 
 // This page owns the model-settings runtime for the renderers it shows, as the classic page does for every renderer.
 const modelSettingsRuntimeOwnerInstanceId = `tamagotchi-desktop-stage:${Math.random().toString(36).slice(2, 10)}`
@@ -419,8 +425,10 @@ function endPress(event: PointerEvent) {
     return
   press.value = null
   const world = stageWorld.value
-  if (current.dragging)
+  if (current.dragging) {
+    lastRelease.value = { point: { x: event.clientX, y: event.clientY }, at: Date.now() }
     widgetStageRef.value?.setStageDragging(false, world ? dipToPlane(world.calibration, { x: event.clientX, y: event.clientY }, 0).x : null)
+  }
   const display = stageDisplay.value
   if (!current.dragging || !world || !display)
     return
@@ -533,7 +541,7 @@ useRafFn(({ timestamp }) => {
         v-model:state="componentStateStage"
         h-full w-full
         :style="{ visibility: handOff.moving.value ? 'hidden' : undefined }"
-        :cursor-position="cursorPosition"
+        :cursor-position="stageCursor"
         :screen-placement="screenPlacement"
         :chat-target="chatTarget"
         :stage-world="stageWorld"
