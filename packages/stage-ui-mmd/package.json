@@ -36,6 +36,7 @@
     "./composables/mmd/stage-composition": "./src/composables/mmd/stage-composition.ts",
     "./composables/mmd/stage-performer": "./src/composables/mmd/stage-performer.ts",
     "./composables/mmd/stance": "./src/composables/mmd/stance.ts",
+    "./composables/mmd/travel-stage-host": "./src/composables/mmd/travel-stage-host.ts",
     "./stores": "./src/stores/index.ts",
     "./stores/mmd": "./src/stores/mmd.ts",
     "./stores/natural-settings": "./src/stores/natural-settings.ts",

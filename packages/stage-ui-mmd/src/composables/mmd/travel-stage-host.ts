@@ -1,0 +1,346 @@
+import type { AttendIntent, RefractoryRemaining } from '@proj-airi/character-mind'
+import type { BodyDirectorInput, BodyDirectorReport } from '@proj-airi/motion-driver-humanoid/director'
+import type { StageTravelRequest } from '@proj-airi/motion-driver-humanoid/library'
+import type { NaturalIdleDrive } from '@proj-airi/motion-driver-natural/idle-activities'
+import type { IdleReport } from '@proj-airi/motion-driver-natural/idle-schedule'
+import type { NaturalOrders } from '@proj-airi/motion-driver-natural/natural-motion'
+import type { PerformanceState } from '@proj-airi/stage-shared/performance-state'
+import type { PlacementRect } from '@proj-airi/stage-shared/stage-placement'
+import type { StageWorld } from '@proj-airi/stage-shared/stage-world'
+
+import type { MMDBodyToolResult } from './body-tool-port'
+import type { MMDStageFrame } from './stage-performer'
+import type { MMDStanceDirector } from './stance'
+
+import { NO_WORLD_BODY_INPUT } from '@proj-airi/motion-driver-humanoid/director'
+import { dormantIdleView } from '@proj-airi/motion-driver-natural/idle-schedule'
+import { dipToPlane, rowInputs } from '@proj-airi/stage-shared/stage-world'
+
+import { useMMDMotionDiagnostics } from '../../stores/motion-diagnostics'
+import { useMMDPerformanceSettings } from '../../stores/performance-settings'
+import { MMDBodyToolPort } from './body-tool-port'
+import { MMDNaturalAdapter } from './natural/adapter'
+import { MMDStagePerformer } from './stage-performer'
+import { chatStandX, frameClocks } from './stance'
+
+/** Matched travel stops within a fraction of a step of its goal; the director counts this many leg lengths as there. */
+const ARRIVAL_LEGS = 0.25
+
+/**
+ * Her travel after the last frame, as a renderer whose own motion plays matched travel reports it: her root x in model
+ * units, the gait mode, her leg length, and whether she may walk at all.
+ */
+export interface TravelStageState {
+  rootX: number
+  mode: BodyDirectorInput['locomotionMode']
+  legLength: number
+  walks: boolean
+}
+
+/** What the host reads from the stage for one director frame. */
+export interface TravelStageInputs {
+  world: StageWorld
+  performance: PerformanceState
+  speaking: boolean
+  /** Cursor in window DIP, or null. */
+  cursor: { x: number, y: number } | null
+  chat: { bounds: PlacementRect, visible: boolean } | null
+  screen: { windowBounds: PlacementRect } | null
+  /** Her projected rect in work-area DIP, or null before she is measured. */
+  placement: PlacementRect | null
+  dragging: boolean
+  /** Window DIP width of the document, which maps screen DIP onto the window. */
+  clientWidth: number
+}
+
+/** The stage-wide settings and lab inputs the host reads every frame, and where it publishes what it decided. */
+export interface TravelStageSources {
+  /** Follow me: `roam` lets her wander and walk to the cursor's display. */
+  roamMode: () => 'stay' | 'roam'
+  /** The lab's "Walk here" goal. */
+  debugGoal: () => { seq: number, x: number, urgency: number } | null
+  /** The lab's director clock offset, in milliseconds. */
+  directorClockOffsetMs: () => number
+  reportIdle: (reports: readonly IdleReport[]) => void
+  reportBody: (reports: BodyDirectorReport[]) => void
+}
+
+/**
+ * Hosts the body director on the desktop stage for a renderer whose own motion plays matched travel, as the VRM's does.
+ * The stage performer keeps the mind's attends, presence, settle and refractories and steps the director; a Natural
+ * controller whose pose nothing writes runs her idle schedule, so its wanders reach the director as they do in the MMD
+ * scene; and the director's locomotion goal becomes the travel request. The renderer's motion stays the only writer of
+ * her pose.
+ */
+export class TravelStageHost {
+  readonly performer = new MMDStagePerformer()
+  readonly bodyToolPort = new MMDBodyToolPort()
+  /**
+   * The body tools this host can carry out: walking to the chat and home. The renderer has no gaze the director can aim,
+   * so a look request is refused rather than acknowledged.
+   */
+  readonly bodyTools = {
+    state: () => this.bodyToolPort.state(),
+    comeHere: () => this.bodyToolPort.comeHere(),
+    goHome: () => this.bodyToolPort.goHome(),
+    lookAt: async (): Promise<MMDBodyToolResult> => ({ success: false, error: 'The character cannot turn to look on request with this model.' }),
+  }
+
+  private stance: MMDStanceDirector | undefined
+  private natural: MMDNaturalAdapter | undefined
+  private goal: Parameters<MMDStageFrame['body']['setLocomotionGoal']>[0] = null
+  private lastMs: number | null = null
+  private hostIdleDrive: NaturalIdleDrive | null = null
+  private idleDrive: { source: NaturalIdleDrive, wander: boolean, drive: NaturalIdleDrive } | null = null
+  private stopIdleReports: (() => void) | undefined
+
+  constructor(private readonly sources: TravelStageSources) {}
+
+  /** A model loaded: a new director and a new Natural controller seeded from the model. */
+  load(modelKey: string): void {
+    this.unload()
+    this.natural = new MMDNaturalAdapter(modelKey)
+    this.performer.attachNatural(this.natural)
+    this.stopIdleReports = this.natural.onIdleReports(reports => this.sources.reportIdle(reports))
+    this.stance = this.performer.load()
+    this.lastMs = null
+  }
+
+  /** The model went away, or left the stage: the mind hears the dormant view and the director goes with it. */
+  unload(): void {
+    if (!this.natural)
+      return
+    this.stopIdleReports?.()
+    this.stopIdleReports = undefined
+    this.sources.reportIdle([{ kind: 'view', view: dormantIdleView() }])
+    this.performer.attachNatural(undefined)
+    this.performer.unload()
+    this.natural = undefined
+    this.stance = undefined
+    this.goal = null
+    this.bodyToolPort.dispose()
+  }
+
+  get loaded(): boolean {
+    return this.stance !== undefined
+  }
+
+  /** The director's diagnostics, for the motion diagnostics store; null while no model is on the stage. */
+  get diagnostics() {
+    return this.stance?.diagnostics ?? null
+  }
+
+  /** Natural's orders, which the conductor hands the mind's idle errands to. */
+  naturalOrders(): NaturalOrders | undefined {
+    return this.natural?.natural
+  }
+
+  setIdleDrive(drive: NaturalIdleDrive | null): void {
+    this.hostIdleDrive = drive
+  }
+
+  attend(intent: AttendIntent): void {
+    this.performer.attend(intent)
+  }
+
+  setAway(away: boolean): void {
+    this.performer.setAway(away)
+  }
+
+  setSettled(settled: boolean): void {
+    this.performer.setSettled(settled)
+  }
+
+  setRefractory(remaining: RefractoryRemaining): void {
+    this.performer.setRefractory(remaining)
+  }
+
+  /** The host placed her: the director drops its goal, so the next frame does not walk her back. */
+  placed(): void {
+    this.stance?.clearGoal()
+    this.goal = null
+  }
+
+  /**
+   * One frame: Natural's idle schedule, the director from the stage and the mind's answers, and her travel request.
+   * Returns null when she must stand where she is, as before she is loaded or on a rig that cannot walk.
+   */
+  frame(state: TravelStageState, inputs: TravelStageInputs, nowMs: number): StageTravelRequest | null {
+    const stance = this.stance
+    if (!stance || !this.natural)
+      return null
+    const clocks = frameClocks(nowMs, this.sources.directorClockOffsetMs())
+    const dt = this.lastMs === null ? 0 : Math.max(0, Math.min(0.1, (nowMs - this.lastMs) / 1000))
+    this.lastMs = nowMs
+    const roamMode = this.sources.roamMode()
+    this.natural.setIdleDrive(this.resolveIdleDrive(roamMode))
+    this.performer.advanceNatural(dt, {
+      performance: inputs.performance,
+      energy: 0.5,
+      pep: 0,
+      voice: { speaking: inputs.speaking, speechActiveOrRecent: inputs.speaking, level: 0 },
+      cursor: null,
+      chat: null,
+      placement: null,
+      emotionStrengths: {},
+      traveling: state.mode !== 'idle',
+    }, clocks.naturalSeconds)
+    const frame: MMDStageFrame = {
+      directorMs: clocks.directorMs,
+      body: this.body(state),
+      performance: inputs.performance,
+      slots: {},
+      idleMotionName: '',
+      isRegistered: () => false,
+      // Without a walk the director gets no ground: it drops its goal, issues none, and refuses a pending tool request
+      // as `no-world` instead of accepting one she cannot make.
+      world: state.walks
+        ? this.directorWorld(state, inputs, roamMode)
+        : { ...NO_WORLD_BODY_INPUT, rootX: state.rootX, homeX: inputs.world.homeX, roamMode, toolRequest: this.bodyToolPort.request },
+      actionRequest: null,
+      actionFeedback: null,
+      dragging: inputs.dragging,
+    }
+    if (!state.walks) {
+      // A goal she held or queued before she stopped walking, such as one held back while she spoke, must not walk her
+      // when she can again; the groundless world above refuses a pending tool request.
+      stance.clearGoal()
+      this.standX = null
+    }
+    const base = this.performer.direct(frame)
+    if (base.reports.length > 0)
+      this.sources.reportBody(base.reports)
+    this.performer.answerErrands(clocks.directorMs)
+    this.bodyToolPort.observe({
+      rootX: state.rootX,
+      homeX: inputs.world.homeX,
+      standX: this.standX,
+      locomotionMode: state.mode,
+      directorMs: clocks.directorMs,
+      diagnostics: stance.diagnostics,
+    })
+    if (!state.walks)
+      return null
+    const goal = this.goal
+    return {
+      goal: goal && goal.goalX !== null ? { x: goal.goalX, urgency: goal.urgency } : null,
+      facing: goal ? goal.arriveFacing : null,
+    }
+  }
+
+  private standX: number | null = null
+
+  private body(state: TravelStageState): MMDStageFrame['body'] {
+    return {
+      directorWorld: { restX: null, locomotionMode: state.mode, clipOwnsRoot: false },
+      setLocomotionGoal: (goal) => {
+        this.goal = goal
+      },
+    }
+  }
+
+  /** The stage's half of the director's world, as the MMD scene builds it. */
+  private directorWorld(state: TravelStageState, inputs: TravelStageInputs, roamMode: 'stay' | 'roam'): NonNullable<MMDStageFrame['world']> {
+    const { world } = inputs
+    const { calibration } = world
+    const legLength = state.legLength
+    const dipScale = inputs.screen && inputs.clientWidth > 0 ? inputs.screen.windowBounds.width / inputs.clientWidth : 0
+    const chat = inputs.chat?.visible ? inputs.chat.bounds : null
+    const cursor = inputs.cursor
+    const screen = inputs.screen
+    const onRow = world.row && screen
+      ? rowInputs(world.row, { cursor: cursor ? { x: cursor.x + screen.windowBounds.x, y: cursor.y + screen.windowBounds.y } : null, chat })
+      : null
+    const edges = onRow
+      ? onRow.chat && [onRow.chat.minX, onRow.chat.maxX]
+      : chat && screen && dipScale > 0
+        ? [chat.x, chat.x + chat.width].map(x => dipToPlane(calibration, { x: (x - screen.windowBounds.x) / dipScale, y: calibration.floorRowDip }, 0).x)
+        : null
+    const halfWidth = (inputs.placement?.width ?? 0) / 2 * calibration.unitsPerDip
+    const chatX = edges ? chatStandX({ minX: edges[0]!, maxX: edges[1]! }, state.rootX, world.homeX, halfWidth, legLength, onRow?.chat?.ground ?? world.ground) : null
+    this.standX = chatX === null ? null : chatX + Math.sign(world.homeX - chatX) * legLength
+    return {
+      ground: world.ground,
+      reach: onRow?.reach,
+      rootX: state.rootX,
+      homeX: world.homeX,
+      speaking: inputs.speaking,
+      roamMode,
+      chatX,
+      cursorX: onRow ? onRow.cursorX : cursor ? dipToPlane(calibration, cursor, 0).x : null,
+      cursorOnStage: onRow ? onRow.cursorOnStage : !!cursor && cursor.x >= 0 && cursor.y >= 0 && cursor.x <= world.workArea.width && cursor.y <= world.workArea.height,
+      toolRequest: this.bodyToolPort.request,
+      debugGoal: this.sources.debugGoal(),
+      legLength,
+      seed: 1,
+      arrivalTolerance: ARRIVAL_LEGS * legLength,
+    }
+  }
+
+  /**
+   * The stage's drive with only the errand she can realise here: a wander in roam mode. Rebuilt only when the stage's
+   * drive or the roam mode changes, so Natural sees a new drive only then.
+   */
+  private resolveIdleDrive(roamMode: 'stay' | 'roam'): NaturalIdleDrive | null {
+    const source = this.hostIdleDrive
+    if (source === null)
+      return null
+    const wander = roamMode === 'roam'
+    if (this.idleDrive?.source !== source || this.idleDrive.wander !== wander)
+      this.idleDrive = { source, wander, drive: { ...source, errands: wander ? ['wander'] : [] } }
+    return this.idleDrive.drive
+  }
+}
+
+/**
+ * The travel stage host on the app's stores: Follow me, the lab's goal and clock, and the motion diagnostics the
+ * desktop stage and the lab read. Load it with a dynamic import, only when such a renderer stands on the desktop stage.
+ */
+export function createTravelStageHost(report: Pick<TravelStageSources, 'reportIdle' | 'reportBody'>) {
+  const settings = useMMDPerformanceSettings()
+  const diagnostics = useMMDMotionDiagnostics()
+  const host = new TravelStageHost({
+    ...report,
+    roamMode: () => settings.roamMode,
+    debugGoal: () => diagnostics.goalRequest,
+    directorClockOffsetMs: () => diagnostics.directorClockOffsetMs,
+  })
+  let lastPublishMs = -Infinity
+  // The lab's roam switch, as MMD.vue answers it; a request made before she stood on the stage is not replayed.
+  let roamSeq = diagnostics.roamModeRequest?.seq ?? 0
+  return {
+    host,
+    /** Publishes what the desktop stage reads to place her and what the lab reads, at most ten times a second. */
+    publish(nowMs: number, snapshot: { modelKey: string | null, stageModel: { height: number, footBaselineY: number } | null, placement: PlacementRect | null, world: StageWorld | undefined }, force = false) {
+      const roam = diagnostics.roamModeRequest
+      if (roam && roam.seq !== roamSeq) {
+        roamSeq = roam.seq
+        void settings.update({ roamMode: roam.mode })
+      }
+      if (!force && nowMs - lastPublishMs < 100)
+        return
+      lastPublishMs = nowMs
+      const { world, stageModel } = snapshot
+      const director = host.diagnostics
+      diagnostics.publish({
+        loadedModelKey: snapshot.modelKey,
+        stageModel,
+        characterPlacement: snapshot.placement,
+        director: director && { ...director, clockOffsetMs: diagnostics.directorClockOffsetMs, centerY: null },
+        world: world && stageModel
+          ? {
+              unitsPerDip: world.calibration.unitsPerDip,
+              floorRowDip: world.calibration.floorRowDip,
+              ground: { minX: world.ground.minX, maxX: world.ground.maxX },
+              homeX: world.homeX,
+              characterHeightDip: stageModel.height / world.calibration.unitsPerDip,
+              originX: world.calibration.originX,
+              reach: world.row?.slots.map(slot => ({ minX: slot.ground.minX, maxX: slot.ground.maxX })) ?? null,
+            }
+          : null,
+      })
+    },
+  }
+}
+
+export type TravelStage = ReturnType<typeof createTravelStageHost>

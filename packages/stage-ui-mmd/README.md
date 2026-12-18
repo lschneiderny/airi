@@ -260,6 +260,10 @@ to another display: the camera follows, and the root, the gait, and physics
 stay as they are. In stage mode the scene also re-applies the pixel ratio when
 the device pixel ratio changes, because displays can differ in backing scale.
 
+`./composables/mmd/travel-stage-host` (`TravelStageHost`, `createTravelStageHost`) gives another renderer the same
+director, Natural idle schedule, body tool port and motion diagnostics on the desktop stage, without its own pose
+writer: the VRM stage uses it. Load it with a dynamic import, as the lazy 3D rule requires.
+
 ### Frame pipeline and diagnostics
 
 `./composables/mmd/motion-trace` exports `createMMDMotionTraceSampler(mmd, rig, pose)`.
