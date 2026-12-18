@@ -521,9 +521,20 @@ function setRootX(x: number, options: { teleport: boolean }) {
   publishPlacement()
 }
 
-/** The host's pointer handlers report a drag in progress; the director refuses clips and ends broad ones while it lasts. */
-function setDragging(on: boolean) {
+/**
+ * The host's pointer handlers report a drag in progress; the director refuses clips, ends broad ones and cancels her
+ * walk while it lasts. Ending one passes where the pointer let her go on the ground line, or null.
+ */
+function setDragging(on: boolean, releaseCursorX: number | null = null) {
+  // The end of a drag reaches the director even when the drag began and ended between two of its frames.
+  if (dragging && !on)
+    stagePerformer.dragEnded(releaseCursorX)
   dragging = on
+}
+
+/** The user's Stop walking: the director drops her walk and every queued one on its next frame (`MMDStagePerformer`). */
+function stopWalking() {
+  stagePerformer.stopWalking()
 }
 
 const headScratch = new Vector3()
@@ -1550,6 +1561,7 @@ async function loadModel(src: string) {
                 : mmdScreenInwardness(rect, headX),
             emotionStrengths: naturalSettings.document.emotionStrength[props.modelId ?? ''] ?? defaultEmotionStrengths,
             traveling: activeBody.traveling,
+            travelGuarded: activeBody.travelGuarded,
           }, naturalSeconds)
           for (const report of natural.idleBehaviours)
             emit('idle', report)
@@ -2072,6 +2084,7 @@ defineExpose({
   },
   setRootX,
   setDragging,
+  stopWalking,
   characterPlacement,
   bodyPort: computed(() => capabilities.value.body && props.stageWorld ? bodyToolPort : null),
   actionPort,

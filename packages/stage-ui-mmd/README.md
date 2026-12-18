@@ -86,6 +86,16 @@ reaching feature parity with the Live2D and VRM renderers:
   locomotion reason), `goalX`, `urgency`, `pendingGoal` and the tool refractories;
   `stanceReason` is the stance's reason. The `requestGoal` command is the
   director's `debugGoal`. Without a stage world no goal is ever issued.
+  `stopWalking()` on the scene and on `TravelStageHost` is the desktop stage's
+  Stop walking: the director drops the walk and every queued goal at its next
+  frame, as a drag does on each of its frames, and `director.standstill` stays
+  true until something new walks her. `dragEnded(cursorX)` on `MMDStagePerformer`
+  and `TravelStageHost` (the scene calls it when `setDragging` turns off, with
+  the release point) settles her the same way on the next frame, even after a
+  drag no frame saw, and measures a later cursor move from the release point. Under library travel `MMDBody`
+  `travelGuarded` lets Natural's gaze arbiter admit ordinary glances while she
+  walks, capped at 1.5 s, because the travel performer returns her gaze before
+  each step that needs it; the generated gait keeps the eyes on the travel line.
   A corrective goal after a chase forwards `step: 'sidestep'` through the body
   to the gait. Within `SIDESTEP_MAX_LEGS` (0.6 legs) at departure she keeps her
   yaw and takes leading/trailing foot pairs; the locomotion diagnostics mode
@@ -270,7 +280,10 @@ fails to load, keeps the generated gait. Window mode never uses it.
 
 `./composables/mmd/travel-stage-host` (`TravelStageHost`, `createTravelStageHost`) gives another renderer the same
 director, Natural idle schedule, body tool port and motion diagnostics on the desktop stage, without its own pose
-writer: the VRM stage uses it. Load it with a dynamic import, as the lazy 3D rule requires.
+writer: the VRM stage uses it. It feeds Natural the cursor the renderer hands it in `TravelStageState.cursor`
+while the `cursorAttention` source allows, forwards Natural's cursor reports through `reportCursor`, and reports
+`gazeOnCursor` so the renderer looks at the cursor only while Natural fixates it. Load it with a dynamic import, as the
+lazy 3D rule requires.
 
 ### Frame pipeline and diagnostics
 

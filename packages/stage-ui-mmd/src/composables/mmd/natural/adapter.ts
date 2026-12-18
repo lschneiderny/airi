@@ -50,6 +50,11 @@ export interface MMDNaturalInput {
    * gait state that the body's gaze goal reads in the same frame.
    */
   readonly traveling: boolean
+  /**
+   * `MMDBody` `travelGuarded` of the latest body frame: library travel turns her attention back before each step that
+   * needs it, so Natural lets ordinary glances hold briefly while she walks. Absent counts as false.
+   */
+  readonly travelGuarded?: boolean
   /** The emotion the scene's hold performer holds this frame; the scene owns it, so a new adapter keeps it. */
   readonly heldEmotion: EmotionHold | null
 }
@@ -133,6 +138,7 @@ export class MMDNaturalAdapter {
       pet: this.pet,
       heldEmotion: input.heldEmotion,
       traveling: input.traveling,
+      travelGuarded: input.travelGuarded ?? false,
       cursor: input.cursor,
       placement: input.placement,
       chat: input.chat,

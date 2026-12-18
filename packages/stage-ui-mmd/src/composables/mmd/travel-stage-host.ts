@@ -2,6 +2,7 @@ import type { AttendIntent, RefractoryRemaining } from '@proj-airi/character-min
 import type { BodyDirectorInput, BodyDirectorReport } from '@proj-airi/motion-driver-humanoid/director'
 import type { StageTravelMeasure, StageTravelRequest, TravelStatus } from '@proj-airi/motion-driver-humanoid/library'
 import type { BodyLocomotionReason } from '@proj-airi/motion-driver-humanoid/types'
+import type { CursorReport } from '@proj-airi/motion-driver-natural/cursor-notice'
 import type { NaturalIdleDrive } from '@proj-airi/motion-driver-natural/idle-activities'
 import type { IdleReport } from '@proj-airi/motion-driver-natural/idle-schedule'
 import type { NaturalOrders } from '@proj-airi/motion-driver-natural/natural-motion'
@@ -34,6 +35,11 @@ export interface TravelStageState {
   mode: BodyDirectorInput['locomotionMode']
   legLength: number
   walks: boolean
+  /**
+   * The cursor beside her head in head widths, y up, for Natural's cursor notice; null while the renderer's own tracking
+   * owns her gaze or there is no cursor. Absent counts as null.
+   */
+  cursor?: { x: number, y: number } | null
 }
 
 /**
@@ -90,6 +96,10 @@ export interface TravelStageSources {
   directorClockOffsetMs: () => number
   reportIdle: (reports: readonly IdleReport[]) => void
   reportBody: (reports: BodyDirectorReport[]) => void
+  /** Natural's cursor reports, which the character mind answers with cursor episodes. */
+  reportCursor: (reports: readonly CursorReport[]) => void
+  /** The user's cursor attention setting: off, Natural hears no cursor and she notices none. */
+  cursorAttention: () => boolean
 }
 
 /**
@@ -120,6 +130,7 @@ export class TravelStageHost {
   private hostIdleDrive: NaturalIdleDrive | null = null
   private idleDrive: { source: NaturalIdleDrive, wander: boolean, drive: NaturalIdleDrive } | null = null
   private stopIdleReports: (() => void) | undefined
+  private stopCursorReports: (() => void) | undefined
 
   constructor(private readonly sources: TravelStageSources) {}
 
@@ -129,6 +140,7 @@ export class TravelStageHost {
     this.natural = new MMDNaturalAdapter(modelKey)
     this.performer.attachNatural(this.natural)
     this.stopIdleReports = this.natural.onIdleReports(reports => this.sources.reportIdle(reports))
+    this.stopCursorReports = this.natural.onCursorReports(reports => this.sources.reportCursor(reports))
     this.stance = this.performer.load()
     this.lastMs = null
   }
@@ -139,6 +151,8 @@ export class TravelStageHost {
       return
     this.stopIdleReports?.()
     this.stopIdleReports = undefined
+    this.stopCursorReports?.()
+    this.stopCursorReports = undefined
     this.sources.reportIdle([{ kind: 'view', view: dormantIdleView() }])
     this.performer.attachNatural(undefined)
     this.performer.unload()
@@ -158,6 +172,11 @@ export class TravelStageHost {
   /** The director's diagnostics, for the motion diagnostics store; null while no model is on the stage. */
   get diagnostics() {
     return this.stance?.diagnostics ?? null
+  }
+
+  /** Whether Natural fixates the cursor now: the renderer looks at it only then. */
+  get gazeOnCursor(): boolean {
+    return this.natural?.natural.bodyIntent().gaze.on === 'cursor'
   }
 
   /** Natural's orders, which the conductor hands the mind's idle errands to. */
@@ -183,6 +202,16 @@ export class TravelStageHost {
 
   setRefractory(remaining: RefractoryRemaining): void {
     this.performer.setRefractory(remaining)
+  }
+
+  /** The user's Stop walking; see `MMDStagePerformer.stopWalking`. */
+  stopWalking(): void {
+    this.performer.stopWalking()
+  }
+
+  /** A drag ended; see `MMDStagePerformer.dragEnded`. */
+  dragEnded(cursorX: number | null): void {
+    this.performer.dragEnded(cursorX)
   }
 
   /** The host placed her: the director drops its goal, so the next frame does not walk her back. */
@@ -211,11 +240,13 @@ export class TravelStageHost {
       energy: 0.5,
       pep: 0,
       voice: { speaking: inputs.speaking, speechActiveOrRecent: inputs.speaking, level: 0 },
-      cursor: null,
+      cursor: this.sources.cursorAttention() ? state.cursor ?? null : null,
       chat: null,
       placement: null,
       emotionStrengths: {},
       traveling: state.mode !== 'idle',
+      // Library travel guards her attention itself, as on MMD: a granted glance is held briefly, not refused.
+      travelGuarded: state.mode !== 'idle',
     }, clocks.naturalSeconds)
     const frame: MMDStageFrame = {
       directorMs: clocks.directorMs,
@@ -374,7 +405,7 @@ export class TravelStageHost {
  * The travel stage host on the app's stores: Follow me, the lab's goal and clock, and the motion diagnostics the
  * desktop stage and the lab read. Load it with a dynamic import, only when such a renderer stands on the desktop stage.
  */
-export function createTravelStageHost(report: Pick<TravelStageSources, 'reportIdle' | 'reportBody'>) {
+export function createTravelStageHost(report: Pick<TravelStageSources, 'reportIdle' | 'reportBody' | 'reportCursor' | 'cursorAttention'>) {
   const settings = useMMDPerformanceSettings()
   const diagnostics = useMMDMotionDiagnostics()
   const host = new TravelStageHost({

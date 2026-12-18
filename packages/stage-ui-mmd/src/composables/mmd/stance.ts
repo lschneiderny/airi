@@ -15,7 +15,7 @@ export interface MMDStanceSlots {
 export type MMDStance = BodyIntent['stance']
 
 /** Intents, clip requests, the mind's refractories, and the held body; every host supplies them, with or without a stage world. */
-export type MMDStanceInteraction = Pick<BodyDirectorInput, 'attend' | 'away' | 'actionRequest' | 'actionFeedback' | 'refractory' | 'dragging'>
+export type MMDStanceInteraction = Pick<BodyDirectorInput, 'attend' | 'away' | 'actionRequest' | 'actionFeedback' | 'refractory' | 'dragging' | 'stopWalkingSeq' | 'dragEnd'>
 
 /** The world half of the director input; `NO_WORLD_BODY_INPUT` is its inert value. */
 export type MMDStanceWorld = Omit<BodyDirectorInput, 'nowMs' | 'performance' | 'slots' | 'idle' | keyof MMDStanceInteraction>
@@ -56,6 +56,13 @@ export interface MMDStanceDiagnostics {
   wanderAnswer: BodyDirectorMemory['wanderAnswer']
   /** The accepted wander she is on until she leaves where it took her; null otherwise. */
   wanderStay: BodyDirectorMemory['wanderStay']
+  /**
+   * Appended. Stop walking or a drag cancelled her travel and nothing new has walked her since: the stale chase window
+   * and the walk home wait. False otherwise.
+   */
+  standstill: boolean
+  /** Appended. The latest Stop walking request the director read. */
+  lastStopWalkingSeq: number
 }
 
 /**
@@ -247,6 +254,8 @@ export class MMDStanceDirector {
         lastActionSeq: input.interaction.actionRequest?.seq ?? 0,
         lastToolSeq: world.toolRequest?.seq ?? 0,
         lastDebugSeq: world.debugGoal?.seq ?? 0,
+        lastStopWalkingSeq: input.interaction.stopWalkingSeq ?? 0,
+        lastDragEndSeq: input.interaction.dragEnd?.seq ?? 0,
       }
     }
     const { intent, memory, reports } = decideBody({
@@ -359,6 +368,8 @@ export class MMDStanceDirector {
       pendingWander: this.memory.pendingWander,
       wanderAnswer: this.memory.wanderAnswer,
       wanderStay: this.memory.wanderStay,
+      standstill: this.memory.standstill,
+      lastStopWalkingSeq: this.memory.lastStopWalkingSeq,
     }
   }
 }

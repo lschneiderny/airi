@@ -633,6 +633,15 @@ export class MMDBody {
     return mode !== 'idle' && mode !== 'stopping'
   }
 
+  /**
+   * Library travel guards her attention: its performer returns her gaze to the way before a start, stop, turn or the
+   * goal, so Natural's arbiter lets ordinary glances hold briefly while she walks (`MMDNaturalInput` `travelGuarded`).
+   * The generated gait does not, and keeps the gaze on the travel line below travel's rank.
+   */
+  get travelGuarded(): boolean {
+    return this.libraryTravel !== null
+  }
+
   /** Runs this display frame's ticks: the gait first, then the performer with that tick's gait frame. */
   private advance({ dt }: MMDFrameContext): void {
     const input = this.input
@@ -917,14 +926,14 @@ export class MMDBody {
 
   /**
    * What she attends to while library travel carries her: the cursor or the chat while Natural fixates it, or the point
-   * of a glance Natural holds (such as a poke's), through its gaze arbiter, which admits only glances that outrank travel
-   * while she walks; null looks along her way. The travel performer then glances with the eyes first and returns before
-   * a step that needs her attention.
+   * of any glance Natural's arbiter holds (a cursor notice, a poke's look), each capped to a brief hold while she walks;
+   * null looks along her way, as between glances. The travel performer then glances with the eyes first and returns
+   * before a step that needs her attention.
    */
   private travelLook(): Vector3 | null {
     if (!this.input || this.input.disableLookAt)
       return null
-    return this.gazeTarget ?? (this.input.intent.gaze.held ? this.resolveAttentionPoint() : null)
+    return this.gazeTarget ?? (this.input.intent.gaze.claim !== null ? this.resolveAttentionPoint() : null)
   }
 
   /** Natural's attention as a world point: the cursor, the chat, or the camera turned by her free fixation. */
