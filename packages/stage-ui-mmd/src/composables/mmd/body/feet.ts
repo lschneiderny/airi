@@ -4,7 +4,7 @@ import type { TurnStep } from '@proj-airi/motion-driver-humanoid/look-at'
 import type { BodyFootStep } from '@proj-airi/motion-driver-humanoid/performance'
 import type { AnimationClip, Bone, Matrix4 } from 'three'
 
-import type { MMDFrameContext } from '../frame-pipeline'
+import type { MMDCleanPose, MMDFrameContext } from '../frame-pipeline'
 import type { MMDBodyPose } from './pose'
 
 import { createFootContact, planFootPlacement, planFootSteps, STANDING_REACH_SHARE } from '@proj-airi/motion-driver-humanoid/foot-contact'
@@ -228,6 +228,11 @@ export class MMDFootContact {
 
   apply(context: MMDFrameContext, input: {
     offset: Vector3
+    /**
+     * The pose the pelvis offset adds to: the frame's clean pose, or the one library travel leaves while it lets go, so
+     * a rig whose pelvis offset moves the center keeps the library's share of it.
+     */
+    translationBase?: MMDCleanPose
     duck: number
     /** Planner duck: one-shots only. Stance clips reduce contact through their foot-IK tracks. */
     contactDuck: number
@@ -331,7 +336,7 @@ export class MMDFootContact {
       this.steps[step.foot] = { start: step.startTime, arc }
     }
     const offset = new Vector3().copy(input.offset).lerp(this.result.pelvisOffset, input.duck)
-    this.pose.translate(this.pose.rig.hipsTranslation.groove ?? this.pose.rig.hipsTranslation.center, clean, offset)
+    this.pose.translate(this.pose.rig.hipsTranslation.groove ?? this.pose.rig.hipsTranslation.center, input.translationBase ?? clean, offset)
     for (const leg of this.legs) {
       const { side, chain, ik, knee } = leg
       const contact = this.result.feet[side]

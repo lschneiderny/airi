@@ -22,11 +22,12 @@ export function cursorAt(intent: MMDBodyInput['intent'], point: Vector3): Pick<M
   return { intent: { ...intent, gaze: { ...intent.gaze, on: 'cursor' } }, points: { cursor: point, chat: null, camera: new Vector3(0, 21, 40) } }
 }
 
-export function bodyFixture(eyeBindYaw = 0, kneeMax = Math.PI, options: { hair?: boolean, arms?: boolean, hand?: FixtureHand, twist?: FixtureTwist, bodies?: boolean, extraBodies?: ExtraBody[], spine?: 1 | 2 | 3 | 4, toes?: boolean, toeIk?: boolean, skin?: boolean | FixtureShell[] } = {}) {
+export function bodyFixture(eyeBindYaw = 0, kneeMax = Math.PI, options: { hair?: boolean, arms?: boolean, hand?: FixtureHand, twist?: FixtureTwist, bodies?: boolean, extraBodies?: ExtraBody[], spine?: 1 | 2 | 3 | 4, toes?: boolean, toeIk?: boolean, groove?: boolean, skin?: boolean | FixtureShell[] } = {}) {
   const mesh = new SkinnedMesh(new BufferGeometry(), new MeshBasicMaterial())
   const definitions: Array<{ name: string, parent: number, position: [number, number, number], axisLimit?: [number, number, number], append?: { parent: string, ratio: number } }> = [
     { name: 'センター', parent: -1, position: [0, 10, 0] },
-    { name: 'グルーブ', parent: 0, position: [0, 0, 0] },
+    // Without `groove` the bone keeps its place in the hierarchy under a name no rig reads, so the center carries the pelvis.
+    { name: options.groove === false ? '中間' : 'グルーブ', parent: 0, position: [0, 0, 0] },
     { name: '下半身', parent: 1, position: [0, 1, 0] },
     { name: '上半身', parent: 1, position: [0, 2, 0] },
     { name: '上半身2', parent: 3, position: [0, 3, 0] },
