@@ -215,6 +215,8 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
   let lastFallback: string | null = null
   /** The playing travel entry turns her to face a wave's target, not toward a goal, so its end is no arrival. */
   let facingTurn = false
+  /** A wave waiting for the turn toward its target to end. */
+  let deferredWave: LibraryActRequest | null = null
   /** The goal the playing entry was chosen for. */
   let decidedGoal: { x: number, z: number } | null = null
   let previous: LibraryPose | null = null
@@ -490,7 +492,7 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
    * The turn on the spot toward a wave's target far round her side, at rest, and when the wave may begin, as the turn's
    * window closes. Null when she need not or cannot turn.
    */
-  function faceWave(target: Vec3, pose: LibraryPose): { entry: TravelEntry, track: Track, steer: number, delay: number } | null {
+  function faceWave(target: Vec3, pose: LibraryPose): { entry: TravelEntry, track: Track, steer: number, delay: number, left: number } | null {
     if (options.turnToWave === false || travelling() || wholeBody)
       return null
     const world = worldOf(pose)
@@ -505,12 +507,19 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     if (!entry || !track || (pose.contacts.left === null) !== (pose.contacts.right === null))
       return null
     const steer = Math.sign(off) * Math.min(entry.turn.max, Math.abs(off) - WAVE_FACING_SLACK)
-    return { entry, track, steer, delay: entry.turn.end }
+    return { entry, track, steer, delay: entry.turn.end, left: Math.abs(off) - Math.abs(steer) }
   }
 
   function chooseActNow(events: LibraryEvent[], request: LibraryActRequest, pose: LibraryPose): void {
+    deferredWave = null
     const world = worldOf(pose)
     const facing = request.kind === 'wave' ? faceWave(request.target, pose) : null
+    if (facing && facing.left > WAVE_FACING) {
+      // Someone behind her is out of one turn's reach: turn as far as it goes and choose the wave when it ends.
+      turnToFace(events, facing, pose)
+      deferredWave = request
+      return
+    }
     const direction = request.kind === 'wave' ? unit3(rotate(yawQuat(-(heading() + (facing?.steer ?? 0))), sub(request.target, world.position.upperChest))) : undefined
     const choice = chooseAct(acts, {
       kind: request.kind,
@@ -527,11 +536,8 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
       return
     }
     lastActOf[request.kind] = choice.track.id
-    if (facing) {
-      events.push({ kind: 'travel-choice', time, from: current.track.id, chosen: facing.entry.id, warp: 1, steer: facing.steer, candidates: [], phase: 0, goal: null })
-      begin(facing.track, facing.entry, time, pose, facing.entry.foot === 'left' ? 'right' : 'left', 1, facing.steer)
-      facingTurn = true
-    }
+    if (facing)
+      turnToFace(events, facing, pose)
     const tempo = 1 + 0.12 * style.energy
     const amplitude = 1 + 0.3 * style.energy
     // Whatever plays now eases out from where it is, so nothing snaps back to rest.
@@ -552,6 +558,12 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
       return
     }
     act = { track: choice.track, start: time + choice.delay + (facing?.delay ?? 0), tempo, amplitude, fade: null, takesOver }
+  }
+
+  function turnToFace(events: LibraryEvent[], facing: NonNullable<ReturnType<typeof faceWave>>, pose: LibraryPose): void {
+    events.push({ kind: 'travel-choice', time, from: current.track.id, chosen: facing.entry.id, warp: 1, steer: facing.steer, candidates: [], phase: 0, goal: null })
+    begin(facing.track, facing.entry, time, pose, facing.entry.foot === 'left' ? 'right' : 'left', 1, facing.steer)
+    facingTurn = true
   }
 
   /** The rest she returns to: the one she rested in last, so a walk or an act ends where she was. */
@@ -635,6 +647,7 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
 
   function endActNow(events: LibraryEvent[]): void {
     cancelling = false
+    deferredWave = null
     if (act) {
       events.push({ kind: 'act-interrupted', time, id: act.track.id, by: 'cancel' })
       fading = { ...act, fade: { start: time, from: actWeightAt(act, time) } }
@@ -694,6 +707,9 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     if (intent.act && intent.act.seq > lastActSeq) {
       lastActSeq = intent.act.seq
       chooseActNow(events, intent.act, pose)
+    }
+    else if (deferredWave && !travelling()) {
+      chooseActNow(events, deferredWave, pose)
     }
     const world = worldOf(pose)
     previousArm = { left: world.rotation.leftUpperArm, right: world.rotation.rightUpperArm }

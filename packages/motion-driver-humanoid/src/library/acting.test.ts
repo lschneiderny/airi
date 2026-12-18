@@ -118,6 +118,19 @@ describe('library acting', () => {
     expect(keptFrames.some(frame => frame.events.some(event => event.kind === 'travel-choice'))).toBe(false)
   })
 
+  it('turns twice toward someone behind her and waves only once she faces them', () => {
+    const frames = play(7, actAt(0.2, { kind: 'wave', target: [-0.5, 1.6, -3] }))
+    const turns = frames.flatMap(frame => frame.events.filter(event => event.kind === 'travel-choice'))
+    expect(turns.length).toBe(2)
+    const chosen = choices(frames)
+    expect(chosen).toHaveLength(1)
+    const waving = frames.find(frame => frame.act?.id === chosen[0])!
+    const facing = rotate(waving.pose.facing, [0, 0, 1])
+    const off = Math.atan2(facing[0], facing[2]) - Math.atan2(-0.5, -3)
+    // The person stands within 50 degrees of her front when the wave begins.
+    expect(Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) * 180 / Math.PI).toBeLessThan(50)
+  })
+
   it('eases a cancelled wave out from where it was and reports it interrupted', () => {
     const performer = createLibraryPerformer({ library, seed: 1, start: START })
     const frames: LibraryPerformerFrame[] = []
