@@ -174,11 +174,11 @@ export interface AppSessionStartOptions<Stage extends SessionStage> {
   /**
    * The stage host to start on; it sets `AIRI_STAGE_HOST` over the launch env (see {@link stageHostEnv}). `desktop`
    * also saves the desktop stage setting and `stageRenderer` in the fresh profile the way the app saves them, so the run
-   * needs an MMD or a Live2D model. Omitted, the launch env alone decides the host.
+   * needs a model. Omitted, the launch env alone decides the host.
    */
   stageHost?: StageHost
   /** The renderer of the model the run imports, saved for a `desktop` host; defaults to `mmd`. */
-  stageRenderer?: 'mmd' | 'live2d'
+  stageRenderer?: 'mmd' | 'vrm' | 'live2d'
   /** The stage window to attach to; defaults to the stage window of `stageHost`, the classic one when that is omitted. */
   targetPattern?: RegExp
   /** Starts a `PageErrorCollector` over every window before onboarding. */

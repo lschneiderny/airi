@@ -96,11 +96,9 @@ describe('airi-qa MCP server', () => {
 describe('airi-qa app session', () => {
   it.each([
     [{ stageHost: 'desktop' as const }],
-    [{ stageHost: 'desktop' as const, model: '/models/character.vrm' }],
-    [{ stageHost: 'desktop' as const, model: '/models/body.pmx', kind: 'vrm' as const }],
-  ])('refuses the desktop stage without an MMD or a Live2D model before it launches anything: %j', async (options) => {
+  ])('refuses the desktop stage without a model before it launches anything: %j', async (options) => {
     const session = new AppSession('/repo')
-    await expect(session.start(options)).rejects.toThrow('stageHost desktop needs an MMD or a Live2D model')
+    await expect(session.start(options)).rejects.toThrow('stageHost desktop needs a model')
     expect(session.running).toBe(false)
   })
 })

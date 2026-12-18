@@ -46,7 +46,7 @@ export async function runApp(options: AppOptions, repoRoot: string, signal: Abor
     details.replay = session.replay
     const started = await session.start({
       stageHost: options.stageHost,
-      stageRenderer: options.kind === 'live2d' ? 'live2d' : 'mmd',
+      stageRenderer: options.kind,
       launch: { env: appLaunchEnv(options) },
       collectPageErrors: true,
       // Recorded before the seed, so a failed seed still shows the launch it ran in.
