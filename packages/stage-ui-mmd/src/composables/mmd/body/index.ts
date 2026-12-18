@@ -329,7 +329,7 @@ export class MMDBody {
           return
         this.applyFacing(clean)
         if (this.performer && !this.input.disableLookAt)
-          this.headYaw = this.performer.applyHead(clean, this.weights.head)
+          this.headYaw = this.performer.applyHead(clean, Math.max(this.weights.head, this.libraryTravel?.weight ?? 0))
       } },
       { id: 'body-arms', run: (context) => {
         const clean = this.frameClean ?? context.clean
@@ -353,7 +353,10 @@ export class MMDBody {
         if (!this.input?.enabled)
           return
         // While the library acts standing, the eyes lead its attention: they aim at Natural's target as the head now is.
-        if (this.library && this.libraryOwn >= 0.5)
+        // While library travel carries her, the eyes lead its attention, or rest in the head as it looks along her way.
+        if (this.libraryTravel && this.libraryTravel.weight >= 0.5)
+          this.eyes.apply(clean, { point: this.libraryTravel.looking ? this.travelLook() : null, weight: 1 })
+        else if (this.library && this.libraryOwn >= 0.5)
           this.eyes.apply(clean, { point: this.resolveAttentionPoint(), weight: 1 })
         else
           this.eyes.apply(clean, { point: this.input.disableLookAt ? null : this.resolveGazePoint(), weight: 1 - this.weights.head })
@@ -573,12 +576,17 @@ export class MMDBody {
    * The ownership the torso stage writes under. While library travel holds her legs it owns the pelvis offset and the
    * hips outright, from the first frame of its engagement: both carry the legs, and with the leg IK off nothing
    * re-plants a foot that Natural's sway or hip turn moved. The stance it eases from already holds the pelvis and hips
-   * Natural last wrote, so a share of Natural's on top would move them twice. The spine above them stays Natural's.
+   * Natural last wrote, so a share of Natural's on top would move them twice. The spine and head cross-fade with the
+   * library's weight: its walk and attention turn them, so Natural's gaze does not turn them a second time.
    */
   private torsoWeights(): MMDBodyWeights {
-    if (!this.libraryTravel?.holding)
+    const travel = this.libraryTravel
+    if (!travel || travel.weight <= 0)
       return this.weights
     Object.assign(this.heldWeights, this.weights)
+    this.heldWeights.torso = Math.max(this.weights.torso, travel.weight)
+    if (!travel.holding)
+      return this.heldWeights
     this.heldWeights.pelvis = 1
     this.heldWeights.hips = 1
     return this.heldWeights
@@ -644,7 +652,7 @@ export class MMDBody {
           library.turnInPlace(shown)
           this.facing = 0
         }
-        library.step(dt, this.goal)
+        library.step(dt, this.goal, this.travelLook())
       }
       else {
         library.yield()
@@ -884,6 +892,15 @@ export class MMDBody {
     this.weights.head = 1
   }
 
+  /**
+   * What she attends to while library travel carries her: the cursor or the chat while Natural fixates it, through its
+   * gaze arbiter, which admits only glances that outrank travel while she walks; null looks along her way. The travel
+   * performer then glances with the eyes first and returns before a step that needs her attention.
+   */
+  private travelLook(): Vector3 | null {
+    return this.input && !this.input.disableLookAt ? this.gazeTarget : null
+  }
+
   /** Natural's attention as a world point: the cursor, the chat, or the camera turned by her free fixation. */
   private resolveAttentionPoint(): Vector3 | null {
     if (!this.input || this.input.disableLookAt)
@@ -971,6 +988,7 @@ export class MMDBody {
             enabled: this.gaitEnabled,
             skateContact: this.skateContact,
             skateContactPeak: this.skateContactPeak,
+            attention: this.libraryTravel.attention,
           }
         : this.gait && this.locomotion
           ? {
@@ -989,6 +1007,7 @@ export class MMDBody {
               enabled: this.gaitEnabled,
               skateContact: this.skateContact,
               skateContactPeak: this.skateContactPeak,
+              attention: null,
             }
           : null,
     }

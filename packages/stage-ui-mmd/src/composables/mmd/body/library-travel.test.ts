@@ -204,6 +204,34 @@ describe('mmd library travel', () => {
     expect(moved).toBeLessThan(0.025)
   })
 
+  it('glances at what Natural fixates while she walks, eyes first, and keeps her feet where they land', () => {
+    const { pipeline, body, mesh, mmd, setInput, input } = bodyFixture()
+    const legLength = readMMDRigProfile(mmd.pmx).legLength!
+    setInput({ rootMotion: true })
+    body.setLibraryTravel(library)
+    pipeline.step(1 / 60)
+    body.setLocomotionGoal({ goalX: 80, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'debug' })
+    let drift = 0
+    const attention = () => body.diagnostics.locomotion!.attention!
+    for (let frame = 0; frame < 150; frame++) {
+      pipeline.step(1 / 60)
+      expect(attention().looking, `frame ${frame}`).toBe(false)
+    }
+    expect(body.directorWorld.locomotionMode).toBe('walking')
+    // Natural fixates a cursor ahead of her on her right, as it does for a glance that outranks travel.
+    setInput({ rootMotion: true, ...cursorAt(input.intent, new Vector3(mesh.position.x + 10, 16, 8)) })
+    pipeline.step(1 / 60)
+    expect(attention().looking).toBe(true)
+    expect(Math.abs(attention().eyeYawDeg)).toBeGreaterThan(Math.abs(attention().headYawDeg))
+    for (let frame = 0; frame < 30; frame++) {
+      pipeline.step(1 / 60)
+      drift = Math.max(drift, (body.diagnostics.feet?.maxError ?? Infinity) / legLength)
+    }
+    expect(attention().headYawDeg).toBeLessThan(-20)
+    expect(body.directorWorld.locomotionMode).toBe('walking')
+    expect(drift).toBeLessThan(0.035)
+  })
+
   it('walks with the generated gait when no library is given', () => {
     const { pipeline, body, mesh, setInput } = bodyFixture()
     setInput({ rootMotion: true })
