@@ -40,6 +40,13 @@ export function createContactMeasure(body: TrialBody) {
   let maxReach = 0
   let maxDrop = 0
   let maxCorrection = 0
+  let worstCorrection: { time: number, foot: Foot, travel: string } | null = null
+  // Root continuity on the solved hips: speed, and the largest change of velocity between two frames.
+  let previousHips: Vec3 | null = null
+  let previousVelocity: Vec3 | null = null
+  let maxRootSpeed = 0
+  let maxRootJerk = 0
+  let worstRoot: { time: number, travel: string } | null = null
   // While waving: how many frames she was also travelling and how many had a planted foot.
   let waveFrames = 0
   let waveTravelling = 0
@@ -52,13 +59,29 @@ export function createContactMeasure(body: TrialBody) {
     return [position[0] + offset[0], position[1] + offset[1], position[2] + offset[2]]
   }
 
-  function observe(time: number, pose: LibraryPose, report: RigSolveReport, travel: string, waving: boolean): void {
+  function observe(time: number, dt: number, pose: LibraryPose, hips: Vec3, report: RigSolveReport, travel: string, waving: boolean): void {
     const legLength = body.rig.legLength
+    if (previousHips) {
+      const velocity: Vec3 = [(hips[0] - previousHips[0]) / dt / legLength, (hips[1] - previousHips[1]) / dt / legLength, (hips[2] - previousHips[2]) / dt / legLength]
+      maxRootSpeed = Math.max(maxRootSpeed, Math.hypot(...velocity))
+      if (previousVelocity) {
+        const jerk = Math.hypot(velocity[0] - previousVelocity[0], velocity[1] - previousVelocity[1], velocity[2] - previousVelocity[2])
+        if (jerk > maxRootJerk) {
+          maxRootJerk = jerk
+          worstRoot = { time, travel }
+        }
+      }
+      previousVelocity = velocity
+    }
+    previousHips = hips
     let frameDrift = 0
     let grounded = false
     for (const foot of FEET) {
       maxReach = Math.max(maxReach, report.reach[foot])
-      maxCorrection = Math.max(maxCorrection, report.correction[foot])
+      if (report.correction[foot] > maxCorrection) {
+        maxCorrection = report.correction[foot]
+        worstCorrection = { time, foot, travel }
+      }
       const anchor = report.anchors[foot]
       if (!pose.contacts[foot] || !anchor) {
         open[foot] = null
@@ -108,6 +131,9 @@ export function createContactMeasure(body: TrialBody) {
       maxReachError: maxReach,
       /** The most the leg solve moved an anchored ankle from the retargeted track, in leg lengths: how far the rig's own proportions and the switches would have slid the foot. */
       maxAnchorCorrection: maxCorrection,
+      worstCorrection,
+      /** Root continuity on the solved hips, in leg lengths per second: the top speed and the largest velocity change between two frames. */
+      root: { maxSpeed: maxRootSpeed, maxVelocityStep: maxRootJerk, worst: worstRoot },
       /** The most the hips were lowered so the legs reach, in leg lengths. */
       maxHipsDrop: maxDrop,
       wave: { frames: waveFrames, travelling: waveTravelling, grounded: waveGrounded, maxDrift: waveMaxDrift },
