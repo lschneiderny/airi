@@ -11,10 +11,12 @@ import type { Moment } from '@proj-airi/stage-shared/expression-performance'
 import type { PerformanceCueAttention, PerformanceInputs, PerformanceState, ResolverMemory } from '@proj-airi/stage-shared/performance-state'
 import type { PlacementRect } from '@proj-airi/stage-shared/stage-placement'
 import type { StageWorld } from '@proj-airi/stage-shared/stage-world'
+import type { TravelStage, TravelStageState } from '@proj-airi/stage-ui-mmd/composables/mmd/travel-stage-host'
 import type { TachieEmotion } from '@proj-airi/stage-ui-tachie'
 import type { VrmInteractionTarget } from '@proj-airi/stage-ui-three'
 
 import type { ListedAction } from '../../composables/performance/stage-tools'
+import type { StagePerformanceScene } from '../../composables/performance/use-stage-performance-conductor'
 import type { EmotionPayload } from '../../constants/emotions'
 import type { AvatarTouch } from '../../libs/avatar-touch/notify'
 import type { ChatActivity, ChatComposerReport } from './chat-activity'
@@ -60,7 +62,7 @@ import { Emotion, EMOTION_EmotionMotionName_value, EMOTION_VRMExpressionName_val
 import { useCharacterBehaviorSettings } from '../../features/character-behavior/settings'
 import { useLive2DStageMotionMagic } from '../../features/motions/live2d/use-live2d-stage-motion-magic'
 import { useLive2DExpressionBackend, useMMDExpressionBackend } from '../../features/performance/expression-backend'
-import { selectStagePerformanceRenderer } from '../../features/performance/renderer'
+import { selectStagePerformanceRenderer, VRM_STAGE_CAPABILITIES } from '../../features/performance/renderer'
 import { createAvatarTouchAggregator } from '../../libs/avatar-touch/notify'
 import { syncedRoles, usePiniaSynced } from '../../libs/pinia/synced-context'
 import { chatComposerActivityChangedEvent, chatComposerSentEvent, getSpeechBusContext, speechOutputGetPlaybackState, speechOutputPlaybackStateChangedEvent, voiceGenerationEnded } from '../../services/speech/bus'
@@ -100,7 +102,7 @@ const props = withDefaults(defineProps<{
    * which also keeps the chat activity inert there.
    */
   chatTarget?: { visible: boolean, bounds: PlacementRect | null }
-  /** The desktop stage world for the MMD scene: calibrated camera, ground line and home x. Classic hosts leave it undefined. */
+  /** The desktop stage world for the MMD and VRM scenes: calibrated camera, ground line and home x. Classic hosts leave it undefined. */
   stageWorld?: StageWorld
   /** Counts the host's own interactions with the MMD character (a drag release); a new value tells the mind of the drag, which opens the attend window, and ends the MMD director's clips. */
   interactionSeq?: number
@@ -117,9 +119,9 @@ const emit = defineEmits<{
   reset: []
   /** The active card has no model. The app opens the model settings. */
   selectAvatarModel: []
-  /** The MMD character's projected rect in work-area DIP changed; only emitted while `stageWorld` is set. */
+  /** The 3D character's projected rect in work-area DIP changed; only emitted while `stageWorld` is set. */
   placement: [rect: PlacementRect]
-  /** The MMD character's live root x in model units changed; only emitted while `stageWorld` is set. */
+  /** The 3D character's live root x in model units changed; only emitted while `stageWorld` is set. */
   root: [x: number]
 }>()
 const componentState = defineModel<'pending' | 'loading' | 'mounted'>('state', { default: 'pending' })
@@ -350,6 +352,33 @@ const live2dExpressionBackend = useLive2DExpressionBackend()
 // Stage items exist only for Live2D models; another renderer on stage leaves no item file open.
 const { items: live2dItems, reportStates: reportLive2DItemStates } = useLive2DStageItems({ active: () => stageModelRenderer.value === 'live2d' })
 const mmdExpressionBackend = useMMDExpressionBackend()
+// --- A VRM on the desktop stage. Its host loads only then, so a Live2D or windowed stage never loads three-mmd for it.
+const vrmOnStage = computed(() => stageModelRenderer.value === 'vrm' && !!props.stageWorld)
+const behaviorSettings = useCharacterBehaviorSettings()
+const vrmStage = shallowRef<TravelStage>()
+/** Her measured height and foot baseline, from the VRM scene; null until measured or off the stage. */
+const vrmStageModel = shallowRef<{ height: number, footBaselineY: number } | null>(null)
+const vrmStagePlacement = shallowRef<PlacementRect | null>(null)
+/** The model the host's director belongs to; a new one starts a new director. */
+const vrmStageModelKey = shallowRef<string | null>(null)
+let vrmDragging = false
+
+/** The conductor's view of the VRM stage: the mind's posture and body intents reach the host's director. */
+const vrmPerformanceScene: StagePerformanceScene = {
+  setEmotion: episode => vrmStage.value?.host.performer.setEmotion(episode),
+  applySlots: () => [],
+  applyHolds: (commands, now) => vrmStage.value?.host.performer.applyHolds(commands, now),
+  onSpeech: (event, turnId, now) => vrmStage.value?.host.performer.onSpeech(event, turnId, now),
+  setMuted: muted => vrmStage.value?.host.performer.setMuted(muted),
+  // The user's idle activities setting turns her own errands off, as on the MMD stage.
+  setIdleDrive: drive => vrmStage.value?.host.setIdleDrive(behaviorSettings.document.idleActivities ? drive : null),
+  attend: intent => vrmStage.value?.host.attend(intent),
+  setAway: away => vrmStage.value?.host.setAway(away),
+  setSettled: settled => vrmStage.value?.host.setSettled(settled),
+  setRefractory: remaining => vrmStage.value?.host.setRefractory(remaining),
+  natural: () => vrmStage.value?.host.naturalOrders(),
+}
+
 const performanceRenderer = computed(() => selectStagePerformanceRenderer(stageModelRenderer.value, {
   scene: live2dSceneRef.value,
   capabilities: live2dSceneRef.value?.capabilities ?? NO_CAPABILITIES,
@@ -358,6 +387,10 @@ const performanceRenderer = computed(() => selectStagePerformanceRenderer(stageM
   scene: mmdSceneRef.value,
   capabilities: mmdSceneRef.value?.capabilities ?? NO_CAPABILITIES,
   expressionBackend: mmdExpressionBackend,
+}, {
+  scene: vrmStageModelKey.value ? vrmPerformanceScene : undefined,
+  capabilities: vrmStageModelKey.value ? VRM_STAGE_CAPABILITIES : NO_CAPABILITIES,
+  expressionBackend: undefined,
 }))
 const situationStore = useSituationStore()
 // Read only, never written from the stage. After a card switch the replicated reading still belongs to the previous
@@ -376,7 +409,9 @@ const { conductor: performanceConductor, settings: performanceSettings } = useSt
   scene: () => performanceRenderer.value.scene,
   capabilities: () => performanceRenderer.value.capabilities,
   expressionBackend: () => performanceRenderer.value.expressionBackend,
-  bodyPort: () => stageModelRenderer.value === 'mmd' ? mmdSceneRef.value?.bodyPort ?? undefined : undefined,
+  bodyPort: () => stageModelRenderer.value === 'mmd'
+    ? mmdSceneRef.value?.bodyPort ?? undefined
+    : stageModelRenderer.value === 'vrm' && vrmStageModelKey.value ? vrmStage.value?.host.bodyTools : undefined,
   actionPort: () => stageModelRenderer.value === 'mmd' ? mmdSceneRef.value?.actionPort : undefined,
   listActions: () => stageModelRenderer.value === 'mmd' ? mmdSceneRef.value?.listActions() ?? [] : stageModelRenderer.value === 'vrm' ? VRM_LIBRARY_ACTIONS : [],
   // VRM Natural performs library acts; the animation mode performs none.
@@ -682,7 +717,6 @@ function activeOccasions() {
 }
 
 // Pastimes and sleep props from the model's own expressions; only the Live2D expression store supports them.
-const behaviorSettings = useCharacterBehaviorSettings()
 const idleProps = useIdleProps({
   backend: () => stageModelRenderer.value === 'live2d' ? live2dExpressionBackend : undefined,
   enabled: () => performanceRenderer.value.capabilities.posture && behaviorSettings.document.idleActivities && !props.paused,
@@ -713,6 +747,72 @@ function onBodyReports(reports: readonly PerformerReport[]) {
 /** A moment the mind decided, such as a poke or a finished pet; she may mark it with one of her own expressions. */
 function markMoment(moment: Moment, intentId: string) {
   idleProps.onMoment(moment, { intentId })
+}
+
+// --- The VRM stage host: loaded on demand, then stepped by the VRM model's frames.
+watch(vrmOnStage, async (on) => {
+  if (!on || vrmStage.value)
+    return
+  const { createTravelStageHost } = await import('@proj-airi/stage-ui-mmd/composables/mmd/travel-stage-host')
+  if (vrmOnStage.value && !vrmStage.value)
+    vrmStage.value = createTravelStageHost({ reportIdle: reports => performanceConductor.idleReport(reports), reportBody: onBodyReports })
+}, { immediate: true })
+// A new model, or the same one loaded again from a new URL, is measured once it stands on the stage; until then the
+// director binds to no model, so it neither reads the old load's measurement nor hands the new one a goal issued while
+// it loaded, and the page places her again once she is measured.
+watch([() => stageModelSelected.value, () => stageModelSelectedUrl.value], () => {
+  vrmStageModel.value = null
+  vrmStagePlacement.value = null
+}, { flush: 'sync' })
+watch([vrmStage, vrmOnStage, vrmStageModel, () => stageModelSelected.value], ([stage, on, model, modelId]) => {
+  if (!stage)
+    return
+  const key = on && model ? modelId ?? null : null
+  if (key === vrmStageModelKey.value)
+    return
+  if (key)
+    stage.host.load(key)
+  else
+    stage.host.unload()
+  vrmStageModelKey.value = key
+  stage.publish(globalThis.performance.now(), { modelKey: key, stageModel: key ? model : null, placement: key ? vrmStagePlacement.value : null, world: props.stageWorld }, true)
+})
+onUnmounted(() => vrmStage.value?.host.unload())
+
+/** The VRM model asks once a frame where she should walk; the host's director answers from the stage. */
+function vrmTravel(state: TravelStageState) {
+  const stage = vrmStage.value
+  const world = props.stageWorld
+  if (!stage || !world || !vrmStageModelKey.value)
+    return null
+  const now = globalThis.performance.now()
+  const request = stage.host.frame(state, {
+    world,
+    performance: performance.value,
+    speaking: nowSpeaking.value || performance.value.mode === 'talking',
+    cursor: props.cursorPosition ?? null,
+    chat: props.chatTarget?.bounds ? { bounds: props.chatTarget.bounds, visible: props.chatTarget.visible } : null,
+    screen: props.screenPlacement ?? null,
+    placement: vrmStagePlacement.value,
+    dragging: vrmDragging,
+    clientWidth: document.documentElement.clientWidth,
+  }, now)
+  stage.publish(now, { modelKey: vrmStageModelKey.value, stageModel: vrmStageModel.value, placement: vrmStagePlacement.value, world })
+  return request
+}
+
+function onVRMStageModel(model: { height: number, footBaselineY: number, src: string } | null) {
+  // A model replaced while it was measured can still report; only the load the stage now shows binds the director.
+  if (model && model.src !== stageModelSelectedUrl.value)
+    return
+  vrmStageModel.value = model && { height: model.height, footBaselineY: model.footBaselineY }
+  if (!model)
+    vrmStagePlacement.value = null
+}
+
+function onVRMPlacement(rect: PlacementRect) {
+  vrmStagePlacement.value = rect
+  emit('placement', rect)
 }
 
 function updatePerformance() {
@@ -1227,10 +1327,21 @@ defineExpose({
    */
   captureFrame: captureCharacterFrame,
   readRenderTargetRegionAtClientPoint,
-  /** Moves the MMD root along the stage floor line; see `setRootX` on the MMD scene. A no-op without `stageWorld`. */
-  setStageRootX: (x: number, options: { teleport: boolean }) => mmdSceneRef.value?.setRootX(x, options),
-  /** Reports a drag in progress to the MMD scene's body director. A no-op for other renderers. */
-  setStageDragging: (on: boolean) => mmdSceneRef.value?.setDragging(on),
+  /** Moves the 3D root along the stage floor line; see `setRootX` on the MMD scene. A no-op without `stageWorld`. */
+  setStageRootX: (x: number, options: { teleport: boolean }) => {
+    if (stageModelRenderer.value === 'vrm') {
+      vrmDragging = !options.teleport
+      vrmStage.value?.host.placed()
+      vrmViewerRef.value?.setRootX(x)
+      return
+    }
+    mmdSceneRef.value?.setRootX(x, options)
+  },
+  /** Reports a drag in progress to the 3D scene's body director. A no-op for other renderers. */
+  setStageDragging: (on: boolean) => {
+    vrmDragging = on
+    mmdSceneRef.value?.setDragging(on)
+  },
   setExpression: async (expression: string, intensity = 1) => {
     if (stageModelRenderer.value === 'vrm') {
       await vrmViewerRef.value?.setExpression(expression, intensity)
@@ -1299,8 +1410,13 @@ defineExpose({
         :audio-context="audioContext"
         :connect-speech="connectSpeech"
         :speech-active="nowSpeaking"
+        :stage-world="stageWorld"
+        :travel="vrmOnStage ? vrmTravel : undefined"
         @error="reportStageRenderError"
         @vrm-interact="onVRMInteract"
+        @stage-model="onVRMStageModel"
+        @placement="onVRMPlacement"
+        @root="emit('root', $event)"
       />
       <SpineScene
         v-if="stageModelRenderer === 'spine' && showStage"
