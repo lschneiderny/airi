@@ -342,7 +342,7 @@ export class MMDBody {
         const clean = this.frameClean ?? context.clean
         const own = this.libraryOwn * this.libraryOwn * (3 - 2 * this.libraryOwn)
         // While the travel library carries her, the standing library eases out from the pose travel set this frame.
-        this.library.run(clean === context.clean ? context : { ...context, clean }, { own, look: this.resolveAttentionPoint(), poke: this.input.intent.touch.poke, legsHeld: !!this.libraryTravel?.holding })
+        this.library.run(clean === context.clean ? context : { ...context, clean }, { own, look: this.resolveAttentionPoint(), poke: this.input.intent.touch.poke, legsHeld: !!this.libraryTravel?.holding, speech: this.libraryActsSpeech })
         // The performer clears the resting arms against the trunk she shows, from the next tick.
         this.libraryTrunk = this.performer && own > 0 ? this.libraryTrunkChannels : null
         if (this.libraryTrunk)
@@ -414,6 +414,25 @@ export class MMDBody {
       this.freeSeconds = 0
       this.libraryTrunk = null
     }
+  }
+
+  /**
+   * Whether the library acts her speech: it holds at least half of her standing. While it holds any, the generated
+   * performer hears no voice, so speech has one actor.
+   */
+  get libraryActsSpeech(): boolean {
+    return this.library !== null && this.libraryOwn >= 0.5
+  }
+
+  /**
+   * Natural's speech acting through the library, for the stage's speech timing; null without a library. The library
+   * asks for no lead-in and plays no beat while the generated body acts her, for example while she walks.
+   */
+  get speechActing(): Pick<MMDLibraryBody, 'speechLead' | 'speak' | 'cancelSpeech'> | null {
+    const library = this.library
+    if (!library)
+      return null
+    return { speechLead: library.speechLead, speak: library.speak, cancelSpeech: library.cancelSpeech }
   }
 
   /** The library's share of standing acting, 0 to 1, as the stages apply it. */
@@ -699,7 +718,7 @@ export class MMDBody {
         this.facing *= Math.exp(-BODY_TICK / FACING_HANDOFF)
       if (!this.performer)
         continue
-      this.performer.step(this.intent.tick({ alpha: (k + 1) / due, facingYaw: this.facing, allowTurn: !moving, rootVelocity: this.rootVelocity, gait, trunk: this.libraryTrunk }))
+      this.performer.step(this.intent.tick({ alpha: (k + 1) / due, facingYaw: this.facing, allowTurn: !moving, rootVelocity: this.rootVelocity, gait, trunk: this.libraryTrunk, voiceHeld: this.library !== null && this.libraryOwn > 0 }))
       const frame = this.performer.frame
       if (!frame)
         continue
@@ -847,8 +866,8 @@ export class MMDBody {
 
   /**
    * Whether she stands free for the library: Natural drives her standing on her own feet, no clip, stance clip, drag,
-   * walk, sit, rest or doze holds her, and Natural plays nothing of its own through the body (speech, a pet, an idle act,
-   * a gesture, a cue or a groove), which the generated body still performs.
+   * walk, sit, rest or doze holds her, and Natural plays nothing of its own through the body (a pet, an idle act, a
+   * gesture, a cue or a groove), which the generated body still performs. Speech does not hold her: the library acts it.
    */
   private standsFree(): boolean {
     const input = this.input
@@ -863,7 +882,8 @@ export class MMDBody {
     if (this.stanceWeight > 0 || OWNERSHIP_GROUPS.some(group => this.oneShotOwned[group] > 0))
       return false
     const intent = input.intent
-    if (intent.voice.speaking || intent.touch.pet.active || intent.idle.groovePhase !== null)
+    // Speech keeps her free: the library acts it with its own beats.
+    if (intent.touch.pet.active || intent.idle.groovePhase !== null)
       return false
     // Natural keeps the latest idle behaviour after it ends; only one that still plays needs the generated body.
     const idle = intent.idle.behaviour

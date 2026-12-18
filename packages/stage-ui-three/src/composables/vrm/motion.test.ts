@@ -71,6 +71,57 @@ describe('vrm motion', () => {
     expect(Math.abs(hand() - resting)).toBeLessThan(0.05)
   })
 
+  it('beats her speech under Natural, and replays no stress that already sounded after she is placed anew', async () => {
+    const { motion, play, vrm } = setup()
+    await motion.setMode('natural')
+    play(0.5)
+    const hands = () => (['leftHand', 'rightHand'] as const).map(bone => vrm.humanoid.getNormalizedBoneNode(bone)!.getWorldPosition(new Vector3()))
+    const moved = (from: Vector3[]) => Math.max(...hands().map((hand, i) => hand.distanceTo(from[i]!)))
+    let resting = hands()
+    let beat = 0
+    motion.speak([{ in: 0.3, strength: 0.8 }])
+    for (let t = 0; t < 1.6; t += 0.1) {
+      play(0.1)
+      beat = Math.max(beat, moved(resting))
+    }
+    expect(beat).toBeGreaterThan(0.05)
+    // A drag places her while the clip still plays: the stress that sounded must not start a second beat.
+    motion.place(0)
+    play(0.1)
+    resting = hands()
+    let after = 0
+    for (let t = 0; t < 1.2; t += 0.1) {
+      play(0.1)
+      after = Math.max(after, moved(resting))
+    }
+    expect(after).toBeLessThan(beat / 4)
+  })
+
+  it('hands a performer that finishes loading only the stresses still to come', async () => {
+    const load = Promise.withResolvers<MotionLibrary>()
+    const quiet = setup()
+    const { motion, play, vrm } = setup({ loadLibrary: () => load.promise })
+    const hands = (model: typeof vrm) => (['leftHand', 'rightHand'] as const).map(bone => model.humanoid.getNormalizedBoneNode(bone)!.getWorldPosition(new Vector3()))
+    const loading = motion.setMode('natural')
+    await quiet.motion.setMode('natural')
+    // Her speech starts while Natural loads; its stress sounds before the library is ready.
+    motion.speak([{ in: 0.3, strength: 0.8 }])
+    play(0.6)
+    quiet.play(0.6)
+    load.resolve(library)
+    await loading
+    let apart = 0
+    for (let t = 0; t < 1.5; t += 0.1) {
+      play(0.1)
+      quiet.play(0.1)
+      const [left, right] = hands(vrm)
+      const [quietLeft, quietRight] = hands(quiet.vrm)
+      apart = Math.max(apart, left!.distanceTo(quietLeft!), right!.distanceTo(quietRight!))
+    }
+    // Like a model that heard no speech: no beat for the stress that already sounded.
+    expect(apart).toBeLessThan(0.02)
+  })
+
   it('faces the viewer again in the animation mode after an act turned her, and keeps her attention across modes', async () => {
     const { motion, play, vrm } = setup()
     await motion.setMode('natural')

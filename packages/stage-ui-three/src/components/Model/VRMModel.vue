@@ -1286,6 +1286,17 @@ defineExpose({
     const target = motion.toLibrary(camera.value.getWorldPosition(new Vector3()))
     return target !== null && motion.perform({ kind: 'wave', target })
   },
+  /** Natural's speech acting, which times beats to the played speech; null before the model loads. */
+  speechActing() {
+    const motion = vrmMotion.value
+    if (!motion)
+      return null
+    return {
+      speechLead: (stresses: readonly { in: number, strength: number }[], allowance: number) => motion.speechLead(stresses, allowance),
+      speak: (stresses: readonly { in: number, strength: number }[] | null) => motion.speak(stresses),
+      cancelSpeech: () => motion.cancelSpeech(),
+    }
+  },
   /** Asks Natural for a touch reaction to the touched region. False when Natural is not playing. */
   reactToTouch(region: TouchRegion): boolean {
     return vrmMotion.value?.perform({ kind: 'touch', region }) ?? false

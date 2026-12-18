@@ -41,6 +41,11 @@ export interface MMDBodyTick {
   readonly gait: BodyPerformanceInput['gait']
   /** The trunk she shows while the library turns it (`BodyPerformanceInput.trunk`); absent or null otherwise. */
   readonly trunk?: BodyPerformanceInput['trunk']
+  /**
+   * The library acts her speech, so the performer hears none: it neither talks nor gestures with the voice, and an
+   * onset while held never reaches it.
+   */
+  readonly voiceHeld?: boolean
 }
 
 const rotation = () => ({ yaw: 0, pitch: 0, roll: 0 })
@@ -77,6 +82,8 @@ export class MMDBodyIntent {
   private readonly from = new Float64Array(43)
   private readonly to = new Float64Array(43)
   private captured = false
+  /** The voice onset seq the performer last heard, kept while the library holds the voice. */
+  private heldOnsetSeq = 0
   private lowX = 0
   private lowY = 0
   /** The record `input.idle` was mapped from; a new record object is a start or a release. */
@@ -256,6 +263,16 @@ export class MMDBodyIntent {
     input.rootVelocity.z = state.rootVelocity.z
     input.gait = state.gait
     input.trunk = state.trunk ?? null
+    if (state.voiceHeld) {
+      input.voice.speaking = false
+      input.voice.level = 0
+      input.voice.slow = 0
+      input.voice.emphasis = null
+      input.voice.onsetSeq = this.heldOnsetSeq
+    }
+    else {
+      this.heldOnsetSeq = input.voice.onsetSeq
+    }
     return input
   }
 

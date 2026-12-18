@@ -1,11 +1,11 @@
-import type { LibraryActBody, LibraryActRequest, LibraryRig, LibraryRigRest, LibraryStyle, RigPose, TouchRegion } from '@proj-airi/motion-driver-humanoid/library'
+import type { LibraryActBody, LibraryActRequest, LibraryRig, LibraryRigRest, LibrarySpeech, LibraryStyle, RigPose, TouchRegion } from '@proj-airi/motion-driver-humanoid/library'
 import type { BodyGroup, LibraryBone, MotionLibrary, Vec3 } from '@proj-airi/motion-library'
 import type { Bone } from 'three'
 
 import type { MMDBodyPose } from './body/pose'
 import type { MMDFrameContext, MMDFrameStage } from './frame-pipeline'
 
-import { createLibraryPerformer, createRigSolver } from '@proj-airi/motion-driver-humanoid/library'
+import { actFamily, createLibraryPerformer, createRigSolver, remainingSpeech } from '@proj-airi/motion-driver-humanoid/library'
 import { BODY_GROUPS, BONE_GROUP, LIBRARY_BONES } from '@proj-airi/motion-library'
 import { Quaternion, Vector3 } from 'three'
 
@@ -123,6 +123,8 @@ export interface MMDLibraryBodyInput {
   poke: { seq: number, region: string, x: number } | null
   /** The travel library holds her legs and pelvis: the standing library leaves the hips to it while it eases out. */
   legsHeld: boolean
+  /** Whether the library acts her speech now: it owns her standing. Otherwise her speech gets no library beats. */
+  speech: boolean
 }
 
 export interface MMDLibraryBody {
@@ -134,6 +136,15 @@ export interface MMDLibraryBody {
   stop: (seq: number) => void
   /** Drops whatever plays and starts again from her rest, as when Natural resumes after another driver. */
   reset: () => void
+  /**
+   * Seconds her first sound should wait for a beat to prepare the first of `stresses` it acts, each `in` seconds after
+   * that sound, within `allowance`; 0 unless `acting` says the library acts her speech now.
+   */
+  speechLead: (stresses: readonly { in: number, strength: number }[], allowance: number) => number
+  /** The stresses of her speech still to come, from now; null when she has nothing more to say. */
+  speak: (stresses: readonly { in: number, strength: number }[] | null) => void
+  /** Speech stopped early: no more beats, and one that plays eases out from where it is. */
+  cancelSpeech: () => void
   setStyle: (style: LibraryStyle) => void
   /** A world point in the library's frame for this rig, in leg lengths, as she faces now: where a wave aims. */
   toLibrary: (point: Vector3) => Vec3
@@ -172,6 +183,13 @@ export function createMMDLibraryBody(pose: MMDBodyPose, rig: LibraryRig, library
   let solver = createRigSolver(rig)
   let requestSeq = 0
   let request: LibraryActRequest | null = null
+  let speechSeq = 0
+  let speech: LibrarySpeech | null = null
+  /** Seconds of frames this body has run, and that clock when `speech` was measured. */
+  let clock = 0
+  let speechAt = 0
+  /** Whether the library acted her speech on the last frame. */
+  let acting = false
   /** The director's performance that plays now, and whether its act has shown yet. */
   let directed: { seq: number, shown: boolean } | null = null
   /** The poke seen last; undefined until the first frame, whose poke, if any, came before she could answer it. */
@@ -279,14 +297,25 @@ export function createMMDLibraryBody(pose: MMDBodyPose, rig: LibraryRig, library
       }
     }
     const look = input.look ? { target: toLibrary(input.look) } : null
-    const frame = performer.step(context.dt, { goal: null, act: request, look })
+    clock += context.dt
+    if (acting && !input.speech)
+      performer.cancelSpeech()
+    // Stresses kept while she walked are relative to when they were measured: hand over only those still to come.
+    if (!acting && input.speech && speech) {
+      speech = remainingSpeech(speech, clock - speechAt, ++speechSeq)
+      speechAt = clock
+    }
+    acting = input.speech
+    const frame = performer.step(context.dt, { goal: null, act: request, look, speech: input.speech ? speech : null })
     if (directed && frame.events.some(event => event.kind === 'fallback' && event.reason === 'no-act-for-request')) {
       options.onEnd(directed.seq, 'failed')
       directed = null
     }
     const track = frame.act ? library.tracks.get(frame.act.id) : undefined
+    // A speech beat is the library's own; only a directed act reports to the director.
+    const directedTrack = track && !actFamily('beat', track.id) ? track : undefined
     if (directed) {
-      if (track) {
+      if (directedTrack) {
         directed.shown = true
       }
       else if (directed.shown) {
@@ -311,8 +340,11 @@ export function createMMDLibraryBody(pose: MMDBodyPose, rig: LibraryRig, library
       if (release.weight <= 0)
         release = null
     }
+    const armRest = frame.pose.armRest
     for (const group of BODY_GROUPS) {
-      const acting = track?.groups.includes(group) ? frame.act!.weight : 0
+      // An arm follows every act on it, including one still easing out after another took over.
+      const armActs = group === 'leftArm' ? 1 - (armRest?.left ?? 1) : group === 'rightArm' ? 1 - (armRest?.right ?? 1) : 0
+      const acting = Math.max(track?.groups.includes(group) ? frame.act!.weight : 0, armActs)
       const releasing = release?.groups.includes(group) ? release.weight : 0
       // The resting arms stay with the body's arm guard, which hangs them clear of the model's own clothes; the
       // library turns an arm only while an act plays on it.
@@ -339,6 +371,8 @@ export function createMMDLibraryBody(pose: MMDBodyPose, rig: LibraryRig, library
       performer.cancel()
     },
     reset() {
+      speech = null
+      acting = false
       performer = createPerformer()
       solver = createRigSolver(rig)
       request = null
@@ -346,6 +380,17 @@ export function createMMDLibraryBody(pose: MMDBodyPose, rig: LibraryRig, library
       shown = null
       release = null
       lastPoke = undefined
+    },
+    speechLead(stresses, allowance) {
+      return acting ? performer.speechLead(stresses, allowance) : 0
+    },
+    speak(stresses) {
+      speech = stresses ? { seq: ++speechSeq, accents: stresses } : null
+      speechAt = clock
+    },
+    cancelSpeech() {
+      speech = null
+      performer.cancelSpeech()
     },
     setStyle(next) {
       style = next

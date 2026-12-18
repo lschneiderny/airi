@@ -1012,6 +1012,8 @@ defineExpose({
   },
   /** A directed library act under VRM Natural; false when it cannot play now. */
   performAct: (label: LibraryActLabel) => modelRef.value?.performAct(label) ?? false,
+  /** VRM Natural's speech acting; null before the model loads. */
+  speechActing: () => modelRef.value?.speechActing() ?? null,
   /** A library touch reaction under VRM Natural; false when it cannot play now. */
   reactToTouch: (region: TouchRegion) => modelRef.value?.reactToTouch(region) ?? false,
   // NOTICE: External runtime hooks are intentionally separate from internal VRM model hooks.
