@@ -12,10 +12,11 @@ interface StagePerformanceRenderer {
 }
 
 /**
- * What a VRM on the desktop stage performs: posture, for the idle schedule's wanders and settling, and the body
- * director's travel. Face, gaze and gestures stay with the VRM model's own expressions and acting.
+ * What a VRM on the desktop stage performs: posture, for the idle schedule's wanders and settling, the body director's
+ * travel, and gaze, for the cursor notices Natural plays while her tracking mode is off. Face and gestures stay with the
+ * VRM model's own expressions and acting.
  */
-export const VRM_STAGE_CAPABILITIES: PerformerCapabilities = { ...NO_CAPABILITIES, posture: true, body: true }
+export const VRM_STAGE_CAPABILITIES: PerformerCapabilities = { ...NO_CAPABILITIES, posture: true, body: true, gaze: true }
 
 /**
  * Selects the renderer that owns performance dispatch and expression feedback. VRM performs only on the desktop stage;

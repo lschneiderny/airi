@@ -149,8 +149,16 @@ const props = withDefaults(defineProps<{
    * rotation do not apply.
    */
   stage?: StageWorld
-  /** The stage host's goal and facing for the next Natural frame, from her root and gait after the last one. */
-  travel?: (state: VRMTravelReport) => StageTravelRequest | null
+  /**
+   * The stage host's goal and facing for the next Natural frame, from her root and gait after the last one. `cursor` is
+   * the cursor beside her head in head widths, y up, for Natural's cursor notice; null while tracking owns her gaze.
+   */
+  travel?: (state: VRMTravelReport & { cursor: { x: number, y: number } | null }) => StageTravelRequest | null
+  /**
+   * Natural fixates the cursor. With tracking off she looks at it only then, so a notice is a glance that ends; with
+   * tracking on, the tracking alone aims her gaze.
+   */
+  noticeCursor?: boolean
 }>(), {
   paused: false,
   reportsMotion: true,
@@ -204,6 +212,8 @@ const {
 const { renderer, scene } = useTresContext()
 const vrm = shallowRef<VRM>()
 const vrmGroup = shallowRef<Group>()
+/** Set each frame from the walk: it has taken her head back to the way, so a noticed cursor leaves her eyes too. */
+const gazeReturning = shallowRef(false)
 /** Height of the loaded model in world units, measured when the scene is built. */
 const modelHeight = shallowRef(0)
 /** Scratch for {@link headAnchor}, so a rendered frame allocates nothing. */
@@ -566,8 +576,9 @@ function bindManagedVrmInstanceRenderLoop() {
     const animationMixerMs = measureFrameStep(tracingEnabled, () => {
       const motion = vrmMotion.value
       if (motion && props.travel)
-        motion.setTravel(props.travel({ ...motion.travelRoot, walks: motion.walks, travel: motion.travelStatus, takeMeasure: () => motion.takeMeasure() }))
+        motion.setTravel(props.travel({ ...motion.travelRoot, walks: motion.walks, travel: motion.travelStatus, takeMeasure: () => motion.takeMeasure(), cursor: naturalCursor() }))
       motion?.update(delta)
+      gazeReturning.value = motion?.gazeReturning ?? false
     })
     const activeVrm = vrm.value
     const activeVrmGroup = vrmGroup.value
@@ -1096,6 +1107,54 @@ const focusPos = useVRMEyeFocusFor({
   source: () => props.cursorPosition,
   trackingMode: () => props.trackingMode,
 })
+// The cursor as a notice sees it. Evaluated only while Natural fixates it, so the tracking choice is never changed.
+const cursorFocusPos = useVRMEyeFocusFor({
+  cameraPosition: () => props.cameraPosition,
+  context: () => ({
+    camera: camera.value,
+    raycaster,
+    defaultLookAt: defaultTookAt.value,
+  }),
+  screenBoundingBox: props.screenBoundingBox,
+  source: () => props.cursorPosition,
+  trackingMode: () => 'mouse',
+})
+/**
+ * Where her eyes and head go under Natural: the tracking point while tracking is on; with tracking off, the cursor while
+ * Natural notices it, otherwise null, ahead. One writer either way.
+ */
+const lookPos = computed<Vector3 | null>(() => props.trackingMode !== 'none'
+  ? focusPos.value
+  : props.noticeCursor ? cursorFocusPos.value : null)
+/** Where the look-at aims her eyes: a notice while the walk lets her look, otherwise the tracking point or ahead. */
+const eyePos = computed(() => props.trackingMode === 'none' && lookPos.value && !gazeReturning.value ? lookPos.value : focusPos.value)
+
+const headPoint = new Vector3()
+const headTopPoint = new Vector3()
+/**
+ * The cursor beside her head in head widths, y up, as Natural's cursor notice reads it, as `projectMMDHead` measures
+ * it for MMD; null while tracking owns her gaze, or without a cursor or a head.
+ */
+function naturalCursor(): { x: number, y: number } | null {
+  const cursor = props.cursorPosition
+  const head = vrm.value?.humanoid?.getNormalizedBoneNode('head')
+  const neck = vrm.value?.humanoid?.getNormalizedBoneNode('neck')
+  if (props.trackingMode !== 'none' || !cursor || !head)
+    return null
+  head.getWorldPosition(headPoint)
+  // VRM 1.0 makes the neck optional; without it a head radius of about a sixth of her leg stands in.
+  const legLength = vrmMotion.value?.travelRoot.legLength
+  const radius = neck ? 1.5 * headPoint.distanceTo(neck.getWorldPosition(headTopPoint)) : legLength ? legLength / 6 : 0
+  if (radius <= 0)
+    return null
+  const screen = props.screenBoundingBox()
+  headTopPoint.copy(headPoint).setY(headPoint.y + radius).project(camera.value)
+  headPoint.project(camera.value)
+  const x = screen.left + (headPoint.x + 1) * screen.width / 2
+  const y = screen.top + (1 - headPoint.y) * screen.height / 2
+  const width = Math.max(1, Math.abs((headPoint.y - headTopPoint.y) * screen.height / 2) * 2)
+  return { x: (cursor.x - x) / width, y: (y - cursor.y) / width }
+}
 
 onMounted(async () => {
   // watch if the model needs to be reloaded
@@ -1185,12 +1244,13 @@ onMounted(async () => {
     })
     updateIblProbe(mode)
   }, { immediate: true })
-  watch(focusPos, (newPos) => {
+  watch(eyePos, (newPos) => {
     idleEyeSaccades.instantUpdate(vrm.value, newPos)
   }, { immediate: true })
-  // Under Natural the head follows the eyes to the focus point, on a new model too; with tracking off she looks ahead.
-  watch([focusPos, vrmMotion], ([newPos, motion]) => {
-    motion?.look(props.trackingMode === 'none' ? null : newPos)
+  // Under Natural the head follows the eyes to the look point, on a new model too; with tracking off she looks ahead
+  // unless Natural notices the cursor.
+  watch([lookPos, vrmMotion], ([newPos, motion]) => {
+    motion?.look(newPos)
   }, { immediate: true })
 })
 

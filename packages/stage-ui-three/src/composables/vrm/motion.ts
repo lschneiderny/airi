@@ -73,6 +73,7 @@ export class VRMMotion {
   private act: LibraryActRequest | null = null
   /** Where her attention goes, a world point; converted into the performer's frame each frame as her root moves. */
   private lookPoint: Vector3 | null = null
+  private returning = false
   private speechSeq = 0
   private speech: LibrarySpeech | null = null
   /** Seconds of frames this motion has run, and that clock when `speech` was measured. */
@@ -230,6 +231,7 @@ export class VRMMotion {
       this.restSeconds = request.goal === null && frame.mode === 'idle' ? this.restSeconds + delta : 0
       this.placeRoot(frame.root)
       this.travelState = { rootX: frame.root.x, mode: frame.mode, legLength: this.travel.legLength }
+      this.returning = frame.performer.attention.returning
       applyVRMLibraryPose(this.vrm, frame.pose)
       return
     }
@@ -291,6 +293,14 @@ export class VRMMotion {
   get travelRoot(): VRMTravelState {
     const legLength = this.rig?.legLength ?? 1
     return this.travel && this.travelState ? this.travelState : { rootX: this.travelState?.rootX ?? 0, mode: 'idle', legLength }
+  }
+
+  /**
+   * True while the walk holds her attention on the way for a start, stop, turn or the goal: the head has let go of the
+   * look point, and the eyes, which the model's look-at aims, should too.
+   */
+  get gazeReturning(): boolean {
+    return this.returning && this.state === 'ready' && this.mode !== 'animation'
   }
 
   /** True while Natural plays on a rig that can walk, so the stage host may give her goals. */
