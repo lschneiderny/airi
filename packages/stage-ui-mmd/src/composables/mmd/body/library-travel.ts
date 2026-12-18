@@ -36,12 +36,20 @@ export class MMDLibraryTravel {
    * The hips, legs and center as she last stood while the library held nothing, after the stance's leg IK: an engagement
    * blends from this pose rather than from the clip's own legs, which the stance's IK would have moved.
    */
-  private readonly stance: { quaternions: Map<Bone, Quaternion>, center: Vector3, kept: boolean } = { quaternions: new Map(), center: new Vector3(), kept: false }
+  private readonly stance: { quaternions: Map<Bone, Quaternion>, center: Vector3, groove: Vector3, kept: boolean } = { quaternions: new Map(), center: new Vector3(), groove: new Vector3(), kept: false }
   /** Each foot's heel and ball on the ground where she last stood, in model units and library axes, for `plant`. */
   private readonly stanceFeet: Partial<Record<'left' | 'right', FootPoints>> = {}
+  /** Where the center stood in the world before `turnInPlace` turned the root under it; null once the stance has it. */
+  private turnOrigin: Vector3 | null = null
+  private readonly origin = new Vector3()
   /** Whether this engagement blends her legs from `stance`; cleared once the library holds them fully. */
   private fromStance = false
   private readonly translator: { node: Bone, index: number } | null
+  /**
+   * The hips translation bone below the translator, which Natural's pelvis offset moves on a rig that has both; the
+   * library writes nothing to it, so an engagement only eases it from the stance back to the clip.
+   */
+  private readonly groove: { node: Bone, index: number } | null
   private readonly restHips: Vector3
   private readonly ikChains: number[]
   /** The IK flags the animation set this frame, while the library overrides them; null otherwise. */
@@ -84,6 +92,10 @@ export class MMDLibraryTravel {
     const translatorNode = pose.bone(translatorName)
     const translatorIndex = translatorName ? pose.indices.get(translatorName) : undefined
     this.translator = translatorNode && translatorIndex !== undefined ? { node: translatorNode, index: translatorIndex } : null
+    const grooveName = pose.rig.hipsTranslation.groove !== translatorName ? pose.rig.hipsTranslation.groove : null
+    const grooveNode = pose.bone(grooveName)
+    const grooveIndex = grooveName ? pose.indices.get(grooveName) : undefined
+    this.groove = grooveNode && grooveIndex !== undefined ? { node: grooveNode, index: grooveIndex } : null
     if (!rig.travel.available)
       throw new Error('library travel needs a rig the library can walk')
     this.pivots = rig.travel.pivots
@@ -191,6 +203,18 @@ export class MMDLibraryTravel {
     this.clearMeasure()
   }
 
+  /**
+   * Turns her root's heading by `turn` where she stands, as when the hip yaw her stance turned the center by becomes the
+   * heading the library starts from. The center turned about its own origin, which can stand off the root's axis, so the
+   * stance keeps that origin where it is in the world and her feet do not move.
+   */
+  turnInPlace(turn: number): void {
+    const root = this.travel.root
+    const center = this.translator?.node.name === this.pose.rig.hipsTranslation.center ? this.translator?.node : undefined
+    this.place(root.x, root.yaw + turn, root.z)
+    this.turnOrigin = center && this.stance.kept ? center.getWorldPosition(this.origin) : null
+  }
+
   /** A clip took her body: the library lets go at once where she stands, without finishing a turn to face. */
   yield(): void {
     if (this.engaged > 0 || this.frame)
@@ -256,6 +280,12 @@ export class MMDLibraryTravel {
       base.positions[i]!.copy(clean.positions[i]!)
       base.quaternions[i]!.copy(clean.quaternions[i]!)
     }
+    if (this.translator && this.turnOrigin) {
+      const parent = this.translator.node.parent
+      parent?.updateWorldMatrix(true, false)
+      this.stance.center.copy(parent ? parent.worldToLocal(this.turnOrigin) : this.turnOrigin)
+      this.turnOrigin = null
+    }
     if (this.translator) {
       const hips = frame.pose.hips
       this.offset.set(flip ? -hips[0] : hips[0], hips[1], flip ? -hips[2] : hips[2]).sub(this.restHips)
@@ -276,6 +306,11 @@ export class MMDLibraryTravel {
         this.translator.node.updateWorldMatrix(false, true)
       }
       base.positions[this.translator.index]!.copy(this.translator.node.position)
+    }
+    if (this.groove && this.fromStance) {
+      this.groove.node.position.lerpVectors(this.stance.groove, clean.positions[this.groove.index]!, weight)
+      this.groove.node.updateWorldMatrix(false, true)
+      base.positions[this.groove.index]!.copy(this.groove.node.position)
     }
     mesh.updateWorldMatrix(true, false)
     mesh.getWorldQuaternion(this.meshQuat)
@@ -311,6 +346,8 @@ export class MMDLibraryTravel {
     }
     if (this.translator)
       this.stance.center.copy(this.translator.node.position)
+    if (this.groove)
+      this.stance.groove.copy(this.groove.node.position)
     // Stage world points in library axes: the stage root carries her x and heading and the hips her depth, so the two
     // coincide, except that a rig facing -Z is turned half a turn about her root.
     const root = this.travel.root
