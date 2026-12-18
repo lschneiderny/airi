@@ -3478,6 +3478,24 @@ theme:
 title: Settings
 voices: Voice
 vrm:
+  motion:
+    title: Motion
+    mode:
+      description: Choose how this model moves. A new model starts with Natural, and each model keeps its own choice.
+      options:
+        natural:
+          title: Natural
+          description: Motion from the built-in library, fitted to this model's proportions and joints.
+        animation:
+          title: Animation
+          description: The built-in idle played as a clip, as in earlier versions.
+    failed:
+      library: 'Motion did not load ({message}). The model holds a standing pose until it does.'
+      rig: This model has no hips bone, so Natural cannot move it. The model holds a standing pose.
+      unreachable: Motion files did not load. The model holds a standing pose. Retry reloads the stage.
+      retry: Retry
+      use-animation: Use Animation
+      use-natural: Use Natural
   fps:
     title: Frame rate limit
     description: Limit VRM rendering in the stage and model preview. Lower limits reduce GPU use without changing animation speed.

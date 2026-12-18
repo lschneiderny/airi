@@ -10,6 +10,7 @@ import { useMMDNaturalSettings } from '@proj-airi/stage-ui-mmd/stores/natural-se
 import { useSpine } from '@proj-airi/stage-ui-spine/stores/spine'
 import { useTachie } from '@proj-airi/stage-ui-tachie/stores/tachie'
 import { useModelStore } from '@proj-airi/stage-ui-three/stores/model-store'
+import { useVRMMotionSettings } from '@proj-airi/stage-ui-three/stores/vrm-motion'
 import { useTheme } from '@proj-airi/ui'
 
 import { useCharacterBehaviorSettings } from '../features/character-behavior/settings'
@@ -734,6 +735,16 @@ export const stateRegistry = defineStateRegistry([
       { area: 'localStorage', key: 'settings/mmd/clip-curation', legacy: true },
     ],
     reset: ({ pinia }) => useMMDPerformanceSettings(pinia).reset(),
+  },
+  {
+    id: 'vrm-motion-settings',
+    owner: 'useVRMMotionSettings',
+    writers: ['packages/stage-ui-three/src/stores/vrm-motion.ts'],
+    tier: 1,
+    locations: [
+      { area: 'localStorage', key: 'settings/vrm/motion' },
+    ],
+    reset: ({ pinia }) => useVRMMotionSettings(pinia).reset(),
   },
   {
     id: 'character-behavior-settings',

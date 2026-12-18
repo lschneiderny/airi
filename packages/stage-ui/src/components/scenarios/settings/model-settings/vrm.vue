@@ -1,12 +1,19 @@
 <script setup lang="ts">
+import type { VRMMotionMode } from '@proj-airi/stage-ui-three/stores/vrm-motion'
+import type { SelectTabOption } from '@proj-airi/ui'
+
 import type { ModelSettingsRuntimeSnapshot } from './runtime'
 
 import { useModelStore } from '@proj-airi/stage-ui-three/stores/model-store'
-import { Button, Callout, GhostButton, SelectTab } from '@proj-airi/ui'
+import { useVRMMotionSettings, useVRMMotionStatus } from '@proj-airi/stage-ui-three/stores/vrm-motion'
+import { Alert, Button, Callout, GhostButton, SelectTab } from '@proj-airi/ui'
 import { storeToRefs } from 'pinia'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import TravelNote from './travel-note.vue'
+
+import { useSettingsStageModel } from '../../../../stores/settings/stage-model'
 import { Container, PropertyColor, PropertyNumber, PropertyPoint } from '../../../data-pane'
 import { ColorPalette } from '../../../widgets'
 
@@ -49,6 +56,37 @@ const {
   skyBoxIntensity,
 } = storeToRefs(modelStore)
 const controlsLocked = computed(() => props.runtimeSnapshot.controlsLocked)
+
+const motionSettings = useVRMMotionSettings()
+const motionStatusStore = useVRMMotionStatus()
+// The stage keys motion by the selected model; a settings window without a preview has no runtime model id.
+const { stageModelSelected: motionModelId } = storeToRefs(useSettingsStageModel())
+const motionMode = computed(() => motionSettings.modeFor(motionModelId.value))
+/** The stage's status for the model these settings show; another model's status does not apply. */
+const motionStatus = computed(() => motionStatusStore.status?.modelId === motionModelId.value ? motionStatusStore.status : null)
+const motionModeOptions = computed<SelectTabOption<VRMMotionMode>[]>(() => [
+  { value: 'natural', label: t('settings.vrm.motion.mode.options.natural.title'), description: t('settings.vrm.motion.mode.options.natural.description') },
+  { value: 'animation', label: t('settings.vrm.motion.mode.options.animation.title'), description: t('settings.vrm.motion.mode.options.animation.description') },
+])
+const motionFailure = computed(() => {
+  const failure = motionStatus.value?.state === 'failed' ? motionStatus.value.failure : null
+  if (!failure)
+    return null
+  if (failure.reason === 'rig')
+    return t('settings.vrm.motion.failed.rig')
+  return failure.reason === 'unreachable'
+    ? t('settings.vrm.motion.failed.unreachable')
+    : t('settings.vrm.motion.failed.library', { message: failure.message })
+})
+const motionTravel = computed(() => {
+  const travel = motionStatus.value?.mode === 'natural' ? motionStatus.value.travel : null
+  return travel && !travel.available ? travel : null
+})
+
+async function setMotionMode(mode: VRMMotionMode) {
+  if (motionModelId.value)
+    await motionSettings.setMotionMode(motionModelId.value, mode)
+}
 // Bare numbers and an i18n'd unlimited label, matching the Live2D and Spine frame-rate controls.
 const fpsOptions = computed(() => [
   { value: 0, label: t('settings.vrm.fps.options.unlimited') },
@@ -95,6 +133,32 @@ const envOptions = computed(() => [
       {{ t('settings.vrm.fps.description') }}
     </p>
     <SelectTab v-model="maxFps" :options="fpsOptions" size="sm" :class="['shrink-0']" />
+  </Container>
+  <Container :title="t('settings.vrm.motion.title')" icon="i-solar:walking-round-bold-duotone">
+    <p :class="['text-xs', 'text-neutral-500 dark:text-neutral-400']">
+      {{ t('settings.vrm.motion.mode.description') }}
+    </p>
+    <SelectTab
+      :model-value="motionMode"
+      :options="motionModeOptions"
+      :disabled="!motionModelId"
+      size="sm"
+      :class="['shrink-0']"
+      data-testid="vrm-motion-mode"
+      @update:model-value="setMotionMode"
+    />
+    <Alert v-if="motionFailure" tone="danger" live="assertive" actions-placement="end" data-testid="vrm-motion-failed">
+      {{ motionFailure }}
+      <template #actions>
+        <Button size="sm" variant="primary" @click="motionStatusStore.retry(motionModelId)">
+          {{ t('settings.vrm.motion.failed.retry') }}
+        </Button>
+        <Button size="sm" @click="setMotionMode(motionMode === 'natural' ? 'animation' : 'natural')">
+          {{ motionMode === 'natural' ? t('settings.vrm.motion.failed.use-animation') : t('settings.vrm.motion.failed.use-natural') }}
+        </Button>
+      </template>
+    </Alert>
+    <TravelNote v-if="motionTravel" :travel="motionTravel" />
   </Container>
   <Container
     :title="t('settings.pages.models.sections.section.scene')"

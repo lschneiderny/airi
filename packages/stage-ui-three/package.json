@@ -22,6 +22,7 @@
     "./composables/vrm/library": "./src/composables/vrm/library.ts",
     "./stores/model-store": "./src/stores/model-store.ts",
     "./stores/view-control": "./src/stores/view-control.ts",
+    "./stores/vrm-motion": "./src/stores/vrm-motion.ts",
     "./trace": "./src/trace/index.ts",
     "./utils/vrm-preview": "./src/utils/vrm-preview.ts"
   },
@@ -31,6 +32,7 @@
   },
   "dependencies": {
     "@moeru/eventa": "catalog:",
+    "@moeru/std": "catalog:",
     "@pixiv/three-vrm": "catalog:",
     "@pixiv/three-vrm-animation": "catalog:",
     "@pixiv/three-vrm-core": "catalog:",
@@ -46,8 +48,10 @@
     "culori": "catalog:",
     "es-toolkit": "catalog:",
     "pinia": "catalog:",
+    "pinia-plugin-synced": "catalog:",
     "postprocessing": "catalog:",
     "three": "catalog:",
+    "valibot": "catalog:",
     "vue": "catalog:"
   },
   "devDependencies": {

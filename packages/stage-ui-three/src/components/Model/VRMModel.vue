@@ -68,8 +68,6 @@ import {
 } from '../../composables/shader/ibl'
 // From stage-ui-three package
 import {
-  loadIdleClip,
-  reAnchorRootPositionTrack,
   useBlink,
   useIdleEyeSaccades,
 } from '../../composables/vrm/animation'
@@ -78,6 +76,8 @@ import { useVRMEmote } from '../../composables/vrm/expression'
 import { createVrmInteractionColliders } from '../../composables/vrm/interaction'
 import { resolveInternalVrmHooks } from '../../composables/vrm/internal-hooks'
 import { useVRMLipSync } from '../../composables/vrm/lip-sync'
+import { VRMMotion } from '../../composables/vrm/motion'
+import { useVRMMotionSettings, useVRMMotionStatus } from '../../stores/vrm-motion'
 import {
   createThreeRendererMemorySnapshot,
   createVrmSceneSummarySnapshot,
@@ -122,6 +122,8 @@ const props = withDefaults(defineProps<{
   modelSrc?: string
   // loadAnimations?: string[]
   paused?: boolean
+  /** Whether this renderer publishes its motion status and takes retries. The settings preview does not. */
+  reportsMotion?: boolean
 
   envSelect: string
   skyBoxIntensity: number
@@ -137,6 +139,7 @@ const props = withDefaults(defineProps<{
   camera: PerspectiveCamera
 }>(), {
   paused: false,
+  reportsMotion: true,
 })
 /*
   * Emits:
@@ -192,6 +195,12 @@ const raycaster = new Raycaster()
 
 // Animation related ref
 const vrmAnimationMixer = ref<AnimationMixer>()
+/** The one writer of the normalized pose: Natural or the animation mode, and the safe pose when neither loads. */
+const vrmMotion = shallowRef<VRMMotion>()
+/** The id of the committed model; while a replacement loads, `modelId` already names the replacement. */
+const shownModelId = ref<string>()
+const motionSettings = useVRMMotionSettings()
+const motionStatus = useVRMMotionStatus()
 const { onBeforeRender, stop, start } = useLoop()
 
 const vrmHooks: readonly VrmHook[] = resolveInternalVrmHooks()
@@ -303,7 +312,7 @@ function getManagedVrmScopeKey() {
 }
 
 function getActiveManagedVrmInstance() {
-  if (!modelSrc.value || !vrm.value || !vrmGroup.value || !vrmAnimationMixer.value || !vrmEmote.value)
+  if (!modelSrc.value || !vrm.value || !vrmGroup.value || !vrmAnimationMixer.value || !vrmMotion.value || !vrmEmote.value)
     return undefined
 
   return createManagedVrmInstance({
@@ -311,12 +320,15 @@ function getActiveManagedVrmInstance() {
     group: vrmGroup.value,
     interactionColliders: interactionColliders.value!,
     mixer: vrmAnimationMixer.value,
+    motion: vrmMotion.value,
     vrm: vrm.value,
   })
 }
 
 function clearActiveManagedVrmRefs() {
   vrmAnimationMixer.value = undefined
+  vrmMotion.value = undefined
+  shownModelId.value = undefined
   vrmEmote.value = undefined
   vrm.value = undefined
   vrmGroup.value = undefined
@@ -339,8 +351,33 @@ function applyManagedVrmInstance(instance: ManagedVrmInstance) {
   vrm.value = instance.vrm
   vrmGroup.value = instance.group
   vrmAnimationMixer.value = instance.mixer
+  vrmMotion.value = instance.motion
   vrmEmote.value = instance.emote
   interactionColliders.value = instance.interactionColliders
+  // A commit happens only for the current load request, so `modelId` names this instance here. Until the next commit
+  // it may name a replacement that is still loading.
+  shownModelId.value = modelId.value
+  // A cached instance still holds the listener of the component that made it.
+  instance.motion.onStatus = () => {
+    if (vrmMotion.value === instance.motion)
+      publishMotionStatus()
+  }
+  publishMotionStatus()
+  syncMotionMode()
+}
+
+function publishMotionStatus() {
+  if (props.reportsMotion && vrmMotion.value && shownModelId.value)
+    motionStatus.publish({ modelId: shownModelId.value, ...vrmMotion.value.status })
+}
+
+/** Plays the saved mode of the shown model; a model without a saved choice plays Natural. */
+function syncMotionMode() {
+  if (!vrmMotion.value || !shownModelId.value)
+    return
+  const mode = motionSettings.modeFor(shownModelId.value)
+  if (vrmMotion.value.status.mode !== mode)
+    void vrmMotion.value.setMode(mode)
 }
 
 function destroyManagedVrmInstance(instance?: ManagedVrmInstance) {
@@ -348,6 +385,7 @@ function destroyManagedVrmInstance(instance?: ManagedVrmInstance) {
     return
 
   instance.emote.dispose()
+  instance.motion.dispose()
   instance.mixer.stopAllAction()
   instance.interactionColliders.dispose()
   disposeDetachedVrm(instance.vrm, instance.group)
@@ -460,7 +498,7 @@ function bindManagedVrmInstanceRenderLoop() {
     const tracingEnabled = traceStart > 0
 
     const animationMixerMs = measureFrameStep(tracingEnabled, () => {
-      vrmAnimationMixer.value?.update(delta)
+      vrmMotion.value?.update(delta)
     })
     const activeVrm = vrm.value
     const activeVrmGroup = vrmGroup.value
@@ -714,6 +752,7 @@ async function loadModel() {
   let nextVrm: VRM | undefined
   let nextVrmGroup: Group | undefined
   let nextVrmAnimationMixer: AnimationMixer | undefined
+  let nextVrmMotion: VRMMotion | undefined
   let nextVrmEmote: ReturnType<typeof useVRMEmote> | undefined
   let didCommitLoad = false
 
@@ -755,6 +794,7 @@ async function loadModel() {
         nextVrm = reusableInstance.vrm
         nextVrmGroup = reusableInstance.group
         nextVrmAnimationMixer = reusableInstance.mixer
+        nextVrmMotion = reusableInstance.motion
         nextVrmEmote = reusableInstance.emote
 
         runVrmLoadHooks({
@@ -818,29 +858,19 @@ async function loadModel() {
     })
 
     /*
-      * Animation setting
+      * Motion: the saved mode, Natural for a new import. A mode that cannot load leaves the model in a safe
+      * standing pose with its reason in the motion status, instead of failing the load.
     */
-    const clip = await loadIdleClip(_vrm).catch((error: unknown) => {
-      console.warn('No VRM animation loaded:', error)
-      return undefined
-    })
-    if (!isLoadRequestCurrent(requestId)) {
-      disposeDetachedVrm(nextVrm, nextVrmGroup)
-      return
-    }
-    if (!clip) {
-      disposeDetachedVrm(nextVrm, nextVrmGroup)
-      emitVrmLoadError(currentLoadReason, loadStartedAt, 'No VRM animation loaded')
-      if (isLoadRequestCurrent(requestId))
-        emit('error', new Error('No VRM animation loaded'))
-      return
-    }
-    // Re-anchor the root position track to the model origin
-    reAnchorRootPositionTrack(clip, _vrm)
-
-    // play animation
     nextVrmAnimationMixer = new AnimationMixer(_vrm.scene)
-    nextVrmAnimationMixer.clipAction(clip).play()
+    nextVrmMotion = new VRMMotion(_vrm, nextVrmAnimationMixer)
+    await nextVrmMotion.setMode(motionSettings.modeFor(modelId.value))
+    if (!isLoadRequestCurrent(requestId)) {
+      nextVrmMotion.dispose()
+      disposeDetachedVrm(nextVrm, nextVrmGroup)
+      return
+    }
+    if (nextVrmMotion.status.state === 'failed')
+      console.warn('[vrm] motion did not load; holding a safe pose:', nextVrmMotion.status.failure)
 
     nextVrmEmote = useVRMEmote(_vrm)
 
@@ -915,6 +945,7 @@ async function loadModel() {
       group: _vrmGroup,
       interactionColliders: nextInteractionColliders,
       mixer: nextVrmAnimationMixer,
+      motion: nextVrmMotion,
       vrm: _vrm,
     }), currentLoadReason)
     didCommitLoad = true
@@ -942,6 +973,7 @@ async function loadModel() {
       }
 
       nextVrmEmote?.dispose()
+      nextVrmMotion?.dispose()
       nextVrmAnimationMixer?.stopAllAction()
       disposeDetachedVrm(nextVrm, nextVrmGroup)
     }
@@ -1048,7 +1080,27 @@ onMounted(async () => {
   }, { immediate: true })
 })
 
+// A changed saved mode, from this window or a settings window, switches the shown model's motion at once.
+watch(() => shownModelId.value && motionSettings.modeFor(shownModelId.value), syncMotionMode)
+const stopMotionRetry = motionStatus.onRetry((id) => {
+  if (!props.reportsMotion || id !== shownModelId.value)
+    return
+  // NOTICE:
+  // A retry of a library file that did not arrive must reload the stage.
+  // Browsers keep a failed dynamic import in the module map for the page's life, so importing it again fails at once
+  // even after the file is back. Seen in Chromium 150: the URL fetches with 200 while `import()` still rejects.
+  // https://github.com/whatwg/html/issues/6768
+  // Remove when the shipped Chromium fetches a failed module again on the next import.
+  if (vrmMotion.value?.status.failure?.reason === 'unreachable')
+    window.location.reload()
+  else
+    void vrmMotion.value?.retry()
+})
+
 onUnmounted(() => {
+  stopMotionRetry()
+  if (props.reportsMotion && shownModelId.value)
+    motionStatus.clear(shownModelId.value)
   componentCleanUp('component-unmount')
 })
 
