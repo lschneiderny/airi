@@ -1,7 +1,7 @@
 import type { MMDFrameStage } from './frame-pipeline'
 
 /** Pose stage ids in pipeline order. The body stages come from `MMDBody`; the others belong to the host. */
-export const MMD_POSE_STAGE_IDS = ['natural', 'locomotion', 'body-torso', 'foot-contact', 'body-head', 'body-arms', 'eyes', 'classic-gaze', 'classic-face', 'lip-sync', 'bone-morphs'] as const
+export const MMD_POSE_STAGE_IDS = ['natural', 'locomotion', 'body-torso', 'foot-contact', 'body-head', 'body-arms', 'eyes', 'library-act', 'classic-gaze', 'classic-face', 'lip-sync', 'bone-morphs'] as const
 /** Surface stage ids in pipeline order; the read-only `motion-trace` recorder is always last. */
 export const MMD_SURFACE_STAGE_IDS = ['body-diagnostics', 'morphs', 'motion-trace'] as const
 

@@ -46,6 +46,7 @@ it('imports every inactive model and preserves curation, empty maps, and false p
     roamMode: 'roam',
     stanceSlots: slots,
     clipCuration: clips,
+    libraryStyles: {},
   })
   expect(store.document.motionDrivers).toEqual({ 'model-a': 'classic', 'model-b': 'natural' })
   expect(store.stageCharacterHeight).toBe(840)
@@ -196,4 +197,15 @@ it('offers a curated constructor-named clip only after its metadata was publishe
   expect(store.exposedActions('model-a', [{ name: 'constructor' }])).toEqual([])
   metadata.publish('model-a', epoch, { name: 'constructor', label: 'constructor', kind: 'gesture', layer: 'upper', loop: false, durationMs: 2000, notes: [] })
   expect(store.exposedActions('model-a', [{ name: 'constructor' }]).map(clip => clip.name)).toEqual(['constructor'])
+})
+
+it('keeps a clamped library style per model and returns it to the calibrated default', async () => {
+  const store = context()
+  await store.initialize()
+  expect(store.libraryStyleFor('model-a')).toEqual({ energy: 0, armCarry: 0 })
+  expect(await store.setLibraryStyle('model-a', { energy: 3, armCarry: -2 })).toBe(true)
+  expect(store.libraryStyleFor('model-a')).toEqual({ energy: 1, armCarry: -2 })
+  expect(store.libraryStyleFor('model-b')).toEqual({ energy: 0, armCarry: 0 })
+  expect(await store.setLibraryStyle('model-a', null)).toBe(true)
+  expect(store.document.libraryStyles).toEqual({})
 })
