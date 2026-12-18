@@ -35,7 +35,7 @@ import type { AnimationClip, SkinnedMesh, Texture } from 'three'
 import type { GazeOffset, MMDAnimationManager, MorphController } from '../../composables/mmd'
 import type { ActActionDropReason } from '../../composables/mmd/actions/resolve-act-action'
 import type { MMDBodyEvent } from '../../composables/mmd/body'
-import type { MMDLibraryActs } from '../../composables/mmd/library'
+import type { MMDLibraryBody } from '../../composables/mmd/library'
 import type { MMDOverlayStage } from '../../composables/mmd/overlays'
 import type { MMDHostWorld } from '../../composables/mmd/stage-performer'
 import type { MMDStageExtent, MMDStageWorld } from '../../composables/mmd/stage-world'
@@ -99,7 +99,7 @@ import { MMDBodyToolPort } from '../../composables/mmd/body-tool-port'
 import { bodyGazePoints, resolveBodyPoints } from '../../composables/mmd/body/attention'
 import { MMDBodyPose } from '../../composables/mmd/body/pose'
 import { ARM_SWING_REACH, resolveFrameBounds } from '../../composables/mmd/camera-bounds'
-import { createMMDLibraryActs, readMMDLibraryRest } from '../../composables/mmd/library'
+import { createMMDLibraryBody, readMMDLibraryRest } from '../../composables/mmd/library'
 import { createMMDMorphRuntime } from '../../composables/mmd/morph-runtime'
 import { MotionRegistrations } from '../../composables/mmd/motion-registrations'
 import { createMMDMotionTraceSampler } from '../../composables/mmd/motion-trace'
@@ -248,10 +248,11 @@ let playedActionSeq: number | null = null
 let directorBaseApplied = false
 let layerClip: string | null = null
 /**
- * Directed library acts (wave, nod, bow) layered over Natural, once the motion library has loaded for this model; a
- * label the user gave one of their own clips stays theirs. `libraryActsReady` lets the action listings follow the load.
+ * Natural's standing acting from the motion library, once it has loaded for this model: rests, directed acts (wave, nod,
+ * bow), touch reactions and attention. A label the user gave one of their own clips stays theirs. `libraryActsReady`
+ * lets the action listings follow the load.
  */
-let libraryActs: { acts: MMDLibraryActs, library: MotionLibrary } | undefined
+let libraryActs: { acts: MMDLibraryBody, library: MotionLibrary } | undefined
 const libraryActsReady = shallowRef(false)
 /** Whether the performance playing now is a library act, so its end stops the act and not a clip layer. */
 let playedLibraryAct = false
@@ -845,6 +846,7 @@ function renderLoop(now = performance.now()) {
       ownership: motionDriver.value === 'natural' && body ? { ...body.ownership() } : null,
       performance: motionDriver.value === 'natural' ? body?.diagnostics.performance ?? null : null,
       travel: body?.travel ?? null,
+      library: motionDriver.value === 'natural' ? body?.diagnostics.library ?? null : null,
     })
     body?.resetSkateContactPeak()
   }
@@ -1268,8 +1270,8 @@ function requestPerform(name: string | null, options: { loop?: boolean, source: 
 }
 
 /**
- * Loads the shared motion library and builds the acts layer for this model, when the rig calibrates for it. Without
- * one (no hips, the library unreachable) the model simply offers no library acts; Natural is unchanged either way.
+ * Loads the shared motion library and hands this model's standing acting to it, when the rig calibrates for it. Without
+ * one (no hips, the library unreachable) the model offers no library acts and the generated body keeps standing acting.
  */
 function loadLibraryActs(mmd: ResolvedMMDModel['mmd'], rig: ReturnType<typeof readMMDRigProfile>, owner: MMDBody) {
   const pose = new MMDBodyPose(mmd, rig)
@@ -1283,11 +1285,12 @@ function loadLibraryActs(mmd: ResolvedMMDModel['mmd'], rig: ReturnType<typeof re
   void loadMotionLibrary().then((library) => {
     if (body !== owner)
       return
-    const acts = createMMDLibraryActs(pose, libraryRig, library, {
+    const acts = createMMDLibraryBody(pose, libraryRig, library, {
       style: performanceSettings.libraryStyleFor(loadedModelKey ?? ''),
       onEnd: (seq, state) => { actionFeedback = { seq, state } },
     })
     libraryActs = { acts, library }
+    owner.attachLibrary(acts)
     libraryActsReady.value = true
   }, (error) => {
     console.warn('[mmd] library acts unavailable:', errorMessageFrom(error) ?? 'the motion library did not load')
@@ -1478,6 +1481,7 @@ async function loadModel(src: string) {
           dragging,
           layerClip,
           fullLayerPlaying: activeStance.intent?.action?.phase === 'playing' && activeStance.intent.action.layer === 'full',
+          libraryActPlaying: activeStance.intent?.action?.phase === 'playing' && libraryActOfClip(activeStance.intent.action.clipId) !== null,
           walkBaseline,
         }
       },
@@ -1550,10 +1554,6 @@ async function loadModel(src: string) {
           // Channels must be prepared before bone-morph evaluation. Their surface
           // effects are applied after physics by the morph-runtime surface stage.
           natural.applySurface(runtime, morphOverrides.value, activeBody.lidClose)
-        },
-        'library-act': (context) => {
-          if (motionDriver.value === 'natural')
-            libraryActs?.acts.stage.run(context)
         },
         'classic-gaze': ({ dt, clean }) => {
           if (motionDriver.value === 'classic')

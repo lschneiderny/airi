@@ -1,12 +1,12 @@
-import type { LibraryActBody, LibraryActRequest, LibraryRig, LibraryRigRest, LibraryStyle, RigPose } from '@proj-airi/motion-driver-humanoid/library'
+import type { LibraryActBody, LibraryActRequest, LibraryRig, LibraryRigRest, LibraryStyle, RigPose, TouchRegion } from '@proj-airi/motion-driver-humanoid/library'
 import type { BodyGroup, LibraryBone, MotionLibrary, Vec3 } from '@proj-airi/motion-library'
 import type { Bone } from 'three'
 
 import type { MMDBodyPose } from './body/pose'
-import type { MMDFrameStage } from './frame-pipeline'
+import type { MMDFrameContext, MMDFrameStage } from './frame-pipeline'
 
 import { createLibraryPerformer, createRigSolver } from '@proj-airi/motion-driver-humanoid/library'
-import { BONE_GROUP, LIBRARY_BONES } from '@proj-airi/motion-library'
+import { BODY_GROUPS, BONE_GROUP, LIBRARY_BONES } from '@proj-airi/motion-library'
 import { Quaternion, Vector3 } from 'three'
 
 /**
@@ -107,33 +107,49 @@ export function createMMDLibraryStage(pose: MMDBodyPose, rig: LibraryRig) {
   }
 }
 
-/** How long a directed act takes to hand its bones back when the director stops it early, seconds. */
+/** How long an act cut short takes to hand its groups back, seconds; the performer eases the act out as long. */
 const ACT_RELEASE_SECONDS = 0.3
 
-export interface MMDLibraryActs {
-  /** The `library-act` pose stage: after Natural's body stages, before IK, grants and physics. */
-  readonly stage: MMDFrameStage
+/** How the MMD body hands the library standing acting this frame. */
+export interface MMDLibraryBodyInput {
+  /**
+   * How much of the hips, trunk, head and arms the library owns, 0 to 1: the body eases it in while she stands free and
+   * out while the generated body acts. An act still owns its own groups by its weight below 1.
+   */
+  own: number
+  /** What Natural's attention looks at, a world point; null looks ahead. */
+  look: Vector3 | null
+  /** Natural's latest poke, answered with a touch reaction while the library owns her. */
+  poke: { seq: number, region: string, x: number } | null
+}
+
+export interface MMDLibraryBody {
+  /** Steps the performer and layers its pose; after the body's own stages, before the eyes, IK, grants and physics. */
+  run: (context: MMDFrameContext, input: MMDLibraryBodyInput) => void
   /** Plays the director's accepted performance `seq` as `act`; a newer one takes over from the one playing. */
   play: (seq: number, act: LibraryActBody) => void
-  /** Hands the bones of performance `seq` back over a short fade, when the director ends it before the act did. */
+  /** Ends performance `seq` from where it is, when the director stops it before the act did. */
   stop: (seq: number) => void
   setStyle: (style: LibraryStyle) => void
-  /** A world point in the library's frame for this rig, in leg lengths: where a wave aims. */
+  /** A world point in the library's frame for this rig, in leg lengths, as she faces now: where a wave aims. */
   toLibrary: (point: Vector3) => Vec3
+  /** What the library plays: its ownership, the rest or act track, and whether attention holds a target. */
+  readonly diagnostics: { own: number, rest: string, act: string | null, looking: boolean }
 }
 
 /**
- * Directed library acts layered over MMD Natural. Natural keeps the body, the gaze and the generated travel; while an act
- * plays, a standing library performer on this rig chooses its track and the stage turns the bones of the track's groups
- * toward it by the act's own weight, so it fades in and out over Natural. Each bone takes its library turn relative to its
- * library parent as Natural posed it, so the act rides on her trunk and facing. The legs stay with MMD's IK on Natural's
- * foot targets; a whole-body act moves the hips by its own offset and the IK keeps the feet planted. `onEnd` reports each
- * performance's end for the director, as a clip layer does.
+ * Natural's standing acting from the motion library on an MMD rig. One standing library performer plays her varied
+ * rests and changes of support, the director's acts, touch reactions and ordinary attention; the body tells it each frame
+ * how much it owns. It turns the hips, trunk, head and arms toward the performer's pose by that share (an act's own
+ * groups by at least the act's weight), each bone relative to its library parent as already posed, so the pose rides on
+ * her facing. It moves the hips translation toward the library's, turned with her facing. The legs stay with MMD's IK
+ * on the body's planted feet, the fingers with the body's arms, and the eyes with the body. `onEnd` reports each
+ * directed performance's end for the director, as a clip layer does.
  */
-export function createMMDLibraryActs(pose: MMDBodyPose, rig: LibraryRig, library: MotionLibrary, options: {
+export function createMMDLibraryBody(pose: MMDBodyPose, rig: LibraryRig, library: MotionLibrary, options: {
   style?: LibraryStyle
   onEnd: (seq: number, state: 'finished' | 'failed') => void
-}): MMDLibraryActs {
+}): MMDLibraryBody {
   const flip = facingFlip(pose)
   const mesh = pose.mmd.mesh
   const nodes = new Map<LibraryBone, Bone>()
@@ -142,25 +158,57 @@ export function createMMDLibraryActs(pose: MMDBodyPose, rig: LibraryRig, library
     if (node)
       nodes.set(bone, node)
   }
-  const translator = pose.bone(pose.rig.hipsTranslation.center ?? pose.rig.hipsTranslation.groove ?? pose.rig.bones.hips ?? null)
-  const performer = createLibraryPerformer({ library, seed: 1, start: { x: 0, z: 0, yaw: 0, restPhase: 0 }, style: options.style })
+  const hipsNode = nodes.get('hips')
+  const translator = pose.rig.hipsTranslation.center ?? pose.rig.hipsTranslation.groove ?? pose.rig.bones.hips ?? null
+  const restHips = rig.rest.hips ?? [0, 0, 0]
+  // Her facing and feet stay with the body, so she does not turn on the spot to wave.
+  const performer = createLibraryPerformer({ library, seed: 1, start: { x: 0, z: 0, yaw: 0, restPhase: 0 }, style: options.style, turnToWave: false })
   const solver = createRigSolver(rig)
   let requestSeq = 0
-  let playing: { seq: number, request: LibraryActRequest, shown: boolean, hipsFrom: Vec3 | null } | null = null
-  /** The last layered pose, kept to fade it out when the director stops the act early. */
-  let last: { pose: RigPose, groups: ReadonlySet<BodyGroup>, weight: number, hipsFrom: Vec3 | null } | null = null
-  let releasing = false
+  let request: LibraryActRequest | null = null
+  /** The director's performance that plays now, and whether its act has shown yet. */
+  let directed: { seq: number, shown: boolean } | null = null
+  let lastPoke: number | null = null
+  const diagnostics = { own: 0, rest: 'idle-breathe', act: null as string | null, looking: false }
+  /** The groups of the act that played last frame and its weight; an act cut short eases its groups out from there. */
+  let shown: { groups: readonly BodyGroup[], weight: number } | null = null
+  let release: { groups: readonly BodyGroup[], weight: number } | null = null
 
   const libWorld = new Map<LibraryBone, Quaternion>()
+  const weights = new Map<BodyGroup, number>()
   const base = new Quaternion()
   const target = new Quaternion()
   const parentQuat = new Quaternion()
-  const origin = new Vector3()
-  const shift = new Vector3()
+  const meshQuat = new Quaternion()
+  const facing = new Quaternion()
+  const offset = new Vector3()
+  const before = new Vector3()
+  const local = new Vector3()
 
-  function layer(rigPose: RigPose, groups: ReadonlySet<BodyGroup>, weight: number, hipsFrom: Vec3 | null): void {
-    if (weight <= 0)
-      return
+  /** Her facing in the mesh: the frame the library's hips turn in, the parent of the hips as posed now. */
+  function facingNow(): Quaternion {
+    mesh.getWorldQuaternion(meshQuat).invert()
+    if (hipsNode?.parent)
+      hipsNode.parent.getWorldQuaternion(facing)
+    else
+      mesh.getWorldQuaternion(facing)
+    return facing.premultiply(meshQuat)
+  }
+
+  function toLibrary(point: Vector3): Vec3 {
+    mesh.updateWorldMatrix(true, true)
+    const at = mesh.worldToLocal(local.copy(point)).applyQuaternion(facingNow().invert()).divideScalar(rig.legLength)
+    return flip ? [-at.x, at.y, -at.z] : [at.x, at.y, at.z]
+  }
+
+  function regionOf(poke: NonNullable<MMDLibraryBodyInput['poke']>): TouchRegion {
+    if (poke.region === 'head')
+      return 'head'
+    // The poke's X runs to the viewer's right, her left as she faces the viewer.
+    return poke.x >= 0 ? 'left' : 'right'
+  }
+
+  function layer(context: MMDFrameContext, rigPose: RigPose): void {
     mesh.updateWorldMatrix(true, true)
     for (const bone of rig.bones) {
       const rotation = rigPose.rotations[bone]
@@ -169,14 +217,14 @@ export function createMMDLibraryActs(pose: MMDBodyPose, rig: LibraryRig, library
       const world = libWorld.get(bone) ?? new Quaternion()
       world.set(flip ? -rotation[0] : rotation[0], rotation[1], flip ? -rotation[2] : rotation[2], rotation[3])
       libWorld.set(bone, world)
-      const group = BONE_GROUP[bone]
+      const weight = weights.get(BONE_GROUP[bone]) ?? 0
       const node = nodes.get(bone)
-      if (!node || group === 'legs' || !groups.has(group))
+      if (!node || weight <= 0)
         continue
       const parent = rig.parent[bone]
       const parentNode = parent && nodes.get(parent)
       const parentWorld = parent && libWorld.get(parent)
-      // The library turn relative to its library parent, on top of that parent as Natural posed it.
+      // The library turn relative to its library parent, on top of that parent as already posed.
       if (parentNode && parentWorld) {
         parentNode.getWorldQuaternion(base)
         target.copy(parentWorld).invert().multiply(world)
@@ -196,74 +244,87 @@ export function createMMDLibraryActs(pose: MMDBodyPose, rig: LibraryRig, library
       node.quaternion.slerp(parentQuat.invert().multiply(base), weight)
       node.updateWorldMatrix(false, true)
     }
-    if (groups.has('hips') && hipsFrom && translator) {
-      const [x, y, z] = [rigPose.hips[0] - hipsFrom[0], rigPose.hips[1] - hipsFrom[1], rigPose.hips[2] - hipsFrom[2]]
-      shift.set(flip ? -x : x, y, flip ? -z : z).multiplyScalar(weight)
-      mesh.localToWorld(shift)
-      mesh.localToWorld(origin.set(0, 0, 0))
-      if (translator.parent) {
-        translator.parent.worldToLocal(shift)
-        translator.parent.worldToLocal(origin)
-      }
-      translator.position.add(shift.sub(origin))
-      translator.updateWorldMatrix(false, true)
+    const hipsWeight = weights.get('hips') ?? 0
+    const translatorNode = pose.bone(translator)
+    if (hipsWeight > 0 && translatorNode) {
+      const [x, y, z] = [rigPose.hips[0] - restHips[0], rigPose.hips[1] - restHips[1], rigPose.hips[2] - restHips[2]]
+      offset.set(flip ? -x : x, y, flip ? -z : z).applyQuaternion(facingNow())
+      before.copy(translatorNode.position)
+      pose.translate(translator, context.clean, offset)
+      translatorNode.position.lerpVectors(before, translatorNode.position, hipsWeight)
+      translatorNode.updateWorldMatrix(false, true)
     }
   }
 
-  const stage: MMDFrameStage = {
-    id: 'library-act',
-    run: (context) => {
-      if (releasing && last) {
-        last.weight -= context.dt / ACT_RELEASE_SECONDS
-        if (last.weight <= 0) {
-          releasing = false
-          last = null
-          return
-        }
-        layer(last.pose, last.groups, last.weight, last.hipsFrom)
-        return
+  function run(context: MMDFrameContext, input: MMDLibraryBodyInput): void {
+    if (input.poke && input.poke.seq !== lastPoke) {
+      const fresh = lastPoke !== null
+      lastPoke = input.poke.seq
+      if (fresh && input.own >= 0.5) {
+        // A touch takes over from a directed act, which ends here for the director.
+        if (directed)
+          options.onEnd(directed.seq, 'finished')
+        directed = null
+        request = { kind: 'touch', region: regionOf(input.poke), seq: ++requestSeq }
       }
-      if (!playing)
-        return
-      const frame = performer.step(context.dt, { goal: null, act: playing.request, look: null })
-      const solved = solver.solve(frame.pose, context.dt).pose
-      if (frame.events.some(event => event.kind === 'fallback' && event.reason === 'no-act-for-request')) {
-        options.onEnd(playing.seq, 'failed')
-        playing = null
-        return
+    }
+    const look = input.look ? { target: toLibrary(input.look) } : null
+    const frame = performer.step(context.dt, { goal: null, act: request, look })
+    if (directed && frame.events.some(event => event.kind === 'fallback' && event.reason === 'no-act-for-request')) {
+      options.onEnd(directed.seq, 'failed')
+      directed = null
+    }
+    const track = frame.act ? library.tracks.get(frame.act.id) : undefined
+    if (directed) {
+      if (track) {
+        directed.shown = true
       }
-      const track = frame.act && library.tracks.get(frame.act.id)
-      if (!frame.act || !track) {
-        if (playing.shown) {
-          options.onEnd(playing.seq, 'finished')
-          playing = null
-          last = null
-        }
-        return
+      else if (directed.shown) {
+        options.onEnd(directed.seq, 'finished')
+        directed = null
       }
-      playing.shown = true
-      playing.hipsFrom ??= solved.hips
-      last = { pose: solved, groups: new Set(track.groups), weight: frame.act.weight, hipsFrom: playing.hipsFrom }
-      layer(solved, last.groups, last.weight, last.hipsFrom)
-    },
+    }
+    diagnostics.own = input.own
+    diagnostics.rest = frame.travel.id
+    diagnostics.act = frame.act?.id ?? null
+    diagnostics.looking = frame.attention.looking
+    if (track) {
+      shown = { groups: track.groups, weight: frame.act!.weight }
+      release = null
+    }
+    else if (shown) {
+      release = shown
+      shown = null
+    }
+    if (release) {
+      release.weight -= context.dt / ACT_RELEASE_SECONDS
+      if (release.weight <= 0)
+        release = null
+    }
+    for (const group of BODY_GROUPS) {
+      const acting = track?.groups.includes(group) ? frame.act!.weight : 0
+      const releasing = release?.groups.includes(group) ? release.weight : 0
+      weights.set(group, group === 'legs' ? 0 : Math.max(input.own, acting, releasing))
+    }
+    if (BODY_GROUPS.every(group => (weights.get(group) ?? 0) <= 0))
+      return
+    layer(context, solver.solve(frame.pose, context.dt).pose)
   }
 
   return {
-    stage,
+    run,
     play(seq, act) {
-      releasing = false
-      playing = { seq, request: { ...act, seq: ++requestSeq } as LibraryActRequest, shown: false, hipsFrom: playing?.hipsFrom ?? null }
+      request = { ...act, seq: ++requestSeq } as LibraryActRequest
+      directed = { seq, shown: false }
     },
     stop(seq) {
-      if (playing?.seq !== seq)
+      if (directed?.seq !== seq)
         return
-      playing = null
-      releasing = last !== null
+      directed = null
+      performer.cancel()
     },
     setStyle: style => performer.setStyle(style),
-    toLibrary(point) {
-      const at = mesh.worldToLocal(point.clone()).divideScalar(rig.legLength)
-      return flip ? [-at.x, at.y, -at.z] : [at.x, at.y, at.z]
-    },
+    toLibrary,
+    diagnostics,
   }
 }

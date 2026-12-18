@@ -15,6 +15,7 @@ it('keeps scored percentiles and exposes exactly one walk timeline and one arm r
     feet: { maxError: 0, errorL: 0, errorR: 0, contact: 0 },
     lookAt: { target: null, yaw: 0, pitch: 0, turning: false, turns: 0 },
     arms: null,
+    library: null,
     performance: null,
     locomotion: null,
   }, { root: 0, leftLegIk: 0, rightLegIk: 0, lowerBody: 0, leftArm: 0, rightArm: 1, leftFingers: 0, rightFingers: 0.5, upperBody: 0, head: 0 }, null)
@@ -50,6 +51,7 @@ it('appends the contact-point skate and each foot\'s error to the per-frame seri
     feet: { maxError: 0.002, errorL: 0.002, errorR: 0.001, contact: 1 },
     lookAt: { target: null, yaw: 0, pitch: 0, turning: false, turns: 0 },
     arms: null,
+    library: null,
     performance: null,
     locomotion: { mode: 'walking', position: { x: 0, z: 0 }, yaw: 0, goalX: 1, reason: 'debug', urgency: WALK_URGENCY, speed: 1, phase: 0, weight: 1, skate: 0.3, leashClamps: 0, enabled: true, skateContact: 0.001, skateContactPeak: 0.001 },
   }, { root: 0, leftLegIk: 0, rightLegIk: 0, lowerBody: 0, leftArm: 0, rightArm: 0, leftFingers: 0, rightFingers: 0, upperBody: 0, head: 0 }, null)

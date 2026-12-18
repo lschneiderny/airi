@@ -417,10 +417,19 @@ local yaw in radians.
 While a pose is set it writes the center translation and every mapped humanoid bone and turns the leg and toe IK
 chains off; `release()` turns them on again. Only `pnpm lab:motion3d trial` registers it so far; the scene does not.
 
+`createMMDLibraryBody(pose, rig, library, { style, onEnd })` is the library performer under MMD Natural. `MMDBody`
+runs it in its `library` pose stage after `body-arms` once the scene or the headless runner attaches it with
+`attachLibrary`. While she stands free (no travel, speech, sitting, stance or user clip, drag, pet, idle act, gesture or
+cue), the body hands it the hips, trunk, head and arms over 0.5 s and back over 0.5 s when one of those starts; the legs,
+fingers, feet and facing stay generated. While it owns them it plays the library rest, the eyes lead its attention to
+Natural's target, and a poke plays the touch reaction for its region. `play(seq, act)` layers a directed wave, nod or
+bow over whatever owns the body, eased by the act's own weight, and `onEnd` reports its end or refusal; `stop(seq)` eases
+it out. The library never writes a leg bone on MMD, so foot contact and IK keep the feet.
+
 ### Body layers
 
 `MMDBody` (`src/composables/mmd/body/`) owns the `locomotion`, `body-torso`,
-`foot-contact`, `body-head`, `body-arms` and `eyes` pose stages for one model.
+`foot-contact`, `body-head`, `body-arms`, `library` and `eyes` pose stages for one model.
 Under the Natural driver the whole body is posed by the pure performer of
 `@proj-airi/motion-driver-humanoid/performance`, seeded with FNV-1a over the
 model key; no stage maps Natural's head and body channels onto bones in fixed
@@ -659,6 +668,7 @@ running (no model, the Classic driver, or the classic window).
 | `trace { state, frames, bones, seconds, refused }` | Scene recorder state (`idle`, `recording`, `stopped`), sample and bone counts, motion duration, and named refusal; null without a recorder or refusal. |
 | `performance { tick, layers, support, shift { target, dwellS }, breath { speechLift, inhales }, gaze { kind, shiftDeg, eyeDeg, headDeg, trunkDeg, shifts, blinks }, correctionDeg { left, right }, collision { count, last }, corrector { capHits, guardScans }, writeDeviationRad { hips, torso, head, leftArm, rightArm, leftFingers, rightFingers }, gestureActivation { left, right }, arms { deg { left, right }, restDeg { left, right } } }` | The body performer while Natural drives the model: 120 Hz ticks since its reset, each performance layer as 1 on or 0 off, the weight support (+1 on the right foot), the scheduled support target and remaining dwell, the speech chest lift and phrase inhale count, the gaze goal kind with the last planned shift, eye, head and trunk angles in degrees and the shift and body-blink counts, the arm collision correction in degrees, the corrector's cap-hit and guard-scan arm ticks, this frame's largest write deviation from the clean pose per written group in radians, the gesture-layer weight applied to each arm, the nine displayed arm angles per side with their rest values in degrees, and the count of ticks on which an arm kept its previous pose for want of a clear one, with the last one (`side`, `depth`, `tick`). |
 | `travel` | Whether the loaded rig may walk: `{ available: true }`, or `{ available: false, reason }` with `reason` `missing-leg-bones` (and `bones`), `collapsed-leg` or `feet-off-floor` (and `side`), `uneven-legs`, or `leg-ik-missing`. The shared library calibration reads it when the model loads; a rig that cannot walk refuses walk goals and the walk tools and still stands and acts. Null without a body. |
+| `library { share, rest, act, looking }` | Appended. The library performer under the Natural driver: `share` is how much of her standing acting it owns (0-1, rising over 0.5 s while she stands free), `rest` the library rest or travel track it plays, `act` the act that plays or null, and `looking` whether its attention holds a look. Null without a library or under Classic. |
 
 The `director` block carries `MMDStanceDiagnostics` plus `clockOffsetMs` (the
 `advanceDirectorClock` total) and `centerY` (the センター bone's Y in model

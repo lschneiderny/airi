@@ -59,6 +59,7 @@
     "@proj-airi/character-mind": "workspace:^",
     "@proj-airi/motion-driver-humanoid": "workspace:^",
     "@proj-airi/motion-driver-natural": "workspace:^",
+    "@proj-airi/motion-library": "workspace:^",
     "@proj-airi/pipelines-audio": "workspace:^",
     "@proj-airi/scenarios-stage-tamagotchi-electron": "workspace:^",
     "@proj-airi/stage-shared": "workspace:^",
