@@ -7,7 +7,7 @@ import type { MMDCleanPose } from '../frame-pipeline'
 import type { MMDHandCalibration, MMDTwistBone, MMDVec3 } from '../rig'
 import type { MMDBodyPose } from './pose'
 
-import { BODY_CHANNELS, BODY_TICK, channelIndex, createBodyPerformer, spineWeights } from '@proj-airi/motion-driver-humanoid/performance'
+import { BODY_CHANNELS, BODY_TICK, channelIndex, createBodyPerformer, spineControls, spineWeights } from '@proj-airi/motion-driver-humanoid/performance'
 import { Euler, Quaternion, Vector3 } from 'three'
 
 const DEG = 180 / Math.PI
@@ -231,6 +231,9 @@ export class MMDBodyPerformer {
   private readonly translation: string | null
   private readonly chain: readonly (Target | null)[]
   private readonly weights: Float64Array
+  /** `readTrunk` scratch: each chain bone's yaw, pitch and roll, and the three controls solved from one of them. */
+  private readonly trunkBones: [Float64Array, Float64Array, Float64Array]
+  private readonly controls = new Float64Array(3)
   private readonly neck: Target | null
   private readonly head: Target | null
   private readonly arms: Record<BodySide, ArmTargets>
@@ -275,6 +278,7 @@ export class MMDBodyPerformer {
     this.translation = rig.hipsTranslation.groove ?? rig.hipsTranslation.center
     this.chain = rig.spineChain.map(link => target(link.name))
     this.weights = spineWeights(traits.spineChain)
+    this.trunkBones = [new Float64Array(this.chain.length), new Float64Array(this.chain.length), new Float64Array(this.chain.length)]
     this.neck = target(rig.bones.neck)
     this.head = target(rig.bones.head)
     // A twist bone is written only where it sits directly between two written joints and has a fixed axis; anything
@@ -534,6 +538,47 @@ export class MMDBodyPerformer {
       this.write(this.chain[i], clean, this.delta, weights.torso, 'torso')
     }
     return this.offset
+  }
+
+  /**
+   * Reads the hips, spine chain, neck and head as posed now back into the trunk channels `hipsYaw` to `headRoll`, relative
+   * to the clean pose as `applyTorso` and `applyHead` write them, so another writer's trunk can be handed to the core
+   * (`BodyPerformanceInput.trunk`). The other channels, and a bone the rig lacks, keep the performer's own values.
+   */
+  readTrunk(clean: MMDCleanPose, out: Float32Array): Float32Array {
+    out.set(this.current)
+    const read = (target: Target | null, at: number) => {
+      if (!target)
+        return
+      this.measured.copy(clean.quaternions[target.index]).conjugate().multiply(target.bone.quaternion)
+      this.euler.setFromQuaternion(this.measured, 'YXZ')
+      out[at] = this.euler.y
+      out[at + 1] = this.euler.x
+      out[at + 2] = this.euler.z
+    }
+    read(this.hips, 3)
+    const bones = this.trunkBones
+    for (let i = 0; i < this.chain.length; i++) {
+      const target = this.chain[i]
+      if (target) {
+        this.measured.copy(clean.quaternions[target.index]).conjugate().multiply(target.bone.quaternion)
+        this.euler.setFromQuaternion(this.measured, 'YXZ')
+      }
+      else {
+        this.euler.set(0, 0, 0)
+      }
+      bones[0][i] = this.euler.y
+      bones[1][i] = this.euler.x
+      bones[2][i] = this.euler.z
+    }
+    for (let axis = 0; axis < 3; axis++) {
+      spineControls(this.weights, bones[axis], this.controls)
+      for (let k = 0; k < 3; k++)
+        out[6 + 3 * k + axis] = this.controls[k]
+    }
+    read(this.neck, 15)
+    read(this.head, 18)
+    return out
   }
 
   /** Neck and head; the caller applies facing first. Returns the head bone's local yaw, radians. */

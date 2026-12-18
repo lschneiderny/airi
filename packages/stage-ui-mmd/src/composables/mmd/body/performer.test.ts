@@ -70,6 +70,17 @@ describe('mmd body performer adapter', () => {
     expect(top.getWorldQuaternion(new Quaternion()).angleTo(expected)).toBeLessThan(1e-6)
   })
 
+  it('reads a trunk it wrote back into the same channels, so another writer\'s trunk reaches the core', () => {
+    const fixture = bodyFixture(0, Math.PI, { spine: 3 })
+    const { performer } = performerOf(fixture)
+    const written = channels({ hipsYaw: 0.05, hipsRoll: -0.04, lowerPitch: 0.06, midRoll: -0.05, upperYaw: 0.08, neckPitch: 0.1, headYaw: -0.2 })
+    performer.applyTorso(fixture.pipeline.clean, free, written)
+    performer.applyHead(fixture.pipeline.clean, 0, written)
+    const read = performer.readTrunk(fixture.pipeline.clean, new Float32Array(BODY_CHANNELS.length))
+    for (let c = channelIndex('hipsYaw'); c <= channelIndex('headRoll'); c++)
+      expect(read[c], BODY_CHANNELS[c]).toBeCloseTo(written[c], 3)
+  })
+
   it('poses the arm segments where the performer\'s own forward kinematics put them', () => {
     const fixture = bodyFixture()
     const { performer, traits } = performerOf(fixture)

@@ -148,6 +148,8 @@ export const STANCE_HEAD_ATTENTION = 0.5
 const FACING_HANDOFF = 0.1
 /** Seconds over which standing acting passes between the generated body and the library, either way. */
 const LIBRARY_HANDOFF_SECONDS = 0.5
+/** Seconds she stands free before the library takes her, so a pause between phrases does not hand her back and forth. */
+const LIBRARY_SETTLE_SECONDS = 1.5
 /** A free fixation of one Natural gaze unit is 20 degrees of visual angle. */
 const FIXATION_SPAN = 20 * Math.PI / 180
 /** Walking looks along the travel direction, slightly down. */
@@ -233,6 +235,11 @@ export class MMDBody {
   private library: MMDLibraryBody | null = null
   /** The library's linear share of standing acting; the stages ease it with a smoothstep. */
   private libraryOwn = 0
+  /** Seconds she has stood free without a break. */
+  private freeSeconds = 0
+  /** The trunk the library showed in the last frame, by its share, for the performer's arms. */
+  private readonly libraryTrunkChannels = new Float32Array(BODY_CHANNELS.length)
+  private readonly libraryTrunk = { weight: 0, channels: this.libraryTrunkChannels }
   private readonly attentionPoint = new Vector3()
 
   constructor(mmd: MMD, rig: MMDRigProfile, options: { modelKey: string, input: () => MMDBodyInput | null, root?: MMDBodyRoot }) {
@@ -318,6 +325,10 @@ export class MMDBody {
           return
         const own = this.libraryOwn * this.libraryOwn * (3 - 2 * this.libraryOwn)
         this.library.run(context, { own, look: this.resolveAttentionPoint(), poke: this.input.intent.touch.poke })
+        // The performer generates and clears the resting arms around the trunk the library shows, from the next tick.
+        this.libraryTrunk.weight = this.performer ? own : 0
+        if (this.performer && own > 0)
+          this.performer.readTrunk(context.clean, this.libraryTrunkChannels)
       } },
       { id: 'eyes', run: ({ clean }) => {
         if (!this.input?.enabled)
@@ -363,8 +374,11 @@ export class MMDBody {
    */
   attachLibrary(library: MMDLibraryBody | null): void {
     this.library = library
-    if (!library)
+    if (!library) {
       this.libraryOwn = 0
+      this.freeSeconds = 0
+      this.libraryTrunk.weight = 0
+    }
   }
 
   /** The library's share of standing acting, 0 to 1, as the stages apply it. */
@@ -392,6 +406,8 @@ export class MMDBody {
    */
   resetPerformance(): void {
     this.libraryOwn = 0
+    this.freeSeconds = 0
+    this.libraryTrunk.weight = 0
     this.performer?.reset()
     this.clock.reset()
     this.intent.reset()
@@ -600,7 +616,7 @@ export class MMDBody {
         this.facing *= Math.exp(-BODY_TICK / FACING_HANDOFF)
       if (!this.performer)
         continue
-      this.performer.step(this.intent.tick({ alpha: (k + 1) / due, facingYaw: this.facing, allowTurn: !moving, rootVelocity: this.rootVelocity, gait }))
+      this.performer.step(this.intent.tick({ alpha: (k + 1) / due, facingYaw: this.facing, allowTurn: !moving, rootVelocity: this.rootVelocity, gait, trunk: this.libraryTrunk.weight > 0 ? this.libraryTrunk : null }))
       const frame = this.performer.frame
       if (!frame)
         continue
@@ -728,19 +744,23 @@ export class MMDBody {
 
   /**
    * Eases standing acting toward the library while she stands free and back to the generated body otherwise. Once the
-   * library owns it fully, the generated body yields the hips, trunk, head and arms as it yields to a clip, so each bone
-   * has one writer; the fingers, the pelvis and the planted feet stay with the generated body.
+   * library owns it fully, the generated body yields the hips, trunk and head as it yields to a clip, so each bone has
+   * one writer. The resting arms, the fingers and the planted feet stay with the generated body, whose arm guard clears
+   * the model's clothes; the library turns an arm only while one of its acts plays there.
    */
   private updateLibraryOwnership(dt: number): void {
     const step = dt / LIBRARY_HANDOFF_SECONDS
-    this.libraryOwn = this.standsFree() ? Math.min(1, this.libraryOwn + step) : Math.max(0, this.libraryOwn - step)
+    this.freeSeconds = this.standsFree() ? this.freeSeconds + dt : 0
+    // Anything that needs the generated body takes her back at once; standing free hands her over only once it lasts.
+    if (this.freeSeconds === 0)
+      this.libraryOwn = Math.max(0, this.libraryOwn - step)
+    else if (this.freeSeconds >= LIBRARY_SETTLE_SECONDS)
+      this.libraryOwn = Math.min(1, this.libraryOwn + step)
     if (this.libraryOwn < 1)
       return
     this.weights.hips = 1
     this.weights.torso = 1
     this.weights.head = 1
-    this.weights.leftArm = 1
-    this.weights.rightArm = 1
   }
 
   /** Natural's attention as a world point: the cursor, the chat, or the camera turned by her free fixation. */

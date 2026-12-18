@@ -39,6 +39,8 @@ export interface MMDBodyTick {
   readonly allowTurn: boolean
   readonly rootVelocity: Readonly<Vec3>
   readonly gait: BodyPerformanceInput['gait']
+  /** The library's trunk while it owns her standing (`BodyPerformanceInput.trunk`); absent or null otherwise. */
+  readonly trunk?: BodyPerformanceInput['trunk']
 }
 
 const rotation = () => ({ yaw: 0, pitch: 0, roll: 0 })
@@ -115,6 +117,7 @@ export class MMDBodyIntent {
     rootVelocity: { x: 0, y: 0, z: 0 },
     owned: { root: 0, leftLegIk: 0, rightLegIk: 0, lowerBody: 0, leftArm: 0, rightArm: 0, leftFingers: 0, rightFingers: 0, upperBody: 0, head: 0 } as Record<ClipMaskGroup, number>,
     gait: null as BodyPerformanceInput['gait'],
+    trunk: null as BodyPerformanceInput['trunk'],
     armLift: { left: 0, right: 0 },
     idle: null as BodyIdleAct | null,
     groovePhase: null as number | null,
@@ -252,6 +255,7 @@ export class MMDBodyIntent {
     input.rootVelocity.y = state.rootVelocity.y
     input.rootVelocity.z = state.rootVelocity.z
     input.gait = state.gait
+    input.trunk = state.trunk ?? null
     return input
   }
 
