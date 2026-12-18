@@ -596,5 +596,98 @@ describe('gaze arbiter', () => {
       sample(gaze, end - dt, end + dt)
       expect(gaze.held).toBe(false)
     })
+
+    it('never draws the cursor as an autonomous fixation', () => {
+      const { gaze } = arbiter()
+      gaze.setCursorTarget({ x: 0.4, y: 0.1 }, 1)
+      gaze.setTravel(true, 0)
+      for (let i = 0; i < 2_000; i++) {
+        gaze.beginAttentionShift(i)
+        expect(gaze.onCursor).toBe(false)
+      }
+    })
+  })
+
+  describe('while a walk that guards her attention carries her', () => {
+    it.each(requested)('starts %s with its hold capped at the travel maximum', (source) => {
+      const { gaze, outcomes } = arbiter()
+      gaze.setTravel(true, 0, true)
+      const end = gaze.glance({ source, point: left, hold: 3 }, 0.2)!
+
+      expect(end - 0.2).toBeLessThanOrEqual(TRAVEL_GLANCE_MAX_SECONDS + 0.09)
+      expect(outcomes).toEqual([{ at: 0.2, source, outcome: 'started', point: left, hold: TRAVEL_GLANCE_MAX_SECONDS }])
+    })
+
+    it('glances at a noticed cursor and returns to the way within the travel maximum', () => {
+      const { gaze } = arbiter()
+      gaze.setCursorTarget({ x: 0.4, y: 0.1 }, 1)
+      gaze.setTravel(true, 0, true)
+
+      expect(gaze.orient(0.2)).toBe(true)
+      expect(gaze.onCursor).toBe(true)
+      const until = gaze.claim!.until
+      expect(until - 0.2).toBeLessThanOrEqual(TRAVEL_GLANCE_MAX_SECONDS + 0.09)
+      sample(gaze, 0, until + dt)
+      expect(gaze.onCursor).toBe(false)
+      expect(gaze.claim).toBeNull()
+    })
+
+    it('lets a moving cursor glance end on time, catch-up saccades included', () => {
+      const { gaze } = arbiter()
+      gaze.setCursorTarget({ x: 0.4, y: 0.1 }, 1)
+      gaze.setTravel(true, 0, true)
+      gaze.orient(0)
+      const until = gaze.claim!.until
+      // The cursor jumps away every 0.3 s, so the eyes keep catching up with it.
+      for (let t = 0; t < until + dt; t += 0.3) {
+        gaze.setCursorTarget({ x: 0.4 + (Math.round(t / 0.3) % 2 ? 0.5 : -0.5), y: 0.1 }, 1)
+        sample(gaze, t, Math.min(t + 0.3, until + dt))
+      }
+
+      expect(gaze.onCursor).toBe(false)
+    })
+
+    it('caps an autonomous look at the cursor that the walk finds running', () => {
+      // Find a cursor look that, left alone, would still hold past the travel cap; an identical twin stands still.
+      const shifts = (gaze: NaturalGazeLayer, count: number) => {
+        gaze.setCursorTarget({ x: 0.4, y: 0.1 }, 1)
+        for (let i = 1; i <= count; i++)
+          gaze.beginAttentionShift(i)
+      }
+      let count = 0
+      let still: NaturalGazeLayer
+      do {
+        count++
+        still = arbiter().gaze
+        shifts(still, count)
+        const saccades = still.saccadeCount
+        sample(still, 0, count + TRAVEL_GLANCE_MAX_SECONDS + dt)
+        if (still.onCursor && still.saccadeCount === saccades)
+          break
+      } while (count < 200)
+      expect(still.onCursor).toBe(true)
+      const { gaze } = arbiter()
+      shifts(gaze, count)
+      gaze.setTravel(true, count, true)
+      sample(gaze, 0, count + TRAVEL_GLANCE_MAX_SECONDS + dt)
+
+      expect(gaze.onCursor).toBe(false)
+    })
+
+    it('keeps a lower claim when the walk starts, capped from then', () => {
+      const { gaze } = arbiter()
+      gaze.glance({ source: 'idle-act', point: left, hold: 3 }, 0)
+      gaze.setTravel(true, 0.5, true)
+
+      expect(gaze.claim).toEqual({ source: 'idle-act', until: 0.5 + TRAVEL_GLANCE_MAX_SECONDS })
+    })
+
+    it('refuses the lower classes again once the walk stops guarding her attention', () => {
+      const { gaze } = arbiter()
+      gaze.setTravel(true, 0, true)
+      gaze.setTravel(true, 0.1)
+
+      expect(gaze.glance({ source: 'idle-act', point: left, hold: 1 }, 0.2)).toBeNull()
+    })
   })
 })
