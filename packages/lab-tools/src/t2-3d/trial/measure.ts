@@ -60,6 +60,10 @@ export function createContactMeasure(body: TrialBody) {
   let frontMargin = Infinity
   let profileMargin = Infinity
   let worstActing: { time: number, view: 'front' | 'profile' } | null = null
+  // While waving: how far the forearm and hand stay outside her face as the person waved to sees it.
+  let waveViewFrames = 0
+  let viewerMargin = Infinity
+  let worstViewer: number | null = null
   const hangSum = { left: 0, right: 0 }
   let restFrames = 0
 
@@ -69,7 +73,11 @@ export function createContactMeasure(body: TrialBody) {
     return [position[0] + offset[0], position[1] + offset[1], position[2] + offset[2]]
   }
 
-  function observe(time: number, dt: number, pose: LibraryPose, solved: RigPose, report: RigSolveReport, travel: string, waving: boolean): void {
+  /**
+   * `viewer` is the point a wave aims at, in leg lengths, while a wave plays: the person she waves to, whose view of her
+   * face the waving hand must leave clear.
+   */
+  function observe(time: number, dt: number, pose: LibraryPose, solved: RigPose, report: RigSolveReport, travel: string, waving: boolean, viewer: Vec3 | null = null): void {
     const legLength = body.rig.legLength
     const hips = solved.hips
     if (previousHips) {
@@ -118,6 +126,8 @@ export function createContactMeasure(body: TrialBody) {
     }
     maxDrop = Math.max(maxDrop, report.hipsDrop)
     observeArms(time, pose, solved, travel, waving)
+    if (waving && viewer)
+      observeViewer(time, pose, solved, viewer)
     if (waving) {
       waveFrames += 1
       if (travel.startsWith('walk-'))
@@ -186,6 +196,53 @@ export function createContactMeasure(body: TrialBody) {
     }
   }
 
+  /**
+   * Her face as the person she waves to sees it: a disc across the front of the head's silhouette, facing them. A point
+   * of the forearm or hand between their eyes and the face, inside the disc's outline as they see it, covers her face.
+   */
+  function observeViewer(time: number, pose: LibraryPose, solved: RigPose, viewer: Vec3): void {
+    const joint = body.joint('head')
+    if (!head || !joint)
+      return
+    const legLength = body.rig.legLength
+    const turn = solved.rotations.head ?? [0, 0, 0, 1]
+    const offset = rotate(turn as Quat, head.offset)
+    const forward = rotate(turn as Quat, [0, 0, 1])
+    // The face lies over the front half of the head.
+    const at = (axis: 0 | 1 | 2) => joint[axis] + offset[axis] + forward[axis] * head.radius[2] * 0.5
+    const face: Vec3 = [at(0), at(1), at(2)]
+    const radius = Math.min(head.radius[0], head.radius[1]) * 0.8
+    const eye: Vec3 = [viewer[0] * legLength, viewer[1] * legLength, viewer[2] * legLength]
+    const line: Vec3 = [face[0] - eye[0], face[1] - eye[1], face[2] - eye[2]]
+    const length = Math.hypot(...line)
+    const unit: Vec3 = [line[0] / length, line[1] / length, line[2] / length]
+    for (const side of FEET) {
+      if ((pose.armRest?.[side] ?? 1) > 0.5)
+        continue
+      const elbow = body.joint(`${side}LowerArm`)
+      const hand = body.joint(`${side}Hand`)
+      if (!elbow || !hand)
+        continue
+      waveViewFrames += 1
+      const tip: Vec3 = [hand[0] + (hand[0] - elbow[0]) * 0.35, hand[1] + (hand[1] - elbow[1]) * 0.35, hand[2] + (hand[2] - elbow[2]) * 0.35]
+      for (let i = 0; i <= 24; i++) {
+        const t = i / 24
+        const point: Vec3 = [elbow[0] + (tip[0] - elbow[0]) * t, elbow[1] + (tip[1] - elbow[1]) * t, elbow[2] + (tip[2] - elbow[2]) * t]
+        const rel: Vec3 = [point[0] - eye[0], point[1] - eye[1], point[2] - eye[2]]
+        const along = rel[0] * unit[0] + rel[1] * unit[1] + rel[2] * unit[2]
+        // Only what lies between the viewer and her face can cover it; scale the outline to the point's distance.
+        if (along <= 0 || along >= length)
+          continue
+        const across = Math.hypot(rel[0] - along * unit[0], rel[1] - along * unit[1], rel[2] - along * unit[2])
+        const margin = (across - radius * along / length) / legLength
+        if (margin < viewerMargin) {
+          viewerMargin = margin
+          worstViewer = time
+        }
+      }
+    }
+  }
+
   function result() {
     const sorted = [...drifts].sort((a, b) => a - b)
     const contact: ContactMeasure = {
@@ -209,6 +266,11 @@ export function createContactMeasure(body: TrialBody) {
       wave: { frames: waveFrames, travelling: waveTravelling, grounded: waveGrounded, maxDrift: waveMaxDrift },
       /** While an act owns an arm: how far the forearm and fingers stay outside the head's silhouette, leg lengths. */
       acting: { frames: actingFrames, frontMargin: actingFrames ? frontMargin : 0, profileMargin: actingFrames ? profileMargin : 0, worst: worstActing },
+      /**
+       * While waving: how far the forearm and fingers stay outside her face as the person waved to sees it, leg lengths
+       * at her face's distance. Infinite when nothing of the arm came between them; 0 frames without a wave.
+       */
+      viewer: { frames: waveViewFrames, faceMargin: waveViewFrames ? viewerMargin : 0, worst: worstViewer },
       /** At rest: the arms' mean hang out from straight down, degrees. */
       restArms: { frames: restFrames, meanDeg: { left: restFrames ? hangSum.left / restFrames : 0, right: restFrames ? hangSum.right / restFrames : 0 } },
     }

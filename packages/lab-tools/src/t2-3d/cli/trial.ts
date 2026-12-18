@@ -253,6 +253,7 @@ async function runOnce(options: TrialOptions, reversal: Reversal, onFrame?: (fra
     bodies.push(await loadVRMBody(options.vrm))
   const runs: BodyRun[] = bodies.map(body => ({ body, measure: createContactMeasure(body), solver: createRigSolver(body.rig), digest: createHash('sha256'), rootX: 0 }))
   const trial = trialOf(library, options, reversal ? [...cues(options), reversal.cue] : cues(options))
+  const waveCues = cues(options).flatMap(cue => cue.kind === 'wave' ? [cue] : [])
   const reverseAt = reversal ? reversal.index : null
   const events: LibraryTrialFrame['events'] = []
   const choices: { index: number, time: number, chosen: string, phase: number }[] = []
@@ -290,10 +291,12 @@ async function runOnce(options: TrialOptions, reversal: Reversal, onFrame?: (fra
     if (index % (HZ / 10) === 0)
       timeline.push({ time: Number(frame.time.toFixed(3)), travel: frame.travel.id, act: frame.act?.id ?? null, gazeDeg: degrees(frame.attention.head.yaw + frame.attention.eyes.yaw), headDeg: degrees(frame.attention.head.yaw) })
     attentionFrames.push({ time: frame.time, attention: frame.attention, root: frame.pose.root, contacts: contactKey(frame.pose) })
+    // While a wave plays, the person it greets: the target of the latest wave cue.
+    const viewer = frame.act?.id.startsWith('wave') ? [...waveCues].reverse().find(cue => cue.at <= frame.time + WARMUP_SECONDS)?.target ?? null : null
     for (const run of runs) {
       const { pose, report } = run.solver.solve(frame.pose, 1 / HZ)
       run.body.step(pose, 1 / HZ)
-      run.measure.observe(frame.time, 1 / HZ, frame.pose, pose, report, frame.travel.id, frame.act !== null && frame.act.weight > 0.5)
+      run.measure.observe(frame.time, 1 / HZ, frame.pose, pose, report, frame.travel.id, frame.act !== null && frame.act.weight > 0.5, viewer)
       run.digest.update(run.body.digest())
       run.rootX = pose.hips[0] / run.body.rig.legLength
     }
@@ -535,6 +538,8 @@ export async function trialMotion3d(args: string[], context: Motion3dCliContext)
             { name: `${body.format} forearm inside head in profile`, value: Math.max(0, -body.acting.profileMargin), limit: 0 },
           ]
         : []),
+      // The person she waves to sees her face: the waving forearm and hand stay outside it along their line of sight.
+      ...(body.viewer.frames > 0 ? [{ name: `${body.format} waving hand over the face seen by the person waved to`, value: Math.max(0, -body.viewer.faceMargin), limit: 0 }] : []),
     ]),
     ...(summary.attention.routeDeviation !== null
       ? [
@@ -560,7 +565,7 @@ export async function trialMotion3d(args: string[], context: Motion3dCliContext)
   }
   await writeFile(join(options.out, 'summary.json'), `${JSON.stringify(document, null, 2)}\n`)
   for (const body of document.bodies)
-    console.info(`${body.format}: leg ${body.legLength}, contact max drift ${body.contact.maxDrift.toFixed(4)} L (p95 ${body.contact.p95Drift.toFixed(4)}), max height ${body.contact.maxHeight.toFixed(4)} L, reach error ${body.maxReachError.toFixed(4)} L, anchor correction ${body.maxAnchorCorrection.toFixed(4)} L, root speed ${body.root.maxSpeed.toFixed(3)} L/s (largest step ${body.root.maxVelocityStep.toFixed(3)} L/s), hips drop ${body.maxHipsDrop.toFixed(4)} L, arrival error ${body.arrivalError} L, act frames ${body.wave.frames} (travelling ${body.wave.travelling}, grounded ${body.wave.grounded}), forearm margin front ${body.acting.frontMargin.toFixed(3)} profile ${body.acting.profileMargin.toFixed(3)} L, rest hang ${body.restArms.meanDeg.left.toFixed(1)}/${body.restArms.meanDeg.right.toFixed(1)} deg`)
+    console.info(`${body.format}: leg ${body.legLength}, contact max drift ${body.contact.maxDrift.toFixed(4)} L (p95 ${body.contact.p95Drift.toFixed(4)}), max height ${body.contact.maxHeight.toFixed(4)} L, reach error ${body.maxReachError.toFixed(4)} L, anchor correction ${body.maxAnchorCorrection.toFixed(4)} L, root speed ${body.root.maxSpeed.toFixed(3)} L/s (largest step ${body.root.maxVelocityStep.toFixed(3)} L/s), hips drop ${body.maxHipsDrop.toFixed(4)} L, arrival error ${body.arrivalError} L, act frames ${body.wave.frames} (travelling ${body.wave.travelling}, grounded ${body.wave.grounded}), forearm margin front ${body.acting.frontMargin.toFixed(3)} profile ${body.acting.profileMargin.toFixed(3)} L, face from the waved-to ${body.viewer.frames ? body.viewer.faceMargin.toFixed(3) : 'n/a'} L, rest hang ${body.restArms.meanDeg.left.toFixed(1)}/${body.restArms.meanDeg.right.toFixed(1)} deg`)
   for (const look of document.attention.looks)
     console.info(`look at ${look.at}s: eyes +${look.eyesOnset}s, head +${look.headOnset}s, peak gaze ${look.peakGazeDeg} deg (head ${look.peakHeadDeg})${look.returnedForStep ? ', returned before a step' : ''}`)
   console.info(`choices: ${document.selection.map(event => 'chosen' in event ? event.chosen : event.kind).join(' ')}`)
