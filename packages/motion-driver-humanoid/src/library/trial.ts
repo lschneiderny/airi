@@ -19,6 +19,16 @@ export type LibraryTrialCue
     | { at: number, kind: 'touch', region: TouchRegion }
     /** Ordinary attention: she looks at `target` until `until`, scene seconds. */
     | { at: number, kind: 'look', target: Vec3, until: number }
+    /**
+     * She speaks: her first sound could play at `at`, and her speech's stresses fall at `accents`, scene seconds as the
+     * audio holds them, until `until`. The trial grants the opening lead-in her first beat asks for, up to the limit,
+     * and delays the whole utterance by it, as the app's playback does.
+     */
+    | { at: number, kind: 'speak', accents: readonly { at: number, strength: number }[], until: number }
+    /** Her speech changes while she speaks: the stresses still to come, scene seconds before the lead-in. */
+    | { at: number, kind: 'retime', accents: readonly { at: number, strength: number }[] }
+    /** Her speech stops early, as an interruption stops it. */
+    | { at: number, kind: 'stop-speech' }
 
 export interface LibraryTrialOptions {
   library: MotionLibrary
@@ -26,11 +36,17 @@ export interface LibraryTrialOptions {
   start: { x: number, z: number, yaw: number, restPhase: number }
   cues: readonly LibraryTrialCue[]
   style?: LibraryStyle
+  /** The most opening lead-in speech may take, seconds: the app's `SPEECH_LEAD_LIMIT_MS`. 0.15 when absent. */
+  speechLeadLimit?: number
 }
 
 export interface LibraryTrialFrame extends LibraryPerformerFrame {
   /** What the director asked for this frame. */
   directed: { goalX: number | null, urgency: number, action: string | null }
+  /** The lead-in granted to speech that began this frame, seconds; null on every other frame. */
+  speechLead: number | null
+  /** Whether she speaks this frame: from her first sound, after its lead-in, to the end of her speech. */
+  speaking: boolean
 }
 
 /**
@@ -60,12 +76,31 @@ export function createLibraryTrial(options: LibraryTrialOptions) {
   let feedback: BodyActionFeedback | null = null
   let rootX = options.start.x
   let walking = false
+  /** Her speech: the lead-in it took, when its first sound plays, its stresses in trial seconds and when it ends. */
+  let speech: { seq: number, lead: number, onset: number, accents: { at: number, strength: number }[], until: number } | null = null
+  let speechSeq = 0
+  const leadLimit = options.speechLeadLimit ?? 0.15
 
   function step(dt: number): LibraryTrialFrame {
     time += dt
+    let speechLead: number | null = null
     for (const cue of cues) {
       if (cue.at > time - dt && cue.at <= time) {
-        if (cue.kind === 'goal') {
+        if (cue.kind === 'speak') {
+          const lead = Math.min(leadLimit, performer.speechLead(cue.accents.map(accent => ({ in: accent.at - time, strength: accent.strength })), leadLimit))
+          speechLead = lead
+          speech = { seq: ++speechSeq, lead, onset: time + lead, accents: cue.accents.map(accent => ({ at: accent.at + lead, strength: accent.strength })), until: cue.until + lead }
+        }
+        else if (cue.kind === 'retime') {
+          if (speech)
+            speech = { ...speech, seq: ++speechSeq, accents: cue.accents.map(accent => ({ at: accent.at + speech!.lead, strength: accent.strength })) }
+        }
+        else if (cue.kind === 'stop-speech') {
+          if (speech)
+            performer.cancelSpeech()
+          speech = null
+        }
+        else if (cue.kind === 'goal') {
           debugGoal = { seq: ++goalSeq, x: cue.x, urgency: cue.urgency }
         }
         else if (cue.kind === 'touch') {
@@ -86,6 +121,7 @@ export function createLibraryTrial(options: LibraryTrialOptions) {
       nowMs: time * 1000,
       performance: { mode: 'idle' },
       away: false,
+      speaking: speech !== null && time >= speech.onset,
       slots: { sit: false, sleep: false },
       attend: { untilMs: null, touchSeq, chatSeq: 0, chatOpenSeq: 0 },
       actionRequest,
@@ -119,10 +155,13 @@ export function createLibraryTrial(options: LibraryTrialOptions) {
     }
     if (look && time > look.until)
       look = null
+    if (speech && time > speech.until)
+      speech = null
     const intent: LibraryIntent = {
       goal: locomotion.goalX === null ? null : { x: locomotion.goalX, z: 0, urgency: locomotion.urgency },
       act: actRequest,
       look: look && { target: look.target },
+      speech: speech && { seq: speech.seq, accents: speech.accents.map(accent => ({ in: accent.at - time, strength: accent.strength })) },
     }
     const frame = performer.step(dt, intent)
     if (playing) {
@@ -140,7 +179,7 @@ export function createLibraryTrial(options: LibraryTrialOptions) {
     }
     rootX = frame.pose.root[0]
     walking = frame.travel.id.startsWith('walk-') || frame.travel.id.startsWith('step-') || frame.travel.id.startsWith('turn-')
-    return { ...frame, directed: { goalX: locomotion.goalX, urgency: locomotion.urgency, action: action?.clipId ?? null } }
+    return { ...frame, directed: { goalX: locomotion.goalX, urgency: locomotion.urgency, action: action?.clipId ?? null }, speechLead, speaking: speech !== null && time >= speech.onset }
   }
 
   return { step }
