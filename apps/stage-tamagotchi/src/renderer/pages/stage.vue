@@ -64,9 +64,9 @@ const live2dExpressionStore = useExpressionStore()
 const { sceneMutationLocked, scenePhase } = storeToRefs(useModelStore())
 onUnmounted(useStageItemPruning())
 
-// MMD stands in the stage world and walks; Live2D draws into a frame on the floor. Another renderer chosen while the
+// MMD and VRM stand in the stage world and walk; Live2D draws into a frame on the floor. Another renderer chosen while the
 // desktop stage runs shows nothing here: main offers the classic window, which the next launch builds.
-const standsInWorld = computed(() => stageModelRenderer.value === 'mmd')
+const standsInWorld = computed(() => stageModelRenderer.value === 'mmd' || stageModelRenderer.value === 'vrm')
 const standsInFrame = computed(() => stageModelRenderer.value === 'live2d')
 const unsupportedRenderer = computed(() => stageModelRenderer.value !== undefined && !standsInWorld.value && !standsInFrame.value)
 const { stagePaused } = storeToRefs(useStageWindowLifecycleStore())
@@ -127,7 +127,7 @@ const rowDisplays = computed<StageRowDisplay[]>((previous) => {
   return previous && isEqual(previous, next) ? previous : next
 })
 const measuredModelHeight = computed(() => motionDiagnostics.snapshot.stageModel?.height ?? null)
-// Only MMD stands in the world, so without it there is no row, no world and no hand-off.
+// Only MMD and VRM stand in the world, so without them there is no row, no world and no hand-off.
 const row = computed<StageRow | null>(() => {
   if (!standsInWorld.value || rowDisplays.value.length === 0)
     return null

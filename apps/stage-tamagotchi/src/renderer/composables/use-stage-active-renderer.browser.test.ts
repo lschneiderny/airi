@@ -65,10 +65,12 @@ describe('useStageActiveRenderer', () => {
     expect(mocks.invoke.mock.calls).toEqual([['live2d']])
   })
 
-  it('reports a renderer the desktop stage cannot show as other', async () => {
+  it('reports VRM, which the desktop stage shows, and a renderer it cannot show as other', async () => {
     const settings = await mountReporter()
     settings.setStageModelRenderer('vrm')
     await nextTick()
-    expect(mocks.invoke.mock.calls).toEqual([['other']])
+    settings.setStageModelRenderer('spine')
+    await nextTick()
+    expect(mocks.invoke.mock.calls).toEqual([['vrm'], ['other']])
   })
 })
