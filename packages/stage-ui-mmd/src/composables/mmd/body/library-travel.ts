@@ -1,4 +1,4 @@
-import type { FootPoints, LibraryLegs, LibraryRig, PlantedContacts, StageTravel, StageTravelFrame } from '@proj-airi/motion-driver-humanoid/library'
+import type { ContactMeter, FootPoints, LibraryLegs, LibraryRig, PlantedContacts, StageTravel, StageTravelFrame } from '@proj-airi/motion-driver-humanoid/library'
 import type { LocomotionFrame } from '@proj-airi/motion-driver-humanoid/locomotion'
 import type { MotionLibrary, Vec3 } from '@proj-airi/motion-library'
 import type { Bone } from 'three'
@@ -66,8 +66,11 @@ export class MMDLibraryTravel {
   private readonly parentQuat = new Quaternion()
   private readonly value = new Quaternion()
   private readonly offset = new Vector3()
-  /** Each planted foot's landing, as the renderers measure it alike. */
-  private readonly meter = createContactMeter()
+  /**
+   * Each planted foot's landing, as the renderers measure it alike: `final` for `measure`, on the final bones, and
+   * `posed` for `measurePosed`, after the pose stages.
+   */
+  private readonly meters = { final: createContactMeter(), posed: createContactMeter() }
   private readonly point = new Vector3()
   private readonly depth = new Vector3()
   private readonly pivotOffset = new Vector3()
@@ -150,9 +153,22 @@ export class MMDLibraryTravel {
    * feet planted.
    */
   measure(): PlantedContacts {
+    return this.measureWith(this.meters.final)
+  }
+
+  /**
+   * The same measurement on the pose the pose stages leave, before the frame's IK, grants and physics, with its own
+   * landings: read once per frame after the last pose stage, it tells a foot the pose moved from one the solve after it
+   * moved.
+   */
+  measurePosed(): PlantedContacts {
+    return this.measureWith(this.meters.posed)
+  }
+
+  private measureWith(meter: ContactMeter): PlantedContacts {
     const contacts = this.engaged > 0 ? this.frame?.performer.pose.contacts : undefined
     // MMD bind bones carry no rotation, so the ankle's world rotation turns a rest-frame offset as the solver does.
-    return this.meter.measure(contacts, this.feetSides, (side, pivot) => {
+    return meter.measure(contacts, this.feetSides, (side, pivot) => {
       const { node } = this.feet.find(foot => foot.side === side)!
       return this.pivotPoint(side, node, pivot, this.point).toArray()
     })
@@ -403,6 +419,7 @@ export class MMDLibraryTravel {
   }
 
   private clearMeasure(): void {
-    this.meter.clear()
+    this.meters.final.clear()
+    this.meters.posed.clear()
   }
 }
