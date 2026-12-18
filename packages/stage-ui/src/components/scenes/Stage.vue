@@ -810,9 +810,17 @@ function onVRMStageModel(model: { height: number, footBaselineY: number, src: st
     vrmStagePlacement.value = null
 }
 
+// The outgoing model keeps rendering while its replacement loads; only the measured model the stage now shows places her.
 function onVRMPlacement(rect: PlacementRect) {
+  if (!vrmStageModel.value)
+    return
   vrmStagePlacement.value = rect
   emit('placement', rect)
+}
+
+function onVRMRoot(x: number) {
+  if (vrmStageModel.value)
+    emit('root', x)
 }
 
 function updatePerformance() {
@@ -1416,7 +1424,7 @@ defineExpose({
         @vrm-interact="onVRMInteract"
         @stage-model="onVRMStageModel"
         @placement="onVRMPlacement"
-        @root="emit('root', $event)"
+        @root="onVRMRoot"
       />
       <SpineScene
         v-if="stageModelRenderer === 'spine' && showStage"
