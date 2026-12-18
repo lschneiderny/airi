@@ -138,6 +138,8 @@ export interface RestSolution {
   readonly rest: Record<BodySide, BodyRestClearance>
   /** By garment index. */
   readonly pinched: readonly boolean[]
+  /** By garment index: its joints hold it where it was bound (`LOCKED_MOBILITY_MAX`). */
+  readonly locked: readonly boolean[]
   /** `rest-clearance` adjustments; `volume` indexes the fitted list the solve was given. */
   readonly adjustments: readonly BodyModelAdjustment[]
   /** The fitted index of each returned volume. */
@@ -336,6 +338,7 @@ export function solveRest(traits: Omit<BodyRigTraits, 'colliders'>, fitted: read
     volumes,
     rest: { left: { abduct: abduct.left, limit: limit.left }, right: { abduct: abduct.right, limit: limit.right } },
     pinched,
+    locked: swings.map(swinging => !swinging),
     adjustments,
     kept,
   }
