@@ -250,15 +250,15 @@ describe('mmd library travel', () => {
       pipeline.step(1 / 60)
       mismatch = Math.max(mismatch, Math.abs(eyeTurn() - Math.abs(attention().eyeYawDeg)))
     }
-    // A poke's glance outranks travel and holds as a free fixation off to her side, with no cursor or chat point.
+    // A poke's glance holds as a free fixation off to her side, with no cursor or chat point.
     const points = { cursor: null, chat: null, camera: new Vector3(0, 21, 40) }
-    setInput({ points, intent: { ...input.intent, gaze: { ...input.intent.gaze, on: 'free', held: true } }, frame: { ...input.frame, fixation: { x: 1, y: 0 } } })
+    setInput({ points, intent: { ...input.intent, gaze: { ...input.intent.gaze, on: 'free', held: true, claim: 'poke' } }, frame: { ...input.frame, fixation: { x: 1, y: 0 } } })
     for (let frame = 0; frame < 20; frame++)
       step()
     expect(attention().looking).toBe(true)
     expect(attention().headYawDeg).toBeLessThan(-20)
     // The glance ends while her head is still turned: the eyes follow the performer's back, never resting at once.
-    setInput({ intent: { ...input.intent, gaze: { ...input.intent.gaze, on: 'free', held: false } }, frame: { ...input.frame, fixation: { x: 0, y: 0 } } })
+    setInput({ intent: { ...input.intent, gaze: { ...input.intent.gaze, on: 'free', held: false, claim: null } }, frame: { ...input.frame, fixation: { x: 0, y: 0 } } })
     for (let frame = 0; frame < 20; frame++)
       step()
     expect(attention().looking).toBe(false)

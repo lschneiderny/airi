@@ -1,3 +1,4 @@
+import type { CursorReport } from '@proj-airi/motion-driver-natural/cursor-notice'
 import type { StageWorld } from '@proj-airi/stage-shared/stage-world'
 
 import type { TravelStageInputs, TravelStageState } from './travel-stage-host'
@@ -22,13 +23,15 @@ const inputs: TravelStageInputs = {
   clientWidth: workArea.width,
 }
 
-function host(debugGoal: () => { seq: number, x: number, urgency: number } | null = () => null) {
+function host(options: { debugGoal?: () => { seq: number, x: number, urgency: number } | null, cursorAttention?: boolean, reportCursor?: (reports: readonly CursorReport[]) => void } = {}) {
   const travelHost = new TravelStageHost({
     roamMode: () => 'stay',
-    debugGoal,
+    debugGoal: options.debugGoal ?? (() => null),
     directorClockOffsetMs: () => 0,
     reportIdle: () => {},
     reportBody: () => {},
+    reportCursor: options.reportCursor ?? (() => {}),
+    cursorAttention: () => options.cursorAttention ?? true,
   })
   travelHost.load('model')
   return travelHost
@@ -56,7 +59,7 @@ describe('travelStageHost', () => {
 
   it('tells an arrival from a goal that was replaced, placed away or lost when she could no longer walk', () => {
     let goal: { seq: number, x: number, urgency: number } | null = null
-    const travelHost = host(() => goal)
+    const travelHost = host({ debugGoal: () => goal })
     const at = (rootX: number, mode: TravelStageState['mode'] = 'idle', walks = true): TravelStageState => ({ rootX, mode, legLength: 0.8, walks })
     travelHost.frame(at(0), inputs, 1_000)
     goal = { seq: 1, x: 1.5, urgency: 0.5 }
@@ -71,7 +74,7 @@ describe('travelStageHost', () => {
     goal = { seq: 2, x: 3, urgency: 0.5 }
     travelHost.frame(at(1.35), inputs, 1_300)
     expect(travelHost.frame(at(1.5, 'walking'), inputs, 1_350)?.goal?.x).toBe(3)
-    // A new request is held until the current goal has had its minimum dwell.
+    // A newer request from the user replaces the goal in progress at once.
     goal = { seq: 3, x: 4, urgency: 0.5 }
     travelHost.frame(at(2, 'walking'), inputs, 1_400)
     expect(travelHost.frame(at(2.5, 'walking'), inputs, 5_000)?.goal?.x).toBe(4)
@@ -85,5 +88,52 @@ describe('travelStageHost', () => {
     expect(travelHost.frame(at(2.8, 'walking'), inputs, 5_150)?.goal?.x).toBe(1)
     travelHost.frame(at(2.5, 'walking', false), inputs, 5_200)
     expect(travelHost.goalEnd).toMatchObject({ goalX: 1, rootX: 2.5, outcome: 'cannot-walk' })
+  })
+
+  it('drops the walk on Stop walking at the next frame and keeps her there', () => {
+    const travelHost = host()
+    const walking: TravelStageState = { rootX: 2, mode: 'walking', legLength: 0.8, walks: true }
+    travelHost.frame(walking, inputs, 1_000)
+    void travelHost.bodyTools.goHome()
+    expect(travelHost.frame(walking, inputs, 1_100)?.goal).not.toBeNull()
+    travelHost.stopWalking()
+
+    expect(travelHost.frame(walking, inputs, 1_200)?.goal).toBeNull()
+    expect(travelHost.diagnostics).toMatchObject({ goalX: null, pendingGoal: null, standstill: true, lastStopWalkingSeq: 1 })
+    expect(travelHost.frame({ ...walking, mode: 'idle' }, inputs, 60_000)?.goal).toBeNull()
+  })
+
+  it('settles her after a drag that ended between two frames', () => {
+    const travelHost = host()
+    const walking: TravelStageState = { rootX: 2, mode: 'walking', legLength: 0.8, walks: true }
+    travelHost.frame(walking, inputs, 1_000)
+    void travelHost.bodyTools.goHome()
+    expect(travelHost.frame(walking, inputs, 1_100)?.goal).not.toBeNull()
+    travelHost.dragEnded(3)
+
+    expect(travelHost.frame({ ...walking, rootX: 3 }, inputs, 1_200)?.goal).toBeNull()
+    expect(travelHost.diagnostics).toMatchObject({ goalX: null, pendingGoal: null, standstill: true })
+  })
+
+  it('hands Natural the cursor beside her head only with cursor attention on, and looks while Natural fixates it', () => {
+    const reports: CursorReport[] = []
+    const travelHost = host({ reportCursor: batch => reports.push(...batch) })
+    const near: TravelStageState = { rootX: 0, mode: 'walking', legLength: 0.8, walks: true, cursor: { x: 1, y: 0 } }
+    let now = 1_000
+    const step = () => travelHost.frame(near, inputs, now += 1000 / 60)
+    step()
+    step()
+    expect(reports).toEqual([{ requestId: 1, band: 'near', opportunity: 'appeared' }])
+    travelHost.naturalOrders()?.cursorEpisode({ requestId: 1, episode: { band: 'near', engaging: true, span: Number.POSITIVE_INFINITY, dwell: 0.3, cooldown: 5 } })
+    for (let frame = 0; frame < 60 && !travelHost.gazeOnCursor; frame++)
+      step()
+    expect(travelHost.gazeOnCursor).toBe(true)
+
+    const muted: CursorReport[] = []
+    const off = host({ cursorAttention: false, reportCursor: batch => muted.push(...batch) })
+    for (let frame = 0; frame < 30; frame++)
+      off.frame(near, inputs, 1_000 + frame * 1000 / 60)
+    expect(muted).toEqual([])
+    expect(off.gazeOnCursor).toBe(false)
   })
 })

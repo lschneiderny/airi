@@ -67,6 +67,10 @@ export class MMDStagePerformer {
   private clipErrand: { seq: number, performSeq: number } | null = null
   /** The latest errand answered, so each one is answered once. */
   private answeredErrandSeq = 0
+  /** Counts the user's Stop walking requests; the director reads a higher count as a new request. */
+  private stopWalkingSeq = 0
+  /** The drags the user ended and where the last let go; see `dragEnded`. */
+  private dragEnd = { seq: 0, cursorX: null as number | null }
 
   constructor(private readonly realiseIdleClip?: MMDIdleClipRealiser) {}
 
@@ -107,6 +111,23 @@ export class MMDStagePerformer {
   /** Counts the mind's attend cause; a cursor window opens on the next director frame. */
   attend(intent: AttendIntent): void {
     this.attendInbox.receive(intent)
+  }
+
+  /**
+   * The user's Stop walking: the next director frame drops the goal in progress and every queued one, and she stays
+   * where she stops until something new asks her to walk. A clip she plays goes on; Stop clip ends that.
+   */
+  stopWalking(): void {
+    this.stopWalkingSeq++
+  }
+
+  /**
+   * A drag ended: the next director frame settles her where she was let go, even when it never saw the drag, and only a
+   * cursor that moves afterwards walks her. `cursorX` is the release point on the ground line, in stage units. Call it
+   * only for a press that became a drag.
+   */
+  dragEnded(cursorX: number | null): void {
+    this.dragEnd = { seq: this.dragEnd.seq + 1, cursorX }
   }
 
   /** The mind's presence answer, which the director reads as `away`. */
@@ -224,6 +245,8 @@ export class MMDStagePerformer {
         actionFeedback: frame.actionFeedback,
         refractory: this.refractoryInbox.atFrame(frame.directorMs),
         dragging: frame.dragging,
+        stopWalkingSeq: this.stopWalkingSeq,
+        dragEnd: this.dragEnd,
       },
     })
     const look = stance.intent?.look
