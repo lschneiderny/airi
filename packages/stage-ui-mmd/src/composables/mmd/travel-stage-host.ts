@@ -460,6 +460,7 @@ export function createTravelStageHost(report: Pick<TravelStageSources, 'reportId
           attention: measure.attention,
           arrivalTolerance: host.arrivalTolerance,
           goalEnd: host.goalEnd,
+          posed: null,
         },
         loadedModelKey: snapshot.modelKey,
         stageModel,

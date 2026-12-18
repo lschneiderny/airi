@@ -225,6 +225,8 @@ export class MMDBody {
   private skateContact = 0
   /** The largest per-frame contact skate since the last `resetSkateContactPeak()` (model units per frame). */
   private skateContactPeak = 0
+  /** Library travel's pivot skate and error after the pose stages, the largest since the last snapshot (`resetSkateContactPeak`). */
+  private readonly posedPeak = { skate: 0, error: 0 }
   private facing = 0
   private turns = 0
   private turning = false
@@ -363,6 +365,12 @@ export class MMDBody {
           this.eyes.apply(clean, { point: this.resolveAttentionPoint(), weight: 1 })
         else
           this.eyes.apply(clean, { point: this.input.disableLookAt ? null : this.resolveGazePoint(), weight: 1 - this.weights.head })
+        // The last body pose stage: library travel's pivots as the pose stages leave them, before IK, grants and physics.
+        if (this.libraryTravel && this.libraryTravel.weight > 0) {
+          const posed = this.libraryTravel.measurePosed()
+          this.posedPeak.skate = Math.max(this.posedPeak.skate, posed.skate)
+          this.posedPeak.error = Math.max(this.posedPeak.error, posed.errorL, posed.errorR)
+        }
       } },
     ]
     this.surfaceStage = { id: 'body-diagnostics', run: () => {
@@ -983,9 +991,11 @@ export class MMDBody {
     }
   }
 
-  /** Starts a new peak window for `skateContactPeak`; the scene calls it after each diagnostics snapshot it publishes. */
+  /** Starts a new peak window for `skateContactPeak` and `posed`; the scene calls it after each diagnostics snapshot it publishes. */
   resetSkateContactPeak(): void {
     this.skateContactPeak = 0
+    this.posedPeak.skate = 0
+    this.posedPeak.error = 0
   }
 
   get diagnostics() {
@@ -1026,6 +1036,7 @@ export class MMDBody {
             attention: this.libraryTravel.attention,
             arrivalTolerance: null,
             goalEnd: null,
+            posed: { skatePeak: this.posedPeak.skate, errorPeak: this.posedPeak.error },
           }
         : this.gait && this.locomotion
           ? {
@@ -1047,6 +1058,7 @@ export class MMDBody {
               attention: null,
               arrivalTolerance: null,
               goalEnd: null,
+              posed: null,
             }
           : null,
     }

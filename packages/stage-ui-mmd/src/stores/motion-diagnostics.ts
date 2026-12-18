@@ -117,6 +117,13 @@ export interface MMDMotionSnapshot {
      */
     arrivalTolerance: number | null
     goalEnd: TravelGoalEnd | null
+    /**
+     * Appended. Under `library`, the same pivot skate and planted-point error, model units, measured on the pose the pose
+     * stages leave, before IK, grants and physics: the largest of each since the previous published snapshot. Beside the
+     * final `skateContactPeak` and `feet.maxError` it tells a foot the pose moved from one the solve after it moved. Null
+     * for `generated`.
+     */
+    posed: { skatePeak: number, errorPeak: number } | null
   } | null
   /**
    * The arm rest layer. `weight` is one minus the larger arm ownership, `owned` the clip ownership per group (0-1),

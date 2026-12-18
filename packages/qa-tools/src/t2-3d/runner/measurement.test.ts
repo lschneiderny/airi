@@ -53,7 +53,7 @@ it('appends the contact-point skate and each foot\'s error to the per-frame seri
     arms: null,
     library: null,
     performance: null,
-    locomotion: { mode: 'walking', position: { x: 0, z: 0 }, yaw: 0, goalX: 1, reason: 'debug', urgency: WALK_URGENCY, speed: 1, phase: 0, weight: 1, skate: 0.3, leashClamps: 0, enabled: true, skateContact: 0.001, skateContactPeak: 0.001, source: 'generated', attention: null, arrivalTolerance: null, goalEnd: null },
+    locomotion: { mode: 'walking', position: { x: 0, z: 0 }, yaw: 0, goalX: 1, reason: 'debug', urgency: WALK_URGENCY, speed: 1, phase: 0, weight: 1, skate: 0.3, leashClamps: 0, enabled: true, skateContact: 0.001, skateContactPeak: 0.001, source: 'generated', attention: null, arrivalTolerance: null, goalEnd: null, posed: null },
   }, { root: 0, leftLegIk: 0, rightLegIk: 0, lowerBody: 0, leftArm: 0, rightArm: 0, leftFingers: 0, rightFingers: 0, upperBody: 0, head: 0 }, null)
   const { perFrameSeries } = measurement.finish({ model: 'stub-model', scenario: { id: 'walk', class: 'walk', seed: 1, seconds: 1 / 60, warmupSeconds: 0 }, provenance: {}, poseStages: [], wallMs: 1, simulatedSeconds: 1 / 60, collisions: { count: 0, last: null }, corrector: { capHits: 0, guardScans: 0, holds: 0 }, clipBones: null })
   expect(perFrameSeries).toEqual({ columns: ['t_ms', 'mode', 'skate', 'feetMaxError', 'skateContact', 'rootSpeed', 'feetErrorL', 'feetErrorR'], rows: [[0, 'walking', 0.3, 0.002, 0.001, 1, 0.002, 0.001]] })
