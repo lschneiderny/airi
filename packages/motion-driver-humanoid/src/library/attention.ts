@@ -51,11 +51,14 @@ export function createAttention() {
     const follow = 1 - Math.exp(-dt / EYE_TAU)
     eyes.yaw += (clamp(reach.yaw - head.yaw, limits.eyeYaw) - eyes.yaw) * follow
     eyes.pitch += (clamp(reach.pitch - head.pitch, limits.eyePitch) - eyes.pitch) * follow
-    // The head chases where the eyes look now, so it starts once they have moved.
+    // The head chases where the eyes look now, so it starts after them. Once the eyes are most of the way to a goal
+    // beyond their reach, the head aims at the goal itself rather than crawling just behind them.
     const gaze = { yaw: head.yaw + eyes.yaw, pitch: head.pitch + eyes.pitch }
     for (const axis of ['yaw', 'pitch'] as const) {
       const limit = axis === 'yaw' ? limits.headYaw : limits.headPitch
-      const target = clamp(beyond(gaze[axis], EYE_ONLY), limit)
+      const eyeLimit = axis === 'yaw' ? limits.eyeYaw : limits.eyePitch
+      const aim = Math.abs(reach[axis] - head[axis]) > eyeLimit && Math.abs(eyes[axis]) >= eyeLimit * 0.75 ? reach[axis] : gaze[axis]
+      const target = clamp(beyond(aim, EYE_ONLY), limit)
       speed[axis] += (HEAD_OMEGA * HEAD_OMEGA * (target - head[axis]) - 2 * HEAD_OMEGA * speed[axis]) * dt
       head[axis] += speed[axis] * dt
     }
