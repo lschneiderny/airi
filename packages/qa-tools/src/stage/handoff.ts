@@ -8,12 +8,31 @@ import { WALK_URGENCY } from '@proj-airi/motion-driver-humanoid/types'
 
 import { AppSessionCore } from '../session/app-session'
 import { captureStagePng } from '../t3/screenshot'
-import { stageHandOffColumns } from './gates'
+import { stageGateThresholds, stageHandOffColumns } from './gates'
 import { diagnosticsChannel } from './measure'
+
+/**
+ * Column order of a hand-off record's `detailSeries`, one row per measured snapshot, beside `perFrameSeries`: `t` as
+ * there; who walks her, her gait mode, root x, z and heading (radians), speed (model units a second) and how much of
+ * her pose the travel supplies; the frame's contact skate and the peak since the previous snapshot; each foot's error and
+ * pivot (null in the air, or where the scene does not say); the share of feet planted; the director's goal, its reason
+ * and urgency, a held goal, the arrival tolerance; and how the last goal ended (`TravelGoalEnd`). Distances are model
+ * units; a value the scene does not report is null.
+ */
+export const stageHandOffDetailColumns = ['t', 'source', 'mode', 'rootX', 'rootZ', 'yaw', 'speed', 'weight', 'skate', 'skatePeak', 'errorL', 'errorR', 'pivotL', 'pivotR', 'contact', 'goalX', 'reason', 'urgency', 'pendingGoalX', 'arrivalTolerance', 'goalEndOutcome', 'goalEndGoalX', 'goalEndReason', 'goalEndDistance'] as const
+
+/** The 3D formats the hand-off walks: the model's extension picks one. */
+export type StageHandOffFormat = 'mmd' | 'vrm'
+
+/** `.vrm` walks the VRM stage; anything else is imported as MMD. */
+export function handOffFormatOf(model: string): StageHandOffFormat {
+  return model.toLowerCase().endsWith('.vrm') ? 'vrm' : 'mmd'
+}
 
 export interface StageHandOffRecord {
   kind: 'stage-handoff'
-  version: 1
+  version: 2
+  format: StageHandOffFormat
   model: string
   loadedModelKey: string | null
   /** Why the scenario could not run: one display, hand-off is off on this host, or the walk broke. `null` when it ran. */
@@ -24,12 +43,22 @@ export interface StageHandOffRecord {
   from: { rootX: number, originX: number } | null
   /** The walk goals in order: the middle of the nearest ground line she was not on, then the spot she started from. */
   goals: number[]
-  /** A goal was not reached within the time limit; the walk ended there. */
+  /** She did not settle after a goal within the time limit; the walk ended there. */
   timedOut: boolean
-  /** The state one second after she stopped; `viewWidth` is the stage window's width in DIP. */
+  /**
+   * Each leg walked: its goal, the page time she settled (null when she did not), the snapshots that lacked a foot or
+   * locomotion measurement and so are in neither series, and how the director's last goal had ended when she settled.
+   */
+  legs: { goalX: number, settledAt: number | null, unmeasured: number, goalEnd: unknown }[]
+  /**
+   * The state on the first snapshot she had settled after the last leg: idle with no goal or held goal, the arrival turn
+   * made and, on MMD, the legs handed back. `viewWidth` is the stage window's width in DIP.
+   */
   final: { rootX: number, originX: number, mode: string, placementX: number | null, placementWidth: number | null, viewWidth: number } | null
   /** A walk timeline in the shape the `stage-walk-skate` gate reads, plus the hand-off columns. */
   perFrameSeries: { columns: readonly string[], rows: unknown[][] }
+  /** Every snapshot in `stageHandOffDetailColumns` order, unmeasured ones with nulls. */
+  detailSeries: { columns: readonly string[], rows: unknown[][] }
 }
 
 interface Plan {
@@ -43,16 +72,21 @@ interface Plan {
 
 interface Leg {
   timedOut: boolean
-  final: NonNullable<StageHandOffRecord['final']>
-  /** One row per snapshot in `stageHandOffColumns` order, with `t` on the page's own clock. */
+  settledAt: number | null
+  unmeasured: number
+  goalEnd: unknown
+  /** Where she stands at the end, or null when the last snapshot measured no root. */
+  final: StageHandOffRecord['final']
+  /** One row per measured snapshot in `stageHandOffColumns` order, with `t` on the page's own clock. */
   rows: [number, ...unknown[]][]
+  /** Every snapshot in `stageHandOffDetailColumns` order, unmeasured ones with nulls. */
+  details: [number, ...unknown[]][]
 }
 
 /** The page-side helpers both expressions share: the diagnostics channel, its commands, and a wait for a snapshot. */
 const pagePrelude = `
   const channel = new BroadcastChannel(${JSON.stringify(diagnosticsChannel)})
   const send = (name, value) => channel.postMessage(value === undefined ? { type: 'command', name } : { type: 'command', name, value })
-  const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
   let latest = null
   let onSnapshot = null
   let record = null
@@ -109,34 +143,64 @@ function planExpression(): string {
 }
 
 /**
- * The page side of one leg: it requests a debug walk goal and records every snapshot until she stands there, plus one
- * second. A goal she does not reach within `limitMs` ends the leg as timed out.
+ * The page side of one leg: it requests a debug walk goal and records every snapshot until she has settled: idle with no
+ * goal and no held goal, which also means her arrival turn is done, since a scene reports `turning` until then, and on
+ * MMD with the library's legs handed back (weight 0). The VRM travel never hands her legs back. A leg that does not settle
+ * within `limitMs`, or whose walk never starts, ends timed out with its samples. A snapshot without foot or locomotion
+ * measurement is counted in `unmeasured` and left out of `rows`; `details` keeps it with nulls.
  */
-function legExpression(goalX: number, limitMs: number): string {
+export function legExpression(goalX: number, limitMs: number, format: StageHandOffFormat): string {
   return `(async () => {${pagePrelude}
   const goalX = ${JSON.stringify(goalX)}
   const WALK_URGENCY = ${JSON.stringify(WALK_URGENCY)}
+  const releases = ${JSON.stringify(format === 'mmd')}
   const rows = []
+  const details = []
+  let unmeasured = 0
   record = (s, now) => {
-    if (s.locomotion && s.world)
-      rows.push([now, s.locomotion.mode, s.locomotion.skate, s.feet?.maxError ?? 0, s.locomotion.position.x, s.world.originX, goalX, s.characterPlacement?.x ?? null, s.characterPlacement?.width ?? null, s.locomotion.skateContactPeak])
+    const l = s.locomotion ?? null
+    const feet = s.feet ?? null
+    const end = l?.goalEnd ?? null
+    details.push([now, l?.source ?? null, l?.mode ?? null, l?.position.x ?? null, l?.position.z ?? null, l?.yaw ?? null, l?.speed ?? null, l?.weight ?? null, l?.skateContact ?? null, l?.skateContactPeak ?? null, feet?.errorL ?? null, feet?.errorR ?? null, feet?.pivots?.left ?? null, feet?.pivots?.right ?? null, feet?.contact ?? null, s.director?.goalX ?? null, s.director?.reason ?? null, s.director?.urgency ?? null, s.director?.pendingGoal?.x ?? null, l?.arrivalTolerance ?? null, end?.outcome ?? null, end?.goalX ?? null, end?.reason ?? null, end?.distance ?? null])
+    if (!l || !s.world || !feet) {
+      unmeasured++
+      return
+    }
+    rows.push([now, l.mode, l.skate, feet.maxError, l.position.x, s.world.originX, goalX, s.characterPlacement?.x ?? null, s.characterPlacement?.width ?? null, l.skateContactPeak])
   }
+  const settled = s => s.locomotion && s.director && s.locomotion.mode === 'idle' && s.director.goalX === null && s.director.pendingGoal === null && (!releases || s.locomotion.weight === 0)
   try {
     send('requestGoal', { x: goalX, urgency: WALK_URGENCY })
     let timedOut = false
-    await until(s => s.locomotion.mode !== 'idle', 10000, 'the walk to start')
-    await until(s => s.locomotion.mode === 'idle' && Math.abs(s.locomotion.position.x - goalX) <= 0.2, ${limitMs}, 'her to arrive').catch(() => {
-      timedOut = true
-    })
-    await wait(1000)
+    const started = await until(s => s.locomotion && s.locomotion.mode !== 'idle', ${Math.min(10_000, limitMs)}, 'the walk to start').then(() => true, () => false)
+    const settledAt = started
+      ? await until(settled, ${limitMs}, 'her to settle').catch(() => null)
+      : null
+    timedOut = settledAt === null
     const s = latest
-    return { timedOut, rows, final: { rootX: s.locomotion.position.x, originX: s.world.originX, mode: s.locomotion.mode, placementX: s.characterPlacement?.x ?? null, placementWidth: s.characterPlacement?.width ?? null, viewWidth: innerWidth } }
+    const final = s?.locomotion && s.world
+      ? { rootX: s.locomotion.position.x, originX: s.world.originX, mode: s.locomotion.mode, placementX: s.characterPlacement?.x ?? null, placementWidth: s.characterPlacement?.width ?? null, viewWidth: innerWidth }
+      : null
+    return { timedOut, settledAt, unmeasured, goalEnd: s?.locomotion?.goalEnd ?? null, rows, details, final }
   }
   finally {
     record = null
     channel.close()
   }
 })()`
+}
+
+/**
+ * Why a leg that settled did not reach `goalX`, or null when she stands within the gate's arrival limit of it. A leg
+ * settles once the director has no goal, which a dropped goal also gives, so its end is checked against the goal asked for.
+ */
+export function settledShort(goalX: number, final: StageHandOffRecord['final']): string | null {
+  if (!final)
+    return 'she settled with no measured root'
+  const miss = Math.abs(final.rootX - goalX)
+  return miss <= stageGateThresholds.handOffArrivalMax
+    ? null
+    : `she settled ${miss.toPrecision(4)} from goal ${goalX.toPrecision(4)} (limit <= ${stageGateThresholds.handOffArrivalMax})`
 }
 
 /**
@@ -182,17 +246,20 @@ function captureSessionDisplay(repoRoot: string, file: string): void {
 export async function runHandOff(options: { repoRoot: string, model: string, limitSeconds: number, signal: AbortSignal }): Promise<{ record: StageHandOffRecord, runDir: string, teardownOk: boolean }> {
   const session = await AppSessionCore.open({ repoRoot: options.repoRoot, run: { tool: 'stage', label: 'handoff' }, signal: options.signal })
   const { run } = session
-  const record: StageHandOffRecord = { kind: 'stage-handoff', version: 1, model: options.model, loadedModelKey: null, refusal: 'the app did not reach the walk', reach: [], from: null, goals: [], timedOut: false, final: null, perFrameSeries: { columns: stageHandOffColumns, rows: [] } }
+  const format = handOffFormatOf(options.model)
+  const record: StageHandOffRecord = { kind: 'stage-handoff', version: 2, format, model: options.model, loadedModelKey: null, refusal: 'the app did not reach the walk', reach: [], from: null, goals: [], timedOut: false, legs: [], final: null, perFrameSeries: { columns: stageHandOffColumns, rows: [] }, detailSeries: { columns: stageHandOffDetailColumns, rows: [] } }
   let teardownOk = false
   try {
     // The desktop stage is enabled the way the setting saves it, so the launch goes through `selectHostMode`.
     const { stage } = await session.start({
       stageHost: 'desktop',
+      // The profile starts on the model's renderer, so the import does not switch the stage page to another one.
+      stageRenderer: format,
       launch: { script: 'dev' },
       collectPageErrors: true,
       bridge: { step: 'the bridge', timeoutMs: 300_000 },
     })
-    await session.importModel(options.model, 'mmd')
+    await session.importModel(options.model, format)
     wakeSessionPointer(options.repoRoot)
     const limitMs = options.limitSeconds * 1000
     try {
@@ -202,16 +269,23 @@ export async function runHandOff(options: { repoRoot: string, model: string, lim
         record.goals = [plan.awayX, plan.from.rootX]
         let startAt: number | null = null
         for (const [index, goalX] of record.goals.entries()) {
-          const leg = await session.whileRunning('the hand-off walk', stage.evaluate<Leg>(legExpression(goalX, limitMs), limitMs + 60_000))
+          const leg = await session.whileRunning('the hand-off walk', stage.evaluate<Leg>(legExpression(goalX, limitMs, format), limitMs + 60_000))
           startAt ??= leg.rows[0]?.[0] ?? 0
           const origin = startAt
           record.perFrameSeries.rows.push(...leg.rows.map(([t, ...rest]) => [Math.round(t - origin), ...rest]))
+          record.detailSeries.rows.push(...leg.details.map(([t, ...rest]) => [Math.round(t - origin), ...rest]))
+          record.legs.push({ goalX, settledAt: leg.settledAt === null ? null : Math.round(leg.settledAt - origin), unmeasured: leg.unmeasured, goalEnd: leg.goalEnd })
           record.final = leg.final
           record.timedOut = leg.timedOut
           // Every output of the session, taken while she stands on the display this leg walked to.
           captureSessionDisplay(options.repoRoot, run.path(index === 0 ? 'display-away.png' : 'display-back.png'))
           if (leg.timedOut)
             break
+          const short = settledShort(goalX, leg.final)
+          if (short !== null) {
+            record.refusal = `leg ${index + 1}: ${short}`
+            break
+          }
         }
       }
     }
@@ -234,6 +308,6 @@ export async function runHandOff(options: { repoRoot: string, model: string, lim
       run.addArtifact(name, name.endsWith('.png') ? 'screenshot' : 'diagnostics')
   }
   const ok = record.refusal === null && !record.timedOut && teardownOk
-  run.finish({ exitCode: ok ? 0 : 1, summary: record.refusal ?? (record.timedOut ? 'She did not reach a goal in time' : 'She walked to the other display and back') })
+  run.finish({ exitCode: ok ? 0 : 1, summary: record.refusal ?? (record.timedOut ? 'She did not settle after a goal in time' : 'She walked to the other display and back') })
   return { record, runDir: run.dir, teardownOk }
 }
