@@ -4,6 +4,7 @@ import type { MotionLibrary, Vec3 } from '@proj-airi/motion-library'
 import type { Bone } from 'three'
 
 import type { MMDCleanPose } from '../frame-pipeline'
+import type { MMDHeldPivot } from './feet'
 import type { MMDLocomotionGoal } from './locomotion'
 import type { MMDBodyPose } from './pose'
 
@@ -197,6 +198,23 @@ export class MMDLibraryTravel {
       const { node } = this.feet.find(foot => foot.side === side)!
       return this.pivotPoint(side, node, pivot, this.point).toArray()
     })
+  }
+
+  /**
+   * The heel or ball each planted foot stands on as the library lets go, in the ankle's local frame, with the release's
+   * length: Natural's foot contact keeps those points through the release (`MMDFootContact.plantInPlace`).
+   */
+  heldPivots(): Partial<Record<'left' | 'right', MMDHeldPivot>> {
+    const contacts = this.frame?.performer.pose.contacts
+    const held: Partial<Record<'left' | 'right', MMDHeldPivot>> = {}
+    for (const { side } of this.feet) {
+      if (!contacts?.[side])
+        continue
+      const pivot = contacts[side].pivot === 'ball' ? 'ball' : 'heel'
+      const [x, y, z] = this.pivots[side][pivot]
+      held[side] = { pivot, point: { x: this.flip ? -x : x, y, z: this.flip ? -z : z }, seconds: RELEASE_SECONDS }
+    }
+    return held
   }
 
   /** Where `side`'s heel or ball stands on the final bones, in world units. */

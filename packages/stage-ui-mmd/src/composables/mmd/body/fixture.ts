@@ -22,7 +22,7 @@ export function cursorAt(intent: MMDBodyInput['intent'], point: Vector3): Pick<M
   return { intent: { ...intent, gaze: { ...intent.gaze, on: 'cursor' } }, points: { cursor: point, chat: null, camera: new Vector3(0, 21, 40) } }
 }
 
-export function bodyFixture(eyeBindYaw = 0, kneeMax = Math.PI, options: { hair?: boolean, arms?: boolean, hand?: FixtureHand, twist?: FixtureTwist, bodies?: boolean, extraBodies?: ExtraBody[], spine?: 1 | 2 | 3 | 4, toes?: boolean, skin?: boolean | FixtureShell[] } = {}) {
+export function bodyFixture(eyeBindYaw = 0, kneeMax = Math.PI, options: { hair?: boolean, arms?: boolean, hand?: FixtureHand, twist?: FixtureTwist, bodies?: boolean, extraBodies?: ExtraBody[], spine?: 1 | 2 | 3 | 4, toes?: boolean, toeIk?: boolean, skin?: boolean | FixtureShell[] } = {}) {
   const mesh = new SkinnedMesh(new BufferGeometry(), new MeshBasicMaterial())
   const definitions: Array<{ name: string, parent: number, position: [number, number, number], axisLimit?: [number, number, number], append?: { parent: string, ratio: number } }> = [
     { name: 'センター', parent: -1, position: [0, 10, 0] },
@@ -68,11 +68,17 @@ export function bodyFixture(eyeBindYaw = 0, kneeMax = Math.PI, options: { hair?:
     }
     definitions[5] = { ...neck, parent, position: [0, 2 / (links + 1), 0] }
   }
-  // `toes` appends the つま先 bones one unit below and 1.5 ahead of each ankle, after every indexed bone.
-  if (options.toes) {
+  // `toes` appends the つま先 bones one unit below and 1.5 ahead of each ankle, after every indexed bone. `toeIk` adds
+  // them with a つま先ＩＫ under each leg IK bone that turns the ankle, so the leg IK bone's rotation sets the foot's turn.
+  if (options.toes || options.toeIk) {
     for (const side of ['左', '右'])
       definitions.push({ name: `${side}つま先`, parent: definitions.findIndex(definition => definition.name === `${side}足首`), position: [0, -1, 1.5] })
   }
+  if (options.toeIk) {
+    for (const side of ['左', '右'])
+      definitions.push({ name: `${side}つま先ＩＫ`, parent: definitions.findIndex(definition => definition.name === `${side}足ＩＫ`), position: [0, 0, 0] })
+  }
+  const boneIndex = (name: string) => definitions.findIndex(definition => definition.name === name)
   const bones = definitions.map(({ name, position }) => {
     const bone = new Bone()
     bone.name = name
@@ -83,6 +89,13 @@ export function bodyFixture(eyeBindYaw = 0, kneeMax = Math.PI, options: { hair?:
   bones[15].quaternion.setFromAxisAngle(new Vector3(0, 1, 0), 0.4)
   bones[16].position.applyQuaternion(bones[15].quaternion.clone().invert())
   bones[17].position.applyQuaternion(bones[15].quaternion.clone().invert())
+  // Foot contact writes the leg IK bones' world turn from the identity, as PMX bones bind, so the toe IK sits at the toe
+  // in mesh axes; the IK parent's turn then reaches the toe target only through the leg IK bone's world turn.
+  if (options.toeIk) {
+    mesh.updateMatrixWorld(true)
+    for (const side of ['左', '右'])
+      bones[boneIndex(`${side}つま先ＩＫ`)]!.position.copy(bones[boneIndex(`${side}つま先`)]!.getWorldPosition(new Vector3()).sub(bones[boneIndex(`${side}足ＩＫ`)]!.getWorldPosition(new Vector3())))
+  }
   for (const index of [7, 8])
     bones[index].quaternion.setFromAxisAngle(new Vector3(0, 1, 0), eyeBindYaw)
   mesh.updateMatrixWorld(true)
@@ -113,7 +126,8 @@ export function bodyFixture(eyeBindYaw = 0, kneeMax = Math.PI, options: { hair?:
     mesh.geometry.setAttribute('skinWeight', new Float32BufferAttribute(skinWeights, 4))
   }
   const shell = createModel()
-  const isIk = (index: number) => index === 16 || index === 17
+  const toeIks = options.toeIk ? new Map(['左', '右'].map(side => [boneIndex(`${side}つま先ＩＫ`), { target: boneIndex(`${side}つま先`), ankle: boneIndex(`${side}足首`) }])) : new Map<number, { target: number, ankle: number }>()
+  const isIk = (index: number) => index === 16 || index === 17 || toeIks.has(index)
   const pmx: PmxObject = {
     ...shell.pmx,
     bones: definitions.map(({ name, parent, axisLimit, append }, index) => ({
@@ -125,17 +139,19 @@ export function bodyFixture(eyeBindYaw = 0, kneeMax = Math.PI, options: { hair?:
       flag: (isIk(index) ? PmxObject.Bone.Flag.IsIkEnabled : 0) | (append ? PmxObject.Bone.Flag.HasAppendRotate : 0) | (axisLimit ? PmxObject.Bone.Flag.HasAxisLimit : 0),
       axisLimit,
       appendTransform: append && { parentIndex: definitions.findIndex(definition => definition.name === append.parent), ratio: append.ratio },
-      ik: isIk(index)
-        ? {
-            target: index === 16 ? 11 : 14,
-            iteration: 64,
-            rotationConstraint: Math.PI / 4,
-            links: [
-              { target: index === 16 ? 10 : 13, limitation: { minimumAngle: [0.0087, 0, 0], maximumAngle: [kneeMax, 0, 0] } },
-              { target: index === 16 ? 9 : 12, limitation: undefined },
-            ],
-          }
-        : undefined,
+      ik: toeIks.has(index)
+        ? { target: toeIks.get(index)!.target, iteration: 3, rotationConstraint: 4, links: [{ target: toeIks.get(index)!.ankle, limitation: undefined }] }
+        : isIk(index)
+          ? {
+              target: index === 16 ? 11 : 14,
+              iteration: 64,
+              rotationConstraint: Math.PI / 4,
+              links: [
+                { target: index === 16 ? 10 : 13, limitation: { minimumAngle: [0.0087, 0, 0], maximumAngle: [kneeMax, 0, 0] } },
+                { target: index === 16 ? 9 : 12, limitation: undefined },
+              ],
+            }
+          : undefined,
     })),
     ...options.hair ? hairPhysics() : {},
     ...options.bodies
