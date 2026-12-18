@@ -100,6 +100,11 @@ export interface MMDMotionSnapshot {
      * `phase` and `leashClamps` read 0 and `skate` is measured where each planted foot pivots.
      */
     source: 'generated' | 'library'
+    /**
+     * Appended. Under `library`, the travel performer's ordinary attention: whether it turns her toward what she attends
+     * to rather than along her way, and the eye and head yaw it shows, degrees toward her left. Null for `generated`.
+     */
+    attention: { looking: boolean, eyeYawDeg: number, headYawDeg: number } | null
   } | null
   /**
    * The arm rest layer. `weight` is one minus the larger arm ownership, `owned` the clip ownership per group (0-1),

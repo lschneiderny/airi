@@ -1,6 +1,6 @@
 import type { FootPoints, LibraryLegs, LibraryRig, StageTravel, StageTravelFrame } from '@proj-airi/motion-driver-humanoid/library'
 import type { LocomotionFrame } from '@proj-airi/motion-driver-humanoid/locomotion'
-import type { MotionLibrary } from '@proj-airi/motion-library'
+import type { MotionLibrary, Vec3 } from '@proj-airi/motion-library'
 import type { Bone } from 'three'
 
 import type { MMDCleanPose } from '../frame-pipeline'
@@ -77,7 +77,11 @@ export class MMDLibraryTravel {
   /** Each foot's heel and ball relative to its ankle at rest, in library axes, as the library's solver holds them. */
   private readonly pivots: LibraryLegs['pivots']
 
+  private readonly legLength: number
+  private readonly lookAt = new Vector3()
+
   constructor(private readonly pose: MMDBodyPose, rig: LibraryRig, library: MotionLibrary, start: { x: number, yaw: number }) {
+    this.legLength = rig.legLength
     // Library axes face +Z with +X on her left; a rig facing -Z is turned half a turn, as `readMMDLibraryRest` reads it.
     this.flip = pose.forward.z < 0
     this.travel = createStageTravel({ library, rig, seed: 1, start })
@@ -215,6 +219,28 @@ export class MMDLibraryTravel {
     this.turnOrigin = center && this.stance.kept ? center.getWorldPosition(this.origin) : null
   }
 
+  /** Whether the performer's attention turns her toward the look point now, rather than along her way. */
+  get looking(): boolean {
+    return this.frame?.performer.attention.looking ?? false
+  }
+
+  /** The performer's attention for diagnostics: whether it looks, and its eye and head yaw in degrees; null at rest. */
+  get attention(): { looking: boolean, eyeYawDeg: number, headYawDeg: number } | null {
+    const attention = this.frame?.performer.attention
+    return attention ? { looking: attention.looking, eyeYawDeg: attention.eyes.yaw * 180 / Math.PI, headYawDeg: attention.head.yaw * 180 / Math.PI } : null
+  }
+
+  /**
+   * A world point as the performer reads it, in leg lengths: across the stage and up from her ground, where the stage
+   * world and library axes coincide, except that a rig facing -Z is turned half a turn about her root.
+   */
+  private toLibrary(point: Vector3): Vec3 {
+    const root = this.travel.root
+    const up = this.pose.mmd.mesh.worldToLocal(this.lookAt.copy(point)).y
+    const [x, z] = this.flip ? [2 * root.x - point.x, 2 * root.z - point.z] : [point.x, point.z]
+    return [x / this.legLength, up / this.legLength, z / this.legLength]
+  }
+
   /** A clip took her body: the library lets go at once where she stands, without finishing a turn to face. */
   yield(): void {
     if (this.engaged > 0 || this.frame)
@@ -225,7 +251,7 @@ export class MMDLibraryTravel {
    * Steps the performer toward the director's goal. Without a goal she stops, turns to the facing the last goal asked
    * for, and rests; the library lets go once she rests there.
    */
-  step(dt: number, goal: MMDLocomotionGoal | null): void {
+  step(dt: number, goal: MMDLocomotionGoal | null, look: Vector3 | null = null): void {
     if (goal && goal.goalX !== null)
       this.facing = goal.arriveFacing
     const request = { goal: goal && goal.goalX !== null ? { x: goal.goalX, urgency: goal.urgency } : null, facing: this.facing }
@@ -235,7 +261,8 @@ export class MMDLibraryTravel {
     // Taking her legs over from the stance, the library's solver plants them where they stand, not where its rest puts them.
     if (request.goal !== null && !this.holds && this.stance.kept)
       this.travel.plant(this.stanceFeet)
-    this.frame = this.travel.step(dt, { act: null }, request)
+    const target = look && this.toLibrary(look)
+    this.frame = this.travel.step(dt, { act: null, look: target && { target } }, request)
     this.restSeconds = request.goal === null && this.frame.mode === 'idle' ? this.restSeconds + dt : 0
     const yaw = this.travel.root.yaw
     const facingOff = this.facing === null ? 0 : Math.abs(Math.atan2(Math.sin(yaw - this.facing), Math.cos(yaw - this.facing)))
