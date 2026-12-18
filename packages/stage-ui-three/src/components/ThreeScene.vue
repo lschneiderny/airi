@@ -88,11 +88,14 @@ const props = withDefaults(defineProps<{
   enableOrbitControls?: boolean
   showAxes?: boolean
   paused?: boolean
+  /** Whether the model publishes its motion status and takes retries. A settings preview passes `false`. */
+  reportsMotion?: boolean
 }>(), {
   presence: () => presenceBubbleIdle,
   enableOrbitControls: true,
   showAxes: false,
   paused: false,
+  reportsMotion: true,
 })
 
 const emit = defineEmits<{
@@ -1085,6 +1088,7 @@ defineExpose({
         :model-id="requestedModelIdentity?.modelId ?? props.modelId"
         :model-src="requestedModelIdentity?.modelSrc"
         :paused="props.paused"
+        :reports-motion="props.reportsMotion"
         :env-select="envSelect"
         :sky-box-intensity="skyBoxIntensity"
         :npr-irr-s-h="irrSHTex"

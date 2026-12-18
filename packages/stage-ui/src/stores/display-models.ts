@@ -1,6 +1,7 @@
 import { removeDisplayModelSettings } from '@proj-airi/stage-shared/composables'
 import { useExpressionDocuments } from '@proj-airi/stage-shared/expression-documents'
 import { useMMDPerformanceSettings } from '@proj-airi/stage-ui-mmd/stores'
+import { useVRMMotionSettings } from '@proj-airi/stage-ui-three/stores/vrm-motion'
 import { createEventHook, until } from '@vueuse/core'
 import { nanoid } from 'nanoid'
 import { defineStore } from 'pinia'
@@ -60,6 +61,7 @@ const displayModelsPresets: DisplayModel[] = [
 
 export const useDisplayModelsStore = defineStore('display-models', () => {
   const performanceSettings = useMMDPerformanceSettings()
+  const vrmMotionSettings = useVRMMotionSettings()
   const displayModels = ref<DisplayModel[]>([])
 
   // Reports the IDs of models that were removed from this device. The card store removes the
@@ -213,6 +215,7 @@ export const useDisplayModelsStore = defineStore('display-models', () => {
   async function removeDisplayModel(id: string) {
     await removeLocalCopy(id)
     await performanceSettings.removeModel(id)
+    await vrmMotionSettings.removeModel(id)
     removeDisplayModelSettings(id)
     useExpressionDocuments().removeModel(id)
     await displayModelsDeleted.trigger([id])
@@ -228,6 +231,7 @@ export const useDisplayModelsStore = defineStore('display-models', () => {
     displayModels.value = [...displayModelsPresets].sort((a, b) => b.importedAt - a.importedAt)
     for (const id of userModelIds) {
       await performanceSettings.removeModel(id)
+      await vrmMotionSettings.removeModel(id)
       removeDisplayModelSettings(id)
       useExpressionDocuments().removeModel(id)
     }
