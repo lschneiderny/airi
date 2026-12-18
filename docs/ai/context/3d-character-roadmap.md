@@ -651,16 +651,18 @@ In the running app on Linux, inside a QA display, AvatarSample A and an MMD impo
 
 After the merge with the standing library (issue 386), the MMD walk takes her legs over from the groove and center where her stance left them, turns her on the spot about the center where her feet stand, and lets the library performer carry her attention while she walks: Natural's fixation becomes the performer's look target, her eyes lead and her head follows, and she returns her gaze to the walk line before a start, stop, turn or the goal.
 
-Walking limits, measured on the MMD import (leg length 9.71 units) at 10 snapshots a second over five walks:
+Walking limits, measured on the MMD import (leg length 9.71 units) at 10 snapshots a second, the larger of two runs of five walks each:
 
 | Phase | Largest skate per frame | Largest planted-foot drift |
 | --- | --- | --- |
-| Start | 0.001 leg | 0.012 leg |
+| Start | 0.002 leg | 0.015 leg |
 | Straight walking | 0.002 leg | 0.015 leg |
 | Stop | 0.002 leg | 0.013 leg |
-| Turn on the spot | 0.001 leg | 0.013 leg |
-| Taking her legs over | 0.012 leg | 0.032 leg |
-| Handing her legs back | 0.014 leg | 0.050 leg |
+| Turn on the spot | 0.001 leg | 0.014 leg |
+| Taking her legs over, up to the first frame at full weight | 0.023 leg | 0.035 leg |
+| Handing her legs back | 0.018 leg | 0.050 leg |
+
+The take-over figure is one frame: the run that sampled the end of the cross-fade read about 0.02 leg there, and the run that sampled before it read 0.012 leg.
 
 Before the fix for [issue 387](https://github.com/lschneiderny/airi/issues/387), a turn on the spot drifted the planted foot by 0.34 leg with 0.10 leg of skate.
 
@@ -673,7 +675,7 @@ Frame intervals over 20 s in the QA display (requestAnimationFrame, median and 9
 
 No frame in these runs took more than 100 ms; the 2.3 s stall seen once in an earlier run did not return. The QA display renders the MMD scene slower than the user's desktop in both modes. `pnpm perf:cost check` measures the headless runner, which does not play library travel.
 
-Open: the owner has not watched the walks. Natural's gaze arbiter refuses an ordinary cursor glance while she travels, so in the running app she looks at the cursor only near the goal or after she stops; a glance that the arbiter grants is carried by the walk. Handing her legs back drifts a foot by up to 0.05 leg while her hips return from the depth the walk left them at. Dragged to the left edge, her placement can overhang the display by about 15 px. Relaunch was checked only as a reload, because the QA session starts each run with a fresh profile. VRM touch does not reach the mind, so a poke does not start a chase there. VRM publishes no `locomotion` diagnostics, since it does not measure skate. Stop and interruption behavior is issue 374, and crossing displays is issue 375.
+Open: the owner has not watched the walks. Natural's gaze arbiter refuses an ordinary cursor glance while she travels, so in the running app she looks at the cursor only near the goal or after she stops; a glance that the arbiter grants is carried by the walk. Handing her legs back drifts a foot by up to 0.05 leg while her hips return from the depth the walk left them at, and the last frame of taking them over can slip a foot by about 0.02 leg. Dragged to the left edge, her placement can overhang the display by about 15 px. Relaunch was checked only as a reload, because the QA session starts each run with a fresh profile. VRM touch does not reach the mind, so a poke does not start a chase there. VRM publishes no `locomotion` diagnostics, since it does not measure skate. Stop and interruption behavior is issue 374, and crossing displays is issue 375.
 
 ## Open across milestones
 
