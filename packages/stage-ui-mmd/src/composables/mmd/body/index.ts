@@ -353,9 +353,12 @@ export class MMDBody {
         if (!this.input?.enabled)
           return
         // While the library acts standing, the eyes lead its attention: they aim at Natural's target as the head now is.
-        // While library travel carries her, the eyes lead its attention, or rest in the head as it looks along her way.
-        if (this.libraryTravel && this.libraryTravel.weight >= 0.5)
-          this.eyes.apply(clean, { point: this.libraryTravel.looking ? this.travelLook() : null, weight: 1 })
+        // While library travel carries her, the eyes turn as its attention does: they lead a glance and ease back with it.
+        const travelEyes = this.libraryTravel && this.libraryTravel.weight >= 0.5 ? this.libraryTravel.eyeAngles : null
+        if (travelEyes)
+          this.eyes.applyAngles(clean, travelEyes)
+        else if (this.libraryTravel && this.libraryTravel.weight >= 0.5)
+          this.eyes.apply(clean, { point: null, weight: 1 })
         else if (this.library && this.libraryOwn >= 0.5)
           this.eyes.apply(clean, { point: this.resolveAttentionPoint(), weight: 1 })
         else
@@ -893,12 +896,15 @@ export class MMDBody {
   }
 
   /**
-   * What she attends to while library travel carries her: the cursor or the chat while Natural fixates it, through its
-   * gaze arbiter, which admits only glances that outrank travel while she walks; null looks along her way. The travel
-   * performer then glances with the eyes first and returns before a step that needs her attention.
+   * What she attends to while library travel carries her: the cursor or the chat while Natural fixates it, or the point
+   * of a glance Natural holds (such as a poke's), through its gaze arbiter, which admits only glances that outrank travel
+   * while she walks; null looks along her way. The travel performer then glances with the eyes first and returns before
+   * a step that needs her attention.
    */
   private travelLook(): Vector3 | null {
-    return this.input && !this.input.disableLookAt ? this.gazeTarget : null
+    if (!this.input || this.input.disableLookAt)
+      return null
+    return this.gazeTarget ?? (this.input.intent.gaze.held ? this.resolveAttentionPoint() : null)
   }
 
   /** Natural's attention as a world point: the cursor, the chat, or the camera turned by her free fixation. */

@@ -232,6 +232,40 @@ describe('mmd library travel', () => {
     expect(drift).toBeLessThan(0.035)
   })
 
+  it('carries a glance Natural holds at a free fixation, and turns her eyes as the performer does through it and back', () => {
+    const { pipeline, body, bone, setInput, input } = bodyFixture()
+    setInput({ rootMotion: true })
+    body.setLibraryTravel(library)
+    pipeline.step(1 / 60)
+    body.setLocomotionGoal({ goalX: 80, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'debug' })
+    for (let frame = 0; frame < 150; frame++)
+      pipeline.step(1 / 60)
+    expect(body.directorWorld.locomotionMode).toBe('walking')
+    const eye = bone('左目')
+    const attention = () => body.diagnostics.locomotion!.attention!
+    // The fixture's eyes rest unturned, so the eye's local rotation is how far it turned in the head.
+    const eyeTurn = () => 2 * Math.acos(Math.min(1, Math.abs(eye.quaternion.w))) * 180 / Math.PI
+    let mismatch = 0
+    const step = () => {
+      pipeline.step(1 / 60)
+      mismatch = Math.max(mismatch, Math.abs(eyeTurn() - Math.abs(attention().eyeYawDeg)))
+    }
+    // A poke's glance outranks travel and holds as a free fixation off to her side, with no cursor or chat point.
+    const points = { cursor: null, chat: null, camera: new Vector3(0, 21, 40) }
+    setInput({ points, intent: { ...input.intent, gaze: { ...input.intent.gaze, on: 'free', held: true } }, frame: { ...input.frame, fixation: { x: 1, y: 0 } } })
+    for (let frame = 0; frame < 20; frame++)
+      step()
+    expect(attention().looking).toBe(true)
+    expect(attention().headYawDeg).toBeLessThan(-20)
+    // The glance ends while her head is still turned: the eyes follow the performer's back, never resting at once.
+    setInput({ intent: { ...input.intent, gaze: { ...input.intent.gaze, on: 'free', held: false } }, frame: { ...input.frame, fixation: { x: 0, y: 0 } } })
+    for (let frame = 0; frame < 20; frame++)
+      step()
+    expect(attention().looking).toBe(false)
+    expect(Math.abs(attention().eyeYawDeg)).toBeGreaterThan(5)
+    expect(mismatch).toBeLessThan(1)
+  })
+
   it('walks with the generated gait when no library is given', () => {
     const { pipeline, body, mesh, setInput } = bodyFixture()
     setInput({ rootMotion: true })
