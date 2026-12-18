@@ -8,6 +8,7 @@
 */
 
 import type { VRM } from '@pixiv/three-vrm'
+import type { LibraryActLabel, TouchRegion } from '@proj-airi/motion-driver-humanoid/library'
 import type { PresenceBubblePalette, PresenceBubbleState } from '@proj-airi/stage-shared'
 import type { TresContext } from '@tresjs/core'
 import type { DirectionalLight, SphericalHarmonics3, Texture, WebGLRenderer, WebGLRenderTarget } from 'three'
@@ -988,6 +989,10 @@ defineExpose({
   setExpression: (expression: string, intensity = 1) => {
     modelRef.value?.setExpression(expression, intensity)
   },
+  /** A directed library act under VRM Natural; false when it cannot play now. */
+  performAct: (label: LibraryActLabel) => modelRef.value?.performAct(label) ?? false,
+  /** A library touch reaction under VRM Natural; false when it cannot play now. */
+  reactToTouch: (region: TouchRegion) => modelRef.value?.reactToTouch(region) ?? false,
   // NOTICE: External runtime hooks are intentionally separate from internal VRM model hooks.
   // This public frame hook is reserved for live pose/tracking input and is forwarded to VRMModel
   // without exposing the internal model/material lifecycle hook pipeline.

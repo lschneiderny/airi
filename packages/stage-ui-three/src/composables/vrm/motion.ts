@@ -1,16 +1,16 @@
 import type { VRMCore } from '@pixiv/three-vrm-core'
-import type { LibraryPerformer, LibraryRig, RigPose } from '@proj-airi/motion-driver-humanoid/library'
-import type { MotionLibrary } from '@proj-airi/motion-library'
-import type { AnimationClip, AnimationMixer } from 'three'
+import type { LibraryActBody, LibraryActRequest, LibraryPerformer, LibraryRig, LibraryStyle, RigPose } from '@proj-airi/motion-driver-humanoid/library'
+import type { MotionLibrary, Vec3 } from '@proj-airi/motion-library'
+import type { AnimationClip, AnimationMixer, Vector3 } from 'three'
 
 import type { VRMMotionFailure, VRMMotionMode, VRMMotionStatus } from '../../stores/vrm-motion'
 
 import { errorMessageFrom } from '@moeru/std'
-import { buildLibraryRig, createLibraryPerformer, createRigSolver, restingLibraryPose, travelStatus } from '@proj-airi/motion-driver-humanoid/library'
+import { buildLibraryRig, createLibraryPerformer, createRigSolver, DEFAULT_STYLE, restingLibraryPose, travelStatus } from '@proj-airi/motion-driver-humanoid/library'
 import { loadMotionLibrary } from '@proj-airi/motion-library'
 
 import { loadIdleClip, reAnchorRootPositionTrack } from './animation'
-import { applyVRMLibraryPose, readVRMLibraryRest } from './library'
+import { applyVRMLibraryPose, readVRMLibraryRest, vrmToLibrary } from './library'
 
 export interface VRMMotionOptions {
   /** Loads the motion library for Natural. Tests pass a failing loader to stand in for an unavailable library. */
@@ -25,6 +25,9 @@ export interface VRMMotionOptions {
  * releases the old one first: the mixer stops, the performer and its foot anchors are dropped, and the pose returns to
  * rest. When a mode cannot load, the model holds a safe standing pose and the status says why, until a retry or another
  * mode succeeds. Expressions, look-at, constraints and spring bones keep running after it in the frame.
+ *
+ * Under Natural the performer also takes directed acts (`act`), touch reactions, ordinary attention (`look`, which turns
+ * the head while the model's look-at keeps the eyes) and the model's optional style. Animation mode ignores them.
  */
 export class VRMMotion {
   /** The calibrated rig; null when the model lacks hips, so Natural cannot pose it. */
@@ -38,6 +41,10 @@ export class VRMMotion {
   private solver: ReturnType<typeof createRigSolver> | null = null
   private safePose: RigPose | null = null
   private request = 0
+  private actSeq = 0
+  private act: LibraryActRequest | null = null
+  private lookTarget: Vec3 | null = null
+  private style: LibraryStyle = DEFAULT_STYLE
   private readonly loadLibrary: () => Promise<MotionLibrary>
   private readonly loadIdle: (vrm: VRMCore) => Promise<AnimationClip>
 
@@ -76,7 +83,7 @@ export class VRMMotion {
         if (request !== this.request)
           return
         // The performer refuses a library without its rest loop, which is the invalid case that matters here.
-        this.performer = createLibraryPerformer({ library, seed: 1, start: { x: 0, z: 0, yaw: 0, restPhase: 0 } })
+        this.performer = createLibraryPerformer({ library, seed: 1, start: { x: 0, z: 0, yaw: 0, restPhase: 0 }, style: this.style })
         this.solver = createRigSolver(this.rig)
       }
       else {
@@ -103,6 +110,33 @@ export class VRMMotion {
     return this.setMode(this.mode ?? 'natural')
   }
 
+  /**
+   * Asks Natural for a directed act or a touch reaction; false when Natural is not playing, so the host can fall back. A
+   * newer request takes over from the one playing.
+   */
+  perform(act: LibraryActBody): boolean {
+    if (!this.performer || this.state !== 'ready')
+      return false
+    this.act = { ...act, seq: ++this.actSeq } as LibraryActRequest
+    return true
+  }
+
+  /** Where her attention goes, a world point, or null to look ahead. The model's look-at aims the eyes at the same point. */
+  look(point: Vector3 | null): void {
+    this.lookTarget = point && this.rig ? vrmToLibrary(this.vrm, point, this.rig.legLength) : null
+  }
+
+  /** A world point in this model's library frame, in leg lengths; null without a calibrated rig. */
+  toLibrary(point: Vector3): Vec3 | null {
+    return this.rig ? vrmToLibrary(this.vrm, point, this.rig.legLength) : null
+  }
+
+  /** The model's optional style; the default is its calibration. Kept across mode switches. */
+  setStyle(style: LibraryStyle): void {
+    this.style = style
+    this.performer?.setStyle(style)
+  }
+
   /** Writes this frame's pose. Call before `vrm.humanoid.update()`. */
   update(delta: number): void {
     if (this.state === 'ready' && this.mode === 'animation') {
@@ -110,7 +144,7 @@ export class VRMMotion {
       return
     }
     if (this.state === 'ready' && this.performer && this.solver) {
-      const frame = this.performer.step(delta, { goal: null, act: null })
+      const frame = this.performer.step(delta, { goal: null, act: this.act, look: this.lookTarget && { target: this.lookTarget } })
       applyVRMLibraryPose(this.vrm, this.solver.solve(frame.pose, delta).pose)
       return
     }
@@ -130,6 +164,7 @@ export class VRMMotion {
     this.mixer.uncacheRoot(this.mixer.getRoot())
     this.performer = null
     this.solver = null
+    this.act = null
     this.vrm.humanoid.resetNormalizedPose()
   }
 

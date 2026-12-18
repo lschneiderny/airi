@@ -1,10 +1,12 @@
 import type { BroadcastChannelEmitOptions } from '@moeru/eventa/adapters/broadcast-channel'
+import type { LibraryStyle } from '@proj-airi/motion-driver-humanoid/acting'
 import type { TravelStatus } from '@proj-airi/motion-driver-humanoid/library'
 import type { SettingsDocument } from '@proj-airi/stage-shared/composables'
 import type {} from 'pinia-plugin-synced'
 
 import { createContext, defineEventa } from '@moeru/eventa'
 import { createContext as createBroadcastChannelContext } from '@moeru/eventa/adapters/broadcast-channel'
+import { clampStyle, DEFAULT_STYLE } from '@proj-airi/motion-driver-humanoid/acting'
 import { useSettingsDocument } from '@proj-airi/stage-shared/composables'
 import { isEqual, omit } from 'es-toolkit'
 import { defineStore } from 'pinia'
@@ -29,9 +31,25 @@ function sanitizeModes(value: unknown): Record<string, VRMMotionMode> {
   }))
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function isStyle(value: unknown): value is LibraryStyle {
+  return isRecord(value) && typeof value.energy === 'number' && typeof value.armCarry === 'number'
+}
+
+function sanitizeStyles(value: unknown): Record<string, LibraryStyle> {
+  if (!isRecord(value))
+    return {}
+  return Object.fromEntries(Object.entries(value).flatMap(([id, style]) => isStyle(style) ? [[id, clampStyle(style)]] : []))
+}
+
 const entries = {
   /** The choice per display model. A model without one, such as a new import, plays Natural. */
   motionModes: v.optional(v.pipe(v.unknown(), v.transform(sanitizeModes)), {}),
+  /** Natural's optional style per display model. A model without one plays its calibrated default. */
+  libraryStyles: v.optional(v.pipe(v.unknown(), v.transform(sanitizeStyles)), {}),
 }
 export type VRMMotionSettings = SettingsDocument<typeof entries>
 
@@ -52,19 +70,40 @@ export const useVRMMotionSettings = defineStore('vrm-motion-settings', () => {
     return (await settings.update({ motionModes: { ...settings.document.value.motionModes, [modelId]: mode } })).success
   }
 
+  function styleFor(modelId: string): LibraryStyle {
+    const styles = settings.document.value.libraryStyles
+    return Object.hasOwn(styles, modelId) ? styles[modelId] : DEFAULT_STYLE
+  }
+
+  /** Sets the model's Natural style; null returns it to the calibrated default. */
+  async function setStyle(modelId: string, style: LibraryStyle | null) {
+    if (!modelId)
+      return false
+    const styles = settings.document.value.libraryStyles
+    if (style === null)
+      return Object.hasOwn(styles, modelId) ? (await settings.update({ libraryStyles: omit(styles, [modelId]) })).success : true
+    if (!isStyle(style))
+      return false
+    const next = clampStyle(style)
+    if (Object.hasOwn(styles, modelId) && isEqual(styles[modelId], next))
+      return true
+    return (await settings.update({ libraryStyles: { ...styles, [modelId]: next } })).success
+  }
+
   async function removeModel(modelId: string) {
-    if (!Object.hasOwn(settings.document.value.motionModes, modelId))
+    const { motionModes, libraryStyles } = settings.document.value
+    if (!Object.hasOwn(motionModes, modelId) && !Object.hasOwn(libraryStyles, modelId))
       return
-    await settings.update({ motionModes: omit(settings.document.value.motionModes, [modelId]) })
+    await settings.update({ motionModes: omit(motionModes, [modelId]), libraryStyles: omit(libraryStyles, [modelId]) })
   }
 
   async function reset() {
     await settings.reset()
   }
 
-  return { document: settings.document, modeFor, setMotionMode, removeModel, reset }
+  return { document: settings.document, modeFor, setMotionMode, styleFor, setStyle, removeModel, reset }
 }, {
-  synced: { state: true, actions: ['setMotionMode', 'removeModel', 'reset'] },
+  synced: { state: true, actions: ['setMotionMode', 'setStyle', 'removeModel', 'reset'] },
 })
 
 /**

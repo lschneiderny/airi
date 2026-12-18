@@ -1,7 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { describe, expect, it, vi } from 'vitest'
 
-import { useVRMMotionStatus } from './vrm-motion'
+import { useVRMMotionSettings, useVRMMotionStatus } from './vrm-motion'
 
 /** A window's status store, with the retries its stage receives. */
 function openWindow() {
@@ -24,5 +24,18 @@ describe('vrm motion status', () => {
     await vi.waitFor(() => expect(stage.retries).toHaveBeenLastCalledWith('marker'))
 
     expect(stage.retries.mock.calls).toEqual([['same-window'], ['other-window'], ['marker']])
+  })
+})
+
+describe('vrm motion settings', () => {
+  it('keeps a clamped Natural style per model and returns it to the calibrated default', async () => {
+    setActivePinia(createPinia())
+    const settings = useVRMMotionSettings()
+    expect(settings.styleFor('model-a')).toEqual({ energy: 0, armCarry: 0 })
+    expect(await settings.setStyle('model-a', { energy: -0.5, armCarry: 9 })).toBe(true)
+    expect(settings.styleFor('model-a')).toEqual({ energy: -0.5, armCarry: 6 })
+    expect(settings.styleFor('model-b')).toEqual({ energy: 0, armCarry: 0 })
+    expect(await settings.setStyle('model-a', null)).toBe(true)
+    expect(settings.document.libraryStyles).toEqual({})
   })
 })

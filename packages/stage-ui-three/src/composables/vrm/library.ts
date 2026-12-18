@@ -34,6 +34,12 @@ export function readVRMLibraryRest(vrm: VRMCore): LibraryRigRest {
   return { joints }
 }
 
+/** A world point in the model's library frame, divided by its leg length: where she looks or waves. */
+export function vrmToLibrary(vrm: VRMCore, point: Vector3, legLength: number): Vec3 {
+  const at = vrm.scene.worldToLocal(point.clone()).divideScalar(legLength)
+  return facingFlip(vrm) ? [-at.x, at.y, -at.z] : [at.x, at.y, at.z]
+}
+
 const parentQuat = new Quaternion()
 const value = new Quaternion()
 
