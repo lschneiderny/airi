@@ -39,7 +39,7 @@ export interface MMDBodyTick {
   readonly allowTurn: boolean
   readonly rootVelocity: Readonly<Vec3>
   readonly gait: BodyPerformanceInput['gait']
-  /** The library's trunk while it owns her standing (`BodyPerformanceInput.trunk`); absent or null otherwise. */
+  /** The trunk she shows while the library turns it (`BodyPerformanceInput.trunk`); absent or null otherwise. */
   readonly trunk?: BodyPerformanceInput['trunk']
 }
 

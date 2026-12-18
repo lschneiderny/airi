@@ -85,7 +85,7 @@ const SQUARE_UP_SUPPORT = 0.7
  * scenario takes aside.
  */
 const VIEWER_GOAL = 8 * DEG
-/** The trunk channels another writer may own (`BodyPerformanceInput.trunk`): hips, spine, neck and head. */
+/** The trunk channels another writer may show (`BodyPerformanceInput.trunk`): hips, spine, neck and head. */
 const TRUNK_FIRST = channelIndex('hipsYaw')
 const TRUNK_LAST = channelIndex('headRoll')
 /** A held gaze's eye residue. */
@@ -139,6 +139,8 @@ class BodyPerformer {
   private heldSaccade: number | null = null
   /** The foot the turn planner had her stand on at the last tick (`TurnFrame.stance`), as a support. */
   private turnSupport: number | null = null
+  /** The performer's own trunk channels while the corrector clears the arms against a trunk another writer shows. */
+  private readonly ownTrunk = new Float32Array(TRUNK_LAST - TRUNK_FIRST + 1)
 
   constructor(private readonly options: BodyPerformerOptions) {
     const { traits } = options
@@ -386,13 +388,20 @@ class BodyPerformer {
     state.arms.follow(effective, targets, stack.activation, stack.fed, state.unlinked)
     for (let c = 0; c < targets.length; c++)
       frame.channels[c] = limitChannel(c, targets[c])
-    const trunk = input.trunk
-    if (trunk && trunk.weight > 0) {
-      for (let c = TRUNK_FIRST; c <= TRUNK_LAST; c++)
-        frame.channels[c] += trunk.weight * (trunk.channels[c] - frame.channels[c])
-    }
     this.degrade(frame.channels)
+    // The arms clear the trunk she shows; the frame keeps the performer's own trunk for whatever writes it.
+    const shown = input.trunk
+    if (shown) {
+      for (let c = TRUNK_FIRST; c <= TRUNK_LAST; c++) {
+        this.ownTrunk[c - TRUNK_FIRST] = frame.channels[c]
+        frame.channels[c] = shown[c]
+      }
+    }
     state.collision.correct(frame.channels, frame.tick + 1, gait)
+    if (shown) {
+      for (let c = TRUNK_FIRST; c <= TRUNK_LAST; c++)
+        frame.channels[c] = this.ownTrunk[c - TRUNK_FIRST]
+    }
     frame.tick++
     frame.pelvis.x = frame.channels[0] * traits.legLength
     frame.pelvis.y = frame.channels[1] * traits.legLength

@@ -237,9 +237,9 @@ export class MMDBody {
   private libraryOwn = 0
   /** Seconds she has stood free without a break. */
   private freeSeconds = 0
-  /** The trunk the library showed in the last frame, by its share, for the performer's arms. */
+  /** The trunk she showed in the last frame while the library turned it, for the performer's arms; null otherwise. */
   private readonly libraryTrunkChannels = new Float32Array(BODY_CHANNELS.length)
-  private readonly libraryTrunk = { weight: 0, channels: this.libraryTrunkChannels }
+  private libraryTrunk: Float32Array | null = null
   private readonly attentionPoint = new Vector3()
 
   constructor(mmd: MMD, rig: MMDRigProfile, options: { modelKey: string, input: () => MMDBodyInput | null, root?: MMDBodyRoot }) {
@@ -325,10 +325,10 @@ export class MMDBody {
           return
         const own = this.libraryOwn * this.libraryOwn * (3 - 2 * this.libraryOwn)
         this.library.run(context, { own, look: this.resolveAttentionPoint(), poke: this.input.intent.touch.poke })
-        // The performer generates and clears the resting arms around the trunk the library shows, from the next tick.
-        this.libraryTrunk.weight = this.performer ? own : 0
-        if (this.performer && own > 0)
-          this.performer.readTrunk(context.clean, this.libraryTrunkChannels)
+        // The performer clears the resting arms against the trunk she shows, from the next tick.
+        this.libraryTrunk = this.performer && own > 0 ? this.libraryTrunkChannels : null
+        if (this.libraryTrunk)
+          this.performer!.readTrunk(context.clean, this.libraryTrunk)
       } },
       { id: 'eyes', run: ({ clean }) => {
         if (!this.input?.enabled)
@@ -377,7 +377,7 @@ export class MMDBody {
     if (!library) {
       this.libraryOwn = 0
       this.freeSeconds = 0
-      this.libraryTrunk.weight = 0
+      this.libraryTrunk = null
     }
   }
 
@@ -407,7 +407,7 @@ export class MMDBody {
   resetPerformance(): void {
     this.libraryOwn = 0
     this.freeSeconds = 0
-    this.libraryTrunk.weight = 0
+    this.libraryTrunk = null
     this.performer?.reset()
     this.clock.reset()
     this.intent.reset()
@@ -616,7 +616,7 @@ export class MMDBody {
         this.facing *= Math.exp(-BODY_TICK / FACING_HANDOFF)
       if (!this.performer)
         continue
-      this.performer.step(this.intent.tick({ alpha: (k + 1) / due, facingYaw: this.facing, allowTurn: !moving, rootVelocity: this.rootVelocity, gait, trunk: this.libraryTrunk.weight > 0 ? this.libraryTrunk : null }))
+      this.performer.step(this.intent.tick({ alpha: (k + 1) / due, facingYaw: this.facing, allowTurn: !moving, rootVelocity: this.rootVelocity, gait, trunk: this.libraryTrunk }))
       const frame = this.performer.frame
       if (!frame)
         continue
