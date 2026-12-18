@@ -8,16 +8,20 @@
 */
 
 import type { VRM } from '@pixiv/three-vrm'
-import type { LibraryActLabel, TouchRegion } from '@proj-airi/motion-driver-humanoid/library'
+import type { LibraryActLabel, StageTravelRequest, TouchRegion } from '@proj-airi/motion-driver-humanoid/library'
 import type { PresenceBubblePalette, PresenceBubbleState } from '@proj-airi/stage-shared'
+import type { PlacementRect } from '@proj-airi/stage-shared/stage-placement'
+import type { StageWorld } from '@proj-airi/stage-shared/stage-world'
 import type { TresContext } from '@tresjs/core'
 import type { DirectionalLight, SphericalHarmonics3, Texture, WebGLRenderer, WebGLRenderTarget } from 'three'
 
 import type { VrmInteractionTarget } from '../composables/vrm/interaction'
+import type { VRMTravelState } from '../composables/vrm/motion'
 import type { SceneBootstrap, ScenePhase, Vec3 } from '../stores/model-store'
 import type { VrmLifecycleReason } from '../trace'
 
 import { coverRect, presenceBubbleIdle } from '@proj-airi/stage-shared'
+import { stagePixelRatio } from '@proj-airi/stage-shared/stage-world'
 import { Screen } from '@proj-airi/ui'
 import { TresCanvas } from '@tresjs/core'
 import { EffectComposerPmndrs, HueSaturationPmndrs } from '@tresjs/post-processing'
@@ -91,6 +95,13 @@ const props = withDefaults(defineProps<{
   paused?: boolean
   /** Whether the model publishes its motion status and takes retries. A settings preview passes `false`. */
   reportsMotion?: boolean
+  /**
+   * The desktop stage's world. While set, the camera takes its calibration, the canvas is transparent with no orbit
+   * controls or background, and she stands and walks on its floor line.
+   */
+  stageWorld?: StageWorld
+  /** The stage host's goal and facing for each Natural frame; see `travel` on the VRM model. */
+  travel?: (state: VRMTravelState & { walks: boolean }) => StageTravelRequest | null
 }>(), {
   presence: () => presenceBubbleIdle,
   enableOrbitControls: true,
@@ -103,6 +114,12 @@ const emit = defineEmits<{
   (e: 'loadModelProgress', value: number): void
   (e: 'error', value: unknown): void
   (e: 'vrmInteract', value: VrmInteractionTarget): void
+  /** Stage mode only: her measured height and foot baseline and the model URL measured, or null when she goes. */
+  (e: 'stageModel', value: { height: number, footBaselineY: number, src: string } | null): void
+  /** Stage mode only: her projected rect in work-area DIP changed. */
+  (e: 'placement', value: PlacementRect): void
+  /** Stage mode only: her root x in model units changed. */
+  (e: 'root', value: number): void
 }>()
 /**
  * Colours for the presence bubble, read from elements carrying the project's own
@@ -263,14 +280,16 @@ async function syncBackground() {
   if (!scene)
     return
 
-  const url = props.backgroundUrl
+  // The desktop stage is transparent: no scene art behind her.
+  const url = props.stageWorld ? null : props.backgroundUrl
   if (!url) {
     scene.background = null
     backgroundTexture.value?.dispose()
     backgroundTexture.value = undefined
     // The skybox shares this slot and steps aside while a scene is set. Handing it
-    // back costs nothing, where reloading the HDRI would.
-    skyBoxEnvRef.value?.restoreBackground()
+    // back costs nothing, where reloading the HDRI would. The desktop stage keeps it clear.
+    if (!props.stageWorld)
+      skyBoxEnvRef.value?.restoreBackground()
     return
   }
 
@@ -291,7 +310,7 @@ async function syncBackground() {
 
   // A later scene wins, and so does a later context: both can be replaced while the
   // texture loads.
-  if (props.backgroundUrl !== url || tresContextRef.value !== context) {
+  if (props.backgroundUrl !== url || props.stageWorld || tresContextRef.value !== context) {
     texture.dispose()
     return
   }
@@ -302,7 +321,9 @@ async function syncBackground() {
   layoutBackground()
 }
 
-watch(() => props.backgroundUrl, () => void syncBackground())
+watch([() => props.backgroundUrl, () => !!props.stageWorld], () => void syncBackground())
+/** The stage caps the drawing buffer at one pixel per DIP, as MMD's does. */
+const canvasPixelRatio = computed(() => props.stageWorld ? stagePixelRatio(defaultWindow?.devicePixelRatio ?? 1, renderScale.value) : renderScale.value)
 // TresCanvas pins the canvas to 100% of its parent but debounces its own sizing, so a
 // drag leaves the element at the new size and the buffer at the old one, scaled to fill
 // it. Sizing here closes that gap; the debounced pass reaches the same values.
@@ -1004,6 +1025,10 @@ defineExpose({
     return tresContextRef.value?.renderer.instance.domElement
   },
   camera: () => camera.value,
+  /** Moves her root along the stage floor line, as after a drag or a teleport. A no-op without a model. */
+  setRootX: (x: number) => modelRef.value?.place(x),
+  /** Her root and gait as of the last frame, or null without a model. */
+  travelRoot: () => modelRef.value?.travelRoot() ?? null,
   renderer: () => tresContextRef.value?.renderer.instance,
   scene: () => modelRef.value?.scene,
   readRenderTargetRegionAtClientPoint,
@@ -1035,15 +1060,17 @@ defineExpose({
       :height="height"
       :camera="camera"
       :antialias="true"
-      :dpr="renderScale"
+      :dpr="canvasPixelRatio"
       :fps-limit="maxFps > 0 ? maxFps : Infinity"
       :tone-mapping="ACESFilmicToneMapping"
       :tone-mapping-exposure="1"
       :clear-alpha="0"
+      :preserve-drawing-buffer="true"
       @ready="onTresReady"
       @render="onTresRender"
     >
       <OrbitControls
+        v-if="!props.stageWorld"
         ref="controlsRef"
         :control-enable="controlEnable"
         :model-size="modelSize"
@@ -1055,7 +1082,7 @@ defineExpose({
         v-if="envSelect === 'skyBox'"
         ref="skyBoxEnvRef"
         :sky-box-src="skyBoxSrc"
-        :as-background="!backgroundUrl"
+        :as-background="!backgroundUrl && !props.stageWorld"
         @sky-box-ready="onSkyBoxReady"
       />
       <TresHemisphereLight
@@ -1104,6 +1131,11 @@ defineExpose({
         :camera-position="cameraPosition"
         :camera="camera"
         :screen-bounding-box="getScreenBBox"
+        :stage="props.stageWorld"
+        :travel="props.travel"
+        @stage-model="emit('stageModel', $event && { height: $event.extent.height, footBaselineY: $event.footBaselineY, src: $event.src })"
+        @placement="emit('placement', $event)"
+        @root="emit('root', $event)"
         @loading-progress="(val: number) => emit('loadModelProgress', val)"
         @load-start="onVRMModelLoadStart"
         @scene-bootstrap="onVRMSceneBootstrap"

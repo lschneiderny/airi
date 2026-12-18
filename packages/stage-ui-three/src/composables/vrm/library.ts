@@ -9,7 +9,7 @@ import { Quaternion, Vector3 } from 'three'
  * A VRM 0.x humanoid faces -Z and a VRM 1.0 humanoid +Z, as library space does. A rig that faces -Z is turned half a
  * turn about Y, which negates X and Z of positions and of rotation axes, as `clipFromLibraryTrack` mirrors them.
  */
-function facingFlip(vrm: VRMCore): boolean {
+export function facingFlip(vrm: VRMCore): boolean {
   return vrm.meta?.metaVersion === '0'
 }
 

@@ -7,7 +7,9 @@
 */
 
 import type { VRM } from '@pixiv/three-vrm'
-import type { LibraryActLabel, TouchRegion } from '@proj-airi/motion-driver-humanoid/library'
+import type { LibraryActLabel, StageTravelRequest, TouchRegion } from '@proj-airi/motion-driver-humanoid/library'
+import type { PlacementRect } from '@proj-airi/stage-shared/stage-placement'
+import type { StageExtent, StageWorld } from '@proj-airi/stage-shared/stage-world'
 import type {
   Group,
   Material,
@@ -27,11 +29,13 @@ import type {
   VrmMaterialHookContext,
 } from '../../composables/vrm/hooks'
 import type { VrmInteractionColliderSet } from '../../composables/vrm/interaction'
+import type { VRMTravelState } from '../../composables/vrm/motion'
 import type { SceneBootstrap, TrackingMode, Vec3 } from '../../stores/model-store'
 import type { VrmLifecycleReason } from '../../trace'
 import type { ManagedVrmInstance } from './vrm-instance-cache'
 
 import { VRMUtils } from '@pixiv/three-vrm'
+import { applyStageCamera, measureStageExtent, projectCharacterPlacement } from '@proj-airi/stage-shared/stage-world'
 import { useLoop, useTresContext } from '@tresjs/core'
 import { until } from '@vueuse/core'
 import {
@@ -76,6 +80,7 @@ import { loadVrm } from '../../composables/vrm/core'
 import { useVRMEmote } from '../../composables/vrm/expression'
 import { createVrmInteractionColliders } from '../../composables/vrm/interaction'
 import { resolveInternalVrmHooks } from '../../composables/vrm/internal-hooks'
+import { facingFlip } from '../../composables/vrm/library'
 import { useVRMLipSync } from '../../composables/vrm/lip-sync'
 import { VRMMotion } from '../../composables/vrm/motion'
 import { useVRMMotionSettings, useVRMMotionStatus } from '../../stores/vrm-motion'
@@ -138,6 +143,14 @@ const props = withDefaults(defineProps<{
   cameraPosition: Vec3
 
   camera: PerspectiveCamera
+  /**
+   * The desktop stage: the camera takes the stage calibration, the group stands at the stage origin with her feet on
+   * the floor line, turned to face the camera, and Natural's root carries her along the floor. The saved offset and
+   * rotation do not apply.
+   */
+  stage?: StageWorld
+  /** The stage host's goal and facing for the next Natural frame, from her root and gait after the last one. */
+  travel?: (state: VRMTravelState & { walks: boolean }) => StageTravelRequest | null
 }>(), {
   paused: false,
   reportsMotion: true,
@@ -156,6 +169,15 @@ const emit = defineEmits<{
 
   (e: 'error', value: unknown): void
   (e: 'loaded', value: string): void
+  /**
+   * Stage mode only: her extent about the root and her foot baseline, measured standing once per model, with the model
+   * URL measured; null when it goes.
+   */
+  (e: 'stageModel', value: { extent: StageExtent, footBaselineY: number, src: string } | null): void
+  /** Stage mode only: her projected rect in work-area DIP changed. */
+  (e: 'placement', value: PlacementRect): void
+  /** Stage mode only: her root x in model units changed. */
+  (e: 'root', value: number): void
 }>()
 
 const {
@@ -200,6 +222,8 @@ const vrmAnimationMixer = ref<AnimationMixer>()
 const vrmMotion = shallowRef<VRMMotion>()
 /** The id of the committed model; while a replacement loads, `modelId` already names the replacement. */
 const shownModelId = ref<string>()
+/** The URL of the committed model; `modelSrc` can already name a replacement that is still loading. */
+let shownModelSrc: string | undefined
 const motionSettings = useVRMMotionSettings()
 const motionStatus = useVRMMotionStatus()
 const { onBeforeRender, stop, start } = useLoop()
@@ -312,31 +336,63 @@ function getManagedVrmScopeKey() {
   return typeof window !== 'undefined' ? window.location.href : 'unknown'
 }
 
-function getActiveManagedVrmInstance() {
-  if (!modelSrc.value || !vrm.value || !vrmGroup.value || !vrmAnimationMixer.value || !vrmMotion.value || !vrmEmote.value)
+function getActiveManagedVrmInstance(): ManagedVrmInstance | undefined {
+  if (!shownModelSrc || !vrm.value || !vrmGroup.value || !vrmAnimationMixer.value || !vrmMotion.value || !vrmEmote.value)
     return undefined
 
-  return createManagedVrmInstance({
-    emote: vrmEmote.value,
-    group: vrmGroup.value,
-    interactionColliders: interactionColliders.value!,
-    mixer: vrmAnimationMixer.value,
-    motion: vrmMotion.value,
-    vrm: vrm.value,
-  })
+  // The shown model keeps the URL it was committed from, though `modelSrc` may already request a replacement, so a
+  // cleanup caches it under its own URL and a measurement names it truly.
+  return {
+    ...createManagedVrmInstance({
+      emote: vrmEmote.value,
+      group: vrmGroup.value,
+      interactionColliders: interactionColliders.value!,
+      mixer: vrmAnimationMixer.value,
+      motion: vrmMotion.value,
+      vrm: vrm.value,
+    }),
+    modelSrc: shownModelSrc,
+  }
 }
 
 function clearActiveManagedVrmRefs() {
   vrmAnimationMixer.value = undefined
   vrmMotion.value = undefined
   shownModelId.value = undefined
+  shownModelSrc = undefined
   vrmEmote.value = undefined
   vrm.value = undefined
   vrmGroup.value = undefined
   interactionColliders.value = undefined
 }
 
-function applyModelTransform(group: Group) {
+/** Stage mode: how far below the group origin her soles rest, measured once per model. */
+let stageFootBaselineY = 0
+/** Stage mode: the next frame measures her standing pose. */
+let stageMeasurePending = false
+/** Stage mode: her extent about the root once measured, and the placement last emitted. */
+let stageExtent: StageExtent | undefined
+let stagePlacement: { rect: PlacementRect, rootX: number } | undefined
+
+/** Emits her projected rect and root x when either changed. */
+function publishStagePlacement(rootX: number) {
+  if (!props.stage || !stageExtent)
+    return
+  const rect = projectCharacterPlacement(props.stage.calibration, stageExtent, rootX)
+  const previous = stagePlacement
+  if (previous && previous.rootX === rootX && previous.rect.x === rect.x && previous.rect.y === rect.y && previous.rect.width === rect.width && previous.rect.height === rect.height)
+    return
+  stagePlacement = { rect, rootX }
+  emit('placement', rect)
+  emit('root', rootX)
+}
+
+function applyModelTransform(group: Group, model: VRM | undefined = vrm.value) {
+  if (props.stage) {
+    group.position.set(0, -stageFootBaselineY, 0)
+    group.rotation.y = model && facingFlip(model) ? Math.PI : 0
+    return
+  }
   group.position.set(
     modelOffset.value.x,
     modelOffset.value.y,
@@ -348,7 +404,11 @@ function applyModelTransform(group: Group) {
 function applyManagedVrmInstance(instance: ManagedVrmInstance) {
   // A reload creates a new group while the saved transform can stay unchanged.
   // Apply it during every commit because the value watchers will not run again.
-  applyModelTransform(instance.group)
+  stageFootBaselineY = 0
+  stageExtent = undefined
+  stagePlacement = undefined
+  stageMeasurePending = !!props.stage
+  applyModelTransform(instance.group, instance.vrm)
   vrm.value = instance.vrm
   vrmGroup.value = instance.group
   vrmAnimationMixer.value = instance.mixer
@@ -358,6 +418,7 @@ function applyManagedVrmInstance(instance: ManagedVrmInstance) {
   // A commit happens only for the current load request, so `modelId` names this instance here. Until the next commit
   // it may name a replacement that is still loading.
   shownModelId.value = modelId.value
+  shownModelSrc = instance.modelSrc
   // A cached instance still holds the listener of the component that made it.
   instance.motion.onStatus = () => {
     if (vrmMotion.value === instance.motion)
@@ -499,8 +560,14 @@ function bindManagedVrmInstanceRenderLoop() {
     const traceStart = isStageThreeRuntimeTraceEnabled() ? performance.now() : 0
     const tracingEnabled = traceStart > 0
 
+    // The canvas resize rebuilds a symmetric frustum; the stage's off-axis one is set again before every frame.
+    if (props.stage)
+      applyStageCamera(camera.value, props.stage.calibration)
     const animationMixerMs = measureFrameStep(tracingEnabled, () => {
-      vrmMotion.value?.update(delta)
+      const motion = vrmMotion.value
+      if (motion && props.travel)
+        motion.setTravel(props.travel({ ...motion.travelRoot, walks: motion.walks }))
+      motion?.update(delta)
     })
     const activeVrm = vrm.value
     const activeVrmGroup = vrmGroup.value
@@ -522,6 +589,10 @@ function bindManagedVrmInstanceRenderLoop() {
     const humanoidMs = measureFrameStep(tracingEnabled, () => {
       activeVrm?.humanoid.update()
     })
+    if (stageMeasurePending && activeVrm && activeVrmGroup && vrmMotion.value && vrmMotion.value.status.state !== 'loading')
+      measureStage(activeVrm, activeVrmGroup, vrmMotion.value.travelRoot.rootX)
+    if (vrmMotion.value)
+      publishStagePlacement(vrmMotion.value.travelRoot.rootX)
     const lookAtMs = measureFrameStep(tracingEnabled, () => {
       activeVrm?.lookAt?.update?.(delta)
     })
@@ -579,6 +650,29 @@ function bindManagedVrmInstanceRenderLoop() {
       })
     }
   }).off
+}
+
+/**
+ * Measures her standing pose on the stage, skinned, with the group at the stage origin: her extent about the root and
+ * how far below the origin her soles rest. Then the group stands her on the floor line.
+ */
+function measureStage(model: VRM, group: Group, rootX: number) {
+  stageMeasurePending = false
+  stageFootBaselineY = 0
+  applyModelTransform(group, model)
+  group.updateMatrixWorld(true)
+  const box = new Box3().setFromObject(model.scene, true)
+  if (box.isEmpty())
+    return
+  const center = box.getCenter(new Vector3())
+  const size = box.getSize(new Vector3())
+  const measured = measureStageExtent({ center: [center.x - rootX, center.y, center.z], size: size.toArray() })
+  stageFootBaselineY = measured.footBaselineY
+  stageExtent = measured.extent
+  applyModelTransform(group, model)
+  group.updateMatrixWorld(true)
+  if (shownModelSrc)
+    emit('stageModel', { ...measured, src: shownModelSrc })
 }
 
 function commitManagedVrmInstance(
@@ -1037,6 +1131,17 @@ onMounted(async () => {
     if (vrmGroup.value)
       applyModelTransform(vrmGroup.value)
   }, { immediate: true })
+  // Entering or leaving the stage moves the group; on the stage she is measured standing on the next frame.
+  watch(() => !!props.stage, (stage) => {
+    stageFootBaselineY = 0
+    stageExtent = undefined
+    stagePlacement = undefined
+    stageMeasurePending = stage
+    if (vrmGroup.value)
+      applyModelTransform(vrmGroup.value)
+    if (!stage)
+      emit('stageModel', null)
+  })
   // update NPR sky box
   watch([envSelect, skyBoxIntensity, nprIrrSH], async () => {
     if (!vrm.value)
@@ -1192,6 +1297,10 @@ defineExpose({
     vrmFrameRuntimeHook.value = hook
   },
   scene: computed(() => vrm.value?.scene),
+  /** Her root and gait as of the last frame, or null without a model. */
+  travelRoot: () => vrmMotion.value?.travelRoot ?? null,
+  /** Puts her root at `x` on the stage, as after a drag or a teleport. */
+  place: (x: number) => vrmMotion.value?.place(x),
   lookAtUpdate(target: Vec3) {
     idleEyeSaccades.instantUpdate(vrm.value, target)
   },

@@ -1,16 +1,16 @@
 import type { VRMCore } from '@pixiv/three-vrm-core'
-import type { LibraryActBody, LibraryActRequest, LibraryPerformer, LibraryRig, LibraryStyle, RigPose } from '@proj-airi/motion-driver-humanoid/library'
+import type { LibraryActBody, LibraryActRequest, LibraryRig, LibraryStyle, RigPose, StageTravel, StageTravelFrame, StageTravelRequest } from '@proj-airi/motion-driver-humanoid/library'
 import type { MotionLibrary, Vec3 } from '@proj-airi/motion-library'
 import type { AnimationClip, AnimationMixer, Vector3 } from 'three'
 
 import type { VRMMotionFailure, VRMMotionMode, VRMMotionStatus } from '../../stores/vrm-motion'
 
 import { errorMessageFrom } from '@moeru/std'
-import { buildLibraryRig, createLibraryPerformer, createRigSolver, DEFAULT_STYLE, restingLibraryPose, travelStatus } from '@proj-airi/motion-driver-humanoid/library'
+import { buildLibraryRig, createRigSolver, createStageTravel, DEFAULT_STYLE, restingLibraryPose, travelStatus } from '@proj-airi/motion-driver-humanoid/library'
 import { loadMotionLibrary } from '@proj-airi/motion-library'
 
 import { loadIdleClip, reAnchorRootPositionTrack } from './animation'
-import { applyVRMLibraryPose, readVRMLibraryRest, vrmToLibrary } from './library'
+import { applyVRMLibraryPose, facingFlip, readVRMLibraryRest, vrmToLibrary } from './library'
 
 export interface VRMMotionOptions {
   /** Loads the motion library for Natural. Tests pass a failing loader to stand in for an unavailable library. */
@@ -19,6 +19,16 @@ export interface VRMMotionOptions {
   loadIdle?: (vrm: VRMCore) => Promise<AnimationClip>
 }
 
+/** What the travel of the last Natural frame left: her root on the stage, the gait mode and her leg length. */
+export interface VRMTravelState {
+  /** Root x in model units along the stage's x, where library +X points. */
+  rootX: number
+  mode: StageTravelFrame['mode']
+  legLength: number
+}
+
+const NO_TRAVEL: StageTravelRequest = { goal: null, facing: null }
+
 /**
  * The one writer of a VRM's normalized humanoid pose. It plays the chosen mode: Natural through the shared library
  * performer and the rig calibrated when the model loaded, or the library idle on the animation mixer. A mode switch
@@ -26,8 +36,12 @@ export interface VRMMotionOptions {
  * rest. When a mode cannot load, the model holds a safe standing pose and the status says why, until a retry or another
  * mode succeeds. Expressions, look-at, constraints and spring bones keep running after it in the frame.
  *
- * Under Natural the performer also takes directed acts (`act`), touch reactions, ordinary attention (`look`, which turns
- * the head while the model's look-at keeps the eyes) and the model's optional style. Animation mode ignores them.
+ * Natural carries her root on `vrm.scene`: the travel's root moves and turns that node inside the model group, and the
+ * pose is written relative to it. Without a stage host the root stays where she stands, so the window shows her as
+ * before; on the desktop stage the host's goals walk her across the stage.
+ *
+ * Under Natural the same performer also takes directed acts (`act`), touch reactions, ordinary attention (`look`, which
+ * turns the head while the model's look-at keeps the eyes) and the model's optional style. Animation mode ignores them.
  */
 export class VRMMotion {
   /** The calibrated rig; null when the model lacks hips, so Natural cannot pose it. */
@@ -37,13 +51,16 @@ export class VRMMotion {
   private mode: VRMMotionMode | null = null
   private state: VRMMotionStatus['state'] = 'loading'
   private failure: VRMMotionFailure | null = null
-  private performer: LibraryPerformer | null = null
-  private solver: ReturnType<typeof createRigSolver> | null = null
+  private travel: StageTravel | null = null
+  private travelState: VRMTravelState | null = null
+  /** The goal and facing the next Natural frame walks to; the stage host sets it, the classic window never does. */
+  private travelRequest: StageTravelRequest = NO_TRAVEL
   private safePose: RigPose | null = null
   private request = 0
   private actSeq = 0
   private act: LibraryActRequest | null = null
-  private lookTarget: Vec3 | null = null
+  /** Where her attention goes, a world point; converted into the performer's frame each frame as her root moves. */
+  private lookPoint: Vector3 | null = null
   private style: LibraryStyle = DEFAULT_STYLE
   private readonly loadLibrary: () => Promise<MotionLibrary>
   private readonly loadIdle: (vrm: VRMCore) => Promise<AnimationClip>
@@ -83,8 +100,7 @@ export class VRMMotion {
         if (request !== this.request)
           return
         // The performer refuses a library without its rest loop, which is the invalid case that matters here.
-        this.performer = createLibraryPerformer({ library, seed: 1, start: { x: 0, z: 0, yaw: 0, restPhase: 0 }, style: this.style })
-        this.solver = createRigSolver(this.rig)
+        this.travel = createStageTravel({ library, rig: this.rig, seed: 1, start: this.travelState ? { x: this.travelState.rootX, yaw: 0 } : undefined, style: this.style })
       }
       else {
         const clip = await this.loadIdle(this.vrm)
@@ -115,7 +131,7 @@ export class VRMMotion {
    * newer request takes over from the one playing.
    */
   perform(act: LibraryActBody): boolean {
-    if (!this.performer || this.state !== 'ready')
+    if (!this.travel || this.state !== 'ready')
       return false
     this.act = { ...act, seq: ++this.actSeq } as LibraryActRequest
     return true
@@ -123,18 +139,28 @@ export class VRMMotion {
 
   /** Where her attention goes, a world point, or null to look ahead. The model's look-at aims the eyes at the same point. */
   look(point: Vector3 | null): void {
-    this.lookTarget = point && this.rig ? vrmToLibrary(this.vrm, point, this.rig.legLength) : null
+    this.lookPoint = point ? (this.lookPoint ?? point.clone()).copy(point) : null
   }
 
-  /** A world point in this model's library frame, in leg lengths; null without a calibrated rig. */
+  /**
+   * A world point in the performer's frame, in leg lengths, wherever her root has walked: where she looks or waves. Null
+   * without a calibrated rig.
+   */
   toLibrary(point: Vector3): Vec3 | null {
-    return this.rig ? vrmToLibrary(this.vrm, point, this.rig.legLength) : null
+    if (!this.rig)
+      return null
+    // `vrm.scene` stands on her root, so its frame is the root's: turn and move it into the performer's.
+    const [x, y, z] = vrmToLibrary(this.vrm, point, this.rig.legLength)
+    const root = this.travel?.root ?? { x: 0, z: 0, yaw: 0 }
+    const cos = Math.cos(root.yaw)
+    const sin = Math.sin(root.yaw)
+    return [root.x / this.rig.legLength + cos * x + sin * z, y, root.z / this.rig.legLength - sin * x + cos * z]
   }
 
   /** The model's optional style; the default is its calibration. Kept across mode switches. */
   setStyle(style: LibraryStyle): void {
     this.style = style
-    this.performer?.setStyle(style)
+    this.travel?.setStyle(style)
   }
 
   /** Writes this frame's pose. Call before `vrm.humanoid.update()`. */
@@ -143,14 +169,43 @@ export class VRMMotion {
       this.mixer.update(delta)
       return
     }
-    if (this.state === 'ready' && this.performer && this.solver) {
-      const frame = this.performer.step(delta, { goal: null, act: this.act, look: this.lookTarget && { target: this.lookTarget } })
-      applyVRMLibraryPose(this.vrm, this.solver.solve(frame.pose, delta).pose)
+    if (this.state === 'ready' && this.travel) {
+      const target = this.lookPoint && this.toLibrary(this.lookPoint)
+      const frame = this.travel.step(delta, { act: this.act, look: target && { target } }, this.travelRequest)
+      this.placeRoot(frame.root)
+      this.travelState = { rootX: frame.root.x, mode: frame.mode, legLength: this.travel.legLength }
+      applyVRMLibraryPose(this.vrm, frame.pose)
       return
     }
     // Loading or failed: a calm standing pose instead of the T-pose, so the model stays visible and usable.
     if (this.safePose)
       applyVRMLibraryPose(this.vrm, this.safePose)
+  }
+
+  /** The stage host's goal and facing for the next Natural frames; `null` stops her where she stands. */
+  setTravel(request: StageTravelRequest | null): void {
+    this.travelRequest = request ?? NO_TRAVEL
+  }
+
+  /** Her root and gait as of the last frame. Outside Natural she stands where her root last was. */
+  get travelRoot(): VRMTravelState {
+    const legLength = this.rig?.legLength ?? 1
+    return this.travel && this.travelState ? this.travelState : { rootX: this.travelState?.rootX ?? 0, mode: 'idle', legLength }
+  }
+
+  /** True while Natural plays on a rig that can walk, so the stage host may give her goals. */
+  get walks(): boolean {
+    return this.state === 'ready' && this.travel !== null && this.rig?.travel.available === true
+  }
+
+  /** Puts her root at `x` facing the viewer, as after a drag or a teleport; the foot anchors start over there. */
+  place(x: number): void {
+    this.travel?.place(x, 0)
+    if (this.travel)
+      this.placeRoot(this.travel.root)
+    this.travelState = { rootX: x, mode: 'idle', legLength: this.rig?.legLength ?? 1 }
+    if (!this.travel)
+      this.placeRoot({ x, z: 0, yaw: 0 })
   }
 
   dispose(): void {
@@ -162,10 +217,20 @@ export class VRMMotion {
     this.mixer.stopAllAction()
     // Each load makes a new idle clip; drop the old actions so switching back and forth does not pile them up.
     this.mixer.uncacheRoot(this.mixer.getRoot())
-    this.performer = null
-    this.solver = null
+    this.travel = null
+    this.travelRequest = NO_TRAVEL
     this.act = null
+    this.lookPoint = null
+    // The animation mode and the safe pose stand at the root's last place, which the stage host still reports.
     this.vrm.humanoid.resetNormalizedPose()
+  }
+
+  /** Moves `vrm.scene` to the travel root; a rig that faces -Z is turned half a turn, as its pose is. */
+  private placeRoot(root: { x: number, z: number, yaw: number }): void {
+    const flip = facingFlip(this.vrm)
+    this.vrm.scene.position.set(flip ? -root.x : root.x, this.vrm.scene.position.y, flip ? -root.z : root.z)
+    this.vrm.scene.rotation.y = root.yaw
+    this.vrm.scene.updateMatrixWorld(true)
   }
 
   private setState(state: VRMMotionStatus['state'], failure: VRMMotionFailure | null): void {
