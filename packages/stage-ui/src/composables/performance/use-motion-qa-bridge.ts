@@ -4,7 +4,7 @@ import type { PerformanceInputs, PerformanceState } from '@proj-airi/stage-share
 
 import type { EmotionPayload } from '../../constants/emotions'
 import type { SituationGateEvaluation } from '../../stores/devtools/situation-observability'
-import type { MotionQaChatHooks, MotionQaIdleHook } from './use-motion-qa-events'
+import type { MotionQaChatHooks, MotionQaIdleHook, MotionQaSpeechActingHook } from './use-motion-qa-events'
 
 import { defineInvokeHandler } from '@moeru/eventa'
 import { errorMessageFrom } from '@moeru/std'
@@ -60,6 +60,8 @@ export interface MotionQaBridgeOptions {
   mind: Pick<CharacterMind, 'onStep'>
   /** The stage's idle reports from either scene; the event log records each one. */
   onIdle: MotionQaIdleHook
+  /** The stage's speech acting reports; the event log records each one. */
+  onSpeechActing?: MotionQaSpeechActingHook
   /** Shared scene lifecycle: true after the selected renderer reports mounted. */
   modelLoaded?: () => boolean
   prepareModelImport?: () => void
