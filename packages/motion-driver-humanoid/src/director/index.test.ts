@@ -283,13 +283,22 @@ describe('body director home, goals, roam and tools', () => {
     expect(issued.intent.locomotion).toMatchObject({ goalX: -4, reason: 'debug', urgency: STROLL_URGENCY })
   })
 
-  it('never replaces a goal in progress before the minimum dwell', () => {
+  it('replaces a goal in progress at once when the user asks again', () => {
     const first = decide(world({ debugGoal: { seq: 1, x: 4, urgency: WALK_URGENCY } }))
-    const early = decide(world({ nowMs: GOAL_MIN_DWELL_MS - 1, debugGoal: { seq: 2, x: -4, urgency: WALK_URGENCY } }), first.memory)
-    const later = decide(world({ nowMs: GOAL_MIN_DWELL_MS, debugGoal: { seq: 2, x: -4, urgency: WALK_URGENCY } }), early.memory)
+    const redirected = decide(world({ nowMs: 500, rootX: 1, locomotionMode: 'walking', debugGoal: { seq: 2, x: -4, urgency: WALK_URGENCY } }), first.memory)
 
-    expect(early.intent.locomotion.goalX).toBe(4)
-    expect(later.intent.locomotion.goalX).toBe(-4)
+    expect(redirected.intent.locomotion).toMatchObject({ goalX: -4, reason: 'debug' })
+    expect(redirected.memory.pendingGoal).toBeNull()
+  })
+
+  it('keeps the user\'s walk against a chase the attend window open at the request asked for', () => {
+    const base = { attend: { untilMs: 60_000, touchSeq: 1, chatSeq: 0, chatOpenSeq: 0 }, cursorOnStage: true, cursorX: 0 }
+    const asked = decide(world({ ...base, nowMs: 1_000, debugGoal: { seq: 1, x: 8, urgency: WALK_URGENCY } }))
+    const walking = decide(world({ ...base, nowMs: 1_000 + GOAL_MIN_DWELL_MS, rootX: 5, locomotionMode: 'walking' }), asked.memory)
+    const newAttend = decide(world({ ...base, attend: { ...base.attend, untilMs: 70_000, touchSeq: 2 }, nowMs: 2_000 + GOAL_MIN_DWELL_MS, rootX: 6, locomotionMode: 'walking' }), walking.memory)
+
+    expect(walking.intent.locomotion).toMatchObject({ goalX: 8, reason: 'debug' })
+    expect(newAttend.intent.locomotion.reason).toBe('approach-cursor')
   })
 
   it('keeps no hurry once she stands at the goal she hurried to', () => {
@@ -964,7 +973,6 @@ describe('body director actions', () => {
     const goal = { seq: 1, x: 10, urgency: WALK_URGENCY }
     const enders: Array<[string, Partial<DirectorInput>]> = [
       ['an interaction', { attend: { untilMs: null, touchSeq: 1, chatSeq: 0, chatOpenSeq: 0 } }],
-      ['a drag', { dragging: true }],
       ['a chat unfold', { attend: { untilMs: null, touchSeq: 0, chatSeq: 1, chatOpenSeq: 1 }, chatX: 6 }],
       ['going away', { away: true, performance: performance('idle') }],
     ]
@@ -1427,5 +1435,176 @@ describe('body director unasked clips', () => {
     const stop = decide(world({ nowMs: 1_000, actionRequest: action(2, { clipId: '', source: 'idle' }) }), playing.memory)
 
     expect(stop.intent.action).toMatchObject({ seq: 1 })
+  })
+})
+
+describe('body director stop walking and drag', () => {
+  const goal = { seq: 1, x: 10, urgency: WALK_URGENCY }
+  const chase = { untilMs: 60_000, touchSeq: 1, chatSeq: 0, chatOpenSeq: 0 }
+
+  it('drops the walk at once and stays where she stopped, past the return-home delay and a stale chase window', () => {
+    const walking = decide(world({ debugGoal: goal }))
+    const stopped = decide(world({ nowMs: 1_000, rootX: 4, locomotionMode: 'walking', debugGoal: goal, stopWalkingSeq: 1 }), walking.memory)
+    const later = run([
+      world({ nowMs: 2_000, rootX: 4.3, debugGoal: goal, stopWalkingSeq: 1 }),
+      world({ nowMs: 1_000 + RETURN_HOME_DELAY_MS + 1, rootX: 4.3, debugGoal: goal, stopWalkingSeq: 1 }),
+    ], stopped.memory)
+
+    expect(walking.intent.locomotion.goalX).toBe(10)
+    expect(stopped.intent.locomotion).toMatchObject({ goalX: null, reason: 'stay' })
+    expect(stopped.memory).toMatchObject({ standstill: true, answeredAttendUntilMs: null })
+    expect(later.intent.locomotion.goalX).toBeNull()
+  })
+
+  it('ends a looping clip on a drag and drops the walk it held', () => {
+    const walking = decide(world({ debugGoal: goal }))
+    const playing = run([
+      world({ nowMs: 5_000, rootX: 4, locomotionMode: 'walking', debugGoal: goal, actionRequest: dance(1, { loop: true }) }),
+      world({ nowMs: 6_000, rootX: 4, debugGoal: goal, actionRequest: dance(1, { loop: true }) }),
+    ], walking.memory)
+    const dragged = decide(world({ nowMs: 7_000, rootX: 4, clipOwnsRoot: true, debugGoal: goal, actionRequest: dance(1, { loop: true }), dragging: true }), playing.memory)
+    const released = decide(world({ nowMs: 8_000, rootX: 5, debugGoal: goal, actionRequest: dance(1, { loop: true }) }), dragged.memory)
+
+    expect(playing.memory.pendingGoal).toMatchObject({ x: 10 })
+    expect(dragged.intent.action).toBeNull()
+    expect(dragged.reports).toEqual([{ kind: 'clip-ended', clip: 'dance', source: 'tool' }])
+    expect(dragged.memory.pendingGoal).toBeNull()
+    expect(released.intent.locomotion.goalX).toBeNull()
+  })
+
+  it('walks again for a fresh request, a new attend window with a moved cursor or a new wander, which end the standstill', () => {
+    const walking = decide(world({ attend: chase, roamMode: 'roam' }))
+    const stopped = decide(world({ nowMs: 1_000, rootX: 4, attend: chase, roamMode: 'roam', cursorOnStage: true, cursorX: 12, stopWalkingSeq: 1 }), walking.memory)
+    const stale = decide(world({ nowMs: 2_000, rootX: 4, attend: chase, roamMode: 'roam', cursorOnStage: true, cursorX: 12, stopWalkingSeq: 1 }), stopped.memory)
+    const request = decide(world({ nowMs: 2_000, rootX: 4, attend: chase, stopWalkingSeq: 1, debugGoal: { seq: 2, x: -4, urgency: WALK_URGENCY } }), stopped.memory)
+    const attended = decide(world({ nowMs: 2_000, rootX: 4, attend: { ...chase, untilMs: 70_000, touchSeq: 2 }, cursorOnStage: true, cursorX: 16, stopWalkingSeq: 1 }), stopped.memory)
+    const wandered = decide(world({ nowMs: 2_000, rootX: 4, roamMode: 'roam', slots: { sit: false, sleep: false }, stopWalkingSeq: 1, wander: { seq: 1, pick: 0.9, lingerSeconds: 60 } }), stopped.memory)
+
+    expect(stopped.memory).toMatchObject({ standstill: true, answeredAttendUntilMs: 60_000 })
+    expect(stale.intent.locomotion.goalX).toBeNull()
+    expect(request.intent.locomotion).toMatchObject({ goalX: -4, reason: 'debug' })
+    expect(request.memory.standstill).toBe(false)
+    expect(attended.intent.locomotion).toMatchObject({ goalX: 15, reason: 'approach-cursor' })
+    expect(wandered.intent.locomotion.reason).toBe('wander')
+  })
+
+  it('drops a goal a full clip holds, so a later Stop clip releases no walk, while Stop clip alone resumes it', () => {
+    const walking = decide(world({ debugGoal: goal }))
+    const held = run([
+      world({ nowMs: 5_000, rootX: 4, locomotionMode: 'walking', debugGoal: goal, actionRequest: action(1, { durationMs: 60_000 }) }),
+      world({ nowMs: 6_000, rootX: 4, debugGoal: goal, actionRequest: action(1, { durationMs: 60_000 }) }),
+    ], walking.memory)
+    const clipStopped = (stopWalkingSeq: number) => run([
+      world({ nowMs: 7_000, rootX: 4, debugGoal: goal, actionRequest: action(1, { durationMs: 60_000 }), stopWalkingSeq }),
+      world({ nowMs: 8_000, rootX: 4, debugGoal: goal, actionRequest: action(2, { clipId: '', source: 'tool' }), stopWalkingSeq }),
+      world({ nowMs: 9_000, rootX: 4, debugGoal: goal, actionRequest: action(2, { clipId: '', source: 'tool' }), stopWalkingSeq }),
+    ], held.memory)
+
+    expect(held.memory.pendingGoal).toMatchObject({ x: 10 })
+    expect(clipStopped(0).intent.locomotion).toMatchObject({ goalX: 10, reason: 'debug' })
+    const cancelled = clipStopped(1)
+    expect(cancelled.intent.action).toBeNull()
+    expect(cancelled.intent.locomotion.goalX).toBeNull()
+    expect(cancelled.memory.pendingGoal).toBeNull()
+  })
+
+  it('refuses a wander she was asked for and drops the corrective step onto the cursor', () => {
+    const roaming = { roamMode: 'roam' as const, slots: { sit: false, sleep: false } }
+    const asked = decide(world({ ...roaming, speaking: true, wander: { seq: 1, pick: 0.9, lingerSeconds: 60 } }))
+    const stopped = decide(world({ ...roaming, nowMs: 1_000, wander: { seq: 1, pick: 0.9, lingerSeconds: 60 }, stopWalkingSeq: 1 }), asked.memory)
+    const stepping = run([
+      world({ attend: chase, cursorOnStage: true, cursorX: 5 }),
+      world({ nowMs: 1_000, rootX: 4.2, restX: 4.2, locomotionMode: 'walking', attend: chase, cursorOnStage: true, cursorX: 5 }),
+    ])
+    const stepStopped = decide(world({ nowMs: 2_000, rootX: 4.3, attend: chase, cursorOnStage: true, cursorX: 5, stopWalkingSeq: 1 }), stepping.memory)
+
+    expect(asked.memory.pendingWander).not.toBeNull()
+    expect(stopped.memory).toMatchObject({ pendingWander: null, wanderAnswer: { seq: 1, accepted: false } })
+    expect(stopped.intent.locomotion.goalX).toBeNull()
+    expect(stepping.memory.cursorStepPending).toBe(true)
+    expect(stepStopped.memory.cursorStepPending).toBe(false)
+    expect(stepStopped.intent.locomotion.goalX).toBeNull()
+  })
+
+  it('cancels the walk and issues nothing while dragged, then chases only a newer window and a cursor that moved', () => {
+    const walking = decide(world({ debugGoal: goal, attend: chase }))
+    const dragged = run([
+      world({ nowMs: 1_000, rootX: 4, locomotionMode: 'walking', debugGoal: goal, attend: chase, dragging: true }),
+      world({ nowMs: 1_500, rootX: 6, debugGoal: { seq: 2, x: -4, urgency: WALK_URGENCY }, attend: chase, cursorOnStage: true, cursorX: 12, dragging: true }),
+    ], walking.memory)
+    const released = decide(world({ nowMs: 2_000, rootX: 6, attend: chase, cursorOnStage: true, cursorX: 12 }), dragged.memory)
+    // The release opens a new attend window; the cursor still rests where it let her go.
+    const releaseWindow = { ...chase, untilMs: 70_000, touchSeq: 2 }
+    const resting = decide(world({ nowMs: 2_000, rootX: 6, attend: releaseWindow, cursorOnStage: true, cursorX: 12 }), dragged.memory)
+    const moved = decide(world({ nowMs: 2_500, rootX: 6, attend: releaseWindow, cursorOnStage: true, cursorX: 16 }), resting.memory)
+
+    expect(dragged.intent.locomotion.goalX).toBeNull()
+    expect(dragged.memory.pendingGoal).toBeNull()
+    expect(released.intent.locomotion.goalX).toBeNull()
+    expect(resting.intent.locomotion.goalX).toBeNull()
+    expect(moved.intent.locomotion).toMatchObject({ goalX: 15, reason: 'approach-cursor' })
+    expect(moved.memory).toMatchObject({ standstill: false, standstillCursorX: null })
+  })
+
+  it('settles after a drag that began and ended between two frames, and chases only a cursor that moved', () => {
+    const walking = decide(world({ debugGoal: goal, attend: chase, cursorOnStage: true, cursorX: 8 }))
+    // The drag put her at 6 and let go at 12 before the next frame, whose cursor sample still reads the press at 8.
+    const dragEnd = { seq: 1, cursorX: 12 }
+    const flicked = decide(world({ nowMs: 1_000, rootX: 6, debugGoal: goal, attend: chase, cursorOnStage: true, cursorX: 8, dragEnd }), walking.memory)
+    const releaseWindow = { ...chase, untilMs: 70_000, touchSeq: 2 }
+    // The cursor sample catches up with the resting pointer.
+    const resting = run([
+      world({ nowMs: 1_100, rootX: 6, debugGoal: goal, attend: releaseWindow, cursorOnStage: true, cursorX: 12, dragEnd }),
+      world({ nowMs: 1_000 + RETURN_HOME_DELAY_MS + 1, rootX: 6, debugGoal: goal, attend: releaseWindow, cursorOnStage: true, cursorX: 12, dragEnd }),
+    ], flicked.memory)
+    const moved = decide(world({ nowMs: 2_500, rootX: 6, attend: releaseWindow, cursorOnStage: true, cursorX: 16, dragEnd }), flicked.memory)
+    // The host holds the cursor at the release point until a reading from after it arrives, so a release window open on
+    // the first frame, or opening while that holds, sees no movement.
+    const heldOpen = run([
+      world({ nowMs: 1_000, rootX: 6, debugGoal: goal, attend: releaseWindow, cursorOnStage: true, cursorX: 12, dragEnd }),
+      world({ nowMs: 1_100, rootX: 6, debugGoal: goal, attend: releaseWindow, cursorOnStage: true, cursorX: 12, dragEnd }),
+    ], walking.memory)
+    // A press that never became a drag reports no ended drag, so her walk goes on.
+    const clicked = decide(world({ nowMs: 1_000, rootX: 4, debugGoal: goal, attend: chase, cursorOnStage: true, cursorX: 8 }), walking.memory)
+
+    expect(flicked.intent.locomotion).toMatchObject({ goalX: null, reason: 'stay' })
+    expect(flicked.memory).toMatchObject({ standstill: true, standstillCursorX: 12, pendingGoal: null, answeredAttendUntilMs: walking.memory.answeredAttendUntilMs })
+    expect(resting.intent.locomotion.goalX).toBeNull()
+    expect(heldOpen.intent.locomotion.goalX).toBeNull()
+    expect(moved.intent.locomotion).toMatchObject({ goalX: 15, reason: 'approach-cursor' })
+    expect(clicked.intent.locomotion.goalX).toBe(10)
+  })
+
+  it('keeps come-here to a distant chat while a short cursor walk arrives, and ends only a walk to where she stands', () => {
+    const cursor = { attend: chase, cursorOnStage: true, cursorX: 3 }
+    const chasing = decide(world({ ...cursor }))
+    const asked = decide(world({ ...cursor, nowMs: 1_000, rootX: 1.9, restX: 2, locomotionMode: 'walking', chatX: -8, toolRequest: { seq: 1, kind: 'come-here' } }), chasing.memory)
+    const old = { ...cursor, chatX: -8, toolRequest: { seq: 1, kind: 'come-here' as const } }
+    const later = run([
+      world({ ...old, nowMs: 1_100, rootX: 1.95, restX: 2, locomotionMode: 'stopping' }),
+      world({ ...old, nowMs: 1_500, rootX: 2, locomotionMode: 'idle' }),
+      world({ ...old, nowMs: 5_000, rootX: 0, locomotionMode: 'walking', cursorX: 6 }),
+    ], asked.memory)
+    const arrived = decide(world({ ...old, nowMs: 9_000, rootX: -7, locomotionMode: 'idle' }), later.memory)
+    const there = decide(world({ ...old, nowMs: 10_000, rootX: -7, locomotionMode: 'idle', toolRequest: { seq: 2, kind: 'come-here' } }), arrived.memory)
+    const next = decide(world({ ...old, nowMs: 10_100, rootX: -7, locomotionMode: 'idle', toolRequest: { seq: 2, kind: 'come-here' } }), there.memory)
+
+    expect(chasing.intent.locomotion).toMatchObject({ goalX: 2, reason: 'approach-cursor' })
+    expect(asked.reports).toEqual([{ kind: 'tool-accepted', tool: 'come-here' }])
+    expect(asked.intent.locomotion).toMatchObject({ goalX: -7, reason: 'tool' })
+    expect(later.intent.locomotion).toMatchObject({ goalX: -7, reason: 'tool' })
+    expect(arrived.intent.locomotion).toMatchObject({ goalX: null, reason: 'stay' })
+    // Asked to come where she already stands, she is there: the goal is accepted and ends on the next idle frame.
+    expect(there.intent.locomotion).toMatchObject({ goalX: -7, reason: 'tool' })
+    expect(next.intent.locomotion).toMatchObject({ goalX: null, reason: 'stay' })
+  })
+
+  it('still walks a root at rest in a wing back onto the nearest zone, and keeps the standstill', () => {
+    const zones = [{ minX: -10, maxX: 10 }, { minX: 14, maxX: 30 }]
+    const stopped = decide(world({ ground: zones[0], reach: zones, rootX: 12, stopWalkingSeq: 1 }))
+    const entered = decide(world({ ground: zones[0], reach: zones, nowMs: 1_000, rootX: 12, stopWalkingSeq: 1 }), stopped.memory)
+
+    expect(entered.intent.locomotion.reason).toBe('enter-stage')
+    expect(entered.memory.standstill).toBe(true)
   })
 })

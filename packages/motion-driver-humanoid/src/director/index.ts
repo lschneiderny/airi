@@ -53,8 +53,11 @@ export const VISIT_SHARE = 0.6
 /** Distance, in leg lengths, at which a visit stops short of the cursor: near enough to watch, not on top of it. */
 export const VISIT_STOP_LEGS = 1.5
 
-/** Minimum time in milliseconds a goal in progress is kept before it is replaced. */
+/** Minimum time in milliseconds a goal in progress is kept before something other than the user replaces it. */
 export const GOAL_MIN_DWELL_MS = 3_000
+
+/** Goals the user asked for: they replace a goal in progress at once and answer the attend window open when issued. */
+const USER_GOAL_REASONS: ReadonlySet<BodyGoalRequest['reason']> = new Set(['tool', 'debug'])
 
 /** Duration in milliseconds a look-at tool overrides the attention target. */
 export const LOOK_OVERRIDE_MS = 8_000
@@ -216,8 +219,25 @@ export interface BodyDirectorInput {
   actionFeedback: BodyActionFeedback | null
   /** The character mind's refractories; `NO_BODY_REFRACTORY` without a mind. */
   refractory: BodyRefractory
-  /** True while the user drags the character. */
+  /**
+   * True while the user drags the character. A drag takes over her placement: every frame of it drops the goal in
+   * progress, a held goal, the corrective step and a wander she was asked for, and issues none, as Stop walking does.
+   */
   dragging: boolean
+  /**
+   * The user's Stop walking requests; a higher value than the last one read is a new request. It drops the goal in
+   * progress, a held goal, the corrective step onto the cursor and a wander she was asked for, at once. She then stays
+   * where she stops until something new asks her to walk ({@link BodyDirectorMemory.standstill}). Absent counts as 0.
+   */
+  stopWalkingSeq?: number
+  /**
+   * The user's last ended drag: `seq` counts drags, and a higher value than the last one read is a drag that ended since
+   * the last frame, so a drag that began and ended between two frames still settles her where she was let go.
+   * `cursorX` is where the pointer let her go, the standstill's cursor baseline, since this frame's cursor sample can lag
+   * the release. Unlike Stop walking it leaves the attend window open, so a cursor that moves after the drop can still
+   * walk her. Absent counts as none.
+   */
+  dragEnd?: { readonly seq: number, readonly cursorX: number | null }
   cursorX: number | null
   cursorOnStage: boolean
   toolRequest: BodyToolRequest | null
@@ -324,6 +344,25 @@ export interface BodyDirectorMemory {
   /** Mulberry32 seed advanced after every wander position draw; null until seeded from the input. */
   readonly rngState: number | null
   readonly lookOverride: { seq: number, target: BodyLookTarget, untilMs: number } | null
+  /** The latest Stop walking request read; a request with a higher `seq` is new. */
+  readonly lastStopWalkingSeq: number
+  /** The last `dragEnd.seq` read. */
+  readonly lastDragEndSeq: number
+  /**
+   * Set when Stop walking or a drag cancelled her travel, until a new goal is issued. While it holds the walk home
+   * waits. A fresh request, a new attend, a new wander or the walk back onto a display she left still walk her.
+   */
+  readonly standstill: boolean
+  /**
+   * The attend window that Stop walking, a drag or the user's own walk request already answered. The cursor chase
+   * answers only a window other than this one, so an attend that asked before cannot pull her off the user's answer.
+   */
+  readonly answeredAttendUntilMs: number | null
+  /**
+   * Where the cursor was on the last frame Stop walking or a drag held her, while the standstill holds. The chase
+   * waits until the cursor moves a chase stop distance from there, so a cursor left resting cannot walk her.
+   */
+  readonly standstillCursorX: number | null
 }
 
 /** Initial pure director state for a newly loaded rig. */
@@ -358,6 +397,11 @@ export const initialBodyDirectorMemory: BodyDirectorMemory = Object.freeze({
   wanderStay: null,
   rngState: null,
   lookOverride: null,
+  lastStopWalkingSeq: 0,
+  lastDragEndSeq: 0,
+  standstill: false,
+  answeredAttendUntilMs: null,
+  standstillCursorX: null,
 })
 
 function clampToGround(x: number, ground: { minX: number, maxX: number }): number {
@@ -452,14 +496,26 @@ export function decideBody(
   let lookOverride = previous.lookOverride !== null && nowMs < previous.lookOverride.untilMs
     ? previous.lookOverride
     : null
+  const stopWalkingSeq = input.stopWalkingSeq ?? 0
+  // Stop walking and a drag hold her where she is from this frame on, until a new goal is issued.
+  const dragEndSeq = input.dragEnd?.seq ?? 0
+  const dropped = ground !== null && dragEndSeq > previous.lastDragEndSeq
+  const cancelTravel = ground !== null && (input.dragging || stopWalkingSeq > previous.lastStopWalkingSeq)
+  let standstill = ground !== null && (cancelTravel || dropped || previous.standstill)
+  let answeredAttendUntilMs = cancelTravel ? input.attend.untilMs : previous.answeredAttendUntilMs
+  let standstillCursorX = dropped
+    ? input.dragEnd?.cursorX ?? input.cursorX
+    : cancelTravel ? input.cursorX : standstill ? previous.standstillCursorX : null
 
   // Distance from the root to the cursor while it is on the stage, or null.
   const cursorDistance = input.cursorOnStage && input.cursorX !== null ? Math.abs(input.cursorX - input.rootX) : null
   const attendingCursor = ground !== null
     && input.attend.untilMs !== null
+    && input.attend.untilMs !== answeredAttendUntilMs
     && nowMs <= input.attend.untilMs
     && input.cursorOnStage
     && input.cursorX !== null
+    && (!standstill || standstillCursorX === null || Math.abs(input.cursorX - standstillCursorX) > CHASE_STOP_LEGS * leg)
   // Within the stop distance a chase waits for its predicted rest point to reach the cursor, so braking carries her
   // onto it; a cursor behind her ends it at once. A visit stops short and lingers as on arrival.
   const reachedCursor = goalX !== null && cursorDistance !== null && input.cursorX !== null && (
@@ -731,8 +787,20 @@ export function decideBody(
     pending = { ...pending, requestedAtMs: nowMs }
   if (pending !== null && performing?.request.layer !== 'full' && nowMs - pending.requestedAtMs >= PENDING_GOAL_TTL_MS)
     pending = null
+  if (cancelTravel || dropped) {
+    // The goal she walks and the one a clip holds go together, so a Stop clip later has no walk to release.
+    goalX = null
+    goalSinceMs = null
+    reason = 'stay'
+    pending = null
+    cursorStepPending = false
+    lingerUntilMs = 0
+    wanderStay = null
+    refuseWander()
+  }
 
   const gateOpen = ground !== null
+    && !input.dragging
     && stance === 'stand'
     && !input.clipOwnsRoot
     && performing?.request.layer !== 'full'
@@ -740,6 +808,8 @@ export function decideBody(
     && input.performance.mode !== 'talking'
   let issued = false
   const canIssue = () => gateOpen && !issued && (goalX === null || goalSinceMs === null || nowMs - goalSinceMs >= GOAL_MIN_DWELL_MS)
+  // The user's own request answers at once: locomotion redirects her at her first safe support.
+  const canIssueRequest = (goal: BodyGoalRequest) => USER_GOAL_REASONS.has(goal.reason) ? gateOpen && !issued : canIssue()
   const issue = (goal: BodyGoalRequest) => {
     cursorStepPending = false
     // Any other goal takes her away from where a wander took her, the walk home included.
@@ -751,9 +821,17 @@ export function decideBody(
     goalSinceMs = nowMs
     lastReasonMs = nowMs
     issued = true
+    // Walking back onto a display she was left off is not a new journey, so it does not end the standstill.
+    if (goal.reason !== 'enter-stage')
+      standstill = false
+    if (!standstill)
+      standstillCursorX = null
+    // The user's own walk answers the attend window open now, so a chase it asked for cannot take her off this walk.
+    if (USER_GOAL_REASONS.has(goal.reason))
+      answeredAttendUntilMs = input.attend.untilMs
   }
 
-  if (pending !== null && canIssue()) {
+  if (pending !== null && canIssueRequest(pending)) {
     issue(pending)
     pending = null
   }
@@ -781,6 +859,7 @@ export function decideBody(
     && nowMs - lastReasonMs >= RETURN_HOME_DELAY_MS
     && nowMs >= lingerUntilMs
     && !atHome
+    && !standstill
   ) {
     issue({ x: clampToZones(input.homeX, zones), urgency: GOAL_URGENCY.returnHome, reason: 'return-home' })
   }
@@ -921,6 +1000,11 @@ export function decideBody(
       wanderStay,
       rngState,
       lookOverride,
+      lastStopWalkingSeq: Math.max(previous.lastStopWalkingSeq, stopWalkingSeq),
+      lastDragEndSeq: Math.max(previous.lastDragEndSeq, dragEndSeq),
+      standstill,
+      answeredAttendUntilMs,
+      standstillCursorX,
     },
   }
 }
