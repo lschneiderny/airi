@@ -93,7 +93,8 @@ import { useVoiceStore } from '../../stores/voice'
 import { chatActivityFrom } from './chat-activity'
 
 const props = withDefaults(defineProps<{
-  cursorPosition?: { x: number, y: number }
+  /** The cursor in window DIP; `sampledAt` is when its source read it, in epoch milliseconds from `Date.now()`. */
+  cursorPosition?: { x: number, y: number, sampledAt?: number }
   /**
    * Displays and this window's content bounds in Electron DIP screen coordinates. Natural scenes read them,
    * for Natural screen placement; hosts without window bounds (web) leave it undefined.
@@ -656,8 +657,9 @@ async function playSpecialToken(
 const userSpeaking = computed(() => voice.userSpeaking)
 /** Epoch milliseconds of the last pointer move the stage received, or `null` before the first one. */
 const cursorMovedAtMs = shallowRef<number | null>(null)
-watch(() => props.cursorPosition, (position) => {
-  if (position !== undefined)
+// A later reading at the same place (`sampledAt` alone changed) is no move.
+watch(() => props.cursorPosition, (position, previous) => {
+  if (position !== undefined && (position.x !== previous?.x || position.y !== previous?.y))
     cursorMovedAtMs.value = Date.now()
 })
 /** Epoch milliseconds of the user's last own turn, typed or spoken, or `null` before the first one. */

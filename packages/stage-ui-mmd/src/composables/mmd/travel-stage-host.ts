@@ -1,5 +1,5 @@
 import type { AttendIntent, RefractoryRemaining } from '@proj-airi/character-mind'
-import type { BodyDirectorInput, BodyDirectorReport } from '@proj-airi/motion-driver-humanoid/director'
+import type { BodyDirectorInput, BodyDirectorReport, BodyGoalEnd } from '@proj-airi/motion-driver-humanoid/director'
 import type { StageTravelMeasure, StageTravelRequest, TravelStatus } from '@proj-airi/motion-driver-humanoid/library'
 import type { BodyLocomotionReason } from '@proj-airi/motion-driver-humanoid/types'
 import type { CursorReport } from '@proj-airi/motion-driver-natural/cursor-notice'
@@ -24,7 +24,7 @@ import { MMDBodyToolPort } from './body-tool-port'
 import { LIBRARY_ARRIVAL_LEGS } from './body/library-travel'
 import { MMDNaturalAdapter } from './natural/adapter'
 import { MMDStagePerformer } from './stage-performer'
-import { chatStandX, frameClocks } from './stance'
+import { chatStand, cursorSampleDirectorMs, frameClocks } from './stance'
 
 /**
  * Her travel after the last frame, as a renderer whose own motion plays matched travel reports it: her root x in model
@@ -44,10 +44,12 @@ export interface TravelStageState {
 
 /**
  * How her last walk goal ended, read on the frame the director gave it up, in model units: where she stood, her gait
- * mode, how far she was from the goal and within what distance the director counts her as there. `outcome` is
- * `arrived` within that distance, `replaced` when a new goal took its place, `placed` when a drag or teleport put her
- * elsewhere, `cannot-walk` when she lost the ability to walk, and `short` when the director ended it farther away, as a
- * cursor chase ends once she reaches the cursor; for any other reason a `short` end is a dropped goal.
+ * mode, how far she was from the goal and within what distance the director counts her as there. `outcome` is the
+ * director's own decision (`BodyGoalEnd`): `arrived` at rest within that distance, also when a new goal starts on the
+ * same frame, `short` when a cursor chase or visit ended within its stop distance of the cursor, `replaced` when a new
+ * goal took its place before she arrived, `held` when a full-body clip holds it, and `cancelled` on Stop walking or a
+ * drag. The host adds `placed` when a drag or teleport put her elsewhere and `cannot-walk` when she lost the ability
+ * to walk.
  */
 export interface TravelGoalEnd {
   goalX: number
@@ -56,9 +58,19 @@ export interface TravelGoalEnd {
   mode: TravelStageState['mode']
   distance: number
   tolerance: number
-  outcome: 'arrived' | 'replaced' | 'placed' | 'cannot-walk' | 'short'
+  outcome: 'arrived' | 'replaced' | 'placed' | 'cannot-walk' | 'short' | 'held' | 'cancelled'
   /** Director-clock time of the frame it ended, in milliseconds. */
   atMs: number
+}
+
+/** The director's goal ends in the diagnostics' words. */
+const TRAVEL_GOAL_OUTCOME: Record<BodyGoalEnd['outcome'], TravelGoalEnd['outcome']> = {
+  'arrived': 'arrived',
+  'reached-cursor': 'short',
+  'replaced': 'replaced',
+  'held': 'held',
+  'cancelled': 'cancelled',
+  'no-ground': 'cannot-walk',
 }
 
 /**
@@ -75,8 +87,8 @@ export interface TravelStageInputs {
   world: StageWorld
   performance: PerformanceState
   speaking: boolean
-  /** Cursor in window DIP, or null. */
-  cursor: { x: number, y: number } | null
+  /** Cursor in window DIP, or null; `sampledAt` is when its source read it, in epoch milliseconds from `Date.now()`. */
+  cursor: { x: number, y: number, sampledAt?: number } | null
   chat: { bounds: PlacementRect, visible: boolean } | null
   screen: { windowBounds: PlacementRect } | null
   /** Her projected rect in work-area DIP, or null before she is measured. */
@@ -258,7 +270,7 @@ export class TravelStageHost {
       // Without a walk the director gets no ground: it drops its goal, issues none, and refuses a pending tool request
       // as `no-world` instead of accepting one she cannot make.
       world: state.walks
-        ? this.directorWorld(state, inputs, roamMode)
+        ? this.directorWorld(state, inputs, roamMode, clocks.directorMs)
         : { ...NO_WORLD_BODY_INPUT, rootX: state.rootX, homeX: inputs.world.homeX, roamMode, toolRequest: this.bodyToolPort.request },
       actionRequest: null,
       actionFeedback: null,
@@ -310,7 +322,7 @@ export class TravelStageHost {
   }
 
   /** Records the end of the goal she walked to, when there was one. */
-  private endGoal(outcome: TravelGoalEnd['outcome'] | null): void {
+  private endGoal(outcome: TravelGoalEnd['outcome']): void {
     const from = this.walkingTo
     const last = this.last
     this.walkingTo = null
@@ -324,18 +336,24 @@ export class TravelStageHost {
       mode: last.state.mode,
       distance,
       tolerance,
-      outcome: outcome ?? (distance <= tolerance ? 'arrived' : 'short'),
+      outcome,
       atMs: last.directorMs,
     }
   }
 
-  /** Follows the director's goal after a frame: a goal that went or changed ended there. */
+  /** Follows the director's goal after a frame: a goal that went or changed ended there, as the director decided. */
   private followGoal(): void {
     const goal = this.goal
     const next = goal && goal.goalX !== null ? { goalX: goal.goalX, reason: goal.reason } : null
     const from = this.walkingTo
-    if (from && (next === null || next.goalX !== from.goalX || next.reason !== from.reason))
-      this.endGoal(next === null ? null : 'replaced')
+    const director = this.stance?.diagnostics
+    const end = director?.goalEnd
+    // A goal ends on the frame the director says it did, even when the next one repeats its spot and reason, and at the
+    // spot the director last gave it, which a walk to the moving chat can change on that very frame.
+    if (from && end && end.atMs === director.nowMs && end.reason === from.reason) {
+      this.walkingTo = { goalX: end.goalX, reason: end.reason }
+      this.endGoal(TRAVEL_GOAL_OUTCOME[end.outcome])
+    }
     this.walkingTo = next
   }
 
@@ -349,7 +367,7 @@ export class TravelStageHost {
   }
 
   /** The stage's half of the director's world, as the MMD scene builds it. */
-  private directorWorld(state: TravelStageState, inputs: TravelStageInputs, roamMode: 'stay' | 'roam'): NonNullable<MMDStageFrame['world']> {
+  private directorWorld(state: TravelStageState, inputs: TravelStageInputs, roamMode: 'stay' | 'roam', directorMs: number): NonNullable<MMDStageFrame['world']> {
     const { world } = inputs
     const { calibration } = world
     const legLength = state.legLength
@@ -366,8 +384,8 @@ export class TravelStageHost {
         ? [chat.x, chat.x + chat.width].map(x => dipToPlane(calibration, { x: (x - screen.windowBounds.x) / dipScale, y: calibration.floorRowDip }, 0).x)
         : null
     const halfWidth = (inputs.placement?.width ?? 0) / 2 * calibration.unitsPerDip
-    const chatX = edges ? chatStandX({ minX: edges[0]!, maxX: edges[1]! }, state.rootX, world.homeX, halfWidth, legLength, onRow?.chat?.ground ?? world.ground) : null
-    this.standX = chatX === null ? null : chatX + Math.sign(world.homeX - chatX) * legLength
+    const chatAt = edges ? chatStand({ minX: edges[0]!, maxX: edges[1]! }, state.rootX, halfWidth, legLength, onRow?.chat?.ground ?? world.ground) : null
+    this.standX = chatAt?.standX ?? null
     return {
       ground: world.ground,
       reach: onRow?.reach,
@@ -375,8 +393,9 @@ export class TravelStageHost {
       homeX: world.homeX,
       speaking: inputs.speaking,
       roamMode,
-      chatX,
+      chat: chatAt,
       cursorX: onRow ? onRow.cursorX : cursor ? dipToPlane(calibration, cursor, 0).x : null,
+      cursorSampledAtMs: cursorSampleDirectorMs(directorMs, cursor?.sampledAt, Date.now()),
       cursorOnStage: onRow ? onRow.cursorOnStage : !!cursor && cursor.x >= 0 && cursor.y >= 0 && cursor.x <= world.workArea.width && cursor.y <= world.workArea.height,
       toolRequest: this.bodyToolPort.request,
       debugGoal: this.sources.debugGoal(),

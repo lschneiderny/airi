@@ -14,7 +14,7 @@ import { createMMDAnimationManager } from './animation-manager'
 import { MMDBody } from './body'
 import { bodyFixture } from './body/fixture'
 import { MMD_NATURAL_CAPABILITIES } from './natural/adapter'
-import { CHAT_STAND_GAP_LEGS, chatStandX, directorIdleStates, frameClocks, MMDAttendInbox, MMDRefractoryInbox, MMDStanceDirector, standingBaseMotion, wanderErrandAnswer } from './stance'
+import { CHAT_STAND_GAP_LEGS, chatStand, directorIdleStates, frameClocks, MMDAttendInbox, MMDRefractoryInbox, MMDStanceDirector, standingBaseMotion, wanderErrandAnswer } from './stance'
 
 const idle: Pick<PerformanceState, 'mode' | 'attention' | 'away'> = { mode: 'idle', attention: 'camera', away: false }
 const away: Pick<PerformanceState, 'mode' | 'attention' | 'away'> = { mode: 'idle', attention: 'camera', away: true }
@@ -221,11 +221,11 @@ describe('mmd stance director in the stage world', () => {
     })
   }
 
-  it('walks to one leg length short of the chat, on the side of home, after an unfold', () => {
+  it('walks to the spot beside the chat after an unfold', () => {
     const director = new MMDStanceDirector()
     frame(director, 0, world())
     expect(director.diagnostics).toMatchObject({ goalX: null, reason: 'stay' })
-    frame(director, 100, world({ chatX: 5 }), idle, 0, { ...quiet, attend: { untilMs: null, touchSeq: 0, chatSeq: 1, chatOpenSeq: 1 } })
+    frame(director, 100, world({ chat: { x: 5, standX: 4 } }), idle, 0, { ...quiet, attend: { untilMs: null, touchSeq: 0, chatSeq: 1, chatOpenSeq: 1 } })
     expect(director.diagnostics).toMatchObject({ goalX: 4, reason: 'approach-chat', urgency: GOAL_URGENCY.approachChat })
     expect(director.intent?.locomotion).toMatchObject({ goalX: 4, reason: 'approach-chat' })
   })
@@ -239,7 +239,7 @@ describe('mmd stance director in the stage world', () => {
     const director = new MMDStanceDirector()
     const input = (patch: Partial<MMDStanceWorld>) => world({ ground, legLength, rootX: 8, homeX: 35.7, ...patch })
     frame(director, 0, input({}))
-    frame(director, 100, input({ chatX: chatStandX(chat, 8, 35.7, halfWidth, legLength, ground) }), idle, 0, { ...quiet, attend: { untilMs: null, touchSeq: 0, chatSeq: 1, chatOpenSeq: 1 } })
+    frame(director, 100, input({ chat: chatStand(chat, 8, halfWidth, legLength, ground) }), idle, 0, { ...quiet, attend: { untilMs: null, touchSeq: 0, chatSeq: 1, chatOpenSeq: 1 } })
 
     const goalX = director.diagnostics.goalX!
     expect(goalX).toBeCloseTo(chat.maxX + halfWidth + CHAT_STAND_GAP_LEGS * legLength)
@@ -259,7 +259,7 @@ describe('mmd stance director in the stage world', () => {
         const director = new MMDStanceDirector()
         const input = (patch: Partial<MMDStanceWorld>) => world({ ground: { minX: -80, maxX: 80 }, legLength, rootX, homeX, ...patch })
         frame(director, 0, input({}))
-        frame(director, 100, input({ chatX: chatStandX(chat, rootX, homeX, halfWidth, legLength, { minX: -80, maxX: 80 }) }), idle, 0, { ...quiet, attend: { untilMs: null, touchSeq: 0, chatSeq: 1, chatOpenSeq: 1 } })
+        frame(director, 100, input({ chat: chatStand(chat, rootX, halfWidth, legLength, { minX: -80, maxX: 80 }) }), idle, 0, { ...quiet, attend: { untilMs: null, touchSeq: 0, chatSeq: 1, chatOpenSeq: 1 } })
         const goalX = director.diagnostics.goalX!
         const edge = rootSide > 0 ? chat.maxX : chat.minX
         const label = `root ${rootSide > 0 ? 'right' : 'left'}, home ${homeSide > 0 ? 'right' : 'left'}`
@@ -271,9 +271,48 @@ describe('mmd stance director in the stage world', () => {
     }
   })
 
+  it('stops beside a chat that home overlaps, for the chat and for come_here, on either side', () => {
+    const ground = { minX: -20, maxX: 20 }
+    const chat = { minX: -1, maxX: 1 }
+    const halfWidth = 0.5
+    const opened = { ...quiet, attend: { untilMs: null, touchSeq: 0, chatSeq: 1, chatOpenSeq: 1 } }
+    for (const side of [-1, 1]) {
+      // Root at -2 and home at -0.3, inside the chat, and the mirror case. Before #411 she walked to 0.25, over the chat.
+      const rootX = side * 2
+      const homeX = side * 0.3
+      const input = (patch: Partial<MMDStanceWorld> = {}) => world({ ground, legLength: 1, rootX, homeX, chat: chatStand(chat, rootX, halfWidth, 1, ground), ...patch })
+      const unfolded = new MMDStanceDirector()
+      frame(unfolded, 0, input())
+      frame(unfolded, 100, input(), idle, 0, opened)
+      const asked = new MMDStanceDirector()
+      frame(asked, 0, input())
+      frame(asked, 100, input({ toolRequest: { seq: 1, kind: 'come-here' } }))
+
+      for (const [label, director] of [['chat', unfolded], ['come_here', asked]] as const) {
+        const goalX = director.diagnostics.goalX!
+        expect(goalX, `${label}, side ${side}`).toBeCloseTo(side * 1.75)
+        expect(goalX - halfWidth >= chat.maxX || goalX + halfWidth <= chat.minX, `${label}, side ${side}`).toBe(true)
+      }
+      // She turns toward the chat, not away from it, when she arrives for the chat.
+      expect(Math.sign(unfolded.intent!.locomotion.arriveFacing)).toBe(-side)
+    }
+  })
+
+  it('stands where the ground leaves room beside a chat at the edge of a display, and as clear of it as the ground allows', () => {
+    const ground = { minX: -10, maxX: 10 }
+    const halfWidth = 0.5
+    // A chat against the right edge: her side has no room, the left side has.
+    expect(chatStand({ minX: 8, maxX: 9.9 }, 9.5, halfWidth, 1, ground).standX).toBeCloseTo(8 - 0.75)
+    // A chat against the left edge, mirrored.
+    expect(chatStand({ minX: -9.9, maxX: -8 }, -9.5, halfWidth, 1, ground).standX).toBeCloseTo(-8 + 0.75)
+    // A chat across almost the whole display: neither side has room, so she stops at the edge that cuts least.
+    expect(chatStand({ minX: -9.6, maxX: 9.8 }, 9, halfWidth, 1, ground).standX).toBe(-10)
+    expect(chatStand({ minX: -9.8, maxX: 9.6 }, -9, halfWidth, 1, ground).standX).toBe(10)
+  })
+
   it('ignores requests that predate its first frame', () => {
     const director = new MMDStanceDirector()
-    frame(director, 0, world({ chatX: 5, debugGoal: { seq: 2, x: 6, urgency: WALK_URGENCY } }), idle, 0, { ...quiet, attend: { untilMs: null, touchSeq: 0, chatSeq: 3, chatOpenSeq: 3 } })
+    frame(director, 0, world({ chat: { x: 5, standX: 4 }, debugGoal: { seq: 2, x: 6, urgency: WALK_URGENCY } }), idle, 0, { ...quiet, attend: { untilMs: null, touchSeq: 0, chatSeq: 3, chatOpenSeq: 3 } })
     expect(director.diagnostics).toMatchObject({ goalX: null, reason: 'stay', pendingGoal: null })
   })
 
@@ -300,7 +339,7 @@ describe('mmd stance director in the stage world', () => {
   it('holds a goal while speaking, finishes the one in flight, then issues the held goal', () => {
     const director = new MMDStanceDirector()
     frame(director, 0, world())
-    frame(director, 100, world({ chatX: 5 }), idle, 0, { ...quiet, attend: { untilMs: null, touchSeq: 0, chatSeq: 1, chatOpenSeq: 1 } })
+    frame(director, 100, world({ chat: { x: 5, standX: 4 } }), idle, 0, { ...quiet, attend: { untilMs: null, touchSeq: 0, chatSeq: 1, chatOpenSeq: 1 } })
     expect(director.diagnostics.goalX).toBe(4)
 
     // Speaking starts mid-walk: the relocation finishes.
@@ -387,7 +426,7 @@ describe('mmd stance director in the stage world', () => {
   it('drops its goal and held goal when the host places her, and waits before walking home', () => {
     const director = new MMDStanceDirector()
     frame(director, 0, world())
-    frame(director, 100, world({ chatX: 5 }), idle, 0, { ...quiet, attend: { untilMs: null, touchSeq: 0, chatSeq: 1, chatOpenSeq: 1 } })
+    frame(director, 100, world({ chat: { x: 5, standX: 4 } }), idle, 0, { ...quiet, attend: { untilMs: null, touchSeq: 0, chatSeq: 1, chatOpenSeq: 1 } })
     frame(director, 200, world({ speaking: true, debugGoal: { seq: 1, x: 6, urgency: WALK_URGENCY } }))
     director.clearGoal()
     expect(director.diagnostics).toMatchObject({ goalX: null, reason: 'stay', pendingGoal: null })
@@ -401,7 +440,7 @@ describe('mmd stance director in the stage world', () => {
     const director = new MMDStanceDirector()
     const classic = { ...NO_WORLD_BODY_INPUT }
     frame(director, 0, classic)
-    frame(director, 100, { ...classic, chatX: 5, debugGoal: { seq: 1, x: 6, urgency: WALK_URGENCY } }, idle, 0, { ...quiet, attend: { untilMs: null, touchSeq: 0, chatSeq: 1, chatOpenSeq: 1 } })
+    frame(director, 100, { ...classic, chat: { x: 5, standX: 4 }, debugGoal: { seq: 1, x: 6, urgency: WALK_URGENCY } }, idle, 0, { ...quiet, attend: { untilMs: null, touchSeq: 0, chatSeq: 1, chatOpenSeq: 1 } })
     expect(director.diagnostics).toMatchObject({ goalX: null, reason: 'stay', pendingGoal: null })
     expect(director.intent?.locomotion.goalX).toBeNull()
   })

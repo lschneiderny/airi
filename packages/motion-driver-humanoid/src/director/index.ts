@@ -56,7 +56,10 @@ export const VISIT_STOP_LEGS = 1.5
 /** Minimum time in milliseconds a goal in progress is kept before something other than the user replaces it. */
 export const GOAL_MIN_DWELL_MS = 3_000
 
-/** Goals the user asked for: they replace a goal in progress at once and answer the attend window open when issued. */
+/**
+ * Goals the user asked for: they replace a goal in progress at once, the cursor chase cannot replace them, and after
+ * they arrive the chase waits for the cursor to move ({@link BodyDirectorMemory.arrivalHold}).
+ */
 const USER_GOAL_REASONS: ReadonlySet<BodyGoalRequest['reason']> = new Set(['tool', 'debug'])
 
 /** Duration in milliseconds a look-at tool overrides the attention target. */
@@ -166,6 +169,8 @@ export interface BodyGoalRequest {
   /** In [0, 1]; see `BodyLocomotionIntent.urgency`. */
   urgency: number
   reason: BodyLocomotionReason
+  /** The spot beside the chat (the chat approach or the come-here tool): the goal follows `chat.standX` until she arrives. */
+  chat?: boolean
 }
 
 /** Inputs required to produce a renderer-neutral body intent for one frame. */
@@ -203,7 +208,13 @@ export interface BodyDirectorInput {
   clipOwnsRoot: boolean
   speaking: boolean
   roamMode: 'stay' | 'roam'
-  chatX: number | null
+  /**
+   * The open chat on the ground, or null while no chat is open: `x` is the chat itself, which she turns toward on
+   * arrival, and `standX` the reachable spot beside it where she stops for the chat and the come-here tool. The host
+   * measures `standX` from her body and the chat window (`chatStand` in stage-ui-mmd), so the director, both renderers
+   * and the diagnostics share one spot.
+   */
+  chat: { readonly x: number, readonly standX: number } | null
   /** Fed only by the character mind's `attend` intents; counters are monotonic within one scene. */
   attend: {
     /** Director time until which she may walk toward the cursor, or null. */
@@ -239,6 +250,11 @@ export interface BodyDirectorInput {
    */
   dragEnd?: { readonly seq: number, readonly cursorX: number | null }
   cursorX: number | null
+  /**
+   * Director-clock time at which the source read `cursorX`. A reading can reach the director late, so the arrival hold
+   * counts only a reading taken after the arrival as movement. Absent or null counts as read on this frame.
+   */
+  cursorSampledAtMs?: number | null
   cursorOnStage: boolean
   toolRequest: BodyToolRequest | null
   /** Lab "Walk here" goal; same gates as every other reason, no refractory. */
@@ -282,7 +298,7 @@ export const NO_WORLD_BODY_INPUT: Omit<BodyDirectorInput, 'nowMs' | 'performance
   clipOwnsRoot: false,
   speaking: false,
   roamMode: 'stay',
-  chatX: null,
+  chat: null,
   cursorX: null,
   cursorOnStage: false,
   toolRequest: null,
@@ -356,6 +372,7 @@ export interface BodyDirectorMemory {
   /**
    * The attend window that Stop walking, a drag or the user's own walk request already answered. The cursor chase
    * answers only a window other than this one, so an attend that asked before cannot pull her off the user's answer.
+   * When the user's walk arrives, {@link BodyDirectorMemory.arrivalHold} takes over and this clears.
    */
   readonly answeredAttendUntilMs: number | null
   /**
@@ -363,6 +380,32 @@ export interface BodyDirectorMemory {
    * waits until the cursor moves a chase stop distance from there, so a cursor left resting cannot walk her.
    */
   readonly standstillCursorX: number | null
+  /**
+   * A goal the user asked for arrived: the cursor chase waits until a cursor reading taken after `sinceMs` lies more
+   * than a chase stop distance from `cursorX`, where the cursor was by the last reading taken before, or null when it
+   * was off the stage. A stationary cursor, a move during the walk and a late reading from before the arrival leave it.
+   * Stop walking, a drag and the user's next walk request end it; a walk of her own, such as the walk home, does not.
+   */
+  readonly arrivalHold: { readonly cursorX: number | null, readonly sinceMs: number } | null
+  /** How the director gave up its last walk goal, or null before one ended. */
+  readonly goalEnd: BodyGoalEnd | null
+  /** The goal in progress is the spot beside the chat, which it follows while the chat moves. */
+  readonly chatGoal: boolean
+}
+
+/**
+ * How the director gave up a walk goal, on the frame it did. `arrived`: at rest within the arrival tolerance.
+ * `reached-cursor`: a chase or visit came within its stop distance of the cursor. `replaced`: another goal took its
+ * place. `held`: a full-body clip holds it as a pending goal. `cancelled`: Stop walking or a drag dropped it.
+ * `no-ground`: the stage world went away. A goal that arrives and a new one issued on the same frame end as `arrived`.
+ */
+export interface BodyGoalEnd {
+  readonly goalX: number
+  readonly reason: BodyLocomotionReason
+  readonly outcome: 'arrived' | 'reached-cursor' | 'replaced' | 'held' | 'cancelled' | 'no-ground'
+  /** Her root x on that frame. */
+  readonly rootX: number
+  readonly atMs: number
 }
 
 /** Initial pure director state for a newly loaded rig. */
@@ -402,6 +445,9 @@ export const initialBodyDirectorMemory: BodyDirectorMemory = Object.freeze({
   standstill: false,
   answeredAttendUntilMs: null,
   standstillCursorX: null,
+  arrivalHold: null,
+  goalEnd: null,
+  chatGoal: false,
 })
 
 function clampToGround(x: number, ground: { minX: number, maxX: number }): number {
@@ -420,15 +466,6 @@ function clampToZones(x: number, zones: readonly { minX: number, maxX: number }[
     }
   }
   return nearest
-}
-
-/**
- * Where she stops for the chat anchor `chatX`: one leg length short of it, on the side of home.
- * The approach-chat reason and the come-here tool share this rule.
- */
-function chatStandGoal(chatX: number, homeX: number, leg: number, zones: readonly { minX: number, maxX: number }[]): number {
-  const anchor = clampToZones(chatX, zones)
-  return clampToZones(anchor + Math.sign(homeX - anchor) * leg, zones)
 }
 
 /** Draws one uniform value and returns the advanced seed; no hidden state. */
@@ -473,10 +510,21 @@ export function decideBody(
   const { refractory } = input
   const reports: BodyDirectorReport[] = []
   let rngState = previous.rngState ?? input.seed >>> 0
-  let goalX = ground === null ? null : previous.goalX
+  let goalEnd = previous.goalEnd
+  let goalX = previous.goalX
+  let chatGoal = previous.chatGoal
+  let reason = previous.reason
+  const endGoal = (outcome: BodyGoalEnd['outcome']) => {
+    if (goalX !== null)
+      goalEnd = { goalX, reason, outcome, rootX: input.rootX, atMs: nowMs }
+  }
+  if (ground === null) {
+    endGoal('no-ground')
+    goalX = null
+    reason = 'stay'
+  }
   let goalSinceMs = previous.goalSinceMs
   let goalUrgency = previous.goalUrgency
-  let reason = ground === null ? 'stay' : previous.reason
   let cursorStepPending = previous.cursorStepPending
   let pending = previous.pendingGoal
   let lastReasonMs = previous.lastReasonMs ?? nowMs
@@ -507,15 +555,14 @@ export function decideBody(
     ? input.dragEnd?.cursorX ?? input.cursorX
     : cancelTravel ? input.cursorX : standstill ? previous.standstillCursorX : null
 
+  // A walk to the chat follows the chat, which can still move after it opens, so she stops beside where it is now,
+  // also on the frame she would arrive.
+  if (chatGoal && goalX !== null && input.chat !== null)
+    goalX = clampToZones(input.chat.standX, zones)
+
   // Distance from the root to the cursor while it is on the stage, or null.
   const cursorDistance = input.cursorOnStage && input.cursorX !== null ? Math.abs(input.cursorX - input.rootX) : null
-  const attendingCursor = ground !== null
-    && input.attend.untilMs !== null
-    && input.attend.untilMs !== answeredAttendUntilMs
-    && nowMs <= input.attend.untilMs
-    && input.cursorOnStage
-    && input.cursorX !== null
-    && (!standstill || standstillCursorX === null || Math.abs(input.cursorX - standstillCursorX) > CHASE_STOP_LEGS * leg)
+  const stageCursorX = input.cursorOnStage ? input.cursorX : null
   // Within the stop distance a chase waits for its predicted rest point to reach the cursor, so braking carries her
   // onto it; a cursor behind her ends it at once. A visit stops short and lingers as on arrival.
   const reachedCursor = goalX !== null && cursorDistance !== null && input.cursorX !== null && (
@@ -523,9 +570,38 @@ export function decideBody(
       ? cursorDistance <= CHASE_STOP_LEGS * leg && restReaches(input.cursorX, input.rootX, input.restX ?? input.rootX, goalX)
       : reason === 'visit' && cursorDistance <= VISIT_STOP_LEGS * leg
   )
+  // Stop walking and a drag end the goal as cancelled, even on a frame she would have arrived.
   const arrived = goalX !== null
+    && !cancelTravel
+    && !dropped
     && (reachedCursor || (input.locomotionMode === 'idle' && Math.abs(input.rootX - goalX) <= arrivalTolerance))
+
+  // After a goal the user asked for arrives, only a cursor that moved since then resumes the chase, in any attend
+  // window: the hold takes over from the window the request answered. A reading taken before the arrival, even one
+  // that reaches her later, moves the baseline instead.
+  let arrivalHold = cancelTravel || dropped ? null : previous.arrivalHold
+  if (arrived && USER_GOAL_REASONS.has(reason)) {
+    arrivalHold = { cursorX: stageCursorX, sinceMs: nowMs }
+    answeredAttendUntilMs = null
+  }
+  else if (arrivalHold !== null) {
+    const sampledAtMs = input.cursorSampledAtMs ?? nowMs
+    if (sampledAtMs <= arrivalHold.sinceMs)
+      arrivalHold = { ...arrivalHold, cursorX: stageCursorX }
+    else if (stageCursorX !== null && (arrivalHold.cursorX === null || Math.abs(stageCursorX - arrivalHold.cursorX) > CHASE_STOP_LEGS * leg))
+      arrivalHold = null
+  }
+
+  const attendingCursor = ground !== null
+    && arrivalHold === null
+    && input.attend.untilMs !== null
+    && input.attend.untilMs !== answeredAttendUntilMs
+    && nowMs <= input.attend.untilMs
+    && input.cursorOnStage
+    && input.cursorX !== null
+    && (!standstill || standstillCursorX === null || Math.abs(input.cursorX - standstillCursorX) > CHASE_STOP_LEGS * leg)
   if (arrived) {
+    endGoal(reachedCursor ? 'reached-cursor' : 'arrived')
     // Chases hurry; the corrective approach strolls, so its own arrival never arms a second step.
     if (reachedCursor && reason === 'approach-cursor' && goalUrgency === GOAL_URGENCY.chase)
       cursorStepPending = true
@@ -658,7 +734,8 @@ export function decideBody(
       else {
         // The walk resumes after the clip: the goal in progress waits as a pending goal (a newer pending goal wins).
         if (goalX !== null) {
-          pending ??= { x: goalX, urgency: goalUrgency, reason, requestedAtMs: nowMs }
+          pending ??= { x: goalX, urgency: goalUrgency, reason, chat: chatGoal, requestedAtMs: nowMs }
+          endGoal('held')
           goalX = null
           goalSinceMs = null
           reason = 'stay'
@@ -731,11 +808,12 @@ export function decideBody(
 
   // Event requests: later sources win (debug over tool over chat).
   let request: BodyGoalRequest | null = null
-  if (input.attend.chatOpenSeq > previous.lastChatOpenSeq && ground !== null && input.chatX !== null) {
+  if (input.attend.chatOpenSeq > previous.lastChatOpenSeq && ground !== null && input.chat !== null) {
     request = {
-      x: chatStandGoal(input.chatX, input.homeX, leg, zones),
+      x: clampToZones(input.chat.standX, zones),
       urgency: GOAL_URGENCY.approachChat,
       reason: 'approach-chat',
+      chat: true,
     }
   }
 
@@ -743,7 +821,7 @@ export function decideBody(
   if (tool !== null && tool.seq > previous.lastToolSeq) {
     const isLook = tool.kind === 'look-at'
     const untilMs = isLook ? refractory.lookToolUntilMs : refractory.moveToolUntilMs
-    const unavailable = !isLook && (ground === null || (tool.kind === 'come-here' && input.chatX === null))
+    const unavailable = !isLook && (ground === null || (tool.kind === 'come-here' && input.chat === null))
     if (nowMs < untilMs) {
       toolRefused = true
       toolRetryAfterMs = untilMs - nowMs
@@ -767,11 +845,10 @@ export function decideBody(
         if (performing?.request.loop)
           endPerformance(true)
         reports.push({ kind: 'tool-accepted', tool: tool.kind })
-        // Come-here stops where an unfolded chat does: the same stand spot, with the same leg offset.
-        const toolX = tool.kind === 'come-here' && input.chatX !== null
-          ? chatStandGoal(input.chatX, input.homeX, leg, zones)
-          : clampToZones(input.homeX, zones)
-        request = { x: toolX, urgency: GOAL_URGENCY.tool, reason: 'tool' }
+        // Come-here stops where an unfolded chat does: the same stand spot.
+        request = tool.kind === 'come-here' && input.chat !== null
+          ? { x: clampToZones(input.chat.standX, zones), urgency: GOAL_URGENCY.tool, reason: 'tool', chat: true }
+          : { x: clampToZones(input.homeX, zones), urgency: GOAL_URGENCY.tool, reason: 'tool' }
       }
     }
   }
@@ -789,6 +866,7 @@ export function decideBody(
     pending = null
   if (cancelTravel || dropped) {
     // The goal she walks and the one a clip holds go together, so a Stop clip later has no walk to release.
+    endGoal('cancelled')
     goalX = null
     goalSinceMs = null
     reason = 'stay'
@@ -798,7 +876,6 @@ export function decideBody(
     wanderStay = null
     refuseWander()
   }
-
   const gateOpen = ground !== null
     && !input.dragging
     && stance === 'stand'
@@ -811,6 +888,7 @@ export function decideBody(
   // The user's own request answers at once: locomotion redirects her at her first safe support.
   const canIssueRequest = (goal: BodyGoalRequest) => USER_GOAL_REASONS.has(goal.reason) ? gateOpen && !issued : canIssue()
   const issue = (goal: BodyGoalRequest) => {
+    endGoal('replaced')
     cursorStepPending = false
     // Any other goal takes her away from where a wander took her, the walk home included.
     if (goal.reason !== 'wander' && goal.reason !== 'visit')
@@ -818,6 +896,7 @@ export function decideBody(
     goalX = goal.x
     goalUrgency = goal.urgency
     reason = goal.reason
+    chatGoal = goal.chat === true
     goalSinceMs = nowMs
     lastReasonMs = nowMs
     issued = true
@@ -826,13 +905,17 @@ export function decideBody(
       standstill = false
     if (!standstill)
       standstillCursorX = null
-    // The user's own walk answers the attend window open now, so a chase it asked for cannot take her off this walk.
-    if (USER_GOAL_REASONS.has(goal.reason))
+    // The user's own walk answers the attend window open now, so a chase it asked for cannot follow a walk that Stop
+    // walking or a drag ends, or one another goal replaces. Its own arrival sets a new hold, so it ends the old one.
+    if (USER_GOAL_REASONS.has(goal.reason)) {
       answeredAttendUntilMs = input.attend.untilMs
+      arrivalHold = null
+    }
   }
 
   if (pending !== null && canIssueRequest(pending)) {
-    issue(pending)
+    // A walk to the chat that waited goes to where the chat is now.
+    issue(pending.chat && input.chat !== null ? { ...pending, x: clampToZones(input.chat.standX, zones) } : pending)
     pending = null
   }
 
@@ -843,7 +926,9 @@ export function decideBody(
   const chasing = attendingCursor
     && input.cursorX !== null
     && Math.abs(input.cursorX - input.rootX) > CHASE_STOP_LEGS * leg
-  if (chasing && ground !== null && input.cursorX !== null && pending === null && canIssue()) {
+  // The chase never replaces a walk the user asked for; it waits for that walk to arrive (`arrivalHold`).
+  const userGoal = goalX !== null && USER_GOAL_REASONS.has(reason)
+  if (chasing && !userGoal && ground !== null && input.cursorX !== null && pending === null && canIssue()) {
     const chaseX = clampToZones(input.cursorX - Math.sign(input.cursorX - input.rootX) * CHASE_STOP_LEGS * leg, zones)
     const sameGoal = reason === 'approach-cursor' && goalX !== null && Math.abs(chaseX - goalX) <= arrivalTolerance
     if (!sameGoal && Math.abs(chaseX - input.rootX) > arrivalTolerance)
@@ -942,8 +1027,8 @@ export function decideBody(
   if (goalX !== null || chasing || pending !== null)
     lastReasonMs = nowMs
 
-  const arriveFacing = reason === 'approach-chat' && goalX !== null && input.chatX !== null
-    ? Math.sign(input.chatX - goalX) * (Math.PI / 4)
+  const arriveFacing = reason === 'approach-chat' && goalX !== null && input.chat !== null
+    ? Math.sign(input.chat.x - goalX) * (Math.PI / 4)
     : 0
 
   return {
@@ -1005,6 +1090,9 @@ export function decideBody(
       standstill,
       answeredAttendUntilMs,
       standstillCursorX,
+      arrivalHold,
+      goalEnd,
+      chatGoal: goalX !== null && chatGoal,
     },
   }
 }

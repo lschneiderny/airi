@@ -562,7 +562,11 @@ On a stage with a ground line, `decideBody` also owns where she goes:
 `approach-cursor`, `return-home`, `wander`, `tool`, `debug`, `enter-stage` or
 `stay`) and the urgency, which `GOAL_URGENCY` sets per reason: a wander ambles at 0.2, a visit, the walk home and the
 corrective step onto the cursor stroll at 0.3, an unfolded chat draws her at 0.5, a tool and an entry walk at 0.6, and a
-chase hurries at 0.75. She approaches the chat on a new `attend.chatOpenSeq`, chases the cursor while
+chase hurries at 0.75. She approaches the chat on a new `attend.chatOpenSeq`, and walks there for the come-here
+tool too, stopping at `chat.standX`, the one spot beside the chat that the host measures from her body width and
+the chat window (`chatStand` in `@proj-airi/stage-ui-mmd`). Until she arrives the goal follows that spot, because the
+chat window can still slide into place after it opens; on arriving for the chat she turns toward `chat.x`.
+She chases the cursor while
 `attend.untilMs` is open (the host stamps it from the character mind's `attend`
 intent, 60 s after a poke, pet start, drag or sent message; the conductor
 dispatches it only under the Natural driver, so under the classic driver the
@@ -656,6 +660,14 @@ refused. A drag also issues no goal while it lasts. She then holds a
 drag and the user's own walk request (`tool`, `debug`) each answer the attend
 window open at that moment (`answeredAttendUntilMs`): the chase answers only
 another window, so a cursor left resting cannot pull her off the user's answer.
+The chase never replaces the user's own walk, not even in a newer attend window,
+for example one a touch opened during the walk. When that walk arrives the
+window is released and `arrivalHold` takes over: the chase waits for a cursor
+reading taken after the arrival (`cursorSampledAtMs`, on the director clock)
+that lies more than `CHASE_STOP_LEGS` from where the cursor was. A stationary
+cursor, a move during the walk and a late reading taken before the arrival only
+move that baseline. Stop walking, a drag and the user's next walk request end
+the hold; a walk of her own, such as the walk home, keeps it.
 While the standstill holds, the chase also waits until the cursor moves a chase
 stop distance from where it was when she was stopped or dropped
 (`standstillCursorX`), so the attend window a drag release opens does not walk
@@ -673,6 +685,13 @@ left off still walk her; the last keeps the standstill. Stop walking leaves a
 clip playing, and Stop clip (an empty `clipId`) then releases no walk, because
 the held goal went with the stop. Stop clip alone still releases a goal the clip
 holds.
+
+`memory.goalEnd` records how the director gave up its last walk goal, on that
+frame (`BodyGoalEnd`): `arrived`, `reached-cursor` (a chase or visit within its
+stop distance), `replaced`, `held` (a full clip parked it), `cancelled` (Stop
+walking or a drag) or `no-ground`. A goal that arrives on the same frame a new
+one is issued ends `arrived`; a request that lands while she is still stopping
+replaces the goal.
 
 The director's performance input contains only `mode`; resolver attention and
 point geometry belong to the diagnostic mapper and the gaze performer. An

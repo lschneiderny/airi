@@ -63,6 +63,13 @@ export interface MMDStanceDiagnostics {
   standstill: boolean
   /** Appended. The latest Stop walking request the director read. */
   lastStopWalkingSeq: number
+  /**
+   * Appended. A walk the user asked for arrived and the cursor chase waits for the cursor to move from `cursorX`; null
+   * otherwise. See `BodyDirectorMemory.arrivalHold`.
+   */
+  arrivalHold: BodyDirectorMemory['arrivalHold']
+  /** Appended. How the director gave up its last walk goal (`BodyGoalEnd`), or null before one ended. */
+  goalEnd: BodyDirectorMemory['goalEnd']
 }
 
 /**
@@ -91,23 +98,37 @@ export function directorIdleStates(settled: boolean, behaviour: { readonly kind:
 export const CHAT_STAND_GAP_LEGS = 0.25
 
 /**
- * The `chatX` the director should see so that she stops beside the chat, not over it.
+ * The director's `chat` input: the chat on the ground (`x`, its centre, which she turns toward) and the one spot beside
+ * it where she stops (`standX`), so the director, both renderers and the diagnostics share it.
  *
  * Her stand spot is the chat's near edge (the edge facing her root) pushed out by half her body width plus
- * `CHAT_STAND_GAP_LEGS`. When that spot is off the ground line (`ground`, root x) she uses the other side. The director then offsets `chatX` by one leg length toward home, whichever side of the chat
- * home is on, so this subtracts that leg toward home and she arrives exactly at the stand spot. All values are ground
- * x in model units.
+ * `CHAT_STAND_GAP_LEGS`. When that spot is off the ground line (`ground`) she uses the other side. When neither side has
+ * room, she stops on the ground line where the least of her overlaps the chat. Home plays no part. All values are
+ * ground x in model units.
  */
-export function chatStandX(chat: { minX: number, maxX: number }, rootX: number, homeX: number, halfWidth: number, legLength: number, ground: { minX: number, maxX: number }): number {
-  const centre = (chat.minX + chat.maxX) / 2
-  const towardHome = homeX >= centre ? 1 : -1
+export function chatStand(chat: { minX: number, maxX: number }, rootX: number, halfWidth: number, legLength: number, ground: { minX: number, maxX: number }): { x: number, standX: number } {
+  const x = (chat.minX + chat.maxX) / 2
   const standOn = (side: number) => (side > 0 ? chat.maxX : chat.minX) + side * (halfWidth + CHAT_STAND_GAP_LEGS * legLength)
-  const onGround = (x: number) => x >= ground.minX && x <= ground.maxX
-  let side = rootX >= centre ? 1 : -1
+  const clamp = (spot: number) => Math.min(Math.max(spot, ground.minX), ground.maxX)
+  const side = rootX >= x ? 1 : -1
+  const near = standOn(side)
+  const far = standOn(-side)
   // A chat near the work-area edge can leave no ground beside it on her side; standing there would put her over it.
-  if (!onGround(standOn(side)) && onGround(standOn(-side)))
-    side = -side
-  return standOn(side) - towardHome * legLength
+  if (clamp(near) === near)
+    return { x, standX: near }
+  if (clamp(far) === far)
+    return { x, standX: far }
+  // Neither side has room: the side the ground cuts least leaves the least of her over the chat.
+  return { x, standX: Math.abs(clamp(far) - far) < Math.abs(clamp(near) - near) ? clamp(far) : clamp(near) }
+}
+
+/**
+ * The director-clock time at which the cursor source read the position it sent at `sampledAt` (epoch milliseconds from
+ * `Date.now()`, as `CursorSample.sampledAt`), or null without one: the reading's age on the epoch clock, taken back
+ * from the frame's director time.
+ */
+export function cursorSampleDirectorMs(directorMs: number, sampledAt: number | undefined, epochNowMs: number): number | null {
+  return sampledAt === undefined ? null : directorMs - Math.max(0, epochNowMs - sampledAt)
 }
 
 /**
@@ -370,6 +391,8 @@ export class MMDStanceDirector {
       wanderStay: this.memory.wanderStay,
       standstill: this.memory.standstill,
       lastStopWalkingSeq: this.memory.lastStopWalkingSeq,
+      arrivalHold: this.memory.arrivalHold,
+      goalEnd: this.memory.goalEnd,
     }
   }
 }

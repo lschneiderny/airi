@@ -90,6 +90,45 @@ describe('travelStageHost', () => {
     expect(travelHost.goalEnd).toMatchObject({ goalX: 1, rootX: 2.5, outcome: 'cannot-walk' })
   })
 
+  // The second request names the same spot too: its goal repeats the one that arrived.
+  for (const next of [3, 1.5]) {
+    it(`reports an arrival as an arrival when a new request to ${next} lands on the same frame`, () => {
+      let goal: { seq: number, x: number, urgency: number } | null = null
+      const travelHost = host({ debugGoal: () => goal })
+      const at = (rootX: number, mode: TravelStageState['mode'] = 'idle'): TravelStageState => ({ rootX, mode, legLength: 0.8, walks: true })
+      travelHost.frame(at(0), inputs, 1_000)
+      goal = { seq: 1, x: 1.5, urgency: 0.5 }
+      travelHost.frame(at(0), inputs, 1_050)
+      travelHost.frame(at(0.5, 'walking'), inputs, 1_100)
+      goal = { seq: 2, x: next, urgency: 0.5 }
+      expect(travelHost.frame(at(1.45), inputs, 1_200)?.goal?.x).toBe(next)
+      expect(travelHost.goalEnd).toMatchObject({ goalX: 1.5, outcome: 'arrived', atMs: 1_200 })
+    })
+  }
+
+  it('reports an arrival at the spot the moving chat gave it on that frame, with a new request on the same frame', () => {
+    const screen = { windowBounds: { x: 0, y: 0, width: workArea.width, height: workArea.height } }
+    const chatAt = (x: number) => ({ ...inputs, screen, chat: { bounds: { x, y: 400, width: 520, height: 640 }, visible: true } })
+    const at = (rootX: number, mode: TravelStageState['mode'] = 'idle'): TravelStageState => ({ rootX, mode, legLength: 0.8, walks: true })
+    // The spot beside the chat once it has moved 40 DIP, as another host measures it.
+    const measure = host()
+    measure.frame(at(0), chatAt(1240), 1_000)
+    void measure.bodyTools.comeHere()
+    const moved = measure.frame(at(0), chatAt(1240), 1_100)?.goal?.x ?? Number.NaN
+
+    let goal: { seq: number, x: number, urgency: number } | null = null
+    const travelHost = host({ debugGoal: () => goal })
+    travelHost.frame(at(0), chatAt(1200), 1_000)
+    void travelHost.bodyTools.comeHere()
+    const first = travelHost.frame(at(0), chatAt(1200), 1_100)?.goal?.x ?? Number.NaN
+    travelHost.frame(at(first / 2, 'walking'), chatAt(1200), 1_200)
+    goal = { seq: 1, x: -1, urgency: 0.5 }
+    travelHost.frame(at(moved), chatAt(1240), 1_300)
+
+    expect(moved).not.toBeCloseTo(first)
+    expect(travelHost.goalEnd).toMatchObject({ goalX: moved, reason: 'tool', outcome: 'arrived', distance: 0, atMs: 1_300 })
+  })
+
   it('drops the walk on Stop walking at the next frame and keeps her there', () => {
     const travelHost = host()
     const walking: TravelStageState = { rootX: 2, mode: 'walking', legLength: 0.8, walks: true }
@@ -99,7 +138,8 @@ describe('travelStageHost', () => {
     travelHost.stopWalking()
 
     expect(travelHost.frame(walking, inputs, 1_200)?.goal).toBeNull()
-    expect(travelHost.diagnostics).toMatchObject({ goalX: null, pendingGoal: null, standstill: true, lastStopWalkingSeq: 1 })
+    expect(travelHost.diagnostics).toMatchObject({ goalX: null, pendingGoal: null, standstill: true, lastStopWalkingSeq: 1, arrivalHold: null, goalEnd: { reason: 'tool', outcome: 'cancelled' } })
+    expect(travelHost.goalEnd).toMatchObject({ reason: 'tool', rootX: 2, outcome: 'cancelled' })
     expect(travelHost.frame({ ...walking, mode: 'idle' }, inputs, 60_000)?.goal).toBeNull()
   })
 
