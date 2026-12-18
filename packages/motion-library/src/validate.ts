@@ -1,6 +1,7 @@
-import type { BodyGroup, Foot, LibraryBone, Track, TravelEntry, TravelFeatures, TravelIndex } from './format'
+import type { BodyGroup, Foot, LibraryBone, Track, TravelEntry, TravelFeatures, TravelIndex, TravelTurn } from './format'
 import type { Vec3 } from './math'
 
+import { SMALL_TURN } from './format'
 import { angleBetween, length3, sub } from './math'
 import { sampleTrack, trackDuration, trackFrame } from './sample'
 import { footPoint, solveWorld } from './skeleton'
@@ -265,7 +266,7 @@ function round(value: number): number {
 }
 
 /** The travel index entry a travel track implies. The offline bake writes it, and the loader checks it again. */
-export function travelFeatures(track: Track, role: TravelEntry['role'], foot: Foot): TravelEntry {
+export function travelFeatures(track: Track, role: TravelEntry['role'], foot: Foot, turn: TravelTurn): TravelEntry {
   const last = track.frameCount - 1
   return {
     id: track.id,
@@ -275,7 +276,34 @@ export function travelFeatures(track: Track, role: TravelEntry['role'], foot: Fo
     duration: round(trackDuration(track)),
     entry: featuresAt(track, 0, 0, 1),
     exit: featuresAt(track, last, last - 1, last),
+    turn,
   }
+}
+
+/** The roles that may follow an entry of `role`: a moving walk strides on or stops, a stance starts or steps. */
+export function successorRoles(role: TravelEntry['role']): readonly TravelEntry['role'][] {
+  return role === 'stop' || role === 'step' ? ['start', 'step'] : ['stride', 'stop']
+}
+
+/**
+ * Every reason an entry's turn window cannot carry her: it must lie inside the track, the foot that does not step must
+ * be planted throughout, and a turn wider than {@link SMALL_TURN} must pivot on that foot's ball.
+ */
+function checkTurn(entry: TravelEntry, track: Track): string[] {
+  const { max, start, end } = entry.turn
+  if (max < 0 || (max > 0 && end <= start))
+    return [`turn window ${start}-${end} s for ${max} rad is empty`]
+  if (max === 0)
+    return []
+  if (start < -EPSILON || end > trackDuration(track) + EPSILON)
+    return [`turn window ${start}-${end} s is outside the track`]
+  const support: Foot = entry.foot === 'left' ? 'right' : 'left'
+  const holding = track.contacts.find(contact => contact.foot === support && within(start, contact.start, contact.end) && within(end, contact.start, contact.end))
+  if (!holding)
+    return [`turns while the ${support} foot is not planted`]
+  if (max > SMALL_TURN + EPSILON && holding.pivots.some(pivot => pivot.end > start + EPSILON && pivot.start < end - EPSILON && pivot.kind !== 'ball'))
+    return [`turns ${(max * DEG).toFixed(0)} deg without pivoting on the ${support} ball`]
+  return []
 }
 
 /**
@@ -306,13 +334,15 @@ export function validateTravelIndex(index: TravelIndex, tracks: ReadonlyMap<stri
       note(entry.id, `is indexed for travel but is a ${track.kind} track`)
       continue
     }
-    const expected = travelFeatures(track, entry.role, entry.foot)
+    const expected = travelFeatures(track, entry.role, entry.foot, entry.turn)
     if (JSON.stringify(expected) !== JSON.stringify(entry))
       note(entry.id, 'index features disagree with the track')
-    if (entry.role === 'start' && Math.abs(entry.entry.speed) > CHAIN_SPEED_TOLERANCE)
+    if ((entry.role === 'start' || entry.role === 'step') && Math.abs(entry.entry.speed) > CHAIN_SPEED_TOLERANCE)
       note(entry.id, 'starts while already moving')
-    if (entry.role === 'stop' && Math.abs(entry.exit.speed) > CHAIN_SPEED_TOLERANCE)
+    if ((entry.role === 'stop' || entry.role === 'step') && Math.abs(entry.exit.speed) > CHAIN_SPEED_TOLERANCE)
       note(entry.id, 'stops while still moving')
+    for (const problem of checkTurn(entry, track))
+      note(entry.id, problem)
   }
   for (const track of tracks.values()) {
     if (track.kind === 'travel' && !index.entries.some(entry => entry.id === track.id))
@@ -323,8 +353,8 @@ export function validateTravelIndex(index: TravelIndex, tracks: ReadonlyMap<stri
     for (const entry of index.entries) {
       if (problems.has(entry.id))
         continue
-      const successorRoles: readonly TravelEntry['role'][] = entry.role === 'stop' ? ['start'] : ['stride', 'stop']
-      if (!index.entries.some(next => !problems.has(next.id) && successorRoles.includes(next.role) && chains(entry.exit, next.entry))) {
+      const roles = successorRoles(entry.role)
+      if (!index.entries.some(next => !problems.has(next.id) && roles.includes(next.role) && chains(entry.exit, next.entry))) {
         note(entry.id, 'ends in a pose no accepted entry starts from')
         changed = true
       }

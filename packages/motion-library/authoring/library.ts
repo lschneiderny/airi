@@ -42,7 +42,14 @@ export function bakeLibrary(): BakedLibrary {
       problems.set(track.id, found)
     tracks.set(track.id, track)
   }
-  const index: TravelIndex = { format: TRAVEL_INDEX_FORMAT, entries: travel.map(entry => travelFeatures(tracks.get(entry.clip.id)!, entry.role, entry.foot)) }
+  const index: TravelIndex = {
+    format: TRAVEL_INDEX_FORMAT,
+    entries: travel.map(entry => travelFeatures(tracks.get(entry.clip.id)!, entry.role, entry.foot, {
+      max: Math.round(entry.turn.max * Math.PI / 180 * 1e4) / 1e4,
+      start: entry.turn.start,
+      end: entry.turn.end,
+    })),
+  }
   for (const [id, found] of validateTravelIndex(index, tracks))
     problems.set(id, [...(problems.get(id) ?? []), ...found])
 

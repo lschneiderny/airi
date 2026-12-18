@@ -171,10 +171,94 @@
       }
     },
     {
+      "id": "walk-stride-shorten-left",
+      "kind": "travel",
+      "file": "v1/tracks/walk-stride-shorten-left.json",
+      "contentId": "sha256:4c7622de3882da3e823d85d2cc91f189d4d406c1faef6ac8e98ae30b0c8c5179",
+      "provenance": {
+        "source": "original",
+        "authors": [
+          "AIRI fork contributors"
+        ],
+        "method": "Key poses authored in packages/motion-library/authoring and baked by `pnpm -F @proj-airi/motion-library bake`; no capture, recording or third-party clip is read.",
+        "license": "MIT",
+        "attribution": "Original motion authored for the AIRI fork.",
+        "permittedUses": [
+          "transform",
+          "repository",
+          "package",
+          "redistribute"
+        ]
+      }
+    },
+    {
+      "id": "walk-stride-shorten-right",
+      "kind": "travel",
+      "file": "v1/tracks/walk-stride-shorten-right.json",
+      "contentId": "sha256:62a3a272dba60caf336af4ff208691a9a20adfeb22cb12d4f3a5c75d7abef8d6",
+      "provenance": {
+        "source": "original",
+        "authors": [
+          "AIRI fork contributors"
+        ],
+        "method": "Key poses authored in packages/motion-library/authoring and baked by `pnpm -F @proj-airi/motion-library bake`; no capture, recording or third-party clip is read.",
+        "license": "MIT",
+        "attribution": "Original motion authored for the AIRI fork.",
+        "permittedUses": [
+          "transform",
+          "repository",
+          "package",
+          "redistribute"
+        ]
+      }
+    },
+    {
+      "id": "walk-stride-lengthen-left",
+      "kind": "travel",
+      "file": "v1/tracks/walk-stride-lengthen-left.json",
+      "contentId": "sha256:2f529fe92389a259beec1303d87480dd40398a9bc0a300c06c2c1fcd9cb74f32",
+      "provenance": {
+        "source": "original",
+        "authors": [
+          "AIRI fork contributors"
+        ],
+        "method": "Key poses authored in packages/motion-library/authoring and baked by `pnpm -F @proj-airi/motion-library bake`; no capture, recording or third-party clip is read.",
+        "license": "MIT",
+        "attribution": "Original motion authored for the AIRI fork.",
+        "permittedUses": [
+          "transform",
+          "repository",
+          "package",
+          "redistribute"
+        ]
+      }
+    },
+    {
+      "id": "walk-stride-lengthen-right",
+      "kind": "travel",
+      "file": "v1/tracks/walk-stride-lengthen-right.json",
+      "contentId": "sha256:b65b9fcd3d271038a56089afcaad2c2bf79bb257bf3291b90d2c1ec3445ddf3c",
+      "provenance": {
+        "source": "original",
+        "authors": [
+          "AIRI fork contributors"
+        ],
+        "method": "Key poses authored in packages/motion-library/authoring and baked by `pnpm -F @proj-airi/motion-library bake`; no capture, recording or third-party clip is read.",
+        "license": "MIT",
+        "attribution": "Original motion authored for the AIRI fork.",
+        "permittedUses": [
+          "transform",
+          "repository",
+          "package",
+          "redistribute"
+        ]
+      }
+    },
+    {
       "id": "walk-stop-left",
       "kind": "travel",
       "file": "v1/tracks/walk-stop-left.json",
-      "contentId": "sha256:0567ca97f71100f4a16ecf651ecbe13bbe773844ac32edd33e23f2fee48bb32b",
+      "contentId": "sha256:8ba1afab594334c3f99199bde439a82368a23cda796d430d6adf566abff0fcdd",
       "provenance": {
         "source": "original",
         "authors": [
@@ -195,7 +279,175 @@
       "id": "walk-stop-right",
       "kind": "travel",
       "file": "v1/tracks/walk-stop-right.json",
-      "contentId": "sha256:eab50966cca48f00d34528172c74538b4b960025178aef68488e4e1b191e5e14",
+      "contentId": "sha256:dc89ebe5ae72f48d54ffc4f4bcfa7a0ff71006f9bc6ce9e21731f8faf3bc5087",
+      "provenance": {
+        "source": "original",
+        "authors": [
+          "AIRI fork contributors"
+        ],
+        "method": "Key poses authored in packages/motion-library/authoring and baked by `pnpm -F @proj-airi/motion-library bake`; no capture, recording or third-party clip is read.",
+        "license": "MIT",
+        "attribution": "Original motion authored for the AIRI fork.",
+        "permittedUses": [
+          "transform",
+          "repository",
+          "package",
+          "redistribute"
+        ]
+      }
+    },
+    {
+      "id": "walk-stop-short-left",
+      "kind": "travel",
+      "file": "v1/tracks/walk-stop-short-left.json",
+      "contentId": "sha256:c6be7711e7e55599f766d46d25add8ad263b92c67bef50a554094897721cedf5",
+      "provenance": {
+        "source": "original",
+        "authors": [
+          "AIRI fork contributors"
+        ],
+        "method": "Key poses authored in packages/motion-library/authoring and baked by `pnpm -F @proj-airi/motion-library bake`; no capture, recording or third-party clip is read.",
+        "license": "MIT",
+        "attribution": "Original motion authored for the AIRI fork.",
+        "permittedUses": [
+          "transform",
+          "repository",
+          "package",
+          "redistribute"
+        ]
+      }
+    },
+    {
+      "id": "walk-stop-short-right",
+      "kind": "travel",
+      "file": "v1/tracks/walk-stop-short-right.json",
+      "contentId": "sha256:fca591bf8a9366c4846fe6935bece10c5aa528909a9b310b4d06af406b83500e",
+      "provenance": {
+        "source": "original",
+        "authors": [
+          "AIRI fork contributors"
+        ],
+        "method": "Key poses authored in packages/motion-library/authoring and baked by `pnpm -F @proj-airi/motion-library bake`; no capture, recording or third-party clip is read.",
+        "license": "MIT",
+        "attribution": "Original motion authored for the AIRI fork.",
+        "permittedUses": [
+          "transform",
+          "repository",
+          "package",
+          "redistribute"
+        ]
+      }
+    },
+    {
+      "id": "walk-turn-left",
+      "kind": "travel",
+      "file": "v1/tracks/walk-turn-left.json",
+      "contentId": "sha256:8ba3ea89055e0da2dc2801a74aef7efe39a032b0ef5321edf9201a094b06a443",
+      "provenance": {
+        "source": "original",
+        "authors": [
+          "AIRI fork contributors"
+        ],
+        "method": "Key poses authored in packages/motion-library/authoring and baked by `pnpm -F @proj-airi/motion-library bake`; no capture, recording or third-party clip is read.",
+        "license": "MIT",
+        "attribution": "Original motion authored for the AIRI fork.",
+        "permittedUses": [
+          "transform",
+          "repository",
+          "package",
+          "redistribute"
+        ]
+      }
+    },
+    {
+      "id": "walk-turn-right",
+      "kind": "travel",
+      "file": "v1/tracks/walk-turn-right.json",
+      "contentId": "sha256:bec9c0c83f604a53cd00dcba593d8584ac705acdf7c5a9be6bf2b195076e8f13",
+      "provenance": {
+        "source": "original",
+        "authors": [
+          "AIRI fork contributors"
+        ],
+        "method": "Key poses authored in packages/motion-library/authoring and baked by `pnpm -F @proj-airi/motion-library bake`; no capture, recording or third-party clip is read.",
+        "license": "MIT",
+        "attribution": "Original motion authored for the AIRI fork.",
+        "permittedUses": [
+          "transform",
+          "repository",
+          "package",
+          "redistribute"
+        ]
+      }
+    },
+    {
+      "id": "turn-step-left",
+      "kind": "travel",
+      "file": "v1/tracks/turn-step-left.json",
+      "contentId": "sha256:63a31a5df01e1646cf936b27a33b493e830c8de6d96d3e3a702dd83b1c4f6f5e",
+      "provenance": {
+        "source": "original",
+        "authors": [
+          "AIRI fork contributors"
+        ],
+        "method": "Key poses authored in packages/motion-library/authoring and baked by `pnpm -F @proj-airi/motion-library bake`; no capture, recording or third-party clip is read.",
+        "license": "MIT",
+        "attribution": "Original motion authored for the AIRI fork.",
+        "permittedUses": [
+          "transform",
+          "repository",
+          "package",
+          "redistribute"
+        ]
+      }
+    },
+    {
+      "id": "turn-step-right",
+      "kind": "travel",
+      "file": "v1/tracks/turn-step-right.json",
+      "contentId": "sha256:d20c2884e829fed2051d525ca99e6e17eeebb794ab6cc9f574e9e941c5285b87",
+      "provenance": {
+        "source": "original",
+        "authors": [
+          "AIRI fork contributors"
+        ],
+        "method": "Key poses authored in packages/motion-library/authoring and baked by `pnpm -F @proj-airi/motion-library bake`; no capture, recording or third-party clip is read.",
+        "license": "MIT",
+        "attribution": "Original motion authored for the AIRI fork.",
+        "permittedUses": [
+          "transform",
+          "repository",
+          "package",
+          "redistribute"
+        ]
+      }
+    },
+    {
+      "id": "step-left",
+      "kind": "travel",
+      "file": "v1/tracks/step-left.json",
+      "contentId": "sha256:2ea4515541008ef6e2b16c883ca906dacbb7f8b5807e0bbdf51a59f37c3ca8bd",
+      "provenance": {
+        "source": "original",
+        "authors": [
+          "AIRI fork contributors"
+        ],
+        "method": "Key poses authored in packages/motion-library/authoring and baked by `pnpm -F @proj-airi/motion-library bake`; no capture, recording or third-party clip is read.",
+        "license": "MIT",
+        "attribution": "Original motion authored for the AIRI fork.",
+        "permittedUses": [
+          "transform",
+          "repository",
+          "package",
+          "redistribute"
+        ]
+      }
+    },
+    {
+      "id": "step-right",
+      "kind": "travel",
+      "file": "v1/tracks/step-right.json",
+      "contentId": "sha256:7b72afaaf30ce19bc123904c6803d5f2d9b2d374c2dd86f858f724c66192a33e",
       "provenance": {
         "source": "original",
         "authors": [
@@ -279,7 +531,7 @@
       "id": "travel-index",
       "kind": "travel-index",
       "file": "v1/travel-index.json",
-      "contentId": "sha256:4cc83fe12942864f632c84943a1030414a50891a6c92ab4f97653e881b168658",
+      "contentId": "sha256:e2924d46d383857c411c5d256354d64c1b164820f04c264a3a2e8510a2cdcb57",
       "provenance": {
         "source": "original",
         "authors": [

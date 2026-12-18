@@ -46,6 +46,9 @@ export const BODY_GROUPS = ['hips', 'legs', 'torso', 'head', 'leftArm', 'rightAr
 export type BodyGroup = typeof BODY_GROUPS[number]
 
 const seconds = number()
+
+/** A turn this small may blend in over a flat or rolling foot; a wider one pivots on the ball. Radians. */
+export const SMALL_TURN = (15 * Math.PI) / 180
 const vec3 = tuple([number(), number(), number()])
 const foot = picklist(['left', 'right'])
 
@@ -119,16 +122,32 @@ export const travelFeaturesSchema = object({
   right: tuple([number(), number()]),
 })
 
+/**
+ * The heading change an entry may blend in, radians either way, and the seconds of the entry over which it does. The
+ * foot that does not step carries her through the window, and she turns about its pivot. A turn wider than
+ * {@link SMALL_TURN} needs that foot on its ball for the whole window.
+ */
+export const turnSchema = object({
+  max: number(),
+  start: seconds,
+  end: seconds,
+})
+
 export const travelEntrySchema = object({
   id: string(),
-  role: picklist(['start', 'stride', 'stop']),
-  /** The foot that steps. */
+  /**
+   * `start` leaves the stance at walking speed, `stride` carries a walk on, `stop` brings a walk to the stance, and
+   * `step` goes from stance to stance: a short step or a turn on the spot.
+   */
+  role: picklist(['start', 'stride', 'stop', 'step']),
+  /** The foot that steps first. */
   foot,
   /** Forward root travel over the track, in leg lengths. */
   distance: number(),
   duration: number(),
   entry: travelFeaturesSchema,
   exit: travelFeaturesSchema,
+  turn: turnSchema,
 })
 
 export const travelIndexSchema = object({
@@ -137,6 +156,7 @@ export const travelIndexSchema = object({
 })
 
 export type TravelFeatures = InferOutput<typeof travelFeaturesSchema>
+export type TravelTurn = InferOutput<typeof turnSchema>
 export type TravelEntry = InferOutput<typeof travelEntrySchema>
 export type TravelIndex = InferOutput<typeof travelIndexSchema>
 

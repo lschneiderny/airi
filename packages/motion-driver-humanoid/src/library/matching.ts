@@ -1,14 +1,14 @@
 import type { Foot, Track, TravelEntry, TravelFeatures, TravelIndex, Vec3 } from '@proj-airi/motion-library'
 
-import { chains } from '@proj-airi/motion-library'
+import { chains, SMALL_TURN, successorRoles } from '@proj-airi/motion-library'
 
-import { dot3 } from './math'
+import { dot3, wrapAngle } from './math'
 
 /** Where a decision stands: the live pose's travel features, the goal seen from the hips, and how she has been moving. */
 export interface TravelQuery {
   /** `rest`, or the role of the entry that just ended. */
   from: 'rest' | TravelEntry['role']
-  /** The entry that just ended, for continuation and repetition; null at rest. */
+  /** The entry that just ended, for continuation and repetition; null at rest. While redirecting, the entry that plays. */
   current: TravelEntry | null
   /** Features of the live pose, measured in her heading frame. */
   pose: TravelFeatures
@@ -18,6 +18,11 @@ export interface TravelQuery {
   goal: { distance: number, heading: number, urgency: number } | null
   /** How many entries of the current style she has played in a row. */
   repeats: number
+  /**
+   * The goal changed just after a heel strike, while the entry that plays still matches the stride it began as. Only
+   * entries that begin the same way may take over at the same phase; keeping the current entry is a candidate.
+   */
+  redirect?: boolean
 }
 
 export type CandidateRejection = 'role' | 'pose' | 'support' | 'facing'
@@ -26,17 +31,17 @@ export interface TravelCandidate {
   /** An index entry, or `continue` to keep the motion that plays (rest, or the end of a stop). */
   id: string
   cost: number
-  terms: Partial<Record<'pose' | 'speed' | 'load' | 'trajectory' | 'facing' | 'style' | 'continuation' | 'repetition' | 'variety', number>>
+  terms: Partial<Record<'pose' | 'speed' | 'load' | 'trajectory' | 'time' | 'facing' | 'pivot' | 'approach' | 'style' | 'continuation' | 'repetition' | 'variety' | 'reversal', number>>
   rejected?: CandidateRejection
 }
 
 export interface TravelChoice {
-  /** The chosen entry; null keeps the current motion (rest). */
+  /** The chosen entry; null keeps the current motion (rest, or the entry that plays while redirecting). */
   entry: TravelEntry | null
   candidates: TravelCandidate[]
   /** The stride-length scale that lands the plan on the goal. */
   warp: number
-  /** The turn to blend in over the entry, radians toward her left. */
+  /** The turn to blend in over the entry's turn window, radians toward her left. */
   steer: number
   /** Why no entry could be chosen although a goal is pending; the performer stays at rest and reports it. */
   fallback: 'needs-turn' | 'too-near' | 'no-compatible-entry' | null
@@ -44,76 +49,258 @@ export interface TravelChoice {
 
 /** A goal closer than this along her heading counts as reached. */
 export const ARRIVE_TOLERANCE = 0.2
-/** The largest turn a start or a stride blends in, radians. */
-export const MAX_STEER = (12 * Math.PI) / 180
-/** A goal this far round needs a turn the library does not hold yet. */
+/** A start does not set off toward a goal further round than this; she turns on the spot first. */
 export const MAX_START_HEADING = (100 * Math.PI) / 180
+/** An entry that can turn this far is a pivot, chosen for turning. */
+const PIVOT_TURN = Math.PI / 4
+/** A goal further round than this from her heading, radians, makes a walking body brake instead of striding on. */
+const BRAKE_HEADING = Math.PI / 2.4
 /** A stride's length may stretch or shrink this much to land on the goal. */
-export const MAX_WARP = 0.08
+export const MAX_WARP = 0.05
 
-const WEIGHTS = { pose: 4, speed: 0.5, load: 0.6, trajectory: 1.5, facing: 0.3, style: 0.4, continuation: 0.05, repetition: 0.015, variety: 0.03 }
+const WEIGHTS = { pose: 4, speed: 0.5, load: 0.6, trajectory: 3, time: 0.25, facing: 0.3, pivot: 0.15, approach: 0.1, style: 0.4, continuation: 0.05, repetition: 0.03, variety: 0.06, reversal: 10 }
+
+/** Short strides belong to the approach: further from the goal than this, in leg lengths, they cost more. */
+const APPROACH = 1.5
 
 /** The style family of an entry: its id without the stepping foot. */
 export function styleOf(id: string): string {
   return id.replace(/-(?:left|right)$/, '')
 }
 
-/** How much energy a style carries, against the goal's urgency. */
+/** How much energy a style carries, against the goal's urgency. Styles within the band of the urgency cost nothing. */
 const STYLE_ENERGY: Record<string, number> = {
   'walk-stride': 0.5,
-  'walk-stride-lively': 0.8,
+  'walk-stride-lively': 0.7,
   'walk-stride-short': 0.3,
+  'walk-stride-shorten': 0.4,
+  'walk-stride-lengthen': 0.4,
 }
+const STYLE_BAND = 0.15
 
 function poseDistance(a: TravelFeatures, b: TravelFeatures): number {
   return Math.hypot(a.left[0] - b.left[0], a.left[1] - b.left[1]) + Math.hypot(a.right[0] - b.right[0], a.right[1] - b.right[1])
 }
 
-/** The turn an entry blends in toward a goal: a start or a stride steers up to `MAX_STEER`, a stop keeps its line. */
-function steerOf(entry: TravelEntry, heading: number): number {
-  return entry.role === 'stop' ? 0 : Math.max(-MAX_STEER, Math.min(MAX_STEER, heading))
+function clampTurn(entry: TravelEntry, heading: number): number {
+  return Math.max(-entry.turn.max, Math.min(entry.turn.max, heading))
 }
 
-/** The arrival error along her heading of starting with `entry` and walking on with whole strides of its style, then stopping. */
-function arrivalError(index: TravelIndex, entry: TravelEntry, distance: number): { error: number, planned: number } {
-  if (entry.role === 'stop')
-    return { error: distance - entry.distance, planned: entry.distance }
-  const style = entry.role === 'stride' ? styleOf(entry.id) : 'walk-stride'
-  const stride = index.entries.find(other => other.role === 'stride' && styleOf(other.id) === style)?.distance ?? entry.distance
-  const stop = index.entries.find(other => other.role === 'stop')?.distance ?? 0
-  const rest = distance - entry.distance - stop
-  const strides = Math.max(0, Math.round(rest / stride))
-  const planned = entry.distance + strides * stride + stop
-  return { error: distance - planned, planned }
+function isMoving(role: TravelQuery['from']): boolean {
+  return role === 'start' || role === 'stride'
+}
+
+/** What a rollout that reaches an entry with no way on adds to its time. */
+const UNPLAYABLE_SECONDS = 30
+
+/** Where a plan leaves her, how long it takes, and how much ground it covers, in her heading frame at the decision. */
+interface Plan {
+  time: number
+  /** Distance from the goal when the plan comes to rest. */
+  error: number
+  /** The stretch the plan's ending needs from warp, leg lengths: positive lengthens. */
+  stretch: number
+  walked: number
+}
+
+interface PlanState {
+  x: number
+  z: number
+  heading: number
+  /** The moving entry she last played, a start or a stride, or null at rest. */
+  last: TravelEntry | null
+}
+
+/** Rotates `heading` and moves `distance` along the new heading. */
+function advance(state: PlanState, turn: number, distance: number): void {
+  state.heading += turn
+  state.x += distance * Math.sin(state.heading)
+  state.z += distance * Math.cos(state.heading)
+}
+
+/** The library's entries the rollout plays: by role, the first that chains from `from` and matches `test`. */
+function successor(index: TravelIndex, from: TravelEntry | null, roles: readonly TravelEntry['role'][], test: (entry: TravelEntry) => boolean = () => true): TravelEntry | undefined {
+  return index.entries.find(entry => roles.includes(entry.role) && (!from || chains(from.exit, entry.entry)) && test(entry))
+}
+
+/**
+ * The stride style an entry leaves her walking in: a start leads into the everyday stride, and a stride that changes
+ * length into the stride of its new length.
+ */
+function familyOf(entry: TravelEntry): string {
+  if (entry.role === 'start')
+    return 'walk-stride'
+  const style = styleOf(entry.id)
+  return style === 'walk-stride-lengthen' ? 'walk-stride' : style === 'walk-stride-shorten' ? 'walk-stride-short' : style
+}
+
+/** The stride that carries on the family `entry` leaves her in: the same style when it can, otherwise any that chains. */
+function familyStride(index: TravelIndex, entry: TravelEntry): TravelEntry | undefined {
+  const target = familyOf(entry)
+  return successor(index, entry, ['stride'], next => styleOf(next.id) === target) ?? successor(index, entry, ['stride'])
+}
+
+/** How many strides an ending of a rollout may hold before its stop. */
+const ENDING_STRIDES = 3
+
+interface Ending { entries: TravelEntry[], distance: number }
+
+const endingCache = new WeakMap<TravelIndex, Map<string, Ending[]>>()
+
+/** Every way to finish a walk from `last`: up to `strides` more strides that chain, then a stop without a turn. */
+function endingsAfter(index: TravelIndex, last: TravelEntry, strides: number): Ending[] {
+  let cache = endingCache.get(index)
+  if (!cache) {
+    cache = new Map()
+    endingCache.set(index, cache)
+  }
+  const key = `${last.id}:${strides}`
+  const cached = cache.get(key)
+  if (cached)
+    return cached
+  const stop = successor(index, last, ['stop'], entry => entry.turn.max <= SMALL_TURN)
+  const endings: Ending[] = stop ? [{ entries: [stop], distance: stop.distance }] : []
+  if (strides > 0) {
+    for (const next of index.entries.filter(entry => entry.role === 'stride' && chains(last.exit, entry.entry))) {
+      for (const ending of endingsAfter(index, next, strides - 1))
+        endings.push({ entries: [next, ...ending.entries], distance: next.distance + ending.distance })
+    }
+  }
+  cache.set(key, endings)
+  return endings
+}
+
+/**
+ * A greedy rollout of the rest of the journey after an entry: at rest she turns on the spot until the goal is within a
+ * start's reach, steps when it is too near for a walk, and otherwise starts; walking, she strides on with the same
+ * family, steering toward the goal, until stopping lands her nearest it, and brakes into a turn when the goal has
+ * swung too far round. It estimates how long the journey takes and how close it ends, so candidates compare on both.
+ */
+function rollout(index: TravelIndex, goal: { x: number, z: number }, state: PlanState, time: number, walked: number): Plan {
+  let stretch = 0
+  const startEntry = successor(index, null, ['start'])
+  const turnStep = index.entries.filter(entry => entry.role === 'step').sort((a, b) => b.turn.max - a.turn.max)[0]
+  const shortStep = index.entries.filter(entry => entry.role === 'step').sort((a, b) => b.distance - a.distance)[0]
+  for (let guard = 0; guard < 40 && time < 60; guard++) {
+    const dx = goal.x - state.x
+    const dz = goal.z - state.z
+    const distance = Math.hypot(dx, dz)
+    const off = wrapAngle(Math.atan2(dx, dz) - state.heading)
+    const ahead = distance * Math.cos(off)
+    if (!state.last) {
+      if (distance < ARRIVE_TOLERANCE)
+        break
+      if (turnStep && Math.abs(off) > (startEntry?.turn.max ?? 0) + SMALL_TURN) {
+        advance(state, clampTurn(turnStep, off), turnStep.distance)
+        time += turnStep.duration
+        continue
+      }
+      // The shortest walk: a start, one stride and a stop.
+      const first = startEntry && familyStride(index, startEntry)
+      const stop = first && successor(index, first, ['stop'], entry => entry.turn.max <= SMALL_TURN)
+      if (!startEntry || (shortStep && stop && ahead < startEntry.distance + first!.distance + stop.distance - shortStep.distance / 2)) {
+        // Too near to walk: a step closes it, unless half a step is more than is left.
+        if (!shortStep || distance < shortStep.distance / 2)
+          break
+        advance(state, clampTurn(shortStep, off), Math.min(shortStep.distance * (1 + MAX_WARP), Math.max(shortStep.distance * (1 - MAX_WARP), ahead)))
+        walked += shortStep.distance
+        time += shortStep.duration
+        continue
+      }
+      advance(state, clampTurn(startEntry, off), startEntry.distance)
+      walked += startEntry.distance
+      time += startEntry.duration
+      state.last = startEntry
+      continue
+    }
+    const last = state.last
+    const stride = familyStride(index, last)
+    const stop = successor(index, last, ['stop'], entry => entry.turn.max <= SMALL_TURN)
+    const pivot = index.entries.filter(entry => entry.role === 'stop' && chains(last.exit, entry.entry) && entry.turn.max > SMALL_TURN)[0]
+    const brake = pivot ?? stop
+    if (Math.abs(off) > BRAKE_HEADING && brake) {
+      // The goal has swung well off her line: brake into a turn, or stop and turn on the spot.
+      advance(state, clampTurn(brake, off), brake.distance)
+      walked += brake.distance
+      time += brake.duration
+      state.last = null
+      continue
+    }
+    if (!stride) {
+      // Nothing carries this walk on: the plan cannot be played.
+      time += UNPLAYABLE_SECONDS
+      break
+    }
+    // Near the goal, finish with whichever ending lands nearest: stop now, or up to two more strides of any length and stop.
+    const endings = endingsAfter(index, last, ENDING_STRIDES)
+    // Warp stretches or shrinks every entry a little, so an ending within its reach lands; among those, the nearest.
+    const miss = (ending: Ending) => Math.abs(ahead - ending.distance)
+    const short = (ending: Ending) => Math.max(0, miss(ending) - MAX_WARP * (walked + ending.distance))
+    // Decide once the goal is within the longest ending, so a nearer-landing ending a stride later is not passed over.
+    if (endings.length > 0 && ahead <= Math.max(...endings.map(ending => ending.distance))) {
+      const score = (ending: Ending) => 10 * short(ending) + miss(ending)
+      const ending = endings.reduce((best, candidate) => score(candidate) < score(best) ? candidate : best)
+      for (const entry of ending.entries) {
+        advance(state, clampTurn(entry, wrapAngle(Math.atan2(goal.x - state.x, goal.z - state.z) - state.heading)), entry.distance)
+        walked += entry.distance
+        time += entry.duration
+      }
+      // The warp the performer applies along the way.
+      const allowance = MAX_WARP * walked
+      stretch = Math.max(-allowance, Math.min(allowance, ahead - ending.distance))
+      advance(state, 0, stretch)
+      state.last = null
+      continue
+    }
+    advance(state, clampTurn(stride, off), stride.distance)
+    walked += stride.distance
+    time += stride.duration
+    state.last = stride
+  }
+  const dx = goal.x - state.x
+  const dz = goal.z - state.z
+  return { time, error: Math.hypot(dx, dz), stretch, walked }
 }
 
 /**
  * Motion matching over the travel index: every entry the current role may lead to is scored on how well it starts
- * from the live pose and speed, which foot carries her, where it leaves her against the goal and how it suits the
- * goal's urgency. Keeping the current motion is a candidate too. `random` breaks near ties, so the same seed replays
- * the same choices and a long walk does not repeat one stride.
+ * from the live pose and speed, which foot carries her, how soon and how near a rollout of the rest of the journey
+ * after it reaches the goal, whether its turn is needed, and how it suits the goal's urgency. Keeping the current
+ * motion is a candidate too. `random` breaks near ties, so the same seed replays the same choices and a long walk does
+ * not repeat one stride.
  */
 export function chooseTravel(index: TravelIndex, query: TravelQuery, random: () => number): TravelChoice {
   const candidates: TravelCandidate[] = []
   const goal = query.goal
   const arrived = goal === null || goal.distance < ARRIVE_TOLERANCE
-  const moving = query.from === 'start' || query.from === 'stride'
+  const moving = isMoving(query.from)
+  const target = goal && { x: goal.distance * Math.sin(goal.heading), z: goal.distance * Math.cos(goal.heading) }
+  const plans = new Map<string, Plan>()
 
-  // Keeping still is the continuation at rest and after a stop; a moving body cannot keep a stride that has ended.
-  if (!moving)
-    candidates.push({ id: 'continue', cost: arrived ? 0 : WEIGHTS.trajectory * goal!.distance, terms: { trajectory: arrived ? 0 : goal!.distance } })
+  // Keeping still is the continuation at rest and after a stop or a step; a moving body cannot keep a stride that has
+  // ended. While redirecting, the entry that plays is the continuation, scored as a candidate below.
+  if (!moving && !query.redirect) {
+    const terms: TravelCandidate['terms'] = { trajectory: arrived ? 0 : goal!.distance }
+    candidates.push({ id: 'continue', cost: WEIGHTS.trajectory * terms.trajectory!, terms })
+  }
 
-  const allowed: readonly TravelEntry['role'][] = moving ? ['stride', 'stop'] : ['start']
+  // A goal behind a walking body is answered by a brake or a pivot over the loaded foot, never by a stride carrying her
+  // on toward the goal she left, unless no brake chains.
+  const reversing = moving && goal !== null && Math.abs(goal.heading) > BRAKE_HEADING
+  const allowed: readonly TravelEntry['role'][] = query.redirect ? ['stride', 'stop'] : moving ? successorRoles(query.from as TravelEntry['role']) : ['start', 'step']
   for (const entry of index.entries) {
     if (!allowed.includes(entry.role)) {
       candidates.push({ id: entry.id, cost: Infinity, terms: {}, rejected: 'role' })
       continue
     }
-    if (moving && (!query.current || !chains(query.current.exit, entry.entry))) {
+    const compatible = query.redirect
+      ? query.current !== null && (entry.id === query.current.id || chains(query.current.entry, entry.entry))
+      : !moving || (query.current !== null && chains(query.current.exit, entry.entry))
+    if (!compatible) {
       candidates.push({ id: entry.id, cost: Infinity, terms: {}, rejected: 'pose' })
       continue
     }
-    if (!moving && goal && Math.abs(goal.heading) > MAX_START_HEADING) {
+    if (entry.role === 'start' && goal && Math.abs(goal.heading) > MAX_START_HEADING) {
       candidates.push({ id: entry.id, cost: Infinity, terms: {}, rejected: 'facing' })
       continue
     }
@@ -122,36 +309,55 @@ export function chooseTravel(index: TravelIndex, query: TravelQuery, random: () 
     terms.speed = Math.abs(query.pose.speed - entry.entry.speed)
     if (!moving) {
       // From a stance, step with the foot that carries less of her weight. `lean` toward her left loads the left foot.
-      const load = 0.5 + (entry.foot === 'left' ? 1 : -1) * query.lean / 0.1
-      terms.load = Math.max(0, Math.min(1, load))
+      terms.load = Math.max(0, Math.min(1, (entry.foot === 'left' ? 1 : -1) * query.lean / 0.1))
       if (query.pose.support !== 'both' && query.pose.support === entry.foot) {
         candidates.push({ id: entry.id, cost: Infinity, terms, rejected: 'support' })
         continue
       }
     }
-    if (goal) {
-      // The predicted path: the planned distance along the turn this entry blends in, against the goal's position.
-      const steer = steerOf(entry, goal.heading)
-      const { planned } = arrivalError(index, entry, goal.distance)
-      terms.trajectory = Math.hypot(goal.distance * Math.sin(goal.heading) - planned * Math.sin(steer), goal.distance * Math.cos(goal.heading) - planned * Math.cos(steer))
+    const steer = goal ? clampTurn(entry, goal.heading) : 0
+    if (goal && target) {
+      const state: PlanState = { x: 0, z: 0, heading: 0, last: entry.role === 'start' || entry.role === 'stride' ? entry : null }
+      advance(state, steer, entry.distance)
+      // An entry that ends at rest is the last of this walk: it stretches toward the goal itself.
+      let landing = 0
+      if (entry.role === 'stop' || entry.role === 'step') {
+        const along = (target.x - state.x) * Math.sin(state.heading) + (target.z - state.z) * Math.cos(state.heading)
+        landing = Math.max(-MAX_WARP * entry.distance, Math.min(MAX_WARP * entry.distance, along))
+        advance(state, 0, landing)
+      }
+      const after = rollout(index, target, state, entry.duration, entry.distance)
+      if (landing !== 0)
+        after.stretch = landing
+      plans.set(entry.id, after)
+      terms.trajectory = after.error
+      terms.time = after.time
       // Facing: a turn opens best with the foot on its side, so turning left favours stepping out with the left foot.
       const side = entry.foot === 'left' ? 1 : -1
-      terms.facing = Math.max(0, -side * steer / MAX_STEER)
+      terms.facing = entry.turn.max > 0 ? Math.max(0, -side * steer / entry.turn.max) : 0
     }
     else {
       terms.trajectory = entry.distance + 1
     }
+    // A pivot is for turning: an entry built to turn that would barely turn is the wrong tool.
+    if (entry.turn.max >= PIVOT_TURN)
+      terms.pivot = Math.max(0, 1 - Math.abs(steer) / SMALL_TURN)
+    if (reversing && entry.role === 'stride')
+      terms.reversal = 1
     if (entry.role === 'stride') {
+      if (goal && familyOf(entry) === 'walk-stride-short')
+        terms.approach = Math.max(0, goal.distance - APPROACH)
       const energy = STYLE_ENERGY[styleOf(entry.id)] ?? 0.5
-      terms.style = Math.abs(energy - (goal?.urgency ?? 0.5))
-      if (query.current && styleOf(query.current.id) === styleOf(entry.id)) {
+      terms.style = Math.max(0, Math.abs(energy - (goal?.urgency ?? 0.5)) - STYLE_BAND)
+      // Only a style that suits the urgency carries on; an off-band stride is a single accent.
+      if (terms.style === 0 && query.current && familyOf(query.current) === styleOf(entry.id)) {
         terms.continuation = -1
         terms.repetition = query.repeats
       }
     }
     terms.variety = random()
     const cost = Object.entries(terms).reduce((sum, [term, value]) => sum + WEIGHTS[term as keyof typeof WEIGHTS] * value, 0)
-    candidates.push({ id: entry.id, cost, terms })
+    candidates.push({ id: query.redirect && entry.id === query.current?.id ? 'continue' : entry.id, cost, terms })
   }
 
   const ranked = candidates.filter(candidate => candidate.rejected === undefined).sort((a, b) => a.cost - b.cost)
@@ -161,21 +367,18 @@ export function chooseTravel(index: TravelIndex, query: TravelQuery, random: () 
   if (!entry && moving && !ranked.length) {
     fallback = 'no-compatible-entry'
   }
-  else if (!entry && !arrived && !moving) {
-    if (candidates.some(candidate => candidate.rejected === 'facing'))
-      fallback = 'needs-turn'
-    else if (!candidates.some(candidate => candidate.id !== 'continue' && candidate.rejected === undefined))
-      fallback = 'no-compatible-entry'
+  else if (!entry && !arrived && !moving && !query.redirect) {
+    if (!candidates.some(candidate => candidate.id !== 'continue' && candidate.rejected === undefined))
+      fallback = candidates.some(candidate => candidate.rejected === 'facing') ? 'needs-turn' : 'no-compatible-entry'
     else
-      // Within the steer range only the distance can make staying still win; past it the goal needs a turn.
-      fallback = Math.abs(goal!.heading) > MAX_STEER ? 'needs-turn' : 'too-near'
+      fallback = 'too-near'
   }
   let warp = 1
   let steer = 0
   if (entry && goal) {
-    const { error, planned } = arrivalError(index, entry, goal.distance)
-    warp = 1 + Math.max(-MAX_WARP, Math.min(MAX_WARP, error / Math.max(planned, 1e-6)))
-    steer = steerOf(entry, goal.heading)
+    const plan = plans.get(entry.id)!
+    warp = 1 + Math.max(-MAX_WARP, Math.min(MAX_WARP, plan.stretch / Math.max(plan.walked, 1e-6)))
+    steer = clampTurn(entry, goal.heading)
   }
   return { entry, candidates, warp, steer, fallback }
 }
