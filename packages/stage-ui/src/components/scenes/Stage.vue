@@ -3,6 +3,7 @@ import type { MindStageHandle, PerformerReport } from '@proj-airi/character-mind
 import type { ChatStreamEventContext, SpeechClip, SpeechClipEnd } from '@proj-airi/core-agent'
 import type { Live2DLipSync, Live2DLipSyncOptions } from '@proj-airi/model-driver-lipsync'
 import type { Profile } from '@proj-airi/model-driver-lipsync/shared/wlipsync'
+import type { TouchRegion } from '@proj-airi/motion-driver-humanoid/library'
 import type { IdleBehaviourReport } from '@proj-airi/motion-driver-natural/idle-activities'
 import type { StreamingControlLook } from '@proj-airi/pipelines-audio'
 import type { CaptionChannelEvent, PresenceBubbleState } from '@proj-airi/stage-shared'
@@ -13,6 +14,7 @@ import type { MMDStageWorld } from '@proj-airi/stage-ui-mmd/composables/mmd'
 import type { TachieEmotion } from '@proj-airi/stage-ui-tachie'
 import type { VrmInteractionTarget } from '@proj-airi/stage-ui-three'
 
+import type { ListedAction } from '../../composables/performance/stage-tools'
 import type { EmotionPayload } from '../../constants/emotions'
 import type { AvatarTouch } from '../../libs/avatar-touch/notify'
 import type { ChatActivity, ChatComposerReport } from './chat-activity'
@@ -23,6 +25,7 @@ import { BrowserPlayback } from '@proj-airi/audio/browser'
 import { NO_CAPABILITIES } from '@proj-airi/character-mind'
 import { createLive2DLipSync } from '@proj-airi/model-driver-lipsync'
 import { wlipsyncProfile } from '@proj-airi/model-driver-lipsync/shared/wlipsync'
+import { isLibraryActLabel, LIBRARY_ACT_LABELS } from '@proj-airi/motion-driver-humanoid/acting'
 import { normalizeActPayload, Playback } from '@proj-airi/pipelines-audio'
 import { presenceBubbleIdle, presenceBubbleThinking } from '@proj-airi/stage-shared'
 import { idleDriveOf, MOOD_CUE_MARKER, pepOf } from '@proj-airi/stage-shared/character-state'
@@ -34,6 +37,7 @@ import { useDesktopActivityStore } from '@proj-airi/stage-shared/stores/desktop-
 import { createLive2D, Live2DScene, useLive2dParams, useSettingsLive2d } from '@proj-airi/stage-ui-live2d'
 import { SpineScene } from '@proj-airi/stage-ui-spine'
 import { TachieScene } from '@proj-airi/stage-ui-tachie'
+import { useVRMMotionStatus } from '@proj-airi/stage-ui-three/stores/vrm-motion'
 import { createQueue } from '@proj-airi/stream-kit'
 import { Callout } from '@proj-airi/ui'
 import { createEventHook, useBroadcastChannel, useDocumentVisibility, useEventListener, useIntervalFn } from '@vueuse/core'
@@ -188,6 +192,15 @@ function getVrmInteractionExpression(target: VrmInteractionTarget) {
   return 'surprised'
 }
 
+/** The library region a touched VRM bone answers with under Natural; a foot has no body reaction. */
+function vrmTouchRegion(target: VrmInteractionTarget): TouchRegion | null {
+  if (target === 'head')
+    return 'head'
+  if (target === 'leftFoot' || target === 'rightFoot')
+    return null
+  return target.startsWith('left') ? 'left' : 'right'
+}
+
 function onVRMInteract(target: VrmInteractionTarget) {
   const now = Date.now()
   const lastTriggeredAt = lastVrmInteractionAt.get(target) ?? 0
@@ -195,7 +208,14 @@ function onVRMInteract(target: VrmInteractionTarget) {
     return
   lastVrmInteractionAt.set(target, now)
   vrmViewerRef.value?.setExpression(getVrmInteractionExpression(target), 1)
+  const region = vrmTouchRegion(target)
+  if (region)
+    vrmViewerRef.value?.reactToTouch(region)
 }
+
+const vrmMotionStatus = useVRMMotionStatus()
+/** The library acts VRM Natural offers ACT. VRM has no `perform_action` port yet, so the bow is offered as a gesture too. */
+const VRM_LIBRARY_ACTIONS: readonly ListedAction[] = LIBRARY_ACT_LABELS.map(label => ({ label, kind: 'gesture', exposed: true }))
 
 const { onBeforeMessageComposed, onBeforeSend, onTokenLiteral, onTokenSpecial, onStreamEnd, onAssistantResponseEnd } = useChatStore()
 // This context registers the hooks that speak a reply, so chat actions must run here.
@@ -358,7 +378,11 @@ const { conductor: performanceConductor, settings: performanceSettings } = useSt
   expressionBackend: () => performanceRenderer.value.expressionBackend,
   bodyPort: () => stageModelRenderer.value === 'mmd' ? mmdSceneRef.value?.bodyPort ?? undefined : undefined,
   actionPort: () => stageModelRenderer.value === 'mmd' ? mmdSceneRef.value?.actionPort : undefined,
-  listActions: () => stageModelRenderer.value === 'mmd' ? mmdSceneRef.value?.listActions() ?? [] : [],
+  listActions: () => stageModelRenderer.value === 'mmd' ? mmdSceneRef.value?.listActions() ?? [] : stageModelRenderer.value === 'vrm' ? VRM_LIBRARY_ACTIONS : [],
+  // VRM Natural performs library acts; the animation mode performs none.
+  performsActions: () => stageModelRenderer.value === 'vrm'
+    ? vrmMotionStatus.status?.mode === 'natural' && vrmMotionStatus.status.state === 'ready'
+    : performanceRenderer.value.capabilities.body,
   mood: () => stageModelRenderer.value === 'mmd' ? mmdSceneRef.value?.getMood() ?? null : live2dSceneRef.value?.getMood() ?? null,
   profile: performanceProfileOf,
   characterReading,
@@ -542,6 +566,12 @@ chatHookCleanups.push(streamingControl.onSignal(async (signal, context) => {
     // The MMD scene resolves the label against the clips the user exposed; the gesture rides along so it can be superseded.
     if (act.action && stageModelRenderer.value === 'mmd')
       performanceConductor.action(act.action, act.gesture)
+    // VRM Natural plays the library acts itself; a cue nod is its library nod.
+    if (stageModelRenderer.value === 'vrm') {
+      const label = act.action && isLibraryActLabel(act.action) ? act.action : act.gesture?.kind === 'nod' ? 'nod' : null
+      if (label)
+        vrmViewerRef.value?.performAct(label)
+    }
     const emotion = act.emotion ? toStageEmotionPayload(act.emotion) : undefined
     if (emotion || act.expression) {
       // eslint-disable-next-line no-console

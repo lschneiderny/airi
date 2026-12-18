@@ -723,6 +723,14 @@ natural:
       uneven-legs: Walking is off for this model because its legs differ too much in length. She still stands, gestures, and reacts.
       feet-off-floor: Walking is off for this model because its {side} foot does not rest on the model's floor. She still stands, gestures, and reacts.
       leg-ik-missing: Walking is off for this model because its rig has no leg IK to plant the feet with. She still stands, gestures, and reacts.
+  style:
+    title: Acting style
+    description: Optional tuning of how this model waves, nods, bows and reacts. Natural calibrates every model on its own; the defaults need no tuning.
+    energy: Energy
+    energy-description: Smaller and slower at the low end, larger and quicker at the high end.
+    arm-carry: Arm carriage
+    arm-carry-description: How far her resting arms hang from her body. She keeps her hands clear of her hips either way.
+    reset: Reset to calibrated defaults
 microphone: Microphone
 models: Model
 pages:
