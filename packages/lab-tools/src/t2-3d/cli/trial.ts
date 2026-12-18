@@ -24,7 +24,7 @@ import { cameraToward, framingFor, rasterize, VIEW_CAMERAS } from '../frames/ren
 import { loadMMDBody, loadVRMBody } from '../trial/bodies'
 import { createContactMeasure } from '../trial/measure'
 
-const usage = 'Usage: lab:motion3d trial [--mmd <pmx>] [--vrm <vrm>] --out <dir> [--scene default|performance|bow|idle] [--style-energy=<-1..1>] [--arm-carry=<deg>] [--seed <n>] [--distance <leg lengths>] [--urgency <0-1>] [--rest-phase <s>] [--wave-side right|left|none] [--wave-at <s>] [--goal-at <s>] [--seconds <s>] [--reverse-to <leg lengths> [--reverse-at <s>] [--reverse-strike left|right|none] [--reverse-update before|after]] [--repeat] [--video]'
+const usage = 'Usage: lab:motion3d trial [--mmd <pmx>] [--vrm <vrm>] --out <dir> [--scene default|performance|bow|idle] [--style-energy=<-1..1>] [--arm-carry=<deg>] [--seed <n>] [--distance <leg lengths>] [--urgency <0-1>] [--rest-phase <s>] [--wave-side right|left|none] [--wave-at <s>] [--goal-at <s>] [--seconds <s>] [--reverse-to <leg lengths> [--reverse-at <s>] [--reverse-strike left|right|none] [--reverse-update before|after]] [--speech none|phrases|retimed|interrupted|late] [--repeat] [--video]'
 
 const HZ = 60
 /** Seconds she rests before scene time 0. Cue times are scene times. */
@@ -43,6 +43,33 @@ class TrialUsageError extends Error {}
 
 const SCENES = ['default', 'performance', 'bow', 'idle'] as const
 type Scene = typeof SCENES[number]
+/**
+ * Speech in the performance scene: none (the issue 371 scene with its acts), the three phrases from 17.4 s, the phrases
+ * with stresses that move while she speaks, the phrases stopped during a beat's preparation, and the phrases whose last
+ * stresses arrive with little warning.
+ */
+const SPEECH = ['none', 'phrases', 'retimed', 'interrupted', 'late'] as const
+type Speech = typeof SPEECH[number]
+/** The app's `SPEECH_LEAD_LIMIT_MS`, seconds. */
+const SPEECH_LEAD_LIMIT = 0.15
+/** Seconds after a beat's stress before its hand counts as back at rest for the next beat on that hand. */
+const BEAT_REST_SECONDS = 0.8
+/** Scene seconds at which her first phrase could start, and how long the three phrases last. */
+const PHRASES_AT = 17.4
+const PHRASES_SECONDS = 10.55
+/** The stresses of the qa:motion3d performance scenario's three phrases: seconds after the first could start, strength. */
+const PHRASE_STRESSES: readonly (readonly [number, number])[] = [
+  [0.58, 0.79],
+  [1.32, 0.51],
+  [2.25, 0.7],
+  [3.74, 0.62],
+  [4.83, 0.92],
+  [5.49, 0.52],
+  [6.21, 0.65],
+  [7.83, 0.73],
+  [8.78, 0.54],
+  [9.94, 0.87],
+]
 
 function parse(args: readonly string[], cwd: string) {
   const { values } = parseArgs({
@@ -66,6 +93,7 @@ function parse(args: readonly string[], cwd: string) {
       'scene': { type: 'string', default: 'default' },
       'style-energy': { type: 'string', default: '0' },
       'arm-carry': { type: 'string', default: '0' },
+      'speech': { type: 'string', default: 'none' },
       'repeat': { type: 'boolean', default: false },
       'video': { type: 'boolean', default: false },
     },
@@ -90,6 +118,10 @@ function parse(args: readonly string[], cwd: string) {
   const scene = values.scene!
   if (!SCENES.includes(scene as Scene))
     throw new TrialUsageError(`--scene must be one of ${SCENES.join(', ')}`)
+  if (!SPEECH.includes(values.speech as Speech))
+    throw new TrialUsageError(`--speech must be one of ${SPEECH.join(', ')}`)
+  if (values.speech !== 'none' && scene !== 'performance')
+    throw new TrialUsageError('--speech needs --scene performance')
   const sceneSeconds = { default: null, performance: 30, bow: 8, idle: 90 }[scene as Scene]
   // The performance scene walks the spec's 6.8 leg lengths, so its 8.38 s glance falls mid-stride.
   const sceneDistance = scene === 'performance' ? 6.8 : null
@@ -115,6 +147,7 @@ function parse(args: readonly string[], cwd: string) {
           strike: strike as Foot | 'none',
           update: values['reverse-update'] as 'before' | 'after',
         },
+    speech: values.speech as Speech,
     repeat: values.repeat,
     video: values.video,
   }
@@ -131,16 +164,44 @@ function cues(options: TrialOptions): LibraryTrialCue[] {
   if (options.scene === 'performance') {
     // The spec's 30-second performance with ordinary attention: no gaze is forced, and the director plays every act.
     const viewer: Vec3 = [options.distance, 1.5, 8]
-    return [
+    const walk: LibraryTrialCue[] = [
       { at: at(2.25), kind: 'look', target: [2, 1.4, 3], until: at(4) },
       { at: at(4.25), kind: 'goal', x: options.distance, urgency: options.urgency },
       { at: at(8.38), kind: 'look', target: [1, 1.5, 3.5], until: at(9.4) },
       { at: at(12.5), kind: 'look', target: viewer, until: at(30) },
-      { at: at(17.6), kind: 'nod' },
-      { at: at(19.8), kind: 'wave', target: viewer },
-      { at: at(25), kind: 'touch', region: 'right' },
-      { at: at(28.3), kind: 'nod' },
     ]
+    if (options.speech === 'none') {
+      return [
+        ...walk,
+        { at: at(17.6), kind: 'nod' },
+        { at: at(19.8), kind: 'wave', target: viewer },
+        { at: at(25), kind: 'touch', region: 'right' },
+        { at: at(28.3), kind: 'nod' },
+      ]
+    }
+    // The spec's three phrases from 17.4 s, with the stresses of the qa:motion3d performance scenario, then the nod.
+    const stress = (offset: number, strength: number) => ({ at: at(PHRASES_AT + offset), strength })
+    const phrases = PHRASE_STRESSES.map(([offset, strength]) => stress(offset, strength))
+    const speech: LibraryTrialCue[] = []
+    if (options.speech === 'late') {
+      // She opens on a stress 0.12 s in, sooner than a beat can prepare, so her first sound waits for the rest of its
+      // preparation. The third phrase's stresses become known only as it starts, the first with 0.15 s of warning.
+      const opening = [stress(0.12, 0.79), ...phrases.slice(1).filter(accent => accent.at < at(PHRASES_AT + 7.5))]
+      speech.push({ at: at(PHRASES_AT), kind: 'speak', accents: opening, until: at(PHRASES_AT + PHRASES_SECONDS) })
+      speech.push({ at: at(PHRASES_AT + 7.83 - 0.15), kind: 'retime', accents: phrases.filter(accent => accent.at >= at(PHRASES_AT + 7.5)) })
+    }
+    else {
+      speech.push({ at: at(PHRASES_AT), kind: 'speak', accents: phrases, until: at(PHRASES_AT + PHRASES_SECONDS) })
+    }
+    if (options.speech === 'retimed') {
+      // While the second phrase's first beat prepares, the line is rephrased: its stresses move, one goes and one comes.
+      speech.push({ at: at(PHRASES_AT + 3.55), kind: 'retime', accents: [stress(3.86, 0.62), stress(4.62, 0.92), stress(5.55, 0.6), stress(6.21, 0.65), ...phrases.filter(accent => accent.at >= at(PHRASES_AT + 7.5))] })
+    }
+    if (options.speech === 'interrupted') {
+      // Stopped while the beat for the second phrase's second stress prepares.
+      speech.push({ at: at(PHRASES_AT + 4.6), kind: 'stop-speech' })
+    }
+    return [...walk, ...speech, { at: at(28.3), kind: 'nod' }]
   }
   if (options.scene === 'bow') {
     // A bow at rest, and a goal that arrives during it and waits for it to end.
@@ -172,7 +233,7 @@ function lastGoal(list: readonly LibraryTrialCue[]): number {
 }
 
 function trialOf(library: MotionLibrary, options: TrialOptions, list: LibraryTrialCue[]) {
-  return createLibraryTrial({ library, seed: options.seed, start: { x: 0, z: 0, yaw: Math.PI / 2, restPhase: options.restPhase - WARMUP_SECONDS }, cues: list, style: options.style })
+  return createLibraryTrial({ library, seed: options.seed, start: { x: 0, z: 0, yaw: Math.PI / 2, restPhase: options.restPhase - WARMUP_SECONDS }, cues: list, style: options.style, speechLeadLimit: SPEECH_LEAD_LIMIT })
 }
 
 interface Strike { index: number, time: number, foot: Foot }
@@ -264,6 +325,7 @@ async function runOnce(options: TrialOptions, reversal: Reversal, onFrame?: (fra
   let overrun = 0
   const timeline: { time: number, travel: string, act: string | null, gazeDeg: number, headDeg: number }[] = []
   const attentionFrames: { time: number, attention: LibraryTrialFrame['attention'], root: Vec3, contacts: string }[] = []
+  const speechFrames: SpeechFrame[] = []
   // Hair and cloth settle while she rests before the scene starts; the warm-up is neither measured nor drawn.
   for (let index = 0; index < WARMUP_SECONDS * HZ; index++) {
     const frame = trial.step(1 / HZ)
@@ -291,6 +353,8 @@ async function runOnce(options: TrialOptions, reversal: Reversal, onFrame?: (fra
     if (index % (HZ / 10) === 0)
       timeline.push({ time: Number(frame.time.toFixed(3)), travel: frame.travel.id, act: frame.act?.id ?? null, gazeDeg: degrees(frame.attention.head.yaw + frame.attention.eyes.yaw), headDeg: degrees(frame.attention.head.yaw) })
     attentionFrames.push({ time: frame.time, attention: frame.attention, root: frame.pose.root, contacts: contactKey(frame.pose) })
+    if (options.speech !== 'none')
+      speechFrames.push({ time: frame.time, act: frame.act, rotations: frame.pose.rotations, lead: frame.speechLead, speaking: frame.speaking })
     // While a wave plays, the person it greets: the target of the latest wave cue.
     const viewer = frame.act?.id.startsWith('wave') ? [...waveCues].reverse().find(cue => cue.at <= frame.time + WARMUP_SECONDS)?.target ?? null : null
     for (const run of runs) {
@@ -338,6 +402,7 @@ async function runOnce(options: TrialOptions, reversal: Reversal, onFrame?: (fra
       return { ...event, time: Number(event.time.toFixed(3)) }
     }),
     finalRootX: last ? Number(last.pose.root[0].toFixed(4)) : null,
+    speech: options.speech === 'none' ? null : summarizeSpeech(options.speech, library, speechFrames, events, sceneCues),
     attention: summarizeAttention(sceneCues, attentionFrames, control(library, options, sceneCues)),
     timeline,
     bodies: runs.map(run => ({
@@ -354,6 +419,99 @@ async function runOnce(options: TrialOptions, reversal: Reversal, onFrame?: (fra
   for (const run of runs)
     run.body.dispose()
   return summary
+}
+
+interface SpeechFrame {
+  time: number
+  act: LibraryTrialFrame['act']
+  rotations: LibraryTrialFrame['pose']['rotations']
+  lead: number | null
+  speaking: boolean
+}
+
+/**
+ * Speech in a trial: the opening lead-in, and for each beat its stress, the moment its stroke played (its clock crossing
+ * the track's stress), the offset between them, and when the hips, the ribs and the hand began their part, each as
+ * milliseconds before the stroke: the first frame at which the bone had turned 30% of the way to its largest turn of the
+ * beat. A beat carries its weight when the hips start first, the ribs next and the hand last; that is judged only for
+ * beats with their whole preparation from a hand at rest, because a hand still returning from the last beat on its side
+ * is already moving. Event accents are trial seconds and are moved to scene seconds here.
+ */
+function summarizeSpeech(variant: Speech, library: MotionLibrary, frames: readonly SpeechFrame[], events: LibraryTrialFrame['events'], cues: readonly LibraryTrialCue[]) {
+  const leadFrame = frames.find(frame => frame.lead !== null)
+  const onset = frames.find(frame => frame.speaking)
+  const stop = cues.find(cue => cue.kind === 'stop-speech')
+  const round = (value: number) => Number(value.toFixed(4))
+  const turn = (a: readonly number[] | undefined, b: readonly number[] | undefined) => {
+    const p = a ?? [0, 0, 0, 1]
+    const q = b ?? [0, 0, 0, 1]
+    return 2 * Math.acos(Math.min(1, Math.abs(p[0]! * q[0]! + p[1]! * q[1]! + p[2]! * q[2]! + p[3]! * q[3]!)))
+  }
+  const scene = (time: number) => time - WARMUP_SECONDS
+  const choices = events.flatMap(event => event.kind === 'beat-choice' ? [event] : [])
+  const hands = (id: string) => id === 'beat-offer' ? ['left', 'right'] : [id.endsWith('left') ? 'left' : 'right']
+  const beats = choices.map((event, index) => {
+    // A stress that moves while its beat prepares carries the beat with it; the stroke answers to where it moved.
+    let accent = event.accent
+    for (const other of events) {
+      if (other.kind === 'beat-retimed' && other.time >= event.time && other.from === accent)
+        accent = other.accent
+    }
+    const track = library.tracks.get(event.chosen)!
+    const strokeAt = track.accents![0]!
+    const begin = frames.findIndex(frame => frame.time >= event.time - 1e-6)
+    let stroke: number | null = null
+    for (let i = Math.max(1, begin); i < frames.length; i++) {
+      const act = frames[i]!.act
+      const before = frames[i - 1]!.act
+      if (act?.id !== event.chosen || act.time < strokeAt)
+        continue
+      const prior = before?.id === event.chosen ? before.time : null
+      stroke = prior === null || prior >= strokeAt ? frames[i]!.time : frames[i - 1]!.time + (strokeAt - prior) / (act.time - prior) * (frames[i]!.time - frames[i - 1]!.time)
+      break
+    }
+    const side = event.chosen.endsWith('left') ? 'left' : 'right'
+    const lead = (bone: keyof SpeechFrame['rotations']) => {
+      if (stroke === null || begin < 1)
+        return null
+      const base = frames[begin - 1]!.rotations[bone]
+      const window = frames.filter(frame => frame.time >= frames[begin]!.time && frame.time <= stroke! + 0.1)
+      const turns = window.map(frame => turn(base, frame.rotations[bone]))
+      const peak = Math.max(...turns)
+      const first = window[turns.findIndex(value => value >= 0.3 * peak)]
+      return first ? Math.round((stroke - first.time) * 1000) : null
+    }
+    const hips = lead('hips')
+    const ribs = lead('chest')
+    const hand = lead(`${side}LowerArm`)
+    const ordered = hips !== null && ribs !== null && hand !== null && hips > ribs && ribs > hand
+    const previous = choices.slice(0, index).reverse().find(other => hands(other.chosen).some(name => hands(event.chosen).includes(name)))
+    const fresh = event.skipped === 0 && (!previous || event.time - scene(previous.accent) >= BEAT_REST_SECONDS)
+    return {
+      accent: round(scene(event.accent)),
+      strength: event.strength,
+      chosen: event.chosen,
+      skipped: round(event.skipped),
+      stroke: stroke === null ? null : round(stroke),
+      retimedTo: accent === event.accent ? null : round(scene(accent)),
+      offset: stroke === null ? null : round(stroke - scene(accent)),
+      hipsLeadMs: hips,
+      ribsLeadMs: ribs,
+      handLeadMs: hand,
+      fresh,
+      withdrawn: stroke === null && events.some(other => other.kind === 'beat-dropped' && other.accent === event.accent && other.time >= event.time),
+      order: ordered ? 'hips, ribs, hand' : 'out of order',
+    }
+  })
+  return {
+    variant,
+    lead: leadFrame ? round(leadFrame.lead!) : null,
+    onset: onset ? round(onset.time) : null,
+    beats,
+    retimed: events.flatMap(event => event.kind === 'beat-retimed' ? [{ time: round(event.time), from: round(scene(event.from)), accent: round(scene(event.accent)), tempo: round(event.tempo) }] : []),
+    dropped: events.flatMap(event => event.kind === 'beat-dropped' ? [{ time: round(event.time), accent: round(scene(event.accent)), reason: event.reason }] : []),
+    afterStop: stop ? events.filter(event => event.kind === 'beat-choice' && event.time > stop.at - WARMUP_SECONDS).length : 0,
+  }
 }
 
 function degrees(radians: number): number {
@@ -548,6 +706,14 @@ export async function trialMotion3d(args: string[], context: Motion3dCliContext)
           { name: 'head turned before the eyes', value: summary.attention.looks.filter(look => look.eyesOnset === null || (look.headOnset !== null && look.headOnset <= look.eyesOnset)).length, limit: 0 },
         ]
       : []),
+    ...(summary.speech
+      ? [
+          { name: 'speech lead-in over the limit', value: Math.max(0, (summary.speech.lead ?? 0) - SPEECH_LEAD_LIMIT), limit: 1e-9 },
+          { name: 'beat stroke off its stress', value: Math.max(0, ...summary.speech.beats.map(beat => beat.withdrawn ? 0 : Math.abs(beat.offset ?? Infinity))), limit: 1 / HZ },
+          { name: 'beat from rest whose hand leads the hips or ribs', value: summary.speech.beats.filter(beat => beat.fresh && !beat.withdrawn && beat.order !== 'hips, ribs, hand').length, limit: 0 },
+          { name: 'beat after speech stopped', value: summary.speech.afterStop, limit: 0 },
+        ]
+      : []),
     ...(summary.reversal
       ? [
           { name: 'stride toward the discarded goal', value: summary.reversal.strideTowardOldGoal ? 1 : 0, limit: 0 },
@@ -557,8 +723,8 @@ export async function trialMotion3d(args: string[], context: Motion3dCliContext)
   ].map(check => ({ ...check, value: Number(check.value.toFixed(4)), pass: check.value <= check.limit }))
   const document = {
     kind: 'motion3d-library-trial',
-    version: 3,
-    scene: { name: options.scene, style: options.style, seed: options.seed, distance: options.distance, urgency: options.urgency, restPhase: options.restPhase, goalAt: options.goalAt, waveAt: options.waveAt, waveSide: options.waveSide, seconds: options.seconds, reverse: options.reverse, hz: HZ },
+    version: 4,
+    scene: { name: options.scene, speech: options.speech, style: options.style, seed: options.seed, distance: options.distance, urgency: options.urgency, restPhase: options.restPhase, goalAt: options.goalAt, waveAt: options.waveAt, waveSide: options.waveSide, seconds: options.seconds, reverse: options.reverse, hz: HZ },
     ...summary,
     checks,
     replay,
@@ -569,6 +735,13 @@ export async function trialMotion3d(args: string[], context: Motion3dCliContext)
   for (const look of document.attention.looks)
     console.info(`look at ${look.at}s: eyes +${look.eyesOnset}s, head +${look.headOnset}s, peak gaze ${look.peakGazeDeg} deg (head ${look.peakHeadDeg})${look.returnedForStep ? ', returned before a step' : ''}`)
   console.info(`choices: ${document.selection.map(event => 'chosen' in event ? event.chosen : event.kind).join(' ')}`)
+  if (document.speech) {
+    console.info(`speech ${document.speech.variant}: lead-in ${document.speech.lead === null ? 'none' : `${(document.speech.lead * 1000).toFixed(0)} ms`}, first sound at ${document.speech.onset} s`)
+    for (const beat of document.speech.beats)
+      console.info(beat.withdrawn ? `  beat ${beat.chosen} for ${beat.accent} s withdrawn before its stroke` : `  beat ${beat.chosen} for ${beat.accent} s${beat.retimedTo === null ? '' : ` moved to ${beat.retimedTo} s`} (strength ${beat.strength}): stroke ${beat.stroke} s, offset ${beat.offset === null ? 'none' : `${(beat.offset * 1000).toFixed(1)} ms`}, hips ${beat.hipsLeadMs} ms, ribs ${beat.ribsLeadMs} ms, hand ${beat.handLeadMs} ms before it${beat.skipped ? `, ${(beat.skipped * 1000).toFixed(0)} ms of preparation left out` : ''}${beat.fresh ? '' : ', hand already moving'}`)
+    for (const event of [...document.speech.retimed, ...document.speech.dropped])
+      console.info(`  ${'reason' in event ? `dropped (${event.reason})` : `retimed from ${event.from} s`} for ${event.accent} s at ${event.time} s`)
+  }
   if (document.reversal)
     console.info(`reversal on frame ${document.reversal.frame} (${document.reversal.time} s), delivered on frame ${document.reversal.delivered}${document.reversal.strike ? `, ${document.reversal.update} the ${document.reversal.strike.foot} heel strike on frame ${document.reversal.strike.index} (${document.reversal.strike.time} s)` : ''}: ${document.reversal.choices.map(choice => `${choice.chosen}@${choice.frame}`).join(' ')}, free step lifts on frame ${document.reversal.freeStep}, overrun ${document.reversal.overrun} L`)
   const failed = checks.filter(check => !check.pass)
