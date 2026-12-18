@@ -423,8 +423,8 @@ export const electronChatFloatingFold = defineInvokeEventa<void>('eventa:invoke:
 /** Which window hosts the character: the classic 450x600 window or the full-screen desktop stage. */
 export type StageHostMode = 'window' | 'desktop'
 
-/** The renderer the stage model uses. `'mmd'` and `'live2d'` can run in the desktop stage; `'other'` cannot. */
-export type StageActiveRenderer = 'mmd' | 'live2d' | 'other'
+/** The renderer the stage model uses. `'mmd'`, `'vrm'` and `'live2d'` can run in the desktop stage; `'other'` cannot. */
+export type StageActiveRenderer = 'mmd' | 'vrm' | 'live2d' | 'other'
 
 /** One display, as the desktop stage sees it. Rectangles are Electron DIP screen coordinates. */
 export interface StageDisplayInfo {

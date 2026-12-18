@@ -41,6 +41,7 @@ describe('selectHostMode', () => {
 
   it('builds the desktop stage on an eligible Linux desktop', () => {
     expect(selectHostMode(desktopMmd, 'linux', {}, production, true)).toBe('desktop')
+    expect(selectHostMode({ ...desktopMmd, activeRenderer: 'vrm' }, 'linux', {}, production, true)).toBe('desktop')
     expect(selectHostMode({ ...desktopMmd, activeRenderer: 'other' }, 'linux', {}, production, true)).toBe('window')
   })
 

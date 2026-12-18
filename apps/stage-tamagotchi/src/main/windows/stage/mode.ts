@@ -3,9 +3,9 @@ import type { StageConfig } from './config'
 
 import { detectLinuxDesktop, hasLinuxClickThroughToggle } from '../../services/linux-desktop/detect'
 
-/** The renderers the desktop stage can show: MMD stands in its world, and Live2D draws into a frame on its floor. */
+/** The renderers the desktop stage can show: MMD and VRM stand in its world, and Live2D draws into a frame on its floor. */
 export function isDesktopStageRenderer(renderer: StageActiveRenderer | null): boolean {
-  return renderer === 'mmd' || renderer === 'live2d'
+  return renderer === 'mmd' || renderer === 'vrm' || renderer === 'live2d'
 }
 
 /**

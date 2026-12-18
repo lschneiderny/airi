@@ -3746,7 +3746,7 @@ mmd:
         roam:
           title: Roams
           description: She wanders along the ground and comes back home. She wanders only with the Natural motion driver and Idle activities on.
-    non-mmd-notice: The desktop stage shows Live2D and MMD models; this model uses the classic window.
+    non-mmd-notice: The desktop stage shows Live2D, MMD and VRM models; this model uses the classic window.
 tachie:
   title: Tachie Settings
   archive-description: Tachie models use .tachie.zip archives containing emotion-named images.

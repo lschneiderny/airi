@@ -34,7 +34,7 @@ export interface DesktopStageSettingsHost {
  *
  * Only an MMD or a Live2D model can stand on the desktop stage. The stage pages record the stage model's renderer in the
  * host state (`activeRenderer`, see `useStageActiveRenderer`). While it is another renderer and the setting is on,
- * `unsupportedRendererNotice` is on until an MMD or a Live2D model is selected again.
+ * `unsupportedRendererNotice` is on until an MMD, a VRM or a Live2D model is selected again.
  */
 export function useDesktopStageHost(): DesktopStageSettingsHost {
   const context = useElectronEventaContext()

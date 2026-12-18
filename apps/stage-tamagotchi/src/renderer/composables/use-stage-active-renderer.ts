@@ -8,7 +8,7 @@ import { electronStageSetActiveRenderer } from '../../shared/eventa'
 
 /**
  * Records the stage model's renderer in the stage config, so the next launch builds the desktop stage only for a model it
- * can show (MMD or Live2D). Both the classic page and the desktop stage page run it through `useStageHostWiring`, so
+ * can show (MMD, VRM or Live2D). Both the classic page and the desktop stage page run it through `useStageHostWiring`, so
  * classic mode records the renderer before a relaunch.
  */
 export function useStageActiveRenderer(): void {
@@ -20,7 +20,7 @@ export function useStageActiveRenderer(): void {
     if (stageModelRenderer.value === undefined)
       return undefined
     const renderer = stageModelRenderer.value
-    return renderer === 'mmd' || renderer === 'live2d' ? renderer : 'other'
+    return renderer === 'mmd' || renderer === 'vrm' || renderer === 'live2d' ? renderer : 'other'
   }, (renderer) => {
     if (renderer === undefined)
       return

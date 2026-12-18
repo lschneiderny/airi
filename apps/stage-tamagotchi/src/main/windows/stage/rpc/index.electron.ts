@@ -32,7 +32,7 @@ import { isLinuxStageEligible, selectHostMode } from '../mode'
 
 const rectSchema = object({ x: number(), y: number(), width: number(), height: number() })
 const placementSchema = object({ displayId: string(), bounds: rectSchema, homeBounds: rectSchema })
-const rendererSchema = picklist(['mmd', 'live2d', 'other'])
+const rendererSchema = picklist(['mmd', 'vrm', 'live2d', 'other'])
 
 export interface StageConfigStore {
   get: () => StageConfig | undefined
