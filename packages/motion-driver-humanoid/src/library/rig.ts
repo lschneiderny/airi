@@ -103,6 +103,46 @@ export interface LibraryRig {
    */
   readonly legLength: number
   readonly travel: LibraryTravel
+  /**
+   * How far the resting arms hang out from the body, radians from straight down: `hang` is the calibrated carriage,
+   * `clear` the least that keeps the hands outside the hips. Null when the rig lacks the bones to measure it; its arms
+   * then hang as the library's do.
+   */
+  readonly arms: { hang: number, clear: number } | null
+}
+
+/** How far the library's rest stance hangs the arms out, radians; `idle-breathe` frame 0 on the reference body. */
+export const LIBRARY_ARM_HANG = 13.65 * Math.PI / 180
+/** The calibrated hang never goes below or above these, radians. */
+const ARM_HANG_RANGE = [7 * Math.PI / 180, 18 * Math.PI / 180] as const
+/** The calibrated hang sits this far outside the least clearance, radians. */
+const ARM_HANG_SLACK = 1.5 * Math.PI / 180
+/** The thigh's half-width beside the hip joint and the hand's own half-width, in leg lengths. */
+const THIGH_HALF_WIDTH = 0.1
+const HAND_HALF_WIDTH = 0.04
+
+/**
+ * The arm hang that keeps a hanging hand just outside the hips: the hip joint's offset plus the thigh, against the
+ * shoulder joint's offset and the arm's length. A rig with wide shoulders and narrow hips hangs its arms close in.
+ */
+function calibrateArms(rest: LibraryRigRest, legLength: number): LibraryRig['arms'] {
+  const j = rest.joints
+  const hips = j.hips
+  if (!hips)
+    return null
+  let clear = 0
+  for (const side of FEET) {
+    const shoulder = j[`${side}UpperArm`]
+    const hand = j[`${side}Hand`]
+    const hip = j[`${side}UpperLeg`]
+    if (!shoulder || !hand || !hip)
+      return null
+    const arm = length3(sub(hand, shoulder))
+    const gap = Math.abs(hip[0] - hips[0]) + (THIGH_HALF_WIDTH + HAND_HALF_WIDTH) * legLength - Math.abs(shoulder[0] - hips[0])
+    clear = Math.max(clear, Math.asin(Math.max(0, Math.min(1, gap / arm))))
+  }
+  const hang = Math.max(ARM_HANG_RANGE[0], Math.min(ARM_HANG_RANGE[1], clear + ARM_HANG_SLACK))
+  return { hang, clear: Math.min(clear, hang) }
 }
 
 function libraryChildOffset(bone: LibraryBone, chain: readonly LibraryBone[]): Vec3 {
@@ -151,7 +191,7 @@ export function buildLibraryRig(rest: LibraryRigRest): LibraryRig {
   const legLength = travel.available
     ? (travel.legs.left.upper + travel.legs.left.lower + travel.legs.right.upper + travel.legs.right.lower) / 2
     : hipsHeight / REST_HIPS_HEIGHT
-  return { bones, parent, rest: rest.joints, restTurn, missing, legLength, travel }
+  return { bones, parent, rest: rest.joints, restTurn, missing, legLength, travel, arms: calibrateArms(rest, legLength) }
 }
 
 /** Measures the legs and their floor contact, or says why the library cannot walk them. */
@@ -323,6 +363,27 @@ export function createRigSolver(rig: LibraryRig) {
     return turned(low)
   }
 
+  /**
+   * Moves the resting share of each arm from the library's hang to the rig's calibrated one, plus the style's change,
+   * never closer in than the hands' clearance of the hips. The arm turns about the chest's forward axis at the shoulder,
+   * so its bend and swing keep their shape.
+   */
+  function carryArms(libraryWorld: Partial<Record<LibraryBone, Quat>>, pose: LibraryPose): void {
+    const arms = rig.arms
+    if (!arms || !pose.armRest)
+      return
+    const wanted = Math.max(arms.clear, arms.hang + ((pose.armCarry ?? 0) * Math.PI) / 180)
+    const forward = rotate(libraryWorld.upperChest!, [0, 0, 1])
+    for (const side of FEET) {
+      const weight = pose.armRest[side]
+      if (!(weight > 0))
+        continue
+      const turn = axisAngle(unit3(forward), (side === 'left' ? 1 : -1) * (wanted - LIBRARY_ARM_HANG) * weight)
+      for (const bone of [`${side}UpperArm`, `${side}LowerArm`, `${side}Hand`] as const)
+        libraryWorld[bone] = multiply(turn, libraryWorld[bone]!)
+    }
+  }
+
   function solve(pose: LibraryPose, dt: number): { pose: RigPose, report: RigSolveReport } {
     const s = rig.legLength
     // World rotations on the library skeleton, then on the rig.
@@ -332,6 +393,7 @@ export function createRigSolver(rig: LibraryRig) {
       const local = pose.rotations[bone] ?? IDENTITY
       libraryWorld[bone] = parent ? multiply(libraryWorld[parent]!, local) : multiply(pose.facing, local)
     }
+    carryArms(libraryWorld, pose)
     const world: Partial<Record<LibraryBone, Quat>> = {}
     for (const bone of rig.bones) {
       const turn = rig.restTurn[bone]

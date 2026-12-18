@@ -1,9 +1,9 @@
-import type { Foot, LibraryBone, MotionLibrary, Vec3 } from '@proj-airi/motion-library'
+import type { Foot, LibraryBone, MotionLibrary, Quat, Vec3 } from '@proj-airi/motion-library'
 
 import type { LibraryRigRest } from './rig'
 import type { LibraryTrialCue, LibraryTrialFrame } from './trial'
 
-import { angleBetween, fromEulerDegrees, IDENTITY, loadMotionLibrary, multiply, REST_HIPS_HEIGHT, rotate, solveWorld } from '@proj-airi/motion-library'
+import { angleBetween, fromEulerDegrees, IDENTITY, loadMotionLibrary, multiply, REST_HIPS_HEIGHT, rotate, sampleTrack, solveWorld, trackDuration } from '@proj-airi/motion-library'
 import { beforeAll, describe, expect, it } from 'vitest'
 
 import { chooseTravel } from './matching'
@@ -97,7 +97,7 @@ describe('library trial', () => {
     // The performer directly, so the reversal reaches it on an exact update, early in the walk.
     const play = (reverseAt: number | null) => {
       const performer = createLibraryPerformer({ library, seed: 2, start: START })
-      return Array.from({ length: 360 }, (_, index) => performer.step(DT, { goal: reverseAt !== null && index >= reverseAt ? { x: 0, z: 0, urgency: 0.5 } : { x: 6, z: 0, urgency: 0.5 }, wave: null }))
+      return Array.from({ length: 360 }, (_, index) => performer.step(DT, { goal: reverseAt !== null && index >= reverseAt ? { x: 0, z: 0, urgency: 0.5 } : { x: 6, z: 0, urgency: 0.5 }, act: null }))
     }
     const strikes: { index: number, foot: Foot }[] = []
     const seen: Record<Foot, number | null> = { left: null, right: null }
@@ -136,28 +136,34 @@ describe('library trial', () => {
     // She heads along +X, so her left is -Z.
     const leftSide = wave([4, 1.4, -2])
     const rightSide = wave([4, 1.4, 2])
-    const hand = (frames: LibraryTrialFrame[]) => frames.flatMap(frame => frame.events.flatMap(event => event.kind === 'wave-choice' ? [event.chosen] : []))
-    expect(hand(leftSide)).toEqual(['wave-left'])
-    expect(hand(rightSide)).toEqual(['wave-right'])
-    const waving = rightSide.filter(frame => frame.wave)
-    expect(waving.length).toBeGreaterThan(100)
+    const hand = (frames: LibraryTrialFrame[]) => frames.flatMap(frame => frame.events.flatMap(event => event.kind === 'act-choice' ? [event.chosen] : []))
+    // While she walks the small wave fits better than the big one.
+    expect(hand(leftSide)).toEqual(['wave-small-left'])
+    expect(hand(rightSide)).toEqual(['wave-small-right'])
+    const waving = rightSide.filter(frame => frame.act)
+    expect(waving.length).toBeGreaterThan(60)
     expect(waving.every(frame => frame.travel.id.startsWith('walk-'))).toBe(true)
   })
 
   it('layers the wave once through a travel switch', () => {
     // A wave started just before the start-to-stride switch: the switch must not turn the arm or trunk by the wave twice.
     const frames = run({ seconds: 4, cues: [{ at: 0.5, kind: 'goal', x: 4.6, urgency: 0.5 }, { at: 1.55, kind: 'wave', target: [3.5, 1.5, 3] }] })
+    const bones = ['rightUpperArm', 'rightLowerArm', 'spine', 'chest', 'upperChest', 'neck', 'head'] as const
+    const step = (a: Quat, b: Quat) => 2 * Math.acos(Math.min(1, Math.abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]))) * 180 / Math.PI
     let worst = 0
     for (let i = 1; i < frames.length; i++) {
-      for (const bone of ['rightUpperArm', 'rightLowerArm', 'spine', 'chest', 'upperChest', 'neck', 'head'] as const) {
-        const a = frames[i - 1]!.pose.rotations[bone]!
-        const b = frames[i]!.pose.rotations[bone]!
-        const dot = Math.min(1, Math.abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]))
-        worst = Math.max(worst, 2 * Math.acos(dot) * 180 / Math.PI)
-      }
+      for (const bone of bones)
+        worst = Math.max(worst, step(frames[i - 1]!.pose.rotations[bone]!, frames[i]!.pose.rotations[bone]!))
     }
-    // The wave's own stroke turns the forearm about 8 degrees a frame; the doubled layer turned it about 23.
-    expect(worst).toBeLessThan(10)
+    // The act's own fastest turn in one 60 Hz update; a doubled layer turned the forearm about three times as far.
+    const id = frames.flatMap(frame => frame.events.flatMap(event => event.kind === 'act-choice' ? [event.chosen] : []))[0]!
+    const track = library.tracks.get(id)!
+    let own = 0
+    for (let t = DT; t <= trackDuration(track); t += DT) {
+      for (const bone of track.bones.filter(name => (bones as readonly string[]).includes(name)))
+        own = Math.max(own, step(sampleTrack(track, t - DT).rotations[bone]!, sampleTrack(track, t).rotations[bone]!))
+    }
+    expect(worst).toBeLessThan(own + 3)
   })
 
   it('replays the same frames from the same seed and inputs', () => {

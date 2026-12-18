@@ -1,4 +1,4 @@
-import type { LibraryPose, RigSolveReport } from '@proj-airi/motion-driver-humanoid/library'
+import type { LibraryPose, RigPose, RigSolveReport } from '@proj-airi/motion-driver-humanoid/library'
 import type { Foot, Quat, Vec3 } from '@proj-airi/motion-library'
 
 import type { TrialBody } from './bodies'
@@ -53,14 +53,25 @@ export function createContactMeasure(body: TrialBody) {
   let waveGrounded = 0
   let waveMaxDrift = 0
 
+  // The head's silhouette at rest from the bind mesh above the neck, hair included: an ellipse front on and in profile,
+  // carried with the head joint.
+  const head = headSilhouette(body)
+  let actingFrames = 0
+  let frontMargin = Infinity
+  let profileMargin = Infinity
+  let worstActing: { time: number, view: 'front' | 'profile' } | null = null
+  const hangSum = { left: 0, right: 0 }
+  let restFrames = 0
+
   function pivotPoint(foot: Foot, pivot: 'heel' | 'ball'): Vec3 {
     const { position, turn } = body.ankle(foot)
     const offset = rotate(turn as Quat, pivots[foot][pivot])
     return [position[0] + offset[0], position[1] + offset[1], position[2] + offset[2]]
   }
 
-  function observe(time: number, dt: number, pose: LibraryPose, hips: Vec3, report: RigSolveReport, travel: string, waving: boolean): void {
+  function observe(time: number, dt: number, pose: LibraryPose, solved: RigPose, report: RigSolveReport, travel: string, waving: boolean): void {
     const legLength = body.rig.legLength
+    const hips = solved.hips
     if (previousHips) {
       const velocity: Vec3 = [(hips[0] - previousHips[0]) / dt / legLength, (hips[1] - previousHips[1]) / dt / legLength, (hips[2] - previousHips[2]) / dt / legLength]
       maxRootSpeed = Math.max(maxRootSpeed, Math.hypot(...velocity))
@@ -106,6 +117,7 @@ export function createContactMeasure(body: TrialBody) {
       maxHeight = Math.max(maxHeight, height)
     }
     maxDrop = Math.max(maxDrop, report.hipsDrop)
+    observeArms(time, pose, solved, travel, waving)
     if (waving) {
       waveFrames += 1
       if (travel.startsWith('walk-'))
@@ -113,6 +125,64 @@ export function createContactMeasure(body: TrialBody) {
       if (grounded)
         waveGrounded += 1
       waveMaxDrift = Math.max(waveMaxDrift, frameDrift)
+    }
+  }
+
+  /** Positions in her own frame: facing +Z, +X her left. */
+  function local(point: Vec3, yaw: number): Vec3 {
+    const c = Math.cos(-yaw)
+    const s = Math.sin(-yaw)
+    return [c * point[0] + s * point[2], point[1], -s * point[0] + c * point[2]]
+  }
+
+  function observeArms(time: number, pose: LibraryPose, solved: RigPose, travel: string, acting: boolean): void {
+    const yaw = 2 * Math.atan2(pose.facing[1], pose.facing[3])
+    if (acting && head) {
+      // Front on and in profile of the head as it faces, so a glance toward the side camera is not read as her profile.
+      const forward = rotate(solved.rotations.head ?? [0, 0, 0, 1], [0, 0, 1])
+      const headYaw = Math.atan2(forward[0], forward[2])
+      const joint = body.joint('head')
+      if (!joint)
+        return
+      const offset = rotate(solved.rotations.head ?? [0, 0, 0, 1], head.offset)
+      const centre = local([joint[0] + offset[0], joint[1] + offset[1], joint[2] + offset[2]], headYaw)
+      for (const side of FEET) {
+        if ((pose.armRest?.[side] ?? 1) > 0.5)
+          continue
+        const elbow = body.joint(`${side}LowerArm`)
+        const hand = body.joint(`${side}Hand`)
+        if (!elbow || !hand)
+          continue
+        // The fingers reach about a third of a forearm past the wrist.
+        const tip: Vec3 = [hand[0] + (hand[0] - elbow[0]) * 0.35, hand[1] + (hand[1] - elbow[1]) * 0.35, hand[2] + (hand[2] - elbow[2]) * 0.35]
+        const a = local(elbow, headYaw)
+        const b = local(tip, headYaw)
+        actingFrames += 1
+        const front = ellipseMargin([a[0], a[1]], [b[0], b[1]], [centre[0], centre[1]], [head.radius[0], head.radius[1]]) / body.rig.legLength
+        const profile = ellipseMargin([a[2], a[1]], [b[2], b[1]], [centre[2], centre[1]], [head.radius[2], head.radius[1]]) / body.rig.legLength
+        if (front < frontMargin) {
+          frontMargin = front
+          if (front <= profileMargin)
+            worstActing = { time, view: 'front' }
+        }
+        if (profile < profileMargin) {
+          profileMargin = profile
+          if (profile <= frontMargin)
+            worstActing = { time, view: 'profile' }
+        }
+      }
+      return
+    }
+    if (acting || travel.startsWith('walk-') || travel.startsWith('step-') || travel.startsWith('turn-'))
+      return
+    restFrames += 1
+    for (const side of FEET) {
+      const shoulder = body.joint(`${side}UpperArm`)
+      const hand = body.joint(`${side}Hand`)
+      if (!shoulder || !hand)
+        continue
+      const d = local([hand[0] - shoulder[0], hand[1] - shoulder[1], hand[2] - shoulder[2]], yaw)
+      hangSum[side] += Math.atan2(Math.abs(d[0]), -d[1]) * 180 / Math.PI
     }
   }
 
@@ -137,8 +207,62 @@ export function createContactMeasure(body: TrialBody) {
       /** The most the hips were lowered so the legs reach, in leg lengths. */
       maxHipsDrop: maxDrop,
       wave: { frames: waveFrames, travelling: waveTravelling, grounded: waveGrounded, maxDrift: waveMaxDrift },
+      /** While an act owns an arm: how far the forearm and fingers stay outside the head's silhouette, leg lengths. */
+      acting: { frames: actingFrames, frontMargin: actingFrames ? frontMargin : 0, profileMargin: actingFrames ? profileMargin : 0, worst: worstActing },
+      /** At rest: the arms' mean hang out from straight down, degrees. */
+      restArms: { frames: restFrames, meanDeg: { left: restFrames ? hangSum.left / restFrames : 0, right: restFrames ? hangSum.right / restFrames : 0 } },
     }
   }
 
   return { observe, result }
+}
+
+/**
+ * The head's silhouette in the bind pose: the mesh above the neck joint, its 2nd to 98th percentile extent on each axis
+ * as an ellipsoid, and the centre's offset from the head joint. Null without a neck or head bone.
+ */
+function headSilhouette(body: TrialBody): { offset: Vec3, radius: Vec3 } | null {
+  const neck = body.rig.rest.neck ?? body.rig.rest.upperChest
+  const joint = body.rig.rest.head
+  if (!neck || !joint)
+    return null
+  const xs: number[] = []
+  const ys: number[] = []
+  const zs: number[] = []
+  const reach = 0.25 * body.rig.legLength
+  for (let i = 0; i < body.bind.length; i += 3) {
+    const x = body.bind[i]!
+    const y = body.bind[i + 1]!
+    const z = body.bind[i + 2]!
+    if (y > neck[1] && Math.abs(x - joint[0]) < reach && Math.abs(z - joint[2]) < reach) {
+      xs.push(x)
+      ys.push(y)
+      zs.push(z)
+    }
+  }
+  if (xs.length < 10)
+    return null
+  const span = (values: number[]) => {
+    const sorted = values.sort((a, b) => a - b)
+    return [sorted[Math.floor(0.02 * (sorted.length - 1))]!, sorted[Math.floor(0.98 * (sorted.length - 1))]!] as const
+  }
+  const [x0, x1] = span(xs)
+  const [y0, y1] = span(ys)
+  const [z0, z1] = span(zs)
+  return {
+    offset: [(x0 + x1) / 2 - joint[0], (y0 + y1) / 2 - joint[1], (z0 + z1) / 2 - joint[2]],
+    radius: [(x1 - x0) / 2, (y1 - y0) / 2, (z1 - z0) / 2],
+  }
+}
+
+/** How far segment `a`-`b` stays outside the ellipse, in its units: negative when it enters. */
+function ellipseMargin(a: [number, number], b: [number, number], centre: [number, number], radius: [number, number]): number {
+  let nearest = Infinity
+  for (let i = 0; i <= 24; i++) {
+    const t = i / 24
+    const x = (a[0] + (b[0] - a[0]) * t - centre[0]) / radius[0]
+    const y = (a[1] + (b[1] - a[1]) * t - centre[1]) / radius[1]
+    nearest = Math.min(nearest, Math.hypot(x, y))
+  }
+  return (nearest - 1) * Math.min(radius[0], radius[1])
 }

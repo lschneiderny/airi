@@ -383,58 +383,121 @@ export function chooseTravel(index: TravelIndex, query: TravelQuery, random: () 
   return { entry, candidates, warp, steer, fallback }
 }
 
-/** What the person asks for: wave at a point, the first beat no earlier than `accentAt` when given. */
-export interface WaveQuery {
-  /** The target's direction from her chest, in her heading frame (+Z ahead, +X her left), unit length. */
-  direction: Vec3
-  /** Seconds from now until the wave should land its first beat; 0 means as soon as it can. */
+/** The acts a person or the mind can ask for. Each is a family of library tracks; the performer picks one. */
+export type ActKind = 'wave' | 'nod' | 'bow' | 'touch'
+
+/** Where a touch landed, seen from her: on the head, or on her left or right side. */
+export type TouchRegion = 'head' | 'left' | 'right'
+
+/** What is asked for, and what the performer knows when it chooses. */
+export interface ActQuery {
+  kind: ActKind
+  /** Waves: the target's direction from her chest, in her heading frame (+Z ahead, +X her left), unit length. */
+  direction?: Vec3
+  /** Touches: where she was touched. */
+  region?: TouchRegion
+  /** Seconds from now until the first beat should land; 0 means as soon as it can. */
   accentIn: number
-  /** Whether each arm is swinging forward now, from the gait. A forward swing carries into the raise. */
+  /** Whether each arm is swinging forward now, from the gait. A forward swing carries into a raise. */
   swingingForward: Record<Foot, boolean>
+  /** She is walking: a whole-body act cannot start, and a small wave suits better than a big one. */
+  travelling: boolean
+  /** The act chosen last for this kind, which costs a little more so a repeated request varies. */
+  last: string | null
 }
 
-export interface WaveCandidate {
+export type ActRejection = 'direction' | 'region' | 'travelling'
+
+export interface ActCandidate {
   id: string
   cost: number
-  terms: Partial<Record<'direction' | 'timing' | 'swing', number>>
-  rejected?: 'direction'
+  terms: Partial<Record<'direction' | 'timing' | 'swing' | 'size' | 'repetition' | 'variety', number>>
+  rejected?: ActRejection
 }
 
-export interface WaveChoice {
+export interface ActChoice {
   track: Track | null
   /** Seconds to wait before starting it, so the first beat lands on time. */
   delay: number
-  candidates: WaveCandidate[]
+  candidates: ActCandidate[]
 }
 
-const WAVE_WEIGHTS = { direction: 2, timing: 1, swing: 0.15 }
+const ACT_WEIGHTS = { direction: 2, timing: 1, swing: 0.15, size: 0.25, repetition: 0.2, variety: 0.12 }
+
+/** The library tracks of an act kind, by id prefix. */
+export function actFamily(kind: ActKind, id: string): boolean {
+  switch (kind) {
+    case 'wave': return id.startsWith('wave-')
+    case 'nod': return id === 'nod' || id.startsWith('nod-')
+    case 'bow': return id === 'bow' || id.startsWith('bow-')
+    case 'touch': return id.startsWith('react-')
+  }
+}
 
 /**
- * Directed selection among the waves: the hand whose aim best points at the person, started so its first beat lands
- * when asked, with a light preference for the arm the gait is already swinging forward.
+ * How long the longest track of an act kind plays, in milliseconds, or null when the library has none. A host tells the
+ * director this so the act's slot frees when the act ends at neutral tempo; a later act may interrupt a slower one.
  */
-export function chooseWave(waves: readonly Track[], query: WaveQuery): WaveChoice {
-  const candidates: WaveCandidate[] = []
+export function actDurationMs(tracks: Iterable<Track>, kind: ActKind): number | null {
+  let longest: number | null = null
+  for (const track of tracks) {
+    if (actFamily(kind, track.id))
+      longest = Math.max(longest ?? 0, track.frameCount / track.fps * 1000)
+  }
+  return longest === null ? null : Math.ceil(longest)
+}
+
+/** A whole-body act writes the legs; she plays it in place of her rest, never over a walk. */
+export function isWholeBody(track: Track): boolean {
+  return track.groups.includes('legs')
+}
+
+/**
+ * Directed selection among the tracks of an act kind. A wave takes the hand whose aim best points at the person, starts
+ * so its first beat lands when asked, prefers the arm the gait already swings forward, and the small wave while she
+ * walks. A touch reaction answers the region touched. A whole-body act is refused while she walks. Between equally
+ * fitting tracks a small seeded variety term and a cost on the last choice keep repeated requests from looking alike.
+ */
+export function chooseAct(tracks: readonly Track[], query: ActQuery, random: () => number): ActChoice {
+  const candidates: ActCandidate[] = []
   const timings = new Map<string, number>()
-  for (const track of waves) {
-    const aim = track.handTargets?.[0]
-    const firstBeat = track.accents?.[0] ?? 0
-    const alignment = aim ? dot3(aim.direction, query.direction) : 0
-    if (alignment < 0) {
-      candidates.push({ id: track.id, cost: Infinity, terms: { direction: 1 - alignment }, rejected: 'direction' })
+  for (const track of tracks) {
+    if (!actFamily(query.kind, track.id))
+      continue
+    const terms: ActCandidate['terms'] = {}
+    if (query.travelling && isWholeBody(track)) {
+      candidates.push({ id: track.id, cost: Infinity, terms, rejected: 'travelling' })
       continue
     }
-    const delay = Math.max(0, query.accentIn - firstBeat)
-    const late = Math.max(0, firstBeat - query.accentIn)
-    timings.set(track.id, delay)
-    const terms = {
-      direction: 1 - alignment,
-      timing: query.accentIn > 0 ? late : 0,
-      swing: aim && query.swingingForward[aim.hand] ? 0 : 1,
+    if (query.kind === 'touch') {
+      const answers = track.id === 'react-head-pat' ? 'head' : track.id.endsWith('-left') ? 'left' : 'right'
+      if (answers !== (query.region ?? 'right')) {
+        candidates.push({ id: track.id, cost: Infinity, terms, rejected: 'region' })
+        continue
+      }
     }
-    const cost = WAVE_WEIGHTS.direction * terms.direction + WAVE_WEIGHTS.timing * terms.timing + WAVE_WEIGHTS.swing * terms.swing
+    const aim = track.handTargets?.[0]
+    if (query.kind === 'wave') {
+      const alignment = aim && query.direction ? dot3(aim.direction, query.direction) : 0
+      terms.direction = 1 - alignment
+      if (alignment < 0) {
+        candidates.push({ id: track.id, cost: Infinity, terms, rejected: 'direction' })
+        continue
+      }
+      terms.swing = aim && query.swingingForward[aim.hand] ? 0 : 1
+      const small = track.id.includes('small')
+      terms.size = query.travelling === small ? 0 : 1
+    }
+    const firstBeat = track.accents?.[0] ?? 0
+    timings.set(track.id, Math.max(0, query.accentIn - firstBeat))
+    terms.timing = query.accentIn > 0 ? Math.max(0, firstBeat - query.accentIn) : 0
+    terms.repetition = track.id === query.last ? 1 : 0
+    terms.variety = random()
+    let cost = 0
+    for (const [term, value] of Object.entries(terms) as [keyof typeof ACT_WEIGHTS, number][])
+      cost += ACT_WEIGHTS[term] * value
     candidates.push({ id: track.id, cost, terms })
   }
   const best = candidates.filter(candidate => candidate.rejected === undefined).sort((a, b) => a.cost - b.cost)[0]
-  return { track: best ? waves.find(track => track.id === best.id)! : null, delay: best ? timings.get(best.id)! : 0, candidates }
+  return { track: best ? tracks.find(track => track.id === best.id)! : null, delay: best ? timings.get(best.id)! : 0, candidates }
 }

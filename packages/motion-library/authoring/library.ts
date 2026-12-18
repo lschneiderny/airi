@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 
 import { LIBRARY_VERSION, MANIFEST_FORMAT, TRAVEL_INDEX_FORMAT } from '../src/format'
 import { travelFeatures, validateTrack, validateTravelIndex } from '../src/validate'
+import { actingClips, restClips } from './acting'
 import { bakeClip } from './bake-clip'
 import { idleClip } from './idle'
 import { travelClips } from './walk'
@@ -35,7 +36,7 @@ export function bakeLibrary(): BakedLibrary {
   const problems = new Map<string, string[]>()
   const tracks = new Map<string, Track>()
   const travel = travelClips()
-  for (const clip of [...travel.map(entry => entry.clip), ...gestureClips(), idleClip()]) {
+  for (const clip of [...travel.map(entry => entry.clip), ...gestureClips(), ...actingClips(), idleClip(), ...restClips()]) {
     const track = bakeClip(clip)
     const found = validateTrack(track)
     if (found.length > 0)

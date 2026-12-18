@@ -1,5 +1,5 @@
 import type { LibraryTrialCue, LibraryTrialFrame } from '@proj-airi/motion-driver-humanoid/library'
-import type { Foot, MotionLibrary } from '@proj-airi/motion-library'
+import type { Foot, MotionLibrary, Vec3 } from '@proj-airi/motion-library'
 
 import type { Motion3dCliContext } from '../../../bin/motion3d'
 import type { ViewCamera } from '../frames/render'
@@ -15,7 +15,7 @@ import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
 import { errorMessageFrom } from '@moeru/std'
-import { ARRIVE_TOLERANCE, createLibraryTrial, createRigSolver } from '@proj-airi/motion-driver-humanoid/library'
+import { ARRIVE_TOLERANCE, createLibraryTrial, createRigSolver, LIBRARY_ARM_HANG } from '@proj-airi/motion-driver-humanoid/library'
 import { loadMotionLibrary, MAX_ROOT_SPEED } from '@proj-airi/motion-library'
 
 import { chooseClipCodec, findOnPath, isExecutableFile } from '../frames/clip'
@@ -24,7 +24,7 @@ import { cameraToward, framingFor, rasterize, VIEW_CAMERAS } from '../frames/ren
 import { loadMMDBody, loadVRMBody } from '../trial/bodies'
 import { createContactMeasure } from '../trial/measure'
 
-const usage = 'Usage: lab:motion3d trial [--mmd <pmx>] [--vrm <vrm>] --out <dir> [--seed <n>] [--distance <leg lengths>] [--urgency <0-1>] [--rest-phase <s>] [--wave-side right|left|none] [--wave-at <s>] [--goal-at <s>] [--seconds <s>] [--reverse-to <leg lengths> [--reverse-at <s>] [--reverse-strike left|right|none] [--reverse-update before|after]] [--repeat] [--video]'
+const usage = 'Usage: lab:motion3d trial [--mmd <pmx>] [--vrm <vrm>] --out <dir> [--scene default|performance|bow|idle] [--style-energy=<-1..1>] [--arm-carry=<deg>] [--seed <n>] [--distance <leg lengths>] [--urgency <0-1>] [--rest-phase <s>] [--wave-side right|left|none] [--wave-at <s>] [--goal-at <s>] [--seconds <s>] [--reverse-to <leg lengths> [--reverse-at <s>] [--reverse-strike left|right|none] [--reverse-update before|after]] [--repeat] [--video]'
 
 const HZ = 60
 /** Seconds she rests before scene time 0. Cue times are scene times. */
@@ -40,6 +40,9 @@ const CONTACT_LIMIT = 0.01
 const REACH_LIMIT = 0.01
 
 class TrialUsageError extends Error {}
+
+const SCENES = ['default', 'performance', 'bow', 'idle'] as const
+type Scene = typeof SCENES[number]
 
 function parse(args: readonly string[], cwd: string) {
   const { values } = parseArgs({
@@ -60,6 +63,9 @@ function parse(args: readonly string[], cwd: string) {
       'reverse-at': { type: 'string' },
       'reverse-strike': { type: 'string', default: 'none' },
       'reverse-update': { type: 'string', default: 'after' },
+      'scene': { type: 'string', default: 'default' },
+      'style-energy': { type: 'string', default: '0' },
+      'arm-carry': { type: 'string', default: '0' },
       'repeat': { type: 'boolean', default: false },
       'video': { type: 'boolean', default: false },
     },
@@ -81,18 +87,26 @@ function parse(args: readonly string[], cwd: string) {
   if (!['before', 'after'].includes(values['reverse-update']!))
     throw new TrialUsageError('--reverse-update must be before or after')
   const goalAt = number('goal-at')
+  const scene = values.scene!
+  if (!SCENES.includes(scene as Scene))
+    throw new TrialUsageError(`--scene must be one of ${SCENES.join(', ')}`)
+  const sceneSeconds = { default: null, performance: 30, bow: 8, idle: 90 }[scene as Scene]
+  // The performance scene walks the spec's 6.8 leg lengths, so its 8.38 s glance falls mid-stride.
+  const sceneDistance = scene === 'performance' ? 6.8 : null
   return {
+    scene: scene as Scene,
+    style: { energy: number('style-energy'), armCarry: number('arm-carry') },
     mmd: values.mmd ? resolve(cwd, values.mmd) : null,
     vrm: values.vrm ? resolve(cwd, values.vrm) : null,
     out: resolve(cwd, values.out),
     seed: number('seed'),
-    distance: number('distance'),
+    distance: args.some(arg => arg.startsWith('--distance')) || sceneDistance === null ? number('distance') : sceneDistance,
     urgency: number('urgency'),
     restPhase: number('rest-phase'),
     waveSide: side as 'right' | 'left' | 'none',
     waveAt: number('wave-at'),
     goalAt,
-    seconds: number('seconds'),
+    seconds: args.some(arg => arg.startsWith('--seconds')) || sceneSeconds === null ? number('seconds') : sceneSeconds,
     reverse: values['reverse-to'] === undefined
       ? null
       : {
@@ -108,16 +122,57 @@ function parse(args: readonly string[], cwd: string) {
 
 type TrialOptions = ReturnType<typeof parse>
 
-/** She starts at the origin facing +X along her stage line; her right is +Z, toward the camera. */
+/**
+ * She starts at the origin facing +X along her stage line; her right is +Z, toward the camera. The camera stands at
+ * about (x, 1.5, 8) in leg lengths: the viewer she turns to.
+ */
 function cues(options: TrialOptions): LibraryTrialCue[] {
-  const list: LibraryTrialCue[] = [{ at: WARMUP_SECONDS + options.goalAt, kind: 'goal', x: options.distance, urgency: options.urgency }]
+  const at = (time: number) => WARMUP_SECONDS + time
+  if (options.scene === 'performance') {
+    // The spec's 30-second performance with ordinary attention: no gaze is forced, and the director plays every act.
+    const viewer: Vec3 = [options.distance, 1.5, 8]
+    return [
+      { at: at(2.25), kind: 'look', target: [2, 1.4, 3], until: at(4) },
+      { at: at(4.25), kind: 'goal', x: options.distance, urgency: options.urgency },
+      { at: at(8.38), kind: 'look', target: [1, 1.5, 3.5], until: at(9.4) },
+      { at: at(12.5), kind: 'look', target: viewer, until: at(30) },
+      { at: at(17.6), kind: 'nod' },
+      { at: at(19.8), kind: 'wave', target: viewer },
+      { at: at(25), kind: 'touch', region: 'right' },
+      { at: at(28.3), kind: 'nod' },
+    ]
+  }
+  if (options.scene === 'bow') {
+    // A bow at rest, and a goal that arrives during it and waits for it to end.
+    return [{ at: at(1), kind: 'bow' }, { at: at(1.6), kind: 'goal', x: 3, urgency: 0.5 }]
+  }
+  if (options.scene === 'idle') {
+    // A long rest with the odd look, touch, nod and bow, to show holds, rest changes and repetition.
+    const viewer: Vec3 = [0, 1.5, 8]
+    return [
+      { at: at(10), kind: 'look', target: [3, 1.5, 4], until: at(13) },
+      { at: at(18), kind: 'look', target: viewer, until: at(24) },
+      { at: at(25), kind: 'touch', region: 'head' },
+      { at: at(40), kind: 'look', target: [3, 1.4, -4], until: at(42) },
+      { at: at(50), kind: 'nod' },
+      { at: at(60), kind: 'touch', region: 'left' },
+      { at: at(70), kind: 'bow' },
+      { at: at(80), kind: 'wave', target: viewer },
+    ]
+  }
+  const list: LibraryTrialCue[] = [{ at: at(options.goalAt), kind: 'goal', x: options.distance, urgency: options.urgency }]
   if (options.waveSide !== 'none')
-    list.push({ at: WARMUP_SECONDS + options.waveAt, kind: 'wave', target: [options.distance * 0.75, 1.5, options.waveSide === 'right' ? 3 : -3] })
+    list.push({ at: at(options.waveAt), kind: 'wave', target: [options.distance * 0.75, 1.5, options.waveSide === 'right' ? 3 : -3] })
   return list
 }
 
+/** Where the scene asks her to end: at its last goal, or where she started when it sets none. */
+function lastGoal(list: readonly LibraryTrialCue[]): number {
+  return [...list].reverse().find(cue => cue.kind === 'goal')?.x ?? 0
+}
+
 function trialOf(library: MotionLibrary, options: TrialOptions, list: LibraryTrialCue[]) {
-  return createLibraryTrial({ library, seed: options.seed, start: { x: 0, z: 0, yaw: Math.PI / 2, restPhase: options.restPhase - WARMUP_SECONDS }, cues: list })
+  return createLibraryTrial({ library, seed: options.seed, start: { x: 0, z: 0, yaw: Math.PI / 2, restPhase: options.restPhase - WARMUP_SECONDS }, cues: list, style: options.style })
 }
 
 interface Strike { index: number, time: number, foot: Foot }
@@ -206,7 +261,8 @@ async function runOnce(options: TrialOptions, reversal: Reversal, onFrame?: (fra
   let delivered: number | null = null
   let cueRootX: number | null = null
   let overrun = 0
-  const timeline: { time: number, travel: string, wave: string | null }[] = []
+  const timeline: { time: number, travel: string, act: string | null, gazeDeg: number, headDeg: number }[] = []
+  const attentionFrames: { time: number, attention: LibraryTrialFrame['attention'], root: Vec3, contacts: string }[] = []
   // Hair and cloth settle while she rests before the scene starts; the warm-up is neither measured nor drawn.
   for (let index = 0; index < WARMUP_SECONDS * HZ; index++) {
     const frame = trial.step(1 / HZ)
@@ -232,17 +288,19 @@ async function runOnce(options: TrialOptions, reversal: Reversal, onFrame?: (fra
     }
     events.push(...frame.events.map(event => ({ ...event, time: event.time - WARMUP_SECONDS })))
     if (index % (HZ / 10) === 0)
-      timeline.push({ time: Number(frame.time.toFixed(3)), travel: frame.travel.id, wave: frame.wave?.id ?? null })
+      timeline.push({ time: Number(frame.time.toFixed(3)), travel: frame.travel.id, act: frame.act?.id ?? null, gazeDeg: degrees(frame.attention.head.yaw + frame.attention.eyes.yaw), headDeg: degrees(frame.attention.head.yaw) })
+    attentionFrames.push({ time: frame.time, attention: frame.attention, root: frame.pose.root, contacts: contactKey(frame.pose) })
     for (const run of runs) {
       const { pose, report } = run.solver.solve(frame.pose, 1 / HZ)
       run.body.step(pose, 1 / HZ)
-      run.measure.observe(frame.time, 1 / HZ, frame.pose, pose.hips, report, frame.travel.id, frame.wave !== null && frame.wave.weight > 0.5)
+      run.measure.observe(frame.time, 1 / HZ, frame.pose, pose, report, frame.travel.id, frame.act !== null && frame.act.weight > 0.5)
       run.digest.update(run.body.digest())
       run.rootX = pose.hips[0] / run.body.rig.legLength
     }
     await onFrame?.(frame, runs, index)
   }
-  const target = options.reverse?.to ?? options.distance
+  const sceneCues = reversal ? [...cues(options), reversal.cue] : cues(options)
+  const target = lastGoal(sceneCues)
   const afterCue = reverseAt === null ? [] : choices.filter(choice => choice.index >= reverseAt)
   // The next free step after the cue: the first frame on which a foot planted at the cue leaves the ground. A brake or
   // a pivot must be chosen before then, or that step carries her on toward the discarded goal.
@@ -272,11 +330,12 @@ async function runOnce(options: TrialOptions, reversal: Reversal, onFrame?: (fra
         const rejected = event.candidates.filter(candidate => candidate.rejected && candidate.rejected !== 'role').map(candidate => `${candidate.id}:${candidate.rejected}`)
         return { time: Number(event.time.toFixed(3)), kind: event.kind, from: event.from, chosen: event.chosen, warp: Number(event.warp.toFixed(4)), steer: Number(event.steer.toFixed(4)), ranked: ranked.map(candidate => ({ id: candidate.id, cost: Number(candidate.cost.toFixed(4)) })), rejected }
       }
-      if (event.kind === 'wave-choice')
-        return { time: Number(event.time.toFixed(3)), kind: event.kind, chosen: event.chosen, delay: event.delay, candidates: event.candidates.map(candidate => ({ id: candidate.id, cost: Number(candidate.cost.toFixed(4)), rejected: candidate.rejected ?? null })) }
+      if (event.kind === 'act-choice')
+        return { time: Number(event.time.toFixed(3)), kind: event.kind, request: event.request, chosen: event.chosen, delay: event.delay, candidates: event.candidates.map(candidate => ({ id: candidate.id, cost: Number(candidate.cost.toFixed(4)), rejected: candidate.rejected ?? null })) }
       return { ...event, time: Number(event.time.toFixed(3)) }
     }),
     finalRootX: last ? Number(last.pose.root[0].toFixed(4)) : null,
+    attention: summarizeAttention(sceneCues, attentionFrames, control(library, options, sceneCues)),
     timeline,
     bodies: runs.map(run => ({
       format: run.body.format,
@@ -284,6 +343,7 @@ async function runOnce(options: TrialOptions, reversal: Reversal, onFrame?: (fra
       legLength: Number(run.body.rig.legLength.toFixed(4)),
       missingOptional: ['upperChest', 'leftShoulder', 'rightShoulder', 'leftToes', 'rightToes', 'neck'].filter(bone => !run.body.rig.bones.includes(bone as never)),
       arrivalError: Number(Math.abs(run.rootX - target).toFixed(4)),
+      armHang: run.body.rig.arms && { calibratedDeg: degrees(run.body.rig.arms.hang), clearDeg: degrees(run.body.rig.arms.clear), libraryDeg: degrees(LIBRARY_ARM_HANG) },
       ...run.measure.result(),
       digest: run.digest.digest('hex'),
     })),
@@ -291,6 +351,69 @@ async function runOnce(options: TrialOptions, reversal: Reversal, onFrame?: (fra
   for (const run of runs)
     run.body.dispose()
   return summary
+}
+
+function degrees(radians: number): number {
+  return Number((radians * 180 / Math.PI).toFixed(2))
+}
+
+function contactKey(pose: LibraryTrialFrame['pose']): string {
+  return (['left', 'right'] as const).map(foot => pose.contacts[foot] ? `${pose.contacts[foot]!.pivot}${pose.contacts[foot]!.id}` : '-').join('/')
+}
+
+/** The same scene through the performer alone, without its look cues: what her route and footing would have been. */
+function control(library: MotionLibrary, options: TrialOptions, list: readonly LibraryTrialCue[]): { root: Vec3, contacts: string }[] | null {
+  if (!list.some(cue => cue.kind === 'look'))
+    return null
+  const trial = createLibraryTrial({ library, seed: options.seed, start: { x: 0, z: 0, yaw: Math.PI / 2, restPhase: options.restPhase - WARMUP_SECONDS }, cues: list.filter(cue => cue.kind !== 'look'), style: options.style })
+  for (let index = 0; index < WARMUP_SECONDS * HZ; index++)
+    trial.step(1 / HZ)
+  return Array.from({ length: Math.round(options.seconds * HZ) }, () => {
+    const frame = trial.step(1 / HZ)
+    return { root: frame.pose.root, contacts: contactKey(frame.pose) }
+  })
+}
+
+/**
+ * For each look cue: when the eyes and then the head first turned 5 degrees toward it, the largest gaze toward it and
+ * the angle it asked for, all from her heading; and, against the scene without its looks, how far the hips' route and
+ * which feet were planted changed.
+ */
+function summarizeAttention(list: readonly LibraryTrialCue[], frames: { time: number, attention: LibraryTrialFrame['attention'], root: Vec3, contacts: string }[], without: { root: Vec3, contacts: string }[] | null) {
+  const looks = list.flatMap(cue => cue.kind === 'look' ? [cue] : []).map((cue) => {
+    const start = cue.at - WARMUP_SECONDS
+    const end = cue.until - WARMUP_SECONDS
+    const span = frames.filter(frame => frame.time >= start && frame.time <= end)
+    const sign = Math.sign(span.reduce((sum, frame) => sum + frame.attention.eyes.yaw + frame.attention.head.yaw, 0)) || 1
+    const onset = (pick: (frame: typeof frames[number]) => number) => {
+      const base = pick(span[0] ?? frames[0]!)
+      const hit = span.find(frame => sign * (pick(frame) - base) > 5 * Math.PI / 180)
+      return hit ? Number((hit.time - start).toFixed(3)) : null
+    }
+    const gaze = span.map(frame => sign * (frame.attention.eyes.yaw + frame.attention.head.yaw))
+    return {
+      at: Number(start.toFixed(3)),
+      until: Number(end.toFixed(3)),
+      eyesOnset: onset(frame => frame.attention.eyes.yaw),
+      headOnset: onset(frame => frame.attention.head.yaw),
+      peakGazeDeg: degrees(Math.max(0, ...gaze)),
+      peakHeadDeg: degrees(Math.max(0, ...span.map(frame => sign * frame.attention.head.yaw))),
+      returnedForStep: span.some(frame => frame.attention.returning),
+    }
+  })
+  let routeDeviation = 0
+  let footingChanges = 0
+  if (without) {
+    frames.forEach((frame, index) => {
+      const other = without[index]
+      if (!other)
+        return
+      routeDeviation = Math.max(routeDeviation, Math.hypot(frame.root[0] - other.root[0], frame.root[1] - other.root[1], frame.root[2] - other.root[2]))
+      if (frame.contacts !== other.contacts)
+        footingChanges += 1
+    })
+  }
+  return { looks, routeDeviation: without ? routeDeviation : null, footingChanges: without ? footingChanges : null }
 }
 
 function smoothFollow(previous: number | null, value: number): number {
@@ -372,7 +495,7 @@ export async function trialMotion3d(args: string[], context: Motion3dCliContext)
           drawText(image, width, height, left + 6, 4, `${run.body.format} ${view.name}`, 2)
         })
       })
-      drawText(image, width, height, 6, 4 + (GLYPH_HEIGHT + 2) * 2, `t ${frame.time.toFixed(2)}s  ${frame.travel.id}${frame.wave ? `  ${frame.wave.id} ${frame.wave.weight.toFixed(2)}` : ''}`, 2)
+      drawText(image, width, height, 6, 4 + (GLYPH_HEIGHT + 2) * 2, `t ${frame.time.toFixed(2)}s  ${frame.travel.id}${frame.act ? `  ${frame.act.id} ${frame.act.weight.toFixed(2)}` : ''}${frame.attention.looking ? '  looking' : ''}`, 2)
       drawText(image, width, height, 6, 4 + (GLYPH_HEIGHT + 2) * 4, 'QA renderer: posed mesh only, flat grey. Ground posts every 0.5 leg lengths.', 2)
       if (!encoder!.stdin!.write(image))
         await once(encoder!.stdin!, 'drain')
@@ -405,7 +528,21 @@ export async function trialMotion3d(args: string[], context: Motion3dCliContext)
       { name: `${body.format} reach error`, value: body.maxReachError, limit: REACH_LIMIT },
       { name: `${body.format} root speed`, value: body.root.maxSpeed, limit: MAX_ROOT_SPEED },
       { name: `${body.format} arrival error`, value: body.arrivalError, limit: ARRIVE_TOLERANCE },
+      // A raised forearm and hand stay outside the head's silhouette, front on and in profile; leg lengths of margin.
+      ...(body.acting.frames > 0
+        ? [
+            { name: `${body.format} forearm inside head front on`, value: Math.max(0, -body.acting.frontMargin), limit: 0 },
+            { name: `${body.format} forearm inside head in profile`, value: Math.max(0, -body.acting.profileMargin), limit: 0 },
+          ]
+        : []),
     ]),
+    ...(summary.attention.routeDeviation !== null
+      ? [
+          { name: 'route changed by a glance', value: summary.attention.routeDeviation, limit: 1e-9 },
+          { name: 'footing changed by a glance', value: summary.attention.footingChanges ?? 0, limit: 0 },
+          { name: 'head turned before the eyes', value: summary.attention.looks.filter(look => look.eyesOnset === null || (look.headOnset !== null && look.headOnset <= look.eyesOnset)).length, limit: 0 },
+        ]
+      : []),
     ...(summary.reversal
       ? [
           { name: 'stride toward the discarded goal', value: summary.reversal.strideTowardOldGoal ? 1 : 0, limit: 0 },
@@ -415,15 +552,17 @@ export async function trialMotion3d(args: string[], context: Motion3dCliContext)
   ].map(check => ({ ...check, value: Number(check.value.toFixed(4)), pass: check.value <= check.limit }))
   const document = {
     kind: 'motion3d-library-trial',
-    version: 2,
-    scene: { seed: options.seed, distance: options.distance, urgency: options.urgency, restPhase: options.restPhase, goalAt: options.goalAt, waveAt: options.waveAt, waveSide: options.waveSide, seconds: options.seconds, reverse: options.reverse, hz: HZ },
+    version: 3,
+    scene: { name: options.scene, style: options.style, seed: options.seed, distance: options.distance, urgency: options.urgency, restPhase: options.restPhase, goalAt: options.goalAt, waveAt: options.waveAt, waveSide: options.waveSide, seconds: options.seconds, reverse: options.reverse, hz: HZ },
     ...summary,
     checks,
     replay,
   }
   await writeFile(join(options.out, 'summary.json'), `${JSON.stringify(document, null, 2)}\n`)
   for (const body of document.bodies)
-    console.info(`${body.format}: leg ${body.legLength}, contact max drift ${body.contact.maxDrift.toFixed(4)} L (p95 ${body.contact.p95Drift.toFixed(4)}), max height ${body.contact.maxHeight.toFixed(4)} L, reach error ${body.maxReachError.toFixed(4)} L, anchor correction ${body.maxAnchorCorrection.toFixed(4)} L, root speed ${body.root.maxSpeed.toFixed(3)} L/s (largest step ${body.root.maxVelocityStep.toFixed(3)} L/s), hips drop ${body.maxHipsDrop.toFixed(4)} L, arrival error ${body.arrivalError} L, wave frames ${body.wave.frames} (travelling ${body.wave.travelling}, grounded ${body.wave.grounded})`)
+    console.info(`${body.format}: leg ${body.legLength}, contact max drift ${body.contact.maxDrift.toFixed(4)} L (p95 ${body.contact.p95Drift.toFixed(4)}), max height ${body.contact.maxHeight.toFixed(4)} L, reach error ${body.maxReachError.toFixed(4)} L, anchor correction ${body.maxAnchorCorrection.toFixed(4)} L, root speed ${body.root.maxSpeed.toFixed(3)} L/s (largest step ${body.root.maxVelocityStep.toFixed(3)} L/s), hips drop ${body.maxHipsDrop.toFixed(4)} L, arrival error ${body.arrivalError} L, act frames ${body.wave.frames} (travelling ${body.wave.travelling}, grounded ${body.wave.grounded}), forearm margin front ${body.acting.frontMargin.toFixed(3)} profile ${body.acting.profileMargin.toFixed(3)} L, rest hang ${body.restArms.meanDeg.left.toFixed(1)}/${body.restArms.meanDeg.right.toFixed(1)} deg`)
+  for (const look of document.attention.looks)
+    console.info(`look at ${look.at}s: eyes +${look.eyesOnset}s, head +${look.headOnset}s, peak gaze ${look.peakGazeDeg} deg (head ${look.peakHeadDeg})${look.returnedForStep ? ', returned before a step' : ''}`)
   console.info(`choices: ${document.selection.map(event => 'chosen' in event ? event.chosen : event.kind).join(' ')}`)
   if (document.reversal)
     console.info(`reversal on frame ${document.reversal.frame} (${document.reversal.time} s), delivered on frame ${document.reversal.delivered}${document.reversal.strike ? `, ${document.reversal.update} the ${document.reversal.strike.foot} heel strike on frame ${document.reversal.strike.index} (${document.reversal.strike.time} s)` : ''}: ${document.reversal.choices.map(choice => `${choice.chosen}@${choice.frame}`).join(' ')}, free step lifts on frame ${document.reversal.freeStep}, overrun ${document.reversal.overrun} L`)

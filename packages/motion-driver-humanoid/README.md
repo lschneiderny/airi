@@ -31,26 +31,39 @@ deterministic motion algorithms for reusable character motion drivers.
   out greedily to the goal through the entries that chain from it, so a short walk takes the strides that land on it,
   a goal behind her turns on the spot first, and one too near for a walk takes short steps. A stride that suits the
   urgency carries on; another style plays as an accent or where its stride lands her nearer the goal, and the seed
-  breaks near ties. `chooseWave` picks the hand
-  whose aim points at the target, timed to the asked beat, preferring the arm the gait swings forward.
+  breaks near ties. `chooseAct` is directed selection for a wave, nod, bow or touch reaction: the hand whose aim points
+  at the person, timed to the asked beat, preferring the arm the gait swings forward and the small wave while she
+  walks; the reaction for the touched region; never a whole-body act while she walks; and the seed and the last choice
+  vary near ties.
   `createLibraryPerformer` plays one timeline in leg lengths: travel entries aligned on the foot that stays planted,
   stretched up to 5 % to land on the goal and turned toward it within each entry's turn window about the planted
   foot's pivot, the rest loop between walks. When the goal changes before a stride's stepping foot has loaded, the
   performer re-chooses at the same phase, so a reversal brakes or pivots over that foot instead of taking another
-  stride toward the old goal. Also a wave
-  that crossfades the waving arm over its preparation and back to the arm swing over its recovery, and a 0.3 s blend at
-  every switch. A library without turns reports a goal behind her as a `needs-turn` fallback and stays at rest; a goal
+  stride toward the old goal. Acts layer over whatever she does: the arms crossfade into the act over its preparation
+  and back over its recovery, the trunk and head add the act's turn, and an act that interrupts another eases the arms
+  over 0.3 s. A whole-body act (the bow) plays in place of her rest, holds a goal until it ends, and returns to her rest
+  from where it left her. At rest she changes which leg carries her at a loop exit after a few breaths, chosen from the
+  seed. Ordinary attention (`look`) leads with the eyes and lets the head follow with a spring, within limits that
+  narrow while she walks, and it returns to her way before a start, stop, turn or nearby goal. A per-model style
+  (`energy`, `armCarry`) scales acts and the rest hang, and zero for both is the calibrated default. A 0.3 s blend
+  smooths every switch. A library without turns reports a goal behind her as a `needs-turn` fallback and stays at rest; a goal
   so near that keeping still beats every step is a `too-near` fallback. `buildLibraryRig` reads a rig's rest joints
   (library axes, rest rotations at the identity, as MMD bones and the normalized VRM humanoid rest) and calibrates it:
   only hips are required, a missing trunk bone passes its turn to the bone below, and `travel` is withheld with a reason
   (`travelStatus`) when a leg bone is missing, a leg is collapsed, the legs are uneven, or an ankle rests off the floor;
-  such a rig still stands and waves, and `restingLibraryPose` is its calm standing pose. `createRigSolver` turns library frames into
+  such a rig still stands and waves, and `restingLibraryPose` is its calm standing pose. It also measures how far the
+  resting arms must hang out to clear the hips (`arms`), which the solver applies against the library's own hang. `createRigSolver` turns library frames into
   that rig's world rotations: each limb through its rest turn from the T-pose, root travel scaled by the rig's leg
   length, and each planted heel or ball anchored on the ground where it landed by a two-bone leg solve, lowering the
   hips when a leg cannot reach. A planted foot keeps the heading it landed with unless it pivots on its ball, and a
   heel or ball roll is re-pitched up to 25 degrees so a rig with a longer or higher foot keeps its ankle near the
-  track's. `createLibraryTrial` drives a controlled scene through `decideBody`: goal cues are
-  debug walk goals and wave cues gesture requests, which the director accepts during a walk.
+  track's. `libraryActRequest` turns an act into a director request whose duration is the act's longest track.
+  `createLibraryTrial` drives a controlled scene through `decideBody`: goal cues are debug walk goals, wave and nod
+  cues gesture requests and a bow a full action, touch and look cues go to the performer, and the trial reports each
+  act's end to the director as a host does.
+- `./acting`: the acting contract that settings stores and stage routing read without loading the motion library: the
+  act labels a host offers (`LIBRARY_ACT_LABELS`), the director clip ids that name them, and the per-model
+  `LibraryStyle` with `clampStyle`.
 - `./look-at`: `createTurnPlanner`, the turn-step contracts, and `aimEyes`.
 - `./locomotion`: `createLocomotion`, a deterministic procedural gait with root
   motion, planted world foot anchors, body channels, and arm swing.
