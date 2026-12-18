@@ -11,7 +11,7 @@ import type { Moment } from '@proj-airi/stage-shared/expression-performance'
 import type { PerformanceCueAttention, PerformanceInputs, PerformanceState, ResolverMemory } from '@proj-airi/stage-shared/performance-state'
 import type { PlacementRect } from '@proj-airi/stage-shared/stage-placement'
 import type { StageWorld } from '@proj-airi/stage-shared/stage-world'
-import type { TravelStage, TravelStageState } from '@proj-airi/stage-ui-mmd/composables/mmd/travel-stage-host'
+import type { TravelStage, TravelStageMeasured, TravelStageState } from '@proj-airi/stage-ui-mmd/composables/mmd/travel-stage-host'
 import type { TachieEmotion } from '@proj-airi/stage-ui-tachie'
 import type { VrmInteractionTarget } from '@proj-airi/stage-ui-three'
 
@@ -784,7 +784,7 @@ watch([vrmStage, vrmOnStage, vrmStageModel, () => stageModelSelected.value], ([s
 onUnmounted(() => vrmStage.value?.host.unload())
 
 /** The VRM model asks once a frame where she should walk; the host's director answers from the stage. */
-function vrmTravel(state: TravelStageState) {
+function vrmTravel(state: TravelStageState & TravelStageMeasured) {
   const stage = vrmStage.value
   const world = props.stageWorld
   if (!stage || !world || !vrmStageModelKey.value)
@@ -801,7 +801,7 @@ function vrmTravel(state: TravelStageState) {
     dragging: vrmDragging,
     clientWidth: document.documentElement.clientWidth,
   }, now)
-  stage.publish(now, { modelKey: vrmStageModelKey.value, stageModel: vrmStageModel.value, placement: vrmStagePlacement.value, world })
+  stage.publish(now, { modelKey: vrmStageModelKey.value, stageModel: vrmStageModel.value, placement: vrmStagePlacement.value, world, measured: state })
   return request
 }
 

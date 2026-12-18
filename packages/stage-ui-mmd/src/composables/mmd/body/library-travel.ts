@@ -1,4 +1,4 @@
-import type { FootPoints, LibraryLegs, LibraryRig, StageTravel, StageTravelFrame } from '@proj-airi/motion-driver-humanoid/library'
+import type { FootPoints, LibraryLegs, LibraryRig, PlantedContacts, StageTravel, StageTravelFrame } from '@proj-airi/motion-driver-humanoid/library'
 import type { LocomotionFrame } from '@proj-airi/motion-driver-humanoid/locomotion'
 import type { MotionLibrary, Vec3 } from '@proj-airi/motion-library'
 import type { Bone } from 'three'
@@ -7,7 +7,7 @@ import type { MMDCleanPose } from '../frame-pipeline'
 import type { MMDLocomotionGoal } from './locomotion'
 import type { MMDBodyPose } from './pose'
 
-import { createStageTravel, FACE_SETTLE_SECONDS, FACE_TOLERANCE } from '@proj-airi/motion-driver-humanoid/library'
+import { createContactMeter, createStageTravel, facingTurnPending } from '@proj-airi/motion-driver-humanoid/library'
 import { BONE_GROUP, LIBRARY_BONES } from '@proj-airi/motion-library'
 import { Quaternion, Vector3 } from 'three'
 
@@ -17,8 +17,6 @@ export const LIBRARY_ARRIVAL_LEGS = 0.25
 /** Seconds the library takes to take her legs from Natural's stance, and to hand them back once she rests. */
 const ENGAGE_SECONDS = 0.2
 const RELEASE_SECONDS = 0.4
-/** How long past the settle she may take to turn to face before the library lets go anyway, seconds. */
-const FACE_TURN_SECONDS = 2
 
 /**
  * Library travel under MMD Natural on the desktop stage. While she walks, the shared library performer carries her root
@@ -68,12 +66,13 @@ export class MMDLibraryTravel {
   private readonly parentQuat = new Quaternion()
   private readonly value = new Quaternion()
   private readonly offset = new Vector3()
-  /** Each planted foot's landing id and pivot, its contact point last frame and where it first stood on them. */
-  private readonly planted: Partial<Record<'left' | 'right', { id: number, pivot: string, at: Vector3, landing: Vector3 }>> = {}
+  /** Each planted foot's landing, as the renderers measure it alike. */
+  private readonly meter = createContactMeter()
   private readonly point = new Vector3()
   private readonly depth = new Vector3()
   private readonly pivotOffset = new Vector3()
   private readonly feet: { side: 'left' | 'right', node: Bone }[] = []
+  private readonly feetSides: ('left' | 'right')[] = []
   /** Each foot's heel and ball relative to its ankle at rest, in library axes, as the library's solver holds them. */
   private readonly pivots: LibraryLegs['pivots']
 
@@ -105,8 +104,10 @@ export class MMDLibraryTravel {
     this.pivots = rig.travel.pivots
     for (const side of ['left', 'right'] as const) {
       const node = pose.bone(pose.rig.bones[side === 'left' ? 'leftFoot' : 'rightFoot'])
-      if (node)
+      if (node) {
         this.feet.push({ side, node })
+        this.feetSides.push(side)
+      }
     }
     const hips = pose.bone(pose.rig.bones.hips)
     this.restHips = hips ? pose.localPosition(hips) : new Vector3()
@@ -148,29 +149,13 @@ export class MMDLibraryTravel {
    * distance from where it first stood on that landing and pivot, 0 for a foot in the air; `contact` is the share of
    * feet planted.
    */
-  measure(): { skate: number, errorL: number, errorR: number, contact: number } {
+  measure(): PlantedContacts {
     const contacts = this.engaged > 0 ? this.frame?.performer.pose.contacts : undefined
-    const result = { skate: 0, errorL: 0, errorR: 0, contact: 0 }
-    for (const { side, node } of this.feet) {
-      const contact = contacts?.[side]
-      if (!contact) {
-        delete this.planted[side]
-        continue
-      }
-      // The solver holds a flat foot by its heel. MMD bind bones carry no rotation, so the ankle's world rotation turns a
-      // rest-frame offset as the solver does.
-      const pivot = contact.pivot === 'flat' ? 'heel' : contact.pivot
-      const at = this.pivotPoint(side, node, pivot, this.point)
-      const before = this.planted[side]
-      const same = before !== undefined && before.id === contact.id && before.pivot === pivot
-      if (same)
-        result.skate = Math.max(result.skate, Math.hypot(at.x - before.at.x, at.z - before.at.z))
-      const landing = same ? before.landing : at.clone()
-      result[side === 'left' ? 'errorL' : 'errorR'] = at.distanceTo(landing)
-      result.contact += 1 / this.feet.length
-      this.planted[side] = { id: contact.id, pivot, at: at.clone(), landing }
-    }
-    return result
+    // MMD bind bones carry no rotation, so the ankle's world rotation turns a rest-frame offset as the solver does.
+    return this.meter.measure(contacts, this.feetSides, (side, pivot) => {
+      const { node } = this.feet.find(foot => foot.side === side)!
+      return this.pivotPoint(side, node, pivot, this.point).toArray()
+    })
   }
 
   /** Where `side`'s heel or ball stands on the final bones, in world units. */
@@ -264,10 +249,8 @@ export class MMDLibraryTravel {
     const target = look && this.toLibrary(look)
     this.frame = this.travel.step(dt, { act: null, look: target && { target } }, request)
     this.restSeconds = request.goal === null && this.frame.mode === 'idle' ? this.restSeconds + dt : 0
-    const yaw = this.travel.root.yaw
-    const facingOff = this.facing === null ? 0 : Math.abs(Math.atan2(Math.sin(yaw - this.facing), Math.cos(yaw - this.facing)))
     // The performer settles before it turns to face; the library keeps her legs until that turn is done.
-    this.facingPending = request.goal === null && facingOff > FACE_TOLERANCE && this.restSeconds < FACE_SETTLE_SECONDS + FACE_TURN_SECONDS
+    this.facingPending = request.goal === null && facingTurnPending(this.travel.root.yaw, this.facing, this.restSeconds)
     const holds = request.goal !== null || this.frame.mode !== 'idle' || this.facingPending
     if (holds && !this.holds)
       this.fromStance = this.stance.kept
@@ -420,7 +403,6 @@ export class MMDLibraryTravel {
   }
 
   private clearMeasure(): void {
-    delete this.planted.left
-    delete this.planted.right
+    this.meter.clear()
   }
 }

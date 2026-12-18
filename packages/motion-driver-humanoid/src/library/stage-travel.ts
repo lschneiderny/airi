@@ -2,13 +2,14 @@ import type { MotionLibrary, Vec3 } from '@proj-airi/motion-library'
 
 import type { LibraryStyle } from '../acting'
 import type { LocomotionFrame } from '../locomotion'
+import type { PlantedContacts } from './contact-meter'
 import type { LibraryIntent, LibraryPerformerFrame } from './performer'
 import type { FootPoints, LibraryRig, RigPose, RigSolveReport } from './rig'
 
 import { LIBRARY_BONES, multiply, rotate, SMALL_TURN } from '@proj-airi/motion-library'
 
 import { yawOf, yawQuat } from './math'
-import { createLibraryPerformer } from './performer'
+import { createLibraryPerformer, FACE_SETTLE_SECONDS, FACE_TOLERANCE } from './performer'
 import { createRigSolver } from './rig'
 
 export interface StageTravelOptions {
@@ -43,6 +44,39 @@ export interface StageTravelFrame {
   mode: LocomotionFrame['mode']
   /** Root speed over the frame, model units a second. */
   speed: number
+}
+
+/** How long past the settle she may take to turn to face before a host stops waiting for that turn, seconds. */
+export const FACE_TURN_SECONDS = 2
+
+/**
+ * Whether she rests short of `facing`, the heading her last goal asked for, and the performer is still to turn her to
+ * it: it settles first, then turns, and a host waits at most `FACE_TURN_SECONDS` past the settle. `restSeconds` is how
+ * long she has rested without a goal, which each turn step restarts, so the window bounds only the wait for her next
+ * step, not a turn of several steps; angles are radians.
+ */
+export function facingTurnPending(yaw: number, facing: number | null, restSeconds: number): boolean {
+  if (facing === null)
+    return false
+  const off = Math.abs(Math.atan2(Math.sin(yaw - facing), Math.cos(yaw - facing)))
+  return off > FACE_TOLERANCE && restSeconds < FACE_SETTLE_SECONDS + FACE_TURN_SECONDS
+}
+
+/**
+ * A renderer's measurement of her matched travel on its final skeleton, in its model units, for the stage diagnostics.
+ * `mode` reads `turning` while she rests short of the facing she still turns to (`facingTurnPending`); `weight` is how
+ * much of her pose the travel supplies; `feet` is this frame's contact (`createContactMeter`) and `skatePeak` the largest
+ * per-frame `feet.skate` since the previous measurement was taken.
+ */
+export interface StageTravelMeasure {
+  mode: LocomotionFrame['mode']
+  root: { x: number, z: number, yaw: number }
+  speed: number
+  weight: number
+  feet: PlantedContacts
+  skatePeak: number
+  /** The performer's attention: whether it looks, and its eye and head yaw in degrees toward her left. */
+  attention: { looking: boolean, eyeYawDeg: number, headYawDeg: number } | null
 }
 
 function modeOf(entry: MotionLibrary['travel']['entries'][number] | undefined): LocomotionFrame['mode'] {

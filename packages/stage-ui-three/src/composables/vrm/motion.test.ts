@@ -225,4 +225,92 @@ describe('vrm motion', () => {
     await natural
     expect(motion.status).toMatchObject({ mode: 'animation', state: 'ready' })
   })
+
+  describe('travel measurement', () => {
+    /** Frames as the stage plays them, with the contact measurement after the humanoid update, and a take every 6th frame (10 Hz). */
+    function measured(context: ReturnType<typeof setup>, seconds: number) {
+      const takes: NonNullable<ReturnType<VRMMotion['takeMeasure']>>[] = []
+      let framePeak = 0
+      for (let frame = 1; frame <= Math.round(seconds * 60); frame++) {
+        context.motion.update(1 / 60)
+        context.vrm.humanoid.update()
+        context.motion.measure()
+        const take = frame % 6 === 0 ? context.motion.takeMeasure() : null
+        if (take) {
+          framePeak = Math.max(framePeak, take.feet.skate)
+          takes.push(take)
+        }
+      }
+      return { takes, framePeak }
+    }
+
+    it.each(['0', '1'] as const)('reports a VRM %s walk, its arrival turn and its contacts on the final skeleton', async (metaVersion) => {
+      const context = setup({ metaVersion })
+      const { motion } = context
+      await motion.setMode('natural')
+      const leg = motion.travelRoot.legLength
+      motion.setTravel({ goal: { x: 3 * leg, urgency: 0.5 }, facing: 0 })
+      const walk = measured(context, 8)
+      expect(walk.takes.at(-1)!.mode).toBe('idle')
+      // She walked along +X; arrived, the host drops the goal and asks her to face the viewer again.
+      expect(Math.abs(walk.takes.at(-1)!.root.yaw)).toBeGreaterThan(Math.PI / 4)
+      motion.setTravel({ goal: null, facing: 0 })
+      const rest = measured(context, 4)
+      const modes = [...walk.takes, ...rest.takes].map(take => take.mode)
+      expect(modes).toContain('walking')
+      expect(rest.takes[0]!.mode).toBe('turning')
+      expect(rest.takes.at(-1)).toMatchObject({ mode: 'idle', weight: 1, feet: { contact: 1 } })
+      expect(Math.abs(rest.takes.at(-1)!.root.yaw)).toBeLessThan(20 * Math.PI / 180)
+      const pivots = new Set([...walk.takes, ...rest.takes].flatMap(take => [take.feet.pivots.left, take.feet.pivots.right]))
+      expect(pivots).toEqual(new Set(['heel', 'ball', null]))
+      // Each take holds the largest per-frame skate since the previous one, and a take starts a new window.
+      for (const take of [...walk.takes, ...rest.takes])
+        expect(take.skatePeak).toBeGreaterThanOrEqual(take.feet.skate)
+      expect(motion.takeMeasure()?.skatePeak).toBe(0)
+    })
+
+    it('measures a planted foot that slips on the raw skeleton', async () => {
+      const context = setup()
+      const { motion, vrm } = context
+      await motion.setMode('natural')
+      measured(context, 0.5)
+      const before = motion.takeMeasure()!
+      expect(before.feet.pivots.left).not.toBeNull()
+      const foot = vrm.humanoid.getRawBoneNode('leftFoot')!
+      // A slip the pose did not ask for: the drawn foot moves 0.02 along the ground after the humanoid update.
+      foot.position.x += 0.02
+      foot.updateMatrixWorld(true)
+      motion.measure()
+      const slipped = motion.takeMeasure()!
+      expect(slipped.feet.skate).toBeCloseTo(0.02, 3)
+      expect(slipped.skatePeak).toBeCloseTo(0.02, 3)
+      expect(slipped.feet.errorL).toBeGreaterThanOrEqual(0.02 - 1e-4)
+    })
+
+    it('reports nothing outside Natural, after a mode switch or on a rig it cannot walk, and starts afresh after a placement', async () => {
+      const context = setup()
+      const { motion } = context
+      await motion.setMode('animation')
+      measured(context, 0.2)
+      expect(motion.takeMeasure()).toBeNull()
+      await motion.setMode('natural')
+      expect(motion.takeMeasure()).toBeNull()
+      measured(context, 0.2)
+      expect(motion.takeMeasure()).not.toBeNull()
+      motion.place(2)
+      expect(motion.takeMeasure()).toBeNull()
+      measured(context, 0.1)
+      const placed = motion.takeMeasure()!
+      expect(placed.root.x).toBeCloseTo(2, 2)
+      expect(Math.max(placed.feet.errorL, placed.feet.errorR)).toBeLessThan(1e-9)
+      await motion.setMode('animation')
+      expect(motion.takeMeasure()).toBeNull()
+
+      const shinless = setup({ omit: ['leftLowerLeg'] })
+      await shinless.motion.setMode('natural')
+      measured(shinless, 0.2)
+      expect(shinless.motion.travelStatus).toMatchObject({ available: false })
+      expect(shinless.motion.takeMeasure()).toBeNull()
+    })
+  })
 })
