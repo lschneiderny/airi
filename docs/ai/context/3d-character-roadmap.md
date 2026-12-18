@@ -535,7 +535,7 @@ pnpm qa:display run --name vrm-idle -- pnpm qa:app run --model packages/stage-ui
 pnpm qa:display down --name vrm-idle
 ```
 
-The first launch in a fresh checkout can fail while Vite optimizes the Three.js dependencies and reloads the page; run it again. Neither shows travel: the desktop stage does not walk a VRM, so no live VRM walking baseline exists. Recordings, renders and the private models stay local.
+The first launch in a fresh checkout can fail while Vite optimizes the Three.js dependencies and reloads the page; run it again. Neither shows travel. The desktop stage walks a VRM since issue 373 (below); this baseline predates it. Recordings, renders and the private models stay local.
 
 ## Where generated motion stands (2026-12-12)
 
@@ -569,9 +569,11 @@ The [whole-body acting spec](https://github.com/lschneiderny/airi/issues/365) re
 | [367](https://github.com/lschneiderny/airi/issues/367) | The approved offline starter library: policy, tracks, travel index, validation, loading and the guard | Built: `packages/motion-library` holds starts, three strides and stops on both feet, a directed wave with either hand, and the idle the VRM stage now plays in place of `idle_loop.vrma` |
 | [368](https://github.com/lschneiderny/airi/issues/368) | Match a walk and direct a wave on MMD and Three.js VRM | Built as a controlled trial: `@proj-airi/motion-driver-humanoid/library` and `pnpm lab:motion3d trial` (below). No app host plays it yet. |
 | [369](https://github.com/lschneiderny/airi/issues/369) | New humanoid imports: calibration, the VRM Natural and Animation modes, failure and recovery | Built (below) |
-| [370](https://github.com/lschneiderny/airi/issues/370) | Weight through short walks, turns, reversals and stops | Built in the controlled trial: turns on the spot, short steps, pivot stops, stride changes and reversals at a heel strike (below). In the app, the VRM stage's Natural mode stands in place; walking there is issue 373. |
+| [370](https://github.com/lschneiderny/airi/issues/370) | Weight through short walks, turns, reversals and stops | Built in the controlled trial: turns on the spot, short steps, pivot stops, stride changes and reversals at a heel strike (below). In the app it plays through issue 373. |
 | [371](https://github.com/lschneiderny/airi/issues/371) | Everyday acting: rests, support changes, glances, waves, nods, a bow, touch reactions, ordinary travel attention, a per-model style | Built: in the trial on both formats, and as directed acts in the app on MMD Natural and VRM Natural (below) |
-| [372](https://github.com/lschneiderny/airi/issues/372) to [376](https://github.com/lschneiderny/airi/issues/376) | Speech timing, VRM desktop walking, interruptions, display hand-off, platform verification | Open |
+| [372](https://github.com/lschneiderny/airi/issues/372) | Speech timing | Open |
+| [373](https://github.com/lschneiderny/airi/issues/373) | Matched desktop walking on Three.js VRM and MMD | Built: both renderers walk on the desktop stage with library travel (below) |
+| [374](https://github.com/lschneiderny/airi/issues/374) to [376](https://github.com/lschneiderny/airi/issues/376) | Interruptions, display hand-off, platform verification | Open |
 
 Done is the spec's 30-second performance on both formats, unseen rigs included, and live desktop walking and interruptions on both renderers, rated by the owner.
 
@@ -591,7 +593,7 @@ The VRM stage plays Natural through the performer by default, with Animation (th
 
 On five VRM files (VRM 0.x, four without `upperChest`) and two MMD rigs, every import calibrated with travel available. Untuned imports of each format walked and waved in the trial with no contact drift and no reach error. In the running app, switching modes and back from the settings window released and restored the motion. A failed library load held the standing pose, and Retry from the settings window recovered it without a restart.
 
-Open: no import in hand lacks a leg, so the withheld-travel path is checked by tests only. Under Natural the VRM stands at its origin; walking it on the desktop is issue 373.
+Open: no import in hand lacks a leg, so the withheld-travel path is checked by tests only. In the window the VRM stands at its origin under Natural; it walks on the desktop stage since issue 373.
 
 ### Weight through turns, short walks, reversals and stops (2026-12-17)
 
@@ -640,6 +642,32 @@ A wave to someone more than 50 degrees round turns her on the spot to face them 
 | Long coat: idle, speak, walk | 0, 0, 0% | 0, 0, 0% |
 
 Open: the owner has not watched the takes. Speech on the coated rig and the dress's deep piercing at idle (0.9 to 15.7% of frames) got worse, because the library and the generated body lean her toward different sides. Issue 389 fixed both: the arm guard now clears locked garments as well as the body, and the arms still plan on the body alone ([locked garments ADR](../adr/2026-12-18-locked-garments-guard-the-arms.md)). At seeds 1 and 2 the coat rig crosses in 3.0 and 0, 13.5 and 5.0, and 4.6 and 0.1% of idle, speak and walk frames, and the dress in at most 0.7%. Coat speech keeps crossings of the hair beside the coat while the generated speech stand rolls the hips 7 to 9 degrees under the hanging arm; the generated-only run shares them. Issue 376 carries the clothing sweep over the combined library speech. A glance at an ordinary cursor while the generated walk travels is still missed, because travel holds the gaze; issue 373 owns travel. In the app, MMD acts are refused while she counts the user as away, as every director action is; a fresh QA display starts away until its pointer moves. VRM attention in the app was seen, not measured. The default VRM camera crops her legs. The nod is small on both formats.
+
+### Desktop walking on MMD and VRM (2026-12-18)
+
+Issue 373 plays library travel on the desktop stage on both renderers. `createStageTravel` in `@proj-airi/motion-driver-humanoid/library` carries her root across the stage in model units and turns her to face the heading the director asks for once she has stopped. A Three.js VRM walks through `TravelStageHost` in `@proj-airi/stage-ui-mmd`, which hosts the same body director as the MMD scene, and Natural's idle schedule there supplies her wanders in roam mode. The VRM's motion stays the only writer of its pose. On MMD, `MMDLibraryTravel` replaces the generated gait on the desktop stage: it holds her legs and base pose with the leg IK off, Natural's torso, head, arms and eyes write on top of it, and a clip that takes her body takes it at once. The classic window keeps the generated body; `qa:motion3d diff` printed IDENTICAL for the walk, settle, idle-drive, speak and performance scenarios between base and tip. Under library travel the diagnostics `locomotion.source` reads `library`, and skate and foot error are measured at the heel, ankle or ball each planted foot pivots on.
+
+In the running app on Linux, inside a QA display, AvatarSample A and an MMD import each walked to requested goals on both sides and arrived, went home, walked to the opened chat, chased the cursor after a sent chat, and stayed or roamed with Follow me. No page or main-process error was logged.
+
+Walking limits, measured on the MMD import (leg length 9.71 units) at 10 snapshots a second:
+
+| Phase | Largest skate per frame | Largest planted-foot drift |
+| --- | --- | --- |
+| Start | 0.005 leg | 0.075 leg |
+| Straight walking | 0.008 leg | 0.027 leg |
+| Stop | 0.005 leg | 0.028 leg |
+| Turn on the spot | 0.10 leg | 0.34 leg |
+
+Frame intervals over 20 s in the QA display (requestAnimationFrame, median and 99th percentile):
+
+| Model | Window, idle | Desktop, idle | Desktop, walking |
+| --- | --- | --- | --- |
+| AvatarSample A | 16.7 / 16.8 ms | 16.7 / 16.8 ms | 16.7 / 16.8 ms |
+| MMD import | 16.7 / 50 ms | 33.3 / 267 ms | 16.7 / 50 ms |
+
+The QA display renders the MMD scene slower than the user's desktop in both modes; its desktop idle run held one 2.3 s stall. `pnpm perf:cost check` measures the headless runner, which does not play library travel.
+
+Open: the owner has not watched the walks. A turn on the spot, as at the start and end of a walk, drifts the planted foot by up to a third of a leg ([issue 387](https://github.com/lschneiderny/airi/issues/387)). VRM touch does not reach the mind, so a poke does not start a chase there. VRM publishes no `locomotion` diagnostics, since it does not measure skate. Stop and interruption behavior is issue 374, and crossing displays is issue 375.
 
 ## Open across milestones
 
