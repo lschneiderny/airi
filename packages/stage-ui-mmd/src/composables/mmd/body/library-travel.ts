@@ -7,9 +7,22 @@ import type { MMDCleanPose } from '../frame-pipeline'
 import type { MMDLocomotionGoal } from './locomotion'
 import type { MMDBodyPose } from './pose'
 
-import { createContactMeter, createStageTravel, facingTurnPending } from '@proj-airi/motion-driver-humanoid/library'
+import { createContactMeter, createStageTravel, facingTurnPending, placeLeg } from '@proj-airi/motion-driver-humanoid/library'
 import { BONE_GROUP, LIBRARY_BONES } from '@proj-airi/motion-library'
 import { Quaternion, Vector3 } from 'three'
+
+const toVec = (v: Vector3): Vec3 => [v.x, v.y, v.z]
+const turnScratch = new Quaternion()
+const parentScratch = new Quaternion()
+
+/** Turns `node` in the world so its world direction `from` points along `to` (both unit), and updates its subtree. */
+function turnTo(node: Bone, from: Vector3, to: Vector3): void {
+  node.parent?.getWorldQuaternion(parentScratch) ?? parentScratch.identity()
+  turnScratch.setFromUnitVectors(from, to)
+  // world = P * L; turning the world by q gives P * (P^-1 q P) L.
+  node.quaternion.premultiply(parentScratch.clone().invert().multiply(turnScratch).multiply(parentScratch))
+  node.updateWorldMatrix(false, true)
+}
 
 /** Matched travel stops within a fraction of a step of its goal; the director counts this many leg lengths as there. */
 export const LIBRARY_ARRIVAL_LEGS = 0.25
@@ -79,6 +92,10 @@ export class MMDLibraryTravel {
   /** Each foot's heel and ball relative to its ankle at rest, in library axes, as the library's solver holds them. */
   private readonly pivots: LibraryLegs['pivots']
 
+  /** Each leg's upper leg, lower leg and foot nodes, for `holdPlantedLegs`; absent when the rig lacks one. */
+  private readonly legs: Partial<Record<'left' | 'right', { node: Bone, index: number }[]>> = {}
+  private readonly footQuat = new Quaternion()
+
   private readonly legLength: number
   private readonly lookAt = new Vector3()
 
@@ -105,6 +122,11 @@ export class MMDLibraryTravel {
     if (!rig.travel.available)
       throw new Error('library travel needs a rig the library can walk')
     this.pivots = rig.travel.pivots
+    for (const side of ['left', 'right'] as const) {
+      const chain = (['UpperLeg', 'LowerLeg', 'Foot'] as const).map(part => this.nodes.find(entry => entry.bone === `${side}${part}`))
+      if (chain.every(entry => entry !== undefined))
+        this.legs[side] = chain
+    }
     for (const side of ['left', 'right'] as const) {
       const node = pose.bone(pose.rig.bones[side === 'left' ? 'leftFoot' : 'rightFoot'])
       if (node) {
@@ -354,7 +376,47 @@ export class MMDLibraryTravel {
       node.updateWorldMatrix(false, true)
       base.quaternions[index]!.copy(node.quaternion)
     }
+    if (weight < 1 && this.holds)
+      this.holdPlantedLegs(frame, base)
     return this.cleanView!
+  }
+
+  /**
+   * While the library takes her legs, the blend between the stance and its pose would carry each planted foot off the
+   * anchor both of them hold it on. This re-solves each planted leg of the blended pose so its heel or ball stays on the
+   * solver's anchor, with the foot turned as the blend turns it.
+   */
+  private holdPlantedLegs(frame: StageTravelFrame, base: { quaternions: Quaternion[] }): void {
+    const mesh = this.pose.mmd.mesh
+    const root = frame.root
+    mesh.getWorldPosition(this.point)
+    const ground = this.point.y
+    for (const side of ['left', 'right'] as const) {
+      const anchor = frame.report.anchors[side]
+      const leg = this.legs[side]
+      if (!anchor || !frame.performer.pose.contacts[side] || !leg)
+        continue
+      const [upper, lower, foot] = leg
+      const pivot = anchor.pivot === 'flat' ? 'heel' : anchor.pivot
+      const offset = this.pivots[side][pivot]
+      foot.node.getWorldQuaternion(this.footQuat)
+      foot.node.getWorldScale(this.depth)
+      const target = this.lookAt.set(this.flip ? 2 * root.x - anchor.point[0] : anchor.point[0], ground + anchor.point[1], this.flip ? 2 * root.z - anchor.point[2] : anchor.point[2])
+        .sub(this.pivotOffset.set(this.flip ? -offset[0] : offset[0], offset[1], this.flip ? -offset[2] : offset[2]).multiply(this.depth).applyQuaternion(this.footQuat))
+      const hip = upper.node.getWorldPosition(new Vector3())
+      const knee = lower.node.getWorldPosition(new Vector3())
+      const ankle = foot.node.getWorldPosition(new Vector3())
+      const fallback = new Vector3(0, 0, 1).applyQuaternion(upper.node.getWorldQuaternion(this.parentQuat))
+      const placed = placeLeg(toVec(hip), toVec(knee), toVec(target), { upper: knee.distanceTo(hip), lower: ankle.distanceTo(knee) }, toVec(fallback))
+      turnTo(upper.node, knee.sub(hip).normalize(), new Vector3(...placed.knee).sub(hip).normalize())
+      const kneeAt = lower.node.getWorldPosition(new Vector3())
+      turnTo(lower.node, foot.node.getWorldPosition(ankle).sub(kneeAt).normalize(), new Vector3(...placed.ankle).sub(kneeAt).normalize())
+      foot.node.parent!.getWorldQuaternion(this.parentQuat)
+      foot.node.quaternion.copy(this.parentQuat.invert().multiply(this.footQuat))
+      foot.node.updateWorldMatrix(false, true)
+      for (const { node, index } of leg)
+        base.quaternions[index]!.copy(node.quaternion)
+    }
   }
 
   /**

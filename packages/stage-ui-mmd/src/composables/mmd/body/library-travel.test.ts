@@ -204,6 +204,38 @@ describe('mmd library travel', () => {
     expect(moved).toBeLessThan(0.025)
   })
 
+  it('keeps each planted heel or ball on its anchor while the library takes her legs from the stance', () => {
+    // She stands turned toward a cursor, so the library takes her legs over in a turn on the spot. The stance and the
+    // library both stand each foot on one anchor; blending their leg turns between them carried the feet off it.
+    const { pipeline, body, setInput, input } = bodyFixture()
+    setInput({ rootMotion: true, ...cursorAt(input.intent, new Vector3(30, 18, 2)) })
+    body.setLibraryTravel(library)
+    for (let frame = 0; frame < 300; frame++)
+      pipeline.step(1 / 60)
+    body.setLocomotionGoal({ goalX: 10, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'debug' })
+    const worst = { skate: 0, error: 0, posedSkate: 0, posedError: 0 }
+    let frames = 0
+    for (let frame = 0; frame < 60; frame++) {
+      pipeline.step(1 / 60)
+      const locomotion = body.diagnostics.locomotion!
+      if (locomotion.weight >= 1)
+        break
+      frames++
+      worst.skate = Math.max(worst.skate, locomotion.skateContactPeak)
+      worst.error = Math.max(worst.error, body.diagnostics.feet.maxError)
+      worst.posedSkate = Math.max(worst.posedSkate, locomotion.posed!.skatePeak)
+      worst.posedError = Math.max(worst.posedError, locomotion.posed!.errorPeak)
+      body.resetSkateContactPeak()
+    }
+    expect(frames).toBeGreaterThan(5)
+    // The desktop gate's limits, in model units (the fixture's leg is 10 units). Before, a foot slid 0.12 in a frame and
+    // ended 0.40 from where it stood. What is left is the stance heel settling 0.016 onto the library's ground.
+    expect(worst.skate).toBeLessThan(0.005)
+    expect(worst.error).toBeLessThan(0.05)
+    expect(worst.posedSkate).toBeLessThan(0.005)
+    expect(worst.posedError).toBeLessThan(0.05)
+  })
+
   it('glances at what Natural fixates while she walks, eyes first, and keeps her feet where they land', () => {
     const { pipeline, body, mesh, mmd, setInput, input } = bodyFixture()
     const legLength = readMMDRigProfile(mmd.pmx).legLength!
