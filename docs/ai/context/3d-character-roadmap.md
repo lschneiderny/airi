@@ -628,7 +628,7 @@ In the app, the same performer plays the acts. On VRM under Natural it owns the 
 | Resting arm hang | Wide, as the issue 368 takes showed | 11.6 to 14.6 degrees from the side at the default style; 10.1 to 20.3 at arm carry -6 and +6 |
 | Rests in a 90 s idle | The one idle loop | Eleven changes between three rests, on both support sides, holds of 6.4 to 12.9 s |
 
-In the running app on Linux, an untuned MMD import (Natural) waved, nodded and bowed from replayed chat turns, the bow through `perform_action`; an untuned VRM import (Natural) waved with either hand, nodded and bowed from ACT, and answered a touch on the arm and on the head.
+In the running app on Linux, an untuned MMD import (Natural) waved, nodded and bowed from replayed chat turns, the bow through `perform_action`; an untuned VRM import (Natural) waved with either hand, nodded and bowed from ACT, and answered a touch on the arm and on the head. On 2026-12-18 the untuned MMD import held the library's standing at full share in the app, shifted her weight, answered a poke on the body and a pat on the head with the library's reactions, turned her head after the cursor, and went back to the generated body while she spoke; the untuned VRM import turned its head a little after the cursor. Both were recorded full length, feet included, with the warning toast closed by hand and, for VRM, the camera distance raised from 1.58 to 4.2: the default VRM framing cuts her off at the thighs.
 
 A wave to someone more than 50 degrees round turns her on the spot to face them first, so the waving hand no longer covers her face from the person waved to: in the untuned `performance` trial the hand's margin from the face, seen from that person, went from -0.036 to 0.177 leg lengths on MMD and was 0.193 on VRM. Under MMD Natural she must stand free for 1.5 s before the library takes her, and the generated body reads back the trunk the library shows, so its arm guard clears the resting arms around that trunk.
 
@@ -639,7 +639,7 @@ A wave to someone more than 50 degrees round turns her on the spot to face them 
 | Swimsuit: idle, speak, walk | 2.3, 2.3, 2.3% | 0.0, 2.3, 2.3% |
 | Long coat: idle, speak, walk | 0, 0, 0% | 0, 0, 0% |
 
-Open: the owner has not watched the takes. Speech on the coated rig and the dress's deep piercing at idle (0.9 to 15.7% of frames) got worse: the library and the generated body lean her toward different sides, and the arm guard models the body, not the coat or the skirt. A glance at an ordinary cursor while the generated walk travels is still missed, because travel holds the gaze; issue 373 owns travel. In the app, MMD acts are refused while she counts the user as away, as every director action is; a fresh QA display starts away until its pointer moves. VRM attention in the app is checked by tests only. The nod is small on both formats.
+Open: the owner has not watched the takes. Speech on the coated rig and the dress's deep piercing at idle (0.9 to 15.7% of frames) got worse: the library and the generated body lean her toward different sides, and the arm guard models the body, not the coat or the skirt. A glance at an ordinary cursor while the generated walk travels is still missed, because travel holds the gaze; issue 373 owns travel. In the app, MMD acts are refused while she counts the user as away, as every director action is; a fresh QA display starts away until its pointer moves. VRM attention in the app was seen, not measured. The default VRM camera crops her legs. The nod is small on both formats.
 
 ## Open across milestones
 
