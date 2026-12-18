@@ -1,6 +1,6 @@
 import type { BrowserWindow, BrowserWindowConstructorOptions, Rectangle } from 'electron'
 
-import { isMacOS } from 'std-env'
+import { isLinux, isMacOS } from 'std-env'
 
 import { getPreloadPath } from '../../libs/electron/location'
 import { setWindowAlwaysOnTop } from '../shared/window'
@@ -37,7 +37,10 @@ export function createStageWindowOptions(params: {
     roundedCorners: false,
     skipTaskbar: true,
     focusable: true,
-    resizable: false,
+    // KWin places the window on native Wayland and cannot resize one whose size Electron pinned, so on Linux the window
+    // stays resizable to follow a display whose scale or size changed, or a crossing to a display of another size.
+    // Frameless and click-through, it offers the user no edge to resize it by.
+    resizable: isLinux,
     // A panel window can stay above full-screen apps on macOS, as the classic main window does.
     type: isMacOS ? 'panel' : undefined,
     webPreferences: {

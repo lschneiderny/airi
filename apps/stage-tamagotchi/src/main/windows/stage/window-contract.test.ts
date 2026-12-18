@@ -3,13 +3,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { applyStageInputIsolation, createStageWindowOptions } from './window-contract'
 
 const mocks = vi.hoisted(() => ({
-  platform: { isMacOS: false },
+  platform: { isMacOS: false, isLinux: false },
   setWindowAlwaysOnTop: vi.fn(),
 }))
 
 vi.mock('std-env', () => ({
   get isMacOS() {
     return mocks.platform.isMacOS
+  },
+  get isLinux() {
+    return mocks.platform.isLinux
   },
 }))
 vi.mock('../shared/window', () => ({ setWindowAlwaysOnTop: mocks.setWindowAlwaysOnTop }))
@@ -32,11 +35,13 @@ function createWindow() {
 const workArea = { x: -1440, y: 25, width: 1440, height: 875 }
 
 describe.each([
-  { name: 'win32', isMacOS: false, type: undefined },
-  { name: 'darwin', isMacOS: true, type: 'panel' },
-])('stage window contract on $name', ({ isMacOS, type }) => {
+  { name: 'win32', isMacOS: false, isLinux: false, type: undefined },
+  { name: 'darwin', isMacOS: true, isLinux: false, type: 'panel' },
+  { name: 'linux', isMacOS: false, isLinux: true, type: undefined },
+])('stage window contract on $name', ({ isMacOS, isLinux, type }) => {
   beforeEach(() => {
     mocks.platform.isMacOS = isMacOS
+    mocks.platform.isLinux = isLinux
     vi.clearAllMocks()
   })
 
@@ -55,7 +60,8 @@ describe.each([
       roundedCorners: false,
       skipTaskbar: true,
       focusable: true,
-      resizable: false,
+      // KWin cannot resize a window whose size Electron pinned, so a Linux stage could not follow a scale change.
+      resizable: isLinux,
       webPreferences: { sandbox: false, backgroundThrottling: false },
     })
     expect(options.type).toBe(type)
