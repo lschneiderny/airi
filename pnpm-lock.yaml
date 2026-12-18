@@ -3162,6 +3162,9 @@ importers:
       '@proj-airi/motion-driver-natural':
         specifier: workspace:^
         version: link:../motion-driver-natural
+      '@proj-airi/motion-library':
+        specifier: workspace:^
+        version: link:../motion-library
       '@proj-airi/pipelines-audio':
         specifier: workspace:^
         version: link:../pipelines-audio

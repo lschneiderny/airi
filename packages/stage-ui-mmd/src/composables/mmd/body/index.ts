@@ -11,6 +11,7 @@ import type { IdleBodyKind } from '@proj-airi/motion-driver-natural/idle-activit
 import type { AnimationClip } from 'three'
 
 import type { MMDCleanPose, MMDFrameContext, MMDFrameStage } from '../frame-pipeline'
+import type { MMDLibraryBody } from '../library'
 import type { MMDRigProfile } from '../rig'
 import type { MMDTouchCollider } from '../touch/colliders'
 import type { MMDArmsMeasurement, MMDBodyModelSummary } from './arms'
@@ -123,6 +124,8 @@ export interface MMDBodyInput {
    * clip's weight is still 0 on the frame the manager creates the layer.
    */
   readonly fullLayerPlaying?: boolean
+  /** The director's playing action is a library act, which the library performer plays without a clip. */
+  readonly libraryActPlaying?: boolean
   /** A walk style that replaces the one her mood, energy and baseline give (QA and lab runs). */
   readonly walkStyle?: GaitStyle
   /** The character's walking baseline, which her mood and energy move; the neutral walk's when absent. */
@@ -143,6 +146,8 @@ export const STANCE_HEAD_ATTENTION = 0.5
 
 /** Time constant over which a turned hip yaw hands facing over to the root once the gait leaves idle. */
 const FACING_HANDOFF = 0.1
+/** Seconds over which standing acting passes between the generated body and the library, either way. */
+const LIBRARY_HANDOFF_SECONDS = 0.5
 /** A free fixation of one Natural gaze unit is 20 degrees of visual angle. */
 const FIXATION_SPAN = 20 * Math.PI / 180
 /** Walking looks along the travel direction, slightly down. */
@@ -225,6 +230,10 @@ export class MMDBody {
   private readonly gazePoint = new Vector3()
   private readonly scratch = new Vector3()
   private gazeTarget: Vector3 | null = null
+  private library: MMDLibraryBody | null = null
+  /** The library's linear share of standing acting; the stages ease it with a smoothstep. */
+  private libraryOwn = 0
+  private readonly attentionPoint = new Vector3()
 
   constructor(mmd: MMD, rig: MMDRigProfile, options: { modelKey: string, input: () => MMDBodyInput | null, root?: MMDBodyRoot }) {
     this.pose = new MMDBodyPose(mmd, rig)
@@ -260,6 +269,7 @@ export class MMDBody {
         this.updateOwnership(context.clean.clipWeights)
         if (this.input?.enabled)
           this.advance(context)
+        this.updateLibraryOwnership(context.dt)
       } },
       { id: 'body-torso', run: ({ clean }) => {
         this.offset.set(0, 0, 0)
@@ -303,8 +313,19 @@ export class MMDBody {
         if (this.input?.enabled && this.performer)
           this.performer.applyArms(clean, this.weights)
       } },
+      { id: 'library', run: (context) => {
+        if (!this.input?.enabled || !this.library)
+          return
+        const own = this.libraryOwn * this.libraryOwn * (3 - 2 * this.libraryOwn)
+        this.library.run(context, { own, look: this.resolveAttentionPoint(), poke: this.input.intent.touch.poke })
+      } },
       { id: 'eyes', run: ({ clean }) => {
-        if (this.input?.enabled)
+        if (!this.input?.enabled)
+          return
+        // While the library acts standing, the eyes lead its attention: they aim at Natural's target as the head now is.
+        if (this.library && this.libraryOwn >= 0.5)
+          this.eyes.apply(clean, { point: this.resolveAttentionPoint(), weight: 1 })
+        else
           this.eyes.apply(clean, { point: this.input.disableLookAt ? null : this.resolveGazePoint(), weight: 1 - this.weights.head })
       } },
     ]
@@ -336,6 +357,21 @@ export class MMDBody {
     }
   }
 
+  /**
+   * Hands Natural's standing acting to the library: its rests, acts, touch reactions and attention, whenever she stands
+   * free. Null takes it back, as when the library could not load.
+   */
+  attachLibrary(library: MMDLibraryBody | null): void {
+    this.library = library
+    if (!library)
+      this.libraryOwn = 0
+  }
+
+  /** The library's share of standing acting, 0 to 1, as the stages apply it. */
+  get libraryShare(): number {
+    return this.libraryOwn * this.libraryOwn * (3 - 2 * this.libraryOwn)
+  }
+
   /** Body lid closure [0, 1]; the face shows `max(Natural's closure, lidClose)`. */
   get lidClose(): number {
     return this.performer?.lidClose ?? 0
@@ -355,6 +391,7 @@ export class MMDBody {
    * one origin. The root, the gait and the planted feet stay where they are.
    */
   resetPerformance(): void {
+    this.libraryOwn = 0
     this.performer?.reset()
     this.clock.reset()
     this.intent.reset()
@@ -664,6 +701,61 @@ export class MMDBody {
     this.gazeDistance = far
   }
 
+  /**
+   * Whether she stands free for the library: Natural drives her standing on her own feet, no clip, stance clip, drag,
+   * walk, sit, rest or doze holds her, and Natural plays nothing of its own through the body (speech, a pet, an idle act,
+   * a gesture, a cue or a groove), which the generated body still performs.
+   */
+  private standsFree(): boolean {
+    const input = this.input
+    if (!input?.enabled || !this.library || input.dragging || this.traveling)
+      return false
+    if (this.gait && this.gait.mode !== 'idle')
+      return false
+    if ((input.stance ?? 'stand') !== 'stand' || (input.rest ?? 'none') !== 'none')
+      return false
+    if (input.fullLayerPlaying && !input.libraryActPlaying)
+      return false
+    if (this.stanceWeight > 0 || OWNERSHIP_GROUPS.some(group => this.oneShotOwned[group] > 0))
+      return false
+    const intent = input.intent
+    if (intent.voice.speaking || intent.touch.pet.active || intent.idle.behaviour !== null || intent.idle.groovePhase !== null)
+      return false
+    if (intent.gesture && intent.time < intent.gesture.at + intent.gesture.lifetime)
+      return false
+    return !intent.cue || intent.time >= intent.cue.end
+  }
+
+  /**
+   * Eases standing acting toward the library while she stands free and back to the generated body otherwise. Once the
+   * library owns it fully, the generated body yields the hips, trunk, head and arms as it yields to a clip, so each bone
+   * has one writer; the fingers, the pelvis and the planted feet stay with the generated body.
+   */
+  private updateLibraryOwnership(dt: number): void {
+    const step = dt / LIBRARY_HANDOFF_SECONDS
+    this.libraryOwn = this.standsFree() ? Math.min(1, this.libraryOwn + step) : Math.max(0, this.libraryOwn - step)
+    if (this.libraryOwn < 1)
+      return
+    this.weights.hips = 1
+    this.weights.torso = 1
+    this.weights.head = 1
+    this.weights.leftArm = 1
+    this.weights.rightArm = 1
+  }
+
+  /** Natural's attention as a world point: the cursor, the chat, or the camera turned by her free fixation. */
+  private resolveAttentionPoint(): Vector3 | null {
+    if (!this.input || this.input.disableLookAt)
+      return null
+    const { yaw, pitch } = this.gazeGoal
+    const { right, up, forward } = this.pose
+    this.attentionPoint.copy(this.gazeOrigin)
+      .addScaledVector(right, Math.sin(yaw) * Math.cos(pitch) * this.gazeDistance)
+      .addScaledVector(up, -Math.sin(pitch) * this.gazeDistance)
+      .addScaledVector(forward, Math.cos(yaw) * Math.cos(pitch) * this.gazeDistance)
+    return this.pose.mmd.mesh.localToWorld(this.attentionPoint)
+  }
+
   /** Sets the goal direction toward a world point from the gaze origin; returns the distance in model units. */
   private aim(point: Vector3): number {
     const { pose } = this
@@ -715,6 +807,9 @@ export class MMDBody {
         turns: this.turns,
       },
       arms: this.armsSnapshot,
+      library: this.library
+        ? { share: this.libraryShare, rest: this.library.diagnostics.rest, act: this.library.diagnostics.act, looking: this.library.diagnostics.looking }
+        : null,
       performance: performer
         ? { ...performer.diagnostics, gaze: { ...performer.diagnostics.gaze, kind: this.gazeGoal.kind } }
         : null,

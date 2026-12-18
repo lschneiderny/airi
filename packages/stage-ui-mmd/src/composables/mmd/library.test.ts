@@ -1,22 +1,25 @@
+import type { MMDLibraryBodyInput } from './library'
+
 import { buildLibraryRig } from '@proj-airi/motion-driver-humanoid/library'
 import { loadMotionLibrary } from '@proj-airi/motion-library'
-import { Quaternion } from 'three'
+import { Quaternion, Vector3 } from 'three'
 import { describe, expect, it } from 'vitest'
 
 import { bodyFixture } from './body/fixture'
 import { MMDBodyPose } from './body/pose'
-import { createMMDLibraryActs, readMMDLibraryRest } from './library'
+import { createMMDLibraryBody, readMMDLibraryRest } from './library'
 
 const DT = 1 / 60
 
-async function actsFixture() {
+async function libraryFixture() {
   const fixture = bodyFixture(0, Math.PI, { toes: true })
   const pose = new MMDBodyPose(fixture.mmd, fixture.rig)
   const ends: Array<{ seq: number, state: string }> = []
-  const acts = createMMDLibraryActs(pose, buildLibraryRig(readMMDLibraryRest(pose)), await loadMotionLibrary(), { onEnd: (seq, state) => ends.push({ seq, state }) })
+  const body = createMMDLibraryBody(pose, buildLibraryRig(readMMDLibraryRest(pose)), await loadMotionLibrary(), { onEnd: (seq, state) => ends.push({ seq, state }) })
+  const input: MMDLibraryBodyInput = { own: 0, look: null, poke: null }
   fixture.pipeline.poseStages.length = 0
   fixture.pipeline.surfaceStages.length = 0
-  fixture.pipeline.poseStages.push(acts.stage)
+  fixture.pipeline.poseStages.push({ id: 'library', run: context => body.run(context, input) })
   const turn = (name: string) => fixture.bone(name).quaternion.angleTo(new Quaternion())
   const step = (seconds: number, each?: () => void) => {
     for (let frame = 0; frame < Math.round(seconds / DT); frame++) {
@@ -24,13 +27,15 @@ async function actsFixture() {
       each?.()
     }
   }
-  return { acts, ends, turn, step }
+  return { fixture, body, input, ends, turn, step }
 }
 
-describe('mMD library acts', () => {
-  it('nods over the pose below it and reports the end, leaving the bones as they were', async () => {
-    const { acts, ends, turn, step } = await actsFixture()
-    acts.play(4, { kind: 'nod' })
+const LEGS = ['右足', '右ひざ', '左足', '左ひざ']
+
+describe('mMD library body', () => {
+  it('nods over the pose below it while it owns nothing, and reports the end, leaving the bones as they were', async () => {
+    const { body, ends, turn, step } = await libraryFixture()
+    body.play(4, { kind: 'nod' })
     let peak = 0
     step(0.6, () => {
       peak = Math.max(peak, turn('首') + turn('頭'))
@@ -42,20 +47,61 @@ describe('mMD library acts', () => {
     expect(turn('頭')).toBeLessThan(1e-6)
   })
 
-  it('waves without writing the legs, and hands the arm back over a short fade when stopped early', async () => {
-    const { acts, ends, turn, step } = await actsFixture()
-    acts.play(7, { kind: 'wave', target: [-2, 1.5, 3] })
+  it('waves without writing the legs, and eases the arm out when the director stops it early', async () => {
+    const { body, ends, turn, step } = await libraryFixture()
+    body.play(7, { kind: 'wave', target: [-2, 1.5, 3] })
     let legs = 0
     step(0.9, () => {
-      legs = Math.max(legs, turn('右足'), turn('右ひざ'), turn('左足'), turn('左ひざ'))
+      legs = Math.max(legs, ...LEGS.map(turn))
     })
     expect(legs).toBeLessThan(1e-6)
     expect(turn('右腕')).toBeGreaterThan(20 * Math.PI / 180)
-    acts.stop(7)
+    body.stop(7)
     step(0.1)
     expect(turn('右腕')).toBeGreaterThan(1e-3)
-    step(0.3)
+    step(0.4)
     expect(turn('右腕')).toBeLessThan(1e-6)
     expect(ends).toEqual([])
+  })
+
+  it('owns her standing: it poses the trunk and arms from the rest, never the legs, and turns the head after a look', async () => {
+    const { fixture, body, input, turn, step } = await libraryFixture()
+    input.own = 1
+    // The legs belong to MMD's IK; with the IK chains off, nothing turns them while the library moves the hips.
+    for (const name of ['左足ＩＫ', '右足ＩＫ'])
+      fixture.mmd.ikSolver.setEnabled(fixture.mmd.mesh.skeleton.bones.findIndex(bone => bone.name === name), false)
+    let legs = 0
+    step(1, () => {
+      legs = Math.max(legs, ...LEGS.map(turn))
+    })
+    expect(legs).toBeLessThan(1e-6)
+    expect(turn('左腕')).toBeGreaterThan(30 * Math.PI / 180)
+    expect(body.diagnostics.rest).toBe('idle-breathe')
+    const head = fixture.bone('頭')
+    const ahead = new Vector3(0, 0, 1).applyQuaternion(head.getWorldQuaternion(new Quaternion()))
+    // A point well to one side of her: the head swings toward it over the next second.
+    const side = fixture.mmd.mesh.localToWorld(new Vector3(8, 15, 4))
+    input.look = side
+    step(1)
+    expect(body.diagnostics.looking).toBe(true)
+    const now = new Vector3(0, 0, 1).applyQuaternion(head.getWorldQuaternion(new Quaternion()))
+    const toward = side.clone().sub(head.getWorldPosition(new Vector3())).setY(0).normalize()
+    expect(now.clone().setY(0).normalize().dot(toward)).toBeGreaterThan(ahead.clone().setY(0).normalize().dot(toward) + 0.1)
+  })
+
+  it('answers a poke with a touch reaction only while it owns her', async () => {
+    const { body, input, step } = await libraryFixture()
+    input.poke = { seq: 1, region: 'body', x: 0.4 }
+    step(0.2)
+    input.poke = { seq: 2, region: 'body', x: 0.4 }
+    step(0.3)
+    expect(body.diagnostics.act).toBeNull()
+    input.own = 1
+    input.poke = { seq: 3, region: 'body', x: 0.4 }
+    let reacted: string | null = null
+    step(0.6, () => {
+      reacted ??= body.diagnostics.act
+    })
+    expect(reacted).toBe('react-touch-left')
   })
 })

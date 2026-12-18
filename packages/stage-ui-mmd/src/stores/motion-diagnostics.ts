@@ -167,6 +167,12 @@ export interface MMDMotionSnapshot {
     gestureActivation: { left: number, right: number }
     arms: { deg: { left: number[], right: number[] }, restDeg: { left: number[], right: number[] } }
   } | null
+  /**
+   * Appended: the library performer under Natural. `share` is how much of her standing acting it owns (0-1), `rest` the
+   * library rest or travel track it plays, `act` the act that plays, and `looking` whether its attention holds a look;
+   * null without a library.
+   */
+  library: { share: number, rest: string, act: string | null, looking: boolean } | null
 }
 
 export type MMDMotionCommand
@@ -301,6 +307,7 @@ export const useMMDMotionDiagnostics = defineStore('mmd-motion-diagnostics', () 
     trace: null,
     travel: null,
     performance: null,
+    library: null,
   })
 
   function warn() {

@@ -1,3 +1,4 @@
+import type { LibraryRig } from '@proj-airi/motion-driver-humanoid/library'
 import type { MotionTraceSource, MotionTraceV1 } from '@proj-airi/motion-driver-humanoid/motion-trace'
 import type { NaturalChatInput } from '@proj-airi/motion-driver-natural/natural-motion'
 import type { MMDBodyPoints } from '@proj-airi/stage-ui-mmd/composables/mmd/body/attention'
@@ -17,12 +18,15 @@ import { setImmediate } from 'node:timers/promises'
 
 import { PmxObject } from '@moeru/three-mmd'
 import { NO_WORLD_BODY_INPUT } from '@proj-airi/motion-driver-humanoid/director'
+import { buildLibraryRig } from '@proj-airi/motion-driver-humanoid/library'
 import { LOCOMOTION_MODE_CODES, MOTION_TRACE_KIND, MOTION_TRACE_VERSION } from '@proj-airi/motion-driver-humanoid/motion-trace'
+import { loadMotionLibrary } from '@proj-airi/motion-library'
 import { idleKindsOutOfReach, MMDBody } from '@proj-airi/stage-ui-mmd/composables/mmd/body'
 import { resolveBodyTarget } from '@proj-airi/stage-ui-mmd/composables/mmd/body/attention'
 import { MMDBodyPose } from '@proj-airi/stage-ui-mmd/composables/mmd/body/pose'
 import { MMDFramePipeline } from '@proj-airi/stage-ui-mmd/composables/mmd/frame-pipeline'
 import { LAYER_FADE_SECONDS, stepLayerFade } from '@proj-airi/stage-ui-mmd/composables/mmd/layer-fade'
+import { createMMDLibraryBody, readMMDLibraryRest } from '@proj-airi/stage-ui-mmd/composables/mmd/library'
 import { createMMDMotionTraceSampler } from '@proj-airi/stage-ui-mmd/composables/mmd/motion-trace'
 import { MMDNaturalAdapter } from '@proj-airi/stage-ui-mmd/composables/mmd/natural/adapter'
 import { readMMDRigProfile } from '@proj-airi/stage-ui-mmd/composables/mmd/rig'
@@ -82,6 +86,16 @@ function dependencyVersions() {
 }
 
 /** Each call owns a fresh model, Ammo world, clocks, controllers and recorder. */
+/** The library rig of the model, or null when it lacks a bone the library needs; the app then keeps the generated body. */
+function libraryRigOf(pose: MMDBodyPose): LibraryRig | null {
+  try {
+    return buildLibraryRig(readMMDLibraryRest(pose))
+  }
+  catch {
+    return null
+  }
+}
+
 export async function runMotion3dScenario(options: Motion3dRunOptions) {
   options.signal.throwIfAborted()
   const initializedAt = performance.now()
@@ -178,6 +192,10 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
         mmd.mesh.updateMatrixWorld(true)
       } },
     })
+    // Natural's standing acting from the motion library, as the app's scene hands it over once the library loads.
+    const libraryRig = libraryRigOf(pose)
+    if (libraryRig)
+      body.attachLibrary(createMMDLibraryBody(new MMDBodyPose(mmd, rig), libraryRig, await loadMotionLibrary(), { onEnd: () => {} }))
     // Set before the first frame, as the app's scene sets it before advancing; the adapter forwards it at that advance.
     // Like the scene, it names the whole-body kinds this rig cannot perform, so both draw the same pool.
     if (idleDrive)
