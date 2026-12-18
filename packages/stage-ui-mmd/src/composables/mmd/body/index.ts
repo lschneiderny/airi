@@ -8,6 +8,7 @@ import type { BodyCapabilities, BodyGazeGoal, BodyPerformanceInput, BodyRigTrait
 import type { BodyIntent, Vec3 } from '@proj-airi/motion-driver-humanoid/types'
 import type { NaturalBodyIntent, NaturalMotionFrame } from '@proj-airi/motion-driver-natural/frame-types'
 import type { IdleBodyKind } from '@proj-airi/motion-driver-natural/idle-activities'
+import type { MotionLibrary } from '@proj-airi/motion-library'
 import type { AnimationClip } from 'three'
 
 import type { MMDCleanPose, MMDFrameContext, MMDFrameStage } from '../frame-pipeline'
@@ -36,6 +37,7 @@ import { MMDBodyClock } from './clock'
 import { MMDEyes } from './eyes'
 import { meshAnkleTarget, MMDFootContact } from './feet'
 import { MMDBodyIntent } from './intent'
+import { MMDLibraryTravel } from './library-travel'
 import { MMDLocomotion } from './locomotion'
 import { MMDBodyPerformer } from './performer'
 import { MMDBodyPose } from './pose'
@@ -189,6 +191,8 @@ export class MMDBody {
   /** Ownership by non-stance clips only. Stance clips reduce foot contact through their foot-IK tracks instead. */
   private readonly oneShotOwned: Record<ClipMaskGroup, number> = { root: 0, leftLegIk: 0, rightLegIk: 0, lowerBody: 0, leftArm: 0, rightArm: 0, leftFingers: 0, rightFingers: 0, upperBody: 0, head: 0 }
   private readonly weights: MMDBodyWeights = { pelvis: 0, hips: 0, torso: 0, head: 0, leftArm: 0, rightArm: 0, leftFingers: 0, rightFingers: 0 }
+  /** `weights` with the pelvis and hips the library holds, for the torso stage (`torsoWeights`). */
+  private readonly heldWeights: MMDBodyWeights = { ...this.weights }
   private stanceWeight = 0
   private facingWeight = 0
   private contactDuck = 1
@@ -205,6 +209,11 @@ export class MMDBody {
   private readonly gaitAnkles = { left: { x: 0, y: 0, z: 0 }, right: { x: 0, y: 0, z: 0 } }
   private readonly gaitInput: { weight: number, support: number, mode: LocomotionFrame['mode'], walkForm: boolean, channels: Float64Array, ankles: Record<'left' | 'right', Vec3> | null } = { weight: 0, support: 0, mode: 'idle', walkForm: false, channels: this.gaitChannels, ankles: null }
   private gaitEnabled = false
+  /** Library travel on the desktop stage; null keeps the generated gait. */
+  private libraryTravel: MMDLibraryTravel | null = null
+  private libraryHeld = false
+  /** The clean pose Natural's stages write on this frame: the pipeline's, or the library's walking base. */
+  private frameClean: MMDCleanPose | null = null
   private rootX = 0
   private rootYaw = 0
   private readonly rootPosition = new Vector3()
@@ -278,15 +287,18 @@ export class MMDBody {
         this.updateOwnership(context.clean.clipWeights)
         if (this.input?.enabled)
           this.advance(context)
+        this.frameClean = this.libraryTravel && this.input?.enabled ? this.libraryTravel.apply(context.clean) : context.clean
         this.updateLibraryOwnership(context.dt)
       } },
-      { id: 'body-torso', run: ({ clean }) => {
+      { id: 'body-torso', run: (context) => {
+        const clean = this.frameClean ?? context.clean
         this.offset.set(0, 0, 0)
         if (this.input?.enabled && this.performer)
-          this.offset.copy(this.performer.applyTorso(clean, this.weights))
+          this.offset.copy(this.performer.applyTorso(clean, this.torsoWeights()))
       } },
       { id: 'foot-contact', run: (context) => {
-        if (!this.input?.enabled)
+        // The library's solver has planted the feet while it holds the legs; its IK chains are off.
+        if (!this.input?.enabled || this.libraryTravel?.holding)
           return
         // Evaluate IK parent space with this frame's FINAL facing. Restore it
         // immediately: the head stage is the owner of the visible center yaw.
@@ -311,28 +323,33 @@ export class MMDBody {
           center.updateWorldMatrix(false, true)
         }
       } },
-      { id: 'body-head', run: ({ clean }) => {
+      { id: 'body-head', run: (context) => {
+        const clean = this.frameClean ?? context.clean
         if (!this.input?.enabled)
           return
         this.applyFacing(clean)
         if (this.performer && !this.input.disableLookAt)
           this.headYaw = this.performer.applyHead(clean, this.weights.head)
       } },
-      { id: 'body-arms', run: ({ clean }) => {
+      { id: 'body-arms', run: (context) => {
+        const clean = this.frameClean ?? context.clean
         if (this.input?.enabled && this.performer)
           this.performer.applyArms(clean, this.weights)
       } },
       { id: 'library', run: (context) => {
         if (!this.input?.enabled || !this.library)
           return
+        const clean = this.frameClean ?? context.clean
         const own = this.libraryOwn * this.libraryOwn * (3 - 2 * this.libraryOwn)
-        this.library.run(context, { own, look: this.resolveAttentionPoint(), poke: this.input.intent.touch.poke })
+        // While the travel library carries her, the standing library eases out from the pose travel set this frame.
+        this.library.run(clean === context.clean ? context : { ...context, clean }, { own, look: this.resolveAttentionPoint(), poke: this.input.intent.touch.poke, legsHeld: !!this.libraryTravel?.holding })
         // The performer clears the resting arms against the trunk she shows, from the next tick.
         this.libraryTrunk = this.performer && own > 0 ? this.libraryTrunkChannels : null
         if (this.libraryTrunk)
-          this.performer!.readTrunk(context.clean, this.libraryTrunk)
+          this.performer!.readTrunk(clean, this.libraryTrunk)
       } },
-      { id: 'eyes', run: ({ clean }) => {
+      { id: 'eyes', run: (context) => {
+        const clean = this.frameClean ?? context.clean
         if (!this.input?.enabled)
           return
         // While the library acts standing, the eyes lead its attention: they aim at Natural's target as the head now is.
@@ -343,6 +360,11 @@ export class MMDBody {
       } },
     ]
     this.surfaceStage = { id: 'body-diagnostics', run: () => {
+      // The frame's IK and physics have run: the IK flags go back as the animation set them, and while the library does
+      // not hold her legs it keeps the stance they show for its next engagement.
+      this.libraryTravel?.restoreIk()
+      if (this.libraryTravel && !this.libraryTravel.holding)
+        this.libraryTravel.keepStance()
       if (!this.input?.enabled)
         return
       // A rolling foot's contact point is its pivot (owner decision O6); without the gait a carried foot is flat, or on
@@ -353,10 +375,15 @@ export class MMDBody {
         return kind === 'air' ? 'flat' : kind
       }
       const { skate, skateContact, ...feet } = this.feet.measure({ left: pivot('left'), right: pivot('right') })
-      this.feetSnapshot = feet
-      this.skate = skate
-      this.skateContact = skateContact
-      this.skateContactPeak = Math.max(this.skateContactPeak, skateContact)
+      // While the library holds her legs, foot contact stands down with its targets, and the library's planted ankles
+      // are what may slide or drift from where they landed.
+      const library = this.libraryTravel && this.libraryTravel.weight > 0 ? this.libraryTravel.measure() : null
+      this.feetSnapshot = library
+        ? { maxError: Math.max(library.errorL, library.errorR), errorL: library.errorL, errorR: library.errorR, contact: library.contact }
+        : feet
+      this.skate = library?.skate ?? skate
+      this.skateContact = library?.skate ?? skateContact
+      this.skateContactPeak = Math.max(this.skateContactPeak, this.skateContact)
       const performance = this.performer?.diagnostics
       this.armsSnapshot = this.arms.measure(this.owned, performance?.correctionDeg ?? { left: 0, right: 0 })
     } }
@@ -513,6 +540,8 @@ export class MMDBody {
    * mode, and whether a clip owns her travel. The host supplies the rest, the root's position included.
    */
   get directorWorld(): Pick<BodyDirectorInput, 'restX' | 'locomotionMode' | 'clipOwnsRoot'> {
+    if (this.libraryTravel)
+      return { restX: this.rootX, locomotionMode: this.libraryTravel.mode, clipOwnsRoot: this.clipOwnsTravel }
     return { restX: this.gait?.restX ?? null, locomotionMode: this.gait?.mode ?? 'idle', clipOwnsRoot: this.clipOwnsTravel }
   }
 
@@ -537,6 +566,27 @@ export class MMDBody {
     if (this.gait)
       this.rootPosition.copy(this.gait.root.position)
     this.feet.rebase({ x, yaw })
+    this.libraryTravel?.place(x, yaw)
+  }
+
+  /**
+   * The ownership the torso stage writes under. While library travel holds her legs it owns the pelvis offset and the
+   * hips as well: both carry the legs, and with the leg IK off nothing re-plants a foot that Natural's sway or hip turn
+   * moved. The spine above them stays Natural's.
+   */
+  private torsoWeights(): MMDBodyWeights {
+    const held = this.libraryTravel?.holding ? this.libraryTravel.weight : 0
+    if (held <= 0)
+      return this.weights
+    Object.assign(this.heldWeights, this.weights)
+    this.heldWeights.pelvis = Math.max(this.weights.pelvis, held)
+    this.heldWeights.hips = Math.max(this.weights.hips, held)
+    return this.heldWeights
+  }
+
+  /** Whether the library performer carries her travel, so the director counts her arrival by its tolerance. */
+  get walksWithLibrary(): boolean {
+    return this.libraryTravel !== null
   }
 
   /** The latest gait frame with every gait event of this display frame. */
@@ -549,7 +599,8 @@ export class MMDBody {
    * reads it as travel (`MMDNaturalInput` `traveling`), and `resolveGaze` aims along the walk while no glance holds.
    */
   get traveling(): boolean {
-    return this.gait !== null && this.gait.mode !== 'idle' && this.gait.mode !== 'stopping'
+    const mode = this.libraryTravel ? this.libraryTravel.mode : this.gait?.mode ?? 'idle'
+    return mode !== 'idle' && mode !== 'stopping'
   }
 
   /** Runs this display frame's ticks: the gait first, then the performer with that tick's gait frame. */
@@ -582,9 +633,27 @@ export class MMDBody {
     this.performer?.beginFrame()
     this.gaitEvents.length = 0
     const plantedFeet = this.feet.anchors()
+    const library = this.libraryTravel
+    if (library) {
+      // A clip that owns her root or legs takes them from the library at once, even mid-turn.
+      if (this.gaitEnabled) {
+        // From rest, the hip yaw her stance turned to becomes the root's heading, so the library starts from the heading
+        // she shows: the hip yaw turns the legs too, and with the leg IK off a planted foot would swing with it.
+        const shown = this.facing * (1 - this.facingWeight)
+        if (this.goal?.goalX != null && library.weight === 0 && shown !== 0) {
+          library.place(this.rootX, this.rootYaw + shown, library.root.z)
+          this.facing = 0
+        }
+        library.step(dt, this.goal)
+      }
+      else {
+        library.yield()
+      }
+      this.gait = null
+    }
     for (let k = 0; k < due; k++) {
       let gait: BodyPerformanceInput['gait'] = null
-      if (this.locomotion) {
+      if (this.locomotion && !library) {
         const frame = this.locomotion.tick({
           now: (first + k + 1) * BODY_TICK,
           goalX: this.goal?.goalX ?? null,
@@ -614,7 +683,7 @@ export class MMDBody {
         this.gait = frame
       }
       // While the gait moves it owns facing through the root, so the hip yaw hands over and no turn is planned.
-      const moving = this.gait !== null && this.gait.mode !== 'idle'
+      const moving = library ? library.weight > 0 : this.gait !== null && this.gait.mode !== 'idle'
       if (moving)
         this.facing *= Math.exp(-BODY_TICK / FACING_HANDOFF)
       if (!this.performer)
@@ -634,6 +703,10 @@ export class MMDBody {
     }
     this.performer?.sample(this.clock.fraction)
     this.observeLids(input)
+    if (library) {
+      this.followLibrary(library)
+      return
+    }
     if (this.gait)
       this.gait = { ...this.gait, events: [...this.gaitEvents] }
     const gait = this.gait
@@ -643,6 +716,47 @@ export class MMDBody {
     this.rootYaw = gait.root.yaw
     this.root?.setPose(this.rootX, this.rootYaw)
     this.pose.mmd.mesh.updateWorldMatrix(true, true)
+  }
+
+  /**
+   * Moves the root with the library's travel. When the library lets go, Natural's feet and the generated gait re-plant
+   * where she stopped, so the stance takes over there and nothing walks her back.
+   */
+  private followLibrary(library: MMDLibraryTravel): void {
+    const held = library.holding
+    if (this.libraryHeld && !held) {
+      this.locomotion?.rebase(this.rootX, this.rootYaw, this.clock.time)
+      // Fading out, she stands where the library put her feet; a clip that took her body at once starts from the stance.
+      if (library.weight > 0)
+        this.feet.plantInPlace({ x: this.rootX, yaw: this.rootYaw })
+      else
+        this.feet.rebase({ x: this.rootX, yaw: this.rootYaw })
+    }
+    this.libraryHeld = held
+    const { x, yaw } = library.root
+    if (x === this.rootX && yaw === this.rootYaw)
+      return
+    this.rootX = x
+    this.rootYaw = yaw
+    this.root?.setPose(x, yaw)
+    this.pose.mmd.mesh.updateWorldMatrix(true, true)
+  }
+
+  /**
+   * Hands her travel to the library performer, as the desktop stage does, or back to the generated gait with null. The
+   * library starts where she stands. A rig the library cannot walk keeps the generated gait. Returns whether the
+   * library now carries her travel.
+   */
+  setLibraryTravel(library: MotionLibrary | null): boolean {
+    this.libraryTravel?.release()
+    this.libraryTravel = null
+    this.libraryHeld = false
+    const rig = library ? buildLibraryRig(readMMDLibraryRest(this.pose)) : null
+    if (library && rig?.travel.available)
+      this.libraryTravel = new MMDLibraryTravel(this.pose, rig, library, { x: this.rootX, yaw: this.rootYaw })
+    else
+      this.rebase(this.rootX, this.rootYaw)
+    return this.libraryTravel !== null
   }
 
   /**
@@ -840,24 +954,43 @@ export class MMDBody {
       performance: performer
         ? { ...performer.diagnostics, gaze: { ...performer.diagnostics.gaze, kind: this.gazeGoal.kind } }
         : null,
-      locomotion: this.gait && this.locomotion
+      locomotion: this.libraryTravel
         ? {
-            mode: this.gait.mode,
-            position: { x: this.gait.root.position.x, z: this.gait.root.position.z },
-            yaw: this.gait.root.yaw,
+            source: 'library' as const,
+            mode: this.libraryTravel.mode,
+            position: { x: this.rootX, z: this.libraryTravel.weight > 0 ? this.libraryTravel.root.z : 0 },
+            yaw: this.rootYaw,
             goalX: this.goal?.goalX ?? null,
             reason: this.goal?.reason ?? null,
             urgency: this.goal?.urgency ?? null,
-            speed: this.gait.speed,
-            phase: this.gait.phase,
-            weight: this.gait.weight,
+            speed: this.libraryTravel.speed,
+            phase: 0,
+            weight: this.libraryTravel.weight,
             skate: this.skate,
-            leashClamps: this.locomotion.leashClamps,
+            leashClamps: 0,
             enabled: this.gaitEnabled,
             skateContact: this.skateContact,
             skateContactPeak: this.skateContactPeak,
           }
-        : null,
+        : this.gait && this.locomotion
+          ? {
+              source: 'generated' as const,
+              mode: this.gait.mode,
+              position: { x: this.gait.root.position.x, z: this.gait.root.position.z },
+              yaw: this.gait.root.yaw,
+              goalX: this.goal?.goalX ?? null,
+              reason: this.goal?.reason ?? null,
+              urgency: this.goal?.urgency ?? null,
+              speed: this.gait.speed,
+              phase: this.gait.phase,
+              weight: this.gait.weight,
+              skate: this.skate,
+              leashClamps: this.locomotion.leashClamps,
+              enabled: this.gaitEnabled,
+              skateContact: this.skateContact,
+              skateContactPeak: this.skateContactPeak,
+            }
+          : null,
     }
   }
 }

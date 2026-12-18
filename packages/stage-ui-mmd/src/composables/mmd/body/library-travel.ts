@@ -1,0 +1,362 @@
+import type { FootPoints, LibraryLegs, LibraryRig, StageTravel, StageTravelFrame } from '@proj-airi/motion-driver-humanoid/library'
+import type { LocomotionFrame } from '@proj-airi/motion-driver-humanoid/locomotion'
+import type { MotionLibrary } from '@proj-airi/motion-library'
+import type { Bone } from 'three'
+
+import type { MMDCleanPose } from '../frame-pipeline'
+import type { MMDLocomotionGoal } from './locomotion'
+import type { MMDBodyPose } from './pose'
+
+import { createStageTravel, FACE_SETTLE_SECONDS, FACE_TOLERANCE } from '@proj-airi/motion-driver-humanoid/library'
+import { BONE_GROUP, LIBRARY_BONES } from '@proj-airi/motion-library'
+import { Quaternion, Vector3 } from 'three'
+
+/** Matched travel stops within a fraction of a step of its goal; the director counts this many leg lengths as there. */
+export const LIBRARY_ARRIVAL_LEGS = 0.25
+
+/** Seconds the library takes to take her legs from Natural's stance, and to hand them back once she rests. */
+const ENGAGE_SECONDS = 0.2
+const RELEASE_SECONDS = 0.4
+/** How long past the settle she may take to turn to face before the library lets go anyway, seconds. */
+const FACE_TURN_SECONDS = 2
+
+/**
+ * Library travel under MMD Natural on the desktop stage. While she walks, the shared library performer carries her root
+ * and supplies the base pose: the legs and the hips as the rig solver planted them, and the trunk, arms and head as the
+ * track moves them. Natural's torso, head, arm and eye stages then write their deltas on that base instead of on the
+ * clip pose, so her gaze, gestures and breath ride on the walk. The leg and toe IK chains are off while it holds the legs,
+ * because the solver has already put the feet on their anchors. At rest it fades out and Natural's stance takes the legs
+ * back where she stopped.
+ */
+export class MMDLibraryTravel {
+  private readonly travel: StageTravel
+  private readonly flip: boolean
+  private readonly nodes: { bone: (typeof LIBRARY_BONES)[number], node: Bone, index: number, carriesLegs: boolean }[] = []
+  /**
+   * The hips, legs and center as she last stood while the library held nothing, after the stance's leg IK: an engagement
+   * blends from this pose rather than from the clip's own legs, which the stance's IK would have moved.
+   */
+  private readonly stance: { quaternions: Map<Bone, Quaternion>, center: Vector3, kept: boolean } = { quaternions: new Map(), center: new Vector3(), kept: false }
+  /** Each foot's heel and ball on the ground where she last stood, in model units and library axes, for `plant`. */
+  private readonly stanceFeet: Partial<Record<'left' | 'right', FootPoints>> = {}
+  /** Whether this engagement blends her legs from `stance`; cleared once the library holds them fully. */
+  private fromStance = false
+  private readonly translator: { node: Bone, index: number } | null
+  private readonly restHips: Vector3
+  private readonly ikChains: number[]
+  /** The IK flags the animation set this frame, while the library overrides them; null otherwise. */
+  private ikFlags: boolean[] | null = null
+  private frame: StageTravelFrame | null = null
+  private facingPending = false
+  private facing: number | null = null
+  private engaged = 0
+  /** Whether she walks, turns or waits to turn this frame; false while the library fades out and hands the legs back. */
+  private holds = false
+  /** Seconds she has rested without a goal, for the turn to face she makes after the performer's settle. */
+  private restSeconds = 0
+  private base: { positions: Vector3[], quaternions: Quaternion[] } | null = null
+  private cleanView: MMDCleanPose | null = null
+  private readonly meshQuat = new Quaternion()
+  private readonly parentQuat = new Quaternion()
+  private readonly value = new Quaternion()
+  private readonly offset = new Vector3()
+  /** Each planted foot's landing id and pivot, its contact point last frame and where it first stood on them. */
+  private readonly planted: Partial<Record<'left' | 'right', { id: number, pivot: string, at: Vector3, landing: Vector3 }>> = {}
+  private readonly point = new Vector3()
+  private readonly depth = new Vector3()
+  private readonly pivotOffset = new Vector3()
+  private readonly feet: { side: 'left' | 'right', node: Bone }[] = []
+  /** Each foot's heel and ball relative to its ankle at rest, in library axes, as the library's solver holds them. */
+  private readonly pivots: LibraryLegs['pivots']
+
+  constructor(private readonly pose: MMDBodyPose, rig: LibraryRig, library: MotionLibrary, start: { x: number, yaw: number }) {
+    // Library axes face +Z with +X on her left; a rig facing -Z is turned half a turn, as `readMMDLibraryRest` reads it.
+    this.flip = pose.forward.z < 0
+    this.travel = createStageTravel({ library, rig, seed: 1, start })
+    for (const bone of LIBRARY_BONES) {
+      const name = pose.rig.bones[bone]
+      const node = pose.bone(name)
+      const index = name ? pose.indices.get(name) : undefined
+      if (node && index !== undefined && rig.bones.includes(bone))
+        this.nodes.push({ bone, node, index, carriesLegs: BONE_GROUP[bone] === 'hips' || BONE_GROUP[bone] === 'legs' })
+    }
+    const translatorName = pose.rig.hipsTranslation.center ?? pose.rig.hipsTranslation.groove ?? pose.rig.bones.hips ?? null
+    const translatorNode = pose.bone(translatorName)
+    const translatorIndex = translatorName ? pose.indices.get(translatorName) : undefined
+    this.translator = translatorNode && translatorIndex !== undefined ? { node: translatorNode, index: translatorIndex } : null
+    if (!rig.travel.available)
+      throw new Error('library travel needs a rig the library can walk')
+    this.pivots = rig.travel.pivots
+    for (const side of ['left', 'right'] as const) {
+      const node = pose.bone(pose.rig.bones[side === 'left' ? 'leftFoot' : 'rightFoot'])
+      if (node)
+        this.feet.push({ side, node })
+    }
+    const hips = pose.bone(pose.rig.bones.hips)
+    this.restHips = hips ? pose.localPosition(hips) : new Vector3()
+    this.ikChains = [
+      pose.rig.legIk.left?.ikBoneIndex,
+      pose.rig.legIk.right?.ikBoneIndex,
+      ...(['left', 'right'] as const).map(side => pose.indices.get(pose.rig.toeIk[side] ?? '')),
+    ].filter((index): index is number => index !== undefined)
+  }
+
+  /** How much of her base pose the library supplies this frame, 0 to 1. */
+  get weight(): number {
+    return this.engaged
+  }
+
+  /**
+   * Whether the library's solver plants her feet this frame, with the leg IK off. False while it fades out after she
+   * rests: Natural's foot contact then holds the feet where the library left them, through the leg IK.
+   */
+  get holding(): boolean {
+    return this.engaged > 0 && this.holds
+  }
+
+  /** Her root on the stage: x and heading. Her depth off the ground line rides on the hips (`apply`). */
+  get root(): { x: number, z: number, yaw: number } {
+    return this.travel.root
+  }
+
+  /** Root speed over the last frame, model units a second; 0 at rest. */
+  get speed(): number {
+    return this.engaged > 0 ? this.frame?.speed ?? 0 : 0
+  }
+
+  /**
+   * How her planted feet hold, read once per frame after physics on the final bones, in world units, at the point each
+   * planted foot pivots on as the library's solver holds it: its heel (also while flat) or its ball, from the same rig
+   * geometry the library's solver holds still. `skate` is the largest horizontal movement this frame of a planted point
+   * that kept the same landing and pivot (0 when planted feet stay put); `errorL` and `errorR` are each planted point's
+   * distance from where it first stood on that landing and pivot, 0 for a foot in the air; `contact` is the share of
+   * feet planted.
+   */
+  measure(): { skate: number, errorL: number, errorR: number, contact: number } {
+    const contacts = this.engaged > 0 ? this.frame?.performer.pose.contacts : undefined
+    const result = { skate: 0, errorL: 0, errorR: 0, contact: 0 }
+    for (const { side, node } of this.feet) {
+      const contact = contacts?.[side]
+      if (!contact) {
+        delete this.planted[side]
+        continue
+      }
+      // The solver holds a flat foot by its heel. MMD bind bones carry no rotation, so the ankle's world rotation turns a
+      // rest-frame offset as the solver does.
+      const pivot = contact.pivot === 'flat' ? 'heel' : contact.pivot
+      const at = this.pivotPoint(side, node, pivot, this.point)
+      const before = this.planted[side]
+      const same = before !== undefined && before.id === contact.id && before.pivot === pivot
+      if (same)
+        result.skate = Math.max(result.skate, Math.hypot(at.x - before.at.x, at.z - before.at.z))
+      const landing = same ? before.landing : at.clone()
+      result[side === 'left' ? 'errorL' : 'errorR'] = at.distanceTo(landing)
+      result.contact += 1 / this.feet.length
+      this.planted[side] = { id: contact.id, pivot, at: at.clone(), landing }
+    }
+    return result
+  }
+
+  /** Where `side`'s heel or ball stands on the final bones, in world units. */
+  private pivotPoint(side: 'left' | 'right', node: Bone, pivot: 'heel' | 'ball', target: Vector3): Vector3 {
+    const offset = this.pivots[side][pivot]
+    node.getWorldQuaternion(this.parentQuat)
+    node.getWorldScale(this.depth)
+    return node.getWorldPosition(target)
+      .add(this.pivotOffset.set(this.flip ? -offset[0] : offset[0], offset[1], this.flip ? -offset[2] : offset[2]).multiply(this.depth).applyQuaternion(this.parentQuat))
+  }
+
+  /**
+   * The director's locomotion mode of the playing track; `turning` while she settles and turns to face after a walk, so
+   * a full-body clip waits for that turn; idle once the library has handed her back.
+   */
+  get mode(): LocomotionFrame['mode'] {
+    if (this.engaged <= 0 || !this.frame)
+      return 'idle'
+    return this.frame.mode === 'idle' && this.facingPending ? 'turning' : this.frame.mode
+  }
+
+  /**
+   * Puts her root at `x` with her heading `yaw` and `z` off the ground line, as after a drag, drops the foot anchors and
+   * hands the legs back.
+   */
+  place(x: number, yaw: number, z = 0): void {
+    this.travel.place(x, yaw, z)
+    this.engaged = 0
+    this.holds = false
+    this.fromStance = false
+    this.frame = null
+    this.facing = null
+    this.facingPending = false
+    this.clearMeasure()
+  }
+
+  /** A clip took her body: the library lets go at once where she stands, without finishing a turn to face. */
+  yield(): void {
+    if (this.engaged > 0 || this.frame)
+      this.place(this.travel.root.x, this.travel.root.yaw)
+  }
+
+  /**
+   * Steps the performer toward the director's goal. Without a goal she stops, turns to the facing the last goal asked
+   * for, and rests; the library lets go once she rests there.
+   */
+  step(dt: number, goal: MMDLocomotionGoal | null): void {
+    if (goal && goal.goalX !== null)
+      this.facing = goal.arriveFacing
+    const request = { goal: goal && goal.goalX !== null ? { x: goal.goalX, urgency: goal.urgency } : null, facing: this.facing }
+    const wanted = request.goal !== null || (this.frame !== null && this.frame.mode !== 'idle')
+    if (!wanted && this.engaged === 0 && this.frame === null)
+      return
+    // Taking her legs over from the stance, the library's solver plants them where they stand, not where its rest puts them.
+    if (request.goal !== null && !this.holds && this.stance.kept)
+      this.travel.plant(this.stanceFeet)
+    this.frame = this.travel.step(dt, { act: null }, request)
+    this.restSeconds = request.goal === null && this.frame.mode === 'idle' ? this.restSeconds + dt : 0
+    const yaw = this.travel.root.yaw
+    const facingOff = this.facing === null ? 0 : Math.abs(Math.atan2(Math.sin(yaw - this.facing), Math.cos(yaw - this.facing)))
+    // The performer settles before it turns to face; the library keeps her legs until that turn is done.
+    this.facingPending = request.goal === null && facingOff > FACE_TOLERANCE && this.restSeconds < FACE_SETTLE_SECONDS + FACE_TURN_SECONDS
+    const holds = request.goal !== null || this.frame.mode !== 'idle' || this.facingPending
+    if (holds && !this.holds)
+      this.fromStance = this.stance.kept
+    this.holds = holds
+    this.engaged = holds
+      ? Math.min(1, this.engaged + dt / ENGAGE_SECONDS)
+      : Math.max(0, this.engaged - dt / RELEASE_SECONDS)
+    if (this.engaged >= 1)
+      this.fromStance = false
+    if (this.engaged === 0) {
+      this.frame = null
+      this.facing = null
+      this.clearMeasure()
+    }
+  }
+
+  /**
+   * Writes the library pose onto the bones by the current weight and returns the clean pose with those bones replaced,
+   * for Natural's stages to write their deltas on; the pipeline's clean pose itself is never changed. Returns the clean
+   * pose as it is while the library holds nothing.
+   */
+  apply(clean: MMDCleanPose): MMDCleanPose {
+    const frame = this.frame
+    const weight = this.engaged
+    if (!frame || weight <= 0)
+      return clean
+    if (this.holds)
+      this.holdIk()
+    const mesh = this.pose.mmd.mesh
+    const flip = this.flip
+    if (!this.base) {
+      this.base = { positions: clean.positions.map(position => position.clone()), quaternions: clean.quaternions.map(quaternion => quaternion.clone()) }
+      this.cleanView = { positions: this.base.positions, quaternions: this.base.quaternions, morphs: clean.morphs, clipWeights: clean.clipWeights }
+    }
+    const base = this.base
+    for (let i = 0; i < clean.positions.length; i++) {
+      base.positions[i]!.copy(clean.positions[i]!)
+      base.quaternions[i]!.copy(clean.quaternions[i]!)
+    }
+    if (this.translator) {
+      const hips = frame.pose.hips
+      this.offset.set(flip ? -hips[0] : hips[0], hips[1], flip ? -hips[2] : hips[2]).sub(this.restHips)
+      // The stage root stays on the ground line at z = 0, while the library's root may stand off it after a turn on a
+      // pivot foot; the hips carry that depth, so a planted foot stays where it landed.
+      const depth = frame.root.z
+      if (depth !== 0) {
+        mesh.updateWorldMatrix(true, false)
+        const origin = mesh.getWorldPosition(this.point)
+        const along = mesh.worldToLocal(this.depth.set(origin.x, origin.y, origin.z + depth))
+        this.offset.add(along)
+      }
+      if (!this.fromStance)
+        this.offset.multiplyScalar(weight)
+      this.pose.translate(this.pose.rig.hipsTranslation.center ?? this.pose.rig.hipsTranslation.groove ?? this.pose.rig.bones.hips ?? null, clean, this.offset)
+      if (this.fromStance) {
+        this.translator.node.position.lerpVectors(this.stance.center, this.translator.node.position, weight)
+        this.translator.node.updateWorldMatrix(false, true)
+      }
+      base.positions[this.translator.index]!.copy(this.translator.node.position)
+    }
+    mesh.updateWorldMatrix(true, false)
+    mesh.getWorldQuaternion(this.meshQuat)
+    for (const { bone, node, index, carriesLegs } of this.nodes) {
+      const rotation = frame.pose.rotations[bone]
+      if (!rotation)
+        continue
+      this.value.set(flip ? -rotation[0] : rotation[0], rotation[1], flip ? -rotation[2] : rotation[2], rotation[3])
+      if (node.parent)
+        node.parent.getWorldQuaternion(this.parentQuat)
+      else
+        this.parentQuat.identity()
+      const local = this.parentQuat.invert().multiply(this.meshQuat).multiply(this.value)
+      node.quaternion.copy((this.fromStance && carriesLegs && this.stance.quaternions.get(node)) || clean.quaternions[index]!).slerp(local, weight)
+      node.updateWorldMatrix(false, true)
+      base.quaternions[index]!.copy(node.quaternion)
+    }
+    return this.cleanView!
+  }
+
+  /**
+   * Keeps her hips, legs and center as this frame left them, for the next engagement to blend from. Call it once per
+   * frame after physics while the library does not hold her legs (`holding` is false).
+   */
+  keepStance(): void {
+    for (const { node, carriesLegs } of this.nodes) {
+      if (!carriesLegs)
+        continue
+      let kept = this.stance.quaternions.get(node)
+      if (!kept)
+        this.stance.quaternions.set(node, kept = new Quaternion())
+      kept.copy(node.quaternion)
+    }
+    if (this.translator)
+      this.stance.center.copy(this.translator.node.position)
+    // Stage world points in library axes: the stage root carries her x and heading and the hips her depth, so the two
+    // coincide, except that a rig facing -Z is turned half a turn about her root.
+    const root = this.travel.root
+    for (const { side, node } of this.feet) {
+      const points = this.stanceFeet[side] ?? (this.stanceFeet[side] = { heel: [0, 0, 0], ball: [0, 0, 0] })
+      for (const pivot of ['heel', 'ball'] as const) {
+        const at = this.pivotPoint(side, node, pivot, this.point)
+        points[pivot] = this.flip ? [2 * root.x - at.x, 0, 2 * root.z - at.z] : [at.x, 0, at.z]
+      }
+    }
+    this.stance.kept = true
+  }
+
+  /** Hands the IK chains back, as when the body is torn down mid-walk. */
+  release(): void {
+    this.restoreIk()
+    this.engaged = 0
+    this.holds = false
+    this.frame = null
+    this.clearMeasure()
+  }
+
+  /**
+   * Hands the leg and toe IK flags back as the animation set them this frame, once the frame's IK and physics have run.
+   * Call it once per frame after physics: the library's override never outlives the frame it held the legs in, so a
+   * clip's own IK flags reach the next frame untouched.
+   */
+  restoreIk(): void {
+    if (!this.ikFlags)
+      return
+    this.ikChains.forEach((index, i) => this.pose.mmd.ikSolver.setEnabled(index, this.ikFlags![i]!))
+    this.ikFlags = null
+  }
+
+  /**
+   * Turns the leg and toe IK off for this frame's solve while it holds the legs, after the mixer set this frame's flags
+   * (a VMD's IK property track can set them), and remembers those flags for `restoreIk`.
+   */
+  private holdIk(): void {
+    this.ikFlags ??= this.ikChains.map(index => this.pose.mmd.ikSolver.isEnabled(index))
+    for (const index of this.ikChains)
+      this.pose.mmd.ikSolver.setEnabled(index, false)
+  }
+
+  private clearMeasure(): void {
+    delete this.planted.left
+    delete this.planted.right
+  }
+}

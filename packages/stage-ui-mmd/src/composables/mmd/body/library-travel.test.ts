@@ -1,0 +1,185 @@
+import type { MotionLibrary } from '@proj-airi/motion-library'
+
+import { FACE_TOLERANCE } from '@proj-airi/motion-driver-humanoid/library'
+import { WALK_URGENCY } from '@proj-airi/motion-driver-humanoid/types'
+import { loadMotionLibrary } from '@proj-airi/motion-library'
+import { Vector3 } from 'three'
+import { beforeAll, describe, expect, it } from 'vitest'
+
+import { readMMDRigProfile } from '../rig/rig-profile'
+import { bodyFixture, cursorAt } from './fixture'
+
+let library: MotionLibrary
+
+beforeAll(async () => {
+  library = await loadMotionLibrary()
+})
+
+describe('mmd library travel', () => {
+  it('walks the root to the goal with the leg IK off, then hands the legs back to the stance', () => {
+    const { pipeline, body, mmd, mesh, rig, setInput, setRootX } = bodyFixture()
+    setInput({ rootMotion: true })
+    for (let frame = 0; frame < 30; frame++)
+      pipeline.step(1 / 60)
+    expect(body.setLibraryTravel(library)).toBe(true)
+    const ikChains = [rig.legIk.left!.ikBoneIndex, rig.legIk.right!.ikBoneIndex]
+    const ikOn = () => ikChains.map(index => mmd.ikSolver.isEnabled(index))
+    // The last pose stage sees the flags the frame's IK solve runs with.
+    let solvesWithIkOff = false
+    pipeline.poseStages.push({ id: 'probe', run: () => {
+      if (body.directorWorld.locomotionMode === 'walking')
+        solvesWithIkOff ||= ikOn().every(enabled => !enabled)
+    } })
+
+    body.setLocomotionGoal({ goalX: 10, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'debug' })
+    const modes = new Set<string>()
+    const sources = new Set<string | undefined>()
+    let slip = 0
+    let footError = 0
+    let peakHeld = true
+    for (let frame = 0; frame < 1800; frame++) {
+      pipeline.step(1 / 60)
+      const mode = body.directorWorld.locomotionMode
+      modes.add(mode)
+      if (mode === 'walking') {
+        const locomotion = body.diagnostics.locomotion
+        sources.add(locomotion?.source)
+        // A planted ankle slides less than the root travels in the frame; a swinging one would move further.
+        if (locomotion && locomotion.speed > 1)
+          slip = Math.max(slip, locomotion.skate / (locomotion.speed / 60))
+        footError = Math.max(footError, body.diagnostics.feet?.maxError ?? Infinity)
+        peakHeld &&= (locomotion?.skateContactPeak ?? -1) >= (locomotion?.skate ?? 0)
+      }
+      if (Math.abs(mesh.position.x - 10) < 1.5)
+        body.setLocomotionGoal(null)
+      if (modes.has('walking') && mode === 'idle')
+        break
+    }
+    expect(modes).toContain('walking')
+    expect(solvesWithIkOff).toBe(true)
+    expect([...sources]).toEqual(['library'])
+    expect(slip).toBeGreaterThan(0)
+    expect(slip).toBeLessThan(0.3)
+    expect(peakHeld).toBe(true)
+    // Measured where the library's solver pivots each planted foot: it holds within a tenth of a leg on this fixture.
+    expect(footError).toBeGreaterThan(0)
+    expect(footError).toBeLessThan(0.1 * readMMDRigProfile(mmd.pmx).legLength!)
+    expect(body.directorWorld.locomotionMode).toBe('idle')
+    expect(ikOn()).toEqual([true, true])
+    expect(Math.abs(mesh.position.x - 10)).toBeLessThan(2)
+    expect(body.traveling).toBe(false)
+    // She turned to face the heading the goal asked for before the library let go.
+    expect(Math.abs(mesh.rotation.y)).toBeLessThan(FACE_TOLERANCE)
+
+    // A drag puts her somewhere new; the library starts there and she stays put without a goal.
+    setRootX(-4, { teleport: false })
+    for (let frame = 0; frame < 30; frame++)
+      pipeline.step(1 / 60)
+    expect(mesh.position.x).toBe(-4)
+  })
+
+  it('lets a clip take her body at once, even while she turns to face after a walk', () => {
+    const { pipeline, body, mmd, mesh, rig, setInput } = bodyFixture()
+    setInput({ rootMotion: true })
+    for (let frame = 0; frame < 30; frame++)
+      pipeline.step(1 / 60)
+    body.setLibraryTravel(library)
+    // Walking right, she arrives facing right and must turn to face the viewer.
+    body.setLocomotionGoal({ goalX: 6, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'debug' })
+    let turning = false
+    for (let frame = 0; frame < 1800 && !turning; frame++) {
+      pipeline.step(1 / 60)
+      if (Math.abs(mesh.position.x - 6) < 2)
+        body.setLocomotionGoal(null)
+      turning = body.diagnostics.locomotion?.goalX === null && body.directorWorld.locomotionMode === 'turning'
+    }
+    expect(turning).toBe(true)
+    expect(turning).toBe(true)
+
+    setInput({ rootMotion: true, fullLayerPlaying: true })
+    pipeline.step(1 / 60)
+    expect(body.directorWorld.locomotionMode).toBe('idle')
+    expect([rig.legIk.left!.ikBoneIndex, rig.legIk.right!.ikBoneIndex].map(index => mmd.ikSolver.isEnabled(index))).toEqual([true, true])
+  })
+
+  it('leaves the IK flags the animation set as they were once each frame has solved', () => {
+    const { pipeline, body, mmd, mesh, rig, setInput } = bodyFixture()
+    setInput({ rootMotion: true })
+    for (let frame = 0; frame < 30; frame++)
+      pipeline.step(1 / 60)
+    body.setLibraryTravel(library)
+    body.setLocomotionGoal({ goalX: 6, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'debug' })
+    const authored = rig.legIk.left!.ikBoneIndex
+    const other = rig.legIk.right!.ikBoneIndex
+    let held = 0
+    for (let frame = 0; frame < 600; frame++) {
+      // While the library holds her legs the foot stage stands down, so only the animation sets the flags: here, an
+      // IK-off track on one chain from the second held frame on.
+      if (held === 1)
+        mmd.ikSolver.setEnabled(authored, false)
+      pipeline.step(1 / 60)
+      // Once she rests the library fades out and Natural's foot contact holds her feet through the IK, as at rest.
+      if ((body.diagnostics.locomotion?.weight ?? 0) <= 0 || body.directorWorld.locomotionMode === 'idle')
+        continue
+      if (held++ >= 1) {
+        expect(mmd.ikSolver.isEnabled(authored)).toBe(false)
+        expect(mmd.ikSolver.isEnabled(other)).toBe(true)
+      }
+      if (Math.abs(mesh.position.x - 6) < 2)
+        body.setLocomotionGoal(null)
+    }
+    expect(held).toBeGreaterThan(60)
+  })
+
+  it('holds a planted foot through turns on the spot as well as on the straight, and hands the feet back where they stand', () => {
+    // She turns her stance toward a cursor off to her left, then walks right: she turns on the spot to start and again
+    // to face the viewer once she stops. Natural's sway, hip turn and stance yaw ride on the pelvis and hips, which carry
+    // the legs.
+    const { pipeline, body, mmd, mesh, bone, setInput, input } = bodyFixture()
+    const legLength = readMMDRigProfile(mmd.pmx).legLength!
+    setInput({ rootMotion: true, ...cursorAt(input.intent, new Vector3(30, 18, 2)) })
+    body.setLibraryTravel(library)
+    for (let frame = 0; frame < 300; frame++)
+      pipeline.step(1 / 60)
+    expect(body.diagnostics.lookAt.turns).toBeGreaterThan(0)
+    body.setLocomotionGoal({ goalX: 10, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'debug' })
+    const drift: Record<string, number> = {}
+    const ankles = [bone('左足首'), bone('右足首')]
+    let handBack: Vector3[] | null = null
+    let handBackDrift = 0
+    for (let frame = 0; frame < 2400; frame++) {
+      pipeline.step(1 / 60)
+      const mode = body.directorWorld.locomotionMode
+      const weight = body.diagnostics.locomotion?.weight ?? 0
+      if (weight > 0 && mode !== 'idle')
+        drift[mode] = Math.max(drift[mode] ?? 0, (body.diagnostics.feet?.maxError ?? Infinity) / legLength)
+      if (weight > 0 && mode === 'idle' && drift.turning !== undefined) {
+        const now = ankles.map(ankle => ankle.getWorldPosition(new Vector3()))
+        handBack ??= now
+        handBackDrift = Math.max(handBackDrift, ...now.map((at, index) => Math.hypot(at.x - handBack![index]!.x, at.z - handBack![index]!.z) / legLength))
+      }
+      if (Math.abs(mesh.position.x - 10) < 1.5)
+        body.setLocomotionGoal(null)
+      if (handBack && weight === 0)
+        break
+    }
+    // On this fixture a straight walk holds its planted points within 0.027 leg, about 0.02 of it the height between
+    // the stance's ground and the library's; a turn on the spot drifted 0.37.
+    expect(drift.turning).toBeDefined()
+    for (const mode of Object.keys(drift))
+      expect(drift[mode], mode).toBeLessThan(0.035)
+    expect(handBack).not.toBeNull()
+    expect(handBackDrift).toBeLessThan(0.002)
+  })
+
+  it('walks with the generated gait when no library is given', () => {
+    const { pipeline, body, mesh, setInput } = bodyFixture()
+    setInput({ rootMotion: true })
+    expect(body.setLibraryTravel(null)).toBe(false)
+    body.setLocomotionGoal({ goalX: 10, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'debug' })
+    for (let frame = 0; frame < 120; frame++)
+      pipeline.step(1 / 60)
+    expect(body.locomotionFrame?.mode).not.toBe('idle')
+    expect(mesh.position.x).toBeGreaterThan(0.5)
+  })
+})

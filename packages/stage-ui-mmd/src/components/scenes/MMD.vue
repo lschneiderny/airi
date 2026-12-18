@@ -97,6 +97,7 @@ import { resolveActAction } from '../../composables/mmd/actions/resolve-act-acti
 import { idleKindsOutOfReach, MMDBody } from '../../composables/mmd/body'
 import { MMDBodyToolPort } from '../../composables/mmd/body-tool-port'
 import { bodyGazePoints, resolveBodyPoints } from '../../composables/mmd/body/attention'
+import { LIBRARY_ARRIVAL_LEGS } from '../../composables/mmd/body/library-travel'
 import { MMDBodyPose } from '../../composables/mmd/body/pose'
 import { ARM_SWING_REACH, resolveFrameBounds } from '../../composables/mmd/camera-bounds'
 import { createMMDLibraryBody, readMMDLibraryRest } from '../../composables/mmd/library'
@@ -630,6 +631,7 @@ function frameCamera() {
     body?.rebase(stageRootX, 0)
     animation?.pipeline.requestPhysicsReset()
     applyStageWorld()
+    void syncLibraryTravel()
     return
   }
   const size = new Vector3(...bounds.size)
@@ -804,7 +806,7 @@ function renderLoop(now = performance.now()) {
         rootX: stageRootX,
         homeX: props.stageWorld.homeX,
         standX: chatStandSpotX,
-        locomotionMode: body?.locomotionFrame?.mode ?? 'idle',
+        locomotionMode: body?.directorWorld.locomotionMode ?? 'idle',
         directorMs: clocks.directorMs,
         diagnostics: stance.diagnostics,
       })
@@ -921,6 +923,7 @@ function directorWorld(world: StageWorld, modelKey: string): MMDHostWorld {
     debugGoal: diagnostics.goalRequest,
     legLength,
     seed: fnv1a32(modelKey),
+    ...body?.walksWithLibrary && { arrivalTolerance: LIBRARY_ARRIVAL_LEGS * legLength },
   }
 }
 
@@ -1832,6 +1835,37 @@ watch(() => props.enableOrbitControls, (enabled) => {
 })
 
 watch(() => props.stageWorld, () => applyStageWorld())
+watch(() => props.stageWorld !== undefined, () => void syncLibraryTravel())
+
+/** The body that walks with library travel, so a model change or a driver change hands its travel back once. */
+let libraryTravelBody: MMDBody | undefined
+
+/**
+ * On the desktop stage under Natural, the library performer carries her travel; elsewhere, or when the library cannot
+ * load or walk this rig, the generated gait does. The library loads once and stays cached by its module.
+ */
+async function syncLibraryTravel() {
+  const target = body
+  const wanted = target !== undefined && props.stageWorld !== undefined && stageExtent !== undefined && motionDriver.value === 'natural'
+  if (!wanted) {
+    if (libraryTravelBody && libraryTravelBody === body)
+      libraryTravelBody.setLibraryTravel(null)
+    libraryTravelBody = undefined
+    return
+  }
+  if (libraryTravelBody === target)
+    return
+  libraryTravelBody = target
+  try {
+    const library = await loadMotionLibrary()
+    if (libraryTravelBody === target && body === target)
+      target.setLibraryTravel(library)
+  }
+  catch (error) {
+    // The generated gait keeps walking her.
+    console.warn('[mmd] library travel could not load; the generated gait walks her', errorMessageFrom(error))
+  }
+}
 
 // View transform sliders.
 watch([scale, rotationY, () => position.value.x, () => position.value.y], () => applyTransform())
@@ -1882,6 +1916,7 @@ function observeTraceEvents() {
 }
 
 watch(motionDriver, () => {
+  void syncLibraryTravel()
   traceSource?.recorder.stop()
   directorBaseApplied = false
   if (!capabilities.value.body) {
