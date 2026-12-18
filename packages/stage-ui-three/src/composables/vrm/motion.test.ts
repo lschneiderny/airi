@@ -47,6 +47,30 @@ describe('vrm motion', () => {
     expect(mixer.stats.actions.inUse).toBe(0)
   })
 
+  it('waves, turns her head toward a look and reacts to a touch under Natural, and refuses acts in the animation mode', async () => {
+    const { motion, play, vrm } = setup()
+    await motion.setMode('animation')
+    expect(motion.perform({ kind: 'nod' })).toBe(false)
+    await motion.setMode('natural')
+    play(0.5)
+    const head = () => vrm.humanoid.getNormalizedBoneNode('head')!.getWorldDirection(new Vector3())
+    const ahead = head()
+    // Something to her left at head height: the head follows the eyes toward it.
+    motion.look(new Vector3(2, 1.4, 1))
+    play(1)
+    expect(head().angleTo(ahead)).toBeGreaterThan(15 * Math.PI / 180)
+    motion.look(null)
+    play(1.5)
+    const hand = () => vrm.humanoid.getNormalizedBoneNode('rightHand')!.getWorldPosition(new Vector3()).y
+    const resting = hand()
+    expect(motion.perform({ kind: 'wave', target: motion.toLibrary(new Vector3(-1, 1.5, 3))! })).toBe(true)
+    play(1)
+    expect(hand()).toBeGreaterThan(resting + 0.3)
+    expect(motion.perform({ kind: 'touch', region: 'head' })).toBe(true)
+    play(3)
+    expect(Math.abs(hand() - resting)).toBeLessThan(0.05)
+  })
+
   it('holds a safe standing pose when the library is unavailable and recovers on retry', async () => {
     let fail = true
     const { motion, play, handDrop, statuses } = setup({

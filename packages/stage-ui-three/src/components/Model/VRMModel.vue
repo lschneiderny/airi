@@ -7,6 +7,7 @@
 */
 
 import type { VRM } from '@pixiv/three-vrm'
+import type { LibraryActLabel, TouchRegion } from '@proj-airi/motion-driver-humanoid/library'
 import type {
   Group,
   Material,
@@ -376,6 +377,7 @@ function syncMotionMode() {
   if (!vrmMotion.value || !shownModelId.value)
     return
   const mode = motionSettings.modeFor(shownModelId.value)
+  vrmMotion.value.setStyle(motionSettings.styleFor(shownModelId.value))
   if (vrmMotion.value.status.mode !== mode)
     void vrmMotion.value.setMode(mode)
 }
@@ -1078,10 +1080,19 @@ onMounted(async () => {
   watch(focusPos, (newPos) => {
     idleEyeSaccades.instantUpdate(vrm.value, newPos)
   }, { immediate: true })
+  // Under Natural the head follows the eyes to the focus point, on a new model too; with tracking off she looks ahead.
+  watch([focusPos, vrmMotion], ([newPos, motion]) => {
+    motion?.look(props.trackingMode === 'none' ? null : newPos)
+  }, { immediate: true })
 })
 
 // A changed saved mode, from this window or a settings window, switches the shown model's motion at once.
 watch(() => shownModelId.value && motionSettings.modeFor(shownModelId.value), syncMotionMode)
+// A changed saved style reaches the shown model at once, from this window or a settings window.
+watch(() => shownModelId.value && motionSettings.styleFor(shownModelId.value), (style) => {
+  if (style)
+    vrmMotion.value?.setStyle(style)
+})
 const stopMotionRetry = motionStatus.onRetry((id) => {
   if (!props.reportsMotion || id !== shownModelId.value)
     return
@@ -1159,6 +1170,20 @@ defineExpose({
   getInteractionColliders: () => interactionColliders.value?.colliders ?? [],
   setExpression(expression: string, intensity = 1) {
     vrmEmote.value?.setEmotionWithResetAfter(expression, 3000, intensity)
+  },
+  /** Asks Natural for a directed act: a wave aims at the camera. False when Natural is not playing. */
+  performAct(label: LibraryActLabel): boolean {
+    const motion = vrmMotion.value
+    if (!motion)
+      return false
+    if (label !== 'wave')
+      return motion.perform({ kind: label })
+    const target = motion.toLibrary(camera.value.getWorldPosition(new Vector3()))
+    return target !== null && motion.perform({ kind: 'wave', target })
+  },
+  /** Asks Natural for a touch reaction to the touched region. False when Natural is not playing. */
+  reactToTouch(region: TouchRegion): boolean {
+    return vrmMotion.value?.perform({ kind: 'touch', region }) ?? false
   },
   // NOTICE: This runtime frame hook is intentionally separate from internal VRM model hooks.
   // External callers use it for live pose/tracking input; internal hooks remain reserved for
