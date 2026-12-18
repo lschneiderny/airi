@@ -159,7 +159,8 @@ describe('rig solver', () => {
       throw new Error(`expected a rig that walks, got ${rig.travel.reason}`)
     const { pivots } = rig.travel
     const solver = createRigSolver(rig)
-    const frames = run({ seconds: 7, cues: [{ at: 0.2, kind: 'goal', x: 4, urgency: 0.5 }, { at: 2, kind: 'wave', target: [4, 1.4, 2] }] })
+    // A walk out, a wave, a pivot stop for a goal behind her, a turn on the spot and the walk back.
+    const frames = run({ seconds: 12, cues: [{ at: 0.2, kind: 'goal', x: 4, urgency: 0.5 }, { at: 2, kind: 'wave', target: [4, 1.4, 2] }, { at: 3.6, kind: 'goal', x: 0, urgency: 0.5 }] })
     let worst = 0
     const held: Record<Foot, { id: number, pivot: string, point: Vec3 } | null> = { left: null, right: null }
     for (const frame of frames) {

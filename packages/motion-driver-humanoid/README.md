@@ -41,7 +41,9 @@ deterministic motion algorithms for reusable character motion drivers.
   stands and waves, and `restingLibraryPose` is its calm standing pose. `createRigSolver` turns library frames into
   that rig's world rotations: each limb through its rest turn from the T-pose, root travel scaled by the rig's leg
   length, and each planted heel or ball anchored on the ground where it landed by a two-bone leg solve, lowering the
-  hips when a leg cannot reach. `createLibraryTrial` drives a controlled scene through `decideBody`: goal cues are
+  hips when a leg cannot reach. A planted foot keeps the heading it landed with unless it pivots on its ball, and a
+  heel or ball roll is re-pitched up to 25 degrees so a rig with a longer or higher foot keeps its ankle near the
+  track's. `createLibraryTrial` drives a controlled scene through `decideBody`: goal cues are
   debug walk goals and wave cues gesture requests, which the director accepts during a walk.
 - `./look-at`: `createTurnPlanner`, the turn-step contracts, and `aimEyes`.
 - `./locomotion`: `createLocomotion`, a deterministic procedural gait with root
