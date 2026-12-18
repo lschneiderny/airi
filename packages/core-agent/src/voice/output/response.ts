@@ -1,4 +1,4 @@
-import type { AudioPlayback, IntentHandle, PcmBlock, PlaybackGroup, PlaybackItem, PlaybackReceipt, SpeechPipelineEvents, SpeechPipelineOptions, TtsRequest } from '@proj-airi/pipelines-audio'
+import type { AudioPlayback, IntentHandle, PcmBlock, PlaybackClip, PlaybackGroup, PlaybackItem, PlaybackReceipt, ReadyAudio, SpeechPipelineEvents, SpeechPipelineOptions, TtsRequest } from '@proj-airi/pipelines-audio'
 import type { Outcome } from '@proj-airi/stream-kit'
 
 import type { TurnRef } from '../turn'
@@ -47,10 +47,18 @@ export type SpeechOutput = {
    * reaches its place after a clip. Pipeline synthesis only: streaming providers receive their text unsegmented.
    */
   readonly onDisplayText?: (text: string) => void
-  /** Runs when the first audio of a clip is scheduled. */
-  readonly onPlaybackStart?: (clip: SpeechClip) => void
+  /**
+   * Runs for each decoded buffer of a clip before it is scheduled, on the playback clock. For the response's first
+   * buffer (`opening`) it may return a lead-in, milliseconds after the sample could otherwise play, so a gesture can
+   * prepare before the first sound; it is capped at {@link SPEECH_LEAD_LIMIT_MS} and ignored for every later buffer.
+   */
+  readonly onPlaybackReady?: (clip: SpeechClip, audio: ReadyAudio & { readonly opening: boolean }) => number | void
+  /** Runs when the first sample of a clip becomes audible, with its playback clock time in milliseconds. */
+  readonly onPlaybackStart?: (clip: SpeechClip, startedAtMs: number) => void
   /** Runs once for each started clip after playback ends, stops, or fails. */
   readonly onPlaybackEnd?: (clip: SpeechClip, end: SpeechClipEnd) => void
+  /** Runs for a clip that `onPlaybackReady` saw but that stopped or failed before any of it was audible. */
+  readonly onPlaybackWithdrawn?: (clip: SpeechClip) => void
   /** BCP 47 code of the voice. The words around a formula or a price select its language first. */
   readonly language?: string
 } & ({
@@ -59,6 +67,12 @@ export type SpeechOutput = {
   /** The provider consumes text and emits audio parts concurrently. Its adapter owns decoding and source coordinates. */
   readonly stream: (text: ReadableStream<string>, signal: AbortSignal) => Promise<ReadableStream<SpeechAudio>>
 })
+
+/**
+ * The most lead-in a response's first audible sample may wait for a gesture to prepare, milliseconds. A response takes
+ * it at most once, on its first buffer, and only as much as `onPlaybackReady` asks for.
+ */
+export const SPEECH_LEAD_LIMIT_MS = 150
 
 /**
  * Marks where a special token or a flush occurs in the streamed text, so that markdown conversion keeps its position.
@@ -215,6 +229,7 @@ export class SpeechStream {
           pending.add(item)
           const clip = { id: item.segmentId, text: item.text, sentenceIndex: item.sentenceIndex, sentenceStart: item.sentenceStart }
           let started = false
+          const readied = { seen: false }
           void Promise.race([previous, this.done])
             .then(async () => {
               if (this.signal.aborted || response.signal.aborted)
@@ -224,11 +239,12 @@ export class SpeechStream {
                 id: item.id,
                 audio: item.audio,
                 signal: this.signal,
-                onStart: () => {
+                ...this.clipHooks(clip, readied),
+                onStart: (startedAtMs) => {
                   started = true
                   listeners.start.forEach(listener => listener({ item, startedAt: Date.now() }))
                   response.emit({ type: 'playback-start', segmentId: clip.id, text: clip.text })
-                  output.onPlaybackStart?.(clip)
+                  output.onPlaybackStart?.(clip, startedAtMs)
                 },
               })
             })
@@ -237,6 +253,9 @@ export class SpeechStream {
                 const end = this.clipEnd(result)
                 response.emit({ type: 'playback-end', segmentId: clip.id, text: clip.text, ...end })
                 output.onPlaybackEnd?.(clip, end)
+              }
+              else if (readied.seen) {
+                output.onPlaybackWithdrawn?.(clip)
               }
 
               if (!pending.delete(item))
@@ -321,20 +340,25 @@ export class SpeechStream {
         const part = result.value
         const clip = { id: nanoid(), text: part.text ?? '' }
         let started = false
+        const readied = { seen: false }
         playing.push(this.response.playback.enqueue({
           id: clip.id,
           audio: part.audio,
           signal: this.signal,
-          onStart: () => {
+          ...this.clipHooks(clip, readied),
+          onStart: (startedAtMs) => {
             started = true
             this.response.emit({ type: 'playback-start', segmentId: clip.id, text: clip.text })
-            this.output.onPlaybackStart?.(clip)
+            this.output.onPlaybackStart?.(clip, startedAtMs)
           },
         }).then((status) => {
           if (started) {
             const end = this.clipEnd(status)
             this.response.emit({ type: 'playback-end', segmentId: clip.id, text: clip.text, ...end })
             this.output.onPlaybackEnd?.(clip, end)
+          }
+          else if (readied.seen) {
+            this.output.onPlaybackWithdrawn?.(clip)
           }
           if (status === 'failed')
             this.fail(new Error('Speech playback failed'))
@@ -352,6 +376,25 @@ export class SpeechStream {
     finally {
       this.outputReader?.releaseLock()
       this.outputReader = undefined
+    }
+  }
+
+  /**
+   * The lead-in hooks of one clip: each decoded buffer reaches `onPlaybackReady`, and the response's first buffer may
+   * take a lead-in. `readied.seen` records that the host saw the clip, so a stop before it sounds can withdraw it.
+   */
+  private clipHooks(clip: SpeechClip, readied: { seen: boolean }): Pick<PlaybackClip, 'onReady' | 'maxLeadMs'> {
+    const { output, response } = this
+    if (!output.onPlaybackReady)
+      return {}
+    return {
+      maxLeadMs: SPEECH_LEAD_LIMIT_MS,
+      onReady: (audio) => {
+        readied.seen = true
+        const opening = audio.first && response.takeOpening()
+        const lead = output.onPlaybackReady!(clip, { ...audio, opening })
+        return opening && typeof lead === 'number' && Number.isFinite(lead) ? Math.max(0, Math.min(SPEECH_LEAD_LIMIT_MS, lead)) : 0
+      },
     }
   }
 
@@ -510,6 +553,8 @@ export class VoiceResponse {
   readonly closedSignal = this.lifetime.signal
   readonly playback: PlaybackGroup
   readonly turn: TurnRef
+  /** Whether a buffer of this response has already been offered the opening lead-in. */
+  private openingTaken = false
 
   constructor(turn: TurnRef, private readonly output: SpeechOutput, private readonly onClosed: () => void) {
     this.turn = Object.freeze({ ...turn })
@@ -517,6 +562,14 @@ export class VoiceResponse {
   }
 
   get closed(): boolean { return this.outcome !== undefined }
+
+  /** True for the first buffer of the response that asks, false after: the opening lead-in is offered once per turn. */
+  takeOpening(): boolean {
+    if (this.openingTaken)
+      return false
+    this.openingTaken = true
+    return true
+  }
 
   /** Receives the speech events of this response until the returned function runs. */
   subscribe(listener: (event: SpeechOutputEvent) => void): () => void {

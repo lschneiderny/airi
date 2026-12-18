@@ -24,7 +24,7 @@ export type {
   TranscriptDocument,
 } from './input/types'
 export type { Interruption, VoiceInterruptionEvent } from './interruption'
-export { SpeechStream, VoiceResponse } from './output/response'
+export { SPEECH_LEAD_LIMIT_MS, SpeechStream, VoiceResponse } from './output/response'
 export type { SpeechAudio, SpeechClip, SpeechClipEnd, SpeechOutput, SpeechOutputEvent } from './output/response'
 export { defaultSpeechPreprocessors, toSpeechText } from './output/speech-transformation'
 export type { SpeechTextOptions } from './output/speech-transformation'

@@ -24,7 +24,7 @@ describe('createSpeechOutputLevelPlugin', () => {
     const playback = new Playback({
       nowMs: () => 0,
       play: (clip) => {
-        clip.onStart?.()
+        clip.onStart?.(0)
         return { done: played.promise, stop: async () => ({ throughMs: 0 }) }
       },
       output,

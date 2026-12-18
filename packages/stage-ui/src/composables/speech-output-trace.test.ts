@@ -54,7 +54,7 @@ it.each([
 ])('speaks %j through the voice response without ASCII faces and plays it with them', async (parts, spoken, shown) => {
   const trace = traceSpeechOutput({ sessionId: 'alice', turnId: 'reply' }, 'agent', {
     playback: new Playback({ nowMs: () => 0, play: (clip) => {
-      clip.onStart?.()
+      clip.onStart?.(0)
       return { done: Promise.resolve({ throughMs: 0 }), stop: async () => ({ throughMs: 0 }) }
     } }),
     synthesize: async request => new Blob([request.text]),
@@ -92,7 +92,7 @@ it('records synthesis, playback, and output spans with the fields that timelines
   await trace.output.synthesize(request('Hello.'), new AbortController().signal)
   await vi.waitFor(() => expect(spanNamed(VoiceNames.TTSRequest)?.end).toBeDefined())
   const clip = { id: 'segment-1', text: 'Hello.' }
-  trace.output.onPlaybackStart?.(clip)
+  trace.output.onPlaybackStart?.(clip, 0)
   trace.output.onPlaybackEnd?.(clip, { status: 'stopped', reason: 'speech-input' })
   trace.end()
 
@@ -109,7 +109,7 @@ it('records synthesis, playback, and output spans with the fields that timelines
   expect(playback.status).toBe('cancelled')
   expect(playback.reason).toBe('speech-input')
   expect(spanNamed(VoiceNames.SpeechOutput)?.ids?.[VoiceIdKeys.Turn]).toBe('reply')
-  expect(started).toHaveBeenCalledWith(clip)
+  expect(started).toHaveBeenCalledWith(clip, 0)
   expect(ended).toHaveBeenCalledWith(clip, { status: 'stopped', reason: 'speech-input' })
 })
 
@@ -178,7 +178,7 @@ it('writes the level waveform of a played segment from its playback start', asyn
   await trace.output.synthesize(request('Hello.'), new AbortController().signal)
   await vi.waitFor(() => expect(spanNamed(VoiceNames.TTSRequest)?.end).toBeDefined())
   const clip = { id: 'segment-1', text: 'Hello.' }
-  trace.output.onPlaybackStart?.(clip)
+  trace.output.onPlaybackStart?.(clip, 0)
   await new Promise(resolve => setTimeout(resolve, 120))
   trace.output.onPlaybackEnd?.(clip, { status: 'stopped', reason: 'speech-input' })
   trace.end()
