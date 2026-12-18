@@ -190,6 +190,20 @@ describe('library acting', () => {
     expect(last.head.yaw).toBeGreaterThan(last.eyes.yaw)
   })
 
+  it('turns the head back from a look far round at its own pace, not just behind the eyes', () => {
+    // Something level with her left shoulder, then nothing: she looks back ahead.
+    const frames = play(3, index => index * DT >= 0.2 && index * DT < 1.5 ? { look: { target: [3, 1.6, 0.2] } } : {})
+    const end = Math.round(1.5 / DT)
+    const gaze = (frame: LibraryPerformerFrame) => (frame.attention.head.yaw + frame.attention.eyes.yaw) * 180 / Math.PI
+    expect(gaze(frames[end - 1]!)).toBeGreaterThan(80)
+    const held = frames[end - 1]!.attention.head.yaw
+    // Chasing the eyes alone, the head takes 0.30 s to come half way and the gaze 0.35 s to come back.
+    const halfway = frames.findIndex((frame, index) => index >= end && frame.attention.head.yaw < held / 2) - end
+    const back = frames.findIndex((frame, index) => index >= end && Math.abs(gaze(frame)) < 5) - end
+    expect(halfway * DT).toBeLessThan(0.25)
+    expect(back * DT).toBeLessThan(0.3)
+  })
+
   it('glances mid-walk without changing her route or footing, and looks back before she stops', () => {
     const goal = { x: 0, z: 6, urgency: 0.5 }
     const plain = play(9, () => ({ goal }))
