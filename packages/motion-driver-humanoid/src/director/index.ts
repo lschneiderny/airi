@@ -241,6 +241,12 @@ export interface BodyDirectorInput {
    * when it could not be walked within `PENDING_GOAL_TTL_MS`. `BodyDirectorMemory.wanderAnswer` carries the answer.
    */
   wander: { seq: number, pick: number, lingerSeconds: number } | null
+  /**
+   * Distance, in world units, within which the root at rest counts as at a goal or at home. A gait that lands on its
+   * goal leaves it out for the default; a host that plays matched travel, which stops within a fraction of a step,
+   * passes that fraction, so a stop short of the goal still arrives.
+   */
+  arrivalTolerance?: number
 }
 
 /**
@@ -416,7 +422,8 @@ export function decideBody(
   const inWing = input.reach !== undefined
     && ground !== null
     && Math.abs(clampToZones(input.rootX, input.reach) - input.rootX) > ARRIVAL_TOLERANCE
-  const atHome = Math.abs(input.rootX - input.homeX) <= ARRIVAL_TOLERANCE
+  const arrivalTolerance = input.arrivalTolerance ?? ARRIVAL_TOLERANCE
+  const atHome = Math.abs(input.rootX - input.homeX) <= arrivalTolerance
 
   const leg = input.legLength
   const { refractory } = input
@@ -461,7 +468,7 @@ export function decideBody(
       : reason === 'visit' && cursorDistance <= VISIT_STOP_LEGS * leg
   )
   const arrived = goalX !== null
-    && (reachedCursor || (input.locomotionMode === 'idle' && Math.abs(input.rootX - goalX) <= ARRIVAL_TOLERANCE))
+    && (reachedCursor || (input.locomotionMode === 'idle' && Math.abs(input.rootX - goalX) <= arrivalTolerance))
   if (arrived) {
     // Chases hurry; the corrective approach strolls, so its own arrival never arms a second step.
     if (reachedCursor && reason === 'approach-cursor' && goalUrgency === GOAL_URGENCY.chase)
@@ -760,8 +767,8 @@ export function decideBody(
     && Math.abs(input.cursorX - input.rootX) > CHASE_STOP_LEGS * leg
   if (chasing && ground !== null && input.cursorX !== null && pending === null && canIssue()) {
     const chaseX = clampToZones(input.cursorX - Math.sign(input.cursorX - input.rootX) * CHASE_STOP_LEGS * leg, zones)
-    const sameGoal = reason === 'approach-cursor' && goalX !== null && Math.abs(chaseX - goalX) <= ARRIVAL_TOLERANCE
-    if (!sameGoal && Math.abs(chaseX - input.rootX) > ARRIVAL_TOLERANCE)
+    const sameGoal = reason === 'approach-cursor' && goalX !== null && Math.abs(chaseX - goalX) <= arrivalTolerance
+    if (!sameGoal && Math.abs(chaseX - input.rootX) > arrivalTolerance)
       issue({ x: chaseX, urgency: GOAL_URGENCY.chase, reason: 'approach-cursor' })
   }
 
