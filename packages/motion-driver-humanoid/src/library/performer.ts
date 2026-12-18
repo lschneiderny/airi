@@ -10,7 +10,7 @@ import { clampStyle, DEFAULT_STYLE } from '../acting'
 import { createRandomStream } from '../random'
 import { createAttention, REST_ATTENTION, TRAVEL_ATTENTION } from './attention'
 import { ARRIVE_TOLERANCE, chooseAct, chooseTravel, isWholeBody, styleOf } from './matching'
-import { conjugateQ, difference, partial, smoothstep, unit3, yawQuat } from './math'
+import { conjugateQ, difference, partial, smoothstep, unit3, wrapAngle, yawQuat } from './math'
 
 const FEET = ['left', 'right'] as const
 
@@ -55,6 +55,11 @@ export interface LibraryIntent {
   act: LibraryActRequest | null
   /** Ordinary attention: a point she looks at, in leg lengths; null looks along her way. */
   look?: { target: Vec3 } | null
+  /**
+   * The heading she turns to at rest without a goal, radians from +Z toward +X, such as toward the viewer after she
+   * arrives. Null or absent keeps the heading she has.
+   */
+  facing?: number | null
 }
 
 export interface LibraryPerformerFrame {
@@ -130,6 +135,10 @@ const WAVE_FACING = 50 * Math.PI / 180
 const WAVE_FACING_SLACK = 15 * Math.PI / 180
 /** How far the goal must move before a stride that has just landed is reconsidered, in leg lengths. */
 const GOAL_CHANGE = 0.05
+/** She turns to `facing` when her heading is further off than this. */
+export const FACE_TOLERANCE = (20 * Math.PI) / 180
+/** She settles into her rest this long before she turns to `facing`, so an arrival and the turn read as two beats. */
+export const FACE_SETTLE_SECONDS = 0.5
 
 function pivotAt(contacts: Track['contacts'], foot: Foot, time: number): Pivot['kind'] | null {
   for (const contact of contacts) {
@@ -213,13 +222,15 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
   let gaze = { eyes: { yaw: 0, pitch: 0 }, head: { yaw: 0, pitch: 0 }, looking: false, returning: false }
   let repeats = 0
   let lastFallback: string | null = null
-  /** The playing travel entry turns her to face a wave's target, not toward a goal, so its end is no arrival. */
+  /** The playing travel entry turns her to face a wave's target or the facing asked for at rest, not toward a goal, so its end is no arrival. */
   let facingTurn = false
   /** A wave waiting for the turn toward its target to end. */
   let deferredWave: LibraryActRequest | null = null
   /** The goal the playing entry was chosen for. */
   let decidedGoal: { x: number, z: number } | null = null
   let previous: LibraryPose | null = null
+  /** The entry that plays turns her to `facing`; it ends in a stance, not an arrival. */
+  const turnSteps = library.travel.entries.filter(entry => entry.role === 'step' && entry.turn.max > SMALL_TURN)
   let previousArm: Record<Foot, Quat> | null = null
   const contactIds: Record<Foot, number> = { left: 0, right: 0 }
   const planted: Record<Foot, boolean> = { left: false, right: false }
@@ -369,6 +380,30 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
       repeats = 0
     const anchor: Foot = choice.entry.foot === 'left' ? 'right' : 'left'
     begin(track, choice.entry, at, pose, anchor, choice.warp, choice.steer, phase)
+  }
+
+  /**
+   * At rest without a goal, she turns on the spot toward `facing` once she has settled: a turn step on the foot on the
+   * side she turns to, unless that foot carries her. A wider turn than one step takes the next step after it.
+   */
+  function face(events: LibraryEvent[], facing: number, dt: number): void {
+    if (wholeBody || time - current.start < FACE_SETTLE_SECONDS)
+      return
+    const off = wrapAngle(facing - heading())
+    if (Math.abs(off) <= FACE_TOLERANCE)
+      return
+    const pose: LibraryPose = { ...compose(time, false).pose, contacts: previous!.contacts }
+    const { support } = features(pose, dt).features
+    const free = turnSteps.filter(entry => support === 'both' || support !== entry.foot)
+    const entry = free.find(candidate => candidate.foot === (off > 0 ? 'left' : 'right')) ?? free[0]
+    const track = entry && library.tracks.get(entry.id)
+    if (!entry || !track)
+      return
+    const steer = Math.max(-entry.turn.max, Math.min(entry.turn.max, off))
+    events.push({ kind: 'travel-choice', time, from: current.track.id, chosen: entry.id, warp: 1, steer, candidates: [], phase: 0, goal: null })
+    decidedGoal = null
+    begin(track, entry, time, pose, entry.foot === 'left' ? 'right' : 'left', 1, steer)
+    facingTurn = true
   }
 
   /** The weight an act owns its groups with at `at`: eased in over its preparation, out over its recovery or a fade. */
@@ -687,6 +722,8 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
       if (current === was)
         break
     }
+    if (previous && current.entry === null && intent.goal === null && intent.facing != null)
+      face(events, intent.facing, dt)
     if (previous && !intent.goal)
       varyRest(events, { ...compose(time, false).pose, contacts: previous.contacts })
     const composed = compose(time)

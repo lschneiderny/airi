@@ -291,6 +291,12 @@ export interface RigSolveReport {
   hipsDrop: number
 }
 
+/** A foot's heel and ball on the ground, in model units. */
+export interface FootPoints {
+  heel: Vec3
+  ball: Vec3
+}
+
 /** Seconds over which a released foot hands from its anchored ankle back to the track's swing. */
 const RELEASE_SECONDS = 0.15
 /** A leg never straightens past this share of its length, so the knee keeps a direction to bend in. */
@@ -313,6 +319,8 @@ function axisAngle(axis: Vec3, radians: number): Quat {
 export function createRigSolver(rig: LibraryRig) {
   const anchors: Record<Foot, { point: Vec3, pivot: 'heel' | 'flat' | 'ball', contact: number, yaw: number } | null> = { left: null, right: null }
   const release: Record<Foot, { offset: Vec3, yaw: number, left: number } | null> = { left: null, right: null }
+  /** Where the next solve anchors each named planted foot instead of where the track puts it (`plant`). */
+  let seeds: Partial<Record<Foot, FootPoints>> = {}
   let hipsDrop = 0
 
   function worldPivot(legs: LibraryLegs, ankle: Vec3, foot: Quat, side: Foot, pivot: 'heel' | 'ball'): Vec3 {
@@ -431,7 +439,7 @@ export function createRigSolver(rig: LibraryRig) {
         const held = anchors[side]
         const point = contact.pivot === 'flat' ? 'heel' : contact.pivot
         if (!held || held.contact !== contact.id) {
-          const at = worldPivot(travel, ankle, world[`${side}Foot`]!, side, point)
+          const at = seeds[side]?.[point] ?? worldPivot(travel, ankle, world[`${side}Foot`]!, side, point)
           anchors[side] = { point: [at[0], 0, at[2]], pivot: contact.pivot, contact: contact.id, yaw: trackYaw }
         }
         else {
@@ -478,6 +486,7 @@ export function createRigSolver(rig: LibraryRig) {
       }
     }
 
+    seeds = {}
     // Lower the hips just enough that every planted leg reaches, and let them rise again smoothly.
     let needed = 0
     for (const side of FEET) {
@@ -533,7 +542,20 @@ export function createRigSolver(rig: LibraryRig) {
     }
   }
 
-  return { solve }
+  /**
+   * Anchors each named foot where it already stands, as when the body takes over feet another writer planted: the next
+   * solve holds it by `points.heel`, or by `points.ball` if it stands on its ball, in model units. A foot the next solve
+   * finds in the air keeps no point.
+   */
+  function plant(points: Partial<Record<Foot, FootPoints>>): void {
+    seeds = { ...points }
+    for (const side of FEET) {
+      if (points[side])
+        anchors[side] = null
+    }
+  }
+
+  return { solve, plant }
 }
 
 /** A rig pose's world rotations as local rotations under each present bone's present parent. */

@@ -124,6 +124,24 @@ describe('library trial', () => {
     }
   })
 
+  it('turns on the spot to face the viewer after she arrives, without a second arrival', () => {
+    const performer = createLibraryPerformer({ library, seed: 1, start: START })
+    const frames = Array.from({ length: 900 }, (_, index) => performer.step(DT, {
+      goal: index < 480 ? { x: 4, z: 0, urgency: 0.5 } : null,
+      act: null,
+      facing: 0,
+    }))
+    const arrivals = frames.flatMap((frame, index) => frame.events.some(event => event.kind === 'arrive') ? [index] : [])
+    expect(arrivals).toHaveLength(1)
+    const turns = chosen(frames.slice(arrivals[0]))
+    expect(turns.length).toBeGreaterThan(0)
+    expect(turns.every(id => id.startsWith('turn-step-right'))).toBe(true)
+    const last = frames.at(-1)!
+    expect(last.travel.id).toBe('idle-breathe')
+    expect(Math.abs(2 * Math.atan2(last.pose.facing[1], last.pose.facing[3]))).toBeLessThan((20 * Math.PI) / 180)
+    expect(Math.abs(last.pose.root[0] - 4)).toBeLessThan(0.3)
+  })
+
   it('varies the strides of a long walk by seed and replays each seed', () => {
     const strides = (seed: number) => chosen(run({ seconds: 12, cues: [{ at: 0.1, kind: 'goal', x: 9, urgency: 0.5 }], seed })).join(' ')
     const runs = [1, 2, 3, 4].map(strides)

@@ -646,6 +646,14 @@ describe('body director home, goals, roam and tools', () => {
     expect(walking.intent.locomotion.goalX).toBe(4)
     expect(arrived.intent.locomotion).toMatchObject({ goalX: null, reason: 'stay' })
   })
+
+  it('arrives within the host arrival tolerance where matched travel stops short', () => {
+    const goal = { debugGoal: { seq: 1, x: 4, urgency: WALK_URGENCY } }
+    const issued = decide(world(goal))
+    const short = { nowMs: 2_000, rootX: 3.8, ...goal }
+    expect(decide(world(short), issued.memory).intent.locomotion.goalX).toBe(4)
+    expect(decide(world({ ...short, arrivalTolerance: 0.25 }), issued.memory).intent.locomotion).toMatchObject({ goalX: null, reason: 'stay' })
+  })
 })
 
 describe('body director twenty minute scenario', () => {

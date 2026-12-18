@@ -66,6 +66,12 @@ deterministic motion algorithms for reusable character motion drivers.
   `createLibraryTrial` drives a controlled scene through `decideBody`: goal cues are debug walk goals, wave and nod
   cues gesture requests and a bow a full action, touch and look cues go to the performer, and the trial reports each
   act's end to the director as a host does.
+  An intent's `facing` turns her on the spot toward that heading once she has rested half a second without a goal, as
+  toward the viewer after an arrival; that turn ends without a second `arrive`. `createStageTravel` is how an app stage
+  plays travel: it takes the director's goal and facing in model units, withholds goals from a rig that cannot walk,
+  and returns her root (x, z and heading) with the rig pose relative to it, so the renderer places a node at the root
+  and writes the pose under it. Its `mode` maps the playing entry to the director's locomotion modes, and the director's
+  `arrivalTolerance` input lets a stop that lands within a fraction of a step count as arrived.
 - `./acting`: the acting contract that settings stores and stage routing read without loading the motion library: the
   act labels a host offers (`LIBRARY_ACT_LABELS`), the director clip ids that name them, and the per-model
   `LibraryStyle` with `clampStyle`.
