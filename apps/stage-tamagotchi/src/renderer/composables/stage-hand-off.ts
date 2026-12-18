@@ -1,6 +1,15 @@
+import type { HostSignal, SignalStatus } from '@proj-airi/stage-shared/host-capabilities'
 import type { StageRow, StageRowSlot } from '@proj-airi/stage-shared/stage-world'
 
 import { stageDisplayFor } from '@proj-airi/stage-shared/stage-world'
+
+/**
+ * Whether the host vouches for both signals a crossing needs: where the window is and where the cursor is. Either one
+ * missing, degraded or unknown keeps her on the display the window covers.
+ */
+export function isStageHandOffLive(status: (signal: HostSignal) => SignalStatus | null): boolean {
+  return status('windowOrigin')?.kind === 'live' && status('cursorScreenPoint')?.kind === 'live'
+}
 
 /** How long hand-off stays off after a move the main process could not confirm. */
 export const stageHandOffHoldMs = 10_000
