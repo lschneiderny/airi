@@ -124,6 +124,14 @@ export function createStageTravel(options: StageTravelOptions) {
       style = next
       performer.setStyle(next)
     },
+    /** See the performer's `speechLead`. */
+    speechLead(stresses: readonly { in: number, strength: number }[], allowance: number): number {
+      return performer.speechLead(stresses, allowance)
+    },
+    /** See the performer's `cancelSpeech`. */
+    cancelSpeech(): void {
+      performer.cancelSpeech()
+    },
     /** Her root as of the last frame. */
     get root() {
       return root

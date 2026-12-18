@@ -16,7 +16,7 @@ async function libraryFixture() {
   const pose = new MMDBodyPose(fixture.mmd, fixture.rig)
   const ends: Array<{ seq: number, state: string }> = []
   const body = createMMDLibraryBody(pose, buildLibraryRig(readMMDLibraryRest(pose)), await loadMotionLibrary(), { onEnd: (seq, state) => ends.push({ seq, state }) })
-  const input: MMDLibraryBodyInput = { own: 0, look: null, poke: null, legsHeld: false }
+  const input: MMDLibraryBodyInput = { own: 0, look: null, poke: null, legsHeld: false, speech: false }
   fixture.pipeline.poseStages.length = 0
   fixture.pipeline.surfaceStages.length = 0
   fixture.pipeline.poseStages.push({ id: 'library', run: context => body.run(context, input) })
@@ -45,6 +45,80 @@ describe('mMD library body', () => {
     expect(ends).toEqual([{ seq: 4, state: 'finished' }])
     expect(turn('首')).toBeLessThan(1e-6)
     expect(turn('頭')).toBeLessThan(1e-6)
+  })
+
+  it('eases both arms out when it cancels a beat that took over from another, without a jump', async () => {
+    const { fixture, body, input, step } = await libraryFixture()
+    const ARMS = ['左腕', '左ひじ', '左手首', '右腕', '右ひじ', '右手首']
+    const at = () => ARMS.map(name => fixture.bone(name).quaternion.clone())
+    input.speech = true
+    step(0.2)
+    // The second beat takes over from the first, still recovering, when the speech stops.
+    body.speak([{ in: 1.0, strength: 0.8 }, { in: 1.61, strength: 0.7 }])
+    step(1.05)
+    let last = at()
+    let jump = 0
+    const watch = () => {
+      const now = at()
+      jump = Math.max(jump, ...now.map((quaternion, i) => quaternion.angleTo(last[i]!)))
+      last = now
+    }
+    step(0.2, watch)
+    body.cancelSpeech()
+    step(0.6, watch)
+    // It jumped 85 degrees when only the playing act weighted the arms.
+    expect(jump).toBeLessThan(10 * Math.PI / 180)
+  })
+
+  it('beats none of the stresses that sounded while it did not act her speech once it acts it again', async () => {
+    const { body, input, turn, step } = await libraryFixture()
+    const arms = () => Math.max(turn('右腕'), turn('左腕'))
+    input.speech = true
+    step(0.2)
+    // She walks off while the clip plays; its stress sounds while the library does not act her speech.
+    input.speech = false
+    body.speak([{ in: 0.3, strength: 0.8 }])
+    step(0.6)
+    input.speech = true
+    let peak = 0
+    step(1.2, () => {
+      peak = Math.max(peak, arms())
+    })
+    expect(peak).toBeLessThan(1e-6)
+  })
+
+  it('acts speech with beats only while it acts her speech, never writing the legs or telling the director', async () => {
+    const { fixture, body, input, ends, turn, step } = await libraryFixture()
+    // A beat turns the hips; with MMD's leg IK off, a turned leg could only come from the library.
+    for (const name of ['左足ＩＫ', '右足ＩＫ'])
+      fixture.mmd.ikSolver.setEnabled(fixture.mmd.mesh.skeleton.bones.findIndex(bone => bone.name === name), false)
+    const arms = () => Math.max(turn('右腕'), turn('左腕'))
+    // Not acting speech: no lead, and stresses get no beat.
+    expect(body.speechLead([{ in: 0.1, strength: 0.8 }], 0.15)).toBe(0)
+    body.speak([{ in: 0.6, strength: 0.8 }])
+    step(1)
+    expect(arms()).toBeLessThan(1e-6)
+
+    input.speech = true
+    step(DT)
+    expect(body.speechLead([{ in: 0.1, strength: 0.8 }], 0.15)).toBeGreaterThan(0.1)
+    body.speak([{ in: 0.5, strength: 0.8 }, { in: 1.4, strength: 0.8 }])
+    let peak = 0
+    let legs = 0
+    step(1, () => {
+      peak = Math.max(peak, arms())
+      legs = Math.max(legs, ...LEGS.map(turn))
+    })
+    expect(peak).toBeGreaterThan(10 * Math.PI / 180)
+    expect(legs).toBeLessThan(1e-6)
+    // Cancelled before the second stroke: the arm eases out from where it is and no beat follows.
+    body.cancelSpeech()
+    step(0.1)
+    const easing = arms()
+    expect(easing).toBeGreaterThan(1e-3)
+    step(1.2)
+    expect(arms()).toBeLessThan(1e-6)
+    expect(ends).toEqual([])
   })
 
   it('waves without writing the legs, and eases the arm out when the director stops it early', async () => {

@@ -10,7 +10,7 @@ import { bodyFixture } from './fixture'
 import { MMDBodyPose } from './pose'
 
 describe('mMD standing acting from the library', () => {
-  it('takes her standing once she has stood free a while, keeps the feet planted, and gives it back while she speaks', async () => {
+  it('takes her standing once she has stood free a while, keeps the feet planted and her standing while she speaks, and gives it back to a pet', async () => {
     const { mmd, rig, pipeline, body, bone, input, setInput } = bodyFixture()
     const pose = new MMDBodyPose(mmd, rig)
     body.attachLibrary(createMMDLibraryBody(pose, buildLibraryRig(readMMDLibraryRest(pose)), await loadMotionLibrary(), { onEnd: () => {} }))
@@ -27,14 +27,13 @@ describe('mMD standing acting from the library', () => {
     expect(shares[104]).toBeGreaterThan(0.3)
     expect(shares[104]).toBeLessThan(0.7)
     expect(shares[209]).toBe(1)
-    const speaking = (on: boolean) => setInput({ intent: { ...input.intent, voice: { ...input.intent.voice, speaking: on } } })
-    speaking(true)
+    // Speech keeps her with the library, which acts it; a pet hands her back to the generated body.
+    setInput({ intent: { ...input.intent, voice: { ...input.intent.voice, speaking: true } } })
     for (let frame = 0; frame < 31; frame++)
       pipeline.step(1 / 60)
-    expect(body.libraryShare).toBe(0)
-    // A pause between phrases shorter than the settle time leaves her with the generated body.
-    speaking(false)
-    for (let frame = 0; frame < 60; frame++)
+    expect(body.libraryShare).toBe(1)
+    setInput({ intent: { ...input.intent, touch: { ...input.intent.touch, pet: { ...input.intent.touch.pet, active: true } } } })
+    for (let frame = 0; frame < 31; frame++)
       pipeline.step(1 / 60)
     expect(body.libraryShare).toBe(0)
   })

@@ -1,12 +1,12 @@
 import type { VRMCore } from '@pixiv/three-vrm-core'
-import type { LibraryActBody, LibraryActRequest, LibraryRig, LibraryStyle, RigPose, StageTravel, StageTravelFrame, StageTravelRequest } from '@proj-airi/motion-driver-humanoid/library'
+import type { LibraryActBody, LibraryActRequest, LibraryRig, LibrarySpeech, LibraryStyle, RigPose, StageTravel, StageTravelFrame, StageTravelRequest } from '@proj-airi/motion-driver-humanoid/library'
 import type { MotionLibrary, Vec3 } from '@proj-airi/motion-library'
 import type { AnimationClip, AnimationMixer, Vector3 } from 'three'
 
 import type { VRMMotionFailure, VRMMotionMode, VRMMotionStatus } from '../../stores/vrm-motion'
 
 import { errorMessageFrom } from '@moeru/std'
-import { buildLibraryRig, createRigSolver, createStageTravel, DEFAULT_STYLE, restingLibraryPose, travelStatus } from '@proj-airi/motion-driver-humanoid/library'
+import { buildLibraryRig, createRigSolver, createStageTravel, DEFAULT_STYLE, remainingSpeech, restingLibraryPose, travelStatus } from '@proj-airi/motion-driver-humanoid/library'
 import { loadMotionLibrary } from '@proj-airi/motion-library'
 
 import { loadIdleClip, reAnchorRootPositionTrack } from './animation'
@@ -41,7 +41,8 @@ const NO_TRAVEL: StageTravelRequest = { goal: null, facing: null }
  * before; on the desktop stage the host's goals walk her across the stage.
  *
  * Under Natural the same performer also takes directed acts (`act`), touch reactions, ordinary attention (`look`, which
- * turns the head while the model's look-at keeps the eyes) and the model's optional style. Animation mode ignores them.
+ * turns the head while the model's look-at keeps the eyes), her speech's stresses (`speak`, which it times beats to) and
+ * the model's optional style. Animation mode ignores them.
  */
 export class VRMMotion {
   /** The calibrated rig; null when the model lacks hips, so Natural cannot pose it. */
@@ -61,6 +62,11 @@ export class VRMMotion {
   private act: LibraryActRequest | null = null
   /** Where her attention goes, a world point; converted into the performer's frame each frame as her root moves. */
   private lookPoint: Vector3 | null = null
+  private speechSeq = 0
+  private speech: LibrarySpeech | null = null
+  /** Seconds of frames this motion has run, and that clock when `speech` was measured. */
+  private clock = 0
+  private speechAt = 0
   private style: LibraryStyle = DEFAULT_STYLE
   private readonly loadLibrary: () => Promise<MotionLibrary>
   private readonly loadIdle: (vrm: VRMCore) => Promise<AnimationClip>
@@ -101,6 +107,7 @@ export class VRMMotion {
           return
         // The performer refuses a library without its rest loop, which is the invalid case that matters here.
         this.travel = createStageTravel({ library, rig: this.rig, seed: 1, start: this.travelState ? { x: this.travelState.rootX, yaw: 0 } : undefined, style: this.style })
+        this.ageSpeech()
       }
       else {
         const clip = await this.loadIdle(this.vrm)
@@ -137,6 +144,26 @@ export class VRMMotion {
     return true
   }
 
+  /**
+   * Seconds her first sound should wait for a beat to prepare the first of `stresses` it acts, each `in` seconds after
+   * that sound, within `allowance`; 0 when Natural is not playing.
+   */
+  speechLead(stresses: readonly { in: number, strength: number }[], allowance: number): number {
+    return this.travel && this.state === 'ready' ? this.travel.speechLead(stresses, allowance) : 0
+  }
+
+  /** The stresses of her speech still to come, seconds from now; null when she has nothing more to say. */
+  speak(stresses: readonly { in: number, strength: number }[] | null): void {
+    this.speech = stresses ? { seq: ++this.speechSeq, accents: stresses } : null
+    this.speechAt = this.clock
+  }
+
+  /** Speech stopped early: no more beats, and one that plays eases out from where it is. */
+  cancelSpeech(): void {
+    this.speech = null
+    this.travel?.cancelSpeech()
+  }
+
   /** Where her attention goes, a world point, or null to look ahead. The model's look-at aims the eyes at the same point. */
   look(point: Vector3 | null): void {
     this.lookPoint = point ? (this.lookPoint ?? point.clone()).copy(point) : null
@@ -165,13 +192,14 @@ export class VRMMotion {
 
   /** Writes this frame's pose. Call before `vrm.humanoid.update()`. */
   update(delta: number): void {
+    this.clock += delta
     if (this.state === 'ready' && this.mode === 'animation') {
       this.mixer.update(delta)
       return
     }
     if (this.state === 'ready' && this.travel) {
       const target = this.lookPoint && this.toLibrary(this.lookPoint)
-      const frame = this.travel.step(delta, { act: this.act, look: target && { target } }, this.travelRequest)
+      const frame = this.travel.step(delta, { act: this.act, look: target && { target }, speech: this.speech }, this.travelRequest)
       this.placeRoot(frame.root)
       this.travelState = { rootX: frame.root.x, mode: frame.mode, legLength: this.travel.legLength }
       applyVRMLibraryPose(this.vrm, frame.pose)
@@ -201,6 +229,7 @@ export class VRMMotion {
   /** Puts her root at `x` facing the viewer, as after a drag or a teleport; the foot anchors start over there. */
   place(x: number): void {
     this.travel?.place(x, 0)
+    this.ageSpeech()
     if (this.travel)
       this.placeRoot(this.travel.root)
     this.travelState = { rootX: x, mode: 'idle', legLength: this.rig?.legLength ?? 1 }
@@ -220,10 +249,19 @@ export class VRMMotion {
     this.travel = null
     this.travelRequest = NO_TRAVEL
     this.act = null
+    this.speech = null
     // The animation mode and the safe pose stand at the root's last place, which the stage host still reports, facing
     // the viewer: a turn an act or a walk left belongs to Natural. The look point stays, as the host sets it only on change.
     this.placeRoot({ x: this.travelState?.rootX ?? 0, z: 0, yaw: 0 })
     this.vrm.humanoid.resetNormalizedPose()
+  }
+
+  /** A new performer has heard none of her speech: hand it only the stresses still to come. */
+  private ageSpeech(): void {
+    if (!this.speech)
+      return
+    this.speech = remainingSpeech(this.speech, this.clock - this.speechAt, ++this.speechSeq)
+    this.speechAt = this.clock
   }
 
   /** Moves `vrm.scene` to the travel root; a rig that faces -Z is turned half a turn, as its pose is. */

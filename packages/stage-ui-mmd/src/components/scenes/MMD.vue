@@ -2056,6 +2056,8 @@ defineExpose({
     expressions.setMuted(muted)
     stagePerformer.setMuted(muted)
   },
+  /** Natural only: the library's speech acting, which times beats to the played speech; null without the library. */
+  speechActing: () => body?.speechActing ?? null,
   getMood: () => natural?.mood ?? null,
   listMorphs: () => morphs?.availableMorphs ?? [],
   listMotions: () => animation?.availableClips() ?? [],
