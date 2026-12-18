@@ -168,7 +168,8 @@ export function createMMDLibraryBody(pose: MMDBodyPose, rig: LibraryRig, library
   let request: LibraryActRequest | null = null
   /** The director's performance that plays now, and whether its act has shown yet. */
   let directed: { seq: number, shown: boolean } | null = null
-  let lastPoke: number | null = null
+  /** The poke seen last; undefined until the first frame, whose poke, if any, came before she could answer it. */
+  let lastPoke: number | null | undefined
   const diagnostics = { own: 0, rest: 'idle-breathe', act: null as string | null, looking: false }
   /** The groups of the act that played last frame and its weight; an act cut short eases its groups out from there. */
   let shown: { groups: readonly BodyGroup[], weight: number } | null = null
@@ -257,10 +258,13 @@ export function createMMDLibraryBody(pose: MMDBodyPose, rig: LibraryRig, library
   }
 
   function run(context: MMDFrameContext, input: MMDLibraryBodyInput): void {
-    if (input.poke && input.poke.seq !== lastPoke) {
-      const fresh = lastPoke !== null
+    const poke = input.poke?.seq ?? null
+    if (lastPoke === undefined) {
+      lastPoke = poke
+    }
+    else if (input.poke && input.poke.seq !== lastPoke) {
       lastPoke = input.poke.seq
-      if (fresh && input.own >= 0.5) {
+      if (input.own >= 0.5) {
         // A touch takes over from a directed act, which ends here for the director.
         if (directed)
           options.onEnd(directed.seq, 'finished')
@@ -324,6 +328,8 @@ export function createMMDLibraryBody(pose: MMDBodyPose, rig: LibraryRig, library
       if (directed?.seq !== seq)
         return
       directed = null
+      // A request the performer has not read yet would otherwise start after the cancel.
+      request = null
       performer.cancel()
     },
     setStyle: style => performer.setStyle(style),
