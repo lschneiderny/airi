@@ -8,7 +8,7 @@ import type { StageCharacterPlacement, StageDisplayInfo, StageHostState } from '
 import { errorMessageFrom } from '@moeru/std'
 import { electron } from '@proj-airi/electron-eventa'
 import { useElectronEventaContext, useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
-import { defaultHomeDipX, dipToPlane, homeDipToWorldX, layoutStageRow, placementRectAt, worldToHomeDipX } from '@proj-airi/stage-shared/stage-world'
+import { defaultHomeDipX, dipToPlane, dragRangeOf, homeDipToWorldX, layoutStageRow, placementRectAt, worldToHomeDipX } from '@proj-airi/stage-shared/stage-world'
 import { useHostCapabilitiesStore } from '@proj-airi/stage-shared/stores/host-capabilities'
 import { useExpressionStore } from '@proj-airi/stage-ui-live2d/stores/expression-store'
 import { useMMDExpressionStore, useMMDMotionDiagnostics, useMMDPerformanceSettings } from '@proj-airi/stage-ui-mmd/stores'
@@ -285,6 +285,12 @@ watch([row, () => measuredModelHeight.value !== null, handOff.teleportSeq], ([, 
 
 // Placement: the scene reports work-area DIP; main and the chat use screen DIP.
 const placementRect = shallowRef<PlacementRect | null>(null)
+/** The root x the scene drew `placementRect` at: it emits the root right after each new rectangle. */
+let placementRootX: number | null = null
+function onSceneRoot(x: number) {
+  rootX.value = x
+  placementRootX = x
+}
 watch(stageWorld, (world) => {
   if (!world)
     placementRect.value = null
@@ -390,7 +396,10 @@ useEventListener(window, 'pointermove', (event: PointerEvent) => {
   if (!current.dragging && Math.hypot(event.clientX - current.startX, event.clientY - current.startY) <= dragStartDip)
     return
   const cursorX = dipToPlane(world.calibration, { x: event.clientX, y: event.clientY }, 0).x
-  const x = clamp(current.rootStartX + cursorX - current.worldStartX, world.ground.minX, world.ground.maxX)
+  // The pose she shows can be wider than the half width the ground line assumes, so her drawn rectangle bounds the drag.
+  const rect = placementRect.value
+  const range = rect && placementRootX !== null ? dragRangeOf(world.calibration, world.ground, world.workArea.width, rect, placementRootX) : world.ground
+  const x = clamp(current.rootStartX + cursorX - current.worldStartX, range.minX, range.maxX)
   if (!current.dragging)
     widgetStageRef.value?.setStageDragging(true)
   press.value = { ...current, dragging: true, rootX: x }
@@ -510,7 +519,7 @@ useRafFn(({ timestamp }) => {
         :interaction-seq="interactionSeq"
         :paused="stagePaused"
         @placement="placementRect = $event"
-        @root="rootX = $event"
+        @root="onSceneRoot"
       />
     </div>
     <div
