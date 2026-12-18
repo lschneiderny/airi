@@ -166,9 +166,10 @@ export class MMDBody {
   /** The body model the arms clear, with its volumes as colliders; null when the rig lacks a bone it needs. */
   readonly bodyModel: MMDBodyModel | null
   /**
-   * What the arm gate measures and the collider overlay draws: the model's hard volumes (region `body`), then the
-   * author's kinematic head and neck bodies (region `head`), each at the scale the performer's corrector fitted it to
-   * the rest hang (`MMDBodyPerformer.colliderFit`), without any it fitted to nothing.
+   * What the arm gate measures and the collider overlay draws: the model's hard volumes (region `body`), the author's
+   * kinematic head and neck bodies (region `head`), and the rest shapes of the model's locked garments (region `body`),
+   * each at the scale the performer's corrector fitted it to the rest hang (`MMDBodyPerformer.colliderFit`), without any
+   * it fitted to nothing.
    */
   readonly armVolumes: readonly MMDTouchCollider[]
   private readonly pose: MMDBodyPose
@@ -253,11 +254,12 @@ export class MMDBody {
       this.rootPosition.copy(this.locomotion.frame.root.position)
     this.root = options.root
     const { skeleton, bindMatrix } = mmd.mesh
-    // The arms clear the body model's volumes and rest at its rest abduction. The model fits no head, so the author's
-    // kinematic head and neck bodies follow its volumes; the author's simulated bodies are only reported as cloth contact.
+    // The arms plan around the body model's volumes and rest at its rest abduction; the guard also clears its locked
+    // garments. The model fits no head, so the author's kinematic head and neck bodies follow its volumes; the author's
+    // simulated bodies are only reported as cloth contact.
     this.bodyModel = readMMDBodyModel(mmd, rig)
     const head = buildMMDHeadColliders(mmd.pmx, skeleton.boneInverses, bindMatrix, rig)
-    const bodyRig = this.bodyModel ? buildBodyRigTraits(mmd.pmx, rig, { rest: this.bodyModel.model.rest, volumes: this.bodyModel.volumes }, head, { boneInverses: skeleton.boneInverses, bindMatrix }) : null
+    const bodyRig = this.bodyModel ? buildBodyRigTraits(mmd.pmx, rig, { rest: this.bodyModel.model.rest, volumes: this.bodyModel.volumes, clothing: this.bodyModel.clothing }, head, { boneInverses: skeleton.boneInverses, bindMatrix }) : null
     this.traits = bodyRig?.traits ?? null
     const seed = fnv1a32(options.modelKey)
     this.performer = this.traits
