@@ -7,7 +7,7 @@ import type { MMDTouchCollider } from '../touch/colliders'
 import type { MMDArmVolume } from './rig-traits'
 
 import { PmxObject } from '@moeru/three-mmd'
-import { buildBodyModel } from '@proj-airi/motion-driver-humanoid/body-model'
+import { buildBodyModel, lockedClothing } from '@proj-airi/motion-driver-humanoid/body-model'
 import { Euler, Matrix4, Quaternion, Vector3 } from 'three'
 
 type Side = 'left' | 'right'
@@ -220,6 +220,8 @@ export interface MMDBodyModel {
    * the copy follows the PMX bone of its canonical bone, or its own leg bone, by a fixed offset.
    */
   readonly volumes: readonly MMDArmVolume[]
+  /** The rest shapes of its locked garments (`lockedClothing`), which the arm guard also clears, paired as `volumes` are. */
+  readonly clothing: readonly MMDArmVolume[]
 }
 
 /** The PMX bone a volume follows when posed: its canonical bone, or the leg bone a leg volume turns with. */
@@ -240,7 +242,7 @@ function canonicalBone(bone: BodyBone, canonical: BodyMeshSource['canonical']): 
  * its canonical bone's bind position plus its centre, with its rotation; the offset re-expresses that against the bone
  * it follows, as `buildMMDTouchColliders` does for a rigid body.
  */
-function mmdBodyVolumes(volumes: readonly BodyCollider[], source: BodyMeshSource, mesh: Pick<MMDBodyModelMesh, 'bindMatrix' | 'skeleton'>): MMDArmVolume[] {
+function mmdBodyVolumes(volumes: readonly BodyCollider[], source: BodyMeshSource, mesh: Pick<MMDBodyModelMesh, 'bindMatrix' | 'skeleton'>, prefix = 'body-volume'): MMDArmVolume[] {
   const rotation = new Quaternion()
   // Each copy is paired with its volume, so the scale the performer fits the volume to (`MMDBodyPerformer.colliderFit`)
   // finds it. A canonical bone is a bone of the skeleton the source was read from, so it has a bind inverse.
@@ -250,7 +252,7 @@ function mmdBodyVolumes(volumes: readonly BodyCollider[], source: BodyMeshSource
     rotation.setFromEuler(new Euler(volume.rotation.pitch, volume.rotation.yaw, volume.rotation.roll, 'YXZ'))
     const transform = new Matrix4().compose(new Vector3(anchor.x + volume.centre.x, anchor.y + volume.centre.y, anchor.z + volume.centre.z), rotation, new Vector3(1, 1, 1))
     const collider: MMDTouchCollider = {
-      name: `body-volume-${index}`,
+      name: `${prefix}-${index}`,
       boneIndex,
       region: volume.bone === 'head' || volume.bone === 'neck' ? 'head' : 'body',
       shape: volume.shape,
@@ -273,7 +275,7 @@ export function readMMDBodyModel(mmd: { readonly pmx: MMDBodyModelSource, readon
     return known
   const source = buildMMDBodyMeshSource(mmd.pmx, mmd.mesh, rig)
   const model = source ? buildBodyModel(source) : null
-  const built = source && model ? { source, model, volumes: mmdBodyVolumes(model.volumes, source, mmd.mesh) } : null
+  const built = source && model ? { source, model, volumes: mmdBodyVolumes(model.volumes, source, mmd.mesh), clothing: mmdBodyVolumes(lockedClothing(model), source, mmd.mesh, 'body-clothing') } : null
   models.set(mmd, built)
   return built
 }

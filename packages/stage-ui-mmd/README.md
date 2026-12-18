@@ -458,7 +458,10 @@ shares. The adapter has six parts:
   clear and the body model's rest abduction as each arm's `restAbduct`. The
   colliders are the body model's hard volumes, from the hips to the shoulders
   and on the thighs, followed by the author's kinematic head and neck bodies
-  (`buildMMDHeadColliders`), because the model fits no head. A rig without
+  (`buildMMDHeadColliders`), because the model fits no head. Its `clothing` is
+  the rest shapes of the model's locked garments, which move with the bone they
+  hang from (`lockedClothing`): the arm guard clears them, and the arms do not
+  plan around them. A rig without
   hips, a spine, neck, head, two full arms or a leg length gets no performer.
 - `prepareMMDSecondaryMotion` (`body/secondary-motion.ts`): runs once before
   `mmd.setPhysics`, in the animation manager and in the headless loader. For
@@ -578,7 +581,7 @@ captured weight, or `null` once that weight is 0. Diagnostics publish `arms` (`w
 `hangDeg`, `handBelowHip`, `headPenetration` and `correctionDeg`). `penetration` per side is the gate and must be 0: the overlap, in model units, of the
 arm capsules (radius 0.12 of the segment, the hand reaching 0.65 of the forearm beyond the wrist) with the hard volumes
 of the body model from the hips to the chest and the thighs: her body, her rigid clothing, and flesh on simulated bones,
-fitted to the mesh. No rigid body of the author is in this gate. `clothContact` per side is
+fitted to the mesh, and the rest shapes of its locked garments. No rigid body of the author is in this gate. `clothContact` per side is
 information only: the centerline overlap with the author's DYNAMIC (physics) bodies such as skirt plates, belts and
 wings, which the simulation resolves; a body wider than 0.65 of the shoulder span is skipped. The test skips the first
 half of the upper arm, because the shoulder joint sits beside the chest volumes by construction. The arms rest at the
@@ -628,7 +631,7 @@ state from the same store. Overlay toggles also travel as the Eventa event
 `mmdOverlaySetEvent` on the same channel, and the snapshot's `overlays` field
 reports the flags the stage draws, so a lab opened after a toggle starts with
 the stage's state; the scene adds the IK helper,
-touch-collider wireframes with the volumes the arms clear in a third colour (the body model's hard volumes and the author's head and neck bodies, at the size the arm gate measures them, `MMDBody.armVolumes`), foot anchors, and look-at marker
+touch-collider wireframes with the volumes the arms clear in a third colour (the body model's hard volumes and locked garments and the author's head and neck bodies, at the size the arm gate measures them, `MMDBody.armVolumes`), foot anchors, and look-at marker
 (`src/composables/mmd/overlays.ts`) to its scene only while each flag is on
 and disposes them when it turns off. The stage-mode overlays `floorLine`
 (`y = 0` across the work area at `z = 0`), `groundLine` (`ground.minX` to

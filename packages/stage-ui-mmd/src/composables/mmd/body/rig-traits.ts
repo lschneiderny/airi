@@ -38,7 +38,7 @@ export interface MMDArmVolume {
   readonly collider: MMDTouchCollider
 }
 
-/** The performer's rig traits, with the volumes its colliders were made from, in the order of `traits.colliders`. */
+/** The performer's rig traits, with the volumes its colliders were made from, in the order of `traits.colliders` then `traits.clothing`. */
 export interface MMDBodyRig {
   readonly traits: BodyRigTraits
   readonly volumes: readonly MMDArmVolume[]
@@ -62,13 +62,14 @@ const sub = (a: Vec3, b: Vec3): Vec3 => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - 
  * The body model (`readMMDBodyModel`) gives the two traits that say where her body is from the hips to the shoulders:
  * its hard volumes, which the arms must clear, and each arm's `restAbduct`, the rest abduction it solved. The model fits
  * no head, so `colliders` are its volumes followed by `headBodies`, the author's kinematic head and neck bodies
- * (`buildMMDHeadColliders`), one entry each and in that order. No other authored rigid body reaches the performer.
- * `volumes` pairs each of those colliders with the MMD collider it was made with or from.
+ * (`buildMMDHeadColliders`), one entry each and in that order. The model's locked garments are its `clothing`, which the
+ * arm guard clears and the arms do not plan around. No other authored rigid body reaches the performer. `volumes` pairs
+ * each of those colliders, then each piece of clothing, with the MMD collider it was made with or from.
  */
 export function buildBodyRigTraits(
   pmx: Pick<MMDRigSource, 'bones'>,
   rig: MMDRigProfile,
-  model: Pick<BodyModel, 'rest'> & { readonly volumes: readonly MMDArmVolume[] },
+  model: Pick<BodyModel, 'rest'> & { readonly volumes: readonly MMDArmVolume[], readonly clothing?: readonly MMDArmVolume[] },
   headBodies: readonly MMDTouchCollider[],
   bind: MMDBodyBind,
 ): MMDBodyRig | null {
@@ -174,8 +175,9 @@ export function buildBodyRigTraits(
     eyePitchLimit: neutral.eyePitchLimit,
     // Without both leg chains the corrector never turns a leg volume, so a volume's `leg` tag is ignored there.
     colliders: volumes.map(volume => volume.body),
+    clothing: model.clothing?.map(volume => volume.body) ?? [],
   }
-  return { traits, volumes }
+  return { traits, volumes: [...volumes, ...model.clothing ?? []] }
 }
 
 /**
