@@ -1,3 +1,4 @@
+import { createRandomStream } from '@proj-airi/motion-driver-natural/random'
 import { AWAY_INPUT_IDLE_SECONDS, WATCHING_INPUT_IDLE_SECONDS } from '@proj-airi/stage-shared/performance-state'
 
 export interface Point {
@@ -34,17 +35,6 @@ const typingGap = { min: 1.5, max: 4.5 }
 /** Milliseconds one pointer move takes. */
 const moveDuration = { min: 400, max: 1800 }
 
-function mulberry32(seed: number): () => number {
-  let state = seed >>> 0
-  return () => {
-    state = (state + 0x6D2B79F5) >>> 0
-    let t = state
-    t = Math.imul(t ^ (t >>> 15), t | 1)
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
-
 function between(random: () => number, range: { min: number, max: number }) {
   return range.min + random() * (range.max - range.min)
 }
@@ -59,7 +49,7 @@ function outside(point: Point, rect: Rect, margin: number) {
  * ends before `watchSeconds`; the idle span has no input at all.
  */
 export function planScriptedUser(options: ScriptedUserOptions): { start: Point, steps: ScriptedUserStep[] } {
-  const random = mulberry32(options.seed)
+  const random = createRandomStream(options.seed)
   const margin = options.margin ?? 30
   const { display, avoid } = options
   const pick = (): Point => {
