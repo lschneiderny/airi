@@ -57,6 +57,8 @@ const toeMarginDip = 8
 const dragStartDip = 8
 /** The calibration stands in this model height until the scene has measured the loaded model; PMX models are ~20 units. */
 const provisionalModelHeight = 20
+/** Her half width in model heights until the scene has measured the loaded model. */
+const provisionalHalfWidthInHeights = 0.3
 
 const settingsStore = useSettings()
 const { stageModelRenderer, stageModelSelected, stageModelSelectedUrl } = storeToRefs(settingsStore)
@@ -134,7 +136,12 @@ const rowDisplays = computed<StageRowDisplay[]>((previous) => {
   return previous && isEqual(previous, next) ? previous : next
 })
 // A measurement still published for the model a switch replaced does not size the new one.
-const measuredModelHeight = computed(() => motionDiagnostics.snapshot.loadedModelKey === stageModelSelected.value ? motionDiagnostics.snapshot.stageModel?.height ?? null : null)
+const measuredModel = () => motionDiagnostics.snapshot.loadedModelKey === stageModelSelected.value ? motionDiagnostics.snapshot.stageModel : null
+const measuredModelHeight = computed(() => measuredModel()?.height ?? null)
+// Her measured half width insets the ground line, so her drawn rectangle stays on the work area at either end of it.
+const measuredHalfWidth = computed(() => measuredModel()?.halfWidth ?? null)
+/** Her half width in DIP at the chosen character height, for the default home beside the chat. */
+const halfWidthDip = computed(() => stageCharacterHeight.value * (measuredHalfWidth.value !== null && measuredModelHeight.value ? measuredHalfWidth.value / measuredModelHeight.value : provisionalHalfWidthInHeights))
 // Only MMD and VRM stand in the world, so without them there is no row, no world and no hand-off.
 const row = computed<StageRow | null>(() => {
   if (!standsInWorld.value || rowDisplays.value.length === 0)
@@ -144,7 +151,7 @@ const row = computed<StageRow | null>(() => {
     modelHeight: measuredModelHeight.value ?? provisionalModelHeight,
     characterHeightDip: stageCharacterHeight.value,
     toeMarginDip,
-    halfWidthDip: 0.3 * stageCharacterHeight.value,
+    halfWidth: measuredHalfWidth.value ?? provisionalHalfWidthInHeights * (measuredModelHeight.value ?? provisionalModelHeight),
   })
 })
 const stageSlot = computed(() => row.value?.slots.find(slot => slot.id === stageDisplay.value?.id) ?? null)
@@ -195,7 +202,7 @@ watch(savedHomeDipX, (xDip) => {
 /** The default home of a display: beside the chat on the left. */
 function defaultHomeOn(workArea: { width: number, height: number }): number {
   const chatWidthDip = chatTarget.value.bounds?.width ?? defaultFloatingChatWidthDip
-  return defaultHomeDipX(workArea, 'left', chatWidthDip, 0.3 * stageCharacterHeight.value)
+  return defaultHomeDipX(workArea, 'left', chatWidthDip, halfWidthDip.value)
 }
 
 // A home display without a saved home gets the default once, saved through main so the chat and the next launch agree

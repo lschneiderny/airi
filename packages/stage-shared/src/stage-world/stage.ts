@@ -227,6 +227,11 @@ export function projectCharacterPlacement(calibration: CameraCalibration, extent
   return { x: min.x, y: min.y, width: max.x - min.x, height: max.y - min.y }
 }
 
+/** Her half width about the root for the ground line's inset, model units: the wider side of her measured extent. */
+export function stageHalfWidth(extent: StageExtent): number {
+  return Math.max(-extent.minX, extent.maxX)
+}
+
 /** Caps the stage drawing buffer at one pixel per DIP, so a full-screen work area at a 2x backing scale is not rendered at 4x the pixels. */
 export function stagePixelRatio(devicePixelRatio: number, renderScale: number): number {
   return Math.min(devicePixelRatio * renderScale, 1)

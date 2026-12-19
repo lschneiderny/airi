@@ -15,7 +15,7 @@ const row = layoutStageRow({
   modelHeight: 20,
   characterHeightDip: 560,
   toeMarginDip: 8,
-  halfWidthDip: 168,
+  halfWidth: 6,
 })
 const [laptop, monitor] = row.slots
 /** A root in the stretch of the wing that no display shows. */

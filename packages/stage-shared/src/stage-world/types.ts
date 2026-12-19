@@ -60,6 +60,16 @@ export interface CameraCalibration {
   readonly verticalFov: number
 }
 
+/**
+ * What the desktop stage host reads of a loaded model, in model units: her height from the sole plane to the crown, how
+ * far below her root her soles rest, and her half width about the root (`stageHalfWidth`), which insets the ground line.
+ */
+export interface StageModelMeasure {
+  height: number
+  footBaselineY: number
+  halfWidth: number
+}
+
 /** Reachable root x range on the ground line, inset by the model's half width, in model units. */
 export interface GroundLine {
   readonly minX: number

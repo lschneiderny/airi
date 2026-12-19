@@ -8,7 +8,7 @@ import type { IdleReport } from '@proj-airi/motion-driver-natural/idle-schedule'
 import type { NaturalOrders } from '@proj-airi/motion-driver-natural/natural-motion'
 import type { PerformanceState } from '@proj-airi/stage-shared/performance-state'
 import type { PlacementRect } from '@proj-airi/stage-shared/stage-placement'
-import type { StageWorld } from '@proj-airi/stage-shared/stage-world'
+import type { StageModelMeasure, StageWorld } from '@proj-airi/stage-shared/stage-world'
 
 import type { MMDBodyToolResult } from './body-tool-port'
 import type { MMDStageFrame } from './stage-performer'
@@ -445,7 +445,7 @@ export function createTravelStageHost(report: Pick<TravelStageSources, 'reportId
      * Publishes what the desktop stage reads to place her and what the lab reads, at most ten times a second, with the
      * renderer's `measured` travel, so each snapshot carries the skate peak since the previous one.
      */
-    publish(nowMs: number, snapshot: { modelKey: string | null, stageModel: { height: number, footBaselineY: number } | null, placement: PlacementRect | null, world: StageWorld | undefined, measured?: TravelStageMeasured }, force = false) {
+    publish(nowMs: number, snapshot: { modelKey: string | null, stageModel: StageModelMeasure | null, placement: PlacementRect | null, world: StageWorld | undefined, measured?: TravelStageMeasured }, force = false) {
       const roam = diagnostics.roamModeRequest
       if (roam && roam.seq !== roamSeq) {
         roamSeq = roam.seq

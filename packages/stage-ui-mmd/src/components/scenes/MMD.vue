@@ -30,7 +30,7 @@ import type { ExpressionPerformanceSettings, HoldCommand, MoodDose, SlotCommand,
 import type { PerformanceState } from '@proj-airi/stage-shared/performance-state'
 import type { SelfObservation } from '@proj-airi/stage-shared/situation'
 import type { PlacementRect } from '@proj-airi/stage-shared/stage-placement'
-import type { StageExtent, StageWorld } from '@proj-airi/stage-shared/stage-world'
+import type { StageExtent, StageModelMeasure, StageWorld } from '@proj-airi/stage-shared/stage-world'
 import type { AnimationClip, SkinnedMesh, Texture } from 'three'
 
 import type { GazeOffset, MMDAnimationManager, MorphController } from '../../composables/mmd'
@@ -57,7 +57,7 @@ import { loadMotionLibrary } from '@proj-airi/motion-library'
 import { coverRect } from '@proj-airi/stage-shared'
 import { defaultExpressionPerformanceSettings, Emotion, EMOTION_VALUES, selectManualHold } from '@proj-airi/stage-shared/expression-performance'
 import { screenInwardness } from '@proj-airi/stage-shared/stage-placement'
-import { applyStageCamera, applyStageRoot, dipToPlane, measureStageExtent, projectCharacterPlacement, rowInputs, stagePixelRatio, worldToDip } from '@proj-airi/stage-shared/stage-world'
+import { applyStageCamera, applyStageRoot, dipToPlane, measureStageExtent, projectCharacterPlacement, rowInputs, stageHalfWidth, stagePixelRatio, worldToDip } from '@proj-airi/stage-shared/stage-world'
 import { Screen } from '@proj-airi/ui'
 import { useEventListener } from '@vueuse/core'
 import { storeToRefs } from 'pinia'
@@ -407,7 +407,7 @@ let stageRootX = 0
 let stageRootZ = 0
 let stageRootYaw = 0
 const characterPlacement = shallowRef<PlacementRect | null>(null)
-const stageModel = shallowRef<{ height: number, footBaselineY: number } | null>(null)
+const stageModel = shallowRef<StageModelMeasure | null>(null)
 
 // Lip-sync owns Vue lifecycle hooks, so it must be created during setup.
 const lipSync = useMMDLipSync(
@@ -642,7 +642,7 @@ function frameCamera() {
     const measured = measureStageExtent(bounds)
     stageFootBaselineY = measured.footBaselineY
     stageExtent = measured.extent
-    stageModel.value = { height: measured.extent.height, footBaselineY: stageFootBaselineY }
+    stageModel.value = { height: measured.extent.height, footBaselineY: stageFootBaselineY, halfWidth: stageHalfWidth(measured.extent) }
     stageRootX = props.stageWorld.homeX
     stageRootZ = 0
     stageRootYaw = 0
