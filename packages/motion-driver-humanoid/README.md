@@ -310,7 +310,10 @@ creation. A foot-contact adapter consumes the events; this module never moves
 feet or writes bones.
 
 Pass `allowTurn: false` while another planner owns facing, such as locomotion:
-no turn steps are planned and `facingYaw` passes through.
+no turn steps are planned and `facingYaw` passes through. Pass `feetCarried:
+true` while another writer carries her feet, such as a gait or library travel
+through its hand-back: she stands centred, as through a turn, so neither heel is
+lifted about its ball when the writer hands a planted heel back.
 
 Time is supplied only through `dt` in seconds, with no clocks or randomness.
 Dwell, step and refractory boundaries are split inside a tick rather than

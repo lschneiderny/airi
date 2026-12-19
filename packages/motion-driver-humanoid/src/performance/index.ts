@@ -291,8 +291,9 @@ class BodyPerformer {
     this.heldSaccade = stack.plan.holdGaze ? this.heldSaccade ?? input.gaze.saccadeSeq : null
     // A layer's planned support comes first. A turn centres her weight while its steps go, since stepping in place from a
     // full weight shift leaves the stance leg straight and short of the swing foot's target, then leans her on the foot
-    // that stepped last for the square-up; both quickly.
-    const support = stack.plan.support ?? this.turnSupport
+    // that stepped last for the square-up; both quickly. While another writer carries her feet she stands centred too, so
+    // her free heel rises about its ball only when her own weight shift comes after the hand-back (#437).
+    const support = stack.plan.support ?? this.turnSupport ?? (input.feetCarried ? 0 : null)
     state.posture.quick = stack.plan.support === null && this.turnSupport !== null
     if (support !== null || stack.plan.gaze !== null || this.heldSaccade !== null) {
       this.mapped ??= { ...input, posture: { ...input.posture }, gaze: { ...input.gaze } }

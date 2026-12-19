@@ -37,6 +37,8 @@ export interface MMDBodyTick {
   readonly alpha: number
   readonly facingYaw: number
   readonly allowTurn: boolean
+  /** A gait or library travel carries her feet (`BodyPerformanceInput.feetCarried`). */
+  readonly feetCarried?: boolean
   readonly rootVelocity: Readonly<Vec3>
   readonly gait: BodyPerformanceInput['gait']
   /** The trunk she shows while the library turns it (`BodyPerformanceInput.trunk`); absent or null otherwise. */
@@ -118,6 +120,7 @@ export class MMDBodyIntent {
     directive: { stance: 'stand' as BodyPerformanceInput['directive']['stance'], rest: 'none' as BodyPerformanceInput['directive']['rest'], act: null },
     facingYaw: 0,
     allowTurn: false,
+    feetCarried: false,
     viewerYaw: 0,
     dragging: false,
     attention: { approach: 0, cursorShare: 0 },
@@ -258,6 +261,7 @@ export class MMDBodyIntent {
     input.groovePhase = groovePhaseTo === null || groovePhaseFrom === null ? groovePhaseTo : groovePhaseFrom + (groovePhaseTo - groovePhaseFrom) * state.alpha
     input.facingYaw = state.facingYaw
     input.allowTurn = state.allowTurn
+    input.feetCarried = state.feetCarried === true
     input.rootVelocity.x = state.rootVelocity.x
     input.rootVelocity.y = state.rootVelocity.y
     input.rootVelocity.z = state.rootVelocity.z

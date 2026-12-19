@@ -744,7 +744,7 @@ export class MMDBody {
         this.facing *= Math.exp(-BODY_TICK / FACING_HANDOFF)
       if (!this.performer)
         continue
-      this.performer.step(this.intent.tick({ alpha: (k + 1) / due, facingYaw: this.facing, allowTurn: !moving, rootVelocity: this.rootVelocity, gait, trunk: this.libraryTrunk, voiceHeld: this.library !== null && this.libraryOwn > 0 }))
+      this.performer.step(this.intent.tick({ alpha: (k + 1) / due, facingYaw: this.facing, allowTurn: !moving, feetCarried: moving, rootVelocity: this.rootVelocity, gait, trunk: this.libraryTrunk, voiceHeld: this.library !== null && this.libraryOwn > 0 }))
       const frame = this.performer.frame
       if (!frame)
         continue
