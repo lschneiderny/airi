@@ -252,13 +252,14 @@ describe('mmd library travel', () => {
     expect(reported).toBeLessThan(0.02)
   })
 
-  it('keeps both feet on the floor after the library hands them back to a stance that lifts a free heel', () => {
+  // A held emotion plans its own support, which must not shift her weight while the library carries her either.
+  it.each([null, 'sleepy'] as const)('keeps both feet on the floor after the library hands them back to a stance that lifts a free heel (held %s)', (emotion) => {
     // Natural lifts the heel of the leg her weight leaves, about its ball. The library holds a planted heel through the
     // hand-back, so a free heel already lifted while she walked turned that foot toe-down about the held heel: the ball
     // sank through the floor (0.22 units here, 0.15 on a real rig), the foot stayed planted there, and on the real rig
     // the leg could no longer reach it (#437).
-    const { pipeline, body, mmd, rig, bone, setInput } = bodyFixture(0, Math.PI, { toeIk: true })
-    setInput({ rootMotion: true })
+    const { pipeline, body, mmd, rig, bone, input, setInput } = bodyFixture(0, Math.PI, { toeIk: true })
+    setInput({ rootMotion: true, intent: { ...input.intent, held: { ...input.intent.held, emotion, strength: emotion ? 1 : 0, level: emotion ? 1 : 0 } } })
     body.setLibraryTravel(library)
     const pivots = buildLibraryRig(readMMDLibraryRest(new MMDBodyPose(mmd, rig))).travel
     if (!pivots.available)
@@ -273,7 +274,6 @@ describe('mmd library travel', () => {
       pipeline.step(1 / 60)
     const floor = lowest()
     body.setLocomotionGoal({ goalX: 12, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'debug' })
-    const travel = (body as unknown as { libraryTravel: { holding: boolean, weight: number } }).libraryTravel
     let released = false
     let rested = 0
     let sink = 0
@@ -282,10 +282,10 @@ describe('mmd library travel', () => {
       const locomotion = body.diagnostics.locomotion!
       if (locomotion.goalX !== null && Math.abs(locomotion.position.x - 12) < 2)
         body.setLocomotionGoal(null)
-      released ||= locomotion.goalX === null && !travel.holding
+      released ||= locomotion.goalX === null && locomotion.mode === 'idle'
       if (!released)
         continue
-      if (travel.weight === 0)
+      if (locomotion.weight === 0)
         rested++
       sink = Math.max(sink, floor - lowest())
     }
