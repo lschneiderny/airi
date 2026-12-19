@@ -837,7 +837,19 @@ export function decideBody(
     const isLook = tool.kind === 'look-at'
     const untilMs = isLook ? refractory.lookToolUntilMs : refractory.moveToolUntilMs
     const unavailable = !isLook && (ground === null || (tool.kind === 'come-here' && input.chat === null))
-    if (nowMs < untilMs) {
+    // A move tool that names a new destination for the user's latest walk, the one a closed gate holds before the one she
+    // walks, replaces it inside the move refractory (issue 465). A repeat of that walk, a request once it has ended, and
+    // one on the frame Stop walking or a drag ends it still wait.
+    const journeyX = pending?.reason === 'tool'
+      ? (pending.chat && input.chat !== null ? clampToZones(input.chat.standX, zones) : pending.x)
+      : goalX !== null && reason === 'tool'
+        ? goalX
+        : null
+    const destinationX = isLook || unavailable
+      ? null
+      : clampToZones(tool.kind === 'come-here' && input.chat !== null ? input.chat.standX : input.homeX, zones)
+    const redirects = !cancelTravel && !dropped && journeyX !== null && destinationX !== null && Math.abs(destinationX - journeyX) > arrivalTolerance
+    if (nowMs < untilMs && !redirects) {
       toolRefused = true
       toolRetryAfterMs = untilMs - nowMs
       toolRefusalReason = 'refractory'
@@ -891,17 +903,18 @@ export function decideBody(
     wanderStay = null
     refuseWander()
   }
-  const gateOpen = ground !== null
+  // Her body is free to walk: on the ground, standing, with no drag and no clip holding her root or her whole body.
+  const bodyFree = ground !== null
     && !input.dragging
     && stance === 'stand'
     && !input.clipOwnsRoot
     && performing?.request.layer !== 'full'
-    && !input.speaking
-    && input.performance.mode !== 'talking'
+  const gateOpen = bodyFree && !input.speaking && input.performance.mode !== 'talking'
   let issued = false
   const canIssue = () => gateOpen && !issued && (goalX === null || goalSinceMs === null || nowMs - goalSinceMs >= GOAL_MIN_DWELL_MS)
-  // The user's own request answers at once: locomotion redirects her at her first safe support.
-  const canIssueRequest = (goal: BodyGoalRequest) => USER_GOAL_REASONS.has(goal.reason) ? gateOpen && !issued : canIssue()
+  // The user's own request answers at once: locomotion redirects her at her first safe support. Speech holds back a walk
+  // she has not started, never a change to one under way.
+  const canIssueRequest = (goal: BodyGoalRequest) => USER_GOAL_REASONS.has(goal.reason) ? (gateOpen || (bodyFree && goalX !== null)) && !issued : canIssue()
   const issue = (goal: BodyGoalRequest) => {
     endGoal('replaced')
     cursorStepPending = false

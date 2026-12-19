@@ -584,17 +584,129 @@ describe('body director home, goals, roam and tools', () => {
     expect(home.intent.locomotion).toMatchObject({ goalX: 1, reason: 'tool', urgency: WALK_URGENCY })
   })
 
-  it('refuses a second movement tool inside the shared refractory the input carries and accepts it after', () => {
+  it('refuses a second movement tool inside the shared refractory once her walk has ended, and accepts it after', () => {
     const moving = refractory({ moveToolUntilMs: MOVE_TOOL_MS })
     const first = decide(world({ chat: chatAt(6), toolRequest: { seq: 1, kind: 'come-here' } }))
-    const refused = decide(world({ nowMs: 1_000, chat: chatAt(6), refractory: moving, toolRequest: { seq: 2, kind: 'go-home' } }), first.memory)
-    const accepted = decide(world({ nowMs: MOVE_TOOL_MS, rootX: 6, chat: chatAt(6), refractory: moving, toolRequest: { seq: 3, kind: 'go-home' } }), refused.memory)
+    const arrived = decide(world({ nowMs: 8_000, rootX: 5, chat: chatAt(6), refractory: moving }), first.memory)
+    const refused = decide(world({ nowMs: 9_000, rootX: 5, chat: chatAt(6), refractory: moving, toolRequest: { seq: 2, kind: 'go-home' } }), arrived.memory)
+    const accepted = decide(world({ nowMs: MOVE_TOOL_MS, rootX: 5, chat: chatAt(6), refractory: moving, toolRequest: { seq: 3, kind: 'go-home' } }), refused.memory)
 
-    expect(refused.memory).toMatchObject({ lastToolSeq: 2, toolRefused: true, toolRetryAfterMs: MOVE_TOOL_MS - 1_000 })
+    expect(arrived.memory.goalEnd).toMatchObject({ outcome: 'arrived', reason: 'tool' })
+    expect(refused.memory).toMatchObject({ lastToolSeq: 2, toolRefused: true, toolRetryAfterMs: MOVE_TOOL_MS - 9_000 })
     expect(refused.reports).toEqual([])
-    expect(refused.intent.locomotion).toMatchObject({ goalX: 5, reason: 'tool' })
+    expect(refused.intent.locomotion.goalX).toBeNull()
     expect(accepted.memory.toolRefused).toBe(false)
     expect(accepted.intent.locomotion.goalX).toBe(0)
+  })
+
+  describe('a fresh explicit destination during the user\'s walk', () => {
+    const moving = refractory({ moveToolUntilMs: MOVE_TOOL_MS })
+    const comeHere = (overrides: Partial<DirectorInput> = {}) => decide(world({ rootX: 0, chat: chatAt(8), toolRequest: { seq: 1, kind: 'come-here' }, ...overrides }))
+    const goHome = (overrides: Partial<DirectorInput> = {}) => decide(world({ rootX: 7, homeX: 0, chat: chatAt(8), toolRequest: { seq: 1, kind: 'go-home' }, ...overrides }))
+
+    it.each([
+      ['Go home during Come here', comeHere, { kind: 'go-home' as const, rootX: 3, goalX: 0 }],
+      ['Come here during Go home', goHome, { kind: 'come-here' as const, rootX: 4, goalX: 7 }],
+    ])('%s replaces the walk inside the move refractory, and the mind re-arms it', (_name, start, next) => {
+      const first = start()
+      const replaced = decide(world({ nowMs: 2_000, rootX: next.rootX, locomotionMode: 'walking', chat: chatAt(8), refractory: moving, toolRequest: { seq: 2, kind: next.kind } }), first.memory)
+
+      expect(replaced.memory).toMatchObject({ lastToolSeq: 2, toolRefused: false, toolRefusalReason: null })
+      expect(replaced.reports).toEqual([{ kind: 'tool-accepted', tool: next.kind }])
+      expect(replaced.intent.locomotion).toMatchObject({ goalX: next.goalX, reason: 'tool' })
+      expect(replaced.memory.goalEnd).toMatchObject({ outcome: 'replaced', reason: 'tool' })
+    })
+
+    it('refuses the same request again, and one whose destination lies within arrival tolerance of her goal', () => {
+      const first = comeHere()
+      const repeated = decide(world({ nowMs: 2_000, rootX: 3, locomotionMode: 'walking', chat: chatAt(8), refractory: moving, toolRequest: { seq: 2, kind: 'come-here' } }), first.memory)
+      // Her home lies where the chat would stand her: Go home names the walk she is already on.
+      const sameSpot = decide(world({ nowMs: 3_000, rootX: 4, homeX: 7.1, locomotionMode: 'walking', chat: chatAt(8), refractory: moving, toolRequest: { seq: 3, kind: 'go-home' } }), repeated.memory)
+
+      for (const refused of [repeated, sameSpot]) {
+        expect(refused.memory).toMatchObject({ toolRefused: true, toolRefusalReason: 'refractory' })
+        expect(refused.reports).toEqual([])
+        expect(refused.intent.locomotion).toMatchObject({ goalX: 7, reason: 'tool' })
+      }
+    })
+
+    it('keeps the refractory for a walk she chose herself, after Stop walking, and after a drag', () => {
+      const chase = decide(world({ cursorX: 10, cursorOnStage: true, attend: { untilMs: 60_000, touchSeq: 1, chatSeq: 0, chatOpenSeq: 0 } }))
+      const duringChase = decide(world({ nowMs: 1_000, rootX: 2, locomotionMode: 'walking', cursorX: 10, cursorOnStage: true, attend: { untilMs: 60_000, touchSeq: 1, chatSeq: 0, chatOpenSeq: 0 }, refractory: moving, toolRequest: { seq: 2, kind: 'go-home' } }), chase.memory)
+      const first = comeHere()
+      const stopped = decide(world({ nowMs: 1_000, rootX: 2, locomotionMode: 'walking', chat: chatAt(8), refractory: moving, stopWalkingSeq: 1 }), first.memory)
+      const afterStop = decide(world({ nowMs: 2_000, rootX: 2.2, chat: chatAt(8), refractory: moving, stopWalkingSeq: 1, toolRequest: { seq: 2, kind: 'go-home' } }), stopped.memory)
+      const dragged = decide(world({ nowMs: 1_000, rootX: 2, chat: chatAt(8), refractory: moving, dragging: true }), first.memory)
+      const afterDrag = decide(world({ nowMs: 2_000, rootX: 2, chat: chatAt(8), refractory: moving, dragEnd: { seq: 1, cursorX: 2 }, toolRequest: { seq: 2, kind: 'go-home' } }), dragged.memory)
+
+      expect(chase.intent.locomotion.reason).toBe('approach-cursor')
+      for (const refused of [duringChase, afterStop, afterDrag])
+        expect(refused.memory).toMatchObject({ toolRefused: true, toolRefusalReason: 'refractory' })
+      expect(afterStop.intent.locomotion.goalX).toBeNull()
+      expect(afterDrag.intent.locomotion.goalX).toBeNull()
+    })
+
+    it('replaces the walk at once while she talks, as she already walks', () => {
+      const first = comeHere()
+      const replaced = decide(world({ nowMs: 2_000, rootX: 3, locomotionMode: 'walking', speaking: true, performance: performance('talking'), chat: chatAt(8), refractory: moving, toolRequest: { seq: 2, kind: 'go-home' } }), first.memory)
+
+      expect(replaced.intent.locomotion).toMatchObject({ goalX: 0, reason: 'tool' })
+      expect(replaced.memory.pendingGoal).toBeNull()
+    })
+
+    it('holds a request from rest while she talks, and walks it once she stops', () => {
+      const talking = { speaking: true, performance: performance('talking'), chat: chatAt(8) }
+      const held = decide(world({ ...talking, toolRequest: { seq: 1, kind: 'come-here' } }))
+      const walked = decide(world({ nowMs: 1_000, chat: chatAt(8), refractory: moving, toolRequest: { seq: 1, kind: 'come-here' } }), held.memory)
+
+      expect(held.memory).toMatchObject({ toolRefused: false, pendingGoal: { x: 7, reason: 'tool' } })
+      expect(held.intent.locomotion.goalX).toBeNull()
+      expect(walked.intent.locomotion).toMatchObject({ goalX: 7, reason: 'tool' })
+    })
+
+    it('judges each request against the newest one while a closed gate holds it, so a return to the first walk wins too', () => {
+      const first = comeHere()
+      // A full-body clip that started before the walk was asked for holds every request; her goal stays the first.
+      const bowing = decide(world({ nowMs: 500, rootX: 1, locomotionMode: 'walking', chat: chatAt(8), refractory: moving, actionRequest: action(1) }), first.memory)
+      const home = decide(world({ nowMs: 1_000, rootX: 1, chat: chatAt(8), refractory: moving, actionRequest: action(1), toolRequest: { seq: 2, kind: 'go-home' } }), bowing.memory)
+      const back = decide(world({ nowMs: 1_500, rootX: 1, chat: chatAt(8), refractory: moving, actionRequest: action(1), toolRequest: { seq: 3, kind: 'come-here' } }), home.memory)
+      const again = decide(world({ nowMs: 2_000, rootX: 1, chat: chatAt(8), refractory: moving, actionRequest: action(1), toolRequest: { seq: 4, kind: 'come-here' } }), back.memory)
+      const released = decide(world({ nowMs: 3_000, rootX: 1, chat: chatAt(8), refractory: moving, actionRequest: action(1), actionFeedback: { seq: 1, state: 'finished' } }), again.memory)
+
+      expect(home.memory).toMatchObject({ toolRefused: false, pendingGoal: { x: 0, reason: 'tool' } })
+      expect(home.reports).toContainEqual({ kind: 'tool-accepted', tool: 'go-home' })
+      expect(back.memory).toMatchObject({ toolRefused: false, pendingGoal: { x: 7, reason: 'tool' } })
+      expect(again.memory).toMatchObject({ toolRefused: true, toolRefusalReason: 'refractory', pendingGoal: { x: 7 } })
+      expect(released.intent.locomotion).toMatchObject({ goalX: 7, reason: 'tool' })
+    })
+
+    it('judges a request against the replacement a clip that owns her root holds, not the walk it replaces', () => {
+      const first = comeHere()
+      const owned = { rootX: 3, locomotionMode: 'walking' as const, clipOwnsRoot: true, chat: chatAt(8), refractory: moving }
+      const home = decide(world({ nowMs: 1_000, ...owned, toolRequest: { seq: 2, kind: 'go-home' } }), first.memory)
+      const back = decide(world({ nowMs: 1_500, ...owned, toolRequest: { seq: 3, kind: 'come-here' } }), home.memory)
+      const released = decide(world({ nowMs: 2_000, rootX: 3, locomotionMode: 'walking', chat: chatAt(8), refractory: moving }), back.memory)
+
+      expect(home.intent.locomotion.goalX).toBe(7)
+      expect(home.memory).toMatchObject({ toolRefused: false, pendingGoal: { x: 0, reason: 'tool' } })
+      expect(home.reports).toContainEqual({ kind: 'tool-accepted', tool: 'go-home' })
+      expect(back.memory).toMatchObject({ toolRefused: false, toolRefusalReason: null, pendingGoal: { x: 7, reason: 'tool' } })
+      expect(released.intent.locomotion).toMatchObject({ goalX: 7, reason: 'tool' })
+      expect(released.memory.pendingGoal).toBeNull()
+    })
+
+    it('refuses a replacement on the frame Stop walking or a drag ends the walk, so the refractory runs on', () => {
+      const first = comeHere()
+      const request = { nowMs: 2_000, rootX: 3, locomotionMode: 'walking' as const, chat: chatAt(8), refractory: moving, toolRequest: { seq: 2, kind: 'go-home' as const } }
+      const stopped = decide(world({ ...request, stopWalkingSeq: 1 }), first.memory)
+      const dropped = decide(world({ ...request, dragEnd: { seq: 1, cursorX: 3 } }), first.memory)
+
+      for (const both of [stopped, dropped]) {
+        expect(both.memory).toMatchObject({ toolRefused: true, toolRefusalReason: 'refractory', pendingGoal: null })
+        expect(both.reports).toEqual([])
+        expect(both.intent.locomotion.goalX).toBeNull()
+      }
+    })
   })
 
   it('keeps the look refractory independent of the movement refractory', () => {
@@ -965,7 +1077,7 @@ describe('body director actions', () => {
     const noWorld = decide(input({ toolRequest: { seq: 1, kind: 'go-home' } }))
     const first = decide(world({ chat: chatAt(6), toolRequest: { seq: 1, kind: 'come-here' } }))
     const moving = refractory({ moveToolUntilMs: MOVE_TOOL_MS })
-    const refused = decide(world({ nowMs: 1_000, chat: chatAt(6), refractory: moving, toolRequest: { seq: 2, kind: 'go-home' } }), first.memory)
+    const refused = decide(world({ nowMs: 1_000, chat: chatAt(6), refractory: moving, toolRequest: { seq: 2, kind: 'come-here' } }), first.memory)
     const accepted = decide(world({ nowMs: MOVE_TOOL_MS, chat: chatAt(6), refractory: moving, toolRequest: { seq: 3, kind: 'go-home' } }), refused.memory)
 
     expect(closed.memory).toMatchObject({ toolRefused: true, toolRefusalReason: 'chat-closed' })

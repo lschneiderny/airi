@@ -622,8 +622,13 @@ resting within that threshold, or losing the range, stage cursor, or attend
 window spends the correction; its own arrival never arms another. A visit
 ended within reach lingers as on arrival. A visit due with the cursor already that
 close arrives in place without walking. A goal waits while
-she speaks and is dropped after `PENDING_GOAL_TTL_MS`. Tool requests are
-refused inside the movement or look refractory of the `refractory` input. The
+she speaks and is dropped after `PENDING_GOAL_TTL_MS`; a goal the user asks for
+while she already walks replaces that walk at once, speech or not. Tool requests are
+refused inside the movement or look refractory of the `refractory` input, except
+a come-here or go-home whose destination lies more than the arrival tolerance from
+the user's latest walk, the one a closed gate holds or else the one she walks: it
+replaces that walk. A repeat of it, or any move tool once it has ended, a Stop
+walking or drag has cancelled it, or while she walks on her own, is refused. The
 boundary is fixed: the director chooses goals and never moves the
 root; locomotion integrates the position, gait phase, step targets, arm swing
 and root yaw, and never chooses a goal.
