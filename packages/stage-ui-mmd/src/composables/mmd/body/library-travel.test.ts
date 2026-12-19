@@ -294,6 +294,43 @@ describe('mmd library travel', () => {
     expect(sink).toBeLessThan(0.03)
   })
 
+  it('keeps her feet under her hips as she turns home after walks that end facing away', () => {
+    // Each walk takes the hip yaw her stance turned to onto the root, but the foot stage kept summing the turn steps
+    // before it. After a few walks Natural's next turn set each foot down that far off her hips: 90 degrees after 24
+    // walks on a real rig, a leg too twisted to reach its foot, which stood on its toes (#437).
+    const { pipeline, body, mesh, bone, setInput } = bodyFixture(0, Math.PI, { toeIk: true })
+    // The viewer straight ahead and far away, so each walk's arrival facing leaves her turned from her home.
+    setInput({ rootMotion: true, points: { cursor: null, chat: null, camera: new Vector3(0, 21, 4000) } })
+    body.setLibraryTravel(library)
+    const yaw = (from: Vector3, to: Vector3) => Math.atan2(to.x - from.x, to.z - from.z)
+    const twist = () => {
+      const pelvis = new Vector3(0, 0, 1).applyQuaternion(bone('下半身').getWorldQuaternion(new Quaternion()))
+      const facing = Math.atan2(pelvis.x, pelvis.z)
+      return (['左', '右'] as const).map(side => yaw(bone(`${side}足首`).getWorldPosition(new Vector3()), bone(`${side}つま先`).getWorldPosition(new Vector3())) - facing)
+    }
+    for (let frame = 0; frame < 120; frame++)
+      pipeline.step(1 / 60)
+    const stood = twist()
+    const walks = [{ goalX: -3, facing: Math.PI / 4 }, { goalX: 4, facing: Math.PI / 4 }, { goalX: -2, facing: -Math.PI / 4 }, { goalX: 5, facing: Math.PI / 4 }]
+    let worst = 0
+    for (const walk of walks) {
+      body.setLocomotionGoal({ goalX: walk.goalX, urgency: WALK_URGENCY, arriveFacing: walk.facing, reason: 'debug' })
+      let rested = 0
+      for (let frame = 0; frame < 2400 && rested < 240; frame++) {
+        pipeline.step(1 / 60)
+        const locomotion = body.diagnostics.locomotion!
+        if (locomotion.goalX !== null && locomotion.mode === 'idle' && Math.abs(mesh.position.x - walk.goalX) < 2.5)
+          body.setLocomotionGoal(null)
+        rested = locomotion.goalX === null && locomotion.weight === 0 ? rested + 1 : 0
+      }
+      expect(rested).toBe(240)
+      expect(body.diagnostics.lookAt.turning).toBe(false)
+      worst = Math.max(worst, ...twist().map((angle, index) => Math.abs(Math.atan2(Math.sin(angle - stood[index]!), Math.cos(angle - stood[index]!)))))
+    }
+    expect(body.diagnostics.lookAt.turns).toBeGreaterThan(2)
+    expect(worst * 180 / Math.PI).toBeLessThan(5)
+  })
+
   it('keeps the roll the library left a planted foot in while Natural takes her legs back', () => {
     // The toe IK cannot set a foot's roll about its toe line; the leg's twist does. On real rigs the library's legs
     // and Natural's seeds differ by a few degrees of twist, so a held heel swung up to 0.06 units. Here the library
