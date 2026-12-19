@@ -2,7 +2,7 @@ import type { RigScreenProfile } from './screen-motion'
 
 import { describe, expect, it } from 'vitest'
 
-import { headMoves, quickReversalsPerMinute, ScreenMotionRecorder } from './screen-motion'
+import { headExcursions, headMoves, quickReversalsPerMinute, ScreenMotionRecorder } from './screen-motion'
 
 const hz = 60
 
@@ -56,6 +56,63 @@ describe('headMoves', () => {
   })
 })
 
+describe('headExcursions', () => {
+  /** One second still, the motion, then one second still, sampled at `rate`. */
+  const framed = (rate: number, seconds: number, at: (t: number) => number) => [
+    ...Array.from<number>({ length: rate }).fill(at(0)),
+    ...Array.from({ length: seconds * rate + 1 }, (_, frame) => at(frame / rate)),
+    ...Array.from<number>({ length: rate }).fill(at(seconds)),
+  ]
+  const zeros = (path: number[]) => path.map(() => 0)
+
+  describe.each([30, 60, 120])('at %i Hz', (rate) => {
+    it('counts two smooth one-second nods peaking at 2 % as two movements that return', () => {
+      const nods = framed(rate, 2, t => 1 - Math.cos(2 * Math.PI * t))
+      const excursions = headExcursions(zeros(nods), nods, rate)
+
+      expect(excursions.movements).toBe(2)
+      expect(excursions.returns).toBe(2)
+      // Measured from where the head last rested, which can sit up to the 0.1 % floor into the start.
+      expect(excursions.median).toBeGreaterThan(1.9)
+      expect(excursions.median).toBeLessThanOrEqual(2)
+      // Net travel cannot see them: this is the case the excursion count exists for.
+      expect(headMoves(zeros(nods), nods, rate).perMinute).toBe(0)
+    })
+
+    it('counts two nods too small and slow to pass the speed of a head move', () => {
+      // 0.3 % of model height: under 1 %/s, so near each peak the head is slower than `headMoves` splits at.
+      const nods = framed(rate, 2, t => 0.15 * (1 - Math.cos(2 * Math.PI * t)))
+      const excursions = headExcursions(nods, zeros(nods), rate)
+
+      expect(excursions.movements).toBe(2)
+      expect(excursions.returns).toBe(2)
+    })
+
+    it('counts a one-way turn of the same size and its hold as one movement without a return', () => {
+      const turn = framed(rate, 2, t => t < 1 ? 1 - Math.cos(Math.PI * t) : 2)
+      const excursions = headExcursions(turn, zeros(turn), rate)
+
+      expect(excursions.movements).toBe(1)
+      expect(excursions.returns).toBe(0)
+      expect(excursions.median).toBeGreaterThan(1.9)
+    })
+
+    it('counts no movement for a still head', () => {
+      const still = Array.from<number>({ length: 10 * rate }).fill(1)
+      expect(headExcursions(still, still, rate).movements).toBe(0)
+    })
+
+    it('counts no movement for jitter inside a 0.09 % span, whatever its total travel', () => {
+      // Every frame jumps across the span: 10 s of it travels hundreds of times the span.
+      const jitter = Array.from({ length: 10 * rate }, (_, frame) => frame % 2 ? 0.09 : (frame % 3) * 0.03)
+      const excursions = headExcursions(jitter, zeros(jitter), rate)
+
+      expect(excursions.movements).toBe(0)
+      expect(excursions.returns).toBe(0)
+    })
+  })
+})
+
 describe('quickReversalsPerMinute', () => {
   const wave = (periodSeconds: number, amplitude: number) => Array.from({ length: 60 * hz }, (_, frame) => amplitude * Math.sin(2 * Math.PI * frame / hz / periodSeconds))
 
@@ -73,7 +130,7 @@ describe('quickReversalsPerMinute', () => {
 
 describe('screenMotionRecorder', () => {
   // Two drawables on a model 2 units tall: the head marker, and a part four times its area that never moves.
-  const profile: RigScreenProfile = { modelHeight: 2, visible: [0, 2], areas: [1, 4], head: { parameter: 'ParamMouthOpenY', drawables: [0] }, channels: {} }
+  const profile: RigScreenProfile = { modelHeight: 2, visible: [0, 2], areas: [1, 4], head: { parameter: 'ParamMouthOpenY', drawables: [0] }, headAnchor: [0], channels: {} }
   const square = (x: number, y: number) => [x - 1, y - 1, x + 1, y - 1, x + 1, y + 1, x - 1, y + 1]
 
   it('reports motion in % of model height, the picture weighted by area', () => {
