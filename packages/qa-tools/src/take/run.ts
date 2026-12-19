@@ -69,6 +69,8 @@ export async function runTake(options: TakeOptions, repoRoot: string, signal?: A
       await warp([{ atMs: 0, point: start }])
 
     let lastInputMs = 0
+    // A refused hold means the stage lost its bridge: the page reloaded, so the take is no longer one continuous run.
+    let refusedHolds = 0
     // Ends the desktop, poll and user loops once the recording has its frames.
     const done = new AbortController()
     let lastSeq = (await bridge.call('events', {}, 10_000)).lastSeq
@@ -79,7 +81,10 @@ export async function runTake(options: TakeOptions, repoRoot: string, signal?: A
     const desktop = (async () => {
       while (!done.signal.aborted) {
         const idleSeconds = takeInputIdleSeconds({ elapsedMs: elapsed(), watchSeconds: options.watchSeconds, idleSeconds: options.idleSeconds, lastInputMs })
-        await bridge.call('holdDesktopInput', { idleSeconds }, 5_000).catch(error => log(`holdDesktopInput failed: ${errorMessageFrom(error)}`))
+        await bridge.call('holdDesktopInput', { idleSeconds }, 5_000).catch((error) => {
+          refusedHolds++
+          log(`holdDesktopInput failed: ${errorMessageFrom(error)}`)
+        })
         await sleep(250)
       }
     })()
@@ -132,7 +137,8 @@ export async function runTake(options: TakeOptions, repoRoot: string, signal?: A
 
     const timeline = summarizeTake({ watchSeconds: options.watchSeconds, idleSeconds: options.idleSeconds, states, events })
     writeFileSync(join(options.out, 'timeline.json'), `${JSON.stringify(timeline, null, 2)}\n`)
-    writeFileSync(join(options.out, 'review.md'), formatTakeReview(`Take of ${options.model.split('/').at(-1)}`, timeline))
+    const interrupted = refusedHolds > 0 ? `\n**Retake.** The stage refused ${refusedHolds} desktop holds (see \`take.log\`): its page reloaded or lost the bridge during the take.\n` : ''
+    writeFileSync(join(options.out, 'review.md'), `${formatTakeReview(`Take of ${options.model.split('/').at(-1)}`, timeline)}${interrupted}`)
     writeFileSync(join(options.out, 'page-errors.json'), `${JSON.stringify({ errors: session.collector?.errors ?? [], attachErrors: session.collector?.attachErrors ?? [] }, null, 2)}\n`)
     return { ok: true, timeline }
   }
