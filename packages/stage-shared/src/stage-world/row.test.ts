@@ -1,4 +1,4 @@
-import type { StageRowInput } from './index'
+import type { StageRowInput, StageRowSlot } from './index'
 
 import { describe, expect, it } from 'vitest'
 
@@ -10,6 +10,7 @@ import {
   nearestRowSlot,
   placementRectAt,
   screenToRowX,
+  slotHomeX,
   slotScreenToWorldX,
   STAGE_ROW_OFFSTAGE_MODEL_HEIGHTS,
   stageDisplayFor,
@@ -190,5 +191,42 @@ describe('stageDisplayFor', () => {
     const single = layoutStageRow(input([laptop]))
     for (const x of [-100, 0, 20, 500])
       expect(stageDisplayFor(single, 'laptop', x, 1)).toBe('laptop')
+  })
+})
+
+describe('slotHomeX', () => {
+  const display = { id: 'display', workArea: { x: 0, y: 0, width: 1920, height: 1080 } }
+  const sized = (characterHeightDip: number, displays: StageRowInput['displays'] = [display]) => layoutStageRow({
+    displays,
+    modelHeight: 2,
+    characterHeightDip,
+    toeMarginDip: 8,
+    halfWidthDip: 0.3 * characterHeightDip,
+  }).slots
+  const column = (slot: StageRowSlot, x: number) => worldToDip(slot.calibration, { x, y: 0, z: 0 }).x
+
+  it('rests at the nearer end of the ground line while she is too wide for a saved edge home, and at the home again once she shrinks', () => {
+    for (const [saved, grownDip] of [[80, 270], [1850, 1650]]) {
+      const [small] = sized(200)
+      expect(column(small!, slotHomeX(small!, saved!))).toBeCloseTo(saved!, 9)
+      const [grown] = sized(900)
+      expect(column(grown!, slotHomeX(grown!, saved!))).toBeCloseTo(grownDip!, 9)
+      const [shrunk] = sized(200)
+      expect(column(shrunk!, slotHomeX(shrunk!, saved!))).toBeCloseTo(saved!, 9)
+    }
+  })
+
+  it('keeps an ordinary home at its saved column', () => {
+    const [slot] = sized(900)
+    expect(column(slot!, slotHomeX(slot!, 960))).toBeCloseTo(960, 9)
+  })
+
+  it('keeps the home on its own display when a home off the work area lies nearer a neighbour', () => {
+    const neighbour = { id: 'neighbour', workArea: { x: 1920, y: 0, width: 1920, height: 1080 } }
+    const [left, right] = sized(900, [display, neighbour])
+    // A home saved before the display narrowed lies past its right edge, nearer the neighbour's ground line.
+    const x = slotHomeX(left!, 1920 + 1200)
+    expect(x).toBe(left!.ground.maxX)
+    expect(x).toBeLessThan(right!.ground.minX)
   })
 })

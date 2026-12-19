@@ -1,8 +1,9 @@
 import type { PlacementRect } from '../stage-placement'
-import type { StageRow } from './row'
+import type { StageRow, StageRowSlot } from './row'
 import type { CameraCalibration, GroundLine, WorldFrame } from './types'
 
 import { worldToDip } from './camera'
+import { homeDipToWorldX } from './ground'
 import { nearestRowSlot, screenToRowX, slotScreenToWorldX } from './row'
 
 /** The part of a three `Matrix4` the stage camera writes its projection with. */
@@ -152,6 +153,22 @@ export function applyStageRoot(group: StageRootNode, rootX: number, footBaseline
 /** A goal x on the reachable ground line: a goal beyond either edge stops at that edge. */
 export function clampToGround(ground: WorldFrame['ground'], x: number): number {
   return Math.min(ground.maxX, Math.max(ground.minX, x))
+}
+
+/**
+ * Where she rests for a home saved at `xDip` on `slot`: the saved column while she can stand there, otherwise the nearer
+ * end of that slot's ground line.
+ *
+ * Use when:
+ * - A saved home becomes the scene's `homeX`. A taller character has a shorter ground line, so a home saved at a smaller
+ *   size can lie beyond it, and her return, her arrival and the chat's clearance must all use the same reachable point
+ *
+ * Returns:
+ * - A world x on `slot.ground`, even when another slot's ground line is nearer. The saved `xDip` is not changed, so she
+ *   stands at it again once she is small enough
+ */
+export function slotHomeX(slot: StageRowSlot, xDip: number): number {
+  return clampToGround(slot.ground, homeDipToWorldX(slot.calibration, xDip, slot.calibration.floorRowDip))
 }
 
 /**
