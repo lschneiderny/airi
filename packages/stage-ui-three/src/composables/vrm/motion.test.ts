@@ -166,6 +166,26 @@ describe('vrm motion', () => {
     expect(head().angleTo(ahead)).toBeGreaterThan(15 * Math.PI / 180)
   })
 
+  it.each(['1', '0'] as const)('leads her eyes toward a new goal to her side on the first update, on a VRM %s rig, and lets go without one', async (metaVersion) => {
+    const { motion, play, vrm } = setup({ metaVersion })
+    await motion.setMode('natural')
+    play(0.5)
+    const lead = new Vector3()
+    expect(motion.eyeLead(lead)).toBeNull()
+    const goalX = 4 * motion.travelRoot.legLength
+    motion.setTravel({ goal: { x: goalX, urgency: 0.6 }, facing: 0 })
+    motion.update(1 / 60)
+    expect(motion.eyeLead(lead)).not.toBeNull()
+    const head = vrm.humanoid.getNormalizedBoneNode('head')!.getWorldPosition(new Vector3())
+    // Toward the goal's side of her, in the world the stage draws: a VRM 0 rig stands mirrored, stage x to world -x.
+    const drawn = metaVersion === '0' ? -1 : 1
+    expect(Math.sign(lead.x - head.x)).toBe(drawn * Math.sign(goalX - motion.travelRoot.rootX))
+    expect(lead.distanceTo(head)).toBeGreaterThan(motion.travelRoot.legLength)
+    motion.setTravel(null)
+    play(0.1)
+    expect(motion.eyeLead(lead)).toBeNull()
+  })
+
   it('holds a safe standing pose when the library is unavailable and recovers on retry', async () => {
     let fail = true
     const { motion, play, handDrop, statuses } = setup({

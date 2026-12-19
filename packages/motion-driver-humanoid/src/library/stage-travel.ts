@@ -95,8 +95,11 @@ export interface StageTravelMeasure {
   weight: number
   feet: PlantedContacts
   skatePeak: number
-  /** The performer's attention: whether it looks, and its eye and head yaw in degrees toward her left. */
-  attention: { looking: boolean, eyeYawDeg: number, headYawDeg: number } | null
+  /**
+   * The performer's attention: whether it looks, whether it leads toward a new goal far round her, and its eye and head
+   * yaw in degrees toward her left.
+   */
+  attention: { looking: boolean, leading: boolean, eyeYawDeg: number, headYawDeg: number } | null
 }
 
 function modeOf(entry: MotionLibrary['travel']['entries'][number] | undefined): LocomotionFrame['mode'] {

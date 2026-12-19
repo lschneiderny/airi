@@ -112,9 +112,10 @@ export interface MMDMotionSnapshot {
     source: 'generated' | 'library'
     /**
      * Appended. Under `library`, the travel performer's ordinary attention: whether it turns her toward what she attends
-     * to rather than along her way, and the eye and head yaw it shows, degrees toward her left. Null for `generated`.
+     * to rather than along her way, whether its eyes lead toward a new goal far round her (`leading`, issue 465), and the
+     * eye and head yaw it shows, degrees toward her left. Null for `generated`.
      */
-    attention: { looking: boolean, eyeYawDeg: number, headYawDeg: number } | null
+    attention: { looking: boolean, leading: boolean, eyeYawDeg: number, headYawDeg: number } | null
     /**
      * Appended. Within this distance of a goal the director counts her as there, model units, and how her last goal
      * ended (see `TravelGoalEnd`). The VRM stage host reports both; null where a scene does not.

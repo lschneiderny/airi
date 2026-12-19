@@ -102,9 +102,10 @@ export interface LibraryPerformerFrame {
   act: { id: string, time: number, weight: number } | null
   /**
    * Where she looks: the eyes in the head and the head and neck on the trunk, radians in her heading frame, and whether
-   * attention was pulled back to her way before a demanding step. A host turns its eyes by `eyes`.
+   * attention was pulled back to her way before a demanding step, or leads toward a goal that lies far round her. A host
+   * turns its eyes by `eyes`.
    */
-  attention: { eyes: GazeAngles, head: GazeAngles, looking: boolean, returning: boolean }
+  attention: { eyes: GazeAngles, head: GazeAngles, looking: boolean, returning: boolean, leading: boolean }
   events: LibraryEvent[]
 }
 
@@ -152,6 +153,10 @@ const REST_DWELL = [2, 4] as const
 const RETURN_DISTANCE = 1.8
 /** A goal further round than this pulls her attention back to her way as well. */
 const RETURN_HEADING = Math.PI / 6
+/** A lead toward a goal far round lets go once she faces it within this much, radians. */
+const LEAD_RELEASE = Math.PI / 18
+/** A goal this far round lies behind her, either way: her turn takes the side her eyes led to. */
+const NEAR_BEHIND = Math.PI * 17 / 18
 /** How the head's turn is shared along the neck, radians of the whole. */
 const HEAD_SHARE = { upperChest: 0.15, neck: 0.35, head: 0.5 } as const
 const PITCH_SHARE = { upperChest: 0, neck: 0.4, head: 0.6 } as const
@@ -341,7 +346,12 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
   let restHalf: number | null = null
   let style: LibraryStyle = clampStyle(options.style ?? DEFAULT_STYLE)
   const attention = createAttention()
-  let gaze = { eyes: { yaw: 0, pitch: 0 }, head: { yaw: 0, pitch: 0 }, looking: false, returning: false }
+  let gaze = { eyes: { yaw: 0, pitch: 0 }, head: { yaw: 0, pitch: 0 }, looking: false, returning: false, leading: false }
+  /**
+   * The goal her eyes last answered: `active` while they lead toward it, from the update a new goal first lies far round
+   * her until she faces it, and `side` the way they turned (1 her left, -1 her right). An unchanged goal never starts one.
+   */
+  let lead: { goal: Goal, side: number, active: boolean } | null = null
   let repeats = 0
   let lastFallback: string | null = null
   /** The playing travel entry turns her to face a wave's target or the facing asked for at rest, not toward a goal, so its end is no arrival. */
@@ -500,12 +510,44 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
   }
 
   /** The goal from her hips, in her heading frame. */
-  function goalQuery(intent: LibraryIntent, pose: LibraryPose): TravelQuery['goal'] {
+  function wayTo(intent: LibraryIntent, pose: LibraryPose): TravelQuery['goal'] {
     if (!intent.goal)
       return null
     const toGoal = sub([intent.goal.x, 0, intent.goal.z], [pose.root[0], 0, pose.root[2]])
     const ahead = rotate(yawQuat(-heading()), toGoal)
     return { distance: Math.hypot(ahead[0], ahead[2]), heading: Math.atan2(ahead[0], ahead[2]), urgency: intent.goal.urgency }
+  }
+
+  /**
+   * The lead for her goal, started on the update a goal first differs from the one she answered (issue 465): active when
+   * it lies beyond `ARRIVE_TOLERANCE`, so she must still travel to it, and more than `RETURN_HEADING` round her.
+   */
+  function leadFor(intent: LibraryIntent, pose: LibraryPose): typeof lead {
+    const goal = goalOf(intent)
+    const way = wayTo(intent, pose)
+    if (!goal || !way) {
+      lead = null
+      return lead
+    }
+    if (lead === null || goalApart(goal, lead.goal) > GOAL_CHANGE) {
+      // A lead that runs carries on for a goal that moved while it is still round her, and keeps its side behind her.
+      const running = lead?.active === true
+      lead = {
+        goal,
+        side: running && Math.abs(way.heading) > NEAR_BEHIND ? lead!.side : Math.sign(way.heading) || 1,
+        active: way.distance > ARRIVE_TOLERANCE && Math.abs(way.heading) > (running ? LEAD_RELEASE : RETURN_HEADING),
+      }
+    }
+    return lead
+  }
+
+  /** Her way to the goal; a goal straight behind her counts on the side her eyes led to, so the turn goes where they look. */
+  function goalQuery(intent: LibraryIntent, pose: LibraryPose): TravelQuery['goal'] {
+    const way = wayTo(intent, pose)
+    const led = leadFor(intent, pose)
+    if (!way || !led?.active || Math.abs(way.heading) <= NEAR_BEHIND || Math.sign(way.heading) === led.side)
+      return way
+    return { ...way, heading: -way.heading }
   }
 
   /**
@@ -943,9 +985,23 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
       const toward = rotate(yawQuat(-heading()), sub(intent.look.target, world.position.head))
       goal = { yaw: Math.atan2(toward[0], toward[2]), pitch: -Math.atan2(toward[1], Math.hypot(toward[0], toward[2])) }
     }
+    // A goal far round her is where her way now lies: the eyes go there on the update it arrives and the head follows,
+    // before any step turns her, and they come back as she faces it (issue 465).
+    const looking = goal !== null
+    const way = goalQuery(intent, pose)
+    const led = leadFor(intent, pose)
+    if (way && led?.active) {
+      // The way unwound to the lead's side, so a goal behind her never swaps the eyes across.
+      const yaw = Math.sign(way.heading) !== led.side && Math.abs(way.heading) > Math.PI / 2 ? way.heading + led.side * 2 * Math.PI : way.heading
+      if (Math.abs(yaw) < LEAD_RELEASE || way.distance <= ARRIVE_TOLERANCE)
+        led.active = false
+      else if (!looking)
+        goal = { yaw, pitch: 0 }
+    }
+    const leading = !looking && led?.active === true
     const limits = travelling() ? TRAVEL_ATTENTION : REST_ATTENTION
     const angles = attention.step(dt, goal, limits)
-    gaze = { ...angles, looking: goal !== null, returning }
+    gaze = { ...angles, looking, returning, leading }
   }
 
   function setStyle(next: LibraryStyle): void {

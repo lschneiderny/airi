@@ -45,6 +45,72 @@ describe('stage travel', () => {
     expect(travel.root).toEqual(last!.root)
   })
 
+  it('keeps her eyes and head on an unchanged goal ahead through the stop, at any distance', () => {
+    const rig = buildLibraryRig({ joints: solveWorld([0, REST_HIPS_HEIGHT, 0], {}).position })
+    const L = rig.legLength
+    for (const side of [1, -1]) {
+      for (const hz of [30, 60]) {
+        for (const span of [0.25, 1.5, 2.4, 4.6, 6, 8]) {
+          const name = `${side * span} L at ${hz} Hz`
+          const travel = createStageTravel({ library, rig, seed: 1, start: { x: 0, yaw: side * Math.PI / 2 } })
+          let arrived = false
+          let worst = 0
+          for (let index = 0; index < 40 * hz && !arrived; index++) {
+            const frame = travel.step(1 / hz, { act: null }, { goal: { x: side * span * L, urgency: 0.6 }, facing: 0 })
+            arrived = frame.performer.events.some(event => event.kind === 'arrive')
+            const { eyes, head, leading } = frame.performer.attention
+            expect(leading, `${name}, frame ${index}`).toBe(false)
+            worst = Math.max(worst, Math.abs(eyes.yaw), Math.abs(head.yaw))
+          }
+          expect(arrived, name).toBe(true)
+          expect(worst * 180 / Math.PI, name).toBeLessThan(2)
+        }
+      }
+    }
+  })
+
+  it('acknowledges a reversal home with the eyes on the first update, however near home she still is', () => {
+    const rig = buildLibraryRig({ joints: solveWorld([0, REST_HIPS_HEIGHT, 0], {}).position })
+    const L = rig.legLength
+    for (const side of [1, -1]) {
+      for (const hz of [30, 60]) {
+        const dt = 1 / hz
+        const travel = createStageTravel({ library, rig, seed: 1, start: { x: 0, yaw: side * Math.PI / 2 } })
+        let goal = side * 6 * L
+        let cue: number | null = null
+        let arrived = false
+        let index = 0
+        for (; index < 10 * hz && !arrived; index++) {
+          const frame = travel.step(dt, { act: null }, { goal: { x: goal, urgency: 0.6 }, facing: 0 })
+          if (cue === index) {
+            const { leading, eyes } = frame.performer.attention
+            expect(leading, `side ${side}, ${hz} Hz`).toBe(true)
+            expect(Math.abs(eyes.yaw), `side ${side}, ${hz} Hz`).toBeGreaterThan(0.01)
+          }
+          if (cue === null && side * frame.root.x / L > 0.35) {
+            goal = 0
+            cue = index + 1
+          }
+          arrived = cue !== null && frame.performer.events.some(event => event.kind === 'arrive')
+        }
+        expect(cue, `side ${side}, ${hz} Hz`).not.toBeNull()
+        expect(arrived, `side ${side}, ${hz} Hz`).toBe(true)
+      }
+    }
+  })
+
+  it('gives no lead to a new goal behind her within arrival tolerance, which asks for no travel', () => {
+    const rig = buildLibraryRig({ joints: solveWorld([0, REST_HIPS_HEIGHT, 0], {}).position })
+    const L = rig.legLength
+    for (const side of [1, -1]) {
+      const travel = createStageTravel({ library, rig, seed: 1, start: { x: 0, yaw: side * Math.PI / 2 } })
+      for (let index = 0; index < 120; index++) {
+        const frame = travel.step(DT, { act: null }, { goal: { x: -side * 0.1 * L, urgency: 0.6 }, facing: 0 })
+        expect(frame.performer.attention.leading, `side ${side}, frame ${index}`).toBe(false)
+      }
+    }
+  })
+
   it('brakes onto a goal without running on past it faster than a hand-off sample counts as a step back', () => {
     // The hand-off gate samples her root every 95 to 125 ms at no fixed phase, and counts a step away from the goal as a
     // step back: past the goal, the rest of a stop counts. Its limit is 0.05 model units, 0.0053 leg on the 9.4-unit
