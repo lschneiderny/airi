@@ -1,8 +1,10 @@
+import type { CameraCalibration } from '@proj-airi/stage-shared/stage-world'
 import type { PerspectiveCamera, Raycaster } from 'three'
 import type { MaybeRefOrGetter } from 'vue'
 
 import type { TrackingMode, Vec3 } from '../stores/model-store'
 
+import { dipToPlane } from '@proj-airi/stage-shared/stage-world'
 import { Vector2, Vector3 } from 'three'
 import { computed, toValue } from 'vue'
 
@@ -10,6 +12,11 @@ interface VRMWorldContext {
   raycaster: Raycaster
   camera: PerspectiveCamera
   defaultLookAt: Vector3
+  /**
+   * The desktop stage camera's calibration. Its camera draws orthographically, so the cursor's line of sight comes from
+   * the calibration's viewer eye (`dipToPlane`), not from the camera's projection.
+   */
+  calibration?: CameraCalibration
 }
 
 export interface VRMEyeFocusSource {
@@ -51,6 +58,8 @@ export function useVRMEyeFocusFor(options: {
       return ctx.defaultLookAt
     const screen = toValue(options.screenBoundingBox)
     if (trackingMode === 'mouse') {
+      if (ctx.calibration)
+        return viewerPointAt(ctx.calibration, { x: trackingSource.x - screen.left, y: trackingSource.y - screen.top })
       const castedPos = castScreenToCam(
         ctx,
         new Vector2(
@@ -66,11 +75,24 @@ export function useVRMEyeFocusFor(options: {
   return focusPos
 }
 
+/** How far along the line of sight the eye focus sits, in camera near distances. */
+const FOCUS_NEAR_DISTANCES = 8
+
 function castScreenToCam(ctx: VRMWorldContext, point: Vector2): Vector3 {
   ctx.raycaster.setFromCamera(point, ctx.camera)
   const nearPlaneDistance = ctx.camera.near
-  const direction = ctx.raycaster.ray.direction.clone().normalize().multiplyScalar(8)
+  const direction = ctx.raycaster.ray.direction.clone().normalize().multiplyScalar(FOCUS_NEAR_DISTANCES)
   const pointOnNearPlane = ctx.raycaster.ray.origin.clone()
     .add(direction.multiplyScalar(nearPlaneDistance))
   return pointOnNearPlane
+}
+
+/**
+ * The eye focus on the desktop stage for a cursor at window DIP `dip`: on the viewer's line of sight through that pixel,
+ * as far from the eye as `castScreenToCam` puts it through a perspective camera at the eye.
+ */
+function viewerPointAt(calibration: CameraCalibration, dip: { x: number, y: number }): Vector3 {
+  const eye = new Vector3(calibration.position.x, calibration.position.y, calibration.position.z)
+  const onPlane = dipToPlane(calibration, dip, 0)
+  return new Vector3(onPlane.x, onPlane.y, onPlane.z).sub(eye).normalize().multiplyScalar(FOCUS_NEAR_DISTANCES * calibration.frustum.near).add(eye)
 }

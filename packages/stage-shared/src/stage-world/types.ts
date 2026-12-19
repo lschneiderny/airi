@@ -35,14 +35,17 @@ export interface CameraCalibrationInput {
 }
 
 export interface CameraCalibration {
-  /** World units per DIP on the z = 0 plane. */
+  /** World units per DIP at any depth: the camera is orthographic. */
   readonly unitsPerDip: number
-  /** World x of the work area's left edge: DIP column 0 on the z = 0 plane. */
+  /** World x of the work area's left edge: DIP column 0 at any depth. */
   readonly originX: number
+  /** The viewer's eye: the camera sits here, and her gaze at the camera or the cursor aims from it (`dipToPlane`). */
   readonly position: Vec3
-  /** The floor edge row in DIP that the z = 0, y = 0 line projects to. */
+  /** The floor edge row in DIP that the y = 0 line projects to at any depth. */
   readonly floorRowDip: number
-  /** Look direction is -Z and up is +Y; there is no pitch. */
+  /**
+   * The orthographic frustum in model units relative to the eye. Look direction is -Z and up is +Y; there is no pitch.
+   */
   readonly frustum: {
     readonly left: number
     readonly right: number
@@ -53,7 +56,7 @@ export interface CameraCalibration {
   }
   /** Width over height, in DIP. */
   readonly aspect: number
-  /** Vertical field of view in radians, from the bottom to the top frustum edge. */
+  /** The viewer's vertical field of view in radians: the work area's height on z = 0 seen from the eye. */
   readonly verticalFov: number
 }
 

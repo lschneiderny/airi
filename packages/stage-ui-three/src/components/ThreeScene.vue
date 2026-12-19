@@ -21,7 +21,7 @@ import type { SceneBootstrap, ScenePhase, Vec3 } from '../stores/model-store'
 import type { VrmLifecycleReason } from '../trace'
 
 import { coverRect, presenceBubbleIdle } from '@proj-airi/stage-shared'
-import { stagePixelRatio } from '@proj-airi/stage-shared/stage-world'
+import { stagePixelRatio, stageRayAt } from '@proj-airi/stage-shared/stage-world'
 import { Screen } from '@proj-airi/ui'
 import { TresCanvas } from '@tresjs/core'
 import { EffectComposerPmndrs, HueSaturationPmndrs } from '@tresjs/post-processing'
@@ -797,7 +797,17 @@ function handleCanvasInteraction(event: PointerEvent) {
   pickingMouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1
   pickingMouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1
 
-  pickingRaycaster.setFromCamera(pickingMouse, camera.value)
+  // Three casts a perspective ray from the camera's type; the desktop stage draws orthographically, so it casts the ray
+  // it draws at the pointer.
+  const calibration = props.stageWorld?.calibration
+  if (calibration) {
+    const { origin, direction } = stageRayAt(calibration, { x: event.clientX - rect.left, y: event.clientY - rect.top })
+    pickingRaycaster.ray.origin.set(origin.x, origin.y, origin.z)
+    pickingRaycaster.ray.direction.set(direction.x, direction.y, direction.z)
+  }
+  else {
+    pickingRaycaster.setFromCamera(pickingMouse, camera.value)
+  }
 
   const activeColliders = modelRef.value.getInteractionColliders?.() ?? []
   const intersects = pickingRaycaster.intersectObjects([...activeColliders])

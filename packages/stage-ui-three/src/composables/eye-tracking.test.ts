@@ -1,5 +1,6 @@
+import { applyStageCamera, calibrateCamera } from '@proj-airi/stage-shared/stage-world'
 import { createPinia, setActivePinia } from 'pinia'
-import { Raycaster, Vector3 } from 'three'
+import { PerspectiveCamera, Raycaster, Vector3 } from 'three'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@vueuse/core', async () => {
@@ -88,5 +89,37 @@ describe('useVRMEyeFocusFor', () => {
 
     expect(focus.value).toEqual(new Vector3(0, 0, -0.8))
     expect(raycaster.setFromCamera).toHaveBeenCalled()
+  })
+
+  it('aims the desktop stage cursor along the viewer\'s line of sight, as the perspective stage camera did', async () => {
+    const { useVRMEyeFocusFor } = await import('./eye-tracking')
+    const calibration = calibrateCamera({ workArea: { width: 1920, height: 1080 }, modelHeight: 1.6, characterHeightDip: 560, floorRowDip: 1072 })
+    // The stage camera before it drew orthographically: a perspective lens at the eye with the work area on z = 0.
+    const { left, right, top, bottom, near, far } = calibration.frustum
+    const scale = near / calibration.position.z
+    const perspective = new PerspectiveCamera()
+    perspective.position.set(calibration.position.x, calibration.position.y, calibration.position.z)
+    perspective.near = near
+    perspective.projectionMatrix.makePerspective(left * scale, right * scale, top * scale, bottom * scale, near, far)
+    perspective.projectionMatrixInverse.copy(perspective.projectionMatrix).invert()
+    perspective.updateMatrixWorld(true)
+
+    const stageCamera = new PerspectiveCamera()
+    applyStageCamera(stageCamera, calibration)
+
+    for (const source of [{ x: 300, y: 300 }, { x: 1600, y: 200 }, { x: 960, y: 1000 }]) {
+      const focusThrough = (camera: PerspectiveCamera, stage?: typeof calibration) => useVRMEyeFocusFor({
+        cameraPosition: () => calibration.position,
+        context: () => ({ raycaster: new Raycaster(), camera, defaultLookAt: new Vector3(), calibration: stage }),
+        screenBoundingBox: () => ({ top: 0, left: 0, width: 1920, height: 1080 }),
+        source: () => source,
+        trackingMode: () => 'mouse',
+      }).value
+      const stage = focusThrough(stageCamera, calibration)
+      const before = focusThrough(perspective)
+      expect(stage.x).toBeCloseTo(before.x, 9)
+      expect(stage.y).toBeCloseTo(before.y, 9)
+      expect(stage.z).toBeCloseTo(before.z, 9)
+    }
   })
 })
