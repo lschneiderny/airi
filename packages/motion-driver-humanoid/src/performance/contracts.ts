@@ -257,6 +257,12 @@ export interface BodyPerformanceInput {
   readonly facingYaw: number
   readonly allowTurn: boolean
   /**
+   * Another writer carries her feet, such as a gait or library travel that holds her legs or hands them back: her weight
+   * centres as it does through a turn, so her free heel rises about its ball only with her next weight shift once she
+   * stands on her own. Absent is false.
+   */
+  readonly feetCarried?: boolean
+  /**
    * The viewer's direction (the camera) in the stance frame, before Natural's fixation deflects it: the body's home,
    * which the feet return to face while the gaze is free. The facing when the body has no points.
    */

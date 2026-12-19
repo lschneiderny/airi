@@ -193,6 +193,22 @@ describe('posture performance', () => {
     }
   })
 
+  it('centres her weight while another writer carries her feet, and lifts the free heel about its ball once she stands', () => {
+    // Library travel hands a planted heel back where it stands; a foot already toe-down about it sank its ball (#437).
+    const performer = createBodyPerformer({ traits, seed: 1 })
+    const trace = channelTrace(performer, 6, t => ({
+      ...quietInput(t),
+      posture: { amplitude: 0, shiftRate: 0, support: 1 },
+      feetCarried: t < 3,
+    }))
+    const pitch = trace[c('leftFootPitch')].map(value => value / DEG)
+    // On one leg from the start, the free heel never lifts while she is carried.
+    expect(Math.min(...pitch.slice(0, 360))).toBeGreaterThan(-0.01)
+    // Standing on her own, it rises, eased: no sixth of the full lift arrives in one frame.
+    expect(pitch.at(-1)!).toBeLessThan(-4)
+    expect(Math.max(...pitch.slice(360).map((value, i) => Math.abs(value - pitch[359 + i]!)))).toBeLessThan(1)
+  })
+
   it('sets the free heel down in time of its own, so no pitch is left moving when the foot goes flat', () => {
     const performer = createBodyPerformer({ traits, seed: 1 })
     const trace = channelTrace(performer, 8, t => ({

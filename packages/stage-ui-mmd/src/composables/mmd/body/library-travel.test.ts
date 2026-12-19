@@ -252,6 +252,48 @@ describe('mmd library travel', () => {
     expect(reported).toBeLessThan(0.02)
   })
 
+  it('keeps both feet on the floor after the library hands them back to a stance that lifts a free heel', () => {
+    // Natural lifts the heel of the leg her weight leaves, about its ball. The library holds a planted heel through the
+    // hand-back, so a free heel already lifted while she walked turned that foot toe-down about the held heel: the ball
+    // sank through the floor (0.22 units here, 0.15 on a real rig), the foot stayed planted there, and on the real rig
+    // the leg could no longer reach it (#437).
+    const { pipeline, body, mmd, rig, bone, setInput } = bodyFixture(0, Math.PI, { toeIk: true })
+    setInput({ rootMotion: true })
+    body.setLibraryTravel(library)
+    const pivots = buildLibraryRig(readMMDLibraryRest(new MMDBodyPose(mmd, rig))).travel
+    if (!pivots.available)
+      throw new Error('the fixture cannot walk')
+    const ankles = { left: bone('左足首'), right: bone('右足首') }
+    const flip = new MMDBodyPose(mmd, rig).forward.z < 0
+    const lowest = () => Math.min(...(['left', 'right'] as const).flatMap(side => (['heel', 'ball'] as const).map((kind) => {
+      const [x, y, z] = pivots.pivots[side][kind]
+      return new Vector3(flip ? -x : x, y, flip ? -z : z).applyQuaternion(ankles[side].getWorldQuaternion(new Quaternion())).add(ankles[side].getWorldPosition(new Vector3())).y
+    })))
+    for (let frame = 0; frame < 120; frame++)
+      pipeline.step(1 / 60)
+    const floor = lowest()
+    body.setLocomotionGoal({ goalX: 12, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'debug' })
+    const travel = (body as unknown as { libraryTravel: { holding: boolean, weight: number } }).libraryTravel
+    let released = false
+    let rested = 0
+    let sink = 0
+    for (let frame = 0; frame < 1800 && rested < 90; frame++) {
+      pipeline.step(1 / 60)
+      const locomotion = body.diagnostics.locomotion!
+      if (locomotion.goalX !== null && Math.abs(locomotion.position.x - 12) < 2)
+        body.setLocomotionGoal(null)
+      released ||= locomotion.goalX === null && !travel.holding
+      if (!released)
+        continue
+      if (travel.weight === 0)
+        rested++
+      sink = Math.max(sink, floor - lowest())
+    }
+    expect(rested).toBe(90)
+    // The hand-back keeps each held point where the library planted it, 0.017 units under the stance's floor here.
+    expect(sink).toBeLessThan(0.03)
+  })
+
   it('keeps the roll the library left a planted foot in while Natural takes her legs back', () => {
     // The toe IK cannot set a foot's roll about its toe line; the leg's twist does. On real rigs the library's legs
     // and Natural's seeds differ by a few degrees of twist, so a held heel swung up to 0.06 units. Here the library
