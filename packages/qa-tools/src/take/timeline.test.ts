@@ -47,6 +47,14 @@ describe('summarizeTake', () => {
     expect(timeline.phases[1]).toMatchObject({ creditedSeconds: 6, uncredited: { away: 2, asleep: 2 } })
   })
 
+  it('adds up the frontmost app per phase, so another session in front shows', () => {
+    const own = { exeName: 'Electron.app', busy: null, ownProcess: true }
+    const other = { ...own, ownProcess: false }
+    const states = samples(0, 10, t => ({ ...state('watching'), foreground: t < 7 ? own : other }))
+    const timeline = summarizeTake({ watchSeconds: 10, idleSeconds: 0, states, events: [] })
+    expect(timeline.phases[0].foreground).toEqual({ 'Electron.app (own)': 7, 'Electron.app (other)': 3 })
+  })
+
   it('tells autonomous starts from requested and unordered ones and counts A-B-A repeats among the autonomous', () => {
     const states = samples(0, 100, () => state('idle'))
     const events = [
