@@ -170,7 +170,7 @@ vi.mock('./rpc/index.electron', () => ({ setupChatWindowElectronInvokes: async (
 
 type FakeWindow = InstanceType<typeof mocks.FakeBrowserWindow>
 
-const hidden: ChatAttentionTarget = { visible: false, bounds: null }
+const hidden: ChatAttentionTarget = { visible: false, bounds: null, attached: false }
 
 /**
  * A chat manager beside a main window with room on both sides, in `mode` and
@@ -216,8 +216,8 @@ describe('chat attention target', () => {
       await manager.open()
       const [chat] = chatWindows()
 
-      expect(manager.getAttentionTarget()).toEqual({ visible: true, bounds: chat.getBounds() })
-      expect(targets.at(-1)).toEqual({ visible: true, bounds: chat.getBounds() })
+      expect(manager.getAttentionTarget()).toEqual({ visible: true, bounds: chat.getBounds(), attached: placement === 'attached' })
+      expect(targets.at(-1)).toEqual({ visible: true, bounds: chat.getBounds(), attached: placement === 'attached' })
     })
 
     it('stops pointing at the chat as soon as it folds', async () => {
@@ -243,7 +243,7 @@ describe('chat attention target', () => {
     main.setBounds({ ...main.bounds, x: main.bounds.x + 40, y: main.bounds.y + 10 })
 
     expect(chat.getBounds()).toEqual({ ...before, x: before.x + 40, y: before.y + 10 })
-    expect(targets).toEqual([{ visible: true, bounds: chat.getBounds() }])
+    expect(targets).toEqual([{ visible: true, bounds: chat.getBounds(), attached: true }])
   })
 
   it('leaves a free chat where it is when the main window moves', async () => {
@@ -264,7 +264,18 @@ describe('chat attention target', () => {
 
     await handlerOf(chat, electronChatFloatingMoveTo)({ x: 300, y: 120 })
 
-    expect(targets).toEqual([{ visible: true, bounds: { x: 300, y: 120, width: 440, height: 560 } }])
+    expect(targets).toEqual([{ visible: true, bounds: { x: 300, y: 120, width: 440, height: 560 }, attached: false }])
+  })
+
+  it('tells the stage when a hand tears an attached chat free', async () => {
+    const { manager, targets } = setup('floating', 'attached')
+    await manager.open()
+    const [chat] = chatWindows()
+
+    await handlerOf(chat, electronChatFloatingMoveTo)({ x: 40, y: 40 })
+
+    expect(targets.at(-1)).toMatchObject({ visible: true, attached: false })
+    expect(manager.getAttentionTarget().attached).toBe(false)
   })
 
   it('points at a shown legacy chat window and not at a minimized one', async () => {
@@ -272,13 +283,13 @@ describe('chat attention target', () => {
     await manager.open()
     const [legacy] = chatWindows()
 
-    expect(targets.at(-1)).toEqual({ visible: true, bounds: legacy.getBounds() })
+    expect(targets.at(-1)).toEqual({ visible: true, bounds: legacy.getBounds(), attached: false })
 
     legacy.minimize()
     expect(targets.at(-1)).toEqual(hidden)
 
     legacy.restore()
-    expect(targets.at(-1)).toEqual({ visible: true, bounds: legacy.getBounds() })
+    expect(targets.at(-1)).toEqual({ visible: true, bounds: legacy.getBounds(), attached: false })
   })
 
   describe('mode switch', () => {
@@ -292,8 +303,8 @@ describe('chat attention target', () => {
       const legacy = chatWindows().find(window => window !== floating)!
 
       expect(floating.isDestroyed()).toBe(true)
-      expect(targets).toEqual([hidden, { visible: true, bounds: legacy.getBounds() }])
-      expect(manager.getAttentionTarget()).toEqual({ visible: true, bounds: legacy.getBounds() })
+      expect(targets).toEqual([hidden, { visible: true, bounds: legacy.getBounds(), attached: false }])
+      expect(manager.getAttentionTarget()).toEqual({ visible: true, bounds: legacy.getBounds(), attached: false })
     })
 
     it('ignores the floating chat once the legacy mode is saved', async () => {
@@ -303,7 +314,7 @@ describe('chat attention target', () => {
 
       await handlerOf(legacy, electronChatWindowSetPreferences)({ mode: 'floating', placement: 'attached', pinned: true })
       const floating = chatWindows().find(window => window !== legacy)!
-      expect(targets.at(-1)).toEqual({ visible: true, bounds: floating.getBounds() })
+      expect(targets.at(-1)).toEqual({ visible: true, bounds: floating.getBounds(), attached: true })
       await handlerOf(floating, electronChatWindowSetPreferences)({ mode: 'legacy', placement: 'attached', pinned: true })
       const reopened = chatWindows().at(-1)!
       targets.length = 0
@@ -320,7 +331,7 @@ describe('chat attention target', () => {
       const { manager, targets } = setup('floating', 'attached')
       await manager.open()
       const [floating] = chatWindows()
-      const floatingTarget = { visible: true, bounds: floating.getBounds() }
+      const floatingTarget = { visible: true, bounds: floating.getBounds(), attached: true }
       mocks.restoresDraft = false
       targets.length = 0
 

@@ -297,7 +297,10 @@ export function setupChatWindowManager(params: {
     getPinned: () => getConfig().pinned,
     getBounds: () => getConfig().floating,
     saveBounds: bounds => updateConfig({ ...getConfig(), floating: { ...getConfig().floating, ...bounds } }),
-    savePlacement: placement => updateConfig({ ...getConfig(), placement }),
+    savePlacement: (placement) => {
+      updateConfig({ ...getConfig(), placement })
+      attentionTarget.update()
+    },
     setupChatInvokes: (window, context) => setupChatInvokes(window, context, 'floating'),
     onFoldedChange: () => {
       emitButtonState()

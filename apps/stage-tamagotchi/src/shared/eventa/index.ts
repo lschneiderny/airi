@@ -331,6 +331,8 @@ export const electronChatButtonStateChanged = defineEventa<ChatButtonState>('eve
 export interface ChatAttentionTarget {
   visible: boolean
   bounds: { x: number, y: number, width: number, height: number } | null
+  /** A floating chat attached to its anchor, which moves with the anchor; false for a free, legacy, or hidden chat. */
+  attached: boolean
 }
 
 export const electronGetChatAttentionTarget = defineInvokeEventa<ChatAttentionTarget>('eventa:invoke:electron:windows:chat:attention-target:get')

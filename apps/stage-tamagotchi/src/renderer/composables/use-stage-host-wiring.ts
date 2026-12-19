@@ -154,7 +154,7 @@ export function useStageHostWiring(page: 'index' | 'stage'): StageHostWiring {
         latestChatTarget.value = target
     })
     .catch(error => console.warn('[Stage Host] Failed to read the chat attention target; Natural treats the chat as hidden:', errorMessageFrom(error)))
-  const chatTarget = computed(() => latestChatTarget.value ?? { visible: false, bounds: null })
+  const chatTarget = computed(() => latestChatTarget.value ?? { visible: false, bounds: null, attached: false })
 
   const cursorSampledAt = useElectronCursorSampledAt()
   return { relativeMouseX, relativeMouseY, canUseCursor, cursorPosition, cursorSampledAt, screenPlacement, chatTarget, chatTargetRead }
