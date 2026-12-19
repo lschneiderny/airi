@@ -26,15 +26,21 @@ export interface MindSessionOptions {
   events?: readonly MotionScenarioEvent[]
   hz?: number
   pep?: number
-  /** Deform the mesh and record the head marker's path. Parameters do not need it: the trace samples before deformation. */
+  /**
+   * Deform the mesh and record the head anchor's path, when the profile found an anchor. Parameters do not need it: the
+   * trace samples before deformation.
+   */
   profile?: RigScreenProfile
 }
 
 export interface MindSession {
   trace: NaturalTrace
   events: MindActivityEvent[]
-  /** The head marker's center per frame in % of model height (x right, y down), recorded only with `profile`. */
-  head: { x: number[], y: number[] } | null
+  /**
+   * The head anchor's center per frame in % of model height (x right, y down), the marker `headExcursions` and the head
+   * controls validate; recorded only with a `profile` that found an anchor.
+   */
+  anchor: { x: number[], y: number[] } | null
 }
 
 /** The scenario of a session: the opening mode at 0 s, then the given events, on the product posture home. */
@@ -43,11 +49,11 @@ export function mindScenario(options: Pick<MindSessionOptions, 'seed' | 'seconds
   return { version: 1, id: `mind-${options.mode}-${options.seconds}s`, seed: options.seed, durationSeconds: options.seconds, home: 'product', levels: ['t2'], events: events.toSorted((a, b) => a.at - b.at) }
 }
 
-/** The mean center of the head marker's drawables, in % of model height. */
-function headCenter(profile: RigScreenProfile, drawables: DrawableSource): { x: number, y: number } {
+/** The mean center of `indices`, drawables of the rig, in % of model height. */
+function centerOf(profile: RigScreenProfile, indices: readonly number[], drawables: DrawableSource): { x: number, y: number } {
   let x = 0
   let y = 0
-  for (const index of profile.head.drawables) {
+  for (const index of indices) {
     const positions = drawables.vertexPositions[index]
     const vertices = positions.length / 2
     let sumX = 0
@@ -59,7 +65,7 @@ function headCenter(profile: RigScreenProfile, drawables: DrawableSource): { x: 
     x += sumX / vertices
     y += sumY / vertices
   }
-  const scale = 100 / profile.modelHeight / profile.head.drawables.length
+  const scale = 100 / profile.modelHeight / indices.length
   // Cubism canvas y points up; the path reads y down like the picture.
   return { x: x * scale, y: -y * scale }
 }
@@ -77,18 +83,18 @@ export function runMindSession(runtime: T2Runtime, options: MindSessionOptions):
       log.mode(event.at, event.mode)
   }
   const { profile } = options
-  const head = profile ? { x: [] as number[], y: [] as number[] } : null
+  const anchor = profile && profile.headAnchor.length > 0 ? { x: [] as number[], y: [] as number[] } : null
   const trace = runT2(scenario, runtime, {
     hz: options.hz,
     pep: options.pep,
     deform: profile !== undefined,
     // Two ten-minute sessions without deformation take seconds; the bound only stops a run that hangs.
     maxWallSeconds: 3600,
-    afterFrame: profile && head
+    afterFrame: profile && anchor
       ? (drawables) => {
-          const center = headCenter(profile, drawables)
-          head.x.push(center.x)
-          head.y.push(center.y)
+          const point = centerOf(profile, profile.headAnchor, drawables)
+          anchor.x.push(point.x)
+          anchor.y.push(point.y)
         }
       : undefined,
     mind: options.mind === false
@@ -104,5 +110,25 @@ export function runMindSession(runtime: T2Runtime, options: MindSessionOptions):
   })
   // Mode entries were logged up front; keep every event in time order, ties in the order they were logged.
   const events = log.events.toSorted((a, b) => a.at - b.at)
-  return { trace, events, head }
+  return { trace, events, anchor }
+}
+
+/**
+ * How far a run moved the head away from where its paired base idle had it between `from` and `to` seconds: the peak
+ * distance of the offset between the two head anchors from that offset at `from`, in % of model height. The base
+ * idle's own drift cancels. Null when either session has no anchor path.
+ */
+export function anchorDeviation(run: MindSession, base: MindSession, from: number, to: number, hz: number): number | null {
+  const a = run.anchor
+  const b = base.anchor
+  if (!a || !b)
+    return null
+  const first = Math.round(from * hz)
+  const last = Math.min(a.x.length - 1, b.x.length - 1, Math.round(to * hz))
+  const dx = a.x[first] - b.x[first]
+  const dy = a.y[first] - b.y[first]
+  let peak = 0
+  for (let frame = first; frame <= last; frame++)
+    peak = Math.max(peak, Math.hypot(a.x[frame] - b.x[frame] - dx, a.y[frame] - b.y[frame] - dy))
+  return Number(peak.toFixed(3))
 }

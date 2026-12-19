@@ -9,8 +9,9 @@ import { existsSync } from 'node:fs'
 import { beforeAll, describe, expect, it } from 'vitest'
 
 import { defaultCorePath } from './core-node'
-import { runMindSession } from './mind-session'
+import { anchorDeviation, runMindSession } from './mind-session'
 import { loadT2Runtime } from './runner'
+import { measureRigScreenProfile } from './screen-motion'
 
 const rigRoot = process.env.AIRI_QA_RIG_FORBOOTH
 const corePath = process.env.AIRI_QA_CUBISM_CORE ?? defaultCorePath
@@ -103,6 +104,44 @@ describe.skipIf(skipReason)('t2 mind session on the ForBOOTH rig', () => {
     ])
     expect(starts(session, 'autonomous').length).toBeGreaterThan(0)
   }, 60_000)
+
+  it.each(['check-in', 'peer', 'look-up', 'fly-follow'] as const)('moves the head anchor away from the paired base idle during %s, less while the user works', (act) => {
+    const profile = measureRigScreenProfile(runtime)
+    const deviation = (mode: 'idle' | 'watching') => {
+      const common = { seconds: 30, mode, profile, hz: 60 }
+      const played = run({ ...common, script: [{ at: 3, kind: 'play', act }] })
+      const start = starts(played, 'manual')[0]
+      const end = played.events.find(event => event.kind === 'end' && event.seq === start.seq)!
+      return anchorDeviation(played, run({ ...common, mind: false }), start.at, end.at, 60)!
+    }
+    const idle = deviation('idle')
+    const watching = deviation('watching')
+
+    // ForBOOTH passes every head control, so its anchor follows the head and not the face.
+    expect(idle).toBeGreaterThan(0.3)
+    expect(watching).toBeGreaterThan(0.15)
+    expect(watching).toBeLessThan(idle)
+  }, 120_000)
+
+  it.each(['check-in', 'peer', 'look-up', 'fly-follow'] as const)('releases %s at once when an emotion interrupts it and gives the head back', (act) => {
+    const profile = measureRigScreenProfile(runtime)
+    const at = 4.5
+    const common = { seconds: 30, mode: 'idle' as const, profile, hz: 60, events: [{ kind: 'emotion' as const, at, emotion: 'happy' as const, band: 'clear' as const, source: 'act' as const }] }
+    const played = run({ ...common, script: [{ at: 3, kind: 'play', act }] })
+    const base = run({ ...common, mind: false })
+    const start = starts(played, 'manual')[0]
+    const end = played.events.find(event => event.kind === 'end' && event.seq === start.seq)!
+    const apart = (time: number) => {
+      const frame = Math.round(time * 60)
+      return Math.hypot(played.anchor!.x[frame] - base.anchor!.x[frame], played.anchor!.y[frame] - base.anchor!.y[frame])
+    }
+
+    expect(end).toMatchObject({ how: 'released' })
+    expect(end.at).toBeLessThan(at + 0.1)
+    // The act had moved the head when the emotion came, and 3 s later the head is where the base idle has it.
+    expect(apart(end.at)).toBeGreaterThan(0.1)
+    expect(apart(end.at + 3)).toBeLessThan(0.05)
+  }, 120_000)
 
   it('starts no idle act in the paired base idle of the same scenario', () => {
     const base = run({ mind: false })
