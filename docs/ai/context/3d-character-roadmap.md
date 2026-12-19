@@ -574,7 +574,7 @@ The [whole-body acting spec](https://github.com/lschneiderny/airi/issues/365) re
 | [372](https://github.com/lschneiderny/airi/issues/372) | Speech timing: library beats on the stresses of her played speech, with one opening lead-in | Built: in the trial on both formats, and in the app on MMD Natural while the library holds her standing and on VRM Natural (below) |
 | [373](https://github.com/lschneiderny/airi/issues/373) | Matched desktop walking on Three.js VRM and MMD | Built: both renderers walk on the desktop stage with library travel (below) |
 | [374](https://github.com/lschneiderny/airi/issues/374) | Interruptions, Stop walking and ordinary attention while she walks, on MMD and Three.js VRM | Built (below) |
-| [375](https://github.com/lschneiderny/airi/issues/375) to [376](https://github.com/lschneiderny/airi/issues/376) | Display hand-off, platform verification | Open |
+| [375](https://github.com/lschneiderny/airi/issues/375) to [376](https://github.com/lschneiderny/airi/issues/376) | Display hand-off, platform verification | 375 built. 376 verified on KDE Wayland and macOS (below); open on the defects it found and on the owner's verdict |
 
 Done is the spec's 30-second performance on both formats, unseen rigs included, and live desktop walking and interruptions on both renderers, rated by the owner.
 
@@ -726,7 +726,7 @@ Through the real composer with scripted replies, on the development MMD import (
 
 | Check | MMD | VRM |
 | --- | --- | --- |
-| Chat opened over her home | She stepped beside the attached chat; no overlap | Same; the chat flipped to her other side |
+| Chat opened beside her home | The chat spanned x 700 to 1220 with her home at x 688, so it covered only her drawn figure, not her home point; she stepped beside the attached chat | Same; the chat flipped to her other side |
 | Near `come_here` | Walked 0.43 leg and ended `arrived` 0.02 leg from the spot | Ended `arrived` 0.011 units from the spot without a walk |
 | Chat placed with the grip keys | Free at x 1384, 762 px (2.7 legs) from her centre | Free at x 1400, 658 px from her centre |
 | Distant `come_here`, after moving the pointer to its resting place had chased her away | Walked 2.6 legs and ended `arrived` 0.03 leg from the spot | Walked about 820 px and ended `arrived` 0.038 units from the spot |
@@ -788,6 +788,92 @@ In a two-output KWin session, `qa:stage handoff` passed `stage-walk-skate` and `
 
 Open: the owner has not watched the runs, and the macOS rerun is issue 376. Natural's turn on the spot can leave her standing on her toes with her legs at full reach. After 33 walks of the trace headless, both heels stood 2.3 units up with a resting foot error of 0.44. Launches from that stance err up to 0.20 and skate up to 0.038 headless, over the gates' 0.05 for the error. That is Natural's stance, not travel, and needs its own issue. Depth toward the viewer still changes what the viewer sees, as it did on the base. On the stage calibration a 20-unit model is drawn from about 100 units away, so each unit nearer makes her about 1% larger and sets her feet about 3 DIP lower. The floor line sits 8 DIP above the bottom of the work area. At the deepest live rest, 4.5 units, she was drawn 4.7% larger with her toes about 6 DIP past that edge; headless, the band let her rest up to 4.2 units nearer and pass 6.2 units mid-walk, about 12 DIP past it. Unbounded, 38.5 units would have made her 63% larger with her feet 188 DIP past it. A tighter bound in front of the line, from 0 to 0.2 leg, broke the landing on a goal that moves while she turns (issue 409), so the band stays symmetric. Her placement rectangle, which hit testing and the chat's clearance read, is projected at her x on the ground line on both renderers and ignores her depth, so at 4.5 units it is about 5% smaller than her drawing. A drag puts her back on the line; a walk to another display keeps her depth, and the band brings it back.
 
+### Integrated verification on KDE Wayland and macOS (2026-12-19)
+
+[Issue 376](https://github.com/lschneiderny/airi/issues/376) checks the spec's acting, walking and interruptions together at 95ddb973c. Four rigs ran: the development MMD import (leg 9.71 units), an untuned MMD import (leg 9.49 units), AvatarSample A, and an untuned VRM 0.x import without an upper chest. On Linux every live run used a headless KWin session of `pnpm qa:display` at 1920×1080, with one or two outputs and `--private-audio`. Inputs were real: the pointer moved through KWin's EIS helper, messages went through the floating chat's composer, and the replay LLM and replay speech answered. Only the `qa:stage handoff` probe requests its goals directly. Scores below are in raw model units unless they name legs.
+
+Scores prove direction, size relative to the recipe, release, and detectability above the rig's idle noise. They do not prove naturalness, which only motion review judges.
+
+#### Owner review material
+
+The same 32-second scene ran on each rig: the pointer appears to her right at head height at 2.25 s; a message at 3 s makes her attend and walk 4.2 to 4.5 legs toward it, depending on the rig; a second message at 16 s gets a three-sentence spoken reply with a happy emotion at its start and a nod at its end. A second take of the same scene adds interruptions on 95ddb973c: at 7 s the pointer comes to rest on her mid-walk so she stops short, at 9.5 s and 12 s it moves left and back so she changes her mind, and at 21 s she is poked during the reply. Each take has a full-screen view and a close view that follows her upper body, at full speed, with the app's own audio from the private sink. The comparison side is the #366 baseline, f55c0b675, rerun with the same driver. That baseline's replay speech returned silence, so its takes use the replay speech fixture from e4db3ddca and no other change; its VRM stands in the classic window, because that build could not put a VRM on the desktop stage. Pairs are blind and randomly ordered; the mapping is kept apart from the review folder. In all 24 files the reply is audible on both sides, and the first audible sample falls 19 ms before to 35 ms after the app's TTS start event, measured on the first video frame's clock.
+
+The owner has not judged these takes. Nothing here is approved.
+
+#### Desktop walking, chat and interruptions on KDE
+
+| Check | MMD | VRM |
+| --- | --- | --- |
+| Chat opened from the Controls Island | Chat at x 874 to 1394 after attaching; she turned toward it without a walking sample, reported `arrived` 0.30 units from the spot and came to rest 0.08 units from it, 69 px clear of the chat | Chat at x 56 to 576; she reported `arrived` 0.02 units from the spot, clear of the chat |
+| Free chat placed with the grip keys to straddle her home (x 688) | Chat x 448 to 968 | Chat x 384 to 904 |
+| Automatic return home, about 18.7 s after she settled away from home | Ended inside the chat: her x 503 to 872 | Ended inside the chat: her x 573 to 792 |
+| Distant `go_home` from 3.6 legs (MMD) and 2.9 units (VRM), pointer resting | 23 walking samples, `arrived` 0.09 units from home, again inside the chat | 23 walking samples, `arrived` 0.006 units from home, again inside the chat |
+| Near `go_home` | Accepted, no walk | Accepted, no walk |
+| Distant `come_here` | 9 walking samples, rested 0.03 units from the spot, 71 px clear of the chat; the automatic return home took her away from it 18.7 s later | 9 walking samples, 59 px clear; the same return home 18.6 s later |
+| Near `come_here` with the chat at the left edge | Stepped 0.6 leg and rested 68 px clear | Rested 51 px clear |
+| Move tools 60 s apart or less | A second `come_here` 45 s after `go_home` was refused as `refractory` (`MOVE_TOOL_REFRACTORY_MS`) | not run |
+| Fresh pointer move after an arrival | The chase started at once | The chase started at once |
+| Stop walking on the Controls Island during `come_here` | Real pointer presses stopped her in 1 of 3 runs, the one pressed while she was `starting`. While she walked, the Island moved about 150 px within 0.6 s of the pointer reaching it, and the press landed on the canvas or nowhere. A DOM click on the button stopped her | A press while she was `starting` stopped her short of the goal |
+| Repeated short chases (8 pointer moves 1.4 legs to alternate sides) | Development rig: skate and foot error at or under 0.00003 in 303 library frames over 11 goals. Untuned rig: at or under 0.0245 in 439 frames over 14 goals | not run |
+| Two outputs: out and back, the refused move, out and back again | Both rigs crossed and returned. A KWin script, loaded before the app and armed while the pointer rests on the bottom pixel row, refused the stage window's move; she held for 10 s and was recovered home, and the next crossing succeeded. On the development rig the physics engine aborted with `abort(OOM)` twice at the hold, and from then on her hair, skirt, coat and tie were gone for the rest of the session. The untuned rig held twice with no error | Both rigs crossed, held through the refusal and crossed again, with no error |
+| `qa:stage handoff` and `qa:stage gate` | Both rigs passed `stage-walk-skate` (skate up to 0.0036, foot error up to 0.00005) and `stage-handoff` (largest step back 0.036 and 0.030; last goal 0.055 and 0.052 away) | Both rigs passed: skate and foot error under 0.000004, step back up to 0.011, last goal within 0.001 |
+
+The interrupted owner takes poke her at 21 s: on MMD the poke reaches the mind; on VRM she shows the touch expression and body reaction, but `onVRMInteract` never reports the touch to the mind. In the cursor chase the Island's Stop walking button cannot be reached: moving the pointer onto her to show the Island ends the chase first.
+
+The library's release, from weight below 1 to zero, held skate at or under 0.043 and foot error at or under 0.027 in 53 releases across the MMD crossing, chat and turn runs. The probe that `qa:stage handoff` writes stops at zero weight, so the second after it was scored from the drivers' diagnostics snapshots. In the second after zero weight, Natural's foot error reached 0.12 to 0.14 on the development rig and 0.06 to 0.12 on the untuned one, and 0.11 to 0.14 in the second after that. Natural's own foot error while she stood idle in the same runs had a median of 0.02 to 0.06 and peaks of 0.11 to 0.23, so this live reading cannot separate a release drift from Natural's standing noise. Headless, Natural's support ball drifts about 0.08 after the release as the heel lowers (issue 429).
+
+#### Speech in the running app on KDE
+
+Each probe sent five replies through the composer, standing still and again while she walked toward the pointer: an emphatic opening ("Wonderful! …"), a sentence with no long words, a longer stressed sentence, the same plain kind with Stop pressed when the first buffer was scheduled, and a plain reply after it.
+
+| Measure | MMD | VRM |
+| --- | --- | --- |
+| Lead-in on an opening whose first buffer is one stressed word | 0 ms, standing and walking | 150 ms |
+| Lead-in on a sentence with no long words (the playback heard 10 stresses in it) | 150 ms standing, 0 ms walking | 150 ms |
+| Lead-in on a longer stressed opening | 0 ms | 0 ms |
+| From the buffer-ready report to the TTS start notification, with a 150 ms lead-in | 181 to 201 ms | 149 to 162 ms |
+| Silence between consecutive speech clips of one reply, on the audio clock | 111 to 161 ms | 1 to 15 ms |
+| Stop pressed within the lead-in (100 ms asked) | No TTS start or end, no caption, silent output, no gesture seen at 1 frame a second | the same, standing and walking |
+| Stop pressed with no lead-in (MMD walking) | Stopped 76 ms after the first sound | not applicable |
+
+In the 12 owner takes, the first audible sample came 19 ms before to 35 ms after the TTS start event. The app's speech providers produce buffered clips only, so streamed playback was not checked in the running app; it is covered by the audio and response tests only. Late cues and retiming cannot be driven in the app either; the trial below covers them.
+
+#### Headless trials
+
+`pnpm lab:motion3d trial`, seed 1, `--repeat`, on two pairs: the development MMD rig with AvatarSample A, and the untuned MMD rig with the untuned VRM. Every run replayed every bone transform identically.
+
+| Scene | Result on both pairs |
+| --- | --- |
+| `performance`, the recipe's 6.8-leg walk with ordinary attention | All 19 checks pass; contact drift 0.0000 leg, arrival error 0.0005 to 0.001 leg, forearm margin at least 0.094 leg |
+| `--speech phrases`, `retimed`, `interrupted`, `late` | All 21 checks pass in each. Every stroke on its stress (offset 0.0 ms). Interrupted: the preparing offer was withdrawn before its stroke. Late: a 150 ms lead-in, with 130 ms of the first beat's preparation left out |
+| `bow`, `idle` (90 s), a wave while walking, a left-hand wave | All checks pass (14, 19, 16 and 16) |
+| A reversal at a heel strike, both feet, delivered just before and just after it, 18 s | 6 of 8 pass all 18 checks, with an overrun of 0.17 to 0.33 leg. Delivered just after the left heel strike, both pairs fail `stride toward the discarded goal 1 > 0`: she still takes a stride toward the old goal, the limit recorded under issue 409. With the 10 s length first used, every reversal run failed arrival, because the walk back had not ended |
+
+#### Offline, assets, cost and memory on KDE
+
+- Every page target of the app requested only `http://localhost`, `http://127.0.0.1` and `data:` URLs during the speech probes. The main process's requests were not captured.
+- `pnpm check:bundle` passed: the main window loads 199 chunks (13.39 MB) at startup; three, three-mmd, three-vrm, Tres and the motion library load only on demand; the build holds no motion data file; and none of its 953 renderer chunks contains the motion QA bridge.
+- A file placed in `packages/motion-library/library/v1` without a manifest entry failed `scripts/dev-tools/recorded-motion.test.ts` ("is in the motion library but not listed in its manifest"); with it removed, all 7 tests passed.
+- The development MMD rig rendered at about 33 frames a second in the QA display; the untuned MMD rig and both VRM rigs rendered at 60. In the 8 owner takes that logged frames, no frame took longer than 67 ms except one of 117 ms on the untuned VRM at the second message.
+- The QA display's processes held 3.7 to 6.3 GB resident and the stage page's heap 0.28 to 0.98 GB at the start and end of each probe. The largest change within one probe was a heap growth of 91 MB on the development MMD rig over four replies.
+
+#### macOS (2026-12-19, reported on the issue)
+
+On 95ddb973c both formats passed real near and far Come here, Go home, mid-stride replacement, short and facing-away arrivals, Stop walking, drag, at least 5 s idle after a drag, a message that keeps her journey, and a stationary cursor. A held goal cancelled by Stop clip resumed validly on MMD after 629.6 ms. Distant end and settled errors were 0.108 and 0.074 units on MMD against 2.428 before, and 0.0168 and 0.0087 on VRM against 0.1935. Both formats failed the automatic return home about 20 s after an arrival into an unchanged free chat straddling x 688 ([issue 431](https://github.com/lschneiderny/airi/issues/431)). The strict MMD foot gate failed in 3 of 3 sessions: the worst, clip-free repeated short approaches, read 2.799 skate and 2.828 heel drift with a visible lean, and a release read 4.524 drift at weight 0.0015 with no reach deficit and a walking ball of 0.502 ([issue 430](https://github.com/lschneiderny/airi/issues/430)); VRM passed under 0.000003. The MMD stationary arm passed. Stage work had a p95 of 4.4 to 4.5 ms against a 4 ms budget; the VRM meter recorded no frames. On the Mac the audio context stayed suspended from the start, three WebAudio errors came in each of five sessions, native CoreAudio output discovery timed out after 80 s, and the audio clock never advanced in 665 stage observations, so playback, its lead-in and its cancellation are unverified on macOS. There is no native fresh-cursor check and no paired verdict.
+
+#### Open
+
+- The owner's verdict on the blind takes.
+- On KDE, a refused display move destroys the development MMD rig's physics for the rest of the session (`abort(OOM)` in the Ammo heap at the hold).
+- On KDE, Stop walking on the Controls Island misses while she walks, because the Island does not hold still under the pointer.
+- Both formats returned home into a free chat that straddles her home, automatically and on `go_home`, and left a chat they were called to after about 19 s ([issue 431](https://github.com/lschneiderny/airi/issues/431), whose fix above landed after these runs and covers the automatic return; an explicit `go_home` into such a chat is not part of it).
+- The strict MMD foot gate failed on macOS ([issue 430](https://github.com/lschneiderny/airi/issues/430), whose fix above landed after these runs); the comparable KDE runs passed.
+- On MMD an emphatic opening gets no lead-in, while a level sentence gets the full 150 ms, and consecutive speech clips play with 111 to 161 ms of silence between them (1 to 15 ms on VRM).
+- VRM touch does not reach the mind.
+- Playback on macOS, streamed playback in the app, and late cues and retiming in the app are unverified. Release after zero weight on KDE cannot be told from Natural's standing noise. The 6.8-leg walk of the recipe does not fit across one 1920 DIP display on the VRM rigs (about 4.5 legs at most), so the owner takes walk shorter distances.
+- A reversal delivered just after a heel strike still strides toward the discarded goal.
+- These results are for 95ddb973c. The fixes for issues 430, 431 and 435 landed after them, and issues 436 and 437 are open. Once those land and the defects above are repaired, the affected checks run again, together with a full-body clip taking over during turns, projected placement and repeated approaches.
+
 ## Open across milestones
 
 - Beat-matched dance playback (D4) is replaced: the [character mind ADR](../adr/2026-11-17-character-mind-direction.md) treats music as a stimulus that the mind answers with a groove episode, and the [character mind roadmap](character-mind-roadmap.md) tracks that step.
@@ -808,7 +894,7 @@ Issue 372 moves speech acting to the library. Playback now reports a clip's star
 | Interrupted at 22 s | The offer that was preparing was withdrawn before its stroke; the six stresses left were dropped |
 | Opening stress 0.12 s in, last phrase's stresses 0.15 s ahead | Lead-in 150 ms; the opening beat and the late beat left out 130 and 103 ms of preparation and struck on their stresses |
 
-In the running app on Linux (development MMD rig and AvatarSample A, Natural, replay speech that now hums one syllable a word), a turn while the library held her asked for the 150 ms lead-in and its first sound started 163 to 170 ms after the buffer was ready; the turn's later buffers asked for none. On MMD a turn sent within two seconds of the model loading asked for none, because the library had not yet taken her standing, and neither does a turn that opens while a beat still plays. The beats played clear of the face and body on both renderers, and both returned to their rest.
+In the running app on Linux (development MMD rig and AvatarSample A, Natural, replay speech that now hums one syllable a word), a turn while the library held her asked for the 150 ms lead-in, and the TTS start notification came 163 to 170 ms after the buffer was ready (elapsed time to the notification; the first audible sample was not measured in that run, see issue 376 below); the turn's later buffers asked for none. On MMD a turn sent within two seconds of the model loading asked for none, because the library had not yet taken her standing, and neither does a turn that opens while a beat still plays. The beats played clear of the face and body on both renderers, and both returned to their rest.
 
 | `qa:motion3d clearance`, speak, seed 1, 40 s, share of frames with an arm through the clothes, before with the locked-garment guard | Before | After |
 | --- | --- | --- |
