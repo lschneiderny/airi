@@ -189,9 +189,10 @@ function startClip(): AuthoredClip {
     bones: WHOLE_BODY,
     keys: [
       { at: 0, root: [0, STANCE_HEIGHT, 0], pose: STANCE },
-      // Anticipation: knees give, the hips rock back a little and over the right foot, and the trunk tips forward.
-      { at: 0.2, root: [-0.03, 1.118, -0.012], pose: withPose(STANCE, { hips: [3, -2, 1.5], spine: [4, 1, -1], chest: [2, 1, 0], head: [-2, 0, -1], ...leg(S, -4, 10, 0, 0, 2.5 + shift), ...leg(P, -4, 10, 0, 0, 2.5 - shift) }) },
-      { at: 0.32, root: [-0.034, 1.112, -0.007], pose: { ...leg(S, 6, 20, 22, 0, 2.5 + shift * 0.6), ...leg(P, -2, 9, 0, 0, 2.5 - shift * 0.6), ...arms(S, style.arm * 0.4) } },
+      // Anticipation: knees give, the hips sink over the right foot, and the trunk tips forward. The pelvis tilts back
+      // without the hips drawing back, so her root never moves against the way she sets off.
+      { at: 0.2, root: [-0.03, 1.118, 0], pose: withPose(STANCE, { hips: [3, -2, 1.5], spine: [4, 1, -1], chest: [2, 1, 0], head: [-2, 0, -1], ...leg(S, -4, 10, 0, 0, 2.5 + shift), ...leg(P, -4, 10, 0, 0, 2.5 - shift) }) },
+      { at: 0.32, root: [-0.034, 1.112, 0.004], pose: { ...leg(S, 6, 20, 22, 0, 2.5 + shift * 0.6), ...leg(P, -2, 9, 0, 0, 2.5 - shift * 0.6), ...arms(S, style.arm * 0.4) } },
       { at: 0.4, pose: { hips: [3, -1, -1], ...leg(S, 4, 36, 40, 10, 2) } },
       { at: 0.45, root: [-0.03, 1.112, 0.028], pose: {} },
       { at: 0.6, root: [-0.024, 1.11, 0.11], pose: { ...torso(style, 'pass'), ...leg(P, 4, 7, 0, 0, 3), ...leg(S, -style.reach * 0.7, style.swing * 0.9, 8, 8, 1.5) } },
@@ -240,7 +241,7 @@ function stopClip(id: string, style: StepStyle): AuthoredClip {
   const k = style.distance / EVERYDAY.distance
   const land = 0.5
   const end = 1.1
-  const rest = 0.3 * k
+  const rest = 0.3 * k - 0.02 * (1 - k) / (1 - SHORT.distance / EVERYDAY.distance)
   // The brake begins as the foot loads: the hips carry a little less far and sit a little higher there, and keep
   // more of their speed to 0.3 s, so the speed falls over the whole brake instead of within two frames.
   const loading = (key: Key): Key => key.root && key.at > 0 ? { ...key, root: [key.root[0], key.root[1] + 0.01, key.root[2] * 0.93] } : key
@@ -257,9 +258,10 @@ function stopClip(id: string, style: StepStyle): AuthoredClip {
       ...stepKeys(style).filter(key => key.at <= 0.16).map(key => loading(placeStep(key, style, 0))),
       { at: 0.3, root: [-0.018, 1.1, 0.245 * k], pose: { ...torso(style, 'pass'), ...leg(P, -6, 9, 0, 0, 2.5), ...leg(S, -6, 42, 12, 8, 2.5), ...arms(S, style.arm * 0.3) } },
       { at: land, root: [-0.008, 1.118, rest - 0.012], pose: { hips: [3, 0, 0], spine: [5, 0, 0], chest: [3, 0, 0], head: [-3, 0, 0], ...leg(P, -2, 8, 0, 0, 2.5), ...leg(S, -9, 10, -2, -2, 2.5) } },
-      // The trunk overshoots forward as the feet stop, then settles back past upright and comes to rest.
-      { at: 0.68, root: [0, 1.126, rest + 0.012], pose: { hips: [2, 0, 0], spine: [4, 0, 0], chest: [4.5, 0, 0], neck: [0, 0, 0], head: [-2.5, 0, 0], ...leg(P, -3.5, 9, 0, 0, 2.5), ...leg(S, -3.5, 9, 0, 0, 2.5), ...arms(S, -4) } },
-      { at: 0.88, root: [0, 1.132, rest - 0.004], pose: { hips: [-0.5, 0, 0], spine: [0, 0, 0], chest: [0.5, 0, 0], head: [2.5, 0, 0], ...arms(P, -2) } },
+      // The trunk overshoots forward as the feet stop, then settles back past upright and comes to rest. The hips ease
+      // into the stance without drawing back, so her root never moves against the way she walked.
+      { at: 0.68, root: [0, 1.126, rest - 0.004], pose: { hips: [2, 0, 0], spine: [4, 0, 0], chest: [4.5, 0, 0], neck: [0, 0, 0], head: [-2.5, 0, 0], ...leg(P, -3.5, 9, 0, 0, 2.5), ...leg(S, -3.5, 9, 0, 0, 2.5), ...arms(S, -4) } },
+      { at: 0.88, root: [0, 1.132, rest - 0.001], pose: { hips: [-0.5, 0, 0], spine: [0, 0, 0], chest: [0.5, 0, 0], head: [2.5, 0, 0], ...arms(P, -2) } },
       { at: end, root: [0, STANCE_HEIGHT, rest], pose: STANCE },
     ],
     contacts: [
@@ -302,8 +304,8 @@ function brakeTurnClip(): AuthoredClip {
       { at: 0.4, root: [-0.03, 1.108, rest - 0.03], pose: { hips: [3, 0, 1], spine: [4, 0, -1], chest: [2, 0, 0], head: [-2, 0, 0], ...leg(P, -3, 13, 10, 0, 2.5), ...leg(S, -10, 40, 8, 6, 3) } },
       { at: 0.55, root: [-0.022, 1.11, rest - 0.016], pose: { ...leg(P, -3, 12, 6, 0, 2.5), ...leg(S, -12, 14, -2, -2, 2.5) } },
       { at: land, root: [-0.012, 1.116, rest - 0.01], pose: { hips: [3, 0, 0], spine: [5, 0, 0], chest: [3, 0, 0], head: [-3, 0, 0], ...leg(P, -2, 9, 0, 0, 2.5), ...leg(S, -7.5, 8, 0, 0, 2.5) } },
-      { at: 0.8, root: [0, 1.126, rest + 0.006], pose: { hips: [2, 0, 0], spine: [3.5, 0, 0], chest: [3.5, 0, 0], neck: [0, 0, 0], head: [-2, 0, 0], ...leg(P, -3.5, 9, 0, 0, 2.5), ...leg(S, -3.5, 9, 0, 0, 2.5), ...arms(S, -3) } },
-      { at: 0.95, root: [0, 1.132, rest - 0.002], pose: { hips: [-0.5, 0, 0], spine: [0, 0, 0], chest: [0.5, 0, 0], head: [2, 0, 0], ...arms(P, -2) } },
+      { at: 0.8, root: [0, 1.126, rest - 0.004], pose: { hips: [2, 0, 0], spine: [3.5, 0, 0], chest: [3.5, 0, 0], neck: [0, 0, 0], head: [-2, 0, 0], ...leg(P, -3.5, 9, 0, 0, 2.5), ...leg(S, -3.5, 9, 0, 0, 2.5), ...arms(S, -3) } },
+      { at: 0.95, root: [0, 1.132, rest - 0.001], pose: { hips: [-0.5, 0, 0], spine: [0, 0, 0], chest: [0.5, 0, 0], head: [2, 0, 0], ...arms(P, -2) } },
       { at: end, root: [0, STANCE_HEIGHT, rest], pose: STANCE },
     ],
     contacts: [
@@ -315,12 +317,22 @@ function brakeTurnClip(): AuthoredClip {
   }
 }
 
+/** How far the turn step's hips lean toward the right foot as the weight goes onto it, leg lengths. */
+const SHIFT = 0.006
+
 /** When the turn step's left foot lifts and lands, and its widest turn. */
 const TURN_STEP = { lift: 0.18, land: 0.52, roll: 0.2, flat: 0.5, end: 0.8, turn: 90 }
 
 /**
  * A turn on the spot: her weight goes to the right foot, which rises onto its ball, and the left foot lifts and sets
  * down beside it again. The performer turns her about the right ball while the left foot is up.
+ *
+ * The hips orbit that ball, and a quarter turn leaves them only 0.013 leg further along the new heading, so they lean
+ * onto the right foot by no more than that: a wider shift would swing back against her new way as she turns. The pelvis
+ * list and the trunk carry the rest of the weight transfer. The hips hold that lean, `SHIFT`, through the turn and ease
+ * back over the middle of feet as wide as the stance's once the left foot is down, so a turn chains into any rest or
+ * walk and a host that takes her legs back finds them where its own stance has them. Turned a quarter, that return runs
+ * along the way she came, so it is small and spread over the step's last third.
  */
 function turnStepClip(): AuthoredClip {
   const { lift, land, roll, flat, end } = TURN_STEP
@@ -333,12 +345,12 @@ function turnStepClip(): AuthoredClip {
     bones: WHOLE_BODY,
     keys: [
       { at: 0, root: [0, STANCE_HEIGHT, 0], pose: STANCE },
-      { at: 0.12, root: [-0.026, 1.124, 0], pose: withPose(STANCE, { hips: [1, 0, 2], spine: [2, 0, -1], chest: [1.5, 0, -0.5], head: [1, 0, -0.5], ...leg(P, -3, 9, 0, 0, 1.5), ...leg(S, -3, 10, 0, 0, 3.5) }) },
+      { at: 0.12, root: [-SHIFT, 1.124, 0], pose: withPose(STANCE, { hips: [1, 0, 2], spine: [2, 0, -1], chest: [1.5, 0, -0.5], head: [1, 0, -0.5], ...leg(P, -3, 9, 0, 0, 1.5), ...leg(S, -3, 10, 0, 0, 3.5) }) },
       { at: roll, pose: leg(P, -3, 10, 0, 0, 1.2) },
-      { at: 0.32, root: [-0.03, 1.118, 0], pose: { hips: [2, 0, 3], spine: [3, 0, -1.5], ...leg(P, -2, 12, 10, 0, 1), ...leg(S, -20, 42, 14, 8, 4), ...arms(S, 4) } },
-      { at: 0.44, root: [-0.022, 1.122, 0], pose: { hips: [1.5, 0, 1.5], ...leg(P, -2, 11, 7, 0, 1.5), ...leg(S, -6, 6, 0, 0, 1.5) } },
+      { at: 0.32, root: [-SHIFT, 1.118, 0], pose: { hips: [2, 0, 3], spine: [3, 0, -1.5], ...leg(P, -2, 12, 10, 0, 1), ...leg(S, -20, 42, 14, 8, 4), ...arms(S, 4) } },
+      { at: 0.44, root: [-SHIFT * 0.9, 1.122, 0], pose: { hips: [1.5, 0, 1.5], ...leg(P, -2, 11, 7, 0, 1.5), ...leg(S, -6, 6, 0, 0, 1.5) } },
       { at: flat, pose: leg(P, -2, 10, 0, 0, 1.5) },
-      { at: 0.62, root: [-0.01, 1.128, 0], pose: { hips: [0.5, 0, 0.5], spine: [1.5, 0, 0], ...leg(P, -2, 6, 0, 0, 1.5), ...leg(S, -2, 5, 0, 0, 1.5) } },
+      { at: 0.62, root: [-SHIFT * 0.55, 1.128, 0], pose: { hips: [0.5, 0, 0.5], spine: [1.5, 0, 0], ...leg(P, -2, 6, 0, 0, 1.5), ...leg(S, -2, 5, 0, 0, 1.5) } },
       { at: end, root: [0, STANCE_HEIGHT, 0], pose: STANCE },
     ],
     contacts: [

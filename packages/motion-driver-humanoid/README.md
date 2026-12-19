@@ -30,14 +30,17 @@ deterministic motion algorithms for reusable character motion drivers.
   the goal's distance, turn and urgency, and the entry that just ended, it scores every start, stride, stop and step the
   role allows (or keeping still) and rejects entries by role, chaining, support and facing. Each candidate is rolled
   out greedily to the goal through the entries that chain from it, so a short walk takes the strides that land on it,
-  a goal behind her turns on the spot first, and one too near for a walk takes short steps. A stride that suits the
+  a goal behind her turns on the spot first, and one too near for a walk takes short steps that share the way evenly.
+  The plan counts the turn she takes to `facing` once she stops, which moves her along her way, so the stop or the
+  last step lands short of the goal by that much. From rest, toward a goal ahead, she takes a way that ends within
+  0.02 leg of it even when a walk that overshoots would be quicker. A stride that suits the
   urgency carries on; another style plays as an accent or where its stride lands her nearer the goal, and the seed
   breaks near ties. `chooseAct` is directed selection for a wave, nod, bow, touch reaction or speech beat (by stress strength: the offer for the strongest, the small beat for weak ones): the hand whose aim points
   at the person, timed to the asked beat, preferring the arm the gait swings forward and the small wave while she
   walks; the reaction for the touched region; never a whole-body act while she walks; and the seed and the last choice
   vary near ties.
   `createLibraryPerformer` plays one timeline in leg lengths: travel entries aligned on the foot that stays planted,
-  stretched up to 5 % to land on the goal and turned toward it within each entry's turn window about the planted
+  stretched up to 10 % (a short step up to 30 %) to land on the goal and turned toward it within each entry's turn window about the planted
   foot's pivot, the rest loop between walks. When the goal changes before a stride's stepping foot has loaded, the
   performer re-chooses at the same phase, so a reversal brakes or pivots over that foot instead of taking another
   stride toward the old goal. Acts layer over whatever she does: the arms crossfade into the act over its preparation
@@ -61,8 +64,13 @@ deterministic motion algorithms for reusable character motion drivers.
   still answers a goal she has not reached only when no entry would bring her within `ARRIVE_TOLERANCE` of it, and
   that is a `too-near` fallback. A step from a stance swings her round its planted foot's pivot, and the matcher plans
   with where that orbit leaves her hips: a turn on the spot pivots on the foot nearer the goal, so her hips move toward
-  it, and through the turn they cross along the orbit's chord. After a walk, the turn to `facing` pivots on the foot
-  that keeps her where she arrived along the way she came. `buildLibraryRig` reads a rig's rest joints
+  it, and through the turn they cross along the orbit's chord. After a walk, each turn to `facing` (two for a facing
+  further round than one turn step) pivots on the foot that carries her on along the way she came by the least, or
+  moves her least when neither does, so the end of a walk never runs backward. A turn on the spot ends in the stance's
+  width with its hips over the middle of the feet; the matcher plans with where that exit leaves them. Travel ends in
+  the even rest, on both feet, and she moves her weight onto one leg only after a few breaths. After a turn to face,
+  her hips settle over her feet over the 1.2 s of a change of rest instead of the 0.3 s blend, so what is left of the
+  pivot does not slide her back along the way she came. `buildLibraryRig` reads a rig's rest joints
   (library axes, rest rotations at the identity, as MMD bones and the normalized VRM humanoid rest) and calibrates it:
   only hips are required, a missing trunk bone passes its turn to the bone below, and `travel` is withheld with a reason
   (`travelStatus`) when a leg bone is missing, a leg is collapsed, the legs are uneven, or an ankle rests off the floor;

@@ -45,6 +45,29 @@ describe('stage travel', () => {
     expect(travel.root).toEqual(last!.root)
   })
 
+  it('lands on a goal that moves while she turns toward it, then turns to the facing asked without leaving it', () => {
+    const rig = bigRig()
+    for (const facing of [Math.PI / 4, -Math.PI / 4, (3 * Math.PI) / 4]) {
+      const travel = createStageTravel({ library, rig, seed: 1, start: { x: 0, yaw: 0 } })
+      let goal: number | null = -0.86 * rig.legLength
+      let mode = ''
+      let faced: number | null = null
+      for (let index = 0; index < 720; index++) {
+        // The goal moves nearer as she turns toward it, as an approach to a chat that has just opened.
+        if (index === 18)
+          goal = -0.25 * rig.legLength
+        const frame = travel.step(DT, { act: null }, { goal: goal === null ? null : { x: goal, urgency: 0.5 }, facing })
+        if (frame.performer.events.some(event => event.kind === 'arrive'))
+          goal = null
+        if (mode === 'turning' && frame.mode === 'idle')
+          faced = frame.root.x
+        mode = frame.mode
+      }
+      expect(Math.abs(faced! / rig.legLength + 0.25)).toBeLessThan(0.02)
+      expect(Math.abs(travel.root.yaw - facing)).toBeLessThan((10 * Math.PI) / 180)
+    }
+  })
+
   it('takes the root out of the pose exactly: root and pose together make the solver world pose', () => {
     const rig = bigRig()
     const travel = createStageTravel({ library, rig, seed: 3 })

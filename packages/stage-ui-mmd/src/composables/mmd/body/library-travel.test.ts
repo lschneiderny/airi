@@ -33,7 +33,8 @@ describe('mmd library travel', () => {
         solvesWithIkOff ||= ikOn().every(enabled => !enabled)
     } })
 
-    body.setLocomotionGoal({ goalX: 10, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'debug' })
+    // Two legs away: a goal within a leg or so takes short steps instead of a walk.
+    body.setLocomotionGoal({ goalX: 20, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'debug' })
     const modes = new Set<string>()
     const sources = new Set<string | undefined>()
     let slip = 0
@@ -52,7 +53,7 @@ describe('mmd library travel', () => {
         footError = Math.max(footError, body.diagnostics.feet?.maxError ?? Infinity)
         peakHeld &&= (locomotion?.skateContactPeak ?? -1) >= (locomotion?.skate ?? 0)
       }
-      if (Math.abs(mesh.position.x - 10) < 1.5)
+      if (Math.abs(mesh.position.x - 20) < 1.5)
         body.setLocomotionGoal(null)
       if (modes.has('walking') && mode === 'idle')
         break
@@ -68,7 +69,7 @@ describe('mmd library travel', () => {
     expect(footError).toBeLessThan(0.1 * readMMDRigProfile(mmd.pmx).legLength!)
     expect(body.directorWorld.locomotionMode).toBe('idle')
     expect(ikOn()).toEqual([true, true])
-    expect(Math.abs(mesh.position.x - 10)).toBeLessThan(2)
+    expect(Math.abs(mesh.position.x - 20)).toBeLessThan(2)
     expect(body.traveling).toBe(false)
     // She turned to face the heading the goal asked for before the library let go.
     expect(Math.abs(mesh.rotation.y)).toBeLessThan(FACE_TOLERANCE)
