@@ -179,6 +179,26 @@ describe('library trial', () => {
     }
   })
 
+  it('reconsiders a landed stride when only the depth of a goal moves, unless the goal is a place on a line', () => {
+    const play = (line: boolean, cue: number | null) => {
+      const performer = createLibraryPerformer({ library, seed: 2, start: START })
+      return Array.from({ length: 240 }, (_, index) => performer.step(DT, { goal: { x: 6, z: cue !== null && index >= cue ? 0.5 : 0, urgency: 0.5, line }, act: null }))
+    }
+    const seen: Record<Foot, number | null> = { left: null, right: null }
+    const strike = play(false, null).findIndex((frame, index) => (['left', 'right'] as const).some((foot) => {
+      const contact = frame.pose.contacts[foot]
+      const landed = contact !== null && contact.id !== seen[foot] && contact.pivot === 'heel' && index > 60
+      seen[foot] = contact?.id ?? seen[foot]
+      return landed
+    }))
+    const cue = strike + 1
+    const midStride = (frames: Pick<LibraryTrialFrame, 'events'>[]) => frames[cue]!.events.filter(event => event.kind === 'travel-choice' && event.phase > 0)
+    // A goal in the room that moves only in depth is a new goal: the stride that just landed hands over at once.
+    expect(midStride(play(false, cue))).toHaveLength(1)
+    // A place on a line names only `x`; its depth is hers, which changes as she steps, so it is the same goal.
+    expect(midStride(play(true, cue))).toHaveLength(0)
+  })
+
   it('turns on the spot to face the viewer after she arrives, without a second arrival', () => {
     const performer = createLibraryPerformer({ library, seed: 1, start: START })
     const frames = Array.from({ length: 900 }, (_, index) => performer.step(DT, {

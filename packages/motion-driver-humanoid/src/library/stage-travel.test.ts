@@ -45,6 +45,24 @@ describe('stage travel', () => {
     expect(travel.root).toEqual(last!.root)
   })
 
+  it('keeps a stride she chose for a goal while her depth, which the goal follows, changes under it', () => {
+    // A start turned away from the goal: the walk out curves, so her depth changes by more than a goal change mid-stride.
+    const rig = buildLibraryRig({ joints: solveWorld([0, REST_HIPS_HEIGHT, 0], {}).position })
+    const travel = createStageTravel({ library, rig, seed: 1, start: { x: 0, yaw: (-55 * Math.PI) / 180 } })
+    const redirects: string[] = []
+    let arrived = false
+    for (let index = 0; index < 600 && !arrived; index++) {
+      const frame = travel.step(DT, { act: null }, { goal: { x: 5 * rig.legLength, urgency: 0.75 }, facing: 0 })
+      for (const event of frame.performer.events) {
+        arrived ||= event.kind === 'arrive'
+        if (event.kind === 'travel-choice' && event.phase > 0)
+          redirects.push(`${index}: ${event.from} -> ${event.chosen}`)
+      }
+    }
+    expect(arrived).toBe(true)
+    expect(redirects).toEqual([])
+  })
+
   it('lands on a goal that moves while she turns toward it, then turns to the facing asked without leaving it', () => {
     const rig = bigRig()
     for (const facing of [Math.PI / 4, -Math.PI / 4, (3 * Math.PI) / 4]) {
