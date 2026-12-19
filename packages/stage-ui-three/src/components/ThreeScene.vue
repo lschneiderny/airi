@@ -11,7 +11,7 @@ import type { VRM } from '@pixiv/three-vrm'
 import type { LibraryActLabel, StageTravelRequest, TouchRegion } from '@proj-airi/motion-driver-humanoid/library'
 import type { PresenceBubblePalette, PresenceBubbleState } from '@proj-airi/stage-shared'
 import type { PlacementRect } from '@proj-airi/stage-shared/stage-placement'
-import type { StageWorld } from '@proj-airi/stage-shared/stage-world'
+import type { StageModelMeasure, StageWorld } from '@proj-airi/stage-shared/stage-world'
 import type { TresContext } from '@tresjs/core'
 import type { DirectionalLight, SphericalHarmonics3, Texture, WebGLRenderer, WebGLRenderTarget } from 'three'
 
@@ -21,7 +21,7 @@ import type { SceneBootstrap, ScenePhase, Vec3 } from '../stores/model-store'
 import type { VrmLifecycleReason } from '../trace'
 
 import { coverRect, presenceBubbleIdle } from '@proj-airi/stage-shared'
-import { stagePixelRatio, stageRayAt } from '@proj-airi/stage-shared/stage-world'
+import { stageHalfWidth, stagePixelRatio, stageRayAt } from '@proj-airi/stage-shared/stage-world'
 import { Screen } from '@proj-airi/ui'
 import { TresCanvas } from '@tresjs/core'
 import { EffectComposerPmndrs, HueSaturationPmndrs } from '@tresjs/post-processing'
@@ -117,7 +117,7 @@ const emit = defineEmits<{
   (e: 'error', value: unknown): void
   (e: 'vrmInteract', value: VrmInteractionTarget): void
   /** Stage mode only: her measured height and foot baseline and the model URL measured, or null when she goes. */
-  (e: 'stageModel', value: { height: number, footBaselineY: number, src: string } | null): void
+  (e: 'stageModel', value: StageModelMeasure & { src: string } | null): void
   /** Stage mode only: her projected rect in work-area DIP changed. */
   (e: 'placement', value: PlacementRect): void
   /** Stage mode only: her root x in model units changed. */
@@ -1151,7 +1151,7 @@ defineExpose({
         :stage="props.stageWorld"
         :travel="props.travel"
         :notice-cursor="props.noticeCursor"
-        @stage-model="emit('stageModel', $event && { height: $event.extent.height, footBaselineY: $event.footBaselineY, src: $event.src })"
+        @stage-model="emit('stageModel', $event && { height: $event.extent.height, footBaselineY: $event.footBaselineY, halfWidth: stageHalfWidth($event.extent), src: $event.src })"
         @placement="emit('placement', $event)"
         @root="emit('root', $event)"
         @loading-progress="(val: number) => emit('loadModelProgress', val)"

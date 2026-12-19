@@ -7,6 +7,7 @@ import type { BodyCapabilities } from '@proj-airi/motion-driver-humanoid/perform
 import type { BodyLocomotionReason } from '@proj-airi/motion-driver-humanoid/types'
 import type { EmotionHold } from '@proj-airi/stage-shared/expression-performance'
 import type { PlacementRect } from '@proj-airi/stage-shared/stage-placement'
+import type { StageModelMeasure } from '@proj-airi/stage-shared/stage-world'
 
 import type { MMDPhysicsBackend, MMDPhysicsSnapshot } from '../composables/mmd/animation-manager'
 import type { FrameMeasurement, MMDFrameRing, StageTiming } from '../composables/mmd/frame-metrics'
@@ -76,8 +77,11 @@ export interface MMDMotionSnapshot {
   clips: Array<{ name: string, kind: ClipKind, layer: ClipLayer, loop: boolean, label: string | null, exposed: boolean, downgraded: boolean, notes: ClipMetaNote[] }>
   /** Stage mode only: the character's projected rect in work-area DIP, with the root at its current x. */
   characterPlacement: PlacementRect | null
-  /** Stage mode only: the measured model height and foot baseline in model units, which the host calibrates the camera from. */
-  stageModel: { height: number, footBaselineY: number } | null
+  /**
+   * Stage mode only: the measured model height, foot baseline and half width in model units, which the host calibrates
+   * the camera and insets the ground line from.
+   */
+  stageModel: StageModelMeasure | null
   measurement: FrameMeasurement | null
   /**
    * The gait, in world units on the ground line. `skate` is the largest per-frame horizontal world movement of a planted

@@ -10,7 +10,7 @@ import type { CaptionChannelEvent, PresenceBubbleState } from '@proj-airi/stage-
 import type { Moment } from '@proj-airi/stage-shared/expression-performance'
 import type { PerformanceCueAttention, PerformanceInputs, PerformanceState, ResolverMemory } from '@proj-airi/stage-shared/performance-state'
 import type { PlacementRect } from '@proj-airi/stage-shared/stage-placement'
-import type { StageWorld } from '@proj-airi/stage-shared/stage-world'
+import type { StageModelMeasure, StageWorld } from '@proj-airi/stage-shared/stage-world'
 import type { TravelStage, TravelStageMeasured, TravelStageState } from '@proj-airi/stage-ui-mmd/composables/mmd/travel-stage-host'
 import type { TachieEmotion } from '@proj-airi/stage-ui-tachie'
 import type { VrmInteractionTarget } from '@proj-airi/stage-ui-three'
@@ -362,7 +362,7 @@ const vrmOnStage = computed(() => stageModelRenderer.value === 'vrm' && !!props.
 const behaviorSettings = useCharacterBehaviorSettings()
 const vrmStage = shallowRef<TravelStage>()
 /** Her measured height and foot baseline, from the VRM scene; null until measured or off the stage. */
-const vrmStageModel = shallowRef<{ height: number, footBaselineY: number } | null>(null)
+const vrmStageModel = shallowRef<StageModelMeasure | null>(null)
 const vrmStagePlacement = shallowRef<PlacementRect | null>(null)
 /** The model the host's director belongs to; a new one starts a new director. */
 const vrmStageModelKey = shallowRef<string | null>(null)
@@ -823,11 +823,11 @@ function vrmTravel(state: TravelStageState & TravelStageMeasured) {
   return request
 }
 
-function onVRMStageModel(model: { height: number, footBaselineY: number, src: string } | null) {
+function onVRMStageModel(model: StageModelMeasure & { src: string } | null) {
   // A model replaced while it was measured can still report; only the load the stage now shows binds the director.
   if (model && model.src !== stageModelSelectedUrl.value)
     return
-  vrmStageModel.value = model && { height: model.height, footBaselineY: model.footBaselineY }
+  vrmStageModel.value = model && { height: model.height, footBaselineY: model.footBaselineY, halfWidth: model.halfWidth }
   if (!model)
     vrmStagePlacement.value = null
 }

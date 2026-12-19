@@ -20,7 +20,7 @@ import {
 const laptop = { id: 'laptop', workArea: { x: 0, y: 25, width: 1440, height: 875 } }
 const monitor = { id: 'monitor', workArea: { x: 1440, y: 0, width: 2560, height: 1400 } }
 
-const character = { modelHeight: 20, characterHeightDip: 560, toeMarginDip: 8, halfWidthDip: 0.3 * 560 }
+const character = { modelHeight: 20, characterHeightDip: 560, toeMarginDip: 8, halfWidth: 6 }
 const input = (displays: StageRowInput['displays']): StageRowInput => ({ ...character, displays })
 const offstage = STAGE_ROW_OFFSTAGE_MODEL_HEIGHTS * character.modelHeight
 
@@ -36,12 +36,12 @@ describe('layoutStageRow', () => {
 
     expect(slots).toHaveLength(1)
     expect(slots[0]!.calibration).toEqual(calibration)
-    expect(slots[0]!.ground).toEqual(groundLineOf({ width: 1440, height: 875 }, calibration, 0.3 * 560 * calibration.unitsPerDip))
+    expect(slots[0]!.ground).toEqual(groundLineOf({ width: 1440, height: 875 }, calibration, character.halfWidth))
   })
 
   it('separates neighbours by both half widths and the unseen stretch', () => {
     const [left, right] = layoutStageRow(input([monitor, laptop])).slots
-    const halfWidth = character.halfWidthDip * left!.calibration.unitsPerDip
+    const { halfWidth } = character
 
     expect([left!.id, right!.id]).toEqual(['laptop', 'monitor'])
     expect(left!.calibration.originX).toBe(0)
@@ -57,9 +57,9 @@ describe('layoutStageRow', () => {
 
     expect(tall!.calibration.unitsPerDip).toBeCloseTo(20 / 560, 12)
     expect(squat!.calibration.unitsPerDip).toBeCloseTo(20 / (0.9 * 392), 12)
-    // Her half width in world units grows with the scale, and so does that side of the wing.
+    // Her half width is in model units, so the wing keeps it on both sides whatever each display's scale.
     const wing = squat!.calibration.originX - (tall!.calibration.originX + 1440 * tall!.calibration.unitsPerDip)
-    expect(wing).toBeCloseTo(character.halfWidthDip * (tall!.calibration.unitsPerDip + squat!.calibration.unitsPerDip) + offstage, 9)
+    expect(wing).toBeCloseTo(2 * character.halfWidth + offstage, 9)
   })
 
   it('orders stacked displays by their vertical centre and lays them side by side', () => {
@@ -201,7 +201,7 @@ describe('slotHomeX', () => {
     modelHeight: 2,
     characterHeightDip,
     toeMarginDip: 8,
-    halfWidthDip: 0.3 * characterHeightDip,
+    halfWidth: 0.6,
   }).slots
   const column = (slot: StageRowSlot, x: number) => worldToDip(slot.calibration, { x, y: 0, z: 0 }).x
 

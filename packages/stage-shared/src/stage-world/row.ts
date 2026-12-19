@@ -25,8 +25,8 @@ export interface StageRowInput {
   readonly characterHeightDip: number
   /** The floor row sits this far above the bottom of each work area, in DIP. */
   readonly toeMarginDip: number
-  /** Half the width kept clear for her on each side of the root, in DIP. */
-  readonly halfWidthDip: number
+  /** Half the width kept clear for her on each side of the root, in model units (`stageHalfWidth`). */
+  readonly halfWidth: number
 }
 
 /** One display's place on the row's world x axis. */
@@ -73,17 +73,15 @@ export function layoutStageRow(input: StageRowInput): StageRow {
 
   const slots: StageRowSlot[] = []
   let previous: StageRowSlot | undefined
+  const { halfWidth } = input
   for (const display of ordered) {
-    const calibrate = (originX: number) => calibrateCamera({
+    const calibration = calibrateCamera({
       workArea: display.workArea,
       modelHeight: input.modelHeight,
       characterHeightDip: input.characterHeightDip,
       floorRowDip: display.workArea.height - input.toeMarginDip,
-      originX,
+      originX: previous ? previous.visible.maxX + offstage + halfWidth : 0,
     })
-    // The scale does not depend on the origin, and the half width in world units depends on the scale.
-    const halfWidth = input.halfWidthDip * calibrate(0).unitsPerDip
-    const calibration = calibrate(previous ? previous.visible.maxX + offstage + halfWidth : 0)
     const maxX = calibration.originX + calibration.unitsPerDip * display.workArea.width
     previous = {
       id: display.id,
