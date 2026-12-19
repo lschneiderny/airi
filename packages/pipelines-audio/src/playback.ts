@@ -66,6 +66,34 @@ export interface ReadyAudio {
   readonly first: boolean
 }
 
+/**
+ * Decides on the audio clock whether a group's audio was heard. A gate passes the group's audio until something cancels
+ * it: when no sample of the group has passed it yet, it stays silent for good, otherwise it keeps passing and a stop
+ * fades the audio as usual. Its decision is the only one: a clip of the group counts as started only when the gate
+ * passed audio, so a group withdrawn before its first sample shows no start, however late its stop reaches the clips.
+ *
+ * Another thread can withdraw the same gate before the thread that plays the clips takes the stop; `TNode` is the node
+ * of the platform graph that the group's clips play into.
+ */
+export interface PlaybackGate<TNode = never> {
+  readonly node: TNode
+  /**
+   * Silences the gate for good when it has passed no audio yet. Resolves `withdrawn` in that case and `audible` when
+   * audio already passed; the decision never changes once made.
+   */
+  withdraw: () => Promise<PlaybackGateVerdict>
+  /** Resolves once the gate passed audio or was withdrawn, whichever came first. */
+  readonly decided: Promise<PlaybackGateVerdict>
+  /** The decision as this thread already knows it, so a stop of a withdrawn gate's clips need not fade silence. */
+  readonly verdict?: PlaybackGateVerdict
+  /** The gate's state now, after every sample rendered so far: `open` while it has passed no audio and is not withdrawn. */
+  check: () => Promise<PlaybackGateVerdict | 'open'>
+  /** Releases the gate once its group settled; the group calls it. */
+  close?: () => void
+}
+
+export type PlaybackGateVerdict = 'audible' | 'withdrawn'
+
 /** Stop resolves only after silence. Driver failure rejects instead of reporting false silence. */
 export interface PlayingAudio {
   readonly done: Promise<PlayedAudio>
@@ -87,7 +115,8 @@ export interface PlayingAudio {
 export interface PlaybackDriver<TNode = never> {
   /** Current audio clock time in milliseconds. `startAtMs` and `PlayedAudio.interval` use this clock. */
   nowMs: () => number
-  play: (clip: PlaybackClip) => PlayingAudio
+  /** Plays `clip`, into `gate` when its group has one. */
+  play: (clip: PlaybackClip, gate?: PlaybackGate<TNode>) => PlayingAudio
   /**
    * The mixed audio of every clip that this driver plays, as it leaves the driver.
    * A driver that cannot read its own output leaves it out.
@@ -114,7 +143,8 @@ export interface PlaybackGroup {
 export interface AudioPlayback<TNode = never> {
   /** Current driver clock time in milliseconds, for callers that compute `startAtMs`. */
   nowMs: () => number
-  openGroup: (label: string) => PlaybackGroup
+  /** `gate`, when given, belongs to this group alone; the group withdraws it when it stops or fails. */
+  openGroup: (label: string, options?: { gate?: PlaybackGate<TNode> }) => PlaybackGroup
   /** The played audio as a shared input. Undefined when the driver cannot read its output. */
   readonly output?: AudioInput
   /** Connects a platform graph node to the played audio, see {@link PlaybackDriver.connect}. */
@@ -147,7 +177,7 @@ interface ActiveClip {
  * after a JavaScript end callback. It goes ahead only for a clip under the same abort signal, which a cancellation
  * stops together with the clip ahead; any other clip waits for the end of the one before it.
  */
-class OutputGroup implements PlaybackGroup {
+class OutputGroup<TNode> implements PlaybackGroup {
   readonly id = nanoid()
   private readonly completion = Promise.withResolvers<PlaybackReceipt>()
   private readonly pending: PendingClip[] = []
@@ -161,7 +191,7 @@ class OutputGroup implements PlaybackGroup {
   private stopping = false
   private settled = false
 
-  constructor(private readonly driver: PlaybackDriver, readonly label: string) {}
+  constructor(private readonly driver: PlaybackDriver<TNode>, readonly label: string, private readonly gate?: PlaybackGate<TNode>) {}
 
   enqueue(clip: PlaybackClip) {
     if (clip.startAtMs !== undefined && !Number.isFinite(clip.startAtMs)) {
@@ -200,6 +230,8 @@ class OutputGroup implements PlaybackGroup {
       return this.completion.promise
     this.sealed = true
     this.stopping = true
+    // The gate decides on the audio clock whether anything was heard, before any clip takes the stop.
+    void this.gate?.withdraw().catch(() => {})
     for (const entry of this.pending.splice(0)) {
       void releaseClip(entry.clip)
       entry.result.resolve('stopped')
@@ -264,7 +296,7 @@ class OutputGroup implements PlaybackGroup {
           this.announce()
         }
       })
-      active = { entry, audio: this.driver.play({ ...clip, startAtMs, onStart }), release: () => {}, start: onStart ? early : 'done' }
+      active = { entry, audio: this.driver.play({ ...clip, startAtMs, onStart }, this.gate), release: () => {}, start: onStart ? early : 'done' }
       this.active.push(active)
       this.announce()
       this.tailEndMs = undefined
@@ -331,6 +363,7 @@ class OutputGroup implements PlaybackGroup {
     if (this.settled)
       return
     this.sealed = true
+    void this.gate?.withdraw().catch(() => {})
     // Clips scheduled behind the one that failed still hold the driver: silence them.
     for (const active of this.active.splice(0)) {
       active.release()
@@ -348,6 +381,7 @@ class OutputGroup implements PlaybackGroup {
     if (this.settled)
       return
     this.settled = true
+    this.gate?.close?.()
     const played = [...this.played].map(([clipId, audio]) => ({ clipId, ...audio }))
     this.completion.resolve(error ? { groupId: this.id, played, status: 'failed', error } : { groupId: this.id, played, status: 'silent' })
   }
@@ -372,7 +406,7 @@ export class Playback<TNode = never> implements AudioPlayback<TNode> {
     return this.driver.nowMs()
   }
 
-  openGroup(label: string): PlaybackGroup {
-    return new OutputGroup(this.driver, label)
+  openGroup(label: string, options?: { gate?: PlaybackGate<TNode> }): PlaybackGroup {
+    return new OutputGroup(this.driver, label, options?.gate)
   }
 }
