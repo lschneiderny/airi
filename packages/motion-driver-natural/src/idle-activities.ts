@@ -14,9 +14,10 @@ import { minJerk } from './processes'
 import { createRandomStream } from './random'
 
 /**
- * Acts only a whole body can show (architecture 4e acts 1, 2, 3, 5, 6, 7, 8 and 11, then the scripted kinds of
- * `idle-scripts.ts`, then the idle variance plan's contrapposto). They have no face or head shape here; a host that performs a body plays them, and they are drawn
- * only when its drive sets `body`.
+ * Acts a whole body performs (architecture 4e acts 1, 2, 3, 5, 6, 7, 8 and 11, then the scripted kinds of
+ * `idle-scripts.ts`, then the idle variance plan's contrapposto). A host that performs a body plays them, and they are
+ * drawn only when its drive sets `body`, except look-up and fly-follow, which a head-only host performs in a head and
+ * face form of its own.
  */
 export const IDLE_BODY_KINDS = ['sigh', 'shoulder-roll', 'shift-stance', 'clasp-hands', 'hair-touch', 'heel-rock', 'arm-swing', 'hand-inspect', ...IDLE_SCRIPTED_KINDS, 'contrapposto'] as const
 export type IdleBodyKind = typeof IDLE_BODY_KINDS[number]
@@ -67,7 +68,9 @@ export interface NaturalIdleDrive {
   rate: number
   /**
    * The host performs a whole body (MMD): the whole-body kinds can be drawn and she settles in after a long idle.
-   * Absent on a host that shows a head and face only (Live2D), which then draws exactly as it did before they existed.
+   * Absent on a host that shows a head and face only (Live2D), which draws look-up and fly-follow but no other
+   * whole-body kind, waits 30 s and 75 s on average instead of 45 s and 70 s, and plays the four focus acts in a head
+   * and face form.
    */
   body?: boolean
   /**
@@ -191,6 +194,10 @@ interface Clip {
   side: -1 | 1
   /** Started by a requested order: a sleep that does not wait for the user to leave and ends on its own. */
   requested: boolean
+  /** A body performer supplies its own choreography for scripted looks. */
+  headOnly: boolean
+  /** The head-only form of a focus act, drawn from the order's seed; null for every other clip and on a body host. */
+  form: HeadForm | null
   /** Period of the sway or of a sleep's slow nod, in seconds; a sleep without a nod has 0. */
   period: number
   /** Strength of the smile (check-in) or the sulk (let-go), 0..1. */
@@ -214,6 +221,90 @@ interface Groove {
   /** Radians per second at the latest locked step; kept while the clock is unlocked. */
   rate: number
   at: number
+}
+
+/**
+ * How a head-only host (Live2D) performs one of the four focus acts this time: check-in, peer, look-up and fly-follow.
+ * Drawn from the order's seed after the act's shared shape, so the same order replays the same performance and a body
+ * host's draws stay as they were. `reach` scales the head and body offsets, `face` the brows, mouth and lids: both are
+ * 1 at idle and lower while the user works (`watching` at the start), with the same beats at the same times.
+ */
+type HeadForm = { reach: number, face: number } & (
+  | {
+    kind: 'check-in'
+    /** Seconds after the start the dip begins, how long it lasts, and its depth. */
+    nodAt: number
+    nodSeconds: number
+    nodDepth: number
+    /** Depth of a smaller second dip right after the first; 0 for one. */
+    second: number
+    /** How far she tilts her head while she holds the look. */
+    tilt: number
+    /** She closes her eyes as she smiles at the bottom of the dip; only a mood that smiles does. */
+    closedSmile: boolean
+    /** Brow lift; a tense mood lifts them less. */
+    brow: number
+  }
+  | {
+    kind: 'peer'
+    /** Seconds after the start the closer look begins and how long it lasts; it ends before she leaves the screen. */
+    closerAt: number
+    closerSeconds: number
+    /** How much closer she leans. */
+    closer: number
+    /** Brow during the closer look: raised in curiosity, or knitted when she is on edge. */
+    brow: number
+  }
+  | {
+    kind: 'look-up'
+    /** Seconds the head waits after the eyes go up. */
+    lead: number
+    lift: number
+    /** The tilt that develops while she holds the look, and the seconds it takes. */
+    tilt: number
+    tiltSeconds: number
+    /** Lips parted in wonder; more in a bright, lively mood. */
+    mouth: number
+    brow: number
+  }
+  | {
+    kind: 'fly-follow'
+    /** Seconds the head trails the eyes along the path. */
+    lag: number
+    /** The share of the path's turn the head takes. */
+    follow: number
+    /** Seconds the pursuit lasts, from the start; the head then settles back over the remaining time. */
+    pursuit: number
+    /** The path: a sweep across the screen from `from` with two drifting waves on top, so no two flights match. */
+    path: FlyPath
+    /** A small smile once the fly is gone; only a bright mood smiles. */
+    smile: number
+    brow: number
+  }
+)
+
+interface FlyPath {
+  from: number
+  sweep: number
+  height: number
+  /** Up-and-down waves: amplitudes, cycles over the flight, phases. */
+  waves: readonly { amplitude: number, cycles: number, phase: number }[]
+  /** Uneven speed along the sweep: the share of speed that wobbles and the wobble's cycles. */
+  surge: number
+  surgeCycles: number
+}
+
+/** Head reach and face strength of a focus act while the user works, against 1 at idle. */
+const watchingForm = { reach: 0.6, face: 0.8 } as const
+
+/** Where the fly is `u` of the way through its flight, 0..1, in eye space. */
+function flyPoint(path: FlyPath, u: number): GazePoint {
+  const v = Math.min(1, Math.max(0, u))
+  const along = v + path.surge * Math.sin(2 * Math.PI * path.surgeCycles * v) / (2 * Math.PI * path.surgeCycles)
+  let y = path.height
+  for (const wave of path.waves)
+    y += wave.amplitude * Math.sin(2 * Math.PI * wave.cycles * v + wave.phase)
+  return { x: path.from + path.sweep * along, y }
 }
 
 /** The beats per side-to-side cycle a bound sway may take; it takes the one whose cycle is nearest its drawn period. */
@@ -273,7 +364,86 @@ const letGoWindowSeconds = 30
 const maxShiftCalm = 0.6
 /** Seconds a requested sleep lasts before she wakes on her own: the settle and one slow nod, into the next. */
 const playedSleepSeconds = 24
-/** Rise over `attack`, hold, fall over `release`; 0 outside. Zero slope at every joint. */
+/** Seconds a check-in's smaller second dip takes. */
+const checkInSecondNodSeconds = 0.55
+/** Seconds after a fly's pursuit in which the head settles home. */
+const flySettleSeconds = 0.9
+
+/**
+ * Draws how a head-only host performs a focus act this time, or null for any other act. Every value is drawn whatever
+ * the mood and mode, in one order, so a seed gives the same timing in both modes and only `reach` and `face` differ.
+ * The mood then shapes what was drawn: a bright mood smiles more and adds a second dip to a check-in, a lively one
+ * moves a little further and quicker, and tension holds the brows down. Fly-follow replaces the script's points with
+ * one glance at the start of a drawn path, which the eyes then pursue, and its duration and phases with the pursuit's.
+ */
+function drawHeadForm(clip: Clip, at: number, drive: NaturalIdleDrive, input: IdleStepInput, random: RandomStream): HeadForm | null {
+  const between = (min: number, max: number) => min + (max - min) * random()
+  const scale = input.mode === 'watching' ? watchingForm : { reach: 1, face: 1 }
+  const bright = clamp01(finite(drive.valence))
+  const lively = clamp01(finite(drive.energy))
+  const tense = clamp01(finite(drive.tension))
+  const duration = clip.end - clip.start
+  switch (clip.kind) {
+    case 'check-in': {
+      const nodAt = between(0.22, 0.45)
+      const nodSeconds = between(0.75, 1.05) * (1 - 0.15 * lively)
+      const nodDepth = between(0.18, 0.28) * (1 + 0.2 * lively - 0.2 * tense)
+      const secondDraw = random()
+      const secondDepth = between(0.35, 0.55)
+      const tilt = between(0.24, 0.36)
+      const closedDraw = random()
+      const brow = 0.22 * between(0.8, 1.2) * (1 - 0.5 * tense)
+      // A second, smaller dip needs room before the look fades.
+      const room = duration - 0.8 - (nodAt + 0.85 * nodSeconds + checkInSecondNodSeconds)
+      const second = room >= 0 && secondDraw < 0.35 * (1 + bright) * (1 - tense) ? secondDepth * nodDepth : 0
+      return { ...scale, kind: 'check-in', nodAt, nodSeconds, nodDepth, second, tilt, closedSmile: clip.tone > 0 && closedDraw < 0.45 + 0.5 * clip.tone, brow }
+    }
+    case 'peer': {
+      const closerAt = duration * between(0.28, 0.42)
+      const closerSeconds = Math.min(between(1.6, 2.6), duration - closerAt - 1.2)
+      const closer = between(0.8, 1.2)
+      const brow = tense > 0.3 ? -0.25 * between(0.8, 1.2) : 0.38 * between(0.8, 1.15)
+      return { ...scale, kind: 'peer', closerAt, closerSeconds, closer, brow }
+    }
+    case 'look-up': {
+      const lead = between(0.12, 0.3)
+      const lift = between(0.34, 0.46) * (1 + 0.15 * lively)
+      const tilt = between(0.16, 0.3)
+      const tiltSeconds = between(0.5, 0.9)
+      const mouth = 0.13 * between(0.7, 1.2) * (0.6 + 0.6 * Math.max(bright, lively))
+      const brow = 0.32 * between(0.85, 1.15) * (1 - 0.4 * tense)
+      return { ...scale, kind: 'look-up', lead, lift, tilt, tiltSeconds, mouth, brow }
+    }
+    case 'fly-follow': {
+      const side = clip.side
+      const path: FlyPath = {
+        from: side * between(0.5, 0.7),
+        sweep: -side * between(1, 1.35),
+        height: between(0.12, 0.3),
+        waves: [
+          { amplitude: between(0.1, 0.18), cycles: between(1.1, 1.9), phase: between(0, 2 * Math.PI) },
+          { amplitude: between(0.04, 0.08), cycles: between(2.6, 4.2), phase: between(0, 2 * Math.PI) },
+        ],
+        surge: between(0.25, 0.5),
+        surgeCycles: between(1.5, 2.5),
+      }
+      const pursuit = between(2.8, 4.2)
+      const lag = between(0.2, 0.35)
+      const follow = between(0.45, 0.6)
+      const smile = bright * between(0.3, 0.6)
+      const brow = 0.28 * between(0.85, 1.15) * (1 - 0.4 * tense)
+      const end = pursuit + flySettleSeconds
+      clip.phases = clip.phases.map(seconds => seconds * end / duration)
+      clip.end = at + end
+      // One glance finds the fly; the eyes then pursue it along the path (`pursueGlance` in `step`).
+      clip.glances = [{ at, point: flyPoint(path, 0), hold: pursuit + lag }]
+      return { ...scale, kind: 'fly-follow', lag, follow, pursuit, path, smile, brow }
+    }
+    default:
+      return null
+  }
+}
+
 /** Whether a held posture must end now, or may not start: she settled in, walks, or the user left. */
 function postureEnds(input: IdleStepInput) {
   return input.settled || input.traveling || input.away
@@ -295,6 +465,7 @@ function actRefusal(order: Extract<IdleOrder, { kind: 'act' }>, current: Clip | 
   return unposed ? 'unposed' : null
 }
 
+/** Rise over `attack`, hold, fall over `release`; 0 outside. Zero slope at every joint. */
 function trapezoid(age: number, attack: number, hold: number, release: number) {
   if (age <= 0 || age >= attack + hold + release)
     return 0
@@ -576,6 +747,9 @@ export class NaturalIdleActivities {
         if (until !== null)
           this.eyesUntil = Math.max(this.eyesUntil, until)
       }
+      const form = clip.form
+      if (form?.kind === 'fly-follow' && at - clip.start < form.pursuit)
+        gaze.pursueGlance('idle-act', flyPoint(form.path, (at - clip.start) / form.pursuit))
     }
     this.updateView(drive, input, current)
     this.advanceGrooves(at + dt, input.beatClock)
@@ -712,7 +886,7 @@ export class NaturalIdleActivities {
     const between = (min: number, max: number) => min + (max - min) * random()
     const drawnSide: -1 | 1 = random() < 0.5 ? -1 : 1
     const inwardSide: -1 | 1 = Math.abs(input.placement) > 0.1 ? (input.placement > 0 ? 1 : -1) : drawnSide
-    const clip: Clip = { seq: this.seq + 1, kind, start: at, end: at, releasedAt: null, releaseSeconds: 0, side: drawnSide, requested: false, period: 2, tone: 0, keys: [], glances: [], count: 1, variant: 0, phases: [], groove: null }
+    const clip: Clip = { seq: this.seq + 1, kind, start: at, end: at, releasedAt: null, releaseSeconds: 0, side: drawnSide, requested: false, headOnly: !drive.body, form: null, period: 2, tone: 0, keys: [], glances: [], count: 1, variant: 0, phases: [], groove: null }
     if (isIdleScriptedKind(kind)) {
       // Natural resolves the whole timing record once; the host plays the same phases from the same start.
       const script = resolveIdleScript(kind, drawnSide, random)
@@ -868,6 +1042,8 @@ export class NaturalIdleActivities {
         break
       }
     }
+    if (clip.headOnly)
+      clip.form = drawHeadForm(clip, at, drive, input, random)
     this.record = {
       seq: clip.seq,
       kind,
@@ -950,6 +1126,39 @@ export class NaturalIdleActivities {
           calm(0.6 * e, 0.5 * e, 0.6 * e)
           break
         }
+        case 'look-up': {
+          const form = clip.form
+          if (form?.kind !== 'look-up')
+            break
+          const [lift, hold, settle] = clip.phases
+          // The eyes go up at the start; the chin follows `lead` later and the tilt develops during the hold.
+          const e = trapezoid(age - form.lead, lift - form.lead + 0.2, hold - 0.2, settle)
+          const tilt = trapezoid(age - lift, form.tiltSeconds, hold - form.tiltSeconds, settle)
+          // Her gaze is in viewer coordinates, opposite the script's anatomical side.
+          head(form.reach * -s * 0.16 * e, form.reach * form.lift * e, form.reach * s * form.tilt * tilt)
+          out.browY += gain * form.face * form.brow * e
+          out.mouthOpen += gain * form.face * form.mouth * e
+          calm(0.65 * e, 0.5 * e, 0.5 * e)
+          break
+        }
+        case 'fly-follow': {
+          const form = clip.form
+          if (form?.kind !== 'fly-follow')
+            break
+          // The eyes pursue the fly; the head trails them by `lag` along the same path and settles once it is gone.
+          const ease = trapezoid(age, 0.5, clip.end - clip.start - 0.5 - 0.7, 0.7)
+          const point = flyPoint(form.path, (age - form.lag) / form.pursuit)
+          const x = form.reach * form.follow * point.x * ease
+          head(x, form.reach * form.follow * point.y * ease, -0.5 * x)
+          body(0.3 * x, 0, 0)
+          out.browY += gain * form.face * form.brow * ease
+          out.mouthOpen += gain * form.face * 0.08 * ease
+          const after = form.smile * trapezoid(age - form.pursuit + 0.2, 0.3, 0.3, 0.5)
+          out.mouthForm += gain * form.face * after
+          out.eyeSmile += gain * form.face * after
+          calm(0.5 * ease, 0.5 * ease, 0.3 * ease)
+          break
+        }
         case 'look-around': {
           const ease = trapezoid(age, calmEaseSeconds, clip.end - clip.start - 2 * calmEaseSeconds, calmEaseSeconds)
           let x = 0
@@ -970,21 +1179,49 @@ export class NaturalIdleActivities {
         }
         case 'check-in': {
           const e = trapezoid(age, 0.5, clip.end - clip.start - 1.3, 0.8)
-          head(0, 0.06 * e, s * 0.2 * e)
-          body(0, 0, s * 0.15 * e)
-          out.eyeSmile += gain * 0.6 * clip.tone * e
-          out.mouthForm += gain * 0.45 * clip.tone * e
-          out.browY += gain * 0.22 * e
+          const form = clip.form
+          if (form?.kind === 'check-in') {
+            // Meet the viewer's eyes, dip in greeting and come back up, then hold the tilt as the smile settles.
+            const dip = raisedCosine((age - form.nodAt) / form.nodSeconds)
+            const again = raisedCosine((age - form.nodAt - 0.85 * form.nodSeconds) / checkInSecondNodSeconds)
+            head(0, form.reach * (0.06 * e - form.nodDepth * dip - form.second * again), form.reach * s * form.tilt * e)
+            body(0, 0, form.reach * s * 0.15 * e)
+            if (form.closedSmile) {
+              // The eyes close briefly at the bottom of the dip.
+              out.lidClose = Math.max(out.lidClose, gain * form.face * trapezoid(age - form.nodAt - 0.5 * form.nodSeconds + 0.2, 0.14, 0.18, 0.22))
+            }
+            out.eyeSmile += gain * form.face * 0.6 * clip.tone * e
+            out.mouthForm += gain * form.face * clip.tone * (0.45 * e + 0.6 * dip)
+            out.browY += gain * form.face * form.brow * e
+          }
+          else {
+            head(0, 0.06 * e, s * 0.2 * e)
+            body(0, 0, s * 0.15 * e)
+            out.eyeSmile += gain * 0.6 * clip.tone * e
+            out.mouthForm += gain * 0.45 * clip.tone * e
+            out.browY += gain * 0.22 * e
+          }
           // A calmer posture brings the head back toward the camera while she looks.
           calm(0.5 * e, 0.5 * e, 0.3 * e)
           break
         }
         case 'peer': {
           const e = trapezoid(age, 0.9, clip.end - clip.start - 2, 1.1)
-          head(s * 0.3 * e, -0.14 * e, s * 0.1 * e)
-          body(s * 0.35 * e, -0.4 * e, s * 0.2 * e)
-          out.eyeOpen *= 1 - gain * 0.15 * e
-          out.browY -= gain * 0.15 * e
+          const form = clip.form
+          if (form?.kind === 'peer') {
+            // Partway through the scan she leans in for a closer look, then eases back before she leaves the screen.
+            const closer = form.closer * trapezoid(age - form.closerAt, 0.45, form.closerSeconds - 0.9, 0.45)
+            head(form.reach * s * (0.3 * e + 0.12 * closer), form.reach * (-0.14 * e - 0.13 * closer), form.reach * s * (0.1 * e + 0.22 * closer))
+            body(form.reach * s * 0.35 * e, form.reach * -0.4 * e, form.reach * s * 0.2 * e)
+            out.eyeOpen *= 1 - gain * form.face * (0.15 * e + 0.1 * closer)
+            out.browY += gain * form.face * (form.brow * closer - 0.15 * e)
+          }
+          else {
+            head(s * 0.3 * e, -0.14 * e, s * 0.1 * e)
+            body(s * 0.35 * e, -0.4 * e, s * 0.2 * e)
+            out.eyeOpen *= 1 - gain * 0.15 * e
+            out.browY -= gain * 0.15 * e
+          }
           calm(0.4 * e, 0.5 * e, 0.3 * e)
           break
         }

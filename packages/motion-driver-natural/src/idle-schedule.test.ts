@@ -49,7 +49,10 @@ describe('idle activity odds', () => {
     const live2d = idleActivityWeights({ ...neutralDrive, tension: 1, sleepiness: 1, solitude: 1 }, context)
     const mmd = idleActivityWeights({ ...neutralDrive, body: true }, context)
     for (const kind of newKinds) {
-      expect(live2d[kind], kind).toBe(0)
+      if (kind === 'look-up' || kind === 'fly-follow')
+        expect(live2d[kind], kind).toBeGreaterThan(0)
+      else
+        expect(live2d[kind], kind).toBe(0)
       expect(mmd[kind], kind).toBeGreaterThan(0)
       expect(mmd[kind], kind).toBeLessThan(mmd['clasp-hands'])
     }
@@ -104,15 +107,21 @@ describe('idle activity odds', () => {
     expect(weights.yawn).toBeGreaterThan(0)
   })
 
-  it('weighs a kind she showed recently less on a body host, back to its full weight after 300 s', () => {
+  it('waits 30 s on average between a head-only host\'s acts while the user pauses and 75 s while the user works, and keeps a body host\'s pace', () => {
+    expect(1 / idleActivityRate(neutralDrive, { watching: false })).toBeCloseTo(30)
+    expect(1 / idleActivityRate(neutralDrive, { watching: true })).toBeCloseTo(75)
+    expect(1 / idleActivityRate({ ...neutralDrive, body: true }, { watching: false })).toBeCloseTo(45)
+    expect(1 / idleActivityRate({ ...neutralDrive, body: true }, { watching: true })).toBeCloseTo(70)
+  })
+
+  it('weighs a kind she showed recently less on either host, back to its full weight after 300 s', () => {
     const body = { ...neutralDrive, body: true }
     const fresh = idleActivityWeights(body, { watching: false, music: false })
     const recent = idleActivityWeights(body, { watching: false, music: false, since: { 'look-around': 60 } })
     expect(recent['look-around']).toBeCloseTo(fresh['look-around'] / 5)
     expect(recent['check-in']).toBe(fresh['check-in'])
     expect(idleActivityWeights(body, { watching: false, music: false, since: { 'look-around': 300 } })['look-around']).toBe(fresh['look-around'])
-    // A head-only host draws as it did before.
-    expect(idleActivityWeights(neutralDrive, { watching: false, music: false, since: { 'look-around': 60 } })).toEqual(idleActivityWeights(neutralDrive, { watching: false, music: false }))
+    expect(idleActivityWeights(neutralDrive, { watching: false, music: false, since: { 'look-around': 60 } })['look-around']).toBeCloseTo(recent['look-around'])
   })
 
   it('sways only while music plays', () => {
