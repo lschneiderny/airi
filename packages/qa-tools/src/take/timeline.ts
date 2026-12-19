@@ -1,7 +1,7 @@
 import type { MotionQaEvent, MotionQaState } from '@proj-airi/stage-shared/motion-scenario'
 
 /** The parts of a bridge `state` sample the timeline reads. */
-export type TakeState = Pick<MotionQaState, 'modelLoaded' | 'performanceMode'> & {
+export type TakeState = Pick<MotionQaState, 'modelLoaded' | 'performanceMode'> & Partial<Pick<MotionQaState, 'foreground'>> & {
   performance: Pick<NonNullable<MotionQaState['performance']>, 'away'> | null
 }
 
@@ -46,6 +46,11 @@ export interface TakePhaseSummary {
   /** Third starts of each A-B-A among the phase's consecutive autonomous starts, as `qa:live2d-mind pace` counts them. */
   shortRepeats: number
   cursorEpisodes: number
+  /**
+   * Seconds per frontmost app, as `<app> (own)` for AIRI's own windows or `<app> (other)`, `unknown` without a reading.
+   * The frontmost app steers watching attention, so another session's window here means the take was not alone.
+   */
+  foreground: Record<string, number>
 }
 
 export interface TakeTimeline {
@@ -122,6 +127,7 @@ export function summarizeTake(input: { watchSeconds: number, idleSeconds: number
     distinctAutonomous: 0,
     shortRepeats: 0,
     cursorEpisodes: 0,
+    foreground: {},
   }]))
   const addUncredited = (phase: TakePhase, reason: UncreditedReason, seconds: number) => {
     const summary = phases.get(phase)!
@@ -141,6 +147,11 @@ export function summarizeTake(input: { watchSeconds: number, idleSeconds: number
     // A sample older than two seconds no longer describes this interval.
     const state = sample && from - sample.t < 2 ? sample.state : null
     const seconds = to - from
+    if (state) {
+      const app = state.foreground ? `${state.foreground.exeName ?? 'unknown'} (${state.foreground.ownProcess ? 'own' : 'other'})` : 'unknown'
+      const foreground = phases.get(phase)!.foreground
+      foreground[app] = (foreground[app] ?? 0) + seconds
+    }
     if (!state)
       addUncredited(phase, 'missing-sample', seconds)
     else if (!state.modelLoaded)
@@ -216,6 +227,10 @@ export function formatTakeReview(title: string, timeline: TakeTimeline): string 
   for (const phase of timeline.phases) {
     const uncredited = Object.entries(phase.uncredited).filter(([, seconds]) => seconds >= 0.05).map(([reason, seconds]) => `${reason} ${seconds.toFixed(1)} s`).join(', ') || 'none'
     lines.push(`| ${phase.phase} | ${phase.plannedSeconds} s | ${phase.creditedSeconds.toFixed(1)} s | ${uncredited} | ${phase.autonomousStarts} | ${phase.distinctAutonomous} | ${phase.shortRepeats} | ${phase.cursorEpisodes} |`)
+  }
+  for (const phase of timeline.phases) {
+    const apps = Object.entries(phase.foreground).filter(([, seconds]) => seconds >= 0.05).map(([app, seconds]) => `${app} ${seconds.toFixed(1)} s`).join(', ') || 'none'
+    lines.push('', `Frontmost app while ${phase.phase}: ${apps}.`)
   }
   lines.push('', '| Start | End | Act | Order | Mode | Notes |', '| --- | --- | --- | --- | --- | --- |')
   for (const act of timeline.acts)

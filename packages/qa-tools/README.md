@@ -2256,8 +2256,10 @@ It launches the app on a fresh profile with the window stage at its default size
 | --- | --- |
 | `take.mp4` | The uncut take at 60 fps, at the stage's device pixels. |
 | `states.jsonl`, `events.jsonl`, `user.jsonl` | The bridge `state` once a second, every bridge event, and each scripted input, timed in seconds from the start of the recording. |
-| `timeline.json`, `review.md` | Per span: the planned and credited seconds, the seconds not credited and why, autonomous starts, distinct acts, short repeats as `pace` counts them, and cursor episodes; then every act start with its time in the video, end, order and mode. |
+| `timeline.json`, `review.md` | Per span: the planned and credited seconds, the seconds not credited and why, autonomous starts, distinct acts, short repeats as `pace` counts them, cursor episodes, and the seconds each app was frontmost; then every act start with its time in the video, end, order and mode. |
 | `page-errors.json`, `app.log` | Renderer errors from every window and the app's own log, which holds Chromium's GPU warnings. |
+
+Run a take alone. The real cursor and the frontmost app are inputs too: another app session, a second take, or a person at the machine moves the same cursor and takes the front, and changes what she notices. The frontmost-app line in `review.md` shows another app's window as `(other)`; retake when it does.
 
 A second counts toward its span only when its sample shows the span's own mode, the user present, no sleep under way, and the model loaded. An act's order is `autonomous` when the mind's own schedule dispatched it within a second before it started, `requested` for a manual order, and `unordered` for a start without an idle-act order, such as a cue before a line.
 
