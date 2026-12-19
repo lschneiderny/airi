@@ -843,8 +843,12 @@ loaded in Node without textures.
 
 `<out>/summary.json` (`motion3d-library-trial` v4) holds the scene, its name, speech and style, every heel strike (`supports`, by scene frame), the
 reversal's frame and the frame the director received it on, the first choices after it, the frame on which a foot
-planted at the cue next lifts (`freeStep`), whether a stride carried her on toward the discarded goal (a stride chosen
-first, or no brake or pivot before the free step lifts) and how far she carried on toward it (`overrun`), every travel choice with its three cheapest
+planted at the cue next lifts (`freeStep`), how far she carried on toward the discarded goal (`overrun`), and per body
+what the final body does with its first free step (`bodies`): the first foot planted before the cue update to lift, the
+foot that carries her, the support pivot at the landing, the free ankle's travel and landing lead, and the hips' speed
+along the discarded direction. The step brakes or redirects when the hips fall to 0.08 leg lengths a second or less toward
+the old goal after its landing and before the next lift, and stay there until the next step lands; a check that comes only on the step after, none
+at all, or a frame with no foot on its anchor before the check fails `stride toward the discarded goal`. Every travel choice with its three cheapest
 candidates and the rejected ones, act and rest choices, fallbacks and arrival, a 10 Hz timeline with the act and the gaze and head angles, `attention` (per look cue: when the eyes and then the head first turned 5 degrees toward it, the largest gaze and head turn toward it, and whether attention came back before a step; and, against the scene played without its looks, how far the route and footing changed), and per body: the format, the
 first 12 hex digits of the file's SHA-256, the leg length, missing optional bones, the arrival error, and the contact
 measures. Contact measures read the final ankle bone after the format's frame and carry the rig's heel or ball point

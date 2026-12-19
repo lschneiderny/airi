@@ -868,7 +868,24 @@ In the 12 full-screen owner takes, the estimated audible onset came 19 ms before
 | `performance`, the recipe's 6.8-leg walk with ordinary attention | All 19 checks pass; contact drift 0.0000 leg, arrival error 0.0005 to 0.001 leg, forearm margin at least 0.094 leg |
 | `--speech phrases`, `retimed`, `interrupted`, `late` | All 21 checks pass in each. Every stroke on its stress (offset 0.0 ms). Interrupted: the preparing offer was withdrawn before its stroke. Late: a 150 ms lead-in, with 130 ms of the first beat's preparation left out |
 | `bow`, `idle` (90 s), a wave while walking, a left-hand wave | All checks pass (14, 19, 16 and 16) |
-| A reversal at a heel strike, both feet, delivered just before and just after it, 18 s | 6 of 8 pass all 18 checks, with an overrun of 0.17 to 0.33 leg. Delivered just after the left heel strike, both pairs fail `stride toward the discarded goal 1 > 0`: she still takes a stride toward the old goal, the limit recorded under issue 409. With the 10 s length first used, every reversal run failed arrival, because the walk back had not ended |
+| A reversal at a heel strike, both feet, delivered just before and just after it, 18 s | 6 of 8 pass all 18 checks, with an overrun of 0.17 to 0.33 leg. Delivered just after the left heel strike, both pairs failed `stride toward the discarded goal 1 > 0`. Issue 441 found this a false failure of the check, not an extra stride: see below. With the 10 s length first used, every reversal run failed arrival, because the walk back had not ended |
+
+#### Reversal during a brake (issue 441)
+
+The trial's old check read only the travel choices made on or after the cue. Delivered one update after the left heel strike of the seed 1 walk to 4.6, the cue came at frame 301, one update after the director had chosen `walk-stop-short-right` at frame 300 for her arrival at the old goal. The check found no stop among the later choices and failed. The final bodies show a brake: the right foot lifts at frame 305 and lands at frame 330 beside the loaded left foot, 0.018 leg behind it, after moving 0.34 leg. The root slows from 0.98 leg a second at the cue to 0.08 at the landing, and a planted pivot stays on its anchor throughout. The cue one update before the strike chooses the same stop at frame 300. Its free step, its landing and its first frame toward the new goal (417) match the late cue frame for frame, so the late cue missed no redirect. The performer does not re-choose during a stop, so the stop was the first feasible step for either cue.
+
+The check now reads the final body after the format's own frame: the first foot planted before the cue update to lift, the foot that carries her, the support pivot at the landing, the free ankle's travel and landing, and the hips' speed along the discarded direction. The step passes when that speed falls to 0.08 leg a second or less after the landing and before the next lift, and stays there until the next step lands: the root stops or turns, and a pause that gives way to more travel toward the old goal does not count. It fails when only the second step checks the root, when neither step does, or when a frame between the cue and the check has no foot on its anchor. The limit stays at zero failed steps, and the cue and strike timing did not change.
+
+`pnpm lab:motion3d trial --repeat` passed all 19 checks on both pairs, the development MMD rig with AvatarSample A and the untuned MMD and VRM imports. It ran before and after both heel strikes on seed 1 (4.6 legs, reversed to -1) and seed 2 (6.8 legs, reversed to 0), plus one cue in mid-swing on each seed. Every repeat replayed identically, contact drift stayed under 1e-5 leg, the leg solve never fell short, and every arrival was within 0.012 leg.
+
+| Cue | First free step on all four bodies | Root at landing, leg/s | Overrun, leg |
+| --- | --- | --- | --- |
+| Seed 1, left strike, before or after | Brake: right foot closes beside the left at frame 330 | 0.08 | 0.20, 0.17 |
+| Seed 1 and 2, right strike, before or after | Brake: left foot closes beside the right at frame 300 | 0.12 | 0.29 to 0.33 |
+| Seed 1, mid-swing at 4.3 s | The swinging foot lands, then the same brake as the right strike | 0.12 | 0.58 |
+| Seed 2, left strike, before or after, and mid-swing at 4.78 s | Redirect: `walk-turn-right`, the right foot lands 0.24 to 0.29 leg behind the left on its ball, and the root already moves back | -0.11 | 0.30 to 0.66 |
+
+After a brake she stands 0.6 to 0.8 s before her first turn step lifts (frames 330 to 377 on seed 1 left, 300 to 347 on the right strike), because the director waits for the stop's settle to end. Whether that is the earliest balanced recovery belongs to issue 376.
 
 #### Offline, assets, cost and memory on KDE
 
@@ -893,7 +910,7 @@ On 95ddb973c both formats passed real near and far Come here, Go home, mid-strid
 - On MMD an emphatic opening gets no lead-in, while a level sentence gets the full 150 ms, and consecutive speech clips play with 111 to 161 ms of silence between them (1 to 15 ms on VRM).
 - VRM touch does not reach the mind.
 - Playback on macOS, streamed playback in the app, and late cues and retiming in the app are unverified. Release after zero weight on KDE cannot be told from Natural's standing noise. The 6.8-leg walk of the recipe does not fit across one 1920 DIP display on the VRM rigs, so the uninterrupted owner takes at 95ddb973c walk 4.4 to 5.0 legs.
-- A reversal delivered just after a heel strike still strides toward the discarded goal.
+- A reversal delivered just after a heel strike was a false failure of the trial's check (issue 441). Live app reversals remain open here.
 - Not run from the issue's checks: the clothing clearance sweep of issues 404 and 405 with the integrated performer, the speech frame cost against the increase accepted in issue 405, live penetration and layering checks, velocity jumps, and the owner's look at whether the two-handed offer reads as a shrug on VRM.
 - These results are for 95ddb973c. The fixes for issues 430, 431 and 435 landed after them, and issues 436 and 437 are open. Once those land and the defects above are repaired, the affected checks run again, together with a full-body clip taking over during turns, projected placement and repeated approaches.
 

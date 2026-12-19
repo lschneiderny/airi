@@ -4,6 +4,7 @@ import type { Foot, MotionLibrary, Vec3 } from '@proj-airi/motion-library'
 import type { Motion3dCliContext } from '../../../bin/motion3d'
 import type { ViewCamera } from '../frames/render'
 import type { TrialBody } from '../trial/bodies'
+import type { SupportFrame } from '../trial/reversal'
 
 import process from 'node:process'
 
@@ -23,6 +24,7 @@ import { drawText, GLYPH_HEIGHT } from '../frames/font'
 import { cameraToward, framingFor, rasterize, VIEW_CAMERAS } from '../frames/render'
 import { loadMMDBody, loadVRMBody } from '../trial/bodies'
 import { createContactMeasure } from '../trial/measure'
+import { readReversal, strideTowardOldGoal } from '../trial/reversal'
 
 const usage = 'Usage: lab:motion3d trial [--mmd <pmx>] [--vrm <vrm>] --out <dir> [--scene default|performance|bow|idle] [--style-energy=<-1..1>] [--arm-carry=<deg>] [--seed <n>] [--distance <leg lengths>] [--urgency <0-1>] [--rest-phase <s>] [--wave-side right|left|none] [--wave-at <s>] [--goal-at <s>] [--seconds <s>] [--reverse-to <leg lengths> [--reverse-at <s>] [--reverse-strike left|right|none] [--reverse-update before|after]] [--speech none|phrases|retimed|interrupted|late] [--repeat] [--video]'
 
@@ -302,9 +304,25 @@ interface BodyRun {
   solver: ReturnType<typeof createRigSolver>
   digest: ReturnType<typeof createHash>
   rootX: number
+  /** The final body on every scene frame, for reading the step after a reversal. */
+  frames: SupportFrame[]
 }
 
 /** Walks every body through the same director and performer frames and measures each after its own frame. */
+/** The run's final body on this frame, in leg lengths. */
+function supportFrame(run: BodyRun): SupportFrame {
+  const legLength = run.body.rig.legLength
+  const scale = (point: Vec3): Vec3 => [point[0] / legLength, point[1] / legLength, point[2] / legLength]
+  const hips = run.body.joint('hips')
+  if (!hips)
+    throw new Error('the trial body has no hips')
+  return {
+    root: scale(hips),
+    ankles: { left: scale(run.body.ankle('left').position), right: scale(run.body.ankle('right').position) },
+    support: run.measure.support(),
+  }
+}
+
 async function runOnce(options: TrialOptions, reversal: Reversal, onFrame?: (frame: LibraryTrialFrame, runs: BodyRun[], index: number) => Promise<void>) {
   const library = await loadMotionLibrary()
   const bodies: TrialBody[] = []
@@ -312,7 +330,7 @@ async function runOnce(options: TrialOptions, reversal: Reversal, onFrame?: (fra
     bodies.push(await loadMMDBody(options.mmd))
   if (options.vrm)
     bodies.push(await loadVRMBody(options.vrm))
-  const runs: BodyRun[] = bodies.map(body => ({ body, measure: createContactMeasure(body), solver: createRigSolver(body.rig), digest: createHash('sha256'), rootX: 0 }))
+  const runs: BodyRun[] = bodies.map(body => ({ body, measure: createContactMeasure(body), solver: createRigSolver(body.rig), digest: createHash('sha256'), rootX: 0, frames: [] }))
   const trial = trialOf(library, options, reversal ? [...cues(options), reversal.cue] : cues(options))
   const waveCues = cues(options).flatMap(cue => cue.kind === 'wave' ? [cue] : [])
   const reverseAt = reversal ? reversal.index : null
@@ -363,6 +381,8 @@ async function runOnce(options: TrialOptions, reversal: Reversal, onFrame?: (fra
       run.measure.observe(frame.time, 1 / HZ, frame.pose, pose, report, frame.travel.id, frame.act !== null && frame.act.weight > 0.5, viewer)
       run.digest.update(run.body.digest())
       run.rootX = pose.hips[0] / run.body.rig.legLength
+      if (reverseAt !== null)
+        run.frames.push(supportFrame(run))
     }
     await onFrame?.(frame, runs, index)
   }
@@ -373,7 +393,11 @@ async function runOnce(options: TrialOptions, reversal: Reversal, onFrame?: (fra
   // a pivot must be chosen before then, or that step carries her on toward the discarded goal.
   const planted = reverseAt === null ? [] : (['left', 'right'] as const).filter(foot => poses[reverseAt]?.pose.contacts[foot])
   const freeStep = reverseAt === null ? -1 : poses.findIndex((entry, index) => index > reverseAt && planted.some(foot => !entry.pose.contacts[foot]))
-  const brake = afterCue.find(choice => /^walk-(?:stop|turn)-/.test(choice.chosen))
+  // The discarded goal lies along x from where she was on the cue frame.
+  const discarded = lastGoal(cues(options))
+  const readings = reverseAt === null || cueRootX === null
+    ? []
+    : runs.map(run => ({ format: run.body.format, ...readReversal(run.frames, reverseAt, [Math.sign(discarded - cueRootX!) || 1, 0], 1 / HZ) }))
   const summary = {
     reversal: reversal && reverseAt !== null
       ? {
@@ -385,8 +409,9 @@ async function runOnce(options: TrialOptions, reversal: Reversal, onFrame?: (fra
           update: options.reverse!.strike === 'none' ? null : options.reverse!.update,
           choices: afterCue.slice(0, 4).map(choice => ({ frame: choice.index, time: Number(choice.time.toFixed(4)), chosen: choice.chosen, phase: Number(choice.phase.toFixed(4)) })),
           freeStep: freeStep < 0 ? null : freeStep,
-          // Anything but a stop or a pivot chosen first, none at all, or one that comes only once the free step has lifted.
-          strideTowardOldGoal: !brake || brake !== afterCue[0] || (freeStep >= 0 && brake.index >= freeStep),
+          // What each final body does with the first free step after the cue, read from its feet and root.
+          bodies: readings,
+          strideTowardOldGoal: readings.some(strideTowardOldGoal),
           overrun: Number(overrun.toFixed(4)),
         }
       : null,
@@ -716,7 +741,7 @@ export async function trialMotion3d(args: string[], context: Motion3dCliContext)
       : []),
     ...(summary.reversal
       ? [
-          { name: 'stride toward the discarded goal', value: summary.reversal.strideTowardOldGoal ? 1 : 0, limit: 0 },
+          ...summary.reversal.bodies.map(reading => ({ name: `${reading.format} stride toward the discarded goal`, value: strideTowardOldGoal(reading) ? 1 : 0, limit: 0 })),
           { name: 'reversal delivered off its update', value: summary.reversal.delivered === null ? 1 : Math.abs(summary.reversal.delivered - summary.reversal.frame), limit: 0 },
         ]
       : []),
@@ -742,8 +767,11 @@ export async function trialMotion3d(args: string[], context: Motion3dCliContext)
     for (const event of [...document.speech.retimed, ...document.speech.dropped])
       console.info(`  ${'reason' in event ? `dropped (${event.reason})` : `retimed from ${event.from} s`} for ${event.accent} s at ${event.time} s`)
   }
-  if (document.reversal)
+  if (document.reversal) {
     console.info(`reversal on frame ${document.reversal.frame} (${document.reversal.time} s), delivered on frame ${document.reversal.delivered}${document.reversal.strike ? `, ${document.reversal.update} the ${document.reversal.strike.foot} heel strike on frame ${document.reversal.strike.index} (${document.reversal.strike.time} s)` : ''}: ${document.reversal.choices.map(choice => `${choice.chosen}@${choice.frame}`).join(' ')}, free step lifts on frame ${document.reversal.freeStep}, overrun ${document.reversal.overrun} L`)
+    for (const reading of document.reversal.bodies)
+      console.info(`${reading.format} first free step: ${reading.outcome}, ${reading.free} foot lifts on frame ${reading.lift} and lands on frame ${reading.landing} over the ${reading.support} ${reading.supportPivot}, travels ${reading.freeTravel?.toFixed(3)} L and lands ${reading.landingLead?.toFixed(3)} L ahead; root ${reading.speedAtCue.toFixed(3)} L/s at the cue, ${reading.speedAtLanding?.toFixed(3)} at landing, checked on frame ${reading.checked}, next lift ${reading.nextLift}, heads to the new goal on frame ${reading.heading}`)
+  }
   const failed = checks.filter(check => !check.pass)
   console.info(failed.length ? `FAIL: ${failed.map(check => `${check.name} ${check.value} > ${check.limit}`).join(', ')}` : `checks: all ${checks.length} pass`)
   if (replay)

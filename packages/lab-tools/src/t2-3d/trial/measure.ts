@@ -66,6 +66,8 @@ export function createContactMeasure(body: TrialBody) {
   let worstViewer: number | null = null
   const hangSum = { left: 0, right: 0 }
   let restFrames = 0
+  // The latest frame's planted feet: the pivot holding each and whether the final pivot sits on its anchor.
+  let support: Record<Foot, { pivot: 'heel' | 'flat' | 'ball', grounded: boolean } | null> = { left: null, right: null }
 
   function pivotPoint(foot: Foot, pivot: 'heel' | 'ball'): Vec3 {
     const { position, turn } = body.ankle(foot)
@@ -95,6 +97,7 @@ export function createContactMeasure(body: TrialBody) {
     previousHips = hips
     let frameDrift = 0
     let grounded = false
+    support = { left: null, right: null }
     for (const foot of FEET) {
       maxReach = Math.max(maxReach, report.reach[foot])
       if (report.correction[foot] > maxCorrection) {
@@ -114,8 +117,10 @@ export function createContactMeasure(body: TrialBody) {
       const point = pivotPoint(foot, anchor.pivot === 'ball' ? 'ball' : 'heel')
       const drift = Math.hypot(point[0] - anchor.point[0], point[2] - anchor.point[2]) / legLength
       const height = Math.abs(point[1] - anchor.point[1]) / legLength
-      if (drift < GROUNDED_TOLERANCE && height < GROUNDED_TOLERANCE)
+      const onAnchor = drift < GROUNDED_TOLERANCE && height < GROUNDED_TOLERANCE
+      if (onAnchor)
         grounded = true
+      support[foot] = { pivot: anchor.pivot, grounded: onAnchor }
       drifts.push(drift)
       frameDrift = Math.max(frameDrift, drift)
       if (drift > maxDrift) {
@@ -276,7 +281,7 @@ export function createContactMeasure(body: TrialBody) {
     }
   }
 
-  return { observe, result }
+  return { observe, result, support: () => support }
 }
 
 /**
