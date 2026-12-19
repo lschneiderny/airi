@@ -9,7 +9,7 @@ import type { StageRelease } from '../composables/stage-release-cursor'
 import { errorMessageFrom } from '@moeru/std'
 import { electron } from '@proj-airi/electron-eventa'
 import { useElectronEventaContext, useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
-import { defaultHomeDipX, dipToPlane, dragRangeOf, homeDipToWorldX, layoutStageRow, placementRectAt, worldToHomeDipX } from '@proj-airi/stage-shared/stage-world'
+import { defaultHomeDipX, dipToPlane, dragRangeOf, layoutStageRow, placementRectAt, slotHomeX, worldToHomeDipX } from '@proj-airi/stage-shared/stage-world'
 import { useHostCapabilitiesStore } from '@proj-airi/stage-shared/stores/host-capabilities'
 import { useExpressionStore } from '@proj-airi/stage-ui-live2d/stores/expression-store'
 import { useMMDExpressionStore, useMMDMotionDiagnostics, useMMDPerformanceSettings } from '@proj-airi/stage-ui-mmd/stores'
@@ -228,10 +228,13 @@ onMounted(async () => {
   }
 })
 
-/** Her home on `slot` as a world x: the saved home on the home display, a display's own saved or default home elsewhere. */
+/**
+ * Her home on `slot` as a reachable world x (`slotHomeX`): the saved home on the home display, a display's own saved or
+ * default home elsewhere. Her return, her arrival, the teleport and the chat's clearance all use this point.
+ */
 function homeXOn(slot: StageRowSlot): number | null {
   const xDip = slot === homeSlot.value ? homeDipX.value : hostState.value?.homes[slot.id]?.xDip ?? defaultHomeOn(slot.workArea)
-  return xDip === null ? null : homeDipToWorldX(slot.calibration, xDip, slot.calibration.floorRowDip)
+  return xDip === null ? null : slotHomeX(slot, xDip)
 }
 // She lives on the home display. While she cannot walk there, she rests on the display the window covers.
 const restSlot = computed(() => handOff.on.value && homeSlot.value ? homeSlot.value : stageSlot.value)
