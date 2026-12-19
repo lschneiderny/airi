@@ -118,7 +118,9 @@ export function createStageTravel(options: StageTravelOptions) {
   }
 
   function step(dt: number, perform: Omit<LibraryIntent, 'goal' | 'facing'>, request: StageTravelRequest): StageTravelFrame {
-    const goal = request.goal && rig.travel.available ? { x: request.goal.x / legLength, z: 0, urgency: request.goal.urgency } : null
+    // The stage's goal is a place on its ground line, not a depth: she walks to it at the depth she stands, so a turn
+    // faces the goal along the line instead of cutting back across it toward a depth no one asked for.
+    const goal = request.goal && rig.travel.available ? { x: request.goal.x / legLength, z: root.z / legLength, urgency: request.goal.urgency } : null
     const frame = performer.step(dt, { ...perform, goal, facing: request.facing })
     const solved = solver.solve(frame.pose, dt)
     const next = { x: frame.pose.root[0] * legLength, z: frame.pose.root[2] * legLength, yaw: yawOf(frame.pose.facing) }
