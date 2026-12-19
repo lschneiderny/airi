@@ -189,8 +189,9 @@ export function bodyFixture(eyeBindYaw = 0, kneeMax = Math.PI, options: { hair?:
   const body = new MMDBody(mmd, rig, {
     modelKey: 'body-test',
     input: () => current,
-    root: { setPose: (x, yaw) => {
+    root: { setPose: (x, yaw, z) => {
       mesh.position.x = x
+      mesh.position.z = z
       mesh.rotation.y = yaw
       mesh.updateMatrixWorld(true)
     } },

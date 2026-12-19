@@ -102,7 +102,7 @@ export class MMDLibraryTravel {
   private readonly legLength: number
   private readonly lookAt = new Vector3()
 
-  constructor(private readonly pose: MMDBodyPose, rig: LibraryRig, library: MotionLibrary, start: { x: number, yaw: number }) {
+  constructor(private readonly pose: MMDBodyPose, rig: LibraryRig, library: MotionLibrary, start: { x: number, z: number, yaw: number }) {
     this.legLength = rig.legLength
     // Library axes face +Z with +X on her left; a rig facing -Z is turned half a turn, as `readMMDLibraryRest` reads it.
     this.flip = pose.forward.z < 0
@@ -160,7 +160,7 @@ export class MMDLibraryTravel {
     return this.engaged > 0 && this.holds
   }
 
-  /** Her root on the stage: x and heading. Her depth off the ground line rides on the hips (`apply`). */
+  /** Her root on the stage: x, her depth `z` off the ground line, and heading. The stage root carries all three. */
   get root(): { x: number, z: number, yaw: number } {
     return this.travel.root
   }
@@ -357,16 +357,8 @@ export class MMDLibraryTravel {
     }
     if (this.translator) {
       const hips = frame.pose.hips
+      // The stage root carries her whole root, her depth off the ground line included, so the hips stand relative to it.
       this.offset.set(flip ? -hips[0] : hips[0], hips[1], flip ? -hips[2] : hips[2]).sub(this.restHips)
-      // The stage root stays on the ground line at z = 0, while the library's root may stand off it after a turn on a
-      // pivot foot; the hips carry that depth, so a planted foot stays where it landed.
-      const depth = frame.root.z
-      if (depth !== 0) {
-        mesh.updateWorldMatrix(true, false)
-        const origin = mesh.getWorldPosition(this.point)
-        const along = mesh.worldToLocal(this.depth.set(origin.x, origin.y, origin.z + depth))
-        this.offset.add(along)
-      }
       if (!this.fromStance)
         this.offset.multiplyScalar(weight)
       this.pose.translate(this.pose.rig.hipsTranslation.center ?? this.pose.rig.hipsTranslation.groove ?? this.pose.rig.bones.hips ?? null, clean, this.offset)
@@ -415,11 +407,6 @@ export class MMDLibraryTravel {
     const mesh = this.pose.mmd.mesh
     const hips = frame.pose.hips
     const wanted = this.lookAt.set(this.flip ? -hips[0] : hips[0], hips[1], this.flip ? -hips[2] : hips[2])
-    if (frame.root.z !== 0) {
-      mesh.updateWorldMatrix(true, false)
-      const origin = mesh.getWorldPosition(this.point)
-      wanted.add(mesh.worldToLocal(this.depth.set(origin.x, origin.y, origin.z + frame.root.z)))
-    }
     // Mesh-local delta from where the hips stand now, turned into the translator's parent frame.
     const delta = wanted.sub(this.pose.localPosition(this.hips!)).multiplyScalar(weight)
     const from = mesh.localToWorld(this.point.set(0, 0, 0))
@@ -490,8 +477,8 @@ export class MMDLibraryTravel {
       this.stance.center.copy(this.translator.node.position)
     if (this.groove)
       this.stance.groove.copy(this.groove.node.position)
-    // Stage world points in library axes: the stage root carries her x and heading and the hips her depth, so the two
-    // coincide, except that a rig facing -Z is turned half a turn about her root.
+    // Stage world points in library axes: the stage root carries her whole root, so the two coincide, except that a rig
+    // facing -Z is turned half a turn about her root.
     const root = this.travel.root
     for (const { side, node } of this.feet) {
       const points = this.stanceFeet[side] ?? (this.stanceFeet[side] = { heel: [0, 0, 0], ball: [0, 0, 0] })

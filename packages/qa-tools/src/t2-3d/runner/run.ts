@@ -186,8 +186,9 @@ export async function runMotion3dScenario(options: Motion3dRunOptions) {
           dragging: false,
         }
       },
-      root: { setPose: (x, yaw) => {
+      root: { setPose: (x, yaw, z) => {
         mmd.mesh.position.x = x
+        mmd.mesh.position.z = z
         mmd.mesh.rotation.y = yaw
         mmd.mesh.updateMatrixWorld(true)
       } },

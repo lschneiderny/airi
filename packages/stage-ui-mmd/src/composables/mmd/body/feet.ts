@@ -51,16 +51,20 @@ export interface MMDHeldPivot {
   readonly seconds: number
 }
 
-/** The model root on the ground line: world x, and yaw about +Y. The root never leaves z = 0. */
+/**
+ * The model root: world x along the ground line, world z off it (library travel's turns leave her off the line, and
+ * she stands there until a host puts her back), and yaw about +Y.
+ */
 export interface MMDRootPose {
   readonly x: number
+  readonly z: number
   readonly yaw: number
 }
 
 /** Ground frame (world x and z, model-unit heights) to the mesh-local frame of a root at `root`. */
 function toMeshAnchor(anchor: FootAnchor, root: MMDRootPose): FootAnchor {
   const dx = anchor.position.x - root.x
-  const dz = anchor.position.z
+  const dz = anchor.position.z - root.z
   const cos = Math.cos(root.yaw)
   const sin = Math.sin(root.yaw)
   return { position: { x: cos * dx - sin * dz, y: anchor.position.y, z: sin * dx + cos * dz }, yaw: anchor.yaw - root.yaw }
@@ -80,7 +84,7 @@ function toGroundAnchor(anchor: FootAnchor, root: MMDRootPose): FootAnchor {
   const { x, y, z } = anchor.position
   const cos = Math.cos(root.yaw)
   const sin = Math.sin(root.yaw)
-  return { position: { x: root.x + cos * x + sin * z, y, z: -sin * x + cos * z }, yaw: anchor.yaw + root.yaw }
+  return { position: { x: root.x + cos * x + sin * z, y, z: root.z - sin * x + cos * z }, yaw: anchor.yaw + root.yaw }
 }
 
 /**
@@ -118,7 +122,7 @@ export class MMDFootContact {
   private readonly scratch = new Vector3()
   private readonly scale = new Vector3()
   private plannedYaw = 0
-  private root: MMDRootPose = { x: 0, yaw: 0 }
+  private root: MMDRootPose = { x: 0, z: 0, yaw: 0 }
   /** Feet that carry weight this frame, and their solved world ankles and ankle matrices from the previous measurement. */
   private readonly carrying: Record<Foot, boolean> = { left: false, right: false }
   private readonly carried: Partial<Record<Foot, { position: Vector3, matrix: Matrix4 }>> = {}
@@ -328,7 +332,7 @@ export class MMDFootContact {
       const left = this.planted.left ?? toGroundAnchor(this.result.feet.left.anchor, root)
       const right = this.planted.right ?? toGroundAnchor(this.result.feet.right.anchor, root)
       const anchor = step.foot === 'left' ? left : right
-      const [arc] = planFootSteps([{ foot: step.foot, yawDelta: root.yaw + this.plannedYaw - anchor.yaw, duration: step.duration }], { left, right }, { x: root.x, y: 0, z: 0 })
+      const [arc] = planFootSteps([{ foot: step.foot, yawDelta: root.yaw + this.plannedYaw - anchor.yaw, duration: step.duration }], { left, right }, { x: root.x, y: 0, z: root.z })
       this.steps[step.foot] = { start: step.startTime, arc }
     }
     // A re-plant without a placement turns the foot about the root like a turn step, to `yaw` from the standing angle;
@@ -342,7 +346,7 @@ export class MMDFootContact {
         this.steps[step.foot] = { start: step.startTime, arc: planFootPlacement(anchor, this.standingPlace(step.foot, step.offset, step.yaw, root), step.duration, step.lift) }
         continue
       }
-      const [arc] = planFootSteps([{ foot: step.foot, yawDelta: root.yaw + this.plannedYaw + step.yaw - anchor.yaw, duration: step.duration }], { left, right }, { x: root.x, y: 0, z: 0 }, step.lift)
+      const [arc] = planFootSteps([{ foot: step.foot, yawDelta: root.yaw + this.plannedYaw + step.yaw - anchor.yaw, duration: step.duration }], { left, right }, { x: root.x, y: 0, z: root.z }, step.lift)
       this.steps[step.foot] = { start: step.startTime, arc }
     }
     const offset = new Vector3().copy(input.offset).lerp(this.result.pelvisOffset, input.duck)
