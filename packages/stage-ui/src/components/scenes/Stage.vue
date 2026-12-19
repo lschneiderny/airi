@@ -105,7 +105,8 @@ const props = withDefaults(defineProps<{
    * scenes read it for chat attention; hosts without a chat window target (web) leave it undefined,
    * which also keeps the chat activity inert there.
    */
-  chatTarget?: { visible: boolean, bounds: PlacementRect | null }
+  /** The open chat in screen DIP; `coversHome` marks a free chat over her home (absent: false), which holds the walk home. */
+  chatTarget?: { visible: boolean, bounds: PlacementRect | null, coversHome?: boolean }
   /** The desktop stage world for the MMD and VRM scenes: calibrated camera, ground line and home x. Classic hosts leave it undefined. */
   stageWorld?: StageWorld
   /** Counts the host's own interactions with the MMD character (a drag release); a new value tells the mind of the drag, which opens the attend window, and ends the MMD director's clips. */
@@ -807,7 +808,7 @@ function vrmTravel(state: TravelStageState & TravelStageMeasured) {
     performance: performance.value,
     speaking: nowSpeaking.value || performance.value.mode === 'talking',
     cursor: props.cursorPosition ?? null,
-    chat: props.chatTarget?.bounds ? { bounds: props.chatTarget.bounds, visible: props.chatTarget.visible } : null,
+    chat: props.chatTarget?.bounds ? { bounds: props.chatTarget.bounds, visible: props.chatTarget.visible, coversHome: props.chatTarget.coversHome ?? false } : null,
     screen: props.screenPlacement ?? null,
     placement: vrmStagePlacement.value,
     dragging: vrmDragging,

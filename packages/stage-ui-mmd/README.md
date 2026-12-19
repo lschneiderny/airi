@@ -97,7 +97,7 @@ reaching feature parity with the Live2D and VRM renderers:
   ended and `director.arrivalHold` the cursor baseline that keeps the chase off
   after the user's walk arrives; the VRM host maps `goalEnd` into
   `locomotion.goalEnd`. Both hosts give the director the chat's stand spot from
-  `chatStand` and the cursor's reading time from `cursorPosition.sampledAt`. Under library travel `MMDBody`
+  `chatStand`, the page's `chatTarget.coversHome`, and the cursor's reading time from `cursorPosition.sampledAt`. Under library travel `MMDBody`
   `travelGuarded` lets Natural's gaze arbiter admit ordinary glances while she
   walks, capped at 1.5 s, because the travel performer returns her gaze before
   each step that needs it; the generated gait keeps the eyes on the travel line.

@@ -212,9 +212,11 @@ export interface BodyDirectorInput {
    * The open chat on the ground, or null while no chat is open: `x` is the chat itself, which she turns toward on
    * arrival, and `standX` the reachable spot beside it where she stops for the chat and the come-here tool. The host
    * measures `standX` from her body and the chat window (`chatStand` in stage-ui-mmd), so the director, both renderers
-   * and the diagnostics share one spot.
+   * and the diagnostics share one spot. `coversHome` is true while a free chat overlaps her rectangle at home (the
+   * desktop page measures it); the walk home then waits, or ends if it is under way, until the chat closes, folds,
+   * attaches, or moves clear. Absent counts as false.
    */
-  chat: { readonly x: number, readonly standX: number } | null
+  chat: { readonly x: number, readonly standX: number, readonly coversHome?: boolean } | null
   /** Fed only by the character mind's `attend` intents; counters are monotonic within one scene. */
   attend: {
     /** Director time until which she may walk toward the cursor, or null. */
@@ -396,7 +398,8 @@ export interface BodyDirectorMemory {
 /**
  * How the director gave up a walk goal, on the frame it did. `arrived`: at rest within the arrival tolerance.
  * `reached-cursor`: a chase or visit came within its stop distance of the cursor. `replaced`: another goal took its
- * place. `held`: a full-body clip holds it as a pending goal. `cancelled`: Stop walking or a drag dropped it.
+ * place. `held`: a full-body clip holds it as a pending goal. `cancelled`: Stop walking or a drag dropped it, or a free chat
+ * moved over her home during the walk home.
  * `no-ground`: the stage world went away. A goal that arrives and a new one issued on the same frame end as `arrived`.
  */
 export interface BodyGoalEnd {
@@ -611,6 +614,18 @@ export function decideBody(
       lingerUntilMs = nowMs + wanderStay.lingerSeconds * 1000
     goalX = null
     reason = 'stay'
+  }
+  // A free chat that moves over her home while she walks there would take her into it: the walk home ends where she is,
+  // a walk home a clip holds goes, and the walk home starts again `RETURN_HOME_DELAY_MS` later once the chat has
+  // cleared (issue 431).
+  if (input.chat?.coversHome === true) {
+    if (reason === 'return-home' && goalX !== null) {
+      endGoal('cancelled')
+      goalX = null
+      reason = 'stay'
+    }
+    if (pending?.reason === 'return-home')
+      pending = null
   }
   if (
     !attendingCursor
@@ -945,6 +960,8 @@ export function decideBody(
     && nowMs >= lingerUntilMs
     && !atHome
     && !standstill
+    // A free chat over her home would take her into it: she stays where she is until it clears (issue 431).
+    && input.chat?.coversHome !== true
   ) {
     issue({ x: clampToZones(input.homeX, zones), urgency: GOAL_URGENCY.returnHome, reason: 'return-home' })
   }
