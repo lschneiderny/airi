@@ -6,7 +6,7 @@
       "id": "walk-start-left",
       "kind": "travel",
       "file": "v1/tracks/walk-start-left.json",
-      "contentId": "sha256:36ceed0a3b7068c36809c46ada65f35c11a6fbf1a838c0f8ab328e3ac4a9427f",
+      "contentId": "sha256:da8090d01e8a70a0ab682a995d4220224a567c73facb54425a2d1fff66f663f8",
       "provenance": {
         "source": "original",
         "authors": [
@@ -27,7 +27,7 @@
       "id": "walk-start-right",
       "kind": "travel",
       "file": "v1/tracks/walk-start-right.json",
-      "contentId": "sha256:de3dcca2987a3b8aa0801c668eb1795584618899966d86637810cc2ad884cd59",
+      "contentId": "sha256:87eda64629d5b19e1b859222ad781d2beea7b9789246d208a84091a6023e8244",
       "provenance": {
         "source": "original",
         "authors": [
@@ -258,7 +258,7 @@
       "id": "walk-stop-left",
       "kind": "travel",
       "file": "v1/tracks/walk-stop-left.json",
-      "contentId": "sha256:8ba1afab594334c3f99199bde439a82368a23cda796d430d6adf566abff0fcdd",
+      "contentId": "sha256:effdcfd06cdbd36013904aa2d3a26cad4cfcbacf993a1dc0c7eca94c00a2ba72",
       "provenance": {
         "source": "original",
         "authors": [
@@ -279,7 +279,7 @@
       "id": "walk-stop-right",
       "kind": "travel",
       "file": "v1/tracks/walk-stop-right.json",
-      "contentId": "sha256:dc89ebe5ae72f48d54ffc4f4bcfa7a0ff71006f9bc6ce9e21731f8faf3bc5087",
+      "contentId": "sha256:e700cda50b908396a5cf7db1addc9b06e1ed9a6e206c5890a03da4e47f259e2b",
       "provenance": {
         "source": "original",
         "authors": [
@@ -300,7 +300,7 @@
       "id": "walk-stop-short-left",
       "kind": "travel",
       "file": "v1/tracks/walk-stop-short-left.json",
-      "contentId": "sha256:c6be7711e7e55599f766d46d25add8ad263b92c67bef50a554094897721cedf5",
+      "contentId": "sha256:0470ab84ad1b27e551f30443ae4e6c53e6d66ab01f50c6dfaebf6ca174ae906b",
       "provenance": {
         "source": "original",
         "authors": [
@@ -321,7 +321,7 @@
       "id": "walk-stop-short-right",
       "kind": "travel",
       "file": "v1/tracks/walk-stop-short-right.json",
-      "contentId": "sha256:fca591bf8a9366c4846fe6935bece10c5aa528909a9b310b4d06af406b83500e",
+      "contentId": "sha256:765dd0defb5aeb42546abd23ed284e2f9e15f7c1dbd565744f641b5126427f77",
       "provenance": {
         "source": "original",
         "authors": [
@@ -342,7 +342,7 @@
       "id": "walk-turn-left",
       "kind": "travel",
       "file": "v1/tracks/walk-turn-left.json",
-      "contentId": "sha256:8ba3ea89055e0da2dc2801a74aef7efe39a032b0ef5321edf9201a094b06a443",
+      "contentId": "sha256:c926265b411cc9a5a2f6fb29038291b6c499f3a67c42ab553a2f955b8ff24039",
       "provenance": {
         "source": "original",
         "authors": [
@@ -363,7 +363,7 @@
       "id": "walk-turn-right",
       "kind": "travel",
       "file": "v1/tracks/walk-turn-right.json",
-      "contentId": "sha256:bec9c0c83f604a53cd00dcba593d8584ac705acdf7c5a9be6bf2b195076e8f13",
+      "contentId": "sha256:0bf1dad42e8835e831ac1d62b62e93c1f90903c176b7b955e7d3b63ae28e4d88",
       "provenance": {
         "source": "original",
         "authors": [
@@ -384,7 +384,7 @@
       "id": "turn-step-left",
       "kind": "travel",
       "file": "v1/tracks/turn-step-left.json",
-      "contentId": "sha256:63a31a5df01e1646cf936b27a33b493e830c8de6d96d3e3a702dd83b1c4f6f5e",
+      "contentId": "sha256:d85d9fa58f0451dddbc63840ef3deced19b3c2b8e1d7c1a9aacca60437859fc3",
       "provenance": {
         "source": "original",
         "authors": [
@@ -405,7 +405,7 @@
       "id": "turn-step-right",
       "kind": "travel",
       "file": "v1/tracks/turn-step-right.json",
-      "contentId": "sha256:d20c2884e829fed2051d525ca99e6e17eeebb794ab6cc9f574e9e941c5285b87",
+      "contentId": "sha256:4675a07b7dd78309fe780716e552ff37b09f6bca95f74b66a1a2f75a60e476e4",
       "provenance": {
         "source": "original",
         "authors": [
@@ -825,7 +825,7 @@
       "id": "travel-index",
       "kind": "travel-index",
       "file": "v1/travel-index.json",
-      "contentId": "sha256:e2924d46d383857c411c5d256354d64c1b164820f04c264a3a2e8510a2cdcb57",
+      "contentId": "sha256:b54fd7c7402ab359db449212e8641c949c5e915f2452d7be8994b511432328ae",
       "provenance": {
         "source": "original",
         "authors": [

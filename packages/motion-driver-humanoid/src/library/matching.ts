@@ -28,13 +28,19 @@ export interface TravelQuery {
    * begins, in her heading frame: the planted foot's ball or heel. An entry without one pivots on the ankle.
    */
   pivotOffsets?: ReadonlyMap<string, readonly [number, number]>
+  /**
+   * How far the turn she takes once she has stopped carries her hips along her heading, for an entry that ends at rest
+   * and the heading she ends it on, radians from her heading now. Without it she takes no turn after she arrives.
+   */
+  settle?: (entry: TravelEntry, heading: number) => number
 }
 
 /**
  * Why a candidate cannot play. `unreached` refuses keeping still at rest when an entry would bring her within
- * `ARRIVE_TOLERANCE` of a goal she has not reached, so a reachable goal is never left waiting.
+ * `ARRIVE_TOLERANCE` of a goal she has not reached, so a reachable goal is never left waiting. `imprecise` refuses, from
+ * rest, a way that ends further than `PRECISE` from the goal while another way ends within it.
  */
-export type CandidateRejection = 'role' | 'pose' | 'support' | 'facing' | 'unreached'
+export type CandidateRejection = 'role' | 'pose' | 'support' | 'facing' | 'unreached' | 'imprecise'
 
 export interface TravelCandidate {
   /** An index entry, or `continue` to keep the motion that plays (rest, or the end of a stop). */
@@ -58,6 +64,12 @@ export interface TravelChoice {
 
 /** A goal closer than this along her heading counts as reached. */
 export const ARRIVE_TOLERANCE = 0.2
+
+/** How near a planned way must end to the goal, leg lengths, for her to set out on it from rest before a quicker one. */
+const PRECISE = 0.02
+
+/** How much longer a way that lands on the goal may take than the quickest way before it counts as a detour. */
+const DETOUR_SECONDS = 1.5
 /** A start does not set off toward a goal further round than this; she turns on the spot first. */
 export const MAX_START_HEADING = (100 * Math.PI) / 180
 /** An entry that can turn this far is a pivot, chosen for turning. */
@@ -65,7 +77,35 @@ const PIVOT_TURN = Math.PI / 4
 /** A goal further round than this from her heading, radians, makes a walking body brake instead of striding on. */
 const BRAKE_HEADING = Math.PI / 2.4
 /** A stride's length may stretch or shrink this much to land on the goal. */
-export const MAX_WARP = 0.05
+export const MAX_WARP = 0.1
+/**
+ * A single step from rest to rest keeps no stride's rhythm, so its length may stretch this much, and shrink down to the
+ * half step within which she stays where she is.
+ */
+const STEP_WARP = 0.3
+const STEP_SHRINK = 0.5
+
+/**
+ * How many steps of this length cover what is left with the least miss, and the length each takes, stretched or shrunk
+ * within its warp. `carry` is how far each later step's planted foot already stands ahead, where the last step left it.
+ */
+function stepShare(left: number, distance: number, carry: number): { steps: number, share: number } {
+  const share = (steps: number) => Math.min(distance * (1 + STEP_WARP), Math.max(distance * (1 - STEP_SHRINK), (left - (steps - 1) * carry) / steps))
+  const miss = (steps: number) => Math.abs(left - steps * share(steps) - (steps - 1) * carry)
+  const near = Math.max(1, Math.round(left / (distance + carry)))
+  const steps = miss(near + 1) < miss(near) ? near + 1 : near
+  return { steps, share: share(steps) }
+}
+
+/** How far a step's planted foot stands ahead of where it expects when the same step follows it. */
+function stepCarry(entry: TravelEntry): number {
+  return stepShift(entry.exit, entry, 0, undefined).z
+}
+
+/** How far an entry's length may shrink and stretch. */
+function warpRange(entry: TravelEntry): [number, number] {
+  return entry.role === 'step' && entry.distance > 0 ? [STEP_SHRINK, STEP_WARP] : [MAX_WARP, MAX_WARP]
+}
 
 const WEIGHTS = { pose: 4, speed: 0.5, load: 0.6, trajectory: 3, time: 0.25, facing: 0.3, pivot: 0.15, approach: 0.1, style: 0.4, continuation: 0.05, repetition: 0.03, variety: 0.06, reversal: 10 }
 
@@ -112,7 +152,7 @@ export function pivotShift(pivot: readonly [number, number], turn: number): { x:
 }
 
 /** A vector in a heading frame, seen from a frame turned `turn` radians the other way, as `advance` turns a heading. */
-function turnVector(x: number, z: number, turn: number): { x: number, z: number } {
+export function turnVector(x: number, z: number, turn: number): { x: number, z: number } {
   const cos = Math.cos(turn)
   const sin = Math.sin(turn)
   return { x: x * cos + z * sin, z: -x * sin + z * cos }
@@ -128,9 +168,27 @@ export function stepPivot(stance: Pick<TravelFeatures, 'left' | 'right'>, entry:
   return [x + offset[0], z + offset[1]]
 }
 
+/**
+ * Where a step from `stance` leaves her hips, beyond its own distance: the performer lays the step down from where her
+ * planted foot really stands, which moves it by that foot's difference from the step's own stance, and then swings her
+ * round the step's own pivot by `turn`. A turn on the spot keeps that foot down throughout, so the hips end where its
+ * exit puts them from it, which may differ from where its entry did. In her heading frame, leg lengths from her hips.
+ */
+export function stepShift(stance: Pick<TravelFeatures, 'left' | 'right'>, entry: TravelEntry, turn: number, offsets: ReadonlyMap<string, readonly [number, number]> | undefined): { x: number, z: number } {
+  const planted = entry.foot === 'left' ? 'right' : 'left'
+  const orbit = pivotShift(stepPivot(entry.entry, entry, offsets), turn)
+  const settled = entry.distance === 0
+    ? turnVector(entry.exit[planted][0] - entry.entry[planted][0], entry.exit[planted][1] - entry.entry[planted][1], turn)
+    : { x: 0, z: 0 }
+  return {
+    x: stance[planted][0] - entry.entry[planted][0] + orbit.x - settled.x,
+    z: stance[planted][1] - entry.entry[planted][1] + orbit.z - settled.z,
+  }
+}
+
 /** Plays a step from a stance in a plan: it turns her `turn` about its pivot, then carries her `distance` on. */
 function stepFrom(state: PlanState, stance: Pick<TravelFeatures, 'left' | 'right'>, entry: TravelEntry, turn: number, distance: number, offsets: TravelQuery['pivotOffsets']): void {
-  const shift = pivotShift(stepPivot(stance, entry, offsets), turn)
+  const shift = stepShift(stance, entry, turn, offsets)
   const along = turnVector(shift.x, shift.z, state.heading)
   advance(state, turn, distance)
   state.x += along.x
@@ -194,7 +252,18 @@ function familyStride(index: TravelIndex, entry: TravelEntry): TravelEntry | und
 /** How many strides an ending of a rollout may hold before its stop. */
 const ENDING_STRIDES = 3
 
-interface Ending { entries: TravelEntry[], distance: number }
+/** An ending of a walk, its distance, and how much of that distance warp can scale (see `stretchable`). */
+interface Ending { entries: TravelEntry[], distance: number, stretchable: number }
+
+/**
+ * The part of an entry's distance that warp scales. The performer lays an entry down from her planted foot and scales
+ * its travel about that foot, so only the ground covered beyond the planted foot stretches: most of a stride, almost
+ * none of a stop, whose trailing foot lands beside the planted one.
+ */
+function stretchable(entry: TravelEntry): number {
+  const planted = entry.foot === 'left' ? 'right' : 'left'
+  return Math.max(0, entry.distance - entry.entry[planted][1])
+}
 
 const endingCache = new WeakMap<TravelIndex, Map<string, Ending[]>>()
 
@@ -210,11 +279,11 @@ function endingsAfter(index: TravelIndex, last: TravelEntry, strides: number): E
   if (cached)
     return cached
   const stop = successor(index, last, ['stop'], entry => entry.turn.max <= SMALL_TURN)
-  const endings: Ending[] = stop ? [{ entries: [stop], distance: stop.distance }] : []
+  const endings: Ending[] = stop ? [{ entries: [stop], distance: stop.distance, stretchable: 0 }] : []
   if (strides > 0) {
     for (const next of index.entries.filter(entry => entry.role === 'stride' && chains(last.exit, entry.entry))) {
       for (const ending of endingsAfter(index, next, strides - 1))
-        endings.push({ entries: [next, ...ending.entries], distance: next.distance + ending.distance })
+        endings.push({ entries: [next, ...ending.entries], distance: next.distance + ending.distance, stretchable: next.distance + ending.stretchable })
     }
   }
   cache.set(key, endings)
@@ -227,12 +296,13 @@ function endingsAfter(index: TravelIndex, last: TravelEntry, strides: number): E
  * family, steering toward the goal, until stopping lands her nearest it, and brakes into a turn when the goal has
  * swung too far round. It estimates how long the journey takes and how close it ends, so candidates compare on both.
  */
-function rollout(index: TravelIndex, goal: { x: number, z: number }, state: PlanState, time: number, walked: number, offsets: TravelQuery['pivotOffsets']): Plan {
+function rollout(index: TravelIndex, goal: { x: number, z: number }, state: PlanState, time: number, walked: number, offsets: TravelQuery['pivotOffsets'], settle: TravelQuery['settle'], afterStep: boolean): Plan {
   let stretch = 0
   const startEntry = successor(index, null, ['start'])
   const widest = Math.max(0, ...index.entries.filter(entry => entry.role === 'step').map(entry => entry.turn.max))
   const turnSteps = index.entries.filter(entry => entry.role === 'step' && entry.turn.max === widest)
   const shortStep = index.entries.filter(entry => entry.role === 'step').sort((a, b) => b.distance - a.distance)[0]
+  let stepped = afterStep
   for (let guard = 0; guard < 40 && time < 60; guard++) {
     const dx = goal.x - state.x
     const dz = goal.z - state.z
@@ -259,16 +329,25 @@ function rollout(index: TravelIndex, goal: { x: number, z: number }, state: Plan
       const first = startEntry && familyStride(index, startEntry)
       const stop = first && successor(index, first, ['stop'], entry => entry.turn.max <= SMALL_TURN)
       if (!startEntry || (shortStep && stop && ahead < startEntry.distance + first!.distance + stop.distance - shortStep.distance / 2)) {
-        // Too near to walk: a step closes it, unless half a step is more than is left.
+        // Too near to walk: steps close it, unless half a step is more than is left. They share what is left evenly, and
+        // the last is followed by the turn she takes once she stops.
         if (!shortStep || distance < shortStep.distance / 2)
           break
-        stepFrom(state, shortStep.entry, shortStep, clampTurn(shortStep, off), Math.min(shortStep.distance * (1 + MAX_WARP), Math.max(shortStep.distance * (1 - MAX_WARP), ahead)), offsets)
-        walked += shortStep.distance
+        const drift = settle?.(shortStep, state.heading) ?? 0
+        // A step that follows a step starts from where that one left her feet.
+        const stance = stepped ? shortStep.exit : shortStep.entry
+        const own = stepShift(stance, shortStep, 0, offsets).z
+        const { steps, share } = stepShare(ahead - drift - own, shortStep.distance, stepCarry(shortStep))
+        stepFrom(state, stance, shortStep, clampTurn(shortStep, off), share, offsets)
+        stepped = true
+        if (steps === 1)
+          advance(state, 0, drift)
+        walked += stretchable(shortStep)
         time += shortStep.duration
         continue
       }
       advance(state, clampTurn(startEntry, off), startEntry.distance)
-      walked += startEntry.distance
+      walked += stretchable(startEntry)
       time += startEntry.duration
       state.last = startEntry
       continue
@@ -281,7 +360,7 @@ function rollout(index: TravelIndex, goal: { x: number, z: number }, state: Plan
     if (Math.abs(off) > BRAKE_HEADING && brake) {
       // The goal has swung well off her line: brake into a turn, or stop and turn on the spot.
       advance(state, clampTurn(brake, off), brake.distance)
-      walked += brake.distance
+      walked += stretchable(brake)
       time += brake.duration
       state.last = null
       continue
@@ -294,26 +373,28 @@ function rollout(index: TravelIndex, goal: { x: number, z: number }, state: Plan
     // Near the goal, finish with whichever ending lands nearest: stop now, or up to two more strides of any length and stop.
     const endings = endingsAfter(index, last, ENDING_STRIDES)
     // Warp stretches or shrinks every entry a little, so an ending within its reach lands; among those, the nearest.
-    const miss = (ending: Ending) => Math.abs(ahead - ending.distance)
-    const short = (ending: Ending) => Math.max(0, miss(ending) - MAX_WARP * (walked + ending.distance))
+    // The turn she takes once she stops moves her along her way, so an ending lands that much short of the goal or past it.
+    const drift = (ending: Ending) => settle?.(ending.entries.at(-1)!, state.heading) ?? 0
+    const miss = (ending: Ending) => Math.abs(ahead - ending.distance - drift(ending))
+    const short = (ending: Ending) => Math.max(0, miss(ending) - MAX_WARP * (walked + ending.stretchable))
     // Decide once the goal is within the longest ending, so a nearer-landing ending a stride later is not passed over.
     if (endings.length > 0 && ahead <= Math.max(...endings.map(ending => ending.distance))) {
       const score = (ending: Ending) => 10 * short(ending) + miss(ending)
       const ending = endings.reduce((best, candidate) => score(candidate) < score(best) ? candidate : best)
       for (const entry of ending.entries) {
         advance(state, clampTurn(entry, wrapAngle(Math.atan2(goal.x - state.x, goal.z - state.z) - state.heading)), entry.distance)
-        walked += entry.distance
+        walked += stretchable(entry)
         time += entry.duration
       }
       // The warp the performer applies along the way.
       const allowance = MAX_WARP * walked
-      stretch = Math.max(-allowance, Math.min(allowance, ahead - ending.distance))
-      advance(state, 0, stretch)
+      stretch = Math.max(-allowance, Math.min(allowance, ahead - ending.distance - drift(ending)))
+      advance(state, 0, stretch + drift(ending))
       state.last = null
       continue
     }
     advance(state, clampTurn(stride, off), stride.distance)
-    walked += stride.distance
+    walked += stretchable(stride)
     time += stride.duration
     state.last = stride
   }
@@ -336,6 +417,8 @@ export function chooseTravel(index: TravelIndex, query: TravelQuery, random: () 
   const moving = isMoving(query.from)
   const target = goal && { x: goal.distance * Math.sin(goal.heading), z: goal.distance * Math.cos(goal.heading) }
   const plans = new Map<string, Plan>()
+  /** For each turn on the spot, how far its orbit carries her hips toward the goal. */
+  const orbits = new Map<string, number>()
 
   // Keeping still is the continuation at rest and after a stop or a step; a moving body cannot keep a stride that has
   // ended. While redirecting, the entry that plays is the continuation, scored as a candidate below.
@@ -360,6 +443,12 @@ export function chooseTravel(index: TravelIndex, query: TravelQuery, random: () 
       candidates.push({ id: entry.id, cost: Infinity, terms: {}, rejected: 'pose' })
       continue
     }
+    // A step forward is no way to a goal further round than it turns: she would cut across toward a depth no one asked
+    // for. She turns on the spot first, as for a start.
+    if (entry.role === 'step' && entry.distance > 0 && goal && Math.abs(goal.heading) > entry.turn.max + SMALL_TURN) {
+      candidates.push({ id: entry.id, cost: Infinity, terms: {}, rejected: 'facing' })
+      continue
+    }
     if (entry.role === 'start' && goal && Math.abs(goal.heading) > MAX_START_HEADING) {
       candidates.push({ id: entry.id, cost: Infinity, terms: {}, rejected: 'facing' })
       continue
@@ -378,21 +467,35 @@ export function chooseTravel(index: TravelIndex, query: TravelQuery, random: () 
     const steer = goal ? clampTurn(entry, goal.heading) : 0
     if (goal && target) {
       const state: PlanState = { x: 0, z: 0, heading: 0, last: entry.role === 'start' || entry.role === 'stride' ? entry : null }
-      // A step from a stance turns round its planted foot, so her hips end where that orbit leaves them.
-      const shift = entry.role === 'step' ? pivotShift(stepPivot(query.pose, entry, query.pivotOffsets), steer) : { x: 0, z: 0 }
+      // The performer lays the entry down from where her planted foot really stands, and a step from a stance turns
+      // round its planted foot, so her hips end where that orbit leaves them.
+      const shift = stepShift(query.pose, entry, entry.role === 'step' ? steer : 0, query.pivotOffsets)
       advance(state, steer, entry.distance)
       state.x += shift.x
       state.z += shift.z
-      // An entry that ends at rest is the last of this walk: it stretches toward the goal itself.
+      if (turnsInPlace(entry))
+        orbits.set(entry.id, (shift.x * target.x + shift.z * target.z) / goal.distance)
+      // A step that ends at rest is the last of this walk: it stretches toward the goal itself. A stop cannot. Either is
+      // followed by the turn she takes once she stops, which moves her along her way.
       let landing = 0
-      if (entry.role === 'stop' || entry.role === 'step') {
-        const along = (target.x - state.x) * Math.sin(state.heading) + (target.z - state.z) * Math.cos(state.heading)
-        landing = Math.max(-MAX_WARP * entry.distance, Math.min(MAX_WARP * entry.distance, along))
-        advance(state, 0, landing)
+      if (entry.role === 'stop' || (entry.role === 'step' && entry.distance > 0)) {
+        const drift = query.settle?.(entry, state.heading) ?? 0
+        let last = true
+        if (entry.role === 'step') {
+          // Steps share what is left of the way evenly, so this one stretches by its share.
+          const left = (target.x - state.x) * Math.sin(state.heading) + (target.z - state.z) * Math.cos(state.heading) + entry.distance - drift
+          const { steps, share } = stepShare(left, entry.distance, stepCarry(entry))
+          last = steps === 1
+          landing = share - entry.distance
+        }
+        advance(state, 0, landing + (last ? drift : 0))
       }
-      const after = rollout(index, target, state, entry.duration, entry.distance, query.pivotOffsets)
-      if (landing !== 0)
+      const after = rollout(index, target, state, entry.duration, stretchable(entry), query.pivotOffsets, query.settle, entry.role === 'step' && entry.distance > 0)
+      // The landing is this entry's own stretch: steps after it take their own shares.
+      if (landing !== 0) {
         after.stretch = landing
+        after.walked = stretchable(entry)
+      }
       plans.set(entry.id, after)
       terms.trajectory = after.error
       terms.time = after.time
@@ -431,6 +534,31 @@ export function chooseTravel(index: TravelIndex, query: TravelQuery, random: () 
     candidates.push({ id: query.redirect && entry.id === query.current?.id ? 'continue' : entry.id, cost, terms })
   }
 
+  // A turn on the spot that swings her hips away from the goal is the wrong foot while the other foot's turn does not.
+  const toward = candidates.filter(candidate => candidate.rejected === undefined && (orbits.get(candidate.id) ?? -1) >= 0)
+  if (toward.length > 0) {
+    for (const candidate of candidates) {
+      if (candidate.rejected === undefined && (orbits.get(candidate.id) ?? 0) < 0)
+        candidate.rejected = 'facing'
+    }
+  }
+  // From rest, toward a goal ahead, she sets out on a way that ends where she was asked to be, even when a walk would be
+  // quicker, as long as it is not a detour. A goal further round is the turn's to choose: a walk that curves to it
+  // lands but swings wide.
+  if (!moving && goal && !arrived && Math.abs(goal.heading) <= SMALL_TURN) {
+    const open = candidates.filter(candidate => candidate.rejected === undefined && plans.has(candidate.id))
+    const quickest = Math.min(...open.map(candidate => plans.get(candidate.id)!.time))
+    const error = (candidate: TravelCandidate) => plans.get(candidate.id)?.error ?? Infinity
+    const landing = open.filter(candidate => error(candidate) <= PRECISE && plans.get(candidate.id)!.time <= quickest + DETOUR_SECONDS)
+    if (landing.length > 0) {
+      // Ways that land about as near as the best of them all stay open to the usual costs.
+      const near = Math.max(PRECISE, Math.min(...landing.map(error)) + PRECISE / 2)
+      for (const candidate of candidates) {
+        if (candidate.rejected === undefined && candidate.id !== 'continue' && error(candidate) > near)
+          candidate.rejected = 'imprecise'
+      }
+    }
+  }
   // Keeping still is no answer to a goal she has not reached while an entry would bring her within reach of it.
   // She then takes one of those entries.
   const stay = candidates.find(candidate => candidate.id === 'continue')
@@ -454,7 +582,8 @@ export function chooseTravel(index: TravelIndex, query: TravelQuery, random: () 
   let steer = 0
   if (entry && goal) {
     const plan = plans.get(entry.id)!
-    warp = 1 + Math.max(-MAX_WARP, Math.min(MAX_WARP, plan.stretch / Math.max(plan.walked, 1e-6)))
+    const [shrink, stretch] = warpRange(entry)
+    warp = 1 + Math.max(-shrink, Math.min(stretch, plan.stretch / Math.max(plan.walked, 1e-6)))
     steer = clampTurn(entry, goal.heading)
   }
   return { entry, candidates, warp, steer, fallback }

@@ -9,7 +9,7 @@ import { add, BONE_GROUP, footPoint, IDENTITY, LIBRARY_BONES, multiply, rotate, 
 import { clampStyle, DEFAULT_STYLE } from '../acting'
 import { createRandomStream } from '../random'
 import { createAttention, REST_ATTENTION, TRAVEL_ATTENTION } from './attention'
-import { actFamily, ARRIVE_TOLERANCE, chooseAct, chooseTravel, isWholeBody, pivotShift, stepPivot, styleOf } from './matching'
+import { actFamily, ARRIVE_TOLERANCE, chooseAct, chooseTravel, isWholeBody, stepShift, styleOf, turnVector } from './matching'
 import { conjugateQ, difference, partial, smoothstep, unit3, wrapAngle, yawQuat } from './math'
 
 const FEET = ['left', 'right'] as const
@@ -254,6 +254,25 @@ function trackLocalTime(instance: Instance, time: number): number {
   return instance.track.loop ? local : Math.min(local, trackDuration(instance.track))
 }
 
+/** How far a turn to face may carry her on along the way she came, leg lengths, before a step back is the better one. */
+const ONWARD_LIMIT = 0.1
+
+/**
+ * Which of the turns to face, by how far each leaves her along the way she came, she takes: the one that carries her
+ * on least without drawing her back, within `ONWARD_LIMIT`, so the end of her walk never runs backward; otherwise the
+ * one that moves her least.
+ */
+function onward(along: readonly number[]): number {
+  let best = -1
+  along.forEach((value, index) => {
+    if (value >= -1e-3 && value <= ONWARD_LIMIT && (best < 0 || value < along[best]!))
+      best = index
+  })
+  if (best >= 0)
+    return best
+  return along.reduce((least, value, index) => Math.abs(value) < Math.abs(along[least]!) ? index : least, 0)
+}
+
 /**
  * The library performer: one timeline that plays travel entries chosen by motion matching, varied rests between them,
  * directed acts chosen by intent (layered, or in place of the rest for a whole-body act) and ordinary attention that
@@ -267,6 +286,8 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
   const rest = library.tracks.get('idle-breathe')
   if (!rest)
     throw new Error('the motion library has no idle-breathe rest track')
+  /** The rest on both feet evenly that travel settles into. */
+  const even: Track = rest
   const acts = [...library.tracks.values()].filter(track => track.kind === 'gesture')
 
   let time = 0
@@ -297,6 +318,8 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
   const lastActOf: Partial<Record<ActKind, string>> = {}
   const rests = [...library.tracks.values()].filter(track => track.kind === 'rest')
   let restDwell = REST_DWELL[0]
+  /** The rest she returns to after an act: the one she rested in last, so an act ends where she was. */
+  let lastRest: Track = even
   let restHalf: number | null = null
   let style: LibraryStyle = clampStyle(options.style ?? DEFAULT_STYLE)
   const attention = createAttention()
@@ -313,6 +336,10 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
   let lastGoal: { x: number, z: number } | null = null
   /** The goal she last arrived at, which a turn to `facing` keeps her at until she is given another. */
   let arrivedGoal: { x: number, z: number } | null = null
+  /** Her heading as she arrived: the way she came, which the turns to face keep her on. */
+  let arrivedHeading = 0
+  /** Where her hips stood as she arrived. */
+  let arrivedRoot: readonly [number, number] = [0, 0]
   let previous: LibraryPose | null = null
   /**
    * For each step from a stance, how far its turn's pivot lies from the planted ankle at its start, in the track's frame,
@@ -394,6 +421,64 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     blend = { rotations, root: sub(from.root, next.root), start: at, seconds }
   }
 
+  /** Where a rest track stands her feet, from her hips in her heading frame. */
+  const restStances = new Map<string, Pick<TravelFeatures, 'left' | 'right'>>()
+  function restStance(track: Track): Pick<TravelFeatures, 'left' | 'right'> {
+    let stance = restStances.get(track.id)
+    if (!stance) {
+      const sample = sampleTrack(track, 0)
+      const root = sample.root ?? [0, 0, 0]
+      const position = solveWorld(root, sample.rotations).position
+      stance = { left: [position.leftFoot[0] - root[0], position.leftFoot[2] - root[2]], right: [position.rightFoot[0] - root[0], position.rightFoot[2] - root[2]] }
+      restStances.set(track.id, stance)
+    }
+    return stance
+  }
+
+  /**
+   * How far the turn to `facing` she takes once `entry` leaves her at rest carries her hips along her way, from where
+   * `entry` ends. The rest she settles into stands on the middle of the feet `entry` leaves, the turn is laid from that
+   * rest's planted foot and swings her round its pivot. A facing further round than one step turns takes another from
+   * where the first leaves her feet. Each time `face` takes the step that moves her least along the way she came, as
+   * it takes the one that leaves her nearest her goal along it. `arriving` is her heading as she stops.
+   */
+  function facingDrift(facing: number, entry: TravelEntry, arriving: number): number {
+    const off = wrapAngle(facing - arriving)
+    if (Math.abs(off) <= FACE_TOLERANCE)
+      return 0
+    const settled = restStance(even)
+    const middle = (stance: Pick<TravelFeatures, 'left' | 'right'>, axis: 0 | 1) => (stance.left[axis] + stance.right[axis]) / 2
+    const place = (foot: readonly [number, number]): [number, number] => [middle(entry.exit, 0) + foot[0] - middle(settled, 0), middle(entry.exit, 1) + foot[1] - middle(settled, 1)]
+    let stance: Pick<TravelFeatures, 'left' | 'right'> = { left: place(settled.left), right: place(settled.right) }
+    const inPlace = turnSteps.filter(step => step.distance === 0)
+    let left = off
+    let turned = 0
+    let z = 0
+    for (let turn = 0; turn < 3 && Math.abs(left) > FACE_TOLERANCE && inPlace.length > 0; turn++) {
+      const from = stance
+      const moves = inPlace.map((step) => {
+        const steer = Math.max(-step.turn.max, Math.min(step.turn.max, left))
+        const shift = stepShift(from, step, steer, pivotOffsets)
+        return { step, steer, z: z + turnVector(shift.x, shift.z, turned).z }
+      })
+      const move = moves[onward(moves.map(candidate => candidate.z))]!
+      z = move.z
+      turned += move.steer
+      left -= move.steer
+      stance = move.step.exit
+    }
+    return z
+  }
+
+  /** The matcher's view of `facingDrift` for a decision now: headings come relative to hers. */
+  function settleFor(intent: LibraryIntent): TravelQuery['settle'] {
+    const facing = intent.facing
+    if (facing == null)
+      return undefined
+    const now = heading()
+    return (entry, relative) => facingDrift(facing, entry, now + relative)
+  }
+
   /** The goal from her hips, in her heading frame. */
   function goalQuery(intent: LibraryIntent, pose: LibraryPose): TravelQuery['goal'] {
     if (!intent.goal)
@@ -408,7 +493,7 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     const goal = goalQuery(intent, pose)
     decidedGoal = goalOf(intent)
     const from = current.entry ? current.entry.role : 'rest'
-    const choice = chooseTravel(library.travel, { from, current: current.entry, pose: live, lean, goal, repeats, pivotOffsets }, random)
+    const choice = chooseTravel(library.travel, { from, current: current.entry, pose: live, lean, goal, repeats, pivotOffsets, settle: settleFor(intent) }, random)
     if (choice.fallback) {
       if (lastFallback !== choice.fallback)
         events.push({ kind: 'fallback', time: at, reason: choice.fallback })
@@ -427,8 +512,17 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
           events.push({ kind: 'arrive', time: at, error: goal ? goal.distance : 0 })
           // A walk whose goal was withdrawn far from it arrived nowhere.
           arrivedGoal = lastGoal && Math.hypot(lastGoal.x - pose.root[0], lastGoal.z - pose.root[2]) < ARRIVE_TOLERANCE ? lastGoal : null
+          arrivedHeading = heading()
+          arrivedRoot = [pose.root[0], pose.root[2]]
         }
-        begin(restTrack(), null, at, pose, 'both', 1, 0)
+        // Travel ends on both feet evenly: she settles into the even rest and moves her weight onto one leg only after a
+        // few breaths, so her hips do not slide toward a foot as she comes to rest or as a host takes her legs back.
+        lastRest = even
+        restHalf = null
+        restDwell = REST_DWELL[0]
+        // After a turn to face, her hips settle over the feet the pivot left them beside as slowly as a change of rest,
+        // so what is left of the pivot does not slide her along the way she came.
+        begin(even, null, at, pose, 'both', 1, 0, 0, facingTurn ? REST_BLEND_SECONDS : BLEND_SECONDS)
       }
       return
     }
@@ -473,7 +567,7 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     decidedGoal = goalOf(intent)
     const phase = at - current.start
     const { features: live, lean } = features(pose, dt)
-    const choice = chooseTravel(library.travel, { from: current.entry!.role, current: current.entry, pose: live, lean, goal: goalQuery(intent, pose), repeats, redirect: true }, random)
+    const choice = chooseTravel(library.travel, { from: current.entry!.role, current: current.entry, pose: live, lean, goal: goalQuery(intent, pose), repeats, redirect: true, settle: settleFor(intent) }, random)
     if (!choice.entry)
       return
     const track = library.tracks.get(choice.entry.id)
@@ -505,9 +599,14 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     const inPlace = free.filter(entry => entry.distance === 0)
     let entry = sided
     if (arrivedGoal && inPlace.length > 0) {
-      const ahead = rotate(yawQuat(-heading()), sub([arrivedGoal.x, 0, arrivedGoal.z], [pose.root[0], 0, pose.root[2]]))[2]
-      const miss = (candidate: TravelEntry): number => Math.abs(ahead - pivotShift(stepPivot(live, candidate, pivotOffsets), Math.max(-candidate.turn.max, Math.min(candidate.turn.max, off))).z)
-      entry = inPlace.reduce((best, candidate) => miss(candidate) < miss(best) - 1e-9 ? candidate : best, inPlace.includes(sided!) ? sided! : inPlace[0]!)
+      // By the rule her settle was planned with: along the way she came, which after a first turn lies across her
+      // heading, from where she arrived.
+      const moved = rotate(yawQuat(-arrivedHeading), [pose.root[0] - arrivedRoot[0], 0, pose.root[2] - arrivedRoot[1]])[2]
+      const along = inPlace.map((candidate) => {
+        const shift = stepShift(live, candidate, Math.max(-candidate.turn.max, Math.min(candidate.turn.max, off)), pivotOffsets)
+        return moved + turnVector(shift.x, shift.z, wrapAngle(heading() - arrivedHeading)).z
+      })
+      entry = inPlace[onward(along)]!
     }
     const track = entry && library.tracks.get(entry.id)
     if (!entry || !track)
@@ -732,8 +831,6 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     facingTurn = true
   }
 
-  /** The rest she returns to: the one she rested in last, so a walk or an act ends where she was. */
-  let lastRest = rest
   function restTrack(): Track {
     return lastRest
   }

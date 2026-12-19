@@ -127,6 +127,16 @@ describe('library trial', () => {
     expect(Math.abs(frames.at(-1)!.pose.root[0] + 4)).toBeLessThan(0.1)
   })
 
+  it('shares a near goal between steps that land on it, where a walk would overshoot', () => {
+    for (const x of [0.45, 0.8, 1]) {
+      const frames = run({ seconds: 6, cues: [{ at: 0.1, kind: 'goal', x, urgency: 0.5 }] })
+      expect(chosen(frames).every(id => id.startsWith('step-'))).toBe(true)
+      // Along the way she came; a step to the side leaves her a little off it.
+      const arrived = frames.find(frame => frame.events.some(event => event.kind === 'arrive'))!
+      expect(Math.abs(arrived.pose.root[0] - x)).toBeLessThan(0.02)
+    }
+  })
+
   it('takes short steps to a goal too near for a walk and stays for one within half a step', () => {
     const near = run({ seconds: 6, cues: [{ at: 0.1, kind: 'goal', x: 1, urgency: 0.5 }] })
     expect(chosen(near).every(id => id.startsWith('step-'))).toBe(true)
