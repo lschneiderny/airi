@@ -1,16 +1,18 @@
+import type { VoiceStopTarget } from '../services/speech/bus'
 import type { VoiceRoomHost } from './voice-room'
 
 import { defineInvoke } from '@moeru/eventa'
 import { useLocalStorage } from '@vueuse/core'
 import { clamp } from 'es-toolkit'
+import { nanoid } from 'nanoid'
 import { defineStore } from 'pinia'
 import { computed, onScopeDispose, watch } from 'vue'
 
-import { getSpeechBusContext, voiceGetTurns, voiceInterrupt } from '../services/speech/bus'
+import { getSpeechBusContext, voiceInterrupt } from '../services/speech/bus'
 import { useVoiceRoomStore } from './voice-room'
 
-export type SpeechOutputStopReason = 'manual-chat' | 'manual-all'
-export type SpeechOutputStopRequest = { reason: 'manual-chat', sessionId: string } | { reason: 'manual-all' }
+export type SpeechOutputStopReason = VoiceStopTarget['reason']
+export type SpeechOutputStopRequest = VoiceStopTarget
 
 /**
  * How long a stop request waits for an output host to connect again after the host disconnected.
@@ -87,7 +89,7 @@ export const useSpeechOutputControlStore = defineStore('speech-output-control', 
   }
 
   /**
-   * Asks the output host for its current turns, then interrupts the requested ones and waits for the host's receipt.
+   * Asks the output host to interrupt the turns that the request names and waits for the host's receipt.
    *
    * The host that takes a request can go away before it answers: its window reloads, or its scene unmounts. Its
    * responses stopped with it. A host that detaches rejects the requests it still holds, and one whose page unloads
@@ -97,12 +99,14 @@ export const useSpeechOutputControlStore = defineStore('speech-output-control', 
    */
   async function requestStopSpeaking(request: SpeechOutputStopRequest): Promise<{ status: 'recorded' | 'failed' }> {
     for (;;) {
+      // One id per delivery, so a retry that reaches the same host never takes another delivery's choice of responses.
+      const requestId = nanoid()
       const current = room.host
       const signal = AbortSignal.any([lifetime.signal, connection.signal, current.replaced, current.ended])
       try {
-        const turns = await defineInvoke(context, voiceGetTurns)(undefined, { signal })
-        const targets = request.reason === 'manual-all' ? turns : turns.filter(turn => turn.sessionId === request.sessionId)
-        return await defineInvoke(context, voiceInterrupt)({ turns: targets, cause: request.reason }, { signal })
+        // One message: the host picks the responses when it receives it. A lookup first would cost the stop a second
+        // delivery through a render loop that holds the host's main thread for whole frames.
+        return await defineInvoke(context, voiceInterrupt)({ ...request, requestId }, { signal })
       }
       catch (error) {
         if (lifetime.signal.aborted || connection.signal.aborted)

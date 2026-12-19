@@ -1,11 +1,11 @@
-import type { TurnRef } from '@proj-airi/core-agent'
+import type { VoiceStopRequest } from '../services/speech/bus'
 
 import { defineInvokeHandler } from '@moeru/eventa'
 import { createPinia, disposePinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
-import { getSpeechBusContext, voiceGetTurns, voiceInterrupt, voiceRequestSnapshot, voiceRequestTurns, voiceSnapshotChanged, voiceTurnsChanged } from '../services/speech/bus'
+import { getSpeechBusContext, voiceInterrupt, voiceRequestSnapshot, voiceRequestTurns, voiceSnapshotChanged, voiceTurnsChanged } from '../services/speech/bus'
 import { useSpeechOutputControlStore } from './speech-output-control'
 import { useVoiceRoomStore } from './voice-room'
 
@@ -24,14 +24,10 @@ afterEach(() => {
 })
 
 describe('speech output control', () => {
-  it('waits for the output host receipt and targets only the selected session', async () => {
+  it('sends the selected session to the output host in one request and waits for its receipt', async () => {
     const context = getSpeechBusContext()
     const stored = Promise.withResolvers<{ status: 'recorded' }>()
     const interrupt = vi.fn(() => stored.promise)
-    cleanups.push(defineInvokeHandler(context, voiceGetTurns, () => [
-      { sessionId: 'alice', turnId: 'reply-a' },
-      { sessionId: 'bob', turnId: 'reply-b' },
-    ]))
     cleanups.push(defineInvokeHandler(context, voiceInterrupt, interrupt))
     const sender = createStore()
     let received = false
@@ -39,20 +35,18 @@ describe('speech output control', () => {
       received = true
       return receipt
     })
-    await vi.waitFor(() => expect(interrupt).toHaveBeenCalledWith({ turns: [{ sessionId: 'alice', turnId: 'reply-a' }], cause: 'manual-chat' }, expect.anything()))
+    await vi.waitFor(() => expect(interrupt).toHaveBeenCalledWith(expect.objectContaining({ reason: 'manual-chat', sessionId: 'alice' }), expect.anything()))
     expect(received).toBe(false)
     stored.resolve({ status: 'recorded' })
     expect(await request).toEqual({ status: 'recorded' })
   })
 
-  it('targets all known responses only for an explicit all-sessions command', async () => {
+  it('names every session only for an explicit all-sessions command', async () => {
     const context = getSpeechBusContext()
-    const turns = [{ sessionId: 'alice', turnId: 'reply-a' }, { sessionId: 'bob', turnId: 'reply-b' }]
-    cleanups.push(defineInvokeHandler(context, voiceGetTurns, () => turns))
-    const interrupt = vi.fn(async (_request: { turns: readonly TurnRef[], cause: string }) => ({ status: 'recorded' as const }))
+    const interrupt = vi.fn(async (_request: VoiceStopRequest) => ({ status: 'recorded' as const }))
     cleanups.push(defineInvokeHandler(context, voiceInterrupt, interrupt))
     expect(await createStore().requestStopSpeaking({ reason: 'manual-all' })).toEqual({ status: 'recorded' })
-    expect(interrupt.mock.calls[0]?.[0]).toEqual({ turns, cause: 'manual-all' })
+    expect(interrupt.mock.calls[0]?.[0]).toMatchObject({ reason: 'manual-all' })
   })
 
   it('asks the next output host when the host that holds the request reloads before it answers', async () => {
@@ -60,26 +54,26 @@ describe('speech output control', () => {
     const sender = createStore()
     context.emit(voiceSnapshotChanged, { connected: true, hostId: 'host-1', drafts: [] })
     // The first host takes the request, then its window reloads, so its receipt never comes.
-    const received = Promise.withResolvers<void>()
+    const received = Promise.withResolvers<string>()
     const stopFirstHost = [
-      defineInvokeHandler(context, voiceGetTurns, () => [{ sessionId: 'alice', turnId: 'reply-a' }]),
-      defineInvokeHandler(context, voiceInterrupt, () => {
-        received.resolve()
+      defineInvokeHandler(context, voiceInterrupt, (request) => {
+        received.resolve(request.requestId)
         return new Promise<{ status: 'recorded' }>(() => {})
       }),
     ]
     const request = sender.requestStopSpeaking({ reason: 'manual-chat', sessionId: 'alice' })
-    await received.promise
+    const firstRequestId = await received.promise
     stopFirstHost.forEach(stop => stop())
 
     // The reloaded page connects as a new host, without the responses of the old page.
-    const interrupt = vi.fn(async (_request: { turns: readonly TurnRef[], cause: string }) => ({ status: 'recorded' as const }))
-    cleanups.push(defineInvokeHandler(context, voiceGetTurns, () => []))
+    const interrupt = vi.fn(async (_request: VoiceStopRequest) => ({ status: 'recorded' as const }))
     cleanups.push(defineInvokeHandler(context, voiceInterrupt, interrupt))
     context.emit(voiceSnapshotChanged, { connected: true, hostId: 'host-2', drafts: [] })
 
     expect(await request).toEqual({ status: 'recorded' })
-    expect(interrupt.mock.calls[0]?.[0]).toEqual({ turns: [], cause: 'manual-chat' })
+    expect(interrupt.mock.calls[0]?.[0]).toMatchObject({ reason: 'manual-chat', sessionId: 'alice' })
+    // Each delivery is its own request, so the new host's choice of responses is its own.
+    expect(interrupt.mock.calls[0]?.[0].requestId).not.toBe(firstRequestId)
   })
 
   it('asks the next output host when the host detaches and rejects the request, as a remounting scene does', async () => {
@@ -88,7 +82,6 @@ describe('speech output control', () => {
     context.emit(voiceSnapshotChanged, { connected: true, hostId: 'host-1', drafts: [] })
     const detached = Promise.withResolvers<void>()
     const stopFirstHost = [
-      defineInvokeHandler(context, voiceGetTurns, () => [{ sessionId: 'alice', turnId: 'reply-a' }]),
       defineInvokeHandler(context, voiceInterrupt, async () => {
         // The scene unmounts while the host records the interruption: the host disconnects first, then rejects.
         context.emit(voiceSnapshotChanged, { connected: false, drafts: [] })
@@ -101,7 +94,6 @@ describe('speech output control', () => {
     stopFirstHost.forEach(stop => stop())
 
     // The remounted scene connects as a new host. No timer runs, so only its connection can settle the request.
-    cleanups.push(defineInvokeHandler(context, voiceGetTurns, () => []))
     cleanups.push(defineInvokeHandler(context, voiceInterrupt, async () => ({ status: 'recorded' as const })))
     context.emit(voiceSnapshotChanged, { connected: true, hostId: 'host-2', drafts: [] })
 
@@ -112,7 +104,6 @@ describe('speech output control', () => {
     const context = getSpeechBusContext()
     const sender = createStore()
     context.emit(voiceSnapshotChanged, { connected: true, hostId: 'host-1', drafts: [] })
-    cleanups.push(defineInvokeHandler(context, voiceGetTurns, () => []))
     cleanups.push(defineInvokeHandler(context, voiceInterrupt, async () => {
       throw new Error('Interruption failed')
     }))
@@ -128,7 +119,6 @@ describe('speech output control', () => {
     context.emit(voiceSnapshotChanged, { connected: false, drafts: [] })
     const request = sender.requestStopSpeaking({ reason: 'manual-chat', sessionId: 'alice' })
 
-    cleanups.push(defineInvokeHandler(context, voiceGetTurns, () => []))
     cleanups.push(defineInvokeHandler(context, voiceInterrupt, async () => ({ status: 'recorded' as const })))
     context.emit(voiceSnapshotChanged, { connected: true, hostId: 'host-2', drafts: [] })
     expect(await request).toEqual({ status: 'recorded' })
@@ -161,7 +151,6 @@ describe('speech output control', () => {
     context.emit(voiceSnapshotChanged, { connected: true, hostId: 'host-1', lock, drafts: [] })
     const received = Promise.withResolvers<void>()
     const stopHost = [
-      defineInvokeHandler(context, voiceGetTurns, () => [{ sessionId: 'alice', turnId: 'reply-a' }]),
       defineInvokeHandler(context, voiceInterrupt, () => {
         received.resolve()
         return new Promise<{ status: 'recorded' }>(() => {})

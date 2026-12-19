@@ -95,20 +95,23 @@ export function getSpeechBusContext() {
   return context
 }
 
-/** The audio host supplies identities for responses that still own output or generation. */
-export const voiceGetTurns = defineInvokeEventa<readonly TurnRef[]>('eventa:voice:turns')
-
 /** A newly mounted control requests a snapshot. The host also publishes each turn ownership change. */
 export const voiceRequestTurns = defineEventa('eventa:voice:request-turns')
 export const voiceTurnsChanged = defineEventa<readonly TurnRef[]>('eventa:voice:turns-changed')
 /** Generation completion closes downstream speech even when a provider fails before the normal text-end hooks. */
 export const voiceGenerationEnded = defineEventa<TurnRef & { status: 'finished' | 'cancelled' | 'failed' }>('eventa:voice:generation-ended')
 
-/** External interruption stops named responses and waits for durable control receipts. */
-export const voiceInterrupt = defineInvokeEventa<{ status: 'recorded' | 'failed' }, {
-  turns: readonly TurnRef[]
-  cause: string
-}>('eventa:voice:interrupt')
+/**
+ * Which responses a stop names: those of one chat session, or every response. The host resolves it against the
+ * responses it holds when the request arrives, in the same message, so a stop reaches the playback in one delivery.
+ */
+export type VoiceStopTarget = { reason: 'manual-chat', sessionId: string } | { reason: 'manual-all' }
+
+/** A stop on the bus. `requestId` lets a helper of the host that hears it first commit the responses it names. */
+export type VoiceStopRequest = VoiceStopTarget & { requestId: string }
+
+/** External interruption stops the responses that the request names and waits for durable control receipts. */
+export const voiceInterrupt = defineInvokeEventa<{ status: 'recorded' | 'failed' }, VoiceStopRequest>('eventa:voice:interrupt')
 
 /** Editable presentation data crosses windows. Plugin context and audio resources stay in the host. */
 export interface VoiceDraft {

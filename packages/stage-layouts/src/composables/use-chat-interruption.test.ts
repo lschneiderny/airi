@@ -1,7 +1,9 @@
+import type { VoiceStopRequest } from '@proj-airi/stage-ui/services/speech/bus'
+
 import type { ChatInterruptionOptions } from './use-chat-interruption'
 
 import { defineInvokeHandler } from '@moeru/eventa'
-import { getSpeechBusContext, voiceGetTurns, voiceInterrupt, voiceTurnsChanged } from '@proj-airi/stage-ui/services/speech/bus'
+import { getSpeechBusContext, voiceInterrupt, voiceTurnsChanged } from '@proj-airi/stage-ui/services/speech/bus'
 import { useChatSessionStore } from '@proj-airi/stage-ui/stores/chat/session-store'
 import { useSpeechOutputControlStore } from '@proj-airi/stage-ui/stores/speech-output-control'
 import { createPinia, disposePinia, setActivePinia } from 'pinia'
@@ -40,8 +42,7 @@ function mountControls(options: ChatInterruptionOptions) {
 function connectHost(receipt: Promise<{ status: 'recorded' | 'failed' }> = Promise.resolve({ status: 'recorded' })) {
   const context = getSpeechBusContext()
   const turns = [{ sessionId: 'alice', turnId: 'a' }, { sessionId: 'bob', turnId: 'b' }]
-  const interrupt = vi.fn((_request: { turns: readonly { sessionId: string, turnId: string }[], cause: string }) => receipt)
-  cleanups.push(defineInvokeHandler(context, voiceGetTurns, () => turns))
+  const interrupt = vi.fn((_request: VoiceStopRequest) => receipt)
   cleanups.push(defineInvokeHandler(context, voiceInterrupt, interrupt))
   context.emit(voiceTurnsChanged, turns)
   return interrupt
@@ -72,7 +73,7 @@ describe('chat interruption controls', () => {
     const sending = controls.submitInterruptingResponse()
     sessionId.value = 'bob'
     await vi.waitFor(() => expect(interrupt).toHaveBeenCalledTimes(1))
-    expect(interrupt.mock.calls[0]?.[0].turns).toEqual([{ sessionId: 'alice', turnId: 'a' }])
+    expect(interrupt.mock.calls[0]?.[0]).toMatchObject({ reason: 'manual-chat', sessionId: 'alice' })
     expect(sent).toEqual([])
     await controls.submitInterruptingResponse()
     expect(interrupt).toHaveBeenCalledTimes(1)
@@ -85,7 +86,7 @@ describe('chat interruption controls', () => {
     const { controls } = mountControls({ sessionId: ref('bob'), generating: ref(false), hasSubmission: ref(false), submit: vi.fn() })
     const interrupt = connectHost()
     await controls.stopActiveResponse()
-    expect(interrupt.mock.calls[0]?.[0].turns).toEqual([{ sessionId: 'bob', turnId: 'b' }])
+    expect(interrupt.mock.calls[0]?.[0]).toMatchObject({ reason: 'manual-chat', sessionId: 'bob' })
   })
 
   // https://github.com/moeru-ai/airi/issues/2699
@@ -94,7 +95,7 @@ describe('chat interruption controls', () => {
     const interrupt = connectHost()
     expect(controls.showStopAction.value).toBe(true)
     await controls.stopActiveResponse()
-    expect(interrupt.mock.calls[0]?.[0].turns).toEqual([{ sessionId: 'bob', turnId: 'b' }])
+    expect(interrupt.mock.calls[0]?.[0]).toMatchObject({ reason: 'manual-chat', sessionId: 'bob' })
     getSpeechBusContext().emit(voiceTurnsChanged, [])
     expect(controls.showStopAction.value).toBe(false)
   })
@@ -139,6 +140,6 @@ describe('chat interruption controls', () => {
     expect(output.speechMuted).toBe(true)
     expect(interrupt).not.toHaveBeenCalled()
     await speech.stopAllSpeaking()
-    expect(interrupt.mock.calls[0]?.[0].turns).toEqual([{ sessionId: 'alice', turnId: 'a' }, { sessionId: 'bob', turnId: 'b' }])
+    expect(interrupt.mock.calls[0]?.[0]).toMatchObject({ reason: 'manual-all' })
   })
 })
