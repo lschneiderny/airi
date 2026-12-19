@@ -274,6 +274,48 @@ describe('natural cursor attention', () => {
     expect(draws).toBe(before)
   })
 
+  it('reports a fresh opportunity when a cursor that rested before losing permission moves again', () => {
+    // Watching hands the cursor to the screen 3 s after it rests, and gives it back when it moves.
+    const attention = answered(createRandomStream(3))
+    sample(attention, 0, 1, moving)
+    const cursor = moving(1).cursor
+    sample(attention, 1, 4, () => ({ cursor, permission: 'full' }))
+    sample(attention, 4, 12, () => ({ cursor, permission: 'dismiss' }))
+    const returned = sample(attention, 12, 12.5, moving)
+    expect(returned.flatMap(result => result.reports).map(report => report.opportunity)).toEqual(['restarted'])
+  })
+
+  it('reports a fresh opportunity when the cursor rested while permission was gone, though it moved when it left', () => {
+    const attention = answered(createRandomStream(3))
+    sample(attention, 0, 1, moving)
+    sample(attention, 1, 1.5, at => ({ ...moving(at), permission: 'dismiss' }))
+    const cursor = moving(1.5).cursor
+    sample(attention, 1.5, 12, () => ({ cursor, permission: 'dismiss' }))
+    const returned = sample(attention, 12, 12.5, moving)
+    expect(returned.flatMap(result => result.reports).map(report => report.opportunity)).toEqual(['restarted'])
+  })
+
+  it('reports a rested cursor that moved on the last dismissed frame when permission returns with it still', () => {
+    const attention = answered(createRandomStream(3))
+    sample(attention, 0, 1, moving)
+    const cursor = moving(1).cursor
+    sample(attention, 1, 4, () => ({ cursor, permission: 'full' }))
+    sample(attention, 4, 12, () => ({ cursor, permission: 'dismiss' }))
+    const jumped = moving(12).cursor
+    attention.step(dt, 12, { cursor: jumped, permission: 'dismiss' })
+    const returned = sample(attention, 12 + dt, 12.5, () => ({ cursor: jumped, permission: 'full' }))
+    expect(returned.flatMap(result => result.reports).map(report => report.opportunity)).toEqual(['restarted'])
+  })
+
+  it('reports a cursor that first appeared while permission was gone when permission returns just after its move', () => {
+    const attention = answered(createRandomStream(3))
+    sample(attention, 0, 1, () => ({ cursor: null, permission: 'dismiss' }))
+    sample(attention, 1, 1.3, at => ({ ...moving(at), permission: 'dismiss' }))
+    const cursor = moving(1.3).cursor
+    const returned = sample(attention, 1.3, 2, () => ({ cursor, permission: 'full' }))
+    expect(returned.flatMap(result => result.reports).map(report => report.opportunity)).toEqual(['reopened'])
+  })
+
   it('lets a nearer band bypass cooldown and notices a previously ignored cursor', () => {
     const attention = answered(() => 0.9)
     attention.step(dt, 0, moving(0, 9))
