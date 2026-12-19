@@ -22,7 +22,7 @@ export type MindActivityEvent
   /** A manual request was sent, as the lab sends `idle-play`; the mind's answer, if any, follows as an order. */
     | { at: number, kind: 'request', act: IdleBehaviourKind }
   /** The mind dispatched an idle act order. */
-    | { at: number, kind: 'order', intentId: string, act: IdleBehaviourKind, requested: boolean }
+    | { at: number, kind: 'order', intentId: string, act: IdleBehaviourKind, requested: boolean, seed: number }
   /** The mind refused before any dispatch, for a channel the stage did not declare. */
     | { at: number, kind: 'declined', intentKind: string, reason: string }
   /** Natural refused a dispatched order. */
@@ -53,7 +53,7 @@ export class MindActivityLog {
       if (intent.kind !== 'idle-act')
         continue
       this.orders.set(intent.id, { act: intent.act, requested: intent.requested })
-      this.events.push({ at, kind: 'order', intentId: intent.id, act: intent.act, requested: intent.requested })
+      this.events.push({ at, kind: 'order', intentId: intent.id, act: intent.act, requested: intent.requested, seed: intent.seed })
     }
     for (const refusal of step.refusals)
       this.events.push({ at, kind: 'declined', intentKind: refusal.kind, reason: refusal.reason })

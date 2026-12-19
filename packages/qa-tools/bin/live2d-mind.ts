@@ -1,6 +1,7 @@
 import type { IdleBehaviourKind } from '@proj-airi/motion-driver-natural/idle-activities'
 import type { PerformanceMode } from '@proj-airi/stage-shared/performance-state'
 
+import type { HeadCoverage } from '../src/t2/head-controls'
 import type { MindActivityEvent, PacingInputs, PacingReport, PacingSession } from '../src/t2/mind-activity'
 import type { MindSession } from '../src/t2/mind-session'
 import type { ScenarioMindScriptEvent } from '../src/t2/scenario-sink'
@@ -16,10 +17,11 @@ import { IDLE_BODY_KINDS } from '@proj-airi/motion-driver-natural/idle-activitie
 
 import { loadQaEnv } from '../src/env/load'
 import { T2SetupError } from '../src/t2/errors'
+import { runHeadControls } from '../src/t2/head-controls'
 import { LIVE2D_NEUTRAL_DRIVE, pacingMismatch, summarizePacing } from '../src/t2/mind-activity'
-import { runMindSession } from '../src/t2/mind-session'
+import { anchorDeviation, runMindSession } from '../src/t2/mind-session'
 import { loadT2Runtime } from '../src/t2/runner'
-import { measureRigScreenProfile } from '../src/t2/screen-motion'
+import { headExcursions, measureRigScreenProfile } from '../src/t2/screen-motion'
 
 loadQaEnv(join(import.meta.dirname, '../../..'))
 
@@ -32,9 +34,11 @@ Natural's neutral one, with no music, errands, sleep pressure or interruptions. 
 AIRI_QA_CUBISM_CORE. \`pnpm qa:live2d-rig --idle\` stays the base-idle run without the mind.
 
 act   deforms the mesh and pairs the run with the base idle on the same rig, seed and mode. It prints every start with
-      its origin (autonomous or manual), its timing, and the head marker's peak travel from its position at the start,
-      in % of model height, in both runs. --play requests an act at a time, as the Natural lab does. --out writes
-      events.json, head.json and both traces into a folder.
+      its origin (autonomous or manual), its order's seed, its timing, and in both runs the head anchor's peak travel
+      from its position at the start, in % of model height, with its out-and-back excursions, and how far the run's
+      head moved away from the base idle's, against their offset at the start (deviation). It runs the head controls
+      first; on a rig that fails one the head measures are null and the gaps are listed. --play requests an act at a
+      time, as the Natural lab does. --out writes events.json, head.json and both traces into a folder.
 pace  runs each seed for the given minutes in each mode without deformation and reports, per mode, mean autonomous
       starts and distinct acts per session including empty sessions, the waits before starts, and the share of starts
       that repeat after one different act. --compare puts an earlier report beside it; inputs must match.
@@ -128,7 +132,7 @@ const round = (value: number) => Number(value.toFixed(3))
  * each look parameter from its value at the start, in the parameter's units, and the head marker's peak travel from its
  * position at the start, in % of model height.
  */
-function actsOf(events: readonly MindActivityEvent[], hz: number, mind: MindSession, base: MindSession) {
+function actsOf(events: readonly MindActivityEvent[], hz: number, mind: MindSession, base: MindSession, measured: boolean) {
   const ends = new Map(events.flatMap(event => event.kind === 'end' ? [[event.seq, event] as const] : []))
   const lastAt = mind.trace.t.at(-1) ?? 0
   /** The trace keeps its own sample rate; its window spans the samples from `from` to `to`. */
@@ -137,16 +141,19 @@ function actsOf(events: readonly MindActivityEvent[], hz: number, mind: MindSess
     const after = session.trace.t.findIndex(t => t > to)
     return [first, (after < 0 ? session.trace.t.length : after) - 1] as const
   }
-  const markerPeak = (path: MindSession['head'], from: number, to: number) => {
-    if (!path)
+  /** The anchor's peak travel from where it was at `from` and its excursions until `to`; null on an unmeasured rig. */
+  const headOf = (path: MindSession['anchor'], from: number, to: number) => {
+    if (!path || !measured)
       return null
     const first = Math.round(from * hz)
     const last = Math.min(path.x.length - 1, Math.round(to * hz))
     let travel = 0
     for (let frame = first; frame <= last; frame++)
       travel = Math.max(travel, Math.hypot(path.x[frame] - path.x[first], path.y[frame] - path.y[first]))
-    return round(travel)
+    const excursions = headExcursions(path.x.slice(first, last + 1), path.y.slice(first, last + 1), hz)
+    return { peak: round(travel), movements: excursions.movements, returns: excursions.returns }
   }
+  const seeds = new Map(events.flatMap(event => event.kind === 'order' ? [[event.intentId, event.seed] as const] : []))
   const parameterPeaks = (session: MindSession, from: number, to: number) => Object.fromEntries(lookParameters.flatMap((id) => {
     const [first, last] = traceWindow(session, from, to)
     const values = session.trace.channels[id]
@@ -165,40 +172,45 @@ function actsOf(events: readonly MindActivityEvent[], hz: number, mind: MindSess
     return [{
       act: event.act,
       origin: event.origin,
+      seed: event.intentId === null ? null : seeds.get(event.intentId) ?? null,
       start: round(event.at),
       end: end ? round(end.at) : null,
       how: end?.how ?? 'running',
       parameters: { run: parameterPeaks(mind, event.at, to), base: parameterPeaks(base, event.at, to) },
-      markerPeak: { run: markerPeak(mind.head, event.at, to), base: markerPeak(base.head, event.at, to) },
+      head: { run: headOf(mind.anchor, event.at, to), base: headOf(base.anchor, event.at, to), deviation: measured ? anchorDeviation(mind, base, event.at, to, hz) : null },
     }]
   })
 }
 
 async function runAct(options: Extract<ReturnType<typeof parseOptions>, { command: 'act' }>): Promise<number> {
   const runtime = await loadT2Runtime(options.rig ? { rigRoot: resolve(cwd(), options.rig) } : {})
-  // A rig whose head marker cannot be found still reports its parameters; only the marker measure is left out.
+  // A rig whose head cannot be measured still reports its parameters; only the head measures are left out.
   let profile: ReturnType<typeof measureRigScreenProfile> | undefined
+  let coverage: HeadCoverage = { measured: false, gaps: [], controls: [] }
   try {
     profile = measureRigScreenProfile(runtime)
+    coverage = runHeadControls(runtime, profile, options.hz)
   }
   catch (error) {
     if (!(error instanceof T2SetupError))
       throw error
-    stderr.write(`qa-tools live2d-mind: no head marker, markerPeak left out: ${error.message}\n`)
+    coverage.gaps.push(`the rig has no head marker: ${error.message}`)
   }
+  if (!coverage.measured)
+    stderr.write(`qa-tools live2d-mind: head measures left out: ${coverage.gaps.join('; ')}\n`)
   const common = { seed: options.seed, seconds: options.seconds, mode: options.mode, hz: options.hz, profile }
   const started = performance.now()
   const mind = runMindSession(runtime, { ...common, script: options.script })
   const base = runMindSession(runtime, { ...common, mind: false })
   const wallSeconds = (performance.now() - started) / 1000
-  const acts = actsOf(mind.events, options.hz, mind, base)
+  const acts = actsOf(mind.events, options.hz, mind, base, coverage.measured)
   const rig = rigIdentity(runtime)
   if (options.out) {
     const dir = resolve(cwd(), options.out)
     mkdirSync(dir, { recursive: true })
     const inputs = { rig, seed: options.seed, seconds: options.seconds, mode: options.mode, hz: options.hz, drive: LIVE2D_NEUTRAL_DRIVE, script: options.script }
     writeFileSync(join(dir, 'events.json'), `${JSON.stringify({ inputs, acts, events: mind.events }, null, 2)}\n`)
-    writeFileSync(join(dir, 'head.json'), `${JSON.stringify({ hz: options.hz, headMarker: profile?.head.parameter ?? null, mind: mind.head, base: base.head })}\n`)
+    writeFileSync(join(dir, 'head.json'), `${JSON.stringify({ hz: options.hz, coverage, mind: mind.anchor, base: base.anchor })}\n`)
     writeFileSync(join(dir, 'mind-trace.json'), `${JSON.stringify(mind.trace)}\n`)
     writeFileSync(join(dir, 'base-trace.json'), `${JSON.stringify(base.trace)}\n`)
   }
@@ -207,7 +219,7 @@ async function runAct(options: Extract<ReturnType<typeof parseOptions>, { comman
     seed: options.seed,
     mode: options.mode,
     seconds: options.seconds,
-    headMarker: profile?.head.parameter ?? null,
+    headCoverage: { measured: coverage.measured, gaps: coverage.gaps },
     acts,
     refused: mind.events.filter(event => event.kind === 'refused'),
     declined: mind.events.filter(event => event.kind === 'declined'),
