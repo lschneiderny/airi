@@ -3,7 +3,6 @@ import type { MindStageHandle, PerformerReport } from '@proj-airi/character-mind
 import type { ChatStreamEventContext, SpeechClip, SpeechClipEnd } from '@proj-airi/core-agent'
 import type { Live2DLipSync, Live2DLipSyncOptions } from '@proj-airi/model-driver-lipsync'
 import type { Profile } from '@proj-airi/model-driver-lipsync/shared/wlipsync'
-import type { TouchRegion } from '@proj-airi/motion-driver-humanoid/library'
 import type { IdleBehaviourReport } from '@proj-airi/motion-driver-natural/idle-activities'
 import type { ReadyAudio, StreamingControlLook } from '@proj-airi/pipelines-audio'
 import type { CaptionChannelEvent, PresenceBubbleState } from '@proj-airi/stage-shared'
@@ -19,6 +18,7 @@ import type { SpeechActingReport } from '../../composables/performance/speech-ac
 import type { ListedAction } from '../../composables/performance/stage-tools'
 import type { StagePerformanceScene } from '../../composables/performance/use-stage-performance-conductor'
 import type { EmotionPayload } from '../../constants/emotions'
+import type { VrmTouchResponse } from '../../features/performance/vrm-touch'
 import type { AvatarTouch } from '../../libs/avatar-touch/notify'
 import type { ChatActivity, ChatComposerReport } from './chat-activity'
 
@@ -66,6 +66,7 @@ import { useCharacterBehaviorSettings } from '../../features/character-behavior/
 import { useLive2DStageMotionMagic } from '../../features/motions/live2d/use-live2d-stage-motion-magic'
 import { useLive2DExpressionBackend, useMMDExpressionBackend } from '../../features/performance/expression-backend'
 import { selectStagePerformanceRenderer, VRM_STAGE_CAPABILITIES } from '../../features/performance/renderer'
+import { vrmLocalTouch, vrmTouchAnswer, vrmTouchReport } from '../../features/performance/vrm-touch'
 import { createAvatarTouchAggregator } from '../../libs/avatar-touch/notify'
 import { syncedRoles, usePiniaSynced } from '../../libs/pinia/synced-context'
 import { chatComposerActivityChangedEvent, chatComposerSentEvent, getSpeechBusContext, speechOutputGetPlaybackState, speechOutputPlaybackStateChangedEvent, voiceGenerationEnded } from '../../services/speech/bus'
@@ -191,36 +192,16 @@ const { speechMuted, speechVolume } = storeToRefs(speechOutputControlStore)
 const lastVrmInteractionAt = new Map<VrmInteractionTarget, number>()
 const VRM_INTERACTION_COOLDOWN_MS = 450
 
-function getVrmInteractionExpression(target: VrmInteractionTarget) {
-  if (target === 'head')
-    return 'happy'
-  if (target === 'leftFoot' || target === 'rightFoot')
-    return 'relaxed'
-  return 'surprised'
-}
-
-/** The library region a touched VRM bone answers with under Natural; a foot has no body reaction. */
-function vrmTouchRegion(target: VrmInteractionTarget): TouchRegion | null {
-  if (target === 'head')
-    return 'head'
-  if (target === 'leftFoot' || target === 'rightFoot')
-    return null
-  return target.startsWith('left') ? 'left' : 'right'
-}
-
-function onVRMInteract(target: VrmInteractionTarget) {
-  const now = Date.now()
-  const lastTriggeredAt = lastVrmInteractionAt.get(target) ?? 0
-  if (now - lastTriggeredAt < VRM_INTERACTION_COOLDOWN_MS)
-    return
-  lastVrmInteractionAt.set(target, now)
-  vrmViewerRef.value?.setExpression(getVrmInteractionExpression(target), 1)
-  const region = vrmTouchRegion(target)
-  if (region)
-    vrmViewerRef.value?.reactToTouch(region)
+/** Plays a VRM touch response: the model's own expression, then Natural's body reaction where it has a region. */
+function playVrmTouch(response: VrmTouchResponse) {
+  vrmViewerRef.value?.setExpression(response.expression, 1)
+  if (response.region)
+    vrmViewerRef.value?.reactToTouch(response.region)
 }
 
 const vrmMotionStatus = useVRMMotionStatus()
+/** Whether VRM Natural plays the model on stage now; the animation mode, a load and a failure do not. */
+const vrmNaturalReady = computed(() => vrmMotionStatus.status?.mode === 'natural' && vrmMotionStatus.status.state === 'ready')
 /** The library acts VRM Natural offers ACT. VRM has no `perform_action` port yet, so the bow is offered as a gesture too. */
 const VRM_LIBRARY_ACTIONS: readonly ListedAction[] = LIBRARY_ACT_LABELS.map(label => ({ label, kind: 'gesture', exposed: true }))
 
@@ -384,6 +365,12 @@ const vrmPerformanceScene: StagePerformanceScene = {
   setSettled: settled => vrmStage.value?.host.setSettled(settled),
   setRefractory: remaining => vrmStage.value?.host.setRefractory(remaining),
   natural: () => vrmStage.value?.host.naturalOrders(),
+  // The mind's answer to a poke `onVRMInteract` reported; the VRM's own expression and Natural's reaction show it.
+  reactToTouch: (intent) => {
+    const response = vrmTouchAnswer(intent)
+    if (response)
+      playVrmTouch(response)
+  },
 }
 
 const performanceRenderer = computed(() => selectStagePerformanceRenderer(stageModelRenderer.value, {
@@ -399,6 +386,8 @@ const performanceRenderer = computed(() => selectStagePerformanceRenderer(stageM
   capabilities: vrmStageModelKey.value ? VRM_STAGE_CAPABILITIES : NO_CAPABILITIES,
   expressionBackend: undefined,
 }))
+/** Whether a VRM poke goes to the mind: VRM Natural plays and the stage declares her posture to the mind. */
+const vrmTouchesMind = computed(() => stageModelRenderer.value === 'vrm' && vrmNaturalReady.value && performanceRenderer.value.capabilities.posture)
 const situationStore = useSituationStore()
 // Read only, never written from the stage. After a card switch the replicated reading still belongs to the previous
 // card until the leader publishes the new one, so it counts as no reading.
@@ -423,7 +412,7 @@ const { conductor: performanceConductor, settings: performanceSettings } = useSt
   listActions: () => stageModelRenderer.value === 'mmd' ? mmdSceneRef.value?.listActions() ?? [] : stageModelRenderer.value === 'vrm' ? VRM_LIBRARY_ACTIONS : [],
   // VRM Natural performs library acts; the animation mode performs none.
   performsActions: () => stageModelRenderer.value === 'vrm'
-    ? vrmMotionStatus.status?.mode === 'natural' && vrmMotionStatus.status.state === 'ready'
+    ? vrmNaturalReady.value
     : performanceRenderer.value.capabilities.body,
   mood: () => stageModelRenderer.value === 'mmd' ? mmdSceneRef.value?.getMood() ?? null : live2dSceneRef.value?.getMood() ?? null,
   profile: performanceProfileOf,
@@ -438,6 +427,26 @@ const { conductor: performanceConductor, settings: performanceSettings } = useSt
   // reports reach the mind.
   mindStage: () => mindStage,
 })
+/**
+ * A touched VRM bone. While Natural plays on the desktop stage, where the mind has a VRM performer, a poke goes to the
+ * mind as the MMD and Live2D classifiers' pokes do, and the stage performs its answer (`vrmPerformanceScene`). Elsewhere,
+ * and for a foot, the model answers locally as before.
+ */
+function onVRMInteract(target: VrmInteractionTarget) {
+  const now = Date.now()
+  const lastTriggeredAt = lastVrmInteractionAt.get(target) ?? 0
+  if (now - lastTriggeredAt < VRM_INTERACTION_COOLDOWN_MS)
+    return
+  lastVrmInteractionAt.set(target, now)
+  const report = vrmTouchReport(target)
+  // VRM pokes never spoke before they reached the mind. They stay out of the situation, so they start no spoken
+  // reaction and add to no poke burst a later MMD or Live2D poke could speak for.
+  if (report && vrmTouchesMind.value)
+    performanceConductor.touch(report, { speaks: false })
+  else
+    playVrmTouch(vrmLocalTouch(target))
+}
+
 const observability = useSituationObservabilityStore()
 const stopPerformerRefusals = performanceConductor.onRefusal(refusal => observability.recordPerformerRefusal(refusal))
 onUnmounted(stopPerformerRefusals)

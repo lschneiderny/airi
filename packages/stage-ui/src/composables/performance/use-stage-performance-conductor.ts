@@ -319,14 +319,19 @@ export class StagePerformanceConductor {
     this.dispatchSlots(decision.slots, at)
   }
 
-  /** Answers a classified touch through the mind and performs its answer in response order: body, mood, moment, attend. The scenes classify only with posture declared. A finished pet or poke is first recorded in the situation. */
-  touch(report: TouchReport) {
+  /**
+   * Answers a classified touch through the mind and performs its answer in response order: body, mood, moment, attend.
+   * The scenes classify only with posture declared. A finished pet or poke is first recorded in the situation.
+   * `speaks: false` leaves it out of the situation and gives the mind no voice view: the touch starts no spoken
+   * reaction and does not count toward a later touch's poke burst.
+   */
+  touch(report: TouchReport, options: { speaks?: boolean } = {}) {
     let observation: TouchObservation | undefined
     if (report.gesture === 'pet-end')
       observation = { kind: 'touch', gesture: 'pet', region: 'head', atMs: Date.now(), durationMs: report.durationMs }
     else if (report.gesture === 'poke')
       observation = { kind: 'touch', gesture: 'poke', region: report.region, atMs: Date.now() }
-    const voice = observation ? this.options.voice?.()?.observeTouch(observation) ?? null : null
+    const voice = observation && options.speaks !== false ? this.options.voice?.()?.observeTouch(observation) ?? null : null
     const { settings } = this.decider.context(undefined).context
     this.answer({ kind: 'touch', ...report, settings, voice })
   }
