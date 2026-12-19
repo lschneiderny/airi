@@ -79,7 +79,7 @@ export interface MMDMotionSnapshot {
   characterPlacement: PlacementRect | null
   /**
    * Stage mode only: the measured model height, foot baseline and half width in model units, which the host calibrates
-   * the camera and insets the ground line from.
+   * the camera and insets the ground line from, and the sole reserve (appended), which raises the floor row.
    */
   stageModel: StageModelMeasure | null
   measurement: FrameMeasurement | null

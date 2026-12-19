@@ -1,7 +1,7 @@
 import type { PlacementRect } from '../stage-placement'
 import type { CameraCalibration, GroundLine } from './types'
 
-import { calibrateCamera, worldToDip } from './camera'
+import { calibrateCamera, MAX_CHARACTER_FLOOR_FRACTION, worldToDip } from './camera'
 import { groundLineOf } from './ground'
 
 /**
@@ -27,6 +27,8 @@ export interface StageRowInput {
   readonly toeMarginDip: number
   /** Half the width kept clear for her on each side of the root, in model units (`stageHalfWidth`). */
   readonly halfWidth: number
+  /** How far below the sole plane her drawn soles may reach, in model units; the floor row rises by it above the margin. */
+  readonly soleReserve: number
 }
 
 /** One display's place on the row's world x axis. */
@@ -79,7 +81,7 @@ export function layoutStageRow(input: StageRowInput): StageRow {
       workArea: display.workArea,
       modelHeight: input.modelHeight,
       characterHeightDip: input.characterHeightDip,
-      floorRowDip: display.workArea.height - input.toeMarginDip,
+      floorRowDip: floorRowOf(display.workArea.height, input),
       originX: previous ? previous.visible.maxX + offstage + halfWidth : 0,
     })
     const maxX = calibration.originX + calibration.unitsPerDip * display.workArea.width
@@ -93,6 +95,18 @@ export function layoutStageRow(input: StageRowInput): StageRow {
     slots.push(previous)
   }
   return { slots }
+}
+
+/**
+ * The floor row on a work area `height` DIP tall: the toe margin, plus the sole reserve at the height she is drawn. A
+ * work area too short for the configured height draws her smaller, at most {@link MAX_CHARACTER_FLOOR_FRACTION} of the
+ * floor row, and the reserve shrinks with her, so the cap and the reserve are solved together.
+ */
+function floorRowOf(height: number, input: StageRowInput): number {
+  const base = height - input.toeMarginDip
+  const reservePerDip = input.soleReserve / input.modelHeight
+  const drawnDip = Math.min(input.characterHeightDip, MAX_CHARACTER_FLOOR_FRACTION * base / (1 + MAX_CHARACTER_FLOOR_FRACTION * reservePerDip))
+  return base - reservePerDip * drawnDip
 }
 
 /**

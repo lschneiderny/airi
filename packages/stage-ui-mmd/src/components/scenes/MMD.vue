@@ -110,6 +110,7 @@ import { createOverlayLabel } from '../../composables/mmd/overlay-label'
 import { MMDOverlays } from '../../composables/mmd/overlays'
 import { readMMDRigProfile } from '../../composables/mmd/rig'
 import { buildMMDClipMask, mmdClipMaskBones } from '../../composables/mmd/rig/clip-mask'
+import { measureSoleReserve } from '../../composables/mmd/sole-reserve'
 import { composeMMDStages } from '../../composables/mmd/stage-composition'
 import { MMDStagePerformer } from '../../composables/mmd/stage-performer'
 import { chatStand, cursorSampleDirectorMs, frameClocks } from '../../composables/mmd/stance'
@@ -497,7 +498,8 @@ function publishPlacement() {
   const world = props.stageWorld
   if (!world || !stageExtent)
     return
-  const next = projectCharacterPlacement(world.calibration, stageExtent, stageRootX)
+  // The rectangle holds her shoes, which draw below the baseline, so a click on them reaches her.
+  const next = projectCharacterPlacement(world.calibration, stageExtent, stageRootX, stageModel.value?.soleReserve ?? 0)
   const previous = characterPlacement.value
   characterPlacement.value = next
   if (!previous || previous.x !== next.x || previous.y !== next.y || previous.width !== next.width || previous.height !== next.height) {
@@ -642,7 +644,13 @@ function frameCamera() {
     const measured = measureStageExtent(bounds)
     stageFootBaselineY = measured.footBaselineY
     stageExtent = measured.extent
-    stageModel.value = { height: measured.extent.height, footBaselineY: stageFootBaselineY, halfWidth: stageHalfWidth(measured.extent) }
+    stageModel.value = {
+      height: measured.extent.height,
+      footBaselineY: stageFootBaselineY,
+      halfWidth: stageHalfWidth(measured.extent),
+      // The baseline is the lowest foot joint; her soles, and a toe pitched down in a pose, draw below it.
+      soleReserve: mesh && rig && resolved ? measureSoleReserve(mesh, rig, resolved.mmd.pmx.bones) : 0,
+    }
     stageRootX = props.stageWorld.homeX
     stageRootZ = 0
     stageRootYaw = 0

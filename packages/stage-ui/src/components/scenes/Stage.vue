@@ -827,7 +827,7 @@ function onVRMStageModel(model: StageModelMeasure & { src: string } | null) {
   // A model replaced while it was measured can still report; only the load the stage now shows binds the director.
   if (model && model.src !== stageModelSelectedUrl.value)
     return
-  vrmStageModel.value = model && { height: model.height, footBaselineY: model.footBaselineY, halfWidth: model.halfWidth }
+  vrmStageModel.value = model && { height: model.height, footBaselineY: model.footBaselineY, halfWidth: model.halfWidth, soleReserve: model.soleReserve }
   if (!model)
     vrmStagePlacement.value = null
 }

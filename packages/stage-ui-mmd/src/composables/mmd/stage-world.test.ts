@@ -68,6 +68,12 @@ describe('projectCharacterPlacement', () => {
     expect(rect.width).toBeCloseTo(8 * 30, 6)
     expect(rect.x).toBeCloseTo(worldToDip(workedExample, { x: 38.667, y: 0, z: 0 }).x, 6)
   })
+
+  it('reaches the sole reserve below the floor row', () => {
+    // 0.5 units at 30 DIP per unit (workedExample) is 15 DIP.
+    const rect = projectCharacterPlacement(workedExample, { minX: -4, maxX: 4, minZ: 0, maxZ: 0, height: 20 }, 42.667, 0.5)
+    expect(rect.y + rect.height).toBeCloseTo(1415, 6)
+  })
 })
 
 describe('stagePixelRatio', () => {
@@ -100,6 +106,7 @@ describe('rowInputs', () => {
     modelHeight: 20,
     characterHeightDip: 560,
     toeMarginDip: 8,
+    soleReserve: 0,
     halfWidth: 6,
   })
   const [laptop, monitor] = row.slots

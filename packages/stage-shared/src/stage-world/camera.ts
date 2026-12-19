@@ -2,7 +2,8 @@ import type { CameraCalibration, CameraCalibrationInput, Vec3 } from './types'
 
 const DEFAULT_DISTANCE_IN_MODEL_HEIGHTS = 5
 const DEFAULT_EYE_HEIGHT_IN_MODEL_HEIGHTS = 0.5
-const MAX_CHARACTER_FLOOR_FRACTION = 0.9
+/** Her drawn height never exceeds this fraction of the floor row's distance from the top of the work area. */
+export const MAX_CHARACTER_FLOOR_FRACTION = 0.9
 
 /**
  * Builds the stage camera: an off-axis orthographic projection that maps every plane z = const to the window by the same
