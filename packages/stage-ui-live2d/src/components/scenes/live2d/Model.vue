@@ -87,6 +87,7 @@ import {
   useSettingsLive2d,
 } from '../../../composables/live2d'
 import { activeCanvasPointer } from '../../../composables/live2d/canvas-pointer'
+import { CursorOffset } from '../../../composables/live2d/cursor-offset'
 import { useFitModel } from '../../../composables/live2d/fit-model'
 import { live2DCanvasRectToViewport } from '../../../composables/live2d/head-anchor'
 import { drawablesOf, partTreeOf, readPartDisplayNames } from '../../../composables/live2d/items/editor'
@@ -761,6 +762,7 @@ async function performModelLoad() {
         unit: head && head.width > 0 ? head.width : 0.3 * internalModel.originalWidth,
       }
     }
+    const cursorOffset = new CursorOffset()
     const createNaturalAdapter = () => new Live2DNaturalMotionAdapter(
       internalModel,
       readRigProfile(),
@@ -777,8 +779,11 @@ async function performModelLoad() {
             live2DModel.toModelPosition(localFocus, localFocus)
           }
           // Offset from the measured eye anchor in head widths, y up; the user's touch scale never changes the cursor unit.
-          const eye = eyeUnit()
-          cursor = { x: (localFocus.x - eye.anchorX) / eye.unit, y: (eye.anchorY - localFocus.y) / eye.unit }
+          // Held while the pointer stays still, so her own head motion never reads as a cursor move.
+          cursor = cursorOffset.read(localFocus.x, localFocus.y, eyeUnit)
+        }
+        else {
+          cursorOffset.reset()
         }
         const placement = naturalPlacement()
         // A QA override other than `undefined` wins over the host's chat signal.
