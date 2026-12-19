@@ -9,7 +9,7 @@ import { decideBody, initialBodyDirectorMemory, NO_BODY_REFRACTORY, NO_WORLD_BOD
 import { yawQuat } from './math'
 import { createLibraryPerformer } from './performer'
 import { buildLibraryRig, createRigSolver } from './rig'
-import { createStageTravel } from './stage-travel'
+import { createStageTravel, stageGoalDepth } from './stage-travel'
 
 let library: MotionLibrary
 
@@ -138,8 +138,7 @@ describe('stage travel', () => {
     const performer = createLibraryPerformer({ library, seed: 3, start: { x: 0, z: 0, yaw: 0, restPhase: 0 } })
     const solver = createRigSolver(rig)
     for (let index = 0; index < 240; index++) {
-      // A stage goal lies at her own depth.
-      const z = travel.root.z / rig.legLength
+      const z = stageGoalDepth(travel.root, -3 * rig.legLength, rig.legLength) / rig.legLength
       const frame = travel.step(DT, { act: null }, { goal: { x: -3 * rig.legLength, urgency: 0.5 }, facing: null })
       const world = solver.solve(performer.step(DT, { goal: { x: -3, z, urgency: 0.5 }, act: null }).pose, DT).pose
       const turn = yawQuat(frame.root.yaw)
@@ -153,6 +152,17 @@ describe('stage travel', () => {
           multiply(turn, frame.pose.rotations[bone]!).forEach((value, axis) => expect(value).toBeCloseTo(rotation[axis]!, 9))
       }
     }
+  })
+
+  it('gives a stage goal her own depth near the ground line, and leads her back toward it, no steeper than 10°, beyond', () => {
+    const leg = 10
+    expect(stageGoalDepth({ x: 0, z: 2 }, 30, leg)).toBe(2)
+    expect(stageGoalDepth({ x: 0, z: -2.5 }, -30, leg)).toBe(-2.5)
+    // 3 units past the band, with room to come all the way back within 10°.
+    expect(stageGoalDepth({ x: 0, z: 5.5 }, 30, leg)).toBeCloseTo(2.5, 9)
+    expect(stageGoalDepth({ x: 0, z: -5.5 }, -30, leg)).toBeCloseTo(-2.5, 9)
+    // A short walk comes back only as far as 10° allows.
+    expect(stageGoalDepth({ x: 4, z: 5.5 }, 5, leg)).toBeCloseTo(5.5 - Math.tan((10 * Math.PI) / 180), 9)
   })
 
   it('places her somewhere new and holds a rig that cannot walk where it stands', () => {
