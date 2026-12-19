@@ -5,6 +5,7 @@ import type { TooltipContentProps } from 'reka-ui'
 import type { ChatFloatingState, ChatWindowPreferences } from '../../shared/eventa'
 import type { ChatDockLayout } from '../composables/use-chat-dock-turn'
 
+import { electron } from '@proj-airi/electron-eventa'
 import { getElectronEventaContext, useElectronEventaInvoke, useElectronMouseAroundWindowBorder, useElectronMouseInElement } from '@proj-airi/electron-vueuse'
 import { isElectronWindow } from '@proj-airi/stage-shared'
 import { CharacterRail, ChatSessionsDrawer, useSwipeBack } from '@proj-airi/stage-ui/components'
@@ -75,6 +76,7 @@ const getState = useElectronEventaInvoke(electronChatFloatingGetState)
 const reportContentHidden = useElectronEventaInvoke(electronChatFloatingContentHidden)
 const resizeBy = useElectronEventaInvoke(electronChatFloatingResizeBy)
 const moveTo = useElectronEventaInvoke(electronChatFloatingMoveTo)
+const getWindowBounds = useElectronEventaInvoke(electron.window.getBounds)
 const endMove = useElectronEventaInvoke(electronChatFloatingMoveEnd)
 const foldChat = useElectronEventaInvoke(electronChatFloatingFold)
 const openSettings = useElectronEventaInvoke(electronOpenSettings)
@@ -670,21 +672,28 @@ function handleArrowKey(event: KeyboardEvent, applyDelta: (delta: WindowDelta) =
 
 /**
  * Where the arrow keys put the window. An attached window resists, so the presses add up here, and enough of them take
- * it off. A pause ends the move, as the release of the pointer ends a drag.
+ * it off. A pause ends the move, as the release of the pointer ends a drag. `null` while main has no rectangle it can
+ * vouch for, and then the presses move nothing.
+ *
+ * The first press starts from the rectangle that main reads, not from `window.screenX`: on native Wayland the renderer
+ * never learns its window position and reads 0.
  */
-let keyboardPosition: { x: number, y: number } | undefined
+let keyboardPosition: Promise<{ x: number, y: number } | null> | undefined
 const { start: endKeyboardMove } = useTimeoutFn(() => {
   keyboardPosition = undefined
   moving.value = false
   void endMove()
 }, 500, { immediate: false })
 
-function moveByKeyboard(delta: WindowDelta) {
-  const from = keyboardPosition ?? { x: window.screenX, y: window.screenY }
-  keyboardPosition = { x: from.x + delta.deltaX, y: from.y + delta.deltaY }
+async function moveByKeyboard(delta: WindowDelta) {
+  const from = keyboardPosition ?? getWindowBounds().then(bounds => bounds && { x: bounds.x, y: bounds.y })
+  const to = from.then(position => position && { x: position.x + delta.deltaX, y: position.y + delta.deltaY })
+  keyboardPosition = to
   moving.value = true
   endKeyboardMove()
-  return moveTo(keyboardPosition)
+  const position = await to
+  if (position)
+    await moveTo(position)
 }
 
 /** The listeners of the grip, in the window island or in the dock: a drag or the arrow keys move the window. */
