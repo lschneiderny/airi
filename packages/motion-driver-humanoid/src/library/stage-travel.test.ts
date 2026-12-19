@@ -108,6 +108,17 @@ describe('stage travel', () => {
     expect(redirects).toEqual([])
   })
 
+  it('plays out the settle of a stop that leaves her goal a short step ahead', () => {
+    // Turned a little off the line, she brakes short of a goal that stays on it and steps on once she has settled.
+    const rig = buildLibraryRig({ joints: solveWorld([0, REST_HIPS_HEIGHT, 0], {}).position })
+    const travel = createStageTravel({ library, rig, seed: 2, start: { x: 0, z: 0.2 * rig.legLength, yaw: 0.2 } })
+    const choices = Array.from({ length: 300 }, () => travel.step(DT, { act: null }, { goal: { x: -1.6 * rig.legLength, urgency: 0.75 }, facing: 0 }))
+      .flatMap(frame => frame.performer.events.flatMap(event => event.kind === 'travel-choice' ? [event] : []))
+    const stop = choices.findIndex(choice => choice.chosen.startsWith('walk-stop-'))
+    expect(stop).toBeGreaterThan(-1)
+    expect(choices[stop + 1]!.time - choices[stop]!.time).toBeCloseTo(1.1, 6)
+  })
+
   it('lands on a goal that moves while she turns toward it, then turns to the facing asked without leaving it', () => {
     const rig = bigRig()
     for (const facing of [Math.PI / 4, -Math.PI / 4, (3 * Math.PI) / 4]) {
