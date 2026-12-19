@@ -4,7 +4,7 @@ import type { BoundsVec3, MeshBounds } from './camera-bounds'
 
 import { describe, expect, it } from 'vitest'
 
-import { resolveFrameBounds } from './camera-bounds'
+import { resolveFrameBounds, withMeshWidth } from './camera-bounds'
 
 const BONE_NAMES: Partial<Record<HumanoidBoneName, string>> = {
   head: '頭',
@@ -148,5 +148,30 @@ describe('resolveFrameBounds', () => {
     const arm = elysiaPositions['左腕']
     const wrist = hands['左手首']
     expect(swung.size[0]).toBeCloseTo(2 * (5.4 + 0.5 * Math.hypot(wrist[0] - arm[0], wrist[1] - arm[1], wrist[2] - arm[2])), 6)
+  })
+})
+
+describe('withMeshWidth', () => {
+  const mesh: MeshBounds = { min: [-4, -1, -1], max: [2, 20, 1] }
+  const noArms: Partial<Record<HumanoidBoneName, string>> = { head: '頭', neck: '首', leftFoot: '左足首', rightFoot: '右足首', leftHand: '左手首' }
+  const positions: Record<string, BoundsVec3> = { 頭: [0, 16, 0], 首: [0, 15, 0], 左足首: [0.5, 1, 0], 右足首: [-0.5, 1, 0], 左手首: [0.25, 9, 0] }
+
+  it('spans the mesh when the skeleton has no upper arms, with or without hands in reach', () => {
+    const bare = resolveFrameBounds(noArms, name => positions[name] ?? null, mesh)!
+    const reaching = resolveFrameBounds(noArms, name => positions[name] ?? null, mesh, ['左手首'])!
+
+    for (const bounds of [bare, reaching]) {
+      const placed = withMeshWidth(bounds, mesh)
+      expect(placed.center[0] - placed.size[0] / 2).toBeCloseTo(-4, 9)
+      expect(placed.center[0] + placed.size[0] / 2).toBeCloseTo(2, 9)
+      expect(placed.size[1]).toBe(bounds.size[1])
+      expect(placed.center[1]).toBe(bounds.center[1])
+    }
+  })
+
+  it('keeps a width measured from the shoulders', () => {
+    const bounds = resolveFrameBounds(BONE_NAMES, name => ({ ...positions, 左腕: [2, 13, 0], 右腕: [-2, 13, 0] } as Record<string, BoundsVec3>)[name] ?? null, mesh)!
+
+    expect(withMeshWidth(bounds, mesh)).toEqual(bounds)
   })
 })

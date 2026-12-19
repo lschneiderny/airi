@@ -7,6 +7,8 @@ export interface FrameBounds {
   size: [number, number, number]
   /** `skeleton` when read from bones, `mesh` when the skeleton lacked 頭, 首 or ankles. */
   source: 'skeleton' | 'mesh'
+  /** The width came from both upper arms; a skeleton without them measures at most its hands' reach. */
+  shoulders: boolean
 }
 
 export interface MeshBounds {
@@ -86,6 +88,7 @@ export function resolveFrameBounds(
         center: [centerX, (lowest + top) / 2, head[2]],
         size: [width, top - lowest, 0],
         source: 'skeleton',
+        shoulders: span > 0,
       }
     }
   }
@@ -100,5 +103,23 @@ export function resolveFrameBounds(
     ],
     size: [mesh.max[0] - mesh.min[0], mesh.max[1] - mesh.min[1], mesh.max[2] - mesh.min[2]],
     source: 'mesh',
+    shoulders: false,
+  }
+}
+
+/**
+ * Bounds whose width the desktop stage can place. A skeleton without both upper arms measures no shoulder width, at
+ * most its hands' reach; the stage then spans the mesh and that reach together, keeping the skeleton's height and foot
+ * baseline. Bounds with shoulders, bounds read from the mesh, and bounds without a mesh are returned as they are.
+ */
+export function withMeshWidth(bounds: FrameBounds, mesh: MeshBounds | null): FrameBounds {
+  if (bounds.shoulders || bounds.source === 'mesh' || !mesh)
+    return bounds
+  const minX = Math.min(mesh.min[0], bounds.center[0] - bounds.size[0] / 2)
+  const maxX = Math.max(mesh.max[0], bounds.center[0] + bounds.size[0] / 2)
+  return {
+    ...bounds,
+    center: [(minX + maxX) / 2, bounds.center[1], bounds.center[2]],
+    size: [maxX - minX, bounds.size[1], bounds.size[2]],
   }
 }

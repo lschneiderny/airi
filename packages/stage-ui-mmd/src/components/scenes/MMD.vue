@@ -99,7 +99,7 @@ import { MMDBodyToolPort } from '../../composables/mmd/body-tool-port'
 import { bodyGazePoints, resolveBodyPoints } from '../../composables/mmd/body/attention'
 import { LIBRARY_ARRIVAL_LEGS } from '../../composables/mmd/body/library-travel'
 import { MMDBodyPose } from '../../composables/mmd/body/pose'
-import { ARM_SWING_REACH, resolveFrameBounds } from '../../composables/mmd/camera-bounds'
+import { ARM_SWING_REACH, resolveFrameBounds, withMeshWidth } from '../../composables/mmd/camera-bounds'
 import { createMMDLibraryBody, readMMDLibraryRest } from '../../composables/mmd/library'
 import { createMMDMorphRuntime } from '../../composables/mmd/morph-runtime'
 import { MotionRegistrations } from '../../composables/mmd/motion-registrations'
@@ -641,7 +641,7 @@ function frameCamera() {
   if (!bounds)
     return
   if (props.stageWorld) {
-    const measured = measureStageExtent(bounds)
+    const measured = measureStageExtent(withMeshWidth(bounds, box.isEmpty() ? null : { min: box.min.toArray(), max: box.max.toArray() }))
     stageFootBaselineY = measured.footBaselineY
     stageExtent = measured.extent
     stageModel.value = {
