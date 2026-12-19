@@ -35,6 +35,7 @@
     "qa:bench": "node --import tsx packages/qa-tools/bin/bench.ts",
     "qa:bench-matched": "node --import tsx packages/qa-tools/bin/bench-matched.ts",
     "qa:mcp": "node --import tsx packages/qa-tools/bin/mcp.ts",
+    "qa:live2d-mind": "node --import tsx packages/qa-tools/bin/live2d-mind.ts",
     "qa:live2d-rig": "node --import tsx packages/qa-tools/bin/live2d-rig.ts",
     "qa:motion3d": "node --import tsx packages/qa-tools/bin/motion3d.ts",
     "qa:host": "node --import tsx packages/qa-tools/bin/host.ts",
