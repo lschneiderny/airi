@@ -90,7 +90,9 @@ deterministic motion algorithms for reusable character motion drivers.
   toward the viewer after an arrival; that turn ends without a second `arrive`. `createStageTravel` is how an app stage
   plays travel: it takes the director's goal and facing in model units, withholds goals from a rig that cannot walk,
   and returns her root (x, z and heading) with the rig pose relative to it, so the renderer places a node at the root
-  and writes the pose under it. Its `mode` maps the playing entry to the director's locomotion modes, and the director's
+  and writes the pose under it. A goal is a place on the ground line: within a quarter leg of the line she walks to it
+  at the depth she stands, and beyond that the goal leads her back toward the line, bending the walk by at most 10°
+  (`stageGoalDepth`), because turns on the spot otherwise carry her ever further toward the viewer. Its `mode` maps the playing entry to the director's locomotion modes, and the director's
   `arrivalTolerance` input lets a stop that lands within a fraction of a step count as arrived.
 - `./acting`: the acting contract that settings stores and stage routing read without loading the motion library: the
   act labels a host offers (`LIBRARY_ACT_LABELS`), the director clip ids that name them, and the per-model

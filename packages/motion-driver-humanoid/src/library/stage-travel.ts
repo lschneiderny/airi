@@ -52,6 +52,23 @@ export interface StageTravelFrame {
 /** How long past the settle she may take to turn to face before a host stops waiting for that turn, seconds. */
 export const FACE_TURN_SECONDS = 2
 
+/** Her depth off the ground line, in leg lengths, within which a stage goal lies at the depth she stands. */
+const GOAL_DEPTH_BAND = 0.25
+/** How far a stage goal leads her back toward the band per unit she walks along the line: tan 10°. */
+const GOAL_DEPTH_RETURN = Math.tan((10 * Math.PI) / 180)
+
+/**
+ * The depth of a stage goal at `goalX` for her `root`, all in model units. The goal is a place on the stage's ground
+ * line, not a depth: within `GOAL_DEPTH_BAND` of the line she walks to it at the depth she stands, so a turn faces the
+ * goal along the line instead of cutting back across it toward a depth no one asked for. Turns on the spot each move her
+ * off the line, though, and one way more than the other when she turns to the viewer between walks, so past the band the
+ * goal leads her back toward it, by at most `GOAL_DEPTH_RETURN` of the way still to walk: a walk bends no more than 10°.
+ */
+export function stageGoalDepth(root: { x: number, z: number }, goalX: number, legLength: number): number {
+  const over = Math.max(0, Math.abs(root.z) - GOAL_DEPTH_BAND * legLength)
+  return root.z - Math.sign(root.z) * Math.min(over, GOAL_DEPTH_RETURN * Math.abs(goalX - root.x))
+}
+
 /**
  * Whether she rests short of `facing`, the heading her last goal asked for, and the performer is still to turn her to
  * it: it settles first, then turns, and a host waits at most `FACE_TURN_SECONDS` past the settle. `restSeconds` is how
@@ -121,10 +138,9 @@ export function createStageTravel(options: StageTravelOptions) {
   }
 
   function step(dt: number, perform: Omit<LibraryIntent, 'goal' | 'facing'>, request: StageTravelRequest): StageTravelFrame {
-    // The stage's goal is a place on its ground line, not a depth: she walks to it at the depth she stands, so a turn
-    // faces the goal along the line instead of cutting back across it toward a depth no one asked for. Her depth changes
-    // as she steps, so the goal is marked as one on a line: a new depth alone is no new goal to redirect a stride for.
-    const goal = request.goal && rig.travel.available ? { x: request.goal.x / legLength, z: root.z / legLength, urgency: request.goal.urgency, line: true } : null
+    // Her depth changes as she steps, so the goal is marked as one on a line: a new depth alone is no new goal to
+    // redirect a stride for.
+    const goal = request.goal && rig.travel.available ? { x: request.goal.x / legLength, z: stageGoalDepth(root, request.goal.x, legLength) / legLength, urgency: request.goal.urgency, line: true } : null
     const frame = performer.step(dt, { ...perform, goal, facing: request.facing })
     const solved = solver.solve(frame.pose, dt)
     const next = { x: frame.pose.root[0] * legLength, z: frame.pose.root[2] * legLength, yaw: yawOf(frame.pose.facing) }
