@@ -1,10 +1,11 @@
 import type { CdpClient } from '@proj-airi/scenarios-stage-tamagotchi-electron/runtime/remote-debug'
-import type { MotionQaEvent } from '@proj-airi/stage-shared/motion-scenario'
+import type { MotionQaEvent, MotionQaEventsResult } from '@proj-airi/stage-shared/motion-scenario'
 import type { BenchRunRecord } from '@proj-airi/stage-shared/perf/usage'
 import type { MeasuredIntervals } from '@proj-airi/stage-ui-mmd/composables/mmd/frame-metrics'
 
 import type { ReplayScript } from '../llm/script'
 import type { MotionQaBridgeClient } from '../t3/bridge-client'
+import type { BenchActObservation } from './acts'
 import type { BenchLaunch, BenchScenario } from './matrix'
 import type { PowerLimit } from './power'
 import type { MMDPhysicsBackend, WalkResult } from './probe'
@@ -24,6 +25,7 @@ import { formatHostLoad, waitForHostQuiet } from '../host-quiet/wait'
 import { loadScript } from '../llm/script'
 import { AppSessionCore, WorktreeBusyError } from '../session/app-session'
 import { zipRig } from '../t3/import-rig'
+import { formatBenchActs, observeBenchActs } from './acts'
 import { BENCH_DEADLINE_EXIT, pastNotAfter } from './deadline'
 import { appendBenchLine } from './history'
 import { readPowerLimit } from './power'
@@ -77,6 +79,8 @@ export interface BenchProbe {
   readonly walk?: WalkResult
   /** From the stage-window rollups inside the measured span. */
   readonly windows?: MeasuredWindows
+  /** The idle acts reported during an idle scenario's measured span, read outside it; see `./acts`. */
+  readonly acts?: BenchActObservation
 }
 
 export interface BenchRunOutcome {
@@ -137,6 +141,16 @@ async function waitForTurn(session: AppSessionCore<CdpClient>, bridge: MotionQaB
     if (matchExpectations(events, ['turn', 'tts'], sinceSeq).length > 0)
       await setTimeout(Math.min(250, remaining), undefined, { signal })
   }
+}
+
+/**
+ * The bridge's `state` and its whole event ring, each null when its call fails: an act reading never breaks a
+ * launch, and a benched commit's state contract can differ from this one's.
+ */
+async function readBridge(session: AppSessionCore<CdpClient>, bridge: MotionQaBridgeClient): Promise<{ state: unknown, events: MotionQaEventsResult | null }> {
+  const state = await session.whileRunning('the act state read', bridge.stateAnswer(5_000)).catch(() => null)
+  const events = await session.whileRunning('the act event read', bridge.call('events', {}, 5_000)).catch(() => null)
+  return { state, events }
 }
 
 interface LaunchContext extends BenchOptions {
@@ -213,6 +227,8 @@ async function benchLaunch(launch: BenchLaunch, context: LaunchContext): Promise
       throw new Error('the recorder wrote no session-start, so perf recording is not on')
     if (measurable > Date.now())
       await session.whileRunning('the rollup settling', setTimeout(measurable - Date.now(), undefined, { signal }))
+    // Every event so far, so an act already running when the span starts is known; read just before the timed section.
+    const actsBefore = measure.kind === 'idle' ? await readBridge(session, started.bridge) : null
 
     // Read at both ends: a plug or Low Power Mode change in between is missed, which a minute-long span makes rare.
     powerLimit = readPowerLimit()
@@ -251,6 +267,19 @@ async function benchLaunch(launch: BenchLaunch, context: LaunchContext): Promise
     }
     powerLimit ??= readPowerLimit()
     await session.whileRunning('the last rollup', setTimeout(LAST_TICK_MS, undefined, { signal }))
+    if (actsBefore) {
+      // The whole ring again, so a reload between the reads shows as a changed event under the first read's last seq.
+      const actsAfter = await readBridge(session, started.bridge)
+      probe.acts = observeBenchActs({ ...measured, before: actsBefore.events, after: actsAfter.events, stateBefore: actsBefore.state, stateAfter: actsAfter.state })
+      context.log(`qa:bench: ${scenario.id} run ${run}: ${formatBenchActs(probe.acts)}`)
+      // The raw events are a local audit trail; failing to write them must not cost the launch its record.
+      try {
+        writeFileSync(join(runDir, 'events.json'), `${JSON.stringify({ measured, stateBefore: actsBefore.state, stateAfter: actsAfter.state, before: actsBefore.events, after: actsAfter.events }, null, 2)}\n`)
+      }
+      catch (error) {
+        context.log(`qa:bench: ${scenario.id} run ${run}: events.json was not written: ${errorMessageFrom(error) ?? 'unknown error'}`)
+      }
+    }
   }
   catch (error) {
     failure = error

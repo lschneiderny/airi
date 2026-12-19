@@ -116,6 +116,12 @@ describe('motionQaBridgeClient', () => {
     expect(clock.sleeps).toEqual([100])
   })
 
+  it('stateAnswer returns a state of an older contract unchecked', async () => {
+    const older = { performanceMode: 'watching' }
+    const client = new MotionQaBridgeClient(evaluatorFrom([() => JSON.stringify({ ok: true, result: older })]).evaluator)
+    await expect(client.stateAnswer(5_000)).resolves.toEqual(older)
+  })
+
   it('waitForBridgeAnswer fails at once on a real refusal', async () => {
     const clock = fakeClock()
     const client = new MotionQaBridgeClient(evaluatorFrom([() => JSON.stringify({ ok: false, error: 'state is broken' })]).evaluator)
