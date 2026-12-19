@@ -17,8 +17,11 @@ import { IDLE_ERRAND_KINDS, IDLE_ERRAND_LINGER_SECONDS, IDLE_ERRAND_PACING, PAST
 
 /** Seconds between two activities: the minimum and maximum of the uniform rest draw. */
 const rest = { min: 6, max: 14 }
-/** Mean seconds between activity starts at a neutral drive, on top of the rest. */
-const meanGap = { idle: 45, watching: 70 }
+/**
+ * Mean seconds between activity starts at a neutral drive, on top of the rest. A head-only host (Live2D) waits longer
+ * while the user works, so she interrupts less, and less while the user pauses, so curiosity shows.
+ */
+const meanGap = { body: { idle: 45, watching: 70 }, head: { idle: 30, watching: 75 } }
 /** Seconds the user must be away before she falls asleep: the bounds of the uniform draw. */
 const sleepDelay = { min: 12, max: 30 }
 /** A sleep at least this long, in seconds, can be followed by a stretch or a yawn. */
@@ -84,8 +87,8 @@ export const IDLE_HABIT_FAMILY: Readonly<Record<DrawnIdleActivityKind, IdleHabit
 const IDLE_SIGNATURE_BOOST = 3
 
 /**
- * Seconds over which a kind a body host's character showed regains its full odds, linearly: about 60 s per act (45 s
- * mean gap, 10 s mean rest, a 5 s act) times the five other kinds of her settled pool, so each can come first.
+ * Seconds over which an act she started regains its full odds, linearly, on either host: about 60 s per act (45 s mean
+ * gap, 10 s mean rest, a 5 s act) times the five other kinds of a body host's settled pool, so each can come first.
  */
 const recoverySeconds = 300
 
@@ -112,12 +115,12 @@ export function finite(value: number) {
  * and nodding off; a lively mood favours looking around and watching the screen; time without an exchange makes her
  * check on the user more; tension makes her restless. While the user is active (`watching`) she watches along more
  * and drifts off less. Sway, her groove, is drawn only while the character mind hears `music`. The whole-body kinds take architecture 4e's act weights,
- * mood energy standing in for its arousal, and weigh 0 unless the drive sets `body`, so a head-only host's single
- * draw sees the same pool as before they existed. While a body host's character is `settled` (resting, or sitting on
+ * mood energy standing in for its arousal, and weigh 0 unless the drive sets `body`, except for look-up and fly-follow, which
+ * have head-only forms. While a body host's character is `settled` (resting, or sitting on
  * a clip), nothing that needs her arms, her shoulders or a standing posture is drawn (architecture 4f restricts the
  * rest's acts), and a stretch that would follow a long sleep becomes a yawn; `settled` is never true without `body`.
- * With `body`, a kind started `since` seconds ago weighs `since / 300` of its odds until 300 s have passed, so she shows
- * most of what she can do before she repeats herself; a head-only host ignores `since`.
+ * A kind started `since` seconds ago weighs `since / 300` of its odds until 300 s have passed, so she shows
+ * most of what she can do before she repeats herself.
  */
 export function idleActivityWeights(drive: NaturalIdleDrive, context: { watching: boolean, music: boolean, settled?: boolean, since?: Partial<Record<DrawnIdleActivityKind, number>> }): Record<DrawnIdleActivityKind, number> {
   const tired = clamp01(Math.max(drive.sleepiness, -finite(drive.energy)))
@@ -145,17 +148,15 @@ export function idleActivityWeights(drive: NaturalIdleDrive, context: { watching
     'hair-touch': body ? 0.5 : 0,
     'heel-rock': body && finite(drive.valence) > 0.3 ? 0.8 : 0,
     'arm-swing': body ? (lively > 0.2 ? 0.9 : 0.6) : 0,
-    // The idle variance plan's kinds (S2c), each at neutral odds below the 4e acts' and raised by the drive its catalogue
-    // names. The rate does not change, so they share the same number of starts (R6). Tension raises the self-touch
-    // and upkeep acts (R3); solitude and low tension raise the boredom ones; tiredness the stretch and the waking acts.
+    // Tension favours self-touch and upkeep. Solitude and low tension favour the looks.
     'hand-inspect': body ? 0.35 * (1 + 0.6 * solitude) * (1 - 0.5 * tense) : 0,
     'side-bend': body ? 0.2 + 0.4 * tired : 0,
     'neck-stretch': body ? 0.3 + 0.5 * tense : 0,
     'shake-out': body ? 0.25 + 0.5 * tense : 0,
-    'look-up': body ? 0.35 * (1 + 0.5 * solitude) * (1 - 0.5 * tense) : 0,
+    'look-up': 0.35 * (1 + 0.5 * solitude) * (1 - 0.5 * tense),
     'outfit-look': body ? 0.3 * (0.5 + warm) : 0,
     'shoulder-look': body ? 0.3 * (1 + 0.6 * tense) : 0,
-    'fly-follow': body ? 0.25 * (1 + solitude) * (1 - 0.5 * tired) : 0,
+    'fly-follow': 0.25 * (1 + solitude) * (1 - 0.5 * tired),
     'head-shake': body ? 0.1 + 0.6 * tired : 0,
     'eye-rub': body ? 0.1 + 0.8 * tired + 0.2 * tense : 0,
     'cheek-scratch': body ? 0.25 + 0.5 * tense : 0,
@@ -190,7 +191,7 @@ export function idleActivityWeights(drive: NaturalIdleDrive, context: { watching
   }
   for (const kind of drive.unreachable ?? [])
     weights[kind] = 0
-  if (body && context.since) {
+  if (context.since) {
     for (const kind of drawnKinds) {
       const seconds = context.since[kind]
       if (seconds !== undefined)
@@ -206,7 +207,8 @@ export function idleActivityWeights(drive: NaturalIdleDrive, context: { watching
  */
 export function idleActivityRate(drive: NaturalIdleDrive, context: { watching: boolean }): number {
   const pace = Math.max(0.5, Math.min(1.5, 1 + 0.35 * finite(drive.energy) + 0.25 * clamp01(finite(drive.tension))))
-  return Math.max(0, Number.isFinite(drive.rate) ? drive.rate : 1) * pace / (context.watching ? meanGap.watching : meanGap.idle)
+  const gap = drive.body ? meanGap.body : meanGap.head
+  return Math.max(0, Number.isFinite(drive.rate) ? drive.rate : 1) * pace / (context.watching ? gap.watching : gap.idle)
 }
 
 /** What the performer can see of her, as of its latest grid step. Plain JSON. */

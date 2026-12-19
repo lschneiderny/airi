@@ -521,15 +521,14 @@ describe('idle policy with a performer', () => {
   })
 
   it('replays the same starts for the same seed', () => {
-    // Re-pinned when the idle draw moved into the mind (item 3 of the character-mind-idle plan): every start in 900 s,
-    // from the mind's idle stream and this performer. The pins before it were of Natural's own stream.
+    // All starts over 900 s on the head-only schedule, including the two scripted looks.
     const pins: Record<number, string[]> = {
-      7: ['check-in@21.456', 'look-around@70.045', 'check-in@130.799', 'stretch@261.302', 'look-around@312.976', 'check-in@353.006', 'look-around@384.449', 'check-in@551.028', 'peer@577.163', 'stretch@629.756', 'peer@719.949', 'zone-out@755.358'],
-      11: ['zone-out@21.209', 'peer@47.303', 'look-around@110.718', 'peer@199.484', 'look-around@233.479', 'check-in@418.333', 'zone-out@463.869', 'peer@493.211', 'look-around@527.371', 'peer@545.497', 'stretch@571.172', 'peer@639.356', 'look-around@658.733', 'check-in@835.985', 'peer@896.598'],
-      3: ['check-in@119.590', 'look-around@150.221', 'check-in@179.390', 'peer@280.083', 'look-around@316.020', 'zone-out@387.568', 'check-in@471.599', 'peer@490.765', 'check-in@510.328', 'zone-out@525.090', 'look-around@644.355', 'check-in@673.256', 'look-around@693.328', 'zone-out@732.475', 'peer@765.988', 'look-around@858.538', 'check-in@892.029'],
-      23: ['look-around@23.111', 'check-in@110.714', 'zone-out@164.404', 'look-around@357.678', 'zone-out@384.643', 'check-in@417.908', 'stretch@441.394', 'look-around@457.791', 'peer@495.145', 'look-around@519.858', 'check-in@564.022', 'zone-out@603.062', 'peer@640.993', 'check-in@663.892', 'zone-out@734.447', 'look-around@763.755', 'stretch@796.901', 'zone-out@819.863', 'check-in@859.832'],
-      42: ['look-around@12.803', 'zone-out@120.382', 'check-in@173.160', 'zone-out@209.662', 'check-in@245.662', 'stretch@268.167', 'check-in@341.008', 'zone-out@373.657', 'check-in@400.195', 'peer@531.807', 'look-around@580.637', 'check-in@645.769', 'look-around@725.571', 'zone-out@778.349', 'check-in@881.259'],
-      101: ['zone-out@104.979', 'stretch@154.406', 'zone-out@186.382', 'look-around@234.325', 'check-in@299.450', 'look-around@321.156', 'check-in@352.252', 'look-around@408.588', 'check-in@486.648', 'look-around@519.741', 'check-in@540.724', 'look-around@619.040', 'zone-out@645.269', 'peer@694.051', 'zone-out@719.421', 'stretch@838.483', 'check-in@861.833'],
+      7: ['check-in@14.304', 'peer@50.166', 'look-around@95.569', 'stretch@192.164', 'look-around@232.615', 'zone-out@264.065', 'check-in@296.441', 'peer@409.149', 'look-up@433.320', 'look-around@470.765', 'zone-out@537.945', 'fly-follow@574.110', 'look-around@819.741', 'fly-follow@845.605', 'look-up@863.963', 'look-around@890.892'],
+      11: ['look-up@14.139', 'fly-follow@27.125', 'look-around@71.423', 'zone-out@135.506', 'check-in@173.056', 'peer@297.894', 'fly-follow@335.773', 'look-up@354.255', 'look-around@378.496', 'check-in@394.822', 'stretch@415.221', 'zone-out@465.357', 'look-around@487.074', 'check-in@611.332', 'look-up@656.399', 'check-in@712.238', 'look-around@759.168', 'peer@785.482', 'zone-out@821.981', 'look-around@855.992'],
+      3: ['check-in@79.727', 'look-around@103.448', 'peer@128.945', 'zone-out@205.365', 'look-around@244.767', 'fly-follow@297.041', 'check-in@351.845', 'zone-out@369.076', 'look-up@394.249', 'peer@409.087', 'look-around@490.041', 'check-in@513.795', 'look-around@531.102', 'fly-follow@564.366', 'look-up@583.565', 'look-around@648.545', 'peer@676.889', 'check-in@757.340', 'look-around@772.249', 'look-up@854.677'],
+      23: ['check-in@15.407', 'look-around@73.563', 'look-up@118.578', 'check-in@247.847', 'fly-follow@269.829', 'zone-out@292.407', 'stretch@320.678', 'look-around@336.359', 'zone-out@366.959', 'check-in@394.683', 'peer@426.248', 'fly-follow@462.318', 'look-up@485.676', 'check-in@502.199', 'zone-out@554.213', 'look-around@582.014', 'yawn@611.403', 'look-up@632.884', 'check-in@655.089', 'look-around@717.022', 'check-in@764.748', 'peer@804.942', 'look-up@849.465', 'zone-out@861.376'],
+      42: ['check-in@8.535', 'look-up@81.836', 'peer@114.293', 'fly-follow@146.668', 'peer@167.737', 'stretch@191.152', 'check-in@245.859', 'look-up@271.613', 'peer@287.037', 'zone-out@381.356', 'look-around@424.241', 'peer@473.763', 'look-around@535.030', 'fly-follow@577.249', 'zone-out@645.567', 'look-around@676.134', 'yawn@701.389', 'check-in@749.685', 'look-around@771.666', 'look-up@785.984', 'peer@827.611'],
+      101: ['look-up@69.986', 'stretch@101.399', 'zone-out@127.024', 'look-around@167.087', 'check-in@214.291', 'look-around@233.247', 'peer@258.676', 'check-in@304.564', 'peer@358.884', 'look-around@389.088', 'zone-out@408.640', 'yawn@471.862', 'fly-follow@494.461', 'look-up@524.242', 'zone-out@543.832', 'stretch@630.227', 'check-in@651.471', 'look-around@700.640', 'peer@736.512', 'zone-out@776.175', 'look-around@808.639', 'look-up@832.589', 'check-in@845.907', 'look-around@867.902', 'peer@887.920'],
     }
     for (const seed of [7, 11, 3, 23, 42, 101]) {
       const { performer } = simulate({ seed, seconds: 900 })
@@ -539,17 +538,16 @@ describe('idle policy with a performer', () => {
     expect(simulate({ seed: 11, seconds: 900 }).performer.started).not.toEqual(simulate({ seed: 12, seconds: 900 }).performer.started)
   })
 
-  it('starts as many activities per hour as Natural did, inactive and working', () => {
-    // Measured with `NaturalIdleActivities` over 1000 hours per mode (four seeds of 250 hours at 30 steps a second) when
-    // the schedule moved out of it; the idle agency ADR's evidence read 59 and 44 per hour under other conditions.
-    const perHour = { idle: 58.0, watching: 41.7 } as const
+  it('paces head-only activities apart while the user works and closer together while the user pauses', () => {
+    // A typical act lasts about 5 s. Add the mean 10 s rest and the 30 or 75 s wait for the next draw.
+    const perHour = { idle: 80, watching: 40 } as const
     const hours = 40
     for (const mode of ['idle', 'watching'] as const) {
       const { performer } = simulate({ seed: 9, view: { mode }, seconds: hours * 3600 })
       const rate = performer.seq / hours
       // Starts are a renewal count over `hours`, so four Poisson standard deviations bound the difference.
       const bound = 4 * Math.sqrt(perHour[mode] * hours) / hours
-      expect(Math.abs(rate - perHour[mode]), `${mode}: ${rate.toFixed(2)} per hour now, ${perHour[mode]} before`).toBeLessThan(bound)
+      expect(Math.abs(rate - perHour[mode]), `${mode}: ${rate.toFixed(2)} per hour, expected about ${perHour[mode]}`).toBeLessThan(bound)
     }
   }, 30_000)
 

@@ -421,6 +421,16 @@ export class NaturalGazeLayer {
   }
 
   /**
+   * Moves the point of the held glance of `source` to `point`, as smooth pursuit: the eyes follow it without another
+   * saccade, and an approach saccade still in flight lands on it. A no-op unless `source` holds the gaze.
+   */
+  pursueGlance(source: GlanceSource, point: GazePoint) {
+    if (this.claimed?.source !== source || this.onCursor)
+      return
+    this.endpoint = { ...point }
+  }
+
+  /**
    * Ends the running glance early when one of `sources` holds it: the next autonomous fixation is drawn at `at`.
    * A glance another caller started since keeps its hold, so releasing a lower glance never cuts a higher one.
    * A no-op once the hold has passed.

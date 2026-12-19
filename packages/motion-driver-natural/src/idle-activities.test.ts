@@ -28,19 +28,20 @@ function layer(seed = 7, drive: NaturalIdleDrive | null = neutralDrive) {
   idle.setDrive(drive)
   const reports: IdleReport[] = []
   let at = 0
+  let lastGaze = { x: 0, y: 0 }
   /** Steps until `until` seconds or until `stop` holds, and returns the time reached. */
   const run = (until: number, input: IdleStepInput = idleInput, stop?: () => boolean) => {
     while (at < until) {
       idle.step(at, dt, input, gaze)
       idle.drainReports(reports)
-      gaze.step(dt)
+      lastGaze = gaze.step(dt)
       at += dt
       if (stop?.())
         break
     }
     return at
   }
-  return { idle, gaze, run, reports, now: () => at }
+  return { idle, gaze, run, reports, now: () => at, gazeNow: () => lastGaze }
 }
 
 /** Runs a controller for `seconds` at 60 fps and returns the idle events it reported. */
@@ -54,6 +55,25 @@ function observe(motion: NaturalMotion, from: number, seconds: number) {
     motion.advance(from + frame / 60)
   motion.setObserver(null)
   return events
+}
+
+interface Frame { age: number, head: [number, number, number], browY: number, mouthForm: number, mouthOpen: number, lidClose: number, gaze: { x: number, y: number } }
+
+/** Plays one ordered act to its end and samples the layer's output at each step. */
+function perform(kind: IdleBehaviourKind, options: { seed?: number, drive?: NaturalIdleDrive, mode?: 'idle' | 'watching' } = {}) {
+  const { idle, gaze, run, now, gazeNow } = layer(7, options.drive ?? neutralDrive)
+  const input = { ...idleInput, mode: options.mode ?? 'idle' }
+  idle.order(act(kind, { seed: options.seed ?? 7 }))
+  run(dt, input)
+  const record = idle.record!
+  const claimedAtStart = gaze.claim?.source === 'idle-act'
+  const frames: Frame[] = []
+  run(record.end + 0.2, input, () => {
+    const { head, browY, mouthForm, mouthOpen, lidClose } = idle.output
+    frames.push({ age: now() - record.start, head: [...head], browY, mouthForm, mouthOpen, lidClose, gaze: gazeNow() })
+    return false
+  })
+  return { record, frames, claimedAtStart }
 }
 
 describe('idle activity layer', () => {
@@ -170,6 +190,117 @@ describe('idle activity layer', () => {
       expect(reports.filter(report => report.kind === 'ended' && report.seq === record.seq)).toHaveLength(1)
     }
     expect(variants.size).toBe(idleScriptPhaseCounts(kind).length)
+  })
+
+  it.each(['look-up', 'fly-follow'] as const)('lets the eyes lead %s on a head-only rig and leaves body choreography to the body host', (kind) => {
+    const head = perform(kind)
+    const body = perform(kind, { drive: { ...neutralDrive, body: true } })
+    expect(body.frames.every(frame => frame.head.every(value => value === 0))).toBe(true)
+    // The eyes are on their way at the start, before the head has moved a tenth of its way.
+    expect(head.claimedAtStart).toBe(true)
+    const peak = Math.max(...head.frames.map(frame => Math.hypot(...frame.head)))
+    expect(peak).toBeGreaterThan(0.2)
+    expect(Math.hypot(...head.frames.find(frame => frame.age >= 0.1)!.head)).toBeLessThan(0.1 * peak)
+    expect(head.frames.at(-1)!.head).toEqual([0, 0, 0])
+  })
+
+  it('follows one fly across the screen: the eyes pursue an irregular path without stopping and the head trails them to the other side', () => {
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const { record, frames } = perform('fly-follow', { seed })
+      // Once the approach saccade slows below pursuit speed, the eyes move a little every step until the fly is gone:
+      // the saccade lands on the moving fly, with no jump at the handoff.
+      const steps = frames.map((frame, index) => index === 0 ? 0 : Math.hypot(frame.gaze.x - frames[index - 1].gaze.x, frame.gaze.y - frames[index - 1].gaze.y))
+      const approach = frames.filter(frame => frame.age < 0.3).length
+      const fastest = steps.indexOf(Math.max(...steps.slice(0, approach)))
+      const slowed = steps.findIndex((step, index) => index > fastest && step < 0.02)
+      const pursuit = frames.filter((frame, index) => index >= slowed && frame.age < record.end - record.start - 0.9)
+      let stationary = 0
+      for (let index = 1; index < pursuit.length; index++) {
+        const step = Math.hypot(pursuit[index].gaze.x - pursuit[index - 1].gaze.x, pursuit[index].gaze.y - pursuit[index - 1].gaze.y)
+        expect(step).toBeLessThan(0.02)
+        if (step < 1e-6)
+          stationary++
+      }
+      expect(stationary).toBeLessThan(0.02 * pursuit.length)
+      // One crossing: the path moves one way across the screen while it rises and falls.
+      const xs = pursuit.map(frame => frame.gaze.x)
+      expect(Math.sign(xs[0])).toBe(-Math.sign(xs.at(-1)!))
+      const ys = pursuit.map(frame => frame.gaze.y)
+      expect(ys.some((y, index) => index > 1 && Math.sign(y - ys[index - 1]) !== Math.sign(ys[index - 1] - ys[index - 2]))).toBe(true)
+      const heads = frames.map(frame => frame.head[0])
+      expect(Math.max(...heads) * Math.min(...heads)).toBeLessThan(0)
+      expect(record.phases.reduce((sum, seconds) => sum + seconds, 0)).toBeCloseTo(record.end - record.start, 6)
+    }
+  })
+
+  it.each(['check-in', 'peer', 'look-up', 'fly-follow'] as const)('replays %s exactly from its seed and varies it across seeds', (kind) => {
+    const trace = (seed: number) => perform(kind, { seed }).frames.map(frame => [...frame.head, frame.browY, frame.mouthForm, frame.mouthOpen, frame.lidClose])
+    expect(trace(3)).toEqual(trace(3))
+    const peaks = new Set<string>()
+    const lengths = new Set<string>()
+    for (let seed = 1; seed <= 8; seed++) {
+      const { frames, record } = perform(kind, { seed })
+      const peak = frames.reduce((best, frame) => Math.hypot(...frame.head) > Math.hypot(...best.head) ? frame : best)
+      peaks.add(`${peak.age.toFixed(2)}:${Math.hypot(...peak.head).toFixed(3)}`)
+      lengths.add((record.end - record.start).toFixed(2))
+    }
+    expect(peaks.size).toBeGreaterThanOrEqual(7)
+    expect(lengths.size).toBeGreaterThanOrEqual(7)
+  })
+
+  it.each(['check-in', 'peer', 'look-up', 'fly-follow'] as const)('plays %s with a smaller head reach while the user works, with the same beats', (kind) => {
+    for (const seed of [1, 2, 3, 4]) {
+      const idle = perform(kind, { seed })
+      const watching = perform(kind, { seed, mode: 'watching' })
+      expect(watching.record.end).toBe(idle.record.end)
+      expect(watching.record.glances).toEqual(idle.record.glances)
+      const peak = (frames: Frame[]) => Math.max(...frames.map(frame => Math.hypot(...frame.head)))
+      expect(peak(watching.frames)).toBeCloseTo(0.6 * peak(idle.frames), 6)
+      const lids = (frames: Frame[]) => Math.max(...frames.map(frame => frame.lidClose))
+      expect(lids(watching.frames)).toBeCloseTo(kind === 'check-in' ? 0.8 * lids(idle.frames) : 0, 6)
+      // The same moments carry the beat: the deepest dip of a check-in, the peak of the rest.
+      const beat = (frames: Frame[]) => kind === 'check-in'
+        ? frames.reduce((best, frame) => frame.head[1] < best.head[1] ? frame : best).age
+        : frames.reduce((best, frame) => Math.hypot(...frame.head) > Math.hypot(...best.head) ? frame : best).age
+      expect(beat(watching.frames)).toBe(beat(idle.frames))
+    }
+  })
+
+  it('dips in greeting and comes back up, and smiles with closed eyes only in a mood that smiles', () => {
+    let closed = 0
+    for (let seed = 1; seed <= 8; seed++) {
+      for (const valence of [0.5, -0.5]) {
+        const { frames, record } = perform('check-in', { seed, drive: { ...neutralDrive, valence } })
+        const low = frames.reduce((best, frame) => frame.head[1] < best.head[1] ? frame : best)
+        expect(low.head[1]).toBeLessThan(-0.1)
+        // After the dip the head comes back above where it started while she holds the look.
+        expect(frames.some(frame => frame.age > low.age && frame.age < record.end - record.start - 0.8 && frame.head[1] > 0)).toBe(true)
+        const lids = Math.max(...frames.map(frame => frame.lidClose))
+        if (valence < 0) {
+          expect(lids).toBe(0)
+          expect(Math.max(...frames.map(frame => frame.mouthForm))).toBe(0)
+        }
+        else if (lids === 1) {
+          closed++
+        }
+      }
+    }
+    expect(closed).toBeGreaterThan(2)
+    expect(closed).toBeLessThan(8)
+  })
+
+  it('takes a second, closer look partway through peering, curious or wary by mood, and leans back before the end', () => {
+    for (const seed of [1, 2, 3, 4, 5]) {
+      for (const tension of [0, 1]) {
+        const { frames, record } = perform('peer', { seed, drive: { ...neutralDrive, tension } })
+        const settled = Math.abs(frames.find(frame => frame.age >= 1)!.head[0])
+        const peak = frames.reduce((best, frame) => Math.abs(frame.head[0]) > Math.abs(best.head[0]) ? frame : best)
+        expect(Math.abs(peak.head[0])).toBeGreaterThan(1.2 * settled)
+        expect(peak.age).toBeLessThan(record.end - record.start - 1.2)
+        const brow = peak.browY
+        expect(tension === 0 ? brow > 0 : brow < 0).toBe(true)
+      }
+    }
   })
 
   it('draws a heel rock as a rock or a bounce on the heels, a bounce long enough for 0.3 s a raise', () => {
@@ -295,9 +426,9 @@ describe('idle activity layer', () => {
     ])
   })
 
-  it('yields at once to an interruption and fades out within 0.4 s', () => {
+  it.each(['look-around', 'check-in', 'peer', 'look-up', 'fly-follow'] as const)('%s yields at once to an interruption and fades out within 0.4 s', (kind) => {
     const { idle, gaze, run, now } = layer()
-    idle.order(act('look-around'))
+    idle.order(act(kind))
     run(30, idleInput, () => idle.behaviour !== null && idle.contributing && Math.hypot(...idle.output.head) > 0.05)
     expect(idle.behaviour).not.toBeNull()
     idle.step(now(), dt, { ...idleInput, interrupt: true }, gaze)
@@ -804,7 +935,7 @@ describe('idle activities in the controller', () => {
   })
 
   it('never snaps the head or the body: every behaviour starts, ends and yields within a bounded speed', () => {
-    const kinds: IdleBehaviourKind[] = ['stretch', 'yawn', 'look-around', 'check-in', 'peer', 'zone-out', 'nod-off', 'sway', 'sleep', 'about-to-speak', 'let-go']
+    const kinds: IdleBehaviourKind[] = ['stretch', 'yawn', 'look-around', 'look-up', 'fly-follow', 'check-in', 'peer', 'zone-out', 'nod-off', 'sway', 'sleep', 'about-to-speak', 'let-go']
     const channels = ['headX', 'headY', 'headZ', 'bodyX', 'bodyY', 'bodyZ'] as const
     const hz = 120
     // Normalized units per second. The fastest intended move is the head jerk of a nod-off, about 4; a posture
