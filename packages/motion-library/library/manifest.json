@@ -258,7 +258,7 @@
       "id": "walk-stop-left",
       "kind": "travel",
       "file": "v1/tracks/walk-stop-left.json",
-      "contentId": "sha256:effdcfd06cdbd36013904aa2d3a26cad4cfcbacf993a1dc0c7eca94c00a2ba72",
+      "contentId": "sha256:712ed64c1d63caa5edd71bb005c427669d1b015fa496fd61df28f9e08b3b56b6",
       "provenance": {
         "source": "original",
         "authors": [
@@ -279,7 +279,7 @@
       "id": "walk-stop-right",
       "kind": "travel",
       "file": "v1/tracks/walk-stop-right.json",
-      "contentId": "sha256:e700cda50b908396a5cf7db1addc9b06e1ed9a6e206c5890a03da4e47f259e2b",
+      "contentId": "sha256:f3eea91235b2bc3afe3738ade0b3e67e21befa23ad62df5e58e250e25c801b27",
       "provenance": {
         "source": "original",
         "authors": [
@@ -300,7 +300,7 @@
       "id": "walk-stop-short-left",
       "kind": "travel",
       "file": "v1/tracks/walk-stop-short-left.json",
-      "contentId": "sha256:0470ab84ad1b27e551f30443ae4e6c53e6d66ab01f50c6dfaebf6ca174ae906b",
+      "contentId": "sha256:e4a47e505c05501b9a686ac8fbb3750795984940ae0383765ad362cf0204737f",
       "provenance": {
         "source": "original",
         "authors": [
@@ -321,7 +321,7 @@
       "id": "walk-stop-short-right",
       "kind": "travel",
       "file": "v1/tracks/walk-stop-short-right.json",
-      "contentId": "sha256:765dd0defb5aeb42546abd23ed284e2f9e15f7c1dbd565744f641b5126427f77",
+      "contentId": "sha256:bed131bc7dc4a8f8c9392d65d7e426b8fa4434372bfae1ebea775f7cee2c00b7",
       "provenance": {
         "source": "original",
         "authors": [
@@ -825,7 +825,7 @@
       "id": "travel-index",
       "kind": "travel-index",
       "file": "v1/travel-index.json",
-      "contentId": "sha256:b54fd7c7402ab359db449212e8641c949c5e915f2452d7be8994b511432328ae",
+      "contentId": "sha256:59d008db4ca4541e2ed76fa5c4357353210643ade4cd807fd20f03f1dc67611e",
       "provenance": {
         "source": "original",
         "authors": [

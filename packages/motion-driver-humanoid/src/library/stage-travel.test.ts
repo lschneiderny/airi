@@ -45,6 +45,51 @@ describe('stage travel', () => {
     expect(travel.root).toEqual(last!.root)
   })
 
+  it('brakes onto a goal without running on past it faster than a hand-off sample counts as a step back', () => {
+    // The hand-off gate samples her root every 95 to 125 ms at no fixed phase, and counts a step away from the goal as a
+    // step back: past the goal, the rest of a stop counts. Its limit is 0.05 model units, 0.0053 leg on the 9.4-unit
+    // MMD rig it checks. The short stop once ran its last hundredth of a leg out in a burst and sampled 0.0062.
+    const rig = buildLibraryRig({ joints: solveWorld([0, REST_HIPS_HEIGHT, 0], {}).position })
+    const L = rig.legLength
+    for (const span of [1.5, 11, -9]) {
+      const home = 2.5 * L
+      const travel = createStageTravel({ library, rig, seed: 1, start: { x: home, yaw: 0 } })
+      const xs: number[] = []
+      const goals: number[] = []
+      const braking: boolean[] = []
+      for (const goal of [home + span * L, home]) {
+        let arrived = false
+        let stopped = false
+        let rested = 0
+        for (let index = 0; index < 1800 && rested < 90; index++) {
+          // As the director: the stage loses its goal once she arrives, so she turns to face the viewer.
+          const frame = travel.step(DT, { act: null }, { goal: arrived ? null : { x: goal, urgency: 0.6 }, facing: 0 })
+          arrived ||= frame.performer.events.some(event => event.kind === 'arrive')
+          stopped ||= frame.mode === 'stopping'
+          rested = arrived && frame.mode === 'idle' ? rested + 1 : 0
+          xs.push(frame.root.x / L)
+          goals.push(goal / L)
+          braking.push(stopped)
+        }
+        expect(arrived).toBe(true)
+      }
+      let worst = 0
+      for (let period = 95; period <= 125; period += 5) {
+        const every = period / 1000 / DT
+        for (let offset = 0; offset < every; offset += 0.25) {
+          let previous = xs[0]!
+          for (let at = offset; at < xs.length; at += every) {
+            const index = Math.floor(at)
+            if (braking[index])
+              worst = Math.max(worst, -(xs[index]! - previous) * (Math.sign(goals[index]! - previous) || 1))
+            previous = xs[index]!
+          }
+        }
+      }
+      expect(worst, `span ${span}`).toBeLessThan(0.05 / 9.4)
+    }
+  })
+
   it('keeps a stride she chose for a goal while her depth, which the goal follows, changes under it', () => {
     // A start turned away from the goal: the walk out curves, so her depth changes by more than a goal change mid-stride.
     const rig = buildLibraryRig({ joints: solveWorld([0, REST_HIPS_HEIGHT, 0], {}).position })

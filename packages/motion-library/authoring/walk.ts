@@ -241,7 +241,10 @@ function stopClip(id: string, style: StepStyle): AuthoredClip {
   const k = style.distance / EVERYDAY.distance
   const land = 0.5
   const end = 1.1
-  const rest = 0.3 * k - 0.02 * (1 - k) / (1 - SHORT.distance / EVERYDAY.distance)
+  // A shorter stop settles its hips back over its feet, so it rests short of the stride's scaled travel; it brakes that
+  // much short too, or its hips would overrun the landing key and draw back to it.
+  const settle = 0.02 * (1 - k) / (1 - SHORT.distance / EVERYDAY.distance)
+  const rest = 0.3 * k - settle
   // The brake begins as the foot loads: the hips carry a little less far and sit a little higher there, and keep
   // more of their speed to 0.3 s, so the speed falls over the whole brake instead of within two frames.
   const loading = (key: Key): Key => key.root && key.at > 0 ? { ...key, root: [key.root[0], key.root[1] + 0.01, key.root[2] * 0.93] } : key
@@ -256,12 +259,12 @@ function stopClip(id: string, style: StepStyle): AuthoredClip {
       // Until loading, the keys are the stride's, so the stop takes over from it at speed.
       ...stepKeys(style).filter(key => key.at > 0.3).map(key => placeStep(key, style, -1)),
       ...stepKeys(style).filter(key => key.at <= 0.16).map(key => loading(placeStep(key, style, 0))),
-      { at: 0.3, root: [-0.018, 1.1, 0.245 * k], pose: { ...torso(style, 'pass'), ...leg(P, -6, 9, 0, 0, 2.5), ...leg(S, -6, 42, 12, 8, 2.5), ...arms(S, style.arm * 0.3) } },
+      { at: 0.3, root: [-0.018, 1.1, 0.245 * k - settle], pose: { ...torso(style, 'pass'), ...leg(P, -6, 9, 0, 0, 2.5), ...leg(S, -6, 42, 12, 8, 2.5), ...arms(S, style.arm * 0.3) } },
       { at: land, root: [-0.008, 1.118, rest - 0.012], pose: { hips: [3, 0, 0], spine: [5, 0, 0], chest: [3, 0, 0], head: [-3, 0, 0], ...leg(P, -2, 8, 0, 0, 2.5), ...leg(S, -9, 10, -2, -2, 2.5) } },
       // The trunk overshoots forward as the feet stop, then settles back past upright and comes to rest. The hips ease
       // into the stance without drawing back, so her root never moves against the way she walked.
-      { at: 0.68, root: [0, 1.126, rest - 0.004], pose: { hips: [2, 0, 0], spine: [4, 0, 0], chest: [4.5, 0, 0], neck: [0, 0, 0], head: [-2.5, 0, 0], ...leg(P, -3.5, 9, 0, 0, 2.5), ...leg(S, -3.5, 9, 0, 0, 2.5), ...arms(S, -4) } },
-      { at: 0.88, root: [0, 1.132, rest - 0.001], pose: { hips: [-0.5, 0, 0], spine: [0, 0, 0], chest: [0.5, 0, 0], head: [2.5, 0, 0], ...arms(P, -2) } },
+      { at: 0.68, root: [0, 1.126, rest - 0.006], pose: { hips: [2, 0, 0], spine: [4, 0, 0], chest: [4.5, 0, 0], neck: [0, 0, 0], head: [-2.5, 0, 0], ...leg(P, -3.5, 9, 0, 0, 2.5), ...leg(S, -3.5, 9, 0, 0, 2.5), ...arms(S, -4) } },
+      { at: 0.88, root: [0, 1.132, rest - 0.0025], pose: { hips: [-0.5, 0, 0], spine: [0, 0, 0], chest: [0.5, 0, 0], head: [2.5, 0, 0], ...arms(P, -2) } },
       { at: end, root: [0, STANCE_HEIGHT, rest], pose: STANCE },
     ],
     contacts: [
