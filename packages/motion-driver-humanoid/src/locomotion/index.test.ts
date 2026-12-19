@@ -309,6 +309,25 @@ describe('procedural gait', () => {
     }
   })
 
+  it('walks at the depth a rebase puts her at, off the ground line', () => {
+    const locomotion = createLocomotion({ traits, seed: 7, ...periodic })
+    locomotion.rebase({ x: 0, yaw: Math.PI / 2, z: 3 })
+    // Her feet stand beside her, 3 nearer the viewer than the ground line.
+    let planted = bindFeet({ x: 0, yaw: Math.PI / 2 })
+    for (const side of sides)
+      planted[side].position.z += 3
+    let farthest = 0
+    for (let tick = 0; tick < 600; tick++) {
+      const frame = locomotion.step({ now: tick * dt, goalX: 30, urgency: WALK_URGENCY, arriveFacing: Math.PI / 2, enabled: true, idleSupport: 0, plantedFeet: planted }, dt)
+      planted = { left: frame.feet.left.target, right: frame.feet.right.target }
+      expect(frame.root.position.z).toBe(3)
+      for (const side of sides)
+        farthest = Math.max(farthest, Math.abs(frame.feet[side].target.position.z - 3))
+    }
+    // Her feet land beside her root, not beside the ground line.
+    expect(farthest).toBeLessThan(0.3 * legLength)
+  })
+
   it('swing: the ankle is highest in the first 45 % of a swing and comes in under a quarter of that height by 90 %', () => {
     // Walking adults lift the ankle highest about a third into the swing and bring it in low over the last quarter
     // (Bandai Namco Research Motiondataset 2, walk clips, measured 2026-11-23).

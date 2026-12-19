@@ -63,9 +63,9 @@ export class MMDLocomotion {
     return this.current
   }
 
-  /** Puts the root at `x` with both feet re-planted beside it; the frame is refreshed at once, so the next one cannot undo it. */
-  rebase(x: number, yaw: number, now: number): void {
-    this.gait.rebase({ x, yaw })
+  /** Puts the root at `x` and depth `z` with both feet re-planted beside it; the frame is refreshed at once, so the next one cannot undo it. */
+  rebase(x: number, z: number, yaw: number, now: number): void {
+    this.gait.rebase({ x, yaw, z })
     const feet = this.current.feet
     this.current = this.gait.step({
       now,

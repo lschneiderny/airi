@@ -882,7 +882,7 @@ class Locomotion {
   /** Mesh-local fore-aft position of the hip joints. */
   private readonly hipLine: number
   private x = 0
-  private readonly z = 0
+  private z = 0
   private yaw = 0
   private speed = 0
   private phase = 0.1
@@ -1033,9 +1033,13 @@ class Locomotion {
     return this.clamps
   }
 
-  /** Teleports the root, re-plants both feet at the bind ankle offsets and returns to idle. */
-  rebase({ x, yaw }: { x: number, yaw: number }) {
+  /**
+   * Teleports the root, re-plants both feet at the bind ankle offsets and returns to idle. `z` is the depth she stands
+   * at off the ground line; she walks at that depth until the next rebase.
+   */
+  rebase({ x, yaw, z = 0 }: { x: number, yaw: number, z?: number }) {
     this.x = finite(x)
+    this.z = finite(z)
     this.yaw = finite(yaw)
     this.speed = 0
     this.phase = 0.1
