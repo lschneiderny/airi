@@ -96,6 +96,26 @@ describe('natural blink scheduler', () => {
     expect(Math.max(...durations)).toBeLessThanOrEqual(0.58 * 0.35 + dt)
   })
 
+  it('holds a due blink until the hold ends, lets a running blink finish, and keeps the schedule after it', () => {
+    const reference = record(new NaturalBlinkScheduler(createRandomStream(4)), 60).blinks
+    const [first, second] = reference
+    const held = new NaturalBlinkScheduler(createRandomStream(4))
+    const until = first.start + 1
+    const { blinks, factors } = record(held, 60, (time) => {
+      held.held = time >= first.start - 0.5 && time < until
+    })
+    // The first blink waits to the first step after the hold, then runs its own lid times.
+    expect(blinks[0].start).toBeCloseTo(until + dt, 9)
+    expect(Math.min(...factors.slice(0, Math.round(until / dt)))).toBe(1)
+    expect(Math.abs(blinks[0].reopen - blinks[0].start - (first.reopen - first.start))).toBeLessThanOrEqual(2 * dt)
+    // A blink already under way when a hold begins finishes.
+    const running = new NaturalBlinkScheduler(createRandomStream(4))
+    const during = record(running, 60, (time) => {
+      running.held = time >= second.start + 0.02 && time < second.start + 2
+    })
+    expect(during.blinks[1]).toEqual(second)
+  })
+
   it('stays open while disabled and resumes the running schedule', () => {
     const reference = record(new NaturalBlinkScheduler(createRandomStream(4)), 120).factors
     const toggled = new NaturalBlinkScheduler(createRandomStream(4))

@@ -1227,6 +1227,8 @@ export class NaturalMotion {
       this.posture.shiftRateScale *= idle.shiftRateScale
       this.blink.intervalScale *= idle.blinkIntervalScale
     }
+    // Only while the act's own glance holds the eyes: a higher glance that took them lets her blink.
+    this.blink.held = idle !== null && idle.blinkHold && this.gaze.claim?.source === 'idle-act'
     // A gain at its target moves by exactly 0, so the neutral gains multiply every term by exactly 1.
     const reviewEase = 1 - Math.exp(-step / reviewEaseSeconds)
     for (const layer of ['shifts', 'drift', 'wobble', 'eyes', 'body'] as const)
@@ -1317,8 +1319,10 @@ export class NaturalMotion {
     const gestureHead = this.performanceSettings.heldEmotions ? this.gestures.headOffset(stepStart + step) : [0, 0, 0]
     const cueHead = this.cueGestures.headOffset(stepStart + step)
     this.headTerms = { posture, slow: slowPose, emphasis, impulse, pet: petHead, held: [heldPosture[0], heldPosture[1], heldPosture[2]], gesture: [gestureHead[0], gestureHead[1], gestureHead[2]], cue: cueHead, sway: [swayHead[0], swayHead[1], swayHead[2]] }
-    // The eyes counter-rotate for the head without the continuous wobble: the same terms, minus that one.
-    const compose = (base: Readonly<Vec3>) => base.map((value, axis) => {
+    // The eyes counter-rotate for the head without the continuous wobble: the same terms, minus that one. A focus act
+    // whose head turns with its own look leaves its own part out of that while its glance holds the eyes.
+    const carried = idle !== null && this.gaze.claim?.source === 'idle-act' ? idle.carriedHead : null
+    const compose = (base: Readonly<Vec3>, uncarried: Readonly<Vec3> | null = null) => base.map((value, axis) => {
       let total = value + emphasis[axis] + impulse[axis] + petHead[axis]
       if (heldPosture[axis] !== 0)
         total += heldPosture[axis]
@@ -1327,13 +1331,13 @@ export class NaturalMotion {
       if (cueHead[axis] !== 0)
         total += cueHead[axis]
       if (idle && idle.head[axis] !== 0)
-        total += idle.head[axis]
+        total += uncarried && uncarried[axis] !== 0 ? idle.head[axis] - uncarried[axis] : idle.head[axis]
       if (swayHead[axis] !== 0)
         total += swayHead[axis]
       return clamp(total, 1)
     }) as Vec3
     const head = compose(posture)
-    const compensationHead = compose(slowPose)
+    const compensationHead = compose(slowPose, carried)
     // Emotion recruitment owns its body lean; following its head pulse would leak clear into body.
     // Physics-owned body axes still follow the full head through rig physics, outside Natural's control.
     // The pet tilt is a whole-head gesture like a desktop nudge, so the body follows it.
