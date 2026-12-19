@@ -72,8 +72,11 @@ export function remainingSpeech(speech: LibrarySpeech, elapsed: number, seq: num
 }
 
 export interface LibraryIntent {
-  /** Where to go, in leg lengths on the ground, and how urgently; null to stay. */
-  goal: { x: number, z: number, urgency: number } | null
+  /**
+   * Where to go, in leg lengths on the ground, and how urgently; null to stay. `line` marks a goal that only `x` names,
+   * such as a stage's place on its ground line: its `z` follows her own depth, so a change of `z` alone is the same goal.
+   */
+  goal: { x: number, z: number, urgency: number, line?: boolean } | null
   /** The latest directed act; null when none was asked for. */
   act: LibraryActRequest | null
   /** Ordinary attention: a point she looks at, in leg lengths; null looks along her way. */
@@ -163,6 +166,21 @@ const WAVE_FACING = 50 * Math.PI / 180
 const WAVE_FACING_SLACK = 15 * Math.PI / 180
 /** How far the goal must move before a stride that has just landed is reconsidered, in leg lengths. */
 const GOAL_CHANGE = 0.05
+
+/** A goal as the performer keeps it; see `LibraryIntent['goal']` for `line`. */
+interface Goal { x: number, z: number, line: boolean }
+
+/**
+ * How far apart two goals lie, leg lengths. Two goals on a line differ only along it: the depth each carries is hers
+ * when it was given, which her steps change without moving the place she was asked to go.
+ */
+function goalApart(a: Goal, b: Goal): number {
+  return a.line && b.line ? Math.abs(a.x - b.x) : Math.hypot(a.x - b.x, a.z - b.z)
+}
+
+function placeOf(goal: Goal | null): { x: number, z: number } | null {
+  return goal && { x: goal.x, z: goal.z }
+}
 /** She turns to `facing` when her heading is further off than this. */
 export const FACE_TOLERANCE = (20 * Math.PI) / 180
 /** She settles into her rest this long before she turns to `facing`, so an arrival and the turn read as two beats. */
@@ -331,11 +349,11 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
   /** A wave waiting for the turn toward its target to end. */
   let deferredWave: LibraryActRequest | null = null
   /** The goal the playing entry was chosen for. */
-  let decidedGoal: { x: number, z: number } | null = null
+  let decidedGoal: Goal | null = null
   /** The last goal she was given. */
-  let lastGoal: { x: number, z: number } | null = null
+  let lastGoal: Goal | null = null
   /** The goal she last arrived at, which a turn to `facing` keeps her at until she is given another. */
-  let arrivedGoal: { x: number, z: number } | null = null
+  let arrivedGoal: Goal | null = null
   /** Her heading as she arrived: the way she came, which the turns to face keep her on. */
   let arrivedHeading = 0
   /** Where her hips stood as she arrived. */
@@ -511,7 +529,7 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
         if (!facingTurn && (!goal || goal.distance < ARRIVE_TOLERANCE)) {
           events.push({ kind: 'arrive', time: at, error: goal ? goal.distance : 0 })
           // A walk whose goal was withdrawn far from it arrived nowhere.
-          arrivedGoal = lastGoal && Math.hypot(lastGoal.x - pose.root[0], lastGoal.z - pose.root[2]) < ARRIVE_TOLERANCE ? lastGoal : null
+          arrivedGoal = lastGoal && goalApart(lastGoal, { x: pose.root[0], z: pose.root[2], line: lastGoal.line }) < ARRIVE_TOLERANCE ? lastGoal : null
           arrivedHeading = heading()
           arrivedRoot = [pose.root[0], pose.root[2]]
         }
@@ -531,7 +549,7 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
       events.push({ kind: 'fallback', time: at, reason: 'library-missing-track' })
       return
     }
-    events.push({ kind: 'travel-choice', time: at, from: current.entry?.id ?? rest!.id, chosen: choice.entry.id, warp: choice.warp, steer: choice.steer, candidates: choice.candidates, phase: 0, goal: decidedGoal })
+    events.push({ kind: 'travel-choice', time: at, from: current.entry?.id ?? rest!.id, chosen: choice.entry.id, warp: choice.warp, steer: choice.steer, candidates: choice.candidates, phase: 0, goal: placeOf(decidedGoal) })
     repeats = current.entry && styleOf(current.entry.id) === styleOf(choice.entry.id) ? repeats + 1 : 0
     // The foot that keeps its contact through the switch anchors the new entry.
     const stepping = choice.entry.foot
@@ -547,15 +565,15 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     return instance.track.contacts.find(contact => contact.foot === entry.foot && contact.start <= 1e-6)?.end ?? -1
   }
 
-  function goalOf(intent: LibraryIntent): { x: number, z: number } | null {
-    return intent.goal && { x: intent.goal.x, z: intent.goal.z }
+  function goalOf(intent: LibraryIntent): Goal | null {
+    return intent.goal && { x: intent.goal.x, z: intent.goal.z, line: intent.goal.line === true }
   }
 
   function goalChanged(intent: LibraryIntent): boolean {
     const goal = goalOf(intent)
     if (!goal || !decidedGoal)
       return goal !== decidedGoal
-    return Math.hypot(goal.x - decidedGoal.x, goal.z - decidedGoal.z) > GOAL_CHANGE
+    return goalApart(goal, decidedGoal) > GOAL_CHANGE
   }
 
   /**
@@ -573,7 +591,7 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     const track = library.tracks.get(choice.entry.id)
     if (!track)
       return
-    events.push({ kind: 'travel-choice', time: at, from: current.entry!.id, chosen: choice.entry.id, warp: choice.warp, steer: choice.steer, candidates: choice.candidates, phase, goal: decidedGoal })
+    events.push({ kind: 'travel-choice', time: at, from: current.entry!.id, chosen: choice.entry.id, warp: choice.warp, steer: choice.steer, candidates: choice.candidates, phase, goal: placeOf(decidedGoal) })
     if (styleOf(current.entry!.id) !== styleOf(choice.entry.id))
       repeats = 0
     const anchor: Foot = choice.entry.foot === 'left' ? 'right' : 'left'
@@ -1119,7 +1137,7 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     time += dt
     if (intent.goal) {
       lastGoal = goalOf(intent)
-      if (arrivedGoal && Math.hypot(lastGoal!.x - arrivedGoal.x, lastGoal!.z - arrivedGoal.z) > GOAL_CHANGE)
+      if (arrivedGoal && goalApart(lastGoal!, arrivedGoal) > GOAL_CHANGE)
         arrivedGoal = null
     }
     if (cancelling)
