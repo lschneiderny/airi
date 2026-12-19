@@ -57,7 +57,8 @@ export async function runTake(options: TakeOptions, repoRoot: string, signal?: A
   // Ends the desktop, poll and user loops once the recording has its frames, or when the take fails or is cancelled.
   const done = new AbortController()
   const pause = (ms: number) => sleep(ms, undefined, { signal: done.signal }).catch(() => {})
-  const loops: Promise<unknown>[] = []
+  // The loops, observed the moment they start: a loop that throws (a failed write) never becomes an unhandled rejection.
+  let loops: Promise<PromiseSettledResult<unknown>[]> = Promise.resolve([])
   let releaseHold: (() => Promise<unknown>) | null = null
   let stopNavigations: (() => void) | null = null
   try {
@@ -132,12 +133,11 @@ export async function runTake(options: TakeOptions, repoRoot: string, signal?: A
       }
     })()
 
-    // A loop that throws (a failed write) is logged at once, so no rejection goes unhandled while the recording runs.
-    loops.push(...[desktop, poll, user].map(loop => loop.catch(error => log(`take loop failed: ${errorMessageFrom(error)}`))))
+    loops = Promise.allSettled([desktop, poll, user])
     log('recording')
     const recording = await recordStage(stage, join(options.out, 'frames'), total, signal)
     done.abort()
-    await Promise.all(loops)
+    await loops
     await releaseHold()
     log(`recorded ${JSON.stringify(recording)}`)
 
@@ -167,9 +167,13 @@ export async function runTake(options: TakeOptions, repoRoot: string, signal?: A
   finally {
     done.abort()
     stopNavigations?.()
-    await Promise.allSettled(loops)
+    const settled = await loops
     await releaseHold?.()
     const report = await session.teardown()
+    for (const loop of settled) {
+      if (loop.status === 'rejected')
+        log(`take loop failed: ${errorMessageFrom(loop.reason)}`)
+    }
     log(`teardown ok=${report.ok}`)
     const appLog = session.run.path('app.log')
     if (existsSync(appLog))
