@@ -197,11 +197,11 @@ export function createStageClickThroughState(): StageClickThroughState {
   return { ignoring: true, misses: 0, lastHitMs: null }
 }
 
-/** Whether the cursor is inside `rect` grown by {@link stageClickThroughPaddingDip} on every side. */
-export function isInsidePaddedRect(cursor: { x: number, y: number } | null, rect: PlacementRect | null): boolean {
+/** Whether the cursor is inside `rect` grown by `padDip` on every side, {@link stageClickThroughPaddingDip} by default. */
+export function isInsidePaddedRect(cursor: { x: number, y: number } | null, rect: PlacementRect | null, padDip = stageClickThroughPaddingDip): boolean {
   if (!cursor || !rect)
     return false
-  const pad = stageClickThroughPaddingDip
+  const pad = padDip
   return cursor.x >= rect.x - pad && cursor.x <= rect.x + rect.width + pad
     && cursor.y >= rect.y - pad && cursor.y <= rect.y + rect.height + pad
 }

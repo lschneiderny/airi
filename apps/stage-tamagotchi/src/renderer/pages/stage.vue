@@ -41,6 +41,7 @@ import { createMainStageModelSettingsSnapshot } from '../composables/main-stage-
 import { useModelSettingsRuntimeOwner } from '../composables/model-settings-runtime-owner'
 import { chatCoversHome } from '../composables/stage-chat-home'
 import { contradictStageCursor, createStageClickThroughState, createStageCursorTrust, createStageHitReadState, isInsidePaddedRect, observeStageCursor, planStageHitRead, resolveStageClickThrough, StageCanvasHitReader, trustedStageCursor } from '../composables/stage-click-through'
+import { controlsApproachDip, createControlsHoldState, offersStopWalking, resolveControlsHold } from '../composables/stage-controls-hold'
 import { createFollowMeState, followCursor, isStageHandOffLive } from '../composables/stage-hand-off'
 import { cursorAfterRelease } from '../composables/stage-release-cursor'
 import { useScreenAmbientLight } from '../composables/use-screen-ambient-light'
@@ -349,18 +350,29 @@ const controlsIslandRef = ref<InstanceType<typeof ControlsIsland>>()
 const controlsIslandInteractionActive = shallowRef(false)
 const isOutsideControls = computed(() => controlsIslandRef.value?.isOutside ?? true)
 const isOutsideControlsFor250Ms = refDebounced(isOutsideControls, 250)
-const controlsHoldPointer = computed(() =>
-  (controlsIslandRef.value?.overlayActive ?? false) || !isOutsideControls.value || !isOutsideControlsFor250Ms.value,
-)
+const controlsEngaged = computed(() => (controlsIslandRef.value?.overlayActive ?? false) || !isOutsideControls.value)
+const controlsHoldPointer = computed(() => controlsEngaged.value || !isOutsideControlsFor250Ms.value)
+// While the pointer is on or near the Island, it stays where it is, so a button such as Stop walking can be hit as she
+// walks (`resolveControlsHold`). The frame loop decides it from the host cursor; the Island's own hover holds it too.
+let controlsHold = createControlsHoldState()
+const controlsHeld = shallowRef(false)
+let islandExtent = 0
+// A new display or work area moves her rect; a hold kept from the old layout could leave the Island off the window.
+watch(() => {
+  const area = stageDisplay.value?.workArea
+  return area ? `${stageDisplay.value?.id}:${area.x},${area.y},${area.width}x${area.height}` : null
+}, () => {
+  controlsHold = createControlsHoldState()
+  controlsHeld.value = false
+})
 const cursorAwayFromCharacter = computed(() =>
-  cursorPosition.value !== undefined && isOutsideControls.value && !isInsidePaddedRect(cursorPosition.value, characterRect.value),
+  cursorPosition.value !== undefined && isOutsideControls.value && !controlsHeld.value && !isInsidePaddedRect(cursorPosition.value, characterRect.value),
 )
 // The anchor is a zero-height strip on her top edge: the Island's fixed position resolves against it (the transform
 // makes it the containing block), and her body stays canvas for the hit test's `elementFromPoint`.
-// While the pointer is on the Island, it stays where it is, so a button such as Stop walking can be hit as she walks.
 let heldAnchorRect: typeof characterRect.value = null
 const controlsAnchorStyle = computed(() => {
-  if (!controlsHoldPointer.value || !heldAnchorRect || !characterRect.value)
+  if (!controlsHeld.value || !heldAnchorRect || !characterRect.value)
     heldAnchorRect = characterRect.value
   const rect = heldAnchorRect
   return rect ? { left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.width}px`, height: '0px' } : undefined
@@ -506,6 +518,7 @@ const walkingOrHeld = computed(() => {
   const director = motionDiagnostics.snapshot.loadedModelKey === stageModelSelected.value ? motionDiagnostics.snapshot.director : null
   return standsInWorld.value && director !== null && (director.goalX !== null || director.pendingGoal !== null)
 })
+const stopWalkingOffered = computed<boolean>(offered => standsInWorld.value && offersStopWalking(offered ?? false, walkingOrHeld.value, controlsHeld.value))
 function stopWalking() {
   resetFollowMe()
   widgetStageRef.value?.stopStageWalking()
@@ -537,7 +550,20 @@ useRafFn(({ timestamp }) => {
   else {
     followMe = createFollowMeState()
   }
-  const forceCapture = stagePaused.value || press.value !== null || frame.dragging.value || controlsHoldPointer.value
+  // The Island docks to a corner of her top edge and can stick out of her rect by up to its own size, so its layout is
+  // read until it is first measured, then only when the cursor is within the approach distance of her rect widened by
+  // that size.
+  const islandNear = cursor !== null && (controlsHold.held || islandExtent === 0 || isInsidePaddedRect(cursor, rect, controlsApproachDip + islandExtent))
+  const island = islandNear ? controlsIslandRef.value?.element?.getBoundingClientRect() ?? null : null
+  if (island)
+    islandExtent = Math.max(island.width, island.height)
+  controlsHold = resolveControlsHold(controlsHold, { nowMs: timestamp, cursor, island, engaged: controlsEngaged.value })
+  if (controlsHeld.value !== controlsHold.held)
+    controlsHeld.value = controlsHold.held
+  // The host cursor on the Island keeps the pointer as well. On KDE the window can see the pointer leave while it rests
+  // on the Island; the Island's hover then reads outside until the pointer moves, and a press would fall through.
+  const cursorOnControls = isInsidePaddedRect(cursor, island, 0)
+  const forceCapture = stagePaused.value || press.value !== null || frame.dragging.value || controlsHoldPointer.value || cursorOnControls
   const plan = planStageHitRead(hitRead, { nowMs: timestamp, cursor, rect, forceCapture, forceIgnore })
   hitRead = plan.state
   const hit = cursor ? readHit(cursor, plan.read) : undefined
@@ -580,7 +606,7 @@ useRafFn(({ timestamp }) => {
           ref="controlsIslandRef"
           :cursor-away="cursorAwayFromCharacter"
           :move-character="moveCharacter"
-          :stop-walking="walkingOrHeld ? stopWalking : undefined"
+          :stop-walking="stopWalkingOffered ? stopWalking : undefined"
           :[stageOpaqueAttribute]="true"
           @interaction-change="controlsIslandInteractionActive = $event"
         />
