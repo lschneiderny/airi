@@ -7,6 +7,8 @@ import type {
   MotionQaDeleteAllDataResult,
   MotionQaEventsInput,
   MotionQaEventsResult,
+  MotionQaHoldDesktopInput,
+  MotionQaHoldDesktopInputResult,
   MotionQaImportModelInput,
   MotionQaImportModelResult,
   MotionQaRunScenarioInput,
@@ -25,6 +27,7 @@ import {
   MotionQaCommandSchema,
   MotionQaDeleteAllDataResultSchema,
   MotionQaEventsResultSchema,
+  MotionQaHoldDesktopInputResultSchema,
   MotionQaImportModelResultSchema,
   MotionQaRunScenarioResultSchema,
   MotionQaStartCaptureResultSchema,
@@ -49,6 +52,7 @@ interface MotionQaCommands {
   awaitCapture: { input: MotionQaAwaitCaptureInput, result: MotionQaAwaitCaptureResult }
   voiceEvaluate: { input: undefined, result: MotionQaVoiceEvaluateResult }
   deleteAllData: { input: undefined, result: MotionQaDeleteAllDataResult }
+  holdDesktopInput: { input: MotionQaHoldDesktopInput, result: MotionQaHoldDesktopInputResult }
 }
 export type MotionQaCommandName = keyof MotionQaCommands
 
@@ -63,6 +67,7 @@ const resultSchemas: Record<MotionQaCommandName, GenericSchema> = {
   awaitCapture: MotionQaAwaitCaptureResultSchema,
   voiceEvaluate: MotionQaVoiceEvaluateResultSchema,
   deleteAllData: MotionQaDeleteAllDataResultSchema,
+  holdDesktopInput: MotionQaHoldDesktopInputResultSchema,
 }
 
 /** The bridge answered `ok: false`, or its answer broke the contract. */
