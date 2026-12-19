@@ -1,0 +1,226 @@
+import type { MotionQaEvent, MotionQaState } from '@proj-airi/stage-shared/motion-scenario'
+
+/** The parts of a bridge `state` sample the timeline reads. */
+export type TakeState = Pick<MotionQaState, 'modelLoaded' | 'performanceMode'> & {
+  performance: Pick<NonNullable<MotionQaState['performance']>, 'away'> | null
+}
+
+/** One 1 Hz bridge `state` sample, `t` seconds after the take started; `state` is null when the call failed. */
+export interface TakeStateSample {
+  t: number
+  state: TakeState | null
+}
+
+/** One bridge event, `t` seconds after the take started. */
+export type TakeEvent = MotionQaEvent & { t: number }
+
+export type TakePhase = 'watching' | 'idle'
+
+/** Why a sampled second of a phase does not count toward its coverage. */
+export type UncreditedReason = 'missing-sample' | 'model-not-loaded' | 'away' | 'asleep' | 'other-mode'
+
+export interface TakeAct {
+  /** Seconds into the take. */
+  t: number
+  behaviour: string
+  /** The performance mode of the last state sample at or before the start; null before the first sample. */
+  mode: string | null
+  phase: TakePhase
+  /**
+   * `autonomous` for an order of the character mind's own schedule, `requested` for a manual order, `unordered` for a
+   * start no idle-act order preceded within a second, such as a cue around a line or a performer-owned behaviour.
+   */
+  order: 'autonomous' | 'requested' | 'unordered'
+  /** Seconds into the take of the matching end, or null when the take ended first. */
+  endT: number | null
+}
+
+export interface TakePhaseSummary {
+  phase: TakePhase
+  plannedSeconds: number
+  /** Seconds whose sample showed the phase's own mode, not away, not asleep, with the model loaded. */
+  creditedSeconds: number
+  uncredited: Partial<Record<UncreditedReason, number>>
+  autonomousStarts: number
+  distinctAutonomous: number
+  /** Third starts of each A-B-A among the phase's consecutive autonomous starts, as `qa:live2d-mind pace` counts them. */
+  shortRepeats: number
+  cursorEpisodes: number
+}
+
+export interface TakeTimeline {
+  phases: TakePhaseSummary[]
+  acts: TakeAct[]
+}
+
+const SLEEP_BEHAVIOURS = new Set(['sleep'])
+/** An order and its idle start are one mind step and one performer report apart. */
+const ORDER_MATCH_SECONDS = 1
+
+interface IdleActIntent {
+  kind?: string
+  act?: string
+  requested?: boolean
+}
+
+function idleActIntents(event: TakeEvent): IdleActIntent[] {
+  if (event.kind !== 'mind' || typeof event.payload.intents !== 'string')
+    return []
+  try {
+    return (JSON.parse(event.payload.intents) as IdleActIntent[]).filter(intent => intent.kind === 'idle-act')
+  }
+  catch {
+    return []
+  }
+}
+
+function countShortRepeats(kinds: readonly string[]): number {
+  let repeats = 0
+  for (let index = 2; index < kinds.length; index++) {
+    if (kinds[index] === kinds[index - 2] && kinds[index] !== kinds[index - 1])
+      repeats++
+  }
+  return repeats
+}
+
+/**
+ * Reads a desktop take's samples and events into its coverage and acts. Each state sample stands for the time until
+ * the next one (the last for one second), so credited seconds follow the 1 Hz sampling. A second counts toward its
+ * planned phase only when the sample shows that phase's mode, the user present, no sleep under way, and the model
+ * loaded; anything else is reported by reason and never credited.
+ */
+export function summarizeTake(input: { watchSeconds: number, idleSeconds: number, states: readonly TakeStateSample[], events: readonly TakeEvent[] }): TakeTimeline {
+  const total = input.watchSeconds + input.idleSeconds
+  const phaseAt = (t: number): TakePhase => t < input.watchSeconds ? 'watching' : 'idle'
+  const states = [...input.states].filter(sample => sample.t >= 0 && sample.t < total).sort((a, b) => a.t - b.t)
+  const events = [...input.events].sort((a, b) => a.t - b.t)
+
+  // Sleep spans from the performer's own reports.
+  const sleeping: { from: number, to: number }[] = []
+  let sleepFrom: number | null = null
+  for (const event of events) {
+    if (event.kind !== 'idle' || !SLEEP_BEHAVIOURS.has(String(event.payload.behaviour)))
+      continue
+    if (event.payload.phase === 'start') {
+      sleepFrom ??= event.t
+    }
+    else if (sleepFrom !== null) {
+      sleeping.push({ from: sleepFrom, to: event.t })
+      sleepFrom = null
+    }
+  }
+  if (sleepFrom !== null)
+    sleeping.push({ from: sleepFrom, to: total })
+  const asleepAt = (t: number) => sleeping.some(span => t >= span.from && t < span.to)
+
+  const phases = new Map<TakePhase, TakePhaseSummary>(([['watching', input.watchSeconds], ['idle', input.idleSeconds]] as const).map(([phase, seconds]) => [phase, {
+    phase,
+    plannedSeconds: seconds,
+    creditedSeconds: 0,
+    uncredited: {},
+    autonomousStarts: 0,
+    distinctAutonomous: 0,
+    shortRepeats: 0,
+    cursorEpisodes: 0,
+  }]))
+  const addUncredited = (phase: TakePhase, reason: UncreditedReason, seconds: number) => {
+    const summary = phases.get(phase)!
+    summary.uncredited[reason] = (summary.uncredited[reason] ?? 0) + seconds
+  }
+
+  // Walk the take in sample intervals, split at the phase boundary.
+  const cuts = [0, ...states.map(sample => sample.t), input.watchSeconds, total].filter((t, index, all) => t >= 0 && t <= total && all.indexOf(t) === index).sort((a, b) => a - b)
+  let sampleIndex = -1
+  for (let index = 0; index + 1 < cuts.length; index++) {
+    const from = cuts[index]
+    const to = cuts[index + 1]
+    while (sampleIndex + 1 < states.length && states[sampleIndex + 1].t <= from)
+      sampleIndex++
+    const phase = phaseAt(from)
+    const sample = sampleIndex >= 0 ? states[sampleIndex] : undefined
+    // A sample older than two seconds no longer describes this interval.
+    const state = sample && from - sample.t < 2 ? sample.state : null
+    const seconds = to - from
+    if (!state)
+      addUncredited(phase, 'missing-sample', seconds)
+    else if (!state.modelLoaded)
+      addUncredited(phase, 'model-not-loaded', seconds)
+    else if (state.performance?.away)
+      addUncredited(phase, 'away', seconds)
+    else if (asleepAt(from))
+      addUncredited(phase, 'asleep', seconds)
+    else if (state.performanceMode !== phase)
+      addUncredited(phase, 'other-mode', seconds)
+    else
+      phases.get(phase)!.creditedSeconds += seconds
+  }
+
+  const modeAt = (t: number) => {
+    let mode: string | null = null
+    for (const sample of states) {
+      if (sample.t > t)
+        break
+      mode = sample.state?.performanceMode ?? mode
+    }
+    return mode
+  }
+
+  const orders: { t: number, act: string, requested: boolean, used: boolean }[] = events.flatMap(event => idleActIntents(event).map(intent => ({ t: event.t, act: String(intent.act), requested: intent.requested === true, used: false })))
+  const acts: TakeAct[] = []
+  const open = new Map<string, TakeAct>()
+  for (const event of events) {
+    if (event.t < 0 || event.t >= total)
+      continue
+    if (event.kind === 'mind' && typeof event.payload.stimulus === 'string' && event.payload.stimulus.split(',').includes('cursor') && typeof event.payload.intents === 'string' && event.payload.intents.includes('cursor-episode'))
+      phases.get(phaseAt(event.t))!.cursorEpisodes++
+    if (event.kind !== 'idle')
+      continue
+    const behaviour = String(event.payload.behaviour)
+    if (event.payload.phase === 'start') {
+      const order = orders.find(candidate => !candidate.used && candidate.act === behaviour && event.t - candidate.t >= -0.05 && event.t - candidate.t <= ORDER_MATCH_SECONDS)
+      if (order)
+        order.used = true
+      const act: TakeAct = { t: event.t, behaviour, mode: modeAt(event.t), phase: phaseAt(event.t), order: order ? (order.requested ? 'requested' : 'autonomous') : 'unordered', endT: null }
+      acts.push(act)
+      open.set(behaviour, act)
+    }
+    else {
+      const act = open.get(behaviour)
+      if (act) {
+        act.endT = event.t
+        open.delete(behaviour)
+      }
+    }
+  }
+
+  for (const summary of phases.values()) {
+    const kinds = acts.filter(act => act.phase === summary.phase && act.order === 'autonomous').map(act => act.behaviour)
+    summary.autonomousStarts = kinds.length
+    summary.distinctAutonomous = new Set(kinds).size
+    summary.shortRepeats = countShortRepeats(kinds)
+  }
+  return { phases: [...phases.values()], acts }
+}
+
+function clock(seconds: number) {
+  const whole = Math.max(0, Math.floor(seconds))
+  return `${String(Math.floor(whole / 60)).padStart(2, '0')}:${String(whole % 60).padStart(2, '0')}`
+}
+
+/**
+ * The review sheet of a take: coverage per phase and every act start with its playback time, for a person to step
+ * through the uncut video. It carries no verdict on how the motion looks.
+ */
+export function formatTakeReview(title: string, timeline: TakeTimeline): string {
+  const lines = [`# ${title}`, '', '| Phase | Planned | Credited | Not credited | Autonomous starts | Distinct | A-B-A | Cursor episodes |', '| --- | --- | --- | --- | --- | --- | --- | --- |']
+  for (const phase of timeline.phases) {
+    const uncredited = Object.entries(phase.uncredited).filter(([, seconds]) => seconds >= 0.05).map(([reason, seconds]) => `${reason} ${seconds.toFixed(1)} s`).join(', ') || 'none'
+    lines.push(`| ${phase.phase} | ${phase.plannedSeconds} s | ${phase.creditedSeconds.toFixed(1)} s | ${uncredited} | ${phase.autonomousStarts} | ${phase.distinctAutonomous} | ${phase.shortRepeats} | ${phase.cursorEpisodes} |`)
+  }
+  lines.push('', '| Start | End | Act | Order | Mode | Notes |', '| --- | --- | --- | --- | --- | --- |')
+  for (const act of timeline.acts)
+    lines.push(`| ${clock(act.t)} | ${act.endT === null ? 'open' : clock(act.endT)} | ${act.behaviour} | ${act.order} | ${act.mode ?? 'unknown'} | |`)
+  if (!timeline.acts.length)
+    lines.push('| | | none | | | |')
+  return `${lines.join('\n')}\n`
+}

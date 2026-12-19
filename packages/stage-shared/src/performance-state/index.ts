@@ -177,7 +177,7 @@ const MODE_DWELL_MS = 300
 /** How long `listening` outlives the moment user speech ends, bridging pauses between words. Tuning: match the VAD's end-of-speech latency. */
 const LISTENING_RELEASE_MS = 500
 /** Desktop input more recent than this counts as an active user. Tuning: lower if the character watches too long after the user stops. */
-const WATCHING_INPUT_IDLE_SECONDS = 10
+export const WATCHING_INPUT_IDLE_SECONDS = 10
 /** A pointer move more recent than this counts as activity and draws attention to the cursor. Tuning: lower for a twitchier cursor follow. */
 const WATCHING_CURSOR_RECENT_MS = 3000
 /** Screen change above this fraction counts as something to watch, such as video or scrolling. Tuning: raise if static desktops trigger watching. */
