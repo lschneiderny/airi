@@ -178,6 +178,12 @@ export class MotionQaBridgeClient {
    * Like `waitForBridge`, but any `ok: true` answer to `state` counts, whatever its shape. For a caller that needs only
    * a live bridge: `qa:bench` measures past commits, whose state contract can predate this one.
    */
+  /** The `state` answer without the contract check, for an app built from a commit whose state shape can differ. */
+  async stateAnswer(timeoutMs: number): Promise<unknown> {
+    const command = MotionQaBridgeClient.dispatchExpression(MotionQaBridgeClient.commandText('state', undefined))
+    return MotionQaBridgeClient.readAnswer('state', await this.renderer.evaluate<unknown>(command, timeoutMs))
+  }
+
   async waitForBridgeAnswer(options: WaitForBridgeOptions): Promise<void> {
     const command = MotionQaBridgeClient.dispatchExpression(MotionQaBridgeClient.commandText('state', undefined))
     await this.pollUntilUp(async timeoutMs => MotionQaBridgeClient.readAnswer('state', await this.renderer.evaluate<unknown>(command, timeoutMs)), options)
