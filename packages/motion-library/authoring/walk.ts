@@ -234,6 +234,11 @@ const SHORTEN_RISE = 0.82
 /** The heading a start or a stride blends in while the stepping foot swings, degrees either way. */
 const STEER = 12
 
+/** The first frame of a 30 fps track at or after `time`. */
+function frameAfter(time: number): number {
+  return Math.ceil(time * 30 - 1e-9) / 30
+}
+
 /** A stop: the left foot comes alongside the right, the trunk carries on a little and settles back. */
 function stopClip(id: string, style: StepStyle): AuthoredClip {
   const T = style.duration
@@ -248,6 +253,9 @@ function stopClip(id: string, style: StepStyle): AuthoredClip {
   // The brake begins as the foot loads: the hips carry a little less far and sit a little higher there, and keep
   // more of their speed to 0.3 s, so the speed falls over the whole brake instead of within two frames.
   const loading = (key: Key): Key => key.root && key.at > 0 ? { ...key, root: [key.root[0], key.root[1] + 0.01, key.root[2] * 0.93] } : key
+  // Her hips come over the middle of her feet as the trunk overshoots. From the first frame after that, her weight has
+  // crossed onto the foot that landed, so a stop that does not end her walk may hand over to a turn or a start there.
+  const centred = 0.68
   return {
     id,
     kind: 'travel',
@@ -263,7 +271,7 @@ function stopClip(id: string, style: StepStyle): AuthoredClip {
       { at: land, root: [-0.008, 1.118, rest - 0.012], pose: { hips: [3, 0, 0], spine: [5, 0, 0], chest: [3, 0, 0], head: [-3, 0, 0], ...leg(P, -2, 8, 0, 0, 2.5), ...leg(S, -9, 10, -2, -2, 2.5) } },
       // The trunk overshoots forward as the feet stop, then settles back past upright and comes to rest. The hips ease
       // into the stance without drawing back, so her root never moves against the way she walked.
-      { at: 0.68, root: [0, 1.126, rest - 0.006], pose: { hips: [2, 0, 0], spine: [4, 0, 0], chest: [4.5, 0, 0], neck: [0, 0, 0], head: [-2.5, 0, 0], ...leg(P, -3.5, 9, 0, 0, 2.5), ...leg(S, -3.5, 9, 0, 0, 2.5), ...arms(S, -4) } },
+      { at: centred, root: [0, 1.126, rest - 0.006], pose: { hips: [2, 0, 0], spine: [4, 0, 0], chest: [4.5, 0, 0], neck: [0, 0, 0], head: [-2.5, 0, 0], ...leg(P, -3.5, 9, 0, 0, 2.5), ...leg(S, -3.5, 9, 0, 0, 2.5), ...arms(S, -4) } },
       { at: 0.88, root: [0, 1.132, rest - 0.0025], pose: { hips: [-0.5, 0, 0], spine: [0, 0, 0], chest: [0.5, 0, 0], head: [2.5, 0, 0], ...arms(P, -2) } },
       { at: end, root: [0, STANCE_HEIGHT, rest], pose: STANCE },
     ],
@@ -272,7 +280,7 @@ function stopClip(id: string, style: StepStyle): AuthoredClip {
       { foot: P, start: 0, end, pivots: [{ kind: 'heel', start: 0, end: 0.16 * T }, { kind: 'flat', start: 0.16 * T, end }] },
       { foot: S, start: land, end, pivots: [{ kind: 'heel', start: land, end: land + 0.06 }, { kind: 'flat', start: land + 0.06, end }] },
     ],
-    exits: [end],
+    exits: [frameAfter(centred), end],
   }
 }
 
@@ -290,6 +298,8 @@ function brakeTurnClip(): AuthoredClip {
   const { roll, land } = PIVOT
   const end = 1.1
   const rest = 0.3
+  // As in a stop: once her hips come over the middle of her feet, a turn on from here may take over.
+  const centred = 0.8
   return {
     id: 'walk-turn-left',
     kind: 'travel',
@@ -307,7 +317,7 @@ function brakeTurnClip(): AuthoredClip {
       { at: 0.4, root: [-0.03, 1.108, rest - 0.03], pose: { hips: [3, 0, 1], spine: [4, 0, -1], chest: [2, 0, 0], head: [-2, 0, 0], ...leg(P, -3, 13, 10, 0, 2.5), ...leg(S, -10, 40, 8, 6, 3) } },
       { at: 0.55, root: [-0.022, 1.11, rest - 0.016], pose: { ...leg(P, -3, 12, 6, 0, 2.5), ...leg(S, -12, 14, -2, -2, 2.5) } },
       { at: land, root: [-0.012, 1.116, rest - 0.01], pose: { hips: [3, 0, 0], spine: [5, 0, 0], chest: [3, 0, 0], head: [-3, 0, 0], ...leg(P, -2, 9, 0, 0, 2.5), ...leg(S, -7.5, 8, 0, 0, 2.5) } },
-      { at: 0.8, root: [0, 1.126, rest - 0.004], pose: { hips: [2, 0, 0], spine: [3.5, 0, 0], chest: [3.5, 0, 0], neck: [0, 0, 0], head: [-2, 0, 0], ...leg(P, -3.5, 9, 0, 0, 2.5), ...leg(S, -3.5, 9, 0, 0, 2.5), ...arms(S, -3) } },
+      { at: centred, root: [0, 1.126, rest - 0.004], pose: { hips: [2, 0, 0], spine: [3.5, 0, 0], chest: [3.5, 0, 0], neck: [0, 0, 0], head: [-2, 0, 0], ...leg(P, -3.5, 9, 0, 0, 2.5), ...leg(S, -3.5, 9, 0, 0, 2.5), ...arms(S, -3) } },
       { at: 0.95, root: [0, 1.132, rest - 0.001], pose: { hips: [-0.5, 0, 0], spine: [0, 0, 0], chest: [0.5, 0, 0], head: [2, 0, 0], ...arms(P, -2) } },
       { at: end, root: [0, STANCE_HEIGHT, rest], pose: STANCE },
     ],
@@ -316,7 +326,7 @@ function brakeTurnClip(): AuthoredClip {
       { foot: P, start: 0, end, pivots: [{ kind: 'heel', start: 0, end: 0.16 * T }, { kind: 'flat', start: 0.16 * T, end: roll }, { kind: 'ball', start: roll, end: land }, { kind: 'flat', start: land, end }] },
       { foot: S, start: land, end, pivots: [{ kind: 'flat', start: land, end }] },
     ],
-    exits: [end],
+    exits: [frameAfter(centred), end],
   }
 }
 

@@ -75,7 +75,7 @@ export const MAX_START_HEADING = (100 * Math.PI) / 180
 /** An entry that can turn this far is a pivot, chosen for turning. */
 const PIVOT_TURN = Math.PI / 4
 /** A goal further round than this from her heading, radians, makes a walking body brake instead of striding on. */
-const BRAKE_HEADING = Math.PI / 2.4
+export const BRAKE_HEADING = Math.PI / 2.4
 /** A stride's length may stretch or shrink this much to land on the goal. */
 export const MAX_WARP = 0.1
 /**
@@ -136,7 +136,7 @@ function clampTurn(entry: TravelEntry, heading: number): number {
 }
 
 /** An entry that turns her on the spot: it swings her round its planted foot without carrying her anywhere. */
-function turnsInPlace(entry: TravelEntry): boolean {
+export function turnsInPlace(entry: TravelEntry): boolean {
   return entry.role === 'step' && entry.distance === 0 && entry.turn.max > SMALL_TURN
 }
 

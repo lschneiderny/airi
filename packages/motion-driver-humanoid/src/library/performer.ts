@@ -9,7 +9,7 @@ import { add, BONE_GROUP, footPoint, IDENTITY, LIBRARY_BONES, multiply, rotate, 
 import { clampStyle, DEFAULT_STYLE } from '../acting'
 import { createRandomStream } from '../random'
 import { createAttention, REST_ATTENTION, TRAVEL_ATTENTION } from './attention'
-import { actFamily, ARRIVE_TOLERANCE, chooseAct, chooseTravel, isWholeBody, stepShift, styleOf, turnVector } from './matching'
+import { actFamily, ARRIVE_TOLERANCE, BRAKE_HEADING, chooseAct, chooseTravel, isWholeBody, stepShift, styleOf, turnsInPlace, turnVector } from './matching'
 import { conjugateQ, difference, partial, smoothstep, unit3, wrapAngle, yawQuat } from './math'
 
 const FEET = ['left', 'right'] as const
@@ -350,6 +350,8 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
   let deferredWave: LibraryActRequest | null = null
   /** The goal the playing entry was chosen for. */
   let decidedGoal: Goal | null = null
+  /** The stop that last decided at its early exit, so it decides again there only for a newer goal. */
+  let braked: Instance | null = null
   /** The last goal she was given. */
   let lastGoal: Goal | null = null
   /** The goal she last arrived at, which a turn to `facing` keeps her at until she is given another. */
@@ -506,12 +508,20 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     return { distance: Math.hypot(ahead[0], ahead[2]), heading: Math.atan2(ahead[0], ahead[2]), urgency: intent.goal.urgency }
   }
 
-  function decide(events: LibraryEvent[], intent: LibraryIntent, at: number, pose: LibraryPose, dt: number): void {
-    const { features: live, lean } = features(pose, dt)
+  /**
+   * `landed`, at a stop's early exit: the foot that landed, the only one that may anchor what comes next. Only a turn on
+   * the spot takes over there; without one the stop plays on to its end.
+   */
+  function decide(events: LibraryEvent[], intent: LibraryIntent, at: number, pose: LibraryPose, dt: number, landed: Foot | null = null): void {
+    const measured = features(pose, dt)
+    const live = landed ? { ...measured.features, support: landed } : measured.features
+    const lean = measured.lean
     const goal = goalQuery(intent, pose)
     decidedGoal = goalOf(intent)
     const from = current.entry ? current.entry.role : 'rest'
     const choice = chooseTravel(library.travel, { from, current: current.entry, pose: live, lean, goal, repeats, pivotOffsets, settle: settleFor(intent) }, random)
+    if (landed && (!choice.entry || !turnsInPlace(choice.entry)))
+      return
     if (choice.fallback) {
       if (lastFallback !== choice.fallback)
         events.push({ kind: 'fallback', time: at, reason: choice.fallback })
@@ -555,6 +565,28 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
     const stepping = choice.entry.foot
     const anchor: Foot = stepping === 'left' ? 'right' : 'left'
     begin(track, choice.entry, at, pose, anchor, choice.warp, choice.steer)
+  }
+
+  /**
+   * When a stop that leaves her goal behind her hands over before its end: at the first exit its track lists, once her
+   * free foot has landed and her weight goes onto it, or as soon as a newer goal comes after that exit. A stop that
+   * brings her to her goal or leaves it ahead of her, or one asked to stop walking, plays its whole settle. Null while
+   * the stop plays on.
+   */
+  function brakeExit(intent: LibraryIntent, dt: number): number | null {
+    if (current.entry?.role !== 'stop' || !intent.goal || (current === braked && !goalChanged(intent)))
+      return null
+    const duration = trackDuration(current.track)
+    const exit = current.track.exits.find(at => at < duration - 1e-9)
+    const at = exit === undefined ? null : current.start + exit
+    if (at === null || time < at - 1e-9)
+      return null
+    const end = sampleInstance(current, current.start + duration).root
+    const ahead = rotate(yawQuat(-heading()), sub([intent.goal.x, 0, intent.goal.z], [end[0], 0, end[2]]))
+    if (Math.hypot(ahead[0], ahead[2]) < ARRIVE_TOLERANCE || Math.abs(Math.atan2(ahead[0], ahead[2])) <= BRAKE_HEADING)
+      return null
+    // Reached this update, it hands over on the exit itself; a goal that comes later, when it comes.
+    return at > time - dt ? at : time
   }
 
   /** How long after a stride begins it still matches the entries that begin like it: while its stepping foot trails. */
@@ -1149,18 +1181,21 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
       wholeBody = null
       begin(restTrack(), null, time, { ...compose(time, false).pose, contacts: previous.contacts }, 'both', 1, 0, 0, BLEND_SECONDS)
     }
-    // Hand over at the end of a travel entry; at rest, a new goal may start a walk at once.
+    // Hand over at the end of a travel entry, or a stop at its early exit; at rest, a new goal may start a walk at once.
     // A whole-body act holds her where she is: no travel decision while it plays.
     for (let guard = wholeBody === null ? 0 : 4; guard < 4; guard++) {
       const end = current.entry ? current.start + trackDuration(current.track) : null
-      const due = end !== null ? time >= end - 1e-9 : intent.goal !== null
+      const early = previous && end !== null && time < end - 1e-9 ? brakeExit(intent, dt) : null
+      const due = early !== null || (end !== null ? time >= end - 1e-9 : intent.goal !== null)
       if (!due || !previous)
         break
-      const at = end ?? time
+      if (early !== null)
+        braked = current
+      const at = early ?? end ?? time
       // The switch blends travel into travel; acts are layered once, after the blend.
       const before = { ...compose(at, false).pose, contacts: previous.contacts }
       const was = current
-      decide(events, intent, at, before, dt)
+      decide(events, intent, at, before, dt, early !== null ? was.entry!.foot : null)
       if (current === was)
         break
     }

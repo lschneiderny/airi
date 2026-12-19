@@ -258,7 +258,7 @@
       "id": "walk-stop-left",
       "kind": "travel",
       "file": "v1/tracks/walk-stop-left.json",
-      "contentId": "sha256:712ed64c1d63caa5edd71bb005c427669d1b015fa496fd61df28f9e08b3b56b6",
+      "contentId": "sha256:eb193381da2d3b2a5bb7bdffe29dc033493dd24df2eb8160c23a8d46f9058575",
       "provenance": {
         "source": "original",
         "authors": [
@@ -279,7 +279,7 @@
       "id": "walk-stop-right",
       "kind": "travel",
       "file": "v1/tracks/walk-stop-right.json",
-      "contentId": "sha256:f3eea91235b2bc3afe3738ade0b3e67e21befa23ad62df5e58e250e25c801b27",
+      "contentId": "sha256:dd3631ada0c72db38b337f37bd643647071fb15277db1baa71a64fbd7bd43ba0",
       "provenance": {
         "source": "original",
         "authors": [
@@ -300,7 +300,7 @@
       "id": "walk-stop-short-left",
       "kind": "travel",
       "file": "v1/tracks/walk-stop-short-left.json",
-      "contentId": "sha256:e4a47e505c05501b9a686ac8fbb3750795984940ae0383765ad362cf0204737f",
+      "contentId": "sha256:598ef16b1984e732dc739e38d264245c2835744c7112cfdd4c00f8e9d9c990d0",
       "provenance": {
         "source": "original",
         "authors": [
@@ -321,7 +321,7 @@
       "id": "walk-stop-short-right",
       "kind": "travel",
       "file": "v1/tracks/walk-stop-short-right.json",
-      "contentId": "sha256:bed131bc7dc4a8f8c9392d65d7e426b8fa4434372bfae1ebea775f7cee2c00b7",
+      "contentId": "sha256:c3f202d5ef5bf3f8e5a8d2a4748253cba1cae9172f7f3da74f3f60767ecb9f78",
       "provenance": {
         "source": "original",
         "authors": [
@@ -342,7 +342,7 @@
       "id": "walk-turn-left",
       "kind": "travel",
       "file": "v1/tracks/walk-turn-left.json",
-      "contentId": "sha256:c926265b411cc9a5a2f6fb29038291b6c499f3a67c42ab553a2f955b8ff24039",
+      "contentId": "sha256:944c0a57909835f3cda74ce4aa0962fe172c06584fb81cb06307a5d159c41640",
       "provenance": {
         "source": "original",
         "authors": [
@@ -363,7 +363,7 @@
       "id": "walk-turn-right",
       "kind": "travel",
       "file": "v1/tracks/walk-turn-right.json",
-      "contentId": "sha256:0bf1dad42e8835e831ac1d62b62e93c1f90903c176b7b955e7d3b63ae28e4d88",
+      "contentId": "sha256:65145690e717d7c0227aa361ddbd0ddc4cde7a0e13b8ebff56eec9b3986380fc",
       "provenance": {
         "source": "original",
         "authors": [

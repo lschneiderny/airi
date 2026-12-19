@@ -1,5 +1,6 @@
 import type { Foot, LibraryBone, MotionLibrary, Quat, Vec3 } from '@proj-airi/motion-library'
 
+import type { LibraryIntent, LibraryPerformerFrame } from './performer'
 import type { FootPoints, LibraryRigRest, RigPose } from './rig'
 import type { LibraryTrialCue, LibraryTrialFrame } from './trial'
 
@@ -178,6 +179,50 @@ describe('library trial', () => {
         expect(chosen(frames.slice(choice))[0]).toMatch(/^walk-(stop|turn)-/)
       }
     }
+  })
+
+  it('turns back from a brake once her weight crosses onto the foot that landed, and plays out the settle of a stop that arrives or is withdrawn', () => {
+    const play = (goalAt: (index: number) => LibraryIntent['goal'], frames = 480) => {
+      const performer = createLibraryPerformer({ library, seed: 2, start: START })
+      return Array.from({ length: frames }, (_, index) => performer.step(DT, { goal: goalAt(index), act: null }))
+    }
+    const choices = (frames: LibraryPerformerFrame[]) => frames.flatMap(frame => frame.events.flatMap(event => event.kind === 'travel-choice' ? [event] : []))
+    const ahead = { x: 6, z: 0, urgency: 0.5 }
+    const back = { x: 0, z: 0, urgency: 0.5 }
+    // The goal reverses on the update after a heel strike: she brakes over the landing foot.
+    const strike = play(() => ahead).findIndex((frame, index) => index > 60 && frame.events.some(event => event.kind === 'travel-choice' && event.chosen.includes('stride')))
+    const reversed = play(index => index > strike ? back : ahead)
+    const [brake, turn] = choices(reversed).filter(choice => choice.time > (strike + 1) * DT)
+    expect(brake!.chosen).toMatch(/^walk-(stop|turn)-/)
+    const stop = library.tracks.get(brake!.chosen)!
+    // Her free foot lands flat and her hips come over the middle of her feet; the turn takes over there, pivoting on that
+    // foot, long before the settle would end.
+    const exit = brake!.time - brake!.phase + stop.exits[0]!
+    expect(stop.exits[0]).toBeLessThanOrEqual(trackDuration(stop) - 0.3)
+    expect(turn!.time).toBeCloseTo(exit, 6)
+    expect(turn!.chosen).toBe(`turn-step-${brake!.chosen.endsWith('-right') ? 'left' : 'right'}`)
+    const landed = brake!.chosen.endsWith('-right') ? 'right' : 'left'
+    const at = (time: number) => reversed[Math.round(time / DT) - 1]!
+    expect(at(exit).pose.contacts[landed]?.pivot).toBe('flat')
+    expect(at(exit + DT).pose.contacts[landed]?.id).toBe(at(exit).pose.contacts[landed]?.id)
+    // Withdrawn before the exit, the stop plays its whole settle and nothing starts again.
+    const withdrawn = play(index => index <= strike ? ahead : index === strike + 1 ? back : null)
+    const after = choices(withdrawn).filter(choice => choice.time > brake!.time + DT / 2)
+    expect(after).toEqual([])
+    // A stop that brings her to her goal settles to its end before the rest takes over.
+    const arrival = play(() => ahead, 720)
+    const last = choices(arrival).at(-1)!
+    expect(last.chosen).toMatch(/^walk-stop-/)
+    const arrive = arrival.flatMap(frame => frame.events).find(event => event.kind === 'arrive')!
+    expect(arrive.time).toBeCloseTo(last.time - last.phase + trackDuration(library.tracks.get(last.chosen)!), 6)
+    // Reversed during that stop, she turns at its exit on the foot that landed and never lifts that foot first.
+    const braking = arrival.findIndex(frame => frame.events.some(event => event.kind === 'travel-choice' && event.chosen === last.chosen))
+    const late = choices(play(index => index < braking + 9 ? ahead : back)).find(choice => choice.time > last.time + DT / 2)!
+    expect(late.chosen).toBe(`turn-step-${last.chosen.endsWith('-right') ? 'left' : 'right'}`)
+    expect(late.time).toBeCloseTo(last.time - last.phase + library.tracks.get(last.chosen)!.exits[0]!, 6)
+    // A goal far off to her side asks for a walk, not a turn on the spot: the stop settles first.
+    const aside = choices(play(index => index < braking + 10 ? ahead : { x: 5.9, z: 15, urgency: 0.5 })).find(choice => choice.time > last.time + DT / 2)!
+    expect(aside.time).toBeCloseTo(last.time - last.phase + trackDuration(library.tracks.get(last.chosen)!), 6)
   })
 
   it('reconsiders a landed stride when only the depth of a goal moves, unless the goal is a place on a line', () => {
