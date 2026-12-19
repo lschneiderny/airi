@@ -1,0 +1,151 @@
+import type { ScriptedUserStep } from './plan'
+import type { TakeEvent, TakeStateSample, TakeTimeline } from './timeline'
+
+import process from 'node:process'
+
+import { spawnSync } from 'node:child_process'
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+
+import { errorMessageFrom } from '@moeru/std'
+
+import { AppSessionCore } from '../session/app-session'
+import { playMacPointer, warpSteps } from '../t3/pointer-macos'
+import { recordStage } from '../t3/screencast'
+import { movePath, planScriptedUser, takeInputIdleSeconds } from './plan'
+import { formatTakeReview, summarizeTake } from './timeline'
+
+export interface TakeOptions {
+  model: string
+  kind: 'live2d' | 'mmd' | 'vrm'
+  watchSeconds: number
+  idleSeconds: number
+  seed: number
+  out: string
+}
+
+export interface TakeResult {
+  ok: boolean
+  timeline?: TakeTimeline
+  error?: string
+}
+
+/** Pointer moves need a backend that moves the real cursor the main process polls; only the macOS warp is wired. */
+function pointerBackend(): ((path: { atMs: number, point: { x: number, y: number } }[]) => Promise<unknown>) | null {
+  if (process.platform !== 'darwin')
+    return null
+  return async path => await playMacPointer(path.flatMap(({ atMs, point }) => warpSteps(point).map(step => ({ ...step, atMs }))))
+}
+
+/**
+ * Records one unforced desktop take: the model in the stage window at its default size, `watchSeconds` of a scripted
+ * user working beside her, then `idleSeconds` without input, as one continuous screencast in real time. Only desktop
+ * input is controlled: the input idle time and a quiet, unlocked desktop through the bridge's `holdDesktopInput`, and
+ * the real cursor through the platform's warp. Nothing is requested or overridden; Natural, idle activities, cursor
+ * and chat attention stay on. Writes `take.mp4`, `states.jsonl`, `events.jsonl`, `user.jsonl`, `timeline.json`,
+ * `review.md`, `page-errors.json` and `app.log` to `out`.
+ */
+export async function runTake(options: TakeOptions, repoRoot: string, signal?: AbortSignal): Promise<TakeResult> {
+  mkdirSync(options.out, { recursive: true })
+  const log = (line: string) => appendFileSync(join(options.out, 'take.log'), `${new Date().toISOString()} ${line}\n`)
+  const total = options.watchSeconds + options.idleSeconds
+  const states: TakeStateSample[] = []
+  const events: TakeEvent[] = []
+  const warp = pointerBackend()
+  const session = await AppSessionCore.open({ repoRoot, run: { tool: 'app', label: 'take' }, signal })
+  try {
+    const { stage, bridge, initialState } = await session.start({ launch: {}, bridge: { step: 'ready', timeoutMs: 240_000 }, collectPageErrors: true })
+    log(`defaults cursorAttention=${initialState?.cursorAttention} chatAttention=${initialState?.chatAttention} idleActivities=${initialState?.idleActivities}`)
+    log(`import ${JSON.stringify(await session.importModel(options.model, options.kind))}`)
+    const configured = await bridge.call('configure', { driver: 'natural', idleActivities: true, cursorAttention: true, chatAttention: true }, 30_000)
+    log(`configured driver=${configured.driver} modelLoaded=${configured.modelLoaded}`)
+    const geometry = await stage.evaluate<{ x: number, y: number, width: number, height: number, display: { x: number, y: number, width: number, height: number } }>(
+      `({ x: screenX, y: screenY, width: outerWidth, height: outerHeight, display: { x: screen.availLeft ?? 0, y: screen.availTop ?? 0, width: screen.width, height: screen.height } })`,
+    )
+    log(`stage window ${JSON.stringify(geometry)}; pointer ${warp ? 'warped' : 'not moved on this platform'}`)
+    const { start, steps } = planScriptedUser({ seed: options.seed, watchSeconds: options.watchSeconds, display: geometry.display, avoid: geometry })
+    if (warp)
+      await warp([{ atMs: 0, point: start }])
+
+    let lastInputMs = 0
+    // Ends the desktop, poll and user loops once the recording has its frames.
+    const done = new AbortController()
+    let lastSeq = (await bridge.call('events', {}, 10_000)).lastSeq
+    const t0 = Date.now()
+    const elapsed = () => Date.now() - t0
+
+    // The desktop input the stage reads, every 250 ms: the producer samples at 1 Hz, so each sample carries a fresh value.
+    const desktop = (async () => {
+      while (!done.signal.aborted) {
+        const idleSeconds = takeInputIdleSeconds({ elapsedMs: elapsed(), watchSeconds: options.watchSeconds, idleSeconds: options.idleSeconds, lastInputMs })
+        await bridge.call('holdDesktopInput', { idleSeconds }, 5_000).catch(error => log(`holdDesktopInput failed: ${errorMessageFrom(error)}`))
+        await sleep(250)
+      }
+    })()
+    const poll = (async () => {
+      while (!done.signal.aborted) {
+        const state = await bridge.call('state', undefined, 5_000).catch(() => null)
+        const row = { t: elapsed() / 1000, state }
+        states.push(row)
+        appendFileSync(join(options.out, 'states.jsonl'), `${JSON.stringify(row)}\n`)
+        const batch = await bridge.call('events', { sinceSeq: lastSeq }, 5_000).catch(() => null)
+        if (batch) {
+          if (batch.events[0] && batch.events[0].seq > lastSeq + 1)
+            log(`events lost between ${lastSeq} and ${batch.events[0].seq}`)
+          for (const event of batch.events) {
+            const row = { ...event, t: (event.time - t0) / 1000 }
+            events.push(row)
+            appendFileSync(join(options.out, 'events.jsonl'), `${JSON.stringify(row)}\n`)
+          }
+          lastSeq = batch.lastSeq
+        }
+        await sleep(1_000)
+      }
+    })()
+    const user = (async () => {
+      for (const step of steps as ScriptedUserStep[]) {
+        await sleep(Math.max(0, step.atMs - elapsed()))
+        if (done.signal.aborted)
+          return
+        if (step.kind === 'move' && warp)
+          await warp(movePath(step)).catch(error => log(`pointer move failed: ${errorMessageFrom(error)}`))
+        lastInputMs = elapsed()
+        appendFileSync(join(options.out, 'user.jsonl'), `${JSON.stringify({ t: lastInputMs / 1000, ...step })}\n`)
+      }
+    })()
+
+    log('recording')
+    const recording = await recordStage(stage, join(options.out, 'frames'), total, signal)
+    done.abort()
+    await Promise.all([desktop, poll, user])
+    await bridge.call('holdDesktopInput', { idleSeconds: null }, 5_000).catch(() => {})
+    log(`recorded ${JSON.stringify(recording)}`)
+
+    // The uncut take at the compositor's frame timing, as constant 60 fps; the frames go once the video holds them.
+    const video = join(options.out, 'take.mp4')
+    const encode = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', join(options.out, 'frames/recording.ffconcat'), '-fps_mode', 'cfr', '-r', '60', '-c:v', 'libx264', '-crf', '16', '-pix_fmt', 'yuv420p', video], { stdio: 'inherit' })
+    const probe = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', video], { encoding: 'utf8' })
+    log(`encoded status=${encode.status} duration=${probe.stdout.trim()}`)
+    if (encode.status === 0 && Number(probe.stdout) > total - 2)
+      rmSync(join(options.out, 'frames'), { recursive: true, force: true })
+
+    const timeline = summarizeTake({ watchSeconds: options.watchSeconds, idleSeconds: options.idleSeconds, states, events })
+    writeFileSync(join(options.out, 'timeline.json'), `${JSON.stringify(timeline, null, 2)}\n`)
+    writeFileSync(join(options.out, 'review.md'), formatTakeReview(`Take of ${options.model.split('/').at(-1)}`, timeline))
+    writeFileSync(join(options.out, 'page-errors.json'), `${JSON.stringify({ errors: session.collector?.errors ?? [], attachErrors: session.collector?.attachErrors ?? [] }, null, 2)}\n`)
+    return { ok: true, timeline }
+  }
+  catch (error) {
+    const message = errorMessageFrom(error) ?? 'unknown error'
+    log(`failed: ${message}`)
+    return { ok: false, error: message }
+  }
+  finally {
+    const report = await session.teardown()
+    log(`teardown ok=${report.ok}`)
+    const appLog = session.run.path('app.log')
+    if (existsSync(appLog))
+      copyFileSync(appLog, join(options.out, 'app.log'))
+  }
+}

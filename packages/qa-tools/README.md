@@ -307,6 +307,7 @@ Every root `qa:*` script runs its entry directly with `node --import tsx`, from 
 | `pnpm qa:doctor [--json] [--warm]` | Check Node, pinned pnpm, temporary directory and compile cache space (`temp-space`), installation, built packages, Cubism Core, Chromium, the Live2D rig directory (`AIRI_QA_RIG_FORBOOTH`) and MMD model file (`AIRI_QA_MMD_MODEL`), the [QA store](#qa-store) link (`qa-store`), and conflicting Electron processes. `--warm` runs the stage-ui browser warm-up. |
 | `pnpm qa:live2d-mind act [--mode idle] [--seconds 300] [--seed 1] [--rig <folder>] [--play <act>@<seconds>]... [--out <dir>]` | Run a headless Live2D rig with the production character mind deciding idle acts, paired with the base idle on the same rig and seed, and print each start's origin, timing and rig output. See [Live2D idle acts through the mind](#live2d-idle-acts-through-the-mind). |
 | `pnpm qa:live2d-mind pace [--seeds 1-100] [--minutes 10] [--modes idle,watching] [--rig <folder>] [--out <report.json>] [--compare <report.json>]` | Run the mind's idle pacing over many seeds and modes and report starts, distinct acts, waits and short repeats; `--compare` sets an earlier report beside it. See [Live2D idle acts through the mind](#live2d-idle-acts-through-the-mind). |
+| `pnpm qa:take --model <path> --out <new dir> [--watch 300] [--idle 300] [--seed 1]` | Record one unforced session of the real app at desktop size, watching then idle, with only desktop input controlled, and write its uncut video, timeline and review sheet. See [Desktop takes](#desktop-takes). |
 | `pnpm qa:live2d-rig [--emotion angry] [--band strong] [--seed 1] [--out <trace.json>]` | Run one 10 s emotion trial through the Natural driver on the headless ForBOOTH rig and Cubism Core, and print the samples, moving channels, trace hash, and speed. Set `AIRI_QA_RIG_FORBOOTH`; set `AIRI_QA_CUBISM_CORE` when the core is not at the checkout's default path. See [T2 status](#t2-status). |
 | `pnpm qa:live2d-rig --idle <seconds> [--rig <folder>] [--pep 0] [--hz 60] [--seed 1] [--out <trace.json>]` | Run Natural's idle on a headless Live2D rig with mesh deformation and print how the picture moved, in % of model height. `--rig` measures a rig folder other than ForBOOTH. See [Live2D idle on screen](#live2d-idle-on-screen). |
 | `pnpm qa:live2d-rig --controls [--rig <folder>]... [--hz 60]` | Check on each rig that the head anchor follows a head turn and not the mouth, eye direction, or blink, and print each rig's coverage gaps. See [Head controls](#head-controls). |
@@ -2239,9 +2240,32 @@ To compare a change of pacing or repertoire with its base, run the same command 
 
 `src/t2/mind-session.test.ts` checks the run on the ForBOOTH rig when `AIRI_QA_RIG_FORBOOTH` is set: replay, start and release, interruption by an emotion and by a request, a refused request, idle activities off and back on, and the paired base idle.
 
+### Desktop takes
+
+The headless runs above say what the mind starts and how far the rig moves. They do not say how a long session feels at the size a user sees her. `pnpm qa:take` records one unforced session of the real app for a person to watch:
+
+```bash
+pnpm qa:take --model <model folder, zip, or file> --out <new dir> [--watch 300] [--idle 300] [--seed 1] [--kind live2d|mmd|vrm]
+```
+
+It launches the app on a fresh profile with the window stage at its default size, imports the model, and turns on Natural, idle activities, and cursor and chat attention. It then records `--watch` seconds of a scripted user working beside her and `--idle` seconds without input as one continuous screencast in real time. Nothing is requested or overridden. The only controlled inputs are the desktop's: the bridge's `holdDesktopInput` command reports the input idle time with an unlocked desktop, no screen change and no system audio, and the real cursor moves. While watching, the scripted user types every 1.5 to 4.5 s and moves the pointer every 4 to 20 s to a random point beside the stage window; `--seed` picks the user, so a retake replays the same input. During the idle span the input idle time starts at the 10 s watching threshold and runs, at most at real time, to 10 s short of the 300 s away threshold, so the whole span stays idle and present. The cursor moves through the macOS warp of the [pointer backend](#pointer-platform-preflight); on other platforms it stays still and watching rests on the input idle time alone, and `take.log` says so. On Linux, start it through `pnpm qa:display run --`.
+
+`--out` must not exist. It receives:
+
+| File | Holds |
+| --- | --- |
+| `take.mp4` | The uncut take at 60 fps, at the stage's device pixels. |
+| `states.jsonl`, `events.jsonl`, `user.jsonl` | The bridge `state` once a second, every bridge event, and each scripted input, timed in seconds from the start of the recording. |
+| `timeline.json`, `review.md` | Per span: the planned and credited seconds, the seconds not credited and why, autonomous starts, distinct acts, short repeats as `pace` counts them, and cursor episodes; then every act start with its time in the video, end, order and mode. |
+| `page-errors.json`, `app.log` | Renderer errors from every window and the app's own log, which holds Chromium's GPU warnings. |
+
+A second counts toward its span only when its sample shows the span's own mode, the user present, no sleep under way, and the model loaded. An act's order is `autonomous` when the mind's own schedule dispatched it within a second before it started, `requested` for a manual order, and `unordered` for a start without an idle-act order, such as a cue before a line.
+
+To review a take, watch it at normal speed at desktop size, then step through `review.md` and note strong and weak moments by their time. For a closer look at one act, `ffmpeg -ss <start> -t <seconds> -i take.mp4 -vf "fps=4,crop=<w:h:x:y>,scale=-2:200,tile=8x3" -frames:v 1 sheet.png` lays its frames out a quarter second apart. Keep takes of private rigs local. The timeline counts and describes; it gives no verdict on how she looks.
+
 ## Architecture
 
-Seven commands drive the real app through one rendered run, `AppSessionCore` in `src/session/app-session.ts`: `qa:smoke`, `qa:app`, `qa:host smoke`, the `qa:mcp` session, `qa:stage handoff`, each `qa:bench` launch, and each `qa:stage measure --pairs` launch. `AppSessionCore.open` refuses to start while the worktree already runs an Electron session (`WorktreeBusyError`, which each command maps to its own refusal), creates the run directory and its local profile, and starts the replay LLM when the command passes a script. One `start` call then runs the same ordered steps for every command:
+Eight commands drive the real app through one rendered run, `AppSessionCore` in `src/session/app-session.ts`: `qa:smoke`, `qa:app`, `qa:take`, `qa:host smoke`, the `qa:mcp` session, `qa:stage handoff`, each `qa:bench` launch, and each `qa:stage measure --pairs` launch. `AppSessionCore.open` refuses to start while the worktree already runs an Electron session (`WorktreeBusyError`, which each command maps to its own refusal), creates the run directory and its local profile, and starts the replay LLM when the command passes a script. One `start` call then runs the same ordered steps for every command:
 
 1. Launch `stage-tamagotchi dev` on the run's fresh profile (`launchStageTamagotchi`), write its output to the run's `app.log`, and record its root process in `run.json` (`qa:bench` launches and `measure --pairs` runs write no `run.json`). The launcher does not pass `ELECTRON_RUN_AS_NODE` on, because a shell started by an Electron app sets it and Electron would then start as plain Node.
 2. Connect to the stage window over CDP (`connectStage`) and record the process tree (`trackTree`).
