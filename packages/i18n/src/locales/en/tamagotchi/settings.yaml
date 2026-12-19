@@ -697,6 +697,8 @@ devtools:
           look-around: Look around
           check-in: Check in
           peer: Watch the screen
+          look-up: Look up
+          fly-follow: Follow a fly
           zone-out: Zone out
           nod-off: Nod off
           sway: Sway

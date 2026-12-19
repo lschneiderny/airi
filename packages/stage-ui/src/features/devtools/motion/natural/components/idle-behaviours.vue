@@ -21,6 +21,8 @@ const names: Partial<Record<IdleBehaviourKind, () => string>> = {
   'look-around': () => t('tamagotchi.settings.devtools.pages.live2d-natural-motion.idle-behaviours.names.look-around'),
   'check-in': () => t('tamagotchi.settings.devtools.pages.live2d-natural-motion.idle-behaviours.names.check-in'),
   'peer': () => t('tamagotchi.settings.devtools.pages.live2d-natural-motion.idle-behaviours.names.peer'),
+  'look-up': () => t('tamagotchi.settings.devtools.pages.live2d-natural-motion.idle-behaviours.names.look-up'),
+  'fly-follow': () => t('tamagotchi.settings.devtools.pages.live2d-natural-motion.idle-behaviours.names.fly-follow'),
   'zone-out': () => t('tamagotchi.settings.devtools.pages.live2d-natural-motion.idle-behaviours.names.zone-out'),
   'nod-off': () => t('tamagotchi.settings.devtools.pages.live2d-natural-motion.idle-behaviours.names.nod-off'),
   'sway': () => t('tamagotchi.settings.devtools.pages.live2d-natural-motion.idle-behaviours.names.sway'),
