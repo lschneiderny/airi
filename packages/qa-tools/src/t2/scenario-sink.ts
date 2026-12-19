@@ -1,5 +1,8 @@
+import type { MindStageHandle, MindStep } from '@proj-airi/character-mind'
 import type { naturalEmotions } from '@proj-airi/motion-driver-natural/emotions'
 import type { NaturalTouchGesture } from '@proj-airi/motion-driver-natural/frame-types'
+import type { IdleBehaviourKind, NaturalIdleDrive } from '@proj-airi/motion-driver-natural/idle-activities'
+import type { IdleReport } from '@proj-airi/motion-driver-natural/idle-schedule'
 import type { PostureHome } from '@proj-airi/motion-driver-natural/posture'
 import type { NaturalTouchSample } from '@proj-airi/motion-driver-natural/touch-gestures'
 import type { CatalogEntry, ExpressionPerformanceSettings, SlotCommand, SpeechEvent } from '@proj-airi/stage-shared/expression-performance'
@@ -10,7 +13,7 @@ import type { readLive2DRigProfile } from '@proj-airi/stage-ui-live2d/composable
 import type { NaturalTrace, NaturalTraceRecorder } from '@proj-airi/stage-ui-live2d/composables/live2d/natural-motion/trace'
 import type { StagePerformanceScene } from '@proj-airi/stage-ui/composables/performance/use-stage-performance-conductor'
 
-import { CharacterMind } from '@proj-airi/character-mind'
+import { CharacterMind, MindHost } from '@proj-airi/character-mind'
 import { NaturalTouchGestures } from '@proj-airi/motion-driver-natural/touch-gestures'
 import { normalizeActPayload, tokenAct } from '@proj-airi/pipelines-audio'
 import { EmotionHoldPerformer, parseExpressionPerformanceSettings } from '@proj-airi/stage-shared/expression-performance'
@@ -75,6 +78,28 @@ export interface ScenarioHostContext {
   home: PostureHome
 }
 
+/** What a mind run does besides the scenario, at a sim time: a manual request, as the lab sends it, or the idle activities setting. */
+export type ScenarioMindScriptEvent
+  = | { at: number, kind: 'play', act: IdleBehaviourKind }
+    | { at: number, kind: 'idle-activities', enabled: boolean }
+
+/**
+ * Hosts the character mind as the Live2D stage does: `MindHost` lends it the stage, the conductor performs its idle
+ * orders, Natural's idle reports reach it, and its idle wake fires on the sim clock.
+ */
+export interface ScenarioSinkMind {
+  /** The idle drive the stage's conductor sends; Natural narrows nothing on Live2D, so it is performed as given. */
+  drive: NaturalIdleDrive
+  /** Requests and setting changes, in time order. */
+  script?: readonly ScenarioMindScriptEvent[]
+  /** Sees every manual request as it is sent, before the mind answers it. */
+  onRequest?: (act: IdleBehaviourKind, simTime: number) => void
+  /** Sees every mind step, at the sim time it was taken. */
+  onStep?: (step: MindStep, simTime: number) => void
+  /** Sees every batch of Natural's idle reports, at the sim time it was sent. */
+  onIdleReports?: (reports: readonly IdleReport[], simTime: number) => void
+}
+
 export interface ScenarioSinkOptions {
   level: MotionScenarioLevel
   /** Simulation steps per second. */
@@ -89,6 +114,8 @@ export interface ScenarioSinkOptions {
   idleAfterSeconds?: number
   /** The character's pep, 0 to 1. @default 0, the calm default every scenario gate runs */
   pep?: number
+  /** Runs the mind's idle decisions as the stage does. Absent, the mind decides no idle act: the base-idle run. */
+  mind?: ScenarioSinkMind
 }
 
 /** Simulated timers fire in due order, ties in arming order; canceled native handles only identify them. */
@@ -176,9 +203,36 @@ export function runScenarioSink(input: MotionScenario, options: ScenarioSinkOpti
       // episode, as on the stage.
       natural: () => performer?.orders(),
     }
+    const mindRun = options.mind
+    /** The idle activities setting; the stage's Model.vue withholds the drive while it is off. */
+    let idleActivities = true
+    if (mindRun) {
+      // As the Live2D scene seeds every Natural controller from the mind's mood and sets the drive its model narrows.
+      scene.seedMood = level => performer?.setMood(level())
+      scene.setIdleDrive = drive => performer?.setIdleDrive(idleActivities ? drive : null)
+    }
     setActivePinia(createPinia())
     const mind = new CharacterMind({ seed: scenario.seed, clock: () => simTime * 1000 })
-    mind.receive({ kind: 'performer', capabilities: LIVE2D_NATURAL_CAPABILITIES })
+    /** The idle wake `MindHost` armed, which the stage's timer fires; the run fires it on the sim clock. */
+    let wake = null as { atMs: number, fire: () => void } | null
+    let mindStage: MindStageHandle | undefined
+    const mindHost = mindRun
+      ? new MindHost(mind, (atMs, fire) => {
+          const armed = { atMs, fire }
+          wake = armed
+          return () => {
+            if (wake === armed)
+              wake = null
+          }
+        })
+      : undefined
+    if (mindRun?.onStep) {
+      const onStep = mindRun.onStep
+      mind.onStep(step => onStep(step, simTime))
+    }
+    // The base run declares the performer itself; a mind run declares it through the host when the stage attaches.
+    if (!mindHost)
+      mind.receive({ kind: 'performer', capabilities: LIVE2D_NATURAL_CAPABILITIES })
     const conductor = new StagePerformanceConductor({
       scene: () => scene,
       capabilities: () => LIVE2D_NATURAL_CAPABILITIES,
@@ -186,6 +240,7 @@ export function runScenarioSink(input: MotionScenario, options: ScenarioSinkOpti
       catalog: () => catalog,
       // The mind answers on the sim clock too, so a run decides the same episodes every time.
       mind,
+      mindStage: () => mindStage,
       seed: scenario.seed,
       clock: () => simTime,
       timers: {
@@ -250,6 +305,21 @@ export function runScenarioSink(input: MotionScenario, options: ScenarioSinkOpti
     }), undefined, undefined, { seed: scenario.seed, home, emotionTable: options.emotionTable })
     adapter.setPerformanceSettings(settings)
     performer = adapter
+    if (mindHost && mindRun) {
+      // As Stage.vue attaches its stage and Model.vue forwards the adapter's reports through the conductor.
+      adapter.onIdleReports = (reports) => {
+        mindRun.onIdleReports?.(reports, simTime)
+        conductor.idleReport(reports)
+      }
+      adapter.onCursorReports = reports => conductor.cursor(reports)
+      mindStage = mindHost.attach({
+        capabilities: () => LIVE2D_NATURAL_CAPABILITIES,
+        perform: intent => conductor.perform(intent),
+        seed: seed => conductor.applySeed(seed),
+      })
+      conductor.idleDrive(mindRun.drive)
+    }
+    const script = [...mindRun?.script ?? []]
 
     const recorder = host.recorder
     adapter.natural.setObserver(event => recorder.mark(event.at, 'natural', event))
@@ -272,6 +342,24 @@ export function runScenarioSink(input: MotionScenario, options: ScenarioSinkOpti
         const previous = simTime
         simTime = step / simHz
         timers.fireDue(simTime)
+        if (wake !== null && wake.atMs <= simTime * 1000) {
+          const due = wake
+          wake = null
+          due.fire()
+        }
+        while (script.length > 0 && script[0].at <= simTime) {
+          const event = script.shift()!
+          if (event.kind === 'play') {
+            mindRun!.onRequest?.(event.act, simTime)
+            conductor.idlePlay(event.act)
+          }
+          else {
+            // As the mind store and Model.vue answer the setting: the mind stops deciding, and the drive is withheld.
+            idleActivities = event.enabled
+            mind.receive({ kind: 'behavior', idleActivities: event.enabled, touchReactions: true, chatAttention: true })
+            conductor.idleDrive(mindRun!.drive)
+          }
+        }
         for (const [turnId, speech] of speeches) {
           if (simTime < speech.end)
             continue
@@ -408,6 +496,7 @@ export function runScenarioSink(input: MotionScenario, options: ScenarioSinkOpti
     finally {
       conductor.dispose()
       adapter.dispose()
+      mindStage?.detach()
     }
 
     if (recorder.frames === 0)

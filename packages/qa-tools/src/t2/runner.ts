@@ -6,7 +6,7 @@ import type { PhysicsRigLike } from '@proj-airi/stage-ui-live2d/composables/live
 import type { CubismParameterTable, NaturalTrace } from '@proj-airi/stage-ui-live2d/composables/live2d/natural-motion/trace'
 
 import type { T2RigData } from './rig'
-import type { ScenarioHost } from './scenario-sink'
+import type { ScenarioHost, ScenarioSinkMind } from './scenario-sink'
 
 import process from 'node:process'
 
@@ -133,6 +133,8 @@ export interface RunT2Options {
   maxWallSeconds?: number
   /** Liveliness gates only: the start of the scored idle window. */
   idleAfterSeconds?: number
+  /** Hosts the character mind's idle decisions as the stage does; absent, the run is Natural's base idle. */
+  mind?: ScenarioSinkMind
 }
 
 function readCatalogDefinitions(rig: T2RigData, catalog: CatalogEntry[]): ExpressionDefinition[] {
@@ -196,6 +198,7 @@ export function runT2(input: MotionScenario, runtime: T2Runtime, options: RunT2O
     pep: options.pep,
     catalog,
     idleAfterSeconds: options.idleAfterSeconds,
+    mind: options.mind,
     createHost: ({ settings }): ScenarioHost => {
       startCubismFramework(cubism4)
       const modelSettings = new cubism4.Cubism4ModelSettings({ ...rig.modelJson, url: rig.modelUrl })
