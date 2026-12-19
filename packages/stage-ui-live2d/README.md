@@ -494,6 +494,18 @@ A file without `Meta.Fps` keeps the runtime's evaluation.
 
 Measured over 300 s of idle at pep 0 with `pnpm qa:live2d-rig --idle 300 --hz <rate>`, ForBOOTH's picture made 10.1, 3.1, and 1.5 quick reversals a minute at 30, 60, and 144 Hz before the change, and 3.1, 3.1, and 2.9 after it.
 
+## Several WebGL contexts
+
+The vendored Cubism 4 runtime draws every model with one shared shader, `CubismShader_WebGL`, whose programs belong to one WebGL context. Any other canvas that draws a Live2D model shares that shader, for example `loadLive2DModelPreview` during an import or the model settings preview. `patches/pixi-live2d-display.patch` keeps each context's programs, and each renderer points the shader at its own context in `preDraw`. Before this fix, the model on the stage drew with the preview's context after an import preview. It disappeared until the next model swap. If the import did not switch models, it stayed hidden. `utils/cubism-shader-context.browser.test.ts` covers the fix.
+
+The symptom is this line in the Electron `app.log`, about once a frame, during a model load or after it:
+
+```text
+GL_INVALID_OPERATION: glDrawElements: Must have element array buffer bound.
+```
+
+Chromium stopped writing these lines after 256 of them in one run, so a quiet log after a burst does not mean the draws recovered. To find the draw that causes it, wrap `drawElements` in the stage page before it loads, for example with `Page.addScriptToEvaluateOnNewDocument` over CDP. Count the calls made while `gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING)` is `null` and record their stacks. Wrap `bindBuffer` too, and check whether the bound buffer was created on the context that binds it. Then load, reload, and swap models. Take a screenshot after each step and check that the expected model is visible.
+
 ## Stage items
 
 `Live2DItems`, exported from `packages/stage-ui-live2d/src/components/scenes/live2d/index.ts`, draws the shown stage items beside her model. Each item is an expression catalog entry, so the expression store decides which items show. The layer draws each item between two of her draw segments through the vendored range draw (`drawSegments`) in `patches/pixi-live2d-display.patch`. Animated GIFs advance on item-local time through `gifFrameAt` and do not change her motion clock.
