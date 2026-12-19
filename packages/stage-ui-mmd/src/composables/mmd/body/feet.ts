@@ -280,15 +280,17 @@ export class MMDFootContact {
   }
 
   /**
-   * Plans this frame's contacts and moves the pelvis by the planner's offset. The legs are seated on the planned targets
-   * by `seat`, once every writer of the hips and trunk has run.
+   * Another writer carries the feet this frame and `plan` does not run: the contact weights take the weights the frame's
+   * clips and switches ask for. Frozen, a contact a clip ducked just before library travel took her legs came back low at
+   * the hand-back and pulled each leg IK target toward the clip's IK bones, up to 1 model unit in one frame (issue 463);
+   * eased instead, a hand-back a frame after the walk took her legs still slid her heels 0.025.
    */
-  plan(context: MMDFrameContext, input: FootContactInput): void {
-    if (!this.planner)
-      return
-    const { clean, dt } = context
-    const root = input.root
-    this.root = root
+  hold(context: MMDFrameContext, input: Pick<FootContactInput, 'disabled' | 'contactDuck' | 'clips'>): void {
+    this.planner?.settle({ feet: this.samples(context.clean, input.clips), enabled: !input.disabled, duck: input.contactDuck })
+  }
+
+  /** Each foot as the planner reads it: where it last stood, and how much of it and its knee the frame's clips key. */
+  private samples(clean: MMDCleanPose, clips: FootContactInput['clips']) {
     const sample = (side: Foot) => {
       const chain = this.pose.rig.legIk[side]
       let clipFootTrackWeight = 0
@@ -296,7 +298,7 @@ export class MMDFootContact {
       for (const [name, weight] of clean.clipWeights) {
         if (weight <= 0)
           continue
-        for (const track of input.clips.get(name)?.tracks ?? []) {
+        for (const track of clips.get(name)?.tracks ?? []) {
           if (track.name === `.bones[${chain?.ikBone}].position`)
             clipFootTrackWeight += weight
           if (track.name === `.bones[${chain?.knee}].quaternion`)
@@ -311,7 +313,20 @@ export class MMDFootContact {
         kneeTrackWeight: Math.min(1, kneeTrackWeight),
       }
     }
-    const samples = { left: sample('left'), right: sample('right') }
+    return { left: sample('left'), right: sample('right') }
+  }
+
+  /**
+   * Plans this frame's contacts and moves the pelvis by the planner's offset. The legs are seated on the planned targets
+   * by `seat`, once every writer of the hips and trunk has run.
+   */
+  plan(context: MMDFrameContext, input: FootContactInput): void {
+    if (!this.planner)
+      return
+    const { clean, dt } = context
+    const root = input.root
+    this.root = root
+    const samples = this.samples(clean, input.clips)
     if (input.gait) {
       for (const side of sides) {
         const target = input.gait.feet[side].target

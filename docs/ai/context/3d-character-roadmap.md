@@ -1068,6 +1068,19 @@ Review found that `VRMMotion` kept the last act after the performer took it, so 
 
 Open: the owner has not watched the change. The ticket's integrated rechecks run under issue 376.
 
+### Hand-back after a full-body clip on MMD (2026-12-19)
+
+[Issue 463](https://github.com/lschneiderny/airi/issues/463): on macOS, after a full-body clip, a walk held under it and Stop clip, the next release slid both heels 0.45 and 0.70 units in one frame, and a later release 0.66. Natural's foot contact does not plan while library travel holds her legs, and its contact weights stood still with it. A clip that owns the legs ducks those weights to 0, and the held walk took her legs in the frame the clip stopped, before the weights came back. At the next hand-back each leg IK target blended from the mixer's IK bones, near her bind stance beside the root, toward the held heel while the weights eased back in. While travel holds her legs the weights now take the weights the frame's clips and switches ask for (`MMDFootContact.hold`). They take them at once rather than over the usual 0.3 s, because a goal already within the arrival tolerance can hand the legs back a frame after the walk took them, and an eased weight then still slid her heels 0.025 on the test fixture.
+
+| Check | Base 6db6b0cb8 | Change |
+| --- | --- | --- |
+| Live, KDE QA display, 9.7-unit development rig: release after clip, held walk, Stop clip (two rounds) | skate 0.60 and 0.64, error 0.31 and 0.52 | 0.0037 and 0.0073, error 0.0051 and 0.0043 |
+| Live, untuned rig, same route (one round; the second was refused as refractory) | skate 1.01, error 0.77 | 0.0009, error 0.0020 |
+| Live, release of the short approach before each clip | 0.013 to 0.015 | 0.006 to 0.018 |
+| Headless, two real rigs, a VMD with leg IK tracks: 60 Hz, 30 Hz, a 0.3 s fade, physics, and a new goal one frame into the release | 0.90 to 0.96 on the development rig, 0.24 to 0.25 on the untuned rig, and again at the release after the new goal | 0.0002 to 0.0006 skate, at most 0.0030 error |
+
+In the two-output KWin session the change passed `stage-walk-skate` (at most 0.0020 skate and error) and `stage-handoff` (largest step back 0.035 and 0.031) on both rigs. The release of the clean prefix was 0.0002 skate headless on both builds. The standing ankle error after a drag (0.070 on macOS) did not reproduce on the fixture and was not tried live. A walk held under a clip that ducks only the lower body, which leaves the gait on, was not tried. The macOS repeat runs under issue 376.
+
 ## Open across milestones
 
 - Beat-matched dance playback (D4) is replaced: the [character mind ADR](../adr/2026-11-17-character-mind-direction.md) treats music as a stimulus that the mind answers with a groove episode, and the [character mind roadmap](character-mind-roadmap.md) tracks that step.

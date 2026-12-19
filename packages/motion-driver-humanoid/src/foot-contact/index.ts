@@ -96,7 +96,17 @@ class FootContact {
       this.contacts[side].anchor = { position: { ...anchors[side].position }, yaw: anchors[side].yaw }
   }
 
-  step(input: FootContactInput, dt: number) {
+  /**
+   * Sets each contact weight to the weight `input` asks for at once. Call it instead of `step` while another writer
+   * carries the feet: the weights do nothing then, and the feet come back with the weights the frame's clips and
+   * switches ask for, however soon the other writer lets go.
+   */
+  settle(input: Pick<FootContactInput, 'feet' | 'enabled' | 'duck'>) {
+    this.ease(input, Number.POSITIVE_INFINITY)
+  }
+
+  /** Eases each contact weight toward the weight `input` asks for over 0.3 seconds. */
+  private ease(input: Pick<FootContactInput, 'feet' | 'enabled' | 'duck'>, dt: number) {
     for (const side of sides) {
       const state = this.contacts[side]
       const foot = input.feet[side]
@@ -116,6 +126,10 @@ class FootContact {
       const t = state.elapsed / 0.3
       state.c = blend(state.start, desired, t * t * (3 - 2 * t))
     }
+  }
+
+  step(input: FootContactInput, dt: number) {
+    this.ease(input, dt)
 
     const maxDrop = 0.06 * Math.min(this.lengths.left, this.lengths.right)
     const reach = input.reach ?? STANDING_REACH_SHARE
