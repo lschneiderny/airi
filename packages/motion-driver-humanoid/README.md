@@ -78,7 +78,9 @@ deterministic motion algorithms for reusable character motion drivers.
   resting arms must hang out to clear the hips (`arms`), which the solver applies against the library's own hang. `createRigSolver` turns library frames into
   that rig's world rotations: each limb through its rest turn from the T-pose, root travel scaled by the rig's leg
   length, and each planted heel or ball anchored on the ground where it landed by a two-bone leg solve, lowering the
-  hips when a leg cannot reach. A planted foot keeps the heading it landed with unless it pivots on its ball, and a
+  hips when a leg cannot reach. A planted foot keeps the heading it landed with unless it pivots on its ball; a foot
+  planted where it already stood (`plant`) keeps the heading of its heel-to-ball line, and keeps that turn off the
+  track while it pivots on its ball, until it lifts. A
   heel or ball roll is re-pitched up to 25 degrees so a rig with a longer or higher foot keeps its ankle near the
   track's. `libraryActRequest` turns an act into a director request whose duration is the act's longest track.
   `createLibraryTrial` drives a controlled scene through `decideBody`: goal cues are debug walk goals, wave and nod
