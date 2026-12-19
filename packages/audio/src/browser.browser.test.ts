@@ -383,14 +383,16 @@ it.each([
     }
   }, 70)
   onTestFinished(() => clearInterval(busy))
+  const started: string[] = []
   for (const [id, pauseBeforeMs] of [['one', undefined], ['two', undefined], ['three', 300]] as const)
-    void group.enqueue({ id, audio: audio(0.3), signal: speech.signal, pauseBeforeMs })
+    void group.enqueue({ id, audio: audio(0.3), signal: speech.signal, pauseBeforeMs, onStart: () => started.push(id) })
   const { played } = await group.finish()
 
   const gaps = played.slice(1).map((clip, index) => clip.interval!.startMs - played[index]!.interval!.endMs)
   expect(played.map(clip => clip.clipId)).toEqual(['one', 'two', 'three'])
   expect(gaps[0]).toBeCloseTo(0, 3)
   expect(gaps[1]).toBeCloseTo(300, 3)
+  expect(started).toEqual(['one', 'two', 'three'])
   await context.close()
 })
 
