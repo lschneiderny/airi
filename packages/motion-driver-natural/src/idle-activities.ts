@@ -3,7 +3,7 @@ import type { IdleHabits } from '@proj-airi/stage-shared/character-state'
 import type { BeatClockState } from './beat-clock'
 import type { GazePoint, GlanceSource, NaturalGazeLayer } from './gaze'
 import type { IdleErrandKind, IdleErrandRecord } from './idle-errands'
-import type { IdleOrder, IdleReport, IdleView } from './idle-schedule'
+import type { IdleOrder, IdleRefusalReason, IdleReport, IdleView } from './idle-schedule'
 import type { Vec3 } from './posture'
 import type { RandomStream } from './random'
 
@@ -279,6 +279,22 @@ function postureEnds(input: IdleStepInput) {
   return input.settled || input.traveling || input.away
 }
 
+/**
+ * Why an act order may not start now, or null when it may. A requested act needs only her performing with a free
+ * head; an unasked one also needs nothing running and, except sleep, the user present. Checked in that order.
+ */
+function actRefusal(order: Extract<IdleOrder, { kind: 'act' }>, current: Clip | undefined, performing: boolean, input: IdleStepInput, unposed: boolean): IdleRefusalReason | null {
+  if (!performing)
+    return 'mode'
+  if (input.blocked)
+    return 'blocked'
+  if (!order.requested && current !== undefined)
+    return 'busy'
+  if (!order.requested && order.act !== 'sleep' && input.away)
+    return 'away'
+  return unposed ? 'unposed' : null
+}
+
 function trapezoid(age: number, attack: number, hold: number, release: number) {
   if (age <= 0 || age >= attack + hold + release)
     return 0
@@ -434,8 +450,8 @@ export class NaturalIdleActivities {
   }
 
   /** Reports `refused` for an order the host cannot hand to the layer, such as one that arrives while it is suspended. */
-  refuse(order: IdleOrder) {
-    this.reports.push({ kind: 'refused', intentId: order.id })
+  refuse(order: IdleOrder, reason: IdleRefusalReason) {
+    this.reports.push({ kind: 'refused', intentId: order.id, reason })
   }
 
   /** Moves the reports since the previous call into `into`, in the order they happened. */
@@ -491,7 +507,7 @@ export class NaturalIdleActivities {
     if (drive === null) {
       this.pendingCue = null
       for (const order of this.orders.splice(0))
-        this.refuse(order)
+        this.refuse(order, 'off')
       this.updateView(null, input, undefined)
       this.advanceGrooves(at + dt, input.beatClock)
       this.sample(at + dt)
@@ -522,7 +538,7 @@ export class NaturalIdleActivities {
     for (const order of this.orders.splice(0)) {
       if (order.kind === 'errand') {
         if (!this.errandFree(order.errand, drive, input, current)) {
-          this.refuse(order)
+          this.refuse(order, 'unavailable')
           continue
         }
         // Natural ends a pastime at its hold. A wander's hold is the stay its realiser keeps, and the realiser ends it.
@@ -531,15 +547,13 @@ export class NaturalIdleActivities {
         this.reports.push({ kind: 'errand-started', intentId: order.id, seq: this.errand.seq, errand: order.errand })
         continue
       }
-      const free = order.requested
-        ? performing && !input.blocked
-        : current === undefined && performing && !input.blocked && (order.act === 'sleep' || !input.away)
       // Even when asked for, a posture is refused where it would end at once, or where the body cannot show it: it would
       // hold the idle slot for minutes with nothing to see.
       const unreachable: readonly IdleBehaviourKind[] = drive.unreachable ?? []
       const unposed = postures.has(order.act) && (postureEnds(input) || drive.body !== true || unreachable.includes(order.act))
-      if (!free || unposed) {
-        this.refuse(order)
+      const refusal = actRefusal(order, current, performing, input, unposed)
+      if (refusal !== null) {
+        this.refuse(order, refusal)
         continue
       }
       if (current)

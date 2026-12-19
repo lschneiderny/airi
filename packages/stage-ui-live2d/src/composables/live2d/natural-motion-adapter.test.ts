@@ -1110,7 +1110,7 @@ describe('natural motion adapter idle behaviour', () => {
     const stretch = act('stretch', true)
     f.adapter.idle(stretch)
     f.frame(2.2)
-    expect(batches.flat()).toContainEqual({ kind: 'refused', intentId: stretch.id })
+    expect(batches.flat()).toContainEqual({ kind: 'refused', intentId: stretch.id, reason: 'suspended' })
 
     // A disposed performer leaves the mind the dormant view.
     f.adapter.dispose()

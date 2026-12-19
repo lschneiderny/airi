@@ -545,7 +545,7 @@ describe('character mind store', () => {
 
     // The act was neither started nor refused, so nothing is due; once refused, the next deadline is armed again.
     expect(vi.getTimerCount()).toBe(0)
-    store.mind.receive({ kind: 'idle', reports: [{ kind: 'refused', intentId: idle.mock.calls[0][0].id }] })
+    store.mind.receive({ kind: 'idle', reports: [{ kind: 'refused', intentId: idle.mock.calls[0][0].id, reason: 'busy' }] })
     expect(vi.getTimerCount()).toBe(1)
     store.dispose()
     expect(vi.getTimerCount()).toBe(0)

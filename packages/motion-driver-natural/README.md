@@ -236,7 +236,8 @@ const { seq, behaviour } = motion.idleState
   `sameIdleDrive`), and `started`, `ended`, `refused`, `errand-started` and
   `errand-ended`. `idle(order)` starts the ordered act or errand at the
   next step, or refuses it: while blocked, while another act runs, while
-  suspended, and with no drive. Each act's shape comes from
+  suspended, and with no drive. A `refused` report names the first rule that
+  stopped the order (`IdleRefusalReason`). Each act's shape comes from
   `createRandomStream(order.seed)`; the layer's own `stream('idle')` draws
   only the cues' shapes.
 - `./idle-schedule` holds the idle schedule as pure rules over plain JSON

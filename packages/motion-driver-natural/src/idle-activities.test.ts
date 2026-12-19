@@ -72,7 +72,7 @@ describe('idle activity layer', () => {
     expect(idle.seq).toBe(0)
     expect(idle.contributing).toBe(false)
     expect(idle.output.lidClose).toBe(0)
-    expect(reports).toEqual([{ kind: 'refused', intentId: order.id }])
+    expect(reports).toEqual([{ kind: 'refused', intentId: order.id, reason: 'off' }])
     expect(idle.view).toEqual({ drive: null, active: true, mode: 'idle', away: false, blocked: false, current: null, errand: null })
   })
 
@@ -279,7 +279,7 @@ describe('idle activity layer', () => {
     const requested = act('clasp-hold', { requested: true })
     idle.order(requested)
     run(1)
-    expect(reports).toEqual([{ kind: 'refused', intentId: requested.id }])
+    expect(reports).toEqual([{ kind: 'refused', intentId: requested.id, reason: 'unposed' }])
   })
 
   it.each(['settled', 'traveling', 'away'] as const)('refuses a posture ordered while %s, even a requested one', (flag) => {
@@ -289,7 +289,10 @@ describe('idle activity layer', () => {
     idle.order(queued)
     idle.order(requested)
     run(1, { ...idleInput, [flag]: true })
-    expect(reports).toEqual([{ kind: 'refused', intentId: queued.id }, { kind: 'refused', intentId: requested.id }])
+    expect(reports).toEqual([
+      { kind: 'refused', intentId: queued.id, reason: flag === 'away' ? 'away' : 'unposed' },
+      { kind: 'refused', intentId: requested.id, reason: 'unposed' },
+    ])
   })
 
   it('yields at once to an interruption and fades out within 0.4 s', () => {
@@ -344,9 +347,9 @@ describe('idle activity layer', () => {
     expect(away.idle.behaviour).toBe('sleep')
 
     const refusals = (reports: IdleReport[]) => reports.filter(report => report.kind === 'refused')
-    expect(refusals(blocked.reports)).toEqual([{ kind: 'refused', intentId: first.id }, { kind: 'refused', intentId: talking.id }])
-    expect(refusals(busy.reports)).toEqual([{ kind: 'refused', intentId: second.id }])
-    expect(refusals(away.reports)).toEqual([{ kind: 'refused', intentId: look.id }])
+    expect(refusals(blocked.reports)).toEqual([{ kind: 'refused', intentId: first.id, reason: 'blocked' }, { kind: 'refused', intentId: talking.id, reason: 'mode' }])
+    expect(refusals(busy.reports)).toEqual([{ kind: 'refused', intentId: second.id, reason: 'busy' }])
+    expect(refusals(away.reports)).toEqual([{ kind: 'refused', intentId: look.id, reason: 'away' }])
   })
 
   it('ends an activity when she starts to talk', () => {
@@ -464,7 +467,7 @@ describe('idle activity layer', () => {
     idle.order(order)
     run(0.1)
     expect(idle.behaviour).toBe('about-to-speak')
-    expect(reports).toContainEqual({ kind: 'refused', intentId: order.id })
+    expect(reports).toContainEqual({ kind: 'refused', intentId: order.id, reason: 'busy' })
   })
 
   it('plays a requested behaviour at once in place of the running one, and refuses the request while she is busy', () => {
@@ -486,7 +489,7 @@ describe('idle activity layer', () => {
     // The request does not wait for her to be free.
     busy.run(0.2)
     expect(busy.idle.behaviour).toBeNull()
-    expect(busy.reports).toEqual([{ kind: 'refused', intentId: order.id }])
+    expect(busy.reports).toEqual([{ kind: 'refused', intentId: order.id, reason: 'mode' }])
   })
 
   it('plays a requested sleep without the user away and wakes her after 24 s', () => {
@@ -563,8 +566,8 @@ describe('idle activity layer', () => {
     busy.idle.order({ id: 'clip-2', kind: 'errand', errand: 'idle-clip', pick: 0, holdSeconds: null })
     busy.run(2)
     expect([unlisted.idle.errand, busy.idle.errand]).toEqual([null, null])
-    expect(unlisted.reports).toEqual([{ kind: 'refused', intentId: 'clip-1' }])
-    expect(busy.reports.at(-1)).toEqual({ kind: 'refused', intentId: 'clip-2' })
+    expect(unlisted.reports).toEqual([{ kind: 'refused', intentId: 'clip-1', reason: 'unavailable' }])
+    expect(busy.reports.at(-1)).toEqual({ kind: 'refused', intentId: 'clip-2', reason: 'unavailable' })
   })
 })
 
@@ -677,7 +680,7 @@ describe('idle activities in the controller', () => {
     motion.advance(0.6)
     expect(batches).toEqual([
       [{ kind: 'view', view: expect.objectContaining({ active: false }) }],
-      [{ kind: 'refused', intentId: order.id }],
+      [{ kind: 'refused', intentId: order.id, reason: 'suspended' }],
       [{ kind: 'view', view: expect.objectContaining({ active: true }) }],
     ])
   })
@@ -701,7 +704,7 @@ describe('idle activities in the controller', () => {
     motion.advance(0.3)
     motion.advance(0.4)
     expect(batches[0]).toEqual([{ kind: 'view', view: expect.objectContaining({ drive: expect.objectContaining({ energy: 0.5 }) }) }])
-    expect(batches.flat()).toContainEqual({ kind: 'refused', intentId: order.id })
+    expect(batches.flat()).toContainEqual({ kind: 'refused', intentId: order.id, reason: 'unposed' })
     expect(batches.flat().filter(report => report.kind === 'started')).toEqual([])
   })
 

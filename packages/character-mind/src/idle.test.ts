@@ -154,7 +154,7 @@ describe('idle policy', () => {
 
     const second = nextAct(mind)
     expect(mind.wakeAt).toBeNull()
-    mind.send(T0 + 2 * HOUR_MS, idle({ kind: 'refused', intentId: second.id }))
+    mind.send(T0 + 2 * HOUR_MS, idle({ kind: 'refused', intentId: second.id, reason: 'busy' }))
     expect(mind.state.idle.pending).toBeNull()
     expect(mind.wakeAt).not.toBeNull()
   })
@@ -164,7 +164,7 @@ describe('idle policy', () => {
     mind.send(T0, viewed())
     const wakeAt = mind.wakeAt!
     const act = actOf(mind.send(wakeAt, wake))
-    const intents = mind.send(wakeAt, idle({ kind: 'refused', intentId: act.id }))
+    const intents = mind.send(wakeAt, idle({ kind: 'refused', intentId: act.id, reason: 'busy' }))
     expect(intents).toEqual([])
     expect(mind.state.idle.schedule.lastStart).toEqual({})
     expect(mind.state.idle.schedule.urge).toBe(0)
@@ -341,7 +341,7 @@ class FakePerformer {
         && (intent.errand !== 'idle-clip' || (this.current === null && !view.blocked))
         && (intent.errand !== 'pastime' || this.current?.kind !== 'sleep')
       if (!free)
-        return [{ kind: 'refused', intentId: intent.id }]
+        return [{ kind: 'refused', intentId: intent.id, reason: 'unavailable' }]
       const seq = ++this.errandSeq
       const record = { errand: intent.errand, atMs, endedAtMs: null as number | null, holdSeconds: intent.holdSeconds }
       this.errands.push(record)
@@ -362,7 +362,7 @@ class FakePerformer {
       ? performing && !view.blocked
       : this.current === null && performing && !view.blocked && (intent.act === 'sleep' || !view.away)
     if (!free)
-      return [{ kind: 'refused', intentId: intent.id }]
+      return [{ kind: 'refused', intentId: intent.id, reason: 'busy' }]
     const reports: IdleReport[] = []
     if (this.current)
       reports.push(this.end(atMs, 'released'))
