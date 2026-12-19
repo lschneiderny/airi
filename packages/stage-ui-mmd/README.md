@@ -379,7 +379,7 @@ Pose stages keep the full clamped time; only the physics clock slows on those
 late frames.
 
 The scene registers these pose stages in order: `natural`, `locomotion`,
-`body-torso`, `foot-contact`, `body-head`, `body-arms`, `library`, `eyes`, `classic-gaze`,
+`body-torso`, `foot-contact`, `body-head`, `body-arms`, `library`, `foot-seat`, `eyes`, `classic-gaze`,
 `classic-face`, `lip-sync` and `bone-morphs`. Its surface stages are
 `body-diagnostics`, `morphs` and `motion-trace`.
 The Natural and body stages run only for the Natural driver; the classic
@@ -387,7 +387,7 @@ stages run only for Classic. Every stage is timed under its id.
 
 The order has one owner: `composeMMDStages({ body, host })`
 (`./composables/mmd/stage-composition`) returns both lists from
-`MMD_POSE_STAGE_IDS` and `MMD_SURFACE_STAGE_IDS`, taking the six body stages
+`MMD_POSE_STAGE_IDS` and `MMD_SURFACE_STAGE_IDS`, taking the body stages
 from `MMDBody` and the rest from `host`. A host that does not run a stage
 leaves it out, and the stage keeps its id and slot and does nothing. `MMD.vue`
 registers the result, the headless runner of `@proj-airi/qa-tools` composes
@@ -460,12 +460,16 @@ cue), the body hands it the hips, trunk and head over 0.5 s and back over 0.5 s 
 arms (with the arm guard), legs, fingers, feet and facing stay generated. `MMDBodyPerformer.readTrunk` reads the trunk she shows back into trunk channels, and the body hands them to the performer as `BodyPerformanceInput.trunk`, so the collision corrector clears the resting arms against that trunk. While it owns them it plays the library rest, the eyes lead its attention to
 Natural's target, and a poke plays the touch reaction for its region. `play(seq, act)` layers a directed wave, nod or
 bow over whatever owns the body, eased by the act's own weight, and `onEnd` reports its end or refusal; `stop(seq)` eases
-it out. The library never writes a leg bone on MMD, so foot contact and IK keep the feet.
+it out. The library never writes a leg bone on MMD, so foot contact and IK keep the feet; the legs seat after it.
 
 ### Body layers
 
 `MMDBody` (`src/composables/mmd/body/`) owns the `locomotion`, `body-torso`,
-`foot-contact`, `body-head`, `body-arms`, `library` and `eyes` pose stages for one model.
+`foot-contact`, `body-head`, `body-arms`, `library`, `foot-seat` and `eyes` pose stages for one model.
+`foot-contact` plans the feet and moves the pelvis by the planner's offset; `foot-seat` seeds each knee, aims each leg
+and writes the leg IK goals from the hips as every earlier stage left them, the standing library's last. A leg seeded
+from the hips the feet were planned from left the CCD solve stuck up to 0.17 units off a reachable ankle target while
+the library shifted her weight (issue 448).
 Under the Natural driver the whole body is posed by the pure performer of
 `@proj-airi/motion-driver-humanoid/performance`, seeded with FNV-1a over the
 model key; no stage maps Natural's head and body channels onto bones in fixed

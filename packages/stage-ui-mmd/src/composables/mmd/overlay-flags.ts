@@ -6,7 +6,7 @@ export interface MMDOverlayFlags {
   ik: boolean
   /** Touch colliders as wireframes (head bodies in one color, body bodies in another) and, in a third, the volumes the arms clear: the body model's hard volumes and the author's head and neck bodies. */
   colliders: boolean
-  /** Foot anchors: the leg IK bones the foot-contact stage writes, and the ankles they pull. */
+  /** Foot anchors: the leg IK bones the foot-seat stage writes, and the ankles they pull. */
   feet: boolean
   /** The world-space point the body look-at is turning toward. */
   lookAt: boolean

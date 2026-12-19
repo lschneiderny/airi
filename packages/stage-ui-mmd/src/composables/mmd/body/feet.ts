@@ -95,6 +95,35 @@ function seatFoot(foot: Quaternion, toe: Vector3, aim: Vector3): Quaternion {
   return new Quaternion().setFromUnitVectors(toe.clone().applyQuaternion(foot).normalize(), aim).multiply(foot)
 }
 
+/** What the foot stage reads each frame (`MMDFootContact.plan`). */
+export interface FootContactInput {
+  offset: Vector3
+  /**
+   * The pose the pelvis offset adds to: the frame's clean pose, or the one library travel leaves while it lets go, so
+   * a rig whose pelvis offset moves the center keeps the library's share of it.
+   */
+  translationBase?: MMDCleanPose
+  duck: number
+  /** Planner duck: one-shots only. Stance clips reduce contact through their foot-IK tracks. */
+  contactDuck: number
+  disabled: boolean
+  /** The performer's turn steps issued during this frame's ticks; `startTime` is on the same clock as `now`. */
+  turnSteps: readonly TurnStep[]
+  /** The performer's foot re-plants issued during this frame's ticks, on the same clock. */
+  footSteps: readonly BodyFootStep[]
+  now: number
+  clips: ReadonlyMap<string, AnimationClip>
+  root: MMDRootPose
+  /** Gait foot targets in the ground frame; they own both feet while the gait weight is above 0. */
+  gait: Pick<LocomotionFrame, 'feet' | 'walkForm' | 'weight'> | null
+  /**
+   * The performer's foot pitch per foot, radians (its `FootPitch` channels); a negative pitch turns a standing foot
+   * toe-down about its ball (architecture 5.1), as a heel raise does. Read while the gait does not own the feet and
+   * the rig has roll geometry; a pitch of 0 or above leaves the foot flat. Omitted, every foot stays flat.
+   */
+  footPitch?: Readonly<Record<Foot, number>>
+}
+
 /**
  * Planted anchors live in the ground frame, so root motion never drags a planted foot. They are converted into the
  * mesh-local frame before every IK write. With the root at the origin both frames coincide exactly.
@@ -122,6 +151,8 @@ export class MMDFootContact {
   private readonly scratch = new Vector3()
   private readonly scale = new Vector3()
   private plannedYaw = 0
+  /** The plan `seat` carries out this frame. */
+  private pending: { context: MMDFrameContext, input: FootContactInput, samples: Record<Foot, { kneeAnimated: boolean, kneeTrackWeight: number }> } | null = null
   private root: MMDRootPose = { x: 0, z: 0, yaw: 0 }
   /** Feet that carry weight this frame, and their solved world ankles and ankle matrices from the previous measurement. */
   private readonly carrying: Record<Foot, boolean> = { left: false, right: false }
@@ -248,36 +279,14 @@ export class MMDFootContact {
     return { left: anchor('left'), right: anchor('right') }
   }
 
-  apply(context: MMDFrameContext, input: {
-    offset: Vector3
-    /**
-     * The pose the pelvis offset adds to: the frame's clean pose, or the one library travel leaves while it lets go, so
-     * a rig whose pelvis offset moves the center keeps the library's share of it.
-     */
-    translationBase?: MMDCleanPose
-    duck: number
-    /** Planner duck: one-shots only. Stance clips reduce contact through their foot-IK tracks. */
-    contactDuck: number
-    disabled: boolean
-    /** The performer's turn steps issued during this frame's ticks; `startTime` is on the same clock as `now`. */
-    turnSteps: readonly TurnStep[]
-    /** The performer's foot re-plants issued during this frame's ticks, on the same clock. */
-    footSteps: readonly BodyFootStep[]
-    now: number
-    clips: ReadonlyMap<string, AnimationClip>
-    root: MMDRootPose
-    /** Gait foot targets in the ground frame; they own both feet while the gait weight is above 0. */
-    gait: Pick<LocomotionFrame, 'feet' | 'walkForm' | 'weight'> | null
-    /**
-     * The performer's foot pitch per foot, radians (its `FootPitch` channels); a negative pitch turns a standing foot
-     * toe-down about its ball (architecture 5.1), as a heel raise does. Read while the gait does not own the feet and
-     * the rig has roll geometry; a pitch of 0 or above leaves the foot flat. Omitted, every foot stays flat.
-     */
-    footPitch?: Readonly<Record<Foot, number>>
-  }): void {
+  /**
+   * Plans this frame's contacts and moves the pelvis by the planner's offset. The legs are seated on the planned targets
+   * by `seat`, once every writer of the hips and trunk has run.
+   */
+  plan(context: MMDFrameContext, input: FootContactInput): void {
     if (!this.planner)
       return
-    const { clean, dt, mmd } = context
+    const { clean, dt } = context
     const root = input.root
     this.root = root
     const sample = (side: Foot) => {
@@ -359,6 +368,22 @@ export class MMDFootContact {
     }
     const offset = new Vector3().copy(input.offset).lerp(this.result.pelvisOffset, input.duck)
     this.pose.translate(this.pose.rig.hipsTranslation.groove ?? this.pose.rig.hipsTranslation.center, input.translationBase ?? clean, offset)
+    this.pending = { context, input, samples }
+  }
+
+  /**
+   * Seats each leg on the target `plan` set this frame: seeds the knee and aims the leg from the hips as the frame's
+   * other stages left them, then writes the leg IK goal. The hips must be final first: standing library acting moves and
+   * turns them after the plan, and a leg seeded from the planned hips left CCD stuck up to 0.17 model units off a
+   * reachable ankle target (issue 448). Does nothing on a frame without a plan; a plan from an earlier frame is dropped.
+   */
+  seat(context: MMDFrameContext): void {
+    const pending = this.pending
+    this.pending = null
+    if (!pending || pending.context !== context || !this.result)
+      return
+    const { context: { clean, mmd }, input, samples } = pending
+    const root = input.root
     for (const leg of this.legs) {
       const { side, chain, ik, knee } = leg
       const contact = this.result.feet[side]
@@ -476,7 +501,7 @@ export class MMDFootContact {
   /**
    * A foot handed back on a held pivot this frame: the eased share of the hand-back, the leg IK bone's mesh-local turn
    * from the foot's held turn to its own yaw and pitch, the pivot (mesh-local) and the held point (the ankle's frame),
-   * and the ankle target that keeps the pivot where it stands under the ankle's last measured turn. `apply` moves that
+   * and the ankle target that keeps the pivot where it stands under the ankle's last measured turn. `seat` moves that
    * target under the turn the foot will take once the leg is seeded. Null once the hand-back has ended, when the foot is
    * planted where its own roll stands it.
    */

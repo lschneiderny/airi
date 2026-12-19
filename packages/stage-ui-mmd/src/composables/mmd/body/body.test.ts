@@ -74,6 +74,25 @@ describe('mmd full-body stages', () => {
     expect(sway).toBeGreaterThan(0.3)
   })
 
+  it('seats the legs from the hips the standing library leaves, not the hips the feet were planned from', () => {
+    const { pipeline, body, bone } = bodyFixture()
+    let frame = 0
+    // Where the standing library runs, after the feet are planned: it shifts her weight sideways and down and tilts her pelvis.
+    pipeline.poseStages.splice(pipeline.poseStages.findIndex(stage => stage.id === 'library') + 1, 0, { id: 'standing-hips', run: () => {
+      const shift = Math.sin(frame / 20)
+      const center = bone('センター')
+      center.position.x += 0.6 * shift
+      center.position.y -= 0.4 * Math.abs(shift)
+      center.updateWorldMatrix(false, true)
+      bone('下半身').quaternion.multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), 0.15 * shift))
+      bone('下半身').updateWorldMatrix(false, true)
+    } })
+    for (; frame < 600; frame++) {
+      pipeline.step(1 / 30)
+      expect(body.diagnostics.feet.maxError, `frame ${frame}`).toBeLessThan(0.01)
+    }
+  })
+
   it('honors positive post-parse knee limits while lateral sway changes each frame', () => {
     const { pipeline, bone, setInput, input } = bodyFixture()
     for (let frame = 0; frame < 600; frame++) {

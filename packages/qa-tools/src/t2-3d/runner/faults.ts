@@ -66,7 +66,7 @@ export const MOTION3D_FAULTS: readonly Motion3dFault[] = [
   },
   {
     name: 'feet-travel-x0.5',
-    stage: 'foot-contact',
+    stage: 'foot-seat',
     bones: sides(['足ＩＫ']),
     edit: { kind: 'scale', factor: 0.5, averageSeconds: 2 },
     broken: 'The foot placement moves each foot half as far as the body travels, so a planted foot slips forward.',
