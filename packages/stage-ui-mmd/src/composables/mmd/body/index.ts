@@ -301,9 +301,13 @@ export class MMDBody {
           this.offset.copy(this.performer.applyTorso(clean, this.torsoWeights()))
       } },
       { id: 'foot-contact', run: (context) => {
-        // The library's solver has planted the feet while it holds the legs; its IK chains are off.
-        if (!this.input?.enabled || this.libraryTravel?.holding)
+        if (!this.input?.enabled)
           return
+        // The library's solver has planted the feet while it holds the legs; its IK chains are off.
+        if (this.libraryTravel?.holding) {
+          this.feet.hold(context, { disabled: this.input.disableFootContact, contactDuck: this.contactDuck, clips: this.clips })
+          return
+        }
         // Evaluate IK parent space with this frame's FINAL facing. Restore it
         // immediately: the head stage is the owner of the visible center yaw.
         const center = this.pose.bone(rig.hipsTranslation.center)

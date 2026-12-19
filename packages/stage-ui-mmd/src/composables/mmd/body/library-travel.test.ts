@@ -3,7 +3,7 @@ import type { MotionLibrary } from '@proj-airi/motion-library'
 import { buildLibraryRig, FACE_TOLERANCE } from '@proj-airi/motion-driver-humanoid/library'
 import { WALK_URGENCY } from '@proj-airi/motion-driver-humanoid/types'
 import { loadMotionLibrary } from '@proj-airi/motion-library'
-import { Euler, Quaternion, Vector3 } from 'three'
+import { AnimationClip, Euler, Quaternion, Vector3, VectorKeyframeTrack } from 'three'
 import { beforeAll, describe, expect, it } from 'vitest'
 
 import { EYE_YAW_LIMIT } from '../gaze'
@@ -419,6 +419,64 @@ describe('mmd library travel', () => {
     expect(body.diagnostics.locomotion!.position.x).toBeCloseTo(-6, 0)
     expect(skate).toBeLessThan(0.05)
     expect(error).toBeLessThan(0.05)
+  })
+
+  // A goal within the arrival tolerance lets her legs go a frame after the walk took them.
+  it.each([12, 0.5])('keeps her planted heels at the hand-back after a full-body clip stops as a held walk to %s takes her legs', (goal) => {
+    // The clip ducked Natural's foot contact, and the held walk took her legs in the frame the clip stopped. Natural's
+    // contact weights then stayed ducked through the walk: at the hand-back each leg IK target blended from the clip's
+    // IK bones, and both heels slid 0.72 model units in one frame.
+    const { pipeline, body, mmd, mixer, rig, bone, setInput } = bodyFixture(0, Math.PI, { toeIk: true })
+    setInput({ rootMotion: true })
+    body.setLibraryTravel(library)
+    const pivots = buildLibraryRig(readMMDLibraryRest(new MMDBodyPose(mmd, rig))).travel
+    if (!pivots.available)
+      throw new Error('the fixture cannot walk')
+    const travel = (body as unknown as { libraryTravel: { holding: boolean, weight: number } }).libraryTravel
+    const ankles = { left: bone('左足首'), right: bone('右足首') }
+    const flip = new MMDBodyPose(mmd, rig).forward.z < 0
+    const heel = (side: 'left' | 'right') => {
+      const [x, y, z] = pivots.pivots[side].heel
+      const ankle = ankles[side]
+      return new Vector3(flip ? -x : x, y, flip ? -z : z).applyQuaternion(ankle.getWorldQuaternion(new Quaternion())).add(ankle.getWorldPosition(new Vector3()))
+    }
+    const at = (name: string) => bone(name).position.toArray()
+    const clip = new AnimationClip('bow', 2, [rig.legIk.left!.ikBone, rig.legIk.right!.ikBone, 'センター'].map(name => new VectorKeyframeTrack(`.bones[${name}].position`, [0, 2], [...at(name), ...at(name)])))
+    pipeline.registerClip(clip.name, clip)
+    body.registerClip(clip.name, clip)
+    for (let frame = 0; frame < 30; frame++)
+      pipeline.step(1 / 60)
+    pipeline.enqueue(() => mixer.clipAction(clip).play())
+    for (let frame = 0; frame < 60; frame++)
+      pipeline.step(1 / 60)
+    expect(body.ownership().leftLegIk).toBe(1)
+    pipeline.enqueue(() => mixer.clipAction(clip).stop())
+    body.setLocomotionGoal({ goalX: goal, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'debug' })
+    let held: Record<'left' | 'right', Vector3> | null = null
+    let releasing = 0
+    let skate = 0
+    let error = 0
+    for (let frame = 0; frame < 1800 && (!held || travel.weight > 0); frame++) {
+      const before = held && { left: heel('left'), right: heel('right') }
+      pipeline.step(1 / 60)
+      const locomotion = body.diagnostics.locomotion!
+      if (locomotion.goalX !== null && Math.abs(locomotion.position.x - goal) < 2)
+        body.setLocomotionGoal(null)
+      if (travel.holding) {
+        held = { left: heel('left'), right: heel('right') }
+        continue
+      }
+      if (!held || !before)
+        continue
+      releasing++
+      for (const side of ['left', 'right'] as const) {
+        skate = Math.max(skate, Math.hypot(heel(side).x - before[side].x, heel(side).z - before[side].z))
+        error = Math.max(error, Math.hypot(heel(side).x - held[side].x, heel(side).z - held[side].z))
+      }
+    }
+    expect(releasing).toBeGreaterThan(0)
+    expect(skate).toBeLessThan(0.02)
+    expect(error).toBeLessThan(0.02)
   })
 
   it('keeps her depth off the ground line through the hand-back, and sets out from it on the next short walk', () => {

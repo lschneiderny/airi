@@ -95,6 +95,9 @@ describe('foot contact', () => {
     expect(planner.step(clipped, 0.3).feet.left.c).toBe(0)
     expect(planner.step({ ...standing, duck: 0.4 }, 0.3).feet.left.c).toBeCloseTo(0.4)
     expect(planner.step({ ...standing, enabled: false }, 0.3).feet.left.c).toBe(0)
+    // While another writer carries the feet, contact takes its weight at once.
+    planner.settle(standing)
+    expect(planner.step(standing, 0).feet.left.c).toBe(1)
   })
 
   it('reanchors only after release at the last solved ankle and baseline height', () => {
