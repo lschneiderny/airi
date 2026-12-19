@@ -1,4 +1,4 @@
-import type { LiveAudioSource, PcmBlock, PlaybackClip, PlayedAudio } from './index'
+import type { LiveAudioSource, PcmBlock, PlaybackClip, PlaybackGate, PlayedAudio } from './index'
 
 import { createPushStream } from '@proj-airi/stream-kit'
 import { describe, expect, it, vi } from 'vitest'
@@ -75,7 +75,7 @@ describe('playback', () => {
 
     expect(playback.nowMs()).toBe(1000)
     expect(receipt.played).toEqual([{ clipId: 'first', throughMs: 500, interval: { startMs: 1000, endMs: 1500 } }])
-    expect(play).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'second', startAtMs: 3500 }))
+    expect(play).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'second', startAtMs: 3500 }), undefined)
     expect((await second.finish()).played).toEqual([{ clipId: 'second', throughMs: 500, interval: { startMs: 3500, endMs: 4000 } }])
   })
 
@@ -98,7 +98,7 @@ describe('playback', () => {
     await expect.poll(() => play.mock.calls.map(([clip]) => [clip.id, clip.startAtMs])).toEqual([['one', undefined], ['two', 1750], ['three', 2250]])
     ends.forEach(end => end.resolve({ throughMs: 500 }))
     await expect.poll(() => play.mock.calls.length).toBe(4)
-    expect(play).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'other' }))
+    expect(play).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'other' }), undefined)
   })
 
   it('stops the clip scheduled behind the playing one when the group stops', async () => {
@@ -135,7 +135,7 @@ describe('playback', () => {
     void group.enqueue({ id: 'next', audio: new Blob(['b']), pauseBeforeMs: 100 })
 
     await expect.poll(() => play.mock.calls.length).toBe(2)
-    expect(play).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'next', startAtMs: 1150 }))
+    expect(play).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'next', startAtMs: 1150 }), undefined)
   })
 
   // A long main-thread task can run a short clip's start timer after the next clip's (#443).
@@ -156,6 +156,50 @@ describe('playback', () => {
     expect(started).toEqual([])
     starts.get('one')!()
     expect(started).toEqual(['one', 'two'])
+  })
+
+  it('plays a group into its own gate, withdraws it before the clips take a stop, and releases it once silent', async () => {
+    const order: string[] = []
+    const gate = (name: string): PlaybackGate<string> => ({
+      node: name,
+      decided: new Promise(() => {}),
+      withdraw: async () => {
+        order.push(`${name}:withdraw`)
+        return 'withdrawn'
+      },
+      check: async () => 'open',
+      close: () => order.push(`${name}:close`),
+    })
+    const play = vi.fn((clip: PlaybackClip, _gate?: PlaybackGate<string>) => ({
+      done: new Promise<PlayedAudio>(() => {}),
+      stop: async () => {
+        order.push(`${clip.id}:stop`)
+        return { throughMs: 0 }
+      },
+    }))
+    const playback = new Playback<string>({ nowMs: () => 0, play })
+    const alice = playback.openGroup('alice', { gate: gate('alice') })
+    const bob = playback.openGroup('bob', { gate: gate('bob') })
+    void alice.enqueue({ id: 'one', audio: new Blob(['a']) })
+    void bob.enqueue({ id: 'two', audio: new Blob(['b']) })
+    await expect.poll(() => play.mock.calls.length).toBe(2)
+
+    expect(play.mock.calls.map(([clip, gate]) => [clip.id, gate?.node])).toEqual([['one', 'alice'], ['two', 'bob']])
+    await alice.stop({ fadeMs: 100 })
+    // The other group's gate is untouched.
+    expect(order).toEqual(['alice:withdraw', 'one:stop', 'alice:close'])
+  })
+
+  it('withdraws the gate of a group whose clip failed', async () => {
+    const withdraw = vi.fn(async () => 'withdrawn' as const)
+    const close = vi.fn()
+    const playback = new Playback<string>({ nowMs: () => 0, play: () => ({ done: Promise.reject(new Error('device lost')), stop: async () => ({ throughMs: 0 }) }) })
+    const group = playback.openGroup('voice', { gate: { node: 'voice', decided: new Promise(() => {}), withdraw, check: async () => 'open', close } })
+    void group.enqueue({ id: 'clip', audio: new Blob(['a']) })
+
+    expect((await group.finish()).status).toBe('failed')
+    expect(withdraw).toHaveBeenCalledOnce()
+    expect(close).toHaveBeenCalledOnce()
   })
 
   it('rejects a clip start time that is not on the clock and releases its audio', () => {
