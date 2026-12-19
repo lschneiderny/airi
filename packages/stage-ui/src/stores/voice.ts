@@ -5,6 +5,7 @@ import type { SpeakerCandidate } from '../libs/voice/speaker-evidence-plugin'
 import type { VoiceActivityOptions } from '../libs/voice/voice-activity-plugin'
 import type { VoiceHostSnapshot } from '../services/speech/bus'
 import type { ChatToolReference } from '../types/chat'
+import type { SpeechStopHost } from '../workers/speech-stop/speech-stop'
 
 import { defineInvokeHandler } from '@moeru/eventa'
 import { errorMessageFrom } from '@moeru/std'
@@ -28,7 +29,8 @@ import { createSpeechOutputLevelPlugin } from '../libs/voice/speech-output-level
 import { createVoiceActivityPlugin } from '../libs/voice/voice-activity-plugin'
 import { createVoiceEndJudgePlugin } from '../libs/voice/voice-end-judge-plugin'
 import { createVoiceRephrasePlugin } from '../libs/voice/voice-rephrase-plugin'
-import { getSpeechBusContext, speechInputUserSpeakingChangedEvent, speechOutputLevel, voiceGenerationEnded, voiceHostLockName, voiceInputCommand, voiceInputLevel, voiceInterrupt, voiceLevelMonitor, voiceRequestSnapshot, voiceRequestTurns, voiceSnapshotChanged, voiceTurnsChanged } from '../services/speech/bus'
+import { getSpeechBusContext, speechInputUserSpeakingChangedEvent, speechOutputLevel, voiceGenerationEnded, voiceHostLockName, voiceInputCommand, voiceInputLevel, voiceLevelMonitor, voiceRequestSnapshot, voiceRequestTurns, voiceSnapshotChanged, voiceTurnsChanged } from '../services/speech/bus'
+import { hostSpeechStop } from '../workers/speech-stop/speech-stop'
 import { SileroVad } from '../workers/vad/silero-vad'
 import { useLlmStreamingControlStore } from './ai/chat-llm/streaming-control'
 import { useAudioContext, useSpeakingStore } from './audio'
@@ -100,6 +102,8 @@ export const useVoiceStore = defineStore('voice', () => {
   /** One trace per open response turn. It ends after the response drains, is cancelled, or fails to open. */
   const speechTraces = new Map<string, ReturnType<typeof traceSpeechOutput>>()
   let output: ((turn: TurnRef) => SpeechOutput) | undefined
+  /** Answers Stop speaking requests while an output host is connected. */
+  let speechStop: SpeechStopHost | undefined
   /** Identifies the current output connection in snapshots; see {@link VoiceHostSnapshot.hostId}. */
   let hostId: string | undefined
   /** The Web Lock that the current output connection holds; see {@link VoiceHostSnapshot.lock}. */
@@ -397,6 +401,17 @@ export const useVoiceStore = defineStore('voice', () => {
   }
 
   /**
+   * Hands the stop worker the gate of `turn`'s playback, so a Stop speaking request withdraws it on the audio thread
+   * before the page takes the stop. Without a connected output host the port is closed.
+   */
+  function openSpeechGate(turn: TurnRef, port: MessagePort) {
+    if (speechStop)
+      speechStop.openGate(turn, port)
+    else
+      port.close()
+  }
+
+  /**
    * The mounted scene supplies its browser output. Detachment stops only this host's responses.
    *
    * `playback` is the playback that the outputs of `factory` use. Output plugins observe it and connect nodes to it.
@@ -543,18 +558,20 @@ export const useVoiceStore = defineStore('voice', () => {
         return { status: 'accepted' }
       }),
       context.on(voiceRequestTurns, () => context.emit(voiceTurnsChanged, activeTurns.value.map(turn => ({ ...turn })))),
-      // The host picks the turns when the request arrives, so a stop takes one delivery to the page.
-      defineInvokeHandler(context, voiceInterrupt, async (target) => {
-        const turns = target.reason === 'manual-all' ? activeTurns.value : activeTurns.value.filter(turn => turn.sessionId === target.sessionId)
-        const { status } = await interrupt(turns, target.reason).done
+    ]
+    speechStop = hostSpeechStop({
+      turns: activeTurns,
+      interrupt: async (turns, cause) => {
+        const { status } = await interrupt(turns, cause).done
         // A host that detached meanwhile stopped the responses itself, and on a page that unloads it could not record
         // the interruption. A failed receipt would fail the caller's send, so it rejects instead, and the caller asks
         // the next host (see useSpeechOutputControlStore).
         if (detached)
           throw new Error('Voice output host detached')
         return { status }
-      }),
-    ]
+      },
+    })
+    stops.push(speechStop.stop)
 
     updateActiveTurns()
     publishSnapshot()
@@ -569,6 +586,7 @@ export const useVoiceStore = defineStore('voice', () => {
       detached = true
       stopPageHide()
       stops.forEach(stop => stop())
+      speechStop = undefined
       output = undefined
       hostId = undefined
       hostLock = undefined
@@ -736,5 +754,5 @@ export const useVoiceStore = defineStore('voice', () => {
     void stopListening()
   })
 
-  return { controller, state, transcript, error, drafts, userSpeaking, activeTurns, callActive, callMuted, startCall, endCall, setCallMuted, beginInput, beginManual, endInput, cancelInput, sendDraft, discardDraft, startResponse, getSpeech, finishResponse, interrupt, connectOutput, connectSpeechNode, connectTools, startListening, stopListening, resolveWakeTarget }
+  return { controller, state, transcript, error, drafts, userSpeaking, activeTurns, callActive, callMuted, startCall, endCall, setCallMuted, beginInput, beginManual, endInput, cancelInput, sendDraft, discardDraft, startResponse, getSpeech, finishResponse, interrupt, connectOutput, openSpeechGate, connectSpeechNode, connectTools, startListening, stopListening, resolveWakeTarget }
 })
