@@ -35,6 +35,12 @@ export class NaturalBlinkScheduler {
   /** Scales newly drawn closing and opening durations, not intervals or double-blink gaps. @default 1 */
   durationScale = 1
 
+  /**
+   * While true no blink begins: one that falls due waits and begins at the first step after the hold ends. A blink
+   * already under way finishes. The caller sets it every step. @default false
+   */
+  held = false
+
   private time = 0
   private phase: Phase = 'open'
   private phaseStart = 0
@@ -69,9 +75,10 @@ export class NaturalBlinkScheduler {
 
   /** Advances by `dt` seconds and returns `blinkFactor`. */
   step(dt: number) {
+    const previous = this.time
     this.time += dt
-    if (this.phase === 'open' && this.time >= this.nextBlinkAt)
-      this.begin(this.nextBlinkAt)
+    if (this.phase === 'open' && this.time >= this.nextBlinkAt && !this.held)
+      this.begin(Math.max(this.nextBlinkAt, previous))
     if (this.phase === 'closing' && this.time >= this.phaseStart + this.closeDuration) {
       this.phase = 'opening'
       this.phaseStart += this.closeDuration

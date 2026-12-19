@@ -57,7 +57,7 @@ function observe(motion: NaturalMotion, from: number, seconds: number) {
   return events
 }
 
-interface Frame { age: number, head: [number, number, number], browY: number, mouthForm: number, mouthOpen: number, lidClose: number, gaze: { x: number, y: number } }
+interface Frame { age: number, head: [number, number, number], browY: number, mouthForm: number, mouthOpen: number, lidClose: number, blinkHold: boolean, carriedHead: [number, number, number], gaze: { x: number, y: number } }
 
 /** Plays one ordered act to its end and samples the layer's output at each step. */
 function perform(kind: IdleBehaviourKind, options: { seed?: number, drive?: NaturalIdleDrive, mode?: 'idle' | 'watching' } = {}) {
@@ -69,8 +69,8 @@ function perform(kind: IdleBehaviourKind, options: { seed?: number, drive?: Natu
   const claimedAtStart = gaze.claim?.source === 'idle-act'
   const frames: Frame[] = []
   run(record.end + 0.2, input, () => {
-    const { head, browY, mouthForm, mouthOpen, lidClose } = idle.output
-    frames.push({ age: now() - record.start, head: [...head], browY, mouthForm, mouthOpen, lidClose, gaze: gazeNow() })
+    const { head, browY, mouthForm, mouthOpen, lidClose, blinkHold, carriedHead } = idle.output
+    frames.push({ age: now() - record.start, head: [...head], browY, mouthForm, mouthOpen, lidClose, blinkHold, carriedHead: [...carriedHead], gaze: gazeNow() })
     return false
   })
   return { record, frames, claimedAtStart }
@@ -204,16 +204,19 @@ describe('idle activity layer', () => {
     expect(head.frames.at(-1)!.head).toEqual([0, 0, 0])
   })
 
-  it('follows one fly across the screen: the eyes pursue an irregular path without stopping and the head trails them to the other side', () => {
+  it('finds one fly, rests on it, pursues one irregular path across the screen with the head trailing, and looks back', () => {
     for (const seed of [1, 2, 3, 4, 5]) {
       const { record, frames } = perform('fly-follow', { seed })
-      // Once the approach saccade slows below pursuit speed, the eyes move a little every step until the fly is gone:
-      // the saccade lands on the moving fly, with no jump at the handoff.
+      const [found, back] = record.glances
+      const gone = found.hold
       const steps = frames.map((frame, index) => index === 0 ? 0 : Math.hypot(frame.gaze.x - frames[index - 1].gaze.x, frame.gaze.y - frames[index - 1].gaze.y))
-      const approach = frames.filter(frame => frame.age < 0.3).length
-      const fastest = steps.indexOf(Math.max(...steps.slice(0, approach)))
-      const slowed = steps.findIndex((step, index) => index > fastest && step < 0.02)
-      const pursuit = frames.filter((frame, index) => index >= slowed && frame.age < record.end - record.start - 0.9)
+      // The approach saccade lands on the fly and the eyes rest there for the catch before the pursuit starts.
+      const landed = frames.findIndex((frame, index) => frame.age > 0.02 && steps[index] < 1e-9)
+      const moving = steps.findIndex((step, index) => index > landed && step > 1e-9)
+      expect(frames[moving].age - frames[landed].age).toBeGreaterThan(0.15)
+      expect(frames[moving].age).toBeLessThan(0.5)
+      // Then the eyes move a little every step until the fly is gone, with no jump.
+      const pursuit = frames.filter((frame, index) => index >= moving && frame.age < gone)
       let stationary = 0
       for (let index = 1; index < pursuit.length; index++) {
         const step = Math.hypot(pursuit[index].gaze.x - pursuit[index - 1].gaze.x, pursuit[index].gaze.y - pursuit[index - 1].gaze.y)
@@ -227,8 +230,64 @@ describe('idle activity layer', () => {
       expect(Math.sign(xs[0])).toBe(-Math.sign(xs.at(-1)!))
       const ys = pursuit.map(frame => frame.gaze.y)
       expect(ys.some((y, index) => index > 1 && Math.sign(y - ys[index - 1]) !== Math.sign(ys[index - 1] - ys[index - 2]))).toBe(true)
+      // The head waits out the catch, then follows the eyes to the other side.
+      expect(frames.filter(frame => frame.age < frames[landed].age).every(frame => frame.head[0] === 0)).toBe(true)
       const heads = frames.map(frame => frame.head[0])
       expect(Math.max(...heads) * Math.min(...heads)).toBeLessThan(0)
+      // Blinks wait while she follows it; once it is gone her eyes go back to where they were, and the head after them.
+      expect(frames.filter(frame => frame.age < gone + 0.1).every(frame => frame.blinkHold)).toBe(true)
+      expect(frames.filter(frame => frame.age >= gone + 0.14).some(frame => frame.blinkHold)).toBe(false)
+      expect(back.at).toBeCloseTo(gone, 9)
+      expect([back.x, back.y]).toEqual([0, 0])
+      const returned = frames.find(frame => frame.age >= gone + 0.15)!
+      expect(Math.hypot(returned.gaze.x, returned.gaze.y)).toBeLessThan(0.05)
+      expect(Math.abs(returned.head[0])).toBeGreaterThan(0.5 * Math.abs(frames.find(frame => frame.age >= gone)!.head[0]))
+      expect(record.phases.reduce((sum, seconds) => sum + seconds, 0)).toBeCloseTo(record.end - record.start, 6)
+    }
+  })
+
+  it.each(['look-up', 'fly-follow'] as const)('drops the look back of %s when a higher glance took her eyes meanwhile', (kind) => {
+    const { idle, gaze, run, now } = layer()
+    idle.order(act(kind, { seed: 3 }))
+    run(dt)
+    const record = idle.record!
+    const [, back] = record.glances
+    run(record.start + 0.8)
+    // A chat read takes the eyes and lets go before the act would look back.
+    expect(gaze.glance({ source: 'chat-sent', point: { x: 0.3, y: -0.2 }, hold: 0.5 }, now())).not.toBeNull()
+    run(record.start + back.at + 0.05)
+    expect(gaze.claim?.source).not.toBe('idle-act')
+  })
+
+  it('looks up eyes first, then lifts the chin and lets a tilt develop, and the eyes come back before the head', () => {
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+      const { record, frames } = perform('look-up', { seed })
+      const [up, back] = record.glances
+      expect(up.at).toBe(0)
+      expect(up.y).toBeGreaterThanOrEqual(0.5)
+      expect(Math.sign(up.x)).toBe(-record.side)
+      // The eyes are up while the head has not started: the lead is long enough to see.
+      const lifted = Math.max(...frames.map(frame => frame.head[1]))
+      const eyesUp = frames.find(frame => frame.gaze.y > 0.45)!
+      const chinStarts = frames.find(frame => frame.head[1] > 0.05 * lifted)!
+      expect(chinStarts.age - eyesUp.age).toBeGreaterThan(0.15)
+      // The brows lift with the eyes, before the chin.
+      expect(eyesUp.browY).toBeGreaterThan(0)
+      // The tilt peaks after the chin is up.
+      const tilt = frames.reduce((best, frame) => Math.abs(frame.head[2]) > Math.abs(best.head[2]) ? frame : best)
+      expect(tilt.age).toBeGreaterThan(frames.find(frame => frame.head[1] >= 0.99 * lifted)!.age)
+      // The eyes go back to where she looked before; the head is still up as they arrive, then follows.
+      expect(back.at).toBeCloseTo(up.hold, 9)
+      expect([back.x, back.y]).toEqual([0, 0])
+      const returned = frames.find(frame => frame.age >= back.at + 0.1)!
+      expect(returned.gaze.y).toBeLessThan(0.05)
+      expect(returned.head[1]).toBeGreaterThan(0.9 * lifted)
+      // Blinks wait until the eyes come back, and the head turns with her look while the act plays.
+      expect(frames.filter(frame => frame.age < back.at + 0.1).every(frame => frame.blinkHold)).toBe(true)
+      // Alone, the act's whole head turns with its look.
+      expect(frames.every(frame => frame.carriedHead.every((value, axis) => value === frame.head[axis]))).toBe(true)
+      expect(frames.filter(frame => frame.age >= back.at + 0.14).some(frame => frame.blinkHold)).toBe(false)
+      expect(frames.at(-1)!.head).toEqual([0, 0, 0])
       expect(record.phases.reduce((sum, seconds) => sum + seconds, 0)).toBeCloseTo(record.end - record.start, 6)
     }
   })
@@ -716,6 +775,43 @@ function asleep() {
 }
 
 describe('idle activities in the controller', () => {
+  it.each(['look-up', 'fly-follow'] as const)('keeps the eyes on %s while its own head turns, and holds blinks through its beat on a head-only rig', (kind) => {
+    let blinksAfter = 0
+    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      const motion = new NaturalMotion({ seed })
+      motion.advance(0, { performance: { state: idleState, energy: 0.5 } })
+      motion.advance(0, { idleDrive: neutralDrive })
+      for (let frame = 1; frame <= 120; frame++)
+        motion.advance(frame / 120)
+      motion.idle(act(kind, { seed, requested: true }))
+      const frames: { time: number, pose: ReturnType<NaturalMotion['advance']>, slow: number[] }[] = []
+      for (let frame = 121; frame <= 12 * 120; frame++) {
+        const pose = motion.advance(frame / 120)
+        frames.push({ time: frame / 120, pose, slow: [...motion.bodyIntent().head.slow] })
+      }
+      const record = motion.bodyIntent().idle.behaviour!
+      expect(record.kind).toBe(kind)
+      const backAt = record.start + record.glances[1].at
+      // Through the saccade back, which lands within 0.1 s.
+      const beatEnd = backAt + 0.1
+      const beat = frames.filter(({ time }) => time > record.start + 0.1 && time < beatEnd)
+      // No blink while she looks; the one that fell due comes once she looks back.
+      expect(Math.min(...beat.map(({ pose }) => pose.blink.blinkFactor))).toBeGreaterThan(0.999)
+      if (frames.some(({ time, pose }) => time >= beatEnd && time < beatEnd + 0.5 && pose.blink.blinkFactor < 0.5))
+        blinksAfter++
+      // The eyes counter-rotate for her posture only: the act's own head adds to her look instead of pulling the eyes
+      // back. Read on the 60 Hz grid, where the pose is the latest step's.
+      let actHead = 0
+      for (const { pose, slow } of beat.filter(({ time }, index) => index % 2 === 0 && time < backAt)) {
+        expect(Math.abs(pose.pose.eyeX - (pose.fixation.x - 0.31 * slow[0]))).toBeLessThan(0.01)
+        expect(Math.abs(pose.pose.eyeY - (pose.fixation.y - 0.4 * slow[1]))).toBeLessThan(0.01)
+        actHead = Math.max(actHead, Math.hypot(pose.pose.headX - slow[0], pose.pose.headY - slow[1]))
+      }
+      expect(actHead).toBeGreaterThan(0.1)
+    }
+    expect(blinksAfter).toBeGreaterThan(0)
+  })
+
   it('leaves the motion unchanged without a drive, and with a drive while nothing is ordered', () => {
     const plain = new NaturalMotion({ seed: 41 })
     const off = new NaturalMotion({ seed: 41 })

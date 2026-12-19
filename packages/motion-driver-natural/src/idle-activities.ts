@@ -174,6 +174,17 @@ export interface IdleOutput {
   continuousScale: number
   blinkIntervalScale: number
   breathPeriodScale: number
+  /**
+   * No new blink starts while true: a focus act holds her eyes open through its defining beat, and a blink that falls
+   * due waits until the beat ends.
+   */
+  blinkHold: boolean
+  /**
+   * The part of `head` that the running focus act turns with its own look. While the act's glance holds her eyes, they
+   * keep their aim in the head instead of counter-rotating for this part, so the head adds to the look rather than
+   * taking it back from the eyes. Zero for every other act, and for an act that is fading out.
+   */
+  carriedHead: Vec3
 }
 
 interface Glance {
@@ -181,6 +192,8 @@ interface Glance {
   at: number
   point: GazePoint
   hold: number
+  /** Only while the act's earlier glance still holds her eyes: a focus act's look back, dropped if another look took them. */
+  back?: true
 }
 
 interface Clip {
@@ -259,6 +272,11 @@ type HeadForm = { reach: number, face: number } & (
     kind: 'look-up'
     /** Seconds the head waits after the eyes go up. */
     lead: number
+    /** Seconds the chin takes to lift, it holds, the eyes lead the head back, and the head takes to settle. */
+    rise: number
+    hold: number
+    returnLag: number
+    settle: number
     lift: number
     /** The tilt that develops while she holds the look, and the seconds it takes. */
     tilt: number
@@ -269,11 +287,13 @@ type HeadForm = { reach: number, face: number } & (
   }
   | {
     kind: 'fly-follow'
+    /** Seconds the eyes rest on the fly where they found it before they pursue it. */
+    catch: number
     /** Seconds the head trails the eyes along the path. */
     lag: number
     /** The share of the path's turn the head takes. */
     follow: number
-    /** Seconds the pursuit lasts, from the start; the head then settles back over the remaining time. */
+    /** Seconds the pursuit lasts, from the end of the catch; the head then settles back over the remaining time. */
     pursuit: number
     /** The path: a sweep across the screen from `from` with two drifting waves on top, so no two flights match. */
     path: FlyPath
@@ -366,17 +386,25 @@ const maxShiftCalm = 0.6
 const playedSleepSeconds = 24
 /** Seconds a check-in's smaller second dip takes. */
 const checkInSecondNodSeconds = 0.55
-/** Seconds after a fly's pursuit in which the head settles home. */
+/** Seconds after a fly's pursuit in which the head settles home; the eyes go back first, `flyReturnLag` earlier. */
 const flySettleSeconds = 0.9
+const flyReturnLag = 0.2
+/** Seconds a focus act keeps holding blinks after its eyes start back, so a blink never hides the saccade home. */
+const backSaccadeSeconds = 0.12
 
 /**
  * Draws how a head-only host performs a focus act this time, or null for any other act. Every value is drawn whatever
  * the mood and mode, in one order, so a seed gives the same timing in both modes and only `reach` and `face` differ.
  * The mood then shapes what was drawn: a bright mood smiles more and adds a second dip to a check-in, a lively one
- * moves a little further and quicker, and tension holds the brows down. Fly-follow replaces the script's points with
- * one glance at the start of a drawn path, which the eyes then pursue, and its duration and phases with the pursuit's.
+ * moves a little further and quicker, and tension holds the brows down.
+ *
+ * Look-up and fly-follow replace the script's glances with their own beats, which a viewer must be able to tell from
+ * her ordinary gaze at desktop size: the eyes find the target first and hold it while the head travels after them,
+ * and at the end the eyes go back to `looking`, where she looked before the act, a moment before the head settles.
+ * Look-up keeps the script's rise, hold and settle and adds the eye lead before them. Fly-follow lets the eyes rest
+ * on the fly where they find it, then pursue one drawn path, and sets its duration and phases from the pursuit.
  */
-function drawHeadForm(clip: Clip, at: number, drive: NaturalIdleDrive, input: IdleStepInput, random: RandomStream): HeadForm | null {
+function drawHeadForm(clip: Clip, at: number, drive: NaturalIdleDrive, input: IdleStepInput, random: RandomStream, looking: GazePoint): HeadForm | null {
   const between = (min: number, max: number) => min + (max - min) * random()
   const scale = input.mode === 'watching' ? watchingForm : { reach: 1, face: 1 }
   const bright = clamp01(finite(drive.valence))
@@ -406,13 +434,20 @@ function drawHeadForm(clip: Clip, at: number, drive: NaturalIdleDrive, input: Id
       return { ...scale, kind: 'peer', closerAt, closerSeconds, closer, brow }
     }
     case 'look-up': {
-      const lead = between(0.12, 0.3)
+      const [rise, hold, settle] = clip.phases
+      const lead = between(0.3, 0.55) * (1 - 0.25 * lively)
+      const eye = { x: -clip.side * between(0.08, 0.2), y: between(0.5, 0.65) }
       const lift = between(0.34, 0.46) * (1 + 0.15 * lively)
       const tilt = between(0.16, 0.3)
       const tiltSeconds = between(0.5, 0.9)
+      const returnLag = between(0.15, 0.3)
       const mouth = 0.13 * between(0.7, 1.2) * (0.6 + 0.6 * Math.max(bright, lively))
       const brow = 0.32 * between(0.85, 1.15) * (1 - 0.4 * tense)
-      return { ...scale, kind: 'look-up', lead, lift, tilt, tiltSeconds, mouth, brow }
+      const back = lead + rise + hold
+      clip.phases = [lead + rise, hold, returnLag + settle]
+      clip.end = at + back + returnLag + settle
+      clip.glances = [{ at, point: eye, hold: back }, { at: at + back, point: { ...looking }, hold: returnLag + settle, back: true }]
+      return { ...scale, kind: 'look-up', lead, rise, hold, returnLag, settle, lift, tilt, tiltSeconds, mouth, brow }
     }
     case 'fly-follow': {
       const side = clip.side
@@ -428,16 +463,18 @@ function drawHeadForm(clip: Clip, at: number, drive: NaturalIdleDrive, input: Id
         surgeCycles: between(1.5, 2.5),
       }
       const pursuit = between(2.8, 4.2)
-      const lag = between(0.2, 0.35)
+      const catchSeconds = between(0.25, 0.45) * (1 - 0.25 * lively)
+      const lag = between(0.35, 0.55)
       const follow = between(0.45, 0.6)
       const smile = bright * between(0.3, 0.6)
       const brow = 0.28 * between(0.85, 1.15) * (1 - 0.4 * tense)
-      const end = pursuit + flySettleSeconds
+      const gone = catchSeconds + pursuit
+      const end = gone + flySettleSeconds
       clip.phases = clip.phases.map(seconds => seconds * end / duration)
       clip.end = at + end
-      // One glance finds the fly; the eyes then pursue it along the path (`pursueGlance` in `step`).
-      clip.glances = [{ at, point: flyPoint(path, 0), hold: pursuit + lag }]
-      return { ...scale, kind: 'fly-follow', lag, follow, pursuit, path, smile, brow }
+      // One glance finds the fly; the eyes then pursue it along the path (`pursueGlance` in `step`) until it is gone.
+      clip.glances = [{ at, point: flyPoint(path, 0), hold: gone }, { at: at + gone, point: { ...looking }, hold: flySettleSeconds, back: true }]
+      return { ...scale, kind: 'fly-follow', catch: catchSeconds, lag, follow, pursuit, path, smile, brow }
     }
     default:
       return null
@@ -479,7 +516,7 @@ function raisedCosine(u: number) {
 }
 
 function neutral(): IdleOutput {
-  return { head: [0, 0, 0], body: [0, 0, 0], lidClose: 0, eyeOpen: 1, eyeOpenHint: 0, browY: 0, mouthForm: 0, eyeSmile: 0, mouthOpen: 0, amplitudeScale: 1, shiftRateScale: 1, continuousScale: 1, blinkIntervalScale: 1, breathPeriodScale: 1 }
+  return { head: [0, 0, 0], body: [0, 0, 0], lidClose: 0, eyeOpen: 1, eyeOpenHint: 0, browY: 0, mouthForm: 0, eyeSmile: 0, mouthOpen: 0, amplitudeScale: 1, shiftRateScale: 1, continuousScale: 1, blinkIntervalScale: 1, breathPeriodScale: 1, blinkHold: false, carriedHead: [0, 0, 0] }
 }
 
 /** A behaviour started, or the one that ran ended; `behaviour` names it in both cases. */
@@ -690,7 +727,7 @@ export class NaturalIdleActivities {
     if (cue?.kind === 'about-to-speak' && performing && !input.blocked && current?.kind !== 'sleep') {
       if (current)
         this.release(current, at, interruptSeconds, gaze)
-      current = this.start('about-to-speak', at, drive, input, this.random, cue.intentId)
+      current = this.start('about-to-speak', at, drive, input, this.random, cue.intentId, gaze.fixationPoint)
       this.heldAt = at
     }
     else if (cue?.kind === 'let-go' && performing && !input.blocked) {
@@ -700,7 +737,7 @@ export class NaturalIdleActivities {
       if (current?.kind === 'about-to-speak' || recent) {
         if (current)
           this.release(current, at, 0.5, gaze)
-        current = this.start('let-go', at, drive, input, this.random, cue.intentId)
+        current = this.start('let-go', at, drive, input, this.random, cue.intentId, gaze.fixationPoint)
         // One hold earns one let-go.
         this.answeredHold = held
       }
@@ -729,7 +766,7 @@ export class NaturalIdleActivities {
       }
       if (current)
         this.release(current, at, interruptSeconds, gaze)
-      current = this.start(order.act, at, drive, input, createRandomStream(order.seed), order.id)
+      current = this.start(order.act, at, drive, input, createRandomStream(order.seed), order.id, gaze.fixationPoint)
       if (order.requested) {
         current.requested = true
         if (order.act === 'sleep')
@@ -742,14 +779,16 @@ export class NaturalIdleActivities {
         continue
       while (clip.glances.length > 0 && at >= clip.glances[0].at) {
         const glance = clip.glances.shift()!
+        if (glance.back && gaze.claim?.source !== 'idle-act')
+          continue
         // A refused glance is dropped; the act goes on without it.
         const until = gaze.glance({ source: voiceCues.has(clip.kind) ? 'voice-cue' : 'idle-act', point: glance.point, hold: glance.hold }, at)
         if (until !== null)
           this.eyesUntil = Math.max(this.eyesUntil, until)
       }
       const form = clip.form
-      if (form?.kind === 'fly-follow' && at - clip.start < form.pursuit)
-        gaze.pursueGlance('idle-act', flyPoint(form.path, (at - clip.start) / form.pursuit))
+      if (form?.kind === 'fly-follow' && at - clip.start < form.catch + form.pursuit)
+        gaze.pursueGlance('idle-act', flyPoint(form.path, (at - clip.start - form.catch) / form.pursuit))
     }
     this.updateView(drive, input, current)
     this.advanceGrooves(at + dt, input.beatClock)
@@ -882,7 +921,7 @@ export class NaturalIdleActivities {
   }
 
   /** Starts `kind`, drawing its shape from `random`; `intentId` names the order or the cue intent that started it. */
-  private start(kind: IdleBehaviourKind, at: number, drive: NaturalIdleDrive, input: IdleStepInput, random: RandomStream, intentId: string | null): Clip {
+  private start(kind: IdleBehaviourKind, at: number, drive: NaturalIdleDrive, input: IdleStepInput, random: RandomStream, intentId: string | null, looking: GazePoint): Clip {
     const between = (min: number, max: number) => min + (max - min) * random()
     const drawnSide: -1 | 1 = random() < 0.5 ? -1 : 1
     const inwardSide: -1 | 1 = Math.abs(input.placement) > 0.1 ? (input.placement > 0 ? 1 : -1) : drawnSide
@@ -1043,7 +1082,7 @@ export class NaturalIdleActivities {
       }
     }
     if (clip.headOnly)
-      clip.form = drawHeadForm(clip, at, drive, input, random)
+      clip.form = drawHeadForm(clip, at, drive, input, random, looking)
     this.record = {
       seq: clip.seq,
       kind,
@@ -1097,6 +1136,17 @@ export class NaturalIdleActivities {
         calmShift = Math.max(calmShift, gain * shift)
         calmContinuous = Math.max(calmContinuous, gain * continuous)
       }
+      // A focus act's head turns with its look while it plays, and holds her blinks through its defining beat and the
+      // saccade back. A released act fades with its head compensated as usual.
+      const carry = (beat: boolean, x: number, y: number, z: number) => {
+        if (clip.releasedAt !== null)
+          return
+        out.carriedHead[0] += x
+        out.carriedHead[1] += y
+        out.carriedHead[2] += z
+        if (beat)
+          out.blinkHold = true
+      }
       switch (clip.kind) {
         case 'stretch': {
           // Arch back and up, squeeze the eyes, then settle a little lower than before.
@@ -1130,33 +1180,41 @@ export class NaturalIdleActivities {
           const form = clip.form
           if (form?.kind !== 'look-up')
             break
-          const [lift, hold, settle] = clip.phases
-          // The eyes go up at the start; the chin follows `lead` later and the tilt develops during the hold.
-          const e = trapezoid(age - form.lead, lift - form.lead + 0.2, hold - 0.2, settle)
-          const tilt = trapezoid(age - lift, form.tiltSeconds, hold - form.tiltSeconds, settle)
+          // The eyes and brows go up at the start; the chin follows `lead` later and the tilt develops during the hold.
+          // The eyes then go back to where she looked before, and the head settles `returnLag` after them.
+          const back = form.lead + form.rise + form.hold
+          const e = trapezoid(age - form.lead, form.rise, form.hold + form.returnLag, form.settle)
+          const tilt = trapezoid(age - form.lead - form.rise, form.tiltSeconds, form.hold + form.returnLag - form.tiltSeconds, form.settle)
+          const eyes = trapezoid(age, 0.25, back - 0.25, form.returnLag + 0.3)
           // Her gaze is in viewer coordinates, opposite the script's anatomical side.
-          head(form.reach * -s * 0.16 * e, form.reach * form.lift * e, form.reach * s * form.tilt * tilt)
-          out.browY += gain * form.face * form.brow * e
+          const [x, y, z] = [form.reach * -s * 0.16 * e, form.reach * form.lift * e, form.reach * s * form.tilt * tilt]
+          head(x, y, z)
+          out.browY += gain * form.face * form.brow * eyes
           out.mouthOpen += gain * form.face * form.mouth * e
           calm(0.65 * e, 0.5 * e, 0.5 * e)
+          carry(age < back + backSaccadeSeconds, x, y, z)
           break
         }
         case 'fly-follow': {
           const form = clip.form
           if (form?.kind !== 'fly-follow')
             break
-          // The eyes pursue the fly; the head trails them by `lag` along the same path and settles once it is gone.
-          const ease = trapezoid(age, 0.5, clip.end - clip.start - 0.5 - 0.7, 0.7)
-          const point = flyPoint(form.path, (age - form.lag) / form.pursuit)
+          // The eyes find the fly and rest on it for the catch, then pursue it. The head turns after the catch and trails
+          // the eyes by `lag` along the same path. Once the fly is gone the eyes go back and the head settles after them.
+          const gone = form.catch + form.pursuit
+          const ease = trapezoid(age - form.catch, 0.5, gone + flyReturnLag - form.catch - 0.5, flySettleSeconds - flyReturnLag)
+          const point = flyPoint(form.path, (age - form.catch - form.lag) / form.pursuit)
           const x = form.reach * form.follow * point.x * ease
-          head(x, form.reach * form.follow * point.y * ease, -0.5 * x)
+          const y = form.reach * form.follow * point.y * ease
+          head(x, y, -0.5 * x)
           body(0.3 * x, 0, 0)
-          out.browY += gain * form.face * form.brow * ease
+          out.browY += gain * form.face * form.brow * trapezoid(age, 0.25, gone - 0.25, 0.5)
           out.mouthOpen += gain * form.face * 0.08 * ease
-          const after = form.smile * trapezoid(age - form.pursuit + 0.2, 0.3, 0.3, 0.5)
+          const after = form.smile * trapezoid(age - gone + 0.2, 0.3, 0.3, 0.5)
           out.mouthForm += gain * form.face * after
           out.eyeSmile += gain * form.face * after
           calm(0.5 * ease, 0.5 * ease, 0.3 * ease)
+          carry(age < gone + backSaccadeSeconds, x, y, -0.5 * x)
           break
         }
         case 'look-around': {
