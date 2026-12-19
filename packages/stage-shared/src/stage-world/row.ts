@@ -98,6 +98,33 @@ export function layoutStageRow(input: StageRowInput): StageRow {
 }
 
 /**
+ * Whether a root at `rootX` on `previous` stands at the same place on `next`, so the host can leave her where she is.
+ *
+ * Use when:
+ * - The row was laid out anew, for example after a Dock, panel or output height change
+ *
+ * Returns:
+ * - `true` when every display keeps its id, order, origin and scale on the world x axis, so `rootX`, a walk goal and a
+ *   home keep their screen column, no ground line shrinks, so a goal she could reach stays reachable, and `rootX` is
+ *   within reach: on a ground line or in a wing between two
+ * - `false` for any other change: a display that arrived or left, one whose x axis moved, a new drawn size, a shorter
+ *   ground line, or a place she cannot reach. The host then places her at home again
+ */
+export function rowKeepsRoot(previous: StageRow, next: StageRow, rootX: number): boolean {
+  if (previous.slots.length !== next.slots.length || next.slots.length === 0)
+    return false
+  const sameAxis = next.slots.every((slot, index) => {
+    const before = previous.slots[index]!
+    return slot.id === before.id
+      && slot.calibration.originX === before.calibration.originX
+      && slot.calibration.unitsPerDip === before.calibration.unitsPerDip
+      && slot.ground.minX <= before.ground.minX
+      && slot.ground.maxX >= before.ground.maxX
+  })
+  return sameAxis && rootX >= next.slots[0]!.ground.minX && rootX <= next.slots.at(-1)!.ground.maxX
+}
+
+/**
  * The floor row on a work area `height` DIP tall: the toe margin, plus the sole reserve at the height she is drawn. A
  * work area too short for the configured height draws her smaller, at most {@link MAX_CHARACTER_FLOOR_FRACTION} of the
  * floor row, and the reserve shrinks with her, so the cap and the reserve are solved together.
