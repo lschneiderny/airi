@@ -59,6 +59,7 @@ export async function runTake(options: TakeOptions, repoRoot: string, signal?: A
   const pause = (ms: number) => sleep(ms, undefined, { signal: done.signal }).catch(() => {})
   const loops: Promise<unknown>[] = []
   let releaseHold: (() => Promise<unknown>) | null = null
+  let stopNavigations: (() => void) | null = null
   try {
     const { stage, bridge, initialState } = await session.start({ launch: {}, bridge: { step: 'ready', timeoutMs: 240_000 }, collectPageErrors: true })
     log(`defaults cursorAttention=${initialState?.cursorAttention} chatAttention=${initialState?.chatAttention} idleActivities=${initialState?.idleActivities}`)
@@ -75,8 +76,15 @@ export async function runTake(options: TakeOptions, repoRoot: string, signal?: A
 
     releaseHold = () => bridge.call('holdDesktopInput', { idleSeconds: null }, 5_000).catch(() => {})
     let lastInputMs = 0
-    // A refused hold means the stage lost its bridge: the page reloaded, so the take is no longer one continuous run.
+    // A main-frame navigation or a refused hold means the page reloaded or lost its bridge: the take is no longer one
+    // continuous run.
     let refusedHolds = 0
+    let navigations = 0
+    await stage.send('Page.enable', {})
+    stopNavigations = stage.on('Page.frameNavigated', (params) => {
+      if (!(params.frame as { parentId?: string } | undefined)?.parentId)
+        navigations++
+    })
     let lastSeq = (await bridge.call('events', {}, 10_000)).lastSeq
     const t0 = Date.now()
     const elapsed = () => Date.now() - t0
@@ -146,7 +154,7 @@ export async function runTake(options: TakeOptions, repoRoot: string, signal?: A
 
     const timeline = summarizeTake({ watchSeconds: options.watchSeconds, idleSeconds: options.idleSeconds, states, events })
     writeFileSync(join(options.out, 'timeline.json'), `${JSON.stringify(timeline, null, 2)}\n`)
-    const interrupted = refusedHolds > 0 ? `\n**Retake.** The stage refused ${refusedHolds} desktop holds (see \`take.log\`): its page reloaded or lost the bridge during the take.\n` : ''
+    const interrupted = navigations > 0 || refusedHolds > 0 ? `\n**Retake.** The stage page navigated ${navigations} times and refused ${refusedHolds} desktop holds (see \`take.log\`): it reloaded or lost the bridge during the take.\n` : ''
     writeFileSync(join(options.out, 'review.md'), `${formatTakeReview(`Take of ${options.model.split('/').at(-1)}`, timeline)}${interrupted}`)
     writeFileSync(join(options.out, 'page-errors.json'), `${JSON.stringify({ errors: session.collector?.errors ?? [], attachErrors: session.collector?.attachErrors ?? [] }, null, 2)}\n`)
     return encoded ? { ok: true, timeline } : { ok: false, timeline, error: `take.mp4 is missing or shorter than ${total} s; the frames are kept` }
@@ -158,6 +166,7 @@ export async function runTake(options: TakeOptions, repoRoot: string, signal?: A
   }
   finally {
     done.abort()
+    stopNavigations?.()
     await Promise.allSettled(loops)
     await releaseHold?.()
     const report = await session.teardown()
