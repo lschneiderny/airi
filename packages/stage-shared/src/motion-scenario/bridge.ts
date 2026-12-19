@@ -211,6 +211,16 @@ export const MotionQaDeleteAllDataResultSchema = variant('ok', [
 ])
 export type MotionQaDeleteAllDataResult = InferOutput<typeof MotionQaDeleteAllDataResultSchema>
 
+/**
+ * Holds the stage's desktop input for a QA take: `idleSeconds` replaces the host's input idle time on every sample, on an
+ * unlocked desktop with no screen change and no system audio, so the performance mode follows the take's script and
+ * not the machine's real user. `null` releases the hold and the host's samples apply again.
+ */
+export const MotionQaHoldDesktopInputSchema = strictObject({ idleSeconds: nullable(pipe(number(), finite(), minValue(0))) })
+export const MotionQaHoldDesktopInputResultSchema = strictObject({ held: boolean() })
+export type MotionQaHoldDesktopInput = InferOutput<typeof MotionQaHoldDesktopInputSchema>
+export type MotionQaHoldDesktopInputResult = InferOutput<typeof MotionQaHoldDesktopInputResultSchema>
+
 export type MotionQaConfigureInput = InferOutput<typeof MotionQaConfigureInputSchema>
 export type MotionQaImportModelInput = InferOutput<typeof MotionQaImportModelInputSchema>
 export type MotionQaImportModelResult = InferOutput<typeof MotionQaImportModelResultSchema>
@@ -231,6 +241,7 @@ export const motionQaRunScenarioInvokeEventa = defineInvokeEventa<MotionQaRunSce
 export const motionQaAwaitCaptureInvokeEventa = defineInvokeEventa<MotionQaAwaitCaptureResult, MotionQaAwaitCaptureInput>('eventa:invoke:motion-qa:await-capture')
 export const motionQaVoiceEvaluateInvokeEventa = defineInvokeEventa<MotionQaVoiceEvaluateResult>('eventa:invoke:motion-qa:voice-evaluate')
 export const motionQaDeleteAllDataInvokeEventa = defineInvokeEventa<MotionQaDeleteAllDataResult>('eventa:invoke:motion-qa:delete-all-data')
+export const motionQaHoldDesktopInputInvokeEventa = defineInvokeEventa<MotionQaHoldDesktopInputResult, MotionQaHoldDesktopInput>('eventa:invoke:motion-qa:hold-desktop-input')
 
 /** One JSON command as the renderer dispatcher receives it: `{ "name": "state" }` or `{ "name": "configure", "input": {...} }`. */
 export const MotionQaCommandSchema = variant('name', [
@@ -244,6 +255,7 @@ export const MotionQaCommandSchema = variant('name', [
   strictObject({ name: literal('awaitCapture'), input: MotionQaAwaitCaptureInputSchema }),
   strictObject({ name: literal('voiceEvaluate') }),
   strictObject({ name: literal('deleteAllData') }),
+  strictObject({ name: literal('holdDesktopInput'), input: MotionQaHoldDesktopInputSchema }),
 ])
 
 let motionQaContext: ReturnType<typeof createContext> | undefined

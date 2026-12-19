@@ -18,6 +18,7 @@ import {
   motionQaConfigureInvokeEventa,
   motionQaDeleteAllDataInvokeEventa,
   motionQaEventsInvokeEventa,
+  motionQaHoldDesktopInputInvokeEventa,
   motionQaImportModelFromInputInvokeEventa,
   motionQaRunScenarioInvokeEventa,
   motionQaStartCaptureInvokeEventa,
@@ -430,6 +431,10 @@ export function useMotionQaBridge(options: MotionQaBridgeOptions) {
         return { ok: false as const, error: errorMessageFrom(error) || 'unknown error' }
       }
     }),
+    defineInvokeHandler(context, motionQaHoldDesktopInputInvokeEventa, ({ idleSeconds }) => {
+      desktopActivity.holdInput(idleSeconds === null ? null : { idleSeconds })
+      return { held: idleSeconds !== null }
+    }),
     defineInvokeHandler(context, motionQaRunScenarioInvokeEventa, ({ scenario }) => runScenario(scenario)),
     defineInvokeHandler(context, motionQaAwaitCaptureInvokeEventa, async ({ captureId }) => {
       if (!startedCaptures.has(captureId))
@@ -456,6 +461,8 @@ export function useMotionQaBridge(options: MotionQaBridgeOptions) {
     // `undefined` hands placement and chat back to the host signals.
     diagnostics.placementOverride = undefined
     diagnostics.chatOverride = undefined
+    // A take's held desktop input never outlives the stage that answered it.
+    desktopActivity.holdInput(null)
     release()
   })
 }

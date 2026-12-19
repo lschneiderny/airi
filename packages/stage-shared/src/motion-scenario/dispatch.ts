@@ -17,6 +17,8 @@ import {
   MotionQaDeleteAllDataResultSchema,
   motionQaEventsInvokeEventa,
   MotionQaEventsResultSchema,
+  motionQaHoldDesktopInputInvokeEventa,
+  MotionQaHoldDesktopInputResultSchema,
   motionQaImportModelFromInputInvokeEventa,
   MotionQaImportModelResultSchema,
   motionQaRunScenarioInvokeEventa,
@@ -74,6 +76,7 @@ export function createMotionQaDispatcher(context = createMotionQaContext()) {
     awaitCapture: defineInvoke(context, motionQaAwaitCaptureInvokeEventa),
     voiceEvaluate: defineInvoke(context, motionQaVoiceEvaluateInvokeEventa),
     deleteAllData: defineInvoke(context, motionQaDeleteAllDataInvokeEventa),
+    holdDesktopInput: defineInvoke(context, motionQaHoldDesktopInputInvokeEventa),
   }
 
   async function run(text: string): Promise<{ name: string, schema: GenericSchema, result: unknown } | MotionQaResponse> {
@@ -113,6 +116,8 @@ export function createMotionQaDispatcher(context = createMotionQaContext()) {
         return { name: command.name, schema: MotionQaVoiceEvaluateResultSchema, result: await invokes.voiceEvaluate() }
       case 'deleteAllData':
         return { name: command.name, schema: MotionQaDeleteAllDataResultSchema, result: await invokes.deleteAllData() }
+      case 'holdDesktopInput':
+        return { name: command.name, schema: MotionQaHoldDesktopInputResultSchema, result: await invokes.holdDesktopInput(command.input) }
     }
   }
 
