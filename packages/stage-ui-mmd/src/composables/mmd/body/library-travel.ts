@@ -299,7 +299,7 @@ export class MMDLibraryTravel {
   /** A clip took her body: the library lets go at once where she stands, without finishing a turn to face. */
   yield(): void {
     if (this.engaged > 0 || this.frame)
-      this.place(this.travel.root.x, this.travel.root.yaw)
+      this.place(this.travel.root.x, this.travel.root.yaw, this.travel.root.z)
   }
 
   /**

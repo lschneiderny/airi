@@ -1053,7 +1053,7 @@ export class MMDBody {
           ? {
               source: 'generated' as const,
               mode: this.gait.mode,
-              position: { x: this.gait.root.position.x, z: this.gait.root.position.z },
+              position: { x: this.gait.root.position.x, z: this.rootZ },
               yaw: this.gait.root.yaw,
               goalX: this.goal?.goalX ?? null,
               reason: this.goal?.reason ?? null,
