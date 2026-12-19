@@ -227,6 +227,8 @@ export class VRMMotion {
       const target = this.lookPoint && this.toLibrary(this.lookPoint)
       const request = this.travelRequest
       const frame = this.travel.step(delta, { act: this.act, look: target && { target }, speech: this.speech }, request)
+      // The performer took the act on this frame; a performer a placement makes anew must not hear it again.
+      this.act = null
       this.frame = frame
       this.restSeconds = request.goal === null && frame.mode === 'idle' ? this.restSeconds + delta : 0
       this.placeRoot(frame.root)

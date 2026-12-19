@@ -97,6 +97,32 @@ describe('vrm motion', () => {
     expect(after).toBeLessThan(beat / 4)
   })
 
+  it('plays a touch reaction once: placing her anew after it does not play it again', async () => {
+    const { motion, play, vrm } = setup()
+    await motion.setMode('natural')
+    play(0.5)
+    const hands = () => (['leftHand', 'rightHand'] as const).map(bone => vrm.humanoid.getNormalizedBoneNode(bone)!.getWorldPosition(new Vector3()))
+    const moved = (from: Vector3[]) => Math.max(...hands().map((hand, i) => hand.distanceTo(from[i]!)))
+    let resting = hands()
+    let reaction = 0
+    expect(motion.perform({ kind: 'touch', region: 'head' })).toBe(true)
+    for (let t = 0; t < 3; t += 0.1) {
+      play(0.1)
+      reaction = Math.max(reaction, moved(resting))
+    }
+    expect(reaction).toBeGreaterThan(0.1)
+    // A drag places her after the reaction ended: the new performer must not hear the old touch as a new one.
+    motion.place(0)
+    play(0.1)
+    resting = hands()
+    let after = 0
+    for (let t = 0; t < 2; t += 0.1) {
+      play(0.1)
+      after = Math.max(after, moved(resting))
+    }
+    expect(after).toBeLessThan(reaction / 4)
+  })
+
   it('hands a performer that finishes loading only the stresses still to come', async () => {
     const load = Promise.withResolvers<MotionLibrary>()
     const quiet = setup()

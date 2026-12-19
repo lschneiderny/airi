@@ -1042,6 +1042,8 @@ In the running app on Linux, inside a KWin QA display, with real pointer clicks 
 
 The window clicks went through CDP at client coordinates, because Wayland does not report the window's screen position. In the first run a second poke mid-walk arrived after she stopped; in the recheck after review both landed while she walked, and the arm reaction replaced the head reaction on the next update, with the goal unchanged and every frame supported. Live2D was not run live; its touch bindings are unchanged.
 
+Review found that `VRMMotion` kept the last act after the performer took it, so placing her again, as a drag or a display hand-off does, replayed that touch reaction. It now clears the act on the frame the performer takes it. In the running app, placing her as a drag does 3 s after a head poke started no act over the next 2.5 s.
+
 Open: the owner has not watched the change. The ticket's integrated rechecks run under issue 376.
 
 ## Open across milestones
