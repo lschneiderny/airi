@@ -28,7 +28,7 @@ import { createSpeechOutputLevelPlugin } from '../libs/voice/speech-output-level
 import { createVoiceActivityPlugin } from '../libs/voice/voice-activity-plugin'
 import { createVoiceEndJudgePlugin } from '../libs/voice/voice-end-judge-plugin'
 import { createVoiceRephrasePlugin } from '../libs/voice/voice-rephrase-plugin'
-import { getSpeechBusContext, speechInputUserSpeakingChangedEvent, speechOutputLevel, voiceGenerationEnded, voiceGetTurns, voiceHostLockName, voiceInputCommand, voiceInputLevel, voiceInterrupt, voiceLevelMonitor, voiceRequestSnapshot, voiceRequestTurns, voiceSnapshotChanged, voiceTurnsChanged } from '../services/speech/bus'
+import { getSpeechBusContext, speechInputUserSpeakingChangedEvent, speechOutputLevel, voiceGenerationEnded, voiceHostLockName, voiceInputCommand, voiceInputLevel, voiceInterrupt, voiceLevelMonitor, voiceRequestSnapshot, voiceRequestTurns, voiceSnapshotChanged, voiceTurnsChanged } from '../services/speech/bus'
 import { SileroVad } from '../workers/vad/silero-vad'
 import { useLlmStreamingControlStore } from './ai/chat-llm/streaming-control'
 import { useAudioContext, useSpeakingStore } from './audio'
@@ -543,9 +543,10 @@ export const useVoiceStore = defineStore('voice', () => {
         return { status: 'accepted' }
       }),
       context.on(voiceRequestTurns, () => context.emit(voiceTurnsChanged, activeTurns.value.map(turn => ({ ...turn })))),
-      defineInvokeHandler(context, voiceGetTurns, () => activeTurns.value.map(turn => ({ ...turn }))),
-      defineInvokeHandler(context, voiceInterrupt, async (request) => {
-        const { status } = await interrupt(request.turns, request.cause).done
+      // The host picks the turns when the request arrives, so a stop takes one delivery to the page.
+      defineInvokeHandler(context, voiceInterrupt, async (target) => {
+        const turns = target.reason === 'manual-all' ? activeTurns.value : activeTurns.value.filter(turn => turn.sessionId === target.sessionId)
+        const { status } = await interrupt(turns, target.reason).done
         // A host that detached meanwhile stopped the responses itself, and on a page that unloads it could not record
         // the interruption. A failed receipt would fail the caller's send, so it rejects instead, and the caller asks
         // the next host (see useSpeechOutputControlStore).
