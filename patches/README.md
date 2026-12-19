@@ -22,6 +22,25 @@ pnpm patch @xsai-ext/responses@0.5.1
 pnpm patch-commit <directory>
 ```
 
+## @moeru/three-mmd-physics-ammo 0.2.0-beta.3
+
+This patch reorders one call in the adapter's `initialize()`, which `reset()` runs. The adapter now makes each simulated body kinematic before it writes the body's new transform. Before the patch, it wrote the transform while the body was still dynamic. Bullet then swept the body's bounds from its last place to the new one, and the broadphase paired every body whose sweep crossed another. A teleport far from her last place, such as the desktop stage's return home after a refused crossing or a resize, paired thousands of bodies at once. Ammo's fixed 64 MiB heap then aborted with `abort(OOM)` on the next steps, and hair and cloth stopped simulating until the app restarted.
+
+On the development MMD rig (922 rigid bodies), in the desktop stage, Ammo's heap use stood at 18.5 MiB before such a reset, and before the patch the next step exhausted the fixed 64 MiB heap. With the patch, four such resets left peak heap use at 18.3 MiB. The regression is `packages/qa-tools/src/t2-3d/runner/ammo-teleport.test.ts`, which resets 1000 synthetic spheres 68 units from their last place and expects the bodies to keep simulating.
+
+The patch changes `dist` because the npm artifact ships compiled code. `dist/index.js` is one minified line, so the patch carries that line twice. To contribute upstream, port the reorder to `initialize()` in the physics-ammo package of [three-mmd](https://github.com/moeru-ai/three-mmd). Version 0.2.0-beta.4 still writes the transform first.
+
+Remove the patch when an upstream release makes bodies kinematic before it writes their reset transform and the regression passes without the patch.
+
+To update the patch:
+
+```sh
+pnpm patch @moeru/three-mmd-physics-ammo@0.2.0-beta.3
+# Edit the directory printed by pnpm.
+pnpm patch-commit <directory>
+# Then restore "\ No newline at end of file" after the added line, so the patch keeps the file without a final newline.
+```
+
 ## nano-staged 1.0.2
 
 This patch splits `git add`, `git checkout`, and the `git diff` backup of partially staged files over long path lists into several commands. Without it, `pnpm nano-staged` fails with `spawn ENAMETOOLONG` once about 300 files are staged, or about 300 files are partially staged, because Windows rejects command lines over 32767 characters. The backup diff writes one patch file per chunk and joins them in order into the single patch that nano-staged applies afterwards.
