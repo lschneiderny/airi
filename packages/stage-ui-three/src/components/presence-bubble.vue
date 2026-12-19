@@ -98,11 +98,13 @@ function screenPointToWorld(active: PerspectiveCamera, x: number, y: number, dep
  * Scale that draws a sprite at a given pixel size.
  *
  * A sprite with `sizeAttenuation` off cancels the perspective divide, so its
- * scale is the size it would have one unit from the camera. Dividing by the
- * viewport's own angular height converts a pixel count into that unit.
+ * scale is the size it would have one unit from the camera; under an
+ * orthographic projection, as on the desktop stage, it is its size anywhere.
+ * Either way the projection's vertical scale turns that size into clip space,
+ * so dividing by it converts a pixel count into that unit.
  */
 function scaleForPixels(active: PerspectiveCamera, pixels: number, viewportHeight: number) {
-  return pixels / viewportHeight * 2 * Math.tan(active.fov * Math.PI / 360)
+  return pixels / viewportHeight * 2 / active.projectionMatrix.elements[5]!
 }
 
 function drawFrame(deltaMs: number) {

@@ -1851,7 +1851,7 @@ watch(() => diagnostics.clipRequest, (request) => {
 useEventListener(canvasRef, ['pointerdown', 'pointermove', 'pointerup', 'pointerleave', 'pointercancel'], (event: PointerEvent) => {
   if (!event.isPrimary || !touch || !mesh || !camera || !canvasRef.value || !touchActive.value)
     return
-  handleTouchEvents(touch.pointer(event, camera, canvasRef.value.getBoundingClientRect()))
+  handleTouchEvents(touch.pointer(event, camera, canvasRef.value.getBoundingClientRect(), props.stageWorld?.calibration))
 })
 
 watch(() => props.enableOrbitControls, (enabled) => {

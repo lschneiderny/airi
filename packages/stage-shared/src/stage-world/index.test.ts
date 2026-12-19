@@ -9,6 +9,7 @@ import {
   dragRangeOf,
   groundLineOf,
   homeDipToWorldX,
+  stageRayAt,
   worldToDip,
   worldToHomeDipX,
 } from './index'
@@ -48,13 +49,13 @@ describe('calibrateCamera worked example (W=2560, H=1400, Hm=20, P=600, r_f=1400
     expect(worldToDip(symmetric, { x: 0, y: 0, z: 0 }).y).toBeCloseTo(1400, 6)
   })
 
-  it('has the off-axis near-plane bounds', () => {
+  it('bounds the orthographic frustum by the work area, relative to the eye', () => {
     expect(offAxis.frustum.near).toBeCloseTo(10, 9)
     expect(offAxis.frustum.far).toBeCloseTo(200, 9)
-    expect(offAxis.frustum.left).toBeCloseTo(-4.267, 3)
-    expect(offAxis.frustum.right).toBeCloseTo(4.267, 3)
-    expect(offAxis.frustum.bottom).toBeCloseTo(-1.0, 6)
-    expect(offAxis.frustum.top).toBeCloseTo(3.667, 3)
+    expect(offAxis.frustum.left).toBeCloseTo(-42.667, 3)
+    expect(offAxis.frustum.right).toBeCloseTo(42.667, 3)
+    expect(offAxis.frustum.bottom).toBeCloseTo(-10, 6)
+    expect(offAxis.frustum.top).toBeCloseTo(36.667, 3)
   })
 
   it('reduces the symmetric frustum to one vertical field of view', () => {
@@ -78,16 +79,35 @@ describe('calibrateCamera worked example (W=2560, H=1400, Hm=20, P=600, r_f=1400
 })
 
 describe('camera round trips and invariants', () => {
-  it('round-trips worldToDip(dipToPlane(p, z)) for 20 random points', () => {
+  it('round-trips worldToDip(dipToPlane(p, 0)) for 20 random points', () => {
     const random = seededRandom(7)
     for (const camera of [offAxis, symmetric]) {
       for (let i = 0; i < 20; i++) {
         const point = { x: random() * 2560, y: random() * 1400 }
-        const z = random() * 20 - 10
-        const back = worldToDip(camera, dipToPlane(camera, point, z))
+        const back = worldToDip(camera, dipToPlane(camera, point, 0))
         expect(back.x).toBeCloseTo(point.x, 9)
         expect(back.y).toBeCloseTo(point.y, 9)
       }
+    }
+  })
+
+  it('draws a point at the same pixel and size at any depth', () => {
+    for (const z of [-6.2, 0, 4.5, 6.2]) {
+      expect(worldToDip(offAxis, { x: 15, y: 0, z })).toEqual(worldToDip(offAxis, { x: 15, y: 0, z: 0 }))
+      expect(worldToDip(offAxis, { x: 19, y: 20, z }).x - worldToDip(offAxis, { x: 11, y: 20, z }).x).toBeCloseTo(240, 9)
+    }
+    // The floor stays on the floor row.
+    expect(worldToDip(offAxis, { x: 15, y: 0, z: 6.2 }).y).toBe(1400)
+  })
+
+  it('casts the drawn ray of a pixel from the near plane along -Z', () => {
+    const ray = stageRayAt(offAxis, { x: 1280, y: 400 })
+    expect(ray.direction).toEqual({ x: 0, y: 0, z: -1 })
+    expect(ray.origin.z).toBeCloseTo(90, 9)
+    for (const t of [0, 50, 90, 120]) {
+      const dip = worldToDip(offAxis, { x: ray.origin.x, y: ray.origin.y, z: ray.origin.z - t })
+      expect(dip.x).toBeCloseTo(1280, 9)
+      expect(dip.y).toBeCloseTo(400, 9)
     }
   })
 
@@ -174,12 +194,11 @@ describe('calibration origin', () => {
     expect(worldToDip(shifted, { x: originX, y: 0, z: 0 }).x).toBeCloseTo(0, 9)
   })
 
-  it('round-trips worldToDip(dipToPlane(p, z)) with an origin', () => {
+  it('round-trips worldToDip(dipToPlane(p, 0)) with an origin', () => {
     const random = seededRandom(11)
     for (let i = 0; i < 20; i++) {
       const point = { x: random() * 2560, y: random() * 1400 }
-      const z = random() * 20 - 10
-      const back = worldToDip(shifted, dipToPlane(shifted, point, z))
+      const back = worldToDip(shifted, dipToPlane(shifted, point, 0))
       expect(back.x).toBeCloseTo(point.x, 9)
       expect(back.y).toBeCloseTo(point.y, 9)
     }

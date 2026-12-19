@@ -8,7 +8,7 @@ import { nearestRowSlot, screenToRowX, slotScreenToWorldX } from './row'
 
 /** The part of a three `Matrix4` the stage camera writes its projection with. */
 export interface StageProjection {
-  makePerspective: (left: number, right: number, top: number, bottom: number, near: number, far: number) => unknown
+  makeOrthographic: (left: number, right: number, top: number, bottom: number, near: number, far: number) => unknown
 }
 
 /** The part of a three `PerspectiveCamera` the stage camera sets, so this module needs no renderer. */
@@ -88,11 +88,11 @@ export interface CalibratedCamera {
   readonly aspect: number
   readonly near: number
   readonly far: number
-  /** Column-major projection matrix elements, exactly what `Matrix4.makePerspective` writes. */
+  /** Column-major projection matrix elements, exactly what `Matrix4.makeOrthographic` writes. */
   readonly projection: readonly number[]
 }
 
-/** Closed-form camera for a calibration: eye position and the off-axis projection matrix elements. */
+/** Closed-form camera for a calibration: eye position and the off-axis orthographic projection matrix elements. */
 export function applyCalibrationToCamera(calibration: CameraCalibration): CalibratedCamera {
   const { left, right, top, bottom, near, far } = calibration.frustum
   return {
@@ -101,29 +101,34 @@ export function applyCalibrationToCamera(calibration: CameraCalibration): Calibr
     near,
     far,
     projection: [
-      2 * near / (right - left),
+      2 / (right - left),
       0,
       0,
       0,
       0,
-      2 * near / (top - bottom),
+      2 / (top - bottom),
       0,
       0,
-      (right + left) / (right - left),
-      (top + bottom) / (top - bottom),
+      0,
+      0,
+      -2 / (far - near),
+      0,
+      -(right + left) / (right - left),
+      -(top + bottom) / (top - bottom),
       -(far + near) / (far - near),
-      -1,
-      0,
-      0,
-      -2 * far * near / (far - near),
-      0,
+      1,
     ],
   }
 }
 
 /**
- * Points a three camera along -Z with the calibration's off-axis frustum.
- * `updateProjectionMatrix` would rebuild a symmetric frustum from `fov`, so callers must not invoke it afterwards.
+ * Points a three camera along -Z with the calibration's off-axis orthographic frustum, from the viewer's eye.
+ *
+ * Expects:
+ * - A `PerspectiveCamera`. It keeps its type, so three still shades from the eye as it would through a perspective lens,
+ *   and `fov` holds the viewer's field of view. Three's `Raycaster.setFromCamera` reads the type, not the matrix, so a
+ *   raycast that picks what is drawn uses `stageRayAt` instead. `updateProjectionMatrix` would rebuild a perspective
+ *   frustum from `fov`, so callers must not invoke it afterwards.
  */
 export function applyStageCamera<Matrix extends StageProjection>(camera: StageCamera<Matrix>, calibration: CameraCalibration): void {
   const { position, aspect, near, far } = applyCalibrationToCamera(calibration)
@@ -134,7 +139,7 @@ export function applyStageCamera<Matrix extends StageProjection>(camera: StageCa
   camera.fov = calibration.verticalFov * 180 / Math.PI
   camera.lookAt(position.x, position.y, 0)
   const { left, right, top, bottom } = calibration.frustum
-  camera.projectionMatrix.makePerspective(left, right, top, bottom, near, far)
+  camera.projectionMatrix.makeOrthographic(left, right, top, bottom, near, far)
   camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert()
   camera.updateMatrixWorld(true)
 }
@@ -185,8 +190,7 @@ export function slotHomeX(slot: StageRowSlot, xDip: number): number {
  *   work area keeps its center on the work area's center, clamped to the ground line.
  */
 export function dragRangeOf(calibration: CameraCalibration, ground: WorldFrame['ground'], widthDip: number, rect: PlacementRect, rootX: number): WorldFrame['ground'] {
-  // On the z = 0 plane one DIP is `unitsPerDip` units at any depth of the root; her depth extent shifts the edges by a
-  // few percent of a step, which the next move corrects from the rectangle drawn there.
+  // One DIP is `unitsPerDip` units at any depth, so the rectangle moves with the root exactly.
   const fitMinX = rootX - rect.x * calibration.unitsPerDip
   const fitMaxX = rootX + (widthDip - rect.x - rect.width) * calibration.unitsPerDip
   if (fitMinX > fitMaxX) {
@@ -213,24 +217,14 @@ export function measureStageExtent(bounds: { center: readonly number[], size: re
   }
 }
 
-/** Window DIP bounds of the character's extent with the root at `rootX`, feet on the floor line. */
+/**
+ * Window DIP bounds of the character's extent with the root at `rootX`, feet on the floor line. The camera is
+ * orthographic, so the bounds hold at whatever depth she stands.
+ */
 export function projectCharacterPlacement(calibration: CameraCalibration, extent: StageExtent, rootX: number): PlacementRect {
-  let minX = Infinity
-  let minY = Infinity
-  let maxX = -Infinity
-  let maxY = -Infinity
-  for (const x of [extent.minX, extent.maxX]) {
-    for (const y of [0, extent.height]) {
-      for (const z of [extent.minZ, extent.maxZ]) {
-        const dip = worldToDip(calibration, { x: rootX + x, y, z })
-        minX = Math.min(minX, dip.x)
-        maxX = Math.max(maxX, dip.x)
-        minY = Math.min(minY, dip.y)
-        maxY = Math.max(maxY, dip.y)
-      }
-    }
-  }
-  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY }
+  const min = worldToDip(calibration, { x: rootX + extent.minX, y: extent.height, z: 0 })
+  const max = worldToDip(calibration, { x: rootX + extent.maxX, y: 0, z: 0 })
+  return { x: min.x, y: min.y, width: max.x - min.x, height: max.y - min.y }
 }
 
 /** Caps the stage drawing buffer at one pixel per DIP, so a full-screen work area at a 2x backing scale is not rendered at 4x the pixels. */

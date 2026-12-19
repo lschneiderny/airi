@@ -253,8 +253,8 @@ only when 頭, 首 or both ankles are missing.
 `MMD.vue` accepts an optional `stageWorld` prop (`StageWorld` from `@proj-airi/stage-shared/stage-world`: work area,
 `CameraCalibration`, ground line and `homeX`, from `@proj-airi/stage-shared/stage-world`).
 Without it every classic code path is unchanged. With it the scene builds an
-off-axis camera from the calibration (`applyStageCamera`, using
-`makePerspective`; never `updateProjectionMatrix`), skips framing and orbit
+off-axis orthographic camera from the calibration (`applyStageCamera`, using
+`makeOrthographic`; never `updateProjectionMatrix`), skips framing and orbit
 controls, ignores the classic scale, position and rotation settings, caps the
 drawing buffer at one pixel per DIP (`stagePixelRatio`), and stands the root at
 `(homeX, -footBaselineY, 0)` with one physics reset. The calibration needs the
@@ -264,7 +264,10 @@ resets physics once, `false` never does). `characterPlacement`, the projected
 rect of the skeleton bounds in work-area DIP, is exposed on the scene,
 published in the diagnostics snapshot and emitted as a `placement` event.
 `body/attention.ts` resolves cursor and chat points onto the plane `0.6 * D`
-in front of her and uses the calibration eye as the camera point.
+in front of her along the viewer's line of sight (`dipToPlane`) and uses the
+calibration eye as the camera point. A touch casts the ray the camera draws at
+the pointer (`stageRayAt`), because three's `setFromCamera` would cast a
+perspective ray from the camera's type.
 
 `StageWorld.row` is optional: a `StageRow` of every display she can walk to.
 The host sets it only while it can move the stage window between displays.

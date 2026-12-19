@@ -2,12 +2,14 @@ import type { TouchReport } from '@proj-airi/character-mind'
 import type { NaturalTouchGesture, NaturalTouchRegion } from '@proj-airi/motion-driver-natural/frame-types'
 import type { NaturalTouchSample } from '@proj-airi/motion-driver-natural/touch-gestures'
 import type { PlacementRect } from '@proj-airi/stage-shared/stage-placement'
+import type { CameraCalibration } from '@proj-airi/stage-shared/stage-world'
 import type { Camera, SkinnedMesh } from 'three'
 
 import type { MMDRigProfile } from '../rig'
 import type { MMDTouchCollider, MMDTouchRegionRoots, MMDTouchSource } from './colliders'
 
 import { NaturalTouchGestures } from '@proj-airi/motion-driver-natural/touch-gestures'
+import { stageRayAt } from '@proj-airi/stage-shared/stage-world'
 import { Raycaster, Vector2, Vector3 } from 'three'
 
 import { projectMMDHead } from '../natural/adapter'
@@ -70,10 +72,14 @@ export class MMDTouch {
     this.headCollider = this.colliders.find(collider => collider.boneIndex === this.headBoneIndex)
   }
 
-  pointer(event: MMDTouchPointer, camera: Camera, viewport: PlacementRect): TouchReport[] {
+  /**
+   * `calibration` is the desktop stage camera's: three casts a perspective ray from the camera's type, so the stage, which
+   * draws orthographically, casts the ray it draws at the pointer instead.
+   */
+  pointer(event: MMDTouchPointer, camera: Camera, viewport: PlacementRect, calibration?: CameraCalibration): TouchReport[] {
     if (event.type === 'pointerleave' || event.type === 'pointercancel')
       return this.handle(this.gestures.cancelled(event.timeStamp))
-    const sample = this.sample(event, camera, viewport)
+    const sample = this.sample(event, camera, viewport, calibration)
     if (!sample)
       return []
     if (event.type === 'pointerdown')
@@ -137,7 +143,7 @@ export class MMDTouch {
     })
   }
 
-  private sample(event: MMDTouchPointer, camera: Camera, viewport: PlacementRect): NaturalTouchSample | null {
+  private sample(event: MMDTouchPointer, camera: Camera, viewport: PlacementRect, calibration: CameraCalibration | undefined): NaturalTouchSample | null {
     if (viewport.width <= 0 || viewport.height <= 0)
       return null
     const head = projectMMDHead(this.mesh, camera, viewport)
@@ -147,7 +153,14 @@ export class MMDTouch {
       (event.clientX - viewport.x) / viewport.width * 2 - 1,
       1 - (event.clientY - viewport.y) / viewport.height * 2,
     )
-    this.raycaster.setFromCamera(this.pointerNdc, camera)
+    if (calibration) {
+      const { origin, direction } = stageRayAt(calibration, { x: event.clientX - viewport.x, y: event.clientY - viewport.y })
+      this.raycaster.ray.origin.set(origin.x, origin.y, origin.z)
+      this.raycaster.ray.direction.set(direction.x, direction.y, direction.z)
+    }
+    else {
+      this.raycaster.setFromCamera(this.pointerNdc, camera)
+    }
     const hit = this.hit()
     this.lastRegion = hit?.region ?? null
     this.hitBody = hit?.fromCollider ?? false

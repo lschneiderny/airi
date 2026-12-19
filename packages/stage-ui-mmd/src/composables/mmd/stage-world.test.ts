@@ -1,5 +1,5 @@
 import { applyCalibrationToCamera, applyStageCamera, calibrateCamera, clampToGround, layoutStageRow, projectCharacterPlacement, rowInputs, stagePixelRatio, worldToDip } from '@proj-airi/stage-shared/stage-world'
-import { Matrix4, PerspectiveCamera } from 'three'
+import { Matrix4, PerspectiveCamera, Vector3 } from 'three'
 import { describe, expect, it } from 'vitest'
 
 const workedExample = calibrateCamera({
@@ -21,22 +21,33 @@ describe('applyCalibrationToCamera worked example (W=2560, H=1400, Hm=20, P=600,
     expect(camera.aspect).toBeCloseTo(2560 / 1400, 9)
   })
 
-  it('writes the off-axis projection elements', () => {
+  it('writes the off-axis orthographic projection elements', () => {
     const e = camera.projection
-    expect(e[0]).toBeCloseTo(2.34375, 5)
-    expect(e[5]).toBeCloseTo(4.285714, 5)
-    expect(e[8]).toBeCloseTo(0, 9)
-    expect(e[9]).toBeCloseTo(0.571429, 5)
-    expect(e[10]).toBeCloseTo(-210 / 190, 9)
-    expect(e[11]).toBe(-1)
-    expect(e[14]).toBeCloseTo(-4000 / 190, 9)
-    expect(e[15]).toBe(0)
+    expect(e[0]).toBeCloseTo(0.0234375, 7)
+    expect(e[5]).toBeCloseTo(0.0428571, 7)
+    expect(e[10]).toBeCloseTo(-2 / 190, 9)
+    expect(e[11]).toBe(0)
+    expect(e[12]).toBeCloseTo(0, 9)
+    expect(e[13]).toBeCloseTo(-0.571429, 5)
+    expect(e[14]).toBeCloseTo(-210 / 190, 9)
+    expect(e[15]).toBe(1)
   })
 
-  it('matches Matrix4.makePerspective for the same frustum', () => {
+  it('matches Matrix4.makeOrthographic for the same frustum', () => {
     const { left, right, top, bottom, near, far } = workedExample.frustum
-    const reference = new Matrix4().makePerspective(left, right, top, bottom, near, far)
+    const reference = new Matrix4().makeOrthographic(left, right, top, bottom, near, far)
     camera.projection.forEach((value, index) => expect(value).toBeCloseTo(reference.elements[index], 9))
+  })
+
+  it('draws a world point where worldToDip puts it, at any depth', () => {
+    const three = new PerspectiveCamera()
+    applyStageCamera(three, workedExample)
+    for (const point of [{ x: 15, y: 0, z: 4.5 }, { x: 15, y: 0, z: -6.2 }, { x: 80, y: 20, z: 6.2 }]) {
+      const ndc = new Vector3(point.x, point.y, point.z).project(three)
+      const dip = worldToDip(workedExample, point)
+      expect((ndc.x + 1) / 2 * 2560).toBeCloseTo(dip.x, 6)
+      expect((1 - ndc.y) / 2 * 1400).toBeCloseTo(dip.y, 6)
+    }
   })
 
   it('applies to a three camera without a symmetric rebuild', () => {
