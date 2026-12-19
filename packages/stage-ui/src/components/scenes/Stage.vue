@@ -447,6 +447,10 @@ onMounted(() => {
     perform: intent => performanceConductor.perform(intent),
     seed: seed => performanceConductor.applySeed(seed),
     beat: intervalSeconds => performanceConductor.beat(intervalSeconds),
+    performer: () => {
+      const controller = performanceRenderer.value.scene?.natural?.()
+      return controller ? { controller, model: stageModelSelected.value } : null
+    },
   })
 })
 onUnmounted(() => mindStage?.detach())
@@ -911,7 +915,7 @@ onUnmounted(naturalPerformanceOverride.onEmotionPulse((pulse) => {
 
 // The lab's gesture buttons go through the conductor and the mind, as ACT gestures do; they play only under Natural.
 onUnmounted(naturalPerformanceOverride.onGestureRequest(request => performanceConductor.gesture(request.kind, request.count, 'devtools')))
-onUnmounted(naturalPerformanceOverride.onIdleRequest(kind => performanceConductor.idlePlay(kind)))
+// The window's mind store answers the lab's idle requests once a stage attaches (see `useCharacterMindStore`).
 // The lab's pastime and moment buttons go through the stage's own realiser, which ignores them outside Natural.
 onUnmounted(naturalPerformanceOverride.onPastimeRequest(() => idleProps.playPastime()))
 onUnmounted(naturalPerformanceOverride.onMomentRequest(moment => idleProps.onMoment(moment, { force: true })))

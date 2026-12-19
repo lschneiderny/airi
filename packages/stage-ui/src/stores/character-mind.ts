@@ -2,6 +2,8 @@ import type { MindStage, MindStageHandle, MindStep } from '@proj-airi/character-
 import type { ReactionDecision } from '@proj-airi/stage-shared/situation'
 import type { EffectScope } from 'vue'
 
+import type { IdleRequest, StagePerformerIdentity } from '../features/performance/idle-requests'
+
 import { CharacterMind, MindHost } from '@proj-airi/character-mind'
 import { isBeatSyncSupported, listenBeatSyncBeatSignal } from '@proj-airi/stage-shared/beat-sync'
 import { defineStore } from 'pinia'
@@ -10,8 +12,10 @@ import { markRaw, onScopeDispose, watch } from 'vue'
 import { MindMusic } from '../composables/performance/mind-music'
 import { MindVoice } from '../composables/performance/mind-voice'
 import { useCharacterBehaviorSettings } from '../features/character-behavior/settings'
+import { IdleRequestTracker } from '../features/performance/idle-requests'
 import { useCharacterStateStore } from './character-state'
 import { useSituationObservabilityStore } from './devtools/situation-observability'
+import { useNaturalPerformanceOverride } from './natural-performance-override'
 import { useSituationStore } from './situation'
 
 /**
@@ -22,6 +26,14 @@ export function voiceDecisionOf({ stimuli, state }: Pick<MindStep, 'stimuli' | '
   const decided = state.performer.posture && stimuli.some(stimulus => stimulus.kind === 'touch' && stimulus.voice !== null && stimulus.gesture !== 'pet-start')
   return decided ? state.voice.lastDecision : null
 }
+
+/** A stage the store lends the mind; `performer` names its Natural performer for the lab's idle requests. */
+export interface CharacterMindStage extends MindStage {
+  performer: () => StagePerformerIdentity | null
+}
+
+/** How often the store checks the owner of an open idle request, in milliseconds. */
+const idleRequestCheckMs = 250
 
 /**
  * Hosts the window's one character mind, seeded from the platform's random source. It is not synced: every window
@@ -42,6 +54,10 @@ export function voiceDecisionOf({ stimuli, state }: Pick<MindStep, 'stimuli' | '
  * the idle view the mind hears, and arms the idle wake on a browser timer (see `MindHost`). The store watches each
  * attached stage's capabilities, so the mind hears a switch at once.
  *
+ * Idle requests: from the first stage that attaches, the window answers the Natural lab's idle requests, also after
+ * its last stage detaches, when the mind declines them. Each request steps the mind and is followed through its
+ * answer and the newest stage's reports (see `IdleRequestTracker`). A window that never hosts a stage stays silent.
+ *
  * Music: while the window leads, `MindMusic` listens to upstream's beat sync beats where beat sync runs, and tells the
  * mind when music starts and stops. A demotion stops it and tells the mind the music stopped; a reset re-sends it.
  * Each beat also goes to every attached stage, for its Natural beat clock; the mind never hears a single beat.
@@ -59,6 +75,31 @@ export const useCharacterMindStore = defineStore('character-mind', () => {
     return () => clearTimeout(timer)
   }))
   const capabilityWatches = new Set<() => void>()
+  const performers = new Map<MindStage, () => StagePerformerIdentity | null>()
+  const idleRequests = new IdleRequestTracker(mind, () => {
+    const stage = host.newest()
+    return stage && { stage, performer: performers.get(stage)?.() ?? null }
+  }, () => Date.now())
+  let idleRequestTimer: ReturnType<typeof setInterval> | undefined
+  /** Names this window's answers, so the lab keeps to the window that answered first. */
+  const idleRequestSource = crypto.randomUUID()
+
+  let stopIdleRequests: (() => void) | undefined
+
+  /** Plays a lab request in this window and reports what becomes of it, checking its owner while it is open. */
+  function requestIdle(request: IdleRequest) {
+    const lab = useNaturalPerformanceOverride()
+    idleRequests.request(request, outcome => lab.reportIdleRequest({ requestId: request.requestId, source: idleRequestSource, outcome }))
+    if (idleRequests.watching && idleRequestTimer === undefined) {
+      idleRequestTimer = setInterval(() => {
+        idleRequests.check()
+        if (!idleRequests.watching) {
+          clearInterval(idleRequestTimer)
+          idleRequestTimer = undefined
+        }
+      }, idleRequestCheckMs)
+    }
+  }
   /** Publishes the voice state after every step and runs the voice port's lines, whoever stepped the mind. */
   const voice = new MindVoice(mind, () => situation)
 
@@ -156,7 +197,9 @@ export const useCharacterMindStore = defineStore('character-mind', () => {
   }, { flush: 'sync' })
 
   /** Lends the mind a stage through its host, and tells the mind each capability switch of the stage at once. */
-  function attachStage(stage: MindStage): MindStageHandle {
+  function attachStage(stage: CharacterMindStage): MindStageHandle {
+    stopIdleRequests ??= useNaturalPerformanceOverride().onIdleRequest(requestIdle)
+    performers.set(stage, stage.performer)
     const handle = host.attach(stage)
     const stopCapabilities = watch(stage.capabilities, () => handle.sync(), { deep: true, flush: 'sync' })
     capabilityWatches.add(stopCapabilities)
@@ -167,6 +210,7 @@ export const useCharacterMindStore = defineStore('character-mind', () => {
         stopCapabilities()
         capabilityWatches.delete(stopCapabilities)
         handle.detach()
+        performers.delete(stage)
       },
     }
   }
@@ -176,6 +220,11 @@ export const useCharacterMindStore = defineStore('character-mind', () => {
     for (const stop of capabilityWatches)
       stop()
     capabilityWatches.clear()
+    stopIdleRequests?.()
+    stopIdleRequests = undefined
+    idleRequests.dispose()
+    clearInterval(idleRequestTimer)
+    idleRequestTimer = undefined
     stopInspector?.()
     stopInspector = undefined
     stopPacing?.()

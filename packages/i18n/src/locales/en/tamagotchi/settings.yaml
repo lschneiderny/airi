@@ -660,6 +660,37 @@ devtools:
         title: Idle behaviours
         description: Play one self-directed idle behaviour on the character in the main window. It plays while Idle activities is on, she is idle or watching, and nothing else holds her head. A played sleep ends after 24 seconds.
         requires-natural: Idle behaviours play only while the motion driver is Natural.
+        requires-idle-activities: Idle behaviours play only while Idle activities is on in Behavior settings.
+        requests:
+          title: Requests
+          none: No request yet. Each request shows what the character and the main window did with it.
+          played: played {seconds} s
+          late: 'Arrived late: {events}'
+          status:
+            waiting: Waiting
+            dispatched: Sent to the character
+            started: Playing
+            finished: Finished
+            interrupted: Interrupted
+            declined: Declined
+            unconfirmed: Unconfirmed
+          reasons:
+            idle-activities-off: Idle activities is off
+            no-posture: the stage shows no Natural posture
+            'off': idle behaviour is off on the stage
+            suspended: Natural is not driving the model
+            mode: she is listening, thinking or talking
+            blocked: a pet or a chat glance holds her head or eyes
+            busy: another behaviour is playing
+            away: the user is away
+            unposed: she cannot hold this posture now
+            unavailable: this errand is not available now
+            no-performer: no Natural performer is loaded
+            no-answer: no start or refusal within 2 seconds
+            stage-changed: another stage took over before it ended
+            model-changed: the model changed before it ended
+            released: something else took her attention
+            woken-on-request: she was woken
         names:
           stretch: Stretch
           yawn: Yawn

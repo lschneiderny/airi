@@ -1024,11 +1024,6 @@
       "count": 5
     }
   },
-  "packages/stage-ui/src/features/devtools/motion/natural/components/idle-behaviours.vue": {
-    "airi/no-dynamic-i18n-key": {
-      "count": 4
-    }
-  },
   "packages/stage-ui/src/features/devtools/motion/natural/components/own-expressions.vue": {
     "airi/no-dynamic-i18n-key": {
       "count": 19
