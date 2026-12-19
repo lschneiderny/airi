@@ -54,6 +54,11 @@ export async function runTake(options: TakeOptions, repoRoot: string, signal?: A
   const events: TakeEvent[] = []
   const warp = pointerBackend()
   const session = await AppSessionCore.open({ repoRoot, run: { tool: 'app', label: 'take' }, signal })
+  // Ends the desktop, poll and user loops once the recording has its frames, or when the take fails or is cancelled.
+  const done = new AbortController()
+  const pause = (ms: number) => sleep(ms, undefined, { signal: done.signal }).catch(() => {})
+  const loops: Promise<unknown>[] = []
+  let releaseHold: (() => Promise<unknown>) | null = null
   try {
     const { stage, bridge, initialState } = await session.start({ launch: {}, bridge: { step: 'ready', timeoutMs: 240_000 }, collectPageErrors: true })
     log(`defaults cursorAttention=${initialState?.cursorAttention} chatAttention=${initialState?.chatAttention} idleActivities=${initialState?.idleActivities}`)
@@ -68,11 +73,10 @@ export async function runTake(options: TakeOptions, repoRoot: string, signal?: A
     if (warp)
       await warp([{ atMs: 0, point: start }])
 
+    releaseHold = () => bridge.call('holdDesktopInput', { idleSeconds: null }, 5_000).catch(() => {})
     let lastInputMs = 0
     // A refused hold means the stage lost its bridge: the page reloaded, so the take is no longer one continuous run.
     let refusedHolds = 0
-    // Ends the desktop, poll and user loops once the recording has its frames.
-    const done = new AbortController()
     let lastSeq = (await bridge.call('events', {}, 10_000)).lastSeq
     const t0 = Date.now()
     const elapsed = () => Date.now() - t0
@@ -85,7 +89,7 @@ export async function runTake(options: TakeOptions, repoRoot: string, signal?: A
           refusedHolds++
           log(`holdDesktopInput failed: ${errorMessageFrom(error)}`)
         })
-        await sleep(250)
+        await pause(250)
       }
     })()
     const poll = (async () => {
@@ -105,12 +109,12 @@ export async function runTake(options: TakeOptions, repoRoot: string, signal?: A
           }
           lastSeq = batch.lastSeq
         }
-        await sleep(1_000)
+        await pause(1_000)
       }
     })()
     const user = (async () => {
       for (const step of steps as ScriptedUserStep[]) {
-        await sleep(Math.max(0, step.atMs - elapsed()))
+        await pause(Math.max(0, step.atMs - elapsed()))
         if (done.signal.aborted)
           return
         if (step.kind === 'move' && warp)
@@ -120,19 +124,24 @@ export async function runTake(options: TakeOptions, repoRoot: string, signal?: A
       }
     })()
 
+    // A loop that throws (a failed write) is logged at once, so no rejection goes unhandled while the recording runs.
+    loops.push(...[desktop, poll, user].map(loop => loop.catch(error => log(`take loop failed: ${errorMessageFrom(error)}`))))
     log('recording')
     const recording = await recordStage(stage, join(options.out, 'frames'), total, signal)
     done.abort()
-    await Promise.all([desktop, poll, user])
-    await bridge.call('holdDesktopInput', { idleSeconds: null }, 5_000).catch(() => {})
+    await Promise.all(loops)
+    await releaseHold()
     log(`recorded ${JSON.stringify(recording)}`)
 
     // The uncut take at the compositor's frame timing, as constant 60 fps; the frames go once the video holds them.
     const video = join(options.out, 'take.mp4')
     const encode = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', join(options.out, 'frames/recording.ffconcat'), '-fps_mode', 'cfr', '-r', '60', '-c:v', 'libx264', '-crf', '16', '-pix_fmt', 'yuv420p', video], { stdio: 'inherit' })
     const probe = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', video], { encoding: 'utf8' })
-    log(`encoded status=${encode.status} duration=${probe.stdout.trim()}`)
-    if (encode.status === 0 && Number(probe.stdout) > total - 2)
+    const duration = probe.status === 0 ? Number((probe.stdout ?? '').trim()) : Number.NaN
+    log(`encoded status=${encode.status} duration=${duration}`)
+    // The frames stay when the video is missing or short, so the take can be encoded again.
+    const encoded = encode.status === 0 && Number.isFinite(duration) && duration > total - 2
+    if (encoded)
       rmSync(join(options.out, 'frames'), { recursive: true, force: true })
 
     const timeline = summarizeTake({ watchSeconds: options.watchSeconds, idleSeconds: options.idleSeconds, states, events })
@@ -140,7 +149,7 @@ export async function runTake(options: TakeOptions, repoRoot: string, signal?: A
     const interrupted = refusedHolds > 0 ? `\n**Retake.** The stage refused ${refusedHolds} desktop holds (see \`take.log\`): its page reloaded or lost the bridge during the take.\n` : ''
     writeFileSync(join(options.out, 'review.md'), `${formatTakeReview(`Take of ${options.model.split('/').at(-1)}`, timeline)}${interrupted}`)
     writeFileSync(join(options.out, 'page-errors.json'), `${JSON.stringify({ errors: session.collector?.errors ?? [], attachErrors: session.collector?.attachErrors ?? [] }, null, 2)}\n`)
-    return { ok: true, timeline }
+    return encoded ? { ok: true, timeline } : { ok: false, timeline, error: `take.mp4 is missing or shorter than ${total} s; the frames are kept` }
   }
   catch (error) {
     const message = errorMessageFrom(error) ?? 'unknown error'
@@ -148,6 +157,9 @@ export async function runTake(options: TakeOptions, repoRoot: string, signal?: A
     return { ok: false, error: message }
   }
   finally {
+    done.abort()
+    await Promise.allSettled(loops)
+    await releaseHold?.()
     const report = await session.teardown()
     log(`teardown ok=${report.ok}`)
     const appLog = session.run.path('app.log')
