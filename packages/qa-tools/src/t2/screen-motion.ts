@@ -21,6 +21,12 @@ const moveFloor = 0.1
  * so a viewer sees a twitch, not a move.
  */
 const smallMove = 0.25
+/** A movement returns when the head comes back within this share of its peak distance from where it started. */
+const returnShare = 0.25
+/** Seconds within 0.1 % of model height that make the head rest, so a slow drift is not a movement. */
+const restSeconds = 1 / 3
+/** Seconds within 0.1 % of model height that end a movement that has not returned: a turn that holds. */
+const holdSeconds = 1
 /** A reversal counts when the drawable swung at least this far, in % of model height, in at most `quickSeconds`. */
 const reversalSwing = 0.2
 const quickSeconds = 0.6
@@ -35,6 +41,17 @@ const markerDisplacement = 0.05
 const gainChannels = ['headX', 'headY', 'headZ', 'bodyX', 'bodyY', 'bodyZ', 'breath'] as const satisfies readonly NaturalChannel[]
 /** Parameters whose drawables mark the head, in order of preference. A silent idle run leaves the mouth shut, so it moves only with the head. */
 const headMarkerIds = ['ParamMouthOpenY', 'ParamMouthForm', 'ParamEyeBallX']
+/** The head turns that find the head anchor's drawables. */
+const headChannels = ['headX', 'headY', 'headZ'] as const satisfies readonly NaturalChannel[]
+/** The face inputs a head anchor must not follow: mouth, eye direction and blink. */
+const faceChannels = ['mouthOpen', 'mouthForm', 'eyeX', 'eyeY', 'eyeLOpen', 'eyeROpen'] as const satisfies readonly NaturalChannel[]
+/**
+ * The head anchor keeps the parts that each head axis moves within this factor of how far it moves the face. The
+ * mouth, eyes and eyelids sit on the head, so a torso or sleeve that follows the head through physics falls outside.
+ */
+const anchorBand = 2
+/** A drawable that a face input moves further than this, in % of model height, follows the face: rounding noise aside, at all. */
+const faceTolerance = 0.001
 
 export interface HeadMoves {
   /** Moves per minute. A span that travels under 0.1 % of model height is not a move. */
@@ -89,6 +106,81 @@ export function headMoves(x: ArrayLike<number>, y: ArrayLike<number>, hz: number
     smallShare: sizes.length ? sizes.filter(size => size < smallMove).length / sizes.length : 0,
     stillShare: x.length > 1 ? 1 - moveFrames / (x.length - 1) : 1,
   }
+}
+
+export interface HeadExcursions {
+  /** Movements away from where the head was: departures of at least 0.1 % of model height. */
+  movements: number
+  /** Movements that came back within a quarter of their peak of where they started, as a nod does. */
+  returns: number
+  /** Movements per minute. */
+  perMinute: number
+  /** Peak distance from the start of the median and 90th-percentile movement, in % of model height. */
+  median: number
+  p90: number
+}
+
+/**
+ * Finds the head's out-and-back movements in a marker path sampled at `hz`, in % of model height. A movement starts
+ * when the head gets 0.1 % further from where it rested than its closest approach since the last movement, and
+ * returns when it comes back within a quarter of that movement's peak. It ends without a return when the head holds
+ * still for 1 s elsewhere. The head rests, and its resting point moves with it, while it stays within 0.1 % for a third
+ * of a second. A nod that comes home counts once with a return, where `headMoves` sees no net travel; jitter whose
+ * whole span stays under 0.1 % never departs, however far it travels in total.
+ */
+export function headExcursions(x: ArrayLike<number>, y: ArrayLike<number>, hz: number): HeadExcursions {
+  const peaks: number[] = []
+  let returns = 0
+  let rest = 0
+  let peak = -1
+  let closest = 0
+  // The current still run: frames since `stillFrom` stay inside a box under 0.1 % across.
+  let stillFrom = 0
+  let minX = x[0]
+  let maxX = x[0]
+  let minY = y[0]
+  let maxY = y[0]
+  for (let frame = 1; frame < x.length; frame++) {
+    minX = Math.min(minX, x[frame])
+    maxX = Math.max(maxX, x[frame])
+    minY = Math.min(minY, y[frame])
+    maxY = Math.max(maxY, y[frame])
+    if (Math.hypot(maxX - minX, maxY - minY) >= moveFloor) {
+      stillFrom = frame
+      minX = maxX = x[frame]
+      minY = maxY = y[frame]
+    }
+    const still = (frame - stillFrom) / hz
+    const away = Math.hypot(x[frame] - x[rest], y[frame] - y[rest])
+    if (peak < 0) {
+      if (still >= restSeconds) {
+        rest = frame
+        closest = 0
+        continue
+      }
+      closest = Math.min(closest, away)
+      if (away - closest >= moveFloor) {
+        peak = away
+        peaks.push(peak)
+      }
+      continue
+    }
+    peak = Math.max(peak, away)
+    peaks[peaks.length - 1] = peak
+    if (away <= peak * returnShare) {
+      returns++
+      peak = -1
+      closest = away
+    }
+    else if (still >= holdSeconds) {
+      peak = -1
+      rest = frame
+      closest = 0
+    }
+  }
+  const sorted = [...peaks].sort((a, b) => a - b)
+  const quantile = (q: number) => sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] : 0
+  return { movements: peaks.length, returns, perMinute: peaks.length / (x.length / hz / 60), median: quantile(0.5), p90: quantile(0.9) }
 }
 
 /**
@@ -162,6 +254,12 @@ export interface RigScreenProfile {
   /** Indices of the drawables that mark the head, and the parameter that found them. */
   head: { parameter: string, drawables: number[] }
   /**
+   * Indices of the drawables that no face input moves and that each head axis moves within a factor of two of how
+   * far it moves the face parts, the marker of `headExcursions`. Empty when the rig has no such drawable, no face part a
+   * head turn moves, or no head turn of its own.
+   */
+  headAnchor: number[]
+  /**
    * How far each channel Natural commands moves the picture from its minimum to its maximum, with the rig's physics
    * settled: `mean` over the visible drawables weighted by area and `max` for the drawable that travels furthest,
    * both in % of model height. `null` marks a channel the rig's physics owns, and a channel the rig lacks is absent.
@@ -222,6 +320,37 @@ export function measureRigScreenProfile({ cubism4, rig }: T2Runtime): RigScreenP
     if (!head)
       throw new T2SetupError(`No drawable marks the head: none of ${headMarkerIds.join(', ')} moves a drawn part of ${rig.modelJsonPath}`)
 
+    // A face input is posed without physics: settling leaves a residue on every part physics reaches, above the
+    // face tolerance. The head controls drive the face with physics on, so a face that moves the head through
+    // physics still shows there.
+    const posed = (pin: number) => {
+      const read = (value: number) => {
+        parameters.values.set(parameters.defaultValues)
+        parameters.values[pin] = value
+        core.update()
+        return readDrawables(raw.drawables)
+      }
+      const low = read(parameters.minimumValues[pin])
+      const high = read(parameters.maximumValues[pin])
+      return visible.map(index => Math.hypot(high[index].x - low[index].x, high[index].y - low[index].y) / modelHeight * 100)
+    }
+    const travelOf = (channels: readonly NaturalChannel[], measure: (pin: number) => number[]) => channels.flatMap((channel) => {
+      const range = profile.channels.get(channel)
+      return range && !profile.physicsOutputs.has(range.id) ? [measure(range.index)] : []
+    })
+    // A head turn moves many rigs' heads only through physics, so it settles with physics on.
+    const turns = travelOf(headChannels, travel)
+    const faces = travelOf(faceChannels, posed)
+    const onFace = visible.flatMap((_, at) => faces.some(moved => moved[at] > faceTolerance) ? [at] : [])
+    const median = (values: number[]) => values.length ? values.sort((x, y) => x - y)[values.length >> 1] : 0
+    // How far each head axis moves the median face part: the rig's own measure of where its head goes on that axis.
+    const face = turns.map(moved => median(onFace.map(at => moved[at])))
+    // A part follows the head when no axis moves it more than twice as far as the face, plus a part's floor, and some
+    // axis that moves the face at least 0.05 % moves it at least half as far.
+    const headAnchor = visible.filter((_, at) => faces.every(moved => moved[at] <= faceTolerance)
+      && turns.every((moved, axis) => moved[at] <= face[axis] * anchorBand + markerDisplacement)
+      && turns.some((moved, axis) => face[axis] >= markerDisplacement && moved[at] >= markerDisplacement && moved[at] >= face[axis] / anchorBand))
+
     const channels: RigScreenProfile['channels'] = {}
     for (const channel of gainChannels) {
       const range = profile.channels.get(channel)
@@ -234,9 +363,10 @@ export function measureRigScreenProfile({ cubism4, rig }: T2Runtime): RigScreenP
       const moved = travel(range.index)
       channels[channel] = { mean: moved.reduce((sum, value, at) => sum + value * areas[at], 0) / totalArea, max: Math.max(...moved) }
     }
-    return { modelHeight, visible, areas, head, channels }
+    return { modelHeight, visible, areas, head, headAnchor, channels }
   }
   finally {
+    core.release()
     moc.release()
   }
 }
@@ -247,6 +377,8 @@ export interface ScreenMotionSummary {
     /** Spread of the head marker's position, in % of model height. */
     sd: number
   }
+  /** Out-and-back movements of the head anchor; `null` when the rig has no head anchor. */
+  excursions: HeadExcursions | null
   /** The whole drawn picture, each drawable weighted by its area. */
   picture: {
     /** Spread of a drawable's position, in % of model height. */
@@ -305,6 +437,9 @@ export class ScreenMotionRecorder {
     const headX = new Float64Array(frames)
     const headY = new Float64Array(frames)
     const headAt = new Set(head.drawables.map(index => visible.indexOf(index)))
+    const anchorX = new Float64Array(frames)
+    const anchorY = new Float64Array(frames)
+    const anchorAt = new Set(this.profile.headAnchor.map(index => visible.indexOf(index)))
     const main = new Float64Array(frames)
     for (let at = 0; at < visible.length; at++) {
       const x = this.x[at].subarray(from, this.frames)
@@ -320,6 +455,10 @@ export class ScreenMotionRecorder {
         if (headAt.has(at)) {
           headX[frame] += x[frame] / headAt.size
           headY[frame] += y[frame] / headAt.size
+        }
+        if (anchorAt.has(at)) {
+          anchorX[frame] += x[frame] / anchorAt.size
+          anchorY[frame] += y[frame] / anchorAt.size
         }
       }
       meanX /= frames
@@ -350,6 +489,10 @@ export class ScreenMotionRecorder {
     let variance = 0
     for (let frame = 0; frame < frames; frame++)
       variance += ((headX[frame] - meanX) ** 2 + (headY[frame] - meanY) ** 2) / frames
-    return { head: { ...headMoves(headX, headY, hz), sd: Math.sqrt(variance) }, picture }
+    return {
+      head: { ...headMoves(headX, headY, hz), sd: Math.sqrt(variance) },
+      excursions: anchorAt.size ? headExcursions(anchorX, anchorY, hz) : null,
+      picture,
+    }
   }
 }

@@ -15,6 +15,7 @@ import catalogJson from '../../fixtures/forbooth-catalog.json'
 
 import { defaultCorePath, loadCubismCoreInNode } from './core-node'
 import { T2SetupError } from './errors'
+import { runHeadControls } from './head-controls'
 import { loadT2Runtime, runT2 } from './runner'
 import { measureRigScreenProfile, ScreenMotionRecorder } from './screen-motion'
 
@@ -123,5 +124,20 @@ describe('runT2', () => {
     expect(profile.channels.headX?.mean).toBeGreaterThan(0)
     expect(summary.head.perMinute).toBeGreaterThan(0)
     expect(summary.picture.speed).toBeGreaterThan(0)
+  }, 120_000)
+  it.skipIf(skipReason)('keeps the head anchor still while only the mouth, eyes or blink move, and moves it with a head turn', () => {
+    const coverage = runHeadControls(runtime, measureRigScreenProfile(runtime), 60)
+
+    expect(coverage.gaps).toEqual([])
+    expect(coverage.controls.map(control => [control.id, control.verdict])).toEqual([['mouth', 'pass'], ['eyes', 'pass'], ['blink', 'pass'], ['headTurn', 'pass']])
+    expect(coverage.controls.find(control => control.id === 'headTurn')?.excursions?.movements).toBeGreaterThan(0)
+  }, 120_000)
+  it.skipIf(skipReason)('reports a coverage gap when the head marker follows the mouth', () => {
+    const profile = measureRigScreenProfile(runtime)
+    // The net-travel marker is found through the mouth, so it moves when only the mouth does.
+    const coverage = runHeadControls(runtime, { ...profile, headAnchor: profile.head.drawables }, 60)
+
+    expect(coverage.measured).toBe(false)
+    expect(coverage.gaps).toEqual([expect.stringContaining('mouth: the head anchor moved')])
   }, 120_000)
 })

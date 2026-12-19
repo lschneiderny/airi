@@ -55,6 +55,7 @@ interface CubismCoreModel {
   getParameterMinimumValue: (index: number) => number
   getParameterMaximumValue: (index: number) => number
   update: () => void
+  release: () => void
 }
 
 interface InternalModel {
