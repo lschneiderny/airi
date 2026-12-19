@@ -603,7 +603,7 @@ export class MMDBody {
     this.rootX = x
     this.rootZ = z
     this.rootYaw = yaw
-    this.locomotion?.rebase(x, yaw, this.clock.time)
+    this.locomotion?.rebase(x, z, yaw, this.clock.time)
     this.gait = this.locomotion?.frame ?? null
     if (this.gait)
       this.rootPosition.copy(this.gait.root.position)
@@ -781,7 +781,7 @@ export class MMDBody {
   private followLibrary(library: MMDLibraryTravel): void {
     const held = library.holding
     if (this.libraryHeld && !held) {
-      this.locomotion?.rebase(this.rootX, this.rootYaw, this.clock.time)
+      this.locomotion?.rebase(this.rootX, this.rootZ, this.rootYaw, this.clock.time)
       // Fading out, she stands where the library put her feet; a clip that took her body at once starts from the stance.
       if (library.weight > 0)
         this.feet.plantInPlace({ x: this.rootX, z: this.rootZ, yaw: this.rootYaw }, library.heldPivots())
@@ -1053,7 +1053,7 @@ export class MMDBody {
           ? {
               source: 'generated' as const,
               mode: this.gait.mode,
-              position: { x: this.gait.root.position.x, z: this.rootZ },
+              position: { x: this.gait.root.position.x, z: this.gait.root.position.z },
               yaw: this.gait.root.yaw,
               goalX: this.goal?.goalX ?? null,
               reason: this.goal?.reason ?? null,
