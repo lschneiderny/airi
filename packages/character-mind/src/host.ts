@@ -151,6 +151,11 @@ export class MindHost {
       this.mind.receive({ kind: 'idle', reports: [{ kind: 'view', view: this.reportedView }] })
   }
 
+  /** The newest attached stage: the one whose capabilities and idle reports the mind hears. */
+  newest(): MindStage | undefined {
+    return this.stages.at(-1)?.stage
+  }
+
   /** Hands one detected beat to every attached stage. */
   beat(intervalSeconds: number): void {
     // A copy: a stage that detaches while it takes the beat must not skip the next one.

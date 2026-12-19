@@ -37,7 +37,11 @@ describe('behavior permissions', () => {
       state = actual.state
       reference = expected.state
     }
-    expect(step(state, [{ kind: 'idle-play', act: 'sleep' }], 601000, random).intents).toEqual([])
+    const play = step(state, [{ kind: 'idle-play', act: 'sleep' }], 601000, random)
+    expect(play.intents).toEqual([])
+    // The refusal tells the lab why its request plays nothing; it changes no state.
+    expect(play.refusals).toEqual([{ cause: expect.any(Number), kind: 'idle-act', reason: 'disabled' }])
+    expect(play.state.idle).toEqual(state.idle)
   })
 
   const touches: TouchReport[] = [

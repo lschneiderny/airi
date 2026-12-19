@@ -96,7 +96,7 @@ export function runMindSession(runtime: T2Runtime, options: MindSessionOptions):
       : {
           drive: options.drive ?? LIVE2D_NEUTRAL_DRIVE,
           script: options.script,
-          // A request is logged when it is sent, so one the mind answers with nothing still shows.
+          // A request is logged when it is sent, so one the mind declines still shows beside its refusal.
           onRequest: (act, at) => log.request(at, act),
           onStep: (step, at) => log.step(step, at),
           onIdleReports: (reports, at) => log.reports(reports, at),

@@ -26,7 +26,9 @@ after each reset and when the stage or its driver changes. Voice remains
 permitted without a performer. Random policies refuse before drawing or changing
 episode state; deterministic mixed answers retain their permitted channels.
 `step` and `MindStep` report `refusals`, naming the stimulus sequence (`cause`),
-intent kind, and `undeclared` reason. Refusals are observer data only.
+intent kind, and reason: `undeclared` for a channel the stage does not declare,
+and `disabled` for an `idle-play` while idle activities are off, so the devtools
+lab can show why a request plays nothing. Refusals are observer data only.
 
 ### Behavior permissions
 
@@ -58,7 +60,7 @@ speaking rules travel in the situation's `VoiceView`.
 | `screen-change` | `posture`: `desktop-reaction` `screen-change`, unless one was stamped less than `SCREEN_CHANGE_REFRACTORY_MS` (10 s) ago or a desktop wake is in the same `step` call. |
 | `idle` | `posture`: `idle-act` or `idle-errand` when the idle schedule decides at the current time after the reports are applied (see below). |
 | `idle-wake` | Nothing of its own. Like every stimulus, it first brings the idle clock up to `nowMs`, which can yield `posture` `idle-act` or `idle-errand`. |
-| `idle-play` | With idle activities enabled, `posture`: `idle-act` with `requested: true`, at once. |
+| `idle-play` | With idle activities enabled, `posture`: `idle-act` with `requested: true`, at once. With them off, no intent and an `idle-act` refusal with reason `disabled`. |
 | `music` | None, and no draw. It sets `MindState.music.playing`, fast state that a reset clears. While it is true the idle schedule may draw the groove, the `sway` act (`IdleContext` `music`). Like every stimulus, it first brings the idle clock up to `nowMs` under the old value. A `music` stimulus before the first `idle` report leaves the idle stream's seed unchanged. |
 | `cursor` | `gaze`: `cursor-episode` for the report's `requestId`, at once: whether she engages, the interest span, the notice dwell, and the cooldown (see below). |
 | `interaction` | `body`: `attend`, at once, for a drag release (`source: 'drag'`). |
@@ -122,7 +124,7 @@ host.reset(slow, [musicStimulus])
 ```
 
 - Callers still step the mind with `mind.receive` and perform the intents that answer their own stimulus. The host listens to every step and hands each `cue` to the newest stage and each `idle-act`, `idle-errand`, `settle`, and `refractory` to every stage, whoever caused the step. `MIND_STAGE_ROUTES` is the one list of these kinds and their routes: `MindStageIntent` derives from it, and a caller skips the kinds `isMindStageIntent` names, because the host performs them.
-- The mind hears the newest stage's capabilities, only when they differ from `state.performer`, and only its idle reports. While that stage declares no posture the mind hears the dormant view, and when posture returns it hears the stage's latest view. A newer stage that attaches, and a newest stage that detaches, hand the mind the dormant view.
+- The mind hears the newest stage's capabilities, only when they differ from `state.performer`, and only its idle reports. `newest()` returns that stage. While that stage declares no posture the mind hears the dormant view, and when posture returns it hears the stage's latest view. A newer stage that attaches, and a newest stage that detaches, hand the mind the dormant view.
 - `seed` starts a stage from the mind: `away` and `refractories` for a stage with a body, `moodLevel` and `settled` for one with posture. The host seeds at attach, on `sync({ reseed: true })` after a new scene, and when a stage regains a body or posture.
 - `reset(slow, replay)` resets the mind, seeds every stage `settled` and `refractories`, declares the newest capabilities, sends `replay`, re-opens an away span open at the reset, and hands the latest view to the new state.
 - After every step the host arms one wake at `nextIdleWakeAt` and sends `idle-wake` when it fires.

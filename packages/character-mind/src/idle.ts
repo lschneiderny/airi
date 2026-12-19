@@ -238,10 +238,13 @@ export function answerIdle(state: MindState, stimulus: Stimulus<'idle'>, cause: 
   return { state: { ...state, idle: decided.idle }, intents: [...followed.intents, ...decided.intents] }
 }
 
-/** A requested play starts at once; the performer keeps its own test, and its `started` report stamps the cooldowns. */
+/**
+ * A requested play starts at once; the performer keeps its own test, and its `started` report stamps the cooldowns.
+ * With idle activities off the request is refused as `disabled`, so its sender sees why nothing plays.
+ */
 export function answerIdlePlay(state: MindState, stimulus: Stimulus<'idle-play'>, cause: number, rng: MindRandom): Answer {
   if (!state.behavior.idleActivities)
-    return { state, intents: [] }
+    return { state, intents: [], refusals: [{ cause, kind: 'idle-act', reason: 'disabled' }] }
   if (!state.performer.posture)
     return refusedAnswer(state, cause, 'idle-act')
 
