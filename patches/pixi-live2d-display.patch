@@ -1,9 +1,9 @@
 diff --git a/core/README.md b/core/README.md
 deleted file mode 100644
-index e1cf888b7bf24af1821729267cfd8a5ca1c9b36d..0000000000000000000000000000000000000000
+index ad383747237ee1a22ce39d01fbc7e77ac94b8e47..0000000000000000000000000000000000000000
 diff --git a/core/live2d.d.ts b/core/live2d.d.ts
 deleted file mode 100644
-index eb9e6ec39091a643894479e1aaccd01ca04c575d..0000000000000000000000000000000000000000
+index 0283512ed1c9ea01d7dd1b67b76d660237b453e8..0000000000000000000000000000000000000000
 diff --git a/cubism/.vscode/extensions.json b/cubism/.vscode/extensions.json
 deleted file mode 100644
 index fda5ad57b9567b939382ba15fb1d3b9f1fecf77e..0000000000000000000000000000000000000000
@@ -73,10 +73,16 @@ index c3db490f8dbfdd63ad40648fe0e0325604f22e95..3d49392617b92fcb3be29033bcabc2cd
            throw new Error("Settings file not found");
          }
 diff --git a/dist/cubism4.es.js b/dist/cubism4.es.js
-index f21619f5794c00542bb2a9df340e50d4453a0367..9573768cf7e0cc90a42a7db65ada7cc903eaf6a2 100644
+index f21619f5794c00542bb2a9df340e50d4453a0367..b3ec4db503a841abaa3ce0b1256b14f6c76556f8 100644
 --- a/dist/cubism4.es.js
 +++ b/dist/cubism4.es.js
-@@ -3186,7 +3186,7 @@ class CubismShader_WebGL {
+@@ -3182,11 +3182,13 @@ class CubismShader_WebGL {
+   }
+   constructor() {
+     this._shaderSets = [];
++    // fork(shader-per-context): the shader programs of each WebGL context, kept while another context draws.
++    this._shaderSetsByContext = new WeakMap();
+   }
    release() {
      this.releaseShaderProgram();
    }
@@ -85,7 +91,7 @@ index f21619f5794c00542bb2a9df340e50d4453a0367..9573768cf7e0cc90a42a7db65ada7cc9
      if (!isPremultipliedAlpha) {
        CubismLogError("NoPremultipliedAlpha is not allowed");
      }
-@@ -3287,6 +3287,10 @@ class CubismShader_WebGL {
+@@ -3287,6 +3289,10 @@ class CubismShader_WebGL {
        this.gl.uniform1i(shaderSet.samplerTexture0Location, 0);
        this.gl.uniformMatrix4fv(shaderSet.uniformMatrixLocation, false, matrix4x4.getArray());
        this.gl.uniform4f(shaderSet.uniformBaseColorLocation, baseColor.R, baseColor.G, baseColor.B, baseColor.A);
@@ -96,7 +102,7 @@ index f21619f5794c00542bb2a9df340e50d4453a0367..9573768cf7e0cc90a42a7db65ada7cc9
      }
      if (bufferData.index == null) {
        bufferData.index = this.gl.createBuffer();
-@@ -3385,6 +3389,11 @@ class CubismShader_WebGL {
+@@ -3385,6 +3391,11 @@ class CubismShader_WebGL {
      this._shaderSets[9].uniformClipMatrixLocation = this.gl.getUniformLocation(this._shaderSets[9].shaderProgram, "u_clipMatrix");
      this._shaderSets[9].uniformChannelFlagLocation = this.gl.getUniformLocation(this._shaderSets[9].shaderProgram, "u_channelFlag");
      this._shaderSets[9].uniformBaseColorLocation = this.gl.getUniformLocation(this._shaderSets[9].shaderProgram, "u_baseColor");
@@ -108,7 +114,24 @@ index f21619f5794c00542bb2a9df340e50d4453a0367..9573768cf7e0cc90a42a7db65ada7cc9
    }
    loadShaderProgram(vertexShaderSource, fragmentShaderSource) {
      let shaderProgram = this.gl.createProgram();
-@@ -3452,9 +3461,9 @@ const vertexShaderSrcSetupMask = "attribute vec4     a_position;attribute vec2
+@@ -3431,8 +3442,16 @@ class CubismShader_WebGL {
+     }
+     return shader;
+   }
++  // fork(shader-per-context): the shader is one instance for every renderer, and its programs belong to
++  // one WebGL context. Switching contexts keeps each context's programs instead of using one context's
++  // programs, buffers and uniforms on another.
+   setGl(gl) {
++    if (this.gl === gl)
++      return;
++    if (this.gl)
++      this._shaderSetsByContext.set(this.gl, this._shaderSets);
+     this.gl = gl;
++    this._shaderSets = this._shaderSetsByContext.get(gl) ?? [];
+   }
+ }
+ var ShaderNames = /* @__PURE__ */ ((ShaderNames2) => {
+@@ -3452,9 +3471,9 @@ const vertexShaderSrcSetupMask = "attribute vec4     a_position;attribute vec2
  const fragmentShaderSrcsetupMask = "precision mediump float;varying vec2       v_texCoord;varying vec4       v_myPos;uniform vec4       u_baseColor;uniform vec4       u_channelFlag;uniform sampler2D  s_texture0;void main(){   float isInside =        step(u_baseColor.x, v_myPos.x/v_myPos.w)       * step(u_baseColor.y, v_myPos.y/v_myPos.w)       * step(v_myPos.x/v_myPos.w, u_baseColor.z)       * step(v_myPos.y/v_myPos.w, u_baseColor.w);   gl_FragColor = u_channelFlag * texture2D(s_texture0, v_texCoord).a * isInside;}";
  const vertexShaderSrc = "attribute vec4     a_position;attribute vec2     a_texCoord;varying vec2       v_texCoord;uniform mat4       u_matrix;void main(){   gl_Position = u_matrix * a_position;   v_texCoord = a_texCoord;   v_texCoord.y = 1.0 - v_texCoord.y;}";
  const vertexShaderSrcMasked = "attribute vec4     a_position;attribute vec2     a_texCoord;varying vec2       v_texCoord;varying vec4       v_clipPos;uniform mat4       u_matrix;uniform mat4       u_clipMatrix;void main(){   gl_Position = u_matrix * a_position;   v_clipPos = u_clipMatrix * a_position;   v_texCoord = a_texCoord;   v_texCoord.y = 1.0 - v_texCoord.y;}";
@@ -121,7 +144,7 @@ index f21619f5794c00542bb2a9df340e50d4453a0367..9573768cf7e0cc90a42a7db65ada7cc9
  class CubismRenderer_WebGL extends CubismRenderer {
    constructor() {
      super();
-@@ -3510,6 +3519,13 @@ class CubismRenderer_WebGL extends CubismRenderer {
+@@ -3510,6 +3529,13 @@ class CubismRenderer_WebGL extends CubismRenderer {
      self._textures = void 0;
    }
    doDrawModel() {
@@ -135,7 +158,7 @@ index f21619f5794c00542bb2a9df340e50d4453a0367..9573768cf7e0cc90a42a7db65ada7cc9
      this.preDraw();
      if (this._clippingManager != null) {
        this._clippingManager.setupClippingContext(this.getModel(), this);
-@@ -3520,17 +3536,20 @@ class CubismRenderer_WebGL extends CubismRenderer {
+@@ -3520,17 +3546,20 @@ class CubismRenderer_WebGL extends CubismRenderer {
        const order = renderOrder[i];
        this._sortedDrawableIndexList[order] = i;
      }
@@ -159,7 +182,7 @@ index f21619f5794c00542bb2a9df340e50d4453a0367..9573768cf7e0cc90a42a7db65ada7cc9
      if (this.isCulling()) {
        this.gl.enable(this.gl.CULL_FACE);
      } else {
-@@ -3550,7 +3569,7 @@ class CubismRenderer_WebGL extends CubismRenderer {
+@@ -3550,7 +3579,7 @@ class CubismRenderer_WebGL extends CubismRenderer {
      if (this._textures[textureNo] != null) {
        drawtexture = this._textures[textureNo];
      }
@@ -168,7 +191,17 @@ index f21619f5794c00542bb2a9df340e50d4453a0367..9573768cf7e0cc90a42a7db65ada7cc9
      this.gl.drawElements(this.gl.TRIANGLES, indexCount, this.gl.UNSIGNED_SHORT, 0);
      this.gl.useProgram(null);
      this.setClippingContextBufferForDraw(null);
-@@ -4216,6 +4235,11 @@ class MotionManager extends EventEmitter {
+@@ -3564,6 +3593,9 @@ class CubismRenderer_WebGL extends CubismRenderer {
+     s_viewport = viewport;
+   }
+   preDraw() {
++    // fork(shader-per-context): another renderer, such as an import preview on its own canvas, may have
++    // pointed the shared shader at its context since this renderer last drew.
++    CubismShader_WebGL.getInstance().setGl(this.gl);
+     if (this.firstDraw) {
+       this.firstDraw = false;
+       this._anisortopy = this.gl.getExtension("EXT_texture_filter_anisotropic") || this.gl.getExtension("WEBKIT_EXT_texture_filter_anisotropic") || this.gl.getExtension("MOZ_EXT_texture_filter_anisotropic");
+@@ -4216,6 +4248,11 @@ class MotionManager extends EventEmitter {
            yield readyToPlay;
          }
        }
@@ -180,7 +213,7 @@ index f21619f5794c00542bb2a9df340e50d4453a0367..9573768cf7e0cc90a42a7db65ada7cc9
        if (!this.state.start(motion, group, index, priority)) {
          if (audio) {
            SoundManager.dispose(audio);
-@@ -4820,6 +4844,17 @@ class Live2DTransform extends Transform {
+@@ -4820,6 +4857,17 @@ class Live2DTransform extends Transform {
  }
  const tempPoint = new Point();
  const tempMatrix$1 = new Matrix();
@@ -198,7 +231,7 @@ index f21619f5794c00542bb2a9df340e50d4453a0367..9573768cf7e0cc90a42a7db65ada7cc9
  let tickerRef;
  class Live2DModel extends Container {
    constructor(options) {
-@@ -4972,10 +5007,32 @@ class Live2DModel extends Container {
+@@ -4972,10 +5020,32 @@ class Live2DModel extends Container {
      }
      const internalTransform = tempMatrix$1.copyFrom(renderer.globalUniforms.uniforms.projectionMatrix).append(this.worldTransform);
      this.internalModel.updateTransform(internalTransform);
@@ -232,7 +265,7 @@ index f21619f5794c00542bb2a9df340e50d4453a0367..9573768cf7e0cc90a42a7db65ada7cc9
    destroy(options) {
      this.emit("destroy");
      this.autoUpdate = false;
-@@ -5012,7 +5069,7 @@ const _FileLoader = class {
+@@ -5012,7 +5082,7 @@ const _FileLoader = class {
    }
    static createSettings(files) {
      return __async(this, null, function* () {
@@ -241,7 +274,7 @@ index f21619f5794c00542bb2a9df340e50d4453a0367..9573768cf7e0cc90a42a7db65ada7cc9
        if (!settingsFile) {
          throw new TypeError("Settings file not found");
        }
-@@ -5050,7 +5107,7 @@ FileLoader.factory = (context, next) => __async(void 0, null, function* () {
+@@ -5050,7 +5120,7 @@ FileLoader.factory = (context, next) => __async(void 0, null, function* () {
      } else if (!settings._objectURL) {
        throw new Error('"_objectURL" must be specified in ModelSettings');
      }
@@ -250,7 +283,7 @@ index f21619f5794c00542bb2a9df340e50d4453a0367..9573768cf7e0cc90a42a7db65ada7cc9
      yield _FileLoader.upload(files, settings);
      settings.resolveURL = function(url2) {
        return _FileLoader.resolveURL(this._objectURL, url2);
-@@ -5097,7 +5154,7 @@ const _ZipLoader = class {
+@@ -5097,7 +5167,7 @@ const _ZipLoader = class {
    static createSettings(reader) {
      return __async(this, null, function* () {
        const filePaths = yield _ZipLoader.getFilePaths(reader);
@@ -259,7 +292,7 @@ index f21619f5794c00542bb2a9df340e50d4453a0367..9573768cf7e0cc90a42a7db65ada7cc9
        if (!settingsFilePath) {
          throw new Error("Settings file not found");
        }
-@@ -5448,6 +5505,30 @@ class Cubism4InternalModel extends InternalModel {
+@@ -5448,6 +5518,30 @@ class Cubism4InternalModel extends InternalModel {
      (_a = this.breath) == null ? void 0 : _a.updateParameters(this.coreModel, dt / 1e3);
    }
    draw(gl) {
@@ -290,7 +323,7 @@ index f21619f5794c00542bb2a9df340e50d4453a0367..9573768cf7e0cc90a42a7db65ada7cc9
      const matrix = this.drawingMatrix;
      const array = tempMatrix.getArray();
      array[0] = matrix.a;
-@@ -5457,8 +5538,7 @@ class Cubism4InternalModel extends InternalModel {
+@@ -5457,8 +5551,7 @@ class Cubism4InternalModel extends InternalModel {
      array[12] = matrix.tx;
      array[13] = matrix.ty;
      this.renderer.setMvpMatrix(tempMatrix);
@@ -301,10 +334,46 @@ index f21619f5794c00542bb2a9df340e50d4453a0367..9573768cf7e0cc90a42a7db65ada7cc9
    destroy() {
      super.destroy();
 diff --git a/dist/cubism4.js b/dist/cubism4.js
-index 03c1fb2b32b3b908a8b0e604aa3ee50aa9130169..fd6871c365c879c596e70abed1c080ea07bfba41 100644
+index 03c1fb2b32b3b908a8b0e604aa3ee50aa9130169..a78baed0b938fc824ea106d700e7fc7e2444e29b 100644
 --- a/dist/cubism4.js
 +++ b/dist/cubism4.js
-@@ -4216,6 +4216,11 @@ var __async = (__this, __arguments, generator) => {
+@@ -3182,6 +3182,8 @@ var __async = (__this, __arguments, generator) => {
+     }
+     constructor() {
+       this._shaderSets = [];
++      // fork(shader-per-context): the shader programs of each WebGL context, kept while another context draws.
++      this._shaderSetsByContext = new WeakMap();
+     }
+     release() {
+       this.releaseShaderProgram();
+@@ -3431,8 +3433,16 @@ var __async = (__this, __arguments, generator) => {
+       }
+       return shader;
+     }
++    // fork(shader-per-context): the shader is one instance for every renderer, and its programs belong to
++    // one WebGL context. Switching contexts keeps each context's programs instead of using one context's
++    // programs, buffers and uniforms on another.
+     setGl(gl) {
++      if (this.gl === gl)
++        return;
++      if (this.gl)
++        this._shaderSetsByContext.set(this.gl, this._shaderSets);
+       this.gl = gl;
++      this._shaderSets = this._shaderSetsByContext.get(gl) ?? [];
+     }
+   }
+   var ShaderNames = /* @__PURE__ */ ((ShaderNames2) => {
+@@ -3564,6 +3574,9 @@ var __async = (__this, __arguments, generator) => {
+       s_viewport = viewport;
+     }
+     preDraw() {
++      // fork(shader-per-context): another renderer, such as an import preview on its own canvas, may have
++      // pointed the shared shader at its context since this renderer last drew.
++      CubismShader_WebGL.getInstance().setGl(this.gl);
+       if (this.firstDraw) {
+         this.firstDraw = false;
+         this._anisortopy = this.gl.getExtension("EXT_texture_filter_anisotropic") || this.gl.getExtension("WEBKIT_EXT_texture_filter_anisotropic") || this.gl.getExtension("MOZ_EXT_texture_filter_anisotropic");
+@@ -4216,6 +4229,11 @@ var __async = (__this, __arguments, generator) => {
              yield readyToPlay;
            }
          }
@@ -316,7 +385,7 @@ index 03c1fb2b32b3b908a8b0e604aa3ee50aa9130169..fd6871c365c879c596e70abed1c080ea
          if (!this.state.start(motion, group, index, priority)) {
            if (audio) {
              SoundManager.dispose(audio);
-@@ -5012,7 +5017,7 @@ var __async = (__this, __arguments, generator) => {
+@@ -5012,7 +5030,7 @@ var __async = (__this, __arguments, generator) => {
      }
      static createSettings(files) {
        return __async(this, null, function* () {
@@ -325,7 +394,7 @@ index 03c1fb2b32b3b908a8b0e604aa3ee50aa9130169..fd6871c365c879c596e70abed1c080ea
          if (!settingsFile) {
            throw new TypeError("Settings file not found");
          }
-@@ -5050,7 +5055,7 @@ var __async = (__this, __arguments, generator) => {
+@@ -5050,7 +5068,7 @@ var __async = (__this, __arguments, generator) => {
        } else if (!settings._objectURL) {
          throw new Error('"_objectURL" must be specified in ModelSettings');
        }
@@ -334,7 +403,7 @@ index 03c1fb2b32b3b908a8b0e604aa3ee50aa9130169..fd6871c365c879c596e70abed1c080ea
        yield _FileLoader.upload(files, settings);
        settings.resolveURL = function(url) {
          return _FileLoader.resolveURL(this._objectURL, url);
-@@ -5097,7 +5102,7 @@ var __async = (__this, __arguments, generator) => {
+@@ -5097,7 +5115,7 @@ var __async = (__this, __arguments, generator) => {
      static createSettings(reader) {
        return __async(this, null, function* () {
          const filePaths = yield _ZipLoader.getFilePaths(reader);
