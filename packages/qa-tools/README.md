@@ -2263,6 +2263,8 @@ Run a take alone. The real cursor and the frontmost app are inputs too: another 
 
 A second counts toward its span only when its sample shows the span's own mode, the user present, no sleep under way, and the model loaded. An act's order is `autonomous` when the mind's own schedule dispatched it within a second before it started, `requested` for a manual order, and `unordered` for a start without an idle-act order, such as a cue before a line.
 
+A span's planned seconds are not its credited seconds. Time without a usable sample, such as the moment before the first sample, counts as `missing-sample`, and time sampled in the other mode counts as `other-mode`; she stays in watching for a moment after the switch, so the idle span usually loses a second or so that way. To credit at least five minutes in each mode, plan a margin, for example `--watch 310 --idle 320`, then read `creditedSeconds` for each span in `timeline.json`. The table in `review.md` rounds to a tenth of a second, so it can show 300.0 s for a span that falls short. When a span falls short, keep that take and record a new one into a new `--out` with a larger margin for the short span. The same seed, `--watch` and stage geometry replay the same scripted user, so raise only `--idle` when you want the watching input unchanged.
+
 To review a take, watch it at normal speed at desktop size, then step through `review.md` and note strong and weak moments by their time. For a closer look at one act, `ffmpeg -ss <start> -t <seconds> -i take.mp4 -vf "fps=4,crop=<w:h:x:y>,scale=-2:200,tile=8x3" -frames:v 1 sheet.png` lays its frames out a quarter second apart. Keep takes of private rigs local. The timeline counts and describes; it gives no verdict on how she looks.
 
 ## Architecture
