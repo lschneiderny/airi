@@ -215,6 +215,8 @@ export class MMDBody {
   /** The clean pose Natural's stages write on this frame: the pipeline's, or the library's walking base. */
   private frameClean: MMDCleanPose | null = null
   private rootX = 0
+  /** Her root's depth off the ground line: only library travel moves it, as its turns leave her. */
+  private rootZ = 0
   private rootYaw = 0
   private readonly rootPosition = new Vector3()
   private readonly rootVelocity = { x: 0, y: 0, z: 0 }
@@ -317,7 +319,7 @@ export class MMDBody {
           footSteps: this.performer?.footSteps ?? [],
           now: this.clock.time,
           clips: this.clips,
-          root: { x: this.rootX, yaw: this.rootYaw },
+          root: { x: this.rootX, z: this.rootZ, yaw: this.rootYaw },
           gait: this.gait && this.gait.weight > 0 ? this.gait : null,
           footPitch: this.performer?.footPitch,
         })
@@ -592,15 +594,21 @@ export class MMDBody {
    * the new root and the goal is cleared, so the next gait frame never undoes the move. Physics is the host's call.
    */
   rebase(x: number, yaw = this.rootYaw): void {
+    this.placeRoot(x, 0, yaw)
+  }
+
+  /** Re-plants her where her root stands at `x`, depth `z` and `yaw`, as `rebase` does on the host's ground line. */
+  private placeRoot(x: number, z: number, yaw: number): void {
     this.goal = null
     this.rootX = x
+    this.rootZ = z
     this.rootYaw = yaw
     this.locomotion?.rebase(x, yaw, this.clock.time)
     this.gait = this.locomotion?.frame ?? null
     if (this.gait)
       this.rootPosition.copy(this.gait.root.position)
-    this.feet.rebase({ x, yaw })
-    this.libraryTravel?.place(x, yaw)
+    this.feet.rebase({ x, z, yaw })
+    this.libraryTravel?.place(x, yaw, z)
   }
 
   /**
@@ -724,7 +732,7 @@ export class MMDBody {
         // The foot stage reaches these same targets while the gait weight is above 0 (`feet.apply`, `meshAnkleTarget`).
         this.gaitInput.ankles = this.performer?.traits.legs ? this.gaitAnkles : null
         for (const side of ['left', 'right'] as const) {
-          const { position } = meshAnkleTarget(frame.feet[side].target, frame.feet[side].roll, { x: frame.root.position.x, yaw: frame.root.yaw })
+          const { position } = meshAnkleTarget(frame.feet[side].target, frame.feet[side].roll, { x: frame.root.position.x, z: this.rootZ, yaw: frame.root.yaw })
           Object.assign(this.gaitAnkles[side], position)
         }
         gait = this.gaitInput
@@ -762,7 +770,7 @@ export class MMDBody {
       return
     this.rootX = gait.root.position.x
     this.rootYaw = gait.root.yaw
-    this.root?.setPose(this.rootX, this.rootYaw)
+    this.root?.setPose(this.rootX, this.rootYaw, this.rootZ)
     this.pose.mmd.mesh.updateWorldMatrix(true, true)
   }
 
@@ -776,17 +784,18 @@ export class MMDBody {
       this.locomotion?.rebase(this.rootX, this.rootYaw, this.clock.time)
       // Fading out, she stands where the library put her feet; a clip that took her body at once starts from the stance.
       if (library.weight > 0)
-        this.feet.plantInPlace({ x: this.rootX, yaw: this.rootYaw }, library.heldPivots())
+        this.feet.plantInPlace({ x: this.rootX, z: this.rootZ, yaw: this.rootYaw }, library.heldPivots())
       else
-        this.feet.rebase({ x: this.rootX, yaw: this.rootYaw })
+        this.feet.rebase({ x: this.rootX, z: this.rootZ, yaw: this.rootYaw })
     }
     this.libraryHeld = held
-    const { x, yaw } = library.root
-    if (x === this.rootX && yaw === this.rootYaw)
+    const { x, z, yaw } = library.root
+    if (x === this.rootX && z === this.rootZ && yaw === this.rootYaw)
       return
     this.rootX = x
+    this.rootZ = z
     this.rootYaw = yaw
-    this.root?.setPose(x, yaw)
+    this.root?.setPose(x, yaw, z)
     this.pose.mmd.mesh.updateWorldMatrix(true, true)
   }
 
@@ -801,9 +810,10 @@ export class MMDBody {
     this.libraryHeld = false
     const rig = library ? buildLibraryRig(readMMDLibraryRest(this.pose)) : null
     if (library && rig?.travel.available)
-      this.libraryTravel = new MMDLibraryTravel(this.pose, rig, library, { x: this.rootX, yaw: this.rootYaw })
+      this.libraryTravel = new MMDLibraryTravel(this.pose, rig, library, { x: this.rootX, z: this.rootZ, yaw: this.rootYaw })
     else
-      this.rebase(this.rootX, this.rootYaw)
+      // The generated gait walks along the stage at the depth she stands.
+      this.placeRoot(this.rootX, this.rootZ, this.rootYaw)
     return this.libraryTravel !== null
   }
 
@@ -1021,7 +1031,7 @@ export class MMDBody {
         ? {
             source: 'library' as const,
             mode: this.libraryTravel.mode,
-            position: { x: this.rootX, z: this.libraryTravel.weight > 0 ? this.libraryTravel.root.z : 0 },
+            position: { x: this.rootX, z: this.rootZ },
             yaw: this.rootYaw,
             goalX: this.goal?.goalX ?? null,
             reason: this.goal?.reason ?? null,

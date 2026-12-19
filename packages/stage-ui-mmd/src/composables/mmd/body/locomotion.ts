@@ -10,11 +10,13 @@ import { WALK_URGENCY } from '@proj-airi/motion-driver-humanoid/types'
 export type MMDLocomotionGoal = Pick<BodyLocomotionIntent, 'goalX' | 'urgency' | 'arriveFacing' | 'reason' | 'step'>
 
 /**
- * Moves the model root on the ground line. Per-frame root motion never requests a physics reset, so hair and skirts
- * feel the travel; only user transform edits and teleports reset physics.
+ * Moves the model root: x along the ground line, `z` off it in depth, and yaw. Only library travel changes her depth,
+ * as its turns leave her; the generated gait walks at the depth she stands, and the host puts her back on the line
+ * (z = 0) when it places her. Per-frame root motion never requests a physics reset, so hair and skirts feel the travel;
+ * only user transform edits and teleports reset physics.
  */
 export interface MMDBodyRoot {
-  setPose: (x: number, yaw: number) => void
+  setPose: (x: number, yaw: number, z: number) => void
 }
 
 /** Runs one character's gait one fixed tick at a time; `MMDBodyClock` decides how many ticks a display frame holds. */

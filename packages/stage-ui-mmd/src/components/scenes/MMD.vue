@@ -399,10 +399,12 @@ const actionPort = new MMDActionPort({
   },
 })
 let loadGeneration = 0
-// Stage mode: the character's root-relative extent and foot baseline, measured once per load, and the live root x.
+// Stage mode: the character's root-relative extent and foot baseline, measured once per load, and the live root x, its
+// depth off the ground line (which only library travel moves) and its yaw.
 let stageExtent: StageExtent | undefined
 let stageFootBaselineY = 0
 let stageRootX = 0
+let stageRootZ = 0
 let stageRootYaw = 0
 const characterPlacement = shallowRef<PlacementRect | null>(null)
 const stageModel = shallowRef<{ height: number, footBaselineY: number } | null>(null)
@@ -472,6 +474,7 @@ function applyTransform() {
     return
   if (props.stageWorld) {
     applyStageRoot(modelGroup, stageRootX, stageFootBaselineY, stageRootYaw)
+    modelGroup.position.z = stageRootZ
     return
   }
   modelGroup.scale.setScalar(scale.value)
@@ -515,7 +518,10 @@ function setRootX(x: number, options: { teleport: boolean }) {
     return
   // The host placed her, so the director drops its goal and held goal; the body drops its own in `rebase`.
   stance?.clearGoal()
+  // The host puts her back on the ground line, as the body's rebase does.
+  stageRootZ = 0
   modelGroup.position.x = x
+  modelGroup.position.z = 0
   modelGroup.updateMatrixWorld(true)
   body?.rebase(x)
   if (options.teleport)
@@ -638,6 +644,7 @@ function frameCamera() {
     stageExtent = measured.extent
     stageModel.value = { height: measured.extent.height, footBaselineY: stageFootBaselineY }
     stageRootX = props.stageWorld.homeX
+    stageRootZ = 0
     stageRootYaw = 0
     applyStageRoot(modelGroup, stageRootX, stageFootBaselineY)
     modelGroup.updateMatrixWorld(true)
@@ -1017,6 +1024,7 @@ function disposeModel() {
   libraryModelKey.value = null
   stageExtent = undefined
   stageFootBaselineY = 0
+  stageRootZ = 0
   stageRootYaw = 0
   characterPlacement.value = null
   stageModel.value = null
@@ -1502,12 +1510,14 @@ async function loadModel(src: string) {
         }
       },
       // Per-frame root motion: no physics reset on this path, so Ammo feels the travel.
-      root: { setPose: (x, yaw) => {
+      root: { setPose: (x, yaw, z) => {
         if (!modelGroup)
           return
         stageRootX = x
+        stageRootZ = z
         stageRootYaw = yaw
         modelGroup.position.x = x
+        modelGroup.position.z = z
         modelGroup.rotation.y = yaw
         modelGroup.updateMatrixWorld(true)
         publishPlacement()

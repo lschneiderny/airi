@@ -16,8 +16,11 @@ export interface StageTravelOptions {
   library: MotionLibrary
   rig: LibraryRig
   seed: number
-  /** Where she stands at first: x in model units along library +X, and her heading. Defaults to the origin, facing +Z. */
-  start?: { x: number, yaw: number }
+  /**
+   * Where she stands at first: x in model units along library +X, her depth `z` off the ground line (0 when absent) and
+   * her heading. Defaults to the origin, facing +Z.
+   */
+  start?: { x: number, z?: number, yaw: number }
   /** The model's optional style; the default is its calibration. */
   style?: LibraryStyle
 }
@@ -105,9 +108,9 @@ export function createStageTravel(options: StageTravelOptions) {
   const entries = new Map(library.travel.entries.map(entry => [entry.id, entry]))
   let seed = options.seed
   let style = options.style
-  let performer = createLibraryPerformer({ library, seed, start: { x: (options.start?.x ?? 0) / legLength, z: 0, yaw: options.start?.yaw ?? 0, restPhase: 0 }, style })
+  let performer = createLibraryPerformer({ library, seed, start: { x: (options.start?.x ?? 0) / legLength, z: (options.start?.z ?? 0) / legLength, yaw: options.start?.yaw ?? 0, restPhase: 0 }, style })
   let solver = createRigSolver(rig)
-  let root = { x: options.start?.x ?? 0, z: 0, yaw: options.start?.yaw ?? 0 }
+  let root = { x: options.start?.x ?? 0, z: options.start?.z ?? 0, yaw: options.start?.yaw ?? 0 }
 
   /** `z` is her depth off the ground line in model units, 0 by default. */
   function place(x: number, yaw: number, z = 0): void {

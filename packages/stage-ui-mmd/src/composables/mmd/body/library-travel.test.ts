@@ -3,9 +3,10 @@ import type { MotionLibrary } from '@proj-airi/motion-library'
 import { buildLibraryRig, FACE_TOLERANCE } from '@proj-airi/motion-driver-humanoid/library'
 import { WALK_URGENCY } from '@proj-airi/motion-driver-humanoid/types'
 import { loadMotionLibrary } from '@proj-airi/motion-library'
-import { Quaternion, Vector3 } from 'three'
+import { Euler, Quaternion, Vector3 } from 'three'
 import { beforeAll, describe, expect, it } from 'vitest'
 
+import { EYE_YAW_LIMIT } from '../gaze'
 import { createMMDLibraryBody, readMMDLibraryRest } from '../library'
 import { readMMDRigProfile } from '../rig/rig-profile'
 import { bodyFixture, cursorAt } from './fixture'
@@ -339,6 +340,49 @@ describe('mmd library travel', () => {
     expect(error).toBeLessThan(0.05)
   })
 
+  it('keeps her depth off the ground line through the hand-back, and sets out from it on the next short walk', () => {
+    // Turns on a pivot ball leave her off the ground line. With the stage root on the line and the depth on her hips,
+    // the hand-back slid her hips back over feet held off it, and the next walk swung them out again.
+    const { pipeline, body, mesh, setInput } = bodyFixture()
+    setInput({ rootMotion: true })
+    body.setLibraryTravel(library)
+    for (let frame = 0; frame < 30; frame++)
+      pipeline.step(1 / 60)
+    const walks = [{ goalX: -3, facing: Math.PI / 4 }, { goalX: 4, facing: -Math.PI / 4 }, { goalX: -2, facing: Math.PI / 4 }, { goalX: 5, facing: -Math.PI / 4 }]
+    const worst = { skate: 0, setOut: 0, depth: 0 }
+    for (const walk of walks) {
+      body.setLocomotionGoal({ goalX: walk.goalX, urgency: WALK_URGENCY, arriveFacing: walk.facing, reason: 'debug' })
+      let restDepth = mesh.position.z
+      let started = false
+      let rested = 0
+      for (let frame = 0; frame < 1800 && rested < 30; frame++) {
+        pipeline.step(1 / 60)
+        const locomotion = body.diagnostics.locomotion!
+        if (!started && locomotion.weight > 0) {
+          started = true
+          worst.setOut = Math.max(worst.setOut, Math.abs(locomotion.position.z - restDepth))
+        }
+        if (locomotion.goalX !== null && locomotion.mode === 'idle' && Math.abs(locomotion.position.x - walk.goalX) < 2.5)
+          body.setLocomotionGoal(null)
+        if (locomotion.mode !== 'idle') {
+          worst.skate = Math.max(worst.skate, locomotion.skateContactPeak)
+        }
+        body.resetSkateContactPeak()
+        rested = started && locomotion.goalX === null && locomotion.weight === 0 ? rested + 1 : 0
+      }
+      expect(rested).toBe(30)
+      // At rest the stage root stands where the walk left her, and the diagnostics report it.
+      expect(body.diagnostics.locomotion!.position.z).toBe(mesh.position.z)
+      restDepth = mesh.position.z
+      worst.depth = Math.max(worst.depth, Math.abs(restDepth))
+    }
+    // The walks did leave her off the line (the fixture's leg is 10 units).
+    expect(worst.depth).toBeGreaterThan(0.5)
+    // Before, each later walk set out 0.86 to 1.42 units from where she stood, at the depth the travel had kept.
+    expect(worst.setOut).toBeLessThan(0.05)
+    expect(worst.skate).toBeLessThan(0.05)
+  })
+
   it.each([
     { name: 'Natural sways her pelvis', standing: false, cursor: false },
     { name: 'the standing library shifts her weight and her stance faces a cursor', standing: true, cursor: true },
@@ -517,12 +561,13 @@ describe('mmd library travel', () => {
     expect(body.directorWorld.locomotionMode).toBe('walking')
     const eye = bone('左目')
     const attention = () => body.diagnostics.locomotion!.attention!
-    // The fixture's eyes rest unturned, so the eye's local rotation is how far it turned in the head.
-    const eyeTurn = () => 2 * Math.acos(Math.min(1, Math.abs(eye.quaternion.w))) * 180 / Math.PI
+    // The fixture's eyes rest unturned, so the eye's local rotation is its turn in the head, yaw about Y then pitch about X.
+    const eyeTurn = () => new Euler().setFromQuaternion(eye.quaternion, 'YXZ').y * 180 / Math.PI
     let mismatch = 0
     const step = () => {
       pipeline.step(1 / 60)
-      mismatch = Math.max(mismatch, Math.abs(eyeTurn() - Math.abs(attention().eyeYawDeg)))
+      // The rig holds its eyes within their yaw limit, which the performer's own aim may pass.
+      mismatch = Math.max(mismatch, Math.abs(Math.abs(eyeTurn()) - Math.min(Math.abs(attention().eyeYawDeg), EYE_YAW_LIMIT * 180 / Math.PI)))
     }
     // A poke's glance holds as a free fixation off to her side, with no cursor or chat point.
     const points = { cursor: null, chat: null, camera: new Vector3(0, 21, 40) }
