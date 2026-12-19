@@ -87,6 +87,8 @@ export class NaturalCursorAttention {
   private cooldownUntil = 0
   /** The report waiting for its order; no other opportunity is reported while it waits. */
   private awaiting: number | null = null
+  /** Whether the cursor has kept moving since permission was lost, so its return continues the same episode. */
+  private movingSinceLoss = false
   private requestSeq = 0
   private readonly orders: CursorOrder[] = []
 
@@ -113,8 +115,15 @@ export class NaturalCursorAttention {
 
     const band: CursorBand = this.distance <= nearDistance ? 'near' : this.distance <= farDistance ? 'medium' : 'far'
     const rank = { near: 0, medium: 1, far: 2 }
-    const reopened = permission === 'full' && this.permission !== 'full' && cursor !== null && at - this.lastMovedAt < restHold
-    const restarted = moved && restBeforeMove >= restHold
+    // A cursor that rested or left while permission was gone moves again as a new opportunity: watching hands a
+    // resting cursor to the screen, and its next move gives it back.
+    const movingNow = cursor !== null && at - this.lastMovedAt < restHold
+    if (permission !== 'full')
+      this.movingSinceLoss = movingNow && (this.permission !== 'full' ? this.movingSinceLoss : true)
+    const returned = permission === 'full' && this.permission !== 'full' && movingNow
+    const reopened = returned && (this.movingSinceLoss || this.episode === null)
+    // A move made while permission was gone counts as a restart when permission returns, even if it already stopped.
+    const restarted = (moved && restBeforeMove >= restHold) || (returned && !reopened)
 
     if (permission === 'dismiss' && this.permission !== 'dismiss' && wasOriented) {
       events.push({ kind: 'dismiss', at, distance: this.distance })
