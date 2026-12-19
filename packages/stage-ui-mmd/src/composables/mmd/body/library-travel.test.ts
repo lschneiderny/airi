@@ -98,10 +98,12 @@ describe('mmd library travel', () => {
       turning = body.diagnostics.locomotion?.goalX === null && body.directorWorld.locomotionMode === 'turning'
     }
     expect(turning).toBe(true)
-    expect(turning).toBe(true)
+    const depth = mesh.position.z
 
     setInput({ rootMotion: true, fullLayerPlaying: true })
     pipeline.step(1 / 60)
+    // She lets go where she stands, depth included.
+    expect(mesh.position.z).toBeCloseTo(depth, 6)
     expect(body.directorWorld.locomotionMode).toBe('idle')
     expect([rig.legIk.left!.ikBoneIndex, rig.legIk.right!.ikBoneIndex].map(index => mmd.ikSolver.isEnabled(index))).toEqual([true, true])
   })
