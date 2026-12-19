@@ -121,6 +121,43 @@ describe('playback', () => {
     expect(stops).toEqual(['one:80', 'two:80'])
   })
 
+  it('does not hold the next producer\'s clip for a clip stopped before its first sample', async () => {
+    const play = vi.fn((clip: PlaybackClip) => {
+      const done = Promise.withResolvers<PlayedAudio>()
+      return { done: done.promise, scheduled: Promise.resolve((clip.startAtMs ?? 1000) + 5000), stop: async () => ({ throughMs: 0 }) }
+    })
+    const group = new Playback({ nowMs: () => 1050, play }).openGroup('voice')
+    const speech = new AbortController()
+    const stopped = group.enqueue({ id: 'one', audio: new Blob(['a']), signal: speech.signal })
+    await expect.poll(() => play.mock.calls.length).toBe(1)
+    speech.abort()
+    expect(await stopped).toBe('stopped')
+    void group.enqueue({ id: 'next', audio: new Blob(['b']), pauseBeforeMs: 100 })
+
+    await expect.poll(() => play.mock.calls.length).toBe(2)
+    expect(play).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'next', startAtMs: 1150 }))
+  })
+
+  // A long main-thread task can run a short clip's start timer after the next clip's (#443).
+  it('delivers clip starts in play order when the driver reports them out of order', async () => {
+    const started: string[] = []
+    const starts = new Map<string, () => void>()
+    const play = vi.fn((clip: PlaybackClip) => {
+      starts.set(clip.id, () => clip.onStart?.(0))
+      return { done: new Promise<PlayedAudio>(() => {}), scheduled: Promise.resolve(1500), stop: async () => ({ throughMs: 0 }) }
+    })
+    const group = new Playback({ nowMs: () => 1000, play }).openGroup('voice')
+    const speech = new AbortController()
+    for (const id of ['one', 'two'])
+      void group.enqueue({ id, audio: new Blob([id]), signal: speech.signal, onStart: () => started.push(id) })
+    await expect.poll(() => starts.size).toBe(2)
+
+    starts.get('two')!()
+    expect(started).toEqual([])
+    starts.get('one')!()
+    expect(started).toEqual(['one', 'two'])
+  })
+
   it('rejects a clip start time that is not on the clock and releases its audio', () => {
     const cancelled = vi.fn()
     const group = new Playback({ nowMs: () => 0, play: vi.fn() }).openGroup('voice')

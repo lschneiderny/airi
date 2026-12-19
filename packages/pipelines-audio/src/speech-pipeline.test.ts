@@ -661,6 +661,21 @@ describe('speech pause at BREAK and DELAY', () => {
     expect(startedAt[1]! - startedAt[0]!).toBe(pauseMs)
   })
 
+  it('runs a leading delay while the first clip is synthesized, not again after it', async () => {
+    const clock = createFakeClock()
+    const { pipeline, speak, turnEnded } = createOrderedPipeline(async (request) => {
+      await clock.sleep(1200)
+      return request.text
+    }, { clock })
+    const startedAt: number[] = []
+    pipeline.on('onPlaybackStart', () => startedAt.push(clock.now()))
+
+    speak([{ special: '<|DELAY 1|>' }, { literal: 'Hi there.' }])
+    await turnEnded
+
+    expect(startedAt).toEqual([1200])
+  })
+
   it('holds a marker that follows a delay until the delay passed, so the stage stays in step with the voice', async () => {
     const clock = createFakeClock()
     const { pipeline, speak, turnEnded } = createOrderedPipeline(createHeldSynthesis(2), { clock })

@@ -220,6 +220,8 @@ export function createSpeechPipeline<TAudio>(options: SpeechPipelineOptions<TAud
     let pauseMs = 0
     /** How much of `pauseMs` the specials queued since the last clip already wait for on the track clock. */
     let waitedMs = 0
+    /** Whether a clip of this intent reached the playback. Before one did, a pause has no clip end to count from. */
+    let handed = false
 
     /** Waits `ms` on the track clock. Cancelling the intent ends the wait at once. */
     async function pause(ms: number, clock: TimelineClock) {
@@ -255,9 +257,19 @@ export function createSpeechPipeline<TAudio>(options: SpeechPipelineOptions<TAud
       timeline.enqueue({
         id: `silent:${segment.segmentId}`,
         track: 'speech',
-        run({ clock }) {
+        async run({ clock }) {
           if (intent.canceled || intent.controller.signal.aborted)
             return
+
+          // Before the first clip the pause runs here, on the track clock, while that clip is still synthesized.
+          if (!handed) {
+            if (showDisplayText)
+              context.emit(speechPipelineEventMap.onDisplayText, segment)
+            if (segment.special)
+              context.emit(speechPipelineEventMap.onSpecial, segment)
+            await pause(speechPauseSeconds(segment.special) * 1000, clock)
+            return
+          }
 
           afterAudio(Promise.resolve(), pauseMs - waitedMs, clock, () => {
             if (showDisplayText)
@@ -282,6 +294,7 @@ export function createSpeechPipeline<TAudio>(options: SpeechPipelineOptions<TAud
           const ended = waitForPlayback(pauseMs > 0 ? { ...item, pauseBeforeMs: pauseMs } : item)
           pauseMs = 0
           waitedMs = 0
+          handed = true
           const { special } = item
           if (!special) {
             tail = Promise.all([tail, ended]).then(() => {})

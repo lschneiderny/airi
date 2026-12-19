@@ -208,5 +208,10 @@ export class AudioOutput implements PlayingAudio {
       this.completion.resolve({ throughMs: this.throughMs })
     else
       this.completion.resolve({ throughMs: this.throughMs, interval: { startMs: this.firstStart * 1000, endMs: this.renderedEnd * 1000 } })
+    // A long main-thread task can hold the start timer until after the clip ended: it still played, so announce it.
+    if (!error && !this.announced && this.renderedEnd !== undefined) {
+      this.announced = true
+      this.options?.onStart?.(this.firstStart! * 1000)
+    }
   }
 }
