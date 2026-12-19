@@ -183,7 +183,31 @@ describe('moveToDisplay', () => {
     expect(window.bounds).toEqual(external.workArea)
     expect(binding.stageDisplayId()).toBe('7')
 
+    screen.emit('display-added')
+    expect(window.bounds).toEqual(builtIn.workArea)
+    expect(binding.stageDisplayId()).toBe('1')
+  })
+
+  it('keeps the window on the display she walked to when its metrics change, and resizes it', async () => {
+    const { screen, window, binding, onDisplaysChanged } = bind({ window: new FakeWindow(builtIn.workArea) })
+    await binding.moveToDisplay('7')
+    onDisplaysChanged.mockClear()
+
+    // A taller panel or Dock shortens the work area by 3 DIP.
+    const shorter = { ...external.workArea, height: external.workArea.height - 3 }
+    screen.displays = [builtIn, electronDisplay(7, shorter)]
     screen.emit('display-metrics-changed')
+    expect(window.bounds).toEqual(shorter)
+    expect(binding.stageDisplayId()).toBe('7')
+    expect(onDisplaysChanged).toHaveBeenCalledOnce()
+  })
+
+  it('brings the window home when the display she walked to is removed', async () => {
+    const { screen, window, binding } = bind({ window: new FakeWindow(builtIn.workArea) })
+    await binding.moveToDisplay('7')
+
+    screen.displays = [builtIn]
+    screen.emit('display-removed')
     expect(window.bounds).toEqual(builtIn.workArea)
     expect(binding.stageDisplayId()).toBe('1')
   })

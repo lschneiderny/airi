@@ -85,11 +85,12 @@ function nearRect(a: Rectangle, b: Rectangle): boolean {
  * Returns:
  * - The binding. See {@link StageDisplayBinding}.
  *
- * On `display-added`, `display-removed` and `display-metrics-changed` the home display is resolved again (falling back
- * to the primary display when the saved one is gone) and becomes the stage display, the window takes that display's
- * work area when it differs, and `onDisplaysChanged` runs so the renderer receives the new state. A display change
- * therefore always brings the window home, whichever display the character had walked to; the renderer teleports her
- * home on the same change.
+ * On `display-added` and `display-removed` the home display is resolved again (falling back to the primary display
+ * when the saved one is gone) and becomes the stage display, so a display that arrives or leaves brings the window
+ * home, whichever display the character had walked to; the renderer teleports her home on the same change. On
+ * `display-metrics-changed` the stage display stays while it is connected, as when a panel or Dock changes height, and
+ * the home display takes over only when it is gone. Either way the window takes the stage display's work area when it
+ * differs, and `onDisplaysChanged` runs so the renderer receives the new state.
  */
 export function bindStageWindowToDisplay(params: {
   /** Display change events. */
@@ -188,13 +189,13 @@ export function bindStageWindowToDisplay(params: {
 
   params.screen.on('display-added', applyHomeBounds)
   params.screen.on('display-removed', applyHomeBounds)
-  params.screen.on('display-metrics-changed', applyHomeBounds)
+  params.screen.on('display-metrics-changed', recheck)
 
   function dispose() {
     abortMove?.()
     params.screen.off('display-added', applyHomeBounds)
     params.screen.off('display-removed', applyHomeBounds)
-    params.screen.off('display-metrics-changed', applyHomeBounds)
+    params.screen.off('display-metrics-changed', recheck)
   }
 
   onWindowClosed(params.window, dispose)
