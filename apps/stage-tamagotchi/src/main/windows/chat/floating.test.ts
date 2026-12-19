@@ -350,7 +350,7 @@ describe('floating chat attached to an anchor', () => {
 
       // A closed chat is no target, and a reopened one listens once on its new window.
       floating.close()
-      expect(chatAttentionTargetOf(seen.at(-1)!)).toEqual({ visible: false, bounds: null })
+      expect(chatAttentionTargetOf(seen.at(-1)!)).toEqual({ visible: false, bounds: null, attached: false })
       await floating.open()
       const reopened = floating.getOpenWindow()!
       expect(reopened).not.toBe(window)

@@ -14,18 +14,21 @@ export type ChatWindowSnapshot
     window: { shown: boolean, bounds: ChatBounds } | undefined
     /** The chat button state. A folded chat is hidden or about to hide. */
     folded: boolean
+    /** The saved placement is `attached`: the chat follows its anchor. */
+    attached: boolean
   }
   | {
     mode: 'legacy'
     window: { shown: boolean, minimized: boolean, bounds: ChatBounds } | undefined
   }
 
-const hidden: ChatAttentionTarget = { visible: false, bounds: null }
+const hidden: ChatAttentionTarget = { visible: false, bounds: null, attached: false }
 
 /**
  * Returns where the character can look at the chat. Visibility does not
  * depend on the floating placement: an attached, free, or danmaku chat counts
- * the same while it is on screen.
+ * the same while it is on screen. `attached` tells the stage that the chat
+ * follows its anchor, so it never stands in her way for long.
  */
 export function chatAttentionTargetOf(snapshot: ChatWindowSnapshot): ChatAttentionTarget {
   const { window } = snapshot
@@ -37,7 +40,7 @@ export function chatAttentionTargetOf(snapshot: ChatWindowSnapshot): ChatAttenti
   if (snapshot.mode === 'legacy' && snapshot.window?.minimized)
     return hidden
 
-  return { visible: true, bounds: { ...window.bounds } }
+  return { visible: true, bounds: { ...window.bounds }, attached: snapshot.mode === 'floating' && snapshot.attached }
 }
 
 /**

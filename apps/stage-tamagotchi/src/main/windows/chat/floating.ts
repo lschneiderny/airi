@@ -912,6 +912,7 @@ export function setupFloatingChatWindow(params: {
         mode: 'floating',
         window: window && rect ? { shown: window.isVisible(), bounds: { x: rect.x, y: rect.y, ...size } } : undefined,
         folded,
+        attached: params.getPlacement() === 'attached',
       }
     },
     setCovered(value: boolean) {
