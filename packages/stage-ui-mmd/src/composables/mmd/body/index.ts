@@ -808,6 +808,9 @@ export class MMDBody {
   setLibraryTravel(library: MotionLibrary | null): boolean {
     this.libraryTravel?.release()
     this.libraryTravel = null
+    // A library that held her legs leaves her facing on the root, as `followLibrary` does when it lets go.
+    if (this.libraryHeld)
+      this.feet.faceRoot()
     this.libraryHeld = false
     const rig = library ? buildLibraryRig(readMMDLibraryRest(this.pose)) : null
     if (library && rig?.travel.available)
