@@ -680,7 +680,7 @@ devtools:
             'off': idle behaviour is off on the stage
             suspended: Natural is not driving the model
             mode: she is listening, thinking or talking
-            blocked: a pet or a chat glance holds her head or eyes
+            blocked: the cursor, a pet, chat or a gesture holds her head or eyes
             busy: another behaviour is playing
             away: the user is away
             unposed: she cannot hold this posture now
