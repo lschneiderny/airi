@@ -297,6 +297,38 @@ it('still fades a clip out when its late start announcement throws during the st
   await context.close()
 })
 
+// On a busy MMD stage the ready callback took up to 11 ms, and the first block started that much before the clock,
+// so the clip placed after it overlapped it (#443).
+it('starts a block no earlier than the clock when its ready callback is slow, so the next block does not overlap it', async () => {
+  const context = new AudioContext()
+  await context.resume()
+  const group = new Playback(new BrowserPlayback(context)).openGroup('voice')
+  const frames = createPushStream<PcmBlock>()
+  let readyEndedMs = 0
+  void group.enqueue({
+    id: 'stream',
+    audio: frames.stream,
+    onReady: (audio) => {
+      if (audio.first) {
+        while (context.currentTime * 1000 < audio.playableAtMs + 30) {
+          // Busy, as an accent scan on a loaded main thread is.
+        }
+        readyEndedMs = context.currentTime * 1000
+      }
+      return 0
+    },
+  })
+  const block = (startFrame: number): PcmBlock => ({ range: { sourceId: 'tts', startFrame, endFrame: startFrame + 2400 }, sampleRate: 48000, channels: [new Float32Array(2400).fill(0.1)] })
+  frames.write(block(0))
+  frames.write(block(2400))
+  frames.close()
+  const receipt = await group.finish()
+
+  expect(receipt.played[0].interval!.startMs).toBeGreaterThanOrEqual(readyEndedMs)
+  expect(receipt.played[0].interval!.endMs - receipt.played[0].interval!.startMs).toBeCloseTo(100, 0)
+  await context.close()
+})
+
 it('streams blocks back to back after the opening lead-in, without a gap', async () => {
   const context = new AudioContext()
   await context.resume()
