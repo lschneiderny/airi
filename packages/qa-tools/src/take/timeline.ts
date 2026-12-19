@@ -1,5 +1,7 @@
 import type { MotionQaEvent, MotionQaState } from '@proj-airi/stage-shared/motion-scenario'
 
+import { countShortRepeats } from '../t2/mind-activity'
+
 /** The parts of a bridge `state` sample the timeline reads. */
 export type TakeState = Pick<MotionQaState, 'modelLoaded' | 'performanceMode'> & Partial<Pick<MotionQaState, 'foreground'>> & {
   performance: Pick<NonNullable<MotionQaState['performance']>, 'away'> | null
@@ -81,15 +83,6 @@ function idleActIntents(event: TakeEvent): IdleActIntent[] {
 
 /** Seconds a state sample describes; after that the take has no reading until the next one. */
 const sampleLife = 2
-
-function countShortRepeats(kinds: readonly string[]): number {
-  let repeats = 0
-  for (let index = 2; index < kinds.length; index++) {
-    if (kinds[index] === kinds[index - 2] && kinds[index] !== kinds[index - 1])
-      repeats++
-  }
-  return repeats
-}
 
 /**
  * Reads a desktop take's samples and events into its coverage and acts. Each state sample stands for the time until

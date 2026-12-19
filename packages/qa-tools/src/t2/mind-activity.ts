@@ -175,7 +175,7 @@ function distribution(waits: number[], censored: number): WaitDistribution {
 }
 
 /** Counts the third start of every A-B-A (A differs from B) in a sequence of acts, overlapping runs included. */
-export function countShortRepeats(acts: readonly IdleBehaviourKind[]): number {
+export function countShortRepeats(acts: readonly string[]): number {
   let repeats = 0
   for (let index = 2; index < acts.length; index++) {
     if (acts[index] === acts[index - 2] && acts[index] !== acts[index - 1])
