@@ -690,7 +690,7 @@ In the running app on Linux, inside a QA display, on the development MMD import 
 | Same with cursor attention off | not run | No notice in 411 samples |
 | Stop walking mid-walk | Goal gone at the first probe, 0.3 s after the click; settled in 2.5 s; stayed 26 s with the pointer resting on the Island; a fresh request walked her | Goal gone 4 ms after the click; settled in 0.9 s; stayed 24 s; a fresh request walked her |
 | Stop walking while a bow holds the walk | The held goal dropped within 0.1 s while the bow played on; Stop clip afterwards started nothing. Stop clip alone released a still-current held walk | not run: VRM clips hold no walk |
-| Touch during a bow | The bow ended at once with a touch reaction | not run: VRM touch does not reach the mind |
+| Touch during a bow | The bow ended at once with a touch reaction | not run: VRM touch did not reach the mind until [issue 444](#vrm-touch-through-the-mind-2026-12-19) |
 | Redirect while waving, then again | Each became the goal at once; she braked and turned while the wave finished | Each became the goal within about 100 ms |
 | Drag mid-step and release | Goal dropped on the first drag frame; she settled where released and only a later cursor move walked her | Release left her standing with no goal for 22 s with the cursor resting |
 | `come_here` while another walk ends | not run | Accepted and replaced the walk to the chat at once; ended only on arrival. From the far side of the display it replaced a walk in progress and ended only on arrival about 850 px later |
@@ -944,7 +944,7 @@ On 95ddb973c both formats passed real near and far Come here, Go home, mid-strid
 - After a distant `come_here` to a chat at the right edge, nowhere near her home, the ordinary automatic return home started about 19 s after she settled beside the chat.
 - The strict MMD foot gate failed on macOS ([issue 430](https://github.com/lschneiderny/airi/issues/430)), and the KDE replay of that route failed on the same base (above). Pull request 435 fixed it after these runs; the macOS rerun is open. The KDE gates and short chases in this section used other routes and passed.
 - On MMD an emphatic opening gets no lead-in, while a level sentence gets the full 150 ms, and consecutive speech clips play with 111 to 161 ms of silence between them (1 to 15 ms on VRM). [Issue 443](#speech-gaps-and-the-opening-lead-in-2026-12-19) removed the silence and traced the missing lead-in to the emotion gesture that holds her body.
-- VRM touch does not reach the mind.
+- VRM touch did not reach the mind. [Issue 444](#vrm-touch-through-the-mind-2026-12-19) routes it there; the integrated recheck is open.
 - Playback on macOS, streamed playback in the app, and late cues and retiming in the app are unverified. Release after zero weight on KDE cannot be told from Natural's standing noise. The 6.8-leg walk of the recipe does not fit across one 1920 DIP display on the VRM rigs, so the uninterrupted owner takes at 95ddb973c walk 4.4 to 5.0 legs.
 - A reversal delivered just after a heel strike was a false failure of the trial's check (issue 441). Live app reversals remain open here.
 - Not run from the issue's checks: the clothing clearance sweep of issues 404 and 405 with the integrated performer, the speech frame cost against the increase accepted in issue 405, live penetration and layering checks, velocity jumps, and the owner's look at whether the two-handed offer reads as a shrug on VRM.
@@ -1024,6 +1024,25 @@ In the running app on Linux, inside a KWin QA display, with the actual pointer t
 No press missed while she walked. After every stop the goal was gone at the next probe, she braked and turned to rest within 4 s, no goal returned within 4 s, and the next request walked her. No walk started with a step the wrong way. Sixteen trials started no walk and were not counted: the goal was where she already stood, because the attached chat now sits beside her home and Come here stops at its near side, or a grip drag meant to move her home started under the chat. One narrow trial aimed the pointer off the screen and stopped the driver. VRM has no exposed action, so no user path holds a VRM walk.
 
 Open: an attached floating chat stays above the stage window, so a walk under it hides Stop walking from the pointer, and a grip drag that starts under it does not reach her. A reversal at the start of a walk still carries her up to 9 units the old way (issue 441).
+
+### VRM touch through the mind (2026-12-19)
+
+[Issue 444](https://github.com/lschneiderny/airi/issues/444) sends a VRM poke through the character mind, as MMD and Live2D pokes go. While VRM Natural plays on the desktop stage, a poke on the head or an arm becomes one `touch` stimulus, and the mind decides the touch reaction, the mood dose and the attend window under its existing policy. VRM pokes never spoke before, so they stay out of the situation, as before, and the mind gets no voice view for them: they start no spoken reaction and add to no poke burst that a later MMD or Live2D poke could speak for. Recording them in the situation needs poke tracking that keeps silent pokes out of the burst count. The stage performs the reaction with the VRM's own expression and Natural's library touch act. VRM declares no face, so the mind marks no moment. The classic window, the animation mode, a model still loading and a foot keep the local response: the expression, and Natural's act where it plays.
+
+In the running app on Linux, inside a KWin QA display, with real pointer clicks on the drawn model and a read-only probe of VRM Natural's frames, on AvatarSample A and an untuned VRM 0.x rig:
+
+| Check | Before (main) | With the change |
+| --- | --- | --- |
+| Poke on the head during a bow | Local head reaction on the next update; no mind step | One mind step (touch reaction, mood, attend; no voice view). On the next update after the answer, 2 to 28 ms later, Natural chose the head reaction and interrupted the bow, both feet planted |
+| Second poke on an arm 0.9 s later, while she recovers | Local side reaction | A second mind step; the side reaction replaced the head reaction on the next update. The bow was not chosen again, and no frame lacked support |
+| Poke on the head mid-walk on a `go_home` route, about 300 to 420 px/s | Local reaction while walking; no mind step | One mind step; the head reaction started on the next update while she walked. The goal stayed the same in every frame, she stopped at it, and no frame lacked support |
+| Poke on a foot | Local expression | Local expression; no mind step |
+| Classic window, and the animation mode on the desktop stage | Local response | Local response, no mind step; in the animation mode Natural refuses the act, as before |
+| MMD, development rig | Poke reaches the mind | Same: touch reaction, mood, moment and attend |
+
+The window clicks went through CDP at client coordinates, because Wayland does not report the window's screen position. In the first run a second poke mid-walk arrived after she stopped; in the recheck after review both landed while she walked, and the arm reaction replaced the head reaction on the next update, with the goal unchanged and every frame supported. Live2D was not run live; its touch bindings are unchanged.
+
+Open: the owner has not watched the change. The ticket's integrated rechecks run under issue 376.
 
 ## Open across milestones
 
