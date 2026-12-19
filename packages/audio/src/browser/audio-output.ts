@@ -87,7 +87,10 @@ export class AudioOutput implements PlayingAudio {
     // The callback may have stopped the clip.
     if (this.stopped || this.settled)
       return
-    const start = first && typeof lead === 'number' && lead > 0 ? playable + Math.min(lead, this.options?.maxLeadMs ?? 0) / 1000 : playable
+    // The lead-in counts from when the buffer could play, so time the callback took is part of it. A start the clock
+    // passed while the callback ran moves to now: a source started in the past plays late, and the next one would overlap it.
+    const asked = first && typeof lead === 'number' && lead > 0 ? playable + Math.min(lead, this.options?.maxLeadMs ?? 0) / 1000 : playable
+    const start = Math.max(this.context.currentTime, asked)
     this.nextStart = start + buffer.duration
     this.nodes.set(source, { start, duration: buffer.duration })
     this.firstStart ??= start
