@@ -6,9 +6,10 @@ import { capabilitiesForHost } from '@proj-airi/stage-shared/host-capabilities'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { electronChatFloatingContentHidden } from '../../../shared/eventa'
-import { requestKeepAbove } from '../../services/electron/coordinates'
+import { onCompositorWindowRect, readRendererWindowBounds, requestKeepAbove } from '../../services/electron/coordinates'
 import { getCurrentHostCapabilities } from '../../services/electron/host-capabilities'
 import { createCharacterAnchor, createMainWindowAnchor } from './anchor'
+import { chatAttentionTargetOf } from './attention-target'
 import { setupFloatingChatWindow } from './floating'
 
 const mocks = await vi.hoisted(async () => {
@@ -120,6 +121,8 @@ vi.mock('../shared/app-icon', () => ({ showWindowOnAllWorkspaces: () => {} }))
 vi.mock('../../services/electron/coordinates', async importOriginal => ({
   ...await importOriginal<typeof import('../../services/electron/coordinates')>(),
   requestKeepAbove: vi.fn(),
+  onCompositorWindowRect: vi.fn(() => () => {}),
+  readRendererWindowBounds: vi.fn((window: { getBounds: () => Rectangle }) => window.getBounds()),
 }))
 
 /** A saved chat size at the minimum width, so the chat opens at this size. */
@@ -319,6 +322,43 @@ describe('floating chat attached to an anchor', () => {
     await floating.toggle()
 
     expect(seen.at(-1)).toMatchObject({ folded: false, window: { shown: true } })
+  })
+
+  it('reports the chat when the compositor gives its first rectangle after binding, with no Electron move', async () => {
+    // KWin on native Wayland: a shown window has no readable rectangle until it binds, and Electron emits no `move`.
+    let bound = false
+    vi.mocked(readRendererWindowBounds).mockImplementation(window => (bound ? window.getBounds() : null))
+    try {
+      const { floating, onWindowChange } = setup(() => createManualAnchor(homeAt(800)).anchor)
+      await floating.open()
+      const window = floating.getOpenWindow()!
+      const listeners = vi.mocked(onCompositorWindowRect).mock.calls.filter(([target]) => target === window)
+      expect(listeners).toHaveLength(1)
+      expect(floating.attentionSnapshot().window).toBeUndefined()
+      const seen: ReturnType<typeof floating.attentionSnapshot>[] = []
+      onWindowChange.mockImplementation(() => seen.push(floating.attentionSnapshot()))
+
+      bound = true
+      listeners[0]![1]()
+
+      expect(seen.at(-1)).toMatchObject({ folded: false, window: { shown: true, bounds: { x: window.getBounds().x, y: window.getBounds().y } } })
+
+      // A later compositor move reaches the stage the same way.
+      Object.assign(window, { bounds: { ...window.getBounds(), x: 40 } })
+      listeners[0]![1]()
+      expect(seen.at(-1)?.window?.bounds.x).toBe(40)
+
+      // A closed chat is no target, and a reopened one listens once on its new window.
+      floating.close()
+      expect(chatAttentionTargetOf(seen.at(-1)!)).toEqual({ visible: false, bounds: null })
+      await floating.open()
+      const reopened = floating.getOpenWindow()!
+      expect(reopened).not.toBe(window)
+      expect(vi.mocked(onCompositorWindowRect).mock.calls.filter(([target]) => target === reopened)).toHaveLength(1)
+    }
+    finally {
+      vi.mocked(readRendererWindowBounds).mockImplementation(window => window.getBounds())
+    }
   })
 
   it('glides a shown chat to the other side when the home leaves no room on its side', async () => {
