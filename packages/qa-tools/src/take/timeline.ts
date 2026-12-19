@@ -81,6 +81,49 @@ function idleActIntents(event: TakeEvent): IdleActIntent[] {
   }
 }
 
+/** One act the performer reported, paired from its `idle` start and end events. */
+export interface IdleActSpan {
+  /** Seconds of the start, on the clock of the events' `t`. */
+  t: number
+  behaviour: string
+  /** See {@link TakeAct.order}. */
+  order: TakeAct['order']
+  /** Seconds of the matching end, or null when no end followed in `events`. */
+  endT: number | null
+}
+
+/**
+ * Pairs each `idle` start in `events` with the next end of the same behaviour, and names its order from the idle-act
+ * intent of a `mind` step in `orders` at most a second before it. An end with no start in `events` is skipped.
+ * `orders` defaults to `events`; pass a wider list when the starts are cut to a span but an order may precede it.
+ */
+export function pairIdleActs(events: readonly TakeEvent[], orders: readonly TakeEvent[] = events): IdleActSpan[] {
+  const pending = orders.flatMap(event => idleActIntents(event).map(intent => ({ t: event.t, act: String(intent.act), requested: intent.requested === true, used: false })))
+  const acts: IdleActSpan[] = []
+  const open = new Map<string, IdleActSpan>()
+  for (const event of [...events].sort((a, b) => a.t - b.t)) {
+    if (event.kind !== 'idle')
+      continue
+    const behaviour = String(event.payload.behaviour)
+    if (event.payload.phase === 'start') {
+      const order = pending.find(candidate => !candidate.used && candidate.act === behaviour && event.t - candidate.t >= -0.05 && event.t - candidate.t <= ORDER_MATCH_SECONDS)
+      if (order)
+        order.used = true
+      const act: IdleActSpan = { t: event.t, behaviour, order: order ? (order.requested ? 'requested' : 'autonomous') : 'unordered', endT: null }
+      acts.push(act)
+      open.set(behaviour, act)
+    }
+    else {
+      const act = open.get(behaviour)
+      if (act) {
+        act.endT = event.t
+        open.delete(behaviour)
+      }
+    }
+  }
+  return acts
+}
+
 /** Seconds a state sample describes; after that the take has no reading until the next one. */
 const sampleLife = 2
 
@@ -171,33 +214,12 @@ export function summarizeTake(input: { watchSeconds: number, idleSeconds: number
     return mode
   }
 
-  const orders: { t: number, act: string, requested: boolean, used: boolean }[] = events.flatMap(event => idleActIntents(event).map(intent => ({ t: event.t, act: String(intent.act), requested: intent.requested === true, used: false })))
-  const acts: TakeAct[] = []
-  const open = new Map<string, TakeAct>()
   for (const event of events) {
-    if (event.t < 0 || event.t >= total)
-      continue
-    if (event.kind === 'mind' && typeof event.payload.stimulus === 'string' && event.payload.stimulus.split(',').includes('cursor') && typeof event.payload.intents === 'string' && event.payload.intents.includes('cursor-episode'))
+    if (event.t >= 0 && event.t < total && event.kind === 'mind' && typeof event.payload.stimulus === 'string' && event.payload.stimulus.split(',').includes('cursor') && typeof event.payload.intents === 'string' && event.payload.intents.includes('cursor-episode'))
       phases.get(phaseAt(event.t))!.cursorEpisodes++
-    if (event.kind !== 'idle')
-      continue
-    const behaviour = String(event.payload.behaviour)
-    if (event.payload.phase === 'start') {
-      const order = orders.find(candidate => !candidate.used && candidate.act === behaviour && event.t - candidate.t >= -0.05 && event.t - candidate.t <= ORDER_MATCH_SECONDS)
-      if (order)
-        order.used = true
-      const act: TakeAct = { t: event.t, behaviour, mode: modeAt(event.t), phase: phaseAt(event.t), order: order ? (order.requested ? 'requested' : 'autonomous') : 'unordered', endT: null }
-      acts.push(act)
-      open.set(behaviour, act)
-    }
-    else {
-      const act = open.get(behaviour)
-      if (act) {
-        act.endT = event.t
-        open.delete(behaviour)
-      }
-    }
   }
+  const acts: TakeAct[] = pairIdleActs(events.filter(event => event.t >= 0 && event.t < total), events)
+    .map(act => ({ t: act.t, behaviour: act.behaviour, mode: modeAt(act.t), phase: phaseAt(act.t), order: act.order, endT: act.endT }))
 
   for (const summary of phases.values()) {
     const kinds = acts.filter(act => act.phase === summary.phase && act.order === 'autonomous').map(act => act.behaviour)
