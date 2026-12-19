@@ -76,6 +76,7 @@ overrides:
   side-channel: npm:@nolyfill/side-channel@^1.0.44
   string.prototype.matchall: npm:@nolyfill/string.prototype.matchall@^1.0.44
 patchedDependencies:
+  '@moeru/three-mmd-physics-ammo@0.2.0-beta.3': patches/@moeru__three-mmd-physics-ammo@0.2.0-beta.3.patch
   '@xsai-ext/responses@0.5.1': patches/@xsai-ext__responses@0.5.1.patch
   mineflayer-pathfinder: patches/mineflayer-pathfinder.patch
   nano-staged@1.0.2: patches/nano-staged@1.0.2.patch

@@ -1218,6 +1218,7 @@ overrides:
 packageExtensionsChecksum: sha256-lLxz4me6BFXSsuohDen54RU9DmiItse34Xa+IWGtSzU=
 
 patchedDependencies:
+  '@moeru/three-mmd-physics-ammo@0.2.0-beta.3': 10b71dcf115cfb921e997aaeb27d1a356998774d167670db03f6815f9765c7da
   '@xsai-ext/responses@0.5.1': 46fe7d9840dd621747bb87f1c779d26ac5a43f506a3e02770b2ab84aef2ab84b
   mineflayer-pathfinder: 4bbfdca823ab48b74086e6e7d4b2f9baf5ee7c0ba9aee0c279b3c91c50bfd797
   nano-staged@1.0.2: 7adccb45ff0d8775fa8575872dd1e1a926de538efca6a12eb5b12ddf74d30c61
@@ -3149,7 +3150,7 @@ importers:
         version: 0.2.0-beta.3(@types/three@0.185.4)(three@0.185.1)
       '@moeru/three-mmd-physics-ammo':
         specifier: 'catalog:'
-        version: 0.2.0-beta.3(@moeru/three-mmd@0.2.0-beta.3(@types/three@0.185.4)(three@0.185.1))(@types/three@0.185.4)(three@0.185.1)
+        version: 0.2.0-beta.3(patch_hash=10b71dcf115cfb921e997aaeb27d1a356998774d167670db03f6815f9765c7da)(@moeru/three-mmd@0.2.0-beta.3(@types/three@0.185.4)(three@0.185.1))(@types/three@0.185.4)(three@0.185.1)
       '@napi-rs/image':
         specifier: 'catalog:'
         version: 1.15.0
@@ -4366,7 +4367,7 @@ importers:
         version: 0.2.0-beta.3(@types/three@0.185.4)(three@0.185.1)
       '@moeru/three-mmd-physics-ammo':
         specifier: 'catalog:'
-        version: 0.2.0-beta.3(@moeru/three-mmd@0.2.0-beta.3(@types/three@0.185.4)(three@0.185.1))(@types/three@0.185.4)(three@0.185.1)
+        version: 0.2.0-beta.3(patch_hash=10b71dcf115cfb921e997aaeb27d1a356998774d167670db03f6815f9765c7da)(@moeru/three-mmd@0.2.0-beta.3(@types/three@0.185.4)(three@0.185.1))(@types/three@0.185.4)(three@0.185.1)
       '@proj-airi/character-mind':
         specifier: workspace:^
         version: link:../character-mind
@@ -21738,7 +21739,7 @@ snapshots:
 
   '@moeru/std@0.1.0-beta.20': {}
 
-  '@moeru/three-mmd-physics-ammo@0.2.0-beta.3(@moeru/three-mmd@0.2.0-beta.3(@types/three@0.185.4)(three@0.185.1))(@types/three@0.185.4)(three@0.185.1)':
+  '@moeru/three-mmd-physics-ammo@0.2.0-beta.3(patch_hash=10b71dcf115cfb921e997aaeb27d1a356998774d167670db03f6815f9765c7da)(@moeru/three-mmd@0.2.0-beta.3(@types/three@0.185.4)(three@0.185.1))(@types/three@0.185.4)(three@0.185.1)':
     dependencies:
       '@moeru/three-mmd': 0.2.0-beta.3(@types/three@0.185.4)(three@0.185.1)
       '@types/three': 0.185.4
