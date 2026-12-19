@@ -245,11 +245,14 @@ export function createSpeechPipeline<TAudio>(options: SpeechPipelineOptions<TAud
      * when the next clip starts, whichever comes first. It runs once, never after the intent was cancelled.
      */
     function afterAudio(ended: Promise<void>, waitMs: number, clock: TimelineClock, deliver: () => void) {
+      const fired = Promise.withResolvers<void>()
       const fire = beforeNextClip(intent, () => {
+        fired.resolve()
         if (!intent.canceled && !intent.controller.signal.aborted)
           deliver()
       })
-      tail = Promise.all([tail, ended]).then(() => pause(waitMs, clock)).then(fire)
+      // A next clip that starts first ends the wait, so the track does not hold the rest of the pause.
+      tail = Promise.all([tail, ended]).then(() => Promise.race([pause(waitMs, clock), fired.promise])).then(fire)
     }
 
     /** Delivers a segment without audio at its place in order: its display text when `showDisplayText`, then its special. */

@@ -214,6 +214,10 @@ class OutputGroup implements PlaybackGroup {
         clip.release()
         this.played.set(clip.entry.clip.id, receipt)
         clip.entry.result.resolve('stopped')
+      }, (cause) => {
+        clip.release()
+        clip.entry.result.resolve('failed')
+        throw cause
       }))).then(() => this.complete(), cause => this.fail(cause))
     }
     return this.completion.promise
