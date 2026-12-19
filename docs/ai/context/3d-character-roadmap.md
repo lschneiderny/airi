@@ -943,7 +943,7 @@ On 95ddb973c both formats passed real near and far Come here, Go home, mid-strid
 - Both formats' automatic return home ended inside a free chat that straddles her home ([issue 431](https://github.com/lschneiderny/airi/issues/431); its fix above landed after these runs). An explicit `go_home` also walked her into that chat; the fix leaves an explicit request as asked.
 - After a distant `come_here` to a chat at the right edge, nowhere near her home, the ordinary automatic return home started about 19 s after she settled beside the chat.
 - The strict MMD foot gate failed on macOS ([issue 430](https://github.com/lschneiderny/airi/issues/430)), and the KDE replay of that route failed on the same base (above). Pull request 435 fixed it after these runs; the macOS rerun is open. The KDE gates and short chases in this section used other routes and passed.
-- On MMD an emphatic opening gets no lead-in, while a level sentence gets the full 150 ms, and consecutive speech clips play with 111 to 161 ms of silence between them (1 to 15 ms on VRM).
+- On MMD an emphatic opening gets no lead-in, while a level sentence gets the full 150 ms, and consecutive speech clips play with 111 to 161 ms of silence between them (1 to 15 ms on VRM). [Issue 443](#speech-gaps-and-the-opening-lead-in-2026-12-19) removed the silence and traced the missing lead-in to the emotion gesture that holds her body.
 - VRM touch does not reach the mind.
 - Playback on macOS, streamed playback in the app, and late cues and retiming in the app are unverified. Release after zero weight on KDE cannot be told from Natural's standing noise. The 6.8-leg walk of the recipe does not fit across one 1920 DIP display on the VRM rigs, so the uninterrupted owner takes at 95ddb973c walk 4.4 to 5.0 legs.
 - A reversal delivered just after a heel strike was a false failure of the trial's check (issue 441). Live app reversals remain open here.
@@ -1034,3 +1034,24 @@ In the running app on Linux (development MMD rig and AvatarSample A, Natural, re
 | Another long coat | 24.1% | 3.5% |
 
 Open: the owner has not watched the takes. On MMD the library plays fewer gestures than the generated phrases did: it beats only stresses of strength 0.3 or more, 0.6 s apart, and the headless runner gives no lead-in, so an utterance that opens on a stress skips it. On VRM the offer's peak, palms raised, reads like a shrug; on MMD it raises both fists to shoulder height. A stop during the lead-in is proven by the audio and response tests, not in the running app. The untuned imports ran in the trial only.
+
+### Speech gaps and the opening lead-in (2026-12-19)
+
+[Issue 443](https://github.com/lschneiderny/airi/issues/443) measured the speech of one reply in the running app on Linux, in a KWin session of `pnpm qa:display` with a private audio sink: the development MMD rig and AvatarSample A, standing and in the middle of a walk, the same replayed turns and replay speech on each, before (main at a1496783d) and after the change. Every scheduled buffer was logged with its requested start, the audio clock at the call, its length and its `ended` time; a walk turn was sent only once the stage reported `walking`.
+
+The silence between clips came from the playback, not from the animation's choice of lead-in. Each clip was handed to the playback only after the clip before it reported its end, then decoded and scheduled, and every step waited for the main thread. On MMD, where frames hold the main thread for 50 to 230 ms, the end event itself arrived 2 to 75 ms late, and the clip after it started 81 to 164 ms after the one before ended; on VRM, 1 to 6 ms. A written pause grew the same way: `<|DELAY 1|>` left 1189 to 1213 ms of silence on MMD. Now the speech pipeline hands each clip over as soon as its audio is ready, the playback group places it at the end of the clip ahead of it on the audio clock plus any written pause, and a marker between them fires when the earlier clip ends or when the later one starts, whichever comes first.
+
+| Audio clock, ms | MMD before | MMD after | VRM before | VRM after |
+| --- | --- | --- | --- | --- |
+| Silence between clips of one reply, standing and walking | 81 to 164 | 0.0 | 0.7 to 6.0 | 0.0 |
+| Silence of a written 1 s DELAY | 1189 to 1213 | 1000.0 | 1010 | 1000.0 |
+| First sample scheduled before the clock it was scheduled at | up to 8 | 0 | 0 | 0 |
+
+The last row is a second fault that gapless clips exposed: the playback read the time a buffer could play before the speech acting callback scanned its samples, and on MMD the scan took up to 11 ms, so the first buffer started late and, once clips met, the clip after it overlapped it by as much. The start is now read after the callback, and the time the callback took counts against the lead-in.
+
+The lead-in already behaved as the spec asks. A turn takes at most 150 ms, once, on its first buffer (144.7 ms when 5.3 ms of it went to the callback), and none on later buffers. An emphatic opening with a happy emotion gets none on MMD because the emotion starts a `laugh` gesture about 235 ms before the first sound, and no beat may prepare while another act holds her body; a level opening gets 150 ms on MMD standing. MMD gets none while she walks, because the library does not act her while the generated body carries the walk. VRM takes 150 ms whenever the opening stress gets a beat.
+
+The speaking state and caption start in the same callback, when the audio clock reaches the first sample. In these runs the start notice came 0 to 10 ms after the first sample on VRM and 0 to 69 ms after it on MMD, never before. The 163 and 170 ms of the speech timing section above run from the ready report to this notice, so they are the 150 ms lead-in plus a delay of this kind, not the time to the first sound. A Stop inside the lead-in, standing on both formats and mid-stride on VRM, left the output silent, with no start notice and no caption; on VRM Stops 54 and 11 ms before the first sample did the same. On MMD a Stop posted 43 ms or less before the first sample reached the stage after the sound began, and the clip faded after 110 to 170 ms, as it did before the change. A clip that was already scheduled behind the stopped one stayed silent.
+
+Streamed speech was checked in the audio package's browser tests on a real Web Audio clock, with a main thread held 60 of every 70 ms: buffered and streamed clips meet with 0.000 ms between them and keep a 300 ms pause exactly; no app provider streams. Open: the start notice on a busy MMD stage trails the sound by up to 69 ms, so the caption appears that late; Stop on MMD takes more than 43 ms to reach the playback; the owner has not listened to the takes.
+

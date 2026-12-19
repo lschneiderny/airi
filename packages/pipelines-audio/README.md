@@ -58,6 +58,7 @@ A cancelled clip does not cancel other clips in its group.
 
 The driver owns the audio clock. `playback.nowMs()` reads it.
 A clip can set `startAtMs` on that clock. The group still starts clips in order.
+A group places the next clip as soon as the clip ahead of it has scheduled all of its audio, at the time that clip ends plus the next clip's `pauseBeforeMs`, so consecutive clips meet on the audio clock and no gap waits on a JavaScript end callback. It does so only for clips under the same abort signal; a clip under another signal waits for the end of the one ahead. A driver reports this through `PlayingAudio.scheduled`; without it the group starts the next clip after `done`.
 Each receipt entry reports `throughMs` and the rendered `interval` on the same clock.
 A caller can start the next output relative to that interval, for example 2 seconds after a clip ends.
 A group does not mix clips or schedule lanes against each other.
@@ -78,7 +79,8 @@ When that text produces no audio (synthesis failed, returned nothing, or speech 
 Every marker fires before the next clip starts. Markers before any text fire before the first clip, and consecutive markers keep their order.
 With no audio at all, markers fire in arrival order. A cancelled or interrupted intent drops its pending markers.
 
-A well-formed BREAK marker and a valid DELAY marker also pause the ordered speech track: after either fires, the next clip or marker waits `seconds` on the pipeline `clock` (default: the wall clock).
+The pipeline hands each clip to the playback as soon as its audio is ready, while the clip ahead still plays, and the playback keeps their order.
+A well-formed BREAK marker and a valid DELAY marker also pause the ordered speech track. The next clip carries the pause as `pauseBeforeMs`, so the playback leaves exactly that much silence after the clip before it on its own clock. A marker after the pause waits `seconds` on the pipeline `clock` (default: the wall clock), or fires when the next clip starts, whichever comes first.
 A BREAK pauses for its clamped duration (0.3 to 3 seconds). A DELAY pauses for the duration it names, clamped to at most 5 seconds by its parser.
 The pause belongs to the pipeline, so it holds even when the `onSpecial` listener returns at once. Cancelling the intent ends a pause immediately.
 Other markers, a malformed BREAK or DELAY included, do not pause the speech track.
