@@ -9,6 +9,7 @@ import {
   layoutStageRow,
   nearestRowSlot,
   placementRectAt,
+  rowKeepsRoot,
   screenToRowX,
   slotHomeX,
   slotScreenToWorldX,
@@ -247,5 +248,61 @@ describe('slotHomeX', () => {
     const x = slotHomeX(left!, 1920 + 1200)
     expect(x).toBe(left!.ground.maxX)
     expect(x).toBeLessThan(right!.ground.minX)
+  })
+})
+
+describe('rowKeepsRoot', () => {
+  const row = layoutStageRow(input([laptop, monitor]))
+  const onMonitor = (row.slots[1]!.ground.minX + row.slots[1]!.ground.maxX) / 2
+
+  it('keeps her when only the floor row moves', () => {
+    // A Dock or panel 3 DIP taller moves the floor; every display keeps its x axis.
+    const shorter = layoutStageRow(input([{ ...laptop, workArea: { ...laptop.workArea, height: 872 } }, monitor]))
+
+    expect(shorter.slots[0]!.calibration.floorRowDip).not.toBe(row.slots[0]!.calibration.floorRowDip)
+    expect(rowKeepsRoot(row, shorter, onMonitor)).toBe(true)
+    expect(rowKeepsRoot(shorter, row, row.slots[0]!.ground.minX)).toBe(true)
+  })
+
+  it('keeps her in the unseen wing of a crossing', () => {
+    const wing = (row.slots[0]!.ground.maxX + row.slots[1]!.ground.minX) / 2
+    const shorter = layoutStageRow(input([laptop, { ...monitor, workArea: { ...monitor.workArea, height: 1397 } }]))
+
+    expect(rowKeepsRoot(row, shorter, wing)).toBe(true)
+  })
+
+  it('keeps her when the last display widens', () => {
+    const wider = layoutStageRow(input([laptop, { ...monitor, workArea: { ...monitor.workArea, width: 2700 } }]))
+
+    expect(rowKeepsRoot(row, wider, row.slots[1]!.ground.maxX)).toBe(true)
+  })
+
+  it('places her again when a ground line shrinks, even where she stands, because her goal may lie beyond it', () => {
+    const narrower = layoutStageRow(input([laptop, { ...monitor, workArea: { ...monitor.workArea, width: 2400 } }]))
+
+    expect(rowKeepsRoot(row, narrower, row.slots[1]!.ground.minX)).toBe(false)
+  })
+
+  it('places her again when a display\'s x axis moves', () => {
+    const wider = layoutStageRow(input([{ ...laptop, workArea: { ...laptop.workArea, width: 1600 } }, monitor]))
+
+    expect(rowKeepsRoot(row, wider, onMonitor)).toBe(false)
+  })
+
+  it('places her again when she is drawn at another size', () => {
+    const taller = layoutStageRow({ ...input([laptop, monitor]), characterHeightDip: 600 })
+    // A short work area caps her drawn height, so its scale follows the floor row.
+    const capped = layoutStageRow({ ...input([laptop, monitor]), characterHeightDip: 800 })
+    const cappedShorter = layoutStageRow({ ...input([{ ...laptop, workArea: { ...laptop.workArea, height: 872 } }, monitor]), characterHeightDip: 800 })
+
+    expect(rowKeepsRoot(row, taller, row.slots[0]!.ground.minX)).toBe(false)
+    expect(rowKeepsRoot(capped, cappedShorter, capped.slots[0]!.ground.minX)).toBe(false)
+  })
+
+  it('places her again when a display arrives or leaves', () => {
+    const alone = layoutStageRow(input([laptop]))
+
+    expect(rowKeepsRoot(row, alone, row.slots[0]!.ground.minX)).toBe(false)
+    expect(rowKeepsRoot(alone, row, row.slots[0]!.ground.minX)).toBe(false)
   })
 })

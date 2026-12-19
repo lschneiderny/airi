@@ -9,7 +9,7 @@ import type { StageRelease } from '../composables/stage-release-cursor'
 import { errorMessageFrom } from '@moeru/std'
 import { electron } from '@proj-airi/electron-eventa'
 import { useElectronEventaContext, useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
-import { defaultHomeDipX, dipToPlane, dragRangeOf, layoutStageRow, placementRectAt, slotHomeX, worldToHomeDipX } from '@proj-airi/stage-shared/stage-world'
+import { defaultHomeDipX, dipToPlane, dragRangeOf, layoutStageRow, placementRectAt, rowKeepsRoot, slotHomeX, worldToHomeDipX } from '@proj-airi/stage-shared/stage-world'
 import { useHostCapabilitiesStore } from '@proj-airi/stage-shared/stores/host-capabilities'
 import { useExpressionStore } from '@proj-airi/stage-ui-live2d/stores/expression-store'
 import { useMMDExpressionStore, useMMDMotionDiagnostics, useMMDPerformanceSettings } from '@proj-airi/stage-ui-mmd/stores'
@@ -295,9 +295,12 @@ const frame = useStageFramePlacement({
 })
 
 // Once she is measured, she teleports to her home on the display the window covers, with one physics reset, and again
-// when the row is laid out anew or the hand-off asks for it. A confirmed walk to another display and a home change
-// alone never move her.
-watch([row, () => measuredModelHeight.value !== null, handOff.teleportSeq], ([, measured]) => {
+// when the hand-off asks for it or a new row moves her place (`rowKeepsRoot`). A row that only moves the floor, as a
+// Dock or panel height change does, leaves her walk, goal and physics alone; the scene takes the new camera. A
+// confirmed walk to another display and a home change alone never move her.
+watch([row, () => measuredModelHeight.value !== null, handOff.teleportSeq], ([nextRow, measured, seq], [previousRow, wasMeasured, previousSeq]) => {
+  if (measured && wasMeasured && seq === previousSeq && previousRow && nextRow && rootX.value !== null && rowKeepsRoot(previousRow, nextRow, rootX.value))
+    return
   const homeX = stageWorld.value ? stageHomeX.value : null
   rootX.value = homeX
   if (measured && homeX !== null)
