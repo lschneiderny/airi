@@ -176,9 +176,11 @@ describe('mmd library travel', () => {
   })
 
   it.each([
-    { rig: 'a groove bone', groove: true },
-    { rig: 'no groove bone, whose center carries the pelvis', groove: false },
-  ])('keeps each planted heel or ball where it stands while Natural takes her legs back, on a rig with $rig', ({ groove }) => {
+    { rig: 'a groove bone', groove: true, goal: 12, hz: 60 },
+    { rig: 'no groove bone, whose center carries the pelvis', groove: false, goal: 12, hz: 60 },
+    { rig: 'a groove bone', groove: true, goal: -12, hz: 60 },
+    { rig: 'a groove bone', groove: true, goal: 12, hz: 30 },
+  ])('keeps each planted heel or ball where it stands while Natural takes her legs back, on a rig with $rig, after a walk to $goal at $hz Hz', ({ groove, goal, hz }) => {
     // Natural's leg IK took each foot back by its ankle on the stance's foot baseline with the foot flat, so a heel
     // that the library held raised or a ball it held lowered jumped as the release began. Without a groove bone the
     // foot contact also moved the center from the clean pose, dropping the library's share of it.
@@ -196,18 +198,19 @@ describe('mmd library travel', () => {
       return new Vector3(flip ? -x : x, y, flip ? -z : z).applyQuaternion(ankle.getWorldQuaternion(new Quaternion())).add(ankle.getWorldPosition(new Vector3()))
     }
     for (let frame = 0; frame < 30; frame++)
-      pipeline.step(1 / 60)
-    body.setLocomotionGoal({ goalX: 12, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'debug' })
+      pipeline.step(1 / hz)
+    body.setLocomotionGoal({ goalX: goal, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'debug' })
     let held: { side: 'left' | 'right', kind: 'heel' | 'ball', at: Vector3 }[] = []
     let releasing = 0
     let natural = 0
     let error = 0
     let skate = 0
-    for (let frame = 0; frame < 1800 && natural < 30; frame++) {
+    let reported = 0
+    for (let frame = 0; frame < 1800 && natural < hz / 2; frame++) {
       const before = held.map(({ side, kind }) => pivotAt(side, kind))
-      pipeline.step(1 / 60)
+      pipeline.step(1 / hz)
       const locomotion = body.diagnostics.locomotion!
-      if (locomotion.goalX !== null && Math.abs(locomotion.position.x - 12) < 2)
+      if (locomotion.goalX !== null && Math.abs(locomotion.position.x - goal) < 2)
         body.setLocomotionGoal(null)
       // Which heel or ball the library's solver plants is not public; the diagnostics carry only the skate it measures.
       const travel = (body as unknown as { libraryTravel: { holding: boolean, weight: number, frame: { performer: { pose: { contacts: Record<'left' | 'right', { pivot: string } | null> } } } | null } }).libraryTravel
@@ -227,6 +230,11 @@ describe('mmd library travel', () => {
         releasing++
       else
         natural++
+      // The error the desktop gate reads: while the library keeps weight, each held point's distance from where it
+      // landed; then each solved ankle's distance from its target. With the leg IK seeded from the library's legs, which
+      // straighten as its weight fades, it reached 0.26 after the walk to the left; with each ankle target placed under
+      // the previous frame's foot turn, 0.033 at 30 Hz.
+      reported = Math.max(reported, body.diagnostics.feet.maxError)
       for (const [index, { side, kind, at }] of held.entries()) {
         const now = pivotAt(side, kind)
         error = Math.max(error, now.distanceTo(at))
@@ -234,10 +242,64 @@ describe('mmd library travel', () => {
       }
     }
     expect(releasing).toBeGreaterThan(5)
-    expect(natural).toBe(30)
+    expect(natural).toBe(hz / 2)
     // The desktop gate's limits in model units, through the release and Natural's first half second.
     expect(skate).toBeLessThan(0.05)
     expect(error).toBeLessThan(0.05)
+    expect(reported).toBeLessThan(0.02)
+  })
+
+  it('keeps the roll the library left a planted foot in while Natural takes her legs back', () => {
+    // The toe IK cannot set a foot's roll about its toe line; the leg's twist does. On real rigs the library's legs
+    // and Natural's seeds differ by a few degrees of twist, so a held heel swung up to 0.06 units. Here the library
+    // leaves each foot rolled 4 degrees.
+    const { pipeline, body, mmd, rig, bone, setInput } = bodyFixture(0, Math.PI, { toeIk: true })
+    setInput({ rootMotion: true })
+    body.setLibraryTravel(library)
+    const pivots = buildLibraryRig(readMMDLibraryRest(new MMDBodyPose(mmd, rig))).travel
+    if (!pivots.available)
+      throw new Error('the fixture cannot walk')
+    const travel = (body as unknown as { libraryTravel: { holding: boolean, weight: number } }).libraryTravel
+    const ankles = { left: bone('左足首'), right: bone('右足首') }
+    const roll = new Quaternion().setFromAxisAngle(new Vector3(0, -1, 1.5).normalize(), 4 * Math.PI / 180)
+    pipeline.poseStages.push({ id: 'rolled', run: () => {
+      if (!travel.holding)
+        return
+      for (const ankle of Object.values(ankles)) {
+        ankle.quaternion.multiply(roll)
+        ankle.updateWorldMatrix(false, true)
+      }
+    } })
+    const flip = new MMDBodyPose(mmd, rig).forward.z < 0
+    const heel = (side: 'left' | 'right') => {
+      const [x, y, z] = pivots.pivots[side].heel
+      const ankle = ankles[side]
+      return new Vector3(flip ? -x : x, y, flip ? -z : z).applyQuaternion(ankle.getWorldQuaternion(new Quaternion())).add(ankle.getWorldPosition(new Vector3()))
+    }
+    for (let frame = 0; frame < 30; frame++)
+      pipeline.step(1 / 60)
+    body.setLocomotionGoal({ goalX: 12, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'debug' })
+    let held: Record<'left' | 'right', Vector3> | null = null
+    let releasing = 0
+    let skate = 0
+    for (let frame = 0; frame < 1800 && (!held || travel.weight > 0); frame++) {
+      const before = held && { left: heel('left'), right: heel('right') }
+      pipeline.step(1 / 60)
+      const locomotion = body.diagnostics.locomotion!
+      if (locomotion.goalX !== null && Math.abs(locomotion.position.x - 12) < 2)
+        body.setLocomotionGoal(null)
+      if (travel.holding) {
+        held = { left: heel('left'), right: heel('right') }
+        continue
+      }
+      if (!held || !before)
+        continue
+      releasing++
+      for (const side of ['left', 'right'] as const)
+        skate = Math.max(skate, Math.hypot(heel(side).x - before[side].x, heel(side).z - before[side].z))
+    }
+    expect(releasing).toBeGreaterThan(5)
+    expect(skate).toBeLessThan(0.02)
   })
 
   it('keeps her planted feet when a new walk takes her legs back while Natural is still taking them', () => {
