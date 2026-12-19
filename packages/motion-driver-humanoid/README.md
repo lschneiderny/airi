@@ -590,6 +590,11 @@ the director draws only the wander position, and keeps that pick while a wander
 waits. On arrival she stays for the errand's `lingerSeconds`, which the mind drew
 with it, before she walks home; `memory.wanderStay` names the errand until she
 leaves where it took her, and the host ends the errand then.
+The walk home waits while `chat.coversHome` is true: the desktop page found a free chat overlapping her rectangle at
+home. It starts on the first frame after the chat closes, folds, attaches or moves clear. A walk home already under way
+when a chat moves over home ends where she is (`goalEnd` outcome `cancelled`), a walk home a clip holds goes, and the
+walk home comes back `RETURN_HOME_DELAY_MS` later. An attached chat never counts, because it follows its anchor. Go home is the user's own request and still walks
+under the chat. The saved home does not change.
 A wander goes at least three leg lengths, or, where three legs fit on neither
 side, half the longer free side but never less than one leg length. The
 director holds an asked wander while she cannot walk yet and refuses it without

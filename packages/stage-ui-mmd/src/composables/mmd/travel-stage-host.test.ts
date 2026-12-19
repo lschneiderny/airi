@@ -108,7 +108,7 @@ describe('travelStageHost', () => {
 
   it('reports an arrival at the spot the moving chat gave it on that frame, with a new request on the same frame', () => {
     const screen = { windowBounds: { x: 0, y: 0, width: workArea.width, height: workArea.height } }
-    const chatAt = (x: number) => ({ ...inputs, screen, chat: { bounds: { x, y: 400, width: 520, height: 640 }, visible: true } })
+    const chatAt = (x: number) => ({ ...inputs, screen, chat: { bounds: { x, y: 400, width: 520, height: 640 }, visible: true, coversHome: false } })
     const at = (rootX: number, mode: TravelStageState['mode'] = 'idle'): TravelStageState => ({ rootX, mode, legLength: 0.8, walks: true })
     // The spot beside the chat once it has moved 40 DIP, as another host measures it.
     const measure = host()
@@ -127,6 +127,23 @@ describe('travelStageHost', () => {
 
     expect(moved).not.toBeCloseTo(first)
     expect(travelHost.goalEnd).toMatchObject({ goalX: moved, reason: 'tool', outcome: 'arrived', distance: 0, atMs: 1_300 })
+  })
+
+  it('passes the page\'s covered home to the director: she stays beside the chat until it clears', () => {
+    const screen = { windowBounds: { x: 0, y: 0, width: workArea.width, height: workArea.height } }
+    // Issue 431: a 520 DIP chat from 447 to 967 over home.
+    const withChat = (coversHome: boolean) => ({ ...inputs, screen, chat: { bounds: { x: 447, y: 420, width: 520, height: 640 }, visible: true, coversHome } })
+    const at = (rootX: number): TravelStageState => ({ rootX, mode: 'idle', legLength: 0.8, walks: true })
+    const travelHost = host()
+    travelHost.frame(at(0), withChat(true), 1_000)
+    void travelHost.bodyTools.comeHere()
+    const standX = travelHost.frame(at(0), withChat(true), 1_100)?.goal?.x ?? Number.NaN
+    travelHost.frame(at(standX), withChat(true), 1_200)
+
+    expect(travelHost.goalEnd).toMatchObject({ reason: 'tool', outcome: 'arrived' })
+    expect(travelHost.frame(at(standX), withChat(true), 61_200)?.goal ?? null).toBeNull()
+    expect(travelHost.frame(at(standX), withChat(false), 61_300)?.goal).not.toBeNull()
+    expect(travelHost.diagnostics).toMatchObject({ reason: 'return-home' })
   })
 
   it('drops the walk on Stop walking at the next frame and keeps her there', () => {

@@ -39,6 +39,7 @@ import {
 import { isStageClickThroughUsable } from '../../shared/stage-click-through'
 import { createMainStageModelSettingsSnapshot } from '../composables/main-stage-model-settings-snapshot'
 import { useModelSettingsRuntimeOwner } from '../composables/model-settings-runtime-owner'
+import { chatCoversHome } from '../composables/stage-chat-home'
 import { contradictStageCursor, createStageClickThroughState, createStageCursorTrust, createStageHitReadState, isInsidePaddedRect, observeStageCursor, planStageHitRead, resolveStageClickThrough, StageCanvasHitReader, trustedStageCursor } from '../composables/stage-click-through'
 import { createFollowMeState, followCursor, isStageHandOffLive } from '../composables/stage-hand-off'
 import { cursorAfterRelease } from '../composables/stage-release-cursor'
@@ -321,6 +322,11 @@ const placement = computed<StageCharacterPlacement | null>(() => {
     homeBounds: { ...atHome, x: atHome.x + rest.workArea.x, y: atHome.y + rest.workArea.y },
   }
 })
+/** The chat for the scene, with whether a free chat covers her home (`chatCoversHome`), which holds the walk home. */
+const stageChatTarget = computed(() => {
+  const target = chatTarget.value
+  return { ...target, coversHome: chatCoversHome(target, placement.value?.homeBounds) }
+})
 /** Her rect in work-area DIP, from the MMD scene or from the Live2D frame. */
 const characterRect = computed(() => standsInWorld.value ? placementRect.value : frame.rect.value)
 useStagePlacementPublisher(() => standsInWorld.value ? placement.value : frame.placement.value)
@@ -543,7 +549,7 @@ useRafFn(({ timestamp }) => {
         :style="{ visibility: handOff.moving.value ? 'hidden' : undefined }"
         :cursor-position="stageCursor"
         :screen-placement="screenPlacement"
-        :chat-target="chatTarget"
+        :chat-target="stageChatTarget"
         :stage-world="stageWorld"
         :interaction-seq="interactionSeq"
         :paused="stagePaused"

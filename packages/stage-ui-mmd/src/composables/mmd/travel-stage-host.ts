@@ -89,7 +89,8 @@ export interface TravelStageInputs {
   speaking: boolean
   /** Cursor in window DIP, or null; `sampledAt` is when its source read it, in epoch milliseconds from `Date.now()`. */
   cursor: { x: number, y: number, sampledAt?: number } | null
-  chat: { bounds: PlacementRect, visible: boolean } | null
+  /** The open chat in screen DIP; `coversHome` marks a free chat over her home, which holds the walk home. */
+  chat: { bounds: PlacementRect, visible: boolean, coversHome: boolean } | null
   screen: { windowBounds: PlacementRect } | null
   /** Her projected rect in work-area DIP, or null before she is measured. */
   placement: PlacementRect | null
@@ -393,7 +394,7 @@ export class TravelStageHost {
       homeX: world.homeX,
       speaking: inputs.speaking,
       roamMode,
-      chat: chatAt,
+      chat: chatAt && { ...chatAt, coversHome: !!inputs.chat?.visible && inputs.chat.coversHome },
       cursorX: onRow ? onRow.cursorX : cursor ? dipToPlane(calibration, cursor, 0).x : null,
       cursorSampledAtMs: cursorSampleDirectorMs(directorMs, cursor?.sampledAt, Date.now()),
       cursorOnStage: onRow ? onRow.cursorOnStage : !!cursor && cursor.x >= 0 && cursor.y >= 0 && cursor.x <= world.workArea.width && cursor.y <= world.workArea.height,

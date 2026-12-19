@@ -10,6 +10,7 @@ import { STROLL_URGENCY, WALK_URGENCY } from '../types'
 import {
   decideBody,
   GOAL_MIN_DWELL_MS,
+  GOAL_URGENCY,
   initialBodyDirectorMemory,
   LOOK_OVERRIDE_MS,
   NO_BODY_REFRACTORY,
@@ -1384,6 +1385,49 @@ describe('body director visits and lingering', () => {
     expect(there.memory.lingerUntilMs).toBe(0)
     expect(early.intent.locomotion.goalX).toBeNull()
     expect(home.intent.locomotion.reason).toBe('return-home')
+  })
+
+  it('waits to walk home while a free chat covers home, and walks home once it clears', () => {
+    // Issue 431: she came to the chat beside home; the chat spans home, so the walk home would take her into it.
+    const over = { x: 0.5, standX: 3, coversHome: true }
+    const started = decide(world({ chat: over, rootX: 0 }))
+    const tool = decide(world({ nowMs: 1_000, chat: over, toolRequest: { seq: 1, kind: 'come-here' } }), started.memory)
+    const there = decide(world({ nowMs: 4_000, chat: over, rootX: 3 }), tool.memory)
+    const waiting = decide(world({ nowMs: 4_000 + 3 * RETURN_HOME_DELAY_MS, chat: over, rootX: 3 }), there.memory)
+
+    expect(there.memory.goalEnd?.outcome).toBe('arrived')
+    expect(waiting.intent.locomotion.goalX).toBeNull()
+    expect(waiting.memory.goalEnd).toEqual(there.memory.goalEnd)
+
+    // Closed, or moved clear of home: the walk home is overdue and starts on that frame, once.
+    for (const chat of [null, { ...over, coversHome: false }]) {
+      const cleared = decide(world({ nowMs: 4_000 + 3 * RETURN_HOME_DELAY_MS + 100, chat, rootX: 3 }), waiting.memory)
+      const walking = decide(world({ nowMs: 4_000 + 3 * RETURN_HOME_DELAY_MS + 200, chat, rootX: 2.9, locomotionMode: 'walking' }), cleared.memory)
+      expect(cleared.intent.locomotion).toMatchObject({ goalX: 0, reason: 'return-home' })
+      expect(walking.memory.goalSinceMs).toBe(cleared.memory.goalSinceMs)
+    }
+
+    // A free chat moved over home during the walk home ends it where she is; the walk home comes back after the delay.
+    const walkingHome = decide(world({ nowMs: 4_000 + 3 * RETURN_HOME_DELAY_MS + 100, chat: null, rootX: 3 }), waiting.memory)
+    const covered = decide(world({ nowMs: 4_000 + 3 * RETURN_HOME_DELAY_MS + 600, chat: over, rootX: 2, locomotionMode: 'walking' }), walkingHome.memory)
+    const clearEarly = decide(world({ nowMs: 4_000 + 4 * RETURN_HOME_DELAY_MS + 99, chat: null, rootX: 1.8 }), covered.memory)
+    const clearDue = decide(world({ nowMs: 4_000 + 4 * RETURN_HOME_DELAY_MS + 100, chat: null, rootX: 1.8 }), clearEarly.memory)
+    expect(covered.intent.locomotion.goalX).toBeNull()
+    expect(covered.memory.goalEnd).toMatchObject({ reason: 'return-home', outcome: 'cancelled', rootX: 2 })
+    expect(covered.memory.standstill).toBe(false)
+    expect(clearEarly.intent.locomotion.goalX).toBeNull()
+    expect(clearDue.intent.locomotion).toMatchObject({ goalX: 0, reason: 'return-home' })
+
+    // A walk home that a clip held goes when the chat covers home, instead of starting for one frame as the clip ends.
+    const held = { ...waiting.memory, pendingGoal: { x: 0, urgency: GOAL_URGENCY.returnHome, reason: 'return-home' as const, requestedAtMs: 4_000 + 3 * RETURN_HOME_DELAY_MS } }
+    const released = decide(world({ nowMs: 4_000 + 3 * RETURN_HOME_DELAY_MS + 100, chat: over, rootX: 3 }), held)
+    expect(released.intent.locomotion.goalX).toBeNull()
+    expect(released.memory.pendingGoal).toBeNull()
+    expect(decide(world({ nowMs: 4_000 + 3 * RETURN_HOME_DELAY_MS + 100, chat: null, rootX: 3 }), held).intent.locomotion.reason).toBe('return-home')
+
+    // Go home is the user's: it walks home under the chat at once.
+    const goHome = decide(world({ nowMs: 4_000 + 3 * RETURN_HOME_DELAY_MS, chat: over, rootX: 3, toolRequest: { seq: 2, kind: 'go-home' } }), there.memory)
+    expect(goHome.intent.locomotion).toMatchObject({ goalX: 0, reason: 'tool' })
   })
 })
 

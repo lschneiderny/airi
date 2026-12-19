@@ -151,7 +151,8 @@ const props = withDefaults(defineProps<{
   cursorAttention?: boolean
   chatAttention?: boolean
   screenPlacement?: { displays: PlacementRect[], windowBounds: PlacementRect }
-  chatTarget?: { visible: boolean, bounds: PlacementRect | null }
+  /** The open chat in screen DIP; `coversHome` marks a free chat over her home (absent: false), which holds the walk home. */
+  chatTarget?: { visible: boolean, bounds: PlacementRect | null, coversHome?: boolean }
   /** Typing for Natural; `sentSeq` counts typed sends for the body director, which reads them until it acts on intents. */
   chatActivity?: { typing: boolean, sentSeq: number }
   mouthOpenSize?: number
@@ -928,7 +929,7 @@ function directorWorld(world: StageWorld, modelKey: string, directorMs: number):
     homeX: world.homeX,
     speaking: props.nowSpeaking || props.performance.mode === 'talking',
     roamMode: roamMode.value,
-    chat: chatAt,
+    chat: chatAt && { ...chatAt, coversHome: props.chatTarget?.coversHome ?? false },
     cursorX: onRow ? onRow.cursorX : cursor ? dipToPlane(calibration, cursor, 0).x : null,
     cursorSampledAtMs: cursorSampleDirectorMs(directorMs, cursor?.sampledAt, Date.now()),
     cursorOnStage: onRow ? onRow.cursorOnStage : !!cursor && cursor.x >= 0 && cursor.y >= 0 && cursor.x <= world.workArea.width && cursor.y <= world.workArea.height,
