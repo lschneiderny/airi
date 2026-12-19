@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import type { MindStageHandle, PerformerReport } from '@proj-airi/character-mind'
-import type { ChatStreamEventContext, SpeechClip, SpeechClipEnd } from '@proj-airi/core-agent'
+import type { ChatStreamEventContext, SpeechClip, SpeechClipEnd, TurnRef } from '@proj-airi/core-agent'
 import type { Live2DLipSync, Live2DLipSyncOptions } from '@proj-airi/model-driver-lipsync'
 import type { Profile } from '@proj-airi/model-driver-lipsync/shared/wlipsync'
 import type { IdleBehaviourReport } from '@proj-airi/motion-driver-natural/idle-activities'
-import type { ReadyAudio, StreamingControlLook } from '@proj-airi/pipelines-audio'
+import type { AudioPlayback, ReadyAudio, StreamingControlLook } from '@proj-airi/pipelines-audio'
 import type { CaptionChannelEvent, PresenceBubbleState } from '@proj-airi/stage-shared'
 import type { Moment } from '@proj-airi/stage-shared/expression-performance'
 import type { PerformanceCueAttention, PerformanceInputs, PerformanceState, ResolverMemory } from '@proj-airi/stage-shared/performance-state'
@@ -1019,7 +1019,27 @@ const connectSpeech = (node: AudioNode) => voice.connectSpeechNode(node)
 watch(speechVolume, (volume) => {
   speechDestination.gain.setTargetAtTime(volume, audioContext.currentTime, 0.05)
 }, { immediate: true })
-const playback = new Playback(new BrowserPlayback(audioContext, { destination: speechDestination }))
+const browserPlayback = new BrowserPlayback(audioContext, { destination: speechDestination })
+const playback = new Playback(browserPlayback)
+/**
+ * The playback of one response. Its group plays behind a gate of its own, which the voice host's stop worker can
+ * withdraw on the audio thread while a render frame holds this page, so a Stop pressed before her first sound keeps
+ * the reply silent. Without a loaded gate the group plays as before.
+ */
+function responsePlayback(turn: TurnRef): AudioPlayback<AudioNode> {
+  return {
+    nowMs: () => playback.nowMs(),
+    output: playback.output,
+    connect: playback.connect,
+    openGroup: (label) => {
+      const gate = browserPlayback.openGate()
+      if (!gate)
+        return playback.openGroup(label)
+      voice.openSpeechGate(turn, gate.remote())
+      return playback.openGroup(label, { gate })
+    },
+  }
+}
 /**
  * Times Natural's library speech acting on MMD and VRM to the played speech: a turn's first sound may wait up to
  * `SPEECH_LEAD_LIMIT_MS` for an opening beat to prepare, and the body follows the stresses on the playback clock.
@@ -1068,7 +1088,7 @@ watch([() => shownChatSpeech.value?.provider, () => shownChatSpeech.value?.model
 }, { immediate: true })
 const disconnectVoiceOutput = voice.connectOutput((turn) => {
   const output = {
-    playback,
+    playback: responsePlayback(turn),
     onSpecial: (special: string) => void playSpecialToken(special, { turnId: turn.turnId }),
     // An ASCII face alone in a segment is never spoken, so no clip carries it to the caption.
     onDisplayText: showSpeechText,

@@ -1103,18 +1103,75 @@ Open: the owner has not watched the takes. On MMD the library plays fewer gestur
 
 [Issue 443](https://github.com/lschneiderny/airi/issues/443) measured the speech of one reply in the running app on Linux, in a KWin session of `pnpm qa:display` with a private audio sink: the development MMD rig and AvatarSample A, standing and in the middle of a walk, the same replayed turns and replay speech on each, before (main at a1496783d) and after the change. Every scheduled buffer was logged with its requested start, the audio clock at the call, its length and its `ended` time; a walk turn was sent only once the stage reported `walking`.
 
-The silence between clips came from the playback, not from the animation's choice of lead-in. Each clip was handed to the playback only after the clip before it reported its end, then decoded and scheduled, and every step waited for the main thread. On MMD, where frames hold the main thread for 50 to 230 ms, the end event itself arrived 2 to 75 ms late, and the clip after it started 81 to 164 ms after the one before ended; on VRM, 1 to 6 ms. A written pause grew the same way: `<|DELAY 1|>` left 1189 to 1213 ms of silence on MMD. Now the speech pipeline hands each clip over as soon as its audio is ready, the playback group places it at the end of the clip ahead of it on the audio clock plus any written pause, and a marker between them fires when the earlier clip ends or when the later one starts, whichever comes first.
+The silence between clips came from the playback, not from the animation's choice of lead-in. Each clip was handed to the playback only after the clip before it reported its end, then decoded and scheduled, and every step waited for the main thread. On MMD, where frames hold the main thread for 50 to 230 ms, the end event itself arrived 2 to 75 ms late, and the clip after it started 81 to 155 ms after the one before ended; on VRM, 1 to 6 ms. A written pause grew the same way: `<|DELAY 1|>` left 1203 to 1213 ms of silence on MMD. Now the speech pipeline hands each clip over as soon as its audio is ready, the playback group places it at the end of the clip ahead of it on the audio clock plus any written pause, and a marker between them fires when the earlier clip ends or when the later one starts, whichever comes first.
 
 | Audio clock, ms | MMD before | MMD after | VRM before | VRM after |
 | --- | --- | --- | --- | --- |
-| Silence between clips of one reply, standing and walking | 81 to 164 | 0.0 | 0.7 to 6.0 | 0.0 |
-| Silence of a written 1 s DELAY | 1189 to 1213 | 1000.0 | 1010 | 1000.0 |
+| Silence between clips of one reply, standing and walking | 81 to 155 | 0.0 | 0.7 to 6.0 | 0.0 |
+| Silence of a written 1 s DELAY | 1203 to 1213 | 1000.0 | 1010 | 1000.0 |
 | First sample scheduled before the clock it was scheduled at | up to 8 | 0 | 0 | 0 |
 
 The last row is a second fault that gapless clips exposed: the playback read the time a buffer could play before the speech acting callback scanned its samples, and on MMD the scan took up to 11 ms, so the first buffer started late and, once clips met, the clip after it overlapped it by as much. The start is now read after the callback, and the time the callback took counts against the lead-in.
 
 The lead-in already behaved as the spec asks. A turn takes at most 150 ms, once, on its first buffer (144.7 ms when 5.3 ms of it went to the callback), and none on later buffers. An emphatic opening with a happy emotion gets none on MMD because the emotion starts a `laugh` gesture about 235 ms before the first sound, and no beat may prepare while another act holds her body; a level opening gets 150 ms on MMD standing. MMD gets none while she walks, because the library does not act her while the generated body carries the walk. VRM takes 150 ms whenever the opening stress gets a beat.
 
-The speaking state and caption start in the same callback, when the audio clock reaches the first sample. In these runs the start notice came 0 to 10 ms after the first sample on VRM and 0 to 73 ms after it on MMD, never before. The 163 and 170 ms of the speech timing section above run from the ready report to this notice, so they are the 150 ms lead-in plus a delay of this kind, not the time to the first sound. A Stop inside the lead-in, standing on both formats and mid-stride on VRM, left the output silent, with no start notice and no caption; on VRM Stops 54 and 11 ms before the first sample did the same. On MMD a Stop posted 43 ms or less before the first sample reached the stage after the sound began, and the clip faded after 110 to 170 ms, as it did before the change. A clip that was already scheduled behind the stopped one stayed silent.
+The speaking state and caption start in the same callback, when the audio clock reaches the first sample. In these runs the start notice came 0 to 10 ms after the first sample on VRM and 0 to 73 ms after it on MMD, never before. The 163 and 170 ms of the speech timing section above run from the ready report to this notice, so they are the 150 ms lead-in plus a delay of this kind, not the time to the first sound. A Stop inside the lead-in, standing on both formats and mid-stride on VRM, left the output silent with no start notice, so no caption message was sent; the screen was not recorded; on VRM Stops 54 and 11 ms before the first sample did the same. On MMD a Stop posted 43 ms or less before the first sample reached the stage after the sound began, and the clip faded after 110 to 170 ms, as it did before the change. A clip that was already scheduled behind the stopped one stayed silent.
 
-Streamed speech was checked in the audio package's browser tests on a real Web Audio clock, with a main thread held 60 of every 70 ms: buffered and streamed clips meet with 0.000 ms between them and keep a 300 ms pause exactly; no app provider streams. Open: the start notice on a busy MMD stage trails the sound by up to 73 ms, so the caption appears that late; Stop on MMD takes more than 43 ms to reach the playback; the owner has not listened to the takes.
+Streamed speech was checked in the audio package's browser tests on a real Web Audio clock, with a main thread held 60 of every 70 ms: buffered and streamed clips meet with 0.000 ms between them and keep a 300 ms pause exactly; no app provider streams. Open: the start notice on a busy MMD stage trails the sound by up to 73 ms, so the caption message is sent that late; the caption window was not recorded; the owner has not listened to the takes. The MMD before ranges are 80.7 to 155.3 ms and 1202.7 to 1212.7 ms in the saved traces of [PR 456](https://github.com/lschneiderny/airi/pull/456); the first report gave 81 to 164 and 1189 to 1213, which no saved trace shows. The next section settles Stop on MMD.
+
+### Stop speaking inside the lead-in (2026-12-19)
+
+[Issue 457](https://github.com/lschneiderny/airi/issues/457): on MMD a Stop pressed in the last 40 ms of the lead-in still let the opening through. The probe pressed the real Stop button in the floating chat at set offsets, in the running app on Linux (`pnpm qa:display` with a private audio sink), and recorded the sink. It logged the input, the bus messages, the gate's decision on the audio clock, the fade, the caption messages and the MMD library act. In its last runs it also recorded the stage and the chat window: the face as screenshots every 35 ms on VRM and every 135 ms on MMD, the whole stage and the chat at the screencast rate, and the caption channel's text drawn into the chat window, because the caption window opens only from the tray.
+
+Each time is in ms from the first sample of the turn, on one of these clocks:
+
+- **Render:** when the audio thread renders the first sample, estimated as the wall time of the `start` call plus the scheduled lead. The estimate is good to about 10 ms: a stop posted 8.4 ms after it on VRM still reached the gate 0.7 ms before the sample.
+- **Gate:** the gate's own decision, the audio clock when it took a withdrawal or passed audio, minus the scheduled time of the first sample. This clock decides whether a stop came before render. It is good to one render quantum, 2.7 ms.
+- **Output:** when the first sample leaves the device, predicted from `getOutputTimestamp` and checked against the recording on the turns that played. The output came 29 to 43 ms after render in these runs. The recording and the prediction agree within 0.2 to 13.5 ms in a run; that spread is the output calibration, not an uncertainty of the render clock.
+- **Input** is the pointer-down event's timestamp. **Receipt** is when the chat page ran its handler, and **post** is when the stop left the chat window. The probe's dispatch time is when CDP sent the click. It is the trigger, not a threshold: the browser stamped the event 2 to 25 ms after it.
+
+The cause was the main thread of the stage. On MMD it renders at 30 fps and is busy for most of each frame, so every message to the page waits about 32 ms for its turn; with no model or on VRM it waits 0.1 ms. The stop took two such deliveries, a lookup of the turns and then the interrupt, so input to stop on MMD took 33 to 113 ms. Inputs 69 ms or more before the first sample's output were silent, and inputs 38.9 and 10.9 ms before it played 109 and 123 ms of sound with a caption.
+
+The stop now takes one delivery, and a worker receives it, off the page's main thread. The worker is the only one that picks turns: the first time it hears a request, from the bus or from the page, it fixes that request's turns as they stand and withdraws each one's playback gate. The page answers the bus and interrupts the turns the worker returns. It uses its own list only when there is no worker or the worker fails. Each delivery of a stop carries its own request id, so a retry is a new choice, and a turn that opens after the worker fixed a request's turns is never stopped by that request.
+
+A gate is an AudioWorklet node between one response's clips and the playback mix, so it runs on the audio thread. While none of the response has passed it, a withdrawal silences it for good, and the clip announces its start, caption, speaking state and lip input only once its gate has passed audio. Once audio has passed, a withdrawal changes nothing, and the page's stop fades it over 100 ms as before. A gate cannot recall samples it has already passed, so a stop that reaches it after render always fades. A stop reaches only the gates of the turns it names, so a stale message cannot mute the next turn.
+
+| Before the change, MMD standing | Main (two deliveries) | One delivery, no gate |
+| --- | --- | --- |
+| Input to stop at the playback | 33 to 113 | 8 to 37 |
+| Inputs before output that still sounded | -38.9 and -10.9 (109 and 123 ms of sound) | -13.6 (93 ms of sound) |
+
+At the final revision, pre-render stops on every rig and gait were silent, with no caption and no visible mouth movement:
+
+| Rig, gait, trial | Input / post, render clock | Input, output clock | Gate | Result |
+| --- | --- | --- | --- | --- |
+| MMD standing, stop | -37.6 / -35.1 | -80.0 | withdrawn -32.7 | silent, no caption, mouth closed |
+| MMD standing, stop | -8.9 / -6.4 | -44.5 | withdrawn -0.7 | silent, no caption, mouth closed |
+| MMD standing, new message | post -17.9 | | withdrawn -22.0 | old turn silent; the new turn played at +2471 with its caption |
+| MMD standing, stop | +22.2 / +24.6 | -13.9 | audible -0.7 | samples already rendered: 178 ms of sound, 100 ms fade |
+| VRM standing, stop | -26.3 / -21.1 | -56.6 | withdrawn -22.0 | silent, no caption, mouth closed |
+| VRM standing, stop | +1.2 / +8.4 | -40.0 | withdrawn -0.7 | silent, no caption, mouth closed: before render on the gate clock |
+| VRM standing, new message | post -18.8 | | withdrawn -11.3 | old turn silent; the new turn played at +287 |
+| VRM standing, stop | +32.2 / +33.6 | +3.5 | audible -0.7 | rendered: 124 ms of sound, 100 ms fade |
+| VRM walking, stop | -9.9 / -7.8 | -45.1 | withdrawn -0.7 | silent, no caption |
+| VRM stopping a walk, new message | post -19.6 | | withdrawn -22.0 | old turn silent; the new turn played at +223 |
+| VRM walking, stop | +37.1 / +39.3 | -5.2 | audible -0.7 | rendered: 134 ms of sound, 100 ms fade |
+| MMD walking, stop | +23.1 / +26.0 | | audible 0.0 | no lead-in; 100 ms fade |
+
+A second MMD standing and VRM standing run gave the same results, with stops at -37.7, -9.6, -27.1 and -6.3 ms all silent. MMD walking had no lead-in on 19 turns, because the library does not act her while the generated body carries the walk, so there is no window before the first sample; stops at +23 and +62 ms and a new message at +20 ms faded over 100 ms. Before the final revision the same gate kept every MMD standing input from -97.5 to +1.6 ms silent.
+
+What the screen showed, from the recorded frames:
+
+- **Mouth:** on the played turns it opened from about +140 ms on both rigs and moved until the clip ended. On every cancelled turn it stayed closed.
+- **Caption:** on the played turns the caption channel carried the text from +1 to +53 ms. On cancelled turns it carried none.
+- **Gesture:** on MMD the lead-in beat that started before the stop (-119 to -15 ms) cleared by +113 to +223 ms, and no later beat played; a played turn went on to beats at +576 and +1380 ms. On VRM a cancelled turn kept its arms at rest, apart from a small lift from the lead-in at +88 to +188 ms; a played turn raised an arm at +95 ms and gestured again at +800 ms.
+
+In one MMD run, recording the face slowed the chat window. A click sent 40.9 ms before render was stamped 16 ms before it, and the page ran its handler 7 ms after render. The stop reached the gate after render, so the clip faded after 162 ms of sound, like any stop after render. The gate cannot help when the chat window itself receives the input late. That run's numbers are not in the table.
+
+The audio package's browser tests check the gate on a real Web Audio clock at 48 kHz, recording every output sample:
+
+- A gate withdrawn before the first sample stays silent while the main thread is held 40 ms past it, for buffered and streamed clips. Every sample before a later marker clip is exactly zero.
+- A gate withdrawn after audio fades and announces the clip.
+- A withdrawal on a settled group leaves the next group alone.
+
+Open, found here and not caused by this change: on MMD a turn's first sound comes 1.1 to 2.2 s after the send, against 0.1 to 0.3 s on VRM, on main as well. Checked on Linux KDE only; macOS is not checked.
