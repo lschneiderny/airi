@@ -79,6 +79,48 @@ describe('playback', () => {
     expect((await second.finish()).played).toEqual([{ clipId: 'second', throughMs: 500, interval: { startMs: 3500, endMs: 4000 } }])
   })
 
+  it('starts the next clip of the same signal at the end of the one ahead, plus its pause, before that one ends', async () => {
+    const ends: Array<ReturnType<typeof Promise.withResolvers<PlayedAudio>>> = []
+    const play = vi.fn((clip: PlaybackClip) => {
+      const done = Promise.withResolvers<PlayedAudio>()
+      ends.push(done)
+      const startMs = clip.startAtMs ?? 1000
+      return { done: done.promise, scheduled: Promise.resolve(startMs + 500), stop: async () => ({ throughMs: 0 }) }
+    })
+    const group = new Playback({ nowMs: () => 1000, play }).openGroup('voice')
+    const speech = new AbortController()
+    void group.enqueue({ id: 'one', audio: new Blob(['a']), signal: speech.signal })
+    void group.enqueue({ id: 'two', audio: new Blob(['b']), signal: speech.signal, pauseBeforeMs: 250 })
+    void group.enqueue({ id: 'three', audio: new Blob(['c']), signal: speech.signal })
+    // Another producer's clip is not stopped with these, so it waits for their end.
+    void group.enqueue({ id: 'other', audio: new Blob(['d']) })
+
+    await expect.poll(() => play.mock.calls.map(([clip]) => [clip.id, clip.startAtMs])).toEqual([['one', undefined], ['two', 1750], ['three', 2250]])
+    ends.forEach(end => end.resolve({ throughMs: 500 }))
+    await expect.poll(() => play.mock.calls.length).toBe(4)
+    expect(play).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'other' }))
+  })
+
+  it('stops the clip scheduled behind the playing one when the group stops', async () => {
+    const stops: string[] = []
+    const play = vi.fn((clip: PlaybackClip) => ({
+      done: new Promise<PlayedAudio>(() => {}),
+      scheduled: Promise.resolve(1500),
+      stop: async (options: { fadeMs: number }) => {
+        stops.push(`${clip.id}:${options.fadeMs}`)
+        return { throughMs: 0 }
+      },
+    }))
+    const group = new Playback({ nowMs: () => 1000, play }).openGroup('voice')
+    const one = group.enqueue({ id: 'one', audio: new Blob(['a']) })
+    const two = group.enqueue({ id: 'two', audio: new Blob(['b']) })
+    await expect.poll(() => play.mock.calls.length).toBe(2)
+
+    expect((await group.stop({ fadeMs: 80 })).status).toBe('silent')
+    expect([await one, await two]).toEqual(['stopped', 'stopped'])
+    expect(stops).toEqual(['one:80', 'two:80'])
+  })
+
   it('rejects a clip start time that is not on the clock and releases its audio', () => {
     const cancelled = vi.fn()
     const group = new Playback({ nowMs: () => 0, play: vi.fn() }).openGroup('voice')

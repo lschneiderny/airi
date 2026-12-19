@@ -359,6 +359,62 @@ it('streams blocks back to back after the opening lead-in, without a gap', async
   await context.close()
 })
 
+// A busy MMD stage delayed each clip's end callback, so the next sentence started 80-140 ms late (#443).
+it.each([
+  ['buffered', (seconds: number) => new Blob([toWav(new Float32Array(Math.round(48000 * seconds)).fill(0.1).buffer, 48000)])],
+  ['streamed', (seconds: number) => {
+    const frames = createPushStream<PcmBlock>()
+    const length = Math.round(48000 * seconds / 2)
+    for (const startFrame of [0, length])
+      frames.write({ range: { sourceId: 'tts', startFrame, endFrame: startFrame + length }, sampleRate: 48000, channels: [new Float32Array(length).fill(0.1)] })
+    frames.close()
+    return frames.stream
+  }],
+])('plays %s clips of one speech back to back on the audio clock while the main thread is busy', async (_label, audio) => {
+  const context = new AudioContext()
+  await context.resume()
+  const group = new Playback(new BrowserPlayback(context)).openGroup('voice')
+  const speech = new AbortController()
+  // Long tasks like a heavy render loop's, which delay every JavaScript callback.
+  const busy = setInterval(() => {
+    const until = performance.now() + 60
+    while (performance.now() < until) {
+      // Busy, as a frame of physics and skinning is.
+    }
+  }, 70)
+  onTestFinished(() => clearInterval(busy))
+  for (const [id, pauseBeforeMs] of [['one', undefined], ['two', undefined], ['three', 300]] as const)
+    void group.enqueue({ id, audio: audio(0.3), signal: speech.signal, pauseBeforeMs })
+  const { played } = await group.finish()
+
+  const gaps = played.slice(1).map((clip, index) => clip.interval!.startMs - played[index]!.interval!.endMs)
+  expect(played.map(clip => clip.clipId)).toEqual(['one', 'two', 'three'])
+  expect(gaps[0]).toBeCloseTo(0, 3)
+  expect(gaps[1]).toBeCloseTo(300, 3)
+  await context.close()
+})
+
+it('keeps the clip queued behind the playing one silent and unannounced when the speech stops', async () => {
+  const context = new AudioContext()
+  await context.resume()
+  const group = new Playback(new BrowserPlayback(context)).openGroup('voice')
+  const speech = new AbortController()
+  const tone = () => new Blob([toWav(new Float32Array(9600).fill(0.1).buffer, 48000)])
+  const started: string[] = []
+  const behindScheduled = Promise.withResolvers<void>()
+  void group.enqueue({ id: 'one', audio: tone(), signal: speech.signal, onStart: () => started.push('one') })
+  void group.enqueue({ id: 'two', audio: tone(), signal: speech.signal, onReady: () => behindScheduled.resolve(), onStart: () => started.push('two') })
+  await behindScheduled.promise
+  const receipt = await group.stop({ fadeMs: 20 })
+  const stoppedAtMs = context.currentTime * 1000
+  while (context.currentTime * 1000 < stoppedAtMs + 300)
+    await new Promise(resolve => setTimeout(resolve, 10))
+
+  expect(started).toEqual(['one'])
+  expect(receipt.played.find(clip => clip.clipId === 'two')?.throughMs ?? 0).toBe(0)
+  await context.close()
+})
+
 it('records real Web Audio into WAV without stopping borrowed tracks', async () => {
   const context = new AudioContext()
   await context.resume()

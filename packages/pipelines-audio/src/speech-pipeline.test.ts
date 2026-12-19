@@ -51,18 +51,53 @@ function createSegmenter(texts: string[]) {
   }
 }
 
-/** Records clip boundaries in `log` when given. A scheduled clip starts at once and, with `autoEnd`, ends on the next microtask. */
-function createPlaybackSpy(options?: { autoEnd?: boolean, log?: string[], now?: () => number }) {
-  const now = options?.now ?? Date.now
+/**
+ * A playback that plays the clips it is handed one after another, as the real one does: each starts once the one before
+ * it ended and its `pauseBeforeMs` passed on `clock`. Records clip boundaries in `log` when given. With `autoEnd`, a
+ * started clip ends on the next microtask. A stopped intent's clips that have not started never start.
+ */
+function createPlaybackSpy(options?: { autoEnd?: boolean, log?: string[], clock?: TimelineClock }) {
+  const now = options?.clock?.now ?? Date.now
+  const sleep = options?.clock?.sleep ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms)))
   const scheduled: Array<PlaybackItem<string>> = []
+  const queue: Array<PlaybackItem<string>> = []
+  let playing: PlaybackItem<string> | null = null
   const startListeners: Array<(event: { item: PlaybackItem<string>, startedAt: number }) => void> = []
   const endListeners: Array<(event: { item: PlaybackItem<string>, endedAt: number }) => void> = []
+  const interruptListeners: Array<(event: { item: PlaybackItem<string>, reason: string, interruptedAt: number }) => void> = []
   const autoEnd = options?.autoEnd ?? true
+
+  function begin(item: PlaybackItem<string>) {
+    if (playing !== item)
+      return
+    // The pipeline hears the start before the stage does, as through the voice response.
+    startListeners.forEach(listener => listener({ item, startedAt: now() }))
+    options?.log?.push(`start:${item.text}`)
+    if (autoEnd)
+      queueMicrotask(() => end(item))
+  }
+
+  function startNext() {
+    if (playing)
+      return
+    const item = queue.shift()
+    if (!item)
+      return
+    playing = item
+    if (item.pauseBeforeMs)
+      void sleep(item.pauseBeforeMs).then(() => begin(item))
+    else
+      begin(item)
+  }
 
   function end(item: PlaybackItem<string>) {
     options?.log?.push(`end:${item.text}`)
     for (const listener of endListeners)
       listener({ item, endedAt: now() })
+    if (playing === item) {
+      playing = null
+      startNext()
+    }
   }
 
   return {
@@ -71,13 +106,21 @@ function createPlaybackSpy(options?: { autoEnd?: boolean, log?: string[], now?: 
     playback: {
       schedule(item: PlaybackItem<string>) {
         scheduled.push(item)
-        options?.log?.push(`start:${item.text}`)
-        startListeners.forEach(listener => listener({ item, startedAt: now() }))
-        if (autoEnd)
-          queueMicrotask(() => end(item))
+        queue.push(item)
+        startNext()
       },
       stopAll: vi.fn(),
-      stopByIntent: vi.fn(),
+      stopByIntent: vi.fn((intentId: string, reason: string) => {
+        const stopped = [...playing ? [playing] : [], ...queue].filter(item => item.intentId === intentId)
+        for (const item of stopped) {
+          if (item === playing)
+            playing = null
+          else
+            queue.splice(queue.indexOf(item), 1)
+          interruptListeners.forEach(listener => listener({ item, reason, interruptedAt: now() }))
+        }
+        startNext()
+      }),
       stopByOwner: vi.fn(),
       onStart(listener: (event: { item: PlaybackItem<string>, startedAt: number }) => void) {
         startListeners.push(listener)
@@ -85,7 +128,9 @@ function createPlaybackSpy(options?: { autoEnd?: boolean, log?: string[], now?: 
       onEnd(listener: (event: { item: PlaybackItem<string>, endedAt: number }) => void) {
         endListeners.push(listener)
       },
-      onInterrupt: vi.fn(),
+      onInterrupt(listener: (event: { item: PlaybackItem<string>, reason: string, interruptedAt: number }) => void) {
+        interruptListeners.push(listener)
+      },
       onReject: vi.fn(),
     },
   }
@@ -339,6 +384,23 @@ describe('createSpeechPipeline', () => {
     ])
   })
 
+  // Waiting for the first clip's end callback before handing over the next one added 80-140 ms between sentences on a
+  // busy MMD stage (#443): the playback can place the next clip right after the first only if it has it in time.
+  it('hands each ready clip to the playback while the clip ahead of it still plays', async () => {
+    const { scheduled, playback, end } = createPlaybackSpy({ autoEnd: false })
+    const pipeline = createSpeechPipeline<string>({ playback, segmenter: createSegmenter(['one', 'two', 'three']), tts: async request => request.text })
+    const intentFinished = new Promise<void>(resolve => pipeline.on('onIntentEnd', () => resolve()))
+    let finished = false
+    void intentFinished.then(() => finished = true)
+
+    pipeline.openIntent().end()
+
+    await vi.waitFor(() => expect(scheduled.map(item => item.text)).toEqual(['one', 'two', 'three']))
+    expect(finished).toBe(false)
+    scheduled.forEach(item => end(item))
+    await intentFinished
+  })
+
   it('does not schedule queued timeline playback after the owning intent is cancelled', async () => {
     const { scheduled, playback, end } = createPlaybackSpy({ autoEnd: false })
 
@@ -428,7 +490,7 @@ function createHeldSynthesis(count: number, outcome: (request: TtsRequest) => Pr
 /** Runs one turn through the real chunker and records clip boundaries and markers in one ordered log. */
 function createOrderedPipeline(tts: SpeechPipelineOptions<string>['tts'], options?: { autoEnd?: boolean, clock?: TimelineClock }) {
   const log: string[] = []
-  const spy = createPlaybackSpy({ autoEnd: options?.autoEnd, log, now: options?.clock?.now })
+  const spy = createPlaybackSpy({ autoEnd: options?.autoEnd, log, clock: options?.clock })
   const pipeline = createSpeechPipeline<string>({ playback: spy.playback, tts, logger: quietLogger, clock: options?.clock })
   pipeline.on('onSpecial', segment => log.push(`special:${segment.special}`))
   pipeline.on('onDisplayText', segment => log.push(`display:${segment.displayText}`))
@@ -561,13 +623,15 @@ describe('special marker playback order', () => {
   })
 })
 
-/** A driver clock that only moves when the speech track sleeps on it. */
+/** A driver clock that only moves when something sleeps on it. Sleeps that start together end together. */
 function createFakeClock(): TimelineClock {
   let nowMs = 0
   return {
     now: () => nowMs,
     sleep: async (ms) => {
-      nowMs += ms
+      const until = nowMs + ms
+      await new Promise(resolve => setTimeout(resolve, 0))
+      nowMs = Math.max(nowMs, until)
     },
   }
 }
@@ -628,7 +692,7 @@ describe('speech pause at BREAK and DELAY', () => {
   it.each([
     ['<|BREAK 3|>'],
     ['<|DELAY 30|>'],
-  ])('ends the pause of %s at once when its turn is cancelled and never schedules the clip after it', async (pause) => {
+  ])('ends the pause of %s at once when its turn is cancelled and never starts the clip after it', async (pause) => {
     const { log, pipeline, scheduled, speak } = createOrderedPipeline(createHeldSynthesis(2), {
       clock: { now: () => 0, sleep: () => new Promise<void>(() => {}) },
     })
@@ -641,7 +705,8 @@ describe('speech pause at BREAK and DELAY', () => {
     await turnCanceled
 
     expect(log).toEqual(['start:Hi there.', 'end:Hi there.', `special:${pause}`])
-    expect(scheduled.map(item => item.text)).toEqual(['Hi there.'])
+    // The clip after the pause waits in the playback, which drops it with the turn. A DELAY holds at most 5 s.
+    expect(scheduled.map(item => [item.text, item.pauseBeforeMs])).toEqual([['Hi there.', undefined], ['Okay.', pause === '<|BREAK 3|>' ? 3000 : 5000]])
   })
 })
 

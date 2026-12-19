@@ -80,6 +80,11 @@ export interface PlaybackItem<TAudio> {
   text: string
   special: string | null
   audio: TAudio
+  /**
+   * Silence, milliseconds, between the end of the clip before it and this clip's first sample: the BREAK and DELAY
+   * pauses written between them. Absent means none.
+   */
+  pauseBeforeMs?: number
   createdAt: number
 }
 

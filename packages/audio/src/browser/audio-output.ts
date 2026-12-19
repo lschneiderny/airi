@@ -9,6 +9,7 @@ import type { PcmBlock, PlayedAudio, PlayingAudio, ReadyAudio } from '@proj-airi
  */
 export class AudioOutput implements PlayingAudio {
   private readonly completion = Promise.withResolvers<PlayedAudio>()
+  private readonly scheduling = Promise.withResolvers<number | undefined>()
   private readonly gain: GainNode
   private readonly nodes = new Map<AudioBufferSourceNode, { start: number, duration: number }>()
   private reader: ReadableStreamDefaultReader<PcmBlock> | undefined
@@ -28,6 +29,7 @@ export class AudioOutput implements PlayingAudio {
   /** Seconds of audio scheduled so far, where the next buffer starts in the clip. */
   private offset = 0
   readonly done = this.completion.promise
+  readonly scheduled = this.scheduling.promise
 
   constructor(private readonly context: AudioContext, audio: Blob | ReadableStream<PcmBlock>, destination: AudioNode, private readonly options?: {
     /** Earliest context time, in milliseconds, for the first sample. */
@@ -70,6 +72,7 @@ export class AudioOutput implements PlayingAudio {
       }
     }
     this.ended = true
+    this.scheduling.resolve(this.stopped || this.firstStart === undefined ? undefined : this.nextStart * 1000)
     if (!this.nodes.size)
       this.finish()
   }
@@ -187,6 +190,7 @@ export class AudioOutput implements PlayingAudio {
       return
     this.settled = true
     this.stopped = true
+    this.scheduling.resolve(undefined)
     clearTimeout(this.announceTimer)
     this.announceTimer = undefined
     void this.reader?.cancel(error).catch(() => {})

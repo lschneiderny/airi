@@ -33,6 +33,11 @@ export interface PlaybackClip {
    */
   readonly startAtMs?: number
   /**
+   * Silence, milliseconds, between the end of the group's clip before this one and this clip's first sample, on the
+   * driver clock. Absent means none: the clip follows without a gap once its audio is ready.
+   */
+  readonly pauseBeforeMs?: number
+  /**
    * The driver calls this once, when the clip's first sample becomes audible on the driver clock: not when it is
    * scheduled, so a sample scheduled for later announces nothing until it plays, and a clip stopped before then never
    * starts. `startedAtMs` is the driver clock time of that sample.
@@ -64,6 +69,13 @@ export interface ReadyAudio {
 /** Stop resolves only after silence. Driver failure rejects instead of reporting false silence. */
 export interface PlayingAudio {
   readonly done: Promise<PlayedAudio>
+  /**
+   * Resolves once every sample of the clip is scheduled, with the driver clock time, milliseconds, at which its last
+   * sample ends; undefined when the clip stopped or failed first. A group starts the next clip then, at that time, so
+   * the two play back to back however late the first one's `done` arrives. A driver that cannot tell leaves it out,
+   * and the group starts the next clip after `done`.
+   */
+  readonly scheduled?: Promise<number | undefined>
   stop: (options: { fadeMs: number }) => Promise<PlayedAudio>
 }
 
@@ -119,13 +131,30 @@ function releaseClip(clip: PlaybackClip) {
     return clip.audio.cancel('Playback discarded the clip').catch(() => {})
 }
 
+interface ActiveClip {
+  readonly entry: PendingClip
+  readonly audio: PlayingAudio
+  release: () => void
+  /** Driver clock time its last sample ends, once all of it is scheduled. */
+  endMs?: number
+}
+
+/**
+ * Plays its clips in order. The next clip starts as soon as the one ahead of it has scheduled all of its samples, at the
+ * time that clip ends plus the next one's `pauseBeforeMs`, so consecutive clips meet on the driver clock instead of
+ * after a JavaScript end callback. It goes ahead only for a clip under the same abort signal, which a cancellation
+ * stops together with the clip ahead; any other clip waits for the end of the one before it.
+ */
 class OutputGroup implements PlaybackGroup {
   readonly id = nanoid()
   private readonly completion = Promise.withResolvers<PlaybackReceipt>()
   private readonly pending: PendingClip[] = []
   private readonly played = new Map<string, PlayedAudio>()
   private readonly ids = new Set<string>()
-  private active: { entry: PendingClip, audio: PlayingAudio, release: () => void } | undefined
+  /** Clips handed to the driver that have not settled, in play order. */
+  private readonly active: ActiveClip[] = []
+  /** Driver clock time the last clip handed to the driver ends, once known. */
+  private tailEndMs: number | undefined
   private sealed = false
   private stopping = false
   private settled = false
@@ -136,6 +165,10 @@ class OutputGroup implements PlaybackGroup {
     if (clip.startAtMs !== undefined && !Number.isFinite(clip.startAtMs)) {
       void releaseClip(clip)
       throw new Error('Clip start time must be finite')
+    }
+    if (clip.pauseBeforeMs !== undefined && (!Number.isFinite(clip.pauseBeforeMs) || clip.pauseBeforeMs < 0)) {
+      void releaseClip(clip)
+      throw new Error('Clip pause must be finite and nonnegative')
     }
     if (this.sealed || clip.signal?.aborted) {
       void releaseClip(clip)
@@ -169,25 +202,24 @@ class OutputGroup implements PlaybackGroup {
       void releaseClip(entry.clip)
       entry.result.resolve('stopped')
     }
-    const active = this.active
-    if (!active) {
+    const active = this.active.splice(0)
+    if (active.length === 0) {
       this.complete()
     }
     else {
-      void Promise.resolve().then(() => active.audio.stop(options)).then((receipt) => {
-        active.release()
-        this.played.set(active.entry.clip.id, receipt)
-        active.entry.result.resolve('stopped')
-        this.active = undefined
-        this.complete()
-      }, cause => this.fail(cause))
+      // A clip still waiting for its first sample stops silently; the one that plays fades.
+      void Promise.all(active.map(clip => Promise.resolve().then(() => clip.audio.stop(options)).then((receipt) => {
+        clip.release()
+        this.played.set(clip.entry.clip.id, receipt)
+        clip.entry.result.resolve('stopped')
+      }))).then(() => this.complete(), cause => this.fail(cause))
     }
     return this.completion.promise
   }
 
-  /** Triggering workflow: group enqueue or driver completion → next owned clip → platform playback. */
+  /** Triggering workflow: group enqueue, a clip fully scheduled, or driver completion → next owned clip → platform playback. */
   private next() {
-    if (this.active || this.settled || this.stopping)
+    if (this.settled || this.stopping)
       return
     let entry = this.pending.shift()
     while (entry?.clip.signal?.aborted) {
@@ -196,40 +228,62 @@ class OutputGroup implements PlaybackGroup {
       entry = this.pending.shift()
     }
     if (!entry) {
-      if (this.sealed)
+      if (this.sealed && this.active.length === 0)
         this.complete()
       return
     }
+    const ahead = this.active.at(-1)
+    if (ahead && (ahead.endMs === undefined || ahead.entry.clip.signal !== entry.clip.signal)) {
+      this.pending.unshift(entry)
+      return
+    }
+    const { clip } = entry
     try {
-      const active = { entry, audio: this.driver.play(entry.clip), release: () => {} }
-      this.active = active
+      const pause = clip.pauseBeforeMs ?? 0
+      const after = this.tailEndMs !== undefined ? this.tailEndMs + pause : pause > 0 ? this.driver.nowMs() + pause : undefined
+      const startAtMs = after === undefined ? clip.startAtMs : Math.max(clip.startAtMs ?? after, after)
+      const active: ActiveClip = { entry, audio: this.driver.play(startAtMs === clip.startAtMs ? clip : { ...clip, startAtMs }), release: () => {} }
+      this.active.push(active)
+      this.tailEndMs = undefined
       let cancelled = false
       const finish = (receipt: PlayedAudio, status: 'ended' | 'stopped') => {
         active.release()
-        if (this.active !== active || this.stopping)
+        const index = this.active.indexOf(active)
+        if (index < 0 || this.stopping)
           return
-        this.played.set(active.entry.clip.id, receipt)
-        active.entry.result.resolve(status)
-        this.active = undefined
+        this.played.set(clip.id, receipt)
+        // A clip that stopped early ends where its audio did; the next one keeps its pause after that.
+        if (index === this.active.length - 1)
+          this.tailEndMs = receipt.interval?.endMs ?? active.endMs
+        this.active.splice(index, 1)
+        entry.result.resolve(status)
         this.next()
       }
       const abort = () => {
-        if (this.stopping || this.active !== active || cancelled)
+        if (this.stopping || !this.active.includes(active) || cancelled)
           return
         cancelled = true
         void Promise.resolve().then(() => active.audio.stop({ fadeMs: 0 })).then(receipt => finish(receipt, 'stopped'), cause => this.fail(cause))
       }
-      active.release = () => active.entry.clip.signal?.removeEventListener('abort', abort)
-      active.entry.clip.signal?.addEventListener('abort', abort, { once: true })
+      active.release = () => clip.signal?.removeEventListener('abort', abort)
+      clip.signal?.addEventListener('abort', abort, { once: true })
+      void active.audio.scheduled?.then((endMs) => {
+        if (endMs === undefined || cancelled || !this.active.includes(active))
+          return
+        active.endMs = endMs
+        if (this.active.at(-1) === active)
+          this.tailEndMs = endMs
+        this.next()
+      }, () => {})
       void active.audio.done.then((receipt) => {
         if (!cancelled)
           finish(receipt, 'ended')
       }, cause => this.fail(cause))
-      if (active.entry.clip.signal?.aborted)
+      if (clip.signal?.aborted)
         abort()
     }
     catch (cause) {
-      void releaseClip(entry.clip)
+      void releaseClip(clip)
       entry.result.resolve('failed')
       this.fail(cause)
     }
@@ -239,9 +293,10 @@ class OutputGroup implements PlaybackGroup {
     if (this.settled)
       return
     this.sealed = true
-    this.active?.release()
-    this.active?.entry.result.resolve('failed')
-    this.active = undefined
+    for (const active of this.active.splice(0)) {
+      active.release()
+      active.entry.result.resolve('failed')
+    }
     this.pending.splice(0).forEach((entry) => {
       void releaseClip(entry.clip)
       entry.result.resolve('failed')

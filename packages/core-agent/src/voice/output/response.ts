@@ -239,6 +239,7 @@ export class SpeechStream {
                 id: item.id,
                 audio: item.audio,
                 signal: this.signal,
+                pauseBeforeMs: item.pauseBeforeMs,
                 ...this.clipHooks(clip, readied),
                 onStart: (startedAtMs) => {
                   started = true

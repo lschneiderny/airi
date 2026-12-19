@@ -63,6 +63,7 @@ const receipt = await group.stop({ fadeMs: 100 })
 
 The stop receipt follows the audio clock and source completion. It does not rely on a UI timer.
 `BrowserPlayback` uses `audioContext.currentTime` as the playback clock. `startAtMs` and the receipt `interval` are in milliseconds on that clock.
+A clip's `scheduled` resolves once its last buffer is scheduled, with the time that buffer ends, so the group can start the next clip there before the first one's `ended` event arrives.
 The caller owns `audioContext` and closes it after its consumers finish.
 `BrowserPlayback` plays every clip into one mix node, which connects to `destination`. Its `output` is an `audioNodeSource` of that mix, so `playback.output` reads what plays before any volume after `destination`.
 
