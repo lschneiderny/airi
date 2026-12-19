@@ -1,13 +1,13 @@
 import type { MMDFrameStage } from './frame-pipeline'
 
 /** Pose stage ids in pipeline order. The body stages come from `MMDBody`; the others belong to the host. */
-export const MMD_POSE_STAGE_IDS = ['natural', 'locomotion', 'body-torso', 'foot-contact', 'body-head', 'body-arms', 'library', 'eyes', 'classic-gaze', 'classic-face', 'lip-sync', 'bone-morphs'] as const
+export const MMD_POSE_STAGE_IDS = ['natural', 'locomotion', 'body-torso', 'foot-contact', 'body-head', 'body-arms', 'library', 'foot-seat', 'eyes', 'classic-gaze', 'classic-face', 'lip-sync', 'bone-morphs'] as const
 /** Surface stage ids in pipeline order; the read-only `motion-trace` recorder is always last. */
 export const MMD_SURFACE_STAGE_IDS = ['body-diagnostics', 'morphs', 'motion-trace'] as const
 
 export type MMDPoseStageId = typeof MMD_POSE_STAGE_IDS[number]
 export type MMDSurfaceStageId = typeof MMD_SURFACE_STAGE_IDS[number]
-const MMD_BODY_POSE_STAGE_IDS = ['locomotion', 'body-torso', 'foot-contact', 'body-head', 'body-arms', 'library', 'eyes'] as const
+const MMD_BODY_POSE_STAGE_IDS = ['locomotion', 'body-torso', 'foot-contact', 'body-head', 'body-arms', 'library', 'foot-seat', 'eyes'] as const
 type MMDBodyPoseStageId = typeof MMD_BODY_POSE_STAGE_IDS[number]
 export type MMDHostStageId = Exclude<MMDPoseStageId, MMDBodyPoseStageId> | Exclude<MMDSurfaceStageId, 'body-diagnostics'>
 

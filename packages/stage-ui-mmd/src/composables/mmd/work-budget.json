@@ -9,6 +9,6 @@
     "ikChains": { "max": 0, "reason": "measured on 1cedbfe4f: planted idle feet exit before solveChain; ceil(measured * 1.05) remains zero" },
     "physicsUpdates": { "max": 600, "reason": "measured on 1cedbfe4f: one physics update per measured frame" },
     "physicsSubsteps": { "max": 650, "reason": "measured on 1cedbfe4f: ten simulated seconds at the Ammo fixed step of 1/65 second" },
-    "stageCalls": { "max": 14400, "reason": "measured on the issue 371 branch: 24 measured pipeline stages per frame, excluding motion-trace; the library stage joined the pose stages and returns at once while no library is attached" }
+    "stageCalls": { "max": 15000, "reason": "measured on the issue 448 branch: 25 measured pipeline stages per frame, excluding motion-trace; foot-seat joined the pose stages so the legs seat after the standing library has moved the hips, and its work moved out of foot-contact" }
   }
 }

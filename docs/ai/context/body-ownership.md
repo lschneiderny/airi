@@ -280,10 +280,11 @@ Slot names resolve to model morph names through `createMorphController` (`packag
    - `natural`;
    - `locomotion`, which reads ownership and runs the gait and performer ticks;
    - `body-torso`;
-   - `foot-contact`;
+   - `foot-contact`, which plans the feet and moves the pelvis;
    - `body-head`;
    - `body-arms`;
    - `library`, the library performer's standing ownership of the hips, trunk and head, and its acts;
+   - `foot-seat`, which seeds and aims each leg and writes the leg IK goals that `foot-contact` planned, from the hips as `library` left them;
    - `eyes`;
    - `classic-gaze`;
    - `classic-face`;

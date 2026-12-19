@@ -309,7 +309,7 @@ export class MMDBody {
         const center = this.pose.bone(rig.hipsTranslation.center)
         const before = center?.quaternion.clone()
         this.applyFacing(context.clean)
-        this.feet.apply(context, {
+        this.feet.plan(context, {
           offset: this.offset,
           translationBase: this.frameClean ?? undefined,
           duck: 1 - this.torsoWeights().pelvis,
@@ -353,6 +353,8 @@ export class MMDBody {
         if (this.libraryTrunk)
           this.performer!.readTrunk(clean, this.libraryTrunk)
       } },
+      // The legs seat on the planned feet from the hips as every writer before this left them, the library's last (issue 448).
+      { id: 'foot-seat', run: context => this.feet.seat(context) },
       { id: 'eyes', run: (context) => {
         const clean = this.frameClean ?? context.clean
         if (!this.input?.enabled)

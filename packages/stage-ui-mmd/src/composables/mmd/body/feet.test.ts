@@ -1,6 +1,8 @@
 import type { BodyFootStep } from '@proj-airi/motion-driver-humanoid/performance'
 import type { Bone } from 'three'
 
+import type { FootContactInput } from './feet'
+
 import { Quaternion, Vector3 } from 'three'
 import { expect, it } from 'vitest'
 
@@ -14,18 +16,21 @@ function plantedFeet(toes = true) {
   const feet = new MMDFootContact(new MMDBodyPose(fixture.mmd, fixture.rig))
   fixture.pipeline.poseStages.length = 0
   fixture.pipeline.surfaceStages.length = 0
-  fixture.pipeline.poseStages.push({ id: 'foot-contact', run: context => feet.apply(context, {
-    offset: new Vector3(),
-    duck: 1,
-    contactDuck: 1,
-    disabled: false,
-    turnSteps: [],
-    footSteps: [],
-    now: 0,
-    clips: new Map(),
-    root: { x: 0, z: 0, yaw: 0 },
-    gait: null,
-  }) })
+  fixture.pipeline.poseStages.push({ id: 'foot-contact', run: (context) => {
+    feet.plan(context, {
+      offset: new Vector3(),
+      duck: 1,
+      contactDuck: 1,
+      disabled: false,
+      turnSteps: [],
+      footSteps: [],
+      now: 0,
+      clips: new Map(),
+      root: { x: 0, z: 0, yaw: 0 },
+      gait: null,
+    })
+    feet.seat(context)
+  } })
   for (let frame = 0; frame < 60; frame++)
     fixture.pipeline.step(1 / 60)
   feet.measure()
@@ -55,7 +60,10 @@ it('lifts a re-planted foot by its lift and lands it at its yaw from the standin
   const dt = 1 / 60
   let now = 0
   let footSteps: BodyFootStep[] = []
-  fixture.pipeline.poseStages.push({ id: 'foot-contact', run: context => feet.apply(context, { offset: new Vector3(), duck: 1, contactDuck: 1, disabled: false, turnSteps: [], footSteps, now, clips: new Map(), root: { x: 0, z: 0, yaw: 0 }, gait: null }) })
+  fixture.pipeline.poseStages.push({ id: 'foot-contact', run: (context) => {
+    feet.plan(context, { offset: new Vector3(), duck: 1, contactDuck: 1, disabled: false, turnSteps: [], footSteps, now, clips: new Map(), root: { x: 0, z: 0, yaw: 0 }, gait: null })
+    feet.seat(context)
+  } })
   const frames = (count: number) => {
     for (let frame = 0; frame < count; frame++) {
       fixture.pipeline.step(dt)
@@ -88,7 +96,10 @@ it('sets a placed re-plant down at its offset from the standing place, and the s
   const dt = 1 / 60
   let now = 0
   let footSteps: BodyFootStep[] = []
-  fixture.pipeline.poseStages.push({ id: 'foot-contact', run: context => feet.apply(context, { offset: new Vector3(), duck: 1, contactDuck: 1, disabled: false, turnSteps: [], footSteps, now, clips: new Map(), root: { x: 0, z: 0, yaw: 0 }, gait: null }) })
+  fixture.pipeline.poseStages.push({ id: 'foot-contact', run: (context) => {
+    feet.plan(context, { offset: new Vector3(), duck: 1, contactDuck: 1, disabled: false, turnSteps: [], footSteps, now, clips: new Map(), root: { x: 0, z: 0, yaw: 0 }, gait: null })
+    feet.seat(context)
+  } })
   const frames = (count: number) => {
     for (let frame = 0; frame < count; frame++) {
       fixture.pipeline.step(dt)
@@ -124,7 +135,10 @@ it('turns a standing foot toe-down about its ball for the performer\'s foot pitc
   fixture.pipeline.poseStages.length = 0
   fixture.pipeline.surfaceStages.length = 0
   let footPitch = { left: 0, right: 0 }
-  fixture.pipeline.poseStages.push({ id: 'foot-contact', run: context => feet.apply(context, { offset: new Vector3(), duck: 1, contactDuck: 1, disabled: false, turnSteps: [], footSteps: [], now: 0, clips: new Map(), root: { x: 0, z: 0, yaw: 0 }, gait: null, footPitch }) })
+  fixture.pipeline.poseStages.push({ id: 'foot-contact', run: (context) => {
+    feet.plan(context, { offset: new Vector3(), duck: 1, contactDuck: 1, disabled: false, turnSteps: [], footSteps: [], now: 0, clips: new Map(), root: { x: 0, z: 0, yaw: 0 }, gait: null, footPitch })
+    feet.seat(context)
+  } })
   const frames = (count: number) => {
     for (let frame = 0; frame < count; frame++)
       fixture.pipeline.step(1 / 60)
@@ -208,8 +222,11 @@ it('lets the pelvis down into the standing reach as the gait fades, not in one f
   const feet = new MMDFootContact(new MMDBodyPose(fixture.mmd, fixture.rig))
   fixture.pipeline.poseStages.length = 0
   fixture.pipeline.surfaceStages.length = 0
-  let gait: Parameters<MMDFootContact['apply']>[1]['gait'] = null
-  fixture.pipeline.poseStages.push({ id: 'foot-contact', run: context => feet.apply(context, { offset: new Vector3(), duck: 1, contactDuck: 1, disabled: false, turnSteps: [], footSteps: [], now: 0, clips: new Map(), root: { x: 0, z: 0, yaw: 0 }, gait }) })
+  let gait: FootContactInput['gait'] = null
+  fixture.pipeline.poseStages.push({ id: 'foot-contact', run: (context) => {
+    feet.plan(context, { offset: new Vector3(), duck: 1, contactDuck: 1, disabled: false, turnSteps: [], footSteps: [], now: 0, clips: new Map(), root: { x: 0, z: 0, yaw: 0 }, gait })
+    feet.seat(context)
+  } })
   const groove = fixture.bone('グルーブ')
   const heights: number[] = []
   const frames = (count: number) => {
