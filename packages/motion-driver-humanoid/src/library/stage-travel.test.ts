@@ -52,8 +52,10 @@ describe('stage travel', () => {
     const performer = createLibraryPerformer({ library, seed: 3, start: { x: 0, z: 0, yaw: 0, restPhase: 0 } })
     const solver = createRigSolver(rig)
     for (let index = 0; index < 240; index++) {
+      // A stage goal lies at her own depth.
+      const z = travel.root.z / rig.legLength
       const frame = travel.step(DT, { act: null }, { goal: { x: -3 * rig.legLength, urgency: 0.5 }, facing: null })
-      const world = solver.solve(performer.step(DT, { goal: { x: -3, z: 0, urgency: 0.5 }, act: null }).pose, DT).pose
+      const world = solver.solve(performer.step(DT, { goal: { x: -3, z, urgency: 0.5 }, act: null }).pose, DT).pose
       const turn = yawQuat(frame.root.yaw)
       const hips = rotate(turn, [frame.pose.hips[0], 0, frame.pose.hips[2]])
       expect(hips[0] + frame.root.x).toBeCloseTo(world.hips[0], 6)
