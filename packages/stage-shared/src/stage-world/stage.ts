@@ -218,12 +218,12 @@ export function measureStageExtent(bounds: { center: readonly number[], size: re
 }
 
 /**
- * Window DIP bounds of the character's extent with the root at `rootX`, feet on the floor line. The camera is
- * orthographic, so the bounds hold at whatever depth she stands.
+ * Window DIP bounds of the character's extent with the root at `rootX`, feet on the floor line, reaching `soleReserve`
+ * model units below it where her soles draw. The camera is orthographic, so the bounds hold at whatever depth she stands.
  */
-export function projectCharacterPlacement(calibration: CameraCalibration, extent: StageExtent, rootX: number): PlacementRect {
+export function projectCharacterPlacement(calibration: CameraCalibration, extent: StageExtent, rootX: number, soleReserve = 0): PlacementRect {
   const min = worldToDip(calibration, { x: rootX + extent.minX, y: extent.height, z: 0 })
-  const max = worldToDip(calibration, { x: rootX + extent.maxX, y: 0, z: 0 })
+  const max = worldToDip(calibration, { x: rootX + extent.maxX, y: -soleReserve, z: 0 })
   return { x: min.x, y: min.y, width: max.x - min.x, height: max.y - min.y }
 }
 

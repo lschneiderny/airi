@@ -20,7 +20,7 @@ import {
 const laptop = { id: 'laptop', workArea: { x: 0, y: 25, width: 1440, height: 875 } }
 const monitor = { id: 'monitor', workArea: { x: 1440, y: 0, width: 2560, height: 1400 } }
 
-const character = { modelHeight: 20, characterHeightDip: 560, toeMarginDip: 8, halfWidth: 6 }
+const character = { modelHeight: 20, characterHeightDip: 560, toeMarginDip: 8, halfWidth: 6, soleReserve: 0 }
 const input = (displays: StageRowInput['displays']): StageRowInput => ({ ...character, displays })
 const offstage = STAGE_ROW_OFFSTAGE_MODEL_HEIGHTS * character.modelHeight
 
@@ -37,6 +37,24 @@ describe('layoutStageRow', () => {
     expect(slots).toHaveLength(1)
     expect(slots[0]!.calibration).toEqual(calibration)
     expect(slots[0]!.ground).toEqual(groundLineOf({ width: 1440, height: 875 }, calibration, character.halfWidth))
+  })
+
+  it('raises the floor row by her sole reserve at the configured height', () => {
+    // 0.5 units of a 20-unit model at 560 DIP is 14 DIP, above the 8 DIP margin.
+    const [slot] = layoutStageRow({ ...input([laptop]), soleReserve: 0.5 }).slots
+
+    expect(slot!.calibration.floorRowDip).toBeCloseTo(875 - 8 - 14, 9)
+  })
+
+  it('scales the sole reserve with her when the work area caps her height', () => {
+    // 1200 DIP does not fit 720: she is drawn at 0.9 of the floor row, and the reserve is 0.05 of that drawn height.
+    const short = { id: 'short', workArea: { x: 0, y: 0, width: 1280, height: 720 } }
+    const [slot] = layoutStageRow({ ...input([short]), characterHeightDip: 1200, soleReserve: 1 }).slots
+    const { floorRowDip, unitsPerDip } = slot!.calibration
+    const drawnDip = 20 / unitsPerDip
+
+    expect(drawnDip).toBeCloseTo(0.9 * floorRowDip, 9)
+    expect(720 - 8 - floorRowDip).toBeCloseTo(0.05 * drawnDip, 9)
   })
 
   it('separates neighbours by both half widths and the unseen stretch', () => {
@@ -201,6 +219,7 @@ describe('slotHomeX', () => {
     modelHeight: 2,
     characterHeightDip,
     toeMarginDip: 8,
+    soleReserve: 0,
     halfWidth: 0.6,
   }).slots
   const column = (slot: StageRowSlot, x: number) => worldToDip(slot.calibration, { x, y: 0, z: 0 }).x

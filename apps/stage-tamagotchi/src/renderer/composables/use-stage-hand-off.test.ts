@@ -15,6 +15,7 @@ const row = layoutStageRow({
   modelHeight: 20,
   characterHeightDip: 560,
   toeMarginDip: 8,
+  soleReserve: 0,
   halfWidth: 6,
 })
 const [laptop, monitor] = row.slots

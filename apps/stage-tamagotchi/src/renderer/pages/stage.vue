@@ -140,6 +140,8 @@ const measuredModel = () => motionDiagnostics.snapshot.loadedModelKey === stageM
 const measuredModelHeight = computed(() => measuredModel()?.height ?? null)
 // Her measured half width insets the ground line, so her drawn rectangle stays on the work area at either end of it.
 const measuredHalfWidth = computed(() => measuredModel()?.halfWidth ?? null)
+// MMD's foot baseline is a joint, so her soles draw below it; the floor row rises by that reserve. VRM reserves none.
+const measuredSoleReserve = computed(() => measuredModel()?.soleReserve ?? 0)
 /** Her half width in DIP at the chosen character height, for the default home beside the chat. */
 const halfWidthDip = computed(() => stageCharacterHeight.value * (measuredHalfWidth.value !== null && measuredModelHeight.value ? measuredHalfWidth.value / measuredModelHeight.value : provisionalHalfWidthInHeights))
 // Only MMD and VRM stand in the world, so without them there is no row, no world and no hand-off.
@@ -152,6 +154,7 @@ const row = computed<StageRow | null>(() => {
     characterHeightDip: stageCharacterHeight.value,
     toeMarginDip,
     halfWidth: measuredHalfWidth.value ?? provisionalHalfWidthInHeights * (measuredModelHeight.value ?? provisionalModelHeight),
+    soleReserve: measuredSoleReserve.value,
   })
 })
 const stageSlot = computed(() => row.value?.slots.find(slot => slot.id === stageDisplay.value?.id) ?? null)
