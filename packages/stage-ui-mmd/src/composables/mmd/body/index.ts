@@ -782,6 +782,7 @@ export class MMDBody {
     const held = library.holding
     if (this.libraryHeld && !held) {
       this.locomotion?.rebase(this.rootX, this.rootZ, this.rootYaw, this.clock.time)
+      this.feet.faceRoot()
       // Fading out, she stands where the library put her feet; a clip that took her body at once starts from the stance.
       if (library.weight > 0)
         this.feet.plantInPlace({ x: this.rootX, z: this.rootZ, yaw: this.rootYaw }, library.heldPivots())

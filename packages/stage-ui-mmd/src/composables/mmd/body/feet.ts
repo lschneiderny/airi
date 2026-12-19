@@ -185,10 +185,17 @@ export class MMDFootContact {
     }
   }
 
-  /** The caller moved the root to `root`: re-plant both feet at their bind offsets beside it, facing it. */
+  /**
+   * The writer that carried her legs left her facing on the root, as the gait does, so the turn steps start from it
+   * (#437). A host placement keeps the yaw her turns planned.
+   */
+  faceRoot(): void {
+    this.plannedYaw = 0
+  }
+
+  /** The caller moved the root to `root`: re-plant both feet at their bind offsets beside it. */
   rebase(root: MMDRootPose): void {
     this.root = root
-    this.plannedYaw = 0
     const bind = this.bindAnchors()
     for (const side of sides) {
       delete this.steps[side]
@@ -210,8 +217,6 @@ export class MMDFootContact {
    */
   plantInPlace(root: MMDRootPose, held: Partial<Record<Foot, MMDHeldPivot>> = {}): void {
     this.root = root
-    // The writer that carried her legs left her facing on the root, as the gait does, so the turn steps start from it.
-    this.plannedYaw = 0
     const anchors = this.bindAnchors()
     for (const side of sides) {
       delete this.steps[side]
