@@ -79,6 +79,9 @@ function idleActIntents(event: TakeEvent): IdleActIntent[] {
   }
 }
 
+/** Seconds a state sample describes; after that the take has no reading until the next one. */
+const sampleLife = 2
+
 function countShortRepeats(kinds: readonly string[]): number {
   let repeats = 0
   for (let index = 2; index < kinds.length; index++) {
@@ -90,7 +93,7 @@ function countShortRepeats(kinds: readonly string[]): number {
 
 /**
  * Reads a desktop take's samples and events into its coverage and acts. Each state sample stands for the time until
- * the next one (the last for one second), so credited seconds follow the 1 Hz sampling. A second counts toward its
+ * the next one, two seconds at most, so credited seconds follow the 1 Hz sampling and a gap is never credited. A second counts toward its
  * planned phase only when the sample shows that phase's mode, the user present, no sleep under way, and the model
  * loaded; anything else is reported by reason and never credited.
  */
@@ -134,8 +137,8 @@ export function summarizeTake(input: { watchSeconds: number, idleSeconds: number
     summary.uncredited[reason] = (summary.uncredited[reason] ?? 0) + seconds
   }
 
-  // Walk the take in sample intervals, split at the phase boundary.
-  const cuts = [0, ...states.map(sample => sample.t), input.watchSeconds, total].filter((t, index, all) => t >= 0 && t <= total && all.indexOf(t) === index).sort((a, b) => a - b)
+  // Walk the take in sample intervals, split where a sample expires, where sleep starts or ends, and at the phase boundary.
+  const cuts = [0, ...states.flatMap(sample => [sample.t, sample.t + sampleLife]), ...sleeping.flatMap(span => [span.from, span.to]), input.watchSeconds, total].filter((t, index, all) => t >= 0 && t <= total && all.indexOf(t) === index).sort((a, b) => a - b)
   let sampleIndex = -1
   for (let index = 0; index + 1 < cuts.length; index++) {
     const from = cuts[index]
@@ -144,8 +147,7 @@ export function summarizeTake(input: { watchSeconds: number, idleSeconds: number
       sampleIndex++
     const phase = phaseAt(from)
     const sample = sampleIndex >= 0 ? states[sampleIndex] : undefined
-    // A sample older than two seconds no longer describes this interval.
-    const state = sample && from - sample.t < 2 ? sample.state : null
+    const state = sample && from < sample.t + sampleLife ? sample.state : null
     const seconds = to - from
     if (state) {
       const app = state.foreground ? `${state.foreground.exeName ?? 'unknown'} (${state.foreground.ownProcess ? 'own' : 'other'})` : 'unknown'

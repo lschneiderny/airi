@@ -47,6 +47,16 @@ describe('summarizeTake', () => {
     expect(timeline.phases[1]).toMatchObject({ creditedSeconds: 6, uncredited: { away: 2, asleep: 2 } })
   })
 
+  it('credits a sample for two seconds at most and stops at a sleep start inside its interval', () => {
+    const states = [{ t: 0, state: state('idle') }, { t: 8, state: state('idle') }]
+    const events = [idle(8.25, 'start', 'sleep'), idle(8.75, 'end', 'sleep')]
+    const timeline = summarizeTake({ watchSeconds: 0, idleSeconds: 10, states, events })
+    expect(timeline.phases[1]).toMatchObject({ creditedSeconds: 3.5, uncredited: { 'missing-sample': 6, 'asleep': 0.5 } })
+    // 2.1 + 2 is 4.1 in floating point, but 4.1 - 2.1 is under 2: the expiry must use the cut's own boundary.
+    const late = summarizeTake({ watchSeconds: 0, idleSeconds: 10, states: [{ t: 2.1, state: state('idle') }], events: [] })
+    expect(late.phases[1].creditedSeconds).toBeCloseTo(2)
+  })
+
   it('adds up the frontmost app per phase, so another session in front shows', () => {
     const own = { exeName: 'Electron.app', busy: null, ownProcess: true }
     const other = { ...own, ownProcess: false }
