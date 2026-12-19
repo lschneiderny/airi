@@ -62,7 +62,9 @@ export async function runTake(options: TakeOptions, repoRoot: string, signal?: A
   let releaseHold: (() => Promise<unknown>) | null = null
   let stopNavigations: (() => void) | null = null
   try {
-    const { stage, bridge, initialState } = await session.start({ launch: {}, bridge: { step: 'ready', timeoutMs: 240_000 }, collectPageErrors: true })
+    // A dev build opens a detached DevTools window for the stage. When the scripted pointer rests on its element tree,
+    // Chromium paints the hovered node's highlight over her page, and the screencast records it.
+    const { stage, bridge, initialState } = await session.start({ launch: { env: { APP_DEBUG: '0' } }, bridge: { step: 'ready', timeoutMs: 240_000 }, collectPageErrors: true })
     log(`defaults cursorAttention=${initialState?.cursorAttention} chatAttention=${initialState?.chatAttention} idleActivities=${initialState?.idleActivities}`)
     log(`import ${JSON.stringify(await session.importModel(options.model, options.kind))}`)
     const configured = await bridge.call('configure', { driver: 'natural', idleActivities: true, cursorAttention: true, chatAttention: true }, 30_000)
