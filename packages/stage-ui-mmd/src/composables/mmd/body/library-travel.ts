@@ -51,6 +51,8 @@ export class MMDLibraryTravel {
   private readonly stance: { quaternions: Map<Bone, Quaternion>, center: Vector3, groove: Vector3, kept: boolean } = { quaternions: new Map(), center: new Vector3(), groove: new Vector3(), kept: false }
   /** Each foot's heel and ball on the ground where she last stood, in model units and library axes, for `plant`. */
   private readonly stanceFeet: Partial<Record<'left' | 'right', FootPoints>> = {}
+  /** Whether each foot stood on its ball, its heel raised, where she last stood: a takeover holds that ball. */
+  private readonly stanceOnBall = { left: false, right: false }
   /** Where the center stood in the world before `turnInPlace` turned the root under it; null once the stance has it. */
   private turnOrigin: Vector3 | null = null
   private readonly origin = new Vector3()
@@ -88,6 +90,7 @@ export class MMDLibraryTravel {
    */
   private readonly meters = { final: createContactMeter(), posed: createContactMeter() }
   private readonly point = new Vector3()
+  private readonly ballAt = new Vector3()
   private readonly depth = new Vector3()
   private readonly pivotOffset = new Vector3()
   private readonly feet: { side: 'left' | 'right', node: Bone }[] = []
@@ -192,7 +195,15 @@ export class MMDLibraryTravel {
   }
 
   private measureWith(meter: ContactMeter): PlantedContacts {
-    const contacts = this.engaged > 0 ? this.frame?.performer.pose.contacts : undefined
+    let contacts = this.engaged > 0 ? this.frame?.performer.pose.contacts : undefined
+    // Taking her legs from a stance on the balls of her feet, the blend holds each such ball while its heel comes down.
+    if (contacts && this.fromStance && this.holds) {
+      const onBall = (side: 'left' | 'right') => {
+        const contact = contacts![side]
+        return contact && this.stanceOnBall[side] && contact.pivot !== 'ball' ? { ...contact, pivot: 'ball' as const } : contact
+      }
+      contacts = { left: onBall('left'), right: onBall('right') }
+    }
     // MMD bind bones carry no rotation, so the ankle's world rotation turns a rest-frame offset as the solver does.
     return meter.measure(contacts, this.feetSides, (side, pivot) => {
       const { node } = this.feet.find(foot => foot.side === side)!
@@ -438,11 +449,14 @@ export class MMDLibraryTravel {
       if (!anchor || !frame.performer.pose.contacts[side] || !leg)
         continue
       const [upper, lower, foot] = leg
-      const pivot = anchor.pivot === 'flat' ? 'heel' : anchor.pivot
+      // A foot taken from a stance on its ball keeps that ball where it stood while the blend brings its heel down.
+      const ball = this.fromStance && this.stanceOnBall[side] ? this.stanceFeet[side]?.ball : undefined
+      const pivot = ball ? 'ball' : anchor.pivot === 'flat' ? 'heel' : anchor.pivot
+      const point = ball ?? anchor.point
       const offset = this.pivots[side][pivot]
       foot.node.getWorldQuaternion(this.footQuat)
       foot.node.getWorldScale(this.depth)
-      const target = this.lookAt.set(this.flip ? 2 * root.x - anchor.point[0] : anchor.point[0], ground + anchor.point[1], this.flip ? 2 * root.z - anchor.point[2] : anchor.point[2])
+      const target = this.lookAt.set(this.flip ? 2 * root.x - point[0] : point[0], ground + point[1], this.flip ? 2 * root.z - point[2] : point[2])
         .sub(this.pivotOffset.set(this.flip ? -offset[0] : offset[0], offset[1], this.flip ? -offset[2] : offset[2]).multiply(this.depth).applyQuaternion(this.footQuat))
       const hip = upper.node.getWorldPosition(new Vector3())
       const knee = lower.node.getWorldPosition(new Vector3())
@@ -482,10 +496,20 @@ export class MMDLibraryTravel {
     const root = this.travel.root
     for (const { side, node } of this.feet) {
       const points = this.stanceFeet[side] ?? (this.stanceFeet[side] = { heel: [0, 0, 0], ball: [0, 0, 0] })
-      for (const pivot of ['heel', 'ball'] as const) {
-        const at = this.pivotPoint(side, node, pivot, this.point)
-        points[pivot] = this.flip ? [2 * root.x - at.x, 0, 2 * root.z - at.z] : [at.x, 0, at.z]
+      const heel = this.pivotPoint(side, node, 'heel', this.point)
+      const ball = this.pivotPoint(side, node, 'ball', this.ballAt)
+      // The library plants a foot flat, so a foot Natural left on its ball is laid down about that ball, and one rocked
+      // back on its heel about its heel: holding a raised heel's place would slide the ball as the heel came down.
+      this.stanceOnBall[side] = heel.y > ball.y
+      const [low, high] = heel.y > ball.y ? [ball, heel] : [heel, ball]
+      const length = low.distanceTo(high)
+      const across = Math.hypot(high.x - low.x, high.z - low.z)
+      if (across > 1e-6) {
+        high.x = low.x + (high.x - low.x) * length / across
+        high.z = low.z + (high.z - low.z) * length / across
       }
+      for (const [pivot, at] of [['heel', heel], ['ball', ball]] as const)
+        points[pivot] = this.flip ? [2 * root.x - at.x, 0, 2 * root.z - at.z] : [at.x, 0, at.z]
     }
     this.stance.kept = true
   }

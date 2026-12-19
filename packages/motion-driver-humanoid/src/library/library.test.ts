@@ -1,12 +1,13 @@
 import type { Foot, LibraryBone, MotionLibrary, Quat, Vec3 } from '@proj-airi/motion-library'
 
-import type { LibraryRigRest } from './rig'
+import type { FootPoints, LibraryRigRest, RigPose } from './rig'
 import type { LibraryTrialCue, LibraryTrialFrame } from './trial'
 
 import { angleBetween, fromEulerDegrees, IDENTITY, loadMotionLibrary, multiply, REST_HIPS_HEIGHT, rotate, sampleTrack, solveWorld, trackDuration } from '@proj-airi/motion-library'
 import { beforeAll, describe, expect, it } from 'vitest'
 
 import { chooseTravel } from './matching'
+import { yawQuat } from './math'
 import { createLibraryPerformer } from './performer'
 import { buildLibraryRig, createRigSolver, restingLibraryPose } from './rig'
 import { createLibraryTrial } from './trial'
@@ -340,6 +341,56 @@ describe('rig solver', () => {
         worst = Math.max(worst, Math.hypot(point[0] - held[foot]!.point[0], point[2] - held[foot]!.point[2]) / rig.legLength, Math.abs(point[1]) / rig.legLength)
       }
     }
+    expect(worst).toBeLessThan(0.005)
+  })
+
+  it('plants a foot where it already stands at the heading it stands at, and holds it there until it lifts', () => {
+    const rig = buildLibraryRig(referenceRest())
+    if (!rig.travel.available)
+      throw new Error(`expected a rig that walks, got ${rig.travel.reason}`)
+    const { pivots } = rig.travel
+    const pivotOf = (pose: RigPose, foot: Foot, pivot: 'heel' | 'ball'): Vec3 => {
+      const position: Partial<Record<string, Vec3>> = { hips: pose.hips }
+      for (const bone of rig.bones) {
+        const parent = rig.parent[bone]
+        if (!parent)
+          continue
+        const offset = rotate(pose.rotations[parent]!, [rig.rest[bone]![0] - rig.rest[parent]![0], rig.rest[bone]![1] - rig.rest[parent]![1], rig.rest[bone]![2] - rig.rest[parent]![2]])
+        position[bone] = [position[parent]![0] + offset[0], position[parent]![1] + offset[1], position[parent]![2] + offset[2]]
+      }
+      const at = rotate(pose.rotations[`${foot}Foot`]!, pivots[foot][pivot])
+      return [position[`${foot}Foot`]![0] + at[0], 0, position[`${foot}Foot`]![2] + at[2]]
+    }
+    // She stands with each foot turned 40° off the track's heading about its heel, as Natural leaves her after turning
+    // to the viewer, and then sets off.
+    const frames = run({ seconds: 3, cues: [{ at: 0.2, kind: 'goal', x: 4, urgency: 0.5 }] })
+    const track = createRigSolver(rig).solve(frames[0]!.pose, DT).pose
+    const seeds: Record<Foot, FootPoints> = { left: { heel: [0, 0, 0], ball: [0, 0, 0] }, right: { heel: [0, 0, 0], ball: [0, 0, 0] } }
+    for (const [foot, turn] of [['left', 40], ['right', -40]] as const) {
+      const heel = pivotOf(track, foot, 'heel')
+      const along = rotate(yawQuat((turn * Math.PI) / 180), [pivotOf(track, foot, 'ball')[0] - heel[0], 0, pivotOf(track, foot, 'ball')[2] - heel[2]])
+      seeds[foot] = { heel, ball: [heel[0] + along[0], 0, heel[2] + along[2]] }
+    }
+    const solver = createRigSolver(rig)
+    solver.plant(seeds)
+    const first: Record<Foot, number | null> = { left: frames[0]!.pose.contacts.left?.id ?? null, right: frames[0]!.pose.contacts.right?.id ?? null }
+    let worst = 0
+    let held = 0
+    for (const frame of frames) {
+      const { pose } = solver.solve(frame.pose, DT)
+      for (const foot of ['left', 'right'] as const) {
+        const contact = frame.pose.contacts[foot]
+        if (!contact || contact.id !== first[foot])
+          continue
+        held++
+        // A flat foot holds its heel and so its ball; one rolled onto its ball holds that ball.
+        for (const pivot of contact.pivot === 'ball' ? ['ball'] as const : ['heel', 'ball'] as const) {
+          const at = pivotOf(pose, foot, pivot)
+          worst = Math.max(worst, Math.hypot(at[0] - seeds[foot][pivot][0], at[2] - seeds[foot][pivot][2]) / rig.legLength)
+        }
+      }
+    }
+    expect(held).toBeGreaterThan(20)
     expect(worst).toBeLessThan(0.005)
   })
 

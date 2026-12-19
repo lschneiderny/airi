@@ -340,7 +340,8 @@ function axisAngle(axis: Vec3, radians: number): Quat {
  * the leg. Keep one solver per rig; it remembers anchors between frames.
  */
 export function createRigSolver(rig: LibraryRig) {
-  const anchors: Record<Foot, { point: Vec3, pivot: 'heel' | 'flat' | 'ball', contact: number, yaw: number } | null> = { left: null, right: null }
+  /** Each planted foot's anchor; `turn` is how far a foot planted where it already stood (`plant`) is turned off the track's heading. */
+  const anchors: Record<Foot, { point: Vec3, pivot: 'heel' | 'flat' | 'ball', contact: number, yaw: number, turn: number } | null> = { left: null, right: null }
   const release: Record<Foot, { offset: Vec3, yaw: number, left: number } | null> = { left: null, right: null }
   /** Where the next solve anchors each named planted foot instead of where the track puts it (`plant`). */
   let seeds: Partial<Record<Foot, FootPoints>> = {}
@@ -462,13 +463,24 @@ export function createRigSolver(rig: LibraryRig) {
         const held = anchors[side]
         const point = contact.pivot === 'flat' ? 'heel' : contact.pivot
         if (!held || held.contact !== contact.id) {
-          const at = seeds[side]?.[point] ?? worldPivot(travel, ankle, world[`${side}Foot`]!, side, point)
-          anchors[side] = { point: [at[0], 0, at[2]], pivot: contact.pivot, contact: contact.id, yaw: trackYaw }
+          const seed = seeds[side]
+          const at = seed?.[point] ?? worldPivot(travel, ankle, world[`${side}Foot`]!, side, point)
+          // A foot planted where it already stands keeps the heading it stands at, read from its heel toward its ball,
+          // not the track's: held at the track's heading, the rest of the foot would swing round to where it never stood.
+          let turn = 0
+          if (seed) {
+            const foot = world[`${side}Foot`]!
+            const along = sub(rotate(foot, travel.pivots[side].ball), rotate(foot, travel.pivots[side].heel))
+            turn = wrapAngle(Math.atan2(seed.ball[0] - seed.heel[0], seed.ball[2] - seed.heel[2]) - Math.atan2(along[0], along[2]))
+            turnFoot(world, side, turn)
+          }
+          anchors[side] = { point: [at[0], 0, at[2]], pivot: contact.pivot, contact: contact.id, yaw: wrapAngle(trackYaw + turn), turn }
         }
         else {
-          // A planted foot keeps the heading it landed with, unless it pivots on its ball as the track turns it.
+          // A planted foot keeps the heading it landed with, unless it pivots on its ball as the track turns it; a foot
+          // planted where it stood stays turned off the track as it was until it lifts.
           if (contact.pivot === 'ball')
-            held.yaw = trackYaw
+            held.yaw = wrapAngle(trackYaw + held.turn)
           turnFoot(world, side, wrapAngle(held.yaw - trackYaw))
           if (held.pivot !== contact.pivot) {
             // The foot rolls onto another point: anchor it where it stands on the solved foot.
