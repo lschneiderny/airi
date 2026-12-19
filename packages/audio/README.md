@@ -66,6 +66,7 @@ The stop receipt follows the audio clock and source completion. It does not rely
 A clip's `scheduled` resolves once its last buffer is scheduled, with the time that buffer ends, so the group can start the next clip there before the first one's `ended` event arrives.
 The caller owns `audioContext` and closes it after its consumers finish.
 `BrowserPlayback` plays every clip into one mix node, which connects to `destination`. Its `output` is an `audioNodeSource` of that mix, so `playback.output` reads what plays before any volume after `destination`.
+`browserPlayback.openGate()` opens a `SpeechGate`, an `airi-speech-gate` AudioWorklet node between one group's clips and the mix, so what it keeps silent never reaches `output`. Its `remote()` returns a port that another thread, such as a worker that receives a stop before a busy page does, posts `{ type: 'withdraw' }` on. The worklet loads when the `BrowserPlayback` is created. `openGate()` returns undefined until it has loaded, and the group then plays without a gate.
 
 ## Do not use it for
 
@@ -76,4 +77,4 @@ The caller owns `audioContext` and closes it after its consumers finish.
 ## Checks
 
 Run `pnpm -F @proj-airi/audio typecheck` and its Vitest projects.
-Node tests cover WAV encoding and file decoding. Browser tests cover Web Audio, microphone sharing, late permission, track cleanup, and the level of the playback output.
+Node tests cover WAV encoding and file decoding. Browser tests cover Web Audio, microphone sharing, late permission, track cleanup, the level of the playback output, and the speech gate.

@@ -1,4 +1,4 @@
-import type { PcmBlock, PlayedAudio, PlayingAudio, ReadyAudio } from '@proj-airi/pipelines-audio'
+import type { PcmBlock, PlaybackGate, PlayedAudio, PlayingAudio, ReadyAudio } from '@proj-airi/pipelines-audio'
 
 /**
  * One clip on a Web Audio context.
@@ -6,6 +6,9 @@ import type { PcmBlock, PlayedAudio, PlayingAudio, ReadyAudio } from '@proj-airi
  * Blocks are scheduled back to back on the context clock. The rendered interval comes from scheduled
  * node times, not from JavaScript timers. The first block may wait a lead-in that `onReady` asks for; the clip
  * announces its start only once the context clock reaches its first sample, and a stop before then keeps it silent.
+ *
+ * With a gate, the clip plays into the gate, and its start is announced only once the gate passed audio: a group whose
+ * gate was withdrawn before its first sample shows no start, even when its stop reaches this clip after that sample's time.
  */
 export class AudioOutput implements PlayingAudio {
   private readonly completion = Promise.withResolvers<PlayedAudio>()
@@ -25,6 +28,10 @@ export class AudioOutput implements PlayingAudio {
   private started = false
   /** Whether `onStart` ran: the first sample became audible. */
   private announced = false
+  /** The gate's decision on the start, once the clock reached the first sample: it announces the start when audio passed. */
+  private starting: Promise<void> | undefined
+  /** Resolved when the clip settles, so a start still waiting for audio asks the gate where it stands. */
+  private readonly ending = Promise.withResolvers<void>()
   private announceTimer: ReturnType<typeof setTimeout> | undefined
   /** Seconds of audio scheduled so far, where the next buffer starts in the clip. */
   private offset = 0
@@ -37,6 +44,8 @@ export class AudioOutput implements PlayingAudio {
     onStart?: (startedAtMs: number) => void
     onReady?: (audio: ReadyAudio) => number | void
     maxLeadMs?: number
+    /** The gate of the clip's group, which `destination` belongs to. */
+    gate?: PlaybackGate<AudioNode>
   }) {
     this.gain = context.createGain()
     this.gain.connect(destination)
@@ -127,8 +136,7 @@ export class AudioOutput implements PlayingAudio {
       return
     const wait = start - this.context.currentTime
     if (wait <= 0) {
-      this.announced = true
-      this.options?.onStart?.(start * 1000)
+      this.confirmStart(start)
       return
     }
     // A timer can fire before the audio clock gets there, so each wake checks the clock again.
@@ -138,24 +146,56 @@ export class AudioOutput implements PlayingAudio {
     }, Math.max(1, wait * 1000))
   }
 
+  /**
+   * Announces the start of the sample at `start`, context seconds, which the clock reached: at once without a gate, and
+   * with one once the gate passed audio. A gate that was withdrawn first, or that passed nothing by the time the clip
+   * settles, leaves the clip unannounced.
+   */
+  private confirmStart(start: number) {
+    if (this.announced || this.starting)
+      return
+    const gate = this.options?.gate
+    if (!gate) {
+      this.announced = true
+      this.options?.onStart?.(start * 1000)
+      return
+    }
+    this.starting = Promise.race([gate.decided, this.ending.promise.then(() => gate.check())]).then((state) => {
+      if (state === 'audible' && !this.announced) {
+        this.announced = true
+        try {
+          this.options?.onStart?.(start * 1000)
+        }
+        catch (error) {
+          // Reported as an announcement timer's throw would be; the clip plays on and settles.
+          reportError(error)
+        }
+      }
+    }, () => {})
+  }
+
   stop(options: { fadeMs: number }): Promise<PlayedAudio> {
     if (this.stopped || this.settled)
       return this.done
     // The first sample may already be audible while the announcement timer still waits: it started, so it fades, and its
     // start is announced once the stop is in place, so an observer that throws cannot leave the clip playing.
     const unannounced = !this.announced && this.firstStart !== undefined && this.context.currentTime >= this.firstStart
-    if (unannounced)
+    if (unannounced && !this.options?.gate)
       this.announced = true
     try {
-      return this.stopNow(options)
+      return this.stopNow(options, unannounced)
     }
     finally {
-      if (unannounced)
-        this.options?.onStart?.(this.firstStart! * 1000)
+      if (unannounced) {
+        if (this.options?.gate)
+          this.confirmStart(this.firstStart!)
+        else
+          this.options?.onStart?.(this.firstStart! * 1000)
+      }
     }
   }
 
-  private stopNow(options: { fadeMs: number }): Promise<PlayedAudio> {
+  private stopNow(options: { fadeMs: number }, reached = false): Promise<PlayedAudio> {
     this.stopped = true
     void this.reader?.cancel('Playback stopped').catch(() => {})
     if (!this.nodes.size) {
@@ -167,8 +207,10 @@ export class AudioOutput implements PlayingAudio {
       return this.done
     }
     const start = this.context.currentTime
-    // A clip stopped before its first sample plays stays silent: no fade lets it in.
-    const end = start + (this.announced ? options.fadeMs / 1000 : 0)
+    // A clip stopped before its first sample stays silent: no fade lets it in. Once the clock reached that sample it
+    // fades as any heard clip, unless its gate is known to be withdrawn and so passes nothing.
+    const fades = (this.announced || reached || this.starting) && this.options?.gate?.verdict !== 'withdrawn'
+    const end = start + (fades ? options.fadeMs / 1000 : 0)
     clearTimeout(this.announceTimer)
     this.announceTimer = undefined
     this.stoppedAt = end
@@ -176,6 +218,17 @@ export class AudioOutput implements PlayingAudio {
     this.gain.gain.setValueAtTime(this.gain.gain.value, start)
     this.gain.gain.linearRampToValueAtTime(0, end)
     this.nodes.forEach((_entry, source) => source.stop(end))
+    // The gate's verdict can reach this thread after the stop: a withdrawn gate passed nothing, so the fade ends now.
+    const gate = this.options?.gate
+    if (fades && gate) {
+      void gate.decided.then((verdict) => {
+        if (verdict !== 'withdrawn' || this.settled)
+          return
+        const now = this.context.currentTime
+        this.stoppedAt = Math.min(this.stoppedAt ?? now, now)
+        this.nodes.forEach((_entry, source) => source.stop(now))
+      }, () => {})
+    }
     return this.done
   }
 
@@ -202,16 +255,25 @@ export class AudioOutput implements PlayingAudio {
     })
     this.nodes.clear()
     this.gain.disconnect()
-    if (error)
-      this.completion.reject(error)
-    else if (this.firstStart === undefined || this.renderedEnd === undefined)
-      this.completion.resolve({ throughMs: this.throughMs })
-    else
-      this.completion.resolve({ throughMs: this.throughMs, interval: { startMs: this.firstStart * 1000, endMs: this.renderedEnd * 1000 } })
-    // A long main-thread task can hold the start timer until after the clip ended: it still played, so announce it.
-    if (!error && !this.announced && this.renderedEnd !== undefined) {
+    if (error) {
+      // A failed clip announces nothing more.
       this.announced = true
-      this.options?.onStart?.(this.firstStart! * 1000)
+      this.completion.reject(error)
+      return
     }
+    // A long main-thread task can hold the start timer until after the clip ended: it still played, so announce it.
+    if (!this.announced && this.renderedEnd !== undefined)
+      this.confirmStart(this.firstStart!)
+    this.ending.resolve()
+    const played = this.firstStart === undefined || this.renderedEnd === undefined
+      ? { throughMs: this.throughMs }
+      : { throughMs: this.throughMs, interval: { startMs: this.firstStart * 1000, endMs: this.renderedEnd * 1000 } }
+    // The start comes first: a caller that reads the result sees whether the clip was heard. Behind a gate, a clip
+    // that never started rendered nothing anyone heard.
+    const settle = () => this.completion.resolve(this.options?.gate && !this.announced ? { throughMs: 0 } : played)
+    if (this.starting)
+      void this.starting.then(settle)
+    else
+      settle()
   }
 }
