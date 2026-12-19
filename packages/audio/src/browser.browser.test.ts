@@ -1,10 +1,10 @@
-import type { PcmBlock } from '@proj-airi/pipelines-audio'
+import type { PcmBlock, PlaybackGroup } from '@proj-airi/pipelines-audio'
 
-import { AudioInput, capture, observeLevel, Playback } from '@proj-airi/pipelines-audio'
+import { AudioInput, capture, observe, observeLevel, Playback } from '@proj-airi/pipelines-audio'
 import { createPushStream } from '@proj-airi/stream-kit'
 import { expect, it, onTestFinished, vi } from 'vitest'
 
-import { BrowserPlayback, mediaStreamSource, microphoneSource, toMediaStream } from './browser'
+import { BrowserPlayback, loadSpeechGate, mediaStreamSource, microphoneSource, toMediaStream } from './browser'
 import { encodeWav, toWav } from './encoding'
 
 it('fails native output and releases its tracks when the audio context closes', async () => {
@@ -415,6 +415,131 @@ it('keeps the clip queued behind the playing one silent and unannounced when the
   expect(started).toEqual(['one'])
   expect(receipt.played.find(clip => clip.clipId === 'two')?.throughMs ?? 0).toBe(0)
   await context.close()
+})
+
+// #457: on a busy MMD stage the main thread took a Stop 20 to 100 ms after it was sent, past the first sample, so a
+// Stop sent inside the lead-in still let the opening through. A worker withdraws the group's gate on the audio thread.
+async function gatedPlayback() {
+  // The clips' rate, so no resampling spreads a clip's first sample over its neighbours.
+  const context = new AudioContext({ sampleRate: 48000 })
+  await context.resume()
+  await loadSpeechGate(context)
+  const driver = new BrowserPlayback(context)
+  const playback = new Playback(driver)
+  const abort = new AbortController()
+  const levels: number[] = []
+  const observer = observeLevel(playback.output!, abort.signal, level => levels.push(level))
+  /** Every sample the playback put out, in order: a mix with nothing playing puts out none. */
+  const samples: number[] = []
+  const recorder = observe(playback.output!, { windowMs: 10, hopMs: 10, scheduling: 'ordered', signal: abort.signal }, async (window) => {
+    samples.push(...window.channels[0])
+  }, () => {})
+  onTestFinished(async () => {
+    abort.abort()
+    await Promise.all([observer.done, recorder.done])
+    await context.close()
+  })
+  // A silent clip until the recorder hears the output, so its tap is connected before a test holds the main thread.
+  const warmUp = playback.openGroup('warm-up')
+  void warmUp.enqueue({ id: 'silence', audio: new Blob([toWav(new Float32Array(9600).buffer, 48000)]) })
+  await expect.poll(() => samples.length, { timeout: 2000 }).toBeGreaterThan(0)
+  await warmUp.stop({ fadeMs: 0 })
+  const gate = driver.openGate()!
+  return { context, driver, playback, levels, samples, gate, group: playback.openGroup('voice', { gate }) }
+}
+
+const toneBlob = (frames: number) => new Blob([toWav(new Float32Array(frames).fill(0.1).buffer, 48000)])
+
+function enqueueTone(group: PlaybackGroup, audio: Blob | ReadableStream<PcmBlock>, onStart: (at: number) => void) {
+  const scheduled = Promise.withResolvers<number>()
+  const result = group.enqueue({
+    id: 'tone',
+    audio,
+    maxLeadMs: 150,
+    onReady: (audio) => {
+      scheduled.resolve(audio.playableAtMs + 150)
+      return 150
+    },
+    onStart,
+  })
+  return { result, scheduled: scheduled.promise }
+}
+
+function holdMainThreadUntil(context: AudioContext, atMs: number) {
+  while (context.currentTime * 1000 < atMs) {
+    // The audio clock advances on its own thread.
+  }
+}
+
+it.each([
+  ['buffered', () => toneBlob(24000)],
+  // The producer is still open when the stop comes, as a streaming provider's would be.
+  ['streamed', () => {
+    const frames = createPushStream<PcmBlock>()
+    frames.write({ range: { sourceId: 'tts', startFrame: 0, endFrame: 24000 }, sampleRate: 48000, channels: [new Float32Array(24000).fill(0.1)] })
+    return frames.stream
+  }],
+] as const)('keeps a %s group silent and unannounced when another thread withdraws its gate before the first sample, however late its stop arrives', async (_kind, audio) => {
+  const { context, playback, samples, gate, group } = await gatedPlayback()
+  const remote = gate.remote()
+  const started = vi.fn()
+  const { result, scheduled } = enqueueTone(group, audio(), started)
+  const startAtMs = await scheduled
+  remote.postMessage({ type: 'withdraw' })
+  // The page takes the stop 40 ms after the first sample's time, as a busy stage did.
+  holdMainThreadUntil(context, startAtMs + 40)
+  const receipt = await group.stop({ fadeMs: 100 })
+
+  expect(await result).toBe('stopped')
+  expect(started).not.toHaveBeenCalled()
+  expect(receipt.played[0]?.throughMs ?? 0).toBe(0)
+  expect(await gate.decided).toBe('withdrawn')
+  // A louder clip after the stopped one marks the end of the tested interval. The samples arrive in order, so any
+  // nonzero sample before the marker's first one is a leak of the stopped clip.
+  const marker = playback.openGroup('marker')
+  void marker.enqueue({ id: 'marker', audio: new Blob([toWav(new Float32Array(4800).fill(0.5).buffer, 48000)]) })
+  await expect.poll(() => samples.findIndex(sample => sample > 0.45), { timeout: 2000 }).toBeGreaterThanOrEqual(0)
+  const markerAt = samples.findIndex(sample => sample > 0.45)
+  expect(samples.slice(0, markerAt).filter(sample => sample !== 0)).toEqual([])
+  await marker.finish()
+})
+
+it('lets a gated clip fade and announces it when its gate is withdrawn after audio passed', async () => {
+  const { context, levels, gate, group } = await gatedPlayback()
+  const remote = gate.remote()
+  const started = vi.fn()
+  const { result, scheduled } = enqueueTone(group, toneBlob(48000), started)
+  const startAtMs = await scheduled
+  holdMainThreadUntil(context, startAtMs + 30)
+  remote.postMessage({ type: 'withdraw' })
+  const receipt = await group.stop({ fadeMs: 50 })
+
+  expect(await result).toBe('stopped')
+  expect(started).toHaveBeenCalledOnce()
+  expect(started.mock.calls[0]![0]).toBeCloseTo(startAtMs, 6)
+  expect(await gate.decided).toBe('audible')
+  expect(receipt.played[0]!.interval!.startMs).toBeCloseTo(startAtMs, 0)
+  expect(receipt.played[0]!.throughMs).toBeGreaterThan(30)
+  await expect.poll(() => Math.max(...levels)).toBeGreaterThan(0)
+})
+
+it('does not let a withdrawal of a settled group\'s gate silence the next group', async () => {
+  const { driver, playback, levels, gate, group } = await gatedPlayback()
+  const stale = gate.remote()
+  const first = vi.fn()
+  void enqueueTone(group, toneBlob(2400), first).result
+  await group.finish()
+  stale.postMessage({ type: 'withdraw' })
+
+  const next = driver.openGate()!
+  const started = vi.fn()
+  const { result } = enqueueTone(playback.openGroup('voice', { gate: next }), toneBlob(4800), started)
+
+  expect(await result).toBe('ended')
+  expect(first).toHaveBeenCalledOnce()
+  expect(started).toHaveBeenCalledOnce()
+  expect(await next.decided).toBe('audible')
+  expect(Math.max(...levels)).toBeGreaterThan(0)
 })
 
 it('records real Web Audio into WAV without stopping borrowed tracks', async () => {
