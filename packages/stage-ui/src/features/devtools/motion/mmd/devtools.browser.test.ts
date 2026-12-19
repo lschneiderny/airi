@@ -168,7 +168,7 @@ describe('mmd motion lab', () => {
     const { screen, diagnostics } = await renderLab()
     const { t } = createTestI18n().global
     const requested: string[] = []
-    const stop = useNaturalPerformanceOverride().onIdleRequest(kind => requested.push(kind))
+    const stop = useNaturalPerformanceOverride().onIdleRequest(request => requested.push(request.kind))
     const sigh = screen.getByRole('button', { name: t(`${prefix}.idle-acts.names.sigh`) })
 
     // Before a snapshot arrives the driver reads as classic, which runs no idle scheduler.

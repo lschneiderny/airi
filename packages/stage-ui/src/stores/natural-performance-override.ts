@@ -4,6 +4,8 @@ import type { IdleBehaviourKind } from '@proj-airi/motion-driver-natural/idle-ac
 import type { Moment, Occasion } from '@proj-airi/stage-shared/expression-performance'
 import type { PerformanceMode, PerformanceOverride } from '@proj-airi/stage-shared/performance-state'
 
+import type { IdleRequest, IdleRequestReport } from '../features/performance/idle-requests'
+
 import { createContext, defineEventa } from '@moeru/eventa'
 import { createContext as createBroadcastChannelContext } from '@moeru/eventa/adapters/broadcast-channel'
 import { defineStore } from 'pinia'
@@ -37,7 +39,9 @@ export interface NaturalLabIdleLife {
  */
 export const naturalLabEmotionPulseEvent = defineEventa<EmotionPulse>('eventa:event:natural-motion-lab:emotion-pulse')
 export const naturalLabGestureEvent = defineEventa<GestureRequest>('eventa:event:natural-motion-lab:gesture')
-export const naturalLabIdleEvent = defineEventa<{ kind: IdleBehaviourKind }>('eventa:event:natural-motion-lab:idle')
+export const naturalLabIdleEvent = defineEventa<IdleRequest>('eventa:event:natural-motion-lab:idle')
+/** Stage to lab: what became of one idle request. Diagnostics only; the lab keeps them in memory. */
+export const naturalLabIdleReportEvent = defineEventa<IdleRequestReport>('eventa:event:natural-motion-lab:idle-report')
 export const naturalLabPastimeEvent = defineEventa<Record<string, never>>('eventa:event:natural-motion-lab:pastime')
 export const naturalLabMomentEvent = defineEventa<{ moment: Moment }>('eventa:event:natural-motion-lab:moment')
 /** Stage to lab, once a second while a stage runs. An event, so no window owns a replicated copy of it. */
@@ -53,6 +57,8 @@ export const naturalLabIdleLifeEvent = defineEventa<NaturalLabIdleLife>('eventa:
  *
  * Emotion pulses, gesture requests and idle behaviour requests are events. The stage subscribes with
  * `onEmotionPulse`, `onGestureRequest` and `onIdleRequest` and pushes them through the real emotion queue and conductor.
+ * Each idle request carries a `requestId`; the stage window answers with `reportIdleRequest` as the mind and the
+ * performer decide, and the lab follows them with `onIdleRequestReport`.
  *
  * `occasionOverride` replaces the occasions the stage detects, so a pastime tagged for the morning can be watched in
  * the afternoon. `requestPastime` and `requestMoment` reach the stage's own realiser, and the stage answers with
@@ -99,8 +105,21 @@ export const useNaturalPerformanceOverride = defineStore('natural-performance-ov
     void context.emit(naturalLabGestureEvent, { kind, count })
   }
 
-  function requestIdle(kind: IdleBehaviourKind) {
-    void context.emit(naturalLabIdleEvent, { kind })
+  /** Sends one idle request; a caller that follows its outcome passes the `requestId` it made. */
+  function requestIdle(kind: IdleBehaviourKind, requestId: string = crypto.randomUUID()) {
+    void context.emit(naturalLabIdleEvent, { kind, requestId })
+  }
+
+  function reportIdleRequest(report: IdleRequestReport) {
+    void context.emit(naturalLabIdleReportEvent, report)
+  }
+
+  /** Calls `handler` for each idle request report from any window after this call; returns the unsubscribe. */
+  function onIdleRequestReport(handler: (report: IdleRequestReport) => void): () => void {
+    return context.on(naturalLabIdleReportEvent, ({ body }) => {
+      if (body)
+        handler(body)
+    })
   }
 
   function requestPastime() {
@@ -137,10 +156,10 @@ export const useNaturalPerformanceOverride = defineStore('natural-performance-ov
   }
 
   /** Calls `handler` for each idle behaviour request from any window after this call; returns the unsubscribe. */
-  function onIdleRequest(handler: (kind: IdleBehaviourKind) => void): () => void {
+  function onIdleRequest(handler: (request: IdleRequest) => void): () => void {
     return context.on(naturalLabIdleEvent, ({ body }) => {
       if (body)
-        handler(body.kind)
+        handler(body)
     })
   }
 
@@ -178,6 +197,8 @@ export const useNaturalPerformanceOverride = defineStore('natural-performance-ov
     onGestureRequest,
     requestIdle,
     onIdleRequest,
+    reportIdleRequest,
+    onIdleRequestReport,
     occasionOverride,
     requestPastime,
     onPastimeRequest,

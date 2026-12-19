@@ -1,10 +1,12 @@
-import type { MindStage, MindStep, PerformerCapabilities, VoiceView } from '@proj-airi/character-mind'
+import type { MindStep, PerformerCapabilities, VoiceView } from '@proj-airi/character-mind'
 import type { IdleView } from '@proj-airi/motion-driver-natural/idle-schedule'
 import type { CharacterPacingMemory } from '@proj-airi/stage-shared/situation'
 import type { SyncedPiniaRuntime } from 'pinia-plugin-synced'
 import type { Mock } from 'vitest'
 
 import type { VoicePort, VoiceStimulus } from '../composables/performance/mind-voice'
+import type { IdleRequestReport, StagePerformerIdentity } from '../features/performance/idle-requests'
+import type { CharacterMindStage } from './character-mind'
 
 import { LOOK_TOOL_REFRACTORY_MS, nextIdleWakeAt, NO_CAPABILITIES, SETTLE_SECONDS } from '@proj-airi/character-mind'
 import { defaultExpressionPerformanceSettings } from '@proj-airi/stage-shared/expression-performance'
@@ -19,6 +21,7 @@ import { useCharacterBehaviorSettings } from '../features/character-behavior/set
 import { endTenures, holdTenure } from '../test/leader-tenure'
 import { useCharacterMindStore } from './character-mind'
 import { useSituationObservabilityStore } from './devtools/situation-observability'
+import { useNaturalPerformanceOverride } from './natural-performance-override'
 
 const idleView: IdleView = {
   drive: { energy: 0, valence: 0, tension: 0, sleepiness: 0, solitude: 0, rate: 1 },
@@ -173,9 +176,14 @@ const declinedWidget: VoiceStimulus = {
 }
 
 /** A stage whose performed intents and seeds land in the named spies. */
-function stage(spies: { idleCue?: Mock, idle?: Mock, settle?: Mock, refractory?: Mock, beat?: Mock, seed?: Mock } = {}, capabilities: () => PerformerCapabilities = () => MMD_NATURAL_CAPABILITIES): MindStage {
+function stage(
+  spies: { idleCue?: Mock, idle?: Mock, settle?: Mock, refractory?: Mock, beat?: Mock, seed?: Mock } = {},
+  capabilities: () => PerformerCapabilities = () => MMD_NATURAL_CAPABILITIES,
+  performer: () => StagePerformerIdentity | null = () => null,
+): CharacterMindStage {
   return {
     capabilities,
+    performer,
     perform: (intent) => {
       if (intent.kind === 'cue')
         spies.idleCue?.(intent)
@@ -448,6 +456,41 @@ describe('character mind store', () => {
     expect(intent).toMatchObject({ kind: 'idle-act', act: 'yawn', requested: true })
     expect(older.mock.calls).toEqual([[intent]])
     expect(newer.mock.calls).toEqual([[intent]])
+  })
+
+  it('answers a lab request through the lab event, and declines it at once after the last stage detaches', async () => {
+    const store = useCharacterMindStore()
+    const lab = useNaturalPerformanceOverride()
+    const reports: IdleRequestReport[] = []
+    const stopReports = lab.onIdleRequestReport(report => reports.push(report))
+    store.attachStage(stage()).detach()
+
+    lab.requestIdle('yawn', 'lab-1')
+    await vi.waitFor(() => expect(reports).toEqual([{ requestId: 'lab-1', source: expect.any(String), outcome: { kind: 'declined', reason: 'no-posture' } }]))
+    stopReports()
+  })
+
+  it('ends a started request when the owner reloads its model without a mind step', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(T0)
+    const store = useCharacterMindStore()
+    const idle = vi.fn()
+    let performer: StagePerformerIdentity = { controller: {}, model: 'first' }
+    const handle = store.attachStage(stage({ idle }, undefined, () => performer))
+    handle.report([{ kind: 'view', view: idleView }])
+    const lab = useNaturalPerformanceOverride()
+    const sent = vi.spyOn(lab, 'reportIdleRequest')
+
+    lab.requestIdle('yawn', 'lab-1')
+    await vi.waitFor(() => expect(idle).toHaveBeenCalledOnce())
+    handle.report([{ kind: 'started', intentId: idle.mock.calls[0][0].id, seq: 1, act: 'yawn' }])
+    performer = { controller: {}, model: 'second' }
+    vi.advanceTimersByTime(250)
+    expect(sent.mock.calls.map(([report]) => report.outcome)).toEqual([
+      { kind: 'dispatched', model: 'first' },
+      { kind: 'started' },
+      { kind: 'interrupted', reason: 'model-changed' },
+    ])
   })
 
   it('sends each settle edge to every attached stage, and seeds every stage up at a reset', async () => {
