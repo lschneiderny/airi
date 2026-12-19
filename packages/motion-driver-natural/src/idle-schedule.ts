@@ -275,15 +275,24 @@ export type IdleEdge
     | { kind: 'errand-ended', errand: IdleErrandKind }
 
 /**
+ * Why the performer refused an order. `off`: no drive, so the layer is off. `suspended`: Natural does not drive the
+ * model. `mode`: she listens, thinks or talks. `blocked`: another layer holds her head or eyes (a pet, a chat glance).
+ * `busy`: an unasked act found another running. `away`: an unasked act other than sleep while the user is away.
+ * `unposed`: a held posture she cannot show now or on this body. `unavailable`: an errand the drive does not list, or
+ * one she is not free for.
+ */
+export type IdleRefusalReason = 'off' | 'suspended' | 'mode' | 'blocked' | 'busy' | 'away' | 'unposed' | 'unavailable'
+
+/**
  * What the performer tells the schedule's owner, in the order it happened. `started` and `errand-started` name the
  * intent that caused them: the order, or for a cue the mind's `cue` intent, null for a cue sent without one. `refused`
- * answers an order the performer could not start when it arrived.
+ * answers an order the performer could not start when it arrived, with the first rule that stopped it.
  */
 export type IdleReport
   = | { kind: 'view', view: IdleView }
     | { kind: 'started', intentId: string | null, seq: number, act: IdleBehaviourKind }
     | { kind: 'ended', seq: number, act: IdleBehaviourKind, how: 'finished' | 'released' | 'woken' | 'woken-on-request' }
-    | { kind: 'refused', intentId: string }
+    | { kind: 'refused', intentId: string, reason: IdleRefusalReason }
     | { kind: 'errand-started', intentId: string, seq: number, errand: IdleErrandKind }
     | { kind: 'errand-ended', seq: number, errand: IdleErrandKind, outcome: IdleErrandOutcome }
 

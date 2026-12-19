@@ -94,7 +94,7 @@ describe('mindActivityLog', () => {
       { kind: 'started', intentId: 'm', seq: 2, act: 'look-around' },
       { kind: 'ended', seq: 1, act: 'peer', how: 'released' },
       { kind: 'started', intentId: null, seq: 3, act: 'about-to-speak' },
-      { kind: 'refused', intentId: 'm' },
+      { kind: 'refused', intentId: 'm', reason: 'busy' },
     ], 2)
 
     expect(log.events.map(event => [event.kind, 'origin' in event ? event.origin : null])).toEqual([

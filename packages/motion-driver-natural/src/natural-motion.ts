@@ -582,7 +582,7 @@ export class NaturalMotion {
     // Not gated: a suspended controller refuses the order at once, and the mind hears it.
     for (const order of inbox.idle.splice(0)) {
       if (this.suspended) {
-        this.idleLayer.refuse(order)
+        this.idleLayer.refuse(order, 'suspended')
         this.idleLayer.drainReports(this.pendingIdleReports)
       }
       else {
