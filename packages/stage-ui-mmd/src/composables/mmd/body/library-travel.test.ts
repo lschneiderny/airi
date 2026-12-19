@@ -724,6 +724,32 @@ describe('mmd library travel', () => {
     expect(mismatch).toBeLessThan(1)
   })
 
+  it('turns her eyes toward a new goal on the first update, from rest and when the goal reverses mid-walk', () => {
+    const { pipeline, body, bone, setInput } = bodyFixture()
+    setInput({ rootMotion: true })
+    body.setLibraryTravel(library)
+    for (let frame = 0; frame < 30; frame++)
+      pipeline.step(1 / 60)
+    const eyeTurn = () => new Euler().setFromQuaternion(bone('左目').quaternion, 'YXZ').y * 180 / Math.PI
+    const attention = () => body.diagnostics.locomotion!.attention!
+    // From rest, facing the viewer: the goal lies off to her side, before the walk engages her body.
+    body.setLocomotionGoal({ goalX: 80, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'tool' })
+    pipeline.step(1 / 60)
+    expect(attention().leading).toBe(true)
+    expect(Math.abs(eyeTurn())).toBeGreaterThan(3)
+    for (let frame = 0; frame < 150; frame++)
+      pipeline.step(1 / 60)
+    expect(body.directorWorld.locomotionMode).toBe('walking')
+    expect(attention().leading).toBe(false)
+    const ahead = eyeTurn()
+    // Go home behind her: the eyes answer on the update the goal changes, while she still walks the old way.
+    body.setLocomotionGoal({ goalX: -80, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'tool' })
+    pipeline.step(1 / 60)
+    expect(attention().leading).toBe(true)
+    expect(Math.abs(eyeTurn() - ahead)).toBeGreaterThan(3)
+    expect(body.directorWorld.locomotionMode).toBe('walking')
+  })
+
   it('walks with the generated gait when no library is given', () => {
     const { pipeline, body, mesh, setInput } = bodyFixture()
     setInput({ rootMotion: true })

@@ -279,10 +279,15 @@ export class MMDLibraryTravel {
     return this.frame?.performer.attention.eyes ?? null
   }
 
+  /** Whether the performer's eyes lead toward a new goal far round her (issue 465), from the update it arrives. */
+  get leading(): boolean {
+    return this.frame?.performer.attention.leading === true
+  }
+
   /** The performer's attention for diagnostics: whether it looks, and its eye and head yaw in degrees; null at rest. */
-  get attention(): { looking: boolean, eyeYawDeg: number, headYawDeg: number } | null {
+  get attention(): { looking: boolean, leading: boolean, eyeYawDeg: number, headYawDeg: number } | null {
     const attention = this.frame?.performer.attention
-    return attention ? { looking: attention.looking, eyeYawDeg: attention.eyes.yaw * 180 / Math.PI, headYawDeg: attention.head.yaw * 180 / Math.PI } : null
+    return attention ? { looking: attention.looking, leading: attention.leading, eyeYawDeg: attention.eyes.yaw * 180 / Math.PI, headYawDeg: attention.head.yaw * 180 / Math.PI } : null
   }
 
   /**

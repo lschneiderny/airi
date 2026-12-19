@@ -236,6 +236,40 @@ describe('library acting', () => {
     expect(Math.abs(looking[stop]!.attention.head.yaw)).toBeLessThan(0.2)
   })
 
+  it('acknowledges a goal changed behind her or off to her side with the eyes on the update it arrives, before any turn', () => {
+    const cue = Math.round(2.5 / DT)
+    for (const changed of [{ x: 0, z: -4, urgency: 0.5 }, { x: 5, z: 3, urgency: 0.5 }]) {
+      const frames = play(4, index => ({ goal: index < cue ? { x: 0, z: 8, urgency: 0.5 } : changed }))
+      const first = frames[cue]!.attention
+      expect(first.leading).toBe(true)
+      expect(Math.abs(first.eyes.yaw)).toBeGreaterThan(5 * Math.PI / 180)
+      // The head follows the eyes within a few updates, before the turn step that answers the goal.
+      const head = frames.findIndex((frame, index) => index >= cue && Math.abs(frame.attention.head.yaw) > 5 * Math.PI / 180)
+      const turn = frames.findIndex((frame, index) => index > cue && frame.travel.id.startsWith('turn-step-'))
+      expect(head).toBeGreaterThanOrEqual(cue)
+      expect(head - cue).toBeLessThanOrEqual(6)
+      expect(turn).toBeGreaterThan(head)
+      expect(Math.sign(frames[head]!.attention.head.yaw)).toBe(Math.sign(first.eyes.yaw))
+    }
+  })
+
+  it('turns toward the side her eyes led to when the new goal lies straight behind her', () => {
+    for (const seed of [1, 2, 3, 4]) {
+      for (const at of [2.2, 2.35, 2.5, 2.65]) {
+        const cue = Math.round(at / DT)
+        const frames = play(at + 2, index => ({ goal: index < cue ? { x: 0, z: 8, urgency: 0.5 } : { x: 0, z: -4, urgency: 0.5 } }), { seed })
+        const eyes = frames[cue]!.attention.eyes.yaw
+        const turn = frames.slice(cue).flatMap(frame => frame.events).find(event => event.kind === 'travel-choice' && Math.abs(event.steer) > 0.5)
+        expect(Math.abs(eyes), `seed ${seed} at ${at}`).toBeGreaterThan(5 * Math.PI / 180)
+        expect(turn, `seed ${seed} at ${at}`).toBeDefined()
+        expect(Math.sign(turn!.kind === 'travel-choice' ? turn!.steer : 0), `seed ${seed} at ${at}`).toBe(Math.sign(eyes))
+        // The eyes keep that side until she faces her way.
+        const led = frames.slice(cue).filter(frame => frame.attention.leading)
+        expect(led.every(frame => Math.sign(frame.attention.eyes.yaw + frame.attention.head.yaw) === Math.sign(eyes)), `seed ${seed} at ${at}`).toBe(true)
+      }
+    }
+  })
+
   it('changes rest now and then without moving her feet, the same way for the same seed', () => {
     const rig = buildLibraryRig(referenceRest())
     const solver = createRigSolver(rig)

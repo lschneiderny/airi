@@ -579,6 +579,7 @@ function bindManagedVrmInstanceRenderLoop() {
         motion.setTravel(props.travel({ ...motion.travelRoot, walks: motion.walks, travel: motion.travelStatus, takeMeasure: () => motion.takeMeasure(), cursor: naturalCursor() }))
       motion?.update(delta)
       gazeReturning.value = motion?.gazeReturning ?? false
+      followEyeLead(motion)
     })
     const activeVrm = vrm.value
     const activeVrmGroup = vrmGroup.value
@@ -1130,6 +1131,21 @@ const lookPos = computed<Vector3 | null>(() => props.trackingMode !== 'none'
   : props.noticeCursor ? cursorFocusPos.value : null)
 /** Where the look-at aims her eyes: a notice while the walk lets her look, otherwise the tracking point or ahead. */
 const eyePos = computed(() => props.trackingMode === 'none' && lookPos.value && !gazeReturning.value ? lookPos.value : focusPos.value)
+
+const eyeLeadPoint = new Vector3()
+let eyeLeading = false
+/**
+ * While the walk leads her eyes toward a new goal (issue 465), the look-at aims along that lead from the same frame; when
+ * it ends, back at `eyePos`. Tracking `mouse` and `camera` keep their own target as the only writer.
+ */
+function followEyeLead(motion: VRMMotion | undefined) {
+  const lead = props.trackingMode === 'none' ? motion?.eyeLead(eyeLeadPoint) ?? null : null
+  if (lead)
+    idleEyeSaccades.instantUpdate(vrm.value, lead)
+  else if (eyeLeading)
+    idleEyeSaccades.instantUpdate(vrm.value, eyePos.value)
+  eyeLeading = lead !== null
+}
 
 const headPoint = new Vector3()
 const headTopPoint = new Vector3()

@@ -13,6 +13,9 @@ import { Quaternion, Vector3 } from 'three'
 import { loadIdleClip, reAnchorRootPositionTrack } from './animation'
 import { applyVRMLibraryPose, facingFlip, readVRMLibraryRest, vrmToLibrary } from './library'
 
+/** How far along her gaze the look-at aims while her eyes lead toward a new goal, in leg lengths. */
+const EYE_LEAD_LEGS = 3
+
 export interface VRMMotionOptions {
   /** Loads the motion library for Natural. Tests pass a failing loader to stand in for an unavailable library. */
   loadLibrary?: () => Promise<MotionLibrary>
@@ -282,7 +285,7 @@ export class VRMMotion {
       weight: 1,
       feet,
       skatePeak,
-      attention: { looking: attention.looking, eyeYawDeg: attention.eyes.yaw * 180 / Math.PI, headYawDeg: attention.head.yaw * 180 / Math.PI },
+      attention: { looking: attention.looking, leading: attention.leading, eyeYawDeg: attention.eyes.yaw * 180 / Math.PI, headYawDeg: attention.head.yaw * 180 / Math.PI },
     }
   }
 
@@ -303,6 +306,24 @@ export class VRMMotion {
    */
   get gazeReturning(): boolean {
     return this.returning && this.state === 'ready' && this.mode !== 'animation'
+  }
+
+  /**
+   * Where her eyes lead while the walk turns them toward a new goal far round her (issue 465), a world point three leg
+   * lengths along her gaze at head height, written to `out`; null otherwise, and outside Natural. A held glance outranks
+   * the lead, so the performer leads only without one.
+   */
+  eyeLead(out: Vector3): Vector3 | null {
+    const attention = this.frame?.performer.attention
+    const head = this.vrm.humanoid.getNormalizedBoneNode('head')
+    if (!attention?.leading || !this.rig || !head || this.state !== 'ready' || this.mode === 'animation')
+      return null
+    const yaw = attention.head.yaw + attention.eyes.yaw
+    const reach = EYE_LEAD_LEGS * this.rig.legLength * (facingFlip(this.vrm) ? -1 : 1)
+    this.vrm.scene.worldToLocal(head.getWorldPosition(out))
+    out.x += Math.sin(yaw) * reach
+    out.z += Math.cos(yaw) * reach
+    return this.vrm.scene.localToWorld(out)
   }
 
   /** True while Natural plays on a rig that can walk, so the stage host may give her goals. */

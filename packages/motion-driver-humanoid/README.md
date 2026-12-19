@@ -58,7 +58,11 @@ deterministic motion algorithms for reusable character motion drivers.
   `speechLead(stress, allowance)` says how long her first sound should wait for the opening beat to prepare, within the
   allowance, and `cancelSpeech()` eases out a beat that has not struck. At rest she changes which leg carries her at a loop exit after a few breaths, chosen from the
   seed. Ordinary attention (`look`) leads with the eyes and lets the head follow with a spring, within limits that
-  narrow while she walks, and it returns to her way before a start, stop, turn or nearby goal. A per-model style
+  narrow while she walks, and it returns to her way before a start, stop, turn or nearby goal. A goal that differs from
+  the one her eyes last answered and lies beyond `ARRIVE_TOLERANCE` and more than 30° round her starts a lead on that
+  update (`attention.leading`): the eyes go toward it and the head follows, before any step turns her, until she faces
+  it within 10°. A goal that only drifts never starts one, and a held look outranks it. Within 10° of straight behind
+  her, the matcher reads the goal on the side the eyes chose, so the turn goes where she looks. A per-model style
   (`energy`, `armCarry`) scales acts and the rest hang, and zero for both is the calibrated default. A 0.3 s blend
   smooths every switch. A library without turns reports a goal behind her as a `needs-turn` fallback and stays at rest; keeping
   still answers a goal she has not reached only when no entry would bring her within `ARRIVE_TOLERANCE` of it, and
