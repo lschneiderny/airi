@@ -244,11 +244,15 @@ export type MindIntent
   /** Play a cue gesture `count` times. The performer queues or refuses it when a running gesture holds its channels. */
     | (IntentBase & { channel: 'posture', kind: 'gesture', gesture: CueGestureKind, count: number })
 
-/** An answer the declaration excludes. Refusals are observer data, never policy input. */
+/**
+ * An answer the mind withheld. `undeclared`: the newest stage's declaration excludes it. `disabled`: a behavior switch
+ * is off, which only a requested `idle-play` reports, so a lab can tell its request was declined. Refusals are observer
+ * data, never policy input.
+ */
 export interface Refusal {
   cause: number
   kind: MindIntent['kind']
-  reason: 'undeclared'
+  reason: 'undeclared' | 'disabled'
 }
 
 export interface MindAnswer {

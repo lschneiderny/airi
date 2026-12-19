@@ -90,14 +90,17 @@ describe.skipIf(skipReason)('t2 mind session on the ForBOOTH rig', () => {
     expect(starts(session, 'manual')).toEqual([])
   }, 60_000)
 
-  it('decides nothing while idle activities are off, ignores requests then, and recovers when they return', () => {
+  it('decides nothing while idle activities are off, declines requests then, and recovers when they return', () => {
     const session = run({
       seconds: 300,
       script: [{ at: 0, kind: 'idle-activities', enabled: false }, { at: 30, kind: 'play', act: 'check-in' }, { at: 150, kind: 'idle-activities', enabled: true }],
     })
     const before = session.events.filter(event => event.at < 150 && event.kind !== 'mode')
 
-    expect(before).toEqual([expect.objectContaining({ kind: 'request', act: 'check-in', at: 30 })])
+    expect(before).toEqual([
+      expect.objectContaining({ kind: 'request', act: 'check-in', at: 30 }),
+      expect.objectContaining({ kind: 'declined', intentKind: 'idle-act', reason: 'disabled', at: 30 }),
+    ])
     expect(starts(session, 'autonomous').length).toBeGreaterThan(0)
   }, 60_000)
 

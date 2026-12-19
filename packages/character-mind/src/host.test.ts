@@ -64,6 +64,7 @@ describe('mind host', () => {
     const newer = stage()
     const olderHandle = host.attach(older.lent)
     const newerHandle = host.attach(newer.lent)
+    expect(host.newest()).toBe(newer.lent)
 
     olderHandle.report([{ kind: 'view', view: idleView }])
     expect(mind.state.idle.view).toBeNull()
@@ -166,6 +167,7 @@ describe('mind host', () => {
     expect(lent.performed).toEqual([expect.objectContaining({ kind: 'idle-act', requested: false })])
 
     handle.detach()
+    expect(host.newest()).toBeUndefined()
     expect(mind.state.performer).toEqual(NO_CAPABILITIES)
     expect(mind.state.idle.view).toEqual(expect.objectContaining({ drive: null }))
     host.dispose()
