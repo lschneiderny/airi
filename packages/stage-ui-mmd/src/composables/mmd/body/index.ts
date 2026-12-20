@@ -326,6 +326,7 @@ export class MMDBody {
           root: { x: this.rootX, z: this.rootZ, yaw: this.rootYaw },
           gait: this.gait && this.gait.weight > 0 ? this.gait : null,
           footPitch: this.performer?.footPitch,
+          hipsPosed: this.libraryOwn < 1,
         })
         if (center && before) {
           center.quaternion.copy(before)

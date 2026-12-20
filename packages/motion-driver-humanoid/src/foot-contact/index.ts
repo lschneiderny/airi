@@ -24,6 +24,14 @@ export interface FootSample extends FootAnchor {
 /** The share of its leg's length a standing foot may stand from its hip before the pelvis drops. */
 export const STANDING_REACH_SHARE = 0.985
 
+/**
+ * The share of its leg's length a posed leg may stand from its hip before the pelvis drops. It keeps the leg out of the
+ * span its IK cannot close, not at the standing reach's soft knee: in the generated stance after a drag, a leg at 0.994
+ * to 0.997 lifted its heel up to 0.023 units (issue 472). Held to the standing reach instead, a long idle on the
+ * generated body dropped her pelvis up to 0.086 units where her feet already met their targets; at this share, 0.038.
+ */
+export const POSED_REACH_SHARE = 0.99
+
 export interface FootContactInput {
   /** Requested translation from the bind hips, in mesh-local model units. */
   readonly pelvisOffset: Vec3
@@ -37,6 +45,13 @@ export interface FootContactInput {
    * short.
    */
   readonly reach?: number
+  /**
+   * Each leg as the frame poses it, mesh-local: the hip before the pelvis offset, and the ankle target its IK will be
+   * given. The pelvis drops further where this leg stands past `POSED_REACH_SHARE`; it never drops less than the bind
+   * hips and planted anchors ask, so a posed leg within that reach changes nothing, and a leg left out keeps the bind
+   * check alone.
+   */
+  readonly reachFrom?: Partial<Record<Foot, { readonly hip: Vec3, readonly ankle: Vec3 }>>
 }
 
 interface ContactState {
@@ -160,11 +175,16 @@ class FootContact {
     for (const side of sides) {
       if (this.contacts[side].c === 0 || this.lengths[side] === 0)
         continue
-      const hip = this.options.legs[side].hip
-      const ground = this.contacts[side].anchor.position
-      const rhoSquared = (hip.x + x - ground.x) ** 2 + (hip.z + z - ground.z) ** 2
-      const rMax = reach * this.lengths[side]
-      required = Math.max(required, hip.y + offset.y - ground.y - Math.sqrt(Math.max(0, rMax ** 2 - rhoSquared)))
+      const drop = (hip: Vec3, ground: Vec3, share: number) => {
+        const rMax = share * this.lengths[side]
+        const rhoSquared = (hip.x + x - ground.x) ** 2 + (hip.z + z - ground.z) ** 2
+        return hip.y + offset.y - ground.y - Math.sqrt(Math.max(0, rMax ** 2 - rhoSquared))
+      }
+      required = Math.max(required, drop(this.options.legs[side].hip, this.contacts[side].anchor.position, reach))
+      // The posed leg only ever lowers the pelvis further: where it stands within its reach, the bind check decides.
+      const posed = input.reachFrom?.[side]
+      if (posed)
+        required = Math.max(required, drop(posed.hip, posed.ankle, POSED_REACH_SHARE))
     }
     // Never smooth below the geometrically required drop; only recovery is eased.
     this.drop = Math.min(maxDrop, Math.max(required, this.drop * Math.exp(-dt / 0.3)))
