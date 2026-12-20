@@ -532,7 +532,8 @@ interface ScenarioCollected {
 
 /**
  * The page side of a scenario. It waits for her to stand still, starts the frame measurement, requests a walk goal
- * 600 DIP away and, one second into the walk, posts playClip. gesture-walk loops the clip (a debug loop skips the
+ * 600 DIP away and posts playClip: gesture-walk one second into the walk, action-preempt on the first walking sample,
+ * so the goal it holds is still distant when the clip stops. gesture-walk loops the clip (a debug loop skips the
  * gesture repeat cooldown, not the ownership rules) and walks her back and forth between the start and the goal until
  * the clip has played on the upper layer during `walking` for `seconds`, or for six times that plus 10 s (a 600 DIP
  * leg spends only about 1.4 s of its starting, walking, stopping and turning in mode `walking`), then posts
@@ -540,7 +541,7 @@ interface ScenarioCollected {
  * sample (while the director is still settling), posts stopClip after `seconds` of playing, and records until the held
  * goal is issued. Every snapshot becomes one row in `stageScenarioColumns` order, `t` in ms since the playClip post.
  */
-function scenarioExpression(scenario: StageScenario, clip: string, seconds: number): string {
+export function scenarioExpression(scenario: StageScenario, clip: string, seconds: number): string {
   return `(async () => {
   const scenario = ${JSON.stringify(scenario)}
   const clip = ${JSON.stringify(clip)}
@@ -591,7 +592,11 @@ function scenarioExpression(scenario: StageScenario, clip: string, seconds: numb
     recording = true
     send('requestGoal', { x, urgency: WALK_URGENCY })
     await until(s => s.locomotion.mode === 'walking', 10000, 'the walk to start')
-    await wait(1000)
+    // A full clip stops her where her current step and a stop take her. Library travel spends only about 1.4 s of a
+    // 600 DIP leg in mode walking, so a stop 1 s in carries her onto the goal and the held goal arrives on the update it
+    // is issued. action-preempt posts at once to hold a goal that is still distant (issue 480).
+    if (scenario === 'gesture-walk')
+      await wait(1000)
     const playAt = performance.now()
     send('playClip', scenario === 'gesture-walk' ? { name: clip, loop: true } : { name: clip })
     let refusal = null
