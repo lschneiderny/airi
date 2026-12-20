@@ -9,6 +9,7 @@ import type { Component, ComponentInternalInstance, VNode } from 'vue'
 import type { StagePerformanceScene } from '../../composables/performance/use-stage-performance-conductor'
 import type { ChatTurnControls } from '../../test/chat-controls'
 
+import { loadSpeechGate } from '@proj-airi/audio/browser'
 import { NaturalMotion } from '@proj-airi/motion-driver-natural'
 import { naturalEmotions } from '@proj-airi/motion-driver-natural/emotions'
 import { presenceBubbleIdle, presenceBubbleThinking } from '@proj-airi/stage-shared'
@@ -33,6 +34,7 @@ import { avatarTouchSettleMs } from '../../libs/avatar-touch/notify'
 import { useLLM } from '../../stores/ai/chat-llm/llm'
 import { useLlmStreamingControlStore } from '../../stores/ai/chat-llm/streaming-control'
 import { useLlmToolsStore } from '../../stores/ai/chat-llm/tools'
+import { useAudioContext } from '../../stores/audio'
 import { useCharacterMindStore } from '../../stores/character-mind'
 import { characterStateContext, useCharacterStateStore } from '../../stores/character-state'
 import { useAvatarTouchStore } from '../../stores/character/avatar-touch'
@@ -713,6 +715,7 @@ describe('stage emotion routing on Live2D', () => {
   // so no clip carried it, and the caption lost a face that the chat bubble kept.
   it('captions an ASCII face that forms its own segment after the clip before it, without synthesizing it', async () => {
     await renderStage('universal')
+    await loadSpeechGate(useAudioContext().audioContext)
     const cards = useAiriCardStore()
     await cards.initialize()
     const sessions = useChatSessionStore()
@@ -720,7 +723,8 @@ describe('stage emotion routing on Live2D', () => {
     const sessionId = sessions.activeSessionId
     onTestFinished(() => sessions.deleteSession(sessionId))
     const synthesized: string[] = []
-    const audio = pcmWav(48_000, 4800, () => 0)
+    // The playback gate announces a clip only once a nonzero sample passed it, so the clip must be audible.
+    const audio = pcmWav(48_000, 4800, index => Math.sin(2 * Math.PI * 220 * index / 48_000) * 10000)
     vi.spyOn(useSpeechStore(), 'createOutput').mockImplementation((_turn, _selection, output) => ({ ...output, synthesize: async (request) => {
       synthesized.push(request.text)
       return new Blob([audio], { type: 'audio/wav' })
