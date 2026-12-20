@@ -381,6 +381,12 @@ export interface StageScenarioRecord {
   refusal: string | null
   /** action-preempt: no goal was issued within 10 s after the stop. */
   timedOut: boolean
+  /**
+   * action-preempt, model units: the goal the clip held when Stop clip was posted, the goal issued after it and her root
+   * on the first sample that showed it, and the director's `goalEnd` on the sample where it cleared (null when it did
+   * not clear within 30 s); null without an issued goal.
+   */
+  resume: { heldX: number | null, goalX: number, fromX: number, end: { outcome: string, goalX: number, rootX: number } | null } | null
   measurement: { fps: number, frames: number, durationMs: number, p95StageMs: number, stages: Record<string, StageTiming> } | null
   series: { columns: string[], rows: unknown[][] }
   load: StageMeasureAttempt
@@ -396,6 +402,7 @@ interface ScenarioCollected {
   /** The director's retry time for a refused request (set for action and dance refractories). */
   retryAfterMs: number | null
   timedOut: boolean
+  resume: StageScenarioRecord['resume']
   measurement: { fps: number, frames: number, durationMs: number, stages: Record<string, StageTiming> } | null
   rows: unknown[][]
 }
@@ -409,7 +416,7 @@ interface ScenarioCollected {
  * leg spends only about 1.4 s of its starting, walking, stopping and turning in mode `walking`), then posts
  * stopClip. action-preempt plays the clip with its own loop setting, requests the goal again at the first performing
  * sample (while the director is still settling), posts stopClip after `seconds` of playing, and records until the held
- * goal is issued. Every snapshot becomes one row in `stageScenarioColumns` order, `t` in ms since the playClip post.
+ * goal is issued and the walk to it ends. Every snapshot becomes one row in `stageScenarioColumns` order, `t` in ms since the playClip post.
  */
 export function scenarioExpression(scenario: StageScenario, clip: string, seconds: number): string {
   return `(async () => {
@@ -474,6 +481,7 @@ export function scenarioExpression(scenario: StageScenario, clip: string, second
     let performed = false
     let stopAt = null
     let timedOut = false
+    let resume = null
     const refused = (s) => {
       if (s.action.performing?.name === clip)
         performed = true
@@ -519,10 +527,24 @@ export function scenarioExpression(scenario: StageScenario, clip: string, second
       if (refusal === null) {
         const playingAt = performance.now()
         stopAt = await until((s, now) => s.action.performing === null || now - playingAt >= spanMs, spanMs + 5000, 'the playing time')
+        const heldX = latest.director.pendingGoal?.x ?? null
         send('stopClip')
         await until(s => s.action.performing === null && s.director.pendingGoal === null && s.director.goalX !== null, 10000, 'the held goal to be issued').catch(() => {
           timedOut = true
         })
+        // Follow the resumed walk until the director ends that goal (a fresh goalEnd, which also marks a replacement at
+        // the same x) or the goal changes, so the record shows how it ended. The frame measurement still ends 500 ms
+        // after the goal is issued, so the stage p95 reads the same frames as before.
+        if (!timedOut) {
+          const goalX = latest.director.goalX
+          const endedBefore = latest.director.goalEnd?.atMs ?? null
+          resume = { heldX, goalX, fromX: latest.locomotion.position.x, end: null }
+          setTimeout(() => send('stopMeasurement'), 500)
+          const ended = await until(s => s.director.goalX !== goalX || (s.director.goalEnd != null && s.director.goalEnd.atMs !== endedBefore), 30000, 'the resumed walk to end').then(() => true, () => false)
+          const end = latest.director.goalEnd
+          if (ended && end)
+            resume.end = { outcome: end.outcome, goalX: end.goalX, rootX: end.rootX }
+        }
         await wait(500)
       }
     }
@@ -536,6 +558,7 @@ export function scenarioExpression(scenario: StageScenario, clip: string, second
       refusal,
       retryAfterMs,
       timedOut,
+      resume,
       measurement: latest.measurement ?? null,
       rows: rows.map(([t, ...rest]) => [Math.round(t - playAt), ...rest]),
     }
@@ -556,8 +579,9 @@ export async function measureScenario(options: { port: number, mode: StageMode, 
   try {
     const discarded: StageMeasureAttempt[] = []
     let refractoryWaits = 0
-    // The longest page-side wait: stand still (60 s), the walk start, the span limit or the playing time, the resume.
-    const budgetSeconds = 60 + 10 + options.seconds * 6 + 10 + 30
+    // The longest page-side wait: stand still (60 s), the walk start, the span limit or the playing time, the resume, the
+    // resumed walk.
+    const budgetSeconds = 60 + 10 + options.seconds * 6 + 10 + 30 + 30
     for (let index = 1; ; index += 1) {
       await waitForQuiet(300_000, options.log)
       options.log(`qa-tools stage: ${options.scenario} with ${options.clip} on the ${options.mode} stage (attempt ${index}/${options.attempts})`)
@@ -595,6 +619,7 @@ export async function measureScenario(options: { port: number, mode: StageMode, 
           stopAtMs: collected.stopAtMs,
           refusal: collected.refusal,
           timedOut: collected.timedOut,
+          resume: collected.resume,
           measurement: measurement && {
             fps: measurement.fps,
             frames: measurement.frames,
