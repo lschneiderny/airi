@@ -520,7 +520,9 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
 
   /**
    * The lead for her goal, started on the update a goal first differs from the one she answered (issue 465): active when
-   * it lies beyond `ARRIVE_TOLERANCE`, so she must still travel to it, and more than `RETURN_HEADING` round her.
+   * it lies beyond `ARRIVE_TOLERANCE`, so she must still travel to it, and more than `RETURN_HEADING` round her. A goal
+   * that moves less than `ARRIVE_TOLERANCE` is the same destination, so a running lead keeps its `LEAD_RELEASE` hold; one
+   * that moves further is a new destination and must lie `RETURN_HEADING` round her to lead afresh.
    */
   function leadFor(intent: LibraryIntent, pose: LibraryPose): typeof lead {
     const goal = goalOf(intent)
@@ -530,12 +532,13 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
       return lead
     }
     if (lead === null || goalApart(goal, lead.goal) > GOAL_CHANGE) {
-      // A lead that runs carries on for a goal that moved while it is still round her, and keeps its side behind her.
+      // A lead that runs keeps its side for a goal behind her, so a new goal there never swaps the eyes across.
       const running = lead?.active === true
+      const moved = running && goalApart(goal, lead!.goal) <= ARRIVE_TOLERANCE
       lead = {
         goal,
         side: running && Math.abs(way.heading) > NEAR_BEHIND ? lead!.side : Math.sign(way.heading) || 1,
-        active: way.distance > ARRIVE_TOLERANCE && Math.abs(way.heading) > (running ? LEAD_RELEASE : RETURN_HEADING),
+        active: way.distance > ARRIVE_TOLERANCE && Math.abs(way.heading) > (moved ? LEAD_RELEASE : RETURN_HEADING),
       }
     }
     return lead
@@ -953,12 +956,13 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
 
   /**
    * Whether a walk is about to ask for her attention: a start, stop, short step or turn plays, or the goal is near or
-   * far round, so the next step brakes or turns.
+   * far round, so the next step brakes or turns. From rest, a new goal far round her asks for it on the update it
+   * arrives, before the step that answers it starts (issue 465).
    */
   function demanding(intent: LibraryIntent, pose: LibraryPose): boolean {
     const entry = current.entry
     if (!entry)
-      return false
+      return leadFor(intent, pose)?.active === true
     if (entry.role !== 'stride' || entry.turn.max > SMALL_TURN)
       return true
     const goal = goalQuery(intent, pose)
