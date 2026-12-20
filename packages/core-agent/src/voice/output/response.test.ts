@@ -1,12 +1,12 @@
-import type { TtsRequest } from '@proj-airi/pipelines-audio'
+import type { PlayedAudio, TtsRequest } from '@proj-airi/pipelines-audio'
 
-import type { SpeechAudio, StreamingTranscriber, TranscriptionEvent } from '../../index'
+import type { SpeechAudio, SpeechOutputEvent, StreamingTranscriber, TranscriptionEvent } from '../../index'
 
 import { AudioInput, Playback } from '@proj-airi/pipelines-audio'
 import { createPushStream } from '@proj-airi/stream-kit'
 import { describe, expect, it, vi } from 'vitest'
 
-import { SPEECH_LEAD_LIMIT_MS, VoiceController } from '../../index'
+import { SPEECH_LEAD_LIMIT_MS, VoiceController, VoiceResponse } from '../../index'
 import { keepOpen, pcmSource } from '../../testing/audio'
 
 describe('voiceController output', () => {
@@ -339,6 +339,486 @@ describe('voiceController output', () => {
     output.close()
     expect(await response.finish()).toBe('finished')
     await controller.close()
+  })
+
+  describe('authored pauses in streamed speech (#481)', () => {
+    /**
+     * A driver on a test clock: each clip lasts one second from its requested start and is fully scheduled at once, so
+     * the group places the next clip on the clock without waiting for an end. A clip starts only once the clock
+     * reaches it, and `endAll` ends every clip.
+     */
+    function clockedPlayback() {
+      const clock = { nowMs: 0 }
+      const starts: number[] = []
+      const pending: (() => void)[] = []
+      const playback = new Playback({ nowMs: () => clock.nowMs, play: (clip) => {
+        const startMs = clip.startAtMs ?? clock.nowMs
+        starts.push(startMs)
+        if (startMs <= clock.nowMs)
+          clip.onStart?.(startMs)
+        const done = Promise.withResolvers<PlayedAudio>()
+        pending.push(() => done.resolve({ throughMs: 1000, interval: { startMs, endMs: startMs + 1000 } }))
+        return { done: done.promise, scheduled: Promise.resolve(startMs + 1000), stop: async () => ({ throughMs: 0 }) }
+      } })
+      return { clock, starts, playback, endAll: () => pending.splice(0).forEach(end => end()) }
+    }
+
+    /**
+     * A provider that returns its whole input as one part without text, once its input ends, or nothing for `silent`
+     * input. `closed` lists the calls whose input ended.
+     */
+    function mergingProvider(inputs: string[], silent = new Set<string>(), closed: number[] = []) {
+      return async (text: ReadableStream<string>) => {
+        const index = inputs.push('') - 1
+        return new ReadableStream<SpeechAudio>({ async start(controller) {
+          for await (const part of text)
+            inputs[index] += part
+          closed.push(index)
+          if (!silent.has(inputs[index]!.trim()))
+            controller.enqueue({ audio: new Blob([inputs[index]!]) })
+          controller.close()
+        } })
+      }
+    }
+
+    it('plays a DELAY between sentences on the playback clock whatever parts the provider returns', async () => {
+      const { starts, playback, endAll } = clockedPlayback()
+      const inputs: string[] = []
+      const specials: string[] = []
+      const controller = new VoiceController({ speech: () => ({ playback, onSpecial: special => specials.push(special), stream: mergingProvider(inputs) }) })
+      const response = controller.openResponse({ sessionId: 'alice', turnId: 'pause' })
+      const speech = response.openSpeech({ purpose: 'answer' })
+      speech.write('First of all, the garden looks lovely. ')
+      speech.special('<|DELAY 1|>')
+      speech.special('<|ACT {"emotion":"happy"}|>')
+      speech.write('Second, the tea is ready now.')
+      speech.end()
+
+      // The first part ends at 1000 ms; the second waits the written second after it.
+      await expect.poll(() => starts).toEqual([0, 2000])
+      expect(specials).toEqual(['<|DELAY 1|>', '<|ACT {"emotion":"happy"}|>'])
+      expect(inputs.map(input => input.trim())).toEqual(['First of all, the garden looks lovely.', 'Second, the tea is ready now.'])
+      endAll()
+      expect(await response.finish()).toBe('finished')
+      await controller.close()
+    })
+
+    it('waits an opening pause from when it was written and adds consecutive pauses', async () => {
+      const { clock, starts, playback, endAll } = clockedPlayback()
+      const inputs: string[] = []
+      const controller = new VoiceController({ speech: () => ({ playback, stream: mergingProvider(inputs) }) })
+      const response = controller.openResponse({ sessionId: 'alice', turnId: 'opening' })
+      const speech = response.openSpeech({ purpose: 'answer' })
+      clock.nowMs = 500
+      speech.special('<|DELAY 1|>')
+      speech.write('Hello there. ')
+      speech.special('<|DELAY 1|>')
+      speech.special('<|BREAK 2|>')
+      speech.write('Bye.')
+      speech.special('<|DELAY 1|>')
+      speech.end()
+
+      await expect.poll(() => starts).toEqual([1500, 1500 + 1000 + 3000])
+      // The pause at the end starts no provider call.
+      expect(inputs.map(input => input.trim())).toEqual(['Hello there.', 'Bye.'])
+      endAll()
+      expect(await response.finish()).toBe('finished')
+      await controller.close()
+    })
+
+    it('keeps the pauses around text that returned no audio', async () => {
+      const { starts, playback, endAll } = clockedPlayback()
+      const inputs: string[] = []
+      const controller = new VoiceController({ speech: () => ({ playback, stream: mergingProvider(inputs, new Set(['B.'])) }) })
+      const response = controller.openResponse({ sessionId: 'alice', turnId: 'silent-middle' })
+      const speech = response.openSpeech({ purpose: 'answer' })
+      speech.write('A. ')
+      speech.special('<|DELAY 1|>')
+      speech.write('B. ')
+      speech.special('<|DELAY 2|>')
+      speech.write('C.')
+      speech.end()
+
+      // A ends at 1000 ms; C waits both pauses, 3 s, after it.
+      await expect.poll(() => starts).toEqual([0, 4000])
+      expect(inputs.map(input => input.trim())).toEqual(['A.', 'B.', 'C.'])
+      endAll()
+      expect(await response.finish()).toBe('finished')
+      await controller.close()
+    })
+
+    it('keeps opening pauses around text that returned no audio', async () => {
+      const { clock, starts, playback, endAll } = clockedPlayback()
+      const inputs: string[] = []
+      const controller = new VoiceController({ speech: () => ({ playback, stream: mergingProvider(inputs, new Set(['A.'])) }) })
+      const response = controller.openResponse({ sessionId: 'alice', turnId: 'silent-opening' })
+      const speech = response.openSpeech({ purpose: 'answer' })
+      clock.nowMs = 500
+      speech.special('<|DELAY 1|>')
+      speech.write('A. ')
+      speech.special('<|DELAY 2|>')
+      speech.write('C.')
+      speech.end()
+
+      // Written at 500 ms, the pauses end one after the other at 3500 ms.
+      await expect.poll(() => starts).toEqual([3500])
+      endAll()
+      expect(await response.finish()).toBe('finished')
+      await controller.close()
+    })
+
+    it('ends the provider input at a pause and starts the next call before the reply or the audio ends', async () => {
+      const { starts, playback, endAll } = clockedPlayback()
+      const inputs: string[] = []
+      const closed: number[] = []
+      const controller = new VoiceController({ speech: () => ({ playback, stream: mergingProvider(inputs, new Set(), closed) }) })
+      const response = controller.openResponse({ sessionId: 'alice', turnId: 'prefetch' })
+      const speech = response.openSpeech({ purpose: 'answer' })
+      speech.write('One. ')
+      speech.special('<|DELAY 1|>')
+      speech.write('Two. And')
+
+      // The reply is still open and no clip has ended: the first input ended at the pause and its part is placed.
+      await expect.poll(() => closed).toEqual([0])
+      await expect.poll(() => starts).toEqual([0])
+      expect(inputs.map(input => input.trim())).toEqual(['One.', 'Two.'])
+      speech.write(' three.')
+      speech.end()
+      await expect.poll(() => starts).toEqual([0, 2000])
+      endAll()
+      expect(await response.finish()).toBe('finished')
+      await controller.close()
+    })
+
+    it('fails the speech when a provider cancels its input before the speech ends it', async () => {
+      const { playback } = clockedPlayback()
+      const merging = mergingProvider([])
+      let calls = 0
+      const gaveUp = Promise.withResolvers<void>()
+      const controller = new VoiceController({ speech: () => ({ playback, stream: async (text) => {
+        if (calls++ === 0)
+          return merging(text)
+        // The call after the pause gives up on its input while the audio before the pause still plays.
+        await text.cancel('Provider closed')
+        gaveUp.resolve()
+        return new ReadableStream<SpeechAudio>({ start: controller => controller.close() })
+      } }) })
+      const response = controller.openResponse({ sessionId: 'alice', turnId: 'provider-closed' })
+      const speech = response.openSpeech({ purpose: 'answer' })
+      speech.write('One. ')
+      speech.special('<|DELAY 1|>')
+      speech.write('Two. And')
+      await gaveUp.promise
+      speech.end()
+
+      expect(await speech.done).toMatchObject({ status: 'failed', error: { message: 'Speech provider completed before text input ended' } })
+      await controller.close()
+    })
+
+    /** Follows `tts-request` and `tts-result` pairs as a consumer would, recording any result without its request. */
+    function requestTracker() {
+      const open = new Set<string>()
+      const requested: string[] = []
+      const orphans: string[] = []
+      const listen = (event: SpeechOutputEvent) => {
+        if (event.type === 'tts-request') {
+          requested.push(event.segmentId)
+          open.add(event.segmentId)
+        }
+        if (event.type === 'tts-result' && !open.delete(event.segmentId))
+          orphans.push(event.segmentId)
+      }
+      return { open, requested, orphans, listen }
+    }
+
+    it.each(['cancel', 'finish'] as const)('pairs every request with one later result when a listener calls %s during a request', async (action) => {
+      const { starts, playback, endAll } = clockedPlayback()
+      const inputs: string[] = []
+      const controller = new VoiceController({ speech: () => ({ playback, stream: mergingProvider(inputs) }) })
+      const response = controller.openResponse({ sessionId: 'alice', turnId: `reentrant-${action}` })
+      let requests = 0
+      response.subscribe((event) => {
+        if (event.type !== 'tts-request' || ++requests !== 2)
+          return
+        if (action === 'cancel') {
+          response.cancel('Stop speaking')
+          return
+        }
+        void response.finish()
+        // The ended speech takes no more input, even while the write that announced the request still delivers.
+        speech.flush()
+      })
+      const tracker = requestTracker()
+      response.subscribe(tracker.listen)
+      const speech = response.openSpeech({ purpose: 'answer' })
+      speech.write('One. ')
+      speech.special('<|DELAY 1|>')
+      speech.write('Two')
+      speech.special('<|DELAY 1|>')
+      speech.write('Three. And')
+      expect(speech.write(' Late.')).toEqual({ status: 'closed' })
+
+      await expect.poll(() => tracker.open.size).toBe(0)
+      // Finishing ends the speech after the write that announced the request, so all of its text and pauses keep their
+      // order; cancelling starts no provider.
+      await expect.poll(() => starts).toEqual(action === 'finish' ? [0, 2000, 4000] : [])
+      expect(inputs.map(input => input.trim())).toEqual(action === 'finish' ? ['One.', 'Two', 'Three. And'] : [])
+      endAll()
+      await response.finish()
+      expect(tracker.requested).toHaveLength(action === 'finish' ? 3 : 2)
+      expect(tracker.orphans).toEqual([])
+      expect(tracker.open.size).toBe(0)
+      await controller.close()
+    })
+
+    it.each(['cancel', 'finish'] as const)('closes a finishing response once when a listener calls %s during its last text', async (action) => {
+      const { starts, playback, endAll } = clockedPlayback()
+      const closed = vi.fn()
+      const response = new VoiceResponse({ sessionId: 'alice', turnId: `closing-${action}` }, { playback, stream: mergingProvider([]) }, closed)
+      let requests = 0
+      response.subscribe((event) => {
+        if (event.type === 'tts-request' && ++requests === 2)
+          action === 'cancel' ? response.cancel('Stop speaking') : void response.finish()
+      })
+      const speech = response.openSpeech({ purpose: 'answer' })
+      speech.write('One. ')
+      speech.special('<|DELAY 1|>')
+      speech.write('Two')
+
+      // Finishing releases the held text, whose request event a listener answers.
+      const finished = response.finish()
+      expect(requests).toBe(2)
+      await expect.poll(() => starts).toEqual(action === 'cancel' ? [] : [0, 2000])
+      endAll()
+      expect(await finished).toBe(action === 'cancel' ? 'cancelled' : 'finished')
+      expect(closed).toHaveBeenCalledTimes(1)
+    })
+
+    it('delivers all accepted text and settles when a callback throws during a write that a listener ended', async () => {
+      const { starts, playback, endAll } = clockedPlayback()
+      const closed = vi.fn()
+      const inputs: string[] = []
+      let delays = 0
+      const onSpecial = () => {
+        if (++delays === 2)
+          throw new Error('Special handler failed')
+      }
+      const response = new VoiceResponse({ sessionId: 'alice', turnId: 'throwing' }, { playback, onSpecial, stream: mergingProvider(inputs) }, closed)
+      let requests = 0
+      response.subscribe((event) => {
+        if (event.type === 'tts-request' && ++requests === 2)
+          void response.finish()
+      })
+      const speech = response.openSpeech({ purpose: 'answer' })
+      speech.write('One. ')
+      speech.special('<|DELAY 1|>')
+      speech.write('Two')
+      speech.special('<|DELAY 1|>')
+      // The write raises the callback's error only after delivering its text, and the end that waited for it runs.
+      expect(() => speech.write('Three. And')).toThrow('Special handler failed')
+      expect(speech.write(' Late.')).toEqual({ status: 'closed' })
+
+      await expect.poll(() => starts).toEqual([0, 2000, 4000])
+      expect(inputs.map(input => input.trim())).toEqual(['One.', 'Two', 'Three. And'])
+      endAll()
+      expect(await response.finish()).toBe('finished')
+      expect(closed).toHaveBeenCalledTimes(1)
+    })
+
+    it('ends every producer of a finishing response before raising a callback error from a final flush', async () => {
+      const { starts, playback, endAll } = clockedPlayback()
+      const closed = vi.fn()
+      const inputs: string[] = []
+      let specials = 0
+      const onSpecial = () => {
+        if (++specials === 1)
+          throw new Error('Special handler failed')
+      }
+      const response = new VoiceResponse({ sessionId: 'alice', turnId: 'two-producers' }, { playback, onSpecial, stream: mergingProvider(inputs) }, closed)
+      const first = response.openSpeech({ purpose: 'answer' })
+      first.write('One')
+      first.special('<|DELAY 1|>')
+      const second = response.openSpeech({ purpose: 'answer' })
+      second.write('Two')
+
+      // The first producer's final flush throws; the second still ends, and then the error reaches the caller.
+      expect(() => response.finish()).toThrow('Special handler failed')
+      expect(second.write(' Late.')).toEqual({ status: 'closed' })
+      await expect.poll(() => inputs.map(input => input.trim())).toEqual(['One', 'Two'])
+      // The second producer plays after the first.
+      await expect.poll(() => starts).toEqual([0])
+      endAll()
+      await expect.poll(() => starts).toEqual([0, 1000])
+      endAll()
+      expect(await response.finish()).toBe('finished')
+      expect(closed).toHaveBeenCalledTimes(1)
+    })
+
+    it('stops delivering a write once a callback cancels the response, and raises its error', async () => {
+      const { playback } = clockedPlayback()
+      const closed = vi.fn()
+      const specials: string[] = []
+      const onSpecial = (special: string) => {
+        specials.push(special)
+        response.cancel('Stop speaking')
+        throw new Error('Special handler failed')
+      }
+      const response = new VoiceResponse({ sessionId: 'alice', turnId: 'cancelling-callback' }, { playback, onSpecial, stream: mergingProvider([]) }, closed)
+      const speech = response.openSpeech({ purpose: 'answer' })
+      speech.write('One. ')
+      speech.special('<|DELAY 1|>')
+      speech.special('<|ACT {"emotion":"happy"}|>')
+
+      expect(() => speech.write('Two. And')).toThrow('Special handler failed')
+      // The control after the cancelling one in the same segment is never sent.
+      expect(specials).toEqual(['<|DELAY 1|>'])
+      expect(await response.finish()).toBe('cancelled')
+      expect(closed).toHaveBeenCalledTimes(1)
+    })
+
+    it('fails the speech at a playback clock failure during its final pause, so no later text skips the silence', async () => {
+      const { starts, playback } = clockedPlayback()
+      const closed = vi.fn()
+      const inputs: string[] = []
+      const response = new VoiceResponse({ sessionId: 'alice', turnId: 'clock-failure-end' }, { playback, stream: mergingProvider(inputs) }, closed)
+      const speech = response.openSpeech({ purpose: 'answer' })
+      speech.write('One')
+      speech.special('<|DELAY 1|>')
+      speech.write('Two')
+
+      const clock = vi.spyOn(playback, 'nowMs').mockImplementation(() => {
+        throw new Error('Clock failed')
+      })
+      expect(() => response.finish()).toThrow('Clock failed')
+      clock.mockRestore()
+
+      expect(await response.finish()).toBe('failed')
+      expect(await speech.done).toMatchObject({ status: 'failed', error: { message: 'Clock failed' } })
+      expect(inputs.join('')).not.toContain('Two')
+      expect(starts).toEqual([])
+      expect(closed).toHaveBeenCalledTimes(1)
+    })
+
+    it('fails the speech at a playback clock failure during a write, and delivers none of its held text later', async () => {
+      const { starts, playback } = clockedPlayback()
+      const closed = vi.fn()
+      const inputs: string[] = []
+      const response = new VoiceResponse({ sessionId: 'alice', turnId: 'clock-failure-write' }, { playback, stream: mergingProvider(inputs) }, closed)
+      const speech = response.openSpeech({ purpose: 'answer' })
+      speech.write('One')
+      speech.special('<|DELAY 1|>')
+
+      const clock = vi.spyOn(playback, 'nowMs').mockImplementation(() => {
+        throw new Error('Clock failed')
+      })
+      expect(() => speech.write('Two. And')).toThrow('Clock failed')
+      clock.mockRestore()
+
+      expect(speech.write(' Late.')).toEqual({ status: 'closed' })
+      expect(await response.finish()).toBe('failed')
+      expect(inputs.join('')).not.toMatch(/Two|And|Late/)
+      expect(starts).toEqual([])
+      expect(closed).toHaveBeenCalledTimes(1)
+    })
+
+    it('raises a clock failure in a nested write over an earlier callback error, and delivers no held text after it', async () => {
+      const { starts, playback } = clockedPlayback()
+      const closed = vi.fn()
+      const inputs: string[] = []
+      let specials = 0
+      const onSpecial = () => {
+        if (++specials === 1)
+          throw new Error('Special handler failed')
+        if (specials > 2)
+          return
+        // The second special writes a pause and more text while the clock fails, then finishes the response.
+        const clock = vi.spyOn(playback, 'nowMs').mockImplementation(() => {
+          throw new Error('Clock failed')
+        })
+        try {
+          speech.special('<|DELAY 1|>')
+          speech.write('Nested. More')
+        }
+        finally {
+          clock.mockRestore()
+          void response.finish()
+        }
+      }
+      const response = new VoiceResponse({ sessionId: 'alice', turnId: 'nested-clock-failure' }, { playback, onSpecial, stream: mergingProvider(inputs) }, closed)
+      const speech = response.openSpeech({ purpose: 'answer' })
+      speech.write('One. ')
+      speech.special('<|ACT {"emotion":"happy"}|>')
+      speech.write('Two')
+      speech.special('<|ACT {"emotion":"calm"}|>')
+
+      // One write delivers both specials: the first callback throws, the second one's nested write hits the clock.
+      expect(() => speech.write('Three. And')).toThrow('Clock failed')
+      expect(specials).toBe(2)
+      expect(await response.finish()).toBe('failed')
+      expect(inputs.join('')).not.toMatch(/Nested|More|And/)
+      expect(starts).toEqual([])
+      expect(closed).toHaveBeenCalledTimes(1)
+    })
+
+    it('settles every queued request of a cancelled response before its listeners close', async () => {
+      const { playback } = clockedPlayback()
+      const controller = new VoiceController({ speech: () => ({ playback, stream: async (text) => {
+        void (async () => {
+          for await (const _ of text) {}
+        })()
+        return new ReadableStream<SpeechAudio>()
+      } }) })
+      const response = controller.openResponse({ sessionId: 'alice', turnId: 'queued' })
+      const tracker = requestTracker()
+      const settled = Promise.withResolvers<void>()
+      response.subscribe((event) => {
+        tracker.listen(event)
+        if (event.type === 'tts-result')
+          settled.resolve()
+      })
+      const speech = response.openSpeech({ purpose: 'answer' })
+      for (const word of ['One', 'Two', 'Three', 'Four', 'Five']) {
+        speech.write(`${word}. `)
+        speech.special('<|DELAY 1|>')
+      }
+      speech.write('Six. More')
+
+      await settled.promise
+      response.cancel('Stop speaking')
+      await response.finish()
+      expect(tracker.requested).toHaveLength(6)
+      expect(tracker.orphans).toEqual([])
+      expect(tracker.open.size).toBe(0)
+      await controller.close()
+    })
+
+    it('never starts the audio after a pause that a stop interrupts, and the next turn starts without it', async () => {
+      const { clock, starts, playback, endAll } = clockedPlayback()
+      const started = vi.fn()
+      const inputs: string[] = []
+      const controller = new VoiceController({ speech: () => ({ playback, onPlaybackStart: started, stream: mergingProvider(inputs) }) })
+      const response = controller.openResponse({ sessionId: 'alice', turnId: 'stopped' })
+      const speech = response.openSpeech({ purpose: 'answer' })
+      speech.write('One. ')
+      speech.special('<|DELAY 1|>')
+      speech.write('Two.')
+      speech.end()
+      await expect.poll(() => starts).toEqual([0, 2000])
+      clock.nowMs = 1500
+      speech.cancel('Stop speaking')
+      expect(await response.finish()).toBe('finished')
+      expect(started).toHaveBeenCalledTimes(1)
+
+      endAll()
+      const next = controller.openResponse({ sessionId: 'alice', turnId: 'next' })
+      const reply = next.openSpeech({ purpose: 'answer' })
+      reply.write('Three.')
+      reply.end()
+      await expect.poll(() => starts).toEqual([0, 2000, 1500])
+      endAll()
+      expect(await next.finish()).toBe('finished')
+      await controller.close()
+    })
   })
 
   it('sends speech text without markdown and keeps special tokens in order', async () => {
