@@ -82,6 +82,11 @@ export interface LibraryIntent {
   /** Ordinary attention: a point she looks at, in leg lengths; null looks along her way. */
   look?: { target: Vec3 } | null
   /**
+   * False keeps her eyes and head off every look and lead, as a host's look-at switch does; a lead still picks the side
+   * her turn takes. Absent or true attends.
+   */
+  attend?: boolean
+  /**
    * The heading she turns to at rest without a goal, radians from +Z toward +X, such as toward the viewer after she
    * arrives. Null or absent keeps the heading she has.
    */
@@ -982,30 +987,36 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
   }
 
   function attend(intent: LibraryIntent, pose: LibraryPose, dt: number): void {
-    const returning = Boolean(intent.look) && demanding(intent, pose)
-    let goal: GazeAngles | null = null
-    if (intent.look && !returning) {
-      const world = worldOf(pose)
-      const toward = rotate(yawQuat(-heading()), sub(intent.look.target, world.position.head))
-      goal = { yaw: Math.atan2(toward[0], toward[2]), pitch: -Math.atan2(toward[1], Math.hypot(toward[0], toward[2])) }
-    }
     // A goal far round her is where her way now lies: the eyes go there on the update it arrives and the head follows,
     // before any step turns her, and they come back as she faces it (issue 465).
-    const looking = goal !== null
     const way = goalQuery(intent, pose)
     const led = leadFor(intent, pose)
+    let leadYaw: number | null = null
     if (way && led?.active) {
       // The way unwound to the lead's side, so a goal behind her never swaps the eyes across.
       const yaw = Math.sign(way.heading) !== led.side && Math.abs(way.heading) > Math.PI / 2 ? way.heading + led.side * 2 * Math.PI : way.heading
       if (Math.abs(yaw) < LEAD_RELEASE || way.distance <= ARRIVE_TOLERANCE)
         led.active = false
-      else if (!looking)
-        goal = { yaw, pitch: 0 }
+      else
+        leadYaw = yaw
     }
-    const leading = !looking && led?.active === true
+    const attends = intent.attend !== false
+    const look = attends ? intent.look : null
+    const returning = Boolean(look) && demanding(intent, pose)
+    let goal: GazeAngles | null = null
+    if (look && !returning) {
+      const world = worldOf(pose)
+      const toward = rotate(yawQuat(-heading()), sub(look.target, world.position.head))
+      goal = { yaw: Math.atan2(toward[0], toward[2]), pitch: -Math.atan2(toward[1], Math.hypot(toward[0], toward[2])) }
+    }
+    const looking = goal !== null
+    const leading = attends && !looking && leadYaw !== null
+    if (leading)
+      goal = { yaw: leadYaw!, pitch: 0 }
     const limits = travelling() ? TRAVEL_ATTENTION : REST_ATTENTION
     const angles = attention.step(dt, goal, limits)
-    gaze = { ...angles, looking, returning, leading }
+    // Switched off, her attention eases to her way unseen, so switching it back on starts from there.
+    gaze = attends ? { ...angles, looking, returning, leading } : { eyes: { yaw: 0, pitch: 0 }, head: { yaw: 0, pitch: 0 }, looking: false, returning: false, leading: false }
   }
 
   function setStyle(next: LibraryStyle): void {

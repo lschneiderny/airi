@@ -309,9 +309,10 @@ export class MMDLibraryTravel {
 
   /**
    * Steps the performer toward the director's goal. Without a goal she stops, turns to the facing the last goal asked
-   * for, and rests; the library lets go once she rests there.
+   * for, and rests; the library lets go once she rests there. With `attend` false her eyes and head take no look or
+   * lead, as the look-at switch asks.
    */
-  step(dt: number, goal: MMDLocomotionGoal | null, look: Vector3 | null = null): void {
+  step(dt: number, goal: MMDLocomotionGoal | null, look: Vector3 | null = null, attend = true): void {
     if (goal && goal.goalX !== null)
       this.facing = goal.arriveFacing
     const request = { goal: goal && goal.goalX !== null ? { x: goal.goalX, urgency: goal.urgency } : null, facing: this.facing }
@@ -322,7 +323,7 @@ export class MMDLibraryTravel {
     if (request.goal !== null && !this.holds && this.stance.kept)
       this.travel.plant(this.stanceFeet)
     const target = look && this.toLibrary(look)
-    this.frame = this.travel.step(dt, { act: null, look: target && { target } }, request)
+    this.frame = this.travel.step(dt, { act: null, look: target && { target }, attend }, request)
     this.restSeconds = request.goal === null && this.frame.mode === 'idle' ? this.restSeconds + dt : 0
     // The performer settles before it turns to face; the library keeps her legs until that turn is done.
     this.facingPending = request.goal === null && facingTurnPending(this.travel.root.yaw, this.facing, this.restSeconds)
