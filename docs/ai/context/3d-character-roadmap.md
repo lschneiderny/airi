@@ -1398,3 +1398,27 @@ The audio package's browser tests check the gate on a real Web Audio clock at 48
 - A withdrawal on a settled group leaves the next group alone.
 
 Open, found here and not caused by this change: on MMD a turn's first sound comes 1.1 to 2.2 s after the send, against 0.1 to 0.3 s on VRM, on main as well. Checked on Linux KDE only; macOS is not checked.
+
+### Authored pauses in streamed speech (2026-12-20)
+
+[Issue 481](https://github.com/lschneiderny/airi/issues/481): a streaming provider received a whole reply as one text input, and its audio parts played back to back, so `<|DELAY 1|>` between two sentences left no silence. In the controlled replay of issue 376 on a4819f0e3, two sentences with 3.35 s of audio spanned 4.35 s in all four buffered runs and 3.35 s in all eight streamed runs.
+
+`SpeechStream` now gives the provider each run of text between BREAK and DELAY pauses as its own input, so no audio part can span a pause, whatever parts the provider returns and whether or not they carry text. The first call starts with the speech, and each later one when the first text to speak after its pause is released, so it synthesizes while earlier audio still plays and a pause at the end starts none. A provider that ends its input early fails the speech, as before. The first part after a pause waits that pause after the end of the audio before it on the playback clock. Before any audio, a pause counts from when it was written, as in the buffered pipeline. Pauses around text that returned no audio add up. Other controls still arrive with the text. A pause after the last text is not held: the producer settles when its audio ends. Only a later producer of the same response could follow it, and the app opens one producer per response. No shipping provider streams.
+
+The live runs replayed the same turns in the running app on Linux, in a KWin session of `pnpm qa:display` with a private audio sink: the development MMD rig and AvatarSample A, standing and walking toward the cursor. A controlled provider replaced only synthesis: it decoded the replay voice and returned 100 ms PCM blocks. The split variant returned one part per sentence of its input. The merged variant returned its whole input as one part without text. Everything after the provider, including the response, the playback, the speech acting, the captions, and the lips, was the app's own code. Each scheduled buffer was logged on the Web Audio clock. A Stop was pressed through the floating chat's Stop button 400 ms into the pause of a second pause turn, and the sink was recorded.
+
+| Audio clock | Buffered | Streamed before | Streamed after, split | Streamed after, merged |
+| --- | --- | --- | --- | --- |
+| Span of the pause turn, 3.35 s of audio | 4.35 s | 3.35 s | 4.35 s | 4.35 s |
+| Silence of a written 1 s DELAY | 1000.0 ms | none | 1000.0 ms | 1000.0 ms |
+| Largest gap in the turn without a pause | none | none | none | none |
+
+All four combinations of rig and posture match in each column. Every walking pause began while she was turning or walking.
+
+- **Starvation:** the provider was paced at twice real time. On MMD while walking, a late block left gaps of up to 17.3 ms within a sentence, and never one of 20 ms or more. Those gaps are the provider's, not a written pause. Every other run had none.
+- **Lead-in:** each turn's first buffer took at most 150 ms, and the buffer after a pause took none. Whether MMD takes one follows the speech gaps section above: it took none while walking and on some standing openings.
+- **Captions:** the caption of the sentence after the pause arrived 24 to 52 ms after that sentence's first sample left the output on MMD, and 26 to 30 ms before it on VRM, against the 25 ms output latency. Both match the first sentence, so no caption came early. The merged provider's parts carry no text, so it showed none.
+- **Lips and gestures:** the stresses of the sentence after the pause are placed on the playback clock at its scheduled start, after the pause, and its start notice, which sets speaking state and the mouth, waits until it is audible. The speaking state of the sentence before the pause ends with it.
+- **Stop during the pause:** at 403 to 461 ms into the pause, the speech after it never sounded (sink RMS 0.0 for 2.7 s, against about 3650 before), no caption followed, and the turn's speech ended 2 to 5 ms after the Stop on VRM and 51 to 75 ms after it on MMD. The next turn spoke with the same lead-in as the earlier turn without a pause, and no gap.
+
+Open: a pause after the last text is not held, as described above. Checked on Linux KDE only; macOS is not checked. The owner has not listened to the takes.
