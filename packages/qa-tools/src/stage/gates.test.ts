@@ -158,7 +158,7 @@ function gestureRows(edit: (row: Row, index: number) => Row = row => row): Row[]
 
 /**
  * Walk lead-in, 5 settling samples (gait still on by the director's design), 100 playing samples with the gait off, the
- * clear at t 10.6 s and the held goal issued `resumeMs` later.
+ * clear at t 10.6 s, the held goal issued `resumeMs` later and walked for 1.5 s.
  */
 function preemptRows(options: { resumeMs?: number | null, edit?: (row: Row, index: number) => Row } = {}): Row[] {
   const { resumeMs = 500, edit = row => row } = options
@@ -169,13 +169,15 @@ function preemptRows(options: { resumeMs?: number | null, edit?: (row: Row, inde
     rows.push([500 + index * 100, 'idle', false, 0, 0.001, 'dance-long', 'full', 'playing', true, null])
   for (let t = 10_600; t <= 14_000; t += 100) {
     const issued = resumeMs !== null && t >= 10_600 + resumeMs
-    rows.push([t, issued ? 'walking' : 'idle', true, 0.001, 0.001, null, null, null, !issued, issued ? 10 : null])
+    const arrived = issued && t >= 10_600 + resumeMs + 1_500
+    rows.push([t, issued && !arrived ? 'walking' : 'idle', true, 0.001, 0.001, null, null, null, !issued, issued && !arrived ? 10 : null])
   }
   return rows.map(edit)
 }
 
 const gestureWalk = (rows: Row[], extra?: Record<string, unknown>) => gateGestureWalk(readStageEvidence('gw', scenarioRecord('gesture-walk', rows, extra)))
-const actionPreempt = (rows: Row[], extra?: Record<string, unknown>) => gateActionPreempt(readStageEvidence('ap', scenarioRecord('action-preempt', rows, extra)))
+const arrivedResume = { heldX: 10, goalX: 10, fromX: 4, end: { outcome: 'arrived', goalX: 10, rootX: 10.02 } }
+const actionPreempt = (rows: Row[], extra?: Record<string, unknown>) => gateActionPreempt(readStageEvidence('ap', scenarioRecord('action-preempt', rows, { stopAtMs: 10_500, resume: arrivedResume, ...extra })))
 
 describe('stage-gesture-walk', () => {
   it('judges the contact-point skate of a record that has it, and the ankle skate of an older record without that column', () => {
@@ -236,6 +238,7 @@ describe('stage-action-preempt', () => {
     expect(result.verdict).toBe('PASS')
     expect(check(result, 'ap performance').detail).toBe('105 samples performing dance-long on the full layer: 100 playing, 5 settling (settling keeps the gait on and is not gated)')
     expect(check(result, 'ap goal resume').detail).toContain('goal issued 0.5 s after action.performing cleared')
+    expect(check(result, 'ap resumed walk').detail).toBe('15 samples on the move from root 4 for the goal at 10; arrived at root 10.02')
   })
 
   it('fails a playing sample with the gait on and names it', () => {
@@ -254,6 +257,36 @@ describe('stage-action-preempt', () => {
   it('fails a goal resumed later than 3 s or never', () => {
     expect(check(actionPreempt(preemptRows({ resumeMs: 3_100 })), 'ap goal resume')).toMatchObject({ pass: false, detail: expect.stringContaining('3.1 s') })
     expect(check(actionPreempt(preemptRows({ resumeMs: null })), 'ap goal resume')).toMatchObject({ pass: false, detail: 'no goal issued after action.performing cleared at t 10.6 s' })
+  })
+
+  it('fails a held goal her stop already reached, which arrives on the update it is issued (issue 480)', () => {
+    const reached = preemptRows({ edit: row => row[0] === 11_100 ? [row[0], 'idle', true, 0.001, 0.001, null, null, null, false, 10] as Row : row[0] > 11_100 ? [row[0], 'idle', true, 0.001, 0.001, null, null, null, false, null] as Row : row })
+    const result = actionPreempt(reached, { resume: { ...arrivedResume, fromX: 10.01, end: { outcome: 'arrived', goalX: 10, rootX: 10.01 } } })
+
+    expect(check(result, 'ap goal resume').pass).toBe(true)
+    expect(check(result, 'ap resumed walk')).toMatchObject({ pass: false, detail: expect.stringContaining('she never left idle for it') })
+    expect(result.verdict).toBe('FAIL')
+  })
+
+  it('fails a resumed walk that moves closer and is then cleared short of the goal', () => {
+    const cancelled = actionPreempt(preemptRows(), { resume: { ...arrivedResume, end: { outcome: 'cancelled', goalX: 10, rootX: 5 } } })
+
+    expect(check(cancelled, 'ap resumed walk')).toMatchObject({ pass: false, detail: expect.stringContaining('the director ended goal 10 as cancelled') })
+  })
+
+  it('fails a goal other than the held one, a walk that never ends, and a record without a resume', () => {
+    expect(check(actionPreempt(preemptRows(), { resume: { ...arrivedResume, heldX: 12 } }), 'ap resumed walk').detail).toContain('the issued goal is not the held goal at 12')
+    const otherGoal = preemptRows({ edit: row => row[9] === 10 && row[0] > 10_600 ? [...row.slice(0, 9), 12] as Row : row })
+    expect(check(actionPreempt(otherGoal), 'ap resumed walk').detail).toContain('the samples issued goal 12')
+    expect(check(actionPreempt(preemptRows(), { resume: { ...arrivedResume, end: null } }), 'ap resumed walk').detail).toContain('it did not end')
+    expect(check(actionPreempt(preemptRows(), { resume: null }), 'ap resumed walk')).toMatchObject({ pass: false, detail: 'no resume record' })
+  })
+
+  it('fails a clip that ended on its own before Stop clip was posted, or a record without the stop time', () => {
+    const result = actionPreempt(preemptRows(), { stopAtMs: 10_600 })
+
+    expect(check(result, 'ap goal resume')).toMatchObject({ pass: false, detail: 'dance-long ended at t 10.6 s, before Stop clip was posted' })
+    expect(check(actionPreempt(preemptRows(), { stopAtMs: null }), 'ap goal resume')).toMatchObject({ pass: false, detail: 'no Stop clip time recorded' })
   })
 
   it('fails the stage budget and a run in which the clip never played', () => {
