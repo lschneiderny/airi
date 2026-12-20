@@ -2,14 +2,14 @@ import type { Foot, FootAnchor, LegGeometry } from '@proj-airi/motion-driver-hum
 import type { FootGeometry, LocomotionFoot, LocomotionFrame } from '@proj-airi/motion-driver-humanoid/locomotion'
 import type { TurnStep } from '@proj-airi/motion-driver-humanoid/look-at'
 import type { BodyFootStep } from '@proj-airi/motion-driver-humanoid/performance'
-import type { AnimationClip, Bone, Matrix4 } from 'three'
+import type { AnimationClip, Bone } from 'three'
 
 import type { MMDCleanPose, MMDFrameContext } from '../frame-pipeline'
 import type { MMDBodyPose } from './pose'
 
 import { createFootContact, planFootPlacement, planFootSteps, STANDING_REACH_SHARE } from '@proj-airi/motion-driver-humanoid/foot-contact'
 import { ballRoll, GAIT_REACH_SHARE } from '@proj-airi/motion-driver-humanoid/locomotion'
-import { Euler, Quaternion, Vector3 } from 'three'
+import { Euler, Matrix4, Quaternion, Vector3 } from 'three'
 
 import { toRigTraits } from '../rig'
 
@@ -122,6 +122,11 @@ export interface FootContactInput {
    * the rig has roll geometry; a pitch of 0 or above leaves the foot flat. Omitted, every foot stays flat.
    */
   footPitch?: Readonly<Record<Foot, number>>
+  /**
+   * Whether the hips this stage reads are the hips she shows: false while standing library acting owns her hips, which
+   * it poses after this stage. Omitted, true.
+   */
+  hipsPosed?: boolean
 }
 
 /**
@@ -317,6 +322,33 @@ export class MMDFootContact {
   }
 
   /**
+   * Each settled standing leg as the planner checks its reach: the hip, mesh-local, without the pelvis translation the
+   * torso stage already applied, as it stands now that her facing has turned it with the center, and the ankle target
+   * `seat` gives a planted foot under its standing roll. A leg with no planted place, a step under way or starting this
+   * frame, or a held pivot handing back is left out, because `seat` aims it elsewhere. Reads world matrices as they
+   * are: the body applies her facing just before `plan`, which brings the center and every bone below it up to date.
+   */
+  private reachFrom(root: MMDRootPose, input: FootContactInput, base: MMDCleanPose): Partial<Record<Foot, { hip: Vector3, ankle: Vector3 }>> {
+    const toMesh = new Matrix4().copy(this.pose.mmd.mesh.matrixWorld).invert()
+    const name = this.pose.rig.hipsTranslation.groove ?? this.pose.rig.hipsTranslation.center
+    const translator = this.pose.bone(name)
+    const index = name ? this.pose.indices.get(name) : undefined
+    const applied = new Vector3()
+    if (translator?.parent && index !== undefined) {
+      applied.setFromMatrixPosition(translator.matrixWorld).applyMatrix4(toMesh)
+      applied.sub(new Vector3().copy(base.positions[index]).applyMatrix4(translator.parent.matrixWorld).applyMatrix4(toMesh))
+    }
+    const starting = new Set<Foot>([...input.turnSteps, ...input.footSteps].map(step => step.foot))
+    const reach: Partial<Record<Foot, { hip: Vector3, ankle: Vector3 }>> = {}
+    for (const leg of this.legs) {
+      const planted = this.planted[leg.side]
+      if (planted && !this.steps[leg.side] && !this.handBacks[leg.side] && !starting.has(leg.side))
+        reach[leg.side] = { hip: new Vector3().setFromMatrixPosition(leg.hip.matrixWorld).applyMatrix4(toMesh).sub(applied), ankle: new Vector3().copy(meshAnkleTarget(planted, this.standingRoll(leg.side, input.footPitch), root).position) }
+    }
+    return reach
+  }
+
+  /**
    * Plans this frame's contacts and moves the pelvis by the planner's offset. The legs are seated on the planned targets
    * by `seat`, once every writer of the hips and trunk has run.
    */
@@ -353,6 +385,12 @@ export class MMDFootContact {
       // The gait's reach eases into the standing one with its weight: stepped at weight 0, it dropped the pelvis 0.008 L
       // in one frame at the end of every stop.
       ...input.gait?.walkForm ? { reach: STANDING_REACH_SHARE + (GAIT_REACH_SHARE - STANDING_REACH_SHARE) * input.gait.weight } : {},
+      // Standing on the generated body, the reach also counts from the hips as her facing and trunk pose them to the
+      // ankles as she stands. Natural's weight shift raises the hip over the carrying foot, and her facing turns both
+      // hips and feet; counted only from the bind hips to the unturned anchors, that leg stood straighter than its IK
+      // can reach once the standing library let go, and its ankle hung up to 0.07 units over its target (issue 472).
+      // The gait keeps its own reach, and standing library acting poses the hips after this stage.
+      ...input.gait || input.hipsPosed === false ? {} : { reachFrom: this.reachFrom(root, input, input.translationBase ?? clean) },
     }, dt)
     for (const leg of this.legs) {
       const contact = this.result.feet[leg.side]

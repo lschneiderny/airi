@@ -217,6 +217,38 @@ it('reads the ankle for every kind on a foot without a toe bone', () => {
   expect(measured.skateContact).toBe(measured.skate)
 })
 
+it('lets the pelvis down for a hip the trunk raises, so the planted foot under it stays on its target (issue 472)', () => {
+  const fixture = bodyFixture(0, Math.PI, { toes: true })
+  const pose = new MMDBodyPose(fixture.mmd, fixture.rig)
+  const feet = new MMDFootContact(pose)
+  fixture.pipeline.poseStages.length = 0
+  fixture.pipeline.surfaceStages.length = 0
+  const lowerBody = fixture.bone('下半身')
+  let roll = 0
+  // The torso stage's own pelvis offset, already applied when the foot stage reads the hips.
+  const offset = new Vector3(0, -0.3, 0)
+  fixture.pipeline.poseStages.push({ id: 'foot-contact', run: (context) => {
+    // A weight shift rolls the pelvis before the foot stage, as the body's torso stage does: the left hip rises.
+    pose.translate(fixture.rig.hipsTranslation.groove ?? fixture.rig.hipsTranslation.center, context.clean, offset)
+    lowerBody.quaternion.setFromAxisAngle(new Vector3(0, 0, 1), roll)
+    lowerBody.updateWorldMatrix(true, true)
+    feet.plan(context, { offset, duck: 1, contactDuck: 1, disabled: false, turnSteps: [], footSteps: [], now: 0, clips: new Map(), root: { x: 0, z: 0, yaw: 0 }, gait: null })
+    feet.seat(context)
+  } })
+  const frames = (count: number) => {
+    for (let frame = 0; frame < count; frame++)
+      fixture.pipeline.step(1 / 60)
+  }
+  frames(60)
+  expect(feet.measure().errorL).toBeLessThan(0.001)
+  // The roll lifts the left hip past the reach of its 10-unit leg even after the offset lowered it. Read with the offset
+  // counted a second time, the hip looked low enough and the foot hung 0.09 units short.
+  roll = 0.4
+  frames(60)
+  expect(feet.measure().errorL).toBeLessThan(0.005)
+  expect(feet.measure().errorR).toBeLessThan(0.005)
+})
+
 it('lets the pelvis down into the standing reach as the gait fades, not in one frame when it lets go', () => {
   const fixture = bodyFixture(0, Math.PI, { toes: true })
   const feet = new MMDFootContact(new MMDBodyPose(fixture.mmd, fixture.rig))
