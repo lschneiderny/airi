@@ -780,7 +780,6 @@ export class MMDBody {
     this.rootX = gait.root.position.x
     this.rootYaw = gait.root.yaw
     this.root?.setPose(this.rootX, this.rootYaw, this.rootZ)
-    this.pose.mmd.mesh.updateWorldMatrix(true, true)
   }
 
   /**
@@ -806,7 +805,6 @@ export class MMDBody {
     this.rootZ = z
     this.rootYaw = yaw
     this.root?.setPose(x, yaw, z)
-    this.pose.mmd.mesh.updateWorldMatrix(true, true)
   }
 
   /**
