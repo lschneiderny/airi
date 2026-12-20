@@ -40,7 +40,7 @@ import { isStageClickThroughUsable } from '../../shared/stage-click-through'
 import { createMainStageModelSettingsSnapshot } from '../composables/main-stage-model-settings-snapshot'
 import { useModelSettingsRuntimeOwner } from '../composables/model-settings-runtime-owner'
 import { chatCoversHome } from '../composables/stage-chat-home'
-import { contradictStageCursor, createStageClickThroughState, createStageCursorTrust, createStageHitReadState, isInsidePaddedRect, observeStageCursor, planStageHitRead, resolveStageClickThrough, StageCanvasHitReader, trustedStageCursor } from '../composables/stage-click-through'
+import { contradictStageCursor, createStageClickThroughState, createStageCursorTrust, createStageHitReadState, isInsidePaddedRect, observeStageCursor, planStageHitRead, resolveStageClickThrough, StageCanvasHitReader, stageHitBounds, trustedStageCursor } from '../composables/stage-click-through'
 import { controlsApproachDip, createControlsHoldState, offersStopWalking, resolveControlsHold } from '../composables/stage-controls-hold'
 import { createFollowMeState, followCursor, isStageHandOffLive } from '../composables/stage-hand-off'
 import { cursorAfterRelease } from '../composables/stage-release-cursor'
@@ -346,6 +346,11 @@ const stageChatTarget = computed(() => {
 })
 /** Her rect in work-area DIP, from the MMD scene or from the Live2D frame. */
 const characterRect = computed(() => standsInWorld.value ? placementRect.value : frame.rect.value)
+/** The rect the hit test reads inside: her standing rect, widened for a 3D body's swinging feet (`stageHitBounds`). */
+const hitBounds = computed(() => {
+  const rect = characterRect.value
+  return rect && standsInWorld.value ? stageHitBounds(rect) : rect
+})
 useStagePlacementPublisher(() => standsInWorld.value ? placement.value : frame.placement.value)
 
 // Controls Island: anchored to the top of her rect. It and its portaled panels keep the pointer.
@@ -481,7 +486,7 @@ useEventListener(window, 'contextmenu', (event: MouseEvent) => {
   controlsIslandRef.value?.openMenu()
 })
 
-// Click-through: no readback outside her padded rect; inside, one readback per frame (`resolveStageClickThrough`).
+// Click-through: no readback outside her padded hit bounds; inside, one readback per frame (`resolveStageClickThrough`).
 
 // The window starts click-through and stays so until click-through is usable: live forwarding, or Linux emulation.
 // Unusable click-through lets everything through, because a captured full-screen stage would trap the desktop.
@@ -567,10 +572,14 @@ useRafFn(({ timestamp }) => {
   // on the Island; the Island's hover then reads outside until the pointer moves, and a press would fall through.
   const cursorOnControls = isInsidePaddedRect(cursor, island, 0)
   const forceCapture = stagePaused.value || press.value !== null || frame.dragging.value || controlsHoldPointer.value || cursorOnControls
-  const plan = planStageHitRead(hitRead, { nowMs: timestamp, cursor, rect, forceCapture, forceIgnore })
+  const bounds = hitBounds.value
+  const plan = planStageHitRead(hitRead, { nowMs: timestamp, cursor, rect: bounds, forceCapture, forceIgnore })
   hitRead = plan.state
-  const hit = cursor ? readHit(cursor, plan.read) : undefined
-  const result = resolveStageClickThrough(clickThrough, { nowMs: timestamp, cursor, rect, forceCapture, forceIgnore, hit })
+  const standing = bounds === rect ? null : rect
+  const answer = cursor ? readHit(cursor, plan.read) : undefined
+  // In the widened band only a hit read at this cursor counts: a late answer from her body must not hold the desktop.
+  const hit = answer && standing && !isInsidePaddedRect(cursor, standing) && !hitReader.answeredFor(cursor!) ? false : answer
+  const result = resolveStageClickThrough(clickThrough, { nowMs: timestamp, cursor, rect: bounds, standing, forceCapture, forceIgnore, hit })
   clickThrough = result.state
   if (result.changed)
     setIgnoreMouseEvents([result.state.ignoring, { forward: true }])
