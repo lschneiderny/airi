@@ -19,6 +19,7 @@
     "./components/ThreeScene.vue": "./src/components/ThreeScene.vue",
     "./composables/hit-test": "./src/composables/hit-test.ts",
     "./composables/vrm": "./src/composables/vrm/index.ts",
+    "./composables/vrm/frame-meter": "./src/composables/vrm/frame-meter.ts",
     "./composables/vrm/library": "./src/composables/vrm/library.ts",
     "./stores/model-store": "./src/stores/model-store.ts",
     "./stores/view-control": "./src/stores/view-control.ts",

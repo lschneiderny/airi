@@ -116,6 +116,16 @@ describe('mmd frame metrics', () => {
     metrics.recordReadback(0.1, 2700)
     expect(metrics.measurement()?.readbackMs).toEqual({ meanMs: 0.1, maxMs: 0.1 })
   })
+
+  it('reports no readback for a measurement whose run made none', () => {
+    const metrics = new MMDFrameMetrics()
+    metrics.startMeasurement()
+    metrics.recordReadback(5, 0)
+    metrics.stopMeasurement()
+    metrics.startMeasurement()
+    metrics.recordFrame(1 / 60)
+    expect(metrics.measurement()).not.toHaveProperty('readbackMs')
+  })
 })
 
 describe('mmd frame usage accumulators', () => {

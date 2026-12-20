@@ -15,6 +15,7 @@ import type { StageModelMeasure, StageWorld } from '@proj-airi/stage-shared/stag
 import type { TresContext } from '@tresjs/core'
 import type { DirectionalLight, SphericalHarmonics3, Texture, WebGLRenderer, WebGLRenderTarget } from 'three'
 
+import type { VrmFrameMeter } from '../composables/vrm/frame-meter'
 import type { VrmInteractionTarget } from '../composables/vrm/interaction'
 import type { VRMTravelReport } from '../composables/vrm/motion'
 import type { SceneBootstrap, ScenePhase, Vec3 } from '../stores/model-store'
@@ -104,6 +105,8 @@ const props = withDefaults(defineProps<{
   travel?: (state: VRMTravelReport & { cursor: { x: number, y: number } | null }) => StageTravelRequest | null
   /** Natural fixates the cursor: with tracking off she looks at it; see `noticeCursor` on the VRM model. */
   noticeCursor?: boolean
+  /** Takes the model's frame cost while a measurement runs; see `frameMeter` on the VRM model. */
+  frameMeter?: VrmFrameMeter
 }>(), {
   presence: () => presenceBubbleIdle,
   enableOrbitControls: true,
@@ -1151,6 +1154,7 @@ defineExpose({
         :stage="props.stageWorld"
         :travel="props.travel"
         :notice-cursor="props.noticeCursor"
+        :frame-meter="props.frameMeter"
         @stage-model="emit('stageModel', $event && { height: $event.extent.height, footBaselineY: $event.footBaselineY, halfWidth: stageHalfWidth($event.extent), soleReserve: 0, src: $event.src })"
         @placement="emit('placement', $event)"
         @root="emit('root', $event)"

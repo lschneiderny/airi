@@ -10,6 +10,7 @@ import type { Moment } from '@proj-airi/stage-shared/expression-performance'
 import type { PerformanceCueAttention, PerformanceInputs, PerformanceState, ResolverMemory } from '@proj-airi/stage-shared/performance-state'
 import type { PlacementRect } from '@proj-airi/stage-shared/stage-placement'
 import type { StageModelMeasure, StageWorld } from '@proj-airi/stage-shared/stage-world'
+import type { SceneFrameMeter } from '@proj-airi/stage-ui-mmd/composables/mmd/scene-frame-meter'
 import type { TravelStage, TravelStageMeasured, TravelStageState } from '@proj-airi/stage-ui-mmd/composables/mmd/travel-stage-host'
 import type { TachieEmotion } from '@proj-airi/stage-ui-tachie'
 import type { VrmInteractionTarget } from '@proj-airi/stage-ui-three'
@@ -807,6 +808,21 @@ watch([vrmStage, vrmOnStage, vrmStageModel, () => stageModelSelected.value], ([s
 })
 onUnmounted(() => vrmStage.value?.host.unload())
 
+// --- VRM frame measurement on both hosts: the motion diagnostics meter loads with the VRM scene. The model times its
+// frames only while a measurement runs; in a window, where no travel host publishes, the meter publishes her model key.
+const vrmFrameMeter = shallowRef<SceneFrameMeter>()
+watch(() => stageModelRenderer.value === 'vrm', async (on) => {
+  if (!on || vrmFrameMeter.value)
+    return
+  const { createSceneFrameMeter } = await import('@proj-airi/stage-ui-mmd/composables/mmd/scene-frame-meter')
+  vrmFrameMeter.value ??= createSceneFrameMeter({ publishes: () => !vrmOnStage.value })
+}, { immediate: true })
+// A measurement of a model that is no longer shown ends without a result.
+watch([() => stageModelRenderer.value === 'vrm' && componentState.value === 'mounted', vrmFrameMeter], ([shown, meter]) => {
+  if (!shown)
+    meter?.unload()
+})
+
 /** The VRM model asks once a frame where she should walk; the host's director answers from the stage. */
 function vrmTravel(state: TravelStageState & TravelStageMeasured) {
   const stage = vrmStage.value
@@ -1506,6 +1522,7 @@ defineExpose({
         :stage-world="stageWorld"
         :travel="vrmOnStage ? vrmTravel : undefined"
         :notice-cursor="vrmOnStage && vrmNoticesCursor"
+        :frame-meter="vrmFrameMeter"
         @error="reportStageRenderError"
         @vrm-interact="onVRMInteract"
         @stage-model="onVRMStageModel"
