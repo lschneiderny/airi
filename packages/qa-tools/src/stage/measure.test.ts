@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AppSessionCore } from '../session/app-session'
-import { heavyweightProcesses, measurePairs, topCpu } from './measure'
+import { heavyweightProcesses, incompleteMeasurement, kwinCircleTable, kwinWindowOrigin, measurePairs, topCpu } from './measure'
 
 import * as processes from '../env/processes'
 import * as hostQuiet from '../host-quiet/wait'
@@ -150,6 +150,16 @@ describe('measurePairs launch lifecycle', () => {
     expect(launches.every(entry => entry.profileDir.startsWith(join(scratch, '.temp', 'qa-profiles')) && !existsSync(entry.profileDir))).toBe(true)
   })
 
+  it('with --model, starts each run on a fresh profile on its stage host, with the bridge for the import', async () => {
+    const start = vi.spyOn(AppSessionCore.prototype, 'start')
+    const { profile: _profile, ...rest } = pairOptions()
+
+    const record = await measurePairs({ ...rest, model: join(scratch, 'avatar.VRM'), pairs: 1 })
+
+    expect(record).toMatchObject({ profile: null, format: 'vrm' })
+    expect(start.mock.calls.map(([options]) => [options.stageHost, options.stageRenderer, options.bridge !== undefined, options.onboarding])).toEqual([['window', 'vrm', true, undefined], ['desktop', 'vrm', true, undefined]])
+  })
+
   it('records a launch that meets processes the previous pair left as a failure, without killing them', async () => {
     survivors = [800_003]
 
@@ -212,5 +222,57 @@ describe('quiet-machine host probes', () => {
     expect(await heavyweightProcesses('darwin', exec)).toBe('42 vitest')
     expect(await topCpu('darwin', exec)).toEqual(['9.5 b', '1.0 a'])
     expect(exec.mock.calls.map(([command]) => command)).toEqual(['pgrep', 'ps'])
+  })
+})
+
+describe('incomplete stage measurements', () => {
+  const kwin = { method: 'kwin' as const, moves: 3000 }
+  const finished = {
+    snapshots: 600,
+    modelKeys: ['vrm-a'],
+    sawRunning: true,
+    measurement: { state: 'done', fps: 60, frames: 3600, durationMs: 60_000, stages: { 'vrm.motion': { meanMs: 0.2, p95Ms: 0.4, maxMs: 1 } } },
+    readbackMs: { max: 0.8, mean: 0.3, windows: 590 },
+  }
+
+  it('accepts a finished run of the mounted model with frames, stages and readback', () => {
+    expect(incompleteMeasurement(finished, 'vrm-a', kwin)).toBeNull()
+  })
+
+  it.each([
+    ['no measurement', { measurement: null }, 'no measurement arrived'],
+    ['a rig switch', { modelKeys: ['vrm-a', 'mmd-b'] }, 'the model changed during the measurement (vrm-a -> mmd-b)'],
+    ['an unloaded model', { modelKeys: ['vrm-a', null] }, 'the model changed during the measurement (vrm-a -> none)'],
+    ['a finished measurement left from an earlier run', { sawRunning: false }, 'not this run\'s'],
+    ['a publisher that stopped mid-run', { measurement: { ...finished.measurement, state: 'running' } }, 'did not finish (state running)'],
+    ['no frames', { measurement: { ...finished.measurement, frames: 0 } }, 'holds no frames'],
+    ['no stages', { measurement: { ...finished.measurement, stages: {} } }, 'holds no timed stages'],
+    ['no readback', { readbackMs: null }, 'no hit-test readback after 3000 kwin pointer moves'],
+  ])('rejects %s', (_, change, reason) => {
+    expect(incompleteMeasurement({ ...finished, ...change }, 'vrm-a', kwin)).toContain(reason)
+  })
+
+  it('names CDP moves as the reason a run has no readback', () => {
+    expect(incompleteMeasurement({ ...finished, readbackMs: null }, 'vrm-a', { method: 'cdp', moves: 1200 })).toContain('CDP pointer moves never reach the hit test')
+  })
+})
+
+describe('qA display pointer circle', () => {
+  const window = (x: number, width: number, minimized = false) => ({ minimized, client: { x, y: 40, width, height: 600 } })
+
+  it('places the circle at the client area of the one shown window with the page size', () => {
+    expect(kwinWindowOrigin([window(0, 1000), window(300, 450), window(900, 450, true)], { width: 450, height: 600 })).toEqual({ x: 300, y: 40 })
+  })
+
+  it('refuses to guess between windows or without one', () => {
+    expect(() => kwinWindowOrigin([window(0, 450), window(900, 450)], { width: 450, height: 600 })).toThrow('2 KWin windows have the page\'s 450x600 client size')
+    expect(() => kwinWindowOrigin([window(0, 800)], { width: 450, height: 600 })).toThrow('0 KWin windows')
+  })
+
+  it('plays one move every 16 ms around the circle in screen pixels', () => {
+    const rows = kwinCircleTable({ cx: 100, cy: 50, r: 10, origin: { x: 300, y: 40 } }, 1).split(';')
+    expect(rows).toHaveLength(63)
+    expect(rows[0]).toBe('0,410,90,0')
+    expect(rows.at(-1)).toMatch(/^992,\d+,\d+,0$/)
   })
 })

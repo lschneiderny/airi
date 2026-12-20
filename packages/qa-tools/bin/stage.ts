@@ -10,8 +10,10 @@ const repoRoot = resolve(import.meta.dirname, '..', '..', '..')
 loadQaEnv(repoRoot)
 
 const [command, ...rest] = process.argv.slice(2)
-// `handoff` launches the app itself, so on Linux it runs only inside a QA display session, like `qa:smoke`.
-const argv = command === 'handoff' ? [command, ...requireQaDisplaySession('qa:stage handoff', rest)] : process.argv.slice(2)
+// `handoff` launches the app itself, and `measure` moves the session's pointer through KWin, so on Linux both run only
+// inside a QA display session, like `qa:smoke`.
+const guarded = command === 'handoff' || command === 'measure'
+const argv = guarded ? [command, ...requireQaDisplaySession(`qa:stage ${command}`, rest)] : process.argv.slice(2)
 const interrupt = new AbortController()
 const stop = () => interrupt.abort(new Error('interrupted'))
 process.on('SIGINT', stop)

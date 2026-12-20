@@ -3184,6 +3184,9 @@ importers:
       '@proj-airi/stage-ui-mmd':
         specifier: workspace:^
         version: link:../stage-ui-mmd
+      '@proj-airi/stage-ui-three':
+        specifier: workspace:^
+        version: link:../stage-ui-three
       date-fns:
         specifier: 'catalog:'
         version: 4.4.0
