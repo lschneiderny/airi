@@ -222,6 +222,12 @@ export function createMMDLibraryBody(pose: MMDBodyPose, rig: LibraryRig, library
 
   function toLibrary(point: Vector3): Vec3 {
     mesh.updateWorldMatrix(true, true)
+    return libraryPoint(point)
+  }
+
+  /** `toLibrary` without bringing the bones up to date: `run` does that once, after its last write. */
+  function libraryPoint(point: Vector3): Vec3 {
+    mesh.updateWorldMatrix(true, false)
     const at = mesh.worldToLocal(local.copy(point)).applyQuaternion(facingNow().invert()).divideScalar(rig.legLength)
     return flip ? [-at.x, at.y, -at.z] : [at.x, at.y, at.z]
   }
@@ -233,8 +239,12 @@ export function createMMDLibraryBody(pose: MMDBodyPose, rig: LibraryRig, library
     return poke.x >= 0 ? 'left' : 'right'
   }
 
+  /**
+   * Each write reads its parents through `getWorldQuaternion` or `translate`, which bring that bone's ancestors up to
+   * date, so `run` brings the whole model up to date once afterwards instead of after every write.
+   */
   function layer(context: MMDFrameContext, rigPose: RigPose): void {
-    mesh.updateWorldMatrix(true, true)
+    mesh.updateWorldMatrix(true, false)
     for (const bone of rig.bones) {
       const rotation = rigPose.rotations[bone]
       if (!rotation)
@@ -267,7 +277,6 @@ export function createMMDLibraryBody(pose: MMDBodyPose, rig: LibraryRig, library
       else
         parentQuat.identity()
       node.quaternion.slerp(parentQuat.invert().multiply(base), weight)
-      node.updateWorldMatrix(false, true)
     }
     const hipsWeight = weights.get('hips') ?? 0
     const translatorNode = pose.bone(translator)
@@ -275,9 +284,8 @@ export function createMMDLibraryBody(pose: MMDBodyPose, rig: LibraryRig, library
       const [x, y, z] = [rigPose.hips[0] - restHips[0], rigPose.hips[1] - restHips[1], rigPose.hips[2] - restHips[2]]
       offset.set(flip ? -x : x, y, flip ? -z : z).applyQuaternion(facingNow())
       before.copy(translatorNode.position)
-      pose.translate(translator, context.clean, offset)
+      pose.translate(translator, context.clean, offset, false)
       translatorNode.position.lerpVectors(before, translatorNode.position, hipsWeight)
-      translatorNode.updateWorldMatrix(false, true)
     }
   }
 
@@ -296,7 +304,7 @@ export function createMMDLibraryBody(pose: MMDBodyPose, rig: LibraryRig, library
         request = { kind: 'touch', region: regionOf(input.poke), seq: ++requestSeq }
       }
     }
-    const look = input.look ? { target: toLibrary(input.look) } : null
+    const look = input.look ? { target: libraryPoint(input.look) } : null
     clock += context.dt
     if (acting && !input.speech)
       performer.cancelSpeech()
@@ -351,9 +359,11 @@ export function createMMDLibraryBody(pose: MMDBodyPose, rig: LibraryRig, library
       const owned = group === 'leftArm' || group === 'rightArm' ? 0 : input.own
       weights.set(group, group === 'legs' || (group === 'hips' && input.legsHeld) ? 0 : Math.max(owned, acting, releasing))
     }
-    if (BODY_GROUPS.every(group => (weights.get(group) ?? 0) <= 0))
-      return
-    layer(context, solver.solve(frame.pose, context.dt).pose)
+    const layered = BODY_GROUPS.some(group => (weights.get(group) ?? 0) > 0)
+    if (layered)
+      layer(context, solver.solve(frame.pose, context.dt).pose)
+    if (layered || look)
+      mesh.updateWorldMatrix(true, true)
   }
 
   return {
