@@ -282,7 +282,8 @@ describe('mmd motion diagnostics channel', () => {
       store.reportReadback(1.5)
       store.recordFrame(1 / 60)
       store.publish()
-      expect(store.snapshot.measurement).toMatchObject({ state: 'running', frames: 1, readbackMs: { meanMs: 1, maxMs: 1.5 } })
+      // The readback before the start belongs to no measurement.
+      expect(store.snapshot.measurement).toMatchObject({ state: 'running', frames: 1, readbackMs: { meanMs: 1.5, maxMs: 1.5 } })
     }
     finally {
       now.mockRestore()

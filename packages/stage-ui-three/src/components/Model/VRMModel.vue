@@ -21,6 +21,7 @@ import type {
   WebGLRenderer,
 } from 'three'
 
+import type { VrmFrameMeter } from '../../composables/vrm/frame-meter'
 import type {
   VrmDisposeHookContext,
   VrmFrameHookContext,
@@ -159,6 +160,8 @@ const props = withDefaults(defineProps<{
    * tracking on, the tracking alone aims her gaze.
    */
   noticeCursor?: boolean
+  /** Takes this model's frame cost while a measurement runs; see {@link VrmFrameMeter}. */
+  frameMeter?: VrmFrameMeter
 }>(), {
   paused: false,
   reportsMotion: true,
@@ -236,7 +239,7 @@ const shownModelId = ref<string>()
 let shownModelSrc: string | undefined
 const motionSettings = useVRMMotionSettings()
 const motionStatus = useVRMMotionStatus()
-const { onBeforeRender, stop, start } = useLoop()
+const { onBeforeRender, onRender, stop, start } = useLoop()
 
 const vrmHooks: readonly VrmHook[] = resolveInternalVrmHooks()
 type VrmFrameRuntimeHook = (vrm: VRM, delta: number) => void
@@ -562,29 +565,43 @@ function destroyManagedVrmInstanceWithHooks(instance: ManagedVrmInstance | undef
 function bindManagedVrmInstanceRenderLoop() {
   disposeBeforeRenderLoop?.()
 
-  disposeBeforeRenderLoop = onBeforeRender(({ delta }) => {
+  // While a measurement runs, the meter takes each step's time, and the time from the end of this callback to the
+  // after-render hook as `render`: the other components' before-render work and the draw.
+  let meteredFrame = false
+  let updateEndMs = 0
+  const offBeforeRender = onBeforeRender(({ delta }) => {
     // Manually update VRM components in the render loop because we manage the render loop on our own.
     // See:
     // 1. https://github.com/pixiv/three-vrm/blob/2c4aac612467216e0c8e7dc4500c2fa309208cc7/packages/three-vrm-core/src/VRMCore.ts#L72-L82
     // 2. https://github.com/pixiv/three-vrm/blob/2c4aac612467216e0c8e7dc4500c2fa309208cc7/packages/three-vrm/src/VRM.ts#L49-L67
+    // The meter's own work stays outside the trace's update duration.
+    const meter = props.frameMeter
+    const shownVrm = vrm.value
+    meteredFrame = !!meter && !!shownModelId.value && !!shownVrm && meter.beginFrame(shownModelId.value, shownVrm)
     const traceStart = isStageThreeRuntimeTraceEnabled() ? performance.now() : 0
-    const tracingEnabled = traceStart > 0
+    const timed = traceStart > 0 || meteredFrame
 
     // The canvas resize rebuilds a symmetric frustum; the stage's off-axis one is set again before every frame.
     if (props.stage)
       applyStageCamera(camera.value, props.stage.calibration)
-    const animationMixerMs = measureFrameStep(tracingEnabled, () => {
+    let travelRequest: StageTravelRequest | null = null
+    const travelMs = measureFrameStep(timed, () => {
       const motion = vrmMotion.value
       if (motion && props.travel)
-        motion.setTravel(props.travel({ ...motion.travelRoot, walks: motion.walks, travel: motion.travelStatus, takeMeasure: () => motion.takeMeasure(), cursor: naturalCursor() }))
+        travelRequest = props.travel({ ...motion.travelRoot, walks: motion.walks, travel: motion.travelStatus, takeMeasure: () => motion.takeMeasure(), cursor: naturalCursor() })
+    })
+    const motionMs = measureFrameStep(timed, () => {
+      const motion = vrmMotion.value
+      if (motion && props.travel)
+        motion.setTravel(travelRequest)
       motion?.update(delta)
       gazeReturning.value = motion?.gazeReturning ?? false
       followEyeLead(motion)
     })
     const activeVrm = vrm.value
     const activeVrmGroup = vrmGroup.value
-    updateManagedVrmMaterials(activeVrm, delta)
-    const vrmFrameHookMs = measureFrameStep(tracingEnabled, () => {
+    const materialsMs = measureFrameStep(meteredFrame, () => updateManagedVrmMaterials(activeVrm, delta))
+    const vrmFrameHookMs = measureFrameStep(timed, () => {
       if (activeVrm && activeVrmGroup) {
         runVrmFrameHooks({
           camera: camera.value,
@@ -594,32 +611,36 @@ function bindManagedVrmInstanceRenderLoop() {
         })
       }
     })
-    const vrmRuntimeHookMs = measureFrameStep(tracingEnabled, () => {
+    const vrmRuntimeHookMs = measureFrameStep(timed, () => {
       if (activeVrm)
         runVrmFrameRuntimeHook(activeVrm, delta)
     })
-    const humanoidMs = measureFrameStep(tracingEnabled, () => {
+    const humanoidOnlyMs = measureFrameStep(timed, () => {
       activeVrm?.humanoid.update()
+    })
+    const footMeasureMs = measureFrameStep(timed, () => {
       // The raw bones now stand as drawn: her planted feet are measured on them.
       if (props.travel)
         vrmMotion.value?.measure()
     })
-    if (stageMeasurePending && activeVrm && activeVrmGroup && vrmMotion.value && vrmMotion.value.status.state !== 'loading')
-      measureStage(activeVrm, activeVrmGroup, vrmMotion.value.travelRoot.rootX)
-    if (vrmMotion.value)
-      publishStagePlacement(vrmMotion.value.travelRoot.rootX)
-    const lookAtMs = measureFrameStep(tracingEnabled, () => {
+    const placementMs = measureFrameStep(meteredFrame, () => {
+      if (stageMeasurePending && activeVrm && activeVrmGroup && vrmMotion.value && vrmMotion.value.status.state !== 'loading')
+        measureStage(activeVrm, activeVrmGroup, vrmMotion.value.travelRoot.rootX)
+      if (vrmMotion.value)
+        publishStagePlacement(vrmMotion.value.travelRoot.rootX)
+    })
+    const lookAtMs = measureFrameStep(timed, () => {
       activeVrm?.lookAt?.update?.(delta)
     })
     const isEmoteActive = vrmEmote.value?.isEmoteActive?.value ?? false
 
-    const blinkAndSaccadeMs = measureFrameStep(tracingEnabled, () => {
+    const blinkAndSaccadeMs = measureFrameStep(timed, () => {
       // The blink controller always advances so an emote starting mid-blink
       // cannot leave the eyelid stuck; during an emote it only holds the
       // blink morph at 0 instead of driving the sine curve.
       blink.update(activeVrm, delta, { suppress: isEmoteActive })
     })
-    const lipSyncMs = measureFrameStep(tracingEnabled, () => {
+    const lipSyncMs = measureFrameStep(timed, () => {
       vrmLipSync.update(activeVrm, delta)
     })
     // Read after lipSyncMs, not before: vrmLipSync.update() is what flips
@@ -628,7 +649,7 @@ function bindManagedVrmInstanceRenderLoop() {
     // overwrite the mouth morph lip sync just wrote on the first frame of an
     // utterance.
     const isLipSyncActive = vrmLipSync.isLipSyncActive?.value ?? false
-    const emoteMs = measureFrameStep(tracingEnabled, () => {
+    const emoteMs = measureFrameStep(timed, () => {
       // Runs after lip sync: while speech is active the emote yields viseme
       // mouth morphs (skipVisemes), and once lip sync falls silent the emote
       // re-asserts its mouth targets over lip sync's zeroed weights. The
@@ -636,25 +657,44 @@ function bindManagedVrmInstanceRenderLoop() {
       // the reset timeout stay in sync during long utterances.
       vrmEmote.value?.update(delta, { skipVisemes: isLipSyncActive })
     })
-    const expressionMs = measureFrameStep(tracingEnabled, () => {
+    const expressionMs = measureFrameStep(timed, () => {
       activeVrm?.expressionManager?.update()
     })
-    const nodeConstraintMs = measureFrameStep(tracingEnabled, () => {
+    const nodeConstraintMs = measureFrameStep(timed, () => {
       activeVrm?.nodeConstraintManager?.update()
     })
-    const springBoneMs = measureFrameStep(tracingEnabled, () => {
+    const springBoneMs = measureFrameStep(timed, () => {
       activeVrm?.springBoneManager?.update(delta)
     })
+    const updateMs = traceStart > 0 ? performance.now() - traceStart : 0
+
+    if (meteredFrame && meter) {
+      meter.recordStage('vrm.travel', travelMs)
+      meter.recordStage('vrm.motion', motionMs)
+      meter.recordStage('three-vrm.materials', materialsMs)
+      meter.recordStage('vrm.frameHooks', vrmFrameHookMs)
+      meter.recordStage('vrm.runtimeHook', vrmRuntimeHookMs)
+      meter.recordStage('three-vrm.humanoid', humanoidOnlyMs)
+      meter.recordStage('vrm.footMeasure', footMeasureMs)
+      meter.recordStage('vrm.placement', placementMs)
+      meter.recordStage('three-vrm.lookAt', lookAtMs)
+      meter.recordStage('vrm.blink', blinkAndSaccadeMs)
+      meter.recordStage('vrm.lipSync', lipSyncMs)
+      meter.recordStage('vrm.emote', emoteMs)
+      meter.recordStage('three-vrm.expression', expressionMs)
+      meter.recordStage('three-vrm.nodeConstraint', nodeConstraintMs)
+      meter.recordStage('three-vrm.springBone', springBoneMs)
+    }
 
     if (traceStart > 0) {
       stageThreeRuntimeTraceContext.emit(stageThreeTraceVrmUpdateFrameEvent, {
-        animationMixerMs,
+        animationMixerMs: travelMs + motionMs,
         blinkAndSaccadeMs,
         deltaMs: delta * 1000,
-        durationMs: performance.now() - traceStart,
+        durationMs: updateMs,
         emoteMs,
         expressionMs,
-        humanoidMs,
+        humanoidMs: humanoidOnlyMs + footMeasureMs,
         lipSyncMs,
         lookAtMs,
         nodeConstraintMs,
@@ -664,7 +704,21 @@ function bindManagedVrmInstanceRenderLoop() {
         vrmRuntimeHookMs,
       })
     }
+    if (meteredFrame)
+      updateEndMs = performance.now()
   }).off
+  const offRender = onRender(({ delta }) => {
+    if (!meteredFrame)
+      return
+    meteredFrame = false
+    const meter = props.frameMeter
+    meter?.recordStage('render', performance.now() - updateEndMs)
+    meter?.recordFrame(delta)
+  }).off
+  disposeBeforeRenderLoop = () => {
+    offBeforeRender()
+    offRender()
+  }
 }
 
 /**

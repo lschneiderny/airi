@@ -82,16 +82,18 @@ const isOutsideFor250Ms = refDebounced(isOutside, 250)
 // The services and Natural inputs that this page shares with the desktop stage page.
 const { relativeMouseX, relativeMouseY, canUseCursor, cursorPosition, screenPlacement, chatTarget } = useStageHostWiring('index')
 const hostCapabilities = useHostCapabilitiesStore()
+const motionDiagnostics = useMMDMotionDiagnostics()
 const isTransparentByThree = useThreeSceneIsTransparentAtPoint(
   widgetStageRef,
   relativeMouseX,
   relativeMouseY,
-  { regionRadius: 25 },
+  { regionRadius: 25, onReadback: motionDiagnostics.reportReadback },
 )
 const isTransparentByThreeExact = useThreeSceneIsTransparentAtPoint(
   widgetStageRef,
   relativeMouseX,
   relativeMouseY,
+  { onReadback: motionDiagnostics.reportReadback },
 )
 
 function handleStageRenderError(error: Error) {
@@ -106,7 +108,6 @@ const modelStore = useModelStore()
 const expressionStore = useExpressionStore()
 onUnmounted(useStageItemPruning())
 const mmdExpressionStore = useMMDExpressionStore()
-const motionDiagnostics = useMMDMotionDiagnostics()
 const { sceneMutationLocked, scenePhase } = storeToRefs(modelStore)
 const { stagePaused } = storeToRefs(useStageWindowLifecycleStore())
 const { fadeOnHoverEnabled } = storeToRefs(useControlsIslandStore())

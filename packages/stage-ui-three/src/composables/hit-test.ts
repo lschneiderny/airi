@@ -13,7 +13,12 @@ export function useThreeSceneIsTransparentAtPoint(
   scene: MaybeRefOrGetter<HitTestTarget | undefined>,
   pointX: MaybeRefOrGetter<number>,
   pointY: MaybeRefOrGetter<number>,
-  optionsOrThreshold: number | { threshold?: number, regionRadius?: number } = 10,
+  optionsOrThreshold: number | {
+    threshold?: number
+    regionRadius?: number
+    /** Takes the duration of each render-target readback, the scene render and the pixel read together. */
+    onReadback?: (durationMs: number) => void
+  } = 10,
 ): Ref<boolean> {
   const sceneRef = toRef(scene)
   const xRef = toRef(pointX)
@@ -25,15 +30,18 @@ export function useThreeSceneIsTransparentAtPoint(
 
   const threshold = options?.threshold ?? 10
   const radius = Math.max(0, options?.regionRadius ?? 0)
+  const onReadback = typeof optionsOrThreshold === 'number' ? undefined : optionsOrThreshold.onReadback
 
   return computed(() => {
     const instance = sceneRef.value
     if (!instance || !instance.readRenderTargetRegionAtClientPoint)
       return true
 
+    const readbackStart = onReadback ? performance.now() : 0
     const result = instance.readRenderTargetRegionAtClientPoint(xRef.value, yRef.value, radius)
     if (!result)
       return true
+    onReadback?.(performance.now() - readbackStart)
 
     const {
       data,

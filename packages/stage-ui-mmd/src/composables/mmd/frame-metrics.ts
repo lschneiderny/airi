@@ -305,7 +305,14 @@ export class MMDFrameMetrics {
     this.durationMs = 0
     this.physicsResets = 0
     this.measuredSummary = undefined
+    // A readback taken before the start would otherwise stand in for one the run never made.
+    this.readbacks.length = 0
     this.state = 'running'
+  }
+
+  /** Whether a measurement is running; a scene that times its frames only while measured reads this once a frame. */
+  get running(): boolean {
+    return this.state === 'running'
   }
 
   stopMeasurement(): void {
