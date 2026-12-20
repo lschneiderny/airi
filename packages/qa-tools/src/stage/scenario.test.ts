@@ -15,7 +15,7 @@ interface Posted { name: string, walkedMs: number | null, distance: number | nul
 function fakeStage() {
   const channel = new BroadcastChannel(diagnosticsChannel)
   const startedAt = performance.now()
-  const state = { x: 0, mode: 'idle', goalX: null as number | null, pending: null as number | null, walkingSince: null as number | null, performing: null as null | { name: string, phase: string, since: number } }
+  const state = { x: 0, mode: 'idle', goalEnd: null as null | { outcome: string, goalX: number, rootX: number }, goalX: null as number | null, pending: null as number | null, walkingSince: null as number | null, performing: null as null | { name: string, phase: string, since: number } }
   const posted: Posted[] = []
   channel.onmessage = (event: MessageEvent) => {
     const message = event.data as { type: string, name: string, value?: { x?: number, name?: string } }
@@ -62,8 +62,10 @@ function fakeStage() {
       // 21 units in 1.4 s of walking.
       const step = Math.sign(state.goalX - state.x) * Math.min(Math.abs(state.goalX - state.x), 15 * dt / 1000)
       state.x += state.mode === 'walking' ? step : 0
-      if (Math.abs(state.goalX - state.x) < 1e-6)
+      if (Math.abs(state.goalX - state.x) < 1e-6) {
+        state.goalEnd = { outcome: 'arrived', goalX: state.goalX, rootX: state.x }
         state.goalX = null
+      }
     }
     channel.postMessage({
       type: 'snapshot',
@@ -71,7 +73,7 @@ function fakeStage() {
         loadedModelKey: 'fake',
         world: { ground: { minX: 0, maxX: 30 }, unitsPerDip: 0.035 },
         locomotion: { mode: state.mode, enabled: !state.performing || state.performing.phase === 'settling', skate: 0, skateContactPeak: 0, position: { x: state.x } },
-        director: { goalX: state.goalX, pendingGoal: state.pending === null ? null : { x: state.pending } },
+        director: { goalX: state.goalX, goalEnd: state.goalEnd, pendingGoal: state.pending === null ? null : { x: state.pending } },
         action: { performing: state.performing && { name: state.performing.name, layer: 'full', phase: state.performing.phase }, lastActionSeq: 0, refusal: null },
         feet: { maxError: 0 },
       },
@@ -90,7 +92,7 @@ describe('stage scenario action-preempt', () => {
 
   it('posts playClip on the first walking sample, so the goal it holds is still distant when the clip stops (issue 480)', async () => {
     stage = fakeStage()
-    const collected = await runInThisContext(scenarioExpression('action-preempt', 'dance-long', 0.2)) as { timedOut: boolean, goal: { x: number } }
+    const collected = await runInThisContext(scenarioExpression('action-preempt', 'dance-long', 0.2)) as { timedOut: boolean, goal: { x: number }, resume: { heldX: number, goalX: number, fromX: number, end: { outcome: string, rootX: number } } }
     const play = stage.posted.find(entry => entry.name === 'playClip')!
     const stop = stage.posted.find(entry => entry.name === 'stopClip')!
 
@@ -98,5 +100,10 @@ describe('stage scenario action-preempt', () => {
     expect(play.walkedMs).toBeLessThan(100)
     expect(stop.distance).toBeGreaterThan(10)
     expect(collected.timedOut).toBe(false)
+    // The record follows the resumed walk to its end.
+    expect(collected.resume.heldX).toBe(collected.goal.x)
+    expect(collected.resume.goalX).toBe(collected.goal.x)
+    expect(collected.resume.fromX).toBeLessThan(11)
+    expect(collected.resume.end).toMatchObject({ outcome: 'arrived', rootX: collected.goal.x })
   })
 })

@@ -69,6 +69,17 @@ export interface ScenarioSample {
 }
 
 /**
+ * action-preempt, model units: the goal the clip held at Stop clip, the goal issued after it and her root when it was
+ * first seen, and the director's `goalEnd` where it cleared.
+ */
+export interface ScenarioResume {
+  heldX: number | null
+  goalX: number
+  fromX: number
+  end: { outcome: string, goalX: number, rootX: number } | null
+}
+
+/**
  * Column order of a `handoff` series, one row per diagnostics snapshot: `t` in ms since the first goal request, the
  * `locomotion` mode, `skate` and `feet.maxError`, her root x, the camera origin (`world.originX`, which changes when
  * the stage window has moved to another display), the goal she walks to, and the left edge and width of her placement
@@ -110,7 +121,7 @@ export type StageEvidence
     /** `skateContact` is set on every frame when the timeline has that column, and on none otherwise. */
     | { kind: 'walk', source: string, frames: { mode: string, skate: number, feetMaxError: number, skateContact?: number }[] }
     | { kind: 'arms', source: string, model: string, spanMs: number | null, penetration: { left: number, right: number }, clothContact: { left: number, right: number } | null }
-    | { kind: 'scenario', source: string, scenario: StageScenario, clip: string, seconds: number, stopAtMs: number | null, p95StageMs: number | null, valid: boolean, samples: ScenarioSample[] }
+    | { kind: 'scenario', source: string, scenario: StageScenario, clip: string, seconds: number, stopAtMs: number | null, p95StageMs: number | null, valid: boolean, samples: ScenarioSample[], resume: ScenarioResume | null }
     | { kind: 'handoff', source: string, run: HandOffRun }
 
 export interface GateCheck {
@@ -260,7 +271,17 @@ function readScenario(source: string, json: Record<string, unknown>): StageEvide
     p95StageMs: isRecord(measurement) && isFiniteNumber(measurement.p95StageMs) ? measurement.p95StageMs : null,
     valid: json.valid,
     samples: series.rows.map((row: unknown, index: number) => readScenarioSample(source, row, index, contact)),
+    resume: readResume(json.resume),
   }
+}
+
+function readResume(value: unknown): ScenarioResume | null {
+  if (!isRecord(value) || !isFiniteNumber(value.goalX) || !isFiniteNumber(value.fromX) || (value.heldX !== null && !isFiniteNumber(value.heldX)))
+    return null
+  const end = isRecord(value.end) && typeof value.end.outcome === 'string' && isFiniteNumber(value.end.goalX) && isFiniteNumber(value.end.rootX)
+    ? { outcome: value.end.outcome, goalX: value.end.goalX, rootX: value.end.rootX }
+    : null
+  return { heldX: value.heldX, goalX: value.goalX, fromX: value.fromX, end }
 }
 
 function readHandOff(source: string, json: Record<string, unknown>): StageEvidence {
@@ -585,10 +606,51 @@ export function gateGestureWalk(evidence: readonly StageEvidence[]): GateResult 
 }
 
 /**
+ * The held goal walks to its end: the goal issued after Stop clip is the one the clip held, she leaves idle while it is
+ * her goal, and the director ends that goal `arrived` (within its own arrival tolerance) closer to it than she started.
+ * Library travel may start its turn to face on the update after the arrival, so the mode there is not judged. A goal
+ * her stop already reached under the clip arrives on the update it is issued, without a step, so the scenario must
+ * hold a distant goal (issue 480).
+ */
+function resumedWalkCheck(source: string, record: ScenarioEvidence, issuedAt: number): GateCheck {
+  const name = `${source} resumed walk`
+  const { samples, resume } = record
+  if (issuedAt < 0)
+    return { name, pass: false, detail: 'no issued goal to walk' }
+  if (resume === null)
+    return { name, pass: false, detail: 'no resume record' }
+  const same = (a: number | null, b: number | null) => a !== null && b !== null && Math.abs(a - b) <= 1e-6
+  const goalX = samples[issuedAt].goalX
+  const endAt = samples.findIndex((sample, row) => row > issuedAt && sample.goalX !== goalX)
+  const moving = samples.slice(issuedAt, endAt < 0 ? undefined : endAt).filter(sample => sample.mode !== 'idle').length
+  const { end } = resume
+  const walked = `${moving} samples on the move from root ${format(resume.fromX)} for the goal at ${format(resume.goalX)}`
+  let fault: string | null = null
+  if (!same(resume.heldX, resume.goalX))
+    fault = `the issued goal is not the held goal at ${resume.heldX === null ? 'none' : format(resume.heldX)}`
+  else if (!same(goalX, resume.goalX))
+    fault = `the samples issued goal ${format(goalX!)}`
+  else if (moving === 0)
+    fault = 'she never left idle for it'
+  else if (end === null || endAt < 0)
+    fault = 'it did not end'
+  else if (!same(end.goalX, resume.goalX) || end.outcome !== 'arrived')
+    fault = `the director ended goal ${format(end.goalX)} as ${end.outcome}`
+  else if (Math.abs(end.goalX - end.rootX) >= Math.abs(resume.goalX - resume.fromX))
+    fault = `she ended at root ${format(end.rootX)}, no closer to it`
+  return {
+    name,
+    pass: fault === null,
+    detail: fault === null ? `${walked}; arrived at root ${format(end!.rootX)}` : `${walked}; ${fault}`,
+  }
+}
+
+/**
  * `stage-action-preempt`: a full clip played while a goal was pending. The director keeps the gait on while a full
  * performance is `settling` (it lets her stop walking first), so the gait and pending-goal checks read only the samples
  * in phase `playing`; settling samples are counted in the detail. After the performance clears, the held goal must be
- * issued (pending cleared, `director.goalX` set) within `goalResumeMaxMs`, and the stage p95 must stay in budget.
+ * issued (pending cleared, `director.goalX` set) within `goalResumeMaxMs`, she must walk it until the director ends it
+ * as arrived, and the stage p95 must stay in budget.
  */
 export function gateActionPreempt(evidence: readonly StageEvidence[]): GateResult {
   const limits = stageGateThresholds
@@ -629,9 +691,17 @@ export function gateActionPreempt(evidence: readonly StageEvidence[]): GateResul
     if (clearedAt < 0 || clearedAt >= samples.length) {
       checks.push({ name: `${source} goal resume`, pass: false, detail: performingRows.length === 0 ? 'no performance to resume after' : 'action.performing never cleared' })
     }
+    else if (record.stopAtMs === null) {
+      checks.push({ name: `${source} goal resume`, pass: false, detail: 'no Stop clip time recorded' })
+    }
+    else if (samples[clearedAt].t <= record.stopAtMs) {
+      // A clip that ends on its own before the stop shows no walk that Stop clip released.
+      checks.push({ name: `${source} goal resume`, pass: false, detail: `${clip} ended at t ${format(samples[clearedAt].t / 1000)} s, before Stop clip was posted` })
+    }
     else {
       const cleared = samples[clearedAt]
-      const issued = samples.slice(clearedAt).find(sample => !sample.pendingGoal && sample.goalX !== null)
+      const issuedAt = samples.findIndex((sample, row) => row >= clearedAt && !sample.pendingGoal && sample.goalX !== null)
+      const issued = issuedAt < 0 ? null : samples[issuedAt]
       const resumeMs = issued ? issued.t - cleared.t : null
       checks.push({
         name: `${source} goal resume`,
@@ -640,6 +710,7 @@ export function gateActionPreempt(evidence: readonly StageEvidence[]): GateResul
           ? `no goal issued after action.performing cleared at t ${format(cleared.t / 1000)} s`
           : `goal issued ${format(resumeMs / 1000)} s after action.performing cleared (limit <= ${limits.goalResumeMaxMs / 1000} s)`,
       })
+      checks.push(resumedWalkCheck(source, record, issuedAt))
     }
     checks.push({
       name: `${source} p95-stage-ms`,
