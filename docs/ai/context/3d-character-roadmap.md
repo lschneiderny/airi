@@ -1213,6 +1213,14 @@ The 1-minute load average stayed between 2.7 and 4.4 during the measured runs, a
 
 Open: the window VRM hit test's readback cost, the snapshot's `driver` field, which reads `classic` on a VRM scene, and the macOS pairs and owner review, which belong to issue 376.
 
+### Rolling percentile reads during desktop travel (2026-12-20)
+
+[Issue 483](https://github.com/lschneiderny/airi/issues/483): on macOS at ed137a212 every accepted VRM desktop action read an AIRI p95 sum of 4.5 to 4.9 ms against the 4 ms reference. In a profile, sorting for the rolling p95 took 55.9% of the samples inside travel. Each diagnostics publication calls `timings()` and `measurement()`, and while a measurement ran both sorted the same 600-sample window of every stage.
+
+Each stage's rolling window now keeps its p95 until the next write to it, so a publication sorts each written stage once. The window, the index rule, the full-run p95 and the measurement lifetimes are unchanged. Node tests compare every read against a sort on every read through seeded MMD and VRM histories of 30,000 steps, with full and wrapped windows, zero times, ties, repeated reads and restarted measurements. On Linux, `frame-metrics.bench.ts` timed six frames and one publication on warm windows in three alternating rounds: 0.864 to 0.872 ms before and 0.440 to 0.454 ms after for the 16 VRM stages, 0.601 to 0.603 ms and 0.308 to 0.317 ms for 11 MMD stages. Six frames without a publication stayed at 0.009 and 0.006 ms.
+
+Open: the quiet macOS repeat with the bundled VRM, which says whether each accepted action now stays at or under 4 ms, and fresh KDE evidence with pointer readback for issue 376.
+
 ## Open across milestones
 
 - Beat-matched dance playback (D4) is replaced: the [character mind ADR](../adr/2026-11-17-character-mind-direction.md) treats music as a stimulus that the mind answers with a groove episode, and the [character mind roadmap](character-mind-roadmap.md) tracks that step.

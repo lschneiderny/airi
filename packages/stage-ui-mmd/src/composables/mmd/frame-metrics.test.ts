@@ -1,5 +1,5 @@
 import { FRAME_BINS_V1, STAGE_BINS_V1 } from '@proj-airi/stage-shared/perf/usage'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { MMD_FRAME_RING_SIZE, MMDFrameMetrics, MMDFrameRing, MMDUsageTotals } from './frame-metrics'
 
@@ -125,6 +125,169 @@ describe('mmd frame metrics', () => {
     metrics.startMeasurement()
     metrics.recordFrame(1 / 60)
     expect(metrics.measurement()).not.toHaveProperty('readbackMs')
+  })
+})
+
+/** A deterministic 32-bit generator, so a failing history replays exactly. */
+function mulberry32(seed: number): () => number {
+  let state = seed >>> 0
+  return () => {
+    state = (state + 0x6D2B79F5) >>> 0
+    let t = state
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+/** The rolling and full-run readings recomputed from a plain history with a fresh sort on every read. */
+class SortedEveryReadOracle {
+  private readonly windows = new Map<string, { samples: number[], lastMs: number }>()
+  private readonly measured = new Map<string, { samples: number[], sumMs: number, maxMs: number }>()
+  private state: 'idle' | 'running' | 'done' = 'idle'
+
+  recordStage(id: string, ms: number): void {
+    const window = this.windows.get(id) ?? { samples: [], lastMs: 0 }
+    window.samples.push(ms)
+    if (window.samples.length > 600)
+      window.samples.shift()
+    window.lastMs = ms
+    this.windows.set(id, window)
+    if (this.state === 'running') {
+      const measured = this.measured.get(id) ?? { samples: [], sumMs: 0, maxMs: 0 }
+      measured.samples.push(ms)
+      measured.sumMs += ms
+      measured.maxMs = Math.max(measured.maxMs, ms)
+      this.measured.set(id, measured)
+    }
+  }
+
+  start(): void {
+    this.measured.clear()
+    this.state = 'running'
+  }
+
+  stop(): void {
+    if (this.state === 'running')
+      this.state = 'done'
+  }
+
+  timings() {
+    return Object.fromEntries([...this.windows].map(([id, window]) => [id, { lastMs: window.lastMs, p95Ms: p95(window.samples) }]))
+  }
+
+  /** Null before the first measurement starts. */
+  stages() {
+    if (this.state === 'idle')
+      return null
+    return Object.fromEntries([...this.measured].map(([id, measured]) => [id, {
+      meanMs: measured.sumMs / measured.samples.length,
+      p95Ms: p95(this.state === 'running' ? this.windows.get(id)!.samples : measured.samples),
+      maxMs: measured.maxMs,
+    }]))
+  }
+}
+
+function p95(samples: number[]): number {
+  const sorted = Float64Array.from(samples).sort()
+  return sorted[Math.max(0, Math.ceil(sorted.length * 0.95) - 1)] ?? 0
+}
+
+describe('mmd frame metrics rolling percentiles', () => {
+  const mmdStages = ['beforeUpdate', 'mixer.update', 'pose', 'beforePhysics', 'physics.update', 'afterPhysics', 'render']
+  const vrmStages = ['vrm.travel', 'vrm.motion', 'three-vrm.humanoid', 'vrm.placement', 'three-vrm.springBone', 'render']
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it.each([
+    ['MMD', mmdStages, 1],
+    ['VRM', vrmStages, 2],
+  ])('matches a sort on every read through a random %s history of writes, reads and measurements', (_, stages, seed) => {
+    const random = mulberry32(seed)
+    const metrics = new MMDFrameMetrics()
+    const oracle = new SortedEveryReadOracle()
+    let lastMs = 0
+    let reads = 0
+    const record = (id: string, ms: number) => {
+      metrics.recordStage(id, ms)
+      oracle.recordStage(id, ms)
+      lastMs = ms
+    }
+    const read = () => {
+      reads += 1
+      expect(metrics.timings()).toEqual(oracle.timings())
+      expect(metrics.measurement()?.stages ?? null).toEqual(oracle.stages())
+    }
+
+    // Warm and wrapped rings before the first read: the first stage passes 600 samples twice over.
+    for (let sample = 0; sample < 1500; sample++)
+      record(stages[sample % 3 === 0 ? 0 : 1 + (sample % (stages.length - 1))], Math.round(random() * 400) / 100)
+    for (let step = 0; step < 30_000; step++) {
+      const roll = random()
+      if (roll < 0.70) {
+        // Zero times, repeated values and ties keep count and the last value unchanged across many writes.
+        const value = random()
+        const ms = value < 0.1 ? 0 : value < 0.3 ? lastMs : value < 0.32 ? 20 + random() * 30 : Math.round(random() * 400) / 100
+        record(stages[Math.floor(random() * stages.length)], ms)
+      }
+      else if (roll < 0.80) {
+        metrics.recordFrame(1 / 60)
+      }
+      else if (roll < 0.96) {
+        read()
+        if (random() < 0.5)
+          read()
+      }
+      else if (roll < 0.98) {
+        metrics.startMeasurement()
+        oracle.start()
+      }
+      else {
+        metrics.stopMeasurement()
+        oracle.stop()
+      }
+    }
+    read()
+    expect(reads).toBeGreaterThan(4000)
+  })
+
+  it('reads a new p95 after a write that keeps the count and the last value', () => {
+    const metrics = new MMDFrameMetrics()
+    // 31 slow samples are the top 5% of a full 600-sample window, so the p95 is slow.
+    for (let sample = 0; sample < 600; sample++)
+      metrics.recordStage('vrm.travel', sample < 31 ? 10 : 1)
+    expect(metrics.timings()['vrm.travel']).toEqual({ lastMs: 1, p95Ms: 10 })
+
+    // The window stays full and ends in 1 ms, but one slow sample drops out of it.
+    metrics.recordStage('vrm.travel', 1)
+    expect(metrics.timings()['vrm.travel']).toEqual({ lastMs: 1, p95Ms: 1 })
+  })
+
+  it('sorts each written stage once per diagnostics publication and not again until the next write', () => {
+    const metrics = new MMDFrameMetrics()
+    metrics.startMeasurement()
+    for (let frame = 0; frame < 700; frame++) {
+      for (const id of vrmStages)
+        metrics.recordStage(id, 1)
+      metrics.recordFrame(1 / 60)
+    }
+    const sort = vi.spyOn(Float64Array.prototype, 'sort')
+
+    metrics.timings()
+    metrics.measurement()
+    expect(sort).toHaveBeenCalledTimes(new Set(vrmStages).size)
+
+    sort.mockClear()
+    metrics.timings()
+    metrics.measurement()
+    expect(sort).not.toHaveBeenCalled()
+
+    metrics.recordStage('vrm.travel', 1)
+    metrics.timings()
+    metrics.measurement()
+    expect(sort).toHaveBeenCalledTimes(1)
   })
 })
 

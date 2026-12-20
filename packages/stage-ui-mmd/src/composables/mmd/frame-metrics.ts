@@ -161,13 +161,18 @@ export class MMDFrameRing {
   }
 }
 
-/** `usageIndex` is the stage's index in the usage totals, or -1 when it is untracked. */
-interface StageRing { samples: Float64Array, count: number, cursor: number, lastMs: number, usageIndex: number }
+/**
+ * `usageIndex` is the stage's index in the usage totals, or -1 when it is untracked. `p95Ms` is the window's p95 since
+ * the last write, or undefined until a read sorts it; every write clears it, also one that leaves `count` and `lastMs`
+ * unchanged.
+ */
+interface StageRing { samples: Float64Array, count: number, cursor: number, lastMs: number, usageIndex: number, p95Ms: number | undefined }
 interface MeasuredStage { samples: number[], sumMs: number, maxMs: number, fullP95Ms?: number }
 
 /**
  * Rolling readouts and full-run captures have independent storage and lifetimes. Diagnostics read both at 10 Hz, so a
- * read sorts a 600-sample window in a reused buffer, and the full-run p95 is sorted once, when the measurement stops.
+ * stage's 600-sample window is sorted in a reused buffer at most once between two writes to it, and the full-run p95 is
+ * sorted once, when the measurement stops.
  * Usage totals and the frame ring are a third, independent store for perf recording: recording into them allocates
  * nothing, and only `drainUsage` resets them.
  */
@@ -198,7 +203,7 @@ export class MMDFrameMetrics {
   recordStage(id: string, ms: number): void {
     let ring = this.stageSamples.get(id)
     if (!ring) {
-      ring = { samples: new Float64Array(ringSize), count: 0, cursor: 0, lastMs: 0, usageIndex: this.usage.stageIndex(id) }
+      ring = { samples: new Float64Array(ringSize), count: 0, cursor: 0, lastMs: 0, usageIndex: this.usage.stageIndex(id), p95Ms: undefined }
       this.stageSamples.set(id, ring)
     }
     this.frameStageMs += ms
@@ -213,6 +218,7 @@ export class MMDFrameMetrics {
     ring.cursor = (ring.cursor + 1) % ringSize
     ring.count = Math.min(ring.count + 1, ringSize)
     ring.lastMs = ms
+    ring.p95Ms = undefined
     if (this.state === 'running') {
       let measured = this.measuredStages.get(id)
       if (!measured) {
@@ -225,13 +231,16 @@ export class MMDFrameMetrics {
     }
   }
 
-  /** The p95 of a stage's rolling window, sorted in the shared scratch buffer. */
+  /** The p95 of a stage's rolling window, sorted in the shared scratch buffer on the first read after a write. */
   private ringPercentile95(ring: StageRing | undefined) {
     if (!ring)
       return 0
+    if (ring.p95Ms !== undefined)
+      return ring.p95Ms
     const window = this.scratch.subarray(0, ring.count)
     window.set(ring.samples.subarray(0, ring.count))
-    return sortedPercentile95(window)
+    ring.p95Ms = sortedPercentile95(window)
+    return ring.p95Ms
   }
 
   /** RAF interval in seconds, before the simulation's 50 ms clamp. */
