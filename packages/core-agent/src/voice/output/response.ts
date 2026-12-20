@@ -3,7 +3,7 @@ import type { Outcome } from '@proj-airi/stream-kit'
 
 import type { TurnRef } from '../turn'
 
-import { createSpeechPipeline } from '@proj-airi/pipelines-audio'
+import { createSpeechPipeline, speechPauseSeconds } from '@proj-airi/pipelines-audio'
 import { createPushStream } from '@proj-airi/stream-kit'
 import { nanoid } from 'nanoid/non-secure'
 
@@ -64,7 +64,12 @@ export type SpeechOutput = {
 } & ({
   readonly synthesize: SpeechPipelineOptions<Blob>['tts']
 } | {
-  /** The provider consumes text and emits audio parts concurrently. Its adapter owns decoding and source coordinates. */
+  /**
+   * The provider consumes text and emits audio parts concurrently. Its adapter owns decoding and source coordinates.
+   * It is called once for each run of text between BREAK or DELAY pauses: the first call when the speech starts, each
+   * later one with the first text after its pause, so a call can begin while an earlier one still plays. Its text ends
+   * at the next pause, and its audio plays after the pause before it.
+   */
   readonly stream: (text: ReadableStream<string>, signal: AbortSignal) => Promise<ReadableStream<SpeechAudio>>
 })
 
@@ -84,7 +89,7 @@ const controlMarker = '\uE000'
  * What happens to the speech of one response, in order. Output plugins receive these events.
  *
  * `segmentId` joins the synthesis and the playback of one text segment. A streaming provider has no text segments:
- * its whole stream is one `tts-request`, and each audio part that it returns plays with its own ID.
+ * each run of text between pauses is one `tts-request`, and each audio part that it returns plays with its own ID.
  */
 export type SpeechOutputEvent
   = | {
@@ -128,6 +133,34 @@ export type SpeechOutputEvent
 
 type SpeechControl = { readonly type: 'special', readonly value: string } | { readonly type: 'flush' }
 
+/** BREAK and DELAY pauses written since the last streamed section. */
+interface WrittenPause {
+  /** Their sum: the silence after the audio before them. */
+  readonly ms: number
+  /**
+   * Playback clock milliseconds at which every pause written so far in the stream ends, each counted from when it was
+   * written or from the end of the one before it. It times the text after them while no audio has played yet.
+   */
+  readonly untilMs: number
+}
+
+/**
+ * Streamed text between two authored pauses. Each section is its own provider input, so no audio part can span a
+ * pause, whatever parts the provider returns. The first section's provider starts with the speech; each later one
+ * starts when the first non-blank text after its pause is released, while earlier audio still plays.
+ */
+interface StreamSection {
+  readonly text: ReturnType<typeof createPushStream<string>>
+  readonly audio: Promise<ReadableStream<SpeechAudio>>
+  readonly requestId: string
+  /** The pauses written before this section's text. They are complete once its text starts. */
+  pause?: WrittenPause
+  /** Whether text to speak reached it; a pause after that ends it. */
+  spoken: boolean
+  /** Whether this stream ended the provider input, or the provider cancelled it first. */
+  input: 'open' | 'ended' | 'cancelled'
+}
+
 // REVIEW: this doesn't look like the native Speech Stream, i'd rather to believe this is
 // naive wrapper and design for speech without much abstraction
 /** One producer owns its text, synthesis, queued audio, and cancellation within a response. */
@@ -137,12 +170,27 @@ export class SpeechStream {
 
   private intent: IntentHandle | undefined
 
-  private text: ReturnType<typeof createPushStream<string>> | undefined
+  /** Streaming providers only: the sections in speech order, the open one, and the pause waiting for the next one. */
+  private sections: ReturnType<typeof createPushStream<StreamSection>> | undefined
+  private section: StreamSection | undefined
+  private pause: WrittenPause | undefined
+  /** Streamed `tts-request` ids without their `tts-result` yet. A stop settles them at once, while listeners remain. */
+  private readonly requests = new Set<string>()
+  /** When the last pause written in this stream ends, on the playback clock; see {@link WrittenPause.untilMs}. */
+  private pausesUntilMs: number | undefined
   private outputReader: ReadableStreamDefaultReader<SpeechAudio> | undefined
 
   private started = false
   private sealed = false
   private settled = false
+  /** Deliveries in progress, and whether an `end()` from a listener during them waits for them. */
+  private delivering = 0
+  private endRequested = false
+  /**
+   * The error the outermost delivery raises when it ends: the first hard failure, which failed the speech, or else the
+   * first error a notification callback threw.
+   */
+  private deliveryFailure: { cause: unknown, hard: boolean } | undefined
 
   private timer: ReturnType<typeof setTimeout> | undefined
   /** Holds the text after the last safe end of the streamed markdown. A control marker holds the place of a control. */
@@ -180,8 +228,9 @@ export class SpeechStream {
 
     const { output, response } = this
     if ('stream' in output) {
-      this.text = createPushStream<string>()
-      void this.playStream(previous, output.stream)
+      this.sections = createPushStream<StreamSection>()
+      this.openSection()
+      void this.playStream(previous)
       return
     }
 
@@ -309,64 +358,68 @@ export class SpeechStream {
     this.intent = pipeline.openIntent({ turnId: response.turn.turnId, ownerId: response.turn.sessionId })
   }
 
-  /** Triggering workflow: VoiceController response → provider text stream → reserved playback slot → producer completion. */
-  private async playStream(previous: Promise<unknown>, synthesize: Extract<SpeechOutput, { stream: unknown }>['stream']) {
-    const requestId = nanoid()
-    this.response.emit({ type: 'tts-request', segmentId: requestId, text: '' })
+  /**
+   * Triggering workflow: VoiceController response → one provider call per section between authored pauses → reserved
+   * playback slot → producer completion. The first part of a section carries the pause before it on the playback clock,
+   * plus the pause of every section before it that returned no audio, as the buffered pipeline adds the pauses around
+   * a segment without audio.
+   *
+   * A pause after the last section is not held: the producer settles when its audio ends. Only a later producer of
+   * the same response could follow it, and the app opens one producer per response.
+   */
+  private async playStream(previous: Promise<unknown>) {
+    const sections = this.sections!.stream.getReader()
+    const playing: Promise<void>[] = []
+    let handed = false
+    /** Pause of sections that returned no audio, which the next audio still waits. */
+    let carriedMs = 0
     try {
-      let audio: ReadableStream<SpeechAudio>
-      try {
-        audio = await synthesize(this.text!.stream, AbortSignal.any([this.signal, this.response.signal]))
-      }
-      catch (cause) {
-        const error = errorFromCause(cause, 'Streaming speech failed')
-        const aborted = this.signal.aborted || this.response.signal.aborted
-        this.response.emit(aborted ? { type: 'tts-result', segmentId: requestId, status: 'cancelled' } : { type: 'tts-result', segmentId: requestId, status: 'failed', error })
-        throw error
-      }
-      this.response.emit({ type: 'tts-result', segmentId: requestId, status: this.signal.aborted || this.response.signal.aborted ? 'cancelled' : 'audio' })
-      await Promise.race([previous, this.done])
-      if (this.signal.aborted || this.response.signal.aborted) {
-        await audio.cancel('Speech producer closed')
-        return
-      }
-
-      this.outputReader = audio.getReader()
-      const playing: Promise<void>[] = []
       while (!this.signal.aborted && !this.response.signal.aborted) {
-        const result = await this.outputReader.read()
-        if (result.done)
+        const next = await sections.read()
+        if (next.done)
           break
 
-        const part = result.value
-        const clip = { id: nanoid(), text: part.text ?? '' }
-        let started = false
-        const readied = { seen: false }
-        playing.push(this.response.playback.enqueue({
-          id: clip.id,
-          audio: part.audio,
-          signal: this.signal,
-          ...this.clipHooks(clip, readied),
-          onStart: (startedAtMs) => {
-            started = true
-            this.response.emit({ type: 'playback-start', segmentId: clip.id, text: clip.text })
-            this.output.onPlaybackStart?.(clip, startedAtMs)
-          },
-        }).then((status) => {
-          if (started) {
-            const end = this.clipEnd(status)
-            this.response.emit({ type: 'playback-end', segmentId: clip.id, text: clip.text, ...end })
-            this.output.onPlaybackEnd?.(clip, end)
-          }
-          else if (readied.seen) {
-            this.output.onPlaybackWithdrawn?.(clip)
-          }
-          if (status === 'failed')
-            this.fail(new Error('Speech playback failed'))
-        }))
+        const section = next.value
+        let audio: ReadableStream<SpeechAudio>
+        try {
+          audio = await section.audio
+        }
+        catch (cause) {
+          const error = errorFromCause(cause, 'Streaming speech failed')
+          const aborted = this.signal.aborted || this.response.signal.aborted
+          this.settleRequest(section.requestId, aborted ? 'cancelled' : 'failed', error)
+          throw error
+        }
+        this.settleRequest(section.requestId, this.signal.aborted || this.response.signal.aborted ? 'cancelled' : 'audio')
+        await Promise.race([previous, this.done])
+        if (this.signal.aborted || this.response.signal.aborted) {
+          await audio.cancel('Speech producer closed')
+          break
+        }
+
+        this.outputReader = audio.getReader()
+        let parts = 0
+        while (!this.signal.aborted && !this.response.signal.aborted) {
+          const result = await this.outputReader.read()
+          if (result.done)
+            break
+
+          // A part follows the section's text, so every pause before that text was written. A pause after audio counts
+          // from the end of that audio; one before any audio counts from when it was written.
+          const { pause } = section
+          const pauseMs = carriedMs + (pause?.ms ?? 0)
+          playing.push(this.playPart(result.value, parts > 0 || !pause ? {} : handed ? { pauseBeforeMs: pauseMs } : { startAtMs: pause.untilMs }))
+          parts++
+          carriedMs = 0
+          handed = true
+        }
+        this.outputReader.releaseLock()
+        this.outputReader = undefined
+        if (section.input !== 'ended' && !this.signal.aborted && !this.response.signal.aborted)
+          throw new Error('Speech provider completed before text input ended')
+        if (parts === 0)
+          carriedMs += section.pause?.ms ?? 0
       }
-      if (!this.sealed)
-        throw new Error('Speech provider completed before text input ended')
 
       await Promise.all(playing)
       this.settle({ status: 'finished', value: undefined })
@@ -377,7 +430,41 @@ export class SpeechStream {
     finally {
       this.outputReader?.releaseLock()
       this.outputReader = undefined
+      // Sections that never played release their providers.
+      for (let next = await sections.read(); !next.done; next = await sections.read())
+        void next.value.audio.then(audio => audio.cancel('Speech producer closed')).catch(() => {})
+      sections.releaseLock()
     }
+  }
+
+  /** Plays one provider part, after `pause`, and reports its start and end. */
+  private playPart(part: SpeechAudio, pause: Pick<PlaybackClip, 'pauseBeforeMs' | 'startAtMs'>): Promise<void> {
+    const clip = { id: nanoid(), text: part.text ?? '' }
+    let started = false
+    const readied = { seen: false }
+    return this.response.playback.enqueue({
+      id: clip.id,
+      audio: part.audio,
+      signal: this.signal,
+      ...pause,
+      ...this.clipHooks(clip, readied),
+      onStart: (startedAtMs) => {
+        started = true
+        this.response.emit({ type: 'playback-start', segmentId: clip.id, text: clip.text })
+        this.output.onPlaybackStart?.(clip, startedAtMs)
+      },
+    }).then((status) => {
+      if (started) {
+        const end = this.clipEnd(status)
+        this.response.emit({ type: 'playback-end', segmentId: clip.id, text: clip.text, ...end })
+        this.output.onPlaybackEnd?.(clip, end)
+      }
+      else if (readied.seen) {
+        this.output.onPlaybackWithdrawn?.(clip)
+      }
+      if (status === 'failed')
+        this.fail(new Error('Speech playback failed'))
+    })
   }
 
   /**
@@ -413,7 +500,7 @@ export class SpeechStream {
 
   /** Special tokens keep their position relative to the text. */
   special(value: string) {
-    if (this.sealed || this.response.signal.aborted)
+    if (this.sealed || this.endRequested || this.response.signal.aborted)
       return
 
     this.controls.push({ type: 'special', value })
@@ -422,7 +509,7 @@ export class SpeechStream {
 
   /** Sends the text so far, unless a formula or another construct is still open. Then the flush follows its end. */
   flush() {
-    if (this.sealed)
+    if (this.sealed || this.endRequested)
       return
 
     this.controls.push({ type: 'flush' })
@@ -430,7 +517,7 @@ export class SpeechStream {
   }
 
   write(text: string): { status: 'accepted' | 'closed' } {
-    if (this.sealed || this.response.signal.aborted)
+    if (this.sealed || this.endRequested || this.response.signal.aborted)
       return { status: 'closed' }
 
     this.deliver(this.segmenter.push(text.replaceAll(controlMarker, '')))
@@ -440,12 +527,23 @@ export class SpeechStream {
   end() {
     if (this.sealed)
       return
+    // A listener can end the speech while a write still delivers its segments, for example on a `tts-request`. The
+    // speech takes no more input, and the end follows that delivery, so the text and pauses written before it keep
+    // their order.
+    if (this.delivering > 0) {
+      this.endRequested = true
+      return
+    }
 
-    if (!this.response.signal.aborted)
-      this.deliver(this.segmenter.end())
     this.sealed = true
-    this.text?.close()
-    this.intent?.end()
+    try {
+      this.deliver(this.segmenter.end())
+    }
+    finally {
+      this.closeSection()
+      this.sections?.close()
+      this.intent?.end()
+    }
   }
 
   /**
@@ -453,28 +551,76 @@ export class SpeechStream {
    * the text of their segment, in order.
    */
   private deliver(segments: readonly string[]) {
-    if (this.response.signal.aborted)
+    if (this.stopped)
       return
 
+    this.delivering++
+    try {
+      this.deliverSegments(segments)
+    }
+    catch (cause) {
+      // A failure of the delivery itself, such as the playback clock during a pause, fails the speech: it takes no more
+      // input, and no held text or control is delivered after it, so none skips a pause.
+      this.deliveryFailure = this.deliveryFailure?.hard ? this.deliveryFailure : { cause, hard: true }
+      this.fail(errorFromCause(cause, 'Speech delivery failed'))
+    }
+    finally {
+      this.delivering--
+    }
+    if (this.delivering > 0)
+      return
+
+    // The end a listener asked for during the delivery follows it. The outermost delivery raises its error last.
+    if (this.endRequested) {
+      this.endRequested = false
+      this.end()
+    }
+    const failure = this.deliveryFailure
+    this.deliveryFailure = undefined
+    if (failure)
+      throw failure.cause
+  }
+
+  /** Delivery stops once the speech or its response is stopped. */
+  private get stopped(): boolean {
+    return this.signal.aborted || this.response.signal.aborted
+  }
+
+  /** Calls a notification callback; its error waits until the delivery ends, so the delivery goes on. */
+  private notify(callback: () => void) {
+    try {
+      callback()
+    }
+    catch (cause) {
+      this.deliveryFailure ??= { cause, hard: false }
+    }
+  }
+
+  private deliverSegments(segments: readonly string[]) {
     for (const segment of segments) {
       const count = segment.split(controlMarker).length - 1
       const controls = this.controls.splice(0, count)
       const parts = toSpeechText(segment, { marker: controlMarker, language: this.output.language, before: this.spoken }).split(controlMarker)
       // Segments end inside a paragraph or between blocks. The space or the line break between them stays for TTS.
       const separator = /\n\s*$/.test(segment) ? '\n' : /[ \t]$/.test(segment) ? ' ' : ''
-      parts.forEach((text, index) => {
+      for (const [index, text] of parts.entries()) {
         const last = index === parts.length - 1
         const spoken = last && text ? text + separator : text
-        if (spoken)
+        if (spoken && !this.stopped)
           this.deliverText(spoken)
         if (text.trim())
           this.spoken = text
 
         const control = controls[index]
-        if (control && !last)
+        if (control && !last && !this.stopped)
           this.deliverControl(control)
-      })
-      controls.slice(parts.length - 1).forEach(control => this.deliverControl(control))
+      }
+      for (const control of controls.slice(parts.length - 1)) {
+        if (!this.stopped)
+          this.deliverControl(control)
+      }
+      if (this.stopped)
+        return
       // NOTICE:
       // The TTS chunker reads one grapheme past a sentence end, to tell `3.14` and `...` from an end. Without more text,
       // the last sentence of a segment waits for the next segment, which can be a long formula or code block.
@@ -485,14 +631,101 @@ export class SpeechStream {
   }
 
   private deliverText(text: string) {
-    if (this.text)
-      this.text.write(text)
-    else
+    if (!this.sections) {
       this.intent!.writeLiteral(text)
+      return
+    }
+
+    // After a pause, only text to speak starts the next provider call, so a pause at the end opens none. A stop during
+    // delivery, for example from a control, closes the sections, and no later text starts one.
+    if (!this.section) {
+      if (text.trim() && !this.sections.isClosed())
+        this.openSection(text)
+      return
+    }
+
+    this.writeSection(this.section, text)
   }
 
-  /** The chunker orders special tokens with the audio. Streaming providers handle them outside their text transport. */
+  private writeSection(section: StreamSection, text: string) {
+    section.text.write(text)
+    section.spoken ||= text.trim() !== ''
+  }
+
+  /**
+   * Starts a provider call at once, with the pause written before it, so its audio is ready when that pause ends. The
+   * section is open, holds `first`, and is queued before its `tts-request`, so a listener that ends the speech during
+   * the event closes it like any other section and the text after it follows in order.
+   */
+  private openSection(first?: string) {
+    const output = this.output as Extract<SpeechOutput, { stream: unknown }>
+    const requestId = nanoid()
+    const text = createPushStream<string>(() => {
+      if (section.input === 'open')
+        section.input = 'cancelled'
+    })
+    const signal = AbortSignal.any([this.signal, this.response.signal])
+    // The provider starts after the section exists, so a provider that cancels its input at once is recorded, and not
+    // at all when a listener stopped the speech during the request event.
+    const audio = Promise.resolve().then(() => {
+      signal.throwIfAborted()
+      return output.stream(text.stream, signal)
+    })
+    // playStream reads it in order; until then a rejection must not count as unhandled.
+    audio.catch(() => {})
+    const section: StreamSection = { text, audio, requestId, pause: this.pause, spoken: false, input: 'open' }
+    this.pause = undefined
+    this.section = section
+    this.sections!.write(section)
+    if (first)
+      this.writeSection(section, first)
+
+    this.response.emit({ type: 'tts-request', segmentId: requestId, text: '' })
+    // Registered after every listener has the request, so a listener that stops the speech during it cannot settle it
+    // first; a stop settles it here instead.
+    this.requests.add(requestId)
+    if (signal.aborted)
+      this.settleRequest(requestId, 'cancelled')
+  }
+
+  /** Emits the `tts-result` of a streamed request once; a later result for the same request is dropped. */
+  private settleRequest(segmentId: string, status: 'audio' | 'cancelled' | 'failed', error?: Error) {
+    if (!this.requests.delete(segmentId))
+      return
+    this.response.emit(status === 'failed' ? { type: 'tts-result', segmentId, status, error } : { type: 'tts-result', segmentId, status })
+  }
+
+  /** Ends the provider input of the open section, so the provider speaks all of it. */
+  private closeSection() {
+    if (this.section) {
+      if (this.section.input === 'open')
+        this.section.input = 'ended'
+      this.section.text.close()
+    }
+    this.section = undefined
+  }
+
+  /**
+   * The chunker orders special tokens with the audio. Streaming providers handle them outside their text transport, as
+   * the text arrives; a BREAK or DELAY pause also ends the provider input before it, and the text after it plays after
+   * the pause.
+   */
   private deliverControl(control: SpeechControl) {
+    const pauseMs = this.sections && control.type === 'special' ? speechPauseSeconds(control.value) * 1000 : 0
+    if (pauseMs > 0) {
+      if (this.section?.spoken)
+        this.closeSection()
+      const nowMs = this.output.playback.nowMs()
+      this.pausesUntilMs = Math.max(this.pausesUntilMs ?? nowMs, nowMs) + pauseMs
+      // A pause before any text joins the open first section; one after text waits for the next.
+      const before = this.section ? this.section.pause : this.pause
+      const pause = { ms: (before?.ms ?? 0) + pauseMs, untilMs: this.pausesUntilMs }
+      if (this.section)
+        this.section.pause = pause
+      else
+        this.pause = pause
+    }
+
     if (control.type === 'flush') {
       this.intent?.writeFlush()
     }
@@ -501,7 +734,7 @@ export class SpeechStream {
     }
     else {
       this.response.emit({ type: 'token-special', special: control.value })
-      this.output.onSpecial?.(control.value)
+      this.notify(() => this.output.onSpecial?.(control.value))
     }
   }
 
@@ -510,7 +743,9 @@ export class SpeechStream {
       return
 
     this.abort.abort(reason)
-    this.text?.close()
+    this.closeSection()
+    this.sections?.close()
+    this.requests.forEach(id => this.settleRequest(id, 'cancelled'))
     void this.outputReader?.cancel('Speech producer closed').catch(() => {})
     this.intent?.cancel(reason)
     this.settle({ status: 'cancelled', reason })
@@ -521,7 +756,9 @@ export class SpeechStream {
       return
 
     this.abort.abort(error)
-    this.text?.close()
+    this.closeSection()
+    this.sections?.close()
+    this.requests.forEach(id => this.settleRequest(id, 'cancelled'))
     void this.outputReader?.cancel('Speech producer closed').catch(() => {})
     this.intent?.cancel(error.message)
     this.settle({ status: 'failed', error })
@@ -610,7 +847,6 @@ export class VoiceResponse {
       return this.finishing
 
     this.sealed = true
-    this.streams.forEach(stream => stream.end())
     this.finishing = (async () => {
       const results = await Promise.all(this.streams.map(stream => stream.done))
       const receipt = await (this.silence ?? this.playback.finish())
@@ -624,6 +860,19 @@ export class VoiceResponse {
       this.onClosed()
     }
     void this.finishing.then(close, close)
+    // Ended after `finishing` is set: a listener that finishes or cancels during the last text joins this completion.
+    // Every producer ends before the first error a callback threw reaches the caller.
+    let failure: { cause: unknown } | undefined
+    for (const stream of this.streams) {
+      try {
+        stream.end()
+      }
+      catch (cause) {
+        failure ??= { cause }
+      }
+    }
+    if (failure)
+      throw failure.cause
     return this.finishing
   }
 
