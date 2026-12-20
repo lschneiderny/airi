@@ -2,7 +2,7 @@ import type { StageClickThroughInput, StageClickThroughState } from './stage-cli
 
 import { describe, expect, it } from 'vitest'
 
-import { contradictStageCursor, createStageClickThroughState, createStageCursorTrust, createStageHitReadState, observeStageCursor, planStageHitRead, resolveStageClickThrough, stageCursorStaleAfterMs, stageMovingReadIntervalMs, stageRestingReadIntervalMs, trustedStageCursor } from './stage-click-through'
+import { contradictStageCursor, createStageClickThroughState, createStageCursorTrust, createStageHitReadState, observeStageCursor, planStageHitRead, resolveStageClickThrough, stageCursorStaleAfterMs, stageHitBounds, stageMovingReadIntervalMs, stageRestingReadIntervalMs, trustedStageCursor } from './stage-click-through'
 
 const rect = { x: 100, y: 200, width: 200, height: 560 }
 const onHer = { x: 200, y: 400 }
@@ -171,6 +171,48 @@ describe('planStageHitRead', () => {
     // At 60 fps a 50 ms interval reads on frames 0, 3, 6, ...: 20 of 60 frames instead of all 60.
     expect(stageMovingReadIntervalMs).toBe(50)
     expect(reads).toBe(20)
+  })
+})
+
+describe('stageHitBounds', () => {
+  // A trailing shoe 31 DIP past the standing rect of a 560 DIP character, as a turn swung it on the desktop stage.
+  const shoe = { x: rect.x + rect.width + 31, y: rect.y + rect.height - 10 }
+
+  it('reads and captures a swinging foot outside the standing rect', () => {
+    const bounds = stageHitBounds(rect)
+    const input = { nowMs: 0, cursor: shoe, rect: bounds, forceCapture: false, forceIgnore: false }
+    expect(planStageHitRead(createStageHitReadState(), { ...input, rect }).read).toBe(false)
+    expect(planStageHitRead(createStageHitReadState(), input).read).toBe(true)
+    expect(resolveStageClickThrough(createStageClickThroughState(), { ...input, hit: true }).state.ignoring).toBe(false)
+    // Pixel alpha still decides: an empty pixel there keeps letting clicks through.
+    expect(resolveStageClickThrough(createStageClickThroughState(), { ...input, hit: false }).state.ignoring).toBe(true)
+  })
+
+  it('releases at the first miss in the widened band, without the hair-edge debounce', () => {
+    const input = { cursor: shoe, rect: stageHitBounds(rect), standing: rect, forceCapture: false, forceIgnore: false }
+    const held = resolveStageClickThrough(createStageClickThroughState(), { ...input, nowMs: 0, hit: true }).state
+    expect(resolveStageClickThrough(held, { ...input, nowMs: 50, hit: false }).state.ignoring).toBe(true)
+    // Inside her standing rect a stray miss still keeps the pointer.
+    expect(resolveStageClickThrough(held, { ...input, cursor: onHer, nowMs: 50, hit: false }).state.ignoring).toBe(false)
+  })
+
+  it('lets a still cursor acquire the shoe once it swings under it', () => {
+    const input = { cursor: shoe, rect: stageHitBounds(rect), forceCapture: false, forceIgnore: false }
+    let read = createStageHitReadState()
+    let state = createStageClickThroughState()
+    // Empty pixel under the still cursor until the shoe arrives at 150 ms; reads repeat every resting interval.
+    for (let nowMs = 0; nowMs <= 300; nowMs += 16) {
+      const plan = planStageHitRead(read, { ...input, nowMs })
+      read = plan.state
+      state = resolveStageClickThrough(state, { ...input, nowMs, hit: plan.read ? nowMs >= 150 : undefined }).state
+    }
+    expect(state.ignoring).toBe(false)
+  })
+
+  it('widens to her height about the rect center and keeps a wider rect', () => {
+    expect(stageHitBounds(rect)).toEqual({ x: -80, y: 200, width: 560, height: 560 })
+    expect(stageHitBounds({ x: 0, y: 0, width: 100, height: 900 })).toEqual({ x: -400, y: 0, width: 900, height: 900 })
+    expect(stageHitBounds({ x: 0, y: 0, width: 300, height: 200 })).toEqual({ x: 0, y: 0, width: 300, height: 200 })
   })
 })
 

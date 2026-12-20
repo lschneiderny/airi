@@ -41,6 +41,11 @@ export interface StageClickThroughInput {
    * read this frame, which leaves the state as it is.
    */
   hit?: boolean
+  /**
+   * Her standing rect, when `rect` is {@link stageHitBounds} widened beyond it. Outside its padded area only a
+   * swinging limb or the desktop is drawn, so one miss releases the pointer there without the hair-edge debounce.
+   */
+  standing?: PlacementRect | null
 }
 
 export interface StageClickThroughResult {
@@ -207,6 +212,26 @@ export function isInsidePaddedRect(cursor: { x: number, y: number } | null, rect
 }
 
 /**
+ * The rect the desktop stage's hit test reads pixels inside, for a character who stands in the world.
+ *
+ * Use when:
+ * - A 3D character's standing placement rect bounds the pointer hit test
+ *
+ * Expects:
+ * - `rect` is her standing placement rect in window DIP, from her height and standing width
+ *
+ * Returns:
+ * - `rect` widened to at least her height, about its center. A foot that swings through a turn or a stride, or an arm
+ *   held out, stays within about half her height of her center, so its pixels remain eligible for the alpha read while
+ *   the standing rect stays as it is for placement. The top and bottom stay, because the rect already spans her
+ *   height and her soles. Pixel alpha still decides inside it.
+ */
+export function stageHitBounds(rect: PlacementRect): PlacementRect {
+  const width = Math.max(rect.width, rect.height)
+  return { x: rect.x + (rect.width - width) / 2, y: rect.y, width, height: rect.height }
+}
+
+/**
  * Decides whether the full-screen stage lets the pointer through, one animation frame at a time.
  *
  * Use when:
@@ -244,6 +269,9 @@ function nextState(state: StageClickThroughState, input: StageClickThroughInput)
   const misses = state.misses + 1
   if (state.ignoring)
     return { ...state, misses }
+
+  if (input.standing && !isInsidePaddedRect(input.cursor, input.standing))
+    return { ignoring: true, misses, lastHitMs: state.lastHitMs }
 
   const debounced = state.lastHitMs === null || input.nowMs - state.lastHitMs >= stageClickThroughReleaseDebounceMs
   return { ignoring: misses >= releaseMisses && debounced, misses, lastHitMs: state.lastHitMs }
