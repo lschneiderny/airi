@@ -59,6 +59,8 @@ export class MMDLibraryTravel {
   /** Whether this engagement blends her legs from `stance`; cleared once the library holds them fully. */
   private fromStance = false
   private readonly translator: { node: Bone, index: number } | null
+  /** The bones `apply` writes that no other written bone holds: one descendant pass from each brings the rest up to date. */
+  private readonly writtenRoots: Bone[]
   /**
    * The hips translation bone below the translator, which Natural's pelvis offset moves on a rig that has both; the
    * library writes nothing to it, so an engagement only eases it from the stance back to the clip.
@@ -143,6 +145,14 @@ export class MMDLibraryTravel {
     const hips = pose.bone(pose.rig.bones.hips)
     this.hips = hips ?? null
     this.restHips = hips ? pose.restPosition(hips) : new Vector3()
+    const written = new Set<Bone>([...this.nodes.map(entry => entry.node), ...this.translator ? [this.translator.node] : [], ...this.groove ? [this.groove.node] : []])
+    this.writtenRoots = [...written].filter((node) => {
+      for (let parent = node.parent; parent; parent = parent.parent) {
+        if (written.has(parent as Bone))
+          return false
+      }
+      return true
+    })
     this.ikChains = [
       pose.rig.legIk.left?.ikBoneIndex,
       pose.rig.legIk.right?.ikBoneIndex,
@@ -378,16 +388,16 @@ export class MMDLibraryTravel {
       this.offset.set(flip ? -hips[0] : hips[0], hips[1], flip ? -hips[2] : hips[2]).sub(this.restHips)
       if (!this.fromStance)
         this.offset.multiplyScalar(weight)
-      this.pose.translate(this.pose.rig.hipsTranslation.center ?? this.pose.rig.hipsTranslation.groove ?? this.pose.rig.bones.hips ?? null, clean, this.offset)
+      this.pose.translate(this.pose.rig.hipsTranslation.center ?? this.pose.rig.hipsTranslation.groove ?? this.pose.rig.bones.hips ?? null, clean, this.offset, false)
       if (this.fromStance) {
         this.translator.node.position.lerpVectors(this.stance.center, this.translator.node.position, weight)
-        this.translator.node.updateWorldMatrix(false, true)
+        this.translator.node.updateWorldMatrix(false, false)
       }
       base.positions[this.translator.index]!.copy(this.translator.node.position)
     }
     if (this.groove && this.fromStance) {
       this.groove.node.position.lerpVectors(this.stance.groove, clean.positions[this.groove.index]!, weight)
-      this.groove.node.updateWorldMatrix(false, true)
+      this.groove.node.updateWorldMatrix(true, false)
       base.positions[this.groove.index]!.copy(this.groove.node.position)
     }
     if (this.translator && this.hips)
@@ -405,9 +415,12 @@ export class MMDLibraryTravel {
         this.parentQuat.identity()
       const local = this.parentQuat.invert().multiply(this.meshQuat).multiply(this.value)
       node.quaternion.copy((this.fromStance && carriesLegs && this.stance.quaternions.get(node)) || clean.quaternions[index]!).slerp(local, weight)
-      node.updateWorldMatrix(false, true)
       base.quaternions[index]!.copy(node.quaternion)
     }
+    // Each write above reads its parent through `getWorldQuaternion`, which brings that bone's ancestors up to date, so
+    // the bones below the written ones are brought up to date once here, not after every write.
+    for (const node of this.writtenRoots)
+      node.updateWorldMatrix(true, true)
     if (weight < 1 && this.holds)
       this.holdPlantedLegs(frame, base)
     return this.cleanView!
@@ -435,7 +448,7 @@ export class MMDLibraryTravel {
       parent.worldToLocal(to)
     }
     translator.node.position.add(to.sub(from))
-    translator.node.updateWorldMatrix(false, true)
+    translator.node.updateWorldMatrix(false, false)
     base.positions[translator.index]!.copy(translator.node.position)
   }
 

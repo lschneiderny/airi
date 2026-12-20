@@ -75,7 +75,11 @@ export class MMDBodyPose {
     bone.updateWorldMatrix(false, true)
   }
 
-  translate(name: string | null, clean: MMDCleanPose, offset: Vector3): void {
+  /**
+   * Moves `name` by a mesh-frame `offset` from its clean position. With `descendants` false only the bone's own world
+   * matrix follows, for a caller that brings the bones below it up to date itself.
+   */
+  translate(name: string | null, clean: MMDCleanPose, offset: Vector3, descendants = true): void {
     const bone = this.bone(name)
     const index = name ? this.indices.get(name) : undefined
     if (!bone || index === undefined)
@@ -88,6 +92,6 @@ export class MMDBodyPose {
       bone.parent.worldToLocal(end)
     }
     bone.position.copy(clean.positions[index]).add(end.sub(origin))
-    bone.updateWorldMatrix(false, true)
+    bone.updateWorldMatrix(false, descendants)
   }
 }

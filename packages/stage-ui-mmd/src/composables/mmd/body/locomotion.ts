@@ -13,7 +13,8 @@ export type MMDLocomotionGoal = Pick<BodyLocomotionIntent, 'goalX' | 'urgency' |
  * Moves the model root: x along the ground line, `z` off it in depth, and yaw. Only library travel changes her depth,
  * as its turns leave her; the generated gait walks at the depth she stands, and the host puts her back on the line
  * (z = 0) when it places her. Per-frame root motion never requests a physics reset, so hair and skirts feel the travel;
- * only user transform edits and teleports reset physics.
+ * only user transform edits and teleports reset physics. `setPose` leaves the world matrices of the model and every bone
+ * up to date, so the pose stages after it read this frame's root.
  */
 export interface MMDBodyRoot {
   setPose: (x: number, yaw: number, z: number) => void
