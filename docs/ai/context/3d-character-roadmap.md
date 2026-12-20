@@ -1074,12 +1074,12 @@ Open: the owner has not watched the change. The ticket's integrated rechecks run
 
 | Check | Base 6db6b0cb8 | Change |
 | --- | --- | --- |
-| Live, KDE QA display, 9.7-unit development rig: release after clip, held walk, Stop clip (two rounds) | skate 0.60 and 0.64, error 0.31 and 0.52 | 0.0037 and 0.0073, error 0.0051 and 0.0043 |
-| Live, untuned rig, same route (one round; the second was refused as refractory) | skate 1.01, error 0.77 | 0.0009, error 0.0020 |
-| Live, release of the short approach before each clip | 0.013 to 0.015 | 0.006 to 0.018 |
+| Live, KDE QA display, 9.7-unit development rig: release after clip, held walk, Stop clip (two rounds) | skate 0.60 and 0.64, error 0.31 and 0.52 | 0.0079 and 0.0018, error 0.0033 and 0.0037 |
+| Live, untuned rig, same route (two rounds) | skate 1.01, error 0.77 (one round; the second was refused as refractory) | 0.0006 and 0.0058, error 0.0019 and 0.0018 |
+| Live, release of the short approach before each clip | 0.013 to 0.015 | 0.0010 to 0.0095 |
 | Headless, two real rigs, a VMD with leg IK tracks: 60 Hz, 30 Hz, a 0.3 s fade, physics, and a new goal one frame into the release | 0.90 to 0.96 on the development rig, 0.24 to 0.25 on the untuned rig, and again at the release after the new goal | 0.0002 to 0.0006 skate, at most 0.0030 error |
 
-In the two-output KWin session the change passed `stage-walk-skate` (at most 0.0020 skate and error) and `stage-handoff` (largest step back 0.035 and 0.031) on both rigs. The release of the clean prefix was 0.0002 skate headless on both builds. The standing ankle error after a drag (0.070 on macOS) did not reproduce on the fixture and was not tried live. A walk held under a clip that ducks only the lower body, which leaves the gait on, was not tried. The macOS repeat runs under issue 376.
+In the two-output KWin session the change passed `stage-walk-skate` (at most 0.00007 skate and error) and `stage-handoff` (largest step back 0.029 and 0.031) on both rigs. The release of the clean prefix was 0.0002 skate headless on both builds. The standing ankle error after a drag (0.070 on macOS) did not reproduce: after two drags of 260 DIP each in the same live session, the standing error peaked at 0.014 on the development rig and settled to 0.0002 within 1.5 s, and stayed at 0.0003 on the untuned rig. The drag was not measured on the base. A walk held under a clip that ducks only the lower body, which leaves the gait on, was not tried. The macOS repeat runs under issue 376.
 
 ## Open across milestones
 
