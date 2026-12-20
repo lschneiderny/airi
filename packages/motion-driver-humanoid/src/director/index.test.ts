@@ -664,6 +664,23 @@ describe('body director home, goals, roam and tools', () => {
       expect(walked.intent.locomotion).toMatchObject({ goalX: 7, reason: 'tool' })
     })
 
+    it('refuses a replacement on the update a held walk ages out, but not when the clip that held it ends there', () => {
+      const talking = { speaking: true, performance: performance('talking'), chat: chatAt(8) }
+      const held = decide(world({ ...talking, toolRequest: { seq: 1, kind: 'come-here' } }))
+      const aged = decide(world({ ...talking, nowMs: PENDING_GOAL_TTL_MS, refractory: moving, toolRequest: { seq: 2, kind: 'go-home' } }), held.memory)
+      const first = comeHere()
+      const bowing = decide(world({ nowMs: 500, rootX: 1, locomotionMode: 'walking', chat: chatAt(8), refractory: moving, actionRequest: action(1) }), first.memory)
+      const home = decide(world({ nowMs: 1_000, rootX: 1, chat: chatAt(8), refractory: moving, actionRequest: action(1), toolRequest: { seq: 2, kind: 'go-home' } }), bowing.memory)
+      const ended = decide(world({ nowMs: 1_000 + PENDING_GOAL_TTL_MS, rootX: 1, chat: chatAt(8), refractory: moving, actionRequest: action(1), actionFeedback: { seq: 1, state: 'finished' }, toolRequest: { seq: 3, kind: 'come-here' } }), home.memory)
+
+      expect(held.memory.pendingGoal).toMatchObject({ x: 7, reason: 'tool' })
+      expect(aged.memory).toMatchObject({ toolRefused: true, toolRefusalReason: 'refractory', pendingGoal: null })
+      expect(aged.reports).toEqual([])
+      expect(home.memory.pendingGoal).toMatchObject({ x: 0, reason: 'tool' })
+      expect(ended.memory.toolRefused).toBe(false)
+      expect(ended.intent.locomotion).toMatchObject({ goalX: 7, reason: 'tool' })
+    })
+
     it('judges each request against the newest one while a closed gate holds it, so a return to the first walk wins too', () => {
       const first = comeHere()
       // A full-body clip that started before the walk was asked for holds every request; her goal stays the first.
