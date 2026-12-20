@@ -81,6 +81,7 @@ describe('qa:stage measure arguments', () => {
     [['measure', '--mode', 'stage', '--port', '9222', '--out', 'x.json'], '--mode must be window or desktop, got stage'],
     [['measure', '--mode', 'desktop', '--out', 'x.json'], '--port <cdp port> is required without --pairs'],
     [['measure', '--pairs', '3', '--out', 'x.json'], '--pairs needs --profile'],
+    [['measure', '--pairs', '3', '--profile', 'p', '--model', 'm.vrm', '--out', 'x.json'], '--pairs needs --profile'],
     [['measure', '--pairs', '3', '--mode', 'desktop', '--profile', 'p', '--out', 'x.json'], 'drop --mode and --port'],
     [['measure', '--mode', 'desktop', '--port', '9222', '--seconds', '0', '--out', 'x.json'], '--seconds must be a positive integer, got 0'],
     [['measure', '--mode', 'desktop', '--port', '9222', '--scenario', 'moonwalk', '--clip', 'a', '--out', 'x.json'], '--scenario must be gesture-walk or action-preempt, got moonwalk'],

@@ -2,15 +2,18 @@ import type { Buffer } from 'node:buffer'
 
 import type { StageFrameRun, StageMode, StageScenario } from './gates'
 
+import process, { platform } from 'node:process'
+
 import { execFile, spawn } from 'node:child_process'
 import { cpSync, mkdtempSync, rmSync } from 'node:fs'
 import { loadavg, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { platform } from 'node:process'
+import { fileURLToPath } from 'node:url'
 
 import { errorMessageFrom } from '@moeru/std'
 import { WALK_URGENCY } from '@proj-airi/motion-driver-humanoid/types'
 import { CdpClient, findDebugTarget, sleep } from '@proj-airi/scenarios-stage-tamagotchi-electron/runtime/remote-debug'
+import { VRM_RENDERER_STAGES } from '@proj-airi/stage-ui-three/composables/vrm/frame-meter'
 
 import { listLiveProcesses } from '../env/processes'
 import { formatHostLoad, waitForHostQuiet } from '../host-quiet/wait'
@@ -34,14 +37,20 @@ export const diagnosticsChannel = 'airi-stores-stage-ui-mmd-motion-diagnostics'
 const heavyweightPattern = '[v]itest|[t]sc --noEmit|[v]ue-tsc'
 const quietLoadMax = 3
 
-// three-mmd internals and the draw call; every other timed stage is an AIRI pose or surface stage.
-const engineStages = new Set(['beforeUpdate', 'restore', 'commands', 'mixer.update', 'updateAnimation', 'capture', 'beforePhysics', 'physics.reset', 'physics.update', 'afterPhysics', 'render'])
+// three-mmd and three-vrm internals and the draw call; every other timed stage is an AIRI pose or surface stage.
+const engineStages: ReadonlySet<string> = new Set(['beforeUpdate', 'restore', 'commands', 'mixer.update', 'updateAnimation', 'capture', 'beforePhysics', 'physics.reset', 'physics.update', 'afterPhysics', 'render', ...VRM_RENDERER_STAGES])
+
+const kwinPointerHelper = fileURLToPath(new URL('../../scripts/linux/kwin-pointer.py', import.meta.url))
 
 interface StageTiming { meanMs: number, p95Ms: number, maxMs: number }
 
 interface Collected {
   snapshots: number
   loadedModelKey: string | null
+  /** Every model key the snapshots carried during the run, in order of first appearance. */
+  modelKeys: (string | null)[]
+  /** Whether a snapshot showed this run's measurement running, so a finished one is not left over from an earlier run. */
+  sawRunning: boolean
   driver: string | null
   measurement: { state: string, fps: number, frames: number, durationMs: number, stages: Record<string, StageTiming> } | null
   readbackMs: { max: number, mean: number, windows: number } | null
@@ -57,7 +66,8 @@ export interface StageMeasureAttempt {
   samples: LoadSample[]
   heavyweightHits: number
   psBackground: string[] | null
-  pointer: { method: 'os' | 'cdp', moves: number }
+  /** `os`: the macOS or Windows cursor; `kwin`: the QA display's pointer through KWin's EIS; `cdp`: page events, which never reach the hit test. */
+  pointer: { method: 'os' | 'kwin' | 'cdp', moves: number }
   verdict: 'VALID' | 'INVALID-CONCURRENT-LOAD'
 }
 
@@ -85,7 +95,10 @@ export interface StagePairsRecord {
   version: 1
   pairs: number
   seconds: number
-  profile: string
+  /** The `--profile` copied into each launch, or null when each launch imported `--model` itself. */
+  profile: string | null
+  /** With `--model`: the renderer the model was imported as. */
+  format?: StageModelFormat
   runs: StageMeasureRecord[]
   /** Runs that broke (launch, model mount, CDP); a pairs file with failures does not pass the gate's pair count. */
   failures: { mode: StageMode, n: number, error: string }[]
@@ -142,12 +155,18 @@ function collectExpression(seconds: number): string {
   const channel = new BroadcastChannel(${JSON.stringify(diagnosticsChannel)})
   const snapshots = []
   const rows = []
+  const modelKeys = []
+  let sawRunning = false
   const start = performance.now()
   channel.addEventListener('message', (event) => {
     if (event.data?.type !== 'snapshot')
       return
     const snapshot = event.data.snapshot
     snapshots.push({ measurement: snapshot.measurement, loadedModelKey: snapshot.loadedModelKey, driver: snapshot.driver })
+    if (!modelKeys.includes(snapshot.loadedModelKey))
+      modelKeys.push(snapshot.loadedModelKey)
+    if (snapshot.measurement?.state === 'running')
+      sawRunning = true
     if (snapshot.locomotion)
       rows.push([Math.round(performance.now() - start), snapshot.locomotion.mode, snapshot.locomotion.skate, snapshot.feet?.maxError ?? 0, snapshot.locomotion.skateContactPeak])
   })
@@ -156,11 +175,14 @@ function collectExpression(seconds: number): string {
   channel.postMessage({ type: 'command', name: 'stopMeasurement' })
   await new Promise(resolve => setTimeout(resolve, 500))
   channel.close()
-  const readbacks = snapshots.map(snapshot => snapshot.measurement?.readbackMs).filter(Boolean)
+  // Only the run's own readbacks: a snapshot before the start or after the stop reports reads outside the run.
+  const readbacks = snapshots.filter(snapshot => snapshot.measurement?.state === 'running').map(snapshot => snapshot.measurement.readbackMs).filter(Boolean)
   const last = snapshots.at(-1)
   return {
     snapshots: snapshots.length,
     loadedModelKey: last?.loadedModelKey ?? null,
+    modelKeys,
+    sawRunning,
     driver: last?.driver ?? null,
     measurement: last?.measurement ?? null,
     readbackMs: readbacks.length === 0 ? null : {
@@ -189,7 +211,7 @@ function mountedExpression(timeoutMs: number): string {
         const cx = p ? p.x + p.width / 2 : innerWidth / 2
         const cy = p ? p.y + p.height * 0.4 : innerHeight / 2
         const r = Math.min(160, (p ? Math.min(p.width, p.height) : Math.min(innerWidth, innerHeight)) * 0.3)
-        resolve({ loadedModelKey: snapshot.loadedModelKey, cx, cy, r, origin: { x: screenX, y: screenY } })
+        resolve({ loadedModelKey: snapshot.loadedModelKey, cx, cy, r, origin: { x: screenX, y: screenY }, width: innerWidth, height: innerHeight })
       })
     })
   }
@@ -206,12 +228,73 @@ async function connectTarget(port: number, mode: StageMode): Promise<{ client: C
   return { client: await CdpClient.connect(target.webSocketDebuggerUrl), url: target.url }
 }
 
+/** The pointer circle in page CSS pixels; `origin` is the page's top-left in screen pixels. */
+export interface StagePointerCircle { cx: number, cy: number, r: number, origin: { x: number, y: number } }
+
+/** The page under measurement: its mounted model, pointer circle and inner size. */
+interface MountedPage extends StagePointerCircle { loadedModelKey: string, width: number, height: number }
+
+/** Whether this process runs inside a `pnpm qa:display` session, whose pointer the KWin EIS helper drives. */
+function inQaDisplaySession(): boolean {
+  return platform === 'linux' && !!process.env.AIRI_QA_DISPLAY_SESSION
+}
+
+const wiggleStepMs = 16
+const wiggleStepRad = 0.12
+
 /**
- * Circles the OS cursor over the character for `seconds` from one long-lived process and resolves with the number of
- * moves it made, or returns `null` where no OS cursor driver exists (CDP moves are used instead, and the hit test then
- * records no readback).
+ * The pointer circle as a `kwin-pointer.py play` table: one absolute move every 16 ms for `seconds`, in screen pixels,
+ * the same path the macOS and Windows drivers take.
  */
-function startOsWiggle(pointer: { cx: number, cy: number, r: number, origin: { x: number, y: number } }, seconds: number): Promise<number> | null {
+export function kwinCircleTable(pointer: StagePointerCircle, seconds: number): string {
+  const rows: string[] = []
+  for (let n = 0; n * wiggleStepMs < seconds * 1000; n += 1) {
+    const angle = n * wiggleStepRad
+    const x = Math.round(pointer.origin.x + pointer.cx + pointer.r * Math.cos(angle))
+    const y = Math.round(pointer.origin.y + pointer.cy + pointer.r * 0.6 * Math.sin(angle))
+    rows.push(`${n * wiggleStepMs},${x},${y},0`)
+  }
+  return rows.join(';')
+}
+
+interface KwinWindow { minimized: boolean, client: { x: number, y: number, width: number, height: number } }
+
+/**
+ * The screen origin of the page's window among the windows KWin reports: the one shown window whose client area has
+ * the page's inner size. A Wayland client cannot read its own position, so `screenX` is no answer there, and the stage
+ * pages set no document title that KWin's caption would match.
+ */
+export function kwinWindowOrigin(windows: readonly KwinWindow[], page: { width: number, height: number }): { x: number, y: number } {
+  const matches = windows.filter(window => !window.minimized
+    && Math.abs(window.client.width - page.width) <= 1 && Math.abs(window.client.height - page.height) <= 1)
+  if (matches.length !== 1)
+    throw new Error(`${matches.length} KWin windows have the page's ${page.width}x${page.height} client size (${windows.map(window => `${window.client.width}x${window.client.height}`).join(', ')}); the pointer circle needs exactly one`)
+  return { x: matches[0].client.x, y: matches[0].client.y }
+}
+
+function runKwinHelper(command: 'query' | 'play', input: string, timeoutMs: number): Promise<string> {
+  return new Promise((resolveRun, reject) => {
+    const child = execFile('python3', ['-I', kwinPointerHelper, command], { timeout: timeoutMs }, (error, stdout, stderr) => {
+      if (error)
+        reject(new Error(`kwin-pointer ${command} failed: ${String(stderr).trim() || error.message}`))
+      else
+        resolveRun(String(stdout))
+    })
+    child.stdin?.end(input)
+  })
+}
+
+async function queryKwinWindows(): Promise<KwinWindow[]> {
+  const report = JSON.parse(await runKwinHelper('query', '', 20_000)) as { windows: KwinWindow[] }
+  return report.windows
+}
+
+/**
+ * Circles the real pointer over the character for `seconds` from one long-lived process and resolves with the number of
+ * moves it made, or returns `null` where no real pointer driver exists (CDP moves are used instead, and the hit test
+ * then records no readback). Inside a `pnpm qa:display` session the pointer moves through KWin's EIS.
+ */
+function startOsWiggle(pointer: StagePointerCircle, seconds: number): { method: 'os' | 'kwin', moves: Promise<number> } | null {
   const cx = pointer.origin.x + pointer.cx
   const cy = pointer.origin.y + pointer.cy
   let command: string
@@ -228,18 +311,29 @@ function startOsWiggle(pointer: { cx: number, cy: number, r: number, origin: { x
       `$sw = [Diagnostics.Stopwatch]::StartNew(); $n = 0; while ($sw.ElapsedMilliseconds -lt ${seconds * 1000}) { $a = $n * 0.12; [void][Qa.QaWiggle]::SetCursorPos([int](${cx} + ${pointer.r} * [Math]::Cos($a)), [int](${cy} + ${pointer.r * 0.6} * [Math]::Sin($a))); $n++; Start-Sleep -Milliseconds 16 }; $n`,
     ].join('; ')]
   }
+  else if (inQaDisplaySession()) {
+    const input = `${Date.now()} 0\n${kwinCircleTable(pointer, seconds)}`
+    const moves = runKwinHelper('play', input, seconds * 1000 + 30_000)
+      .then(stdout => (JSON.parse(stdout) as { played: number }).played)
+    // The caller awaits the moves after the measurement; a failed playback must not end the process before that.
+    moves.catch(() => {})
+    return { method: 'kwin', moves }
+  }
   else {
     return null
   }
-  return new Promise((resolveMoves) => {
-    let stdout = ''
-    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
-    child.stdout.on('data', (chunk: Buffer) => {
-      stdout += String(chunk)
-    })
-    child.once('error', () => resolveMoves(0))
-    child.once('exit', () => resolveMoves(Number.parseInt(stdout.trim(), 10) || 0))
-  })
+  return {
+    method: 'os',
+    moves: new Promise((resolveMoves) => {
+      let stdout = ''
+      const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
+      child.stdout.on('data', (chunk: Buffer) => {
+        stdout += String(chunk)
+      })
+      child.once('error', () => resolveMoves(0))
+      child.once('exit', () => resolveMoves(Number.parseInt(stdout.trim(), 10) || 0))
+    }),
+  }
 }
 
 /**
@@ -279,7 +373,7 @@ async function startLoadWatch(seconds: number): Promise<{ attempt: StageMeasureA
   }
 }
 
-async function measureAttempt(client: CdpClient, options: { seconds: number, pointer: { cx: number, cy: number, r: number, origin: { x: number, y: number } } }): Promise<{ collected: Collected, attempt: StageMeasureAttempt }> {
+async function measureAttempt(client: CdpClient, options: { seconds: number, pointer: StagePointerCircle }): Promise<{ collected: Collected, attempt: StageMeasureAttempt }> {
   const { seconds, pointer } = options
   const { attempt, stop } = await startLoadWatch(seconds)
   const wiggle = startOsWiggle(pointer, seconds)
@@ -306,7 +400,7 @@ async function measureAttempt(client: CdpClient, options: { seconds: number, poi
   try {
     const collected = await client.evaluate<Collected>(collectExpression(seconds), seconds * 1_000 + 30_000)
     if (wiggle)
-      attempt.pointer = { method: 'os', moves: await wiggle }
+      attempt.pointer = { method: wiggle.method, moves: await wiggle.moves }
     return { collected, attempt }
   }
   finally {
@@ -316,18 +410,54 @@ async function measureAttempt(client: CdpClient, options: { seconds: number, poi
 }
 
 /**
+ * Why a run's measurement cannot stand as a frame measurement of `modelKey`, or `null` when it can. A run is incomplete
+ * when no finished measurement arrived, when no snapshot showed it running (a finished one left from an earlier run),
+ * when the model changed during the run (a switched rig starts new metrics), when it holds no frames or no timed
+ * stages, or when no hit-test readback was recorded.
+ */
+export function incompleteMeasurement(collected: Pick<Collected, 'snapshots' | 'modelKeys' | 'sawRunning' | 'measurement' | 'readbackMs'>, modelKey: string, pointer: StageMeasureAttempt['pointer']): string | null {
+  const { measurement } = collected
+  if (!measurement)
+    return `no measurement arrived (${collected.snapshots} snapshots); is a model mounted on the stage?`
+  const otherModels = collected.modelKeys.filter(key => key !== modelKey)
+  if (otherModels.length > 0)
+    return `the model changed during the measurement (${collected.modelKeys.map(key => key ?? 'none').join(' -> ')})`
+  if (!collected.sawRunning)
+    return `no snapshot showed the measurement running; the ${measurement.state} measurement is not this run's`
+  if (measurement.state !== 'done')
+    return `the measurement did not finish (state ${measurement.state}); the scene stopped publishing`
+  if (measurement.frames === 0)
+    return 'the measurement holds no frames'
+  if (Object.keys(measurement.stages).length === 0)
+    return 'the measurement holds no timed stages'
+  if (!collected.readbackMs) {
+    return pointer.method === 'cdp'
+      ? 'no hit-test readback: CDP pointer moves never reach the hit test; measure with a real pointer (macOS, Windows, or a pnpm qa:display session on Linux)'
+      : `no hit-test readback after ${pointer.moves} ${pointer.method} pointer moves; is the pointer circle over her?`
+  }
+  return null
+}
+
+/**
  * Measures the stage on an already mounted model: up to `attempts` runs, repeating a run that saw concurrent load.
  * The record is `valid: false` when every attempt was invalid.
  */
 async function measureStage(client: CdpClient, options: { mode: StageMode, target: string, seconds: number, attempts: number, n?: number, log: (line: string) => void }): Promise<StageMeasureRecord> {
-  const pointer = await client.evaluate<{ loadedModelKey: string, cx: number, cy: number, r: number, origin: { x: number, y: number } }>(mountedExpression(180_000), 190_000)
+  const page = await client.evaluate<MountedPage>(mountedExpression(180_000), 190_000)
+  const pointer: StagePointerCircle = { cx: page.cx, cy: page.cy, r: page.r, origin: page.origin }
   const discarded: StageMeasureAttempt[] = []
   for (let index = 1; ; index += 1) {
     await waitForQuiet(300_000, options.log)
+    // Placed after the wait, so a window that moved during it or between attempts gets the circle where it stands now.
+    if (inQaDisplaySession()) {
+      pointer.origin = kwinWindowOrigin(await queryKwinWindows(), page)
+      options.log(`qa-tools stage: the ${options.mode} window stands at ${pointer.origin.x},${pointer.origin.y} in the QA display`)
+    }
     options.log(`qa-tools stage: measuring ${options.mode}${options.n ? ` pair ${options.n}` : ''} for ${options.seconds} s (attempt ${index}/${options.attempts})`)
     const { collected, attempt } = await measureAttempt(client, { seconds: options.seconds, pointer })
-    if (!collected.measurement)
-      throw new Error(`no measurement arrived (${collected.snapshots} snapshots); is an MMD model mounted on the ${options.mode} stage?`)
+    const incomplete = incompleteMeasurement(collected, page.loadedModelKey, attempt.pointer)
+    if (incomplete !== null || !collected.measurement)
+      throw new Error(`the ${options.mode} measurement is incomplete: ${incomplete}`)
     if (attempt.verdict === 'VALID' || index >= options.attempts) {
       const stages = collected.measurement.stages
       const p95StageMs = Object.entries(stages).filter(([id]) => !engineStages.has(id)).reduce((sum, [, timing]) => sum + timing.p95Ms, 0)
@@ -612,18 +742,27 @@ export async function measureScenario(options: { port: number, mode: StageMode, 
   }
 }
 
+/** The renderer a `--model` file is imported as: `.vrm` is a VRM, anything else MMD. */
+export type StageModelFormat = 'vrm' | 'mmd'
+
+/**
+ * Where each launch of `measurePairs` gets its model: a copy of an onboarded `profile` with the model selected, or a
+ * fresh profile that imports `model` after onboarding.
+ */
+export type StagePairsSource = { profile: string, model?: undefined } | { model: string, profile?: undefined }
+
 /** Longest wait for a calm host before each launch of `measurePairs`. */
 const HOST_QUIET_WAIT_SECONDS = 30 * 60
 
 /**
- * Alternating window/desktop pairs, each run on a fresh launch (`AIRI_STAGE_HOST=<mode>`) of a throwaway copy of
- * `profile`, which must already hold the onboarded profile with the model selected. It refuses to start while the
+ * Alternating window/desktop pairs, each run on a fresh launch of the stage host: a throwaway copy of `profile`, which
+ * must already hold the onboarded profile with the model selected (`AIRI_STAGE_HOST=<mode>`), or a fresh profile that
+ * imports `model` (the desktop stage enabled the way the setting saves it, as `handoff` does). It refuses to start while the
  * worktree already runs an Electron session. Each launch first waits for a calm host; a host still busy after the wait records a failure and ends the pairs. `onRun` receives the record after every
  * run, so a broken later run keeps the earlier ones.
  */
-export async function measurePairs(options: {
+export async function measurePairs(options: StagePairsSource & {
   repoRoot: string
-  profile: string
   pairs: number
   seconds: number
   settleSeconds: number
@@ -636,7 +775,16 @@ export async function measurePairs(options: {
 }): Promise<StagePairsRecord> {
   // Before the first host wait: a teardown kills every Electron process of this worktree, a user's own session included.
   await refuseIfWorktreeBusy(options.repoRoot, listLiveProcesses, options.selfPids)
-  const record: StagePairsRecord = { kind: 'stage-measure-pairs', version: 1, pairs: options.pairs, seconds: options.seconds, profile: options.profile, runs: [], failures: [] }
+  const record: StagePairsRecord = {
+    kind: 'stage-measure-pairs',
+    version: 1,
+    pairs: options.pairs,
+    seconds: options.seconds,
+    profile: options.profile ?? null,
+    ...(options.model === undefined ? {} : { format: modelFormatOf(options.model) }),
+    runs: [],
+    failures: [],
+  }
   const scratch = mkdtempSync(join(tmpdir(), 'airi-qa-stage-'))
   try {
     for (let n = 1; n <= options.pairs; n += 1) {
@@ -667,17 +815,30 @@ export async function measurePairs(options: {
   return record
 }
 
+function modelFormatOf(model: string): StageModelFormat {
+  return model.toLowerCase().endsWith('.vrm') ? 'vrm' : 'mmd'
+}
+
 /**
- * One measured launch of a fresh copy of `profile`, opened and torn down by `AppSessionCore`: a worktree that still
- * runs an Electron session, such as processes the previous pair left, fails the launch.
+ * One measured launch on a fresh copy of `profile` or with `model` imported, opened and torn down by `AppSessionCore`:
+ * a worktree that still runs an Electron session, such as processes the previous pair left, fails the launch.
  */
-async function launchAndMeasure(options: { repoRoot: string, profile: string, mode: StageMode, n: number, seconds: number, settleSeconds: number, attempts: number, scratch: string, selfPids: readonly number[], log: (line: string) => void }): Promise<StageMeasureRecord> {
+async function launchAndMeasure(options: StagePairsSource & { repoRoot: string, mode: StageMode, n: number, seconds: number, settleSeconds: number, attempts: number, scratch: string, selfPids: readonly number[], log: (line: string) => void }): Promise<StageMeasureRecord> {
   const label = options.mode
   options.log(`qa-tools stage: launching ${label} pair ${options.n}`)
   const session = await AppSessionCore.open({ repoRoot: options.repoRoot, run: { tool: 'stage', label: `pair-${label}-${options.n}`, outDir: join(options.scratch, `${label}-${options.n}`) }, selfPids: options.selfPids })
   try {
-    cpSync(options.profile, session.profileDir, { recursive: true })
-    const { stage, targetUrl } = await session.start({ launch: { env: { AIRI_STAGE_HOST: options.mode } }, targetPattern: stageTargetPatterns[options.mode], onboarding: false })
+    let started: { stage: CdpClient, targetUrl: string }
+    if (options.model !== undefined) {
+      const format = modelFormatOf(options.model)
+      started = await session.start({ stageHost: options.mode, stageRenderer: format, launch: {}, targetPattern: stageTargetPatterns[options.mode], bridge: { step: 'the bridge', timeoutMs: 300_000 } })
+      await session.importModel(options.model, format)
+    }
+    else {
+      cpSync(options.profile, session.profileDir, { recursive: true })
+      started = await session.start({ launch: { env: { AIRI_STAGE_HOST: options.mode } }, targetPattern: stageTargetPatterns[options.mode], onboarding: false })
+    }
+    const { stage, targetUrl } = started
     await session.whileRunning('the model mount', stage.evaluate(mountedExpression(180_000), 190_000))
     await session.whileRunning('the settle', sleep(options.settleSeconds * 1_000))
     return await session.whileRunning('the measurement', measureStage(stage, { ...options, target: targetUrl }))

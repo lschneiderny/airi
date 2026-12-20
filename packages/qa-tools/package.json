@@ -66,6 +66,7 @@
     "@proj-airi/stage-ui": "workspace:^",
     "@proj-airi/stage-ui-live2d": "workspace:^",
     "@proj-airi/stage-ui-mmd": "workspace:^",
+    "@proj-airi/stage-ui-three": "workspace:^",
     "date-fns": "catalog:",
     "jszip": "catalog:",
     "pinia": "catalog:",

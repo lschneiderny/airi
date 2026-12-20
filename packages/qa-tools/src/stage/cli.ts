@@ -18,13 +18,14 @@ import { measureAttached, measurePairs, measureScenario } from './measure'
 const stageUsage = `Usage:
   stage capture --port <cdp port> --scenario <idle|walk|attach> --seconds <s> --out <dir> [--mode window|desktop] [--shots 12] [--seed 1] [--collect-before] [--class idle|talk] [--wait-quiet <s> | --allow-busy]
   stage measure --mode <window|desktop> --port <cdp port> [--seconds 60] [--attempts 3] --out <json>
-  stage measure --pairs <n> --profile <profile dir> [--seconds 60] [--settle 10] [--attempts 3] --out <json>
+  stage measure --pairs <n> (--profile <profile dir> | --model <MMD or .vrm model>) [--seconds 60] [--settle 10] [--attempts 3] --out <json>
   stage measure --mode <window|desktop> --port <cdp port> --scenario <gesture-walk|action-preempt> --clip <clip name> [--seconds 12] [--attempts 3] --out <json>
   stage handoff --model <MMD or .vrm model> [--seconds 120] --out <json>
   stage gate <json> [<json>...]
 
-measure --port attaches to a running app started with APP_REMOTE_DEBUG=true and an MMD model mounted.
-measure --pairs launches the app per run (window, desktop, window, ...) on a copy of the profile.
+measure --port attaches to a running app started with APP_REMOTE_DEBUG=true and an MMD or VRM model mounted.
+measure --pairs launches the app per run (window, desktop, window, ...) on a copy of the profile, or on a fresh
+profile that imports --model. On Linux, run it in a pnpm qa:display session so the real pointer reaches the hit test.
 measure --scenario walks her 600 DIP and plays the imported clip over the walk (gesture-walk, looped) or into it
 (action-preempt, with a second goal and a stop after --seconds of playing).
 handoff launches the desktop stage on a fresh profile, imports the model (a .vrm file walks the VRM stage, anything
@@ -188,6 +189,7 @@ export async function runStageCli(argv: readonly string[], context: { repoRoot: 
         port: { type: 'string' },
         pairs: { type: 'string' },
         profile: { type: 'string' },
+        model: { type: 'string' },
         seconds: { type: 'string' },
         settle: { type: 'string' },
         attempts: { type: 'string' },
@@ -216,11 +218,11 @@ export async function runStageCli(argv: readonly string[], context: { repoRoot: 
     if (values.pairs !== undefined) {
       if (values.mode || values.port)
         throw new UsageError('--pairs launches the app itself and alternates modes; drop --mode and --port')
-      if (!values.profile)
-        throw new UsageError('--pairs needs --profile <profile dir> with onboarding done and the model selected')
+      if (!values.profile === !values.model)
+        throw new UsageError('--pairs needs --profile <profile dir> with onboarding done and the model selected, or --model <MMD or .vrm model> to import in each launch')
       const record = await measurePairs({
         repoRoot: context.repoRoot,
-        profile: resolve(context.cwd, values.profile),
+        ...(values.profile ? { profile: resolve(context.cwd, values.profile) } : { model: resolve(context.cwd, values.model!) }),
         pairs: positiveInteger('pairs', values.pairs, 3),
         seconds,
         settleSeconds: positiveInteger('settle', values.settle, 10),
