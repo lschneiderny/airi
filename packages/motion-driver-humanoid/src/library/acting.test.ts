@@ -307,6 +307,26 @@ describe('library acting', () => {
     expect(Math.sign(moved[next]!.attention.eyes.yaw)).toBe(Math.sign(moved[cue]!.attention.eyes.yaw))
   })
 
+  it('keeps her eyes and head still while attention is off, steers the same, and leads again once it is back on', () => {
+    const cue = Math.round(2.5 / DT)
+    const back = cue + 6
+    const goal = (index: number) => index < cue ? { x: 0, z: 8, urgency: 0.5 } : { x: 0, z: -4, urgency: 0.5 }
+    const on = play(4, index => ({ goal: goal(index), look: { target: [3, 1.6, 4] } }))
+    const off = play(4, index => ({ goal: goal(index), look: { target: [3, 1.6, 4] }, attend: false }))
+    const plain = play(4, index => ({ goal: goal(index) }))
+    const toggled = play(4, index => ({ goal: goal(index), attend: index >= back }))
+
+    for (let i = 0; i < on.length; i++) {
+      expect(off[i]!.pose.root).toEqual(on[i]!.pose.root)
+      expect(off[i]!.attention).toMatchObject({ eyes: { yaw: 0, pitch: 0 }, head: { yaw: 0, pitch: 0 }, looking: false, leading: false })
+    }
+    expect(off.map(frame => frame.travel.id)).toEqual(on.map(frame => frame.travel.id))
+    expect(toggled[back - 1]!.attention.leading).toBe(false)
+    expect(toggled[back]!.attention.leading).toBe(true)
+    // It eases in from her way, not from where attention would have reached by then.
+    expect(Math.abs(toggled[back]!.attention.head.yaw)).toBeLessThan(Math.abs(plain[back]!.attention.head.yaw))
+  })
+
   it('changes rest now and then without moving her feet, the same way for the same seed', () => {
     const rig = buildLibraryRig(referenceRest())
     const solver = createRigSolver(rig)

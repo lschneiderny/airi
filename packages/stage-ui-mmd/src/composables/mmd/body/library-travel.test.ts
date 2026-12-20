@@ -769,6 +769,52 @@ describe('mmd library travel', () => {
     expect(Math.abs(eyeTurn() - before)).toBeGreaterThan(3)
   })
 
+  it('keeps the look-at switch through travel: no lead or glance turns her eyes or head, and her walk is the same', () => {
+    const run = (disableLookAt: (frame: number) => boolean) => {
+      const { pipeline, body, bone, setInput, input } = bodyFixture()
+      setInput({ rootMotion: true })
+      body.setLibraryTravel(library)
+      const points = { cursor: null, chat: null, camera: new Vector3(0, 21, 40) }
+      const frames: { root: number, eye: number, head: number, leading: boolean, eyeYawDeg: number, headYawDeg: number }[] = []
+      for (let frame = 0; frame < 330; frame++) {
+        // From rest the goal lies off to her side; once she walks, Go home reverses it behind her, under a held glance.
+        if (frame === 30)
+          body.setLocomotionGoal({ goalX: 80, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'tool' })
+        if (frame === 180) {
+          setInput({ points, intent: { ...input.intent, gaze: { ...input.intent.gaze, on: 'free', held: true, claim: 'poke' } }, frame: { ...input.frame, fixation: { x: 1, y: 0 } } })
+          body.setLocomotionGoal({ goalX: -80, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'tool' })
+        }
+        setInput({ disableLookAt: disableLookAt(frame) })
+        pipeline.step(1 / 60)
+        const attention = body.diagnostics.locomotion?.attention
+        frames.push({
+          root: body.directorWorld.restX ?? Number.NaN,
+          eye: new Euler().setFromQuaternion(bone('左目').quaternion, 'YXZ').y * 180 / Math.PI,
+          head: new Euler().setFromQuaternion(bone('頭').quaternion, 'YXZ').y * 180 / Math.PI,
+          leading: attention?.leading ?? false,
+          eyeYawDeg: attention?.eyeYawDeg ?? 0,
+          headYawDeg: attention?.headYawDeg ?? 0,
+        })
+      }
+      return frames
+    }
+    const on = run(() => false)
+    const off = run(() => true)
+    const back = run(frame => frame < 200)
+
+    expect(on[30]!.leading && on[180]!.leading).toBe(true)
+    for (let frame = 0; frame < on.length; frame++) {
+      expect(off[frame]!.root).toBeCloseTo(on[frame]!.root, 9)
+      expect(off[frame]).toMatchObject({ eye: 0, leading: false, eyeYawDeg: 0, headYawDeg: 0 })
+    }
+    // Her head keeps the walk's own motion, without the turn the lead and the glance add to it.
+    expect(Math.max(...off.slice(180, 200).map(frame => Math.abs(frame.head)))).toBeLessThan(Math.max(...on.slice(180, 200).map(frame => Math.abs(frame.head))) - 5)
+    // Switched back on mid-reversal, the lead the turn still owes shows from that update.
+    expect(back[200]!.leading).toBe(on[200]!.leading)
+    expect(back[200]!.leading).toBe(true)
+    expect(Math.abs(back[200]!.eye)).toBeGreaterThan(1)
+  })
+
   it('walks with the generated gait when no library is given', () => {
     const { pipeline, body, mesh, setInput } = bodyFixture()
     setInput({ rootMotion: true })

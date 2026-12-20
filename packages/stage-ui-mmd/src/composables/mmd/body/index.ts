@@ -365,10 +365,9 @@ export class MMDBody {
           return
         // While the library acts standing, the eyes lead its attention: they aim at Natural's target as the head now is.
         // While library travel carries her, the eyes turn as its attention does: they lead a glance and ease back with it.
-        // They lead toward a new goal far round her from the update it arrives, before the walk takes her body (issue 465),
-        // unless the QA switch keeps the clip's eyes.
-        const leads = this.libraryTravel?.leading === true && !this.input.disableLookAt
-        const travelEyes = this.libraryTravel && (this.libraryTravel.weight >= 0.5 || leads) ? this.libraryTravel.eyeAngles : null
+        // They lead toward a new goal far round her from the update it arrives, before the walk takes her body (issue 465).
+        // The look-at switch keeps the clip's eyes through travel too.
+        const travelEyes = this.libraryTravel && !this.input.disableLookAt && (this.libraryTravel.weight >= 0.5 || this.libraryTravel.leading) ? this.libraryTravel.eyeAngles : null
         if (travelEyes)
           this.eyes.applyAngles(clean, travelEyes)
         else if (this.libraryTravel && this.libraryTravel.weight >= 0.5)
@@ -709,7 +708,7 @@ export class MMDBody {
           library.turnInPlace(shown)
           this.facing = 0
         }
-        library.step(dt, this.goal, this.travelLook())
+        library.step(dt, this.goal, this.travelLook(), !input.disableLookAt)
       }
       else {
         library.yield()
