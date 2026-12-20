@@ -664,6 +664,9 @@ export function decideBody(
       reports.push({ kind: 'clip-ended', clip: kind, source })
     performing = null
   }
+  // A held goal ages out after `PENDING_GOAL_TTL_MS`, but not while a full-body clip runs, and a clip that ends hands it
+  // a fresh time to live.
+  const pendingExpired = () => pending !== null && !fullEnded && performing?.request.layer !== 'full' && nowMs - pending.requestedAtMs >= PENDING_GOAL_TTL_MS
   const remainingMs = () => {
     if (performing === null || performing.request.loop)
       return 0
@@ -839,9 +842,10 @@ export function decideBody(
     const unavailable = !isLook && (ground === null || (tool.kind === 'come-here' && input.chat === null))
     // A move tool that names a new destination for the user's latest walk, the one a closed gate holds before the one she
     // walks, replaces it inside the move refractory (issue 465). A repeat of that walk, a request once it has ended, and
-    // one on the frame Stop walking or a drag ends it still wait.
-    const journeyX = pending?.reason === 'tool'
-      ? (pending.chat && input.chat !== null ? clampToZones(input.chat.standX, zones) : pending.x)
+    // one on the frame Stop walking or a drag ends it still wait, and so does one on the frame a held walk ages out.
+    const held = pendingExpired() ? null : pending
+    const journeyX = held?.reason === 'tool'
+      ? (held.chat && input.chat !== null ? clampToZones(input.chat.standX, zones) : held.x)
       : goalX !== null && reason === 'tool'
         ? goalX
         : null
@@ -886,11 +890,10 @@ export function decideBody(
 
   if (request !== null)
     pending = { ...request, requestedAtMs: nowMs }
-  // A held goal does not age while a full-body clip runs, and a clip that ends hands it a fresh time to live.
-  if (fullEnded && pending !== null)
-    pending = { ...pending, requestedAtMs: nowMs }
-  if (pending !== null && performing?.request.layer !== 'full' && nowMs - pending.requestedAtMs >= PENDING_GOAL_TTL_MS)
+  if (pendingExpired())
     pending = null
+  else if (fullEnded && pending !== null)
+    pending = { ...pending, requestedAtMs: nowMs }
   if (cancelTravel || dropped) {
     // The goal she walks and the one a clip holds go together, so a Stop clip later has no walk to release.
     endGoal('cancelled')
