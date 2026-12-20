@@ -1252,6 +1252,23 @@ On 2026-12-20, in a one-output KWin QA display with private audio, the real KWin
 
 Over her body the same calls average 0.05 ms on VRM and 0.09 ms on MMD. A click on an empty band pixel passed through on both renderers. `pnpm perf:cost check` read `ok`. A still pointer re-reads every 100 ms, so a shoe that crosses it in less time can pass unread. Before review, the band kept the 250 ms debounce, and 2 of 2 real clicks on such a shoe reached her canvas; on the final change the shoe stayed 66 ms and the harness's click arrived about 180 ms after it saw the shoe, after the release. The canvas also draws the presence bubble about 52 DIP above her head after a message, at any height; it stays outside the bound. Native macOS clicks are open and belong to issue 376.
 
+### A walk resumed after Stop clip on MMD (2026-12-20)
+
+[Issue 480](https://github.com/lschneiderny/airi/issues/480): at a4819f0e3 on KDE, `qa:stage measure --scenario action-preempt` failed `goal resume` on both MMD rigs. The held goal disappeared about 0.6 s after Stop clip, and no destination appeared in the samples. The held walk was not lost. The scenario posted the dance 1 s into mode `walking`, but library travel spends only about 1.4 s of a 600 DIP leg in that mode, and a stop finishes her current step. Under the dance she had already reached the goal: on main (9e1e4753a) the development rig held it at root 42.30 and came to rest at 44.97, with the goal at 44.98. After Stop clip the director issued the held goal, and on the next update it ended `arrived`, between two 100 ms samples. The base before library travel walked more slowly, so the goal was still distant there. On macOS at 9e1e4753a, one rig and an imported dance showed the same thing: 0.56 DIP remained against a 69.53 DIP tolerance, and arrival came 16.8 ms after the goal was issued. A distant held walk resumed there and arrived ([comment](https://github.com/lschneiderny/airi/issues/480#issuecomment-7889539453)).
+
+The director and the stage are unchanged. `action-preempt` now posts the clip on the first `walking` sample, so her stop leaves the goal distant. The scenario follows the resumed walk until the director ends that goal. It records the goal the clip held, the issued goal, her root then, and the director's `goalEnd`. A new `resumed walk` check requires the held goal to be the one issued and her to leave idle for it. The director must also end it `arrived`, closer than she began. A clip that ends before Stop clip is posted fails `goal resume`. The frame measurement keeps its window, ending 500 ms after the goal is issued, and every limit is unchanged.
+
+| Linux KDE, desktop stage, model units | Development rig, main | Development rig, change | Untuned rig, change |
+| --- | --- | --- | --- |
+| Root when the clip held the goal / where her stop left her / goal | 42.30 / 44.97 / 44.98 | 29.83 / 38.11 / 44.98 (197 DIP left) | 38.35 / 29.33 / 22.74 (197 DIP left) |
+| `goal resume` | FAIL: no goal in any sample; trace: `arrived` at 44.96 | PASS: 0.619 s | PASS: 0.586 s |
+| `resumed walk` | (not recorded) | PASS: 33 samples on the move, `arrived` at 45.04 | PASS: 28 samples on the move, `arrived` at 22.67 |
+| `stage-gesture-walk` | PASS | PASS | PASS |
+| action-preempt AIRI p95 (limit 4 ms) | 3.6 ms | 3.7 ms | 2.9 ms |
+| Stop walking with the real pointer about 2 s before Stop clip | not run | Held goal cancelled, nothing issued; gate FAIL, as required (p95 3.8 ms) | Held goal cancelled, nothing issued; gate FAIL, as required (p95 3.0 ms) |
+
+The action-preempt p95 at a4819f0e3 was 4.5 ms on the development rig. After issues 478 and 479 it is 2.9 to 3.8 ms on Linux in every run here. Drag cancellation was not repeated live; the director tests cover it. On a display too narrow for the walk, the clip could still hold a goal her stop reaches. `resumed walk` now fails that run instead of hiding it. Final integrated approval stays with [issue 376](https://github.com/lschneiderny/airi/issues/376).
+
 ## Open across milestones
 
 - Beat-matched dance playback (D4) is replaced: the [character mind ADR](../adr/2026-11-17-character-mind-direction.md) treats music as a stimulus that the mind answers with a groove episode, and the [character mind roadmap](character-mind-roadmap.md) tracks that step.
