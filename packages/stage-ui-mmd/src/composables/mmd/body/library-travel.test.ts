@@ -750,6 +750,25 @@ describe('mmd library travel', () => {
     expect(body.directorWorld.locomotionMode).toBe('walking')
   })
 
+  it('turns her eyes toward a new goal on the first update from rest while a held glance looks elsewhere', () => {
+    const { pipeline, body, bone, setInput, input } = bodyFixture()
+    setInput({ rootMotion: true })
+    body.setLibraryTravel(library)
+    const eyeTurn = () => new Euler().setFromQuaternion(bone('左目').quaternion, 'YXZ').y * 180 / Math.PI
+    const attention = () => body.diagnostics.locomotion!.attention!
+    // A poke's glance holds as a free fixation off to her left, the side away from the goal.
+    const points = { cursor: null, chat: null, camera: new Vector3(0, 21, 40) }
+    setInput({ points, intent: { ...input.intent, gaze: { ...input.intent.gaze, on: 'free', held: true, claim: 'poke' } }, frame: { ...input.frame, fixation: { x: -1, y: 0 } } })
+    for (let frame = 0; frame < 30; frame++)
+      pipeline.step(1 / 60)
+    const before = eyeTurn()
+    body.setLocomotionGoal({ goalX: 80, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'tool' })
+    pipeline.step(1 / 60)
+    expect(attention().leading).toBe(true)
+    expect(Math.sign(eyeTurn() - before)).toBe(Math.sign(attention().eyeYawDeg))
+    expect(Math.abs(eyeTurn() - before)).toBeGreaterThan(3)
+  })
+
   it('walks with the generated gait when no library is given', () => {
     const { pipeline, body, mesh, setInput } = bodyFixture()
     setInput({ rootMotion: true })

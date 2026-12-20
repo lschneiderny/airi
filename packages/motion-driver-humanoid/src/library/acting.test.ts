@@ -270,6 +270,43 @@ describe('library acting', () => {
     }
   })
 
+  it('leads a new goal from rest on the update it arrives, through any look, before her first step starts', () => {
+    const cue = Math.round(1 / DT)
+    for (const changed of [{ x: 0, z: -4, urgency: 0.5 }, { x: -4, z: 1, urgency: 0.5 }]) {
+      const frames = play(3, index => ({ goal: index < cue ? null : changed, look: { target: [1.5, 1.6, 4] } }))
+      expect(frames[cue - 1]!.attention.looking).toBe(true)
+      expect(frames[cue]!.attention).toMatchObject({ leading: true, looking: false, returning: true })
+      // The eyes leave the look on that update, toward the side they then lead to.
+      const moved = frames[cue]!.attention.eyes.yaw - frames[cue - 1]!.attention.eyes.yaw
+      expect(Math.abs(moved)).toBeGreaterThan(2 * Math.PI / 180)
+      expect(Math.sign(moved)).toBe(Math.sign(frames[cue + 6]!.attention.eyes.yaw))
+      expect(frames.at(-1)!.attention.leading).toBe(false)
+      // A host that leaves her performer unstepped at rest asks for the walk on its first update; no step plays yet.
+      const first = play(DT, () => ({ goal: changed, look: { target: [1.5, 1.6, 4] } }))[0]!
+      expect(first.attention).toMatchObject({ leading: true, looking: false })
+    }
+  })
+
+  it('leads afresh only toward a new goal far round her, but keeps a running lead for the same goal moved a little', () => {
+    const cue = Math.round(2.5 / DT)
+    const next = cue + 3
+    const toward = (frames: LibraryPerformerFrame[], degrees: number, distance: number) => {
+      const root = frames[cue]!.pose.root
+      const angle = degrees * Math.PI / 180
+      return { x: root[0] + distance * Math.sin(angle), z: root[2] + distance * Math.cos(angle), urgency: 0.5 }
+    }
+    const walk = play(2.6, () => ({ goal: { x: 0, z: 8, urgency: 0.5 } }))
+    const left = toward(walk, 60, 4)
+    const right = toward(walk, -20, 4)
+    const distinct = play(2.6, index => ({ goal: index < cue ? { x: 0, z: 8, urgency: 0.5 } : index < next ? left : right }))
+    const moved = play(2.6, index => ({ goal: index < cue ? { x: 0, z: 8, urgency: 0.5 } : index < next ? left : { ...left, x: left.x + 0.1 } }))
+
+    expect(distinct[cue]!.attention.leading).toBe(true)
+    expect(distinct[next]!.attention.leading).toBe(false)
+    expect(moved[next]!.attention.leading).toBe(true)
+    expect(Math.sign(moved[next]!.attention.eyes.yaw)).toBe(Math.sign(moved[cue]!.attention.eyes.yaw))
+  })
+
   it('changes rest now and then without moving her feet, the same way for the same seed', () => {
     const rig = buildLibraryRig(referenceRest())
     const solver = createRigSolver(rig)

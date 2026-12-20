@@ -61,7 +61,9 @@ deterministic motion algorithms for reusable character motion drivers.
   narrow while she walks, and it returns to her way before a start, stop, turn or nearby goal. A goal that differs from
   the one her eyes last answered and lies beyond `ARRIVE_TOLERANCE` and more than 30° round her starts a lead on that
   update (`attention.leading`): the eyes go toward it and the head follows, before any step turns her, until she faces
-  it within 10°. A goal that only drifts never starts one, and a held look outranks it. Within 10° of straight behind
+  it within 10°. A goal that only drifts never starts one; a running lead keeps its 10° hold while its goal moves less
+  than `ARRIVE_TOLERANCE`, and a goal that moves further must lie 30° round her to lead afresh. From rest, such a goal
+  takes her attention back from any look on the update it arrives, as her first step would. Within 10° of straight behind
   her, the matcher reads the goal on the side the eyes chose, so the turn goes where she looks. A per-model style
   (`energy`, `armCarry`) scales acts and the rest hang, and zero for both is the calibrated default. A 0.3 s blend
   smooths every switch. A library without turns reports a goal behind her as a `needs-turn` fallback and stays at rest; keeping
