@@ -1686,6 +1686,22 @@ describe('body director stop walking and drag', () => {
     expect(cancelled.memory.pendingGoal).toBeNull()
   })
 
+  it('issues a held goal her stop already reached after Stop clip, and ends it as arrived on the next update (issue 480)', () => {
+    const walking = decide(world({ debugGoal: goal }))
+    const held = run([
+      world({ nowMs: 5_000, rootX: 8, locomotionMode: 'walking', debugGoal: goal, actionRequest: action(1, { durationMs: 60_000 }) }),
+      // Her stop carried her onto the goal before the clip played.
+      world({ nowMs: 6_000, rootX: 10, debugGoal: goal, actionRequest: action(1, { durationMs: 60_000 }) }),
+    ], walking.memory)
+    const released = decide(world({ nowMs: 8_000, rootX: 10, debugGoal: goal, actionRequest: action(2, { clipId: '', source: 'debug' }) }), held.memory)
+    const next = decide(world({ nowMs: 8_016, rootX: 10, debugGoal: goal, actionRequest: action(2, { clipId: '', source: 'debug' }) }), released.memory)
+
+    expect(held.memory.pendingGoal).toMatchObject({ x: 10 })
+    expect(released.intent.locomotion).toMatchObject({ goalX: 10, reason: 'debug' })
+    expect(next.intent.locomotion.goalX).toBeNull()
+    expect(next.memory.goalEnd).toMatchObject({ goalX: 10, reason: 'debug', outcome: 'arrived' })
+  })
+
   it('refuses a wander she was asked for and drops the corrective step onto the cursor', () => {
     const roaming = { roamMode: 'roam' as const, slots: { sit: false, sleep: false } }
     const asked = decide(world({ ...roaming, speaking: true, wander: { seq: 1, pick: 0.9, lingerSeconds: 60 } }))
