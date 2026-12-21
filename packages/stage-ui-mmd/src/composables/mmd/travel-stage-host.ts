@@ -10,6 +10,7 @@ import type { PerformanceState } from '@proj-airi/stage-shared/performance-state
 import type { PlacementRect } from '@proj-airi/stage-shared/stage-placement'
 import type { StageModelMeasure, StageWorld } from '@proj-airi/stage-shared/stage-world'
 
+import type { MMDMotionSnapshot } from '../../stores/motion-diagnostics'
 import type { MMDBodyToolResult } from './body-tool-port'
 import type { MMDStageFrame } from './stage-performer'
 import type { MMDStanceDirector } from './stance'
@@ -80,6 +81,10 @@ const TRAVEL_GOAL_OUTCOME: Record<BodyGoalEnd['outcome'], TravelGoalEnd['outcome
 export interface TravelStageMeasured {
   travel: TravelStatus | null
   takeMeasure: () => StageTravelMeasure | null
+  /** Its arms measured against its body on the skeleton as last drawn; null when it cannot measure them. */
+  takeArms: () => MMDMotionSnapshot['arms']
+  /** What its library performer plays and the last act it cut short; null outside the library. */
+  library: () => MMDMotionSnapshot['library']
 }
 
 /** What the host reads from the stage for one director frame. */
@@ -460,6 +465,8 @@ export function createTravelStageHost(report: Pick<TravelStageSources, 'reportId
       const goal = director && director.goalX !== null ? director : null
       diagnostics.publish({
         travel: snapshot.measured?.travel ?? null,
+        arms: snapshot.measured?.takeArms() ?? null,
+        library: snapshot.measured?.library() ?? null,
         feet: measure && { maxError: Math.max(measure.feet.errorL, measure.feet.errorR), errorL: measure.feet.errorL, errorR: measure.feet.errorR, contact: measure.feet.contact, pivots: measure.feet.pivots },
         locomotion: measure && {
           source: 'library',

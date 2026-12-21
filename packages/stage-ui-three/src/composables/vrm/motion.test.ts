@@ -71,6 +71,31 @@ describe('vrm motion', () => {
     expect(Math.abs(hand() - resting)).toBeLessThan(0.05)
   })
 
+  it('reports the act that plays, the groups it holds and a touch that cuts a bow short', async () => {
+    const { motion, play } = setup()
+    expect(motion.library).toBeNull()
+    await motion.setMode('natural')
+    play(0.5)
+    expect(motion.library).toMatchObject({ share: 1, act: null, interrupted: null, interruptions: 0 })
+    expect(motion.perform({ kind: 'bow' })).toBe(true)
+    play(0.6)
+    const bowing = motion.library!
+    expect(bowing.act).toMatch(/^bow/)
+    expect(bowing.actGroups).toEqual(expect.arrayContaining(['hips', 'legs', 'leftArm', 'rightArm']))
+    expect(bowing.actTime).toBeGreaterThan(0)
+    expect(motion.perform({ kind: 'touch', region: 'head' })).toBe(true)
+    play(0.2)
+    const touched = motion.library!
+    expect(touched.interrupted).toMatchObject({ id: bowing.act, by: touched.act })
+    expect(touched.act).not.toBe(bowing.act)
+    expect(touched.interruptions).toBe(1)
+    // A later frame without a cut keeps the last one for the next snapshot.
+    play(0.5)
+    expect(motion.library!.interrupted).toEqual(touched.interrupted)
+    await motion.setMode('animation')
+    expect(motion.library).toBeNull()
+  })
+
   it('beats her speech under Natural, and replays no stress that already sounded after she is placed anew', async () => {
     const { motion, play, vrm } = setup()
     await motion.setMode('natural')

@@ -136,18 +136,21 @@ export interface MMDMotionSnapshot {
    * (the gate: 0), `clothContact` the deepest centerline overlap of a dynamic cloth body (information only), `hangDeg`
    * the rest upper-arm hang in effect (the body model's rest, or the debug override), and `handBelowHip`
    * whether both hand bones sit below the hips bone. Appended: `bodyModel` summarises the body model the arms clear.
+   * The VRM stage measures its final skeleton against the same body model and publishes here too; a reading its model
+   * cannot give is null, never 0 (`VRMArms`).
    */
   arms: {
     weight: number
     owned: { leftArm: number, rightArm: number, leftFingers: number, rightFingers: number }
     penetration: { left: number, right: number }
-    clothContact: { left: number, right: number }
+    /** Null when the model has no simulated cloth to measure. */
+    clothContact: { left: number, right: number } | null
     hangDeg: number
     handBelowHip: boolean
-    /** Deepest arm overlap of a kinematic head or neck body per side, in model units, after physics. */
-    headPenetration: { left: number, right: number }
-    /** The performer's arm collision correction in effect per side, in degrees. */
-    correctionDeg: { left: number, right: number }
+    /** Deepest arm overlap of a kinematic head or neck body per side, in model units, after physics; null without such bodies. */
+    headPenetration: { left: number, right: number } | null
+    /** The performer's arm collision correction in effect per side, in degrees; null where no corrector poses the arms. */
+    correctionDeg: { left: number, right: number } | null
     /**
      * The body model: counts of its hard volumes, garments and pinched garments, the rest abduction per side in
      * degrees, what limited each side's rest, the volumes the rest solve shrank, and the arm collision setup's status,
@@ -206,7 +209,7 @@ export interface MMDMotionSnapshot {
    * library rest or travel track it plays, `act` the act that plays, and `looking` whether its attention holds a look;
    * null without a library. Appended: the act's local time in seconds, the share of its groups it owns and those groups
    * (null without an act), and the last act cut short, by which act or by `cancel`, at performer seconds, with the count
-   * of such cuts (`LibraryActReading`).
+   * of such cuts (`LibraryActReading`). MMD reports its standing library here; the VRM stage reports its one performer.
    */
   library: ({ share: number, rest: string, looking: boolean } & LibraryActReading) | null
 }

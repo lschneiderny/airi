@@ -929,6 +929,7 @@ devtools:
       arms:
         title: Arms
         empty: Available while the Natural driver runs.
+        unavailable: Not measured
         'yes': 'Yes'
         'no': 'No'
         rows:
