@@ -63,8 +63,7 @@ export interface CameraCalibration {
 /**
  * What the desktop stage host reads of a loaded model, in model units: her height from the sole plane to the crown, how
  * far below her root her soles rest, her half width about the root (`stageHalfWidth`), which insets the ground line, and
- * how far below that baseline her drawn soles may reach (`soleReserve`, 0 when the baseline is her soles), which raises
- * the floor row.
+ * how far below that baseline her drawn soles may reach (`soleReserve`), which raises the floor row.
  */
 export interface StageModelMeasure {
   height: number

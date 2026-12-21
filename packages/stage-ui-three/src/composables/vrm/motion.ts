@@ -14,6 +14,7 @@ import { Quaternion, Vector3 } from 'three'
 import { loadIdleClip, reAnchorRootPositionTrack } from './animation'
 import { VRMArms } from './arms'
 import { applyVRMLibraryPose, facingFlip, readVRMLibraryRest, vrmToLibrary } from './library'
+import { measureVRMSoleReserve } from './sole-reserve'
 
 /** How far along her gaze the look-at aims while her eyes lead toward a new goal, in leg lengths. */
 const EYE_LEAD_LEGS = 3
@@ -75,6 +76,8 @@ export class VRMMotion {
   readonly rig: LibraryRig | null
   /** Whether the library may walk the rig, or why not; null without a rig. */
   readonly travelStatus: TravelStatus | null
+  /** How far below her standing mesh her soles may draw as she walks (`measureVRMSoleReserve`), read at rest on load. */
+  readonly soleReserve: number
   /** Called whenever the status changes. The component that shows the model sets it, again when it reuses a cached one. */
   onStatus?: (status: Omit<VRMMotionStatus, 'modelId'>) => void
   private mode: VRMMotionMode | null = null
@@ -126,6 +129,11 @@ export class VRMMotion {
     }
     this.rig = rig
     this.travelStatus = rig ? travelStatus(rig.travel) : null
+    // `readVRMLibraryRest` left the normalized pose at rest; the raw bones the meshes skin to follow it on update.
+    vrm.humanoid.update()
+    vrm.scene.updateMatrixWorld(true)
+    const feet = [vrm.humanoid.getRawBoneNode('leftFoot'), vrm.humanoid.getRawBoneNode('rightFoot')].filter(foot => foot !== null)
+    this.soleReserve = measureVRMSoleReserve(vrm.scene, feet)
     if (rig)
       this.safePose = createRigSolver(rig).solve(restingLibraryPose(), 0).pose
     if (rig?.travel.available)

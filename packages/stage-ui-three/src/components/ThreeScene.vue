@@ -1155,7 +1155,7 @@ defineExpose({
         :travel="props.travel"
         :notice-cursor="props.noticeCursor"
         :frame-meter="props.frameMeter"
-        @stage-model="emit('stageModel', $event && { height: $event.extent.height, footBaselineY: $event.footBaselineY, halfWidth: stageHalfWidth($event.extent), soleReserve: 0, src: $event.src })"
+        @stage-model="emit('stageModel', $event && { height: $event.extent.height, footBaselineY: $event.footBaselineY, halfWidth: stageHalfWidth($event.extent), soleReserve: $event.soleReserve, src: $event.src })"
         @placement="emit('placement', $event)"
         @root="emit('root', $event)"
         @loading-progress="(val: number) => emit('loadModelProgress', val)"
