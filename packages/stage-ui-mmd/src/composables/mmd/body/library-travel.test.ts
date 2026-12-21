@@ -706,6 +706,38 @@ describe('mmd library travel', () => {
     expect(onBall).toBeGreaterThan(0)
   })
 
+  it('keeps the toe joints she stands on still when a takeover from that stance is called off before full weight', () => {
+    // The blend holds each ball she stood on. Called off before full weight, the library let go about the heels the
+    // solver had settled on, and Natural eased each foot about its heel, carrying a toe joint 0.099 units.
+    const { pipeline, body, bones, setInput, input } = bodyFixture(0, Math.PI, { toes: { height: 0.4 }, toeIk: true })
+    setInput({ rootMotion: true, ...cursorAt(input.intent, new Vector3(30, 18, 2)) })
+    body.setLibraryTravel(library)
+    for (let frame = 0; frame < 300; frame++)
+      pipeline.step(1 / 60)
+    // A goal where she already stands: the library takes her legs without walking, so calling it off lets go at once.
+    const travel = (body as unknown as { libraryTravel: { root: { x: number, yaw: number } } }).libraryTravel
+    body.setLocomotionGoal({ goalX: travel.root.x, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'debug' })
+    for (let frame = 0; frame < 9; frame++)
+      pipeline.step(1 / 60)
+    // Facing where she already faces, so nothing keeps the library once the goal is gone.
+    body.setLocomotionGoal({ goalX: travel.root.x, urgency: WALK_URGENCY, arriveFacing: travel.root.yaw, reason: 'debug' })
+    pipeline.step(1 / 60)
+    expect(body.diagnostics.locomotion!.weight).toBeLessThan(1)
+    const toes = ['左つま先', '右つま先'].map(name => bones.find(bone => bone.name === name)!)
+    const before = toes.map(toe => toe.getWorldPosition(new Vector3()))
+    body.setLocomotionGoal(null)
+    let moved = 0
+    for (let frame = 0; frame < 60; frame++) {
+      pipeline.step(1 / 60)
+      for (const [i, toe] of toes.entries()) {
+        const at = toe.getWorldPosition(new Vector3())
+        moved = Math.max(moved, Math.hypot(at.x - before[i]!.x, at.z - before[i]!.z))
+      }
+    }
+    expect(body.diagnostics.locomotion!.weight).toBe(0)
+    expect(moved).toBeLessThan(0.02)
+  })
+
   it('stands her hips where the library puts them while a stance clip moves the center and groove', () => {
     // A stance clip keys the center and groove; the library's hips offset rode on top of them, so its legs, solved for
     // its own hips, carried the planted feet with the clip.

@@ -258,11 +258,11 @@ export class MMDLibraryTravel {
 
   /**
    * Whether a planted foot stands on its ball while the track stands it on another point: taking her legs from a stance
-   * on the balls of her feet, the blend holds each such ball while its heel comes down, and the solver holds it until
-   * the track sets that heel down.
+   * on the balls of her feet, the blend holds each such ball while its heel comes down, also as a takeover called off
+   * before full weight lets go, and the solver holds it until the track sets that heel down.
    */
   private standsOnBall(side: 'left' | 'right'): boolean {
-    return (this.fromStance && this.holds && this.stanceOnBall[side]) || this.frame?.report.anchors[side]?.pivot === 'ball'
+    return (this.fromStance && this.stanceOnBall[side]) || this.frame?.report.anchors[side]?.pivot === 'ball'
   }
 
   /** Where `side`'s heel or ball stands on the final bones, in world units. */
