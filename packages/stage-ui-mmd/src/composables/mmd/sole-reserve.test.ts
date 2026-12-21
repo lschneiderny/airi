@@ -1,9 +1,10 @@
 import type { SoleReserveBone } from './sole-reserve'
 
+import { TOE_PITCH_ALLOWANCE } from '@proj-airi/stage-shared/stage-world'
 import { Bone, BufferAttribute, BufferGeometry, Skeleton, SkinnedMesh } from 'three'
 import { describe, expect, it } from 'vitest'
 
-import { measureSoleReserve, resolveSoleReserve, TOE_PITCH_ALLOWANCE } from './sole-reserve'
+import { measureSoleReserve, resolveSoleReserve } from './sole-reserve'
 
 // 0 hips; 1, 2 knees; 3, 4 ankles; 5 toe; 6 a copy on the left ankle, 7 its toe; 8 a hem beside the left ankle;
 // 9 an off-joint copy of the right ankle by append transform, 10 its toe; 11 a foot IK bone on its own branch.
