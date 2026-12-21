@@ -4,12 +4,7 @@ import type { SkinnedMesh } from 'three'
 import type { BoundsVec3 } from './camera-bounds'
 import type { MMDRigProfile } from './rig/rig-profile'
 
-/**
- * The toe pitch, about a held ankle, that the reserve allows: a foot pitched this far down drops its farthest vertex by
- * sin(15°) of its reach from the ankle. Live, at rest and walking, the development rig's soles reached 0.34 units below
- * its sole plane with a 2.03-unit foot (sin 9.6°) and the untuned rig's 0.47 units with a 1.90-unit foot (sin 14.3°).
- */
-export const TOE_PITCH_ALLOWANCE = Math.sin(15 * Math.PI / 180)
+import { TOE_PITCH_ALLOWANCE } from '@proj-airi/stage-shared/stage-world'
 
 /**
  * A bone sits on a foot joint when its bind position is within this fraction of the shin length of one. MMD's
