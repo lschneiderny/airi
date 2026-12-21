@@ -84,6 +84,7 @@ import { resolveInternalVrmHooks } from '../../composables/vrm/internal-hooks'
 import { facingFlip } from '../../composables/vrm/library'
 import { useVRMLipSync } from '../../composables/vrm/lip-sync'
 import { VRMMotion } from '../../composables/vrm/motion'
+import { measureStageBounds } from '../../composables/vrm/stage-bounds'
 import { useVRMMotionSettings, useVRMMotionStatus } from '../../stores/vrm-motion'
 import {
   createThreeRendererMemorySnapshot,
@@ -725,7 +726,7 @@ function bindManagedVrmInstanceRenderLoop() {
 
 /**
  * Measures her standing pose on the stage, skinned, with the group at the stage origin: her extent about the root and
- * how far below the origin her soles rest. With the reserve her motion read at rest, the group stands her on the floor
+ * how far below the origin her soles rest. The invisible interaction colliders on her bones are left out. With the reserve her motion read at rest, the group stands her on the floor
  * line.
  */
 function measureStage(model: VRM, group: Group, rootX: number, soleReserve: number) {
@@ -734,7 +735,7 @@ function measureStage(model: VRM, group: Group, rootX: number, soleReserve: numb
   stageSoleReserve = 0
   applyModelTransform(group, model)
   group.updateMatrixWorld(true)
-  const box = new Box3().setFromObject(model.scene, true)
+  const box = measureStageBounds(model.scene, new Set(interactionColliders.value?.colliders))
   if (box.isEmpty())
     return
   const center = box.getCenter(new Vector3())
