@@ -313,6 +313,9 @@ export interface FootPoints {
   onBall?: boolean
 }
 
+/** How high off the ground, in leg lengths, a heel the track sets down may stand for a foot held on its ball to settle onto it. */
+const SETTLED_HEEL = 0.002
+
 /** Seconds over which a released foot hands from its anchored ankle back to the track's swing. */
 const RELEASE_SECONDS = 0.15
 /** A leg never straightens past this share of its length, so the knee keeps a direction to bend in. */
@@ -571,6 +574,13 @@ export function createRigSolver(rig: LibraryRig) {
           if (contact.pivot === 'ball')
             holding.yaw = wrapAngle(trackYaw + holding.turn)
           turnFoot(world, side, wrapAngle(holding.yaw - trackYaw))
+          // A foot held on its ball settles once the track's own foot, held there, sets the heel down this frame: on the
+          // ground, not under it nor raised off it. It rolls onto the track's point where it stands in the same frame.
+          if (holding.settling) {
+            const heel = holding.point[1] + rotate(world[`${side}Foot`]!, sub(travel.pivots[side].heel, held[side].ball.offset))[1]
+            if (heel >= -1e-6 && heel <= SETTLED_HEEL * s)
+              holding.settling = false
+          }
           if (holding.pivot !== contact.pivot && !holding.settling) {
             // The foot rolls onto another point: anchor it where it stands on the solved foot.
             const fromHeld = holding.pivot === 'flat' ? 'heel' : holding.pivot
@@ -582,13 +592,6 @@ export function createRigSolver(rig: LibraryRig) {
         }
         const anchor = anchors[side]!
         const point2 = anchor.pivot === 'flat' ? 'heel' : anchor.pivot
-        if (anchor.settling) {
-          // The heel has come down once the track's own foot, held at this ball, no longer puts it under the ground: the
-          // next frame rolls onto the track's point where the foot stands.
-          const foot = world[`${side}Foot`]!
-          if (anchor.point[1] + rotate(foot, sub(travel.pivots[side].heel, held[side].ball.offset))[1] >= -1e-6)
-            anchor.settling = false
-        }
         if (anchor.pivot !== 'flat')
           world[`${side}Foot`] = repitch(travel, world[`${side}Foot`]!, side, anchor.point, point2, ankle)
         else

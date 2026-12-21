@@ -225,14 +225,10 @@ export class MMDLibraryTravel {
 
   private measureWith(meter: ContactMeter): PlantedContacts {
     let contacts = this.engaged > 0 ? this.frame?.performer.pose.contacts : undefined
-    // Taking her legs from a stance on the balls of her feet, the blend holds each such ball while its heel comes down,
-    // and the solver holds it until the track sets that heel down: each foot stands on the pivot its anchor holds.
-    if (contacts && this.frame) {
-      const anchors = this.frame.report.anchors
+    if (contacts) {
       const onBall = (side: 'left' | 'right') => {
         const contact = contacts![side]
-        const ball = (this.fromStance && this.holds && this.stanceOnBall[side]) || anchors[side]?.pivot === 'ball'
-        return contact && ball && contact.pivot !== 'ball' ? { ...contact, pivot: 'ball' as const } : contact
+        return contact && this.standsOnBall(side) && contact.pivot !== 'ball' ? { ...contact, pivot: 'ball' as const } : contact
       }
       contacts = { left: onBall('left'), right: onBall('right') }
     }
@@ -253,11 +249,20 @@ export class MMDLibraryTravel {
     for (const { side } of this.feet) {
       if (!contacts?.[side])
         continue
-      const pivot = contacts[side].pivot === 'ball' ? 'ball' : 'heel'
+      const pivot = contacts[side].pivot === 'ball' || this.standsOnBall(side) ? 'ball' : 'heel'
       const [x, y, z] = this.pivots[side][pivot]
       held[side] = { pivot, point: { x: this.flip ? -x : x, y, z: this.flip ? -z : z }, seconds: RELEASE_SECONDS }
     }
     return held
+  }
+
+  /**
+   * Whether a planted foot stands on its ball while the track stands it on another point: taking her legs from a stance
+   * on the balls of her feet, the blend holds each such ball while its heel comes down, and the solver holds it until
+   * the track sets that heel down.
+   */
+  private standsOnBall(side: 'left' | 'right'): boolean {
+    return (this.fromStance && this.holds && this.stanceOnBall[side]) || this.frame?.report.anchors[side]?.pivot === 'ball'
   }
 
   /** Where `side`'s heel or ball stands on the final bones, in world units. */
