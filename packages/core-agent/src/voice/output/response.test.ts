@@ -676,46 +676,52 @@ describe('voiceController output', () => {
       expect(closed).toHaveBeenCalledTimes(1)
     })
 
-    it('fails the speech at a playback clock failure during its final pause, so no later text skips the silence', async () => {
+    it.each(['write', 'finish'] as const)('keeps the clock failure during %s when a cancelled request listener writes and cancels again', async (action) => {
       const { starts, playback } = clockedPlayback()
       const closed = vi.fn()
       const inputs: string[] = []
-      const response = new VoiceResponse({ sessionId: 'alice', turnId: 'clock-failure-end' }, { playback, stream: mergingProvider(inputs) }, closed)
+      const stream = mergingProvider(inputs, new Set(['Other']))
+      const response = new VoiceResponse({ sessionId: 'alice', turnId: `clock-failure-${action}` }, { playback, stream }, closed)
+      const tracker = requestTracker()
+      response.subscribe(tracker.listen)
       const speech = response.openSpeech({ purpose: 'answer' })
+      const other = response.openSpeech({ purpose: 'other' })
+      other.write('Other')
+
+      const writes: string[] = []
+      speech.signal.addEventListener('abort', () => writes.push(speech.write(' Late.').status))
+      response.subscribe((event) => {
+        if (event.type === 'tts-result' && event.status === 'cancelled') {
+          writes.push(speech.write(' Late.').status)
+          speech.cancel('cleanup')
+        }
+      })
       speech.write('One')
       speech.special('<|DELAY 1|>')
-      speech.write('Two')
+      if (action === 'finish')
+        speech.write('Two')
 
-      const clock = vi.spyOn(playback, 'nowMs').mockImplementation(() => {
-        throw new Error('Clock failed')
+      const error = new Error('Clock failed')
+      const clock = vi.spyOn(playback, 'nowMs').mockImplementationOnce(() => {
+        throw error
       })
-      expect(() => response.finish()).toThrow('Clock failed')
-      clock.mockRestore()
+      try {
+        expect(() => action === 'write' ? speech.write('Two. And') : response.finish()).toThrow(error)
+      }
+      finally {
+        clock.mockRestore()
+      }
 
-      expect(await response.finish()).toBe('failed')
-      expect(await speech.done).toMatchObject({ status: 'failed', error: { message: 'Clock failed' } })
-      expect(inputs.join('')).not.toContain('Two')
-      expect(starts).toEqual([])
-      expect(closed).toHaveBeenCalledTimes(1)
-    })
-
-    it('fails the speech at a playback clock failure during a write, and delivers none of its held text later', async () => {
-      const { starts, playback } = clockedPlayback()
-      const closed = vi.fn()
-      const inputs: string[] = []
-      const response = new VoiceResponse({ sessionId: 'alice', turnId: 'clock-failure-write' }, { playback, stream: mergingProvider(inputs) }, closed)
-      const speech = response.openSpeech({ purpose: 'answer' })
-      speech.write('One')
-      speech.special('<|DELAY 1|>')
-
-      const clock = vi.spyOn(playback, 'nowMs').mockImplementation(() => {
-        throw new Error('Clock failed')
-      })
-      expect(() => speech.write('Two. And')).toThrow('Clock failed')
-      clock.mockRestore()
-
+      expect(writes).toEqual(['closed', 'closed'])
       expect(speech.write(' Late.')).toEqual({ status: 'closed' })
+      expect(speech.signal.reason).toBe(error)
+      expect(await speech.done).toEqual({ status: 'failed', error })
       expect(await response.finish()).toBe('failed')
+      expect((await other.done).status).toBe('finished')
+      expect(inputs).toContain('Other')
+      expect(tracker.requested).toHaveLength(2)
+      expect(tracker.open.size).toBe(0)
+      expect(tracker.orphans).toEqual([])
       expect(inputs.join('')).not.toMatch(/Two|And|Late/)
       expect(starts).toEqual([])
       expect(closed).toHaveBeenCalledTimes(1)
@@ -746,6 +752,7 @@ describe('voiceController output', () => {
       }
       const response = new VoiceResponse({ sessionId: 'alice', turnId: 'nested-clock-failure' }, { playback, onSpecial, stream: mergingProvider(inputs) }, closed)
       const speech = response.openSpeech({ purpose: 'answer' })
+      speech.signal.addEventListener('abort', () => speech.cancel('cleanup'))
       speech.write('One. ')
       speech.special('<|ACT {"emotion":"happy"}|>')
       speech.write('Two')
@@ -805,7 +812,9 @@ describe('voiceController output', () => {
       speech.end()
       await expect.poll(() => starts).toEqual([0, 2000])
       clock.nowMs = 1500
+      speech.signal.addEventListener('abort', () => speech.cancel('cleanup'))
       speech.cancel('Stop speaking')
+      expect(await speech.done).toEqual({ status: 'cancelled', reason: 'Stop speaking' })
       expect(await response.finish()).toBe('finished')
       expect(started).toHaveBeenCalledTimes(1)
 
