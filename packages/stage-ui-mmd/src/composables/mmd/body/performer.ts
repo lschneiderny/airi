@@ -642,7 +642,7 @@ export class MMDBodyPerformer {
   /**
    * Clears the arms as drawn out of the body, against the trunk she shows (`trunk`, every channel, as `readTrunk(null)`
    * gives it): an arm another writer drew after `applyArms` (the library's acts, issue 498), or Natural's under a trunk a
-   * clip turned (issue 502). The pose does not depend on the clip pose: each side with a share in `acted` is read from its bones as drawn, against the bind pose,
+   * clip turned (issue 502) or the library turned this frame (issue 508). The pose does not depend on the clip pose: each side with a share in `acted` is read from its bones as drawn, against the bind pose,
    * into the arm channels the corrector measures: the clavicle, and the flexion, abduction, twist and elbow that put the
    * elbow and the wrist where they are drawn. The core's projection (`clearArms`) moves them; the change of flexion and
    * abduction turns the upper arm, and the change of elbow bend turns the forearm about its hinge. The twist bones, the

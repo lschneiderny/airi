@@ -255,7 +255,7 @@ export class MMDBody {
   /** The trunk she showed in the last frame while the standing or travel library turned it, for the performer's arms; null otherwise. */
   private readonly libraryTrunkChannels = new Float32Array(BODY_CHANNELS.length)
   private libraryTrunk: Float32Array | null = null
-  /** The share of each arm the performer clears as drawn this frame (`clearDrawnArms`): an act's, or Natural's under a clip's trunk. */
+  /** The share of each arm the performer clears as drawn this frame (`clearDrawnArms`): an act's, or Natural's under a clip's or the library's trunk. */
   private readonly drawnArms = { left: 0, right: 0 }
   /** The trunk she shows this frame from the bind pose, which `clearDrawnArms` clears those arms against. */
   private readonly drawnTrunk = new Float32Array(BODY_CHANNELS.length)
@@ -366,16 +366,17 @@ export class MMDBody {
         if (this.libraryTrunk)
           this.performer!.readTrunk(travelling ? null : context.clean, this.libraryTrunk)
         // The performer's corrector cleared the arms before an act turned them, and against its own trunk, without a clip's
-        // turn of the hips or spine or the library's on top. So the arms are cleared once more here, as drawn, against the
-        // trunk she shows this frame: all of an arm an act turned (issue 498), else Natural's share of it under a clip's
-        // trunk (issue 502). The library poses world targets, so both read from the bind pose.
+        // turn of the hips or spine, and with the library's only as it stood in the last frame. So the arms are cleared
+        // once more here, as drawn, against the trunk she shows this frame: all of an arm an act turned (issue 498), else
+        // Natural's share of it under a clip's trunk (issue 502) or a library's, which can turn a spine link 6 degrees in
+        // the one frame it hands her back (issue 508). The library poses world targets, so both read from the bind pose.
         if (!this.performer)
           return
         const acts = this.library?.armWeights
-        // Clip ownership only: `weights` also hands the trunk to a library that owns her standing body.
-        const clipTrunk = this.stanceWeight > 0 || this.owned.lowerBody > 0 || this.owned.upperBody > 0
-        this.drawnArms.left = (acts?.left ?? 0) > 0 ? 1 : clipTrunk ? 1 - this.weights.leftArm : 0
-        this.drawnArms.right = (acts?.right ?? 0) > 0 ? 1 : clipTrunk ? 1 - this.weights.rightArm : 0
+        // The clip's share from ownership, since `weights` also hands the trunk to a library that owns her standing body.
+        const trunkTurned = this.libraryTrunk !== null || this.stanceWeight > 0 || this.owned.lowerBody > 0 || this.owned.upperBody > 0
+        this.drawnArms.left = (acts?.left ?? 0) > 0 ? 1 : trunkTurned ? 1 - this.weights.leftArm : 0
+        this.drawnArms.right = (acts?.right ?? 0) > 0 ? 1 : trunkTurned ? 1 - this.weights.rightArm : 0
         if (this.drawnArms.left > 0 || this.drawnArms.right > 0)
           this.performer.clearDrawnArms(this.performer.readTrunk(null, this.drawnTrunk), this.drawnArms)
       } },

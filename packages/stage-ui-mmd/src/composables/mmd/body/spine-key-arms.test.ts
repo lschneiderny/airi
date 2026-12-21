@@ -26,10 +26,11 @@ function turnAngle(a: Quaternion, b: Quaternion): number {
  * does not), and a stub library that draws the `side` arm crossing in front of her trunk once `draw` turns it on. The
  * key is held, starts on the drawn frame (`onset`) or ends on it (`release`), so a pose read a frame late shows. With
  * `libraryRoll` the stub also rolls 上半身2 that many degrees (mirrored) every frame, after the arms stage, as an act
- * that turns her chest over the clip does. `drawnUpper` holds the `side` upper arm as the library stage found it this
+ * that turns her chest over the clip does; with `rollFrom` it starts on that frame, and only while the library owns her
+ * standing, as the library's hand-back turns her trunk. `drawnUpper` holds the `side` upper arm as the library stage found it this
  * frame, before the arms are cleared as drawn.
  */
-function spineKeyFixture(spine: 2 | 4, side: Side, key: { bone: string, axis: keyof typeof axes, deg: number, timing: Timing } | null, clipOptions: { tracks?: KeyframeTrack[], weight?: number, libraryRoll?: number } = {}) {
+function spineKeyFixture(spine: 2 | 4, side: Side, key: { bone: string, axis: keyof typeof axes, deg: number, timing: Timing } | null, clipOptions: { tracks?: KeyframeTrack[], weight?: number, libraryRoll?: number, rollFrom?: number } = {}) {
   const fixture = bodyFixture(0, Math.PI, { arms: true, skin: true, spine })
   const { mmd, rig, pipeline, body, mixer } = fixture
   const sigma = side === 'left' ? 1 : -1
@@ -52,10 +53,12 @@ function spineKeyFixture(spine: 2 | 4, side: Side, key: { bone: string, axis: ke
   const armWeights = { left: 0, right: 0 }
   const chestRoll = new Quaternion().setFromAxisAngle(axes.roll, sigma * (clipOptions.libraryRoll ?? 0) * degrees)
   const drawnUpper = new Quaternion()
+  let frame = 0
   const library: MMDLibraryBody = {
-    run: () => {
+    run: (_context, input) => {
       drawnUpper.copy(pose.bone(`${prefix}腕`)!.quaternion)
-      if (clipOptions.libraryRoll)
+      const rolling = clipOptions.rollFrom === undefined || (frame++ >= clipOptions.rollFrom && input.own > 0)
+      if (clipOptions.libraryRoll && rolling)
         pose.bone('上半身2')!.quaternion.multiply(chestRoll)
       if (armWeights[side] === 0)
         return
@@ -230,5 +233,19 @@ describe('mMD arms Natural owns under a clip that keys the spine', () => {
       pipeline.step(1 / 60)
     expect(body.ownership().upperBody).toBeCloseTo(0.5, 6)
     expect(body.diagnostics.arms!.penetration).toEqual({ left: 0, right: 0 })
+  })
+})
+
+describe('mMD arms Natural owns under the standing library\'s trunk', () => {
+  it.each(['left', 'right'] as const)('keeps the resting %s arm clear on the frame the standing library turns her trunk without a clip (issue 508)', (side) => {
+    // The performer clears Natural's arms against the trunk the library showed in the last frame. On an untuned rig the
+    // library's hand-back rolls one spine link about 5.7 degrees in a single frame, and the resting arm read up to 0.017
+    // of overlap on that frame only. A sharper roll here shows the same frame on the two-link fixture.
+    const { pipeline, body } = spineKeyFixture(2, side, null, { libraryRoll: -15, rollFrom: 150 })
+    for (let frame = 0; frame < 170; frame++) {
+      pipeline.step(1 / 60)
+      expect(body.diagnostics.arms!.penetration, `${side} frame ${frame}`).toEqual({ left: 0, right: 0 })
+    }
+    expect(body.libraryShare).toBe(1)
   })
 })
