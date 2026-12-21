@@ -150,6 +150,11 @@ export interface MMDLibraryBody {
   toLibrary: (point: Vector3) => Vec3
   /** What the library plays: its ownership, the rest or act track, whether attention holds a target, and its acting. */
   readonly diagnostics: { own: number, rest: string, looking: boolean } & LibraryActReading
+  /**
+   * The share by which the last `run` turned each arm, 0 to 1: above 0 only while an act plays or eases out on it. The
+   * body clears an arm the library turned against the trunk she shows (`MMDBodyPerformer.clearDrawnArms`).
+   */
+  readonly armWeights: Readonly<Record<'left' | 'right', number>>
 }
 
 /**
@@ -201,6 +206,7 @@ export function createMMDLibraryBody(pose: MMDBodyPose, rig: LibraryRig, library
 
   const libWorld = new Map<LibraryBone, Quaternion>()
   const weights = new Map<BodyGroup, number>()
+  const armWeights = { left: 0, right: 0 }
   const base = new Quaternion()
   const target = new Quaternion()
   const parentQuat = new Quaternion()
@@ -359,6 +365,8 @@ export function createMMDLibraryBody(pose: MMDBodyPose, rig: LibraryRig, library
       const owned = group === 'leftArm' || group === 'rightArm' ? 0 : input.own
       weights.set(group, group === 'legs' || (group === 'hips' && input.legsHeld) ? 0 : Math.max(owned, acting, releasing))
     }
+    armWeights.left = weights.get('leftArm') ?? 0
+    armWeights.right = weights.get('rightArm') ?? 0
     const layered = BODY_GROUPS.some(group => (weights.get(group) ?? 0) > 0)
     if (layered)
       layer(context, solver.solve(frame.pose, context.dt).pose)
@@ -408,5 +416,6 @@ export function createMMDLibraryBody(pose: MMDBodyPose, rig: LibraryRig, library
     },
     toLibrary,
     diagnostics,
+    armWeights,
   }
 }

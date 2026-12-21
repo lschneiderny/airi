@@ -377,7 +377,8 @@ export class BodyCollision {
    * the push and its slope are 0 at the skin's edge and the arm keeps at most the skin's depth, so it ends clear of the
    * margin. A body that moves into the arm slows it while it crosses the skin instead of stopping it in one tick.
    * `headroom`, a share of each segment's length as `measure`'s `extra`, is added to the arm's radius under any skin, so
-   * the arm ends that far outside the margin.
+   * the arm ends that far outside the margin. With `limit` false the arm's channels are not held to `JOINT_LIMITS`: a pose
+   * another writer drew outside them moves by the projection alone instead of stepping onto the limit.
    *
    * Every contact asks for its own smallest clearing rotation, and the step is their mean weighted by each rotation's
    * fourth power: the most demanding contact governs, and a contact's share grows from nothing as it enters the skin and
@@ -386,7 +387,7 @@ export class BodyCollision {
    * lever: a walking arm's push went from 4 to 34 degrees per second in one tick as its forearm left a tail and its
    * upper arm stayed in it (Ellen, walk, seed 1).
    */
-  project(side: BodySide, channels: Float32Array, skinWeight = 0, headroom = 0): boolean {
+  project(side: BodySide, channels: Float32Array, skinWeight = 0, headroom = 0, limit = true): boolean {
     const start = ARM_START[side]
     const skin = this.skin[side] * skinWeight
     const contacts = this.query.contacts
@@ -445,6 +446,8 @@ export class BodyCollision {
       channels[start + 2] += share * flex
       channels[start + 3] += share * abduct
       channels[start + 5] += share * elbow
+      if (!limit)
+        continue
       for (let j = 2; j <= 5; j++)
         channels[start + j] = Math.max(JOINT_LIMITS[start + j][0], Math.min(JOINT_LIMITS[start + j][1], channels[start + j]))
     }
