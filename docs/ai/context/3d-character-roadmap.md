@@ -1348,7 +1348,7 @@ The arm stage now writes on the clip pose, as standing does. The library's swing
 
 The live runs stood her 12 s, gave a standing speech turn, sent her on three speech walks after a far cursor in both directions, and on a silent Go home walk; the Come here that followed did not start in any run, before or after. Generated speech gestures played during travel in every run. Library acts rarely overlap travel; the few snapshots that held one read 0 after the change.
 
-Open: a run at the first commit of the change, on the untuned rig, showed one event while she turned during a starting generated gesture. The corrector reported no clear pose for 71 ticks, corrected up to 113 degrees, and two snapshots read up to 1.25. Three later runs, one at the final commit, showed none; the event is not explained. Standing, the library's speech beats still reach into her: `beat-offer` read up to 0.20 live on the development rig after arrival, and the `qa:motion3d speak` scenario fails `stage-arm-penetration` at 0.35 on the development rig, identically before and after the change. That is a standing case, not travel. The macOS run and the integrated approval stay with [issue 376](https://github.com/lschneiderny/airi/issues/376).
+Open: a run at the first commit of the change, on the untuned rig, showed one event while she turned during a starting generated gesture. The corrector reported no clear pose for 71 ticks, corrected up to 113 degrees, and two snapshots read up to 1.25. Three later runs, one at the final commit, showed none; the event is not explained. Standing, the library's speech beats still reach into her: `beat-offer` read up to 0.20 live on the development rig after arrival, and the `qa:motion3d speak` scenario fails `stage-arm-penetration` at 0.35 on the development rig, identically before and after the change. That is a standing case, not travel; see MMD standing library beats (issue 498) below. The macOS run and the integrated approval stay with [issue 376](https://github.com/lschneiderny/airi/issues/376).
 
 ### VRM arms and acting on the desktop stage (2026-12-21)
 
@@ -1381,6 +1381,30 @@ The arm measurement runs inside the desktop publish, in the `vrm.travel` step. `
 `pnpm perf:cost check` read `ok` (MMD, headless: 0.99 to 1.02x). The arm measurement costs about 0.12 ms headless at most ten times a second; the body model builds once on the first published snapshot after load, about 112 ms.
 
 Open: head and cloth readings on rigs without spring colliders, which stay null; the macOS runs and the integrated approval stay with [issue 376](https://github.com/lschneiderny/airi/issues/376).
+
+### MMD standing library beats (2026-12-21)
+
+[Issue 498](https://github.com/lschneiderny/airi/issues/498): standing, the library's speech beats reached into her trunk on both MMD rigs. The `qa:motion3d speak` scenario failed `stage-arm-penetration` at 0.351 on the development rig (seed 1: left 0.124 at 4.350 s, right 0.351 at 44.217 s), and live `beat-offer` read up to 0.20 after arrival. A stage probe read 0 on every frame after `body-arms` and the overlap only after the `library` stage: the library turns an arm in its own stage, after the performer's corrector has cleared it, so nothing cleared the beat. The contact was the forearm in the trunk volumes, not cloth.
+
+The library now reports its arm weights, and the `library` stage clears each arm an act turned as drawn, against the trunk she shows this frame. `MMDBodyPerformer.clearDrawnArms` reads the drawn upper arm and forearm back into the corrector's channels by where they put the elbow and the wrist, and the core's new `clearArms` projects them with the corrector's projection, repeated until clear, without holding the pose to the performer's joint limits. Only the upper arm and the forearm turn; the twist bones, the hand and the fingers keep the act's turns. The library poses world targets, so the arm and the trunk are read against the bind pose, not the clip pose: an earlier version read them against the clip pose and, under `gesture-under-clip`, turned the right upper arm 43 degrees off the drawn beat. Volumes, limits, gates and the act selection are unchanged, with no per-rig value. Two node tests fail without the change: a stub library that crosses the forearm in front of her, with and without twist bones and under a clip that keys the upper arm (0.263 and 0.140 before), and a core test that the cleared elbow keeps its bend past the joint limit.
+
+On the development rig at seed 1, the corrected frames moved the upper arm at most 4.0 degrees, the forearm 4.2, the elbow angle 0.8, the hand on the forearm 0.005; finger turns and the act sequence were unchanged.
+
+| Check, model units | Development rig, before | Development rig, change | Untuned rig, before | Untuned rig, change |
+| --- | --- | --- | --- | --- |
+| `qa:motion3d speak`, 60 s, seeds 1 and 2 | max 0.351 / 0.354 | 0 / 0 | max 0.248 / 0.295 | 0 / 0 |
+| `speak-phrases`, seeds 1 and 2 | max 0.313 / 0.352 | 0 / 0 | max 0.258 / 0.263 | 0 / 0 |
+| `gesture-under-clip`, `touch`, `touch-sides`, seeds 1 and 2 | max 0.134 | 0 | max 0.048 | 0 except below |
+| `talk`, `idle-acts`, `walk`, seeds 1 and 2 | 0 | 0 | single frames up to 0.017 | identical |
+| `stage-arm-penetration` on the 60 s `speak` summaries | FAIL 0.351 | PASS | FAIL 0.248 | PASS |
+| Live KDE at the final commit, standing 136 to 138 s with a 34 to 35 s speech phase of 214 to 227 beat rows; moving 52 to 56 s | `beat-offer` 0.20 after arrival | 0 in every row, `beat-offer` after arrival included | `beat-offer` 0.074 after arrival | 0 in every row, `beat-offer` after arrival included |
+| `qa:stage measure --scenario gesture-walk` | | PASS; skate 0.0005 | | PASS; skate 0.00002 |
+| `qa:stage measure --scenario action-preempt`: behaviour checks / AIRI p95 (limit 4 ms); `library` stage p95 | | PASS / 3.5 ms; 0.2 ms | | PASS / 2.9 ms; 0.2 ms |
+| `qa:stage handoff`: `stage-walk-skate`, `stage-handoff` | | PASS; skate 0.00026, step back 0.028 | | PASS; skate 0.000027, step back 0.029 |
+
+`qa:motion3d diff` against cf6fd2e1b printed 18 of 24 scenarios IDENTICAL; `speak`, `speak-phrases`, `gesture-under-clip`, `emotion-compose`, `touch` and `touch-sides` differ in arm rotations only, at most 4.0 degrees, with identical channels and events. The live runs took real input only, in a one-output KWin QA display with private audio: 12 s standing, a standing speech turn, a long standing speech phase, three speech walks and a silent Go home walk.
+
+Open: `emotion-compose` leaves 0.0003 and 0.013 on the left arm on two frames while `beat-left` fades in (0.154 before), and fails `stage-arm-penetration`. The same measurement reads 0 after every pose stage on those frames, so the overlap enters after them, in grants, IK or physics; the cause is not yet known ([issue 504](https://github.com/lschneiderny/airi/issues/504)). On the untuned rig, single frames with no act, up to 0.017 in `walk`, are unchanged: the corrector clears against the trunk of the previous frame. A clip key on a spine bone above the one the arms hang from can leave overlap the corrector does not see, because the core fits the spine to three controls and hangs the arm from its last link: [issue 502](https://github.com/lschneiderny/airi/issues/502). The macOS run and the integrated approval stay with [issue 376](https://github.com/lschneiderny/airi/issues/376).
 
 ## Open across milestones
 
