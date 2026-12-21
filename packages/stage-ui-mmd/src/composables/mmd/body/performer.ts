@@ -213,6 +213,8 @@ export class MMDBodyPerformer {
   private readonly previous = new Float32Array(BODY_CHANNELS.length)
   private readonly current = new Float32Array(BODY_CHANNELS.length)
   private readonly display = new Float32Array(BODY_CHANNELS.length)
+  /** `readTravelSwing` scratch. */
+  private readonly swing = new Float32Array(BODY_CHANNELS.length)
   private readonly rest: Float32Array
   private readonly gaze = { previous: { yaw: 0, pitch: 0 }, current: { yaw: 0, pitch: 0 }, yaw: 0, pitch: 0 }
   private readonly lid = { previous: 0, current: 0, value: 0 }
@@ -238,6 +240,7 @@ export class MMDBodyPerformer {
   private readonly head: Target | null
   private readonly arms: Record<BodySide, ArmTargets>
   private readonly euler = new Euler(0, 0, 0, 'YXZ')
+  private readonly swingEuler = new Euler(0, 0, 0, 'XZY')
   private readonly delta = new Quaternion()
   private readonly blend = new Quaternion()
   private readonly q1 = new Quaternion()
@@ -543,15 +546,15 @@ export class MMDBodyPerformer {
   /**
    * Reads the hips, spine chain, neck and head as posed now back into the trunk channels `hipsYaw` to `headRoll`, relative
    * to the clean pose as `applyTorso` and `applyHead` write them, so another writer's trunk can be handed to the core
-   * (`BodyPerformanceInput.trunk`). The other channels, and a bone the rig lacks, keep the performer's own values.
+   * (`BodyPerformanceInput.trunk`). The other channels, and a bone the rig lacks, keep the performer's own values. A null
+   * `clean` reads against the bind pose, where PMX bones turn by the identity: library travel replaces the clip's trunk.
    */
-  readTrunk(clean: MMDCleanPose, out: Float32Array): Float32Array {
+  readTrunk(clean: MMDCleanPose | null, out: Float32Array): Float32Array {
     out.set(this.current)
     const read = (target: Target | null, at: number) => {
       if (!target)
         return
-      this.measured.copy(clean.quaternions[target.index]).conjugate().multiply(target.bone.quaternion)
-      this.euler.setFromQuaternion(this.measured, 'YXZ')
+      this.relativeTurn(clean, target)
       out[at] = this.euler.y
       out[at + 1] = this.euler.x
       out[at + 2] = this.euler.z
@@ -561,8 +564,7 @@ export class MMDBodyPerformer {
     for (let i = 0; i < this.chain.length; i++) {
       const target = this.chain[i]
       if (target) {
-        this.measured.copy(clean.quaternions[target.index]).conjugate().multiply(target.bone.quaternion)
-        this.euler.setFromQuaternion(this.measured, 'YXZ')
+        this.relativeTurn(clean, target)
       }
       else {
         this.euler.set(0, 0, 0)
@@ -578,6 +580,43 @@ export class MMDBodyPerformer {
     }
     read(this.neck, 15)
     read(this.head, 18)
+    return out
+  }
+
+  /** Sets `euler` to the target bone's turn from `clean`, or from the bind pose when null. */
+  private relativeTurn(clean: MMDCleanPose | null, target: Target): void {
+    if (clean)
+      this.measured.copy(clean.quaternions[target.index]).conjugate().multiply(target.bone.quaternion)
+    else
+      this.measured.copy(target.bone.quaternion)
+    this.euler.setFromQuaternion(this.measured, 'YXZ')
+  }
+
+  /**
+   * Library travel's walk swing in this rig's arm channels, for the core's `armSwing`: the shoulder flexion and elbow bend
+   * of each arm as travel's track (`MMDLibraryTravel.trackPose`, local turns by bone index) poses it against the clip
+   * pose `clean`; every other channel 0. The track hangs the arms at the library's carriage, which is not fitted to this
+   * rig, and `applyArms` writes a turn from the bind pose, so Natural cannot write its arms on the track's (issue 495):
+   * it keeps its own carriage, twist and clavicles and takes only this swing. Travel writes no twist bone, so the arm's
+   * own bones read whole.
+   */
+  readTravelSwing(clean: MMDCleanPose, track: readonly Quaternion[]): Float32Array {
+    const out = this.swing
+    out.fill(0)
+    const relative = (target: Target | null, into: Quaternion) => target
+      ? into.copy(clean.quaternions[target.index]).conjugate().multiply(track[target.index])
+      : into.identity()
+    for (const side of sides) {
+      const { start, clavicle, upper, lower, upperBind, forearmBind } = this.arms[side]
+      if (!upper || !lower)
+        continue
+      // The inverse of `applyArms`: clavicle * upper * upperBind is Rx(-flex) Rz(sigma abduct) Ry(-sigma twist), and
+      // upperBind^-1 * forearm * forearmBind is Rx(-elbow).
+      relative(clavicle, this.q1).multiply(relative(upper, this.q2)).multiply(upperBind)
+      out[start + 2] = -this.swingEuler.setFromQuaternion(this.q1, 'XZY').x
+      this.q1.copy(upperBind).invert().multiply(relative(lower, this.q2)).multiply(forearmBind)
+      out[start + 5] = -this.swingEuler.setFromQuaternion(this.q1, 'XZY').x
+    }
     return out
   }
 

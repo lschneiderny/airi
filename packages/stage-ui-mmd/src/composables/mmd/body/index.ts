@@ -207,6 +207,15 @@ export class MMDBody {
   private readonly walkStyle: MutableGaitStyle = { ...NEUTRAL_GAIT_STYLE }
   /** The leg IK's ankle targets of the latest gait tick, mesh-local: the performer's corrector poses the leg bodies from them. */
   private readonly gaitAnkles = { left: { x: 0, y: 0, z: 0 }, right: { x: 0, y: 0, z: 0 } }
+  /**
+   * Library travel's arm swing for the performer (`BodyPerformanceInput.armSwing`). Travel poses once a display frame, so
+   * each body tick reads the swing between the previous frame's and this frame's at its own time; the performer's follower
+   * inverse then sees a smooth signal at any display rate.
+   */
+  private readonly travelSwing = { weight: 0, channels: new Float64Array(BODY_CHANNELS.length) }
+  private readonly swingFrom = { weight: 0, channels: new Float64Array(BODY_CHANNELS.length) }
+  private readonly swingTo = { weight: 0, channels: new Float64Array(BODY_CHANNELS.length) }
+  private swingWarm = false
   private readonly gaitInput: { weight: number, support: number, mode: LocomotionFrame['mode'], walkForm: boolean, channels: Float64Array, ankles: Record<'left' | 'right', Vec3> | null } = { weight: 0, support: 0, mode: 'idle', walkForm: false, channels: this.gaitChannels, ankles: null }
   private gaitEnabled = false
   /** Library travel on the desktop stage; null keeps the generated gait. */
@@ -251,7 +260,7 @@ export class MMDBody {
   private libraryOwn = 0
   /** Seconds she has stood free without a break. */
   private freeSeconds = 0
-  /** The trunk she showed in the last frame while the library turned it, for the performer's arms; null otherwise. */
+  /** The trunk she showed in the last frame while the standing or travel library turned it, for the performer's arms; null otherwise. */
   private readonly libraryTrunkChannels = new Float32Array(BODY_CHANNELS.length)
   private libraryTrunk: Float32Array | null = null
   private readonly attentionPoint = new Vector3()
@@ -342,21 +351,24 @@ export class MMDBody {
           this.headYaw = this.performer.applyHead(clean, Math.max(this.weights.head, this.libraryTravel?.weight ?? 0))
       } },
       { id: 'body-arms', run: (context) => {
-        const clean = this.frameClean ?? context.clean
+        // Natural's arms are a turn from the bind pose, which already swing with travel (`armSwing`): they are written
+        // on the clip pose, not on the arms travel posed (issue 495).
         if (this.input?.enabled && this.performer)
-          this.performer.applyArms(clean, this.weights)
+          this.performer.applyArms(context.clean, this.weights)
       } },
       { id: 'library', run: (context) => {
-        if (!this.input?.enabled || !this.library)
+        if (!this.input?.enabled)
           return
         const clean = this.frameClean ?? context.clean
-        const own = this.libraryOwn * this.libraryOwn * (3 - 2 * this.libraryOwn)
+        const own = this.library ? this.libraryOwn * this.libraryOwn * (3 - 2 * this.libraryOwn) : 0
         // While the travel library carries her, the standing library eases out from the pose travel set this frame.
-        this.library.run(clean === context.clean ? context : { ...context, clean }, { own, look: this.resolveAttentionPoint(), poke: this.input.intent.touch.poke, legsHeld: !!this.libraryTravel?.holding, speech: this.libraryActsSpeech })
-        // The performer clears the resting arms against the trunk she shows, from the next tick.
-        this.libraryTrunk = this.performer && own > 0 ? this.libraryTrunkChannels : null
+        this.library?.run(clean === context.clean ? context : { ...context, clean }, { own, look: this.resolveAttentionPoint(), poke: this.input.intent.touch.poke, legsHeld: !!this.libraryTravel?.holding, speech: this.libraryActsSpeech })
+        // The performer clears the arms against the trunk she shows, from the next tick: the standing library's, read
+        // against the clip pose its channels turn from, or travel's, which replaces the clip's trunk (issue 495).
+        const travelling = (this.libraryTravel?.weight ?? 0) > 0
+        this.libraryTrunk = this.performer && (own > 0 || travelling) ? this.libraryTrunkChannels : null
         if (this.libraryTrunk)
-          this.performer!.readTrunk(clean, this.libraryTrunk)
+          this.performer!.readTrunk(travelling ? null : context.clean, this.libraryTrunk)
       } },
       // The legs seat on the planned feet from the hips as every writer before this left them, the library's last (issue 448).
       { id: 'foot-seat', run: context => this.feet.seat(context) },
@@ -669,7 +681,7 @@ export class MMDBody {
   }
 
   /** Runs this display frame's ticks: the gait first, then the performer with that tick's gait frame. */
-  private advance({ dt }: MMDFrameContext): void {
+  private advance({ dt, clean }: MMDFrameContext): void {
     const input = this.input
     if (!input)
       return
@@ -716,6 +728,24 @@ export class MMDBody {
       }
       this.gait = null
     }
+    // Travel's arm swing as its track posed the arms in the last frame; the performer swings and clears them (issue 495).
+    const track = library && library.weight > 0 && this.performer ? library.trackPose : null
+    if (track) {
+      const { swingFrom: from, swingTo: to } = this
+      to.channels.set(this.performer!.readTravelSwing(clean, track))
+      to.weight = library!.weight
+      if (!this.swingWarm) {
+        from.channels.set(to.channels)
+        from.weight = to.weight
+      }
+      this.swingWarm = true
+    }
+    else {
+      this.swingWarm = false
+    }
+    const armSwing = track ? this.travelSwing : null
+    // Travel posed the previous frame's swing at this frame's start and this frame's swing at its end.
+    const frameStart = (this.clock.ticks + this.clock.fraction) * BODY_TICK - dt
     for (let k = 0; k < due; k++) {
       let gait: BodyPerformanceInput['gait'] = null
       if (this.locomotion && !library) {
@@ -753,7 +783,9 @@ export class MMDBody {
         this.facing *= Math.exp(-BODY_TICK / FACING_HANDOFF)
       if (!this.performer)
         continue
-      this.performer.step(this.intent.tick({ alpha: (k + 1) / due, facingYaw: this.facing, allowTurn: !moving, feetCarried: moving, rootVelocity: this.rootVelocity, gait, trunk: this.libraryTrunk, voiceHeld: this.library !== null && this.libraryOwn > 0 }))
+      if (armSwing)
+        this.blendSwing(Math.min(1, Math.max(0, ((first + k + 1) * BODY_TICK - frameStart) / dt)))
+      this.performer.step(this.intent.tick({ alpha: (k + 1) / due, facingYaw: this.facing, allowTurn: !moving, feetCarried: moving, rootVelocity: this.rootVelocity, gait, trunk: this.libraryTrunk, armSwing, voiceHeld: this.library !== null && this.libraryOwn > 0 }))
       const frame = this.performer.frame
       if (!frame)
         continue
@@ -765,6 +797,10 @@ export class MMDBody {
       this.turning = frame.turning
       if (frame.turnStarted)
         this.turns++
+    }
+    if (armSwing) {
+      this.swingFrom.channels.set(this.swingTo.channels)
+      this.swingFrom.weight = this.swingTo.weight
     }
     this.performer?.sample(this.clock.fraction)
     this.observeLids(input)
@@ -780,6 +816,13 @@ export class MMDBody {
     this.rootX = gait.root.position.x
     this.rootYaw = gait.root.yaw
     this.root?.setPose(this.rootX, this.rootYaw, this.rootZ)
+  }
+
+  private blendSwing(alpha: number): void {
+    const { swingFrom: from, swingTo: to, travelSwing: out } = this
+    out.weight = from.weight + (to.weight - from.weight) * alpha
+    for (let c = 0; c < out.channels.length; c++)
+      out.channels[c] = from.channels[c] + (to.channels[c] - from.channels[c]) * alpha
   }
 
   /**

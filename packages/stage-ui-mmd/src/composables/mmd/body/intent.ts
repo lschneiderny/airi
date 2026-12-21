@@ -43,6 +43,8 @@ export interface MMDBodyTick {
   readonly gait: BodyPerformanceInput['gait']
   /** The trunk she shows while the library turns it (`BodyPerformanceInput.trunk`); absent or null otherwise. */
   readonly trunk?: BodyPerformanceInput['trunk']
+  /** Library travel's walk swing for the arms (`BodyPerformanceInput.armSwing`); absent or null otherwise. */
+  readonly armSwing?: BodyPerformanceInput['armSwing']
   /**
    * The library acts her speech, so the performer hears none: it neither talks nor gestures with the voice, and an
    * onset while held never reaches it.
@@ -128,6 +130,7 @@ export class MMDBodyIntent {
     owned: { root: 0, leftLegIk: 0, rightLegIk: 0, lowerBody: 0, leftArm: 0, rightArm: 0, leftFingers: 0, rightFingers: 0, upperBody: 0, head: 0 } as Record<ClipMaskGroup, number>,
     gait: null as BodyPerformanceInput['gait'],
     trunk: null as BodyPerformanceInput['trunk'],
+    armSwing: null as BodyPerformanceInput['armSwing'],
     armLift: { left: 0, right: 0 },
     idle: null as BodyIdleAct | null,
     groovePhase: null as number | null,
@@ -267,6 +270,7 @@ export class MMDBodyIntent {
     input.rootVelocity.z = state.rootVelocity.z
     input.gait = state.gait
     input.trunk = state.trunk ?? null
+    input.armSwing = state.armSwing ?? null
     if (state.voiceHeld) {
       input.voice.speaking = false
       input.voice.level = 0
