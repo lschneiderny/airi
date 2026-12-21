@@ -663,10 +663,10 @@ describe('mmd library travel', () => {
     expect(worst.posedError).toBeLessThan(0.05)
   })
 
-  it('keeps the toe joints she stands on still as the library takes her legs in full, with them above the floor', () => {
-    // She stands on the balls of her feet, which roll on the toe joints the library then holds. Seeding the heels from the
-    // ground under the joints, not from the joints, slid each joint as the blend reached full weight.
-    const { pipeline, body, bones, setInput, input } = bodyFixture(0, Math.PI, { toes: { height: 0.4 } })
+  it.each([0.1, 0.4, 0.8])('keeps the toe joints she stands on still as the library takes her legs in full, with them %s above the floor', (height) => {
+    // She stands on the balls of her feet, which roll on the toe joints the library holds. Holding the heels instead,
+    // while the track still rocks each foot toe-up, lifted a joint 0.055 and slid it 0.023 at full weight.
+    const { pipeline, body, bones, setInput, input } = bodyFixture(0, Math.PI, { toes: { height } })
     setInput({ rootMotion: true, ...cursorAt(input.intent, new Vector3(30, 18, 2)) })
     body.setLibraryTravel(library)
     for (let frame = 0; frame < 300; frame++)
@@ -676,6 +676,7 @@ describe('mmd library travel', () => {
     const before = toes.map(toe => toe.getWorldPosition(new Vector3()))
     let full = 0
     let slide = 0
+    let rise = 0
     for (let frame = 0; frame < 60 && full < 3; frame++) {
       pipeline.step(1 / 60)
       if (body.diagnostics.locomotion!.weight >= 1)
@@ -683,11 +684,14 @@ describe('mmd library travel', () => {
       for (const [i, toe] of toes.entries()) {
         const at = toe.getWorldPosition(new Vector3())
         slide = Math.max(slide, Math.hypot(at.x - before[i]!.x, at.z - before[i]!.z))
+        rise = Math.max(rise, Math.abs(at.y - height))
         before[i]!.copy(at)
       }
     }
     expect(full).toBe(3)
     expect(slide).toBeLessThan(0.02)
+    // The library holds each joint at its rest height above the floor, at y 0 here.
+    expect(rise).toBeLessThan(0.01)
   })
 
   it('stands her hips where the library puts them while a stance clip moves the center and groove', () => {
