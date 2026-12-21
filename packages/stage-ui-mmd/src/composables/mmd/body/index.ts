@@ -21,6 +21,7 @@ import type { MMDBodyModel } from './body-model'
 import type { MMDBodyRoot, MMDLocomotionGoal } from './locomotion'
 import type { MMDBodyEvent, MMDBodyWeights } from './performer'
 
+import { summariseBodyModel } from '@proj-airi/motion-driver-humanoid/body-model'
 import { buildLibraryRig, travelStatus } from '@proj-airi/motion-driver-humanoid/library'
 import { NEUTRAL_GAIT_STYLE, walkStyleFrom } from '@proj-airi/motion-driver-humanoid/locomotion'
 import { BODY_CHANNELS, BODY_TICK, createPerformanceLayers, writeGaitChannels } from '@proj-airi/motion-driver-humanoid/performance'
@@ -52,17 +53,8 @@ export type { MMDArmCollisionReport } from './secondary-motion'
 export { prepareMMDSecondaryMotion } from './secondary-motion'
 
 /** The body model as the diagnostics snapshot publishes it (`arms.bodyModel`); `MMDArms` fills `armCollisions` once the setup ran. */
-function summariseBodyModel(model: BodyModel): MMDBodyModelSummary {
-  const degrees = 180 / Math.PI
-  return {
-    volumes: model.volumes.length,
-    garments: model.garments.length,
-    pinchedGarments: model.garments.filter(garment => garment.pinched).length,
-    restAbductDeg: { left: model.rest.left.abduct * degrees, right: model.rest.right.abduct * degrees },
-    restLimit: { left: model.rest.left.limit?.kind ?? null, right: model.rest.right.limit?.kind ?? null },
-    shrunkVolumes: model.report.adjustments.filter(adjustment => adjustment.reason === 'rest-clearance').length,
-    armCollisions: null,
-  }
+function mmdBodyModelSummary(model: BodyModel): MMDBodyModelSummary {
+  return { ...summariseBodyModel(model), armCollisions: null }
 }
 
 /**
@@ -292,7 +284,7 @@ export class MMDBody {
     this.armVolumes = this.performer && bodyRig
       ? fitMMDArmVolumes(bodyRig.volumes, this.performer.colliderFit())
       : [...this.bodyModel?.volumes.map(volume => volume.collider) ?? [], ...head]
-    this.arms = new MMDArms(this.pose, { kinematic: this.armVolumes.filter(collider => collider.region === 'body'), dynamic: buildMMDClothColliders(mmd.pmx, skeleton.boneInverses, bindMatrix, rig) }, this.armVolumes.filter(collider => collider.region === 'head'), this.bodyModel && summariseBodyModel(this.bodyModel.model), () => readMMDArmCollisionReport(mmd)?.status ?? null)
+    this.arms = new MMDArms(this.pose, { kinematic: this.armVolumes.filter(collider => collider.region === 'body'), dynamic: buildMMDClothColliders(mmd.pmx, skeleton.boneInverses, bindMatrix, rig) }, this.armVolumes.filter(collider => collider.region === 'head'), this.bodyModel && mmdBodyModelSummary(this.bodyModel.model), () => readMMDArmCollisionReport(mmd)?.status ?? null)
     this.poseStages = [
       // Root motion lands before every bone write and before physics, so the pose and Ammo both see this frame's root.
       { id: 'locomotion', run: (context) => {
