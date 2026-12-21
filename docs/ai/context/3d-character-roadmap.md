@@ -1291,6 +1291,24 @@ The director and the stage are unchanged. `action-preempt` now posts the clip on
 
 The action-preempt p95 at a4819f0e3 was 4.5 ms on the development rig. After issues 478 and 479 it is 2.9 to 3.8 ms on Linux in every run here. Drag cancellation was not repeated live; the director tests cover it. On a display too narrow for the walk, the clip could still hold a goal her stop reaches. `resumed walk` now fails that run instead of hiding it. Final integrated approval stays with [issue 376](https://github.com/lschneiderny/airi/issues/376).
 
+### VRM soles through full strides (2026-12-20)
+
+[Issue 490](https://github.com/lschneiderny/airi/issues/490): in the integrated issue 436 run on KDE at 900 DIP, an untuned VRM's lowest skinned vertex reached 1081.8 and 1080.6 DIP while walking, against a floor row at 1072 and a 1080 DIP work area. Each time it was a toe vertex ahead of the ankle. The orthographic stage ADR gave VRM no sole reserve, on the reading that its baseline, the bottom of its standing mesh, is its soles. That holds at rest, not while she walks.
+
+A headless run on main (527f83ecb) loaded AvatarSample A and the untuned VRM, walked Natural three times out and back four leg lengths each way plus a short step at 60 fps, and skinned every foot and toe vertex on each frame against the floor the stage measures at load. The leg solver was left as it is. Deepest reading below the floor, by the foot's own phase, in DIP at 900 DIP:
+
+| Phase of that foot | AvatarSample A | Untuned VRM |
+| --- | --- | --- |
+| Swing, mostly the heel just before it lands | 9.2 | 7.9 |
+| Ball roll | 6.7 | 6.5 |
+| Flat, the toe settling after heel strike | 5.0 | 4.2 |
+| Heel contact | 0.6 | above the floor |
+| Rest | 0 | 0 |
+
+With only the 8 DIP toe margin, AvatarSample A's bottom margin fell to −1.2 DIP at 900 DIP and the untuned VRM's to +0.1 (the live run read −1.8 on the untuned one).
+
+The VRM stage host now measures its own reserve with the MMD rule: the same 15° toe pitch (`TOE_PITCH_ALLOWANCE`, moved to `@proj-airi/stage-shared/stage-world`) over the farthest horizontal reach of a foot or toe vertex from its ankle, read in her rest pose once per load (`measureVRMSoleReserve`). MMD's sole depth term is left out, because a VRM baseline is already her soles. The floor row rises by it, and her placement rectangle reaches it, as on MMD. The floor stays put while she moves. AvatarSample A's foot reaches 0.143 m from the ankle and the untuned VRM's 0.154 m, so they reserve 0.037 and 0.040 m: about 21 DIP at 900, 13 at 560 and 5 at 200. The worst readings above need sin 6.4° and sin 5.6°. Live, the untuned rig needed sin 6.9°. Headless, the worst bottom margin becomes 20.3 DIP at 900, 15.6 at 560 and 10.7 at 200, and she stands that much higher at rest. The reserve covers visibility, not contact: the soles still pass below her floor by up to 9 DIP at 900 in swing and up to 7 DIP under a planted foot, which is a pose fault of the shared leg solver and is left for a follow-up.
+
 ## Open across milestones
 
 - Beat-matched dance playback (D4) is replaced: the [character mind ADR](../adr/2026-11-17-character-mind-direction.md) treats music as a stimulus that the mind answers with a groove episode, and the [character mind roadmap](character-mind-roadmap.md) tracks that step.

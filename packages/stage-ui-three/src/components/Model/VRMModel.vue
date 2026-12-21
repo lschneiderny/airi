@@ -184,7 +184,7 @@ const emit = defineEmits<{
    * Stage mode only: her extent about the root and her foot baseline, measured standing once per model, with the model
    * URL measured; null when it goes.
    */
-  (e: 'stageModel', value: { extent: StageExtent, footBaselineY: number, src: string } | null): void
+  (e: 'stageModel', value: { extent: StageExtent, footBaselineY: number, soleReserve: number, src: string } | null): void
   /** Stage mode only: her projected rect in work-area DIP changed. */
   (e: 'placement', value: PlacementRect): void
   /** Stage mode only: her root x in model units changed. */
@@ -381,6 +381,8 @@ function clearActiveManagedVrmRefs() {
 
 /** Stage mode: how far below the group origin her soles rest, measured once per model. */
 let stageFootBaselineY = 0
+/** Stage mode: how far below that baseline her drawn soles may reach while she walks, as her motion read it at load. */
+let stageSoleReserve = 0
 /** Stage mode: the next frame measures her standing pose. */
 let stageMeasurePending = false
 /** Stage mode: her extent about the root once measured, and the placement last emitted. */
@@ -391,7 +393,7 @@ let stagePlacement: { rect: PlacementRect, rootX: number } | undefined
 function publishStagePlacement(rootX: number) {
   if (!props.stage || !stageExtent)
     return
-  const rect = projectCharacterPlacement(props.stage.calibration, stageExtent, rootX)
+  const rect = projectCharacterPlacement(props.stage.calibration, stageExtent, rootX, stageSoleReserve)
   const previous = stagePlacement
   if (previous && previous.rootX === rootX && previous.rect.x === rect.x && previous.rect.y === rect.y && previous.rect.width === rect.width && previous.rect.height === rect.height)
     return
@@ -625,7 +627,7 @@ function bindManagedVrmInstanceRenderLoop() {
     })
     const placementMs = measureFrameStep(meteredFrame, () => {
       if (stageMeasurePending && activeVrm && activeVrmGroup && vrmMotion.value && vrmMotion.value.status.state !== 'loading')
-        measureStage(activeVrm, activeVrmGroup, vrmMotion.value.travelRoot.rootX)
+        measureStage(activeVrm, activeVrmGroup, vrmMotion.value.travelRoot.rootX, vrmMotion.value.soleReserve)
       if (vrmMotion.value)
         publishStagePlacement(vrmMotion.value.travelRoot.rootX)
     })
@@ -723,11 +725,13 @@ function bindManagedVrmInstanceRenderLoop() {
 
 /**
  * Measures her standing pose on the stage, skinned, with the group at the stage origin: her extent about the root and
- * how far below the origin her soles rest. Then the group stands her on the floor line.
+ * how far below the origin her soles rest. With the reserve her motion read at rest, the group stands her on the floor
+ * line.
  */
-function measureStage(model: VRM, group: Group, rootX: number) {
+function measureStage(model: VRM, group: Group, rootX: number, soleReserve: number) {
   stageMeasurePending = false
   stageFootBaselineY = 0
+  stageSoleReserve = 0
   applyModelTransform(group, model)
   group.updateMatrixWorld(true)
   const box = new Box3().setFromObject(model.scene, true)
@@ -738,10 +742,11 @@ function measureStage(model: VRM, group: Group, rootX: number) {
   const measured = measureStageExtent({ center: [center.x - rootX, center.y, center.z], size: size.toArray() })
   stageFootBaselineY = measured.footBaselineY
   stageExtent = measured.extent
+  stageSoleReserve = soleReserve
   applyModelTransform(group, model)
   group.updateMatrixWorld(true)
   if (shownModelSrc)
-    emit('stageModel', { ...measured, src: shownModelSrc })
+    emit('stageModel', { ...measured, soleReserve: stageSoleReserve, src: shownModelSrc })
 }
 
 function commitManagedVrmInstance(
