@@ -1,16 +1,18 @@
 import type { VRMCore } from '@pixiv/three-vrm-core'
-import type { ContactPivot, LibraryActBody, LibraryActRequest, LibraryLegs, LibraryRig, LibrarySpeech, LibraryStyle, RigPose, StageTravel, StageTravelFrame, StageTravelMeasure, StageTravelRequest, TravelStatus } from '@proj-airi/motion-driver-humanoid/library'
+import type { ContactPivot, LibraryActBody, LibraryActReading, LibraryActRequest, LibraryLegs, LibraryRig, LibrarySpeech, LibraryStyle, RigPose, StageTravel, StageTravelFrame, StageTravelMeasure, StageTravelRequest, TravelStatus } from '@proj-airi/motion-driver-humanoid/library'
 import type { Foot, MotionLibrary, Vec3 } from '@proj-airi/motion-library'
 import type { AnimationClip, AnimationMixer, Object3D } from 'three'
 
 import type { VRMMotionFailure, VRMMotionMode, VRMMotionStatus } from '../../stores/vrm-motion'
+import type { VRMArmsMeasurement, VRMArmSprings } from './arms'
 
 import { errorMessageFrom } from '@moeru/std'
-import { buildLibraryRig, createContactMeter, createRigSolver, createStageTravel, DEFAULT_STYLE, facingTurnPending, remainingSpeech, restingLibraryPose, travelStatus } from '@proj-airi/motion-driver-humanoid/library'
+import { buildLibraryRig, createContactMeter, createRigSolver, createStageTravel, DEFAULT_STYLE, emptyActReading, facingTurnPending, LIBRARY_ARM_HANG, readLibraryActs, remainingSpeech, restingLibraryPose, travelStatus } from '@proj-airi/motion-driver-humanoid/library'
 import { loadMotionLibrary } from '@proj-airi/motion-library'
 import { Quaternion, Vector3 } from 'three'
 
 import { loadIdleClip, reAnchorRootPositionTrack } from './animation'
+import { VRMArms } from './arms'
 import { applyVRMLibraryPose, facingFlip, readVRMLibraryRest, vrmToLibrary } from './library'
 
 /** How far along her gaze the look-at aims while her eyes lead toward a new goal, in leg lengths. */
@@ -21,7 +23,12 @@ export interface VRMMotionOptions {
   loadLibrary?: () => Promise<MotionLibrary>
   /** Loads the idle clip for the animation mode. */
   loadIdle?: (vrm: VRMCore) => Promise<AnimationClip>
+  /** The model's spring bones, which the arm measurement reads for her head colliders and cloth; null or absent without. */
+  springs?: VRMArmSprings | null
 }
+
+/** What the library performer plays under Natural, as the stage diagnostics show it (`library`); it owns her whole pose. */
+export type VRMLibraryReading = { share: number, rest: string, looking: boolean } & LibraryActReading
 
 /** What the travel of the last Natural frame left: her root on the stage, the gait mode and her leg length. */
 export interface VRMTravelState {
@@ -36,7 +43,14 @@ export interface VRMTravelState {
  * and `takeMeasure`, which
  * returns her measured travel and starts a new skate peak window, so the host calls it only when it publishes.
  */
-export type VRMTravelReport = VRMTravelState & { walks: boolean, travel: TravelStatus | null, takeMeasure: () => StageTravelMeasure | null }
+export type VRMTravelReport = VRMTravelState & {
+  walks: boolean
+  travel: TravelStatus | null
+  takeMeasure: () => StageTravelMeasure | null
+  /** Measures her arms on the skeleton as last drawn (`VRMMotion.takeArms`); call only when publishing. */
+  takeArms: () => VRMArmsMeasurement | null
+  library: () => VRMLibraryReading | null
+}
 
 const NO_TRAVEL: StageTravelRequest = { goal: null, facing: null }
 const footPoint = new Vector3()
@@ -94,6 +108,9 @@ export class VRMMotion {
   private readonly feetNames: Foot[] = []
   private feetMeasure: StageTravelMeasure['feet'] | null = null
   private skatePeak = 0
+  /** The performer's acting as of the last Natural frame; it keeps the last interruption between snapshots. */
+  private readonly acts = emptyActReading()
+  private readonly arms: VRMArms
   private readonly loadLibrary: () => Promise<MotionLibrary>
   private readonly loadIdle: (vrm: VRMCore) => Promise<AnimationClip>
 
@@ -113,6 +130,7 @@ export class VRMMotion {
       this.safePose = createRigSolver(rig).solve(restingLibraryPose(), 0).pose
     if (rig?.travel.available)
       this.bindFeet(rig.travel.pivots)
+    this.arms = new VRMArms(vrm, options.springs ?? null)
   }
 
   get status(): Omit<VRMMotionStatus, 'modelId'> {
@@ -237,6 +255,7 @@ export class VRMMotion {
       this.placeRoot(frame.root)
       this.travelState = { rootX: frame.root.x, mode: frame.mode, legLength: this.travel.legLength }
       this.returning = frame.performer.attention.returning
+      readLibraryActs(this.acts, frame.performer)
       applyVRMLibraryPose(this.vrm, frame.pose)
       return
     }
@@ -287,6 +306,27 @@ export class VRMMotion {
       skatePeak,
       attention: { looking: attention.looking, leading: attention.leading, eyeYawDeg: attention.eyes.yaw * 180 / Math.PI, headYawDeg: attention.head.yaw * 180 / Math.PI },
     }
+  }
+
+  /**
+   * Her arms measured against her body on the skeleton as last drawn (`VRMArms`), in model units; null while loading or
+   * failed, or when the model gives no body to measure. It builds the body model on its first call, so call it only when
+   * diagnostics are published.
+   */
+  takeArms(): VRMArmsMeasurement | null {
+    if (this.state !== 'ready')
+      return null
+    const arms = this.rig?.arms
+    const hangRad = arms ? Math.max(arms.clear, arms.hang + this.style.armCarry * Math.PI / 180) : LIBRARY_ARM_HANG
+    return this.arms.measure({ animation: this.mode === 'animation', hangRad })
+  }
+
+  /** What the library plays and the last act it cut short; null outside Natural or before its first frame. */
+  get library(): VRMLibraryReading | null {
+    const frame = this.frame
+    if (this.state !== 'ready' || this.mode === 'animation' || !frame)
+      return null
+    return { share: 1, rest: frame.performer.travel.id, looking: frame.performer.attention.looking, ...this.acts, actGroups: this.acts.actGroups && [...this.acts.actGroups] }
   }
 
   /** The stage host's goal and facing for the next Natural frames; `null` stops her where she stands. */

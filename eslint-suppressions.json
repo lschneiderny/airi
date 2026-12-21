@@ -964,11 +964,6 @@
       "count": 26
     }
   },
-  "packages/stage-ui/src/features/devtools/motion/mmd/components/arms-panel.vue": {
-    "airi/no-dynamic-i18n-key": {
-      "count": 4
-    }
-  },
   "packages/stage-ui/src/features/devtools/motion/mmd/components/body-readouts.vue": {
     "airi/no-dynamic-i18n-key": {
       "count": 13

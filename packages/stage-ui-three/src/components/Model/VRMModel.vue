@@ -588,7 +588,7 @@ function bindManagedVrmInstanceRenderLoop() {
     const travelMs = measureFrameStep(timed, () => {
       const motion = vrmMotion.value
       if (motion && props.travel)
-        travelRequest = props.travel({ ...motion.travelRoot, walks: motion.walks, travel: motion.travelStatus, takeMeasure: () => motion.takeMeasure(), cursor: naturalCursor() })
+        travelRequest = props.travel({ ...motion.travelRoot, walks: motion.walks, travel: motion.travelStatus, takeMeasure: () => motion.takeMeasure(), takeArms: () => motion.takeArms(), library: () => motion.library, cursor: naturalCursor() })
     })
     const motionMs = measureFrameStep(timed, () => {
       const motion = vrmMotion.value
@@ -1027,7 +1027,7 @@ async function loadModel() {
       * standing pose with its reason in the motion status, instead of failing the load.
     */
     nextVrmAnimationMixer = new AnimationMixer(_vrm.scene)
-    nextVrmMotion = new VRMMotion(_vrm, nextVrmAnimationMixer)
+    nextVrmMotion = new VRMMotion(_vrm, nextVrmAnimationMixer, { springs: _vrm.springBoneManager ?? null })
     await nextVrmMotion.setMode(motionSettings.modeFor(modelId.value))
     if (!isLoadRequestCurrent(requestId)) {
       nextVrmMotion.dispose()
