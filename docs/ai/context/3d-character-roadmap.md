@@ -1407,18 +1407,20 @@ Open, found here and not caused by this change: on MMD a turn's first sound come
 
 The live runs replayed the same turns in the running app on Linux, in a KWin session of `pnpm qa:display` with a private audio sink: the development MMD rig and AvatarSample A, standing and walking toward the cursor. A controlled provider replaced only synthesis: it decoded the replay voice and returned 100 ms PCM blocks. The split variant returned one part per sentence of its input. The merged variant returned its whole input as one part without text. Everything after the provider, including the response, the playback, the speech acting, the captions, and the lips, was the app's own code. Each scheduled buffer was logged on the Web Audio clock. A Stop was pressed through the floating chat's Stop button 400 ms into the pause of a second pause turn, and the sink was recorded.
 
+These are measurements from the earlier live replay, before the final changes to listener cleanup. The 12 saved runs cover both rigs standing and walking, with buffered, split and merged input. The pre-fix comparison uses the original replay above.
+
 | Audio clock | Buffered | Streamed before | Streamed after, split | Streamed after, merged |
 | --- | --- | --- | --- | --- |
-| Span of the pause turn, 3.35 s of audio | 4.35 s | 3.35 s | 4.35 s | 4.35 s |
+| Span of the pause turn, 3.35 s of audio | 4.35 s | 3.35 s | 4.35 s | 4.35–4.363 s |
 | Silence of a written 1 s DELAY | 1000.0 ms | none | 1000.0 ms | 1000.0 ms |
-| Largest gap in the turn without a pause | none | none | none | none |
+| Largest gap in the turn without a pause | none | no gap of 20 ms or more reported | 17.3 ms | none |
 
-All four combinations of rig and posture match in each column. Every walking pause began while she was turning or walking.
+All 12 runs kept the full second of silence. Every walking pause began while the character was turning or walking. The first report grouped buffers less than 20 ms apart. Comparing each buffer's scheduled start with the preceding buffer's end gives the following details.
 
-- **Starvation:** the provider was paced at twice real time. On MMD while walking, a late block left gaps of up to 17.3 ms within a sentence, and never one of 20 ms or more. Those gaps are the provider's, not a written pause. Every other run had none.
-- **Lead-in:** each turn's first buffer took at most 150 ms, and the buffer after a pause took none. Whether MMD takes one follows the speech gaps section above: it took none while walking and on some standing openings.
-- **Captions:** the caption of the sentence after the pause arrived 24 to 52 ms after that sentence's first sample left the output on MMD, and 26 to 30 ms before it on VRM, against the 25 ms output latency. Both match the first sentence, so no caption came early. The merged provider's parts carry no text, so it showed none.
-- **Lips and gestures:** the stresses of the sentence after the pause are placed on the playback clock at its scheduled start, after the pause, and its start notice, which sets speaking state and the mouth, waits until it is audible. The speaking state of the sentence before the pause ends with it.
-- **Stop during the pause:** at 403 to 461 ms into the pause, the speech after it never sounded (sink RMS 0.0 for 2.7 s, against about 3650 before), no caption followed, and the turn's speech ended 2 to 5 ms after the Stop on VRM and 51 to 75 ms after it on MMD. The next turn spoke with the same lead-in as the earlier turn without a pause, and no gap.
+- With merged input on MMD while walking, two 6.7 ms gaps within the speech brought the total span to 4.363 s. With split input on the same walk, the control turn without a written pause had about 141 ms of gaps in total. The longest single gap was 17.3 ms. The other 11 control turns had no gaps.
+- The first buffer took at most 150 ms of preparation. The buffer after the pause took none.
+- The caption after the pause appeared 24 to 52 ms after output began on MMD and 26 to 30 ms before output began on VRM, with about 25 ms of output latency. The merged provider returned no text, so it showed no captions.
+- The second sentence's stresses use its scheduled start on the playback clock. Its start notice sets speaking state and starts mouth movement.
+- Stopping during the pause kept the following speech silent. The recorded output measured zero RMS from 0.3 to 3 seconds after Stop, and no caption followed. The next turn spoke in all 12 runs. Two streamed MMD walking runs had gaps of up to 6.7 ms in that next turn.
 
-Open: a pause after the last text is not held, as described above. Checked on Linux KDE only; macOS is not checked. The owner has not listened to the takes.
+The final listener changes were tested with the response and playback code. The live replay ran on KDE only. The owner has not listened to the takes.
