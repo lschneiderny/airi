@@ -259,9 +259,19 @@ export class MMDLibraryTravel {
 
   /**
    * Puts her root at `x` with her heading `yaw` and `z` off the ground line, as after a drag, drops the foot anchors and
-   * hands the legs back.
+   * hands the legs back. It also drops the stance feet: a walk starting before the next `keepStance` planted them where
+   * she stood before, and the solver lowered her hips to reach them, so a lifted foot sank through the floor (#489).
    */
   place(x: number, yaw: number, z = 0): void {
+    this.reset(x, yaw, z)
+    delete this.stanceFeet.left
+    delete this.stanceFeet.right
+    this.stanceOnBall.left = false
+    this.stanceOnBall.right = false
+  }
+
+  /** Puts her root at `x`, `yaw` and `z` where her feet already stand, drops the foot anchors and hands the legs back. */
+  private reset(x: number, yaw: number, z: number): void {
     this.travel.place(x, yaw, z)
     this.engaged = 0
     this.holds = false
@@ -280,7 +290,7 @@ export class MMDLibraryTravel {
   turnInPlace(turn: number): void {
     const root = this.travel.root
     const center = this.translator?.node.name === this.pose.rig.hipsTranslation.center ? this.translator?.node : undefined
-    this.place(root.x, root.yaw + turn, root.z)
+    this.reset(root.x, root.yaw + turn, root.z)
     this.turnOrigin = center && this.stance.kept ? center.getWorldPosition(this.origin) : null
   }
 
@@ -314,7 +324,7 @@ export class MMDLibraryTravel {
   /** A clip took her body: the library lets go at once where she stands, without finishing a turn to face. */
   yield(): void {
     if (this.engaged > 0 || this.frame)
-      this.place(this.travel.root.x, this.travel.root.yaw, this.travel.root.z)
+      this.reset(this.travel.root.x, this.travel.root.yaw, this.travel.root.z)
   }
 
   /**

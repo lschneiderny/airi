@@ -522,6 +522,41 @@ describe('mmd library travel', () => {
     expect(worst.skate).toBeLessThan(0.05)
   })
 
+  it.each([1, -1])('keeps her hips up and her feet above the floor when a walk starts on the frame the host places her (side %i)', (side) => {
+    // A height change puts her home, and a chase can start before her new stance is kept. The library planted her feet
+    // where she had stood, so its solver lowered her hips to reach them and a lifted foot sank through the floor (#489).
+    const { pipeline, body, mmd, mesh, bone, setInput, setRootX } = bodyFixture()
+    const legLength = readMMDRigProfile(mmd.pmx).legLength!
+    setInput({ rootMotion: true })
+    body.setLibraryTravel(library)
+    for (let frame = 0; frame < 300; frame++)
+      pipeline.step(1 / 60)
+    const height = (name: string) => bone(name).getWorldPosition(new Vector3()).y - mesh.getWorldPosition(new Vector3()).y
+    const standing = height('頭')
+    setRootX(-7 * side, { teleport: true })
+    body.resetSkateContactPeak()
+    body.setLocomotionGoal({ goalX: 60 * side, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'debug' })
+    const worst = { lowered: 0, ankle: Infinity, skate: 0, error: 0 }
+    const modes = new Set<string>()
+    for (let frame = 0; frame < 240; frame++) {
+      pipeline.step(1 / 60)
+      modes.add(body.directorWorld.locomotionMode)
+      worst.skate = Math.max(worst.skate, body.diagnostics.locomotion!.skateContactPeak)
+      worst.error = Math.max(worst.error, body.diagnostics.feet.maxError)
+      body.resetSkateContactPeak()
+      worst.lowered = Math.max(worst.lowered, standing - height('頭'))
+      worst.ankle = Math.min(worst.ankle, height('左足首'), height('右足首'))
+    }
+    expect(modes).toContain('turning')
+    expect(modes).toContain('walking')
+    // Before, her head sank 0.27 leg and an ankle stood 1.5 units below the floor; now 0.035 leg, a step's bob.
+    expect(worst.lowered / legLength).toBeLessThan(0.05)
+    expect(worst.ankle).toBeGreaterThan(0)
+    // The feet stand where the library puts them from the first frame, so they keep the desktop gate's contact limits.
+    expect(worst.skate).toBeLessThan(0.005)
+    expect(worst.error).toBeLessThan(0.05)
+  })
+
   it.each([
     { name: 'Natural sways her pelvis', standing: false, cursor: false },
     { name: 'the standing library shifts her weight and her stance faces a cursor', standing: true, cursor: true },
