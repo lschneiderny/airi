@@ -141,7 +141,8 @@ const measuredModel = () => motionDiagnostics.snapshot.loadedModelKey === stageM
 const measuredModelHeight = computed(() => measuredModel()?.height ?? null)
 // Her measured half width insets the ground line, so her drawn rectangle stays on the work area at either end of it.
 const measuredHalfWidth = computed(() => measuredModel()?.halfWidth ?? null)
-// MMD's foot baseline is a joint, so her soles draw below it; the floor row rises by that reserve. VRM reserves none.
+// Her soles draw below her foot baseline: on MMD, whose baseline is a joint, always; on VRM, whose baseline is her
+// standing mesh, as she walks. The floor row rises by that reserve.
 const measuredSoleReserve = computed(() => measuredModel()?.soleReserve ?? 0)
 /** Her half width in DIP at the chosen character height, for the default home beside the chat. */
 const halfWidthDip = computed(() => stageCharacterHeight.value * (measuredHalfWidth.value !== null && measuredModelHeight.value ? measuredHalfWidth.value / measuredModelHeight.value : provisionalHalfWidthInHeights))

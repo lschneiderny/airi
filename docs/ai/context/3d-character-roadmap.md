@@ -1274,6 +1274,24 @@ On 2026-12-20, in a one-output KWin QA display with private audio, the real KWin
 
 Over her body the same calls average 0.05 ms on VRM and 0.09 ms on MMD. A click on an empty band pixel passed through on both renderers. `pnpm perf:cost check` read `ok`. A still pointer re-reads every 100 ms, so a shoe that crosses it in less time can pass unread. Before review, the band kept the 250 ms debounce, and 2 of 2 real clicks on such a shoe reached her canvas; on the final change the shoe stayed 66 ms and the harness's click arrived about 180 ms after it saw the shoe, after the release. The canvas also draws the presence bubble about 52 DIP above her head after a message, at any height; it stays outside the bound. Native macOS clicks are open and belong to issue 376.
 
+### VRM soles through full strides (2026-12-20)
+
+[Issue 490](https://github.com/lschneiderny/airi/issues/490): in the integrated issue 436 run on KDE at 900 DIP, an untuned VRM's lowest skinned vertex reached 1081.8 and 1080.6 DIP while walking, against a floor row at 1072 and a 1080 DIP work area. Each time it was a toe vertex ahead of the ankle. The orthographic stage ADR gave VRM no sole reserve, on the reading that its baseline, the bottom of its standing mesh, is its soles. That holds at rest, not while she walks.
+
+A headless run on main (527f83ecb) loaded AvatarSample A and the untuned VRM, walked Natural three times out and back four leg lengths each way plus a short step at 60 fps, and skinned every foot and toe vertex on each frame against the floor the stage measures at load. The leg solver was left as it is. Deepest reading below the floor, by the foot's own phase, in DIP at 900 DIP:
+
+| Phase of that foot | AvatarSample A | Untuned VRM |
+| --- | --- | --- |
+| Swing, mostly the heel just before it lands | 9.2 | 7.9 |
+| Ball roll | 6.7 | 6.5 |
+| Flat, the toe settling after heel strike | 5.0 | 4.2 |
+| Heel contact | 0.6 | above the floor |
+| Rest | 0 | 0 |
+
+With only the 8 DIP toe margin, AvatarSample A's bottom margin fell to −1.2 DIP at 900 DIP and the untuned VRM's to +0.1 (the live run read −1.8 on the untuned one).
+
+The VRM stage host now measures its own reserve with the MMD rule: the same 15° toe pitch (`TOE_PITCH_ALLOWANCE`, moved to `@proj-airi/stage-shared/stage-world`) over the farthest horizontal reach of a foot or toe vertex from its ankle, read in her rest pose once per load (`measureVRMSoleReserve`). MMD's sole depth term is left out, because a VRM baseline is already her soles. The floor row rises by it, and her placement rectangle reaches it, as on MMD. The floor stays put while she moves. AvatarSample A's foot reaches 0.143 m from the ankle and the untuned VRM's 0.154 m, so they reserve 0.037 and 0.040 m: about 21 DIP at 900, 13 at 560 and 5 at 200. The worst readings above need sin 6.4° and sin 5.6°. Live, the untuned rig needed sin 6.9°. Headless, the worst bottom margin becomes 20.3 DIP at 900, 15.6 at 560 and 10.7 at 200, and she stands that much higher at rest. The reserve covers visibility, not contact: the soles still pass below her floor by up to 9 DIP at 900 in swing and up to 7 DIP under a planted foot, which is a pose fault of the shared leg solver and is left for a follow-up.
+
 ### A walk resumed after Stop clip on MMD (2026-12-20)
 
 [Issue 480](https://github.com/lschneiderny/airi/issues/480): at a4819f0e3 on KDE, `qa:stage measure --scenario action-preempt` failed `goal resume` on both MMD rigs. The held goal disappeared about 0.6 s after Stop clip, and no destination appeared in the samples. The held walk was not lost. The scenario posted the dance 1 s into mode `walking`, but library travel spends only about 1.4 s of a 600 DIP leg in that mode, and a stop finishes her current step. Under the dance she had already reached the goal: on main (9e1e4753a) the development rig held it at root 42.30 and came to rest at 44.97, with the goal at 44.98. After Stop clip the director issued the held goal, and on the next update it ended `arrived`, between two 100 ms samples. The base before library travel walked more slowly, so the goal was still distant there. On macOS at 9e1e4753a, one rig and an imported dance showed the same thing: 0.56 DIP remained against a 69.53 DIP tolerance, and arrival came 16.8 ms after the goal was issued. A distant held walk resumed there and arrived ([comment](https://github.com/lschneiderny/airi/issues/480#issuecomment-7889539453)).
