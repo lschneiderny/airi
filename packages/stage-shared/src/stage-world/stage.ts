@@ -218,6 +218,15 @@ export function measureStageExtent(bounds: { center: readonly number[], size: re
 }
 
 /**
+ * The toe pitch, about a held ankle, that a sole reserve allows: a foot pitched this far down drops its farthest vertex
+ * by sin(15°) of its reach from the ankle. Live, at rest and walking, the development MMD rig's soles reached 0.34 units
+ * below its sole plane with a 2.03-unit foot (sin 9.6°) and the untuned MMD rig's 0.47 units with a 1.90-unit foot
+ * (sin 14.3°). Walking, the soles of the bundled VRM reached 0.016 m below the bottom of its standing mesh with a foot
+ * reaching 0.143 m from the ankle (sin 6.4°), and an untuned VRM's 0.019 m live with a 0.154 m foot (sin 6.9°).
+ */
+export const TOE_PITCH_ALLOWANCE = Math.sin(15 * Math.PI / 180)
+
+/**
  * Window DIP bounds of the character's extent with the root at `rootX`, feet on the floor line, reaching `soleReserve`
  * model units below it where her soles draw. The camera is orthographic, so the bounds hold at whatever depth she stands.
  */
