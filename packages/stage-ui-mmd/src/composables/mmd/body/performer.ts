@@ -293,14 +293,18 @@ export class MMDBodyPerformer {
     this.neck = target(rig.bones.neck)
     this.head = target(rig.bones.head)
     // A twist bone is written only where it sits directly between two written joints and has a fixed axis; anything
-    // else (missing, physics-owned, no axis, another hierarchy) keeps that joint's twist on the joint bones.
+    // else (missing, physics-owned, no axis or a zero-length one, another hierarchy) keeps that joint's twist on the
+    // joint bones.
     const twist = (bone: MMDTwistBone | null, parent: Target | null, child: Target | null): TwistWrite | null => {
       const found = bone?.fixedAxis ? target(bone.name) : null
       if (!found || !bone?.fixedAxis || !parent || !child || found.bone.parent !== parent.bone || child.bone.parent !== found.bone)
         return null
+      const axis = vector(bone.fixedAxis)
+      if (axis.lengthSq() === 0)
+        return null
       const toTwist = found.bone.position.clone()
       const toChild = child.bone.position.clone()
-      return { target: found, axis: vector(bone.fixedAxis).normalize(), toTwist, toChild }
+      return { target: found, axis: axis.normalize(), toTwist, toChild }
     }
     const arm = (side: BodySide): ArmTargets => {
       const bind = (segment: { x: number, y: number, z: number }) => new Quaternion().setFromUnitVectors(this.down, new Vector3(segment.x, segment.y, segment.z).normalize())
@@ -520,11 +524,17 @@ export class MMDBodyPerformer {
       return
     this.blend.identity().slerp(delta, 1 - owned)
     const source = clean.quaternions[target.index]
-    const written = target.bone.quaternion.copy(source).multiply(this.blend)
-    // Measured on the written bone, so the deviation is the actual write. The angle of conj(clean) * written ignores the
-    // clean quaternion's norm, which mixer interpolation leaves slightly off 1; an acos of their dot would read that as
-    // up to about 1e-3 rad of rotation.
-    const relative = this.measured.copy(source).conjugate().multiply(written)
+    target.bone.quaternion.copy(source).multiply(this.blend)
+    this.measureWrite(target, clean, group)
+  }
+
+  /**
+   * Records the angle between the bone as written and its clean rotation in `writeDeviation`. Measured on the written
+   * bone, so the deviation is the actual write. The angle of conj(clean) * written ignores the clean quaternion's norm,
+   * which mixer interpolation leaves slightly off 1; an acos of their dot would read that as up to about 1e-3 rad.
+   */
+  private measureWrite(target: Target, clean: MMDCleanPose, group: MMDBodyWriteGroup): void {
+    const relative = this.measured.copy(clean.quaternions[target.index]).conjugate().multiply(target.bone.quaternion)
     const angle = 2 * Math.atan2(Math.hypot(relative.x, relative.y, relative.z), Math.abs(relative.w))
     this.writeDeviation[group] = Math.max(this.writeDeviation[group], angle)
   }
@@ -751,7 +761,7 @@ export class MMDBodyPerformer {
         this.turn.copy(this.q1.identity().slerp(this.turn, share))
         this.splitTwist(arm.armTwist, clean, true)
         this.write(arm.upper, clean, this.part.identity().slerp(this.delta, share).multiply(this.keep), 0, group)
-        this.writeTwist(arm.armTwist, clean, group)
+        this.writeTwist(arm.armTwist, clean, group, share)
       }
       else {
         this.write(arm.upper, clean, this.delta, owned, group)
@@ -770,7 +780,7 @@ export class MMDBodyPerformer {
           this.splitTwist(arm.wristTwist, clean, false)
           this.part.multiply(this.keep)
           this.write(arm.lower, clean, this.part, 0, group)
-          this.writeTwist(arm.wristTwist, clean, group)
+          this.writeTwist(arm.wristTwist, clean, group, share)
         }
         else {
           this.write(arm.lower, clean, this.part, 0, group)
@@ -849,10 +859,15 @@ export class MMDBodyPerformer {
     this.carry.multiply(reference)
   }
 
-  /** Turns the twist bone of the latest `splitTwist` by `this.turn` on its clean rotation. */
-  private writeTwist(write: TwistWrite, clean: MMDCleanPose, group: MMDBodyWriteGroup): void {
-    const source = this.twistClean.copy(clean.quaternions[write.target.index]).normalize()
-    this.write(write.target, clean, this.q2.copy(source).invert().multiply(this.turn).multiply(source), 0, group)
+  /**
+   * Writes the twist bone of the latest `splitTwist` as the fixed-axis solve renders it: `twistTurn`, `this.turn` on its
+   * clean rotation, projected onto the bone's axis. The stages after the arms (the library's acts, which write the
+   * forearm through it, and `clearDrawnArms`) then read the arm that renders (issue 504). At share 0 a clip owns the arm
+   * and the bone keeps its clean rotation exactly.
+   */
+  private writeTwist(write: TwistWrite, clean: MMDCleanPose, group: MMDBodyWriteGroup, share: number): void {
+    write.target.bone.quaternion.copy(share > 0 ? this.twistTurn : clean.quaternions[write.target.index])
+    this.measureWrite(write.target, clean, group)
   }
 
   /** `local`, a joint's blended rotation on its clean pose, started from `carry` in its parent's frame; in place. */

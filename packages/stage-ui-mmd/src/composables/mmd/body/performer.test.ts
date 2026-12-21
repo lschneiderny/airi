@@ -1,5 +1,6 @@
 import type { BodyGestureReport, BodyPerformanceInput, LayerOutput, PerformanceLayer } from '@proj-airi/motion-driver-humanoid/performance'
 
+import type { MMDTwistBone, MMDVec3 } from '../rig'
 import type { MMDBodyEvent } from './performer'
 
 import { BODY_CHANNELS, BODY_TICK, BodySkeleton, channelIndex, createPerformanceLayers, DEFAULT_ARM_REST_POSE } from '@proj-airi/motion-driver-humanoid/performance'
@@ -417,14 +418,67 @@ describe('mmd body performer adapter', () => {
       }
     })
 
+    it.each([0, 0.5, 1])('writes the twist bones as the fixed-axis solve renders them, so a later stage reads the rendered arm (owned %s)', (owned) => {
+      // A clip keys each twist bone off its axis, slightly off unit length as the mixer leaves it; the library's acts write
+      // the forearm through it and the arm clearing reads it (issue 504).
+      const fixture = bodyFixture(0, Math.PI, { twist: offLine })
+      const { clean } = fixture.pipeline
+      const bones = fixture.mmd.mesh.skeleton.bones
+      for (const [k, name] of ['左腕捩', '左手捩', '右腕捩', '右手捩'].entries()) {
+        const index = bones.indexOf(fixture.bone(name))
+        const { x, y, z, w } = clean.quaternions[index].setFromEuler(new Euler(0.03 + 0.01 * k, 0.2, -0.04))
+        clean.quaternions[index].set(x * 1.001, y * 1.001, z * 1.001, w * 1.001)
+        bones[index].quaternion.copy(clean.quaternions[index])
+      }
+      const { performer } = performerOf(fixture)
+      performer.applyArms(clean, { ...free, leftArm: owned, rightArm: owned }, pose)
+      fixture.mesh.updateMatrixWorld(true)
+      const before = bones.map(bone => ({ rotation: bone.quaternion.clone(), position: bone.getWorldPosition(new Vector3()) }))
+      const deviation = (index: number) => angle(clean.quaternions[index].clone().conjugate().multiply(bones[index].quaternion))
+      for (const [side, prefix] of sides) {
+        const twists = [`${prefix}腕捩`, `${prefix}手捩`].map(name => bones.indexOf(fixture.bone(name)))
+        if (owned === 1) {
+          // A clip that owns the arm keeps its own keys, exactly.
+          for (const index of twists)
+            expect(bones[index].quaternion.toArray()).toEqual(clean.quaternions[index].toArray())
+          continue
+        }
+        // The diagnostic reports the rotation the stage leaves: the largest over the arm's bones, twist bones included.
+        const group = [`${prefix}肩`, `${prefix}腕`, `${prefix}腕捩`, `${prefix}ひじ`, `${prefix}手捩`, `${prefix}手首`].map(name => deviation(bones.indexOf(fixture.bone(name))))
+        expect(performer.writeDeviation[`${side}Arm`]).toBeCloseTo(Math.max(...group), 9)
+        for (const index of twists)
+          expect(bones[index].quaternion.length()).toBeCloseTo(1, 12)
+      }
+      // The renderer's fixed-axis solve, with no grant or IK after it, leaves the written arm where it is.
+      fixture.mmd.beforePhysics({ grant: false, ik: false, physics: false })
+      fixture.mesh.updateMatrixWorld(true)
+      for (const [, prefix] of sides) {
+        for (const name of [`${prefix}腕捩`, `${prefix}手捩`, ...joints(prefix)]) {
+          const index = bones.indexOf(fixture.bone(name))
+          if (owned === 1)
+            continue
+          if (name.endsWith('捩'))
+            expect(bones[index].quaternion.angleTo(before[index].rotation)).toBeLessThan(1e-6)
+          expect(bones[index].getWorldPosition(new Vector3()).distanceTo(before[index].position)).toBeLessThan(1e-6)
+        }
+      }
+    })
+
     it.each([
       { name: 'without a fixed axis', twist: { fixedAxis: false }, physics: false },
       { name: 'owned by physics', twist: offLine, physics: true },
-    ])('keeps twist on the upper arm and pronation on the hand for twist bones $name', ({ twist, physics }) => {
+      { name: 'with a zero-length fixed axis', twist: offLine, physics: false, zeroAxis: true },
+    ])('keeps twist on the upper arm and pronation on the hand for twist bones $name', ({ twist, physics, zeroAxis }) => {
       const plain = posed(bodyFixture())
       const fixture = bodyFixture(0, Math.PI, { twist })
       if (physics)
         fixture.rig.physicsOwned.push('左腕捩', '左手捩', '右腕捩', '右手捩')
+      if (zeroAxis) {
+        // A PMX can carry the fixed-axis flag with a zero axis, which the renderer turns into no rotation at all.
+        const flat = (bone: MMDTwistBone | null) => bone && { ...bone, fixedAxis: [0, 0, 0] as MMDVec3 }
+        const { left, right } = fixture.rig.twist
+        fixture.rig = { ...fixture.rig, twist: { left: { arm: flat(left.arm), wrist: flat(left.wrist) }, right: { arm: flat(right.arm), wrist: flat(right.wrist) } } }
+      }
       posed(fixture)
       for (const [, prefix] of sides) {
         for (const name of [`${prefix}腕`, ...joints(prefix)]) {
