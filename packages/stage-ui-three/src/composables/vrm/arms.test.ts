@@ -2,10 +2,12 @@ import type { VRMHumanBoneName, VRMHumanBones } from '@pixiv/three-vrm-core'
 
 import { VRMSpringBoneCollider, VRMSpringBoneColliderShapeSphere, VRMSpringBoneJoint } from '@pixiv/three-vrm'
 import { VRMCore, VRMHumanoid } from '@pixiv/three-vrm-core'
-import { Bone, BufferGeometry, Float32BufferAttribute, Group, Quaternion, Skeleton, SkinnedMesh, Uint16BufferAttribute, Vector3 } from 'three'
+import { loadMotionLibrary } from '@proj-airi/motion-library'
+import { AnimationMixer, Bone, BufferGeometry, Float32BufferAttribute, Group, Quaternion, Skeleton, SkinnedMesh, Uint16BufferAttribute, Vector3 } from 'three'
 import { describe, expect, it } from 'vitest'
 
 import { VRMArms } from './arms'
+import { VRMMotion } from './motion'
 
 type Side = 'left' | 'right'
 
@@ -13,7 +15,7 @@ type Side = 'left' | 'right'
  * A skinned humanoid in a T-pose facing +Z (or -Z for VRM 0.x), about 1.5 m tall: a trunk tube on the hips, spine and
  * chest, a thigh tube on each upper leg and a tube along each arm. Raw and normalized bones are its own `Bone`s.
  */
-function createSkinnedRig(metaVersion: '0' | '1' = '1', options: { trunk?: boolean } = {}) {
+function createSkinnedRig(metaVersion: '0' | '1' = '1', options: { trunk?: boolean, trunkWidth?: number } = {}) {
   const flip = metaVersion === '0' ? -1 : 1
   const scene = new Group()
   const nodes: Partial<Record<VRMHumanBoneName, Bone>> = {}
@@ -77,7 +79,7 @@ function createSkinnedRig(metaVersion: '0' | '1' = '1', options: { trunk?: boole
     }
   }
   if (options.trunk !== false) {
-    tube(t => t < 0.2 ? nodes.hips! : t < 0.5 ? nodes.spine! : nodes.chest!, t => [0, 0.85 + 0.5 * t, 0], [0.13, 0.09], 'y')
+    tube(t => t < 0.2 ? nodes.hips! : t < 0.5 ? nodes.spine! : nodes.chest!, t => [0, 0.85 + 0.5 * t, 0], [options.trunkWidth ?? 0.13, 0.09], 'y')
     for (const side of ['left', 'right'] as const) {
       const s = side === 'left' ? 1 : -1
       tube(() => nodes[`${side}UpperLeg`]!, t => [0.09 * s, 0.85 - 0.36 * t, 0], [0.065, 0.065], 'y')
@@ -224,5 +226,32 @@ describe('vRMArms', () => {
     expect(reading.owned.leftArm).toBe(1)
     expect(reading.hangDeg).toBe(90)
     expect(reading.correctionDeg).toBeNull()
+  })
+
+  it.each(['1', '0'] as const)('keeps Natural\'s arms clear of a trunk too wide for the calibrated hang, as she shifts her weight (VRM %s)', async (metaVersion) => {
+    const wide = { trunkWidth: 0.19 }
+    // The calibrated hang alone, on the rig's raw bones, rests the forearm inside the trunk.
+    const posed = createSkinnedRig(metaVersion, wide)
+    const calibrated = new VRMMotion(posed.vrm, new AnimationMixer(posed.vrm.scene)).rig!.arms!.hang
+    const plain = new VRMArms(posed.vrm, null)
+    for (const side of ['left', 'right'] as const)
+      hang(posed.nodes, side, 90 - calibrated * 180 / Math.PI)
+    expect(plain.measure(OPTIONS)!.penetration.left).toBeGreaterThan(0.01)
+
+    const { vrm } = createSkinnedRig(metaVersion, wide)
+    const library = await loadMotionLibrary()
+    const motion = new VRMMotion(vrm, new AnimationMixer(vrm.scene), { loadLibrary: async () => library })
+    expect(new Set(motion.rig!.body!.map(volume => volume.bone))).toEqual(new Set(['hips', 'spine', 'chest', 'leftUpperLeg', 'rightUpperLeg']))
+    await motion.setMode('natural')
+    let worst = 0
+    for (let frame = 0; frame < 20 * 60; frame++) {
+      motion.update(1 / 60)
+      vrm.humanoid.update()
+      if (frame % 6 !== 0)
+        continue
+      const { penetration } = motion.takeArms()!
+      worst = Math.max(worst, penetration.left, penetration.right)
+    }
+    expect(worst).toBe(0)
   })
 })
