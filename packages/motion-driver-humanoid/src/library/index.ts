@@ -2,6 +2,8 @@ export { clampStyle, DEFAULT_STYLE, isLibraryActLabel, LIBRARY_ACT_LABELS, libra
 export type { LibraryActLabel, LibraryStyle } from '../acting'
 export { emptyActReading, libraryActRequest, readLibraryActs } from './acts'
 export type { LibraryActBody, LibraryActReading } from './acts'
+export { ARM_CLEARANCE_MAX } from './arm-clearance'
+export type { LibraryBodyVolume } from './arm-clearance'
 export { REST_ATTENTION, TRAVEL_ATTENTION } from './attention'
 export type { AttentionLimits, GazeAngles } from './attention'
 export { createContactMeter } from './contact-meter'

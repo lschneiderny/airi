@@ -1,9 +1,11 @@
 import type { Foot, LibraryBone, Quat, Vec3 } from '@proj-airi/motion-library'
 
+import type { LibraryBodyVolume } from './arm-clearance'
 import type { LibraryPose } from './performer'
 
 import { add, IDENTITY, length3, LIBRARY_BONES, multiply, REFERENCE_BONES, REST_HIPS_HEIGHT, rotate, slerp, sub } from '@proj-airi/motion-library'
 
+import { createArmClearance } from './arm-clearance'
 import { conjugateQ, cross3, dot3, fromTo, scale3, unit3, wrapAngle, yawOf, yawQuat } from './math'
 
 const FEET = ['left', 'right'] as const
@@ -31,6 +33,11 @@ const MAX_ANKLE_HEIGHT = 0.3
  */
 export interface LibraryRigRest {
   joints: Partial<Record<LibraryBone, Vec3>>
+  /**
+   * Her body's hard volumes on these joints, when the renderer measured them from the skinned mesh: the solver then
+   * opens an arm only as far as it must to clear them (`createArmClearance`). Absent, the arms are posed as calibrated.
+   */
+  body?: readonly LibraryBodyVolume[]
 }
 
 /** Why a rig cannot walk. It still stands, breathes and gestures. */
@@ -109,6 +116,8 @@ export interface LibraryRig {
    * then hang as the library's do.
    */
   readonly arms: { hang: number, clear: number } | null
+  /** Her body's hard volumes, which the arms keep clear of; null when the renderer gave none. */
+  readonly body: readonly LibraryBodyVolume[] | null
 }
 
 /** How far the library's rest stance hangs the arms out, radians; `idle-breathe` frame 0 on the reference body. */
@@ -191,7 +200,7 @@ export function buildLibraryRig(rest: LibraryRigRest): LibraryRig {
   const legLength = travel.available
     ? (travel.legs.left.upper + travel.legs.left.lower + travel.legs.right.upper + travel.legs.right.lower) / 2
     : hipsHeight / REST_HIPS_HEIGHT
-  return { bones, parent, rest: rest.joints, restTurn, missing, legLength, travel, arms: calibrateArms(rest, legLength) }
+  return { bones, parent, rest: rest.joints, restTurn, missing, legLength, travel, arms: calibrateArms(rest, legLength), body: rest.body?.length ? rest.body : null }
 }
 
 /** Measures the legs and their floor contact, or says why the library cannot walk them. */
@@ -289,6 +298,11 @@ export interface RigSolveReport {
   correction: Record<Foot, number>
   /** How far the hips were lowered so the legs reach, in leg lengths. */
   hipsDrop: number
+  /**
+   * How far each arm opened to clear her body (radians), and the overlap the widest opening left (leg lengths);
+   * zeros on a rig without a body.
+   */
+  armClearance: Record<Foot, { opening: number, residual: number }>
 }
 
 /** A foot's heel and ball on the ground, in model units. */
@@ -346,6 +360,22 @@ export function createRigSolver(rig: LibraryRig) {
   /** Where the next solve anchors each named planted foot instead of where the track puts it (`plant`). */
   let seeds: Partial<Record<Foot, FootPoints>> = {}
   let hipsDrop = 0
+  const clearance = rig.body ? createArmClearance(rig.body, rig.legLength) : null
+  const NO_OPENING = { left: { opening: 0, residual: 0 }, right: { opening: 0, residual: 0 } }
+
+  /** Opens the arms of the solved pose clear of her body, when the rig has one; see `createArmClearance`. */
+  function clearArms(hipsAt: Vec3, world: Partial<Record<LibraryBone, Quat>>, libraryWorld: Partial<Record<LibraryBone, Quat>>, dt: number): RigSolveReport['armClearance'] {
+    if (!clearance)
+      return NO_OPENING
+    const joints: Partial<Record<LibraryBone, Vec3>> = {}
+    for (const bone of rig.bones) {
+      const parent = rig.parent[bone]
+      joints[bone] = parent ? add(joints[parent]!, rotate(world[parent]!, sub(rig.rest[bone]!, rig.rest[parent]!))) : hipsAt
+    }
+    const cleared = clearance.clear(joints, world, unit3(rotate(libraryWorld.upperChest!, [0, 0, 1])), dt)
+    const s = rig.legLength
+    return { left: { opening: cleared.left.opening, residual: cleared.left.residual / s }, right: { opening: cleared.right.opening, residual: cleared.right.residual / s } }
+  }
 
   function worldPivot(legs: LibraryLegs, ankle: Vec3, foot: Quat, side: Foot, pivot: 'heel' | 'ball'): Vec3 {
     return add(ankle, rotate(foot, legs.pivots[side][pivot]))
@@ -439,7 +469,7 @@ export function createRigSolver(rig: LibraryRig) {
     const travel = rig.travel
     // A rig the library cannot walk stands on its own legs: no anchors, no leg solve, the track's leg turns as they come.
     if (!travel.available)
-      return { pose: { hips, rotations: world }, report: { reach, anchors: { left: null, right: null }, correction, hipsDrop: 0 } }
+      return { pose: { hips, rotations: world }, report: { reach, anchors: { left: null, right: null }, correction, hipsDrop: 0, armClearance: clearArms(hips, world, libraryWorld, dt) } }
 
     const position = (from: Vec3, bone: LibraryBone, child: LibraryBone, rotations: Partial<Record<LibraryBone, Quat>>): Vec3 =>
       add(from, rotate(rotations[bone]!, sub(rig.rest[child]!, rig.rest[bone]!)))
@@ -555,9 +585,11 @@ export function createRigSolver(rig: LibraryRig) {
       world[lower] = multiply(fromTo(unit3(rotate(world[lower]!, sub(rig.rest[`${side}Foot`]!, rig.rest[lower]!))), unit3(sub(newAnkle, newKnee))), world[lower]!)
     }
 
+    const armClearance = clearArms(solvedHips, world, libraryWorld, dt)
     return {
       pose: { hips: solvedHips, rotations: world },
       report: {
+        armClearance,
         reach,
         anchors: { left: anchors.left && { point: anchors.left.point, pivot: anchors.left.pivot }, right: anchors.right && { point: anchors.right.point, pivot: anchors.right.pivot } },
         correction,
