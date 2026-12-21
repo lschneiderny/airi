@@ -241,6 +241,14 @@ export class MMDBodyPerformer {
   private readonly arms: Record<BodySide, ArmTargets>
   private readonly euler = new Euler(0, 0, 0, 'YXZ')
   private readonly swingEuler = new Euler(0, 0, 0, 'XZY')
+  /** `clearDrawnArms` scratch: the drawn pose's channels, and what each side read from its drawn arm. */
+  private readonly drawn = new Float32Array(BODY_CHANNELS.length)
+  private readonly drawnArms = {
+    left: { active: false, flex: 0, abduct: 0, elbow: 0, hinge: 0, clavicle: new Quaternion(), parent: new Quaternion(), canonical: new Quaternion() },
+    right: { active: false, flex: 0, abduct: 0, elbow: 0, hinge: 0, clavicle: new Quaternion(), parent: new Quaternion(), canonical: new Quaternion() },
+  }
+
+  private readonly armFrame = new Quaternion()
   private readonly delta = new Quaternion()
   private readonly blend = new Quaternion()
   private readonly q1 = new Quaternion()
@@ -618,6 +626,88 @@ export class MMDBodyPerformer {
       out[start + 5] = -this.swingEuler.setFromQuaternion(this.q1, 'XZY').x
     }
     return out
+  }
+
+  /**
+   * Clears the arms another writer drew after `applyArms` (the library's acts, issue 498) out of the body, against the
+   * trunk she shows (`trunk`, every channel, as `readTrunk(null)` gives it). The library poses world targets, so what she
+   * shows does not depend on the clip pose: each side in `acted` is read from its bones as drawn, against the bind pose,
+   * into the arm channels the corrector measures: the clavicle, and the flexion, abduction, twist and elbow that put the
+   * elbow and the wrist where they are drawn. The core's projection (`clearArms`) moves them; the change of flexion and
+   * abduction turns the upper arm, and the change of elbow bend turns the forearm about its hinge. The twist bones, the
+   * hands and the fingers keep their local turns, so the hand's shape and its turn on the forearm stay as drawn.
+   */
+  clearDrawnArms(trunk: Float32Array, acted: Readonly<Record<BodySide, boolean>>): void {
+    const c = this.drawn
+    c.set(trunk)
+    const local = (target: Target | null, into: Quaternion) => target ? into.copy(target.bone.quaternion) : into.identity()
+    let any = false
+    for (const side of sides) {
+      const arm = this.arms[side]
+      const read = this.drawnArms[side]
+      read.active = acted[side] && !!arm.upper && !!arm.lower
+      if (!read.active)
+        continue
+      any = true
+      const { sigma, start, upperBind, forearmBind } = arm
+      // The clavicle turns Ry(-sigma elevation) Rz(sigma protraction) from the bind pose; it moves the shoulder only.
+      this.euler.setFromQuaternion(local(arm.clavicle, read.clavicle), 'YXZ')
+      c[start] = sigma * this.euler.z
+      c[start + 1] = -sigma * this.euler.y
+      // The forearm's parent frame (clavicle * upper * twist), the upper arm's canonical frame Q (parent * upperBind), and
+      // the forearm's direction.
+      read.parent.copy(read.clavicle).multiply(local(arm.upper, this.q1)).multiply(local(arm.armTwist?.target ?? null, this.q2))
+      read.canonical.copy(read.parent).multiply(upperBind)
+      this.reach.copy(this.down).applyQuaternion(read.canonical)
+      this.goal.copy(this.down).applyQuaternion(this.q1.copy(read.parent).multiply(local(arm.lower, this.q2)).multiply(forearmBind))
+      // Rx(theta) Rz(a) hangs the straight-down arm along the upper arm; flexion is -theta and abduction sigma a.
+      const a = Math.asin(Math.max(-1, Math.min(1, this.reach.x)))
+      const theta = Math.atan2(-this.reach.z, -this.reach.y)
+      c[start + 2] = -theta
+      c[start + 3] = sigma * a
+      // In that frame the forearm is Ry(phi) Rx(-elbow) down: the bend, and the twist -sigma phi that sets its plane.
+      this.armFrame.setFromEuler(this.euler.set(theta, 0, a, 'XYZ'))
+      this.reach.copy(this.goal).applyQuaternion(this.q1.copy(this.armFrame).invert())
+      const elbow = Math.acos(Math.max(-1, Math.min(1, -this.reach.y)))
+      c[start + 4] = elbow > 1e-4 ? -sigma * Math.atan2(this.reach.x, this.reach.z) : 0
+      c[start + 5] = elbow
+      // The same plane in Q, about whose X axis turned by `hinge` about its Y the forearm bends.
+      this.reach.copy(this.goal).applyQuaternion(this.q1.copy(read.canonical).invert())
+      read.hinge = elbow > 1e-4 ? Math.atan2(this.reach.x, this.reach.z) : 0
+      read.flex = c[start + 2]
+      read.abduct = c[start + 3]
+      read.elbow = elbow
+    }
+    if (!any)
+      return
+    this.core.clearArms(c, acted)
+    for (const side of sides) {
+      const arm = this.arms[side]
+      const read = this.drawnArms[side]
+      if (!read.active)
+        continue
+      const { sigma, start, upperBind } = arm
+      const upper = arm.upper!
+      const lower = arm.lower!
+      const flex = c[start + 2]
+      const abduct = c[start + 3]
+      const bend = c[start + 5] - read.elbow
+      if (Math.abs(flex - read.flex) + Math.abs(abduct - read.abduct) + Math.abs(bend) < 1e-7)
+        continue
+      // The forearm bends by `bend` about its hinge: Ry(hinge) Rx(-bend) Ry(-hinge) in Q, which is
+      // upperBind (that) upperBind^-1 in the parent frame, applied to the forearm's local turn.
+      this.turn.setFromEuler(this.euler.set(0, read.hinge, 0, 'YXZ'))
+        .multiply(this.q1.setFromEuler(this.euler.set(-bend, 0, 0, 'YXZ')))
+        .multiply(this.q1.setFromEuler(this.euler.set(0, -read.hinge, 0, 'YXZ')))
+      this.turn.premultiply(upperBind).multiply(this.q1.copy(upperBind).invert())
+      lower.bone.quaternion.premultiply(this.turn)
+      // The upper arm turns from Rx(-flex) Rz(sigma abduct) to the cleared pair in the clavicle's frame: its local turn U
+      // becomes C^-1 Rx(-flex') Rz(sigma abduct') (Rx(-flex) Rz(sigma abduct))^-1 C U.
+      this.turn.setFromEuler(this.euler.set(-flex, 0, sigma * abduct, 'XYZ'))
+        .multiply(this.q1.setFromEuler(this.euler.set(-read.flex, 0, sigma * read.abduct, 'XYZ')).invert())
+      this.turn.premultiply(this.q1.copy(read.clavicle).invert()).multiply(read.clavicle)
+      upper.bone.quaternion.premultiply(this.turn)
+    }
   }
 
   /** Neck and head; the caller applies facing first. Returns the head bone's local yaw, radians. */

@@ -255,6 +255,10 @@ export class MMDBody {
   /** The trunk she showed in the last frame while the standing or travel library turned it, for the performer's arms; null otherwise. */
   private readonly libraryTrunkChannels = new Float32Array(BODY_CHANNELS.length)
   private libraryTrunk: Float32Array | null = null
+  /** The arms the library turned this frame, which the performer clears as drawn (`clearDrawnArms`). */
+  private readonly libraryArms = { left: false, right: false }
+  /** The trunk she shows this frame from the bind pose, which `clearDrawnArms` clears those arms against. */
+  private readonly drawnTrunk = new Float32Array(BODY_CHANNELS.length)
   private readonly attentionPoint = new Vector3()
 
   constructor(mmd: MMD, rig: MMDRigProfile, options: { modelKey: string, input: () => MMDBodyInput | null, root?: MMDBodyRoot }) {
@@ -361,6 +365,14 @@ export class MMDBody {
         this.libraryTrunk = this.performer && (own > 0 || travelling) ? this.libraryTrunkChannels : null
         if (this.libraryTrunk)
           this.performer!.readTrunk(travelling ? null : context.clean, this.libraryTrunk)
+        // An act turns an arm after the performer cleared it, so the arms it turned are cleared here as drawn, against
+        // the trunk she shows this frame; the library poses world targets, so both read from the bind pose (issue 498).
+        const arms = this.library?.armWeights
+        if (this.performer && arms && (arms.left > 0 || arms.right > 0)) {
+          this.libraryArms.left = arms.left > 0
+          this.libraryArms.right = arms.right > 0
+          this.performer.clearDrawnArms(this.performer.readTrunk(null, this.drawnTrunk), this.libraryArms)
+        }
       } },
       // The legs seat on the planned feet from the hips as every writer before this left them, the library's last (issue 448).
       { id: 'foot-seat', run: context => this.feet.seat(context) },

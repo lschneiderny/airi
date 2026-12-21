@@ -124,6 +124,29 @@ describe('canonical geometry', () => {
     expect(collision.correction.left).toBeGreaterThan(0)
   })
 
+  it('clears an arm another writer drew without holding it to the joint limits', () => {
+    const performer = createBodyPerformer({ traits, seed: 1 })
+    const rest = performer.restChannels()
+    const collision = new BodyCollision(traits, rest)
+    // Into the trunk, with an elbow bent past the performer's 142 degree limit.
+    const drawn = rest.slice()
+    drawn[channelIndex('leftAbduct')] = -15 * DEG
+    drawn[channelIndex('leftFlex')] = 0
+    drawn[channelIndex('leftElbow')] = 150 * DEG
+    collision.prepare(drawn)
+    expect(collision.measure('left', drawn).depth).toBeGreaterThan(0)
+    const cleared = drawn.slice()
+    performer.clearArms(cleared, { left: true, right: true })
+    collision.prepare(cleared)
+    expect(collision.measure('left', cleared).depth).toBe(0)
+    // The projection turns the arm out by a few degrees; the elbow is not stepped back onto its limit.
+    expect(cleared[channelIndex('leftElbow')]).toBeGreaterThan(145 * DEG)
+    expect(Math.abs(cleared[channelIndex('leftAbduct')] - drawn[channelIndex('leftAbduct')])).toBeLessThan(10 * DEG)
+    // The right arm, already clear, and the hand are left as drawn.
+    for (const name of ['rightFlex', 'rightAbduct', 'rightElbow', 'leftPron', 'leftWflex'] as const)
+      expect(cleared[channelIndex(name)]).toBe(drawn[channelIndex(name)])
+  })
+
   it('lets a held arm follow its request instead of freezing', () => {
     // Bodies on the hips round where the shoulders go when the trunk leans 60 degrees forward: the upright rest hang
     // clears them, the leaned trunk puts every arm pose inside them, so the arms hold.

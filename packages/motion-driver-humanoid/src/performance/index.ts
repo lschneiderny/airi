@@ -130,6 +130,9 @@ const GAIT_UNLINKED_JOINTS: ReadonlySet<number> = new Set([5])
 /** The arm block index of the elbow channel. */
 const ELBOW_JOINT = 5
 
+/** The most projections `clearArms` gives one drawn arm: up to 12 steps of at most 6 degrees. */
+const CLEAR_PASSES = 4
+
 /** Pure state owner. Each step advances exactly one tick; the host owns accumulation/interpolation. */
 class BodyPerformer {
   private state
@@ -527,6 +530,26 @@ class BodyPerformer {
    */
   colliderFit(): ReadonlyMap<BodyCollider, number> {
     return this.state.collision.body.fit
+  }
+
+  /**
+   * Moves the arms of a pose another writer drew out of the fitted body, in place: `channels` holds every channel of
+   * `BODY_CHANNELS` as she shows them, its trunk included. Each arm in `sides` takes the corrector's projection
+   * (`BodyCollision.project`) at the margin until it clears, `CLEAR_PASSES` times at most, turning the upper arm and the
+   * elbow; its twist, hand and fingers are left as given, and a pose outside the performer's joint limits is not held to
+   * them. It keeps no state and leaves the performer's own arms and corrections alone; the next tick prepares the
+   * colliders for its own pose.
+   */
+  clearArms(channels: Float32Array, sides: Readonly<Record<(typeof SIDES)[number], boolean>>): void {
+    const { collision } = this.state
+    collision.prepare(channels)
+    for (const side of SIDES) {
+      if (!sides[side])
+        continue
+      // Each projection takes up to three capped steps; a deep or folded arm takes a few more.
+      for (let pass = 0; pass < CLEAR_PASSES && collision.measure(side, channels).depth > 0; pass++)
+        collision.project(side, channels, 0, 0, false)
+    }
   }
 
   /** Rewinds random streams, time, plans, corrections and velocities; invalidates borrowed frames. */

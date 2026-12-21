@@ -1709,7 +1709,13 @@ ticks on which a fallback ran: `capHits` when the 6 degree step cap bounded a
 projection step, and `guardScans` when the guard weight was searched because a
 contact survived projection beyond the budget, or while the guard still eased
 out of one. The counters observe the corrector and
-never change a channel. Proxy clearance proves neither post-physics
+never change a channel. A host that lets another writer turn an arm after the
+performer, such as the MMD library's acts, clears that arm with `clearArms`: it
+takes every channel of the pose as she shows it, trunk included, and moves each
+arm it names by the same projection, repeated until it clears (at most four times), without
+holding it to the joint limits and without touching the twist, hand or finger
+channels. It keeps no state and leaves the performer's own correction alone.
+Proxy clearance proves neither post-physics
 clearance nor interpolation safety on an imported asset; the adapter unit owns
 those rendered gates.
 
