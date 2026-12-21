@@ -1,4 +1,4 @@
-import type { Foot, LibraryBone, MotionLibrary, Pivot, Quat, Track, TravelEntry, TravelFeatures, Vec3 } from '@proj-airi/motion-library'
+import type { BodyGroup, Foot, LibraryBone, MotionLibrary, Pivot, Quat, Track, TravelEntry, TravelFeatures, Vec3 } from '@proj-airi/motion-library'
 
 import type { LibraryStyle } from '../acting'
 import type { GazeAngles } from './attention'
@@ -103,8 +103,8 @@ export interface LibraryPerformerFrame {
   pose: LibraryPose
   /** The playing travel or rest track and its local time. */
   travel: { id: string, time: number }
-  /** The playing act, its local time and how much of its groups it owns; null when none. */
-  act: { id: string, time: number, weight: number } | null
+  /** The playing act, its local time, how much of its groups it owns, and those groups; null when none. */
+  act: { id: string, time: number, weight: number, groups: readonly BodyGroup[] } | null
   /**
    * Where she looks: the eyes in the head and the head and neck on the trunk, radians in her heading frame, and whether
    * attention was pulled back to her way before a demanding step, or leads toward a goal that lies far round her. A host
@@ -1306,8 +1306,8 @@ export function createLibraryPerformer(options: LibraryPerformerOptions) {
       pose,
       travel: { id: current.track.id, time: trackLocalTime(current, time) },
       act: wholeBody
-        ? { id: current.track.id, time: trackLocalTime(current, time), weight: 1 - armRest.left }
-        : act && time >= act.start ? { id: act.track.id, time: (time - act.start) * act.tempo, weight: actWeightAt(act, time) } : null,
+        ? { id: current.track.id, time: trackLocalTime(current, time), weight: 1 - armRest.left, groups: current.track.groups }
+        : act && time >= act.start ? { id: act.track.id, time: (time - act.start) * act.tempo, weight: actWeightAt(act, time), groups: act.track.groups } : null,
       attention: gaze,
       events,
     }

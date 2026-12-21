@@ -1068,7 +1068,7 @@ export class MMDBody {
       },
       arms: this.armsSnapshot,
       library: this.library
-        ? { share: this.libraryShare, rest: this.library.diagnostics.rest, act: this.library.diagnostics.act, looking: this.library.diagnostics.looking }
+        ? (({ own: _own, ...acting }) => ({ share: this.libraryShare, ...acting }))(this.library.diagnostics)
         : null,
       performance: performer
         ? { ...performer.diagnostics, gaze: { ...performer.diagnostics.gaze, kind: this.gazeGoal.kind } }
