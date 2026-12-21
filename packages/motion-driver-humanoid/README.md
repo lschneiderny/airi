@@ -86,7 +86,13 @@ deterministic motion algorithms for reusable character motion drivers.
   only hips are required, a missing trunk bone passes its turn to the bone below, and `travel` is withheld with a reason
   (`travelStatus`) when a leg bone is missing, a leg is collapsed, the legs are uneven, or an ankle rests off the floor;
   such a rig still stands and waves, and `restingLibraryPose` is its calm standing pose. It also measures how far the
-  resting arms must hang out to clear the hips (`arms`), which the solver applies against the library's own hang. `createRigSolver` turns library frames into
+  resting arms must hang out to clear the hips (`arms`), which the solver applies against the library's own hang. A
+  renderer that measured her body passes its hard volumes as `body` (`LibraryBodyVolume`, each on the library bone it
+  moves with); the solver then opens each arm, resting or acting, about her chest's forward axis at the shoulder just
+  far enough that the arm test clears them on the solved pose, up to `ARM_CLEARANCE_MAX`, and eases an opening it no
+  longer needs back within 0.2 s, never through a volume. When nothing up to the cap clears, it keeps the opening that
+  overlaps least. `report.armClearance` gives each side's opening and the overlap left. MMD
+  passes no body: its arm guard clears the resting arms. `createRigSolver` turns library frames into
   that rig's world rotations: each limb through its rest turn from the T-pose, root travel scaled by the rig's leg
   length, and each planted heel or ball anchored on the ground where it landed by a two-bone leg solve, lowering the
   hips when a leg cannot reach. A planted foot keeps the heading it landed with unless it pivots on its ball; a foot
