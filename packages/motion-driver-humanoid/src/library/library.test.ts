@@ -467,6 +467,55 @@ describe('rig solver', () => {
     expect(worst).toBeLessThan(0.005)
   })
 
+  it.each([3, -3])('holds a foot planted where it stands on its ball by that ball until the track sets its heel down, the track pitching it %s°', (tilt) => {
+    // Taken from a stance on the balls of her feet, a foot the track stands flat but rocks toe-up was held by its heel, so
+    // its toe joint rose and slid on the first frames the library held it (0.055 and 0.023 units on the stage fixture).
+    const rig = buildLibraryRig(restOf(0.5, 0, 0.04))
+    if (!rig.travel.available)
+      throw new Error(`expected a rig that walks, got ${rig.travel.reason}`)
+    const pivots = heldPivots(rig)
+    const pivotOf = (pose: RigPose, foot: Foot, pivot: 'heel' | 'ball'): Vec3 => {
+      const position = positions(rig, pose)
+      const at = rotate(pose.rotations[`${foot}Foot`]!, pivots[foot][pivot].offset)
+      return [position[`${foot}Foot`]![0] + at[0], position[`${foot}Foot`]![1] + at[1], position[`${foot}Foot`]![2] + at[2]]
+    }
+    // The track stands both feet flat, pitched toe-up (positive) or toe-down for its first sixth of a second.
+    const frames = run({ seconds: 2, cues: [{ at: 0, kind: 'goal', x: 4, urgency: 0.5 }] })
+    for (const frame of frames.slice(0, 10)) {
+      for (const foot of ['left', 'right'] as const)
+        frame.pose.rotations[`${foot}Foot`] = multiply(frame.pose.rotations[`${foot}Foot`]!, fromEulerDegrees([-tilt, 0, 0]))
+    }
+    // She stands where the untilted track stands her.
+    const seeds: Partial<Record<Foot, FootPoints>> = {}
+    const track = createRigSolver(rig).solve(run({ seconds: DT, cues: [] })[0]!.pose, DT).pose
+    for (const foot of ['left', 'right'] as const)
+      seeds[foot] = { heel: pivotOf(track, foot, 'heel'), ball: pivotOf(track, foot, 'ball'), onBall: true }
+    const solver = createRigSolver(rig)
+    solver.plant(seeds)
+    const first: Record<Foot, number | null> = { left: frames[0]!.pose.contacts.left?.id ?? null, right: frames[0]!.pose.contacts.right?.id ?? null }
+    let moved = 0
+    let lowest = Infinity
+    const settled = new Set<Foot>()
+    for (const frame of frames) {
+      const { pose, report } = solver.solve(frame.pose, DT)
+      for (const foot of ['left', 'right'] as const) {
+        const contact = frame.pose.contacts[foot]
+        if (!contact || contact.id !== first[foot])
+          continue
+        const joint = pivotOf(pose, foot, 'ball')
+        moved = Math.max(moved, Math.hypot(joint[0] - seeds[foot]!.ball[0], joint[1] - seeds[foot]!.ball[1], joint[2] - seeds[foot]!.ball[2]) / rig.legLength)
+        lowest = Math.min(lowest, pivotOf(pose, foot, 'heel')[1] / rig.legLength)
+        if (contact.pivot !== 'ball' && report.anchors[foot]?.pivot !== 'ball')
+          settled.add(foot)
+      }
+    }
+    // Each toe joint stays where it stood, the heel never sinks, and each foot hands over to its heel once the track
+    // stands it flat.
+    expect(moved).toBeLessThan(0.002)
+    expect(lowest).toBeGreaterThan(-1e-3)
+    expect([...settled].sort()).toEqual(['left', 'right'])
+  })
+
   /** The reference body's rest with some bones taken away, or moved, to stand in for an untuned import. */
   type Joints = Partial<Record<LibraryBone, Vec3>>
 

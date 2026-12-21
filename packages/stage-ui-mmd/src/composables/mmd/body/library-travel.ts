@@ -225,11 +225,14 @@ export class MMDLibraryTravel {
 
   private measureWith(meter: ContactMeter): PlantedContacts {
     let contacts = this.engaged > 0 ? this.frame?.performer.pose.contacts : undefined
-    // Taking her legs from a stance on the balls of her feet, the blend holds each such ball while its heel comes down.
-    if (contacts && this.fromStance && this.holds) {
+    // Taking her legs from a stance on the balls of her feet, the blend holds each such ball while its heel comes down,
+    // and the solver holds it until the track sets that heel down: each foot stands on the pivot its anchor holds.
+    if (contacts && this.frame) {
+      const anchors = this.frame.report.anchors
       const onBall = (side: 'left' | 'right') => {
         const contact = contacts![side]
-        return contact && this.stanceOnBall[side] && contact.pivot !== 'ball' ? { ...contact, pivot: 'ball' as const } : contact
+        const ball = (this.fromStance && this.holds && this.stanceOnBall[side]) || anchors[side]?.pivot === 'ball'
+        return contact && ball && contact.pivot !== 'ball' ? { ...contact, pivot: 'ball' as const } : contact
       }
       contacts = { left: onBall('left'), right: onBall('right') }
     }
@@ -548,9 +551,8 @@ export class MMDLibraryTravel {
       const points = this.stanceFeet[side] ?? (this.stanceFeet[side] = { heel: [0, 0, 0], ball: [0, 0, 0] })
       const heel = this.pivotPoint(side, node, 'heel', this.point, this.grounds)
       const ball = this.pivotPoint(side, node, 'ball', this.ballAt, this.grounds)
-      // The library plants a foot flat, so a foot Natural left on its ball is laid down about that ball, and one rocked
-      // back on its heel about its heel: holding a raised heel's place would slide the ball as the heel came down. A ball
-      // rolls on its toe joint, which the solver holds where it stands, so a foot on its ball is laid down about the joint.
+      // The library plants a foot flat: one rocked back on its heel is laid down about its heel, and one Natural left on
+      // its ball about the toe joint that ball rolls on, which the solver holds until the track sets the heel down.
       this.stanceOnBall[side] = heel.y > ball.y
       const length = heel.distanceTo(ball)
       if (this.stanceOnBall[side]) {
@@ -568,6 +570,7 @@ export class MMDLibraryTravel {
         const height = pivot === 'ball' ? this.ballHeight[side] : 0
         points[pivot] = this.flip ? [2 * root.x - at.x, height, 2 * root.z - at.z] : [at.x, height, at.z]
       }
+      points.onBall = this.stanceOnBall[side]
     }
     this.stance.kept = true
   }

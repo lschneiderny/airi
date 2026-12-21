@@ -309,6 +309,8 @@ export interface RigSolveReport {
 export interface FootPoints {
   heel: Vec3
   ball: Vec3
+  /** The foot stands on its ball, heel raised: the solve holds that ball until the track's own pitch sets the heel down. */
+  onBall?: boolean
 }
 
 /** Seconds over which a released foot hands from its anchored ankle back to the track's swing. */
@@ -394,8 +396,11 @@ export function heldPivots(rig: LibraryRig): Record<Foot, Record<'heel' | 'ball'
  * the leg. Keep one solver per rig; it remembers anchors between frames.
  */
 export function createRigSolver(rig: LibraryRig) {
-  /** Each planted foot's anchor; `turn` is how far a foot planted where it already stood (`plant`) is turned off the track's heading. */
-  const anchors: Record<Foot, { point: Vec3, pivot: 'heel' | 'flat' | 'ball', contact: number, yaw: number, turn: number } | null> = { left: null, right: null }
+  /**
+   * Each planted foot's anchor; `turn` is how far a foot planted where it already stood (`plant`) is turned off the
+   * track's heading, and `settling` marks a foot planted on its ball that the track stands on another point.
+   */
+  const anchors: Record<Foot, { point: Vec3, pivot: 'heel' | 'flat' | 'ball', contact: number, yaw: number, turn: number, settling: boolean } | null> = { left: null, right: null }
   /** A lifting foot's ankle offset and turn from the track's, eased out from where the solve last held it. */
   const release: Record<Foot, { offset: Vec3, turn: Quat, left: number } | null> = { left: null, right: null }
   /** Each planted foot's solved rotation on the last frame, which its release eases from. */
@@ -541,9 +546,13 @@ export function createRigSolver(rig: LibraryRig) {
       const trackYaw = yawOf(world[`${side}Foot`]!)
       if (contact) {
         const holding = anchors[side]
-        const point = contact.pivot === 'flat' ? 'heel' : contact.pivot
         if (!holding || holding.contact !== contact.id) {
           const seed = seeds[side]
+          // A foot planted where it stands on its ball keeps that ball until the track's pitch sets its heel down:
+          // anchored by a heel the track has not yet lowered, the ball would swing up and slide as the track rocks.
+          const settling = !!seed?.onBall && contact.pivot !== 'ball'
+          const pivot = settling ? 'ball' : contact.pivot
+          const point = pivot === 'flat' ? 'heel' : pivot
           const at = seed?.[point] ?? worldPivot(ankle, world[`${side}Foot`]!, side, point)
           // A foot planted where it already stands keeps the heading it stands at, read from its heel toward its ball,
           // not the track's: held at the track's heading, the rest of the foot would swing round to where it never stood.
@@ -554,7 +563,7 @@ export function createRigSolver(rig: LibraryRig) {
             turn = wrapAngle(Math.atan2(seed.ball[0] - seed.heel[0], seed.ball[2] - seed.heel[2]) - Math.atan2(along[0], along[2]))
             turnFoot(world, side, turn)
           }
-          anchors[side] = { point: [at[0], held[side][point].height, at[2]], pivot: contact.pivot, contact: contact.id, yaw: wrapAngle(trackYaw + turn), turn }
+          anchors[side] = { point: [at[0], held[side][point].height, at[2]], pivot, contact: contact.id, yaw: wrapAngle(trackYaw + turn), turn, settling }
         }
         else {
           // A planted foot keeps the heading it landed with, unless it pivots on its ball as the track turns it; a foot
@@ -562,9 +571,10 @@ export function createRigSolver(rig: LibraryRig) {
           if (contact.pivot === 'ball')
             holding.yaw = wrapAngle(trackYaw + holding.turn)
           turnFoot(world, side, wrapAngle(holding.yaw - trackYaw))
-          if (holding.pivot !== contact.pivot) {
+          if (holding.pivot !== contact.pivot && !holding.settling) {
             // The foot rolls onto another point: anchor it where it stands on the solved foot.
             const fromHeld = holding.pivot === 'flat' ? 'heel' : holding.pivot
+            const point = contact.pivot === 'flat' ? 'heel' : contact.pivot
             const solvedAnkle = sub(holding.point, rotate(world[`${side}Foot`]!, held[side][fromHeld].offset))
             const rolled = worldPivot(solvedAnkle, world[`${side}Foot`]!, side, point)
             anchors[side] = { ...holding, point: [rolled[0], held[side][point].height, rolled[2]], pivot: contact.pivot }
@@ -572,6 +582,13 @@ export function createRigSolver(rig: LibraryRig) {
         }
         const anchor = anchors[side]!
         const point2 = anchor.pivot === 'flat' ? 'heel' : anchor.pivot
+        if (anchor.settling) {
+          // The heel has come down once the track's own foot, held at this ball, no longer puts it under the ground: the
+          // next frame rolls onto the track's point where the foot stands.
+          const foot = world[`${side}Foot`]!
+          if (anchor.point[1] + rotate(foot, sub(travel.pivots[side].heel, held[side].ball.offset))[1] >= -1e-6)
+            anchor.settling = false
+        }
         if (anchor.pivot !== 'flat')
           world[`${side}Foot`] = repitch(travel, world[`${side}Foot`]!, side, anchor.point, point2, ankle)
         else
@@ -631,10 +648,8 @@ export function createRigSolver(rig: LibraryRig) {
     hipsDrop = needed > hipsDrop ? needed : hipsDrop + (needed - hipsDrop) * rate
     const solvedHips: Vec3 = [hips[0], hips[1] - hipsDrop, hips[2]]
 
-    // A lifted foot never dips under the ground the planted feet stand on: the tracks are authored on the reference
-    // body, whose late-swing heel and toe-off ball pass a little below it, and the lowered hips carry the swinging leg
-    // down too. Its toes point no lower than level, and its ankle rises just enough to keep its heel, its ball and the
-    // toe sole under its toe joint on or above the ground.
+    // A lifted foot never dips under the ground, which the tracks' late-swing heel and toe-off ball and the lowered hips
+    // would carry it under: its toes stay level or higher, and its ankle rises just enough to clear heel, ball and toes.
     for (const side of FEET) {
       if (pose.contacts[side])
         continue

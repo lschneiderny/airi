@@ -102,7 +102,9 @@ deterministic motion algorithms for reusable character motion drivers.
   track's. A ball rolls on the toe joint (`heldPivots`), and planted toes bend there instead of dipping under the
   ground; a flat foot's ball never tips below its heel; a lifted foot's ankle rises just enough to keep its heel, ball
   and toe sole on the ground or above it, because the tracks, authored on the reference body, carry a late-swing heel
-  and a toe-off ball a little below it. Hosts that measure planted feet read the points `heldPivots` gives.
+  and a toe-off ball a little below it. Hosts that measure planted feet read the points `heldPivots` gives. A foot
+  `plant` seeds with `onBall` keeps its ball where it stands until the track's own pitch sets the heel down, so a
+  takeover from a stance on the balls of the feet does not lift or slide the toe joints.
   `libraryActRequest` turns an act into a director request whose duration is the act's longest track.
   `createLibraryTrial` drives a controlled scene through `decideBody`: goal cues are debug walk goals, wave and nod
   cues gesture requests and a bow a full action, touch and look cues go to the performer, and the trial reports each
