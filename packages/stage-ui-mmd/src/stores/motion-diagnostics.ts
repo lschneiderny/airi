@@ -1,7 +1,7 @@
 import type { BroadcastChannelEmitOptions } from '@moeru/eventa/adapters/broadcast-channel'
 import type { ClipMaskGroup } from '@proj-airi/motion-driver-humanoid/clip-mask'
 import type { ClipKind, ClipLayer, ClipMetaNote } from '@proj-airi/motion-driver-humanoid/clip-meta'
-import type { TravelStatus } from '@proj-airi/motion-driver-humanoid/library'
+import type { LibraryActReading, TravelStatus } from '@proj-airi/motion-driver-humanoid/library'
 import type { GaitBaseline, LocomotionFrame } from '@proj-airi/motion-driver-humanoid/locomotion'
 import type { BodyCapabilities } from '@proj-airi/motion-driver-humanoid/performance'
 import type { BodyLocomotionReason } from '@proj-airi/motion-driver-humanoid/types'
@@ -204,9 +204,11 @@ export interface MMDMotionSnapshot {
   /**
    * Appended: the library performer under Natural. `share` is how much of her standing acting it owns (0-1), `rest` the
    * library rest or travel track it plays, `act` the act that plays, and `looking` whether its attention holds a look;
-   * null without a library.
+   * null without a library. Appended: the act's local time in seconds, the share of its groups it owns and those groups
+   * (null without an act), and the last act cut short, by which act or by `cancel`, at performer seconds, with the count
+   * of such cuts (`LibraryActReading`).
    */
-  library: { share: number, rest: string, act: string | null, looking: boolean } | null
+  library: ({ share: number, rest: string, looking: boolean } & LibraryActReading) | null
 }
 
 export type MMDMotionCommand

@@ -1,11 +1,11 @@
-import type { LibraryActBody, LibraryActRequest, LibraryRig, LibraryRigRest, LibrarySpeech, LibraryStyle, RigPose, TouchRegion } from '@proj-airi/motion-driver-humanoid/library'
+import type { LibraryActBody, LibraryActReading, LibraryActRequest, LibraryRig, LibraryRigRest, LibrarySpeech, LibraryStyle, RigPose, TouchRegion } from '@proj-airi/motion-driver-humanoid/library'
 import type { BodyGroup, LibraryBone, MotionLibrary, Vec3 } from '@proj-airi/motion-library'
 import type { Bone } from 'three'
 
 import type { MMDBodyPose } from './body/pose'
 import type { MMDFrameContext, MMDFrameStage } from './frame-pipeline'
 
-import { actFamily, createLibraryPerformer, createRigSolver, remainingSpeech } from '@proj-airi/motion-driver-humanoid/library'
+import { actFamily, createLibraryPerformer, createRigSolver, emptyActReading, readLibraryActs, remainingSpeech } from '@proj-airi/motion-driver-humanoid/library'
 import { BODY_GROUPS, BONE_GROUP, LIBRARY_BONES } from '@proj-airi/motion-library'
 import { Quaternion, Vector3 } from 'three'
 
@@ -148,8 +148,8 @@ export interface MMDLibraryBody {
   setStyle: (style: LibraryStyle) => void
   /** A world point in the library's frame for this rig, in leg lengths, as she faces now: where a wave aims. */
   toLibrary: (point: Vector3) => Vec3
-  /** What the library plays: its ownership, the rest or act track, and whether attention holds a target. */
-  readonly diagnostics: { own: number, rest: string, act: string | null, looking: boolean }
+  /** What the library plays: its ownership, the rest or act track, whether attention holds a target, and its acting. */
+  readonly diagnostics: { own: number, rest: string, looking: boolean } & LibraryActReading
 }
 
 /**
@@ -194,7 +194,7 @@ export function createMMDLibraryBody(pose: MMDBodyPose, rig: LibraryRig, library
   let directed: { seq: number, shown: boolean } | null = null
   /** The poke seen last; undefined until the first frame, whose poke, if any, came before she could answer it. */
   let lastPoke: number | null | undefined
-  const diagnostics = { own: 0, rest: 'idle-breathe', act: null as string | null, looking: false }
+  const diagnostics = { own: 0, rest: 'idle-breathe', looking: false, ...emptyActReading() }
   /** The groups of the act that played last frame and its weight; an act cut short eases its groups out from there. */
   let shown: { groups: readonly BodyGroup[], weight: number } | null = null
   let release: { groups: readonly BodyGroup[], weight: number } | null = null
@@ -333,7 +333,7 @@ export function createMMDLibraryBody(pose: MMDBodyPose, rig: LibraryRig, library
     }
     diagnostics.own = input.own
     diagnostics.rest = frame.travel.id
-    diagnostics.act = frame.act?.id ?? null
+    readLibraryActs(diagnostics, frame)
     diagnostics.looking = frame.attention.looking
     if (track) {
       shown = { groups: track.groups, weight: frame.act!.weight }
