@@ -739,28 +739,10 @@ export class SpeechStream {
   }
 
   cancel(reason: string) {
-    if (this.settled)
-      return
-
-    this.abort.abort(reason)
-    this.closeSection()
-    this.sections?.close()
-    this.requests.forEach(id => this.settleRequest(id, 'cancelled'))
-    void this.outputReader?.cancel('Speech producer closed').catch(() => {})
-    this.intent?.cancel(reason)
     this.settle({ status: 'cancelled', reason })
   }
 
   private fail(error: Error) {
-    if (this.settled)
-      return
-
-    this.abort.abort(error)
-    this.closeSection()
-    this.sections?.close()
-    this.requests.forEach(id => this.settleRequest(id, 'cancelled'))
-    void this.outputReader?.cancel('Speech producer closed').catch(() => {})
-    this.intent?.cancel(error.message)
     this.settle({ status: 'failed', error })
   }
 
@@ -768,10 +750,27 @@ export class SpeechStream {
     if (this.settled)
       return
 
+    // Abort and tts-result listeners can synchronously write or cancel again. Close input and fix the outcome first.
     this.sealed = true
     this.settled = true
     clearTimeout(this.timer)
-    this.completion.resolve(outcome)
+
+    try {
+      if (outcome.status === 'finished')
+        return
+
+      const reason = outcome.status === 'failed' ? outcome.error : outcome.reason
+      this.abort.abort(reason)
+      this.closeSection()
+      this.sections?.close()
+      this.requests.forEach(id => this.settleRequest(id, 'cancelled'))
+      void this.outputReader?.cancel('Speech producer closed').catch(() => {})
+      this.intent?.cancel(typeof reason === 'string' ? reason : reason.message)
+    }
+    finally {
+      // Keep completion callbacks behind work queued by the cleanup listeners.
+      this.completion.resolve(outcome)
+    }
   }
 }
 
