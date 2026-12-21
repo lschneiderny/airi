@@ -127,6 +127,8 @@ const GAIT_ARM_CHANNELS: readonly (readonly [channel: number, joint: number, sid
  * joints keep their links, with which their timing was tuned; skipping theirs too moved the forearm's lag by 1 ms.
  */
 const GAIT_UNLINKED_JOINTS: ReadonlySet<number> = new Set([5])
+/** The arm block index of the elbow channel. */
+const ELBOW_JOINT = 5
 
 /** Pure state owner. Each step advances exactly one tick; the host owns accumulation/interpolation. */
 class BodyPerformer {
@@ -348,34 +350,43 @@ class BodyPerformer {
       }
     }
     state.unlinked.fill(0)
-    if (gait?.walkForm) {
+    // Another writer's walk swing (`armSwing`) takes the gait's path while no gait carries her. Its other joints were
+    // not added above: its elbow is a floor on the arm's own bend, and it swings nothing else.
+    const carried = gait ? null : input.armSwing ?? null
+    const walk = gait?.walkForm ? gait : carried
+    if (walk) {
       // The followers' inverse of the swing: x = y + lead y' + curvature y'', from the swing's last three ticks.
       const swing = state.gaitSwing
       const tension = this.context.tension
       GAIT_ARM_CHANNELS.forEach(([c, joint, side], k) => {
         // The arm opens by its walking clearance, or to the gait's angle where that is wider, through a soft corner of 2
         // degrees, and eases its back swing into the room the rig has behind the hip.
-        const short = gait.channels[c] - targets[c]
+        const short = (carried && joint === ABDUCT_JOINT ? 0 : walk.channels[c]) - targets[c]
         const room = state.collision.backSwing[side]
-        const swung = gait.channels[c] - GAIT_FLEX_REST
+        const swung = walk.channels[c] - GAIT_FLEX_REST
         const beyond = short - GAIT_ARM_CLEARANCE
         const shaped = joint === ABDUCT_JOINT
           ? GAIT_ARM_CLEARANCE + (beyond + Math.sqrt(beyond * beyond + (2 * DEG) ** 2)) / 2
           : joint === FLEX_JOINT
             ? GAIT_FLEX_REST + easeBackSwing(swung, room)
-            : gait.channels[c]
-        const y = gait.weight * shaped
+            : !carried
+                ? walk.channels[c]
+                : joint === ELBOW_JOINT ? Math.max(0, short) : 0
+        const y = walk.weight * shaped
+        // A carried elbow's floor moves with the arm's own bend, whose noise the inverse would amplify, so it leads by the
+        // carried bend itself, as the gait's elbow does.
+        const led = carried && joint === ELBOW_JOINT ? walk.weight * walk.channels[c] : y
         const [lead, curvature] = followerInverse(joint, tension, 0)
-        const first = swing.warm ? swing.last[k] : y
-        const second = swing.warm ? swing.before[k] : y
-        if (joint === ABDUCT_JOINT || joint === FLEX_JOINT)
+        const first = swing.warm ? swing.last[k] : led
+        const second = swing.warm ? swing.before[k] : led
+        if (joint === ABDUCT_JOINT || joint === FLEX_JOINT || carried)
           targets[c] += y
-        const inverse = lead * (y - first) / BODY_TICK + curvature * (y - 2 * first + second) / BODY_TICK ** 2
+        const inverse = lead * (led - first) / BODY_TICK + curvature * (led - 2 * first + second) / BODY_TICK ** 2
         targets[c] += inverse
         if (GAIT_UNLINKED_JOINTS.has(joint))
           state.unlinked[c] = y + inverse
         swing.before[k] = first
-        swing.last[k] = y
+        swing.last[k] = led
       })
       swing.warm = true
     }

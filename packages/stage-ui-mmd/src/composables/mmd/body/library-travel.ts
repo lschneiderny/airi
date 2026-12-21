@@ -81,6 +81,8 @@ export class MMDLibraryTravel {
   /** Seconds she has rested without a goal, for the turn to face she makes after the performer's settle. */
   private restSeconds = 0
   private base: { positions: Vector3[], quaternions: Quaternion[] } | null = null
+  /** Each written bone's local turn as the track poses it, before the engagement blends it; null before the first `apply`. */
+  private track: Quaternion[] | null = null
   private cleanView: MMDCleanPose | null = null
   private readonly meshQuat = new Quaternion()
   private readonly parentQuat = new Quaternion()
@@ -163,6 +165,15 @@ export class MMDLibraryTravel {
   /** How much of her base pose the library supplies this frame, 0 to 1. */
   get weight(): number {
     return this.engaged
+  }
+
+  /**
+   * The local turns of the bones travel writes, by bone index, as its track poses them at full weight; other entries mean
+   * nothing. Natural's arm stage reads the walk's arm swing from it. Current after `apply` in a frame where `weight` is
+   * above 0.
+   */
+  get trackPose(): readonly Quaternion[] | null {
+    return this.track
   }
 
   /**
@@ -380,6 +391,7 @@ export class MMDLibraryTravel {
     if (!this.base) {
       this.base = { positions: clean.positions.map(position => position.clone()), quaternions: clean.quaternions.map(quaternion => quaternion.clone()) }
       this.cleanView = { positions: this.base.positions, quaternions: this.base.quaternions, morphs: clean.morphs, clipWeights: clean.clipWeights }
+      this.track = clean.quaternions.map(quaternion => quaternion.clone())
     }
     const base = this.base
     for (let i = 0; i < clean.positions.length; i++) {
@@ -424,6 +436,7 @@ export class MMDLibraryTravel {
       else
         this.parentQuat.identity()
       const local = this.parentQuat.invert().multiply(this.meshQuat).multiply(this.value)
+      this.track![index]!.copy(local)
       node.quaternion.copy((this.fromStance && carriesLegs && this.stance.quaternions.get(node)) || clean.quaternions[index]!).slerp(local, weight)
       base.quaternions[index]!.copy(node.quaternion)
     }

@@ -286,6 +286,14 @@ export interface BodyPerformanceInput {
     readonly ankles: Readonly<Record<BodySide, Readonly<Vec3>>> | null
   } | null
   /**
+   * Another writer's walk swing for the arms while it carries her and no gait does, such as library travel's: its
+   * shoulder flexion (`Flex`) and elbow bend (`Elbow`) per side in `BODY_CHANNELS`, at `weight`; other channels are not
+   * read. The arms swing as a gait's walk form swings them: they open by the walking clearance, the back swing eases into
+   * the room behind the hip, the elbow bends at least as far as the swing's, and the corrector clears them. Absent or
+   * null swings nothing.
+   */
+  readonly armSwing?: { readonly weight: number, readonly channels: ArrayLike<number> } | null
+  /**
    * The trunk she shows while another writer turns her hips, spine, neck or head: channels `hipsYaw` to `headRoll`
    * in `BODY_CHANNELS` order. The collision corrector clears the arms against it; the frame keeps the performer's own
    * trunk channels. Absent or null clears them against the performer's trunk.

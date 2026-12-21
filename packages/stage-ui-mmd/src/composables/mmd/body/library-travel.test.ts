@@ -82,6 +82,50 @@ describe('mmd library travel', () => {
     expect(mesh.position.x).toBe(-4)
   })
 
+  it('swings her arms clear of her body through a walk, with the hang and carriage she stands in (issue 495)', () => {
+    // Natural writes the arms as a turn from the bind pose. Written on the arms travel posed, it hung them twice, through
+    // her trunk, on every frame travel carried her.
+    const { pipeline, body, mmd, mesh, rig, setInput } = bodyFixture(0, Math.PI, { arms: true, bodies: true, skin: true })
+    setInput({ rootMotion: true })
+    for (let frame = 0; frame < 120; frame++)
+      pipeline.step(1 / 60)
+    const pose = new MMDBodyPose(mmd, rig)
+    const local = (name: string) => mesh.worldToLocal(pose.bone(name)!.getWorldPosition(new Vector3()))
+    // How far each elbow stands out from the hips across her, and the wrists' reach forward and back.
+    const across = () => Math.min(Math.abs(local('左ひじ').x - local('下半身').x), Math.abs(local('右ひじ').x - local('下半身').x))
+    const standing = across()
+    expect(body.setLibraryTravel(library)).toBe(true)
+    body.setLocomotionGoal({ goalX: 20, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'debug' })
+    let carried = 0
+    let deepest = 0
+    let narrowest = Infinity
+    const reach = { min: Infinity, max: -Infinity }
+    for (let frame = 0; frame < 1800; frame++) {
+      pipeline.step(1 / 60)
+      if (Math.abs(mesh.position.x - 20) < 1.5)
+        body.setLocomotionGoal(null)
+      if ((body.diagnostics.locomotion?.weight ?? 0) <= 0)
+        continue
+      carried++
+      const { left, right } = body.diagnostics.arms!.penetration
+      deepest = Math.max(deepest, left, right)
+      narrowest = Math.min(narrowest, across())
+      if (body.directorWorld.locomotionMode === 'walking') {
+        const forward = local('左手首').dot(pose.forward)
+        reach.min = Math.min(reach.min, forward)
+        reach.max = Math.max(reach.max, forward)
+      }
+      if (body.directorWorld.locomotionMode === 'idle' && carried > 60)
+        break
+    }
+    expect(carried).toBeGreaterThan(60)
+    expect(deepest).toBe(0)
+    // The elbows stay out at her sides; the double hang put them inside her hips.
+    expect(narrowest).toBeGreaterThan(0.8 * standing)
+    // The walk still swings the arm forward and back.
+    expect(reach.max - reach.min).toBeGreaterThan(0.1 * readMMDRigProfile(mmd.pmx).legLength!)
+  })
+
   it('lets a clip take her body at once, even while she turns to face after a walk', () => {
     const { pipeline, body, mmd, mesh, rig, setInput } = bodyFixture()
     setInput({ rootMotion: true })
