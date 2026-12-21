@@ -6,8 +6,10 @@ deterministic motion algorithms for reusable character motion drivers.
 ## Entry points
 
 - `./body-model`: `buildBodyModel`, which fits her hard volumes, soft garments, limb radii and rest arm clearance to a
-  skinned mesh in its bind pose; `lockedClothing`, the locked garments' rest shapes the arm guard also clears; and the `BodyMeshSource` and
-  `BodyModel` contracts.
+  skinned mesh in its bind pose; `lockedClothing`, the locked garments' rest shapes the arm guard also clears;
+  `armTestCapsules` and `armTestSamples`, the arm test's capsules and sample points, which a host uses to measure a
+  rendered arm against the volumes; `summariseBodyModel`, the counts and rest a diagnostic reports; and the
+  `BodyMeshSource` and `BodyModel` contracts.
 - `./clip-mask`: `buildClipBoneMask`, which reports which bone groups a clip animates.
 - `./clip-meta`: `deriveClipMeta`, `effectiveLayer` and `slugLabel`, which turn a clip bone mask, duration and name into a layer, kind, loop flag and label.
 - `./director` exports the pure stance, locomotion, clip, and look-request director. It also issues

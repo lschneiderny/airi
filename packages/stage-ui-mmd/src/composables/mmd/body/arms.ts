@@ -1,9 +1,11 @@
+import type { ArmTestCapsule } from '@proj-airi/motion-driver-humanoid/body-model'
 import type { HumanoidBoneName } from '@proj-airi/motion-driver-humanoid/types'
 
 import type { MMDTouchCollider } from '../touch/colliders'
 import type { MMDBodyPose } from './pose'
 import type { MMDArmCollisionReport } from './secondary-motion'
 
+import { armTestCapsules, armTestSamples } from '@proj-airi/motion-driver-humanoid/body-model'
 import { DEFAULT_ARM_REST_POSE } from '@proj-airi/motion-driver-humanoid/performance'
 import { Matrix4, Vector3 } from 'three'
 
@@ -61,13 +63,6 @@ export interface MMDArmsMeasurement {
 }
 
 const radiansPerDegree = Math.PI / 180
-/** Arm capsule radius as a share of its segment length. */
-const ARM_RADIUS_RATIO = 0.12
-/** The hand reaches this share of the forearm length beyond the wrist bone. */
-const HAND_EXTENSION = 0.65
-const SAMPLES_PER_CAPSULE = 5
-/** The upper-arm capsule starts this share of the way down the arm: the shoulder joint sits beside the chest volumes by construction. */
-const SHOULDER_SKIP = 0.5
 
 function signedDistance(collider: MMDTouchCollider, point: Vector3): number {
   const [x, y, z] = collider.size
@@ -93,15 +88,13 @@ export interface MMDArmCapsule {
 }
 
 /**
- * The two capsules the penetration test uses for one arm: the lower half of the upper arm (the shoulder joint sits
- * inside the chest bodies) and the forearm extended through the hand. The overlay draws exactly these.
+ * The two capsules the penetration test uses for one arm (`armTestCapsules`): the lower half of the upper arm (the
+ * shoulder joint sits inside the chest bodies) and the forearm extended through the hand. The overlay draws exactly these.
  */
 export function mmdArmCapsules(upper: Vector3, elbow: Vector3, wrist: Vector3): [MMDArmCapsule, MMDArmCapsule] {
-  const fingertip = wrist.clone().addScaledVector(wrist.clone().sub(elbow), HAND_EXTENSION)
-  return [
-    { from: upper.clone().lerp(elbow, SHOULDER_SKIP), to: elbow, radius: ARM_RADIUS_RATIO * upper.distanceTo(elbow) },
-    { from: elbow, to: fingertip, radius: ARM_RADIUS_RATIO * elbow.distanceTo(wrist) },
-  ]
+  const [upperArm, forearm] = armTestCapsules(upper, elbow, wrist)
+  const toVector = ({ from, to, radius }: ArmTestCapsule): MMDArmCapsule => ({ from: new Vector3(from.x, from.y, from.z), to: new Vector3(to.x, to.y, to.z), radius })
+  return [toVector(upperArm), toVector(forearm)]
 }
 
 function boundingRadius(collider: MMDTouchCollider): number {
@@ -190,9 +183,7 @@ export class MMDArms {
         handsBelow = false
       if (!upper || !elbow || !wrist)
         continue
-      const capsules = mmdArmCapsules(upper, elbow, wrist)
-      const samples = capsules.flatMap(({ from, to, radius }) =>
-        Array.from({ length: SAMPLES_PER_CAPSULE }, (_, index) => ({ point: from.clone().lerp(to, index / (SAMPLES_PER_CAPSULE - 1)), radius })))
+      const samples = armTestSamples(armTestCapsules(upper, elbow, wrist)).map(({ point, radius }) => ({ point: new Vector3(point.x, point.y, point.z), radius }))
       penetration[side] = this.deepest(samples, this.colliders.kinematic, toMesh)
       headPenetration[side] = this.deepest(samples, this.head, toMesh)
       clothContact[side] = this.deepest(samples.map(({ point }) => ({ point, radius: 0 })), this.colliders.dynamic, toMesh)

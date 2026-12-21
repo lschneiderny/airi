@@ -1,9 +1,11 @@
 import type { BodyCollider } from '../performance'
-import type { BodyMeshSource, BodyModel, BodyModelAdjustment } from './contracts'
+import type { BodyMeshSource, BodyModel, BodyModelAdjustment, BodyRestLimit } from './contracts'
 
 import { fitBody } from './fit'
 import { restTraits, solveRest } from './rest'
 
+export { ARM_TEST_SAMPLES, armTestCapsules, armTestSamples } from './arm-test'
+export type { ArmTestCapsule } from './arm-test'
 export type * from './contracts'
 export { REST_GARMENT_CLEARANCE_MAX } from './rest'
 
@@ -39,4 +41,27 @@ export function buildBodyModel(source: BodyMeshSource): BodyModel {
  */
 export function lockedClothing(model: BodyModel): BodyCollider[] {
   return model.garments.filter(garment => garment.locked).flatMap(garment => garment.silhouette)
+}
+
+/** What a host's diagnostics show of a body model: counts, each side's rest abduction in degrees and what limited it. */
+export interface BodyModelSummary {
+  volumes: number
+  garments: number
+  pinchedGarments: number
+  restAbductDeg: { left: number, right: number }
+  restLimit: { left: BodyRestLimit['kind'] | null, right: BodyRestLimit['kind'] | null }
+  /** Volumes the rest solve shrank or dropped. */
+  shrunkVolumes: number
+}
+
+export function summariseBodyModel(model: BodyModel): BodyModelSummary {
+  const degrees = 180 / Math.PI
+  return {
+    volumes: model.volumes.length,
+    garments: model.garments.length,
+    pinchedGarments: model.garments.filter(garment => garment.pinched).length,
+    restAbductDeg: { left: model.rest.left.abduct * degrees, right: model.rest.right.abduct * degrees },
+    restLimit: { left: model.rest.left.limit?.kind ?? null, right: model.rest.right.limit?.kind ?? null },
+    shrunkVolumes: model.report.adjustments.filter(adjustment => adjustment.reason === 'rest-clearance').length,
+  }
 }
