@@ -292,7 +292,7 @@ export interface RigPose {
 export interface RigSolveReport {
   /** How far each leg fell short of its anchored ankle, in leg lengths; 0 when it reached. */
   reach: Record<Foot, number>
-  /** The anchored ground point of each planted foot, in model units, and which pivot holds it. */
+  /** The anchored point of each planted foot, in model units, and which pivot holds it: a heel on the ground, a ball at its toe joint's rest height (`heldPivots`). */
   anchors: Record<Foot, { point: Vec3, pivot: 'heel' | 'flat' | 'ball' } | null>
   /** How far the leg solve moved each anchored ankle from where the retargeted track put it, in leg lengths. */
   correction: Record<Foot, number>
@@ -305,7 +305,7 @@ export interface RigSolveReport {
   armClearance: Record<Foot, { opening: number, residual: number }>
 }
 
-/** A foot's heel and ball on the ground, in model units. */
+/** A foot's heel and ball where it stands, in model units; `plant` reads their x and z. */
 export interface FootPoints {
   heel: Vec3
   ball: Vec3
@@ -341,11 +341,51 @@ export function placeLeg(hip: Vec3, knee: Vec3, target: Vec3, lengths: { readonl
   }
 }
 
+/** Where a toe bone points at rest, in library axes. */
+const TOES_FORWARD: Vec3 = [0, 0, 1]
+
+/**
+ * `rotation` turned just enough about a horizontal axis that `offset`, a direction in the bone's rest frame, does not
+ * point below the horizontal; unchanged when it already does not. Its heading stays.
+ */
+function notBelow(rotation: Quat, offset: Vec3): Quat {
+  const along = rotate(rotation, offset)
+  if (along[1] >= 0)
+    return rotation
+  const level: Vec3 = [along[0], 0, along[2]]
+  if (length3(level) < 1e-9)
+    return rotation
+  return multiply(fromTo(unit3(along), unit3(level)), rotation)
+}
+
 /** A rotation of `radians` about unit `axis`. */
 function axisAngle(axis: Vec3, radians: number): Quat {
   const half = radians / 2
   const sin = Math.sin(half)
   return [axis[0] * sin, axis[1] * sin, axis[2] * sin, Math.cos(half)]
+}
+
+/** A planted pivot as the solver holds it: relative to the ankle at rest, in model units, and its height above the ground. */
+export interface HeldPivot {
+  offset: Vec3
+  height: number
+}
+
+/**
+ * Where the solver holds each foot's planted heel and ball. The heel is its ground point. A ball rolls on the toe joint,
+ * as a foot hinges there: held at the ground point under the joint, the joint and the toes would sink as the heel rose.
+ * A rig without toes, or with its toe joint on the ground, holds the ball's ground point. A host that measures planted
+ * feet (`createContactMeter`) reads these points. Zero offsets on a rig the library cannot walk.
+ */
+export function heldPivots(rig: LibraryRig): Record<Foot, Record<'heel' | 'ball', HeldPivot>> {
+  const travel = rig.travel
+  return Object.fromEntries(FEET.map((side) => {
+    if (!travel.available)
+      return [side, { heel: { offset: [0, 0, 0], height: 0 }, ball: { offset: [0, 0, 0], height: 0 } }]
+    const rise = Math.max(0, rig.rest[`${side}Toes`]?.[1] ?? 0)
+    const { heel, ball } = travel.pivots[side]
+    return [side, { heel: { offset: heel, height: 0 }, ball: { offset: add(ball, [0, rise, 0]), height: rise } }]
+  })) as Record<Foot, Record<'heel' | 'ball', HeldPivot>>
 }
 
 /**
@@ -356,10 +396,14 @@ function axisAngle(axis: Vec3, radians: number): Quat {
 export function createRigSolver(rig: LibraryRig) {
   /** Each planted foot's anchor; `turn` is how far a foot planted where it already stood (`plant`) is turned off the track's heading. */
   const anchors: Record<Foot, { point: Vec3, pivot: 'heel' | 'flat' | 'ball', contact: number, yaw: number, turn: number } | null> = { left: null, right: null }
-  const release: Record<Foot, { offset: Vec3, yaw: number, left: number } | null> = { left: null, right: null }
+  /** A lifting foot's ankle offset and turn from the track's, eased out from where the solve last held it. */
+  const release: Record<Foot, { offset: Vec3, turn: Quat, left: number } | null> = { left: null, right: null }
+  /** Each planted foot's solved rotation on the last frame, which its release eases from. */
+  const planted: Record<Foot, Quat | null> = { left: null, right: null }
   /** Where the next solve anchors each named planted foot instead of where the track puts it (`plant`). */
   let seeds: Partial<Record<Foot, FootPoints>> = {}
   let hipsDrop = 0
+  const held = heldPivots(rig)
   const clearance = rig.body ? createArmClearance(rig.body, rig.legLength) : null
   const NO_OPENING = { left: { opening: 0, residual: 0 }, right: { opening: 0, residual: 0 } }
 
@@ -377,8 +421,8 @@ export function createRigSolver(rig: LibraryRig) {
     return { left: { opening: cleared.left.opening, residual: cleared.left.residual / s }, right: { opening: cleared.right.opening, residual: cleared.right.residual / s } }
   }
 
-  function worldPivot(legs: LibraryLegs, ankle: Vec3, foot: Quat, side: Foot, pivot: 'heel' | 'ball'): Vec3 {
-    return add(ankle, rotate(foot, legs.pivots[side][pivot]))
+  function worldPivot(ankle: Vec3, foot: Quat, side: Foot, pivot: 'heel' | 'ball'): Vec3 {
+    return add(ankle, rotate(foot, held[side][pivot].offset))
   }
 
   /** Turns the foot and its toes about the vertical by `radians`. */
@@ -397,7 +441,7 @@ export function createRigSolver(rig: LibraryRig) {
    * ankle. The other end of the foot stays above the ground.
    */
   function repitch(legs: LibraryLegs, foot: Quat, side: Foot, anchor: Vec3, point: 'heel' | 'ball', ankle: Vec3): Quat {
-    const offset = legs.pivots[side][point]
+    const offset = held[side][point].offset
     const other = legs.pivots[side][point === 'heel' ? 'ball' : 'heel']
     const axis = unit3(rotate(foot, [1, 0, 0]))
     const flat = (v: Vec3): Vec3 => sub(v, scale3(axis, dot3(axis, v)))
@@ -408,12 +452,18 @@ export function createRigSolver(rig: LibraryRig) {
     const turned = (radians: number) => multiply(axisAngle(axis, radians), foot)
     const clear = (q: Quat) => {
       const ankleAt = sub(anchor, rotate(q, offset))
-      return add(ankleAt, rotate(q, other))[1] >= anchor[1] - 1e-6
+      return add(ankleAt, rotate(q, other))[1] >= -1e-6
     }
     if (clear(turned(angle)))
       return turned(angle)
-    // Halve toward the track's pitch until the other end clears the ground.
+    // Halve toward a clear pitch until the other end just clears the ground: the track's, or, where the track's own
+    // pitch puts the other end under the ground, the nearest whole degree that clears it.
     let low = 0
+    for (let step = 1; step <= 90 && !clear(turned(low)); step++) {
+      const nearer = [angle - (step * Math.PI) / 180, angle + (step * Math.PI) / 180].find(radians => clear(turned(radians)))
+      if (nearer !== undefined)
+        low = nearer
+    }
     let high = angle
     for (let i = 0; i < 12; i++) {
       const mid = (low + high) / 2
@@ -490,11 +540,11 @@ export function createRigSolver(rig: LibraryRig) {
       const { ankle } = legJoints(side, hips)
       const trackYaw = yawOf(world[`${side}Foot`]!)
       if (contact) {
-        const held = anchors[side]
+        const holding = anchors[side]
         const point = contact.pivot === 'flat' ? 'heel' : contact.pivot
-        if (!held || held.contact !== contact.id) {
+        if (!holding || holding.contact !== contact.id) {
           const seed = seeds[side]
-          const at = seed?.[point] ?? worldPivot(travel, ankle, world[`${side}Foot`]!, side, point)
+          const at = seed?.[point] ?? worldPivot(ankle, world[`${side}Foot`]!, side, point)
           // A foot planted where it already stands keeps the heading it stands at, read from its heel toward its ball,
           // not the track's: held at the track's heading, the rest of the foot would swing round to where it never stood.
           let turn = 0
@@ -504,47 +554,57 @@ export function createRigSolver(rig: LibraryRig) {
             turn = wrapAngle(Math.atan2(seed.ball[0] - seed.heel[0], seed.ball[2] - seed.heel[2]) - Math.atan2(along[0], along[2]))
             turnFoot(world, side, turn)
           }
-          anchors[side] = { point: [at[0], 0, at[2]], pivot: contact.pivot, contact: contact.id, yaw: wrapAngle(trackYaw + turn), turn }
+          anchors[side] = { point: [at[0], held[side][point].height, at[2]], pivot: contact.pivot, contact: contact.id, yaw: wrapAngle(trackYaw + turn), turn }
         }
         else {
           // A planted foot keeps the heading it landed with, unless it pivots on its ball as the track turns it; a foot
           // planted where it stood stays turned off the track as it was until it lifts.
           if (contact.pivot === 'ball')
-            held.yaw = wrapAngle(trackYaw + held.turn)
-          turnFoot(world, side, wrapAngle(held.yaw - trackYaw))
-          if (held.pivot !== contact.pivot) {
+            holding.yaw = wrapAngle(trackYaw + holding.turn)
+          turnFoot(world, side, wrapAngle(holding.yaw - trackYaw))
+          if (holding.pivot !== contact.pivot) {
             // The foot rolls onto another point: anchor it where it stands on the solved foot.
-            const fromHeld = held.pivot === 'flat' ? 'heel' : held.pivot
-            const solvedAnkle = sub(held.point, rotate(world[`${side}Foot`]!, travel.pivots[side][fromHeld]))
-            const rolled = worldPivot(travel, solvedAnkle, world[`${side}Foot`]!, side, point)
-            anchors[side] = { ...held, point: [rolled[0], 0, rolled[2]], pivot: contact.pivot }
+            const fromHeld = holding.pivot === 'flat' ? 'heel' : holding.pivot
+            const solvedAnkle = sub(holding.point, rotate(world[`${side}Foot`]!, held[side][fromHeld].offset))
+            const rolled = worldPivot(solvedAnkle, world[`${side}Foot`]!, side, point)
+            anchors[side] = { ...holding, point: [rolled[0], held[side][point].height, rolled[2]], pivot: contact.pivot }
           }
         }
         const anchor = anchors[side]!
         const point2 = anchor.pivot === 'flat' ? 'heel' : anchor.pivot
         if (anchor.pivot !== 'flat')
           world[`${side}Foot`] = repitch(travel, world[`${side}Foot`]!, side, anchor.point, point2, ankle)
-        targets[side] = sub(anchor.point, rotate(world[`${side}Foot`]!, travel.pivots[side][point2]))
+        else
+          world[`${side}Foot`] = notBelow(world[`${side}Foot`]!, sub(travel.pivots[side].ball, travel.pivots[side].heel))
+        // A planted foot's toes bend at the ball as the heel rises instead of dipping under the ground.
+        if (world[`${side}Toes`])
+          world[`${side}Toes`] = notBelow(world[`${side}Toes`]!, TOES_FORWARD)
+        targets[side] = sub(anchor.point, rotate(world[`${side}Foot`]!, held[side][point2].offset))
         correction[side] = length3(sub(targets[side]!, ankle)) / s
         release[side] = null
+        planted[side] = world[`${side}Foot`]!
       }
       else {
-        const held = anchors[side]
-        if (held) {
-          const point = held.pivot === 'flat' ? 'heel' : held.pivot
-          const yaw = wrapAngle(held.yaw - trackYaw)
-          const footRotation = multiply(yawQuat(yaw), world[`${side}Foot`]!)
-          const solved = sub(held.point, rotate(footRotation, travel.pivots[side][point]))
-          release[side] = { offset: sub(solved, ankle), yaw, left: RELEASE_SECONDS }
-          anchors[side] = null
+        const holding = anchors[side]
+        const last = planted[side]
+        if (holding && last) {
+          // The foot lifts from where the solve last held it, ankle and turn, and eases onto the track's swing.
+          const point = holding.pivot === 'flat' ? 'heel' : holding.pivot
+          const solved = sub(holding.point, rotate(last, held[side][point].offset))
+          release[side] = { offset: sub(solved, ankle), turn: multiply(last, conjugateQ(world[`${side}Foot`]!)), left: RELEASE_SECONDS }
         }
+        anchors[side] = null
+        planted[side] = null
         const easing = release[side]
         if (easing) {
           easing.left = Math.max(0, easing.left - dt)
           const weight = easing.left / RELEASE_SECONDS
           const eased = weight * weight * (3 - 2 * weight)
           targets[side] = add(ankle, scale3(easing.offset, eased))
-          turnFoot(world, side, easing.yaw * eased)
+          const turn = slerp(IDENTITY, easing.turn, eased)
+          world[`${side}Foot`] = multiply(turn, world[`${side}Foot`]!)
+          if (world[`${side}Toes`])
+            world[`${side}Toes`] = multiply(yawQuat(yawOf(turn)), world[`${side}Toes`]!)
           if (easing.left === 0)
             release[side] = null
         }
@@ -570,6 +630,28 @@ export function createRigSolver(rig: LibraryRig) {
     const rate = Math.min(1, dt / 0.08)
     hipsDrop = needed > hipsDrop ? needed : hipsDrop + (needed - hipsDrop) * rate
     const solvedHips: Vec3 = [hips[0], hips[1] - hipsDrop, hips[2]]
+
+    // A lifted foot never dips under the ground the planted feet stand on: the tracks are authored on the reference
+    // body, whose late-swing heel and toe-off ball pass a little below it, and the lowered hips carry the swinging leg
+    // down too. Its toes point no lower than level, and its ankle rises just enough to keep its heel, its ball and the
+    // toe sole under its toe joint on or above the ground.
+    for (const side of FEET) {
+      if (pose.contacts[side])
+        continue
+      const ankle = targets[side] ?? legJoints(side, solvedHips).ankle
+      const foot = world[`${side}Foot`]!
+      const toes = world[`${side}Toes`]
+      if (toes)
+        world[`${side}Toes`] = notBelow(toes, TOES_FORWARD)
+      const ball = held[side].ball
+      const lowest = Math.min(
+        add(ankle, rotate(foot, travel.pivots[side].heel))[1],
+        add(ankle, rotate(foot, travel.pivots[side].ball))[1],
+        add(ankle, rotate(foot, ball.offset))[1] - ball.height,
+      )
+      if (lowest < 0)
+        targets[side] = [ankle[0], ankle[1] - lowest, ankle[2]]
+    }
 
     for (const side of FEET) {
       const target = targets[side]

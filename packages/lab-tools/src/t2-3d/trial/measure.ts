@@ -3,6 +3,7 @@ import type { Foot, Quat, Vec3 } from '@proj-airi/motion-library'
 
 import type { TrialBody } from './bodies'
 
+import { heldPivots } from '@proj-airi/motion-driver-humanoid/library'
 import { rotate } from '@proj-airi/motion-library'
 
 const FEET = ['left', 'right'] as const
@@ -24,13 +25,13 @@ export interface ContactMeasure {
 
 /**
  * Measures where the final bones put each planted pivot, after the format's own frame: MMD grants and physics, VRM
- * constraints and springs, against the world anchor the shared solver held. The pivot is the rig's heel or ball point carried by the final ankle's rotation from rest.
+ * constraints and springs, against the world anchor the shared solver held. The pivot is the rig's heel or ball point as the solver holds it (`heldPivots`) carried by the final ankle's rotation from rest.
  */
 export function createContactMeasure(body: TrialBody) {
   const travel = body.rig.travel
   if (!travel.available)
     throw new Error(`the trial walks, and this rig cannot (${travel.reason})`)
-  const { pivots } = travel
+  const pivots = heldPivots(body.rig)
   const open: Record<Foot, string | null> = { left: null, right: null }
   const drifts: number[] = []
   let segments = 0
@@ -71,7 +72,7 @@ export function createContactMeasure(body: TrialBody) {
 
   function pivotPoint(foot: Foot, pivot: 'heel' | 'ball'): Vec3 {
     const { position, turn } = body.ankle(foot)
-    const offset = rotate(turn as Quat, pivots[foot][pivot])
+    const offset = rotate(turn as Quat, pivots[foot][pivot].offset)
     return [position[0] + offset[0], position[1] + offset[1], position[2] + offset[2]]
   }
 

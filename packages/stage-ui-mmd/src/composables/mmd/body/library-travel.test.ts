@@ -663,6 +663,33 @@ describe('mmd library travel', () => {
     expect(worst.posedError).toBeLessThan(0.05)
   })
 
+  it('keeps the toe joints she stands on still as the library takes her legs in full, with them above the floor', () => {
+    // She stands on the balls of her feet, which roll on the toe joints the library then holds. Seeding the heels from the
+    // ground under the joints, not from the joints, slid each joint as the blend reached full weight.
+    const { pipeline, body, bones, setInput, input } = bodyFixture(0, Math.PI, { toes: { height: 0.4 } })
+    setInput({ rootMotion: true, ...cursorAt(input.intent, new Vector3(30, 18, 2)) })
+    body.setLibraryTravel(library)
+    for (let frame = 0; frame < 300; frame++)
+      pipeline.step(1 / 60)
+    body.setLocomotionGoal({ goalX: 10, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'debug' })
+    const toes = ['左つま先', '右つま先'].map(name => bones.find(bone => bone.name === name)!)
+    const before = toes.map(toe => toe.getWorldPosition(new Vector3()))
+    let full = 0
+    let slide = 0
+    for (let frame = 0; frame < 60 && full < 3; frame++) {
+      pipeline.step(1 / 60)
+      if (body.diagnostics.locomotion!.weight >= 1)
+        full++
+      for (const [i, toe] of toes.entries()) {
+        const at = toe.getWorldPosition(new Vector3())
+        slide = Math.max(slide, Math.hypot(at.x - before[i]!.x, at.z - before[i]!.z))
+        before[i]!.copy(at)
+      }
+    }
+    expect(full).toBe(3)
+    expect(slide).toBeLessThan(0.02)
+  })
+
   it('stands her hips where the library puts them while a stance clip moves the center and groove', () => {
     // A stance clip keys the center and groove; the library's hips offset rode on top of them, so its legs, solved for
     // its own hips, carried the planted feet with the clip.

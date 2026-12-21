@@ -8,7 +8,7 @@ import type { MMDHeldPivot } from './feet'
 import type { MMDLocomotionGoal } from './locomotion'
 import type { MMDBodyPose } from './pose'
 
-import { createContactMeter, createStageTravel, facingTurnPending, placeLeg } from '@proj-airi/motion-driver-humanoid/library'
+import { createContactMeter, createStageTravel, facingTurnPending, heldPivots, placeLeg } from '@proj-airi/motion-driver-humanoid/library'
 import { BONE_GROUP, LIBRARY_BONES } from '@proj-airi/motion-library'
 import { Quaternion, Vector3 } from 'three'
 
@@ -95,12 +95,17 @@ export class MMDLibraryTravel {
   private readonly meters = { final: createContactMeter(), posed: createContactMeter() }
   private readonly point = new Vector3()
   private readonly ballAt = new Vector3()
+  private readonly jointAt = new Vector3()
   private readonly depth = new Vector3()
   private readonly pivotOffset = new Vector3()
   private readonly feet: { side: 'left' | 'right', node: Bone }[] = []
   private readonly feetSides: ('left' | 'right')[] = []
-  /** Each foot's heel and ball relative to its ankle at rest, in library axes, as the library's solver holds them. */
-  private readonly pivots: LibraryLegs['pivots']
+  /** Each foot's heel and ball relative to its ankle at rest, in library axes, as the library's solver holds them (`heldPivots`). */
+  private readonly pivots: Record<'left' | 'right', Record<'heel' | 'ball', Vec3>>
+  /** Each foot's heel and ball on the ground under its ankle at rest, which a stance is laid flat about. */
+  private readonly grounds: LibraryLegs['pivots']
+  /** How high the solver holds each ball above the ground: its toe joint's rest height. */
+  private readonly ballHeight: Record<'left' | 'right', number>
 
   /** Each leg's upper leg, lower leg and foot nodes, for `holdPlantedLegs`; absent when the rig lacks one. */
   private readonly legs: Partial<Record<'left' | 'right', { node: Bone, index: number }[]>> = {}
@@ -131,7 +136,10 @@ export class MMDLibraryTravel {
     this.groove = grooveNode && grooveIndex !== undefined ? { node: grooveNode, index: grooveIndex } : null
     if (!rig.travel.available)
       throw new Error('library travel needs a rig the library can walk')
-    this.pivots = rig.travel.pivots
+    const held = heldPivots(rig)
+    this.pivots = { left: { heel: held.left.heel.offset, ball: held.left.ball.offset }, right: { heel: held.right.heel.offset, ball: held.right.ball.offset } }
+    this.ballHeight = { left: held.left.ball.height, right: held.right.ball.height }
+    this.grounds = rig.travel.pivots
     for (const side of ['left', 'right'] as const) {
       const chain = (['UpperLeg', 'LowerLeg', 'Foot'] as const).map(part => this.nodes.find(entry => entry.bone === `${side}${part}`))
       if (chain.every(entry => entry !== undefined))
@@ -250,8 +258,8 @@ export class MMDLibraryTravel {
   }
 
   /** Where `side`'s heel or ball stands on the final bones, in world units. */
-  private pivotPoint(side: 'left' | 'right', node: Bone, pivot: 'heel' | 'ball', target: Vector3): Vector3 {
-    const offset = this.pivots[side][pivot]
+  private pivotPoint(side: 'left' | 'right', node: Bone, pivot: 'heel' | 'ball', target: Vector3, table: Readonly<Record<'left' | 'right', Record<'heel' | 'ball', Vec3>>> = this.pivots): Vector3 {
+    const offset = table[side][pivot]
     node.getWorldQuaternion(this.parentQuat)
     node.getWorldScale(this.depth)
     return node.getWorldPosition(target)
@@ -538,20 +546,28 @@ export class MMDLibraryTravel {
     const root = this.travel.root
     for (const { side, node } of this.feet) {
       const points = this.stanceFeet[side] ?? (this.stanceFeet[side] = { heel: [0, 0, 0], ball: [0, 0, 0] })
-      const heel = this.pivotPoint(side, node, 'heel', this.point)
-      const ball = this.pivotPoint(side, node, 'ball', this.ballAt)
+      const heel = this.pivotPoint(side, node, 'heel', this.point, this.grounds)
+      const ball = this.pivotPoint(side, node, 'ball', this.ballAt, this.grounds)
       // The library plants a foot flat, so a foot Natural left on its ball is laid down about that ball, and one rocked
-      // back on its heel about its heel: holding a raised heel's place would slide the ball as the heel came down.
+      // back on its heel about its heel: holding a raised heel's place would slide the ball as the heel came down. A ball
+      // rolls on its toe joint, which the solver holds where it stands, so a foot on its ball is laid down about the joint.
       this.stanceOnBall[side] = heel.y > ball.y
-      const [low, high] = heel.y > ball.y ? [ball, heel] : [heel, ball]
-      const length = low.distanceTo(high)
+      const length = heel.distanceTo(ball)
+      if (this.stanceOnBall[side]) {
+        const joint = this.pivotPoint(side, node, 'ball', this.jointAt)
+        ball.x = joint.x
+        ball.z = joint.z
+      }
+      const [low, high] = this.stanceOnBall[side] ? [ball, heel] : [heel, ball]
       const across = Math.hypot(high.x - low.x, high.z - low.z)
       if (across > 1e-6) {
         high.x = low.x + (high.x - low.x) * length / across
         high.z = low.z + (high.z - low.z) * length / across
       }
-      for (const [pivot, at] of [['heel', heel], ['ball', ball]] as const)
-        points[pivot] = this.flip ? [2 * root.x - at.x, 0, 2 * root.z - at.z] : [at.x, 0, at.z]
+      for (const [pivot, at] of [['heel', heel], ['ball', ball]] as const) {
+        const height = pivot === 'ball' ? this.ballHeight[side] : 0
+        points[pivot] = this.flip ? [2 * root.x - at.x, height, 2 * root.z - at.z] : [at.x, height, at.z]
+      }
     }
     this.stance.kept = true
   }

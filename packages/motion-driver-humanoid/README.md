@@ -99,7 +99,11 @@ deterministic motion algorithms for reusable character motion drivers.
   planted where it already stood (`plant`) keeps the heading of its heel-to-ball line, and keeps that turn off the
   track while it pivots on its ball, until it lifts. A
   heel or ball roll is re-pitched up to 25 degrees so a rig with a longer or higher foot keeps its ankle near the
-  track's. `libraryActRequest` turns an act into a director request whose duration is the act's longest track.
+  track's. A ball rolls on the toe joint (`heldPivots`), and planted toes bend there instead of dipping under the
+  ground; a flat foot's ball never tips below its heel; a lifted foot's ankle rises just enough to keep its heel, ball
+  and toe sole on the ground or above it, because the tracks, authored on the reference body, carry a late-swing heel
+  and a toe-off ball a little below it. Hosts that measure planted feet read the points `heldPivots` gives.
+  `libraryActRequest` turns an act into a director request whose duration is the act's longest track.
   `createLibraryTrial` drives a controlled scene through `decideBody`: goal cues are debug walk goals, wave and nod
   cues gesture requests and a bow a full action, touch and look cues go to the performer, and the trial reports each
   act's end to the director as a host does.
