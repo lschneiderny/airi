@@ -287,7 +287,7 @@ export class BodyCollision {
    * by default fitted here (`fitBody`); a body another corrector on the same traits and rest was fitted to is taken as
    * it is. The fit clears the rest hang with a settled key's headroom, so the rest needs no correction here.
    */
-  constructor(private readonly traits: BodyRigTraits, rest: Float32Array, readonly body: FittedBody = fitBody(traits, rest)) {
+  constructor(traits: BodyRigTraits, rest: Float32Array, readonly body: FittedBody = fitBody(traits, rest)) {
     const skin = (side: BodySide) => {
       const { upperArm, forearm } = traits.arms[side]
       return SKIN * Math.min(Math.hypot(upperArm.x, upperArm.y, upperArm.z), Math.hypot(forearm.x, forearm.y, forearm.z))
@@ -391,7 +391,7 @@ export class BodyCollision {
     const start = ARM_START[side]
     const skin = this.skin[side] * skinWeight
     const contacts = this.query.contacts
-    const chest = this.query.skeleton.frames[(['spine0', 'spine1', 'spine2', 'spine3'] as const)[this.traits.spineChain.length - 1]]
+    const chest = this.query.skeleton.armFrame(side)
     const sigma = side === 'left' ? 1 : -1
     let capped = false
     this.keep.fill(Number.NaN)

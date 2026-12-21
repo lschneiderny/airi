@@ -31,6 +31,50 @@ describe('canonical geometry', () => {
     expect(Math.atan2(head[2], head[8])).toBeCloseTo(0.12 - 0.07 + 0.04, 6)
   })
 
+  it.each(['left', 'right'] as const)('hangs the %s arm from its parent link, so a turn of the links above it leaves the shoulder where it was (issue 502)', (side) => {
+    // A chain that runs above the shoulders: the arm hangs from the second of four links.
+    const chain = [11, 13, 13.6, 14.2].map(y => ({ x: 0, y, z: 0 }))
+    const lowered = { ...traits, spineChain: chain, arms: { ...traits.arms, [side]: { ...traits.arms[side], parentLink: 1 } } }
+    const shoulder = (rig: typeof traits, upper: number) => {
+      const channels = new Float32Array(BODY_CHANNELS.length)
+      channels[channelIndex('lowerRoll')] = 0.1
+      channels[channelIndex('upperRoll')] = upper
+      channels[channelIndex('upperPitch')] = -upper
+      const skeleton = new BodySkeleton(rig)
+      skeleton.update(channels)
+      const at = skeleton.arm(side, channels).shoulder
+      return { x: at.x, y: at.y, z: at.z }
+    }
+    // The upper control also turns the parent link a little, so compare against the parent frame, not a fixed point.
+    const skeleton = new BodySkeleton(lowered)
+    for (const upper of [0, 0.3]) {
+      const channels = new Float32Array(BODY_CHANNELS.length)
+      channels[channelIndex('lowerRoll')] = 0.1
+      channels[channelIndex('upperRoll')] = upper
+      channels[channelIndex('upperPitch')] = -upper
+      skeleton.update(channels)
+      const frame = skeleton.frames.spine1
+      expect(skeleton.armFrame(side)).toBe(frame)
+      const arm = traits.arms[side]
+      const local = { x: arm.shoulder.x - chain[1].x, y: arm.shoulder.y - chain[1].y, z: arm.shoulder.z - chain[1].z }
+      const expected = {
+        x: frame[0] * local.x + frame[1] * local.y + frame[2] * local.z + frame[9],
+        y: frame[3] * local.x + frame[4] * local.y + frame[5] * local.z + frame[10],
+        z: frame[6] * local.x + frame[7] * local.y + frame[8] * local.z + frame[11],
+      }
+      const at = skeleton.arm(side, channels).shoulder
+      expect(Math.hypot(at.x - expected.x, at.y - expected.y, at.z - expected.z)).toBeLessThan(1e-9)
+    }
+    // Without a parent link the arm hangs from the last link, as before, and the same turn moves its shoulder further.
+    const last = { ...traits, spineChain: chain }
+    const moved = (rig: typeof traits) => {
+      const a = shoulder(rig, 0)
+      const b = shoulder(rig, 0.3)
+      return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
+    }
+    expect(moved(last)).toBeGreaterThan(moved(lowered) + 0.1)
+  })
+
   it.each(['left', 'right'] as const)('solves a shoulder-relative arm key back to its target on the %s', (side) => {
     const arm = traits.arms[side]
     const upperLength = Math.hypot(arm.upperArm.x, arm.upperArm.y, arm.upperArm.z)

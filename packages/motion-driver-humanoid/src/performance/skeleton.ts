@@ -160,14 +160,23 @@ export class BodySkeleton {
     composeTransform(this.frames.head, this.frames.neck, this.local)
   }
 
+  /** The spine frame this side's arm hangs from (`BodyArmTraits.parentLink`). */
+  armFrame(side: BodySide): BodyTransform {
+    return this.frames[spineNames[this.armLink(side)]]
+  }
+
+  private armLink(side: BodySide): number {
+    return this.traits.arms[side].parentLink ?? this.traits.spineChain.length - 1
+  }
+
   /** Borrowed scratch; valid until the next arm call. U=Rx(-flex)Rz(side*abduct)Ry(-side*twist). */
   arm(side: BodySide, channels: ArrayLike<number>) {
     const arm = this.traits.arms[side]
     const start = ARM_START[side]
     const sigma = side === 'left' ? 1 : -1
-    const last = this.traits.spineChain.length - 1
-    const chest = this.frames[spineNames[last]]
-    const restChest = this.traits.spineChain[last]
+    const link = this.armLink(side)
+    const chest = this.frames[spineNames[link]]
+    const restChest = this.traits.spineChain[link]
     this.angles[0] = arm.clavicle ? -sigma * channels[start + 1] : 0
     this.angles[1] = 0
     this.angles[2] = arm.clavicle ? sigma * channels[start] : 0

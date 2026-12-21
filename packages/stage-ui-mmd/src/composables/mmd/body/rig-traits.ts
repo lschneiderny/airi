@@ -93,6 +93,20 @@ export function buildBodyRigTraits(
   if (!hips || !neck || !head || legLength === null || !(legLength > 0) || rig.spineChain.length < 1 || rig.spineChain.length > 4)
     return null
   const spineChain = rig.spineChain.map(link => vec(link.position))
+  const chainIndices = rig.spineChain.map(link => indexByName.get(link.name))
+  // The chain link the arm hangs from: the first link on the clavicle's (or upper arm's) parent path. A link above the
+  // shoulders turns the neck and not the arms (issue 502). Bone indices bound the walk, so a parent loop or an index past
+  // the bones (a root, as three-mmd loads it) ends it.
+  const parentLink = (name: string | null | undefined): number | undefined => {
+    let index = name ? indexByName.get(name) : undefined
+    for (let steps = 0; index !== undefined && index >= 0 && index < pmx.bones.length && steps < pmx.bones.length; steps++) {
+      const link = chainIndices.indexOf(index)
+      if (link >= 0)
+        return link
+      index = pmx.bones[index].parentBoneIndex
+    }
+    return undefined
+  }
   const arm = (side: Side): BodyArmTraits | null => {
     const shoulder = bone(`${side}UpperArm`)
     const elbow = bone(`${side}LowerArm`)
@@ -116,6 +130,7 @@ export function buildBodyRigTraits(
       fingers: present.length === fingerNames.length ? 'full' : present.length > 0 ? 'partial' : 'none',
       twist: rig.twist[side].arm !== null && rig.twist[side].wrist !== null,
       restAbduct: model.rest[side].abduct,
+      parentLink: parentLink(rig.bones[`${side}Shoulder`] ?? rig.bones[`${side}UpperArm`]),
     }
   }
   const left = arm('left')

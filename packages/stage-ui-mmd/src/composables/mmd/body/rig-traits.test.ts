@@ -68,6 +68,17 @@ describe('buildBodyRigTraits', () => {
     expect(traits?.colliders[2]).toMatchObject({ bone: 'head', shape: 'sphere', radius: 0.7, centre: { x: expect.closeTo(0.1, 9), y: expect.closeTo(1, 9), z: expect.closeTo(0, 9) } })
   })
 
+  it.each([2, 4] as const)('hangs each arm from the spine link its clavicle hangs from, on a %i-link chain (issue 502)', (spine) => {
+    // The fixture's clavicles hang from 上半身2: the last link of two, the second of four.
+    const { mmd, rig } = bodyFixture(0, Math.PI, { spine })
+    const { skeleton, bindMatrix } = mmd.mesh
+    const traits = buildBodyRigTraits(mmd.pmx, rig, { volumes: [], rest: defaultRest }, [], { boneInverses: skeleton.boneInverses, bindMatrix })?.traits
+
+    expect(traits?.spineChain).toHaveLength(spine)
+    expect(traits?.arms.left.parentLink).toBe(1)
+    expect(traits?.arms.right.parentLink).toBe(1)
+  })
+
   it('returns null for a rig without arms', () => {
     const { mmd, rig } = bodyFixture(0, Math.PI, { arms: false })
     const { skeleton, bindMatrix } = mmd.mesh

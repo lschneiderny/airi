@@ -112,6 +112,12 @@ export interface BodyArmTraits {
    * the pose every arm form starts from all take it.
    */
   readonly restAbduct: number
+  /**
+   * The `spineChain` link the clavicle (or, without one, the upper arm) hangs from, 0-based. Absent means the last
+   * link. A rig whose chain runs above the shoulders, such as an MMD 上半身3 between 上半身2 and the neck, hangs the
+   * arms lower on it, and a turn of a link above them moves the neck but not the shoulders (issue 502).
+   */
+  readonly parentLink?: number
 }
 
 export interface BodyRigTraits {
