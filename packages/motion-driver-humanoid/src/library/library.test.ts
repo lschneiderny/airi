@@ -10,7 +10,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { chooseTravel } from './matching'
 import { yawQuat } from './math'
 import { createLibraryPerformer } from './performer'
-import { buildLibraryRig, createRigSolver, restingLibraryPose } from './rig'
+import { buildLibraryRig, createRigSolver, heldPivots, restingLibraryPose } from './rig'
 import { createLibraryTrial } from './trial'
 
 let library: MotionLibrary
@@ -22,9 +22,10 @@ beforeAll(async () => {
 const DT = 1 / 60
 const START = { x: 0, z: 0, yaw: Math.PI / 2, restPhase: 0 }
 
-function run(options: { seconds: number, cues: LibraryTrialCue[], start?: typeof START, seed?: number }): LibraryTrialFrame[] {
+function run(options: { seconds: number, cues: LibraryTrialCue[], start?: typeof START, seed?: number, dt?: number }): LibraryTrialFrame[] {
   const trial = createLibraryTrial({ library, seed: options.seed ?? 1, start: options.start ?? START, cues: options.cues })
-  return Array.from({ length: Math.round(options.seconds / DT) }, () => trial.step(DT))
+  const dt = options.dt ?? DT
+  return Array.from({ length: Math.round(options.seconds / dt) }, () => trial.step(dt))
 }
 
 function chosen(frames: Pick<LibraryTrialFrame, 'events'>[]): string[] {
@@ -329,9 +330,22 @@ describe('library trial', () => {
   })
 })
 
+/** Forward kinematics of a solved rig pose: each present bone's joint, in model units. */
+function positions(rig: ReturnType<typeof buildLibraryRig>, pose: RigPose): Partial<Record<LibraryBone, Vec3>> {
+  const position: Partial<Record<LibraryBone, Vec3>> = { hips: pose.hips }
+  for (const bone of rig.bones) {
+    const parent = rig.parent[bone]
+    if (!parent)
+      continue
+    const offset = rotate(pose.rotations[parent]!, [rig.rest[bone]![0] - rig.rest[parent]![0], rig.rest[bone]![1] - rig.rest[parent]![1], rig.rest[bone]![2] - rig.rest[parent]![2]])
+    position[bone] = [position[parent]![0] + offset[0], position[parent]![1] + offset[1], position[parent]![2] + offset[2]]
+  }
+  return position
+}
+
 describe('rig solver', () => {
-  /** The reference body at rest, then the same body with longer shins and arms hanging in an A pose. */
-  function restOf(shin: number, armDrop: number) {
+  /** The reference body at rest, then the same body with longer shins, arms hanging in an A pose and a higher toe joint. */
+  function restOf(shin: number, armDrop: number, toeHeight = 0.02) {
     const world = solveWorld([0, REST_HIPS_HEIGHT, 0], {})
     const joints = { ...world.position }
     for (const side of ['left', 'right'] as const) {
@@ -343,7 +357,7 @@ describe('rig solver', () => {
       joints[`${side}LowerArm`] = [shoulder[0] + along(0.28)[0], shoulder[1] + along(0.28)[1], 0]
       joints[`${side}Hand`] = [shoulder[0] + along(0.53)[0], shoulder[1] + along(0.53)[1], 0]
     }
-    const lift = joints.leftToes[1] - 0.02
+    const lift = joints.leftToes[1] - toeHeight
     for (const bone of Object.keys(joints) as (keyof typeof joints)[])
       joints[bone] = [joints[bone][0], joints[bone][1] - lift, joints[bone][2]]
     return { joints }
@@ -353,7 +367,7 @@ describe('rig solver', () => {
     const rig = buildLibraryRig(restOf(shin, armDrop))
     if (!rig.travel.available)
       throw new Error(`expected a rig that walks, got ${rig.travel.reason}`)
-    const { pivots } = rig.travel
+    const pivots = heldPivots(rig)
     const solver = createRigSolver(rig)
     // A walk out, a wave, a pivot stop for a goal behind her, a turn on the spot and the walk back.
     const frames = run({ seconds: 12, cues: [{ at: 0.2, kind: 'goal', x: 4, urgency: 0.5 }, { at: 2, kind: 'wave', target: [4, 1.4, 2] }, { at: 3.6, kind: 'goal', x: 0, urgency: 0.5 }] })
@@ -362,14 +376,7 @@ describe('rig solver', () => {
     for (const frame of frames) {
       const { pose, report } = solver.solve(frame.pose, DT)
       // Forward kinematics of the solved rig, with each pivot measured where the rig's own foot puts it.
-      const position: Partial<Record<string, Vec3>> = { hips: pose.hips }
-      for (const bone of rig.bones) {
-        const parent = rig.parent[bone]
-        if (!parent)
-          continue
-        const offset = rotate(pose.rotations[parent]!, [rig.rest[bone]![0] - rig.rest[parent]![0], rig.rest[bone]![1] - rig.rest[parent]![1], rig.rest[bone]![2] - rig.rest[parent]![2]])
-        position[bone] = [position[parent]![0] + offset[0], position[parent]![1] + offset[1], position[parent]![2] + offset[2]]
-      }
+      const position = positions(rig, pose)
       for (const foot of ['left', 'right'] as const) {
         const contact = frame.pose.contacts[foot]
         expect(report.reach[foot]).toBeLessThan(0.01)
@@ -378,32 +385,53 @@ describe('rig solver', () => {
           continue
         }
         const pivot = contact.pivot === 'ball' ? 'ball' : 'heel'
-        const at = rotate(pose.rotations[`${foot}Foot`]!, pivots[foot][pivot])
+        const at = rotate(pose.rotations[`${foot}Foot`]!, pivots[foot][pivot].offset)
         const point: Vec3 = [position[`${foot}Foot`]![0] + at[0], position[`${foot}Foot`]![1] + at[1], position[`${foot}Foot`]![2] + at[2]]
         const same = held[foot] && held[foot]!.id === contact.id && held[foot]!.pivot === pivot
         if (!same)
           held[foot] = { id: contact.id, pivot, point }
-        worst = Math.max(worst, Math.hypot(point[0] - held[foot]!.point[0], point[2] - held[foot]!.point[2]) / rig.legLength, Math.abs(point[1]) / rig.legLength)
+        worst = Math.max(worst, Math.hypot(point[0] - held[foot]!.point[0], point[2] - held[foot]!.point[2]) / rig.legLength, Math.abs(point[1] - pivots[foot][pivot].height) / rig.legLength)
       }
     }
     expect(worst).toBeLessThan(0.005)
+  })
+
+  it.each([[0.5, 0.02, 60], [0.55, 0.04, 60], [0.55, 0.04, 144]])('keeps every foot on or above the ground through walks, stops and turns on a rig with shin %s and toe joint %s high at %s Hz', (shin, toeHeight, hz) => {
+    const rig = buildLibraryRig(restOf(shin, 0, toeHeight))
+    if (!rig.travel.available)
+      throw new Error(`expected a rig that walks, got ${rig.travel.reason}`)
+    const { pivots } = rig.travel
+    const solver = createRigSolver(rig)
+    const frames = run({ dt: 1 / hz, seconds: 12, cues: [{ at: 0.2, kind: 'goal', x: 4, urgency: 0.5 }, { at: 3.6, kind: 'goal', x: 0, urgency: 0.5 }, { at: 8, kind: 'goal', x: 0.6, urgency: 0.6 }] })
+    let lowest = Infinity
+    for (const frame of frames) {
+      const { pose } = solver.solve(frame.pose, 1 / hz)
+      const position = positions(rig, pose)
+      for (const foot of ['left', 'right'] as const) {
+        const ankle = position[`${foot}Foot`]!
+        const toes = position[`${foot}Toes`]!
+        const at = (from: Vec3, rotation: Quat, offset: Vec3) => from[1] + rotate(rotation, offset)[1]
+        // Heel and ball under the foot, and the sole of the toes under their joint and a toe length ahead of it.
+        lowest = Math.min(
+          lowest,
+          at(ankle, pose.rotations[`${foot}Foot`]!, pivots[foot].heel),
+          at(ankle, pose.rotations[`${foot}Foot`]!, pivots[foot].ball),
+          at(toes, pose.rotations[`${foot}Toes`]!, [0, -toeHeight, 0]),
+          at(toes, pose.rotations[`${foot}Toes`]!, [0, -toeHeight, 0.05]),
+        )
+      }
+    }
+    expect(lowest / rig.legLength).toBeGreaterThan(-1e-3)
   })
 
   it('plants a foot where it already stands at the heading it stands at, and holds it there until it lifts', () => {
     const rig = buildLibraryRig(referenceRest())
     if (!rig.travel.available)
       throw new Error(`expected a rig that walks, got ${rig.travel.reason}`)
-    const { pivots } = rig.travel
+    const pivots = heldPivots(rig)
     const pivotOf = (pose: RigPose, foot: Foot, pivot: 'heel' | 'ball'): Vec3 => {
-      const position: Partial<Record<string, Vec3>> = { hips: pose.hips }
-      for (const bone of rig.bones) {
-        const parent = rig.parent[bone]
-        if (!parent)
-          continue
-        const offset = rotate(pose.rotations[parent]!, [rig.rest[bone]![0] - rig.rest[parent]![0], rig.rest[bone]![1] - rig.rest[parent]![1], rig.rest[bone]![2] - rig.rest[parent]![2]])
-        position[bone] = [position[parent]![0] + offset[0], position[parent]![1] + offset[1], position[parent]![2] + offset[2]]
-      }
-      const at = rotate(pose.rotations[`${foot}Foot`]!, pivots[foot][pivot])
+      const position = positions(rig, pose)
+      const at = rotate(pose.rotations[`${foot}Foot`]!, pivots[foot][pivot].offset)
       return [position[`${foot}Foot`]![0] + at[0], 0, position[`${foot}Foot`]![2] + at[2]]
     }
     // She stands with each foot turned 40° off the track's heading about its heel, as Natural leaves her after turning

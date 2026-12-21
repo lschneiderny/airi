@@ -22,7 +22,7 @@ export function cursorAt(intent: MMDBodyInput['intent'], point: Vector3): Pick<M
   return { intent: { ...intent, gaze: { ...intent.gaze, on: 'cursor' } }, points: { cursor: point, chat: null, camera: new Vector3(0, 21, 40) } }
 }
 
-export function bodyFixture(eyeBindYaw = 0, kneeMax = Math.PI, options: { hair?: boolean, arms?: boolean, hand?: FixtureHand, twist?: FixtureTwist, bodies?: boolean, extraBodies?: ExtraBody[], spine?: 1 | 2 | 3 | 4, toes?: boolean, toeIk?: boolean, groove?: boolean, skin?: boolean | FixtureShell[] } = {}) {
+export function bodyFixture(eyeBindYaw = 0, kneeMax = Math.PI, options: { hair?: boolean, arms?: boolean, hand?: FixtureHand, twist?: FixtureTwist, bodies?: boolean, extraBodies?: ExtraBody[], spine?: 1 | 2 | 3 | 4, toes?: boolean | { height: number }, toeIk?: boolean, groove?: boolean, skin?: boolean | FixtureShell[] } = {}) {
   const mesh = new SkinnedMesh(new BufferGeometry(), new MeshBasicMaterial())
   const definitions: Array<{ name: string, parent: number, position: [number, number, number], axisLimit?: [number, number, number], append?: { parent: string, ratio: number } }> = [
     { name: 'センター', parent: -1, position: [0, 10, 0] },
@@ -69,11 +69,12 @@ export function bodyFixture(eyeBindYaw = 0, kneeMax = Math.PI, options: { hair?:
     }
     definitions[5] = { ...neck, parent, position: [0, 2 / (links + 1), 0] }
   }
-  // `toes` appends the つま先 bones one unit below and 1.5 ahead of each ankle, after every indexed bone. `toeIk` adds
+  // `toes` appends the つま先 bones one unit below and 1.5 ahead of each ankle, on the floor, or `height` above it, after
+  // every indexed bone. `toeIk` adds
   // them with a つま先ＩＫ under each leg IK bone that turns the ankle, so the leg IK bone's rotation sets the foot's turn.
   if (options.toes || options.toeIk) {
     for (const side of ['左', '右'])
-      definitions.push({ name: `${side}つま先`, parent: definitions.findIndex(definition => definition.name === `${side}足首`), position: [0, -1, 1.5] })
+      definitions.push({ name: `${side}つま先`, parent: definitions.findIndex(definition => definition.name === `${side}足首`), position: [0, -1 + (typeof options.toes === 'object' ? options.toes.height : 0), 1.5] })
   }
   if (options.toeIk) {
     for (const side of ['左', '右'])

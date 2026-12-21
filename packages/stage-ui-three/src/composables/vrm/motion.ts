@@ -1,5 +1,5 @@
 import type { VRMCore } from '@pixiv/three-vrm-core'
-import type { ContactPivot, LibraryActBody, LibraryActReading, LibraryActRequest, LibraryLegs, LibraryRig, LibrarySpeech, LibraryStyle, RigPose, StageTravel, StageTravelFrame, StageTravelMeasure, StageTravelRequest, TravelStatus } from '@proj-airi/motion-driver-humanoid/library'
+import type { ContactPivot, LibraryActBody, LibraryActReading, LibraryActRequest, LibraryRig, LibrarySpeech, LibraryStyle, RigPose, StageTravel, StageTravelFrame, StageTravelMeasure, StageTravelRequest, TravelStatus } from '@proj-airi/motion-driver-humanoid/library'
 import type { Foot, MotionLibrary, Vec3 } from '@proj-airi/motion-library'
 import type { AnimationClip, AnimationMixer, Object3D } from 'three'
 
@@ -7,7 +7,7 @@ import type { VRMMotionFailure, VRMMotionMode, VRMMotionStatus } from '../../sto
 import type { VRMArmsMeasurement, VRMArmSprings } from './arms'
 
 import { errorMessageFrom } from '@moeru/std'
-import { buildLibraryRig, createContactMeter, createRigSolver, createStageTravel, DEFAULT_STYLE, emptyActReading, facingTurnPending, LIBRARY_ARM_HANG, readLibraryActs, remainingSpeech, restingLibraryPose, travelStatus } from '@proj-airi/motion-driver-humanoid/library'
+import { buildLibraryRig, createContactMeter, createRigSolver, createStageTravel, DEFAULT_STYLE, emptyActReading, facingTurnPending, heldPivots, LIBRARY_ARM_HANG, readLibraryActs, remainingSpeech, restingLibraryPose, travelStatus } from '@proj-airi/motion-driver-humanoid/library'
 import { loadMotionLibrary } from '@proj-airi/motion-library'
 import { Quaternion, Vector3 } from 'three'
 
@@ -106,7 +106,7 @@ export class VRMMotion {
   private restSeconds = 0
   /** Her planted feet on the final skeleton, measured as MMD's are. */
   private readonly meter = createContactMeter()
-  /** Each foot's raw bone with its heel and ball in that bone's frame; empty on a rig the library cannot walk. */
+  /** Each foot's raw bone with its heel and ball as the solver holds them, in that bone's frame; empty on a rig the library cannot walk. */
   private readonly feet: { foot: Foot, node: Object3D, points: Record<ContactPivot, Vector3> }[] = []
   private readonly feetNames: Foot[] = []
   private feetMeasure: StageTravelMeasure['feet'] | null = null
@@ -140,7 +140,7 @@ export class VRMMotion {
     if (rig)
       this.safePose = createRigSolver(rig).solve(restingLibraryPose(), 0).pose
     if (rig?.travel.available)
-      this.bindFeet(rig.travel.pivots)
+      this.bindFeet(rig)
   }
 
   get status(): Omit<VRMMotionStatus, 'modelId'> {
@@ -423,10 +423,12 @@ export class VRMMotion {
   }
 
   /**
-   * Finds each foot's raw bone and puts its heel and ball, measured at rest in library axes relative to the ankle, into
-   * that bone's frame, so `measure` reads them off the skeleton the renderer draws whatever rest turn the bone has.
+   * Finds each foot's raw bone and puts its heel and ball as the solver holds them (`heldPivots`), measured at rest in
+   * library axes relative to the ankle, into that bone's frame, so `measure` reads them off the skeleton the renderer
+   * draws whatever rest turn the bone has.
    */
-  private bindFeet(pivots: LibraryLegs['pivots']): void {
+  private bindFeet(rig: LibraryRig): void {
+    const pivots = heldPivots(rig)
     const flip = facingFlip(this.vrm)
     this.vrm.humanoid.resetNormalizedPose()
     this.vrm.humanoid.update()
@@ -438,7 +440,7 @@ export class VRMMotion {
         continue
       const ankle = node.getWorldPosition(new Vector3())
       const point = (offset: Vec3) => node.worldToLocal(new Vector3(flip ? -offset[0] : offset[0], offset[1], flip ? -offset[2] : offset[2]).applyQuaternion(turn).add(ankle))
-      this.feet.push({ foot, node, points: { heel: point(pivots[foot].heel), ball: point(pivots[foot].ball) } })
+      this.feet.push({ foot, node, points: { heel: point(pivots[foot].heel.offset), ball: point(pivots[foot].ball.offset) } })
       this.feetNames.push(foot)
     }
   }
