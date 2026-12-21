@@ -1,8 +1,10 @@
 import type { VRMSpringBoneManager } from '@pixiv/three-vrm'
 import type { VRMCore, VRMHumanBoneName } from '@pixiv/three-vrm-core'
 import type { BodyMeshSource, BodyModel, BodyModelSummary } from '@proj-airi/motion-driver-humanoid/body-model'
+import type { LibraryBodyVolume } from '@proj-airi/motion-driver-humanoid/library'
 import type { BodyBone, BodyCollider } from '@proj-airi/motion-driver-humanoid/performance'
 import type { Vec3 } from '@proj-airi/motion-driver-humanoid/types'
+import type { LibraryBone, Vec3 as LibraryVec3 } from '@proj-airi/motion-library'
 import type { Object3D, SkinnedMesh } from 'three'
 
 import { VRMSpringBoneColliderShapeCapsule, VRMSpringBoneColliderShapeSphere } from '@pixiv/three-vrm'
@@ -244,7 +246,8 @@ const SPINE_BONES: readonly BodyBone[] = ['spine0', 'spine1', 'spine2', 'spine3'
  * which is only reported. Everything is read in `vrm.scene`'s frame, which carries her travel root, so where she
  * stands and which way she faces do not change a reading.
  *
- * The body model is built on the first measurement, so a stage that never publishes diagnostics never builds it.
+ * The body model is built once, by `libraryBody` when `VRMMotion` loads the model, or else on the first measurement; the
+ * measurement itself runs only when a host publishes diagnostics.
  */
 export class VRMArms {
   private model: { volumes: readonly PosedVolume[], summary: BodyModelSummary } | null | undefined
@@ -282,12 +285,52 @@ export class VRMArms {
 
   /** The body model's hard volumes posed on the raw bones, built on the first call; null when the rig lacks a bone it needs. */
   private volumes(): { volumes: readonly PosedVolume[], summary: BodyModelSummary } | null {
-    if (this.model !== undefined)
-      return this.model
+    if (this.model === undefined)
+      this.build()
+    return this.model!
+  }
+
+  /** Builds the body model and keeps only its posed volumes and summary, so the mesh copies it reads are not retained. */
+  private build(): { model: BodyModel, source: BodyMeshSource } | null {
     const source = buildVRMBodyMeshSource(this.vrm, this.springs, this.data)
     const model = source && buildBodyModel(source)
     this.model = source && model ? { volumes: this.pose(model, source), summary: summariseBodyModel(model) } : null
-    return this.model
+    return source && model ? { model, source } : null
+  }
+
+  /**
+   * The body model's hard volumes on the library rig whose rest joints are `joints` (`readVRMLibraryRest`), for the rig
+   * solver to keep her arms clear of (`LibraryRigRest.body`). Builds the body model, so call it once, when the
+   * model loads. Empty when the model gives no body.
+   */
+  libraryBody(joints: Readonly<Partial<Record<LibraryBone, LibraryVec3>>>): LibraryBodyVolume[] {
+    const built = this.build()
+    if (!built)
+      return []
+    const { model, source } = built
+    const names = new Map<number, LibraryBone>()
+    for (const name of RAW_BONES) {
+      const node = this.data.raw[name]
+      const index = node && this.data.index.get(node)
+      if (index !== undefined && index !== null)
+        names.set(index, name)
+    }
+    const canonical = (bone: BodyBone): number => bone === 'hips' || bone === 'neck' || bone === 'head'
+      ? source.canonical[bone]
+      : source.canonical.spine[Math.min(SPINE_BONES.indexOf(bone), source.canonical.spine.length - 1)]
+    const rotation = new Quaternion()
+    return model.volumes.flatMap((volume) => {
+      const follows = volume.leg && source.canonical.legs ? source.canonical.legs[volume.leg.side][volume.leg.segment === 'thigh' ? 'upper' : 'lower'] : canonical(volume.bone)
+      const bone = names.get(follows)
+      const rest = bone && joints[bone]
+      if (!bone || !rest)
+        return []
+      const anchor = source.bones[canonical(volume.bone)].position
+      rotation.setFromEuler(new Euler(volume.rotation.pitch, volume.rotation.yaw, volume.rotation.roll, 'YXZ'))
+      // The body model's frame and the library's share axes: +X her left, +Y up, +Z forward, at the model's origin.
+      const offset: LibraryVec3 = [anchor.x + volume.centre.x - rest[0], anchor.y + volume.centre.y - rest[1], anchor.z + volume.centre.z - rest[2]]
+      return [{ bone, offset, rotation: [rotation.x, rotation.y, rotation.z, rotation.w], shape: volume, reach: boundingRadius(volume) }]
+    })
   }
 
   /**

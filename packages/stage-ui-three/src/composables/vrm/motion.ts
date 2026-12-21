@@ -121,8 +121,11 @@ export class VRMMotion {
     this.loadLibrary = options.loadLibrary ?? loadMotionLibrary
     this.loadIdle = options.loadIdle ?? loadIdleClip
     let rig: LibraryRig | null = null
+    this.arms = new VRMArms(vrm, options.springs ?? null)
     try {
-      rig = buildLibraryRig(readVRMLibraryRest(vrm))
+      const rest = readVRMLibraryRest(vrm)
+      // Her body, measured once from the skinned mesh, keeps her arms clear of her hips and rigid clothing.
+      rig = buildLibraryRig({ ...rest, body: this.arms.libraryBody(rest.joints) })
     }
     catch {
       // three-vrm requires hips on every humanoid, so this is a malformed file; the status reports it.
@@ -138,7 +141,6 @@ export class VRMMotion {
       this.safePose = createRigSolver(rig).solve(restingLibraryPose(), 0).pose
     if (rig?.travel.available)
       this.bindFeet(rig.travel.pivots)
-    this.arms = new VRMArms(vrm, options.springs ?? null)
   }
 
   get status(): Omit<VRMMotionStatus, 'modelId'> {
