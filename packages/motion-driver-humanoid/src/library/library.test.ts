@@ -467,7 +467,7 @@ describe('rig solver', () => {
     expect(worst).toBeLessThan(0.005)
   })
 
-  it.each([3, -3])('holds a foot planted where it stands on its ball by that ball until the track sets its heel down, the track pitching it %s°', (tilt) => {
+  it.each([[[3]], [[-3]], [[-3, 3]]])('holds a foot planted where it stands on its ball by that ball until the track sets its heel down, the track pitching it %j°', (tilts) => {
     // Taken from a stance on the balls of her feet, a foot the track stands flat but rocks toe-up was held by its heel, so
     // its toe joint rose and slid on the first frames the library held it (0.055 and 0.023 units on the stage fixture).
     const rig = buildLibraryRig(restOf(0.5, 0, 0.04))
@@ -479,11 +479,12 @@ describe('rig solver', () => {
       const at = rotate(pose.rotations[`${foot}Foot`]!, pivots[foot][pivot].offset)
       return [position[`${foot}Foot`]![0] + at[0], position[`${foot}Foot`]![1] + at[1], position[`${foot}Foot`]![2] + at[2]]
     }
-    // The track stands both feet flat, pitched toe-up (positive) or toe-down for its first sixth of a second.
+    // The track stands both feet flat, pitched toe-up (positive) or toe-down, frame by frame in turn, for its first sixth
+    // of a second. A toe-down frame raises the heel off the ground, so it must not settle a foot the next frame tips up.
     const frames = run({ seconds: 2, cues: [{ at: 0, kind: 'goal', x: 4, urgency: 0.5 }] })
-    for (const frame of frames.slice(0, 10)) {
+    for (const [n, frame] of frames.slice(0, 10).entries()) {
       for (const foot of ['left', 'right'] as const)
-        frame.pose.rotations[`${foot}Foot`] = multiply(frame.pose.rotations[`${foot}Foot`]!, fromEulerDegrees([-tilt, 0, 0]))
+        frame.pose.rotations[`${foot}Foot`] = multiply(frame.pose.rotations[`${foot}Foot`]!, fromEulerDegrees([-tilts[n % tilts.length]!, 0, 0]))
     }
     // She stands where the untilted track stands her.
     const seeds: Partial<Record<Foot, FootPoints>> = {}

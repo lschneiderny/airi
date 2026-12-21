@@ -674,11 +674,22 @@ describe('mmd library travel', () => {
     body.setLocomotionGoal({ goalX: 10, urgency: WALK_URGENCY, arriveFacing: 0, reason: 'debug' })
     const toes = ['左つま先', '右つま先'].map(name => bones.find(bone => bone.name === name)!)
     const before = toes.map(toe => toe.getWorldPosition(new Vector3()))
+    // A foot the solver holds on its ball where the track stands it flat is handed to Natural on that ball, should she stop.
+    type Anchor = { pivot: string } | null
+    const travel = (body as unknown as { libraryTravel: { heldPivots: () => Partial<Record<'left' | 'right', { pivot: string }>>, frame: { report: { anchors: Record<'left' | 'right', Anchor> }, performer: { pose: { contacts: Record<'left' | 'right', Anchor> } } } } }).libraryTravel
+    let onBall = 0
     let full = 0
     let slide = 0
     let rise = 0
     for (let frame = 0; frame < 60 && full < 3; frame++) {
       pipeline.step(1 / 60)
+      const { report: { anchors }, performer: { pose: { contacts } } } = travel.frame
+      for (const side of ['left', 'right'] as const) {
+        if (anchors[side]?.pivot !== 'ball' || contacts[side]?.pivot === 'ball')
+          continue
+        onBall++
+        expect(travel.heldPivots()[side]?.pivot).toBe('ball')
+      }
       if (body.diagnostics.locomotion!.weight >= 1)
         full++
       for (const [i, toe] of toes.entries()) {
@@ -692,6 +703,7 @@ describe('mmd library travel', () => {
     expect(slide).toBeLessThan(0.02)
     // The library holds each joint at its rest height above the floor, at y 0 here.
     expect(rise).toBeLessThan(0.01)
+    expect(onBall).toBeGreaterThan(0)
   })
 
   it('stands her hips where the library puts them while a stance clip moves the center and groove', () => {
