@@ -248,6 +248,7 @@ export class MMDBodyPerformer {
     right: { active: false, flex: 0, abduct: 0, elbow: 0, hinge: 0, clavicle: new Quaternion(), parent: new Quaternion(), canonical: new Quaternion() },
   }
 
+  private readonly clearing = { left: false, right: false }
   private readonly armFrame = new Quaternion()
   private readonly delta = new Quaternion()
   private readonly blend = new Quaternion()
@@ -639,15 +640,16 @@ export class MMDBodyPerformer {
   }
 
   /**
-   * Clears the arms another writer drew after `applyArms` (the library's acts, issue 498) out of the body, against the
-   * trunk she shows (`trunk`, every channel, as `readTrunk(null)` gives it). The library poses world targets, so what she
-   * shows does not depend on the clip pose: each side in `acted` is read from its bones as drawn, against the bind pose,
+   * Clears the arms as drawn out of the body, against the trunk she shows (`trunk`, every channel, as `readTrunk(null)`
+   * gives it): an arm another writer drew after `applyArms` (the library's acts, issue 498), or Natural's under a trunk a
+   * clip turned (issue 502). The pose does not depend on the clip pose: each side with a share in `acted` is read from its bones as drawn, against the bind pose,
    * into the arm channels the corrector measures: the clavicle, and the flexion, abduction, twist and elbow that put the
    * elbow and the wrist where they are drawn. The core's projection (`clearArms`) moves them; the change of flexion and
    * abduction turns the upper arm, and the change of elbow bend turns the forearm about its hinge. The twist bones, the
-   * hands and the fingers keep their local turns, so the hand's shape and its turn on the forearm stay as drawn.
+   * hands and the fingers keep their local turns, so the hand's shape and its turn on the forearm stay as drawn. Each
+   * side takes its share (0 to 1) of the change: a clip's share of an arm Natural writes stays the clip's.
    */
-  clearDrawnArms(trunk: Float32Array, acted: Readonly<Record<BodySide, boolean>>): void {
+  clearDrawnArms(trunk: Float32Array, acted: Readonly<Record<BodySide, number>>): void {
     const c = this.drawn
     c.set(trunk)
     const local = (target: Target | null, into: Quaternion) => target ? into.copy(target.bone.quaternion) : into.identity()
@@ -655,7 +657,8 @@ export class MMDBodyPerformer {
     for (const side of sides) {
       const arm = this.arms[side]
       const read = this.drawnArms[side]
-      read.active = acted[side] && !!arm.upper && !!arm.lower
+      read.active = acted[side] > 0 && !!arm.upper && !!arm.lower
+      this.clearing[side] = read.active
       if (!read.active)
         continue
       any = true
@@ -690,7 +693,7 @@ export class MMDBodyPerformer {
     }
     if (!any)
       return
-    this.core.clearArms(c, acted)
+    this.core.clearArms(c, this.clearing)
     for (const side of sides) {
       const arm = this.arms[side]
       const read = this.drawnArms[side]
@@ -699,9 +702,10 @@ export class MMDBodyPerformer {
       const { sigma, start, upperBind } = arm
       const upper = arm.upper!
       const lower = arm.lower!
-      const flex = c[start + 2]
-      const abduct = c[start + 3]
-      const bend = c[start + 5] - read.elbow
+      const share = Math.min(1, acted[side])
+      const flex = read.flex + share * (c[start + 2] - read.flex)
+      const abduct = read.abduct + share * (c[start + 3] - read.abduct)
+      const bend = share * (c[start + 5] - read.elbow)
       if (Math.abs(flex - read.flex) + Math.abs(abduct - read.abduct) + Math.abs(bend) < 1e-7)
         continue
       // The forearm bends by `bend` about its hinge: Ry(hinge) Rx(-bend) Ry(-hinge) in Q, which is
