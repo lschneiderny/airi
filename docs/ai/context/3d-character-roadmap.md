@@ -1318,6 +1318,36 @@ The live runs stood her 12 s, gave a standing speech turn, sent her on three spe
 
 Open: a run at the first commit of the change, on the untuned rig, showed one event while she turned during a starting generated gesture. The corrector reported no clear pose for 71 ticks, corrected up to 113 degrees, and two snapshots read up to 1.25. Three later runs, one at the final commit, showed none; the event is not explained. Standing, the library's speech beats still reach into her: `beat-offer` read up to 0.20 live on the development rig after arrival, and the `qa:motion3d speak` scenario fails `stage-arm-penetration` at 0.35 on the development rig, identically before and after the change. That is a standing case, not travel. The macOS run and the integrated approval stay with [issue 376](https://github.com/lschneiderny/airi/issues/376).
 
+### VRM arms and acting on the desktop stage (2026-12-21)
+
+[Issue 496](https://github.com/lschneiderny/airi/issues/496): at 35a42a867 the VRM desktop stage published `arms` and `library` as null in every snapshot, so no QA run could check her arms against her body or see which act played, what it held, or what cut it short.
+
+`VRMArms` builds the same body model as MMD from the VRM's skinned bind pose and measures each arm with the test capsules MMD uses (`armTestCapsules`, now shared from the body model) against the hard volumes, torso and thighs, on the skeleton as last drawn. It reads in the model's own frame, so root travel and turns do not move the reading, and in metres. VRM has no arm corrector, so it measures the whole volumes; the MMD gate measures volumes the corrector fitted to her rest. Head overlap uses the author's spring colliders on the head and neck, cloth contact the spring joints that hang from her trunk, and either reads null, never 0, on a model that has none; `correctionDeg` is always null. The stage host publishes the reading at most ten times a second, with the library's act, its time, weight and body groups, and the last act cut short (`readLibraryActs`). Unit tests cover a clear T-pose and hang, a swung-in arm on one side, the same reading after a root move and turn on VRM 0.x and 1.0, head overlap with and without colliders, a model with no trunk, and the animation mode; a motion test covers a bow cut short by a touch.
+
+Offline, in headless Chromium with the app's VRM loader, the readings were checked against rendered frames (front, top and plain views with the volumes and capsules drawn). A T-pose read 0 on both rigs. The left arm swung in across the hips read 0 at 60 degrees, 0.03 at 80, 0.11 to 0.12 at 95 to 105 on the bundled AvatarSample A, and 0.05 to 0.17 on an untuned VRM, and the same after a root move. A hand over the head read 0 on the body and 0.069 on the head.
+
+On 2026-12-21 at 3f5c592b8 plus this change, in a one-output KWin QA display at 1920×1080 with private audio, the live runs used real input only: the KWin pointer, the Controls Island and the chat send path with scripted replies. Every snapshot carried an arm reading: 1,036 rows on AvatarSample A and 1,020 on the untuned VRM, which has no spring colliders and so read head and cloth as null in all of them. Arms in metres:
+
+| Check | AvatarSample A | Untuned VRM |
+| --- | --- | --- |
+| Standing, silent, 35 s: `stage-arm-penetration` | FAIL: max 0.036, span 34.9 s | FAIL: max 0.026, span 34.85 s |
+| Head overlap, cloth contact standing | 0, 0 | null, null |
+| Travel max L/R: turning, starting, walking, stopping | 0.019/0.033, 0.018/0.018, 0.025/0.019, 0.028/0.018 | 0.023/0.021, 0.044/0.038, 0.050/0.049, 0.046/0.029 |
+| Foot error, contact skate (all modes) | under 3e-6 | under 5e-6 |
+| Wave over a cursor chase | `wave-left` (torso, head, left arm), 17 of 23 snapshots walking, full weight; arms max 0.028 | `wave-left`, 13 of 23 walking; arms max 0.047 |
+| Chat bow, then a press on her projected head | `bow` held hips, legs, torso, head and both arms; tilt rose 13 degrees; the press cut it at 0.88 s into `react-head-pat` (`interrupted`, 1 cut); arms 0 at the bottom of the bow, head 0 | the same, cut at 0.92 s; tilt rose 14 degrees |
+| Replacement on a long route | `go_home` from the far edge, 3.2 m; with 2.08 legs of the old goal left while walking, `come_here` was accepted 216 ms later (`replaced`) and she arrived | 2.16 legs left; accepted 102 ms later, arrived |
+| Speech, standing and walking, 6 audible turns a run | 26 to 27 speech beats a run, 3 to 5 while walking; a turn's first beat started 200 to 375 ms before its audible start, as its preparation, or 280 to 575 ms after it in the turns that open with a pause; arms max 0.034 standing, 0.019 walking; head 0 | 26 to 27 beats, 2 to 4 while walking, timed the same; arms max 0.028 standing, 0.050 walking; head null |
+| Speech turn stopped before audio | none shown; one beat prepared at weight 0 in the walking run | none |
+
+The standing failure is real, not a measurement defect. The deepest contact is the forearm near the elbow, inside the hips volume or the coat's trunk volume, which the body model fits to the clothed mesh. The library hangs the VRM arms from `rig.arms`, a joint-based estimate of the clearance of the hands from the hips, which sits closer in than the body model's mesh-based rest of 20 to 22 degrees. In the rendered frames her sleeves rest against the cardigan or coat panels at the hips; the front view shows contact, not an arm through her body. Speech adds nothing beyond the silent control: during speech the arms read at most 0.034 on AvatarSample A, against 0.036 silent, and 0.050 on the untuned VRM, against 0.050 silent while walking. The hang, the volumes and the gate threshold are unchanged; whether VRM should hang from the body model's rest is for the owner.
+
+The arm measurement runs inside the desktop publish, in the `vrm.travel` step. `qa:stage measure --pairs 3 --seconds 60 --settle 10` on AvatarSample A, in the same display, passed `stage-frame-budget`: desktop p95 AIRI stages 2.4, 2.4 and 2.6 ms (limit 4), median desktop/window FPS 1.0, desktop readback mean 0.062 to 0.070 ms. Desktop `vrm.travel` read a p95 of 1.2 to 1.3 ms and a mean of 0.34 to 0.40 ms, against a p95 of 1.4 to 1.5 ms in issue 476's runs at 81ba413c8; one desktop frame took 11.8 ms in that step, once in 3 minutes. Those runs are an older commit, not a same-day base. The load average reached 4.1 before the last desktop run, which waited for it.
+
+`pnpm perf:cost check` read `ok` (MMD, headless: 0.99 to 1.02x). The arm measurement costs about 0.12 ms headless at most ten times a second; the body model builds once on the first published snapshot after load, about 112 ms.
+
+Open: the standing arm overlap above, on both VRM rigs; head and cloth readings on rigs without spring colliders, which stay null; the macOS runs and the integrated approval stay with [issue 376](https://github.com/lschneiderny/airi/issues/376).
+
 ## Open across milestones
 
 - Beat-matched dance playback (D4) is replaced: the [character mind ADR](../adr/2026-11-17-character-mind-direction.md) treats music as a stimulus that the mind answers with a groove episode, and the [character mind roadmap](character-mind-roadmap.md) tracks that step.
