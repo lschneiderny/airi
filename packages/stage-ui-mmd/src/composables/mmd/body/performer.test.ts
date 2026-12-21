@@ -509,3 +509,45 @@ describe('mmd body performer adapter', () => {
     expect(bone('右腕').quaternion.angleTo(new Quaternion())).toBeGreaterThan(0.1)
   })
 })
+
+describe('clearing drawn arms', () => {
+  it('turns each arm its share of the turn that clears all of it, and leaves an arm with no share as drawn (issue 502)', () => {
+    // The left forearm crosses in front of her trunk. A clip's share of an arm is the clip's, so Natural's share turns
+    // the arm that share of the way out; the right arm, with no share, is not read or turned.
+    const fixture = bodyFixture(0, Math.PI, { arms: true, skin: true })
+    const { performer } = performerOf(fixture)
+    const { bone } = fixture
+    const bind = new Vector3(Math.cos(0.2 * Math.PI), -Math.sin(0.2 * Math.PI), 0)
+    const upper = new Quaternion().setFromUnitVectors(bind, new Vector3(-0.2, -1, 0.25).normalize())
+    bone('左腕').quaternion.copy(upper)
+    bone('左ひじ').quaternion.copy(upper.clone().invert().multiply(new Quaternion().setFromUnitVectors(bind, new Vector3(-1, 0.1, 0.2).normalize())))
+    bone('右腕').quaternion.setFromAxisAngle(new Vector3(1, 0, 0), 0.3)
+    const names = ['左腕', '左ひじ', '右腕', '右ひじ']
+    const drawn = names.map(name => bone(name).quaternion.clone())
+    const trunk = performer.readTrunk(null, new Float32Array(BODY_CHANNELS.length))
+    const cleared = (left: number) => {
+      names.forEach((name, index) => bone(name).quaternion.copy(drawn[index]))
+      performer.clearDrawnArms(trunk, { left, right: 0 })
+      return names.map(name => bone(name).quaternion.clone())
+    }
+    const turn = (posed: Quaternion[], index: number) => {
+      const relative = drawn[index].clone().conjugate().multiply(posed[index])
+      return 2 * Math.atan2(Math.hypot(relative.x, relative.y, relative.z), Math.abs(relative.w))
+    }
+    const whole = cleared(1)
+    const half = cleared(0.5)
+    const none = cleared(0)
+    expect(turn(whole, 0)).toBeGreaterThan(Math.PI / 180)
+    for (const index of [0, 1])
+      expect(Math.abs(turn(half, index) - 0.5 * turn(whole, index)), names[index]).toBeLessThanOrEqual(0.02 * turn(whole, index) + 1e-9)
+    // The half turn goes the same way as the whole one: the upper arm's direction moves half as far along the same line.
+    const moved = (posed: Quaternion[]) => bind.clone().applyQuaternion(posed[0]).sub(bind.clone().applyQuaternion(drawn[0]))
+    expect(moved(half).distanceTo(moved(whole).multiplyScalar(0.5))).toBeLessThanOrEqual(0.05 * moved(whole).length())
+    for (const posed of [whole, half, none]) {
+      expect(turn(posed, 2)).toBe(0)
+      expect(turn(posed, 3)).toBe(0)
+    }
+    expect(turn(none, 0)).toBe(0)
+    expect(turn(none, 1)).toBe(0)
+  })
+})
