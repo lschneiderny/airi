@@ -1041,6 +1041,9 @@ bend. Arm angles use a straight-down, palm-toward-thigh reference:
 `channelGroup` assigns each channel one clip group; pelvis and hips belong to
 `lowerBody`. `BodySkeleton` evaluates this FK in borrowed scratch transforms
 and `spineWeights` distributes the three controls without changing their sum.
+Each arm hangs from the spine link its `BodyArmTraits.parentLink` names, or the
+last link without one, so a chain that runs above the shoulders turns the neck
+there and not the arms.
 The adapter must apply arm bind-frame conversion and compensate clavicle
 rotation, rather than treating these angles as bone-local Euler deltas.
 `solveArmKey` performs load-time two-bone IK in this same reference; targets

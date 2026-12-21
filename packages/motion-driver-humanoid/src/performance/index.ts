@@ -157,6 +157,8 @@ class BodyPerformer {
       const arm = traits.arms[side]
       if (!(Math.hypot(arm.upperArm.x, arm.upperArm.y, arm.upperArm.z) > 0) || !(Math.hypot(arm.forearm.x, arm.forearm.y, arm.forearm.z) > 0))
         throw new BodyRigError(`${side} arm lengths`)
+      if (arm.parentLink !== undefined && (!Number.isInteger(arm.parentLink) || !(arm.parentLink >= 0) || !(arm.parentLink < traits.spineChain.length)))
+        throw new BodyRigError(`${side} arm parentLink`)
     }
     this.state = this.createState()
   }
