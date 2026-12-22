@@ -1948,7 +1948,7 @@ export async function resetRegisteredState(context: ResetContext, ids?: readonly
   const selected = ids && new Set<string>(ids)
   const registrations: readonly StateRegistration[] = stateRegistry.filter(registration => !selected || selected.has(registration.id))
   const cachedRows = registrations.filter(registration => !registration.sweepFirst)
-    .flatMap(registration => registration.locations.filter(location => location.area === 'client' && !isKept(location) && cachedStores.has(location.store)))
+    .flatMap(registration => registration.locations.filter((location): location is ClientLocation => location.area === 'client' && !isKept(location) && cachedStores.has(location.store)))
   await runEvery([
     ...registrations.flatMap((registration) => {
       const reset = () => registration.reset?.(context)
