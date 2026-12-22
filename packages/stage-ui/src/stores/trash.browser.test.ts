@@ -18,10 +18,12 @@ import { trashRepo } from '../database/repos/trash.repo'
 import { TRASH_RETENTION_DAYS } from '../libs/trash-retention'
 import { endTenures, holdTenure } from '../test/leader-tenure'
 import { characterStateContext, useCharacterStateStore } from './character-state'
+import { useChatStore } from './chat'
 import { useChatMigrationStore } from './chat-migration'
 import { useChatSessionStore } from './chat/session-store'
 import { useMemoryStore } from './memory'
 import { useAiriCardStore } from './modules/airi-card'
+import { useSituationStore } from './situation'
 import { useTrashStore } from './trash'
 
 vi.mock('vue-i18n', () => ({
@@ -35,18 +37,23 @@ function createWindow(namespace: string, leadership: 'leader-only' | 'follower-o
   const runtime: SyncedPiniaRuntime = createSyncedPiniaPlugin({ namespace, leadership })
   const pinia = createPinia()
   pinia.use(runtime.plugin)
-  createApp({}).use(pinia).use(PiniaColada)
+  const app = createApp({}).use(pinia).use(PiniaColada)
+  // Every window of the app creates the chat store, because the window that speaks runs its actions.
+  const chat = app.runWithContext(() => useChatStore(pinia))
+  const situation = useSituationStore(pinia)
   cleanups.push(() => {
+    chat.dispose()
     disposePinia(pinia)
     runtime.dispose()
   })
   const cards = useAiriCardStore(pinia)
   const characterState = useCharacterStateStore(pinia)
-  holdTenure(runtime, characterState)
+  holdTenure(runtime, characterState, situation)
   return {
     runtime,
     cards,
     characterState,
+    situation,
     sessions: useChatSessionStore(pinia),
     memory: useMemoryStore(pinia),
     trash: useTrashStore(pinia),
@@ -92,6 +99,18 @@ async function createLuna(window: Window) {
   return { id, sessionId, stateSince: await saveState(id) }
 }
 
+/** Lets the character extract threads, with a chat of which it already read a message. */
+function readThrough(window: Window, sessionIds: string[]) {
+  const extractedThrough = sessionIds.map(sessionId => ({ sessionId, messageId: spoken.id }))
+  localStorage.setItem('settings/situation-inner', JSON.stringify({ v: 1, threads: [], gate: null, extractedThrough, savedAtMs: Date.now() }))
+  window.situation.setHostCapabilities({ unprompted: true })
+}
+
+/** The chats that thread extraction still knows. */
+function readChats(): string[] {
+  return JSON.parse(localStorage.getItem('settings/situation-inner')!).extractedThrough.map((entry: { sessionId: string }) => entry.sessionId)
+}
+
 async function memoriesOf(cardId: string) {
   return (await memoryRepo.list()).filter(entry => entry.persona === cardId).map(entry => entry.body)
 }
@@ -113,6 +132,7 @@ describe('a character in the recycle bin', () => {
     endTenures()
     for (const cleanup of cleanups.splice(0).reverse())
       cleanup()
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
     await clearStorage()
   })
@@ -161,6 +181,44 @@ describe('a character in the recycle bin', () => {
     expect(await memoriesOf(kept.id)).toHaveLength(1)
   })
 
+  // ROOT CAUSE:
+  // The purge deleted the chats past the chat store, so what the character derived from them stayed.
+  it('takes along what the character derived from its chats', async () => {
+    const { leader, settings } = await createWindows()
+    const luna = await createLuna(leader)
+    const kept = await createLuna(leader)
+    readThrough(leader, [luna.sessionId, kept.sessionId])
+    await settings.cards.removeCard(luna.id)
+
+    await settings.trash.purgeExpired(afterRetention())
+
+    await vi.waitFor(() => expect(readChats()).toEqual([kept.sessionId]))
+  })
+
+  it('stays in the recycle bin when the storage fails, and goes whole at the next purge', async () => {
+    const { leader, settings } = await createWindows()
+    const luna = await createLuna(leader)
+    const secondChat = await chatWith(leader, luna.id)
+    readThrough(leader, [luna.sessionId, secondChat])
+    await settings.cards.removeCard(luna.id)
+    vi.spyOn(chatSessionsRepo, 'deleteSession').mockRejectedValueOnce(new Error('The storage failed'))
+
+    await settings.trash.purgeExpired(afterRetention())
+
+    expect(await trashRepo.get('character', luna.id)).toBeDefined()
+    expect(await chatSessionsRepo.getSession(luna.sessionId)).not.toBeNull()
+    // A restart reads the stored index, so a restored character shows the chat that is still stored.
+    expect(Object.keys((await chatSessionsRepo.getIndex('local'))?.characters[luna.id]?.sessions ?? {})).toEqual([luna.sessionId])
+
+    await settings.trash.purgeExpired(afterRetention())
+
+    expect(await trashRepo.list()).toEqual([])
+    expect(await chatSessionsRepo.getSession(luna.sessionId)).toBeNull()
+    expect(await chatSessionsRepo.getSession(secondChat)).toBeNull()
+    expect(await memoriesOf(luna.id)).toEqual([])
+    await vi.waitFor(() => expect(readChats()).toEqual([]))
+  })
+
   it('keeps everything when a purge finds its card back in the list', async () => {
     const { leader, settings } = await createWindows()
     const luna = await createLuna(leader)
@@ -193,6 +251,7 @@ describe('the undo of a chat import', () => {
     endTenures()
     for (const cleanup of cleanups.splice(0).reverse())
       cleanup()
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
     await clearStorage()
   })
@@ -221,6 +280,22 @@ describe('the undo of a chat import', () => {
     expect(Object.values(leader.sessions.sessionMetas).filter(meta => batch.characterIds.includes(meta.characterId)).map(meta => meta.sessionId)).toEqual([newChat])
     expect(await memoryRepo.list()).toEqual([])
     expect(settings.migration.batches).toEqual([])
+  })
+
+  // ROOT CAUSE:
+  // The undo deleted the chats past the chat store, so what the character derived from them stayed.
+  it('takes along what the characters derived from the imported chats', async () => {
+    const { leader, settings } = await createWindows()
+    const existing = leader.cards.activeCardId
+    const ownChat = await chatWith(leader, existing)
+    const batch = await settings.migration.run({ ...plan, existingTargetId: existing, characters: plan.characters.slice(1) }, { source: 'chatgpt' })
+    const imported = Object.values(leader.sessions.sessionMetas).filter(meta => meta.imported?.batchId === batch.id).map(meta => meta.sessionId)
+    expect(imported).toHaveLength(3)
+    readThrough(leader, [ownChat, ...imported])
+
+    await settings.migration.remove(batch.id)
+
+    await vi.waitFor(() => expect(readChats()).toEqual([ownChat]))
   })
 
   // ROOT CAUSE:

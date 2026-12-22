@@ -35,6 +35,7 @@ import { listProvidersForPluginHost, shouldPublishPluginHostCapabilities } from 
 import { useCharacterBehaviorSettings, useSettings, useSettingsAudioDevice } from '@proj-airi/stage-ui/stores/settings'
 import { useSettingsStageModel } from '@proj-airi/stage-ui/stores/settings/stage-model'
 import { useSituationStore } from '@proj-airi/stage-ui/stores/situation'
+import { useTrashStore } from '@proj-airi/stage-ui/stores/trash'
 import { useTheme } from '@proj-airi/ui'
 import { isEqual } from 'es-toolkit'
 import { storeToRefs } from 'pinia'
@@ -133,6 +134,7 @@ const setLocale = useElectronEventaInvoke(i18nSetLocale)
 const windowContext = resolveRendererWindowContext()
 const initialRoutePath = resolveInitialRendererRoutePath(route.path)
 const chatStore = useChatStore()
+const trashStore = useTrashStore()
 const characterStateStore = useCharacterStateStore()
 const situationStore = useSituationStore()
 const characterMindStore = useCharacterMindStore()
@@ -445,6 +447,7 @@ onMounted(async () => {
     situationStore,
     characterMindStore,
     chatStore,
+    trashStore,
     runtimeTools,
     ...fullStageRuntime?.leaderHolders ?? [],
   ])

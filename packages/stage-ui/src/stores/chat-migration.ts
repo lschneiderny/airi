@@ -9,6 +9,7 @@ import { defineStore } from 'pinia'
 import { computed } from 'vue'
 
 import { historyItemsOf } from '../libs/chat-migration'
+import { useChatStore } from './chat'
 import { useChatSessionStore } from './chat/session-store'
 import { useMemoryStore } from './memory'
 import { useAiriCardStore } from './modules/airi-card'
@@ -52,6 +53,7 @@ const sessionsPerWrite = 50
  */
 export const useChatMigrationStore = defineStore('chat-migration', () => {
   const batches = useLocalStorageManualReset<MigrationBatch[]>('chat-migration/batches', [])
+  const chat = useChatStore()
   const sessions = useChatSessionStore()
   const memory = useMemoryStore()
   const cards = useAiriCardStore()
@@ -193,9 +195,9 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
     const withCharacter = metas.filter(meta => emptied.has(meta.characterId)).map(meta => meta.sessionId)
     const others = metas.filter(meta => ofBatch(meta) && !emptied.has(meta.characterId)).map(meta => meta.sessionId)
     if (withCharacter.length)
-      await sessions.deleteSessions(withCharacter, { leaveEmpty: true })
+      await chat.deleteSessions(withCharacter, { leaveEmpty: true })
     if (others.length)
-      await sessions.deleteSessions(others)
+      await chat.deleteSessions(others)
 
     // The undo of an import deletes its characters for good. Their chats are gone already, so the recycle bin keeps nothing.
     for (const characterId of emptyCharacterIds) {

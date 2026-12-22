@@ -459,7 +459,7 @@ describe('chat session synchronization', () => {
   })
 
   // Found in the review of https://github.com/moeru-ai/airi/pull/3723
-  it('deletes the stored chats of a deleted character before the index of this window loads', async () => {
+  it('finds the stored chats of a deleted character before the index of this window loads', async () => {
     const namespace = `chat-character-delete:${crypto.randomUUID()}`
     const leaderContext = createSyncedContext(namespace, 'leader-only')
     await vi.waitFor(() => expect(leaderContext.runtime.isLeader()).toBe(true))
@@ -474,7 +474,7 @@ describe('chat session synchronization', () => {
     vi.mocked(chatSessionsRepo.deleteSession).mockClear()
     const store = useChatSessionStore(leaderContext.pinia)
 
-    expect(await store.deleteCharacterSessions('gone')).toBe(2)
+    await store.deleteSessions(await store.characterSessionIds('gone'), { leaveEmpty: true })
 
     expect(vi.mocked(chatSessionsRepo.deleteSession).mock.calls.map(([id]) => id).sort()).toEqual(['gone-1', 'gone-2'])
     expect(store.index?.characters.gone).toBeUndefined()

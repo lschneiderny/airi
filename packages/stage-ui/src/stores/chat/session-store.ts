@@ -818,15 +818,13 @@ export const useChatSessionStore = defineStore('chat-session', () => {
   }
 
   /**
-   * Permanently removes every session of a character. The recycle bin calls it when a
-   * deleted character's retention ends.
+   * The ids of every session of a character, hidden and archived ones included, so a purge of the recycle bin deletes
+   * all of them.
    *
    * It reads the stored index first. A device without a selected character does not load the index at start, and
    * the sessions of the character must still go.
-   *
-   * @returns The number of removed sessions.
    */
-  async function deleteCharacterSessions(characterId: string) {
+  async function characterSessionIds(characterId: string): Promise<string[]> {
     const currentUserId = 'local'
     if (!index.value || index.value.userId !== currentUserId)
       await loadIndexForUser(currentUserId)
@@ -835,13 +833,7 @@ export const useChatSessionStore = defineStore('chat-session', () => {
       if (meta.userId === currentUserId && meta.characterId === characterId)
         sessionIds.add(meta.sessionId)
     }
-    if (sessionIds.size > 0)
-      await deleteSessions([...sessionIds], { leaveEmpty: true })
-    if (index.value?.characters[characterId]) {
-      delete index.value.characters[characterId]
-      await persistIndex()
-    }
-    return sessionIds.size
+    return [...sessionIds]
   }
 
   /**
@@ -1509,7 +1501,7 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     setSessionsArchived,
     deleteSession,
     deleteSessions,
-    deleteCharacterSessions,
+    characterSessionIds,
     ensureCurrentSession,
     ensureCharacterSession,
   }
@@ -1529,7 +1521,7 @@ export const useChatSessionStore = defineStore('chat-session', () => {
       'deleteMessage',
       'deleteSession',
       'deleteSessions',
-      'deleteCharacterSessions',
+      'characterSessionIds',
       'ensureCurrentSession',
       'ensureBoundSession',
       'ensureCharacterSession',

@@ -2,11 +2,12 @@ import type { TrashItem } from '../types/trash'
 
 import { errorMessageFrom } from '@moeru/std'
 import { isAfter } from 'date-fns'
-import { defineStore } from 'pinia'
+import { defineStore, getActivePinia } from 'pinia'
 import { computed, onScopeDispose, ref } from 'vue'
 
 import { onTrashChanged, trashRepo, withTrashItemLock } from '../database/repos/trash.repo'
 import { trashExpiresAt } from '../libs/trash-retention'
+import { useChatStore } from './chat'
 import { useChatSessionStore } from './chat/session-store'
 import { useMemoryStore } from './memory'
 import { useAiriCardStore } from './modules/airi-card'
@@ -17,7 +18,7 @@ import { useAiriCardStore } from './modules/airi-card'
  *
  * Use when:
  * - Settings lists or restores recently deleted items.
- * - The chat leader purges expired items at start.
+ * - The leader purges expired items at start.
  * - The undo of a chat import purges a character that it created.
  *
  * Expects:
@@ -27,6 +28,7 @@ import { useAiriCardStore } from './modules/airi-card'
  * - The items, the ids of deleted characters, and actions that load, restore, and purge items.
  */
 export const useTrashStore = defineStore('trash', () => {
+  const pinia = getActivePinia()
   const cardStore = useAiriCardStore()
 
   const items = ref<TrashItem[]>([])
@@ -73,9 +75,10 @@ export const useTrashStore = defineStore('trash', () => {
         return
       if (!cardStore.cards.has(characterId)) {
         // Only a purge needs the chats and memories. Pages that list the recycle bin must not start the chat sessions.
-        const chatSessions = useChatSessionStore()
-        const memory = useMemoryStore()
-        await chatSessions.deleteCharacterSessions(characterId)
+        const sessionIds = await useChatSessionStore(pinia).characterSessionIds(characterId)
+        const memory = useMemoryStore(pinia)
+        // The chat store also stops the work of the chats and forgets what the character derived from them.
+        await useChatStore(pinia).deleteSessions(sessionIds, { leaveEmpty: true })
 
         await memory.ready()
         const memoryIds = memory.entries.filter(entry => entry.persona === characterId).map(entry => entry.id)
@@ -115,10 +118,7 @@ export const useTrashStore = defineStore('trash', () => {
     }
   }
 
-  /**
-   * Deletes the items whose retention ended. The chat leader calls it after the chat sessions load, and the character
-   * settings call it when they open the list.
-   */
+  /** Deletes the items whose retention ended. A new leader calls it, and the character settings when they open the list. */
   function purgeExpired(now = new Date()) {
     purging ??= purgeExpiredItems(now)
       .catch(error => console.warn('[trash] Failed to purge expired items:', errorMessageFrom(error)))
@@ -129,6 +129,14 @@ export const useTrashStore = defineStore('trash', () => {
         purging = undefined
       })
     return purging
+  }
+
+  /**
+   * Leads for one term of the window's leader tenure: a character deleted 7 days ago goes for good now, with its chats
+   * and memories. Start the term after the chat store's, so the session index is loaded.
+   */
+  function lead() {
+    void purgeExpired()
   }
 
   /** Deletes every item. Only deleting all data uses it. Chats and memories are deleted by their own resets. */
@@ -151,6 +159,7 @@ export const useTrashStore = defineStore('trash', () => {
     restore,
     purge,
     purgeExpired,
+    lead,
     resetState,
   }
 })

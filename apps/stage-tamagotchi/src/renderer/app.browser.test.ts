@@ -383,7 +383,7 @@ describe('renderer startup', () => {
     })
     expect(stage.runtime.isLeader()).toBe(true)
     // The situation feeds the character state, and the mind connects to the situation's voice port.
-    expect(stage.leads).toEqual(['character-state', 'situation', 'character-mind', 'chat', 'character-orchestrator'])
+    expect(stage.leads).toEqual(['character-state', 'situation', 'character-mind', 'chat', 'trash', 'character-orchestrator'])
     await expect(stage.listProviders()).resolves.toContainEqual({ name: 'Kokoro TTS' })
     await expect.poll(() => inference.loadModel.mock.calls, { timeout: 5000 }).toHaveLength(1)
     expect(inference.loadModel).toHaveBeenCalledWith('q8', 'wasm', { signal: expect.any(AbortSignal) })
