@@ -922,6 +922,79 @@ describe('chat store contract', () => {
     expect(llmStreamMock).toHaveBeenCalledOnce()
   })
 
+  it('announces a result in a conversation of the character on stage that no window shows', async () => {
+    const store = useChatStore()
+    leadQuietSituation()
+    activeSessionIdRef.value = 'session-2'
+    sessionMetas['older-session'] = { sessionId: 'older-session', userId: 'local', characterId: 'alice', createdAt: 1, updatedAt: 1 }
+
+    await store.notifyConversation('older-session', { source: 'host:task', text: 'A task result.', messageId: 'older-result' })
+
+    expect(sessionMessages['older-session'].some(message => message.id === 'older-result')).toBe(true)
+    expect(llmStreamMock).toHaveBeenCalledOnce()
+  })
+
+  it('stores a result for a character who is not on stage, also in the open chat, and starts no reply', async () => {
+    const store = useChatStore()
+    leadQuietSituation()
+    activeSessionIdRef.value = 'session-2'
+
+    const receipt = await store.notifyConversation('session-2', { source: 'host:task', text: 'A task result.', messageId: 'guest-result' })
+
+    expect(receipt).toEqual({ sessionId: 'session-2', messageId: 'guest-result' })
+    expect(sessionMessages['session-2']).toContainEqual(expect.objectContaining({ id: 'guest-result', content: 'A task result.' }))
+    expect(llmStreamMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps a result that is pending during a stage switch in its session, unannounced, also after she returns', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+    const behavior = useCharacterBehaviorSettings()
+    await behavior.update({ speaking: { dontDisturb: true } })
+    onTestFinished(async () => {
+      await behavior.update({ speaking: { dontDisturb: false } })
+    })
+    const store = useChatStore()
+    leadQuietSituation()
+    const requestNotice = vi.spyOn(useSituationStore(), 'requestNotice')
+    const pending = store.notifyConversation('session-1', { source: 'host:task', text: 'A task result.', messageId: 'pending-result' })
+    await vi.waitFor(() => expect(requestNotice).toHaveBeenCalledOnce())
+
+    stageCard.value = 'bob'
+    await behavior.update({ speaking: { dontDisturb: false } })
+    for (const next of ['bob', 'alice']) {
+      stageCard.value = next
+      for (let second = 0; second < 4; second++) {
+        reportQuietDesktop()
+        await vi.advanceTimersByTimeAsync(1_000)
+      }
+    }
+
+    expect(await pending).toEqual({ sessionId: 'session-1', messageId: 'pending-result' })
+    expect(sessionMessages['session-1'].filter(message => message.id === 'pending-result')).toHaveLength(1)
+    expect(sessionMessages['session-2'] ?? []).toEqual([])
+    expect(llmStreamMock).not.toHaveBeenCalled()
+  })
+
+  it('leaves an admitted result unanswered when its character leaves the stage while the turn is prepared', async () => {
+    const store = useChatStore()
+    leadQuietSituation()
+    const preparing = Promise.withResolvers<boolean>()
+    // The first load belongs to the storage of the result, the second one to the preparation of its reply.
+    loadSessionMock.mockResolvedValueOnce(true).mockImplementationOnce(() => preparing.promise)
+    const delivered = store.notifyConversation('session-1', { source: 'host:task', text: 'A task result.', messageId: 'late-result' })
+    await vi.waitFor(() => expect(loadSessionMock).toHaveBeenCalledTimes(2))
+
+    stageCard.value = 'bob'
+    preparing.resolve(true)
+    await delivered
+
+    expect(sessionMessages['session-1'].some(message => message.id === 'late-result')).toBe(true)
+    expect(llmStreamMock).not.toHaveBeenCalled()
+  })
+
   it('acknowledges a stored Host notice without tying the new generation to delivery cleanup', async () => {
     const held = Promise.withResolvers<void>()
     const started = Promise.withResolvers<void>()

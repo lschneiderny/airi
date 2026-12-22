@@ -46,11 +46,13 @@ export type VoiceLine
   /** An owner result already stored in its exact conversation. Text and tool authority remain with the host. */
     | { kind: 'notice', request: NoticeRequest }
 
+/** The conversation of a stored result, as it is now. */
 export interface NoticeTarget {
   sessionId: string
   characterId: string
   generation: number
   ownerTurnId: string | null
+  /** Its character is on stage and it is not archived, so she may announce the result there. */
   open: boolean
 }
 
@@ -80,8 +82,8 @@ export interface VoiceView {
   moodFactor: number
   /** An unprompted turn the mind did not start is pending in chat. */
   unpromptedPending: boolean
-  /** No target means this host cannot announce stored results. */
-  noticeTarget?: NoticeTarget | null
+  /** The conversation of every stored result that waits for an announcement. A result without one is not announced. */
+  noticeTargets?: readonly NoticeTarget[]
 }
 
 /** A widget or plugin asks her to speak. */

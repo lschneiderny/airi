@@ -1,3 +1,4 @@
+import type { NoticeTarget } from '@proj-airi/character-mind'
 import type { ChatHistoryItem, ChatToolReference, StoredNoticeTarget } from '@proj-airi/core-agent'
 
 import type { ChatUnpromptedResult } from '../../stores/chat'
@@ -38,7 +39,7 @@ type Receipt = Pick<StoredNoticeTarget, 'sessionId' | 'messageId'>
 
 export interface NoticePorts {
   session: {
-    /** `open` means the conversation is selected in the leader and not archived, so an announcement can start. */
+    /** `open` means the conversation is a stage session and not archived, so an announcement can start. */
     target: (sessionId: string) => { characterId: string, generation: number, owner: boolean, open: boolean } | null
     load: (sessionId: string) => Promise<boolean>
     messages: (sessionId: string) => readonly ChatHistoryItem[] | undefined
@@ -135,7 +136,7 @@ export class NoticeOwner {
     entry.accepted.resolve({ sessionId, messageId: receipt.messageId })
     if (receipt.status === 'existing' || this.pending.get(key) !== entry)
       return
-    // An inactive or archived conversation keeps the result readable, but starts no late announcement.
+    // A conversation of a character who is not on stage, or an archived one, keeps the result readable, but starts no late announcement.
     if (!target.open)
       return
     const record: NoticeRecord = {
@@ -158,7 +159,7 @@ export class NoticeOwner {
     const session = this.ports.session.target(target.sessionId)
     const messages = this.ports.session.messages(target.sessionId)
     const stored = messages?.find(message => message.id === target.messageId)
-    if (!entry || !record || !session?.owner || session.generation !== target.generation || session.characterId !== record.characterId
+    if (!entry || !record || !session?.owner || !session.open || session.generation !== target.generation || session.characterId !== record.characterId
       || record.target.source !== target.source || stored?.role !== 'user' || stored.notice?.source !== target.source) {
       return Promise.resolve({ status: 'cancelled' })
     }
@@ -175,9 +176,15 @@ export class NoticeOwner {
     return entry.execution
   }
 
-  /** The current announcement target of a conversation, from the same port that admitted its stored results. */
-  targetOf(sessionId: string) {
-    return this.ports.session.target(sessionId)
+  /** The conversations of the stored results that wait for an announcement, as they are now. */
+  targets(): NoticeTarget[] {
+    const sessionIds = new Set([...this.pending.values()].flatMap(({ record }) => record ? [record.target.sessionId] : []))
+    return [...sessionIds].flatMap((sessionId) => {
+      const target = this.ports.session.target(sessionId)
+      return target
+        ? [{ sessionId, characterId: target.characterId, generation: target.generation, ownerTurnId: ownerTurnIdOf(this.ports.session.messages(sessionId) ?? []), open: target.owner && target.open }]
+        : []
+    })
   }
 
   /** Teardown settles every waiter and cancels generations without deleting stored results. */

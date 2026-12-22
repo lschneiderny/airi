@@ -165,7 +165,7 @@ const extractionProvider: GenerationProvider = {
  * session holds `state.messages`, and its thread extraction stream answers with no text unless a test replaces it.
  */
 function createChatControls() {
-  const state: { sending: boolean, queued: number, messages: ChatHistoryItem[], noticeTarget: NoticeTarget | null, stageSession: string } = { sending: false, queued: 0, messages: [], noticeTarget: null, stageSession: 'session-1' }
+  const state: { sending: boolean, queued: number, messages: ChatHistoryItem[], noticeTargets: NoticeTarget[], stageSession: string } = { sending: false, queued: 0, messages: [], noticeTargets: [], stageSession: 'session-1' }
   const submitNotice = vi.fn(async (_request: NoticeRequest): Promise<ChatUnpromptedResult> => ({ status: 'spoken', text: 'It finished.' }))
   const submitUnprompted = vi.fn(async (_payload: ChatUnpromptedPayload): Promise<ChatUnpromptedResult> => ({ status: 'spoken', text: 'Still at it?' }))
   const submitReaction = vi.fn(async (_payload: ChatReactionPayload): Promise<ChatUnpromptedResult> => ({ status: 'spoken', text: 'Hey!' }))
@@ -179,7 +179,7 @@ function createChatControls() {
     submitUnprompted: payload => submitUnprompted(payload),
     submitReaction: payload => submitReaction(payload),
     submitNotice: request => submitNotice(request),
-    noticeTarget: () => state.noticeTarget,
+    noticeTargets: () => state.noticeTargets,
     cancelTurn: async () => {},
     sessionMessages: () => state.messages,
     extractionSelection: async () => ({ provider: extractionProvider, model: 'chat-model', characterName: 'Airi' }),
@@ -953,7 +953,7 @@ describe('situation gate loop', () => {
   /** A result stored in the active conversation, as the notice owner asks the mind to announce it. */
   function noticeFor(chat: ReturnType<typeof createChatControls>, messageId = 'notice-1'): NoticeRequest {
     const target: NoticeTarget = { sessionId: 'session-1', characterId: 'default', generation: 1, ownerTurnId: 'owner-1', open: true }
-    chat.state.noticeTarget = target
+    chat.state.noticeTargets = [target]
     const { open: _open, ...identity } = target
     return { ...identity, turnId: messageId, messageId, source: 'recipe:Research', acceptedAtMs: Date.now() }
   }
@@ -1014,7 +1014,7 @@ describe('situation gate loop', () => {
     expect(chat.submitNotice).not.toHaveBeenCalled()
   })
 
-  it('drops a waiting result when the owner writes again or the conversation changes', async () => {
+  it('drops a waiting result when the owner writes again or its character leaves the stage', async () => {
     const { store, chat, hooks } = startQuietLeader()
     chat.state.sending = true
     const afterOwner = store.requestNotice(noticeFor(chat, 'notice-1'))
@@ -1024,7 +1024,7 @@ describe('situation gate loop', () => {
 
     chat.state.sending = true
     const afterSwitch = store.requestNotice(noticeFor(chat, 'notice-2'))
-    chat.state.noticeTarget = { ...chat.state.noticeTarget!, sessionId: 'session-2' }
+    chat.state.noticeTargets = chat.state.noticeTargets.map(target => ({ ...target, open: false }))
     chat.state.sending = false
     await nextGateTick()
     expect(await afterSwitch).toEqual({ status: 'cancelled' })

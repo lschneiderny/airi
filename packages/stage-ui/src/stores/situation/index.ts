@@ -144,8 +144,8 @@ export interface SituationChatControls {
   submitReaction: (payload: ChatReactionPayload) => Promise<ChatUnpromptedResult>
   /** Executes the exact stored notice that the mind admitted. */
   submitNotice: (request: NoticeRequest) => Promise<ChatUnpromptedResult>
-  /** The selected conversation as a stored result's announcement target, or null when it cannot take one. */
-  noticeTarget: () => NoticeTarget | null
+  /** The conversations of the stored results that wait for an announcement. */
+  noticeTargets: () => readonly NoticeTarget[]
   /** Cancels one chat turn, for a widget line that missed its caller's deadline. */
   cancelTurn: (turn: { sessionId: string, turnId: string }) => Promise<void>
   /** The loaded messages of a session, oldest first, for thread extraction; empty when it is not loaded. */
@@ -559,7 +559,7 @@ export const useSituationStore = defineStore('situation', () => {
       // A line's turn is pending until its result arrives: after its first literal, and also after a demotion. No line
       // can start without a conversation either, so a widget request waits for it like for a pending turn.
       unpromptedPending: slot.pending || !sessionId,
-      noticeTarget: controls.noticeTarget(),
+      noticeTargets: controls.noticeTargets(),
     }
   }
 

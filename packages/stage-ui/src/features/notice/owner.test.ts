@@ -66,7 +66,20 @@ describe('notice storage owner', () => {
     expect(request).not.toHaveBeenCalled()
   })
 
-  it('stores an inactive or archived target without requesting an announcement', async () => {
+  it('keeps an admitted result store-only when its character left the stage before the turn', async () => {
+    const { owner, ports, request, run, messages } = harness()
+    request.mockImplementationOnce(async (record) => {
+      ports.session.target = () => ({ characterId: 'character-a', generation: 1, owner: true, open: false })
+      expect(owner.targets()).toEqual([expect.objectContaining({ sessionId: 'session-1', open: false })])
+      expect(await owner.execute(record.target)).toEqual({ status: 'cancelled' })
+    })
+    await owner.deliver('session-1', notice)
+    expect(run).not.toHaveBeenCalled()
+    expect(messages).toHaveLength(1)
+    expect(owner.targets()).toEqual([])
+  })
+
+  it('stores an off-stage or archived target without requesting an announcement', async () => {
     const { owner, ports, request, messages } = harness()
     ports.session.target = () => ({ characterId: 'character-a', generation: 1, owner: true, open: false })
     expect(await owner.deliver('session-1', notice)).toEqual({ sessionId: 'session-1', messageId: notice.messageId })

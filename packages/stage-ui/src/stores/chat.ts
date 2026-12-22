@@ -34,7 +34,7 @@ import { useI18n } from 'vue-i18n'
 import { getTraceSink, LOCAL_AGENT_ACTOR } from '../composables/use-trace'
 import { modelDeclaresImageInput, useChatVision } from '../composables/vision/use-chat-vision'
 import { useVisionInference } from '../composables/vision/use-vision-inference'
-import { NoticeOwner, ownerTurnIdOf } from '../features/notice/owner'
+import { NoticeOwner } from '../features/notice/owner'
 import { mixesRecipes } from '../libs/bubble-cards'
 import { inlineConversationAssets, storeChatAttachments } from '../libs/chat-assets'
 import { extractMessageText } from '../libs/chat-message'
@@ -579,7 +579,7 @@ export const useChatStore = defineStore('chat', () => {
               characterId: chatSession.personaOf(sessionId),
               generation: chatSession.getSessionGeneration(sessionId),
               owner: isOwnerSession(sessionId) && !isTaskSession(sessionId),
-              open: activeSessionId.value === sessionId && meta.archivedAt === undefined,
+              open: chatSession.isStageSession(sessionId) && meta.archivedAt === undefined,
             }
           : null
       },
@@ -1634,11 +1634,7 @@ export const useChatStore = defineStore('chat', () => {
     submitUnprompted: payload => submitUnprompted(payload),
     submitReaction: payload => submitReaction(payload),
     submitNotice: request => notices.execute(request),
-    noticeTarget: () => {
-      const sessionId = activeSessionId.value
-      const target = notices.targetOf(sessionId)
-      return target && { sessionId, characterId: target.characterId, generation: target.generation, ownerTurnId: ownerTurnIdOf(chatSession.getSessionMessagesIfLoaded(sessionId) ?? []), open: target.owner && target.open }
-    },
+    noticeTargets: () => notices.targets(),
     cancelTurn: turn => cancelTurn(turn),
     sessionMessages: sessionId => chatSession.getSessionMessagesIfLoaded(sessionId) ?? [],
     // Thread extraction runs on the active chat selection, like the chat itself, with the session character's name.

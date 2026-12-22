@@ -28,7 +28,7 @@ function view(overrides: Partial<VoiceView> = {}): VoiceView {
     threads: { threads: { threads: [] } },
     local: { dayKey: '2023-11-14', minuteOfDay: 16 * 60 },
     sessionId: target.sessionId,
-    noticeTarget: target,
+    noticeTargets: [target],
     signals: quiet,
     settings: { enabled: true, chattiness: 0.5, dontDisturb: false, quietApps: [], speakDuringGames: true },
     moodFactor: 1,
@@ -138,7 +138,7 @@ describe('owner-result voice policy', () => {
     first.send(T0 + 10, { kind: 'voice-outcome', turnId: request.turnId, outcome: 'spoken' })
     const next = script(userGateMemoryOf(first.state.voice.gate!))
     const otherTarget = { ...target, characterId: 'character-b' }
-    expect(next.offer({ noticeTarget: otherTarget }, { ...request, characterId: otherTarget.characterId })).toEqual([])
+    expect(next.offer({ noticeTargets: [otherTarget] }, { ...request, characterId: otherTarget.characterId })).toEqual([])
     expect(next.state.voice.gate?.lastFireAtMs).toBe(T0)
     expect(next.state.voice.gate?.fires).toEqual([T0])
   })
@@ -150,11 +150,18 @@ describe('owner-result voice policy', () => {
     { ...target, ownerTurnId: 'owner-2' },
     { ...target, open: false },
     null,
-  ])('drops a pending result when its target changes to %j', (noticeTarget) => {
+  ])('drops a pending result when its target changes to %j', (changed) => {
     const mind = script()
     mind.offer({ signals: { ...quiet, userTyping: true } })
-    expect(mind.tick(T0 + 1, { noticeTarget }).filter(intent => intent.kind === 'drop')).toMatchObject([{ turnId: request.turnId }])
+    expect(mind.tick(T0 + 1, { noticeTargets: changed ? [changed] : [] }).filter(intent => intent.kind === 'drop')).toMatchObject([{ turnId: request.turnId }])
     expect(mind.state.voice.notices).toEqual([])
+  })
+
+  it('announces a result of any conversation of hers, beside the one that her own lines go to', () => {
+    const older = { ...target, sessionId: 'session-2' }
+    const mind = script()
+    const intents = mind.offer({ noticeTargets: [target, older] }, { ...request, sessionId: older.sessionId })
+    expect(line(intents).line).toMatchObject({ kind: 'notice', request: { sessionId: 'session-2' } })
   })
 
   it('drops at five minutes even while busy and never speaks the expired result later', () => {
@@ -194,7 +201,7 @@ describe('owner-result voice policy', () => {
     initial.voice = { ...initial.voice, gate: { ...initialUrgeMemory, urge: 100, urgeThreshold: 1, lastEvalAtMs: T0 }, runId: 1, stageShown: true }
     const baseline = script(null, initial)
     const withNotice = script(null, initial)
-    withNotice.offer({ noticeTarget: null })
+    withNotice.offer({ noticeTargets: [] })
     baseline.tick(T0 + 1000)
     withNotice.tick(T0 + 1000)
     expect(withNotice.state.voice.gate).toEqual(baseline.state.voice.gate)

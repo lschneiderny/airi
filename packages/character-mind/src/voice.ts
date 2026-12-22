@@ -159,9 +159,8 @@ export function nextVoiceWakeAt(voice: MindVoiceState): number | null {
 }
 
 function currentNotice(request: NoticeRequest, view: VoiceView): boolean {
-  const target = view.noticeTarget
-  return target?.open === true && request.sessionId === view.sessionId && request.sessionId === target.sessionId
-    && request.characterId === target.characterId && request.generation === target.generation && request.ownerTurnId === target.ownerTurnId
+  const target = view.noticeTargets?.find(({ sessionId }) => sessionId === request.sessionId)
+  return target?.open === true && request.characterId === target.characterId && request.generation === target.generation && request.ownerTurnId === target.ownerTurnId
 }
 
 function expireNotices(voice: MindVoiceState, view: VoiceView, cause: number, nowMs: number): { voice: MindVoiceState, intents: MindIntent[] } {
