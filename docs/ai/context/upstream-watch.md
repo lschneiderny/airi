@@ -2,7 +2,7 @@
 
 This list tracks upstream `moeru-ai/airi` systems that the fork does not carry, or carries without the part that matters. Each entry says what upstream has, why it matters here, and the condition for another look.
 
-The fork merges upstream as a whole ([upstream policy ledger](upstream-policy.md)). `main` contains upstream through `bd4f30391` (2026-11-21), so every upstream system from before that commit is in the tree unless the README's Retired table or the ledger says otherwise. The sync of 2026-11-18 removed four entries from this list, because their systems arrived as upstream ships them: speaker recognition, rule-based voice input decisions, chat actions in the window with the speech-player role, and speech text transformation.
+The fork merges upstream as a whole ([upstream policy ledger](upstream-policy.md)). `main` contains upstream through `132d1ef4e` (2026-12-17), so every upstream system from before that commit is in the tree unless the README's Retired table or the ledger says otherwise. The sync of 2026-11-18 removed four entries from this list, because their systems arrived as upstream ships them: speaker recognition, rule-based voice input decisions, chat actions in the window with the speech-player role, and speech text transformation.
 
 ## How to re-check an entry
 
@@ -13,11 +13,11 @@ The fork merges upstream as a whole ([upstream policy ledger](upstream-policy.md
 
 ## Automations (auto-run recipes)
 
-- **Upstream:** The skills, automations, and memory design in `docs/ai/adr/2026-10-10-skills-automations-and-memory.md`. The sync brought recipes, decisions, background tasks, chat notices, and scene sessions. Recipes start from a keyword in the owner's message, the use-recipe tool, or the judge tool. The auto-run tab in Settings shows a banner that says the feature is in development, and no trigger runs a recipe unasked.
+- **Upstream:** The skills, automations, and memory design in `docs/ai/adr/2026-10-10-skills-automations-and-memory.md`. The sync brought recipes, decisions, background tasks, chat notices, and scene sessions. Recipes start from a keyword in the owner's message, the use-recipe tool, or the judge tool. The auto-run tab in Settings shows a banner that says the feature is in development, and no trigger runs a recipe unasked. The [bubble cards record](../adr/2026-12-15-bubble-cards.md) added one timer: the script of a recipe card can wake itself, change its part, ask the character, fetch, or report a line.
 - **Why it matters here:** Upstream's planned triggers (silence, intervals, local time, owner activity, module observations) overlap the fork's situation gate. Two systems would then decide when the character speaks unasked.
-- **Fork position:** The mind's voice channel is the only decider for unasked speech ([autonomous behavior](autonomous-behavior.md)). A background task that settles sends a notice turn, and the model can speak then; such turns do not count as the owner or the character speaking in the situation sensors.
+- **Fork position:** The mind's voice channel is the only decider for unasked speech ([autonomous behavior](autonomous-behavior.md)). A background task that settles sends a notice turn, and the model can speak then; such turns do not count as the owner or the character speaking in the situation sensors. The report of a card takes the same path, so a card that woke by itself speaks only when the mind admits it.
 - **Revisit when:** Upstream ships a trigger. At that sync, route it through the voice policy or keep it off, and record the choice in the ledger.
-- **Search terms:** `recipe`, `auto-run`, `automation`, `scheduler`, `background task`, `scene`.
+- **Search terms:** `recipe`, `card script`, `wake`, `auto-run`, `automation`, `scheduler`, `background task`, `scene`.
 
 ## Kirie desktop host
 
