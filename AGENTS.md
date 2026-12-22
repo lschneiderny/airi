@@ -79,7 +79,7 @@ Each rule an agent was corrected for, and what catches it. When a correction rep
 | Every translation key used in code exists in `en` | `x18n check` in `pnpm verify`; ESLint `airi/no-dynamic-i18n-key` keeps keys readable to it |
 | "Delete all data" reaches every piece of persisted renderer state | `scripts/dev-tools/storage-writes.test.ts`, which `pnpm verify` runs for renderer changes |
 | The shipped app holds only approved 3D motion: no lab-tools or qa-tools dependency, no `.vmd`, `.vpd`, `.bvh`, or `.vrma` file, no long numeric table in a body-motion package, and every motion library file listed in its manifest with an unchanged content identity and original or verified redistributable provenance | `scripts/dev-tools/recorded-motion.test.ts`, which `pnpm verify` runs for package code, manifest, library, and motion-file changes; `pnpm check:bundle` for the build output |
-| The retired 3D character roadmap stays a pointer | `scripts/dev-tools/policy-docs.test.ts`, which `pnpm verify` runs when a doc in `docs/ai/context/` changes |
+| The retired 3D character roadmap stays a pointer, and the lab-tools README stays short | `scripts/dev-tools/policy-docs.test.ts`, which `pnpm verify` runs when either changes |
 | Pull request bodies carry evidence | `pnpm evidence status` |
 | `pnpm verify --gate` runs only on upstream syncs | `pnpm verify` refuses it elsewhere |
 | Tests wait for the async signal they assert on | Prose only, in [enforce-rules-for-vitest](.agents/skills/enforce-rules-for-vitest/SKILL.md). Six browser test fixes repeat it; no check exists yet. |
