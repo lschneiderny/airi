@@ -144,7 +144,7 @@ it('restarts the server channel once when "Delete all data" runs with several wi
 
   removeStoredKey('settings/server-channel/auth-token')
   setActivePinia(stage.pinia)
-  const deletion = createMainProcessDataDeletion()()
+  const deletion = createMainProcessDataDeletion().all()
   await settle()
   await deletion
 
