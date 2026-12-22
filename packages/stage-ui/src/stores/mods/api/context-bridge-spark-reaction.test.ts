@@ -563,7 +563,7 @@ describe('widget spark reactions', () => {
     const { situation, bridge } = startLeader()
     chatSpeaks('unused')
     // A composer with a draft reports it again every 5 s, as the real composer does.
-    const reportDraft = () => getSpeechBusContext().emit(chatComposerActivityChangedEvent, { sourceId: 'chat-window', hasDraft: true, lastInputAtMs: T0 })
+    const reportDraft = () => getSpeechBusContext().emit(chatComposerActivityChangedEvent, { sourceId: 'chat-window', sessionId: 'session-1', hasDraft: true, lastInputAtMs: T0 })
     reportDraft()
     const resend = setInterval(reportDraft, 5_000)
 
@@ -580,14 +580,14 @@ describe('widget spark reactions', () => {
     const { bridge } = startLeader()
     chatSpeaks('Done typing?')
     const bus = getSpeechBusContext()
-    bus.emit(chatComposerActivityChangedEvent, { sourceId: 'chat-window', hasDraft: true, lastInputAtMs: Date.now() })
+    bus.emit(chatComposerActivityChangedEvent, { sourceId: 'chat-window', sessionId: 'session-1', hasDraft: true, lastInputAtMs: Date.now() })
 
     const reaction = bridge.dispatchSparkNotifyReaction({ headline: 'QA widget', fallbackResponseText: 'fallback' })
     await vi.advanceTimersByTimeAsync(3_000)
     expect(submitUnprompted).not.toHaveBeenCalled()
 
     // The user deletes the draft: the composer reports no draft, with the deletion as its last input.
-    bus.emit(chatComposerActivityChangedEvent, { sourceId: 'chat-window', hasDraft: false, lastInputAtMs: Date.now() })
+    bus.emit(chatComposerActivityChangedEvent, { sourceId: 'chat-window', sessionId: 'session-1', hasDraft: false, lastInputAtMs: Date.now() })
     await vi.advanceTimersByTimeAsync(COMPOSER_INPUT_RECENT_MS - 1)
     expect(submitUnprompted).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(GATE_INTERVAL_MS)
@@ -600,12 +600,12 @@ describe('widget spark reactions', () => {
     const { bridge } = startLeader()
     chatSpeaks('Back to the widget.')
     const bus = getSpeechBusContext()
-    bus.emit(chatComposerActivityChangedEvent, { sourceId: 'chat-window', hasDraft: true, lastInputAtMs: Date.now() })
+    bus.emit(chatComposerActivityChangedEvent, { sourceId: 'chat-window', sessionId: 'session-1', hasDraft: true, lastInputAtMs: Date.now() })
 
     const reaction = bridge.dispatchSparkNotifyReaction({ headline: 'QA widget', fallbackResponseText: 'fallback' })
     await vi.advanceTimersByTimeAsync(2_000)
     // The user sends: the composer clears its draft, and her reply to the user opens a voice turn.
-    bus.emit(chatComposerActivityChangedEvent, { sourceId: 'chat-window', hasDraft: false, lastInputAtMs: Date.now() })
+    bus.emit(chatComposerActivityChangedEvent, { sourceId: 'chat-window', sessionId: 'session-1', hasDraft: false, lastInputAtMs: Date.now() })
     speakingTurns = [{ sessionId: 'session-1', turnId: 'reply-to-user' }]
     bus.emit(voiceTurnsChanged, speakingTurns)
 

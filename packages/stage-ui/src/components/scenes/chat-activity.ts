@@ -11,7 +11,7 @@ export interface ChatComposerReport {
  */
 export interface ChatActivity {
   typing: boolean
-  /** Increments once per typed send the stage heard. */
+  /** Increments once per typed send to a stage session. */
   sentSeq: number
 }
 
@@ -19,10 +19,10 @@ export interface ChatActivity {
 export const chatTypingWindowMs = 1500
 
 /**
- * Combines the composer reports of every chat window into the activity Natural reads.
+ * Combines the composer reports of the chat windows into the activity Natural reads.
  *
  * Expects:
- * - `reports` holds the latest report per composer source
+ * - `reports` holds the latest report per composer source, of the composers that write to a stage session only
  * - `nowMs` and each `lastInputAtMs` are epoch milliseconds from the same machine
  *
  * Returns:

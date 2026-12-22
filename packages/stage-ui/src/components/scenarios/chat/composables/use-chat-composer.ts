@@ -112,7 +112,7 @@ export function useChatComposer<TAttachment = never>(options: UseChatComposerOpt
     clearTimeout(trailingReport)
     trailingReport = undefined
     lastReportAtMs = Date.now()
-    getSpeechBusContext().emit(chatComposerActivityChangedEvent, { sourceId: activitySourceId, hasDraft, lastInputAtMs })
+    getSpeechBusContext().emit(chatComposerActivityChangedEvent, { sourceId: activitySourceId, sessionId: options.activeSessionId.value, hasDraft, lastInputAtMs })
     if (hasDraft && resendReport === undefined) {
       resendReport = setInterval(reportActivity, COMPOSER_ACTIVITY_RESEND_MS)
     }
@@ -195,7 +195,7 @@ export function useChatComposer<TAttachment = never>(options: UseChatComposerOpt
       const words = Array.from(new Intl.Segmenter(undefined, { granularity: 'word' }).segment(submittedDraft))
         .filter(segment => segment.isWordLike)
         .length
-      getSpeechBusContext().emit(chatComposerSentEvent, { sourceId: activitySourceId, words })
+      getSpeechBusContext().emit(chatComposerSentEvent, { sourceId: activitySourceId, sessionId: submission.sessionId, words })
       await sendPromise
       return 'sent'
     }
@@ -221,6 +221,9 @@ export function useChatComposer<TAttachment = never>(options: UseChatComposerOpt
   watch(options.activeSessionId, () => {
     clearReply()
     sendError.value = ''
+    // A kept draft now belongs to the other chat.
+    if (resendReport !== undefined)
+      reportActivity()
   })
 
   return {

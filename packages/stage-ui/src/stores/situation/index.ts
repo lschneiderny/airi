@@ -453,8 +453,9 @@ export const useSituationStore = defineStore('situation', () => {
   }
 
   /**
-   * Listens on the speech bus for the composer activity of every window, while this window leads. The gate signals read
-   * it, and the mind holds widget requests on it.
+   * Listens on the speech bus for the composer activity of every window and every chat, while this window leads. Typing to
+   * another character holds her lines too, because she never talks over it. The gate signals read it, and the
+   * mind holds widget requests on it.
    */
   function startComposerListener() {
     const context = getSpeechBusContext()

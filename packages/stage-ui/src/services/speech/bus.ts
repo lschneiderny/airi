@@ -38,12 +38,14 @@ export const speechInputUserSpeakingChangedEvent = defineEventa<{ speaking: bool
  * A chat composer reports that the user is writing. `sourceId` identifies one composer, so the leader can combine
  * every window. `hasDraft` is true while the draft holds text, and `lastInputAtMs` is the time of the last draft
  * change. A composer sends it on draft changes (at most once per second), again every 5 s while a draft exists, and
- * `hasDraft: false` when it closes. The leader's situation gate stays quiet while any composer reports writing.
+ * `hasDraft: false` when it closes. `sessionId` is the chat that the composer writes to; a composer with a draft reports
+ * again when it changes. The leader's situation gate stays quiet while any composer reports writing, whatever its chat,
+ * but her body follows only the composers of a stage session.
  */
-export const chatComposerActivityChangedEvent = defineEventa<{ sourceId: string, hasDraft: boolean, lastInputAtMs: number }>('eventa:chat:composer-activity-changed')
+export const chatComposerActivityChangedEvent = defineEventa<{ sourceId: string, sessionId: string, hasDraft: boolean, lastInputAtMs: number }>('eventa:chat:composer-activity-changed')
 
-/** A typed message started sending; this carries no text, only the message's word count. */
-export const chatComposerSentEvent = defineEventa<{ sourceId: string, words: number }>('eventa:chat:composer-sent')
+/** A typed message started sending to `sessionId`; this carries no text, only the message's word count. */
+export const chatComposerSentEvent = defineEventa<{ sourceId: string, sessionId: string, words: number }>('eventa:chat:composer-sent')
 
 /**
  * A `spark:notify` observation that a follower window received, for example from the devtools context-flow simulator.

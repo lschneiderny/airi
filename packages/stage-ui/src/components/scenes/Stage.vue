@@ -921,12 +921,14 @@ function updatePerformance() {
 // so Natural's chat input is null there.
 
 /** Latest report per composer that holds a draft; a composer that reports no draft is dropped. */
-const chatComposerReports = new Map<string, ChatComposerReport>()
+const chatComposerReports = new Map<string, ChatComposerReport & { sessionId: string }>()
 let chatSentSeq = 0
 const chatActivity = shallowRef<ChatActivity>({ typing: false, sentSeq: 0 })
 
 function updateChatActivity() {
-  const next = chatActivityFrom(chatComposerReports.values(), Date.now(), chatSentSeq)
+  // Typing to another character is not typing to her. The filter runs each time, because the character on stage can change.
+  const reports = [...chatComposerReports.values()].filter(report => movesStage(report.sessionId))
+  const next = chatActivityFrom(reports, Date.now(), chatSentSeq)
   const current = chatActivity.value
   if (next.typing !== current.typing || next.sentSeq !== current.sentSeq)
     chatActivity.value = next
@@ -936,7 +938,7 @@ const disposeChatComposerActivityListener = getSpeechBusContext().on(chatCompose
   if (!body)
     return
   if (body.hasDraft)
-    chatComposerReports.set(body.sourceId, { hasDraft: true, lastInputAtMs: body.lastInputAtMs })
+    chatComposerReports.set(body.sourceId, { sessionId: body.sessionId, hasDraft: true, lastInputAtMs: body.lastInputAtMs })
   else
     chatComposerReports.delete(body.sourceId)
   updateChatActivity()
@@ -944,7 +946,7 @@ const disposeChatComposerActivityListener = getSpeechBusContext().on(chatCompose
 // Voice sends never emit this event, so only typed sends reach the mind as `chat` `sent`. The MMD director still
 // counts them through `chatActivity` until it acts on intents.
 const disposeChatComposerSentListener = getSpeechBusContext().on(chatComposerSentEvent, ({ body }) => {
-  if (!body)
+  if (!body || !movesStage(body.sessionId))
     return
   chatSentSeq++
   updateChatActivity()

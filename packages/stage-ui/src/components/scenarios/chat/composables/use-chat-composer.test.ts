@@ -243,13 +243,33 @@ describe('useChatComposer activity reports', () => {
 describe('useChatComposer sent events', () => {
   /** Collect the typed-send events this window sends on the speech bus. */
   function recordSentEvents() {
-    const events: { sourceId: string, words: number }[] = []
+    const events: { sourceId: string, sessionId: string, words: number }[] = []
     const stop = getSpeechBusContext().on(chatComposerSentEvent, ({ body }) => {
       if (body)
         events.push(body)
     })
     return { events, stop }
   }
+
+  it('names the chat of each report, and reports a kept draft again when the chat changes', async () => {
+    const reports: { sessionId: string, hasDraft: boolean }[] = []
+    const stop = getSpeechBusContext().on(chatComposerActivityChangedEvent, ({ body }) => {
+      if (body)
+        reports.push({ sessionId: body.sessionId, hasDraft: body.hasDraft })
+    })
+    const activeSessionId = shallowRef('session-1')
+    const scope = effectScope()
+    const composer = scope.run(() => useChatComposer({ activeSessionId, send: vi.fn() }))!
+
+    composer.draft.value = 'Hi'
+    activeSessionId.value = 'session-2'
+    await nextTick()
+    expect(reports).toEqual([{ sessionId: 'session-1', hasDraft: true }, { sessionId: 'session-2', hasDraft: true }])
+
+    composer.draft.value = ''
+    scope.stop()
+    stop()
+  })
 
   it('reports the word count and only the allowed payload keys once for a typed send', async () => {
     const { events, stop } = recordSentEvents()
@@ -260,8 +280,9 @@ describe('useChatComposer sent events', () => {
 
     expect(events).toHaveLength(1)
     expect(events[0]?.words).toBe(3)
+    expect(events[0]?.sessionId).toBe('session-1')
     expect(typeof events[0]?.sourceId).toBe('string')
-    expect(Object.keys(events[0] ?? {}).sort()).toEqual(['sourceId', 'words'])
+    expect(Object.keys(events[0] ?? {}).sort()).toEqual(['sessionId', 'sourceId', 'words'])
     stop()
   })
 

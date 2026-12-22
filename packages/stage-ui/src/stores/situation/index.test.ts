@@ -1673,7 +1673,13 @@ describe('situation gate loop', () => {
     expect((await observability.inspect()).urge.decision).toMatchObject({ fire: false, reason: 'character-speaking' })
     bus.emit(voiceTurnsChanged, [])
 
-    bus.emit(chatComposerActivityChangedEvent, { sourceId: 'chat-window', hasDraft: true, lastInputAtMs: Date.now() })
+    // Typing to another character holds her lines too, so she never talks over it.
+    chat.state.offStage = ['guest-session']
+    bus.emit(chatComposerActivityChangedEvent, { sourceId: 'chat-window', sessionId: 'guest-session', hasDraft: true, lastInputAtMs: Date.now() })
+    await nextGateTick()
+    expect((await observability.inspect()).urge.decision).toMatchObject({ fire: false, reason: 'user-typing' })
+
+    bus.emit(chatComposerActivityChangedEvent, { sourceId: 'chat-window', sessionId: 'session-1', hasDraft: true, lastInputAtMs: Date.now() })
     await nextGateTick()
     expect((await observability.inspect()).urge.decision).toMatchObject({ fire: false, reason: 'user-typing' })
 

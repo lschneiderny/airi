@@ -32,6 +32,7 @@ import { Emotion, EMOTION_EmotionMotionName_value, EmotionThinkMotionName } from
 import { useCharacterBehaviorSettings } from '../../features/character-behavior/settings'
 import { useLive2DExpressionBackend } from '../../features/performance/expression-backend'
 import { avatarTouchSettleMs } from '../../libs/avatar-touch/notify'
+import { chatComposerActivityChangedEvent, chatComposerSentEvent, getSpeechBusContext } from '../../services/speech/bus'
 import { useLLM } from '../../stores/ai/chat-llm/llm'
 import { useLlmStreamingControlStore } from '../../stores/ai/chat-llm/streaming-control'
 import { useLlmToolsStore } from '../../stores/ai/chat-llm/tools'
@@ -690,6 +691,40 @@ describe('stage emotion routing on Live2D', () => {
     await thinking
     requests.value[0].release()
     await turn
+  })
+
+  it('follows the typing and the sends of a stage session only', async () => {
+    const { scene } = await renderStage('natural')
+    const { sessionId } = await holdProviderRequests()
+    const guest = await openGuestSession()
+    const activity = () => scene.props.chatActivity as { typing: boolean, sentSeq: number }
+    const sent: number[] = []
+    onTestFinished(useCharacterMindStore().mind.onStep(({ stimuli }) => {
+      for (const stimulus of stimuli) {
+        if (stimulus.kind === 'chat' && stimulus.cue === 'sent')
+          sent.push(stimulus.words)
+      }
+    }))
+    const bus = getSpeechBusContext()
+    const type = (session: string) => bus.emit(chatComposerActivityChangedEvent, { sourceId: 'chat-window', sessionId: session, hasDraft: true, lastInputAtMs: Date.now() })
+    const before = activity().sentSeq
+
+    type(guest.sessionId)
+    bus.emit(chatComposerSentEvent, { sourceId: 'chat-window', sessionId: guest.sessionId, words: 3 })
+    await nextTick()
+    expect(activity()).toEqual({ typing: false, sentSeq: before })
+    expect(sent).toEqual([])
+
+    type(sessionId)
+    bus.emit(chatComposerSentEvent, { sourceId: 'chat-window', sessionId, words: 2 })
+    await nextTick()
+    expect(activity()).toEqual({ typing: true, sentSeq: before + 1 })
+    expect(sent).toEqual([2])
+
+    // The composer moves to the other chat with its draft.
+    type(guest.sessionId)
+    await nextTick()
+    expect(activity().typing).toBe(false)
   })
 
   it.each([true, false])('plays an ACT cue of a stage session only, with speech muted: %s', async (muted) => {
