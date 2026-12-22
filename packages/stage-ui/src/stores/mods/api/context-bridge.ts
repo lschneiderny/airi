@@ -360,7 +360,8 @@ export const useContextBridgeStore = defineStore('mods:api:context-bridge', () =
       const note = observation.note ? `: ${observation.note}` : ''
       const requested = options.messageOverride?.replaceUserMessage?.trim() || (observation.headline ? `${observation.headline}${note}` : '')
       // Sent before the notify enters the situation, so the mind holds its topic from the gate from the start.
-      const reply = requested && !options.forceSparkCommandResponse
+      // Only the character on stage speaks unasked, so a notify that names another one, or a deleted one, asks for no line.
+      const reply = requested && !options.forceSparkCommandResponse && characterOrchestratorStore.isForStageCharacter(event)
         ? situation.requestVoice({
             turnId: `spark:${event.data.id}`,
             topicKey,

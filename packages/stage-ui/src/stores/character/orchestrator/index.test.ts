@@ -714,4 +714,84 @@ describe('store character-orchestrator', () => {
     const renderedMessages = context ? renderConversationPreview(context).map(message => message.content) : undefined
     expect(String(renderedMessages?.[0])).toContain('Target persona prompt')
   })
+
+  describe('a notify that names its target', () => {
+    /** A second character with one conversation, which the user has open while the stage shows `hero`. */
+    function openGuestChat() {
+      const cardStore = useAiriCardStore(pinia)
+      cardStore.cards = new Map([...cardStore.cards, ['guest', { ...cardStore.getCard('hero')!, name: 'Guest' }]])
+      const sessions = useChatSessionStore(pinia)
+      sessions.sessionMetas = { 'guest-session': { sessionId: 'guest-session', userId: 'local', characterId: 'guest', createdAt: 1, updatedAt: 1 } }
+      sessions.activeSessionId = 'guest-session'
+    }
+
+    function notifyFor(metadata: Record<string, unknown> | undefined, urgency: 'immediate' | 'later' = 'immediate'): WebSocketEventOf<'spark:notify'> {
+      return { type: 'spark:notify', source: 'example-module', data: { id: nanoid(), eventId: nanoid(), kind: 'ping', urgency, headline: 'Ping', destinations: ['character', 'example-module'], metadata } }
+    }
+
+    function runAgent() {
+      const stream = vi.fn(async (_model: string, _provider: unknown, _messages: unknown, options: any) => {
+        await options?.onStreamEvent?.({ type: 'finish' } satisfies StreamEvent)
+      })
+      mockedStore(useLLM, pinia).stream = stream as never
+      return stream
+    }
+
+    it.each([
+      ['session', { sessionId: 'deleted-session' }],
+      ['character', { characterId: 'deleted-character' }],
+      ['session, even beside a character that resolves', { sessionId: 'deleted-session', characterId: 'guest' }],
+    ])('rejects a target %s that no longer resolves, instead of asking the character of the open chat', async (_name, metadata) => {
+      openGuestChat()
+      const stream = runAgent()
+      const situation = useSituationStore(pinia)
+      holdTenure(leaderRuntime(), situation)
+
+      await useCharacterOrchestratorStore(pinia).handleSparkNotify(notifyFor(metadata))
+
+      expect(stream).not.toHaveBeenCalled()
+      // The spoken route starts from the situation, so the stage character hears nothing of it either.
+      expect(notifyEvents(situation)).toEqual([])
+    })
+
+    it('rejects a queued notify whose character was deleted while it waited', async () => {
+      vi.useFakeTimers()
+      openGuestChat()
+      const stream = runAgent()
+      const store = useCharacterOrchestratorStore(pinia)
+      holdTenure(leaderRuntime(), store)
+
+      await store.handleSparkNotify(notifyFor({ characterId: 'guest' }, 'later'))
+      const cardStore = useAiriCardStore(pinia)
+      cardStore.cards = new Map([...cardStore.cards].filter(([id]) => id !== 'guest'))
+      await vi.advanceTimersByTimeAsync(120_000)
+
+      expect(store.scheduledNotifies).toEqual([])
+      expect(stream).not.toHaveBeenCalled()
+    })
+
+    it('runs the agent for a character that is not on stage, without telling the stage character', async () => {
+      openGuestChat()
+      const stream = runAgent()
+      const situation = useSituationStore(pinia)
+      holdTenure(leaderRuntime(), situation)
+
+      await useCharacterOrchestratorStore(pinia).handleSparkNotify(notifyFor({ sessionId: 'guest-session' }))
+
+      expect(stream).toHaveBeenCalledOnce()
+      expect(notifyEvents(situation)).toEqual([])
+    })
+
+    it('falls back to the open chat and tells the stage character for a notify without a target', async () => {
+      openGuestChat()
+      const stream = runAgent()
+      const situation = useSituationStore(pinia)
+      holdTenure(leaderRuntime(), situation)
+
+      await useCharacterOrchestratorStore(pinia).handleSparkNotify(notifyFor(undefined))
+
+      expect(stream).toHaveBeenCalledOnce()
+      expect(notifyEvents(situation)).toHaveLength(1)
+    })
+  })
 })

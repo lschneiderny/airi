@@ -2,6 +2,8 @@ import type { SparkNotifyResponseControl } from '@proj-airi/core-agent/agents/sp
 import type { WebSocketBaseEvent, WebSocketEventOf, WebSocketEvents } from '@proj-airi/server-sdk'
 import type { NotifyObservation } from '@proj-airi/stage-shared/situation'
 
+import type { CharacterRuntimeConfig } from '../runtime-config'
+
 import { createSparkNotifyAgent } from '@proj-airi/core-agent/agents/spark-notify'
 import { notifyTopicKey } from '@proj-airi/stage-shared/situation'
 import { composePrompt } from '@proj-airi/stage-shared/stage-contract'
@@ -175,18 +177,39 @@ export const useCharacterOrchestratorStore = defineStore('character-orchestrator
     })
   }
 
+  /**
+   * The character that a notify names, `undefined` when it names none, or `null` when the session or character it names
+   * no longer resolves, for example because the character went to the recycle bin while the notify waited. A named
+   * session decides alone. No other character may stand in for a named one, because the agent would then run with
+   * that other character's provider, prompt, and memory.
+   */
+  function namedTargetOf(event: WebSocketEventOf<'spark:notify'>, target?: SparkNotifyTarget): CharacterRuntimeConfig | null | undefined {
+    const metadata = event.data?.metadata as Record<string, unknown> | undefined
+    const sessionId = target?.sessionId ?? readMetadataString(metadata, 'sessionId')
+    if (sessionId)
+      return runtimeConfig.resolveForSession(sessionId) ?? null
+    const characterId = target?.characterId ?? readMetadataString(metadata, 'characterId')
+    return characterId ? runtimeConfig.resolveForCharacter(characterId) ?? null : undefined
+  }
+
+  /** Whether a notify is for the character on stage: it names no target, or it names her. */
+  function isForStageCharacter(event: WebSocketEventOf<'spark:notify'>, target?: SparkNotifyTarget): boolean {
+    const named = namedTargetOf(event, target)
+    return named === undefined || (named !== null && named.characterId === runtimeConfig.resolveStageCharacter()?.characterId)
+  }
+
   async function processSparkNotify(
     event: WebSocketEventOf<'spark:notify'>,
     control?: SparkNotifyResponseControl & SparkNotifyTarget,
   ) {
-    const metadata = event.data.metadata as Record<string, unknown> | undefined
-    const targetSessionId = control?.sessionId ?? readMetadataString(metadata, 'sessionId')
-    const targetCharacterId = control?.characterId ?? readMetadataString(metadata, 'characterId')
-    const resolved = (targetSessionId ? runtimeConfig.resolveForSession(targetSessionId) : undefined)
-      ?? (targetCharacterId ? runtimeConfig.resolveForCharacter(targetCharacterId) : undefined)
-      // A notify without a target is for the character of the open chat, as on the spoken route.
-      ?? runtimeConfig.resolveForSession(chatSession.activeSessionId)
-      ?? runtimeConfig.resolveStageCharacter()
+    const named = namedTargetOf(event, control)
+    if (named === null) {
+      console.warn('Spark notify rejected: its target no longer exists')
+      return undefined
+    }
+    // Only a notify without a target falls back to the character of the open chat, then to the one on stage.
+    const stageCharacter = runtimeConfig.resolveStageCharacter()
+    const resolved = named ?? runtimeConfig.resolveForSession(chatSession.activeSessionId) ?? stageCharacter
 
     // A device without characters has nobody to answer with.
     if (!resolved) {
@@ -220,7 +243,8 @@ export const useCharacterOrchestratorStore = defineStore('character-orchestrator
           plugin: pluginInstructionsText(control?.messageOverride?.appendSystemInstructions),
           spark: t('base.prompt.spark-notify', { moduleName: getPromptSourceKey(event) }),
         })).text,
-        runtimePrompt: liveStatePrompt.value,
+        // It describes the body on stage, so another character does not get it.
+        runtimePrompt: resolved.characterId === stageCharacter?.characterId ? liveStatePrompt.value : '',
         control: { ...control, commandsOnly: true },
       })
       if (!result.commands.length)
@@ -241,8 +265,9 @@ export const useCharacterOrchestratorStore = defineStore('character-orchestrator
   }
 
   /**
-   * Handles one `spark:notify`: it always becomes a situation observation, synchronously before the first await, and
-   * the gate (or a widget reaction's forced turn) decides whether the character speaks about it. Only a notify with
+   * Handles one `spark:notify`. One for the character on stage becomes a situation observation, synchronously before the
+   * first await, and the gate (or a widget reaction's forced turn) decides whether she speaks about it. One that names
+   * another character stays out of her situation, and one whose named target no longer resolves is dropped. Only a notify with
    * destinations beyond `'character'`, or one whose caller forces a spark command, also runs the commands-only agent,
    * at once when it is immediate and the agent is idle, otherwise through the queue. Returns the agent result of an
    * immediate run, or `undefined`. A notify from a source the user does not share, such as the web extension while
@@ -254,7 +279,12 @@ export const useCharacterOrchestratorStore = defineStore('character-orchestrator
   ) {
     if (!situationStore.sharesSource(getEventSourceKey(event)))
       return undefined
-    rememberSparkNotifyId(event, ingestSparkNotify(event))
+    if (namedTargetOf(event, control) === null) {
+      console.warn('Spark notify rejected: its target no longer exists')
+      return undefined
+    }
+    if (isForStageCharacter(event, control))
+      rememberSparkNotifyId(event, ingestSparkNotify(event))
     if (!hasModuleDestinations(event) && !control?.forceSparkCommandResponse)
       return undefined
 
@@ -405,6 +435,7 @@ export const useCharacterOrchestratorStore = defineStore('character-orchestrator
 
     handleSparkNotify: handleIncomingSparkNotify,
     handleSparkEmit,
+    isForStageCharacter,
     sparkNotifyIdOf,
   }
 })

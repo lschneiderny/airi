@@ -34,6 +34,7 @@ let submittedTurnId: PromiseWithResolvers<string>
 vi.mock('../../character', () => ({
   useCharacterOrchestratorStore: () => ({
     handleSparkNotify: vi.fn(async () => undefined),
+    isForStageCharacter: () => true,
   }),
   useCharacterStore: () => ({
     recordSparkNotifyReaction: vi.fn(),

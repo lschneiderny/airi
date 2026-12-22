@@ -276,6 +276,7 @@ vi.mock('../../character', () => ({
     characterWindows.push(window)
     return {
       handleSparkNotify: vi.fn(async () => undefined),
+      isForStageCharacter: () => true,
       sparkNotifyIdOf: (topicKey: string) => window.notifyIds.get(topicKey),
     }
   },

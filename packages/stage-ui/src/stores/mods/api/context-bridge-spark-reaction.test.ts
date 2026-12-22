@@ -46,12 +46,14 @@ const handleSparkNotify = vi.fn(async (event: SparkNotifyEvent, _control?: unkno
   sparkNotifyIds.set(notifyTopicKey(observation.sourceKey, observation.eventId), event.data.id)
   return undefined
 })
+/** Whether the notify is for the character on stage; the orchestrator's own test covers how it decides. */
+const isForStageCharacter = vi.fn((_event: SparkNotifyEvent) => true)
 const recordSparkNotifyReaction = vi.fn()
 const submitUnprompted = vi.fn<(payload: ChatUnpromptedPayload) => Promise<ChatUnpromptedResult>>()
 const cancelTurn = vi.fn<(turn: { sessionId: string, turnId: string }) => Promise<void>>()
 
 vi.mock('../../character', () => ({
-  useCharacterOrchestratorStore: () => ({ handleSparkNotify, sparkNotifyIdOf: (topicKey: string) => sparkNotifyIds.get(topicKey) }),
+  useCharacterOrchestratorStore: () => ({ handleSparkNotify, isForStageCharacter, sparkNotifyIdOf: (topicKey: string) => sparkNotifyIds.get(topicKey) }),
   useCharacterStore: () => ({ recordSparkNotifyReaction }),
 }))
 
@@ -675,6 +677,17 @@ describe('widget spark reactions', () => {
     expect(firstId).toMatch(/^spark:/)
     expect(secondId).toMatch(/^spark:/)
     expect(secondId).not.toBe(firstId)
+  })
+
+  it('asks for no line about a notify that names another character, and answers with the fallback', async () => {
+    const { bridge } = startLeader()
+    isForStageCharacter.mockReturnValueOnce(false)
+
+    const reaction = await bridge.dispatchSparkNotifyReaction({ headline: 'Queen takes pawn', fallbackResponseText: 'fallback', metadata: { characterId: 'guest' } })
+
+    expect(reaction).toBe('fallback')
+    expect(submitUnprompted).not.toHaveBeenCalled()
+    expect(isForStageCharacter).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ metadata: { characterId: 'guest' } }) }))
   })
 
   it('keeps the gate from raising the notify while the widget turn is on its way to the chat', async () => {
