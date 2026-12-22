@@ -102,6 +102,34 @@ describe('go desktop credential settings', () => {
     await state.view.unmount()
   })
 
+  it.each(['save', 'clear'] as const)('removes the key of a custom endpoint from every place on %s', async (action) => {
+    const oldKeys = ['settings/providers/configured', 'settings/credentials/providers']
+    localStorage.setItem(oldKeys[0], JSON.stringify({ 'opencode-go': { definitionId: 'opencode-go', config: { apiKey: 'retained-fixture-key' } } }))
+    localStorage.setItem(oldKeys[1], JSON.stringify({ 'opencode-go': { apiKey: 'retained-fixture-key' }, 'other': { apiKey: 'other-key' } }))
+    seedProfileSetting('providers.legacy-credentials', { 'opencode-go': { apiKey: 'retained-fixture-key' } })
+    const state = await mountSettings('retained-fixture-key')
+    const status = page.getByText('settings.pages.providers.provider.opencode-go.desktop.old-key-stored')
+    const clear = page.getByRole('button', { name: 'settings.pages.providers.provider.opencode-go.desktop.clear', exact: true })
+    await expect.element(status).toBeVisible()
+    await expect.element(clear).toBeEnabled()
+
+    if (action === 'clear') {
+      await clear.click()
+    }
+    else {
+      await page.getByLabelText('settings.pages.providers.common.fields.field.api-key.label', { exact: false }).fill('fixture-go-key-1234')
+      await page.getByRole('button', { name: 'settings.common.save', exact: true }).click()
+    }
+
+    await expect.element(status).not.toBeInTheDocument()
+    expect(state.set.mock.calls.map(([input]) => input.apiKey)).toEqual([action === 'clear' ? '' : 'fixture-go-key-1234'])
+    const places = [getProfileSettingValue('providers.configured'), getProfileSettingValue('providers.legacy-credentials'), ...oldKeys.map(key => localStorage.getItem(key))]
+    expect(JSON.stringify(places)).not.toContain('retained-fixture-key')
+    expect(localStorage.getItem(oldKeys[1])).toContain('other-key')
+    oldKeys.forEach(key => localStorage.removeItem(key))
+    await state.view.unmount()
+  })
+
   it('clears the main credential before resetting its public configuration', async () => {
     const state = await mountSettings()
     await page.getByLabelText('settings.pages.providers.common.fields.field.api-key.label', { exact: false }).fill('fixture-go-key-1234')

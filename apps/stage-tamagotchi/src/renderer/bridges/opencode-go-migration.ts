@@ -8,7 +8,7 @@ import {
   profileDatabase,
   setProfileSettingValue,
 } from '@proj-airi/stage-shared/storage'
-import { isEqual, isPlainObject } from 'es-toolkit'
+import { isEqual, isPlainObject, omit } from 'es-toolkit'
 import { record, safeParse, string, unknown } from 'valibot'
 
 // The settings that this module reads and writes. The provider store owns them and loads later.
@@ -61,7 +61,7 @@ function readOldCopy(key: string): Record<string, unknown> | undefined {
   }
 }
 
-function rawGoKey(config: Record<string, unknown> | undefined): string | undefined {
+export function rawGoKey(config: Record<string, unknown> | undefined): string | undefined {
   return typeof config?.apiKey === 'string' && config.apiKey.trim() ? config.apiKey : undefined
 }
 
@@ -89,6 +89,23 @@ function scrubOldCopies(isSettled: (providerId: string) => boolean): void {
     if (scrubbed.length > 0)
       localStorage.setItem(key, JSON.stringify(copy))
   }
+}
+
+/** Whether a raw key of the provider is stored outside its provider record, which the provider store holds. */
+export function hasOldGoKey(providerId: string): boolean {
+  return [
+    ...legacyConfigs(readSnapshot(getProfileSettingValue('providers.legacy-credentials'))),
+    ...recordConfigs(readOldCopy('settings/providers/configured')),
+    ...legacyConfigs(readOldCopy('settings/credentials/providers')),
+  ].some(([id, config]) => id === providerId && rawGoKey(config))
+}
+
+/** Removes every raw key that {@link hasOldGoKey} finds. The user replaced or cleared the key of the provider. */
+export function discardOldGoKey(providerId: string): void {
+  const legacy = readSnapshot(getProfileSettingValue('providers.legacy-credentials'))
+  if (legacyConfigs(legacy).some(([id]) => id === providerId))
+    setProfileSettingValue('providers.legacy-credentials', omit(legacy, [providerId]))
+  scrubOldCopies(id => id === providerId)
 }
 
 /** Removes the settled keys from the settings of the profile. It reads them again, because other windows run already. */
