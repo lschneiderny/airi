@@ -19,6 +19,7 @@ import { createI18n } from 'vue-i18n'
 import { characterStateRepo } from '../database/repos/character-state.repo'
 import { chatSessionsRepo } from '../database/repos/chat-sessions.repo'
 import { stickersRepo } from '../database/repos/stickers.repo'
+import { trashRepo } from '../database/repos/trash.repo'
 import { storage } from '../database/storage'
 import { useCharacterBehaviorSettings } from '../features/character-behavior/settings'
 import { useHostNoticeSettings } from '../features/host-capabilities/notice-settings'
@@ -26,10 +27,12 @@ import { useExpressionPerformanceSettings } from '../features/performance/settin
 import { useSituationSettings } from '../features/situation/settings'
 import { importData } from '../libs/data-transfer'
 import { LeaderTenure } from '../libs/pinia/leader-tenure'
-import { injectKeyPiniaSynced } from '../libs/pinia/synced-context'
+import { injectKeyPiniaSynced, syncedRoles } from '../libs/pinia/synced-context'
 import { toStoredVoiceprint } from '../libs/voice/voiceprint'
 import { stateRegistry } from '../persistence/state-registry'
 import { useCharacterStateStore } from '../stores/character-state'
+import { useChatMigrationStore } from '../stores/chat-migration'
+import { useCardRuntimeStore } from '../stores/chat/card-runtime'
 import { useChatSessionStore } from '../stores/chat/session-store'
 import { useDisplayModelsStore } from '../stores/display-models'
 import { useMemoryStore } from '../stores/memory'
@@ -49,6 +52,7 @@ import { useProviderConfigStore } from '../stores/providers/config'
 import { useProviderStore } from '../stores/providers/provider'
 import { useRecipesStore } from '../stores/recipes'
 import { useSpeechOutputControlStore } from '../stores/speech-output-control'
+import { useTrashStore } from '../stores/trash'
 import { useVoiceprintStore } from '../stores/voiceprint'
 import { useDataMaintenance } from './use-data-maintenance'
 
@@ -684,6 +688,94 @@ it('keeps no character and no chat session in storage after all data is deleted'
   expect(sessions.activeSessionId).toBe('')
   expect((await storage.getKeys('local:chat')).filter(key => key.includes('session'))).toEqual([])
   expect(Object.keys((await chatSessionsRepo.getIndex('local'))?.characters ?? {})).toEqual([])
+})
+
+it('empties the recycle bin and the list of imports in every open window when another window deletes all data', async () => {
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({ voices: [], models: [] })))
+  const namespace = `maintenance:${crypto.randomUUID()}`
+  const stage = mountMaintenance(namespace, 'leader-only')
+  useHostNoticeSettings(stage.pinia)
+  await vi.waitFor(() => expect(stage.runtime.isLeader()).toBe(true))
+  const cards = useAiriCardStore(stage.pinia)
+  await cards.initialize()
+  const cardId = await cards.addCard({ name: 'Luna', version: '1.0.0' }, 'scratch')
+  await cards.removeCard(cardId)
+  const trash = useTrashStore(stage.pinia)
+  await trash.load()
+  expect(trash.items).toHaveLength(1)
+  const migration = useChatMigrationStore(stage.pinia)
+  await migration.run({ characters: [], chats: [], memories: [] }, { source: 'paste' })
+  expect(migration.batches).toHaveLength(1)
+  const settings = mountMaintenance(namespace, 'follower-only')
+  await vi.waitFor(() => expect(settings.runtime.getLeaderId()).toBe(stage.runtime.participantId))
+
+  await settings.maintenance.deleteAllData()
+
+  await vi.waitFor(() => expect(trash.items).toEqual([]))
+  await vi.waitFor(() => expect(migration.batches).toEqual([]))
+  expect(await trash.restore({ kind: 'character', itemId: cardId })).toBe(false)
+  expect(cards.cards.size).toBe(0)
+  expect(await trashRepo.list()).toEqual([])
+  expect(JSON.parse(localStorage.getItem('chat-migration/batches') ?? '[]')).toEqual([])
+})
+
+/** A card that stores a value, sets a timer, and asks the model, each time it gets an event. */
+const cardModule = `
+export const storage = { version: 1 }
+export const cards = {
+  timer: {
+    view: () => ({ type: 'text', text: 'Timer' }),
+    on: () => ({ update: { state: 1, text: 'started' }, store: { runs: 1 }, wake: { after: 600000, name: 'tick' }, ask: 'Cheer' }),
+  },
+}
+`
+
+// ROOT CAUSE:
+// The window that runs the cards kept its list of card timers in memory. The deletion only emptied the stored list, so
+// the next card that changed a timer saved the others back. The runtimes, their timers, and their questions lived on too.
+it('stops the cards of the stage window when another window deletes all data, and nothing they kept comes back', async () => {
+  // The card scripts load their WebAssembly runtime with `fetch`.
+  const load = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => String(input).includes('.wasm') ? load(input, init) : Response.json({ voices: [], models: [] })))
+  const namespace = `maintenance:${crypto.randomUUID()}`
+  const stage = mountMaintenance(namespace, 'leader-only')
+  cleanups.push(stage.runtime.addRole(syncedRoles.speechPlayer))
+  // The stage window creates this store at its start. A routed reset fails when the leader has not.
+  useHostNoticeSettings(stage.pinia)
+  await vi.waitFor(() => expect(stage.runtime.isLeader()).toBe(true))
+  await useAiriCardStore(stage.pinia).initialize()
+  const sessions = useChatSessionStore(stage.pinia)
+  await sessions.initialize()
+  const recipes = useRecipesStore(stage.pinia)
+  await recipes.add({ name: 'Timer', description: '', instructions: '', keywords: [], enabled: true, module: cardModule, cards: [{ name: 'timer', example: { data: {}, text: 'Timer' } }], permissions: [{ kind: 'model', purpose: 'To cheer' }] })
+  const kind = `recipe/${recipes.recipes.find(recipe => recipe.name === 'Timer')!.id}/timer`
+  const sessionId = sessions.activeSessionId
+  await sessions.storeMessage(sessionId, {
+    id: 'reply',
+    role: 'assistant',
+    content: '',
+    slices: ['one', 'two'].map(id => ({ type: 'part' as const, id, kind, data: {}, text: '' })),
+    tool_results: [],
+    createdAt: 1,
+  })
+  const cardRuntime = useCardRuntimeStore(stage.pinia)
+  const places = ['one', 'two'].map(partId => ({ sessionId, messageId: 'reply', partId, kind }))
+  for (const place of places)
+    expect(await cardRuntime.dispatch(place, { name: 'press' }, 'hand')).toMatchObject({ status: 'done' })
+  expect(Object.keys(cardRuntime.held)).toHaveLength(2)
+  expect(await storage.getItem('local:card-wakes/local')).toMatchObject({ entries: [{ partId: 'one' }, { partId: 'two' }] })
+  expect(await storage.getKeys('recipe-storage')).toHaveLength(1)
+  const settings = mountMaintenance(namespace, 'follower-only')
+  await vi.waitFor(() => expect(settings.runtime.getLeaderId()).toBe(stage.runtime.participantId))
+
+  await settings.maintenance.deleteAllData()
+
+  expect(cardRuntime.held).toEqual({})
+  // A view that still shows a card can send it one more event.
+  expect(await cardRuntime.dispatch(places[0], { name: 'press' }, 'hand')).toMatchObject({ status: 'problem' })
+  await cardRuntime.resumeAll()
+  expect(await storage.getItem('local:card-wakes/local')).toBeNull()
+  expect(await storage.getKeys('recipe-storage')).toEqual([])
 })
 
 // ROOT CAUSE:
