@@ -164,8 +164,8 @@ describe('store character-orchestrator', () => {
     const airiCardStore = useAiriCardStore(pinia)
     // @ts-expect-error - testing purpose
     airiCardStore.systemPrompt = 'You are a brave adventurer in Minecraft.'
-    // @ts-expect-error - testing purpose
-    airiCardStore.activeCard = {
+    // Spark notifications need an active character, so the test stores one and selects it.
+    const heroCard = {
       name: 'Hero',
       version: '1.0',
       extensions: {
@@ -190,6 +190,8 @@ describe('store character-orchestrator', () => {
         },
       },
     } satisfies AiriCard
+    airiCardStore.cards.set('hero', heroCard)
+    airiCardStore.activeCardId = 'hero'
   })
 
   afterEach(async () => {
@@ -528,7 +530,9 @@ describe('store character-orchestrator', () => {
     it('gives the commands-only agent the index of the active session\'s character after the identity and stage contract', async () => {
       const mockStream = vi.fn()
       mockedStore(useLLM, pinia).stream = mockStream
-      useAiriCardStore(pinia).activeCardId = 'active-card'
+      const cards = useAiriCardStore(pinia)
+      cards.cards.set('active-card', { ...cards.builtInCard, name: 'Active card' })
+      cards.activeCardId = 'active-card'
       const chatSession = useChatSessionStore(pinia)
       chatSession.sessionMetas['member-session'] = { sessionId: 'member-session', userId: 'local', characterId: 'member-card', createdAt: 0, updatedAt: 0 }
       chatSession.activeSessionId = 'member-session'

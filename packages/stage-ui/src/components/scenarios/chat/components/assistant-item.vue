@@ -2,22 +2,27 @@
 import type { ToolCallRerunRequest } from '../../../../stores/tool-call-rerun'
 import type { ChatAssistantMessage, ChatHistoryItem, ChatSlices, ChatSlicesText, ChatSlicesToolCallResult } from '../../../../types/chat'
 import type { ChatHistoryReplyPayload } from '../reply'
+import type { ApprovalCall } from './approval-tools'
 import type { ChatSliceEntry } from './tool-call-group'
 import type { ChatToolCallRendererRegistry, ChatToolCallWidgetRegistry } from './tool-call-renderer'
 
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import ChatApprovalCard from './approval-card.vue'
 import ChatReplyCard from './reply-card.vue'
+import ChatReplyChoices from './reply-choices.vue'
 import ChatReplyQuote from './reply-quote.vue'
 import ResponseCitations from './response-citations.vue'
 import ChatResponsePart from './response-part.vue'
 import ChatSticker from './sticker.vue'
 import ChatToolCallGroup from './tool-call-group.vue'
 
+import { approvalOutcomeOf, approvalStates, askApproval } from '../../../../tools/approval'
 import { MarkdownRenderer } from '../../../markdown'
 import { getChatHistoryItemCopyText } from '../utils'
 import { ChatActionMenu } from './action-menu'
+import { builtinApprovalTools } from './approval-tools'
 import { groupToolCallSlices } from './tool-call-group'
 import { createToolCallResultLookup, resolveToolCallBlockState } from './tool-call-results'
 import { builtinToolCallWidgets } from './tool-call-widgets'
@@ -123,19 +128,100 @@ function emitToolCallRerun(sliceIndex: number, payload: ToolCallRerunRequest) {
 
 const toolCallWidgets = computed<ChatToolCallWidgetRegistry>(() => ({ ...builtinToolCallWidgets, ...props.toolCallWidgets }))
 
-// The model writes a card for this reply now. Until it arrives, the reply says so, so it never looks empty.
-const drawingCard = computed(() => props.streaming && props.message.pendingContent === 'card')
+/** The reply waits for the owner on an approval card, and goes on only after the decision. */
+const waitsForOwner = computed(() => props.streaming && resolvedSlices.value.some(slice => slice.type === 'tool-call' && approvalStates.get(slice.toolCall.toolCallId)?.status === 'waiting'))
+
+// The model writes a card or questions for this reply now. Until they arrive, the reply says so, so it never looks empty.
+// A reply that waits for the owner says so with the shield of the approval card, and no spinner.
+const pendingLabel = computed(() => {
+  if (!props.streaming)
+    return undefined
+  if (waitsForOwner.value)
+    return t('stage.chat.reply-approval.waiting')
+  if (props.message.pendingContent === 'card')
+    return t('stage.chat.reply-card.drawing')
+  if (props.message.pendingContent === 'choices')
+    return t('stage.chat.reply-choices.writing')
+  return undefined
+})
 
 // A call with its own renderer shows by itself. Every other call joins a group with the calls next to it.
-const sliceEntries = computed(() => groupToolCallSlices(resolvedSlices.value, toolName => Boolean(props.toolCallRenderers[toolName])))
+// A call that asks the owner to allow a change shows as an approval card, in every chat.
+const approvalTools = new Set(builtinApprovalTools)
+
+/**
+ * Whether a call of an approval tool shows as a card. A call that runs or waits does, once its tool sends the request.
+ * A call whose result is no approval, such as a request that does not fit, a tool error, or an older result, shows as
+ * a row of its tool call group.
+ */
+function showsApproval(toolName: string, sliceIndex: number) {
+  if (!approvalTools.has(toolName))
+    return false
+  const result = getToolCallResult(sliceIndex)
+  if (!result)
+    return true
+  const outcome = approvalOutcomeOf(result.result)
+  return outcome !== undefined && outcome.status !== 'problems'
+}
+
+/** The card of a call: its kind and its batch, from its result, or else from what the window that runs it says. */
+function approvalGroupOf(toolCallId: string, result: unknown) {
+  const outcome = approvalOutcomeOf(result)
+  const source = outcome && outcome.status !== 'problems' ? outcome : approvalStates.get(toolCallId)
+  return source ? `${source.request.kind}:${source.batch}` : undefined
+}
+
+type AssistantEntry = ChatSliceEntry | { kind: 'approval', key: string, group: string, calls: ApprovalCall[] }
+
+/**
+ * The slices in the order they show. The calls of one kind in one batch, for example the share calls of one model step,
+ * join one card at the place of their first call. So the owner decides once for each kind and step.
+ */
+const sliceEntries = computed<AssistantEntry[]>(() => {
+  const entries: AssistantEntry[] = []
+  for (const entry of groupToolCallSlices(resolvedSlices.value, (toolName, sliceIndex) => showsApproval(toolName, sliceIndex) || Boolean(props.toolCallRenderers[toolName]))) {
+    if (entry.kind !== 'slice' || entry.slice.type !== 'tool-call' || !showsApproval(entry.slice.toolCall.toolName, entry.sliceIndex)) {
+      entries.push(entry)
+      continue
+    }
+    const { toolCall } = entry.slice
+    const result = getToolCallResult(entry.sliceIndex)?.result
+    // A call shows nothing until its tool sends the request.
+    const group = approvalGroupOf(toolCall.toolCallId, result)
+    if (!group)
+      continue
+    const call: ApprovalCall = { toolCallId: toolCall.toolCallId, toolName: toolCall.toolName, result }
+    const card = entries.find(other => other.kind === 'approval' && other.group === group)
+    if (card?.kind === 'approval')
+      card.calls.push(call)
+    else
+      entries.push({ kind: 'approval', key: `approval-${toolCall.toolCallId}`, group, calls: [call] })
+  }
+  return entries
+})
+
+// A card can show before the window that runs its calls told this window about them, for example in a window that
+// opened while the calls wait.
+watch(() => resolvedSlices.value.flatMap((slice, sliceIndex) => slice.type === 'tool-call'
+  && approvalTools.has(slice.toolCall.toolName)
+  && !getToolCallResult(sliceIndex)
+  && !approvalStates.has(slice.toolCall.toolCallId)
+  ? [slice.toolCall.toolCallId]
+  : []).join('\n'), (ids) => {
+  for (const id of ids.split('\n').filter(Boolean))
+    askApproval(id)
+}, { immediate: true })
+
+// The answers that a reply offers close it, wherever the model called for them, so they follow the text that asks.
+const choiceSlices = computed(() => resolvedSlices.value.filter(slice => slice.type === 'choices'))
 
 /**
  * The entries of each bubble. A break closes the bubble before it; a bubble without entries (a break before any
  * entry, two adjacent breaks, or a trailing break) is dropped, so a trailing break renders one bubble.
  */
 const bubbles = computed(() => {
-  const result: ChatSliceEntry[][] = []
-  let current: ChatSliceEntry[] = []
+  const result: AssistantEntry[][] = []
+  let current: AssistantEntry[] = []
   for (const entry of sliceEntries.value) {
     if (entry.kind === 'slice' && entry.slice.type === 'break') {
       if (current.length)
@@ -143,10 +229,16 @@ const bubbles = computed(() => {
       current = []
       continue
     }
+    // The last bubble draws the choices, after its text.
+    if (entry.kind === 'slice' && entry.slice.type === 'choices')
+      continue
     current.push(entry)
   }
   if (current.length)
     result.push(current)
+  // A reply that holds only choices still needs a bubble to draw them in.
+  if (!result.length && choiceSlices.value.length)
+    result.push([])
   return result
 })
 const breakSlices = computed(() => resolvedSlices.value.filter(slice => slice.type === 'break'))
@@ -191,6 +283,8 @@ const visibleBubbles = computed(() => bubbles.value.slice(0, revealedBreaks.valu
 const showLoader = computed(() => props.showPlaceholder && resolvedSlices.value.length === 0)
 /** The bubble shells to draw: the visible bubbles, or one empty shell that holds the loader. */
 const shells = computed(() => visibleBubbles.value.length ? visibleBubbles.value : showLoader.value ? [[]] : [])
+/** The choices close the reply, so they wait for the last bubble. */
+const showChoices = computed(() => visibleBubbles.value.length === bubbles.value.length)
 const boxClasses = computed(() => {
   const spacing = props.variant === 'mobile' ? 'px-2 py-2 text-sm' : 'px-3 py-3'
   if (props.surface === 'opaque')
@@ -257,6 +351,7 @@ const copyText = computed(() => getChatHistoryItemCopyText(props.message as Chat
                   :can-rerun="canRerun"
                   @tool-call-rerun="emitToolCallRerun"
                 />
+                <ChatApprovalCard v-else-if="entry.kind === 'approval'" :calls="entry.calls" />
                 <component
                   :is="props.toolCallRenderers[entry.slice.toolCall.toolName]"
                   v-else-if="entry.slice.type === 'tool-call'"
@@ -268,14 +363,17 @@ const copyText = computed(() => getChatHistoryItemCopyText(props.message as Chat
                   @tool-call-rerun="emitToolCallRerun(entry.sliceIndex, $event)"
                 />
                 <ChatSticker v-else-if="entry.slice.type === 'sticker'" :sticker-id="entry.slice.stickerId" />
-                <ChatReplyCard v-else-if="entry.slice.type === 'card'" :card="entry.slice" />
+                <ChatReplyCard v-else-if="entry.slice.type === 'card'" :card="entry.slice" :message-id="message.id" />
                 <MarkdownRenderer v-else-if="entry.slice.type === 'text'" :content="entry.slice.text" :streaming="streaming" />
               </template>
-              <div v-if="drawingCard && bubbleIndex === shells.length - 1" :class="['flex items-center gap-1.5 text-[11px]', 'text-neutral-500 dark:text-neutral-400']" aria-live="polite">
-                <span :class="['i-svg-spinners:ring-resize', 'text-xs', 'text-primary-500 dark:text-primary-300']" aria-hidden="true" />
-                <span>{{ t('stage.chat.reply-card.drawing') }}</span>
+              <div v-if="pendingLabel && bubbleIndex === shells.length - 1" :class="['flex items-center gap-1.5 text-[11px]', 'text-neutral-500 dark:text-neutral-400']" aria-live="polite">
+                <span :class="[waitsForOwner ? 'i-tabler:shield' : 'i-svg-spinners:ring-resize', 'text-xs', 'text-primary-500 dark:text-primary-300']" aria-hidden="true" />
+                <span>{{ pendingLabel }}</span>
               </div>
             </div>
+            <template v-if="showChoices && bubbleIndex === shells.length - 1">
+              <ChatReplyChoices v-for="(choices, index) in choiceSlices" :key="`choices-${index}`" :choices="choices" :message-id="message.id" :choices-index="index" />
+            </template>
             <ResponseCitations v-if="bubbleIndex === shells.length - 1 && message.citations?.length" :citations="message.citations" />
             <div v-if="bubble.length === 0 && showLoader" :class="['i-eos-icons:three-dots-loading']" />
           </div>

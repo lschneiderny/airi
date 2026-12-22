@@ -16,6 +16,7 @@ import { useLLM } from '../../ai/chat-llm/llm'
 import { pluginInstructionsText, useChatPrompt } from '../../chat/prompt'
 import { useChatSessionStore } from '../../chat/session-store'
 import { useModsServerChannelStore } from '../../mods/api/channel-server'
+import { useAiriCardStore } from '../../modules/airi-card'
 import { useConsciousnessStore } from '../../modules/consciousness'
 import { useSituationStore } from '../../situation'
 import { ingestSparkNotify, notifyObservationFrom, TASK_SCHEDULER_SOURCE } from '../../situation/sensors/notify'
@@ -35,6 +36,7 @@ export const useCharacterOrchestratorStore = defineStore('character-orchestrator
   const consciousnessStore = useConsciousnessStore()
   const { activeProvider, activeModel } = storeToRefs(consciousnessStore)
   const { t } = useI18n()
+  const cardStore = useAiriCardStore()
   const notebookStore = useCharacterNotebookStore()
   const chatSession = useChatSessionStore()
   const { buildChatPromptSegments } = useChatPrompt()
@@ -167,6 +169,11 @@ export const useCharacterOrchestratorStore = defineStore('character-orchestrator
     const model = activeModel.value
     if (!providerId || !model) {
       console.warn('Spark notify ignored: missing active provider or model')
+      return undefined
+    }
+    // A device without characters has nobody to answer with.
+    if (!cardStore.activeCard) {
+      console.warn('Spark notify ignored: no active character')
       return undefined
     }
 

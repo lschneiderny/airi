@@ -41,7 +41,7 @@ const displayModelsStore = useDisplayModelsStore()
 const memory = useMemoryStore()
 const characterState = useCharacterStateStore()
 
-const { activeCardId } = storeToRefs(cardStore)
+const { activeCardId, cards } = storeToRefs(cardStore)
 
 const selectedCard = computed<AiriCard | undefined>(() => cardStore.getCard(props.cardId))
 const isActive = computed(() => props.cardId === activeCardId.value)
@@ -350,7 +350,7 @@ const proseClasses = [
               @click="handleBackUpCard"
             />
             <Button
-              v-if="cardId !== 'default'"
+              v-if="cards.has(props.cardId)"
               shape="circle"
               icon="i-solar:trash-bin-trash-linear"
               :aria-label="t('settings.pages.card.delete')"

@@ -469,7 +469,8 @@ it('empties the character state of every card when all data is deleted', async (
   await maintenance.deleteAllData()
 
   await expect(characterStateRepo.loadAll()).resolves.toEqual([])
-  expect(characterState.reading?.reasons).toEqual([])
+  // No character is active until the next start creates the first one again, so nobody has a state.
+  expect(characterState.reading).toBeNull()
 })
 
 it('forgets what the character learned when modules reset', async () => {
@@ -646,17 +647,43 @@ it('forgets the values that owners keep in memory in the window that deletes all
 // ROOT CAUSE:
 // The chat sessions' reset saves a new empty session and the chat index, and the sweep after it removed both, so the
 // session existed only in memory.
-it('keeps the new empty chat session in storage after all data is deleted', async () => {
+it('keeps the new empty chat session in storage after all chat sessions are deleted', async () => {
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({ voices: [], models: [] })))
   const { pinia, runtime, maintenance } = mountMaintenance(`maintenance:${crypto.randomUUID()}`, 'leader-only')
   await vi.waitFor(() => expect(runtime.isLeader()).toBe(true))
 
-  await maintenance.deleteAllData()
-
+  await useAiriCardStore(pinia).initialize()
   const sessions = useChatSessionStore(pinia)
+  await sessions.initialize()
+
+  await maintenance.deleteAllChatSessions()
+
   expect(sessions.activeSessionId).not.toBe('')
   expect(await chatSessionsRepo.getSession(sessions.activeSessionId)).not.toBeNull()
   expect(Object.values((await chatSessionsRepo.getIndex('local'))?.characters ?? {}).flatMap(character => Object.keys(character.sessions))).toContain(sessions.activeSessionId)
+})
+
+// The cards reset before the chat sessions. In the other order, the chat reset saves a session for a character that the
+// next step deletes.
+it('keeps no character and no chat session in storage after all data is deleted', async () => {
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({ voices: [], models: [] })))
+  const { pinia, runtime, maintenance } = mountMaintenance(`maintenance:${crypto.randomUUID()}`, 'leader-only')
+  await vi.waitFor(() => expect(runtime.isLeader()).toBe(true))
+  const cards = useAiriCardStore(pinia)
+  await cards.initialize()
+  const sessions = useChatSessionStore(pinia)
+  await sessions.initialize()
+  expect(cards.activeCardId).not.toBe('')
+  const sessionId = sessions.activeSessionId
+  expect(await chatSessionsRepo.getSession(sessionId)).not.toBeNull()
+
+  await maintenance.deleteAllData()
+
+  expect(cards.cards.size).toBe(0)
+  expect(cards.activeCardId).toBe('')
+  expect(sessions.activeSessionId).toBe('')
+  expect((await storage.getKeys('local:chat')).filter(key => key.includes('session'))).toEqual([])
+  expect(Object.keys((await chatSessionsRepo.getIndex('local'))?.characters ?? {})).toEqual([])
 })
 
 // ROOT CAUSE:

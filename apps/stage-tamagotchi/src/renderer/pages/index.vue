@@ -13,7 +13,6 @@ import { useExpressionStore } from '@proj-airi/stage-ui-live2d/stores/expression
 import { useMMDExpressionStore, useMMDMotionDiagnostics } from '@proj-airi/stage-ui-mmd/stores'
 import { useThreeSceneIsTransparentAtPoint } from '@proj-airi/stage-ui-three/composables/hit-test'
 import { useModelStore } from '@proj-airi/stage-ui-three/stores/model-store'
-import { HoloCoupon } from '@proj-airi/stage-ui/components'
 import { WidgetStage } from '@proj-airi/stage-ui/components/scenes'
 import { useStageItemPruning } from '@proj-airi/stage-ui/composables/use-stage-item-pruning'
 import { FULLSCREEN_WORKSPACE_FLAG } from '@proj-airi/stage-ui/libs/feature-flags'
@@ -584,8 +583,7 @@ useModelSettingsRuntimeOwner({
           so that the screen sampler does not read AIRI's own colors as desktop
           light. ResourceStatusIsland marks its pill itself, because its root
           spans the whole stage width. Tooltips and dialogs need none: reka-ui
-          portals them to the body and the mask finds them there. HoloCoupon
-          never renders (v-if="false").
+          portals them to the body and the mask finds them there.
         -->
         <!-- These islands have no single root element for v-show, so a wrapper hides them while settings show. -->
         <div v-show="!fullscreenActive">
@@ -603,8 +601,8 @@ useModelSettingsRuntimeOwner({
           @error="handleStageRenderError"
           @reset="handleStageReset"
           @select-avatar-model="openSettings({ route: '/settings/models' })"
+          @manage-characters="openSettings({ route: '/settings/airi-card' })"
         />
-        <HoloCoupon />
         <!--
           The line of the chat magnet runs over the character and under the Controls Island. It has no opaque marker: the
           marker covers the whole box of an element, and this box is the whole window.

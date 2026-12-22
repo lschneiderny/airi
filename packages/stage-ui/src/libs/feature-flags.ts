@@ -79,8 +79,21 @@ export const CONVERSATION_COMPACT_FLAG: FeatureFlag = {
   },
 }
 
+/**
+ * The import of chats, memory, and a character from another AI app, in Settings > Data. The readers of the export
+ * files have no real export as evidence yet, so the feature starts disabled. This fork has no rollout service, so it is
+ * a choice of the device.
+ */
+export const CHAT_MIGRATION_FLAG: FeatureFlag = {
+  key: 'chat-migration',
+  titleKey: 'settings.pages.system.experimental.features.chat_migration.title',
+  descriptionKey: 'settings.pages.system.experimental.features.chat_migration.description',
+  defaultEnabled: false,
+  availability: 'local',
+}
+
 /** Only implemented experiments belong here. An empty catalog produces an empty settings page. */
-export const featureFlags: readonly FeatureFlag[] = [FULLSCREEN_WORKSPACE_FLAG, CONVERSATION_COMPACT_FLAG]
+export const featureFlags: readonly FeatureFlag[] = [FULLSCREEN_WORKSPACE_FLAG, CONVERSATION_COMPACT_FLAG, CHAT_MIGRATION_FLAG]
 
 /** The variant of a feature: the saved one while the feature still offers it, otherwise the first one. */
 export function resolveFeatureVariant(feature: FeatureFlag | undefined, saved: string | undefined): string | undefined {

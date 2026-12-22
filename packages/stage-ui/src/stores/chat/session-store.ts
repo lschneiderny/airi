@@ -1,7 +1,7 @@
 import type {} from 'pinia-plugin-synced'
 
 import type { ChatHistoryItem } from '../../types/chat'
-import type { ChatSessionMeta, ChatSessionRecord, ChatSessionsExport, ChatSessionsIndex, ChatSessionTask, StoredUnpromptedDecline, StoredVoiceInterruption } from '../../types/chat-session'
+import type { ChatSessionImportOrigin, ChatSessionMeta, ChatSessionRecord, ChatSessionsExport, ChatSessionsIndex, ChatSessionTask, StoredUnpromptedDecline, StoredVoiceInterruption } from '../../types/chat-session'
 
 import { errorMessageFrom } from '@moeru/std'
 import { cloneDeep } from 'es-toolkit'
@@ -72,7 +72,7 @@ export const useChatSessionStore = defineStore('chat-session', () => {
   const loadingSessions = new Map<string, Promise<boolean>>()
 
   function getCurrentCharacterId() {
-    return activeCardId.value || 'default'
+    return activeCardId.value
   }
 
   /** The ids of the characters that are members of a session. See {@link characterMembersOfMeta}. */
@@ -362,6 +362,27 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     await persistSession(sessionId)
   }
 
+  /**
+   * Keeps the answers of the owner on the questions of one stored reply. `choicesIndex` counts the question slices of
+   * the reply. It ignores a reply that the session no longer has.
+   */
+  async function storeQuestionAnswers(sessionId: string, messageId: string, choicesIndex: number, answers: string[]) {
+    const messages = sessionMessages.value[sessionId]
+    const index = messages?.findIndex(message => message.id === messageId) ?? -1
+    const message = messages?.[index]
+    if (!messages || message?.role !== 'assistant' || !message.slices)
+      return
+    let seen = -1
+    const slices = toRaw(message.slices).map((slice) => {
+      if (slice.type !== 'choices' || ++seen !== choicesIndex)
+        return slice
+      return { ...toRaw(slice), answers: [...answers] }
+    })
+    // Spreading a reactive message copies its nested arrays as proxies, which `structuredClone` rejects later.
+    replaceSessionMessages(sessionId, toRaw(messages).with(index, { ...toRaw(message), slices }), { persist: false })
+    await persistSession(sessionId)
+  }
+
   /** Replaces the history of a loaded session. Resolves after durable storage. */
   async function replaceSessionHistory(sessionId: string, next: ChatHistoryItem[]) {
     if (!sessionMetas.value[sessionId])
@@ -561,6 +582,9 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     recipeId?: string
     task?: ChatSessionTask
   }) {
+    // A chat belongs to one character. A device without characters has no chat to open.
+    if (!characterId)
+      throw new Error('A chat session needs a character')
     const currentUserId = 'local'
     const sessionId = nanoid()
     const now = Date.now()
@@ -612,6 +636,85 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     })
 
     return sessionId
+  }
+
+  /**
+   * Adds the chats of an import from another AI app as sessions of `characterId`. Resolves to the new session ids.
+   *
+   * The call writes the records and the metadata. It does not keep the messages in memory, so an import of a long
+   * history does not hold every message. `loadSession` reads a session when the user opens it. The call selects no
+   * session. A character without sessions gets the newest chat of the call as its index session.
+   *
+   * A session keeps the times of the other app. A message without an id gets one.
+   */
+  async function addImportedSessions(
+    characterId: string,
+    origin: ChatSessionImportOrigin,
+    chats: Array<{ title?: string, createdAt?: number, updatedAt?: number, messages: ChatHistoryItem[] }>,
+  ) {
+    if (!ready.value)
+      await initialize()
+
+    const currentUserId = 'local'
+    const now = Date.now()
+    if (!index.value)
+      index.value = { userId: currentUserId, characters: {} }
+    const characterIndex = index.value.characters[characterId] ?? { activeSessionId: '', sessions: {} }
+
+    const records: ChatSessionRecord[] = chats.map((chat) => {
+      const messages = chat.messages.map(message => message.id ? message : { ...message, id: nanoid() })
+      const summary = summarizeSessionMessages(messages)
+      const createdAt = chat.createdAt ?? messages.find(message => message.createdAt !== undefined)?.createdAt ?? now
+      return {
+        meta: {
+          sessionId: nanoid(),
+          userId: currentUserId,
+          characterId,
+          title: chat.title,
+          createdAt,
+          updatedAt: chat.updatedAt ?? summary.lastAt ?? createdAt,
+          summary,
+          imported: { ...origin },
+        },
+        messages,
+      }
+    })
+
+    for (const { meta } of records) {
+      sessionMetas.value[meta.sessionId] = meta
+      characterIndex.sessions[meta.sessionId] = meta
+      ensureGeneration(meta.sessionId)
+    }
+    if (!characterIndex.activeSessionId && records.length)
+      characterIndex.activeSessionId = records.reduce((newest, record) => record.meta.updatedAt > newest.meta.updatedAt ? record : newest).meta.sessionId
+    index.value.characters[characterId] = characterIndex
+
+    // A write can fail in the middle of the batch, for example on a full device. The sessions without a record then
+    // leave the state, and the index still saves, so the owner can delete each stored record with its import.
+    const stored = new Set<string>()
+    try {
+      await enqueuePersist(async () => {
+        for (const record of records) {
+          await chatSessionsRepo.saveSession(record.meta.sessionId, cloneDeep(record))
+          stored.add(record.meta.sessionId)
+        }
+      })
+    }
+    catch (error) {
+      for (const { meta } of records) {
+        if (stored.has(meta.sessionId))
+          continue
+        delete sessionMetas.value[meta.sessionId]
+        delete characterIndex.sessions[meta.sessionId]
+        if (characterIndex.activeSessionId === meta.sessionId)
+          characterIndex.activeSessionId = ''
+      }
+      await persistIndex()
+      throw error
+    }
+    await persistIndex()
+
+    return records.map(record => record.meta.sessionId)
   }
 
   /** Sets the title that the user gave a session. An empty title removes it. */
@@ -701,6 +804,33 @@ export const useChatSessionStore = defineStore('chat-session', () => {
   }
 
   /**
+   * Permanently removes every session of a character. The recycle bin calls it when a
+   * deleted character's retention ends.
+   *
+   * It reads the stored index first. A device without a selected character does not load the index at start, and
+   * the sessions of the character must still go.
+   *
+   * @returns The number of removed sessions.
+   */
+  async function deleteCharacterSessions(characterId: string) {
+    const currentUserId = 'local'
+    if (!index.value || index.value.userId !== currentUserId)
+      await loadIndexForUser(currentUserId)
+    const sessionIds = new Set(Object.keys(index.value?.characters[characterId]?.sessions ?? {}))
+    for (const meta of Object.values(sessionMetas.value)) {
+      if (meta.userId === currentUserId && meta.characterId === characterId)
+        sessionIds.add(meta.sessionId)
+    }
+    if (sessionIds.size > 0)
+      await deleteSessions([...sessionIds], { leaveEmpty: true })
+    if (index.value?.characters[characterId]) {
+      delete index.value.characters[characterId]
+      await persistIndex()
+    }
+    return sessionIds.size
+  }
+
+  /**
    * Permanently removes one local session and its assets.
    * See {@link deleteSessions}.
    */
@@ -713,8 +843,11 @@ export const useChatSessionStore = defineStore('chat-session', () => {
    *
    * Each affected character gets a new selection only after all removals. A
    * batch never loads or creates a session that a later id in it removes.
+   *
+   * By default, a character that loses its last session gets a new empty one. With `leaveEmpty`, it gets none.
+   * A caller that removes the character after its sessions uses this option.
    */
-  async function deleteSessions(sessionIds: string[]) {
+  async function deleteSessions(sessionIds: string[], options?: { leaveEmpty?: boolean }) {
     const removed: string[] = []
     // Each character that lost a session. The value is true when this window displayed one of the removed sessions.
     const affectedCharacters = new Map<string, boolean>()
@@ -781,6 +914,12 @@ export const useChatSessionStore = defineStore('chat-session', () => {
         await persistIndex()
         continue
       }
+      if (options?.leaveEmpty) {
+        if (characterIndex && Object.keys(characterIndex.sessions).length === 0)
+          delete index.value?.characters[characterId]
+        await persistIndex()
+        continue
+      }
 
       const replacementSessionId = await createSession(characterId, { setActive: wasActive })
       if (!wasActive) {
@@ -809,6 +948,9 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     ensureActivePromise = (async () => {
       const currentUserId = 'local'
       const characterId = getCurrentCharacterId()
+      // The card store selects a character in `initialize`. Before that, no conversation is open.
+      if (!characterId)
+        return ''
 
       if (!index.value || index.value.userId !== currentUserId)
         await loadIndexForUser(currentUserId)
@@ -1048,7 +1190,9 @@ export const useChatSessionStore = defineStore('chat-session', () => {
       characters: {},
     }
 
-    await createSession(characterId)
+    // A device without characters keeps no conversation after the reset.
+    if (characterId)
+      await createSession(characterId)
   }
 
   /** Returns the messages of a session. It does not write, because the store can be synchronized from another context. */
@@ -1088,6 +1232,9 @@ export const useChatSessionStore = defineStore('chat-session', () => {
       await initialize()
 
     const characterId = getCurrentCharacterId()
+    // An external input has no character to talk to on a device without characters.
+    if (!characterId)
+      throw new Error('No character can take this input')
     const existing = Object.values(sessionMetas.value)
       .filter(meta => meta.userId === 'local' && meta.characterId === characterId && !meta.parentSessionId
         && meta.bindings?.includes(binding))
@@ -1258,6 +1405,11 @@ export const useChatSessionStore = defineStore('chat-session', () => {
   watch(activeCardId, async () => {
     if (!ready.value)
       return
+    // The last character is gone. The window must not keep the chat of a deleted character open.
+    if (!getCurrentCharacterId()) {
+      activeSessionId.value = ''
+      return
+    }
     // This window already shows a chat of the new active character. Its user selected that chat, and the selection
     // activated the character. Keep the chat. Every other window moves to the index session of the character.
     if (characterMembersOf(activeSessionId.value).includes(getCurrentCharacterId()))
@@ -1294,6 +1446,7 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     appendSessionMessage,
     commitUserMessage,
     storeMessage,
+    storeQuestionAnswers,
     updateUserMessage,
     replaceSessionHistory,
     recordInterruption,
@@ -1314,6 +1467,7 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     forkSession,
     exportSessions,
     importSessions,
+    addImportedSessions,
     createSession,
     ensureBoundSession,
     setSessionTask,
@@ -1325,16 +1479,19 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     setSessionsArchived,
     deleteSession,
     deleteSessions,
+    deleteCharacterSessions,
     ensureCurrentSession,
     ensureCharacterSession,
   }
 }, {
   synced: {
     actions: [
+      'addImportedSessions',
       'clearSessionMessages',
       'commitUserMessage',
       'replaceSessionHistory',
       'storeMessage',
+      'storeQuestionAnswers',
       'updateUserMessage',
       'recordInterruption',
       'recordUnpromptedDecline',
@@ -1342,6 +1499,7 @@ export const useChatSessionStore = defineStore('chat-session', () => {
       'deleteMessage',
       'deleteSession',
       'deleteSessions',
+      'deleteCharacterSessions',
       'ensureCurrentSession',
       'ensureBoundSession',
       'ensureCharacterSession',

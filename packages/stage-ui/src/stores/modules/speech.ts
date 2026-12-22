@@ -507,14 +507,18 @@ export const useSpeechStore = defineStore('speech', () => {
     if (!voiceId)
       return
 
+    // The manual control persists only the ID. Rebuild its runtime voice after discovery confirms an empty catalog for this model.
+    const customOpenRouterVoice = providerStore.getProvider(activeSpeechProvider.value)?.definitionId === 'openrouter-audio-speech'
+      && voiceCatalogIdentities.value[activeSpeechProvider.value]?.model === activeSpeechModel.value
+      && voices[activeSpeechProvider.value]?.length === 0
     let nextVoice: VoiceInfo | undefined
-    if (activeSpeechProvider.value === 'openai-compatible-audio-speech') {
+    if (activeSpeechProvider.value === 'openai-compatible-audio-speech' || customOpenRouterVoice) {
       nextVoice = {
         id: voiceId,
         name: voiceId,
         description: voiceId,
         previewURL: '',
-        languages: [{ code: 'en', title: 'English' }],
+        languages: customOpenRouterVoice ? [] : [{ code: 'en', title: 'English' }],
         provider: activeSpeechProvider.value,
         gender: 'neutral',
       }

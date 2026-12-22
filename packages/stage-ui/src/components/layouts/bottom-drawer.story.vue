@@ -43,7 +43,7 @@ const lastAction = shallowRef('')
     </Variant>
     <Variant id="content" title="Content height and close event">
       <div :class="['p-4']">
-        <BottomDrawer v-model="contentOpen" title="Character details" @after-close="closes++">
+        <BottomDrawer v-model="contentOpen" title="Character details" description="Shows the details of the active character" @after-close="closes++">
           <template #trigger>
             <Button label="Open content drawer" />
           </template>

@@ -1,21 +1,30 @@
 <script setup lang="ts">
+import type { TrashItem } from '@proj-airi/stage-ui/types/trash'
+
 import { SettingsSearchField } from '@proj-airi/stage-ui/components'
+import { NoCharacterState } from '@proj-airi/stage-ui/components/scenarios/characters'
+import { CHAT_MIGRATION_FLAG } from '@proj-airi/stage-ui/libs/feature-flags'
+import { TRASH_RETENTION_DAYS, trashDaysLeft } from '@proj-airi/stage-ui/libs/trash-retention'
 import { getAiriCardEditorModuleSettings } from '@proj-airi/stage-ui/services/airi-card-editor'
 import { AiriCardPackageError, importAiriCardPackage } from '@proj-airi/stage-ui/services/airi-card-import-export'
 import { useCharacterStateStore } from '@proj-airi/stage-ui/stores/character-state'
 import { useDisplayModelsStore } from '@proj-airi/stage-ui/stores/display-models'
+import { useFeatureFlagsStore } from '@proj-airi/stage-ui/stores/feature-flags'
 import { useMemoryStore } from '@proj-airi/stage-ui/stores/memory'
 import { useAiriCardStore } from '@proj-airi/stage-ui/stores/modules/airi-card'
+import { useTrashStore } from '@proj-airi/stage-ui/stores/trash'
 import { Alert, Button } from '@proj-airi/ui'
 import { ComboboxSelect } from '@proj-airi/ui/components/form'
 import { storeToRefs } from 'pinia'
-import { computed, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, onMounted, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 
 import CardListItem from './components/card-list-item.vue'
 import WakeWordConflictAlert from './components/wake-word-conflict-alert.vue'
+
+import { formatRelativeTime } from './composables/relative-time'
 
 const { t, locale } = useI18n()
 const cardStore = useAiriCardStore()
@@ -27,6 +36,9 @@ const { cards, activeCardId } = storeToRefs(cardStore)
 
 const route = useRoute()
 const router = useRouter()
+// The import from another AI app can create a character, so this page offers it while its rollout flag is on.
+const featureFlags = useFeatureFlagsStore()
+const migrationEnabled = computed(() => featureFlags.isEnabled(CHAT_MIGRATION_FLAG.key))
 
 const searchQuery = shallowRef('')
 const sortOption = shallowRef<'nameAsc' | 'nameDesc' | 'recent'>('nameAsc')
@@ -165,6 +177,59 @@ watch(() => [route.query.cardId, route.query.tab], ([cardId, tab]) => {
     query: edit ? { section } : { tab: section },
   })
 }, { immediate: true })
+
+const trashStore = useTrashStore()
+const deletedCharacters = computed(() => trashStore.items.filter((item): item is TrashItem<'character'> => item.kind === 'character'))
+// A character deleted on its detail page goes to the recycle bin while this page is closed, so read it again on open.
+onMounted(() => {
+  void trashStore.load().catch(error => console.error('Error loading recently deleted characters:', error))
+})
+
+function formatDeletedRelative(deletedAt: number) {
+  return formatRelativeTime(deletedAt, locale.value)
+}
+
+const showDeletedPanel = shallowRef(false)
+const isLoadingDeleted = shallowRef(false)
+const deletedLoadFailed = shallowRef(false)
+const restoringDeletedId = shallowRef<string | null>(null)
+
+async function loadDeletedCards() {
+  isLoadingDeleted.value = true
+  deletedLoadFailed.value = false
+  try {
+    await trashStore.purgeExpired()
+    await trashStore.load()
+  }
+  catch (error) {
+    console.error('Error loading recently deleted characters:', error)
+    deletedLoadFailed.value = true
+  }
+  finally {
+    isLoadingDeleted.value = false
+  }
+}
+
+async function toggleDeletedPanel() {
+  showDeletedPanel.value = !showDeletedPanel.value
+  if (showDeletedPanel.value)
+    await loadDeletedCards()
+}
+
+async function handleRestoreDeletedCard(item: TrashItem<'character'>) {
+  restoringDeletedId.value = item.itemId
+  try {
+    const restored = await trashStore.restore(item)
+    toast(t(restored ? 'settings.pages.card.sync.deleted.restore_success' : 'settings.pages.card.sync.deleted.restore_failed', { name: item.name }))
+  }
+  catch (error) {
+    console.error('Error restoring a deleted character:', error)
+    toast(t('settings.pages.card.sync.deleted.restore_failed', { name: item.name }))
+  }
+  finally {
+    restoringDeletedId.value = null
+  }
+}
 </script>
 
 <template>
@@ -196,6 +261,12 @@ watch(() => [route.query.cardId, route.query.tab], ([cardId, tab]) => {
           icon="i-solar:upload-square-line-duotone"
           :label="t('settings.pages.card.upload')"
           @click="uploadInput?.click()"
+        />
+        <Button
+          v-if="migrationEnabled"
+          icon="i-solar:import-line-duotone"
+          :label="t('settings.pages.data.sections.chats.migrate')"
+          @click="router.push('/settings/data/migrate')"
         />
         <Button
           variant="primary"
@@ -232,17 +303,11 @@ watch(() => [route.query.cardId, route.query.tab], ([cardId, tab]) => {
           :model-id="item.displayModelId"
         />
 
-        <div
+        <NoCharacterState
           v-if="cards.size === 0"
-          :class="[
-            'col-span-full rounded-xl p-8 text-center',
-            'border border-neutral-200/50 dark:border-neutral-700/30',
-            'bg-neutral-50/50 dark:bg-neutral-900/50',
-          ]"
-        >
-          <div :class="['i-solar:card-search-broken mx-auto mb-3 text-6xl text-neutral-400']" />
-          <p>{{ t('settings.pages.card.no_cards') }}</p>
-        </div>
+          :show-manage="false"
+          :class="['col-span-full rounded-xl', 'bg-neutral-50 dark:bg-neutral-900']"
+        />
 
         <Alert v-if="searchQuery && sortedFilteredCards.length === 0" tone="warning" :title="t('settings.pages.card.no_results')" :class="['col-span-full']">
           {{ t('settings.pages.card.try_different_search') }}
@@ -264,6 +329,72 @@ watch(() => [route.query.cardId, route.query.tab], ([cardId, tab]) => {
         </p>
       </div>
     </div>
+
+    <section v-if="deletedCharacters.length > 0" :class="['flex flex-col gap-2']">
+      <button
+        type="button"
+        :class="[
+          'flex items-center gap-1 self-start text-sm',
+          'text-neutral-500 dark:text-neutral-400',
+          'hover:text-neutral-700 dark:hover:text-neutral-200',
+        ]"
+        :aria-expanded="showDeletedPanel"
+        @click="toggleDeletedPanel"
+      >
+        <span class="i-solar:trash-bin-minimalistic-linear" />
+        {{ t('settings.pages.card.sync.deleted.title') }}
+        <span :class="['text-xs']">{{ deletedCharacters.length }}</span>
+        <span :class="showDeletedPanel ? 'i-solar:alt-arrow-up-linear' : 'i-solar:alt-arrow-down-linear'" />
+      </button>
+
+      <div
+        v-if="showDeletedPanel"
+        :class="[
+          'flex flex-col gap-2 rounded-lg p-3',
+          'bg-neutral-50 dark:bg-neutral-900',
+          'border border-neutral-200/50 dark:border-neutral-700/30',
+        ]"
+      >
+        <p :class="['text-xs', 'text-neutral-500 dark:text-neutral-400']">
+          {{ t('settings.pages.card.sync.deleted.description', { days: TRASH_RETENTION_DAYS }) }}
+        </p>
+        <div v-if="isLoadingDeleted" :class="['py-4 text-center text-sm', 'text-neutral-500 dark:text-neutral-400']">
+          {{ t('settings.pages.card.sync.deleted.loading') }}
+        </div>
+        <div v-else-if="deletedLoadFailed" :class="['py-4 text-center text-sm', 'text-red-500 dark:text-red-400']">
+          {{ t('settings.pages.card.sync.deleted.load_failed') }}
+        </div>
+        <div v-else-if="deletedCharacters.length === 0" :class="['py-4 text-center text-sm', 'text-neutral-500 dark:text-neutral-400']">
+          {{ t('settings.pages.card.sync.deleted.empty') }}
+        </div>
+        <div
+          v-for="item in deletedCharacters"
+          :key="item.itemId"
+          :class="[
+            'flex flex-row items-center justify-between gap-3 rounded-lg p-3',
+            'bg-white dark:bg-neutral-800',
+            'border border-neutral-200/50 dark:border-neutral-700/30',
+          ]"
+        >
+          <div :class="['flex min-w-0 flex-col gap-0.5']">
+            <span :class="['truncate text-sm font-medium']">{{ item.name || item.itemId }}</span>
+            <span :class="['text-xs', 'text-neutral-500 dark:text-neutral-400']" :title="new Date(item.deletedAt).toLocaleString(locale)">
+              {{ t('settings.pages.card.sync.deleted.deleted_when', { when: formatDeletedRelative(item.deletedAt) }) }}
+              ·
+              {{ t('settings.pages.card.sync.deleted.days_left', { days: trashDaysLeft(item) }) }}
+            </span>
+          </div>
+          <Button
+            size="sm"
+            :class="['shrink-0']"
+            icon="i-solar:restart-line-duotone"
+            :label="t('settings.pages.card.sync.deleted.restore')"
+            :disabled="restoringDeletedId === item.itemId"
+            @click="handleRestoreDeletedCard(item)"
+          />
+        </div>
+      </div>
+    </section>
   </div>
 </template>
 

@@ -60,8 +60,8 @@ describe('onboarding local setup', () => {
 })
 
 describe('onboarding language choice', () => {
-  /** Renders the welcome step in English, in an app that creates the built-in card as a first start does. */
-  async function renderWithBuiltInCard() {
+  /** Renders the welcome step in English, in an app that creates the starter card as a first start does. */
+  async function renderWithStarterCard() {
     const pinia = createPinia()
     const i18n = createI18n({ legacy: false, locale: 'en', messages: { en, 'zh-Hans': zhHans }, ...createFallbackOptions(console.warn) })
     const App = defineComponent({
@@ -78,30 +78,28 @@ describe('onboarding language choice', () => {
       },
     })
     const cardStore = useAiriCardStore(pinia)
-    await expect.poll(() => cardStore.getCard('default')).toBeDefined()
+    await expect.poll(() => cardStore.activeCard).toBeDefined()
     return { cardStore, i18n }
   }
 
-  it('gives the built-in card the description of the chosen language', async () => {
-    const { cardStore, i18n } = await renderWithBuiltInCard()
+  it('gives the unedited starter card the bundled description of the chosen language', async () => {
+    const { cardStore, i18n } = await renderWithStarterCard()
     const english = cardStore.builtInCard.description
-    expect(cardStore.getCard('default')?.description).toBe(english)
+    expect(cardStore.activeCard?.description).toBe(english)
 
     i18n.global.locale.value = 'zh-Hans'
 
-    await expect.poll(() => cardStore.getCard('default')?.description).not.toBe(english)
-    expect(cardStore.getCard('default')?.description).toBe(cardStore.builtInCard.description)
+    await expect.poll(() => cardStore.activeCard?.description).not.toBe(english)
+    expect(cardStore.activeCard?.description).toBe(cardStore.builtInCard.description)
   })
 
   it('keeps a description that the user edited', async () => {
-    const { cardStore, i18n } = await renderWithBuiltInCard()
-    const english = cardStore.builtInCard.description
-    await cardStore.updateCard('default', { ...cardStore.builtInCard, description: 'My own persona' })
+    const { cardStore, i18n } = await renderWithStarterCard()
+    await cardStore.updateCard(cardStore.activeCardId, { ...cardStore.activeCard!, description: 'My own persona' })
 
     i18n.global.locale.value = 'zh-Hans'
     await nextTick()
 
-    expect(cardStore.builtInCard.description).not.toBe(english)
-    expect(cardStore.getCard('default')?.description).toBe('My own persona')
+    expect(cardStore.activeCard?.description).toBe('My own persona')
   })
 })

@@ -101,6 +101,7 @@ it('gives a card imported without a model the model on the stage', async () => {
   })
   const cards = useAiriCardStore(pinia)
   cards.cards.set('default', cards.builtInCard)
+  cards.activeCardId = 'default'
   cards.selectedAvatarModelId = 'default-live2d-avatar-model'
   let newCardId = ''
   cards.$onAction(({ name, after }) => {

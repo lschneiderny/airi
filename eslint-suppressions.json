@@ -61,7 +61,7 @@
   },
   "apps/stage-tamagotchi/src/renderer/components/InteractiveArea.vue": {
     "airi/no-dynamic-i18n-key": {
-      "count": 1
+      "count": 2
     }
   },
   "apps/stage-tamagotchi/src/renderer/components/chat-tool-renderers/computer-use-read-image-tool-call-widget.vue": {
@@ -569,6 +569,11 @@
       "count": 1
     }
   },
+  "packages/stage-pages/src/pages/settings/data/migrate.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 51
+    }
+  },
   "packages/stage-pages/src/pages/settings/modules/components/recipe-editor.vue": {
     "airi/no-dynamic-i18n-key": {
       "count": 24
@@ -581,7 +586,7 @@
   },
   "packages/stage-pages/src/pages/settings/modules/memory-long-term-memories.vue": {
     "airi/no-dynamic-i18n-key": {
-      "count": 7
+      "count": 11
     }
   },
   "packages/stage-pages/src/pages/settings/modules/memory-long-term-recipes.vue": {
@@ -591,7 +596,7 @@
   },
   "packages/stage-pages/src/pages/settings/modules/tool-cards.vue": {
     "airi/no-dynamic-i18n-key": {
-      "count": 13
+      "count": 18
     }
   },
   "packages/stage-pages/src/pages/settings/providers/artistry/comfyui.vue": {
@@ -759,6 +764,11 @@
       "count": 5
     }
   },
+  "packages/stage-ui/src/components/scenarios/chat/components/approval-card.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 6
+    }
+  },
   "packages/stage-ui/src/components/scenarios/chat/components/background-tasks.vue": {
     "airi/no-dynamic-i18n-key": {
       "count": 1
@@ -782,6 +792,16 @@
   "packages/stage-ui/src/components/scenarios/chat/components/reply-card.vue": {
     "airi/no-dynamic-i18n-key": {
       "count": 4
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/chat/components/reply-choices.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 5
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/chat/components/reply-question.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 6
     }
   },
   "packages/stage-ui/src/components/scenarios/chat/components/send-button.vue": {
@@ -832,11 +852,6 @@
   "packages/stage-ui/src/components/scenarios/dialogs/onboarding/step-provider-configuration.vue": {
     "ts/no-explicit-any": {
       "count": 1
-    }
-  },
-  "packages/stage-ui/src/components/scenarios/hologram/holo-coupon.vue": {
-    "airi/no-dynamic-i18n-key": {
-      "count": 6
     }
   },
   "packages/stage-ui/src/components/scenarios/permissions/permission-basic-page.vue": {
@@ -1047,6 +1062,16 @@
   "packages/stage-ui/src/libs/audio/vad.ts": {
     "ts/no-explicit-any": {
       "count": 1
+    }
+  },
+  "packages/stage-ui/src/libs/cards/parts/card-pages.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 3
+    }
+  },
+  "packages/stage-ui/src/libs/cards/parts/card-table.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 2
     }
   },
   "packages/stage-ui/src/libs/inference/adapters/background-removal.ts": {

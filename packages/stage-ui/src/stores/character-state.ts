@@ -207,12 +207,21 @@ export const useCharacterStateStore = defineStore('character-state', () => {
     dirty = false
   }
 
-  /** Loads the record of `cardId` as the active one, saving the previous card's record first. */
+  /** Loads the record of `cardId` as the active one, saving the previous card's record first. An empty id leaves none. */
   function activate(cardId: string) {
     return leaderTask(async (isCurrent) => {
       if (record.value?.cardId === cardId)
         return
       await flushSave()
+      // A device can have no character, for example after the owner deleted the last one. Then nobody has a state.
+      if (!cardId) {
+        if (isCurrent()) {
+          record.value = null
+          leaderEpoch.value += 1
+          replicated.value = { ...EMPTY_SNAPSHOT, revision: Math.max(accepted.value.revision + 1, Date.now()) }
+        }
+        return
+      }
       const stored = await characterStateRepo.load(cardId)
       if (!isCurrent())
         return

@@ -32,6 +32,7 @@ import { useOnboardingStore } from '../stores/onboarding'
 import { useProviderStore } from '../stores/providers/provider'
 import { useRecipesStore } from '../stores/recipes'
 import { useSettingsAnalytics, useSettingsAudioDevice, useSettingsGeneral, useSettingsStageModel } from '../stores/settings'
+import { useTrashStore } from '../stores/trash'
 import { moduleSettingsSchema, moduleSettingsSchemas } from './data-maintenance-schemas'
 
 interface StoreStateOwner {
@@ -149,6 +150,7 @@ export function useDataMaintenance() {
   useSettingsAnalytics()
   useSettingsAudioDevice()
   useAiriCardStore()
+  useTrashStore()
   const speechStore = useSpeechStore()
   const hearingStore = useHearingStore()
   const homeAssistantStore = useHomeAssistantStore()

@@ -5,6 +5,7 @@ import type {
   Live2DMotionControl,
 } from '@proj-airi/stage-ui-live2d/controls/manifest'
 import type { Live2DControlPolicy } from '@proj-airi/stage-ui-live2d/types/avatar-model'
+import type { InferOutput } from 'valibot'
 
 import type { CardModuleDefaults, CardProviderModule } from '../../services/airi-card-modules'
 import type { AiriCard, AiriExtension } from '../../types/airiCard'
@@ -15,14 +16,19 @@ import { useLocalStorageManualReset } from '@proj-airi/stage-shared/composables'
 import { PerformanceProfileSchema } from '@proj-airi/stage-shared/expression-performance'
 import { inspectLive2DModelControls } from '@proj-airi/stage-ui-live2d/controls/manifest'
 import { isLive2DControlEnabled } from '@proj-airi/stage-ui-live2d/controls/policy'
+import { useLocalStorage } from '@vueuse/core'
+import { isEqual } from 'es-toolkit'
 import { nanoid } from 'nanoid'
 import { defineStore, getActivePinia } from 'pinia'
-import { array, object, parse, parseJson, pipe, safeParse, string } from 'valibot'
+import { array, object, parse, parseJson, pipe, record, safeParse, string, unknown } from 'valibot'
 import { computed, shallowRef, toRaw } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { DEFAULT_ARTISTRY_WIDGET_SPAWNING_PROMPT } from '../../constants/prompts/character-defaults'
 import { formatLive2DActPrompt } from '../../constants/prompts/live2d-act'
+import { chatSessionsRepo } from '../../database/repos/chat-sessions.repo'
+import { memoryRepo } from '../../database/repos/memory.repo'
+import { trashRepo } from '../../database/repos/trash.repo'
 import { captureAnalyticsEvent } from '../../libs/product-signals'
 import { wakeWordSchema } from '../../libs/voice/wake-words'
 import { clearModuleSelections, normalizeCardSpeech, resolveModuleSelection } from '../../services/airi-card-modules'
@@ -40,6 +46,26 @@ import { useSpeechStore } from './speech'
 import { useVisionStore } from './vision'
 
 export type { AiriCard, AiriExtension } from '../../types/airiCard'
+
+/** The id of the built-in character that versions before the starter template created on every device. */
+const LEGACY_BUILT_IN_CARD_ID = 'default'
+
+/** The local storage key of the card that this device created from the starter template, with its parts at that time. */
+const STARTER_SEED_STORAGE_KEY = 'airi-card-starter-seed'
+/** The local storage key that records that this device created its starter card once. */
+const STARTER_CREATED_STORAGE_KEY = 'airi-card-starter-created'
+/** The card that this device created from the starter template. A card whose parts still equal `fields` has no edit by the user. */
+const starterSeedSchema = object({ cardId: string(), fields: record(string(), unknown()) })
+type StarterSeed = InferOutput<typeof starterSeedSchema>
+const starterSeedJsonSchema = pipe(string(), parseJson(), starterSeedSchema)
+
+/**
+ * The content of a card as the storage keeps it, to compare a stored card with its starter template. A property without
+ * a value is absent in the storage, so the comparison drops it here too.
+ */
+function storedFieldsOf(card: AiriCard): StarterSeed['fields'] {
+  return parse(record(string(), unknown()), JSON.parse(JSON.stringify(card)))
+}
 
 /**
  * SHA-256 of the built-in description in each language before the built-in character changed from ReLU to Iru.
@@ -122,11 +148,20 @@ function resolveSystemPrompt(
 
 function readPersistedActiveCardId(): string {
   try {
-    return globalThis.localStorage?.getItem(ACTIVE_CARD_ID_STORAGE_KEY) || 'default'
+    return globalThis.localStorage?.getItem(ACTIVE_CARD_ID_STORAGE_KEY) ?? ''
   }
   catch {
-    return 'default'
+    return ''
   }
+}
+
+/** Reads the stored starter seed. A value that another version wrote in another shape gives no seed. */
+const starterSeedSerializer = {
+  read: (raw: string): StarterSeed | null => {
+    const parsed = safeParse(starterSeedJsonSchema, raw)
+    return parsed.success ? parsed.output : null
+  },
+  write: (seed: StarterSeed | null) => JSON.stringify(seed),
 }
 
 function persistActiveCardId(id: string): boolean {
@@ -157,6 +192,11 @@ export const useAiriCardStore = defineStore('airi-card', () => {
   const displayModels = useDisplayModelsStore()
 
   const cards = useLocalStorageManualReset<Map<string, AiriCard>>('airi-cards', new Map(), { listenToStorageChanges: false })
+  // Only the synchronization leader writes it, so the store does not return it.
+  // Another window reads its storage events, so it has the record when it becomes the leader.
+  const starterSeed = useLocalStorage<StarterSeed | null>(STARTER_SEED_STORAGE_KEY, null, { serializer: starterSeedSerializer })
+  /** Whether this device created a starter card once. A data reset clears it, so a fresh start creates one again. */
+  const starterCreated = useLocalStorage<boolean>(STARTER_CREATED_STORAGE_KEY, false)
   const activeCardId = shallowRef(readPersistedActiveCardId())
   // The active Avatar Model is runtime state. Pinia replicates it between
   // windows, but the Character configuration remains its only durable owner.
@@ -167,7 +207,7 @@ export const useAiriCardStore = defineStore('airi-card', () => {
   /** True after `initialize` applied the active card. Before that, no card owns the Stage. */
   const ready = shallowRef(false)
 
-  /** Run before a card is deleted; see {@link onCardRemoval}. */
+  /** Run before a card is deleted for good; see {@link onCardRemoval}. */
   const cardRemovalListeners = new Set<(cardId: string) => Promise<void> | void>()
 
   const activeCard = computed(() => cards.value.get(activeCardId.value))
@@ -274,10 +314,11 @@ export const useAiriCardStore = defineStore('airi-card', () => {
   /**
    * `source` feeds the `card_created` analytics event: `scratch` = built in
    * the creation dialog, `import` = ccv3 JSON upload, `duplicate` = cloned
-   * from an existing card (profile switcher). Required so a new call site
+   * from an existing card (profile switcher), `template` = created from the
+   * character template on a device without characters. Required so a new call site
    * can't silently degrade creation attribution.
    */
-  const addCard = async (card: AiriCard | Card | ccv3.CharacterCardV3, source: 'scratch' | 'import' | 'duplicate', displayModelId?: string) => {
+  const addCard = async (card: AiriCard | Card | ccv3.CharacterCardV3, source: 'scratch' | 'import' | 'duplicate' | 'template', displayModelId?: string) => {
     const newCardId = nanoid()
     const newCard = newAiriCard(toRaw(card))
     cards.value.set(newCardId, newCard)
@@ -285,32 +326,47 @@ export const useAiriCardStore = defineStore('airi-card', () => {
     if (displayModelId)
       await setCharacterDefaultAvatarModelFromDisplayModel(newCardId, displayModelId)
 
+    // The first character of a device without characters becomes the active one, so the chat and the Stage can use it.
+    if (!cards.value.has(activeCardId.value))
+      await activateCard(newCardId)
+
     captureAnalyticsEvent('card_created', { card_id: newCardId, source })
     return newCardId
   }
 
-  const removeCard = async (id: string) => {
-    // The built-in card is the guaranteed fallback for every runtime profile.
-    if (id === 'default')
+  /**
+   * Deletes a card. By default the card goes to the recycle bin of this device, and its chats, memories, and character
+   * state stay hidden until the owner restores it or the recycle bin purges it. With `permanent`, nothing is kept.
+   */
+  const removeCard = async (id: string, options?: { permanent?: boolean }) => {
+    const card = toRaw(cards.value.get(id))
+    if (!card)
       return false
-
-    // The memory store starts empty and reads IndexedDB asynchronously. Wait for
-    // that read so a fresh window cannot delete the card before its memories are
-    // known. General entries have no persona and stay.
-    const memory = useMemoryStore(pinia)
-    await memory.ready()
-    await Promise.all(memory.entries.filter(entry => entry.persona === id).map(entry => memory.remove(entry)))
-    // A listener that rejects keeps the card, so its data and the card stay together.
-    await Promise.all(Array.from(cardRemovalListeners, listener => listener(id)))
-
+    if (options?.permanent) {
+      // The memory store starts empty and reads IndexedDB asynchronously. Wait for
+      // that read so a fresh window cannot delete the card before its memories are
+      // known. General entries have no persona and stay.
+      const memory = useMemoryStore(pinia)
+      await memory.ready()
+      await memory.removeEntries(memory.entries.filter(entry => entry.persona === id).map(entry => entry.id))
+      // A listener that rejects keeps the card, so its data and the card stay together.
+      await notifyCardRemoval(id)
+    }
+    else {
+      // Keep the card before it leaves the map, so a failed write deletes nothing.
+      await trashRepo.put({ kind: 'character', itemId: id, name: card.name, deletedAt: Date.now(), payload: card })
+    }
+    // A device can have no character. The chat and the Stage then show that no character exists yet.
     const removed = cards.value.delete(id)
     if (!removed)
       return false
+    if (starterSeed.value?.cardId === id)
+      starterSeed.value = null
 
     // The active id is persisted independently from the card map. Reset it
     // before consumers observe a dangling runtime profile after deletion.
     if (activeCardId.value === id) {
-      activeCardId.value = 'default'
+      activeCardId.value = firstCardId()
       persistActiveCardId(activeCardId.value)
       selectedAvatarModelId.value = resolveDefaultAvatarModelId()
       await applyActiveCardSettings()
@@ -346,17 +402,23 @@ export const useAiriCardStore = defineStore('airi-card', () => {
   }
 
   /**
-   * Calls `listener` with the id of a card that {@link removeCard} is about to delete, so a store that keeps data per
-   * card drops it with the card. The card store knows none of those stores; they depend on it, never the reverse.
+   * Calls `listener` with the id of a card that is about to go for good, so a store that keeps data per card drops it
+   * with the card. The card store knows none of those stores; they depend on it, never the reverse.
    *
-   * `removeCard` awaits every listener before it drops the card. It runs in the synchronization leader, so only the
-   * listeners of the leader window are called. The listeners are this window's memory and never replicate.
+   * A card in the recycle bin keeps that data, so a deletion that the owner can undo calls no listener. A permanent
+   * {@link removeCard} and the purge of the recycle bin await every listener. Both run in the synchronization leader,
+   * so only the listeners of the leader window are called. The listeners are this window's memory and never replicate.
    *
    * @returns A function that removes the listener.
    */
   function onCardRemoval(listener: (cardId: string) => Promise<void> | void): () => void {
     cardRemovalListeners.add(listener)
     return () => cardRemovalListeners.delete(listener)
+  }
+
+  /** Runs the listeners of {@link onCardRemoval} for a card that goes for good. */
+  async function notifyCardRemoval(id: string) {
+    await Promise.all(Array.from(cardRemovalListeners, listener => listener(id)))
   }
 
   const getCard = (id: string) => {
@@ -463,6 +525,9 @@ export const useAiriCardStore = defineStore('airi-card', () => {
   }
 
   async function setActiveCardDefaultAvatarModel(displayModelId: string | undefined) {
+    // A model belongs to a character. Without one, a picked model would show and then be lost.
+    if (!activeCard.value)
+      return false
     const avatarModelId = await setCharacterDefaultAvatarModelFromDisplayModel(activeCardId.value, displayModelId ?? '')
     if (displayModelId && !avatarModelId)
       return false
@@ -701,9 +766,8 @@ export const useAiriCardStore = defineStore('airi-card', () => {
   }
 
   /**
-   * The `default` card before the user edits it. Each device creates this card
-   * with the same id, so synchronization compares a device's card with it to
-   * find the edits of the user.
+   * The starter template in the current language, bundled with the app. A device
+   * without cards creates its first card from it.
    */
   const builtInCard = computed(() => newAiriCard({
     name: 'Iru',
@@ -712,7 +776,7 @@ export const useAiriCardStore = defineStore('airi-card', () => {
     extensions: {
       airi: {
         // Every device ships the preset model, so this reference is part of the
-        // built-in content. An unedited `default` card then sends no avatar fields.
+        // built-in content. An unedited legacy built-in card then sends no avatar fields.
         defaultAvatarModelId: 'default-live2d-avatar-model',
         avatarModels: [{
           id: 'default-live2d-avatar-model',
@@ -735,8 +799,114 @@ export const useAiriCardStore = defineStore('airi-card', () => {
     },
   }))
 
+  /** The card that a missing or deleted selection falls back to. */
+  function firstCardId() {
+    return cards.value.keys().next().value ?? ''
+  }
+
+  /**
+   * Creates a card from the bundled starter template and selects it. The caller
+   * applies the settings of the card. Only the synchronization leader calls it.
+   */
+  function seedStarterCard() {
+    const cardId = nanoid()
+    const card = structuredClone(toRaw(builtInCard.value))
+    cards.value.set(cardId, card)
+    starterSeed.value = { cardId, fields: storedFieldsOf(card) }
+    starterCreated.value = true
+    activeCardId.value = cardId
+    persistActiveCardId(cardId)
+    return cardId
+  }
+
+  /** The starter card of this device while the user has not edited it. */
+  function uneditedStarterSeed() {
+    const seed = starterSeed.value
+    if (!seed)
+      return
+    const card = cards.value.get(seed.cardId)
+    if (card && isEqual(storedFieldsOf(card), seed.fields))
+      return seed
+
+    // An edited or deleted starter card is an ordinary card. The record has no further use.
+    starterSeed.value = null
+  }
+
+  /**
+   * Whether the user talked to the card or it remembers anything. The stores of chats and memory import this store, so
+   * read their records directly.
+   */
+  async function isCardUsed(cardId: string) {
+    if ((await memoryRepo.list()).some(entry => entry.persona === cardId))
+      return true
+    const sessions = (await chatSessionsRepo.getIndex('local'))?.characters[cardId]?.sessions ?? {}
+    for (const sessionId of Object.keys(sessions)) {
+      if ((await chatSessionsRepo.getSessionMessages(sessionId))?.some(message => message.role === 'user'))
+        return true
+    }
+    return false
+  }
+
+  /**
+   * Replaces the starter card with the starter template in the current language, while the user has not edited it or
+   * talked to it. Then the card never changes under a user who already uses it.
+   *
+   * Onboarding calls it at the first start and when the user selects a language.
+   *
+   * @returns `true` when the content of the starter card changed.
+   */
+  async function refreshStarterCard() {
+    const seed = uneditedStarterSeed()
+    if (!seed || await isCardUsed(seed.cardId))
+      return false
+    // The user can edit or delete the card while its records load.
+    if (uneditedStarterSeed()?.cardId !== seed.cardId)
+      return false
+
+    const template = structuredClone(toRaw(builtInCard.value))
+    const fields = storedFieldsOf(template)
+    if (isEqual(fields, seed.fields))
+      return false
+
+    cards.value.set(seed.cardId, template)
+    starterSeed.value = { cardId: seed.cardId, fields }
+    if (activeCardId.value === seed.cardId)
+      await activateCard(seed.cardId)
+    return true
+  }
+
+  /**
+   * Creates a character from the starter template in the current language and activates it when the device has no
+   * active character. A device without characters offers it, for example after the user deleted every character.
+   *
+   * @returns The id of the new card.
+   */
+  async function createCharacterFromTemplate() {
+    return addCard(structuredClone(toRaw(builtInCard.value)), 'template')
+  }
+
+  /**
+   * Brings back a card from the recycle bin of this device, with the same id. Its chats and memories show again,
+   * because they stayed in their stores.
+   *
+   * @returns `false` when the recycle bin has no such card.
+   */
+  async function restoreCardFromTrash(id: string) {
+    const item = await trashRepo.get('character', id)
+    if (!item)
+      return false
+
+    if (!cards.value.has(id))
+      cards.value.set(id, newAiriCard(item.payload))
+    await trashRepo.remove('character', id)
+    // A device without characters takes the restored card as its active character, with its settings.
+    if (!cards.value.has(activeCardId.value))
+      await activateCard(id)
+    return true
+  }
+
   // NOTICE:
-  // The stored `default` card is a copy of the built-in ReLU card.
+  // The stored legacy built-in card is a copy of the built-in ReLU card.
   // Give it the name and the description of Iru, except the parts that the user edited.
   // Source: https://github.com/moeru-ai/airi/pull/3287
   // Removal condition: two stable releases after the release in which every locale names Iru.
@@ -744,10 +914,10 @@ export const useAiriCardStore = defineStore('airi-card', () => {
    * Runs in the leader at the end of `initialize`. A second call changes nothing.
    */
   async function migratePreIruCard() {
-    const description = cards.value.get('default')?.description ?? ''
+    const description = cards.value.get(LEGACY_BUILT_IN_CARD_ID)?.description ?? ''
     const builtInDescription = preIruBuiltInDescriptionHashes.has(await sha256Hex(description))
     // The card can change during the digest. Read it again, so the write keeps that change.
-    const card = toRaw(cards.value.get('default'))
+    const card = toRaw(cards.value.get(LEGACY_BUILT_IN_CARD_ID))
     if (!card)
       return
 
@@ -756,7 +926,7 @@ export const useAiriCardStore = defineStore('airi-card', () => {
     if (!renamed && !describedBuiltIn)
       return
 
-    cards.value.set('default', {
+    cards.value.set(LEGACY_BUILT_IN_CARD_ID, {
       ...card,
       name: renamed ? builtInCard.value.name : card.name,
       description: describedBuiltIn ? builtInCard.value.description : card.description,
@@ -784,7 +954,7 @@ export const useAiriCardStore = defineStore('airi-card', () => {
       const legacyDisplayModelId = legacyDisplayModelIdOf(toRaw(card))
       // The built-in card keeps its built-in reference for the bundled preset.
       // The backfill below adds it, so an unedited built-in card syncs no fields.
-      if (legacyDisplayModelId && (id !== 'default' || legacyDisplayModelId !== BUILT_IN_DISPLAY_MODEL_ID))
+      if (legacyDisplayModelId && (id !== LEGACY_BUILT_IN_CARD_ID || legacyDisplayModelId !== BUILT_IN_DISPLAY_MODEL_ID))
         legacyDisplayModelIds.set(id, legacyDisplayModelId)
 
       const normalizedCard = newAiriCard(toRaw(card))
@@ -814,22 +984,28 @@ export const useAiriCardStore = defineStore('airi-card', () => {
     }
     // The module stores hold the defaults, so this also clears a retired provider that the migration above moved in.
     await initializeModules()
-    if (!cards.value.has('default'))
-      cards.value.set('default', structuredClone(toRaw(builtInCard.value)))
+
+    // A new device, or a device after a data reset, has no cards and never created a starter card.
+    // A user who deleted every card keeps a device without characters.
+    // Onboarding then gives the card the text of the user's language. See `refreshStarterCard`.
+    if (cards.value.size === 0 && !starterCreated.value)
+      seedStarterCard()
+    else if (cards.value.size > 0)
+      starterCreated.value = true
 
     // The active id and card map are persisted separately. Older versions
     // could delete the selected card without repairing its stored id.
     if (!cards.value.has(activeCardId.value))
-      activeCardId.value = 'default'
+      activeCardId.value = firstCardId()
     persistActiveCardId(activeCardId.value)
 
     // NOTICE:
     // The built-in card stored before PR #2458 has no Avatar Model. Give it the
     // bundled preset when the migration above found no model for it.
     // Removal condition: the same as the migration above.
-    const defaultCard = toRaw(cards.value.get('default'))
+    const defaultCard = toRaw(cards.value.get(LEGACY_BUILT_IN_CARD_ID))
     if (defaultCard && defaultCard.extensions.airi.avatarModels.length === 0) {
-      cards.value.set('default', {
+      cards.value.set(LEGACY_BUILT_IN_CARD_ID, {
         ...defaultCard,
         extensions: {
           ...defaultCard.extensions,
@@ -1015,8 +1191,12 @@ export const useAiriCardStore = defineStore('airi-card', () => {
 
     artistry.resetToGlobal()
 
-    if (!newCard)
+    // Without a character, the Stage shows no model. A model from a deleted character must not stay.
+    if (!newCard) {
+      selectedAvatarModelId.value = undefined
+      await applyActiveAvatarModel()
       return
+    }
 
     // TODO: Minecraft Agent, etc
     const extension = resolveAiriExtension(newCard)
@@ -1046,9 +1226,12 @@ export const useAiriCardStore = defineStore('airi-card', () => {
     ready.value = false
     globalThis.localStorage?.removeItem(LEGACY_MODULE_DEFAULTS_STORAGE_KEY)
     cards.reset()
-    activeCardId.value = 'default'
+    activeCardId.value = ''
     selectedAvatarModelId.value = undefined
     clearPersistedActiveCardId()
+    starterSeed.value = null
+    // A data reset starts the device over, so the next start creates the first character again.
+    starterCreated.value = false
   }
 
   return {
@@ -1066,7 +1249,11 @@ export const useAiriCardStore = defineStore('airi-card', () => {
     addCard,
     removeCard,
     onCardRemoval,
+    notifyCardRemoval,
     updateCard,
+    restoreCardFromTrash,
+    refreshStarterCard,
+    createCharacterFromTemplate,
     setActiveCardDefaultAvatarModel,
     removeDeletedAvatarModels,
     getCard,
@@ -1099,6 +1286,9 @@ export const useAiriCardStore = defineStore('airi-card', () => {
       'setActiveCardDefaultAvatarModel',
       'removeDeletedAvatarModels',
       'updateCard',
+      'restoreCardFromTrash',
+      'refreshStarterCard',
+      'createCharacterFromTemplate',
       'updateLive2DControlPolicy',
     ],
     state: true,

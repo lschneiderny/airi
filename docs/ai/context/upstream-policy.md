@@ -223,7 +223,7 @@ The sync made four decisions while the owner was away. On 2026-11-18 the owner k
 | Automatic updates | The fork updated from its own GitHub releases (`2cd360ca2`) | Off in a fork build unless the build sets both `AIRI_UPDATE_FEED_URL` and `AIRI_UPDATE_PUBLIC_KEY` | Whether to bring back updates from the fork's releases, and with which feed and key | `apps/stage-tamagotchi/src/shared/update-source.ts` |
 | Error reports | Not present; upstream's Sentry reporting (#3458) arrived with the sync | Off unless the build sets `AIRI_ERROR_REPORT_DSN` | Whether the fork gets its own error-report project | `apps/stage-tamagotchi/src/shared/error-report-source.ts` |
 
-Open question, not one of the two: fork source still names upstream's analytics endpoints, OpenPanel in `packages/stage-shared/src/analytics/openpanel.ts` and PostHog in `packages/stage-shared/src/analytics/posthog.ts`. They are used only when a build sets `VITE_ENABLE_ANALYTICS` and the user opts in. The owner has not decided on them.
+Open question, not one of the two: fork source still names upstream's PostHog project in `packages/stage-shared/src/analytics/posthog.ts`. It is used only when a build sets `VITE_ENABLE_ANALYTICS` and the user opts in. The owner has not decided on it.
 
 ## At each sync
 

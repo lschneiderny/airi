@@ -22,6 +22,7 @@ import { useSituationSettings } from '../features/situation/settings'
 import { clearSherpawModelAssets } from '../libs/providers/providers/sherpaw/model-assets'
 import { useCharacterStateStore } from '../stores/character-state'
 import { useChatStore } from '../stores/chat'
+import { useChatMigrationStore } from '../stores/chat-migration'
 import { useChatSessionStore } from '../stores/chat/session-store'
 import { useDisplayModelsStore } from '../stores/display-models'
 import { useFeatureFlagsStore } from '../stores/feature-flags'
@@ -58,6 +59,7 @@ import { useSituationStore } from '../stores/situation'
 import { useSpeechOutputControlStore } from '../stores/speech-output-control'
 import { useStageItemLibraryStore } from '../stores/stage-item-library'
 import { useToolCardsStore } from '../stores/tool-cards'
+import { useTrashStore } from '../stores/trash'
 import { useVoiceprintStore } from '../stores/voiceprint'
 
 /** The tiers of `docs/ai/context/state-persistence.md`, the closed plain-ref tier, and caches the app can rebuild. */
@@ -133,6 +135,8 @@ export function defineStateRegistry<const T extends readonly StateRegistration[]
  * - The voiceprints go first, so a failed step below cannot keep a voiceprint.
  * - The expression documents go before the display models: removing the models switches the stage to the default
  *   model, which must load without a stored catalog.
+ * - The character cards go before the chat sessions, because the chat reset saves a new empty session for the active
+ *   character, and a deleted character must keep no chat.
  * - The chat sessions go before the situation's inner state, because deleting the sessions forgets their threads.
  * - A store whose creation connects or loads (the sticker library, the background stores) has no owner reset; the
  *   sweep alone resets it. Every other owner that keeps the state in memory has one, because removing a localStorage
@@ -410,6 +414,23 @@ export const stateRegistry = defineStateRegistry([
     locations: [
       { area: 'localStorage', key: 'recipes/proposals-enabled' },
     ],
+  },
+  {
+    id: 'airi-cards',
+    owner: 'useAiriCardStore',
+    writers: ['packages/stage-ui/src/stores/modules/airi-card.ts'],
+    tier: 'plain',
+    upstream: 'bd4f30391',
+    locations: [
+      { area: 'localStorage', key: 'airi-cards' },
+      { area: 'localStorage', key: 'airi-card-active-id' },
+      // The starter card as the store created it, and whether this device ever created one. Upstream `d7349d28a` adds both.
+      { area: 'localStorage', key: 'airi-card-starter-seed' },
+      { area: 'localStorage', key: 'airi-card-starter-created' },
+      { area: 'localStorage', key: 'airi-card-module-defaults', legacy: true },
+      { area: 'localStorage', key: 'settings/stage/model', legacy: true },
+    ],
+    reset: ({ pinia }) => useAiriCardStore(pinia).resetState(),
   },
   {
     id: 'chat-sessions',
@@ -828,18 +849,22 @@ export const stateRegistry = defineStateRegistry([
     reset: ({ pinia }) => useOnboardingStore(pinia).resetSetupState(),
   },
   {
-    id: 'airi-cards',
-    owner: 'useAiriCardStore',
-    writers: ['packages/stage-ui/src/stores/modules/airi-card.ts'],
+    id: 'trash',
+    owner: 'useTrashStore',
+    writers: ['packages/stage-ui/src/database/repos/trash.repo.ts'],
+    tier: 4,
+    exception: 'Recycle bin',
+    locations: [{ area: 'indexedDB', database: 'airi-trash', store: 'items' }],
+    reset: ({ pinia }) => useTrashStore(pinia).resetState(),
+  },
+  {
+    id: 'chat-migration',
+    owner: 'useChatMigrationStore',
+    writers: ['packages/stage-ui/src/stores/chat-migration.ts'],
     tier: 'plain',
-    upstream: 'bd4f30391',
-    locations: [
-      { area: 'localStorage', key: 'airi-cards' },
-      { area: 'localStorage', key: 'airi-card-active-id' },
-      { area: 'localStorage', key: 'airi-card-module-defaults', legacy: true },
-      { area: 'localStorage', key: 'settings/stage/model', legacy: true },
-    ],
-    reset: ({ pinia }) => useAiriCardStore(pinia).resetState(),
+    upstream: 'd7349d28a',
+    locations: [{ area: 'localStorage', key: 'chat-migration/batches' }],
+    reset: ({ pinia }) => useChatMigrationStore(pinia).resetState(),
   },
   {
     id: 'situation-inner-state',
@@ -945,6 +970,9 @@ export const stateRegistry = defineStateRegistry([
     locations: [
       { area: 'localStorage', key: 'settings/tool-cards/enabled' },
       { area: 'localStorage', key: 'settings/tool-cards/reply-cards' },
+      // Upstream `d7349d28a` adds both.
+      { area: 'localStorage', key: 'settings/tool-cards/reply-card-frequency' },
+      { area: 'localStorage', key: 'settings/tool-cards/ask-questions' },
     ],
   },
   {
@@ -1230,12 +1258,29 @@ export const stateRegistry = defineStateRegistry([
     locations: [{ area: 'localStorage', key: 'fullscreen/surface-width' }],
   },
   {
+    id: 'chat-window-sessions',
+    owner: 'the desktop chat window',
+    writers: ['apps/stage-tamagotchi/src/renderer/pages/chat.vue'],
+    tier: 'plain',
+    upstream: 'd7349d28a',
+    locations: [{ area: 'localStorage', key: 'chat-window/legacy/sessions-collapsed' }],
+  },
+  {
+    id: 'chat-panel-width',
+    owner: 'useChatPanelWidth',
+    writers: ['packages/stage-layouts/src/composables/use-chat-panel-width.ts'],
+    tier: 'plain',
+    upstream: 'd7349d28a',
+    locations: [{ area: 'localStorage', key: 'ui/stage/chat-panel-width' }],
+  },
+  {
     id: 'openpanel-device',
     owner: 'the OpenPanel client',
     writers: ['packages/stage-ui/src/libs/product-signals/openpanel.ts'],
     tier: 'plain',
-    upstream: '47f576c26',
-    locations: [{ area: 'localStorage', key: 'airi:openpanel-device' }],
+    exception: 'Legacy sweep only',
+    // The client went with upstream `d7349d28a`. Profiles that used an older analytics build still hold the key.
+    locations: [{ area: 'localStorage', key: 'airi:openpanel-device', legacy: true }],
   },
   {
     id: 'trace-source-id',

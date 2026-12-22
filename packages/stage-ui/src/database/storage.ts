@@ -32,6 +32,8 @@ storage.mount('character-state', indexedDbDriver({ dbName: 'airi-character-state
 storage.mount('stickers', indexedDbDriver({ dbName: 'airi-sticker-library', storeName: 'records' }))
 /** The stage item library. Entries and files have their own key prefixes. */
 storage.mount('stage-items', indexedDbDriver({ dbName: 'airi-stage-item-library', storeName: 'records' }))
+/** Recently deleted items of this device, keyed by `<kind>/<item id>`. */
+storage.mount('trash', indexedDbDriver({ dbName: 'airi-trash', storeName: 'items' }))
 
 /**
  * Reads the raw value of each key that starts with `prefix`.

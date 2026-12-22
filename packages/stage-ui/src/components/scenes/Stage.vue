@@ -52,6 +52,7 @@ import { createEventHook, useBroadcastChannel, useDocumentVisibility, useEventLi
 import { storeToRefs } from 'pinia'
 import { computed, defineAsyncComponent, getCurrentInstance, getCurrentScope, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 
+import NoCharacterState from '../scenarios/characters/no-character-state.vue'
 import StageAvatarModelMissing from './stage-avatar-model-missing.vue'
 import StageRenderError from './stage-render-error.vue'
 
@@ -115,9 +116,15 @@ const props = withDefaults(defineProps<{
   interactionSeq?: number
   enableOrbitControls?: boolean
   paused?: boolean
+  /**
+   * Shows how to create a character when the device has none. A host whose chat panel already shows it passes
+   * `false`, so the empty state does not appear twice.
+   */
+  noCharacterState?: boolean
 }>(), {
   enableOrbitControls: true,
   paused: false,
+  noCharacterState: true,
 })
 
 const emit = defineEmits<{
@@ -130,6 +137,8 @@ const emit = defineEmits<{
   placement: [rect: PlacementRect]
   /** The 3D character's live root x in model units changed; only emitted while `stageWorld` is set. */
   root: [x: number]
+  /** The device has no character. The app opens the character settings, where the user creates or imports one. */
+  manageCharacters: []
 }>()
 const componentState = defineModel<'pending' | 'loading' | 'mounted'>('state', { default: 'pending' })
 
@@ -303,6 +312,9 @@ const { stageModelUnavailable } = storeToRefs(useSettingsStageModel())
 // `missing`: the card has no model. `unavailable`: this device cannot load the model of the card.
 const avatarModelPrompt = computed<'missing' | 'unavailable' | undefined>(() => {
   if (!cardsReady.value || stageModelRenderer.value !== 'disabled' || stageRenderError.value)
+    return undefined
+  // A device without characters shows how to create one, not a missing model.
+  if (!activeCard.value)
     return undefined
   if (!selectedAvatarModel.value)
     return 'missing'
@@ -1620,6 +1632,15 @@ defineExpose({
         </div>
       </div>
 
+      <div
+        v-if="props.noCharacterState && cardsReady && !activeCard && !stageRenderError"
+        :class="['absolute inset-0 flex items-center justify-center p-4']"
+      >
+        <NoCharacterState
+          :class="['rounded-2xl', 'bg-white/90 dark:bg-neutral-900/90']"
+          @manage="emit('manageCharacters')"
+        />
+      </div>
       <StageAvatarModelMissing
         v-if="avatarModelPrompt"
         :reason="avatarModelPrompt"

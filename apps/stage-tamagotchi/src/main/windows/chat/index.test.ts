@@ -159,7 +159,12 @@ vi.mock('../../libs/electron/persistence', () => ({
     update: (next: unknown) => mocks.config = next,
   }),
 }))
-vi.mock('../shared', () => ({ customTitleBarWindowConfig: () => ({}), protectPrivilegedWindowNavigation: () => {} }))
+vi.mock('../shared', () => ({
+  customTitleBarWindowConfig: () => ({}),
+  glassWindowConfig: () => ({}),
+  protectPrivilegedWindowNavigation: () => {},
+  showGlassWindowButtons: () => {},
+}))
 vi.mock('../shared/window', () => ({
   protectPrivilegedWindowNavigation: () => {},
   resizeBoundsByDelta: (bounds: Rectangle) => bounds,

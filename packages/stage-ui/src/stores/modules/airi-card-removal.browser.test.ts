@@ -76,7 +76,7 @@ describe('card deletion across windows', () => {
     follower.cards.onCardRemoval(followerListener)
     const traffic = vi.spyOn(BroadcastChannel.prototype, 'postMessage')
 
-    await expect(follower.cards.removeCard(cardId)).resolves.toBe(true)
+    await expect(follower.cards.removeCard(cardId, { permanent: true })).resolves.toBe(true)
 
     // The leader awaited its character state store, so the record is gone once the routed call returns.
     expect(await characterStateRepo.load(cardId)).toBeNull()

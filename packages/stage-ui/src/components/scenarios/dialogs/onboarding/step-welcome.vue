@@ -27,13 +27,12 @@ const languages = computed(() => {
   return Object.entries(all).map(([value, label]) => ({ value, label }))
 })
 
-// The built-in card gets its description before the user chooses a language here. While it still holds the built-in
-// text, it takes the text of the chosen language. A description that the user edited stays.
-watch(() => cardStore.builtInCard.description, (description, previous) => {
-  const card = cardStore.getCard('default')
-  if (card && card.description === previous)
-    void cardStore.updateCard('default', { ...card, description })
-})
+// A new device starts with the bundled starter template. While the user has not edited that card, it takes the
+// template in the language that the user chooses here.
+watch(() => [cardStore.ready, cardStore.builtInCard.description] as const, async ([ready]) => {
+  if (ready)
+    await cardStore.refreshStarterCard()
+}, { immediate: true })
 </script>
 
 <template>

@@ -15,7 +15,9 @@ import { createI18n } from 'vue-i18n'
 import { useDataMaintenance } from '../composables/use-data-maintenance'
 import { storage } from '../database/storage'
 import { injectKeyPiniaSynced } from '../libs/pinia/synced-context'
+import { useChatSessionStore } from '../stores/chat/session-store'
 import { useModsServerChannelStore } from '../stores/mods/api/channel-server'
+import { useAiriCardStore } from '../stores/modules/airi-card'
 import { locationMatches, resetRegisteredState, stateRegistry } from './state-registry'
 
 // Keep the model runtime outside this test. Creating the speech store needs no model download.
@@ -121,6 +123,9 @@ beforeAll(async () => {
     await vi.waitFor(() => expect(leader.runtime.isLeader()).toBe(true))
     const follower = mountWindow(namespace, 'follower-only')
     await vi.waitFor(() => expect(follower.runtime.getLeaderId()).toBe(leader.runtime.participantId))
+    // The first character and its chat give the stores real records to write and to reset.
+    await useAiriCardStore(leader.pinia).initialize()
+    await useChatSessionStore(leader.pinia).initialize()
     await resetRegisteredState({ pinia: leader.pinia })
     await resetRegisteredState({ pinia: follower.pinia })
   })
