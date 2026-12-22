@@ -25,4 +25,14 @@ describe('airi/no-dynamic-i18n-key', () => {
     const code = `declare const t: (key: string) => string\ndeclare const a: string\nexport const title = t('settings.title')\nexport const path = String(\`\${a}.json\`)\n`
     expect(await ruleHits(code, 'packages/stage-ui/src/probe.ts')).toBe(0)
   }, 60_000)
+
+  it('accepts a key that constants of the file complete, which x18n checks', async () => {
+    const code = `<script setup lang="ts">\nconst KEY = 'settings.pages.data'\ndeclare const t: (key: string) => string\nconst title = t(\`\${KEY}.title\`)\n</script>\n\n<template>\n  <p :title="title">{{ t(\`\${KEY}.description\`) }}</p>\n</template>\n`
+    expect(await ruleHits(code, 'packages/stage-ui/src/components/probe.vue')).toBe(0)
+  }, 60_000)
+
+  it('flags a key that adds a runtime value to a constant', async () => {
+    const code = `const KEY = 'settings.pages.data'\ndeclare const t: (key: string) => string\ndeclare const state: string\nexport const title = t(\`\${KEY}.\${state}\`)\n`
+    expect(await ruleHits(code, 'packages/stage-ui/src/probe.ts')).toBe(1)
+  }, 60_000)
 })

@@ -41,7 +41,7 @@ Do not run `x18n check --update-baseline` or edit the baseline yourself. The upd
 
 ### Keys that x18n finds
 
-x18n reads a literal key of a translate call, such as `t('stage.message')`. A plugin for this repository, `.github/scripts/x18n-translation-keys.ts`, also finds these keys:
+x18n reads a literal key of a translate call, such as `t('stage.message')`. A plugin for this repository, `scripts/dev-tools/x18n-translation-keys.ts`, also finds these keys:
 
 - A key built from a string constant of the same file, for example `` t(`${KEY}.title`) ``.
 - A key that a helper of the same file completes, for example `tn('title')` with `` tn = key => t(`prefix.${key}`) ``.
