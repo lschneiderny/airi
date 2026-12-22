@@ -148,11 +148,11 @@ The owner sets this on the edit page of the recipe, for each lane.
 A card starts a turn with a report, or with a message that it sends when the owner presses it.
 The work that such a turn starts asks too: a background task and the turn of its result, the turn of a terminal result, a retry, and a rerun of one of its tools.
 For a terminal result, Main names the card from the request that started the command, so the result asks also after its message is gone.
-A rerun reads the card from the reply that holds the call, so it asks also after the message that started the turn is gone.
+A rerun reads the card from the reply that holds the call, so it asks also after the message that started the turn is gone. The reply is stored with the mark that its turn got while it ran.
 An approved change of the code of the recipe turns that off.
 That choice covers only the work of its own recipe.
 When a turn that a card of one recipe started shows a card of another recipe or sends it an event, that card gets a mark (`mixed`).
-A background task of another recipe that such a turn starts gets the mark too, and so does its result.
+A background task of another recipe that such a turn starts gets the mark too, and so does its result. The result also gets the mark when the task itself read marked work.
 Once such a turn reads the steps or the code of another recipe, or uses one of its tools, all that the turn shows or starts after that gets the mark.
 The turns that a marked card starts, and the work that they start, use Ask on every lane, whatever the owner chose for either recipe.
 The mark is stored with the card, and nothing clears it.

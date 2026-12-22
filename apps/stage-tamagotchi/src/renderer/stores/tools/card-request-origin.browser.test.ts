@@ -561,7 +561,7 @@ describe('request origin of a turn that a card started', () => {
       await context.recipes.add({ name: 'Other', description: '', instructions: 'Clean up.', keywords: ['tidy'], module: notesModule, cards: [{ name: 'board', example: { data: {}, text: 'Board' } }], enabled: true })
       const otherId = context.recipes.recipes.find(recipe => recipe.name === 'Other')!.id
       /** Runs a turn of the card that shows its card, makes the access, and starts a timer in the card. */
-      async function run({ text = 'Go.', tool, input }: Omit<typeof accesses[number], 'by'>) {
+      async function run({ text = 'Go.', tool, input, fails }: Omit<typeof accesses[number], 'by'> & { fails?: boolean }) {
         vi.mocked(useLLM(context.pinia).stream).mockImplementationOnce(async (_model, _provider, _context, options) => {
           const tools = (typeof options?.tools === 'function' ? await options.tools() : options?.tools)!
           const call = async (id: string, isTool: (name: string) => boolean, input: Record<string, unknown>) => {
@@ -573,6 +573,10 @@ describe('request origin of a turn that a card started', () => {
           if (tool)
             await call('access', tool, input ?? {})
           await call('arm', name => name === 'builtIn_cardEvent', { kind: context.kind, name: 'arm', value: null, part: null })
+          await options?.onStreamEvent?.({ type: 'tool-call', toolCallId: 'fixture', toolCallType: 'function', toolName: 'fixture', args: '{}' })
+          await options?.onStreamEvent?.({ type: 'tool-result', toolCallId: 'fixture', result: 'ok' })
+          if (fails)
+            throw new Error('The connection broke.')
           await options?.onStreamEvent?.({ type: 'text-delta', text: 'Fine.' })
           await options?.onStreamEvent?.({ type: 'finish' })
         })
@@ -595,6 +599,83 @@ describe('request origin of a turn that a card started', () => {
       expect(requestOf(await admit())?.origin).toEqual({ kind: 'card', recipeId: timer.recipeId, mixed: true })
       await settle('press', { recipeId: timer.recipeId })
       expect(requestOf(await admit())?.origin).toEqual({ kind: 'card', recipeId: timer.recipeId, mixed: true })
+    })
+
+    // ROOT CAUSE:
+    // The stored reply named the card as it was when the turn started. A tool call of the reply that ran again after the
+    // owner gave a grant acted with it.
+    it.each(['a finished', 'an interrupted'] as const)('marks a tool call of %s turn when it runs again', async (end) => {
+      const { pinia, chat, sessions, sessionId, run, grant, timer } = await setupOther()
+      useLlmToolsStore(pinia).addTools({ id: 'mcp:fixture', type: 'function', function: { name: 'fixture', parameters: { type: 'object', properties: {} } }, execute: async () => 'ok' })
+      if (end === 'an interrupted') {
+        const appendSendError = vi.spyOn(console, 'error').mockImplementation(() => {})
+        await run({ ...accesses[0]!, fails: true }).catch(() => {})
+        appendSendError.mockRestore()
+      }
+      else {
+        await run(accesses[0]!)
+      }
+      await grant(['terminal'])
+      const reply = sessions.getSessionMessages(sessionId).findLast(message => message.role === 'assistant')!
+      expect(reply.role === 'assistant' && Boolean(reply.interrupted)).toBe(end === 'an interrupted')
+      registerRequest.mockClear()
+      await chat.rerunToolCall({ sessionId, messageId: reply.id, toolCallId: 'fixture', toolName: 'fixture', args: '{}' })
+      expect(registerRequest.mock.calls.map(([input]) => input.origin)).toEqual([{ kind: 'card', recipeId: timer.recipeId, mixed: true }])
+    })
+
+    // ROOT CAUSE:
+    // A task got the card as it was when the turn started, and its result the card as it was when the task started. The
+    // recipe of the card itself runs without a mark, so what the turn or the task read before got lost.
+    describe('starts a task of its own recipe', () => {
+      const task = { background: true, keywords: ['count now'] }
+      const marked = (recipeId: string) => ({ kind: 'card', recipeId, mixed: true })
+      const taskOrigin = (sessionId: string) => registerRequest.mock.calls.map(([input]) => input).find(input => input.sessionId !== sessionId)?.origin
+
+      it('with a code word, after the code word of the other recipe', async () => {
+        const { chat, recipes, sessionId, fields, timer, admit } = await setupOther()
+        await recipes.update(timer.recipeId, { ...fields, ...task })
+        await chat.send({ sessionId, text: 'Please tidy, then count now.', messageId: 'press', sentByCard: timer })
+        const result = await admit()
+        expect(taskOrigin(sessionId)).toEqual(marked(timer.recipeId))
+        expect(requestOf(result)?.origin).toEqual(marked(timer.recipeId))
+      })
+
+      it('through the answer to a question of another recipe', async () => {
+        const { pinia, chat, recipes, sessionId, fields, timer, admit } = await setupOther()
+        await recipes.update(timer.recipeId, { ...fields, ...task })
+        await recipes.add({ name: 'Ask', description: '', instructions: '', keywords: ['decide now'], enabled: true, decision: { question: { type: 'choice', instructions: 'Count?', criteria: { yes: 'Count.' } }, actions: { yes: { kind: 'recipe', recipeId: timer.recipeId } } } })
+        vi.mocked(useLLM(pinia).stream).mockImplementationOnce(async (_model, _provider, _context, options) => {
+          const tools = (typeof options?.tools === 'function' ? await options.tools() : options?.tools)!
+          const judge = tools.find(tool => tool.function.name === 'builtIn_judge')!
+          const judged = await judge.execute({ name: 'Ask', answer: '1' }, { toolCallId: 'judge', messages: [] })
+          expect(JSON.parse(String(judged))).toMatchObject({ follow: { mode: 'background' } })
+          await options?.onStreamEvent?.({ type: 'text-delta', text: 'Fine.' })
+          await options?.onStreamEvent?.({ type: 'finish' })
+        })
+        await chat.send({ sessionId, text: 'decide now', messageId: 'press', sentByCard: timer })
+        const result = await admit()
+        expect(taskOrigin(sessionId)).toEqual(marked(timer.recipeId))
+        expect(requestOf(result)?.origin).toEqual(marked(timer.recipeId))
+      })
+
+      it('that reads what another recipe stored', async () => {
+        const { pinia, chat, recipes, sessionId, fields, grant, timer, admit } = await setupOther()
+        await recipes.update(timer.recipeId, { ...fields, ...task, module: notesModule })
+        await useRecipeStorageStore(pinia).write(timer.recipeId, 'local', 'Clean up.', 1, true)
+        vi.mocked(useLLM(pinia).stream).mockImplementation(async (_model, _provider, _context, options) => {
+          if (options?.requestCorrelation?.conversationId !== sessionId) {
+            const tools = (typeof options?.tools === 'function' ? await options.tools() : options?.tools)!
+            await tools.find(tool => isRecall(tool.function.name))!.execute({}, { toolCallId: 'recall', messages: [] })
+            await grant(['terminal'])
+          }
+          await options?.onStreamEvent?.({ type: 'text-delta', text: 'Fine.' })
+          await options?.onStreamEvent?.({ type: 'finish' })
+        })
+        await chat.send({ sessionId, text: 'count now', messageId: 'press', sentByCard: timer })
+        const result = await admit()
+        expect(taskOrigin(sessionId)).toEqual({ kind: 'card', recipeId: timer.recipeId })
+        expect(requestOf(result)?.origin).toEqual(marked(timer.recipeId))
+      })
     })
 
     it('leaves the card of a turn without the mark when the turn used only its own recipe', async () => {

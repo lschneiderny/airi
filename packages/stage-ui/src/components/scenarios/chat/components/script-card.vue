@@ -76,15 +76,19 @@ const locked = computed(() => {
 
 /**
  * The state of a drag or a pinch that is still under the hand. The card draws from it, and the part stores only the
- * last one when the hand lets go, so a drag does not write the chat on every frame.
+ * last one when the hand lets go, so a drag does not write the chat on every frame. The state keeps the mark of the
+ * draws that made it, also when the owner clears a marked storage under the hand.
  */
-const moving = shallowRef<{ state: unknown, text: string }>()
+const moving = shallowRef<{ state: unknown, text: string, mixed: boolean }>()
 const state = computed(() => moving.value ? moving.value.state : props.part.state)
 
 // Gradients and clip paths name each other by id, so every card names its own ids apart from the other cards.
 const idPrefix = `card-${useId()}`
 /** The load of the module that this view uses, and the storage of the recipe as that script reads it. */
-const drawing = computed(() => drawingOf(props.scripts, props.owner, props.part))
+const drawing = computed(() => drawingFor(moving.value?.mixed ?? false))
+function drawingFor(mixed: boolean) {
+  return drawingOf(props.scripts, props.owner, mixed ? { mixed: true } : props.part)
+}
 /** What a preview stored, which stays in the view. Until the preview stores, it reads the storage of the recipe. */
 const previewStored = shallowRef<{ value: unknown }>()
 /** Set once the owner acts on a preview, which then says that nothing it does is saved. */
@@ -198,12 +202,15 @@ async function decide(choice: 'once' | 'always' | 'deny') {
     await runtimeStore.decide(place.value, choice)
 }
 
-/** Runs one event of the hand in the runtime of the part. */
-function dispatch(event: CardEvent, base?: { state: unknown, text: string }): Promise<CardDispatchResult> {
+/**
+ * Runs one event of the hand in the runtime of the part. `mixed` is the mark of the draw that named the event and of the
+ * state of a drag.
+ */
+function dispatch(event: CardEvent, options: { base?: { state: unknown, text: string }, mixed?: boolean } = {}): Promise<CardDispatchResult> {
+  const { base, mixed = drawing.value.mixed } = options
   if (preview)
     return preview.dispatch(event, 'hand', { base })
-  // The script of this view named the event, its value, and the state of a drag, so its mark goes along.
-  return runtimeStore.dispatch(place.value!, event, 'hand', { base, mixed: drawing.value.mixed })
+  return runtimeStore.dispatch(place.value!, event, 'hand', { base, mixed })
 }
 
 /** Runs the effects that need the hand of the owner in this view. */
@@ -272,22 +279,26 @@ function releaseMoving(before: BubblePart) {
   })
 }
 
-async function onEvent(event: CardEvent, phase: CardEventPhase) {
+async function onEvent(event: CardEvent, phase: CardEventPhase, drawnMixed: boolean) {
   if (locked.value)
     return
   if (context.preview)
     previewTouched.value = true
+  // The owner can clear a marked storage between the draw that named the event and the event.
+  const mixed = drawnMixed || drawing.value.mixed
   if (phase === 'move') {
     // A move only draws. Every other effect waits for the end, so a drag never sends on each frame.
-    const outcome = drawing.value.script.explainOn(event, props.part.data, state.value, props.card, stored.value)
+    const now = drawingFor(mixed)
+    const outcome = now.script.explainOn(event, props.part.data, state.value, props.card, previewStored.value ? previewStored.value.value : now.stored)
     const update = 'effects' in outcome ? outcome.effects?.update : undefined
     if (update)
-      moving.value = { state: update.state, text: update.text ?? props.part.text }
+      moving.value = { state: update.state, text: update.text ?? props.part.text, mixed }
     return
   }
   const before = props.part
-  const base = phase === 'end' ? moving.value : undefined
-  const result = await dispatch(event, base)
+  const held = phase === 'end' ? moving.value : undefined
+  const base = held && { state: held.state, text: held.text }
+  const result = await dispatch(event, { base, mixed })
   if (result.status === 'done' && result.changed && base)
     releaseMoving(before)
   else
@@ -306,7 +317,7 @@ async function onEvent(event: CardEvent, phase: CardEventPhase) {
       'text-sm', 'text-neutral-800 dark:text-neutral-100',
     ]"
   >
-    <CardNodeView :node="node" :disabled="locked" @event="onEvent" />
+    <CardNodeView :node="node" :disabled="locked" :mixed="drawing.mixed" @event="onEvent" />
     <!-- The card asks the owner before it uses a capability, at the moment it needs to, with the purpose of the recipe. -->
     <!-- The question has the surface of a card, so it stands apart on a reply and on a row of Settings. Its text keeps
       the full width, and the answers sit under it, as in the approval card of a reply. -->

@@ -28,13 +28,15 @@ export default defineComponent({
     node: { type: Object as PropType<CardElement>, required: true },
     /** A locked card draws its elements and takes no events. */
     disabled: { type: Boolean, default: false },
+    /** The work of another recipe can be in the elements. Each event brings the mark of the draw that named it. */
+    mixed: { type: Boolean, default: false },
   },
   emits: {
-    event: (_event: CardEvent, _phase: CardEventPhase) => true,
+    event: (_event: CardEvent, _phase: CardEventPhase, _mixed: boolean) => true,
   },
   setup(props, { emit }) {
-    function pressListeners(element: CardElement, name: string) {
-      const press = () => emit('event', { name, value: element.value }, 'press')
+    function pressListeners(element: CardElement, name: string, mixed: boolean) {
+      const press = () => emit('event', { name, value: element.value }, 'press', mixed)
       // A button takes the keyboard by itself. Another element gets the role and the keys of one.
       const keyboard = element.tag === 'button'
         ? {}
@@ -55,7 +57,7 @@ export default defineComponent({
      * A drag follows the hand: the moves of one frame go out together, and the end goes out on every way that the hand
      * lets go, so the card never keeps a drag that ended.
      */
-    function dragListeners(name: string) {
+    function dragListeners(name: string, mixed: boolean) {
       return {
         onPointerdown: (event: PointerEvent) => {
           if (event.button !== 0)
@@ -71,7 +73,7 @@ export default defineComponent({
             frame = 0
             if (moved.dx === 0 && moved.dy === 0)
               return
-            emit('event', { name, value: { phase: 'move', ...moved } }, 'move')
+            emit('event', { name, value: { phase: 'move', ...moved } }, 'move', mixed)
             moved = { dx: 0, dy: 0 }
           }
           const move = (next: PointerEvent) => {
@@ -85,7 +87,7 @@ export default defineComponent({
             ended = true
             cancelAnimationFrame(frame)
             flush()
-            emit('event', { name, value: { phase: 'end' } }, 'end')
+            emit('event', { name, value: { phase: 'end' } }, 'end', mixed)
             target.removeEventListener('pointermove', move as EventListener)
             for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'])
               target.removeEventListener(type, end)
@@ -103,17 +105,17 @@ export default defineComponent({
     const pinchEnds = new Map<string, ReturnType<typeof setTimeout>>()
 
     /** A pinch on a trackpad comes as wheel events with ctrlKey. A plain wheel keeps scrolling the chat. */
-    function zoomListeners(name: string) {
+    function zoomListeners(name: string, mixed: boolean) {
       return {
         onWheel: (event: WheelEvent) => {
           if (!event.ctrlKey)
             return
           event.preventDefault()
-          emit('event', { name, value: { phase: 'move', scale: Math.exp(-event.deltaY / 100) } }, 'move')
+          emit('event', { name, value: { phase: 'move', scale: Math.exp(-event.deltaY / 100) } }, 'move', mixed)
           clearTimeout(pinchEnds.get(name))
           pinchEnds.set(name, setTimeout(() => {
             pinchEnds.delete(name)
-            emit('event', { name, value: { phase: 'end' } }, 'end')
+            emit('event', { name, value: { phase: 'end' } }, 'end', mixed)
           }, PINCH_END_MS))
         },
       }
@@ -123,11 +125,11 @@ export default defineComponent({
      * A field sends its text as the owner types, which the card only draws, and sends it once more when the field
      * loses focus or the owner presses Enter, which the card stores.
      */
-    function inputListeners(name: string) {
+    function inputListeners(name: string, mixed: boolean) {
       const text = (event: Event) => (event.target as HTMLInputElement | HTMLTextAreaElement).value
       return {
-        onInput: (event: Event) => emit('event', { name, value: text(event) }, 'move'),
-        onChange: (event: Event) => emit('event', { name, value: text(event) }, 'end'),
+        onInput: (event: Event) => emit('event', { name, value: text(event) }, 'move', mixed),
+        onChange: (event: Event) => emit('event', { name, value: text(event) }, 'end', mixed),
       }
     }
 
@@ -145,10 +147,10 @@ export default defineComponent({
       const listeners = props.disabled
         ? {}
         : {
-            ...(press ? pressListeners(node, press) : {}),
-            ...(drag ? dragListeners(drag) : {}),
-            ...(zoom ? zoomListeners(zoom) : {}),
-            ...(input ? inputListeners(input) : {}),
+            ...(press ? pressListeners(node, press, props.mixed) : {}),
+            ...(drag ? dragListeners(drag, props.mixed) : {}),
+            ...(zoom ? zoomListeners(zoom, props.mixed) : {}),
+            ...(input ? inputListeners(input, props.mixed) : {}),
           }
       // A field of a locked card shows its text and takes none.
       const field = node.tag === 'input' || node.tag === 'textarea'

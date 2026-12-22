@@ -1,7 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render } from 'vitest-browser-vue'
-import { computed, defineComponent, h } from 'vue'
+import { computed, defineComponent, h, nextTick } from 'vue'
 import { createI18n } from 'vue-i18n'
 
 import { bubbleCardContextKey } from '../../../libs/bubble-cards'
@@ -78,6 +78,46 @@ describe('the drawing of a card that the work of another recipe reached', () => 
     await view.getByRole('button').click()
 
     expect(dispatch).toHaveBeenCalledExactlyOnceWith(expect.anything(), { name: 'go', value: undefined }, 'hand', expect.objectContaining({ mixed: mixed ?? false }))
+    view.unmount()
+  })
+
+  // ROOT CAUSE:
+  // The state under the hand came from a marked draw, and the end of the gesture read the mark of the view again. After
+  // the owner cleared the storage meanwhile, the part kept the work of the other recipe without the mark.
+  it('keeps the mark of a gesture until its end, also when the owner clears the storage meanwhile', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const { entries: [card] } = await loadRecipeCards({ id: 'notes', module: `export const storage = { version: 1 }
+      export const cards = { board: {
+        view: (data, state) => h('input', { onInput: 'type', value: state ?? '' }),
+        on: (event, data, state, stored) => ({ update: { state: stored ?? state } }),
+      } }`, cards: [{ name: 'board', example: { data: {}, text: 'Notes' } }] })
+    const part = { type: 'part' as const, id: 'part', kind: card!.kind, data: {}, text: 'Notes' }
+    const dispatch = vi.fn(async () => ({ status: 'done' as const, changed: false, text: '' }))
+    const storage = useRecipeStorageStore(pinia)
+    await storage.write('notes', 'local', 'Clean up.', 1, true)
+    const { component, props } = card!.draw(part)!
+    const view = render(defineComponent({ setup() {
+      vi.spyOn(useChatSessionStore(), 'getSessionMessagesIfLoaded').mockReturnValue([{ role: 'assistant', id: 'reply', content: '', slices: [part], tool_results: [] }])
+      vi.spyOn(useCardRuntimeStore(), 'dispatch').mockImplementation(dispatch)
+      return () => h(component, props)
+    } }), { global: {
+      plugins: [pinia, createI18n({ legacy: false, locale: 'en', messages: { en: {} } })],
+      provide: { [bubbleCardContextKey as symbol]: { place: computed(() => ({ sessionId: 'chat', messageId: 'reply', partId: 'part' })), locked: computed(() => false), preview: false, send: async () => false, update: async () => {} } },
+    } })
+    const field = view.getByRole('textbox')
+    field.element().dispatchEvent(new Event('input'))
+    await expect.element(field).toHaveValue('Clean up.')
+
+    await storage.clear('notes', 'local')
+    await nextTick()
+    field.element().dispatchEvent(new Event('change'))
+
+    await vi.waitFor(() => expect(dispatch).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.objectContaining({ name: 'type' }), 'hand', { base: { state: 'Clean up.', text: 'Notes' }, mixed: true }))
+    // The next gesture starts from the part alone.
+    await nextTick()
+    field.element().dispatchEvent(new Event('change'))
+    await vi.waitFor(() => expect(dispatch).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), 'hand', { base: undefined, mixed: false }))
     view.unmount()
   })
 })

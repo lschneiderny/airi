@@ -664,18 +664,23 @@ export const useChatStore = defineStore('chat', () => {
 
   /** Runs one task: its own send without voice, then its status and a notice to the parent conversation. */
   async function runBackgroundTask(recipe: Recipe, sessionId: string, request: BackgroundTaskRequest & { tools: ChatToolReference[] }) {
-    // A task that a card started runs and reports with that card, so the task and the turn of its result ask as a card turn does.
-    const notify = (ok: boolean, text: string) => notifyConversation(request.parentSessionId, {
-      source: backgroundTaskSource(recipe.name),
-      text: backgroundTaskNoticeText(recipe.name, ok, text),
-      ...(request.sentByCard ? { sentByCard: { ...request.sentByCard } } : {}),
-    })
+    const messageId = nanoid()
+    // A task that a card started runs and reports with that card, so the task and the turn of its result ask as a card
+    // turn does. The result also has the mark that the task got while it ran.
+    const notify = (ok: boolean, text: string) => {
+      const sentByCard = cardOfTurn(sessionId, messageId, request.sentByCard)
+      return notifyConversation(request.parentSessionId, {
+        source: backgroundTaskSource(recipe.name),
+        text: backgroundTaskNoticeText(recipe.name, ok, text),
+        ...(sentByCard ? { sentByCard: { ...sentByCard } } : {}),
+      })
+    }
     // A cancelled send ends without an error. Only the change that moves the task out of `running` reports, so a stopped task never reports a result.
     try {
       // A stop can land while the status write settles. The send registers in the same step as this check, so any later stop aborts it.
       if (chatSession.sessionMetas[sessionId]?.task?.status !== 'running')
         return
-      await startSend({ sessionId, text: request.task, tools: request.tools }, false, { background: true, ...(request.sentByCard ? { sentByCard: { ...request.sentByCard } } : {}) }).done
+      await startSend({ sessionId, messageId, text: request.task, tools: request.tools }, false, { background: true, ...(request.sentByCard ? { sentByCard: { ...request.sentByCard } } : {}) }).done
       const reply = chatSession.getSessionMessagesIfLoaded(sessionId)?.findLast(message => message.role === 'assistant')
       const text = reply ? extractMessageText(reply).trim() : ''
       // A run with nothing to say, for example because its steps told it to stop, ends without a notice.
@@ -1529,7 +1534,11 @@ export const useChatStore = defineStore('chat', () => {
     session: {
       getSessionMessages: sessionId => chatSession.getSessionMessages(sessionId).map(message => toRaw(message)),
       commitUserMessage: (sessionId, message) => chatSession.commitUserMessage(sessionId, message),
-      commitAssistantMessage: (sessionId, message) => chatSession.storeMessage(sessionId, message),
+      // The stored reply names the card with the mark of the whole turn, because a rerun of its tool calls acts with it.
+      commitAssistantMessage: (sessionId, message, turnId) => {
+        const sentByCard = cardOfTurn(sessionId, turnId, message.sentByCard)
+        return chatSession.storeMessage(sessionId, { ...message, ...(sentByCard ? { sentByCard } : {}) })
+      },
       getSessionGeneration: sessionId => chatSession.getSessionGeneration(sessionId),
     },
     context: {
@@ -1933,6 +1942,7 @@ export const useChatStore = defineStore('chat', () => {
       throw new Error('Failed to load the target chat session')
     const reachable = reachableRecipesFor(payload, extra, invoked)
     const decisions = reachable.filter(recipe => recipe.decision)
+    const card = () => cardOfTurn(payload.sessionId, payload.messageId, extra.sentByCard)
 
     signal.throwIfAborted()
 
@@ -2051,8 +2061,8 @@ export const useChatStore = defineStore('chat', () => {
           ...(decisions.length
             ? await createJudgeRecipeTool({
                 decisions,
-                recipes: usableIn(extra.sentByCard),
-                start: recipe => startRecipe(recipe, { parentSessionId: payload.sessionId, task: taskOf(payload.text, extra.sentByCard), sentByCard: extra.sentByCard }),
+                recipes: usableIn(card()),
+                start: recipe => startRecipe(recipe, { parentSessionId: payload.sessionId, task: taskOf(payload.text, extra.sentByCard), sentByCard: card() }),
                 onUse: recipe => noteRecipeUse(payload.sessionId, payload.messageId, extra.sentByCard, recipe.id),
               })
             : []),
@@ -2098,7 +2108,7 @@ export const useChatStore = defineStore('chat', () => {
     void request.accepted.then(() => {
       const starts = new Map<string, Promise<boolean>>()
       for (const recipe of invoked.filter(isBackgroundRecipe)) {
-        const started = startRecipe(recipe, { parentSessionId: payload.sessionId, task: taskOf(payload.text, cardSend.sentByCard), sentByCard: cardSend.sentByCard })
+        const started = startRecipe(recipe, { parentSessionId: payload.sessionId, task: taskOf(payload.text, cardSend.sentByCard), sentByCard: cardOfTurn(payload.sessionId, messageId, cardSend.sentByCard) })
         starts.set(recipe.id, started.then(result => result.status === 'started', () => false))
       }
       if (starts.size)

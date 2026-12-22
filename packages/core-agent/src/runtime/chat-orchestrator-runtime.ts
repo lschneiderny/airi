@@ -326,7 +326,8 @@ export interface ChatOrchestratorSessionPort {
    * Stores a finalized assistant message. Resolves after the session owner stores it.
    * A repeated identity replaces the stored message, so a retried commit does not append it twice.
    */
-  commitAssistantMessage: (sessionId: string, message: Extract<ChatHistoryItem, { role: 'assistant' }> & { id: string }) => Promise<void>
+  /** Stores the reply of the turn `turnId`, finished or interrupted. */
+  commitAssistantMessage: (sessionId: string, message: Extract<ChatHistoryItem, { role: 'assistant' }> & { id: string }, turnId: string) => Promise<void>
   /** Returns chronological chat history for a session. It does not create or change the session. */
   getSessionMessages: (sessionId: string) => ChatHistoryItem[]
   /** Returns a monotonic generation used to reject stale queued sends. It does not change the session. */
@@ -974,7 +975,7 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
     }
     // A failed store must not replace the error or the abort that interrupted the turn.
     const storeInterruptedAssistant = () => deps.session
-      .commitAssistantMessage(sessionId, { ...cloneStreamingMessage(buildingMessage), id: assistantMessageId, interrupted: true, completedAt: now() })
+      .commitAssistantMessage(sessionId, { ...cloneStreamingMessage(buildingMessage), id: assistantMessageId, interrupted: true, completedAt: now() }, roundId)
       .catch(error => console.error('Failed to store an interrupted assistant message:', error))
     // Received calls and the content of finished content calls stay here until their slices join the reply. Interrupted
     // turns preserve them without waiting for token hooks.
@@ -1791,7 +1792,7 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
       if (!silent && !shouldAbort() && (buildingMessage.slices.length > 0 || generatedTurn?.rounds.length || buildingMessage.wordless)) {
         const finalAssistant = buildingMessage
         finalAssistant.completedAt = now()
-        await deps.session.commitAssistantMessage(sessionId, { ...finalAssistant, id: assistantMessageId })
+        await deps.session.commitAssistantMessage(sessionId, { ...finalAssistant, id: assistantMessageId }, roundId)
         assistantStored = true
         deps.onAssistantMessageAppended?.({
           sessionId,
