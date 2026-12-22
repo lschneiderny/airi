@@ -18,6 +18,7 @@ import { useExpressionPerformanceSettings } from '../features/performance/settin
 import { createJsonDataExportAdapter, decodeJsonFile } from '../libs/data-transfer'
 import { resetRegisteredState } from '../persistence/state-registry'
 import { useChatStore } from '../stores/chat'
+import { useChatMigrationStore } from '../stores/chat-migration'
 import { useMemoryStore } from '../stores/memory'
 import { useAiriCardStore } from '../stores/modules/airi-card'
 import { useConsciousnessStore } from '../stores/modules/consciousness'
@@ -192,25 +193,28 @@ export function useDataMaintenance() {
 
   /** Runs every registration of the state registry and reports the first failure only after all of them ran. */
   async function deleteAllData() {
-    await resetRegisteredState(context)
+    await deleteAllDataWithHost()
   }
 
   /**
    * "Delete all data" as the user runs it: the registry, then the host step. A renderer failure must not keep the
-   * host's data, so the host step runs anyway; the first failure is thrown after both ran.
+   * host's data, so the host step runs anyway; the first failure is thrown after both ran. No chat import writes
+   * meanwhile. When one does not stop in time, nothing is deleted.
    */
   async function deleteAllDataWithHost(deleteHostData?: HostDataDeletion) {
-    const failures: unknown[] = []
-    for (const step of [deleteAllData, async () => deleteHostData?.()]) {
-      try {
-        await step()
+    await useChatMigrationStore(pinia).withImportsStopped(async () => {
+      const failures: unknown[] = []
+      for (const step of [() => resetRegisteredState(context), async () => deleteHostData?.()]) {
+        try {
+          await step()
+        }
+        catch (error) {
+          failures.push(error)
+        }
       }
-      catch (error) {
-        failures.push(error)
-      }
-    }
-    if (failures.length > 0)
-      throw failures[0]
+      if (failures.length > 0)
+        throw failures[0]
+    })
   }
 
   async function resetDesktopApplicationState() {

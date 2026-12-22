@@ -32,8 +32,7 @@ import { injectKeyPiniaSynced, syncedRoles } from '../libs/pinia/synced-context'
 import { toStoredVoiceprint } from '../libs/voice/voiceprint'
 import { stateRegistry } from '../persistence/state-registry'
 import { useCharacterStateStore } from '../stores/character-state'
-import { useChatStore } from '../stores/chat'
-import { useChatMigrationStore } from '../stores/chat-migration'
+import { ChatImportRunningError, useChatMigrationStore } from '../stores/chat-migration'
 import { useCardRuntimeStore } from '../stores/chat/card-runtime'
 import { useChatSessionStore } from '../stores/chat/session-store'
 import { useDisplayModelsStore } from '../stores/display-models'
@@ -751,13 +750,8 @@ it('leaves nothing of an import that is in the middle of a write when all data i
     memories: [{ character: 'main', description: 'Name', body: 'Imported fact.' }],
   }, { source: 'chatgpt' }).catch(() => {})
   await writing.promise
-  // The write ends as soon as the import can know of the deletion, and at the latest when the
-  // chats go, after the memories are swept.
+  // The write ends as soon as the import can know of the deletion.
   void vi.waitFor(() => expect(migration.batches).toEqual([])).then(() => finishWrite.resolve(), () => {})
-  vi.spyOn(useChatStore(settings.pinia), 'cancelPendingSends').mockImplementationOnce(async () => {
-    finishWrite.resolve()
-    await run
-  })
 
   await settings.maintenance.deleteAllData()
   await run
@@ -769,6 +763,88 @@ it('leaves nothing of an import that is in the middle of a write when all data i
   expect(await trashRepo.list()).toEqual([])
   expect(migration.batches).toEqual([])
   expect(JSON.parse(localStorage.getItem('chat-migration/batches') ?? '[]')).toEqual([])
+})
+
+// ROOT CAUSE:
+// The deletion waited for the running imports, and then swept without the lock. An import that started during the sweep
+// lost a part of what it had written.
+it('lets an import that starts while all data is deleted write only after the last deletion', async () => {
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({ voices: [], models: [] })))
+  const { pinia, runtime, maintenance } = mountMaintenance(`maintenance:${crypto.randomUUID()}`, 'leader-only')
+  await vi.waitFor(() => expect(runtime.isLeader()).toBe(true))
+  await useAiriCardStore(pinia).initialize()
+  await useChatSessionStore(pinia).initialize()
+  const migration = useChatMigrationStore(pinia)
+  let run: ReturnType<typeof migration.run> | undefined
+  // The memories go in the middle of the sweep, before the characters and the chats.
+  const clear = memoryRepo.clear
+  vi.spyOn(memoryRepo, 'clear').mockImplementationOnce(async () => {
+    await clear()
+    run = migration.run({
+      characters: [{ key: 'main', name: 'Imported' }],
+      chats: [{ character: 'main', chat: { id: 'old', title: 'Old chat', messages: [{ role: 'user', text: 'Hi' }] } }],
+      memories: [{ character: 'main', description: 'Name', body: 'Imported fact.' }],
+    }, { source: 'chatgpt' })
+    // Without the lock, the import ends in the middle of the sweep.
+    await Promise.race([run, vi.waitFor(async () => expect((await navigator.locks.query()).pending?.some(lock => lock.name === 'airi:chat-import')).toBe(true))])
+  })
+
+  cleanups.push(() => memoryRepo.clear())
+
+  await maintenance.deleteAllData()
+  const batch = await run!
+
+  expect([...useAiriCardStore(pinia).cards.keys()]).toEqual(batch.characterIds)
+  expect(migration.sessionCounts[batch.id]).toBe(1)
+  expect((await memoryRepo.list()).map(entry => entry.body)).toEqual(['Imported fact.'])
+  expect(migration.batches.map(item => item.id)).toEqual([batch.id])
+})
+
+it('deletes nothing, on the host neither, when an import does not stop in time', async () => {
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({ voices: [], models: [] })))
+  const { pinia, runtime, maintenance } = mountMaintenance(`maintenance:${crypto.randomUUID()}`, 'leader-only')
+  await vi.waitFor(() => expect(runtime.isLeader()).toBe(true))
+  const cards = useAiriCardStore(pinia)
+  await cards.initialize()
+  const migration = useChatMigrationStore(pinia)
+  const batch = await migration.run({
+    characters: [{ key: 'main', name: 'Imported' }],
+    chats: [],
+    memories: [{ character: 'main', description: 'Name', body: 'Imported fact.' }],
+  }, { source: 'chatgpt' })
+  const cardIds = [...cards.cards.keys()]
+  expect(cardIds).toEqual(expect.arrayContaining(batch.characterIds))
+  const stuck = Promise.withResolvers<void>()
+  cleanups.push(() => {
+    stuck.resolve()
+    return memoryRepo.clear()
+  })
+  const holder = navigator.locks.request('airi:chat-import', { mode: 'shared' }, () => stuck.promise)
+  const deleteHostData = vi.fn<() => Promise<void>>(async () => {})
+  const waited = new AbortController()
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(waited.signal)
+
+  const deletion = maintenance.deleteAllDataWithHost(deleteHostData)
+  const failure = expect(deletion).rejects.toBeInstanceOf(ChatImportRunningError)
+  await vi.waitFor(async () => expect((await navigator.locks.query()).pending?.some(lock => lock.name === 'airi:chat-import')).toBe(true))
+  waited.abort()
+  await failure
+
+  expect(timeout).toHaveBeenCalledExactlyOnceWith(30_000)
+  expect(deleteHostData).not.toHaveBeenCalled()
+  expect([...cards.cards.keys()]).toEqual(cardIds)
+  expect(await memoryRepo.list()).toHaveLength(1)
+  // The owner can still undo the import.
+  expect(migration.batches.map(item => item.id)).toEqual([batch.id])
+
+  timeout.mockRestore()
+  stuck.resolve()
+  await holder
+  await maintenance.deleteAllDataWithHost(deleteHostData)
+
+  expect(deleteHostData).toHaveBeenCalledOnce()
+  expect(cards.cards.size).toBe(0)
+  expect(await memoryRepo.list()).toEqual([])
 })
 
 /** A card that stores a value, sets a timer, and asks the model, each time it gets an event. */

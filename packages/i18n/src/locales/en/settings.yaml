@@ -1298,6 +1298,7 @@ pages:
       modules_reset: Module settings reset.
       providers_reset: Provider settings reset.
       all_deleted: All local data deleted.
+      import_running: An import from another AI app is still running, so nothing was deleted. Try again when it ends, or restart the app.
       desktop_window_centered: Desktop window moved to screen center.
       desktop_reset: Desktop data reset.
   behavior:
