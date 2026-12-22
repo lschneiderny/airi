@@ -315,19 +315,29 @@ describe('main Chat request IPC', () => {
     await readNow()
     await expect(remembered).resolves.toBe('ask')
 
-    const preview = defineInvoke(chat.context, sessionApprovalGrantPreview)({ ...mode, mode: 'auto' })
+    const readPreview = defineInvoke(chat.context, sessionApprovalGrantPreview)
+    const preview = readPreview({ ...mode, mode: 'auto' })
     await readNow()
     const note = await preview
     await sessionGrant({ ...mode, mode: 'ask' })
     await expect(sessionGrant({ ...mode, mode: 'auto', token: note && 'token' in note ? note.token : undefined })).resolves.toEqual({ unavailableReason: 'consent_stale' })
 
-    // The first request of the Runtime starts to watch its document.
-    await defineInvoke(runtime.context, chatRequestRegister)({ sessionId: mode.sessionId, turnId: 'turn-a', text: 'Read the local time.' })
-    const early = sessionGrant({ ...mode, mode: 'auto' })
+    // A refused note is no decision, so it leaves the choice that still reads its scope alone.
+    const valid = sessionGrant({ ...mode, mode: 'auto' })
     await vi.waitFor(() => expect(reads).toHaveLength(1))
-    runtime.window.webContents.emit('render-process-gone', {} as never, {} as never)
+    await expect(sessionGrant({ ...mode, mode: 'auto', token: 'old' })).resolves.toEqual({ unavailableReason: 'consent_stale' })
     await readNow()
+    await expect(valid).resolves.toBe('auto')
+    await sessionGrant({ ...mode, mode: 'ask' })
+
+    // No request of this Runtime came before, so the choice itself starts to watch its document.
+    const early = sessionGrant({ ...mode, mode: 'auto' })
+    const earlyNote = readPreview({ ...mode, mode: 'auto' })
+    await vi.waitFor(() => expect(reads).toHaveLength(2))
+    runtime.window.webContents.emit('render-process-gone', {} as never, {} as never)
+    reads.splice(0).forEach(resolve => resolve('/fixture'))
     await expect(early).resolves.toBe('ask')
+    await expect(earlyNote).resolves.toEqual({ unavailableReason: 'consent_stale' })
     expect(actions.grantMode('terminal', mode.sessionId, runtime.window.webContents.id)).toBe('ask')
     await main.dispose()
   })

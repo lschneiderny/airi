@@ -81,9 +81,9 @@ export function setupChatRequests(context: ReturnType<typeof createContext>['con
     })
   }
 
-  answerChatWindow(sessionApprovalGrantPreview, sessionGrantPreviewSchema, (runtime, { sessionId, lane, mode }) => grants.preview(runtime, sessionId, lane, mode))
+  answerChatWindow(sessionApprovalGrantPreview, sessionGrantPreviewSchema, (runtime, { sessionId, lane, mode }) => grants.preview(runtime, documents.signal(runtime), sessionId, lane, mode))
   answerChatWindow(sessionApprovalGrantDetails, sessionGrantDetailsSchema, (runtime, { sessionId, lane }) => actions.grantDetails(lane, sessionId, runtime.id))
-  answerChatWindow(sessionApprovalGrant, sessionGrantSchema, (runtime, { sessionId, lane, mode, token }) => grants.grant(runtime, sessionId, lane, mode, token))
+  answerChatWindow(sessionApprovalGrant, sessionGrantSchema, (runtime, { sessionId, lane, mode, token }) => grants.grant(runtime, documents.signal(runtime), sessionId, lane, mode, token))
 
   async function presentComputerUse(request: ComputerUseApprovalRequest, signal?: AbortSignal) {
     const runtime = surfaces.runtime()
