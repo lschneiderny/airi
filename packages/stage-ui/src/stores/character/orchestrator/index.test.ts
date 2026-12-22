@@ -23,6 +23,7 @@ import { ref } from 'vue'
 import { sparkNotifyCommandSchema, useCharacterOrchestratorStore } from '.'
 import { useCharacterNotebookStore } from '..'
 import { memoryRepo } from '../../../database/repos/memory.repo'
+import { usePerformanceRuntimeState } from '../../../features/performance/runtime-state'
 import { useSituationSettings } from '../../../features/situation/settings'
 import { endTenures, holdTenure } from '../../../test/leader-tenure'
 import { useLLM } from '../../ai/chat-llm/llm'
@@ -785,6 +786,28 @@ describe('store character-orchestrator', () => {
       expect(stream.mock.lastCall?.[3].stageTools()).toBe(false)
       await orchestrator.handleSparkNotify(notifyFor({ characterId: 'hero' }))
       expect(stream.mock.lastCall?.[3].stageTools()).toBe(true)
+    })
+
+    it('leaves the live state of the body out for a character who left the stage while the agent was prepared', async () => {
+      openGuestChat()
+      const stream = runAgent()
+      usePerformanceRuntimeState(pinia).publish({ exposedActions: [], exposed: [{ label: 'smile', kind: 'face' }], active: [], mood: null })
+      const orchestrator = useCharacterOrchestratorStore(pinia)
+      const sent = () => JSON.stringify(stream.mock.lastCall?.[2])
+      await orchestrator.handleSparkNotify(notifyFor({ characterId: 'hero' }))
+      expect(sent()).toContain('base.prompt.expressions')
+
+      const cards = useAiriCardStore(pinia)
+      const providers = mockedStore(useProviderStore, pinia).getChatProviderInstance
+      const provider = await providers('mock-provider')
+      providers.mockImplementationOnce(async () => {
+        cards.activeCardId = 'guest'
+        return provider
+      })
+      await orchestrator.handleSparkNotify(notifyFor({ characterId: 'hero' }))
+
+      expect(stream).toHaveBeenCalledTimes(2)
+      expect(sent()).not.toContain('base.prompt.expressions')
     })
 
     it('falls back to the open chat and tells the stage character for a notify without a target', async () => {
