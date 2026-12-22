@@ -12,7 +12,7 @@ The [one prompt composer ADR](../adr/2026-11-20-one-prompt-composer.md) records 
 
 1. **One composer for every character call.** Every LLM call that speaks or acts as the character, including the Spark Notify commands-only agent, builds its system prompt through `composePrompt` from the segments that `buildChatPromptSegments` assembles. Paths differ only by declared `ChatPromptInput` fields, never by their own concatenation. Calls that do not speak as the character, such as thread extraction and the artistry director, keep their own task prompts and budgets outside the composer (see [Paths](#paths)).
 2. **Same segments, same caps.** Every path receives the same segments under the same budgets. The one exception is a reply that a script reads (`forScript`), which receives only `format`, `card`, and `register`. Plugin text with system authority is the capped `plugin` segment on every path.
-3. **One memory source.** The memory index is the speaking character's: the character that owns the session the turn belongs to, through `personaOf` in `useChatSessionStore`. The Spark Notify commands-only agent reads the character that the notify names, or the active session's character when it names none.
+3. **One memory source.** The memory index is the speaking character's: the character that owns the session the turn belongs to, through `personaOf` in `useChatSessionStore`. The Spark Notify commands-only agent reads the character that the notify names. When it names none, the agent reads the character of the open chat, then the one on stage.
 4. **No segment without a producer.** A segment id that no app path produces is deleted from `PROMPT_SEGMENT_ORDER`, `PROMPT_SEGMENT_BUDGETS`, and the lab-tools fixtures.
 
 ## Segments
