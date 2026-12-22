@@ -290,7 +290,7 @@ class GoNetworkService {
 
 /**
  * Construct after app.whenReady() and before the first window loads, because every window hands over old keys.
- * Bind only main/settings before renderer load,
+ * Bind only main, settings, and the workspace before renderer load,
  * and await dispose during application shutdown.
  */
 export function createGoNetworkService(): { bindWindow: (window: BrowserWindow) => void, dispose: () => Promise<void> } {

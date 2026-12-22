@@ -2,7 +2,7 @@
 
 Main owns encrypted per-provider credentials and window-scoped, pull-based requests.
 Construct `createGoNetworkService()` after `app.whenReady()` and before the first window loads.
-Bind only main and settings windows before renderer load. Await `dispose()` from application shutdown.
+Bind only the windows that show settings pages before renderer load: main, settings, and the fullscreen workspace. Await `dispose()` from application shutdown.
 
 Use this service for desktop Go requests. Do not use it as a general HTTP proxy or in web clients.
 
@@ -18,7 +18,7 @@ This protects against process termination after acknowledgment, not every filesy
 
 Encryption uses the installed Electron asynchronous safeStorage APIs.
 Unavailable secure storage and Linux `basic_text` refuse nonempty writes and outbound decryption.
-Clearing a profile does not require encryption. `goClearConfigurations` removes every profile and the file, for "Delete all data".
+Clearing a profile does not require encryption. `goClearConfigurations` removes every profile and the file, for "Delete all data" and "Reset provider settings".
 
 ## Keys of older releases
 

@@ -656,14 +656,18 @@ app.whenReady().then(async () => {
   })
 
   const workspaceWindow = injeca.provide('windows:workspace', {
-    dependsOn: { chatWindow, widgetsManager, autoUpdater, devtoolsWindow: devtoolsMarkdownStressWindow, editorWindow, serverChannel, godotStageManager, mcpManager, i18n, globalShortcut, spotlightWindow, ioTraceRecording, perfRecording },
+    dependsOn: { chatWindow, widgetsManager, autoUpdater, devtoolsWindow: devtoolsMarkdownStressWindow, editorWindow, serverChannel, godotStageManager, mcpManager, i18n, globalShortcut, spotlightWindow, ioTraceRecording, perfRecording, goNetwork },
     build: ({ dependsOn }) => {
       workspaceWindowManager = setupWorkspaceWindowManager({
         ...dependsOn,
         getMainWindow: () => userFacingMainWindow,
         isActive: () => fullscreenMode === 'multi-window',
         openSettings,
-        onWindowCreated: trackExtensionManagementWindow,
+        onWindowCreated: (window) => {
+          // Settings pages show here too, and their resets wait for the key store.
+          dependsOn.goNetwork.bindWindow(window)
+          trackExtensionManagementWindow(window)
+        },
         // The window covers the screen, so the main window stays above it and the character stays in view.
         onOpenChange: open => keepMainWindowAbove?.(open),
       })
