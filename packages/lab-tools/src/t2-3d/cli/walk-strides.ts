@@ -13,7 +13,7 @@ import { ingestClip } from '../reference/ingest'
 import { readManifest } from '../reference/manifest'
 import { addTravelPace, carryRead, fitWalkStrides, readWalkStrides, readWalkStridesFit, travelNetChange, WALK_PACE_KEYS, WALK_PACE_MEASURES, WALK_STRIDE_LABELS, WALK_STRIDE_PARTS, WALK_STRIDE_SWINGS, WALK_STRIDE_TOGETHER_KEYS, WALK_STRIDE_TOGETHER_LABELS, WALK_TRAVEL_PACE } from '../walk-strides/fit'
 
-const USAGE = 'Usage: lab:motion3d walk-strides fit --from <reference directory> --out <new fit.json> [--manifest <clips.json>]\n       lab:motion3d walk-strides <walk run directory>...'
+export const usage = 'Usage: lab:motion3d walk-strides fit --from <reference directory> --out <new fit.json> [--manifest <clips.json>]\n       lab:motion3d walk-strides <walk run directory>...'
 
 function option(args: string[], name: string): string | undefined {
   const at = args.indexOf(name)
@@ -59,7 +59,7 @@ export async function walkStridesMotion3d(args: readonly string[], context: Moti
       return await writeFit(from, out, manifestOption, context)
     if (rest.length && rest[0] !== 'fit' && rest.every(arg => !arg.startsWith('-')) && from === undefined && out === undefined && manifestOption === undefined)
       return await readRuns(rest, context)
-    console.error(USAGE)
+    console.error(usage)
     return 2
   }
   catch (error) {

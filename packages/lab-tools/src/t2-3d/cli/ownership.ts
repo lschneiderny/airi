@@ -3,7 +3,7 @@ import type { Motion3dCliContext } from '../../../bin/motion3d'
 import { formatOwnership, ownershipReport } from '../reports/ownership'
 import { runReportCommand } from './report-cli'
 
-const usage = 'lab:motion3d report ownership <gesture-under-clip run directory>... (seeds 1 to 6) --idle <idle run of at most 60 s scored>... (seeds 1 to 6)'
+export const usage = 'lab:motion3d report ownership <gesture-under-clip run directory>... (seeds 1 to 6) --idle <idle run of at most 60 s scored>... (seeds 1 to 6)'
 
 /**
  * `lab:motion3d report ownership <run>... --idle <idle run>...`: the C004 report version 2 (plan 2.5, E/g3/own2/rules-v2.md,

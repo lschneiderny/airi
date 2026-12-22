@@ -15,7 +15,7 @@ import { buildSettingsReport, mergeSettingsReports } from '../secondary-settings
 import { BASELINE, DEFAULT_CONFIGS, parseConfig } from '../secondary-settings/settings'
 import { allCases } from '../secondary-stress/report'
 
-const usage = 'Usage: lab:motion3d secondary-settings [--list] [--case <case or rig>]... [--seed <n>] [--rates <hz,hz,...>] [--config <name:key=value,...> | --config baseline]... [--repeats <n>] [--out <report.json>]\n       lab:motion3d secondary-settings --merge <report.json> <report.json>... [--out <report.json>]'
+export const usage = 'Usage: lab:motion3d secondary-settings [--list] [--case <case or rig>]... [--seed <n>] [--rates <hz,hz,...>] [--config <name:key=value,...> | --config baseline]... [--repeats <n>] [--out <report.json>]\n       lab:motion3d secondary-settings --merge <report.json> <report.json>... [--out <report.json>]'
 const DEFAULT_OUT = '.temp/secondary-settings/report.json'
 const DEFAULT_REPEATS = 2
 

@@ -53,7 +53,7 @@ model replies (`TALK_TURN_SECONDS`), and 3 to 6 s of silence lie between
 turns. It sends no activity cue, so between turns she is in idle mode, not
 listening. It labels no peak, so `gesture-timing` does not judge it. It sets no
 energy or mood, so `--energy` and `--mood` hold for the whole run, and it
-shows no chat panel. The lab-tools README says how the facts are fitted and
+shows no chat panel. [Talk against talking people](../lab-tools/docs/motion3d/talk.md) says how the facts are fitted and
 what the voice is held against.
 
 `speak-phrases` (talk, 60 s, version 1) is for visual review of speech
@@ -285,7 +285,7 @@ Shorter runs truncate trials and do not carry this pooling guarantee.
 
 ### Run tools
 
-Commands that read stored run directories and judge nothing. Scoring, rendering, and batch tools for runs are in [lab-tools](../lab-tools/README.md#run-tools). Each replaces a
+Commands that read stored run directories and judge nothing. Scoring, rendering, and batch tools for runs are in [lab-tools](../lab-tools/README.md). Each replaces a
 check that reviewers wrote by hand during motion tuning and that went wrong at
 least once.
 
@@ -951,7 +951,7 @@ defaults to 12 and `--seed` to 1. Seconds must be greater than 0 and at most
 
 Before it attaches, capture samples the host: load per core, machine CPU use,
 and CPU pressure, judged by `decideHostContended`. Load from other work stalls
-frames until the [`lab:motion3d gate`](../lab-tools/README.md#gate) refuses the trace with `frame-gap`, so a
+frames until the [`lab:motion3d gate`](../lab-tools/docs/motion3d/gate.md) refuses the trace with `frame-gap`, so a
 contended host makes capture exit 2 with the reading. The captured app is the
 target, not outside load: capture reads its CPU seconds through the CDP port
 (`SystemInfo.getProcessInfo`, which lists only the app's own processes) and

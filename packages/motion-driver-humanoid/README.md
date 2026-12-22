@@ -899,8 +899,8 @@ of `@proj-airi/stage-ui-mmd` poses every bone from it under the Natural driver.
 
 How she stands on her legs is fitted to capture of standing people
 (`STAND_FIT` in `performance/posture.ts`, a copy of the `fit` of
-`packages/lab-tools/fixtures/motion3d/stand-v2.json`; see the lab-tools README,
-"The stand against standing people"). She parks on one leg and shifts to the
+`packages/lab-tools/fixtures/motion3d/stand-v2.json`; see
+[The stand against standing people](../lab-tools/docs/motion3d/stand.md)). She parks on one leg and shifts to the
 other after a leg drawn from a log-normal, between 2.1 and 39.9 s. Like the
 people of every source she favours one foot, drawn once by the seed: a leg on
 it has a median of 16.7 s, a leg on the other 6.1 s. Full support, which a layer plans as 1, is the median stay: the

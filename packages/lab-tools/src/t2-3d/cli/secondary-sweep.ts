@@ -27,7 +27,7 @@ import { SweepCensus } from '../secondary-sweep/census'
 import { SweepTracer } from '../secondary-sweep/sweep-tracer'
 import { judgeSweep, readTarget } from '../secondary-sweep/target'
 
-const usage = 'Usage: lab:motion3d secondary-sweep --native <run dir> [--onset <partA>,<partB>,<scored seconds> ...] [--cause <onset cause>] [--model <pmx>] [--before <frames>] [--after <frames>] [--out <report.json>]'
+export const usage = 'Usage: lab:motion3d secondary-sweep --native <run dir> [--onset <partA>,<partB>,<scored seconds> ...] [--cause <onset cause>] [--model <pmx>] [--before <frames>] [--after <frames>] [--out <report.json>]'
 const DEFAULT_OUT = '.temp/secondary-sweep/report.json'
 const REPORT_KIND = 'motion3d-secondary-sweep'
 const REPORT_VERSION = 1

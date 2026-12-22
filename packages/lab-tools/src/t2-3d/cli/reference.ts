@@ -10,9 +10,11 @@ import { sha256 } from '../gate/load'
 import { buildReference } from '../gate/reference'
 import { readManifest } from '../reference/manifest'
 
+export const usage = 'Usage: lab:motion3d reference --from <reference directory> --out <bands.json>'
+
 export async function referenceMotion3d(args: readonly string[], context: Motion3dCliContext): Promise<number> {
   if (args.length !== 4 || args[0] !== '--from' || args[2] !== '--out' || !args[1] || !args[3]) {
-    console.error('Usage: lab:motion3d reference --from <reference directory> --out <bands.json>')
+    console.error(usage)
     return 2
   }
   const directory = resolve(context.cwd, args[1])

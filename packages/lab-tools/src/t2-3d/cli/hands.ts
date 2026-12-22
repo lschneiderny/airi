@@ -24,7 +24,7 @@ import { frameRigFromMMD, meshSpacePoses } from '../frames/model'
 import { skin } from '../frames/pose'
 import { cameraToward, contactSheet, encodePng, rasterize } from '../frames/render'
 
-const usage = 'Usage: lab:motion3d hands --model <pmx> --out <directory> [--pixels <n>]'
+export const usage = 'Usage: lab:motion3d hands --model <pmx> --out <directory> [--pixels <n>]'
 /** Pixels across one view of one hand, unless `--pixels` sets them. */
 const CELL_SIZE = 300
 /** The view spans this many hand lengths (wrist to the middle finger's last joint), so a spread or bent hand still fits. */

@@ -5,7 +5,7 @@ import process from 'node:process'
 import { CUE_FALSE_POSITIVE_LIMIT, cueBodyReport, cueFalsePositives, formatCueBody, formatCueFalsePositives } from '../reports/cue-body'
 import { runReportCommand } from './report-cli'
 
-const usage = 'lab:motion3d report cue-body <emotions run directory>... | report cue-body --calibrate <run directory>...'
+export const usage = 'lab:motion3d report cue-body <emotions run directory>... | report cue-body --calibrate <run directory>...'
 
 /**
  * `lab:motion3d report cue-body <run>...`: the C002 cue report (unit M2 R3), written into the first run. `--calibrate` prints

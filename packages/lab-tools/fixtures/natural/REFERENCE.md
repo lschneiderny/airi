@@ -1,6 +1,6 @@
 # Natural fingerprint reference bands, version 1
 
-`reference-talk-v1.json` and `reference-song-v1.json` are `natural-reference` version 1 files, built on 2026-11-24 by `pnpm lab:natural reference` with 60 s windows at a half-window hop. For each fingerprint measure a file holds the value of every window and the band from their minimum to their maximum. [Natural fingerprint](../../README.md#natural-fingerprint) defines the measures; `lab:natural compare` reads the files.
+`reference-talk-v1.json` and `reference-song-v1.json` are `natural-reference` version 1 files, built on 2026-11-24 by `pnpm lab:natural reference` with 60 s windows at a half-window hop. For each fingerprint measure a file holds the value of every window and the band from their minimum to their maximum. [Natural fingerprint](../../docs/natural-fingerprint.md) defines the measures; `lab:natural compare` reads the files.
 
 Only derived statistics are committed. No footage, frame, track, audio or voice envelope is in the repository, and the files name no source file.
 

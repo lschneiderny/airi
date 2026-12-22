@@ -20,7 +20,7 @@ import { CUT_RULE, fitClass, readRealism, REALISM_MODEL_VERSION } from '../reali
 import { ingestClip } from '../reference/ingest'
 import { readManifest } from '../reference/manifest'
 
-const USAGE = [
+export const usage = [
   'Usage: lab:motion3d realism [--model <realism model.json>] [--class <talk|idle|walk>] <run directory>...',
   '       lab:motion3d realism fit --from <reference directory> --out <realism model.json> [--manifest <clips.json>]',
 ].join('\n')
@@ -46,7 +46,7 @@ async function fit(args: string[], context: Motion3dCliContext): Promise<number>
   const out = option(args, '--out')
   const manifestPath = resolve(context.cwd, option(args, '--manifest') ?? join(context.repoRoot, 'packages/lab-tools/fixtures/motion3d/realism-clips.json'))
   if (!from || !out || args.length) {
-    console.error(USAGE)
+    console.error(usage)
     return 2
   }
   const directory = resolve(context.cwd, from)
@@ -139,7 +139,7 @@ async function read(args: string[], context: Motion3dCliContext): Promise<number
   const modelPath = resolve(context.cwd, option(args, '--model') ?? join(context.repoRoot, 'packages/lab-tools/fixtures/motion3d/realism-v2.json'))
   const forced = option(args, '--class')
   if (!args.length || args.some(a => a.startsWith('--'))) {
-    console.error(USAGE)
+    console.error(usage)
     return 2
   }
   const model = await readRealismModel(modelPath)

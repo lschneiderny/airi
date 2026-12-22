@@ -227,7 +227,7 @@ export function walkHead(p: PreparedTrace, positions: Readonly<Partial<Record<Mo
  * A capture clip's reading, over every walking span with its turns left in, so not as a run is read. The 100STYLE
  * actor walks a floor of about 4 by 5.5 leg lengths and turns at each end, so under `walk-form`'s turn rule 11 of the
  * 14 styles hold no stretch of four strides. Issue 177 records why this was chosen over bands of three styles or of
- * single straight strides, and the lab-tools README gives both readings of the three styles that hold both.
+ * single straight strides, and `docs/motion3d/walk-head.md` gives both readings of the three styles that hold both.
  */
 export function walkHeadOfCapture(p: PreparedTrace): WalkHeadReading {
   const positions = jointPositions(p)

@@ -5,7 +5,7 @@ import { REVIEW_FINDINGS_USAGE, reviewFindingsMotion3d } from './review-findings
 import { REVIEW_ANSWERS_USAGE, REVIEW_FIX_USAGE, reviewAnswersMotion3d, reviewFixMotion3d } from './review-fix'
 import { REVIEW_SCENE_USAGE, reviewSceneMotion3d } from './review-scene'
 
-const USAGE = [
+export const usage = [
   `Usage: ${REVIEW_SCENE_USAGE}`,
   `       ${REVIEW_FINDINGS_USAGE}`,
   `       ${REVIEW_FIX_USAGE}`,
@@ -30,6 +30,6 @@ export async function reviewMotion3d(args: readonly string[], context: Motion3dC
     return reviewAnswersMotion3d(rest, context)
   if (command === 'examples')
     return reviewExamplesMotion3d(rest, context)
-  console.error(`lab:motion3d review: ${command ? `unknown review command ${command}` : 'a review command is required'}\n${USAGE}`)
+  console.error(`lab:motion3d review: ${command ? `unknown review command ${command}` : 'a review command is required'}\n${usage}`)
   return 2
 }

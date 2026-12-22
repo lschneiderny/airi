@@ -19,7 +19,7 @@ import { ingestClip } from '../reference/ingest'
 import { readManifest } from '../reference/manifest'
 import { formatRealism, readRealismModel } from './realism'
 
-const USAGE = [
+export const usage = [
   'Usage: lab:motion3d gesture-model export --from <reference directory> --out <dataset directory> [--manifest <clips.json>]',
   '       lab:motion3d gesture-model generate --weights <weights.json> --run <run directory> --out <directory> [--seed <n>] [--temperature <t>] [--model <realism model.json>]',
 ].join('\n')
@@ -46,7 +46,7 @@ async function exportDataset(args: string[], context: Motion3dCliContext): Promi
   const out = option(args, '--out')
   const manifestPath = resolve(context.cwd, option(args, '--manifest') ?? join(context.repoRoot, 'packages/lab-tools/fixtures/motion3d/realism-clips.json'))
   if (!from || !out || args.length) {
-    console.error(USAGE)
+    console.error(usage)
     return 2
   }
   const directory = resolve(context.cwd, from)
@@ -88,7 +88,7 @@ async function generate(args: string[], context: Motion3dCliContext): Promise<nu
   const temperature = Number(option(args, '--temperature') ?? 1)
   const realismPath = option(args, '--model')
   if (!weightsPath || !runDir || !out || args.length || !Number.isInteger(seed) || !(temperature >= 0)) {
-    console.error(USAGE)
+    console.error(usage)
     return 2
   }
   const weights = parseGestureWeights(JSON.parse(await readFile(resolve(context.cwd, weightsPath), 'utf8')))
@@ -131,7 +131,7 @@ export async function gestureModelMotion3d(args: readonly string[], context: Mot
       return await exportDataset(rest, context)
     if (command === 'generate')
       return await generate(rest, context)
-    console.error(USAGE)
+    console.error(usage)
     return 2
   }
   catch (error) {

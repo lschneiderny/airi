@@ -13,7 +13,7 @@ import { ingestClip } from '../reference/ingest'
 import { readManifest } from '../reference/manifest'
 import { bothLegs, fitWalkLegs, readWalkLegs, readWalkLegsFit, WALK_LEG_KEYS, WALK_LEG_MEASURES, WALK_STEP_KEYS } from '../walk-legs/fit'
 
-const USAGE = 'Usage: lab:motion3d walk-legs fit --from <reference directory> --out <new fit.json> [--manifest <clips.json>]\n       lab:motion3d walk-legs <walk run directory>...'
+export const usage = 'Usage: lab:motion3d walk-legs fit --from <reference directory> --out <new fit.json> [--manifest <clips.json>]\n       lab:motion3d walk-legs <walk run directory>...'
 
 function option(args: string[], name: string): string | undefined {
   const at = args.indexOf(name)
@@ -60,7 +60,7 @@ export async function walkLegsMotion3d(args: readonly string[], context: Motion3
       return await writeFit(from, out, manifestOption, context)
     if (rest.length && rest[0] !== 'fit' && rest.every(arg => !arg.startsWith('-')) && from === undefined && out === undefined && manifestOption === undefined)
       return await readRuns(rest, context)
-    console.error(USAGE)
+    console.error(usage)
     return 2
   }
   catch (error) {

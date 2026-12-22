@@ -98,9 +98,14 @@ describe('policy docs that describe the code', () => {
   })
 })
 
-describe('3D character roadmap', () => {
-  it('stays a pointer after its retirement', () => {
-    // It grew from 37 KB to 303 KB in eleven days, because tickets asked for results there.
-    expect(statSync(join(contextDir, '3d-character-roadmap.md')).size).toBeLessThanOrEqual(2_000)
+/** Both grew past 280 KB when each change added its results. The roadmap is retired and stays a pointer. */
+const sizeLimits = {
+  'docs/ai/context/3d-character-roadmap.md': 2_000,
+  'packages/lab-tools/README.md': 8_000,
+}
+
+describe('docs that agents are routed to', () => {
+  it.each(Object.entries(sizeLimits))('%s stays under %i bytes, with results in pull requests', (file, limit) => {
+    expect(statSync(join(repoRoot, file)).size).toBeLessThanOrEqual(limit)
   })
 })
