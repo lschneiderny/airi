@@ -794,10 +794,12 @@ describe('brain control action queue', () => {
       params: { player_name: 'Alex', closeness: 2 },
     }, 1)
 
-    await new Promise(resolve => setTimeout(resolve, 20))
+    // The worker starts the action on a later tick. Stop it only while it runs.
+    await vi.waitFor(() => expect(deps.taskExecutor.executeActionWithResult).toHaveBeenCalledOnce())
 
     await brain.executeStopAction(bot, 2)
-    await new Promise(resolve => setTimeout(resolve, 20))
+    // The worker reports a failure in the same tick that clears the queue.
+    await vi.waitFor(() => expect(brain.getDebugSnapshot().actionQueue.counts.total).toBe(0))
 
     const snapshot = brain.getDebugSnapshot()
     const cancelledEntry = snapshot.actionQueue.recent.find((entry: any) => entry.tool === 'goToPlayer')

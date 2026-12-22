@@ -128,12 +128,14 @@ describe('tamagotchiHomeAssistantStore', () => {
 
     // A later refresh holds its config read open, which is the window a model
     // request reads in.
+    const reading = Promise.withResolvers<void>()
     invokeMocks.getConfig.mockImplementation(async () => {
+      reading.resolve()
       await held
       return usable
     })
     const second = tools.refresh()
-    await new Promise(resolve => setTimeout(resolve, 20))
+    await reading.promise
 
     expect(mounted().length).toBe(count)
 

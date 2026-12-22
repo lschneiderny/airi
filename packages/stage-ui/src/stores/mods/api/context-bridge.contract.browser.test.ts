@@ -1592,7 +1592,8 @@ describe('context bridge contract', () => {
 
     currentGeneration = 8
     streamSender.postMessage({ type: 'assistant-progress', message: reply('stale'), sessionId: 'session-1', context })
-    await waitForBroadcastDelivery()
+    // The first stale event drops the remote stream.
+    await vi.waitFor(() => expect(store.isReceivingRemoteStream).toBe(false))
 
     streamSender.postMessage({ type: 'stream-end', sessionId: 'session-1', context })
     await waitForBroadcastDelivery()

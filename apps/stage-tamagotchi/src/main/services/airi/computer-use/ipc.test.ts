@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { binaryPath } from '@auv-js/cli/binary'
 import { defineInvoke } from '@moeru/eventa'
 import { createContext as createMainContext } from '@moeru/eventa/adapters/electron/main'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { computerUseReadImage, computerUseRun } from '../../../../shared/eventa/computer-use'
 import { emitAppBeforeQuit } from '../../../libs/bootkit/lifecycle'
@@ -157,12 +157,15 @@ describe('computer use Electron Main IPC host enforcement gate & attribution con
     const action = actionManager.createPendingAction({
       attribution: origin('session-alpha'),
       argv: ['invoke', 'input.clickPoint', '100', '200', '--target', 'app:notepad'],
-      ttlMs: 5, // 5ms TTL
+      ttlMs: 60_000,
     })
     actionManager.approve(action.id)
 
-    // Wait for action to expire
-    await new Promise(resolve => setTimeout(resolve, 15))
+    // Only `Date` is mocked. The IPC round trip keeps its real timers.
+    vi.setSystemTime(action.expiresAt)
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
 
     await expect(runViaIpc({
       argv: [...action.argv],
