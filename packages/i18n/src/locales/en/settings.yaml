@@ -1152,7 +1152,6 @@ pages:
     migrate:
       title: Move from another AI app
       description: Bring chats, memory, and a character from ChatGPT, Claude, DeepSeek, Grok, or SillyTavern.
-      unavailable: This feature is not available for your account yet.
       chats:
         title: Chats
         description: Select an export .zip, .json, or .jsonl file from ChatGPT, Claude, DeepSeek, Grok, or SillyTavern. AIRI imports the text of each chat, and the chats stay on this device.
@@ -3316,9 +3315,6 @@ pages:
         global: Available to signed-in accounts
         account: Available to your account
       features:
-        chat_migration:
-          title: Move from another AI app
-          description: Import chats, memory, and a character from another AI app in Settings, Data.
         conversation_compact:
           title: Conversation compaction
           description: Off by default. When a chat gets long, AIRI summarizes its older replies and images.

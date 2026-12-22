@@ -3,13 +3,11 @@ import type { TrashItem } from '@proj-airi/stage-ui/types/trash'
 
 import { SettingsSearchField } from '@proj-airi/stage-ui/components'
 import { NoCharacterState } from '@proj-airi/stage-ui/components/scenarios/characters'
-import { CHAT_MIGRATION_FLAG } from '@proj-airi/stage-ui/libs/feature-flags'
 import { TRASH_RETENTION_DAYS, trashDaysLeft } from '@proj-airi/stage-ui/libs/trash-retention'
 import { getAiriCardEditorModuleSettings } from '@proj-airi/stage-ui/services/airi-card-editor'
 import { AiriCardPackageError, importAiriCardPackage } from '@proj-airi/stage-ui/services/airi-card-import-export'
 import { useCharacterStateStore } from '@proj-airi/stage-ui/stores/character-state'
 import { useDisplayModelsStore } from '@proj-airi/stage-ui/stores/display-models'
-import { useFeatureFlagsStore } from '@proj-airi/stage-ui/stores/feature-flags'
 import { useMemoryStore } from '@proj-airi/stage-ui/stores/memory'
 import { useAiriCardStore } from '@proj-airi/stage-ui/stores/modules/airi-card'
 import { useTrashStore } from '@proj-airi/stage-ui/stores/trash'
@@ -36,9 +34,6 @@ const { cards, activeCardId } = storeToRefs(cardStore)
 
 const route = useRoute()
 const router = useRouter()
-// The import from another AI app can create a character, so this page offers it while its rollout flag is on.
-const featureFlags = useFeatureFlagsStore()
-const migrationEnabled = computed(() => featureFlags.isEnabled(CHAT_MIGRATION_FLAG.key))
 
 const searchQuery = shallowRef('')
 const sortOption = shallowRef<'nameAsc' | 'nameDesc' | 'recent'>('nameAsc')
@@ -263,7 +258,6 @@ async function handleRestoreDeletedCard(item: TrashItem<'character'>) {
           @click="uploadInput?.click()"
         />
         <Button
-          v-if="migrationEnabled"
           icon="i-solar:import-line-duotone"
           :label="t('settings.pages.data.sections.chats.migrate')"
           @click="router.push('/settings/data/migrate')"
