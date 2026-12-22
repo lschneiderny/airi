@@ -118,8 +118,11 @@ async function mount(profileId: string) {
   }, '#app')
 }
 
-/** The windows that main creates click-through. Their pages turn that off over what they draw. */
-const clickThroughRoutes = ['/stage', '/chat-floating']
+/**
+ * The windows that main creates click-through. Their pages turn that off over what they draw. The desktop overlay is
+ * not among them, because it must never take the pointer. A retry in any other window reloads it too.
+ */
+const clickThroughRoutes = ['/stage', '/chat-floating', '/inlay']
 
 async function start() {
   const profile = await showStartupScreen(
