@@ -265,7 +265,7 @@ describe('mmd frame metrics rolling percentiles', () => {
     expect(metrics.timings()['vrm.travel']).toEqual({ lastMs: 1, p95Ms: 1 })
   })
 
-  it('sorts each written stage once per diagnostics publication and not again until the next write', () => {
+  it('sorts a written stage only when its p95 left its rank, and not again until the next write', () => {
     const metrics = new MMDFrameMetrics()
     metrics.startMeasurement()
     for (let frame = 0; frame < 700; frame++) {
@@ -284,10 +284,20 @@ describe('mmd frame metrics rolling percentiles', () => {
     metrics.measurement()
     expect(sort).not.toHaveBeenCalled()
 
+    // A write that leaves 1 at the p95's rank is confirmed by a count over the window.
     metrics.recordStage('vrm.travel', 1)
     metrics.timings()
     metrics.measurement()
+    expect(sort).not.toHaveBeenCalled()
+    expect(metrics.timings()['vrm.travel'].p95Ms).toBe(1)
+
+    // 31 slow samples fill the top 5%: the p95 moves, and that stage alone is sorted once.
+    for (let sample = 0; sample < 31; sample++)
+      metrics.recordStage('vrm.travel', 10)
+    metrics.timings()
+    metrics.measurement()
     expect(sort).toHaveBeenCalledTimes(1)
+    expect(metrics.timings()['vrm.travel'].p95Ms).toBe(10)
   })
 })
 
