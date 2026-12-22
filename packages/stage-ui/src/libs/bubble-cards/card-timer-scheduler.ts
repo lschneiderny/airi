@@ -25,7 +25,7 @@ export interface CardEventWrites {
 }
 
 /** How the fire of a timer ended. `handed` leaves the timer for the context that runs the timers now. */
-export type CardFireOutcome = 'done' | 'missed' | 'failed' | 'handed'
+export type CardFireOutcome = 'done' | CardTimerStall | 'handed'
 
 /** A timer whose name the ledger knows. Only these arm. */
 export type CardNamedTimer = CardTimerEntry & { name: string }
@@ -380,6 +380,10 @@ export class CardTimerScheduler {
       console.warn('[cards] The event of a timer failed:', error)
       outcome = 'failed'
     }
+    // A character that was deleted while the event waited fails the event. The timer stalls for that cause, so it comes
+    // back with the character.
+    if (outcome === 'failed' && this.host.firable(entry) === 'character')
+      outcome = 'character'
     this.host.settle?.(place)
     await this.host.endFire(fire, outcome)
   }
