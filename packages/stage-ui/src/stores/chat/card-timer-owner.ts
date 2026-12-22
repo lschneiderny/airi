@@ -61,6 +61,8 @@ export class CardTimerOwner {
   }
 
   dispose() {
+    // Work that is still on its way must not start the timers again after the end.
+    this.owning = false
     this.waitingChange.splice(0).forEach(resolve => resolve())
     this.stops.splice(0).forEach(stop => stop())
     this.releaseTimerRole?.()
