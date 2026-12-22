@@ -4,7 +4,7 @@ import type { MigrationCharacterKey, MigrationPlan } from '../libs/chat-migratio
 
 import { defineEventa } from '@moeru/eventa'
 import { createContext as createBroadcastChannelContext } from '@moeru/eventa/adapters/broadcast-channel'
-import { defineProfileSetting, flushClientStorageWrites, listProfileSettingsByNamespace, useProfileSetting } from '@proj-airi/stage-shared/storage'
+import { defineProfileSetting, getBootProfileId, listProfileSettingsByNamespace, profileDatabase, profileSettingDefinition, settingsRuntime, useProfileSetting } from '@proj-airi/stage-shared/storage'
 import { chunk, isEmptyObject, partition } from 'es-toolkit'
 import { nanoid } from 'nanoid'
 import { defineStore, getActivePinia } from 'pinia'
@@ -124,13 +124,30 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
 
   /**
    * Changes the stored list, and resolves once it is stored. Two windows can change different imports at the same time,
-   * so each change starts from the stored list and holds one lock for all imports.
+   * so each change starts from the stored list, in one transaction.
+   *
+   * It writes the row itself, because a setting only logs a failed write, and drops one that is older than the stored
+   * version. Here the failure goes to the caller, so an import never creates what the stored list does not name.
    */
-  function updateBatches(change: (stored: MigrationBatch[]) => MigrationBatch[]) {
-    return withLock('airi:chat-import-list', async () => {
-      batches.value = change(await storedBatches())
-      await flushClientStorageWrites()
+  async function updateBatches(change: (stored: MigrationBatch[]) => MigrationBatch[]) {
+    const table = profileDatabase(getBootProfileId()).settings
+    await table.db.transaction('rw', table, async () => {
+      const stored = await table.get(batchesKey)
+      const { feature, syncGroup, secret } = profileSettingDefinition(batchesKey)
+      await table.put({
+        key: batchesKey,
+        namespace: feature,
+        value: change((stored?.value as MigrationBatch[] | null | undefined) ?? []),
+        revision: stored?.revision ?? 0,
+        dirty: 1,
+        syncGroup,
+        secret,
+        updatedAt: Math.max(Date.now(), (stored?.updatedAt ?? 0) + 1),
+        deletedAt: null,
+      })
     })
+    // The copy of this window follows before the import goes on.
+    await settingsRuntime.settled()
   }
 
   /** Records a batch, and resolves once it is stored. */
