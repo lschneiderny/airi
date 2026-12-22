@@ -284,16 +284,21 @@ describe('chat session synchronization', () => {
     expect(sessions.isStageSession(shown)).toBe(true)
 
     // The new stage character has no conversation yet, and the open one is not hers.
-    cards.activeCardId = 'background-character'
+    const nextId = await cards.addCard({ name: 'Next', version: '1.0.0' }, 'scratch')
+    cards.activeCardId = nextId
     expect(sessions.stageSessionId).toBe('')
     expect(sessions.isStageSession(shown)).toBe(false)
 
     const created = await sessions.ensureStageSession()
     expect(sessions.stageSessionId).toBe(created)
-    expect(sessions.characterMembersOf(created)).toEqual(['background-character'])
+    expect(sessions.characterMembersOf(created)).toEqual([nextId])
     expect(sessions.isStageSession(created)).toBe(true)
     expect(sessions.isStageSession('unknown-session')).toBe(false)
     expect(sessions.activeSessionId).toBe(shown)
+
+    // A delete drops the card before the selection moves on.
+    cards.cards.delete(nextId)
+    expect(sessions.isStageSession(created)).toBe(false)
   })
 
   it('deletes a hidden task session without moving the selected conversation', async () => {

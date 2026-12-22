@@ -23,7 +23,7 @@ import { useMMDExpressionStore, useMMDPerformanceSettings } from '@proj-airi/sta
 import { createPinia, disposePinia, getActivePinia, setActivePinia } from 'pinia'
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { cleanup, render } from 'vitest-browser-vue'
-import { defineComponent, getCurrentInstance, h, isVNode, nextTick, shallowRef, watch } from 'vue'
+import { defineComponent, getCurrentInstance, h, isVNode, nextTick, shallowRef, toRaw, watch } from 'vue'
 import { createI18n } from 'vue-i18n'
 
 import { SpeechActing } from '../../composables/performance/speech-acting'
@@ -154,7 +154,8 @@ const streamingPlaceholder = '.i-eos-icons\\:three-dots-loading'
 async function holdProviderRequests() {
   const cards = useAiriCardStore()
   await cards.initialize()
-  const card = cards.getCard(cards.activeCardId)!
+  // Raw, because a stored card holds no proxies, and a delete copies the card to the trash.
+  const card = toRaw(cards.getCard(cards.activeCardId)!)
   await cards.updateCard(cards.activeCardId, {
     ...card,
     extensions: { ...card.extensions, airi: { ...card.extensions.airi, modules: { ...card.extensions.airi.modules, consciousness: { provider: 'openai', model: 'test-model' } } } },
@@ -808,6 +809,28 @@ describe('stage emotion routing on Live2D', () => {
 
     expect(dispatchWith.mock.calls.map(([special]) => special)).toEqual(['<|ACT {"emotion":{"name":"happy","intensity":0.7}}|>'])
     expect(rejected).toEqual([])
+  })
+
+  // ROOT CAUSE:
+  // A delete drops the card first and moves the selection after it. The switch was noticed at the first step, when the
+  // selection still made her session a stage session, and nothing ran at the second, so her line stayed queued.
+  it('ends the queued line of the last character when she is deleted', async () => {
+    const { chatControls } = await renderStage('universal')
+    const { sessionId, requests } = await holdProviderRequests()
+    const chat = useChatStore()
+    const cards = useAiriCardStore()
+
+    const started = until(() => requests.value.length, count => count === 1)
+    const user = chat.send({ sessionId, messageId: 'user-1', text: 'hello' })
+    await started
+    const queued = chatControls.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'queued-1' })
+    expect([...cards.cards.keys()]).toEqual([cards.activeCardId])
+    await cards.removeCard(cards.activeCardId)
+
+    expect(await queued).toEqual({ status: 'cancelled' })
+    requests.value[0].release()
+    await user.catch(() => {})
+    expect(requests.value).toHaveLength(1)
   })
 
   it('drops the deferred caption reset of a held unprompted turn that is cancelled', async () => {

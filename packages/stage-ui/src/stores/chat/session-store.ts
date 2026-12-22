@@ -97,11 +97,12 @@ export const useChatSessionStore = defineStore('chat-session', () => {
   /**
    * Whether a session is a stage session: the character on stage is one of its members. Only such a session feeds her
    * mind and her state, moves her body, and carries her situation in its prompt. The answer changes when another
-   * character takes the stage, so a caller asks again after it waited.
+   * character takes the stage, so a caller asks again after it waited. A character whose card is gone is not on stage,
+   * also while the selection still points at her.
    */
   function isStageSession(sessionId: string): boolean {
     const stageCharacterId = cards.activeCardId
-    return !!stageCharacterId && characterMembersOf(sessionId).includes(stageCharacterId)
+    return cards.getCard(stageCharacterId) !== undefined && characterMembersOf(sessionId).includes(stageCharacterId)
   }
 
   /**
