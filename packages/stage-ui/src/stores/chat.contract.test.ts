@@ -38,6 +38,7 @@ import { configureTraceTransport } from '../composables/use-trace'
 import { characterStateRepo } from '../database/repos/character-state.repo'
 import { memoryRepo } from '../database/repos/memory.repo'
 import { recipesRepo } from '../database/repos/recipes.repo'
+import { useCharacterBehaviorSettings } from '../features/character-behavior/settings'
 import { useConversationSettings } from '../features/conversation/settings'
 import { usePerformanceRuntimeState } from '../features/performance/runtime-state'
 import { useExpressionPerformanceSettings } from '../features/performance/settings'
@@ -455,6 +456,11 @@ function leadQuietSituation() {
   const situation = useSituationStore()
   situation.setHostCapabilities({ unprompted: true })
   situation.setStageVisible(true)
+  reportQuietDesktop()
+}
+
+/** The readings of a host whose user is present in an ordinary app. The mind takes them as fresh for a few seconds. */
+function reportQuietDesktop() {
   useDesktopActivityStore().setSnapshot({ idleSeconds: 0, locked: false, suspendedAtMs: null, resumedAtMs: null, unlockedAtMs: null, systemAudioLevel: null, screenChange: null, sampledAtMs: Date.now() })
   useForegroundWindowStore().setSample({ exePath: 'C:\\Windows\\notepad.exe', exeName: 'notepad.exe', title: 'notes.txt - Notepad', pid: 7, ownProcess: false, busy: 'accepts', sampledAtMs: Date.now() })
 }
@@ -856,6 +862,45 @@ describe('chat store contract', () => {
     // The Host reads the card here and asks for each action of the turn.
     await vi.waitFor(() => expect(seen).toEqual([expect.objectContaining({ notice: report.notice, sentByCard: report.sentByCard })]))
     await vi.waitFor(() => expect(store.activeTurns).toHaveLength(0))
+  })
+
+  it('stores the report of a card during do-not-disturb, and answers it once the mind admits it', async () => {
+    const onReport = vi.spyOn(useCardRuntimeStore(), 'onReport')
+    llmStreamMock.mockImplementation(async (_model: string, _provider: GenerationProvider, _messages: Conversation, options: StreamOptions) => {
+      await options.onStreamEvent?.({ type: 'finish' })
+    })
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+    const store = useChatStore()
+    const behavior = useCharacterBehaviorSettings()
+    await behavior.update({ speaking: { dontDisturb: true } })
+    onTestFinished(async () => {
+      await behavior.update({ speaking: { dontDisturb: false } })
+    })
+    leadQuietSituation()
+    const requestNotice = vi.spyOn(useSituationStore(), 'requestNotice')
+    const sent = Promise.withResolvers<ChatHistoryItem>()
+    onTestFinished(store.onBeforeSend(async (_text, context) => sent.resolve(context.message)))
+
+    onReport.mock.calls[0][0]({ sessionId: 'session-1', recipe: 'Chess', recipeId: 'user:chess', text: 'White won.' })
+    await vi.waitFor(() => expect(requestNotice).toHaveBeenCalledOnce())
+    expect(sessionMessages['session-1']).toContainEqual(expect.objectContaining({ content: 'White won.', notice: { source: 'card:Chess' } }))
+    // The gate of the mind ticks every 2 s, so it looks at the waiting report twice here.
+    for (let second = 0; second < 5; second++) {
+      reportQuietDesktop()
+      await vi.advanceTimersByTimeAsync(1_000)
+    }
+    expect(store.activeTurns).toHaveLength(0)
+    expect(llmStreamMock).not.toHaveBeenCalled()
+
+    await behavior.update({ speaking: { dontDisturb: false } })
+    reportQuietDesktop()
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(await sent.promise).toMatchObject({ content: 'White won.', sentByCard: { recipeId: 'user:chess' } })
+    await vi.waitFor(() => expect(store.activeTurns).toHaveLength(0))
+    expect(llmStreamMock).toHaveBeenCalledOnce()
   })
 
   it('acknowledges a stored Host notice without tying the new generation to delivery cleanup', async () => {
