@@ -1009,6 +1009,7 @@ it('opens a new chat and imports a backup that wait for the deletion of all chat
   expect(await storedIds()).not.toContain(oldId)
   expect(await chatSessionsRepo.getSession(newId)).not.toBeNull()
 
+  await expect(deleteDuring(() => sessions.createSession(cards.activeCardId, { parentSessionId: newId }))).rejects.toThrow('All chats were deleted')
   await expect(deleteDuring(() => sessions.createSession(cards.activeCardId, { messages: [{ id: 'hello', role: 'user', content: 'Hello', createdAt: 1 }] }))).rejects.toThrow('All chats were deleted')
 
   await deleteDuring(() => sessions.importSessions(backup))

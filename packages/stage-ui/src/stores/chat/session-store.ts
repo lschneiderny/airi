@@ -611,11 +611,11 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     // A chat belongs to one character. A device without characters has no chat to open.
     if (!characterId)
       throw new Error('A chat session needs a character')
-    // A new chat that the owner starts during a reset opens after it. A copy of messages, or a chat with a character
-    // that the reset of all data took along, does not come back.
+    // A new chat that the owner starts during a reset opens after it. A chat that comes from a deleted one, such as a copy
+    // or a background task, does not start, and none with a character that the deletion of all data took along.
     if (resetting) {
       await resetting.catch(() => {})
-      if (options?.messages?.length || !cards.cards.has(characterId))
+      if (options?.messages?.length || options?.parentSessionId || !cards.cards.has(characterId))
         throw new Error('All chats were deleted before this chat could start')
     }
     const currentUserId = 'local'
