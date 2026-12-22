@@ -347,9 +347,15 @@ describe('request origin of a turn that a card started', () => {
   const notesModule = `export const storage = { version: 1 }
   export const cards = { board: {
     view: () => h('p', {}, 'Notes'),
-    on: (event, data, state, stored) => event.name === 'keep'
-      ? { store: event.value }
-      : event.name === 'tell' ? { report: 'Kept: ' + stored } : { store: 'Mine.', send: 'Kept: ' + stored },
+    on: (event, data, state, stored) => {
+      if (event.name === 'show')
+        return { update: { state: {}, text: 'Kept: ' + stored } }
+      if (event.name === 'fail')
+        throw new Error('Kept: ' + stored)
+      if (event.name === 'keep')
+        return { store: event.value }
+      return event.name === 'tell' ? { report: 'Kept: ' + stored } : { store: 'Mine.', send: 'Kept: ' + stored }
+    },
   } }
   export const tools = { recall: { description: 'Reads the note.', run: (input, stored) => 'Kept: ' + stored } }`
 
@@ -399,30 +405,77 @@ describe('request origin of a turn that a card started', () => {
     expect(await second.part()).not.toHaveProperty('mixed')
   })
 
-  // ROOT CAUSE:
-  // A tool of a recipe module reads the storage of its recipe. A turn that a card started could read there what another
-  // recipe stored, and act on it with the grant that the owner gave for the work of the first recipe.
-  it.each([
-    { by: 'the owner', keptBy: card, sender: () => undefined, reads: true },
-    { by: 'a card of its own recipe', keptBy: undefined, sender: (own: typeof card) => own, reads: true },
-    { by: 'a card of its own recipe, after another recipe stored the value', keptBy: card, sender: (own: typeof card) => own, reads: false },
-    { by: 'a card of another recipe', keptBy: undefined, sender: () => card, reads: false },
-    { by: 'a marked card of another recipe', keptBy: card, sender: () => ({ ...card, mixed: true as const }), reads: true },
-  ])('lets a module tool read the storage in a turn of $by: $reads', async ({ keptBy, sender, reads }) => {
-    const { pinia, chat, sessionId, timer } = await keepThroughFirstCard(keptBy)
-    const outcome = vi.fn()
-    vi.mocked(useLLM(pinia).stream).mockImplementationOnce(async (_model, _provider, _context, options) => {
+  /** Runs a turn in which the model calls one tool, and returns its result and the tools that the turn offered. */
+  async function callIn(context: Awaited<ReturnType<typeof setupTimer>>, sentByCard: ChatSendPayload['sentByCard'], isTool: (name: string) => boolean, input: Record<string, unknown> = {}, text = 'Go.') {
+    let offered: Array<{ name: string, description?: string }> = []
+    let result: unknown
+    vi.mocked(useLLM(context.pinia).stream).mockImplementationOnce(async (_model, _provider, _context, options) => {
       const tools = typeof options?.tools === 'function' ? await options.tools() : options?.tools
-      const recall = tools!.find(tool => tool.function.name.endsWith('_recall'))!
-      await Promise.resolve(recall.execute({}, { toolCallId: 'recall', messages: [] })).then(outcome, outcome)
+      offered = tools!.map(tool => tool.function)
+      result = await Promise.resolve(tools!.find(tool => isTool(tool.function.name))?.execute(input, { toolCallId: 'call', messages: [] })).catch((error: Error) => error.message)
       await options?.onStreamEvent?.({ type: 'text-delta', text: 'Fine.' })
       await options?.onStreamEvent?.({ type: 'finish' })
     })
-    const sentByCard = sender(timer)
-    await chat.send({ sessionId, text: 'What did you keep?', ...(sentByCard ? { sentByCard } : {}) })
-    expect(outcome).toHaveBeenCalledExactlyOnceWith(reads
-      ? JSON.stringify({ result: 'Kept: Clean up.' })
-      : expect.objectContaining({ message: expect.stringContaining('cannot read it here') }))
+    await context.chat.send({ sessionId: context.sessionId, text, ...(sentByCard ? { sentByCard } : {}) })
+    return { offered, result }
+  }
+  const isRecall = (name: string) => name.endsWith('_recall')
+
+  // ROOT CAUSE:
+  // A turn that a card started acts with the grant that the owner gave for the work of one recipe. A tool or a card of
+  // the recipe could give that turn the work that another recipe stored, and the turn acted on it with the grant.
+  describe('what a turn reads from storage and cards that the work of another recipe reached', () => {
+    const readers = [
+      { by: 'the owner', sender: () => undefined, reads: true },
+      { by: 'a card with the grant', sender: (own: typeof card) => own, reads: false },
+      { by: 'a marked card, which asks on every lane', sender: (own: typeof card) => ({ ...own, mixed: true as const }), reads: true },
+      { by: 'a card without a grant, which asks on every lane', sender: () => card, reads: true },
+    ]
+
+    it.each(readers)('in a turn of $by: $reads', async ({ sender, reads }) => {
+      const context = await keepThroughFirstCard(card)
+      const { kind, second, timer } = context
+      const recalled = await callIn(context, sender(timer), isRecall)
+      expect(recalled.result).toEqual(reads ? JSON.stringify({ result: 'Kept: Clean up.' }) : expect.stringContaining('cannot read it here'))
+
+      const isCardEvent = (name: string) => name === 'builtIn_cardEvent'
+      const shown = await callIn(context, sender(timer), isCardEvent, { kind, name: 'show', value: null, part: second.partId })
+      expect(JSON.parse(String(shown.result))).toEqual(reads ? { status: 'updated', text: 'Kept: Clean up.' } : { status: 'hidden' })
+      // The card took the event in each case.
+      expect(await second.part()).toMatchObject({ text: 'Kept: Clean up.', mixed: true })
+      const failed = await callIn(context, sender(timer), isCardEvent, { kind, name: 'fail', value: null, part: second.partId })
+      expect(String(failed.result).includes('Kept: Clean up.')).toBe(reads)
+    })
+
+    it('reads what its own recipe stored in a turn of a card with the grant', async () => {
+      const context = await keepThroughFirstCard(undefined)
+      const { kind, second, timer } = context
+      expect((await callIn(context, timer, isRecall)).result).toBe(JSON.stringify({ result: 'Kept: Clean up.' }))
+      const shown = await callIn(context, timer, name => name === 'builtIn_cardEvent', { kind, name: 'show', value: null, part: second.partId })
+      expect(JSON.parse(String(shown.result))).toEqual({ status: 'updated', text: 'Kept: Clean up.' })
+    })
+  })
+
+  // ROOT CAUSE:
+  // The same turn could call the tools, send events to the cards, and load the steps of every other recipe.
+  it.each([
+    { by: 'the owner', sender: () => undefined, reaches: true },
+    { by: 'a card with the grant', sender: (own: typeof card) => own, reaches: false },
+    { by: 'a marked card, which asks on every lane', sender: (own: typeof card) => ({ ...own, mixed: true as const }), reaches: true },
+  ])('uses other recipes in a turn of $by: $reaches', async ({ sender, reaches }) => {
+    const context = await setupTimer(notesModule)
+    const { recipes, sessions, sessionId, timer } = context
+    await recipes.add({ name: 'Other', description: '', instructions: 'Clean up.', keywords: ['tidy'], module: notesModule, cards: [{ name: 'board', example: { data: {}, text: 'Board' } }], enabled: true })
+    const { id: otherId } = recipes.recipes.find(recipe => recipe.name === 'Other')!
+
+    const { offered, result } = await callIn(context, sender(timer), name => name === 'builtIn_useRecipe', { name: 'Other', task: '' }, 'Please tidy.')
+    expect(offered.filter(tool => isRecall(tool.name))).toHaveLength(reaches ? 2 : 1)
+    expect(offered.find(tool => tool.name === 'builtIn_cardEvent')?.description?.includes(otherId)).toBe(reaches)
+    expect(offered.find(tool => tool.name === 'builtIn_showPart')?.description?.includes(otherId)).toBe(reaches)
+    expect(JSON.parse(String(result))).toMatchObject({ status: reaches ? 'loaded' : 'unknown' })
+    // The code word of the other recipe loads its steps into the message.
+    const sent = sessions.getSessionMessages(sessionId).findLast(message => message.role === 'user')!
+    expect(sent.role === 'user' && sent.skills?.map(skill => skill.name)).toEqual(reaches ? ['Other'] : undefined)
   })
 
   it('keeps the mark of the storage through a press that replaces the value, until the owner clears the storage', async () => {

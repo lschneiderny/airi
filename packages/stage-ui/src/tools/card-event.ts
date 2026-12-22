@@ -24,12 +24,14 @@ const cardEventParameters = strictObject({
  * What the tool returns. The model reads it as JSON.
  * - `updated`: the card took the event and shows `text` now.
  * - `unchanged`: the card took the event and changed nothing.
+ * - `hidden`: the card took the event, but its answer can hold the work of another recipe, so this turn cannot read it.
  * - `waits`: the card shows in the reply that the model writes now. It takes the event when the reply ends.
  * - `problems`: the event did not reach a card. Nothing changed.
  */
 type CardEventResult
   = | { status: 'updated', text: string }
     | { status: 'unchanged', text: string }
+    | { status: 'hidden' }
     | { status: 'waits' }
     | { status: 'problems', problems: string[] }
 
@@ -67,6 +69,8 @@ export async function createCardEventTool(options: {
   messages: () => readonly ChatHistoryItem[]
   /** `mixed` marks the part, because a card of another recipe started the turn. A part in this reply got its mark when it showed. */
   dispatch: (place: CardPlace, event: CardEvent, mixed: boolean) => Promise<CardDispatchResult>
+  /** The turn acts with the grant of the owner for one recipe, so the answer of a marked card stays out of it. */
+  hidesMixed: boolean
   /** The parts that the reply of this turn shows, in order. */
   partsInReply: () => readonly { partId: string, kind: string }[]
   dispatchAfterReply: (partId: string, event: CardEvent) => void
@@ -81,6 +85,7 @@ export async function createCardEventTool(options: {
         'Sends an event to a card that this conversation shows, as if the card got it, for example your move in a game that its card shows. The card changes in place, so do not show a new part for it.',
         'Use it when the steps of a recipe say so, when a card sent you a message that needs your answer in that card, or to start a card that you showed, for example a timer that the owner asked you to set.',
         'The card keeps the update, the end, and a wake of the event. It asks, fetches, and reports nothing from it.',
+        'The status "hidden" means that the card took the event and its answer stays out of this turn. Do not send it again.',
         'A card that you show in this reply takes the event when the reply ends, so the result does not say its text yet.',
         `The kinds: ${cards.map(({ recipe, kind }) => `${kind} (recipe "${recipe.name}")`).join(', ')}.`,
       ].join('\n'),
@@ -113,6 +118,9 @@ export async function createCardEventTool(options: {
           return JSON.stringify({ status: 'problems', problems: [problem] } satisfies CardEventResult)
         }
         const result = await options.dispatch({ sessionId: options.sessionId, messageId: found.messageId, partId: found.part.id, kind: entry.kind }, event, mixesRecipes(options.sentByCard, entry.recipe.id))
+        // The text and the problem both come from the script, which read the marked work.
+        if (result.mixed && options.hidesMixed)
+          return JSON.stringify({ status: 'hidden' } satisfies CardEventResult)
         if (result.status === 'problem')
           return JSON.stringify({ status: 'problems', problems: [result.problem] } satisfies CardEventResult)
         return JSON.stringify({ status: result.changed ? 'updated' : 'unchanged', text: result.text } satisfies CardEventResult)

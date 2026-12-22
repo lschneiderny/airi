@@ -782,13 +782,27 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   /**
+   * Whether a card started the turn and the owner lets the cards of its recipe keep the mode of the session on a lane.
+   * That grant is for the work of one recipe, so the turn uses no other recipe and reads nothing with the mark `mixed`.
+   * Without the grant, and for a card with the mark, the Host asks on every lane, so the turn can use all of them.
+   */
+  function actsWithGrant(card: ChatCardSender | undefined) {
+    return Boolean(card && !card.mixed && recipes.recipes.find(recipe => recipe.id === card.recipeId)?.keepsSessionMode?.length)
+  }
+
+  /** The recipes that a turn can use. */
+  function usableIn(card: ChatCardSender | undefined) {
+    return actsWithGrant(card) ? recipes.usable.filter(recipe => recipe.id === card?.recipeId) : recipes.usable
+  }
+
+  /**
    * Recipes that the owner's message invokes by keyword, like a slash command.
    * Only the owner's own conversation invokes them, and a notice never does.
    */
   function keywordRecipesFor(payload: ChatSendPayload, extra: HostSendOptions) {
     if (!isOwnerSend(payload, extra))
       return []
-    return matchKeywordRecipes(recipes.usable, payload.text).filter(recipe => recipe.instructions.trim() || recipe.decision)
+    return matchKeywordRecipes(usableIn(extra.sentByCard), payload.text).filter(recipe => recipe.instructions.trim() || recipe.decision)
   }
 
   /**
@@ -800,11 +814,12 @@ export const useChatStore = defineStore('chat', () => {
     if (!isOwnerSend(payload, extra))
       return []
     const invokedEarlier = new Set(chatSession.getSessionMessages(payload.sessionId).flatMap(message => message.role === 'user' ? message.skills?.map(skill => skill.name) ?? [] : []))
-    const reached = recipes.usable.filter(recipe => invoked.some(entry => entry.id === recipe.id) || invokedEarlier.has(recipe.name))
+    const usable = usableIn(extra.sentByCard)
+    const reached = usable.filter(recipe => invoked.some(entry => entry.id === recipe.id) || invokedEarlier.has(recipe.name))
     // An answer can lead to another recipe, so follow the actions until nothing new appears.
     for (let index = 0; index < reached.length; index++) {
       for (const action of Object.values(reached[index]!.decision?.actions ?? {})) {
-        const target = action.kind === 'recipe' ? recipes.usable.find(recipe => recipe.id === action.recipeId) : undefined
+        const target = action.kind === 'recipe' ? usable.find(recipe => recipe.id === action.recipeId) : undefined
         if (target && !reached.includes(target))
           reached.push(target)
       }
@@ -849,6 +864,7 @@ export const useChatStore = defineStore('chat', () => {
         sentByCard,
         sessionId,
         messages: () => chatSession.getSessionMessages(sessionId),
+        hidesMixed: actsWithGrant(sentByCard),
         dispatch: (place, event, mixed) => cardRuntime.dispatch(place, event, 'model', { mixed }),
         partsInReply: () => cardRuntime.partsInReply(turnId),
         dispatchAfterReply: (partId, event) => cardRuntime.dispatchAfterReply(turnId, partId, event),
@@ -857,9 +873,7 @@ export const useChatStore = defineStore('chat', () => {
         const userId = chatSession.index?.userId
         const record = userId ? await recipeStorage.load(recipe.id, userId) : undefined
         const value = storedFor(script, record)
-        // The turn of a card runs with the grants of its recipe. What another recipe stored must not steer it, unless the
-        // turn has the mark already and asks on every lane.
-        if (value !== null && sentByCard && !sentByCard.mixed && (record?.mixed || recipe.id !== sentByCard.recipeId))
+        if (value !== null && record?.mixed && actsWithGrant(sentByCard))
           throw new Error('A card started this turn, and the stored data of this recipe can hold the work of another recipe, so the tool cannot read it here.')
         return value
       }),
@@ -868,7 +882,7 @@ export const useChatStore = defineStore('chat', () => {
     // choose silence.
     if (isTaskSession(sessionId)) {
       const recipeId = chatSession.sessionMetas[sessionId]?.recipeId
-      return async () => [...await sourceTools(), ...await recipeTools(recipes.usable.filter(recipe => recipe.id === recipeId))]
+      return async () => [...await sourceTools(), ...await recipeTools(usableIn(sentByCard).filter(recipe => recipe.id === recipeId))]
     }
     // Only the owner's private conversations start or save recipes. Each recipe runs in its own space.
     const ownerOnly = isOwnerSession(sessionId)
@@ -876,7 +890,7 @@ export const useChatStore = defineStore('chat', () => {
       ...await sourceTools(),
       ...(ownerOnly
         ? await createUseRecipeTool({
-            recipes: () => recipes.recipes,
+            recipes: () => actsWithGrant(sentByCard) ? usableIn(sentByCard) : recipes.recipes,
             start: (recipe, task) => startRecipe(recipe, { parentSessionId: sessionId, task, sentByCard }),
             startedByMessage: recipe => codeWordStarts.get(JSON.stringify([sessionId, turnId]))?.get(recipe.id) ?? false,
           })
@@ -903,7 +917,7 @@ export const useChatStore = defineStore('chat', () => {
       ...(asksQuestions(sessionId) ? await createAskQuestionsTool() : []),
       // The cards of the usable recipes draw the parts that their steps show, and the model sends events to the cards
       // that are already in the chat, in the owner's own chat.
-      ...(ownerOnly ? await recipeTools(recipes.usable) : []),
+      ...(ownerOnly ? await recipeTools(usableIn(sentByCard)) : []),
     ]
   }
 
@@ -1972,7 +1986,7 @@ export const useChatStore = defineStore('chat', () => {
           ...(decisions.length
             ? await createJudgeRecipeTool({
                 decisions,
-                recipes: recipes.usable,
+                recipes: usableIn(extra.sentByCard),
                 start: recipe => startRecipe(recipe, { parentSessionId: payload.sessionId, task: taskOf(payload.text, extra.sentByCard), sentByCard: extra.sentByCard }),
               })
             : []),

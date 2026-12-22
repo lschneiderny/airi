@@ -103,10 +103,10 @@ export interface CardHandEffects {
   save?: { fileName?: string, text: string, type?: string, name?: string }
 }
 
-/** What an event did. */
+/** What an event did. `mixed` says that the text of the result can hold the work of another recipe. */
 export type CardDispatchResult
-  = | { status: 'done', changed: boolean, text: string, hand?: CardHandEffects }
-    | { status: 'problem', problem: string }
+  = | { status: 'done', changed: boolean, text: string, hand?: CardHandEffects, mixed?: true }
+    | { status: 'problem', problem: string, mixed?: true }
 
 /**
  * The part that `partId` names in a stored reply, while it takes events: its card did not end it. Two parts of one kind
@@ -231,17 +231,17 @@ export class CardPartRuntime {
       return { status: 'problem', problem: 'The card of the part is not there now.' }
     const state = base ? base.state : part.state
     const stored = await this.host.stored(loaded.script)
+    // The one mark for all that this event does: the event brings it, the part has it, or the storage that it read has it.
+    const marked = mixed || part.mixed === true || stored.mixed
     const outcome = loaded.script.explainOn(event, part.data, state, loaded.card, stored.value)
     if ('problem' in outcome)
-      return { status: 'problem', problem: outcome.problem }
+      return { status: 'problem', problem: outcome.problem, ...(marked ? { mixed: true } : {}) }
     const effects: CardEffects = outcome.effects ?? {}
     // The state under the hand is stored at the end of a drag, also when the end itself changes nothing.
     const update = effects.update ?? (base && { state: base.state, text: base.text })
     const text = update?.text ?? part.text
 
     const change: CardPartChange = {}
-    // The one mark for all that this event does: the event brings it, the part has it, or the storage that it read has it.
-    const marked = mixed || part.mixed === true || stored.mixed
     if (marked && !part.mixed)
       change.mixed = true
     if (update) {
@@ -294,7 +294,7 @@ export class CardPartRuntime {
           hand.save = effects.save
       }
     }
-    const done: CardDispatchResult = { status: 'done', changed: Boolean(update) || Boolean(change.ended), text, hand: Object.keys(hand).length ? hand : undefined }
+    const done: CardDispatchResult = { status: 'done', changed: Boolean(update) || Boolean(change.ended), text, hand: Object.keys(hand).length ? hand : undefined, ...(marked ? { mixed: true } : {}) }
     if (effects.end) {
       this.dispose()
       return done
