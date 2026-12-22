@@ -5,7 +5,6 @@ import { errorMessageFrom } from '@moeru/std'
 import { PiniaColada } from '@pinia/colada'
 import { useElectronEventaInvoke } from '@proj-airi/electron-vueuse'
 import { settingsSearchModules } from '@proj-airi/stage-pages/settings-search'
-import { bootstrapClientStorage } from '@proj-airi/stage-shared/storage'
 import { backdropSurfaceHostKey } from '@proj-airi/stage-ui/composables/backdrop-surface'
 import { hostDataDeletionKey } from '@proj-airi/stage-ui/composables/host-data-deletion'
 import { pushToTalkTriggerKey } from '@proj-airi/stage-ui/composables/push-to-talk-trigger'
@@ -22,7 +21,7 @@ import App from './App.vue'
 
 import { electronAppGetLegacyArtistryConfig, electronWindowBackdropUpdate } from '../shared/eventa'
 import { installGoNetwork } from './bridges/opencode-go'
-import { migrateGoCredentials } from './bridges/opencode-go-migration'
+import { openClientData } from './client-data'
 import { nestFullscreenSurfaces } from './components/fullscreen/surfaces'
 import { createMainProcessDataDeletion } from './composables/main-process-data-deletion'
 import { createWindowBackdropHost } from './composables/window-backdrop'
@@ -117,21 +116,8 @@ async function mount(profileId: string) {
 }
 
 async function start() {
-  if (resolveRendererWindowContext().leadership === 'leader-only') {
-    try {
-      await migrateGoCredentials(localStorage, goNetwork)
-    }
-    catch {
-      // A failed transfer must retain the original keys. Main still refuses
-      // inference without a saved credential, while other providers can start.
-      console.warn('OpenCode Go credential transfer failed. Existing local copies were retained. Open Go settings to save the key again.')
-    }
-  }
-  // After the credential transfer: the move of the old data copies the provider list, and must not copy a raw key.
-  const legacyDesktopArtistry = await getLegacyArtistryConfig().catch(() => null)
-  // Every store reads the client databases synchronously at setup, so nothing mounts before they are open.
-  const { profile } = await bootstrapClientStorage({ legacyDesktopArtistry })
+  const profile = await openClientData({ leadership: windowContext.leadership, goClient: goNetwork, readLegacyArtistry: getLegacyArtistryConfig })
   await mount(profile.id)
 }
 
-void start().catch(error => console.error('[start] The window could not open its data:', errorMessageFrom(error) ?? 'unknown error'))
+void start().catch(error => console.error('[start] The window could not start:', errorMessageFrom(error) ?? 'unknown error'))

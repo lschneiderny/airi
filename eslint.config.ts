@@ -341,7 +341,6 @@ export default defineConfig({
     'packages/stage-ui/src/persistence/state-registry.ts',
     'packages/stage-ui/src/libs/retired-account.ts',
     'apps/stage-tamagotchi/src/renderer/bridges/opencode-go-migration.ts',
-    'apps/stage-tamagotchi/src/renderer/main.ts',
   ],
   rules: {
     'no-restricted-globals': ['error', {
