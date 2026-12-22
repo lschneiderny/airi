@@ -17,6 +17,7 @@ import { withoutDataChanges } from '../database/lock'
 import { useCharacterBehaviorSettings } from '../features/character-behavior/settings'
 import { useExpressionPerformanceSettings } from '../features/performance/settings'
 import { createJsonDataExportAdapter, decodeJsonFile } from '../libs/data-transfer'
+import { wipeClientStorage } from '../persistence/client-storage-wipe'
 import { runEvery } from '../persistence/run-every'
 import { resetRegisteredState } from '../persistence/state-registry'
 import { useChatStore } from '../stores/chat'
@@ -201,13 +202,15 @@ export function useDataMaintenance() {
   }
 
   /**
-   * "Delete all data" as the user runs it: the registry, then the host step. A renderer failure must not keep the
-   * host's data, so the host step runs anyway; the first failure is thrown after both ran. While an import, its
-   * undo, a restore, or a purge writes, it rejects with a `DataChangeRunningError` and deletes nothing.
+   * "Delete all data" as the user runs it: the registry, then what is left in the client databases and the
+   * records of older releases, then the host step. Each part runs even when an earlier one failed, and the first
+   * failure is thrown after the last one ran. While an import, its undo, a restore, or a purge writes, it rejects with a
+   * `DataChangeRunningError` and deletes nothing.
    */
   async function deleteAllDataWithHost(deleteHostData?: HostDataDeletion) {
     await withoutDataChanges(() => runEvery([
       () => resetRegisteredState(context),
+      wipeClientStorage,
       async () => deleteHostData?.(),
     ]))
   }
