@@ -1021,6 +1021,9 @@ describe('airi-card store', () => {
     expect(cardStore.systemPrompt).toContain('<|ACT {"expression":null}|>')
     expect(cardStore.systemPrompt).not.toContain('"05_Angry"')
     expect(cardStore.systemPrompt).not.toContain('"motions/哭哭.motion3.json"')
+    // The persona goes into prompts whose reply cannot move the stage.
+    expect(cardStore.getPersona(cardStore.activeCardId)).not.toBe('')
+    expect(cardStore.getPersona(cardStore.activeCardId)).not.toContain('<|ACT')
   })
 
   it('falls back to the first card when the active card is deleted', async () => {

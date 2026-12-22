@@ -133,18 +133,27 @@ function resolveSystemPrompt(
   if (!card)
     return ''
 
+  return joinPromptParts([
+    resolvePersona(card),
+    card.extensions.airi.modules.artistry?.widgetInstruction,
+    formatLive2DActPrompt(expressions, motions),
+  ])
+}
+
+/** Who the character is, without the instructions for widgets and stage controls. */
+function resolvePersona(card: AiriCard): string {
   // Position-sensitive CCv3 fields are deliberately excluded until provider
   // message assembly owns their ordering and role semantics.
-  const systemPromptParts = [
+  return joinPromptParts([
     card.systemPrompt,
     card.description,
     card.personality,
     card.scenario,
-    card.extensions.airi.modules.artistry?.widgetInstruction,
-    formatLive2DActPrompt(expressions, motions),
-  ].filter((part): part is string => typeof part === 'string' && part.trim().length > 0)
+  ])
+}
 
-  return systemPromptParts.join('\n\n')
+function joinPromptParts(parts: readonly (string | undefined)[]): string {
+  return parts.filter((part): part is string => typeof part === 'string' && part.trim().length > 0).join('\n\n')
 }
 
 function readPersistedActiveCardId(): string {
@@ -1180,6 +1189,12 @@ export const useAiriCardStore = defineStore('airi-card', () => {
     return new Map([...cards.value].map(([id, card]) => [id, resolveModules(card.extensions.airi.modules, defaults)]))
   })
 
+  /** The persona of a character, for a reply that can neither show a widget nor move the stage. */
+  function getPersona(characterId: string) {
+    const card = cards.value.get(characterId)
+    return card ? resolvePersona(card) : ''
+  }
+
   function getSystemPrompt(characterId: string) {
     // Live2D controls are inspected only for the active Avatar Model. Another
     // Character gets its prompt without ACT controls until it becomes active.
@@ -1265,6 +1280,7 @@ export const useAiriCardStore = defineStore('airi-card', () => {
     removeDeletedAvatarModels,
     getCard,
     getModules,
+    getPersona,
     getSystemPrompt,
     resetState,
     selectAvatarModel,

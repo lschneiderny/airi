@@ -18,6 +18,12 @@ export interface ChatPromptInput {
   /** The character card whose prompt and memory the turn uses. */
   characterId: string
   /**
+   * A script reads the reply, and nobody hears it. The prompt then holds only the format rules, the persona with
+   * `cardSupplement`, and the register, and it ignores the other fields. It has no memory index, because the script can
+   * send what it reads to the network, and it teaches no stage cue, tool, or sticker, because the reply can use none.
+   */
+  forScript?: boolean
+  /**
    * Host-written text that follows the character prompt, for example the steps of a recipe in its own session.
    * It starts with its own blank line and stays the same for every run there, so the prefix stays cacheable.
    */
@@ -101,11 +107,16 @@ export function useChatPrompt() {
   const toolsetPrompts = useLlmToolsetPromptsStore()
 
   function buildChatPromptSegments(input: ChatPromptInput): PromptSegment[] {
+    const format: PromptSegment = { id: 'format', text: CODE_BLOCK_SYSTEM_PROMPT + MATH_SYNTAX_SYSTEM_PROMPT }
+    const register: PromptSegment = { id: 'register', text: renderRegisterSection(conversationSettings.document.register, conversationSettings.document.textingFlavor, t) }
+    if (input.forScript)
+      return [format, { id: 'card', text: cardStore.getPersona(input.characterId) + (input.cardSupplement ?? '') }, register]
+
     const memoryEntries = memory.enabled ? memory.indexEntriesFor(input.characterId) : []
     return [
-      { id: 'format', text: CODE_BLOCK_SYSTEM_PROMPT + MATH_SYNTAX_SYSTEM_PROMPT },
+      format,
       { id: 'card', text: cardStore.getSystemPrompt(input.characterId) + (input.cardSupplement ?? '') },
-      { id: 'register', text: renderRegisterSection(conversationSettings.document.register, conversationSettings.document.textingFlavor, t) },
+      register,
       { id: 'contract', text: stageContract.value },
       // Empty while no clip is exposed, so the segment then renders nothing and the prompt keeps its bytes.
       { id: 'actions', text: stageActions.value },

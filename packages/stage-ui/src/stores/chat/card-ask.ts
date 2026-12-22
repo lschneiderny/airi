@@ -47,8 +47,8 @@ export function answerOf(reply: string): unknown {
 
 /**
  * Asks the character for a card, as the effect `ask` does. The character that owns the session answers with its own model
- * and the prompt of its chat turns, plus the steps of the recipe. It gets no tools, and the conversation does not see
- * the ask. The caller checks the capability `model` first.
+ * and its persona and register, plus the steps of the recipe. It gets no memory, no stage instructions, and no tools, and
+ * the conversation does not see the ask. The caller checks the capability `model` first.
  */
 export function useCardAsk() {
   const sessions = useChatSessionStore()
@@ -63,7 +63,7 @@ export function useCardAsk() {
       // The provider `prompt-api` runs without a selected model.
       if (!provider || (!model && provider !== 'prompt-api'))
         return { error: 'No chat model is configured.' }
-      const system = composePrompt(buildChatPromptSegments({ characterId, cardSupplement: composeCardAskPrompt(request.recipe) })).text
+      const system = composePrompt(buildChatPromptSegments({ characterId, forScript: true, cardSupplement: composeCardAskPrompt(request.recipe) })).text
       const reply = await generateText({ providerId: provider, model })({ turns: [
         { id: 'card-ask-instructions', type: 'system', authority: 'system', content: [{ type: 'text', text: system }] },
         { id: 'card-ask-request', type: 'user', content: [{ type: 'text', text: `The card "${request.card}" shows:\n${request.text}\n\nIt asks you:\n${request.prompt}` }] },
