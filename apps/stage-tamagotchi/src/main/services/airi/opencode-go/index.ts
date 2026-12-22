@@ -76,7 +76,8 @@ class GoNetworkService {
         throw new Error('An earlier OpenCode Go key transfer failed. The next start tries it again')
       try {
         const { providerId, apiKey } = parseInput(updateSchema, input)
-        return await this.credentials.set(providerId, apiKey, { onlyIfUnset: true })
+        const { revision } = await this.credentials.set(providerId, apiKey, { onlyIfUnset: true })
+        return { revision }
       }
       catch (error) {
         this.transferFailed = true

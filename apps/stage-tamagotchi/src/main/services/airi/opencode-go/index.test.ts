@@ -129,15 +129,19 @@ describe('openCode Go main service', () => {
   }
 
   it('takes an old key only while it never held one, also from a window without a binding', async () => {
-    expect(await transfer('  ')).toEqual({ configured: false, revision: 0, keyPreview: '' })
-    expect(await transfer('old-token-1234')).toEqual({ configured: true, revision: 1, keyPreview: '****1234' })
+    const configuration = () => call(window, goGetConfiguration, profile)
+    expect(await transfer('  ')).toEqual({ revision: 0 })
+    expect(await transfer('old-token-1234')).toEqual({ revision: 1 })
+    expect(await configuration()).toEqual({ configured: true, revision: 1, keyPreview: '****1234' })
 
     const saved = call(window, goSetConfiguration, { ...profile, apiKey: 'new-token-5678' })
-    expect(await transfer('old-token-1234')).toEqual({ configured: true, revision: 2, keyPreview: '****5678' })
+    expect(await transfer('old-token-1234')).toEqual({ revision: 2 })
     await saved
+    expect(await configuration()).toEqual({ configured: true, revision: 2, keyPreview: '****5678' })
 
     await call(window, goSetConfiguration, { ...profile, apiKey: '' })
-    expect(await transfer('old-token-1234')).toEqual({ configured: false, revision: 3, keyPreview: '' })
+    expect(await transfer('old-token-1234')).toEqual({ revision: 3 })
+    expect(await configuration()).toEqual({ configured: false, revision: 3, keyPreview: '' })
   })
 
   // ROOT CAUSE:
@@ -154,7 +158,7 @@ describe('openCode Go main service', () => {
     await service.dispose()
     await rm(join(boundary.root, 'opencode-go-v1.json'))
     service = createGoNetworkService()
-    expect(await transfer('old-token-1234')).toMatchObject({ revision: 1 })
+    expect(await transfer('old-token-1234')).toEqual({ revision: 1 })
   })
 
   it('removes every stored key from disk when all data is deleted', async () => {

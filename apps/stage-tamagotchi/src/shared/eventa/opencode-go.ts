@@ -34,9 +34,9 @@ export const goSetConfiguration = defineInvokeEventa<GoConfiguration, GoProfile 
  * Takes a key that an older release kept in renderer storage. Main stores it only while it never held a key for the
  * provider, in one step with that check, so an old key replaces no newer one and undoes no clear. Revision 0 in the
  * answer means that main took nothing. After a failure, main refuses every transfer until the next start. Every window
- * may call it; the other operations serve bound windows only.
+ * may call it, so the answer tells nothing else of the key; the other operations serve bound windows only.
  */
-export const goTransferKey = defineInvokeEventa<GoConfiguration, GoProfile & { apiKey: string }>('eventa:invoke:opencode-go:configuration:transfer')
+export const goTransferKey = defineInvokeEventa<{ revision: number }, GoProfile & { apiKey: string }>('eventa:invoke:opencode-go:configuration:transfer')
 /** Removes every stored key and cancels every request, for "Delete all data". */
 export const goClearConfigurations = defineInvokeEventa<void>('eventa:invoke:opencode-go:configuration:clear')
 export const goOpenRequest = defineInvokeEventa<GoResponse, GoRequest>('eventa:invoke:opencode-go:request:open')

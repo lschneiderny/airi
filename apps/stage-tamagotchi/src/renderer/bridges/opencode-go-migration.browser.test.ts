@@ -1,7 +1,5 @@
 import type { ElectronRendererEmitOptions } from '@moeru/eventa/adapters/electron/renderer'
 
-import type { GoConfiguration } from '../../shared/eventa/opencode-go'
-
 import { createContext, defineInvokeHandler } from '@moeru/eventa'
 import { getProfileSettingValue, resetClientStorageMemoryForTesting, seedProfileSetting } from '@proj-airi/stage-shared/storage'
 import { beforeEach, describe, expect, it } from 'vitest'
@@ -21,17 +19,12 @@ beforeEach(() => {
 })
 
 /** A key store of the main process that takes a key only while it never held one, as the real one does. */
-function keyStore(stored: Record<string, { key: string, revision: number }> = {}, transfer?: () => Promise<GoConfiguration>) {
+function keyStore(stored: Record<string, { key: string, revision: number }> = {}, transfer?: () => Promise<{ revision: number }>) {
   const context = createContext<undefined, ElectronRendererEmitOptions>()
-  const read = (providerId: string) => ({
-    configured: Boolean(stored[providerId]?.key),
-    revision: stored[providerId]?.revision ?? 0,
-    keyPreview: '',
-  })
   defineInvokeHandler(context, goTransferKey, transfer ?? (({ providerId, apiKey }) => {
     if (apiKey && !stored[providerId])
       stored[providerId] = { key: apiKey, revision: 1 }
-    return read(providerId)
+    return { revision: stored[providerId]?.revision ?? 0 }
   }))
   return { stored, client: new GoClient(context) }
 }
@@ -84,7 +77,7 @@ describe('go desktop credential transfer', () => {
   it('keeps every copy until main acknowledges a durable save', async () => {
     seedMovedSettings({ 'custom-go': go('newer-key') })
     const entered = Promise.withResolvers<void>()
-    const acknowledged = Promise.withResolvers<GoConfiguration>()
+    const acknowledged = Promise.withResolvers<{ revision: number }>()
     const main = keyStore({}, () => {
       entered.resolve()
       return acknowledged.promise
@@ -95,7 +88,7 @@ describe('go desktop credential transfer', () => {
     await entered.promise
     expect(everyCopy()).toBe(before)
 
-    acknowledged.resolve({ configured: true, revision: 1, keyPreview: '' })
+    acknowledged.resolve({ revision: 1 })
     await transfer
     expect(getProfileSettingValue<Providers>('providers.configured')?.['custom-go'].config).not.toHaveProperty('apiKey')
   })

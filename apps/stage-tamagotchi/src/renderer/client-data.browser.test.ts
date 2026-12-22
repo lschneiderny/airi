@@ -1,7 +1,5 @@
 import type { ElectronRendererEmitOptions } from '@moeru/eventa/adapters/electron/renderer'
 
-import type { GoConfiguration } from '../shared/eventa/opencode-go'
-
 import { createContext, defineInvokeHandler } from '@moeru/eventa'
 import {
   bootstrapClientStorage,
@@ -39,14 +37,13 @@ afterEach(async () => {
 })
 
 /** Main as the key transfer sees it: it takes a key only while it never held one, unless `transfer` answers instead. */
-function mainKeyStore(transfer?: (input: { providerId: string, apiKey: string }) => GoConfiguration | Promise<GoConfiguration>) {
+function mainKeyStore(transfer?: (input: { providerId: string, apiKey: string }) => { revision: number } | Promise<{ revision: number }>) {
   const context = createContext<undefined, ElectronRendererEmitOptions>()
   const stored: Record<string, string> = {}
-  const read = (providerId: string) => ({ configured: providerId in stored, revision: providerId in stored ? 1 : 0, keyPreview: '' })
   defineInvokeHandler(context, goTransferKey, transfer ?? (({ providerId, apiKey }) => {
     if (apiKey)
       stored[providerId] ??= apiKey
-    return read(providerId)
+    return { revision: providerId in stored ? 1 : 0 }
   }))
   return { stored, client: new GoClient(context) }
 }
@@ -112,7 +109,7 @@ it('lets a second window open its data only after the first one has transferred 
 // A flush resolves also after a failed write, so the old copies lost a key that the new database still held.
 it('keeps the key in the old copies when the database does not store its removal', async () => {
   const main = mainKeyStore()
-  const locked = mainKeyStore(() => ({ configured: false, revision: 0, keyPreview: '' }))
+  const locked = mainKeyStore(() => ({ revision: 0 }))
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   await openClientData({ goClient: locked.client, readLegacyArtistry })
   await restart()
