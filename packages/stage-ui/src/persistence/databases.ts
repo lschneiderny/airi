@@ -111,8 +111,11 @@ export async function deleteTableRows(table: Table<unknown, unknown>, rows?: Row
 export async function sweepObjectStores(database: string, stores: ReadonlyMap<string, RowSelection | undefined>): Promise<number> {
   let count = 0
   await deleteRows(database, async (table) => {
-    if (stores.has(table.name))
-      count += await deleteTableRows(table, stores.get(table.name))
+    if (!stores.has(table.name))
+      return
+    // The tables run at once, and `count += await` would overwrite what the others added meanwhile.
+    const deleted = await deleteTableRows(table, stores.get(table.name))
+    count += deleted
   })
   return count
 }
@@ -123,7 +126,8 @@ export async function clearDatabase(name: string, keeps: (store: string, key: st
   await deleteRows(name, async (table) => {
     const keys = await table.toCollection().primaryKeys()
     const keepsRow = (key: unknown) => typeof key === 'string' && keeps(table.name, key)
-    count += await deleteTableRows(table, keys.some(keepsRow) ? { matches: key => !keepsRow(key) } : undefined)
+    const deleted = await deleteTableRows(table, keys.some(keepsRow) ? { matches: key => !keepsRow(key) } : undefined)
+    count += deleted
   })
   return count
 }
