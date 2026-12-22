@@ -16,6 +16,7 @@ This personal fork keeps local development workflows, not upstream publishing or
 | `enforce-rules-for-ui-components` | Pages, panels, lists, forms, borders, and loading, empty, and error states. |
 | `enforce-rules-for-visual-design` | Fonts, icons, corner radii, destructive confirmations, and the quiet controls of lists and panels. |
 | `enforce-rules-for-ai-tone` | AI boilerplate in English and Chinese text. |
+| `enforce-rules-for-ui-motion` | Transitions, gestures, drags, and window motion in the UI, and their frame checks. |
 | `enforce-rules-for-render-loops` | Motion, reactions, and springs that a render loop samples. |
 | `design-audio-visualizations` | Visuals that react to a microphone or to playback. |
 | `stage-tamagotchi-godot-csharp` | Godot engine C# method and style. |
@@ -45,7 +46,7 @@ This personal fork keeps local development workflows, not upstream publishing or
 
 The fork owns this file, the `enforce-rules-for-typescript`, `enforce-rules-for-vitest`, and `xsai` skills, the planning vault skills, `motion-qa`, and the reference files named below. Every other skill carries upstream's exact text, so that an upstream sync does not conflict. See the [upstream policy ledger](../../docs/ai/context/upstream-policy.md).
 
-Upstream's text can name hosts the fork retired: stage-web, stage-pocket, and Kirie. Only the desktop app applies. It also invokes upstream skills that the fork merged into references:
+Upstream's text can name hosts the fork retired: stage-web, stage-pocket, and Kirie. Only the desktop app applies. It also invokes upstream skills that the fork merged into references or deleted:
 
 | Upstream skill | Read in the fork |
 | --- | --- |
@@ -54,6 +55,7 @@ Upstream's text can name hosts the fork retired: stage-web, stage-pocket, and Ki
 | `use-vishot-with-electron` | `use-vishot/references/electron.md` |
 | `use-vishot-with-web` | `use-vishot/references/web.md` |
 | `use-vishot-with-input-file` | `use-vishot/references/input-file.md` |
+| `upload-github-attachment` | The root guide's evidence rule: `gh pr create --attach` or `gh pr edit --attach` |
 | `use-vishot-with-capacitor`, and the `web.md` and `mobile.md` references of `use-agent-browser-for-airi` | Nothing. They serve retired hosts. |
 
 When upstream's text and a fork `AGENTS.md` disagree, the `AGENTS.md` wins.
