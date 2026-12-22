@@ -14,6 +14,6 @@
 
 ## ANTI-PATTERNS
 
-- Do not place a client secret in `src/analytics/openpanel.ts`.
+- Do not place a client secret in `src/analytics/posthog.ts`.
 - Do not use character colors as their own ambient light source.
 - Do not transmit raw shortcut driver errors. Use centrally defined failure reasons.
