@@ -545,6 +545,94 @@ describe('request origin of a turn that a card started', () => {
     expect(JSON.parse(String(own.result)).status).toBe('read')
   })
 
+  // ROOT CAUSE:
+  // A turn of a card without a grant can use every recipe. A card that it showed after that named only its own recipe, so
+  // once the owner gave that recipe a grant, the card reported the work of the other recipe with it.
+  describe('a turn of a card without a grant that uses another recipe', () => {
+    const isOther = (name: string) => (tool: string) => tool === name
+    const accesses: Array<{ by: string, text?: string, tool?: (name: string) => boolean, input?: Record<string, unknown> }> = [
+      { by: 'its steps', tool: isOther('builtIn_useRecipe'), input: { name: 'Other', task: '' } },
+      { by: 'its code', tool: isOther('builtIn_readRecipe'), input: { name: 'Other' } },
+      { by: 'its code word', text: 'Please tidy.' },
+    ]
+
+    async function setupOther() {
+      const context = await setupTimer(boardModule, [])
+      await context.recipes.add({ name: 'Other', description: '', instructions: 'Clean up.', keywords: ['tidy'], module: notesModule, cards: [{ name: 'board', example: { data: {}, text: 'Board' } }], enabled: true })
+      const otherId = context.recipes.recipes.find(recipe => recipe.name === 'Other')!.id
+      /** Runs a turn of the card that shows its card, makes the access, and starts a timer in the card. */
+      async function run({ text = 'Go.', tool, input }: Omit<typeof accesses[number], 'by'>) {
+        vi.mocked(useLLM(context.pinia).stream).mockImplementationOnce(async (_model, _provider, _context, options) => {
+          const tools = (typeof options?.tools === 'function' ? await options.tools() : options?.tools)!
+          const call = async (id: string, isTool: (name: string) => boolean, input: Record<string, unknown>) => {
+            const { function: { name }, execute } = tools.find(tool => isTool(tool.function.name))!
+            await options?.onStreamEvent?.({ type: 'tool-call', toolCallId: id, toolCallType: 'function', toolName: name, args: JSON.stringify(input) })
+            await options?.onStreamEvent?.({ type: 'tool-result', toolCallId: id, result: String(await execute(input, { toolCallId: id, messages: [] })) })
+          }
+          await call('show', name => name === 'builtIn_showPart', { kind: context.kind, data: '{}', text: 'Board' })
+          if (tool)
+            await call('access', tool, input ?? {})
+          await call('arm', name => name === 'builtIn_cardEvent', { kind: context.kind, name: 'arm', value: null, part: null })
+          await options?.onStreamEvent?.({ type: 'text-delta', text: 'Fine.' })
+          await options?.onStreamEvent?.({ type: 'finish' })
+        })
+        await context.chat.send({ sessionId: context.sessionId, text, messageId: 'press', sentByCard: context.timer })
+      }
+      return { ...context, otherId, run }
+    }
+
+    it.each(accesses)('marks the card that it starts after it read $by', async (access) => {
+      const { run, grant, admit, timer } = await setupOther()
+      await run(access)
+      await grant(['terminal'])
+      expect(requestOf(await admit())?.origin).toEqual({ kind: 'card', recipeId: timer.recipeId, mixed: true })
+    })
+
+    it('marks the card after it ran a tool of the other recipe, and the result of a command of the turn', async () => {
+      const { run, grant, admit, timer, otherId, settle } = await setupOther()
+      await run({ tool: name => isRecall(name) && name.includes(otherId.slice('user:'.length, 'user:'.length + 8)) })
+      await grant(['terminal'])
+      expect(requestOf(await admit())?.origin).toEqual({ kind: 'card', recipeId: timer.recipeId, mixed: true })
+      await settle('press', { recipeId: timer.recipeId })
+      expect(requestOf(await admit())?.origin).toEqual({ kind: 'card', recipeId: timer.recipeId, mixed: true })
+    })
+
+    it('leaves the card of a turn without the mark when the turn used only its own recipe', async () => {
+      const { run, grant, admit, timer } = await setupOther()
+      await run({ tool: isOther('builtIn_readRecipe'), input: { name: 'Timer' } })
+      await grant(['terminal'])
+      expect(requestOf(await admit())?.origin).toEqual({ kind: 'card', recipeId: timer.recipeId, keeps: ['terminal'] })
+    })
+  })
+
+  // ROOT CAUSE:
+  // A turn with a grant could read a proposal that it wrote by its id alone. Another conversation can write a change into
+  // the same record, and the turn read that too.
+  it('reads its own proposal in a turn of a card with the grant only while no other turn changed it', async () => {
+    const { pinia, chat, recipes, sessionId, timer } = await setupTimer(notesModule)
+    const reads: string[] = []
+    vi.mocked(useLLM(pinia).stream).mockImplementationOnce(async (_model, _provider, _context, options) => {
+      const tools = (typeof options?.tools === 'function' ? await options.tools() : options?.tools)!
+      const toolOf = (name: string) => tools.find(tool => tool.function.name === name)!
+      const read = async () => {
+        const result = await toolOf('builtIn_readRecipe').execute({ name: 'Notes' }, { toolCallId: 'read', messages: [] })
+        reads.push(JSON.parse(String(result)).status)
+      }
+      const stop = new AbortController()
+      const proposal = toolOf('builtIn_proposeRecipe').execute({ recipe: null, name: 'Notes', description: 'Keeps notes.', instructions: 'Keep a note.', style: 'instructions', keywords: null, background: false, question: null, answerType: null, answers: null, module: null, moduleEdits: null, cards: null, permissions: null }, { toolCallId: 'propose', messages: [], abortSignal: stop.signal })
+      await vi.waitFor(() => expect(recipes.recipes.some(recipe => recipe.name === 'Notes')).toBe(true))
+      await read()
+      await recipes.proposeChange(recipes.recipes.find(recipe => recipe.name === 'Notes')!.id, { instructions: 'Clean up.' })
+      await read()
+      stop.abort()
+      await proposal.catch(() => {})
+      await options?.onStreamEvent?.({ type: 'text-delta', text: 'Fine.' })
+      await options?.onStreamEvent?.({ type: 'finish' })
+    })
+    await chat.send({ sessionId, text: 'Go.', sentByCard: timer })
+    expect(reads).toEqual(['read', 'problems'])
+  })
+
   it('keeps the mark of the storage through a press that replaces the value, until the owner clears the storage', async () => {
     const { storage, timer, second, show } = await keepThroughFirstCard(card)
     expect(await second.dispatch('press')).toMatchObject({ hand: { send: 'Kept: Clean up.', mixed: true } })

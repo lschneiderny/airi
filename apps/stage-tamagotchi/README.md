@@ -153,6 +153,7 @@ An approved change of the code of the recipe turns that off.
 That choice covers only the work of its own recipe.
 When a turn that a card of one recipe started shows a card of another recipe or sends it an event, that card gets a mark (`mixed`).
 A background task of another recipe that such a turn starts gets the mark too, and so does its result.
+Once such a turn reads the steps or the code of another recipe, or uses one of its tools, all that the turn shows or starts after that gets the mark.
 The turns that a marked card starts, and the work that they start, use Ask on every lane, whatever the owner chose for either recipe.
 The mark is stored with the card, and nothing clears it.
 A marked card that writes the storage of its recipe marks the storage too, and each card that gets an event while the storage has the mark gets the mark.

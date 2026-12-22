@@ -113,6 +113,8 @@ interface CreateUseRecipeToolOptions {
   recipes: () => readonly Recipe[]
   /** Starts a background recipe in its own session. */
   start: StartRecipe
+  /** Called with a recipe before its steps reach the model or its run starts. */
+  onUse?: (recipe: Recipe) => void
   /**
    * Whether a code word of this turn started the recipe. It resolves after that start ends.
    * A second start runs the same task again, and each run sends its own notice.
@@ -138,6 +140,7 @@ export async function createUseRecipeTool(options: CreateUseRecipeToolOptions): 
         const resolved = resolveRecipeUse(recipes, parsed.output.name)
         if ('status' in resolved)
           return JSON.stringify(resolved)
+        options.onUse?.(resolved)
         if (!resolved.background)
           return JSON.stringify({ status: 'loaded', name: resolved.name, instructions: resolved.instructions.trim() } satisfies UseRecipeResult)
         if (await options.startedByMessage?.(resolved))

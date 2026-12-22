@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import type { BubbleCardOwner, BubblePart } from '../../../../libs/bubble-cards'
 import type { CardDispatchResult, CardHandEffects, CardHeldUse, CardPartHost } from '../../../../libs/bubble-cards/part-runtime'
-import type { CardEvent, CardScript } from '../../../../libs/bubble-cards/script'
+import type { CardScripts } from '../../../../libs/bubble-cards/recipe-scripts'
+import type { CardEvent } from '../../../../libs/bubble-cards/script'
 import type { ChatPartWake } from '../../../../types/chat'
 import type { CardEventPhase } from './card-node-view'
 
@@ -23,7 +24,7 @@ import { useCardAsk } from '../../../../stores/chat/card-ask'
 import { cardNoticeSource, cardPlaceKey, useCardRuntimeStore } from '../../../../stores/chat/card-runtime'
 import { useChatSessionStore } from '../../../../stores/chat/session-store'
 import { useRecipesStore } from '../../../../stores/recipes'
-import { storedOfCard } from '../card-stored'
+import { drawingOf } from '../card-stored'
 import { chatOwnerSendKey } from '../composables/use-reply-actions'
 
 /**
@@ -35,7 +36,7 @@ import { chatOwnerSendKey } from '../composables/use-reply-actions'
  */
 const props = defineProps<{
   part: BubblePart
-  script: CardScript
+  scripts: CardScripts
   /** The name of the card in the `cards` of the module. Without it, the card sits at the top of the module. */
   card?: string
   /** Who brought the card. The recipe of a card gives its capabilities and the steps for an ask. */
@@ -82,8 +83,8 @@ const state = computed(() => moving.value ? moving.value.state : props.part.stat
 
 // Gradients and clip paths name each other by id, so every card names its own ids apart from the other cards.
 const idPrefix = `card-${useId()}`
-/** The storage of the recipe, as the script reads it. */
-const sharedStored = computed(() => props.owner ? storedOfCard(props.script, props.owner, props.part) : null)
+/** The load of the module that this view uses, and the storage of the recipe as that script reads it. */
+const drawing = computed(() => drawingOf(props.scripts, props.owner, props.part))
 /** What a preview stored, which stays in the view. Until the preview stores, it reads the storage of the recipe. */
 const previewStored = shallowRef<{ value: unknown }>()
 /** Set once the owner acts on a preview, which then says that nothing it does is saved. */
@@ -92,14 +93,14 @@ const previewTouched = shallowRef(false)
  * The note shows only on a card whose recipe keeps a storage. Its preview starts from data that the owner stored, so a
  * count that goes back after the preview reads as a fault. A card without a storage starts empty every time.
  */
-const declaresStorage = computed(() => Boolean(props.script.storage()))
-const stored = computed(() => previewStored.value ? previewStored.value.value : sharedStored.value)
+const declaresStorage = computed(() => Boolean(drawing.value.script.storage()))
+const stored = computed(() => previewStored.value ? previewStored.value.value : drawing.value.stored)
 
 /** Ticks while a card that counts time from `Date` shows, so it draws again. Nothing stores the ticks. */
 const clock = shallowRef(0)
 const node = computed(() => {
   void clock.value
-  const read = readCardNode(props.script.view(props.part.data, state.value, props.card, stored.value), idPrefix).node
+  const read = readCardNode(drawing.value.script.view(props.part.data, state.value, props.card, stored.value), idPrefix).node
   // A script can fail on a state that the card table did not see when it chose this card, for example under a drag or on
   // a tick of the clock. The error reaches the bubble, which draws the part with the card under this one, or its text.
   if (!read)
@@ -131,7 +132,7 @@ watch(() => context.preview, (on) => {
 function createPreviewRuntime() {
   const { ask } = useCardAsk()
   const host: CardPartHost = {
-    script: async () => ({ script: props.script, card: props.card }),
+    script: async () => ({ script: drawing.value.script, card: props.card }),
     read: () => previewEnded.value ? undefined : { data: props.part.data, state: state.value, text: props.part.text, wake: previewWake.value },
     write: async (change) => {
       if (change.ended)
@@ -150,7 +151,7 @@ function createPreviewRuntime() {
     purpose: kind => recipe.value?.permissions?.find(entry => entry.kind === kind)?.purpose ?? '',
     // The value was read for the version of this script. A preview sends nothing to the chat, so it needs no mark.
     stored: async () => {
-      const storage = props.script.storage()
+      const storage = drawing.value.script.storage()
       return storage && { value: stored.value, version: storage.version }
     },
     // A preview stores nothing: what its card keeps stays in this view.
@@ -201,8 +202,8 @@ async function decide(choice: 'once' | 'always' | 'deny') {
 function dispatch(event: CardEvent, base?: { state: unknown, text: string }): Promise<CardDispatchResult> {
   if (preview)
     return preview.dispatch(event, 'hand', { base })
-  // The script of this view made the state of a drag, so what the script drew before can be in it.
-  return runtimeStore.dispatch(place.value!, event, 'hand', { base, mixed: Boolean(base) && props.script.drewMixed })
+  // The script of this view named the event, its value, and the state of a drag, so its mark goes along.
+  return runtimeStore.dispatch(place.value!, event, 'hand', { base, mixed: drawing.value.mixed })
 }
 
 /** Runs the effects that need the hand of the owner in this view. */
@@ -278,7 +279,7 @@ async function onEvent(event: CardEvent, phase: CardEventPhase) {
     previewTouched.value = true
   if (phase === 'move') {
     // A move only draws. Every other effect waits for the end, so a drag never sends on each frame.
-    const outcome = props.script.explainOn(event, props.part.data, state.value, props.card, stored.value)
+    const outcome = drawing.value.script.explainOn(event, props.part.data, state.value, props.card, stored.value)
     const update = 'effects' in outcome ? outcome.effects?.update : undefined
     if (update)
       moving.value = { state: update.state, text: update.text ?? props.part.text }

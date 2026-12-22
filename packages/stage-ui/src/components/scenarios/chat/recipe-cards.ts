@@ -1,7 +1,7 @@
 import type { MaybeRefOrGetter } from 'vue'
 
 import type { BubbleCardEntry, BubbleCardOwner } from '../../../libs/bubble-cards'
-import type { CardScript } from '../../../libs/bubble-cards/script'
+import type { CardScripts } from '../../../libs/bubble-cards/recipe-scripts'
 import type { Recipe } from '../../../stores/recipes'
 
 import { errorMessageFrom } from '@moeru/std'
@@ -15,27 +15,32 @@ import { chatBubbleCards, defineScriptCard } from './bubble-cards'
 type RecipeCardSource = Pick<Recipe, 'id' | 'module' | 'cards'>
 
 /**
- * The cards of a recipe, ready for the card table or for a preview. The card scripts share one load of the recipe
- * module. A module that does not load leaves the cards out, so their parts fall to their text. `dispose` frees it.
+ * The cards of a recipe, ready for the card table or for a preview. The card scripts share two loads of the recipe
+ * module, see `CardScripts`. A module that does not load leaves the cards out, so their parts fall to their text.
+ * `dispose` frees both.
  */
 export async function loadRecipeCards(recipe: RecipeCardSource): Promise<{ entries: BubbleCardEntry[], dispose: () => void }> {
   const cards = recipe.cards ?? []
   const owner: BubbleCardOwner = { type: 'recipe', id: recipe.id }
-  let script: CardScript | undefined
+  let scripts: CardScripts | undefined
   if (recipe.module && cards.length > 0) {
     try {
       // QuickJS loads only for a recipe with card scripts, so the chat does not carry it until one comes.
       const { CardScript } = await import('../../../libs/bubble-cards/script')
-      script = await CardScript.load(recipe.module, `recipe-${recipe.id}.js`)
+      const own = await CardScript.load(recipe.module, `recipe-${recipe.id}.js`)
+      scripts = { own, mixed: await CardScript.load(recipe.module, `recipe-${recipe.id}.js`) }
     }
     catch (error) {
       console.warn(`[recipes] The module of the recipe "${recipe.id}" did not load:`, errorMessageFrom(error))
     }
   }
-  const entries = script
-    ? cards.map(card => defineScriptCard({ kind: recipeCardKind(recipe.id, card.name), owner, script: script!, name: card.name }))
+  const entries = scripts
+    ? cards.map(card => defineScriptCard({ kind: recipeCardKind(recipe.id, card.name), owner, scripts: scripts!, name: card.name }))
     : []
-  return { entries, dispose: () => script?.dispose() }
+  return { entries, dispose: () => {
+    scripts?.own.dispose()
+    scripts?.mixed.dispose()
+  } }
 }
 
 /** The cards of one recipe, outside the card table, for a preview that draws a recipe before it is usable. */

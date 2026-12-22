@@ -2,7 +2,7 @@ import type { InferOutput } from 'valibot'
 import type { FunctionalComponent } from 'vue'
 
 import type { BubbleCardEntry, BubbleCardOwner, BubblePart } from '../../../libs/bubble-cards'
-import type { CardScript } from '../../../libs/bubble-cards/script'
+import type { CardScripts } from '../../../libs/bubble-cards/recipe-scripts'
 import type { ChatSlices } from '../../../types/chat'
 
 import { array, check, number, object, optional, pipe, safeParse, string } from 'valibot'
@@ -18,7 +18,7 @@ import { bubbleAssets, BubbleCards, defineBubbleCard } from '../../../libs/bubbl
 import { readCardNode } from '../../../libs/bubble-cards/card-node'
 import { useBackgroundStore } from '../../../stores/background'
 import { questionsText } from '../../../tools/ask-questions'
-import { storedOfCard } from './card-stored'
+import { drawingOf } from './card-stored'
 
 const imageDataSchema = pipe(
   object({
@@ -99,7 +99,7 @@ export function defineScriptCard(card: {
   kind: string
   replaces?: true
   owner: BubbleCardOwner
-  script: CardScript
+  scripts: CardScripts
   /** The name of the card in the `cards` of the module. */
   name?: string
 }): BubbleCardEntry {
@@ -109,9 +109,10 @@ export function defineScriptCard(card: {
     owner: card.owner,
     // A part whose script returns no element falls to the next card, and at last to its text.
     draw: (part) => {
-      if (!readCardNode(card.script.view(part.data, part.state, card.name, storedOfCard(card.script, card.owner, part)), 'draw').node)
+      const { script, stored } = drawingOf(card.scripts, card.owner, part)
+      if (!readCardNode(script.view(part.data, part.state, card.name, stored), 'draw').node)
         return undefined
-      return { component: ScriptCard, props: { part, script: card.script, card: card.name, owner: card.owner } }
+      return { component: ScriptCard, props: { part, scripts: card.scripts, card: card.name, owner: card.owner } }
     },
   }
 }

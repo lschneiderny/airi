@@ -240,12 +240,6 @@ export class CardScript {
   }
 
   /**
-   * Set once this load of the module drew the work of another recipe. The module can keep it in a variable, so each
-   * state that it makes later can hold that work too.
-   */
-  drewMixed = false
-
-  /**
    * What `view` returns for this part, as JSON, or `undefined` when the script fails. `readCardNode` reads it.
    *
    * @param data What the producer of the part made.

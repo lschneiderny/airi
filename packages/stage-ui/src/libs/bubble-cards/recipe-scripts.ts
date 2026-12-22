@@ -3,12 +3,20 @@ import type { Recipe } from '@proj-airi/core-agent'
 import type { CardScript } from './script'
 
 /**
+ * Two loads of one module. A module can keep a value in a variable between two calls, so the calls that read the work of
+ * another recipe run in `mixed`, and no call of `own` finds that work.
+ */
+export interface CardScripts {
+  own: CardScript
+  mixed: CardScript
+}
+
+/**
  * The loaded module of each recipe, for the tools of the recipes and the runtime of their parts. A module loads once
  * and stays until its recipe changes the module or leaves the usable recipes. A caller reads a script and uses it at
  * once, without an await between, so a release never frees a script in use.
  *
- * A module can keep a value in a variable between two calls. So the calls that read the work of another recipe (`mixed`)
- * run in a second load of the module, and no other call finds that work there.
+ * The calls that read the work of another recipe (`mixed`) use a load of their own, as in {@link CardScripts}.
  */
 const loaded = new Map<string, { recipeId: string, module: string, script: Promise<CardScript> }>()
 

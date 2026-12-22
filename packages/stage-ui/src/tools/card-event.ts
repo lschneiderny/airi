@@ -63,17 +63,17 @@ function partOf(messages: readonly ChatHistoryItem[], kind: string, partId: stri
  */
 export async function createCardEventTool(options: {
   recipes: readonly Recipe[]
-  /** The card that started the turn, if one did. */
-  sentByCard: ChatCardSender | undefined
+  /** The card that started the turn, if one did. The turn can get the mark while it runs. */
+  card: () => ChatCardSender | undefined
   sessionId: string
   messages: () => readonly ChatHistoryItem[]
-  /** `mixed` marks the part, because a card of another recipe started the turn. A part in this reply got its mark when it showed. */
-  dispatch: (place: CardPlace, event: CardEvent, mixed: boolean) => Promise<CardDispatchResult>
+  /** `mixed` marks the part, because the work of another recipe reached the turn. */
+  dispatch: (place: CardPlace, event: CardEvent, mixed: boolean, recipeId: string) => Promise<CardDispatchResult>
   /** The turn acts with the grant of the owner for one recipe, so the answer of a marked card stays out of it. */
-  hidesMixed: boolean
+  hidesMixed: () => boolean
   /** The parts that the reply of this turn shows, in order. */
   partsInReply: () => readonly { partId: string, kind: string }[]
-  dispatchAfterReply: (partId: string, event: CardEvent) => void
+  dispatchAfterReply: (partId: string, event: CardEvent, mixed: boolean) => void
 }): Promise<Tool[]> {
   const cards = options.recipes.flatMap(recipe => (recipe.module ? recipe.cards ?? [] : []).map(card => ({ recipe, card, kind: recipeCardKind(recipe.id, card.name) })))
   if (cards.length === 0)
@@ -105,9 +105,10 @@ export async function createCardEventTool(options: {
           return JSON.stringify({ status: 'problems', problems: ['The value is not JSON text.'] } satisfies CardEventResult)
         }
         const event = { name: parsed.output.name, value }
+        const mixed = mixesRecipes(options.card(), entry.recipe.id)
         const inReply = options.partsInReply().findLast(part => part.kind === entry.kind && (parsed.output.part === null || part.partId === parsed.output.part))
         if (inReply) {
-          options.dispatchAfterReply(inReply.partId, event)
+          options.dispatchAfterReply(inReply.partId, event, mixed)
           return JSON.stringify({ status: 'waits' } satisfies CardEventResult)
         }
         const found = partOf(options.messages(), entry.kind, parsed.output.part)
@@ -117,9 +118,9 @@ export async function createCardEventTool(options: {
             : `This conversation shows no card of the kind "${entry.kind}" with the part "${parsed.output.part}". Give the part that builtIn_showPart returned, or null for the latest card.`
           return JSON.stringify({ status: 'problems', problems: [problem] } satisfies CardEventResult)
         }
-        const result = await options.dispatch({ sessionId: options.sessionId, messageId: found.messageId, partId: found.part.id, kind: entry.kind }, event, mixesRecipes(options.sentByCard, entry.recipe.id))
+        const result = await options.dispatch({ sessionId: options.sessionId, messageId: found.messageId, partId: found.part.id, kind: entry.kind }, event, mixed, entry.recipe.id)
         // The text and the problem both come from the script, which read the marked work.
-        if (result.mixed && options.hidesMixed)
+        if (result.mixed && options.hidesMixed())
           return JSON.stringify({ status: 'hidden' } satisfies CardEventResult)
         if (result.status === 'problem')
           return JSON.stringify({ status: 'problems', problems: [result.problem] } satisfies CardEventResult)

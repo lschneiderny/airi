@@ -41,6 +41,7 @@ import { extractMessageText } from '../libs/chat-message'
 import { CONVERSATION_COMPACT_FLAG } from '../libs/feature-flags'
 import { syncedRoles } from '../libs/pinia/synced-context'
 import { createChatAnalyticsHooks } from '../libs/product-signals/events/chat'
+import { changedKeys } from '../libs/recipe-content'
 import { getSpeechBusContext, voiceGenerationEnded } from '../services/speech/bus'
 import { projectApprovalHistory } from '../tools/approval-projection'
 import { ASK_QUESTIONS_TOOL_NAME, askQuestionsContent, composeAskQuestionsPrompt, createAskQuestionsTool } from '../tools/ask-questions'
@@ -531,6 +532,12 @@ export const useChatStore = defineStore('chat', () => {
    * Each value resolves to whether the start succeeded. The recipe tool reads it to skip a second start.
    */
   const codeWordStarts = new Map<string, Map<string, Promise<boolean>>>()
+  /**
+   * The turns of a card that read or used another recipe, by turn key. What such a turn does from then on has the mark
+   * `mixed`, so a grant that the owner gives later never covers it. A key stays after its turn, because the result of a
+   * terminal command comes later.
+   */
+  const mixedTurns = new Set<string>()
 
   /**
    * Audio input reaches a model whose catalog entry lists audio input, over Chat Completions or a Responses endpoint
@@ -603,7 +610,9 @@ export const useChatStore = defineStore('chat', () => {
 
   async function notifyConversation(sessionId: string, notice: NoticeInput, options: NoticeOptions = {}) {
     try {
-      return await notices.deliver(sessionId, notice, options)
+      // A result that continues a turn keeps what the turn became after the request of the command left.
+      const sentByCard = options.continueFrom ? cardOfTurn(sessionId, options.continueFrom.turnId, notice.sentByCard) : notice.sentByCard
+      return await notices.deliver(sessionId, { ...notice, ...(sentByCard ? { sentByCard } : {}) }, options)
     }
     catch (error) {
       console.warn('[chat] Failed to deliver a notice:', errorMessageFrom(error))
@@ -795,6 +804,20 @@ export const useChatStore = defineStore('chat', () => {
     return Boolean(card && !card.mixed && recipes.recipes.find(recipe => recipe.id === card.recipeId)?.keepsSessionMode?.length)
   }
 
+  /** The card that started a turn, with the mark once the turn read or used another recipe. */
+  function cardOfTurn(sessionId: string, turnId: string, card: ChatCardSender | undefined) {
+    return card && mixedTurns.has(JSON.stringify([sessionId, turnId])) ? { ...card, mixed: true as const } : card
+  }
+
+  /**
+   * Notes that a turn read or used the recipe `recipeId`, or marked work. A turn that acts with a grant reaches neither,
+   * and it must not lose its boundary, so it never gets the mark.
+   */
+  function noteRecipeUse(sessionId: string, turnId: string, card: ChatCardSender | undefined, recipeId: string, mixed = false) {
+    if (card && !actsWithGrant(card) && (mixed || recipeId !== card.recipeId))
+      mixedTurns.add(JSON.stringify([sessionId, turnId]))
+  }
+
   /** The recipes that a turn can read, proposals included. */
   function recipesIn(card: ChatCardSender | undefined) {
     return actsWithGrant(card) ? recipes.recipes.filter(recipe => recipe.id === card?.recipeId) : recipes.recipes
@@ -865,44 +888,64 @@ export const useChatStore = defineStore('chat', () => {
       return tools
     // The card comes from the running turn. Its message can be deleted while the turn runs.
     const { conversationId: sessionId, turnId, sentByCard } = correlation
+    const card = () => cardOfTurn(sessionId, turnId, sentByCard)
+    const noteUse = (recipeId: string, mixed = false) => noteRecipeUse(sessionId, turnId, sentByCard, recipeId, mixed)
     const sourceTools = async () => typeof tools === 'function' ? await tools() ?? [] : tools ?? []
     /** The tools of recipes in this session: the tools of their modules, their cards, and the events of their cards. */
     const recipeTools = async (usable: readonly Recipe[]) => [
-      ...await createShowPartTool(usable, sentByCard, (partId, kind) => cardRuntime.showInReply(turnId, partId, kind)),
+      ...await createShowPartTool(usable, card, (partId, kind) => cardRuntime.showInReply(turnId, partId, kind)),
       ...await createCardEventTool({
         recipes: usable,
-        sentByCard,
+        card,
         sessionId,
         messages: () => chatSession.getSessionMessages(sessionId),
-        hidesMixed: actsWithGrant(sentByCard),
-        dispatch: (place, event, mixed) => cardRuntime.dispatch(place, event, 'model', { mixed }),
+        hidesMixed: () => actsWithGrant(card()),
+        dispatch: async (place, event, mixed, recipeId) => {
+          const result = await cardRuntime.dispatch(place, event, 'model', { mixed })
+          noteUse(recipeId, result.mixed)
+          return result
+        },
         partsInReply: () => cardRuntime.partsInReply(turnId),
-        dispatchAfterReply: (partId, event) => cardRuntime.dispatchAfterReply(turnId, partId, event),
+        dispatchAfterReply: (partId, event, mixed) => cardRuntime.dispatchAfterReply(turnId, partId, event, mixed),
       }),
       ...await createRecipeTools(usable, async (recipe) => {
         const userId = chatSession.index?.userId
         const record = userId ? await recipeStorage.load(recipe.id, userId) : undefined
-        if (record?.mixed && actsWithGrant(sentByCard))
+        if (record?.mixed && actsWithGrant(card()))
           throw new Error('A card started this turn, and the stored data of this recipe can hold the work of another recipe, so the tool cannot read it here.')
-        return { record, mixed: record?.mixed === true || mixesRecipes(sentByCard, recipe.id) }
+        const mixed = record?.mixed === true || mixesRecipes(card(), recipe.id)
+        noteUse(recipe.id, record?.mixed)
+        return { record, mixed }
       }),
     ]
     // A recipe's own session runs only that recipe, with its tools and its cards. It cannot start recipes, save them, or
     // choose silence.
     if (isTaskSession(sessionId)) {
       const recipeId = chatSession.sessionMetas[sessionId]?.recipeId
-      return async () => [...await sourceTools(), ...await recipeTools(usableIn(sentByCard).filter(recipe => recipe.id === recipeId))]
+      return async () => [...await sourceTools(), ...await recipeTools(usableIn(card()).filter(recipe => recipe.id === recipeId))]
     }
     // Only the owner's private conversations start or save recipes. Each recipe runs in its own space.
     const ownerOnly = isOwnerSession(sessionId)
-    /** The proposals that this turn wrote. The model reads them again when the owner asks for changes. */
-    const written = new Set<string>()
+    /**
+     * The proposals as this turn wrote them. The model reads them again when the owner asks for changes. Another turn can
+     * change the same record, so one that differs is not of this turn any more.
+     */
+    const written = new Map<string, Recipe>()
+    const wroteAsIs = (recipe: Recipe) => {
+      const own = written.get(recipe.id)
+      return own !== undefined && changedKeys(own, recipe).length === 0
+    }
+    const readable = () => {
+      const read = recipesIn(card())
+      return [...read, ...recipes.recipes.filter(recipe => wroteAsIs(recipe) && !read.includes(recipe))]
+    }
     return async () => [
       ...await sourceTools(),
       ...(ownerOnly
         ? await createUseRecipeTool({
-            recipes: () => recipesIn(sentByCard),
-            start: (recipe, task) => startRecipe(recipe, { parentSessionId: sessionId, task, sentByCard }),
+            recipes: () => recipesIn(card()),
+            start: (recipe, task) => startRecipe(recipe, { parentSessionId: sessionId, task, sentByCard: card() }),
+            onUse: recipe => noteUse(recipe.id),
             startedByMessage: recipe => codeWordStarts.get(JSON.stringify([sessionId, turnId]))?.get(recipe.id) ?? false,
           })
         : []),
@@ -910,21 +953,21 @@ export const useChatStore = defineStore('chat', () => {
       ...(ownerOnly
         ? await createProposeRecipeTool({
             turnId,
-            recipes: () => {
-              const read = recipesIn(sentByCard)
-              return [...read, ...recipes.recipes.filter(recipe => written.has(recipe.id) && !read.includes(recipe))]
-            },
+            recipes: readable,
+            onUse: recipe => wroteAsIs(recipe) || noteUse(recipe.id),
             propose: async (recipe) => {
               const proposal = await recipes.propose(recipe, 'model')
-              written.add(proposal.id)
+              written.set(proposal.id, proposal)
               return proposal
             },
             proposeChange: async (targetId, fields) => {
-              // A change that waited before this turn can hold the work of another recipe, and the new one goes into it.
-              const waited = recipes.recipes.some(recipe => recipe.replaces === targetId && !written.has(recipe.id))
+              const read = readable()
+              const before = read.find(recipe => recipe.replaces === targetId) ?? read.find(recipe => recipe.id === targetId)
               const proposal = await recipes.proposeChange(targetId, fields)
-              if (proposal && !waited)
-                written.add(proposal.id)
+              // The record can hold a change that another turn wrote, also one that came just now. The turn reads the
+              // record again only when it holds nothing but what the turn read and wrote.
+              if (proposal && before && changedKeys({ ...before, ...fields }, proposal).length === 0)
+                written.set(proposal.id, proposal)
               return proposal
             },
             approve: (id, shown) => recipes.accept(id, shown),
@@ -942,7 +985,7 @@ export const useChatStore = defineStore('chat', () => {
       ...(asksQuestions(sessionId) ? await createAskQuestionsTool() : []),
       // The cards of the usable recipes draw the parts that their steps show, and the model sends events to the cards
       // that are already in the chat, in the owner's own chat.
-      ...(ownerOnly ? await recipeTools(usableIn(sentByCard)) : []),
+      ...(ownerOnly ? await recipeTools(usableIn(card())) : []),
     ]
   }
 
@@ -2013,6 +2056,7 @@ export const useChatStore = defineStore('chat', () => {
                 decisions,
                 recipes: usableIn(extra.sentByCard),
                 start: recipe => startRecipe(recipe, { parentSessionId: payload.sessionId, task: taskOf(payload.text, extra.sentByCard), sentByCard: extra.sentByCard }),
+                onUse: recipe => noteRecipeUse(payload.sessionId, payload.messageId, extra.sentByCard, recipe.id),
               })
             : []),
         ]
@@ -2048,6 +2092,9 @@ export const useChatStore = defineStore('chat', () => {
       await Promise.all([recipes.ready(), memory.ready()])
       abort.signal.throwIfAborted()
       invoked = unprompted ? [] : keywordRecipesFor(payload, cardSend)
+      // Their steps are in the message, so the turn has read them from its start.
+      for (const recipe of invoked)
+        noteRecipeUse(payload.sessionId, messageId, cardSend.sentByCard, recipe.id)
       return prepareSend({ ...payload, messageId }, abort.signal, voice, { ...cardSend, skills: invokedSkillsOf(invoked) }, invoked, unprompted)
     }, options => storedNotice ? runtime.submitNotice(storedNotice, options) : runtime.submit(payload.text, options, payload.sessionId))
     // A background recipe starts once the owner's message is stored, so its task never runs for a refused send.

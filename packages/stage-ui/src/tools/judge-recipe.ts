@@ -98,6 +98,8 @@ interface CreateJudgeRecipeToolOptions {
   /** Usable recipes that an answer can lead to. */
   recipes: readonly Recipe[]
   start: StartJudgedRecipe
+  /** Called with each recipe whose content the result gives the model: the decision, and the recipe that its answer leads to. */
+  onUse?: (recipe: Recipe) => void
 }
 
 /**
@@ -120,6 +122,7 @@ export async function createJudgeRecipeTool(options: CreateJudgeRecipeToolOption
         const target = options.recipes.find(recipe => recipe.id === action.recipeId)
         if (!target)
           return REPLY_AS_USUAL
+        options.onUse?.(target)
         if (target.decision)
           return { next: `Next, ${judgmentSkillText(target)}`, follow: { kind: 'recipe', name: target.name, mode: 'decision' } }
         if (target.background) {
@@ -152,6 +155,7 @@ export async function createJudgeRecipeTool(options: CreateJudgeRecipeToolOption
         const recipe = options.decisions.find(entry => entry.name.trim().toLowerCase() === wanted)
         if (!recipe?.decision)
           return JSON.stringify({ status: 'invalid', reason: `No invoked decision recipe has that name. Decision recipes: ${options.decisions.map(entry => entry.name).join(', ')}.` } satisfies JudgeResult)
+        options.onUse?.(recipe)
         const judged = judgeDecision(recipe.decision, parsed.output.answer)
         if (typeof judged === 'string')
           return JSON.stringify({ status: 'invalid', reason: judged } satisfies JudgeResult)

@@ -296,7 +296,7 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
    * events in the same turn. Each event waits until the reply is stored, because the runtime reads and writes stored
    * parts. The turn and the store of its reply run in this context, so these functions run here without sync.
    */
-  const replies = new Map<string, Array<{ partId: string, kind: string, events: CardEvent[] }>>()
+  const replies = new Map<string, Array<{ partId: string, kind: string, events: Array<{ event: CardEvent, mixed: boolean }> }>>()
 
   /** Notes a part that the reply of a turn shows. */
   function showInReply(turnId: string, partId: string, kind: string) {
@@ -308,9 +308,9 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
     return replies.get(turnId) ?? []
   }
 
-  /** Keeps an event of the model for a part of the reply of a turn, until the reply is stored. */
-  function dispatchAfterReply(turnId: string, partId: string, event: CardEvent) {
-    replies.get(turnId)?.find(part => part.partId === partId)?.events.push(event)
+  /** Keeps an event of the model for a part of the reply of a turn, with its mark, until the reply is stored. */
+  function dispatchAfterReply(turnId: string, partId: string, event: CardEvent, mixed: boolean) {
+    replies.get(turnId)?.find(part => part.partId === partId)?.events.push({ event, mixed })
   }
 
   /**
@@ -324,8 +324,8 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
       const message = messages.findLast(entry => entry.role === 'assistant' && entry.slices?.some(slice => slice.type === 'part' && slice.id === part.partId))
       if (!message?.id)
         continue
-      for (const event of part.events)
-        await dispatch({ sessionId, messageId: message.id, partId: part.partId, kind: part.kind }, event, 'model')
+      for (const { event, mixed } of part.events)
+        await dispatch({ sessionId, messageId: message.id, partId: part.partId, kind: part.kind }, event, 'model', { mixed })
     }
   }
 

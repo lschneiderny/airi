@@ -391,6 +391,8 @@ interface CreateProposeRecipeToolOptions {
   turnId: string
   /** Every recipe of the owner, the ones that wait for approval included, so the model can read and change them. */
   recipes: () => readonly Recipe[]
+  /** Called with a recipe before its content, or a problem of its content, reaches the model. */
+  onUse?: (recipe: Recipe) => void
   /** Stores the proposal unapproved, so Settings lists it while the owner decides. */
   propose: (recipe: RecipeContent) => Promise<Recipe>
   /**
@@ -472,6 +474,8 @@ export async function createProposeRecipeTool(options: CreateProposeRecipeToolOp
         if (!target && parsed.output.moduleEdits)
           return approvalProblems(['Recipe not saved: moduleEdits changes the code of a recipe that exists, so it needs recipe. A new recipe gives module.'])
         const draft = target && draftOf(read, target)
+        if (draft)
+          options.onUse?.(draft)
         const input = draft ? changedInput(inputOf(draft), parsed.output) : parsed.output
         if (typeof input === 'string')
           return approvalProblems([`Recipe not saved: ${input}`])
@@ -576,6 +580,7 @@ export async function createProposeRecipeTool(options: CreateProposeRecipeToolOp
         if (!recipe)
           return JSON.stringify({ status: 'problems', problems: [`No recipe is named "${parsed.success ? parsed.output.name : ''}". The recipes: ${listed.join(', ') || 'none'}.`] })
         const draft = draftOf(read, recipe)
+        options.onUse?.(draft)
         return JSON.stringify({
           status: 'read',
           approved: recipe.approved,
