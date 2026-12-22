@@ -21,12 +21,24 @@ export function composeSystemPrompt(identity: string) {
   return CHAT_FORMAT_RULES + identity
 }
 
+function recipeSteps(recipe: Recipe) {
+  const purpose = recipe.description.trim() ? `Purpose: ${recipe.description.trim()}\n` : ''
+  return `${purpose}Recipe steps:\n${recipe.instructions.trim()}`
+}
+
 /**
  * Prompt part of a session that is a recipe's own space. It follows the identity and stays the same for every run there, so the prefix stays cacheable.
  * The recipe reports a result to the conversation.
  */
 export function composeRecipeSpacePrompt(recipe: Recipe) {
-  const purpose = recipe.description.trim() ? `Purpose: ${recipe.description.trim()}\n` : ''
-  const steps = `${purpose}Recipe steps:\n${recipe.instructions.trim()}`
+  const steps = recipeSteps(recipe)
   return `\n\nYou run the recipe "${recipe.name}" in its own space for your conversation with the owner. Each message here is a task from that conversation. Your reply is the recipe's result: the conversation receives it and decides what to tell the owner, so report what you found or did, briefly.\n\n${steps}`
+}
+
+/**
+ * Prompt part of a request in which a card of the recipe asks the character. It follows the identity and stays the same
+ * for every ask of the recipe, so the prefix stays cacheable. The card's own words arrive in the user message.
+ */
+export function composeCardAskPrompt(recipe: Recipe) {
+  return `\n\nA card of your recipe "${recipe.name}" asks you something. Your reply goes back to the card, not to the chat, and nobody else reads it. You have no tools for this reply. Answer the request in one reply. When the request asks for JSON, write only the JSON.\n\n${recipeSteps(recipe)}`
 }
