@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { ensureServerChannelConfigDefaults } from './config'
+import { ensureServerChannelConfigDefaults, mergeServerChannelConfig } from './config'
 
 describe('ensureServerChannelConfigDefaults', () => {
   it('keeps an existing auth token', () => {
@@ -38,4 +38,11 @@ describe('ensureServerChannelConfigDefaults', () => {
     })
     expect(generateToken).toHaveBeenCalledOnce()
   })
+})
+
+it('keeps TLS and the token when a window changes only the hostname', () => {
+  const current = { authToken: 'current-token', hostname: '127.0.0.1', tlsConfig: {} }
+
+  expect(mergeServerChannelConfig({ hostname: '0.0.0.0' }, current)).toEqual({ ...current, hostname: '0.0.0.0' })
+  expect(mergeServerChannelConfig({ tlsConfig: null }, current)).toEqual({ ...current, tlsConfig: null })
 })

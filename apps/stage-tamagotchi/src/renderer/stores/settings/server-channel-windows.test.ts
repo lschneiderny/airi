@@ -34,7 +34,7 @@ vi.mock('@proj-airi/electron-vueuse', () => ({
         await new Promise(resolve => setTimeout(resolve, 0))
         if (++main.applies > applyLimit)
           throw new Error('The windows apply the server channel config without end')
-        const next = { hostname: config.hostname ?? main.config.hostname, tlsConfig: config.tlsConfig ?? null, authToken: config.authToken || `new-token-${++main.tokens}` }
+        const next = { hostname: config.hostname ?? main.config.hostname, tlsConfig: config.tlsConfig === undefined ? main.config.tlsConfig : config.tlsConfig, authToken: (config.authToken ?? main.config.authToken) || `new-token-${++main.tokens}` }
         if (next.authToken !== main.config.authToken || next.hostname !== main.config.hostname)
           main.restarts++
         main.config = next
@@ -133,7 +133,7 @@ async function settle(steps = 500) {
 // Every window applied each change of the stored server channel config, also one that another window made. "Delete all
 // data" removes the stored token, so each window applied an empty token, the main process gave each one a new token, and
 // each window then applied the token that it read from another one, which restarted the server channel without end.
-it('restarts the server channel once when "Delete all data" runs with several windows open', async () => {
+it('restarts the server channel once when "Delete all data" runs with several windows open, and no window brings the old token back', async () => {
   const stage = openWindow()
   const settings = openWindow()
   const onboarding = openWindow()
@@ -151,4 +151,12 @@ it('restarts the server channel once when "Delete all data" runs with several wi
   expect(main.applies).toBe(1)
   expect(main.restarts).toBe(1)
   expect(main.config.authToken).toBe('new-token-1')
+
+  // ROOT CAUSE:
+  // A window sent its whole config with each change, so one that still showed the old token brought it back.
+  settings.settings.hostname = '0.0.0.0'
+  await settle()
+
+  expect(main.config).toEqual({ authToken: 'new-token-1', hostname: '0.0.0.0', tlsConfig: null })
+  expect(settings.settings.authToken).toBe('new-token-1')
 })
