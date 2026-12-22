@@ -16,6 +16,7 @@ import { useLlmToolsStore } from '@proj-airi/stage-ui/stores/ai/chat-llm/tools'
 import { useChatStore } from '@proj-airi/stage-ui/stores/chat'
 import { useCardRuntimeStore } from '@proj-airi/stage-ui/stores/chat/card-runtime'
 import { useChatSessionStore } from '@proj-airi/stage-ui/stores/chat/session-store'
+import { useAiriCardStore } from '@proj-airi/stage-ui/stores/modules/airi-card'
 import { useConsciousnessStore } from '@proj-airi/stage-ui/stores/modules/consciousness'
 import { useRecipeStorageStore } from '@proj-airi/stage-ui/stores/recipe-storage'
 import { useRecipesStore } from '@proj-airi/stage-ui/stores/recipes'
@@ -62,6 +63,8 @@ async function setup() {
   const sessions = useChatSessionStore(pinia)
   const situation = useSituationStore(pinia)
   const recipes = useRecipesStore(pinia)
+  // A card report is announced only in a session of the character on stage.
+  useAiriCardStore(pinia).activeCardId = 'default'
   await sessions.initialize()
   // Sessions persist across the tests of this file, so each test talks in a session of its own.
   const sessionId = await sessions.createSession('default')
