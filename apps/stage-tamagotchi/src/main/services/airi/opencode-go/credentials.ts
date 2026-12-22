@@ -60,11 +60,19 @@ export class Credentials {
     return result
   }
 
-  set(providerId: string, apiKey: string): Promise<GoConfiguration> {
+  /**
+   * Stores a key, or clears it when `apiKey` is blank. Each change raises the revision.
+   *
+   * @param onlyIfUnset Changes nothing when `apiKey` is blank, or when a key was ever stored or cleared for the provider.
+   */
+  set(providerId: string, apiKey: string, { onlyIfUnset = false } = {}): Promise<GoConfiguration> {
     const operation = this.updates.then(async () => {
       if (this.disposed)
         throw new Error('OpenCode Go credential storage is disposed')
       const key = apiKey.trim()
+      const current = this.publicConfiguration(providerId)
+      if (onlyIfUnset && (!key || current.revision > 0))
+        return current
       let ciphertext = ''
       if (key) {
         await this.requireEncryption()
@@ -78,7 +86,7 @@ export class Credentials {
       const profile = {
         providerId,
         ciphertext,
-        revision: this.publicConfiguration(providerId).revision + 1,
+        revision: current.revision + 1,
         keyPreview: key ? `****${key.length > 8 ? key.slice(-4) : ''}` : '',
       }
       const next: Stored = {

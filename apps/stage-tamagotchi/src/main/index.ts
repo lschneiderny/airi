@@ -751,7 +751,8 @@ app.whenReady().then(async () => {
   // injeca.start() builds every registered service, so the overlay needs no consumer.
   if (isDesktopOverlayEnabled()) {
     injeca.provide('windows:desktop-overlay', {
-      dependsOn: { mcpManager, serverChannel, i18n },
+      // The network service must hear this window's transfer of old keys, which runs before its page mounts.
+      dependsOn: { mcpManager, serverChannel, i18n, goNetwork },
       build: async ({ dependsOn }) => setupDesktopOverlayWindow(dependsOn),
     })
   }

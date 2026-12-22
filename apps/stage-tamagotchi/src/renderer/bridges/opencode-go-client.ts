@@ -2,7 +2,7 @@ import type { createContext } from '@moeru/eventa/adapters/electron/renderer'
 
 import { defineInvoke } from '@moeru/eventa'
 
-import { goCancelRequest, goGetConfiguration, goOpenRequest, goReadChunk, goSetConfiguration } from '../../shared/eventa/opencode-go'
+import { goCancelRequest, goGetConfiguration, goOpenRequest, goReadChunk, goSetConfiguration, goTransferKey } from '../../shared/eventa/opencode-go'
 
 /** Adapts restricted IPC operations to the fetch contract used by the existing chat SDK. */
 export class GoClient {
@@ -18,6 +18,11 @@ export class GoClient {
 
   setConfiguration(providerId: string, apiKey: string) {
     return defineInvoke(this.context, goSetConfiguration)({ providerId, apiKey })
+  }
+
+  /** Hands main a key of an older release; see `goTransferKey`. */
+  transferKey(providerId: string, apiKey: string) {
+    return defineInvoke(this.context, goTransferKey)({ providerId, apiKey })
   }
 
   /** The provider selects its credential reference. Request bodies never select a destination or credentials. */

@@ -8,9 +8,9 @@ import { randomUUID } from 'node:crypto'
 import { defineInvokeHandler } from '@moeru/eventa'
 import { maxLength, minLength, optional, parse, picklist, pipe, regex, strictObject, string } from 'valibot'
 
-import { goCancelRequest, goClearConfigurations, goGetConfiguration, goOpenRequest, goReadChunk, goSetConfiguration } from '../../../../shared/eventa/opencode-go'
+import { goCancelRequest, goClearConfigurations, goGetConfiguration, goOpenRequest, goReadChunk, goSetConfiguration, goTransferKey } from '../../../../shared/eventa/opencode-go'
 import { onWindowClosed } from '../../../libs/electron/on-window-closed'
-import { createWindowContext } from '../../../libs/electron/window-context'
+import { createAppContext, createWindowContext, requireMainFrameSender } from '../../../libs/electron/window-context'
 import { Credentials } from './credentials'
 
 const identifier = pipe(string(), minLength(1), maxLength(256), regex(/^[\w.:/-]+$/))
@@ -60,7 +60,17 @@ class GoNetworkService {
   private readonly bindings = new Map<BrowserWindow, Binding>()
   private readonly requests = new Map<Binding, Map<string, RequestState>>()
   private readonly validationSession = `airi-validation-${randomUUID()}`
+  /** Hears every window, because each one can be the first that finds an old key in the renderer storage. */
+  private readonly app = createAppContext()
   private disposed = false
+
+  constructor() {
+    defineInvokeHandler(this.app.context, goTransferKey, async (input, options) => {
+      requireMainFrameSender(options)
+      const { providerId, apiKey } = parseInput(updateSchema, input)
+      return await this.credentials.set(providerId, apiKey, { onlyIfUnset: true })
+    })
+  }
 
   private authorize(binding: Binding, options?: { raw?: { ipcMainEvent?: IpcMainEvent } }) {
     const event = options?.raw?.ipcMainEvent
@@ -259,12 +269,14 @@ class GoNetworkService {
     this.disposed = true
     for (const binding of this.bindings.values())
       binding.close()
+    this.app.dispose()
     await this.credentials.dispose()
   }
 }
 
 /**
- * Construct after app.whenReady(). Bind only main/settings before renderer load,
+ * Construct after app.whenReady() and before the first window loads, because every window hands over old keys.
+ * Bind only main/settings before renderer load,
  * and await dispose during application shutdown.
  */
 export function createGoNetworkService(): { bindWindow: (window: BrowserWindow) => void, dispose: () => Promise<void> } {

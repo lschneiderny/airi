@@ -1,7 +1,7 @@
 # OpenCode Go main service
 
 Main owns encrypted per-provider credentials and window-scoped, pull-based requests.
-Construct `createGoNetworkService()` after `app.whenReady()`.
+Construct `createGoNetworkService()` after `app.whenReady()` and before the first window loads.
 Bind only main and settings windows before renderer load. Await `dispose()` from application shutdown.
 
 Use this service for desktop Go requests. Do not use it as a general HTTP proxy or in web clients.
@@ -19,6 +19,11 @@ This protects against process termination after acknowledgment, not every filesy
 Encryption uses the installed Electron asynchronous safeStorage APIs.
 Unavailable secure storage and Linux `basic_text` refuse nonempty writes and outbound decryption.
 Clearing a profile does not require encryption. `goClearConfigurations` removes every profile and the file, for "Delete all data".
+
+## Keys of older releases
+
+Every window can hand over a key that an older release kept in renderer storage (`goTransferKey`), also a window without a binding.
+Main stores it only while it never held a key for that provider. The answer holds the public configuration, never a key.
 
 ## Requests
 

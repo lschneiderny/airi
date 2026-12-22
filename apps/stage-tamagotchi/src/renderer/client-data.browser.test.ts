@@ -1,5 +1,7 @@
 import type { ElectronRendererEmitOptions } from '@moeru/eventa/adapters/electron/renderer'
 
+import type { GoConfiguration } from '../shared/eventa/opencode-go'
+
 import { createContext, defineInvokeHandler } from '@moeru/eventa'
 import {
   bootstrapClientStorage,
@@ -11,7 +13,7 @@ import {
 } from '@proj-airi/stage-shared/storage'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import { goGetConfiguration, goSetConfiguration } from '../shared/eventa/opencode-go'
+import { goTransferKey } from '../shared/eventa/opencode-go'
 import { GoClient } from './bridges/opencode-go-client'
 import { openClientData } from './client-data'
 
@@ -34,16 +36,17 @@ afterEach(async () => {
   await resetClientStorageForTesting({ bootstrap: false })
 })
 
-function mainKeyStore() {
+/** Main as the key transfer sees it: it takes a key only while it never held one, unless `transfer` answers instead. */
+function mainKeyStore(transfer?: (input: { providerId: string, apiKey: string }) => GoConfiguration | Promise<GoConfiguration>) {
   const context = createContext<undefined, ElectronRendererEmitOptions>()
   const stored: Record<string, string> = {}
   const read = (providerId: string) => ({ configured: providerId in stored, revision: providerId in stored ? 1 : 0, keyPreview: '' })
-  defineInvokeHandler(context, goGetConfiguration, ({ providerId }) => read(providerId))
-  defineInvokeHandler(context, goSetConfiguration, ({ providerId, apiKey }) => {
-    stored[providerId] = apiKey
+  defineInvokeHandler(context, goTransferKey, transfer ?? (({ providerId, apiKey }) => {
+    if (apiKey)
+      stored[providerId] ??= apiKey
     return read(providerId)
-  })
-  return { context, stored, client: new GoClient(context) }
+  }))
+  return { stored, client: new GoClient(context) }
 }
 
 const readLegacyArtistry = async () => null
@@ -88,9 +91,38 @@ it('finds the key when a follower window moved the data first', async () => {
   expect(await storedProviders(leader.id)).not.toContain('fixture-go-key')
 })
 
+// ROOT CAUSE:
+// A flush resolves also after a failed write, so the old copies lost a key that the new database still held.
+it('keeps the key in the old copies when the database does not store its removal', async () => {
+  const main = mainKeyStore()
+  const locked = mainKeyStore(() => ({ configured: false, revision: 0, keyPreview: '' }))
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  await openClientData({ leadership: 'leader-only', goClient: locked.client, readLegacyArtistry })
+  await restart()
+  const put = IDBObjectStore.prototype.put
+  const failing = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args: Parameters<IDBObjectStore['put']>) {
+    const request = put.apply(this, args)
+    if (this.name === 'settings')
+      this.transaction.abort()
+    return request
+  })
+
+  const profile = await openClientData({ leadership: 'leader-only', goClient: main.client, readLegacyArtistry })
+
+  expect(await storedProviders(profile.id)).toContain('fixture-go-key')
+  expect(localStorage.getItem(oldConfigured)).toContain('fixture-go-key')
+  expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('transfer failed'))
+  failing.mockRestore()
+  await restart()
+
+  await openClientData({ leadership: 'leader-only', goClient: main.client, readLegacyArtistry })
+
+  expect(await storedProviders(profile.id)).not.toContain('fixture-go-key')
+  expect(localStorage.getItem(oldConfigured)).not.toContain('fixture-go-key')
+})
+
 it('starts without the key store, logs no key, and transfers the key at the next start', async () => {
-  const locked = mainKeyStore()
-  defineInvokeHandler(locked.context, goSetConfiguration, ({ apiKey }) => {
+  const locked = mainKeyStore(({ apiKey }) => {
     throw new Error(`refused ${apiKey}`)
   })
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})

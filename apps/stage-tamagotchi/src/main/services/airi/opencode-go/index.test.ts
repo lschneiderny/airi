@@ -8,7 +8,7 @@ import { join } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { goCancelRequest, goClearConfigurations, goGetConfiguration, goOpenRequest, goReadChunk, goSetConfiguration } from '../../../../shared/eventa/opencode-go'
+import { goCancelRequest, goClearConfigurations, goGetConfiguration, goOpenRequest, goReadChunk, goSetConfiguration, goTransferKey } from '../../../../shared/eventa/opencode-go'
 import { createGoNetworkService } from './index'
 
 type Handler = (input: unknown, options: unknown) => unknown
@@ -16,6 +16,7 @@ const boundary = vi.hoisted(() => ({
   root: '',
   handlers: new Map<object, Map<unknown, Handler>>(),
   contexts: new Map<object, object>(),
+  appContext: {},
   disposeContext: vi.fn(),
   available: vi.fn(async () => true),
   backend: vi.fn(() => 'gnome_libsecret'),
@@ -47,11 +48,15 @@ vi.mock('@moeru/eventa', async original => ({
   },
 }))
 vi.mock('@moeru/eventa/adapters/electron/main', () => ({
-  createContext: (_ipc: unknown, window: object, options: unknown) => {
-    expect(options).toEqual({ onlySameWindow: true })
+  createContext: (_ipc: unknown, window?: object, options?: unknown) => {
     const context = {}
-    boundary.contexts.set(window, context)
     boundary.handlers.set(context, new Map())
+    if (!window) {
+      boundary.appContext = context
+      return { context, dispose: vi.fn() }
+    }
+    expect(options).toEqual({ onlySameWindow: true })
+    boundary.contexts.set(window, context)
     return { context, dispose: boundary.disposeContext }
   },
 }))
@@ -113,6 +118,26 @@ describe('openCode Go main service', () => {
     expect(await call(window, goGetConfiguration, profile)).toEqual({ configured: true, revision: 1, keyPreview: '****1234' })
     expect(boundary.decrypt).not.toHaveBeenCalled()
     expect(await call(window, goSetConfiguration, { ...profile, apiKey: '  ' })).toEqual({ configured: false, revision: 2, keyPreview: '' })
+  })
+
+  /** The transfer of an old key from a window that has no binding. */
+  function transfer(apiKey: string) {
+    const contents = windowFixture().webContents
+    return Promise.resolve().then(() => boundary.handlers.get(boundary.appContext)!.get(goTransferKey)!({ ...profile, apiKey }, {
+      raw: { ipcMainEvent: { sender: contents, senderFrame: contents.mainFrame } },
+    }))
+  }
+
+  it('takes an old key only while it never held one, also from a window without a binding', async () => {
+    expect(await transfer('  ')).toEqual({ configured: false, revision: 0, keyPreview: '' })
+    expect(await transfer('old-token-1234')).toEqual({ configured: true, revision: 1, keyPreview: '****1234' })
+
+    const saved = call(window, goSetConfiguration, { ...profile, apiKey: 'new-token-5678' })
+    expect(await transfer('old-token-1234')).toEqual({ configured: true, revision: 2, keyPreview: '****5678' })
+    await saved
+
+    await call(window, goSetConfiguration, { ...profile, apiKey: '' })
+    expect(await transfer('old-token-1234')).toEqual({ configured: false, revision: 3, keyPreview: '' })
   })
 
   it('removes every stored key from disk when all data is deleted', async () => {
