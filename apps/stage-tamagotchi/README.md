@@ -146,6 +146,8 @@ Full grants session-scoped execution for that lane.
 A turn that a recipe card started uses Ask, unless the owner let the cards of that recipe keep the mode of the session on that lane.
 The owner sets this on the edit page of the recipe, for each lane.
 A card starts a turn with a report, or with a message that it sends when the owner presses it.
+The work that such a turn starts asks too: a background task and the turn of its result, the turn of a terminal result, a retry, and a rerun of one of its tools.
+For a terminal result, Main names the card from the request that started the command, so the result asks also after its message is gone.
 An approved change of the code of the recipe turns that off.
 Full and Auto stand for the owner. A card can report on a timer, and its code writes the text of both.
 The Auto review does not count a message that a card sent as text of the owner.

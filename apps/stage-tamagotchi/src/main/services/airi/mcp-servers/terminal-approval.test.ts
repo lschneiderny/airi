@@ -1,4 +1,5 @@
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
+import type { ChatRequestInput } from '@proj-airi/stage-shared/chat-request'
 import type { TerminalNotice, TerminalSnapshot } from '@proj-airi/stage-shared/terminal-approval'
 
 import type { AutoApprovalReviewResult } from '../../../../shared/eventa/terminal-approval'
@@ -10,7 +11,7 @@ import { join } from 'node:path'
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js'
-import { terminalDiscardMethod, terminalExecuteMethod } from '@proj-airi/stage-shared/terminal-approval'
+import { terminalDiscardMethod, terminalExecuteMethod, terminalNoticeText } from '@proj-airi/stage-shared/terminal-approval'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { PendingActionManager } from '../computer-use/action-manager'
@@ -61,10 +62,11 @@ function fixture(shared: {
   reviewAuto?: TerminalApprovalOptions['reviewAuto']
   reviewTimeoutMs?: number
   snapshot?: Partial<TerminalSnapshot>
+  origin?: ChatRequestInput['origin']
 } = {}) {
   const actions = shared.actions ?? new PendingActionManager()
   const attribution = { sessionId: shared.sessionId ?? 'session-a', turnId: shared.turnId ?? 'turn-a', toolCallId: `call-${shared.sessionId ?? 'a'}`, senderWebContentsId: 71 }
-  const request = actions.registerRequest({ sessionId: attribution.sessionId, turnId: attribution.turnId, text: 'Run the isolated fixture.' }, attribution.senderWebContentsId)
+  const request = actions.registerRequest({ sessionId: attribution.sessionId, turnId: attribution.turnId, text: 'Run the isolated fixture.', ...(shared.origin ? { origin: shared.origin } : {}) }, attribution.senderWebContentsId)
   if (shared.turbo)
     actions.setTerminalTurbo(attribution.sessionId, attribution.senderWebContentsId, true)
   if (shared.autoWorkspace)
@@ -361,6 +363,19 @@ describe('main Terminal approval controller', () => {
     expect(h.notices).toMatchObject([{ status: 'executed', actionId: id, sessionId: h.attribution.sessionId, turnId: h.attribution.turnId, toolCallId: h.attribution.toolCallId, result: { structuredContent: { backendResult: { exitCode: 0, timedOut: false } } } }])
     expect(() => h.actions.consume(id, { argv: [h.snapshot.shell, ...h.snapshot.argv], attribution: h.attribution, kind: 'terminal' })).toThrow(/replay/)
     h.record(id)
+  })
+
+  it('asks for the command of a card turn under Full, and names the card in its notice after the request closed', async () => {
+    const h = fixture({ turbo: true, origin: { kind: 'card', recipeId: 'user:chess' } })
+    const prepared = await h.bind()
+    expect(prepared.structuredContent).toMatchObject({ status: 'approval_required', approval: 'manual' })
+    expect(h.options.present).toHaveBeenCalledOnce()
+    expect(h.oracle.dispatches).toBe(0)
+    h.actions.finishRequest(h.request.id, h.attribution.senderWebContentsId)
+    h.decision.release(false)
+    await vi.waitFor(() => expect(h.notices).toHaveLength(1))
+    expect(h.notices[0]).toMatchObject({ status: 'rejected', card: { recipeId: 'user:chess' } })
+    expect(terminalNoticeText(h.notices[0]!)).not.toContain('user:chess')
   })
 
   it('rejects through the UI decision without an executor invocation', async () => {

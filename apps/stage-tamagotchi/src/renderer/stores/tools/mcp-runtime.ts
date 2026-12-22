@@ -61,14 +61,21 @@ export function useMcpRuntime() {
     }
   }
 
+  /**
+   * The origin of a turn whose text a card wrote or caused, with a report or for the owner's press. The Host asks for
+   * each of its actions, except on the lanes where the owner let the cards of that recipe keep the mode of the session.
+   */
+  function originOf(card: { recipeId: string } | undefined): Pick<ChatRequestInput, 'origin'> {
+    if (!card)
+      return {}
+    const keeps = recipes.recipes.find(recipe => recipe.id === card.recipeId)?.keepsSessionMode
+    return { origin: { kind: 'card', recipeId: card.recipeId, ...(keeps?.length ? { keeps: [...keeps] } : {}) } }
+  }
+
   const stopBeforeSend = chat.onBeforeSend(async (text, context) => {
     const { sessionId, turnId, message } = context
     deliveries.clear(sessionId)
-    // A card wrote the text of this turn, with a report or for the owner's press. The Host asks for each of its actions,
-    // except on the lanes where the owner let the cards of that recipe keep the mode of the session.
-    const card = message.role === 'user' ? message.sentByCard : undefined
-    const keeps = card ? recipes.recipes.find(recipe => recipe.id === card.recipeId)?.keepsSessionMode : undefined
-    const requestId = await admit({ sessionId, turnId, text, ...(card ? { origin: { kind: 'card' as const, recipeId: card.recipeId, ...(keeps?.length ? { keeps: [...keeps] } : {}) } } : {}) })
+    const requestId = await admit({ sessionId, turnId, text, ...originOf(message.role === 'user' ? message.sentByCard : undefined) })
     if (requestId)
       deliveries.begin(context, requestId)
   })
@@ -85,9 +92,9 @@ export function useMcpRuntime() {
     }
   })
   // A rerun needs a separate request. It has no new user submission.
-  const stopToolCallRerun = chat.onToolCallRerun(async ({ sessionId, turnId, toolName }) => {
+  const stopToolCallRerun = chat.onToolCallRerun(async ({ sessionId, turnId, toolName, sentByCard }) => {
     if (llmToolsStore.tools.some(tool => tool.id === `${mcpToolIdPrefix}${toolName}`))
-      await admit({ sessionId, turnId, text: '' })
+      await admit({ sessionId, turnId, text: '', ...originOf(sentByCard) })
   })
 
   async function close(sessionId: string, turnId: string, finished: boolean) {

@@ -86,7 +86,7 @@ import { useProviderConfigStore } from './providers/config'
 import { useRecipeStorageStore } from './recipe-storage'
 import { useRecipesStore } from './recipes'
 import { useSituationStore } from './situation'
-import { executeToolCallRerun } from './tool-call-rerun'
+import { cardOfRerun, executeToolCallRerun } from './tool-call-rerun'
 import { useToolCardsStore } from './tool-cards'
 import { useTrashStore } from './trash'
 import { useWakeWordsStore } from './wake-words'
@@ -663,7 +663,7 @@ export const useChatStore = defineStore('chat', () => {
 
   /** Runs one task: its own send without voice, then its status and a notice to the parent conversation. */
   async function runBackgroundTask(recipe: Recipe, sessionId: string, request: BackgroundTaskRequest & { tools: ChatToolReference[] }) {
-    // A task that a card started reports with that card, so the turn of its result keeps the approval of a card turn.
+    // A task that a card started runs and reports with that card, so the task and the turn of its result ask as a card turn does.
     const notify = (ok: boolean, text: string) => notifyConversation(request.parentSessionId, {
       source: backgroundTaskSource(recipe.name),
       text: backgroundTaskNoticeText(recipe.name, ok, text),
@@ -674,7 +674,7 @@ export const useChatStore = defineStore('chat', () => {
       // A stop can land while the status write settles. The send registers in the same step as this check, so any later stop aborts it.
       if (chatSession.sessionMetas[sessionId]?.task?.status !== 'running')
         return
-      await startSend({ sessionId, text: request.task, tools: request.tools }, false, { background: true }).done
+      await startSend({ sessionId, text: request.task, tools: request.tools }, false, { background: true, ...(request.sentByCard ? { sentByCard: { ...request.sentByCard } } : {}) }).done
       const reply = chatSession.getSessionMessagesIfLoaded(sessionId)?.findLast(message => message.role === 'assistant')
       const text = reply ? extractMessageText(reply).trim() : ''
       // A run with nothing to say, for example because its steps told it to stop, ends without a notice.
@@ -2320,10 +2320,12 @@ export const useChatStore = defineStore('chat', () => {
     // A rerun has no submission, so a Host cannot admit its tools by an earlier
     // turn. Give it its own turn label and announce it, so a listener can open
     // one request for the rerun and close it when the execution settles.
+    const card = cardOfRerun(chatSession.getSessionMessages(payload.sessionId), payload)
     const rerunContext = {
       sessionId: payload.sessionId,
       turnId: `${payload.turnId ?? payload.messageId ?? payload.toolCallId}:rerun:${nanoid()}`,
       toolName: payload.toolName,
+      ...(card ? { sentByCard: { ...card } } : {}),
     }
     try {
       await runtime.hooks.emitToolCallRerunHooks(rerunContext)

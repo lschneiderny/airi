@@ -329,6 +329,18 @@ describe('createChatOrchestratorRuntime', () => {
     expect(seen).toEqual([expect.objectContaining({ notice: { source: target.source }, sentByCard })])
   })
 
+  // Nobody pressed the message that starts a background task, so the model must not read that the owner did.
+  it.each([
+    { background: false, pressed: true },
+    { background: true, pressed: false },
+  ])('tells the model of a press of a card only outside a background task (background: $background)', async ({ background, pressed }) => {
+    const harness = createHarness()
+
+    await harness.runtime.ingest('Play e4.', { model: 'test', chatProvider: provider, background, sentByCard: { source: 'card:Chess', recipeId: 'user:chess' } }, 'session-1')
+
+    expect(JSON.stringify(harness.stream.mock.calls[0][2]).includes('The owner pressed a button of card:Chess')).toBe(pressed)
+  })
+
   it.each(['source', 'generation', 'message'] as const)('refuses a stored notice when its %s identity changed', (field) => {
     const harness = createHarness()
     const target = { sessionId: 'session-1', messageId: 'notice-1', source: 'host:task', generation: 1 }

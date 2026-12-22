@@ -7,8 +7,10 @@ import { useTextGeneration } from '@proj-airi/stage-ui/composables/text-generati
 import { useLlmToolsStore } from '@proj-airi/stage-ui/stores/ai/chat-llm/tools'
 import { useLlmToolsetPromptsStore } from '@proj-airi/stage-ui/stores/ai/chat-llm/toolset-prompts'
 import { useChatStore } from '@proj-airi/stage-ui/stores/chat'
+import { cardSenderOf } from '@proj-airi/stage-ui/stores/chat/card-runtime'
 import { useMcpStore } from '@proj-airi/stage-ui/stores/mcp'
 import { useConsciousnessStore } from '@proj-airi/stage-ui/stores/modules/consciousness'
+import { useRecipesStore } from '@proj-airi/stage-ui/stores/recipes'
 import { TOOL_ICONS } from '@proj-airi/stage-ui/tools/icons'
 import { MCP_AGENT_EXECUTION_PROMPT } from '@proj-airi/stage-ui/tools/mcp'
 import { defineStore } from 'pinia'
@@ -29,6 +31,7 @@ export const useTamagotchiMcpToolsStore = defineStore('tamagotchi-mcp-tools', ()
   const runtime = useMcpRuntime()
   const chat = useChatStore()
   const consciousness = useConsciousnessStore()
+  const recipes = useRecipesStore()
   const textGeneration = useTextGeneration()
   const stopReview = defineInvokeHandler(useElectronEventaContext().value, autoApprovalReview, async (input, options) => {
     const request = v.parse(autoApprovalReviewRequestSchema, input)
@@ -53,6 +56,7 @@ export const useTamagotchiMcpToolsStore = defineStore('tamagotchi-mcp-tools', ()
       source: 'airi:terminal-settlement',
       messageId,
       text: terminalNoticeText(notice),
+      ...(notice.card ? { sentByCard: cardSenderOf(recipes.recipes, notice.card.recipeId) } : {}),
     }, {
       waitForCompletion: false,
       signal: options?.abortController?.signal,
