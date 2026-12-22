@@ -1,0 +1,9 @@
+# New imports (2026-12-17)
+
+Issue 369 brings the library performer to imported models. `buildLibraryRig` calibrates every rig from its rest pose: rest axes, chain lengths, the joints present, and whether the legs can carry travel. Only hips are required. A missing optional trunk bone passes its turn to the bone below the gap, so the upper body ends where the full rig's does. Travel is withheld, with the reason, when a leg bone is missing, a leg is collapsed, the legs differ by more than a fifth, or an ankle rests off the floor; the rig still stands, rests and waves.
+
+The VRM stage plays Natural through the performer by default, with Animation (the library idle as a clip) as the other mode, saved per model. A mode switch releases the mixer, the performer and its foot anchors before the new mode writes. A mode that cannot load leaves her in a calm standing pose, and the VRM settings show why, with Retry and a switch to the other mode; the saved choice stays. A library file that did not arrive stays failed in the browser's module map, so that Retry reloads the stage. MMD keeps the generated body under Natural; its calibration only decides whether she may walk, and the MMD settings and the body tools say why not when she may not.
+
+On five VRM files (VRM 0.x, four without `upperChest`) and two MMD rigs, every import calibrated with travel available. Untuned imports of each format walked and waved in the trial with no contact drift and no reach error. In the running app, switching modes and back from the settings window released and restored the motion. A failed library load held the standing pose, and Retry from the settings window recovered it without a restart.
+
+Open: no import in hand lacks a leg, so the withheld-travel path is checked by tests only. In the window the VRM stands at its origin under Natural; it walks on the desktop stage since issue 373.

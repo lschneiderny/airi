@@ -1,0 +1,3 @@
+# Attention-led head motion (2026-11-25)
+
+Outside the milestone order, the [attention-led head motion ADR](../../adr/2026-11-25-attention-led-head-motion.md) makes pep turn Natural's posture shifts into attention shifts on Live2D and MMD: the eyes go first to a wide, held fixation, the head follows to where they look, and it stays while her attention does. It is complete from pep 0.25; pep 0 is the Natural of before, and `qa:motion3d diff` prints `IDENTICAL` on all 12 scenarios. `pnpm qa:live2d-rig --idle` measures how a Live2D rig's picture moves. Open: the visual review, the constants, and whether it becomes the default or gets a card value of its own.

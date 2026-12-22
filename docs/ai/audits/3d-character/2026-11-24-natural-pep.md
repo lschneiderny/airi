@@ -1,0 +1,3 @@
+# Natural pep (2026-11-24)
+
+Outside the milestone order, the [Natural pep ADR](../../adr/2026-11-24-natural-pep.md) gives each card a `pep` value from 0 to 1. Pep adds an input-driven upper-body sway and livelier eyes to Natural on Live2D and MMD; on MMD the trunk takes a third of the sway's roll and the legs stay planted. Pep 0 is the Natural of before, and `qa:motion3d diff` prints `IDENTICAL` on all 12 scenarios. `pnpm lab:natural` measures the motion against reference bands. Open: the visual review listed in the plan (`.omo/plans/natural-pep.md`, section 6), a livelier groove, and whether any card starts above 0.
