@@ -22,6 +22,15 @@ export class ConsentPreviews {
     return token
   }
 
+  /** A note that is still open grants nothing any more. */
+  discard(note: ConsentNote) {
+    this.latest.delete(keyOf(note))
+  }
+
+  clear() {
+    this.latest.clear()
+  }
+
   /** A note gives its scope once. */
   take(note: ConsentNote, mode: 'auto' | 'full', token: string | undefined): AutoScope | undefined {
     const key = keyOf(note)
@@ -33,6 +42,6 @@ export class ConsentPreviews {
   }
 }
 
-function keyOf(note: ConsentNote) {
+export function keyOf(note: ConsentNote) {
   return `${note.runtimeId}:${note.sessionId}:${note.lane}`
 }

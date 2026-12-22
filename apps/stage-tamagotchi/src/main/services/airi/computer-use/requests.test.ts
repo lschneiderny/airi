@@ -284,6 +284,54 @@ describe('main Chat request IPC', () => {
     await main.dispose()
   })
 
+  // ROOT CAUSE:
+  // A remembered mode reads its scope when it applies, and an open note keeps its token. Both could grant a wider mode
+  // after the owner had chosen Ask, in this window or another one.
+  it('keeps Ask when an older decision or an open note arrives after it, and grants nothing to a document that ended', async () => {
+    const ipc = new EventEmitter()
+    const main = createContext(ipc as never)
+    const runtime = createWindowIpc(ipc)
+    const chat = createWindowIpc(ipc)
+    electron.fromWebContents.mockImplementation(sender => [runtime, chat].find(window => window.window.webContents === sender)?.window)
+    electron.getAllWindows.mockReturnValue([runtime.window, chat.window])
+    const actions = new PendingActionManager()
+    const reads: Array<(workspace: string) => void> = []
+    setupChatRequests(main.context, actions, {
+      getRuntime: () => runtime.window.webContents,
+      isChatWindow: window => window === chat.window,
+      presentConfirmation: vi.fn(),
+      readCommandWorkspace: () => new Promise(resolve => reads.push(resolve)),
+    })
+    const sessionGrant = defineInvoke(chat.context, sessionApprovalGrant)
+    const mode = { sessionId: 'session-a', lane: 'terminal' as const }
+    const readNow = async () => {
+      await vi.waitFor(() => expect(reads).not.toHaveLength(0))
+      reads.shift()!('/fixture')
+    }
+
+    const remembered = sessionGrant({ ...mode, mode: 'auto' })
+    await vi.waitFor(() => expect(reads).toHaveLength(1))
+    await expect(sessionGrant({ ...mode, mode: 'ask' })).resolves.toBe('ask')
+    await readNow()
+    await expect(remembered).resolves.toBe('ask')
+
+    const preview = defineInvoke(chat.context, sessionApprovalGrantPreview)({ ...mode, mode: 'auto' })
+    await readNow()
+    const note = await preview
+    await sessionGrant({ ...mode, mode: 'ask' })
+    await expect(sessionGrant({ ...mode, mode: 'auto', token: note && 'token' in note ? note.token : undefined })).resolves.toEqual({ unavailableReason: 'consent_stale' })
+
+    // The first request of the Runtime starts to watch its document.
+    await defineInvoke(runtime.context, chatRequestRegister)({ sessionId: mode.sessionId, turnId: 'turn-a', text: 'Read the local time.' })
+    const early = sessionGrant({ ...mode, mode: 'auto' })
+    await vi.waitFor(() => expect(reads).toHaveLength(1))
+    runtime.window.webContents.emit('render-process-gone', {} as never, {} as never)
+    await readNow()
+    await expect(early).resolves.toBe('ask')
+    expect(actions.grantMode('terminal', mode.sessionId, runtime.window.webContents.id)).toBe('ask')
+    await main.dispose()
+  })
+
   it('grants Command Auto for the workspace that it reads, and returns to Ask when it expires', async () => {
     const startedAt = 1_700_000_000_000
     const now = vi.spyOn(Date, 'now').mockReturnValue(startedAt)

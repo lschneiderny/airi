@@ -59,11 +59,12 @@ export function setupChatRequests(context: ReturnType<typeof createContext>['con
     const windows = surfaces.receiptWindows(runtimeId, 'calls' in delivery ? 'deliver' : 'revoke')
     broadcast(windows, chatDeliveryChanged, delivery)
   }
+  const grants = new ApprovalGrants(actions, sources)
   const documents = new RuntimeDocuments((senderId) => {
     actions.cancelBySender(senderId)
+    grants.clear()
     publish(senderId, {})
   })
-  const grants = new ApprovalGrants(actions, sources)
 
   defineInvokeHandler(context, chatRequestRegister, (input, options) => {
     const sender = requireMainFrameSender(options)
