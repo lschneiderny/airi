@@ -27,6 +27,7 @@ import { useChatStore } from './chat'
 import { useChatSessionStore } from './chat/session-store'
 import { useFeatureFlagsStore } from './feature-flags'
 import { useModsServerChannelStore } from './mods/api/channel-server'
+import { useAiriCardStore } from './modules/airi-card'
 import { useConsciousnessStore } from './modules/consciousness'
 import { useRecipesStore } from './recipes'
 import { useSituationStore } from './situation'
@@ -80,10 +81,12 @@ async function setupChat(reply: (prompt: string, options?: LlmStreamOptions) => 
 }
 
 /**
- * Makes this window the leader with a connected mind and a quiet, present user, so stored results can be announced.
+ * Makes this window the leader with the default character on stage, a connected mind, and a quiet, present user, so stored
+ * results can be announced.
  * Only the first of several results speaks: the shared floor then holds the rest, which stay stored.
  */
 function leadMind(pinia: ReturnType<typeof createPinia>) {
+  useAiriCardStore(pinia).activeCardId = 'default'
   const situation = useSituationStore(pinia)
   holdTenure({
     onLeadershipChange: (listener) => {
@@ -247,15 +250,18 @@ it.each([
   leadMind(pinia)
   const parent = sessions.activeSessionId
   await chat.send({ sessionId: parent, text: 'Use the selected observation tools.', messageId: 'owner-turn', tools: original.map(name => ({ name })) })
+  const ownerRequests = requests.length
   await chat.notifyConversation(parent, { source: 'airi:terminal-settlement', messageId: 'notice-one', text: 'Controlled Terminal outcome. No new authorization.' }, {
     continueFrom: { turnId: sourceTurn, tools: selected.map(name => ({ name })) },
   })
+  expect(requests.length).toBeGreaterThan(ownerRequests)
   const actual = requests.at(-1)?.tools?.map(tool => tool.function.name).filter(name => names.includes(name)) ?? []
   console.info(JSON.stringify({ boundary: 'Real Chat stores, resolver, Core and SDK provider projection. Mock provider and executors.', original, selected, sourceTurn, actual, requestTools: requests.map(request => request.tools?.map(tool => tool.function.name)), dispatches: execute.mock.calls.length }))
   expect(actual).toEqual(expected)
-  // A result for a conversation that is no longer selected is stored there and announced nowhere.
+  // A result for a character who left the stage is stored in its conversation and announced nowhere.
   const character = sessions.sessionMetas[parent]!.characterId
   const other = await sessions.createSession(character)
+  useAiriCardStore(pinia).activeCardId = await useAiriCardStore(pinia).addCard({ name: 'Guest', version: '1.0.0' }, 'scratch')
   const requestCount = requests.length
   await chat.notifyConversation(parent, { source: 'airi:terminal-settlement', messageId: 'notice-two', text: 'Next controlled outcome.' }, {
     continueFrom: { turnId: 'notice-one', tools: names.map(name => ({ name })) },
