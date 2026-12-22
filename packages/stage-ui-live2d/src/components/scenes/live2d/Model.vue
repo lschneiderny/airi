@@ -532,6 +532,9 @@ const animationBase = new Map<number, number>()
  */
 const holdsMotion = () => loopedAnimation?.motion !== undefined || endingAnimation !== null
 
+/** Takes the expressions off the loaded model between frames; the next frame composes the active ones again. */
+let withdrawExpressions: (() => void) | undefined
+
 async function loadModel() {
   await until(modelLoading).not.toBeTruthy()
 
@@ -867,9 +870,17 @@ async function performModelLoad() {
 
     const idlePose = new IdleMotionPose(coreModel.getModel())
     let idleMotion: CubismMotion | undefined
+    // The idle exchanges its bases with the values below the expressions. It reads the user's changes first, so that
+    // it does not take the withdrawal for one. Upstream's plugin writes the context under Universal and MAGIC too.
+    withdrawExpressions = () => {
+      idlePose.observeInput()
+      expressionController.restoreExpressionBases(coreModel, live2d.expressions)
+      idlePose.observeOutput()
+    }
     const hookedUpdate = motionManager.update as (model: PixiLive2DInternalModel['coreModel'], now: number) => boolean
     motionManager.update = function (model: PixiLive2DInternalModel['coreModel'], now: number) {
       if (idleMotion && !live2dIdleAnimationEnabled.value) {
+        withdrawExpressions?.()
         idlePose.select([], CubismConfig.setOpacityFromMotion, animationBase)
         idleMotion = undefined
       }
@@ -890,6 +901,7 @@ async function performModelLoad() {
       // A rig animation has its own restore, `animationBase`, also when its file is in the idle group.
       if (!motion || motion === idleMotion || motion === loopedAnimation?.motion || motion === endingAnimation)
         return
+      withdrawExpressions?.()
       idlePose.select(motion._motionData.curves, CubismConfig.setOpacityFromMotion, animationBase)
       idleMotion = motion
     })
@@ -1739,6 +1751,7 @@ watch(live2dExpressionEnabled, (enabled) => {
   else {
     mm.expressionManager = savedExpressionManager.value
     im.eyeBlink = savedEyeBlink.value
+    withdrawExpressions?.()
     expressionController.dispose()
     internalModelRef.value = undefined
     live2d.expressions.reset()
