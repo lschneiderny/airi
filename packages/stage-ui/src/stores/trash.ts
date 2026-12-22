@@ -12,6 +12,10 @@ import { useChatSessionStore } from './chat/session-store'
 import { useMemoryStore } from './memory'
 import { useAiriCardStore } from './modules/airi-card'
 
+function isExpired(item: TrashItem, now: Date) {
+  return !isAfter(trashExpiresAt(item), now)
+}
+
 /**
  * The recycle bin of this device. A deleted item stays here for `TRASH_RETENTION_DAYS` days, and the owner can
  * restore it. Each kind of item restores and purges through its owning store.
@@ -64,14 +68,18 @@ export const useTrashStore = defineStore('trash', () => {
   }
 
   /**
-   * Deletes a character for good: its chats, its memories, and its character state.
-   * A card that came back in the meantime keeps them.
+   * Deletes a character for good: its chats, its memories, and its character state. A card that came back in the
+   * meantime keeps them.
+   *
+   * It runs in the leader, whose list of cards is never behind. With `expiredAt`, a record whose retention has not
+   * ended at that time stays: the owner can have deleted the character again after the caller listed it.
    */
-  async function purgeCharacter(characterId: string) {
+  async function purgeCharacter(characterId: string, expiredAt?: Date) {
     // A restore of the same character waits until the purge ends, so it cannot bring back a card without its data.
     await withTrashItemLock('character', characterId, async () => {
-      // A restore can have finished while this purge waited for the lock.
-      if (!await trashRepo.get('character', characterId))
+      // A restore, or a restore and a new deletion, can have finished while this purge waited for the lock.
+      const item = await trashRepo.get('character', characterId)
+      if (!item || (expiredAt && !isExpired(item, expiredAt)))
         return
       if (!cardStore.cards.has(characterId)) {
         // Only a purge needs the chats and memories. Pages that list the recycle bin must not start the chat sessions.
@@ -89,7 +97,10 @@ export const useTrashStore = defineStore('trash', () => {
     })
   }
 
-  /** Deletes one item for good before its retention ends. An item that the recycle bin does not have stays as it is. */
+  /**
+   * Deletes one item for good before its retention ends. An item that the recycle bin does not have stays as it is.
+   * Leader-routed.
+   */
   async function purge(item: Pick<TrashItem, 'kind' | 'itemId'>) {
     try {
       switch (item.kind) {
@@ -106,19 +117,20 @@ export const useTrashStore = defineStore('trash', () => {
   let purging: Promise<void> | undefined
 
   async function purgeExpiredItems(now: Date) {
-    const expired = (await trashRepo.list()).filter(item => !isAfter(trashExpiresAt(item), now))
-    if (!expired.length)
-      return
+    const expired = (await trashRepo.list()).filter(item => isExpired(item, now))
     for (const item of expired) {
       switch (item.kind) {
         case 'character':
-          await purgeCharacter(item.itemId)
+          await purgeCharacter(item.itemId, now)
           break
       }
     }
   }
 
-  /** Deletes the items whose retention ended. A new leader calls it, and the character settings when they open the list. */
+  /**
+   * Deletes the items whose retention ended. A new leader calls it, and the character settings when they open the list.
+   * Leader-routed.
+   */
   function purgeExpired(now = new Date()) {
     purging ??= purgeExpiredItems(now)
       .catch(error => console.warn('[trash] Failed to purge expired items:', errorMessageFrom(error)))
@@ -162,4 +174,10 @@ export const useTrashStore = defineStore('trash', () => {
     lead,
     resetState,
   }
+}, {
+  synced: {
+    // What deletes for good runs in the leader. Its cards and chats are never behind, and it holds the character state.
+    actions: ['purge', 'purgeExpired'],
+    state: false,
+  },
 })

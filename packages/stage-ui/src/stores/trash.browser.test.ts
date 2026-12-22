@@ -14,7 +14,7 @@ import { createApp, toRaw } from 'vue'
 import { characterStateRepo } from '../database/repos/character-state.repo'
 import { chatSessionsRepo } from '../database/repos/chat-sessions.repo'
 import { memoryRepo } from '../database/repos/memory.repo'
-import { trashRepo } from '../database/repos/trash.repo'
+import { trashRepo, withTrashItemLock } from '../database/repos/trash.repo'
 import { TRASH_RETENTION_DAYS } from '../libs/trash-retention'
 import { endTenures, holdTenure } from '../test/leader-tenure'
 import { characterStateContext, useCharacterStateStore } from './character-state'
@@ -228,6 +228,47 @@ describe('a character in the recycle bin', () => {
     await settings.trash.purgeExpired()
 
     expect(await trashRepo.list()).toEqual([])
+    expect(await characterStateRepo.load(luna.id)).not.toBeNull()
+    expect(await chatSessionsRepo.getSession(luna.sessionId)).not.toBeNull()
+    expect(await memoriesOf(luna.id)).toHaveLength(1)
+  })
+
+  // ROOT CAUSE:
+  // The window that opened the list purged with its own copy of the cards, which can be older than the leader's. It then
+  // deleted the chats, the memories, and the state of a character that the owner had just restored.
+  it('keeps a restored character when the window that purges does not know yet that its card is back', async () => {
+    const { leader, settings } = await createWindows()
+    const luna = await createLuna(leader)
+    await trashRepo.put({ kind: 'character', itemId: luna.id, name: 'Luna', deletedAt: 0, payload: structuredClone(toRaw(leader.cards.cards.get(luna.id)!)) })
+    vi.spyOn(toRaw(settings.cards), 'cards', 'get').mockReturnValue(new Map())
+
+    await settings.trash.purgeExpired()
+
+    expect(leader.cards.cards.has(luna.id)).toBe(true)
+    expect(await characterStateRepo.load(luna.id)).not.toBeNull()
+    expect(await chatSessionsRepo.getSession(luna.sessionId)).not.toBeNull()
+    expect(await memoriesOf(luna.id)).toHaveLength(1)
+  })
+
+  // ROOT CAUSE:
+  // The purge read the time of the deletion only while it listed the items. An owner who restored the character and
+  // deleted it again meanwhile lost it at once, instead of after the retention.
+  it('stays when the owner deletes it again while the purge of its old record waits', async () => {
+    const { leader, settings } = await createWindows()
+    const luna = await createLuna(leader)
+    await settings.cards.removeCard(luna.id)
+    const deletedNow = (await trashRepo.get('character', luna.id))!
+    await trashRepo.put({ ...deletedNow, deletedAt: 0 })
+    const otherWork = Promise.withResolvers<void>()
+    const held = withTrashItemLock('character', luna.id, () => otherWork.promise)
+
+    const purge = settings.trash.purgeExpired()
+    await vi.waitFor(async () => expect((await navigator.locks.query()).pending?.some(lock => lock.name?.includes(luna.id))).toBe(true))
+    await trashRepo.put(deletedNow)
+    otherWork.resolve()
+    await Promise.all([held, purge])
+
+    expect(await trashRepo.get('character', luna.id)).toBeDefined()
     expect(await characterStateRepo.load(luna.id)).not.toBeNull()
     expect(await chatSessionsRepo.getSession(luna.sessionId)).not.toBeNull()
     expect(await memoriesOf(luna.id)).toHaveLength(1)

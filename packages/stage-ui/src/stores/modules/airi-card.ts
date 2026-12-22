@@ -29,7 +29,7 @@ import { DEFAULT_ARTISTRY_WIDGET_SPAWNING_PROMPT } from '../../constants/prompts
 import { formatLive2DActPrompt } from '../../constants/prompts/live2d-act'
 import { chatSessionsRepo } from '../../database/repos/chat-sessions.repo'
 import { memoryRepo } from '../../database/repos/memory.repo'
-import { trashRepo } from '../../database/repos/trash.repo'
+import { trashRepo, withTrashItemLock } from '../../database/repos/trash.repo'
 import { captureAnalyticsEvent } from '../../libs/product-signals'
 import { wakeWordSchema } from '../../libs/voice/wake-words'
 import { clearModuleSelections, normalizeCardSpeech, resolveModuleSelection } from '../../services/airi-card-modules'
@@ -360,8 +360,9 @@ export const useAiriCardStore = defineStore('airi-card', () => {
       await notifyCardRemoval(id)
     }
     else {
-      // Keep the card before it leaves the map, so a failed write deletes nothing.
-      await trashRepo.put({ kind: 'character', itemId: id, name: card.name, deletedAt: Date.now(), payload: card })
+      // Keep the card before it leaves the map, so a failed write deletes nothing. A purge of an older record ends first.
+      await withTrashItemLock('character', id, () =>
+        trashRepo.put({ kind: 'character', itemId: id, name: card.name, deletedAt: Date.now(), payload: card }))
     }
     // A device can have no character. The chat and the Stage then show that no character exists yet.
     const removed = cards.value.delete(id)
