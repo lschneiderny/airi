@@ -120,6 +120,7 @@ function leadWithMind() {
     pendingQueuedSendCount: () => 0,
     stageSessionId: () => 'session-1',
     isStageSession: () => true,
+    stageCharacterId: () => 'default',
     ensureStageSession: async () => 'session-1',
     submitUnprompted: payload => submitUnprompted(payload),
     submitReaction: async () => ({ status: 'failed', error: 'No reaction turns in this test' }),

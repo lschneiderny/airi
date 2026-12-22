@@ -5,6 +5,7 @@ import type { StageWindowName, StageWindowSnapshot } from './runtime/windows'
 
 import { defineScenario } from '@vishot/source-electron'
 
+import { ensureCaptureProfile } from './runtime/capture-profile'
 import {
   clickBesideControlsMenu,
   expectControlsMenuBesideMoreButton,
@@ -164,8 +165,11 @@ export function createStageTamagotchiScenarioContext(context: ScenarioContext): 
 
 /**
  * Defines an AIRI stage-tamagotchi Electron scenario for Vishot's generic source runner.
+ *
+ * It also gives the app that Vishot starts next a profile of its own, see {@link ensureCaptureProfile}.
  */
 export function defineStageTamagotchiScenario(scenario: StageTamagotchiScenario): ElectronScenario {
+  ensureCaptureProfile()
   return defineScenario({
     id: scenario.id,
     run(context) {

@@ -18,7 +18,7 @@ import {
 import { clearAndDeleteDatabase, clearDatabase, listDatabases } from './databases'
 import { runEvery } from './run-every'
 import { locationMatches, stateRegistry } from './state-registry'
-import { flushEveryWindow } from './window-flush'
+import { sweepBetweenFlushes } from './window-flush'
 
 const locations = (stateRegistry as readonly StateRegistration[]).flatMap(registration => registration.locations)
 
@@ -39,6 +39,18 @@ function isKeptRow(database: string, store: string, key: string): boolean {
   if (database !== DEVICE_DB_NAME && store === PROFILE_STORES.syncMeta && key === SCHEMA_VERSION_KEY)
     return true
   return locations.some(location => 'kept' in location && location.kept && locationMatches(location, { area: 'indexedDB', database, store, key }))
+}
+
+/** Empties the active profile, the device store, and the binary files, except the kept rows. Returns how many rows it deleted. */
+async function clearClientDatabases(activeId: string): Promise<number> {
+  const activeDatabase = profileDatabaseName(activeId)
+  let count = 0
+  await runEvery([
+    async () => void (count += await clearDatabase(activeDatabase, (store, key) => isKeptRow(activeDatabase, store, key))),
+    async () => void (count += await clearDatabase(DEVICE_DB_NAME, (store, key) => store === DEVICE_STORES.profiles || isKeptRow(DEVICE_DB_NAME, store, key))),
+    async () => void (count += await clearDatabase(BLOBS_DB_NAME)),
+  ])
+  return count
 }
 
 /** Replaces the entry of the active profile with a fresh one that belongs to no account, and points the device at it. */
@@ -74,26 +86,22 @@ function removeOldLocalStorage(): void {
 }
 
 /**
- * The step of "Delete all data" after the state registry, which ends with the last writes of every window: empties the client databases as a whole, so that rows without
- * a registration go too. The migrator copies such rows for features that this client leaves out.
+ * The step of "Delete all data" after the state registry: empties the client databases as a whole, so that rows without a
+ * registration go too. The migrator copies such rows for features that this client leaves out.
  *
  * It empties the active profile, the device store, and the binary files, removes the other profiles, and removes the
  * records of older releases. Only the rows of {@link isKeptRow} stay. Every step runs even when an earlier one failed,
- * and the first failure is thrown at the end. A database that could not be emptied is named in its error.
+ * and the first failure is thrown at the end. A database that could not be emptied is named in its error. The sweeps of the
+ * open databases come last, so that they also delete what a window stores meanwhile.
  */
 export async function wipeClientStorage(): Promise<void> {
   const activeId = getBootProfileId()
-  const activeDatabase = profileDatabaseName(activeId)
   await runEvery([
     // Before the other profiles, so a restart always opens the emptied profile, whatever fails below.
     () => resetActiveProfile(activeId),
-    () => clearDatabase(activeDatabase, (store, key) => isKeptRow(activeDatabase, store, key)),
-    () => clearDatabase(DEVICE_DB_NAME, (store, key) => store === DEVICE_STORES.profiles || isKeptRow(DEVICE_DB_NAME, store, key)),
-    () => clearDatabase(BLOBS_DB_NAME),
     () => removeOtherProfiles(activeId),
     () => runEvery(oldDatabases.map(name => () => clearAndDeleteDatabase(name))),
     removeOldLocalStorage,
-    // No window may keep a deleted row: it would store the row again over an older one that is written after the deletion.
-    flushEveryWindow,
+    () => sweepBetweenFlushes(() => clearClientDatabases(activeId)),
   ])
 }

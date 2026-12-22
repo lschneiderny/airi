@@ -24,7 +24,7 @@ import { chat } from '@xsai/text-chat'
 import { createPinia, disposePinia, getActivePinia, setActivePinia } from 'pinia'
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { cleanup, render } from 'vitest-browser-vue'
-import { defineComponent, getCurrentInstance, h, isVNode, nextTick, shallowRef, watch } from 'vue'
+import { defineComponent, getCurrentInstance, h, isVNode, nextTick, shallowRef, toRaw, watch } from 'vue'
 import { createI18n } from 'vue-i18n'
 
 import { SpeechActing } from '../../composables/performance/speech-acting'
@@ -51,6 +51,7 @@ import { useNaturalPerformanceOverride } from '../../stores/natural-performance-
 import { useSettingsStageModel } from '../../stores/settings/stage-model'
 import { useSituationStore } from '../../stores/situation'
 import { useSpeechOutputControlStore } from '../../stores/speech-output-control'
+import { useVoiceStore } from '../../stores/voice'
 import { captureChatControls } from '../../test/chat-controls'
 import { naturalMind } from '../../test/natural-mind'
 import { createSyncedContextPlugin } from '../../test/synced-context'
@@ -154,7 +155,8 @@ const streamingPlaceholder = '.i-eos-icons\\:three-dots-loading'
 async function holdProviderRequests() {
   const cards = useAiriCardStore()
   await cards.initialize()
-  const card = cards.getCard(cards.activeCardId)!
+  // Raw, because a stored card holds no proxies, and a delete copies the card to the trash.
+  const card = toRaw(cards.getCard(cards.activeCardId)!)
   await cards.updateCard(cards.activeCardId, {
     ...card,
     extensions: { ...card.extensions, airi: { ...card.extensions.airi, modules: { ...card.extensions.airi.modules, consciousness: { provider: 'openai', model: 'test-model' } } } },
@@ -753,6 +755,43 @@ describe('stage emotion routing on Live2D', () => {
     expect(gestures.value).toEqual([['nod', 1]])
   })
 
+  it('stops the look and the acting of a line that still plays when its character leaves the stage', async () => {
+    const { scene } = await renderStage('natural')
+    const { sessionId } = await holdProviderRequests()
+    const guest = await openGuestSession()
+    await loadSpeechGate(useAudioContext().audioContext)
+    const exposed = scene.exposed as { onSpeech: StagePerformanceScene['onSpeech'] }
+    const forward = exposed.onSpeech
+    const heard = shallowRef<string[]>([])
+    exposed.onSpeech = (event, turnId, now) => {
+      heard.value = [...heard.value, event]
+      forward(event, turnId, now)
+    }
+    // Long enough that the clip still plays when the other character is on stage.
+    const audio = pcmWav(48_000, 96_000, index => Math.sin(2 * Math.PI * 220 * index / 48_000) * 10000)
+    vi.spyOn(useSpeechStore(), 'createOutput').mockImplementation((_turn, _selection, output) => ({ ...output, synthesize: async () => new Blob([audio], { type: 'audio/wav' }) }))
+    const chat = useChatStore()
+    const voice = useVoiceStore()
+    const context = { sessionId, turnId: 'left-turn', message: { role: 'user' as const, content: 'hello' }, contexts: {}, composedMessage: [], speaks: true }
+    const attention = () => (scene.props.performance as { attention: string }).attention
+
+    const started = until(() => heard.value, events => events.includes('clip-start'))
+    await chat.emitBeforeMessageComposedHooks('hello', context)
+    await chat.emitTokenSpecialHooks('<|ACT {"look":"away"}|>', context)
+    await chat.emitTokenLiteralHooks('That was fun!', context)
+    await chat.emitStreamEndHooks(context)
+    await started
+    await vi.waitFor(() => expect(attention()).toBe('aside'))
+
+    const looksBack = until(attention, value => value !== 'aside')
+    await useAiriCardStore().activateCard(guest.guestId)
+    await looksBack
+    // Her voice goes on.
+    expect(voice.activeTurns.map(turn => turn.turnId)).toEqual(['left-turn'])
+    await until(() => voice.activeTurns, turns => turns.length === 0)
+    expect(heard.value).toEqual(['clip-start', 'turn-end'])
+  })
+
   it('consumes a MOOD cue before the streaming-control controller, so it is never dispatched or rejected', async () => {
     await renderStage('universal')
     useSpeechOutputControlStore().speechMuted = true
@@ -771,6 +810,28 @@ describe('stage emotion routing on Live2D', () => {
 
     expect(dispatchWith.mock.calls.map(([special]) => special)).toEqual(['<|ACT {"emotion":{"name":"happy","intensity":0.7}}|>'])
     expect(rejected).toEqual([])
+  })
+
+  // ROOT CAUSE:
+  // A delete drops the card first and moves the selection after it. The switch was noticed at the first step, when the
+  // selection still made her session a stage session, and nothing ran at the second, so her line stayed queued.
+  it('ends the queued line of the last character when she is deleted', async () => {
+    const { chatControls } = await renderStage('universal')
+    const { sessionId, requests } = await holdProviderRequests()
+    const chat = useChatStore()
+    const cards = useAiriCardStore()
+
+    const started = until(() => requests.value.length, count => count === 1)
+    const user = chat.send({ sessionId, messageId: 'user-1', text: 'hello' })
+    await started
+    const queued = chatControls.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'queued-1' })
+    expect([...cards.cards.keys()]).toEqual([cards.activeCardId])
+    await cards.removeCard(cards.activeCardId)
+
+    expect(await queued).toEqual({ status: 'cancelled' })
+    requests.value[0].release()
+    await user.catch(() => {})
+    expect(requests.value).toHaveLength(1)
   })
 
   it('drops the deferred caption reset of a held unprompted turn that is cancelled', async () => {

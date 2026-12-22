@@ -112,6 +112,7 @@ function createChatControls() {
     pendingQueuedSendCount: () => 0,
     stageSessionId: () => 'session-1',
     isStageSession: sessionId => !state.offStage.includes(sessionId),
+    stageCharacterId: () => 'default',
     ensureStageSession: async () => 'session-1',
     submitUnprompted,
     submitReaction: async () => ({ status: 'spoken', text: 'Hey!' }),

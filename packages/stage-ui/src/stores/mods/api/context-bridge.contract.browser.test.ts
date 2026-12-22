@@ -16,6 +16,7 @@ import { storeChatAsset } from '../../../libs/chat-assets'
 import { connectMind } from '../../../test/connect-mind'
 import { endTenures, holdTenure } from '../../../test/leader-tenure'
 import { CHAT_STREAM_CHANNEL_NAME, CONTEXT_CHANNEL_NAME } from '../../chat/constants'
+import { useAiriCardStore } from '../../modules/airi-card'
 import { useConsciousnessStore } from '../../modules/consciousness'
 import { useConsciousnessSettingsStore } from '../../modules/consciousness-settings'
 import { useMinecraftStore } from '../../modules/gaming-minecraft'
@@ -306,6 +307,7 @@ vi.mock('../../chat/session-store', () => ({
     characterMembersOf: () => [],
     getSessionGenerationValue: () => currentGeneration,
     ensureBoundSession: async (binding: string) => `bound:${binding}`,
+    isStageSession: (sessionId: string) => sessionId === 'session-1',
     getSessionMessagesIfLoaded: (sessionId: string) => storedSessionMessages[sessionId],
     refreshSession: (sessionId: string) => refreshSessionMock(sessionId),
   }),
@@ -365,6 +367,7 @@ function leadWithMind() {
     pendingQueuedSendCount: () => 0,
     stageSessionId: () => 'session-1',
     isStageSession: () => true,
+    stageCharacterId: () => 'default',
     ensureStageSession: async () => 'session-1',
     submitUnprompted: payload => chatOrchestratorMock.submitUnprompted(payload),
     submitReaction: async () => ({ status: 'failed', error: 'No reaction turns in this test' }),
@@ -717,6 +720,8 @@ describe('context bridge contract', () => {
   // The old consciousness mock omitted temperature and top-p. Input handling
   // failed before ingest. Use the real store and verify both request settings.
   it('records the situation ingest result for input context updates and forwards accepted updates', async () => {
+    const cards = useAiriCardStore(pinia)
+    cards.activeCardId = await cards.addCard({ name: 'Alice', version: '1.0.0' }, 'scratch')
     const situation = initializeSituation(true)
     consciousness.activeProvider = 'mock-provider'
     consciousness.activeModel = 'mock-model'
@@ -745,6 +750,8 @@ describe('context bridge contract', () => {
 
     expect(situationIngestMock).toHaveBeenCalledTimes(1)
     expect(situation.state.contexts['weather:station-1']?.text).toBe('input weather')
+    // It came with a message to her, so it leaves with her.
+    expect(situation.state.contexts['weather:station-1']?.characterId).toBe(cards.activeCardId)
     expect(recordLifecycleMock).toHaveBeenCalledWith(expect.objectContaining({
       phase: 'store-ingested',
       channel: 'input',
@@ -770,6 +777,33 @@ describe('context bridge contract', () => {
         text: 'input weather',
       }),
     ])
+
+    await store.dispose()
+  })
+
+  it('keeps the context updates of an input for another character out of the situation, and sends them with the message', async () => {
+    const situation = initializeSituation(true)
+    consciousness.activeProvider = 'mock-provider'
+    consciousness.activeModel = 'mock-model'
+    getProviderInstanceMock.mockResolvedValueOnce({})
+    const store = useContextBridgeStore()
+    await store.initialize()
+
+    await emitServerEvent('input:text', {
+      type: 'input:text',
+      source: 'extension-module-host',
+      metadata: createMetadata('weather', 'station-1'),
+      data: {
+        text: 'hello',
+        overrides: { sessionId: 'guest-session' },
+        contextUpdates: [{ strategy: ContextUpdateStrategy.AppendSelf, text: 'input weather' }],
+      },
+    })
+
+    expect(situation.state.contexts).toEqual({})
+    expect(chatOrchestratorMock.send).toHaveBeenCalledOnce()
+    expect(chatOrchestratorMock.send.mock.calls[0]?.[0]).toMatchObject({ sessionId: 'guest-session', text: 'hello' })
+    expect(chatOrchestratorMock.send.mock.calls[0]?.[0]?.input?.data.contextUpdates).toMatchObject([{ text: 'input weather' }])
 
     await store.dispose()
   })

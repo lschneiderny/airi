@@ -71,10 +71,13 @@ export const useServerChannelSettingsStore = defineStore('tamagotchi-server-chan
     lastApplyError.value = null
 
     try {
+      // Only what changed here since the last answer of the main process. Another window can have replaced the token
+      // meanwhile, as "Delete all data" does, and this window must not bring the old one back.
+      const known = appliedConfig.value ?? { tlsConfig: oldTls, hostname: oldHost, authToken: oldAuth }
       const config = await applyServerChannelConfig({
-        tlsConfig: newTls ? {} : null,
-        hostname: newHost,
-        authToken: newAuth,
+        ...(Boolean(newTls) !== Boolean(known.tlsConfig) && { tlsConfig: newTls ? {} : null }),
+        ...(newHost !== known.hostname && { hostname: newHost }),
+        ...(newAuth !== known.authToken && { authToken: newAuth }),
       })
       syncConfigFromServer(config)
     }

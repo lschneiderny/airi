@@ -9,13 +9,10 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-/** Starts to answer as another window, and waits until a deletion can see that window. */
+/** Starts to answer as another window. */
 async function openWindow(flush: () => Promise<void>) {
-  const locks = async () => (await navigator.locks.query()).held?.flatMap(({ name }) => name?.startsWith('airi:client-storage-window:') ? [name] : []) ?? []
-  const before = await locks()
-  const stop = answerFlushRequests(flush)
+  const stop = await answerFlushRequests(flush)
   stops.push(stop)
-  await vi.waitFor(async () => expect((await locks()).some(name => !before.includes(name))).toBe(true))
   return stop
 }
 

@@ -991,7 +991,7 @@ if (import.meta.env.DEV && isMotionQaBridgeEnabled()) {
   // Resolved in setup: the bridge starts after an await, where injection has no component. The maintenance stores are
   // created in the app's context only when QA deletes all data, so a bridge-enabled stage creates the stores that
   // production creates.
-  const deleteHostData = useHostDataDeletion()
+  const hostData = useHostDataDeletion()
   const app = getCurrentInstance()?.appContext.app
   void import('../../composables/performance/use-motion-qa-bridge')
     .then((module) => {
@@ -1019,7 +1019,7 @@ if (import.meta.env.DEV && isMotionQaBridgeEnabled()) {
           deleteAllData: async () => {
             if (!app)
               throw new Error('The stage has no app to delete all data in')
-            await app.runWithContext(() => useDataMaintenance()).deleteAllDataWithHost(deleteHostData)
+            await app.runWithContext(() => useDataMaintenance()).deleteAllDataWithHost(hostData?.all)
           },
         }))
       }
@@ -1112,6 +1112,18 @@ function resetSpeakingState() {
   mouthOpenSize.value = 0
 }
 
+/** The playing clips that the body on stage acts to: those of a stage session. */
+const actedClips = new Set<string>()
+
+/** Ends the look and the speech leases of each turn that no longer moves the character on stage. */
+function syncStageTurns() {
+  const turns = voice.activeTurns.filter(turn => movesStage(turn.sessionId))
+  const cueTurnId = cueLook.value?.turnId
+  if (cueLook.value && !turns.some(turn => turn.turnId === cueTurnId))
+    cueLook.value = null
+  performanceConductor.syncActiveTurns(turns.map(turn => turn.turnId))
+}
+
 // A response leaves the active turns after its playback drains, or at once
 // when it is canceled or interrupted. Each turn that leaves ends its own speech leases.
 watch(() => voice.activeTurns, (turns) => {
@@ -1119,10 +1131,15 @@ watch(() => voice.activeTurns, (turns) => {
     speechVoicing.value = false
     speechActing.clear()
   }
-  const cueTurnId = cueLook.value?.turnId
-  if (cueLook.value && !turns.some(turn => turn.turnId === cueTurnId))
-    cueLook.value = null
-  performanceConductor.syncActiveTurns(turns.filter(turn => movesStage(turn.sessionId)).map(turn => turn.turnId))
+  syncStageTurns()
+})
+
+// Another character took the stage. The voice of the previous one plays on, with its captions and lip sync, but the
+// body stops acting to it, and no clip that still plays reports its end.
+watch(() => cards.activeCardId, () => {
+  speechActing.clear()
+  actedClips.clear()
+  syncStageTurns()
 })
 
 /** The speech provider and model of the character of the chat that this window shows. */
@@ -1139,8 +1156,6 @@ watch([() => shownChatSpeech.value?.provider, () => shownChatSpeech.value?.model
   if (provider)
     await speechStore.loadVoicesForCharacter(provider, model || undefined)
 }, { immediate: true })
-/** The playing clips that the body on stage acts to: those of a stage session. */
-const actedClips = new Set<string>()
 const disconnectVoiceOutput = voice.connectOutput((turn) => {
   const output = {
     playback: responsePlayback(turn),

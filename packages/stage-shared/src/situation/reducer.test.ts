@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import {
   advanceSituation,
   effectiveSalience,
+  forgetCharacter,
   forgetForeground,
   forgetSource,
   initialSituationState,
@@ -690,6 +691,47 @@ describe('unpromptedTopicText', () => {
     expect(unpromptedTopicText(`context:${module}`, 'User is browsing: Secret page (https://example.test).', false)).toBe('what the user has open in the browser')
     expect(unpromptedTopicText(notifyTopicKey(module, 'video-1'), 'User is watching: Secret video', true)).toBe('a video the user started watching in the browser')
     expect(unpromptedTopicText(notifyTopicKey('weather', 'storm-1'), 'Storm warning', true)).toBe('Storm warning')
+  })
+})
+
+describe('forgetCharacter', () => {
+  it('drops the conversation, the touches, and what carries a character, and keeps the rest as news', () => {
+    const base = run([
+      presence('here', T0),
+      activity('editor', T0),
+      context('game', 'in a dungeon', T0),
+      { kind: 'context', sourceKey: 'weather', text: 'said to Alice', characterId: 'alice', atMs: T0 },
+      notify({ eventId: 'for-her', headline: 'Alice, your turn', characterId: 'alice', atMs: T0 }),
+      notify({ eventId: 'for-all', headline: 'Parcel', atMs: T0 }),
+      poke(T0),
+      { kind: 'self', activity: 'sleep', phase: 'start', atMs: T0 },
+      { kind: 'conversation', who: 'user', origin: 'user', atMs: T0 },
+      { kind: 'conversation', who: 'character', origin: 'unprompted', atMs: T0 },
+    ])
+    expect(base.self.current).not.toBeNull()
+    const shown = markShown(base, base.events.map(event => event.id), T0)
+    const next = forgetCharacter(shown)
+
+    expect(next.conversation).toEqual(initialSituationState.conversation)
+    expect(next.self).toEqual(initialSituationState.self)
+    // Her body reports the end only when its model goes, after the switch.
+    const afterHerModelLeft = reduceSituation(next, { kind: 'self', activity: 'sleep', phase: 'end', atMs: T0 + SEC }, T0 + SEC)
+    expect(afterHerModelLeft.self).toEqual(initialSituationState.self)
+    expect(eventsOf(next, 'notify').map(event => event.text)).toEqual(['Parcel'])
+    expect(eventsOf(next, 'notify')[0].shownAtMs).toBeNull()
+    expect(eventsOf(next, 'context').map(event => event.text)).toEqual(['in a dungeon'])
+    expect(eventsOf(next, 'context')[0].shownAtMs).toBeNull()
+    expect(eventsOf(next, 'touch')).toEqual([])
+    expect(next.presence).toEqual(shown.presence)
+    expect(next.activity).toEqual(shown.activity)
+    expect(next.contexts).toEqual({ game: shown.contexts.game })
+  })
+
+  it('counts the pokes of the next character from the start', () => {
+    const poked = run([poke(T0), poke(T0 + 1_000)])
+    const next = reduceSituation(forgetCharacter(poked), poke(T0 + 2_000), T0 + 2_000)
+
+    expect(eventsOf(next, 'touch').map(event => event.text)).toEqual(['poked your head'])
   })
 })
 

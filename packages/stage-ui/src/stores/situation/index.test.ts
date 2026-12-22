@@ -23,6 +23,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { GATE_INTERVAL_MS, useSituationStore } from '.'
 import { MindVoice } from '../../composables/performance/mind-voice'
+import { characterStateRepo } from '../../database/repos/character-state.repo'
 import { useCharacterBehaviorSettings } from '../../features/character-behavior/settings'
 import { usePerformanceRuntimeState } from '../../features/performance/runtime-state'
 import { useSituationInnerState } from '../../features/situation/inner-state'
@@ -34,6 +35,7 @@ import { endTenures, holdTenure } from '../../test/leader-tenure'
 import { characterStateContext, useCharacterStateStore } from '../character-state'
 import { useCharacterNotebookStore } from '../character/notebook'
 import { useSituationObservabilityStore } from '../devtools/situation-observability'
+import { useAiriCardStore } from '../modules/airi-card'
 import { DESKTOP_SAMPLE_STALE_MS } from './sensors/desktop'
 import { EXCHANGE_QUIET_MS } from './sensors/exchange'
 import { FOREGROUND_SAMPLE_STALE_HIDDEN_MS, FOREGROUND_SAMPLE_STALE_VISIBLE_MS } from './sensors/foreground'
@@ -165,7 +167,7 @@ const extractionProvider: GenerationProvider = {
  * session holds `state.messages`, every session but those in `state.offStage` belongs to the character on stage, and its thread extraction stream answers with no text unless a test replaces it.
  */
 function createChatControls() {
-  const state: { sending: boolean, queued: number, messages: ChatHistoryItem[], noticeTargets: NoticeTarget[], stageSession: string, offStage: string[] } = { sending: false, queued: 0, messages: [], noticeTargets: [], stageSession: 'session-1', offStage: [] }
+  const state: { sending: boolean, queued: number, messages: ChatHistoryItem[], noticeTargets: NoticeTarget[], stageSession: string, stageCharacter: string, offStage: string[] } = { sending: false, queued: 0, messages: [], noticeTargets: [], stageSession: 'session-1', stageCharacter: 'alice', offStage: [] }
   const submitNotice = vi.fn(async (_request: NoticeRequest): Promise<ChatUnpromptedResult> => ({ status: 'spoken', text: 'It finished.' }))
   const submitUnprompted = vi.fn(async (_payload: ChatUnpromptedPayload): Promise<ChatUnpromptedResult> => ({ status: 'spoken', text: 'Still at it?' }))
   const submitReaction = vi.fn(async (_payload: ChatReactionPayload): Promise<ChatUnpromptedResult> => ({ status: 'spoken', text: 'Hey!' }))
@@ -176,6 +178,7 @@ function createChatControls() {
     pendingQueuedSendCount: () => state.queued,
     stageSessionId: () => state.stageSession,
     isStageSession: sessionId => !state.offStage.includes(sessionId),
+    stageCharacterId: () => state.stageCharacter,
     ensureStageSession: () => ensureStageSession(),
     submitUnprompted: payload => submitUnprompted(payload),
     submitReaction: payload => submitReaction(payload),
@@ -451,6 +454,26 @@ describe('situation store', () => {
     expect(store.state.presence).toEqual({ state: 'here', reason: null, sinceMs: T0 })
     expect(store.state.conversation).toMatchObject({ lastUserAtMs: T0, lastCharacterAtMs: T0, lastUnpromptedAtMs: null })
     expect(store.renderForRequest(T0)).toMatch(/^\[Situation \d\d:\d\d\]\n- The user is at the desk, active for less than a minute\n- You two last talked just now\.\n- Stage - can show: face: smile$/)
+  })
+
+  // ROOT CAUSE:
+  // A follower forwards a notify that names a character over the bus. When she left the stage in between, it arrived
+  // after the reset and reached the next character.
+  it('drops a notify for a character who is not on stage, and still hears it once she is back', () => {
+    const leadership = createLeadership(true)
+    const store = useSituationStore()
+    const chat = createChatControls()
+    store.observeChat(createChatHooks(), chat.controls)
+    holdTenure(leadership.runtime, store)
+    const forHer: NotifyObservation = { kind: 'notify', sourceKey: 'chess', eventId: 'turn-1', headline: 'Your turn', urgency: 'soon', reminder: false, provenance: { kind: 'plugin' }, characterId: 'alice', atMs: T0 }
+
+    chat.state.stageCharacter = 'bob'
+    store.ingest(forHer)
+    expect(store.state.events).toEqual([])
+
+    chat.state.stageCharacter = 'alice'
+    store.ingest(forHer)
+    expect(store.state.events).toMatchObject([{ kind: 'notify', text: 'Your turn', characterId: 'alice' }])
   })
 
   it('renders the mind\'s wake and return after a 6 min lock next to the presence from an unlocked sample', () => {
@@ -970,6 +993,32 @@ describe('situation gate loop', () => {
     offerUrgentTopic('Parcel')
     await vi.advanceTimersByTimeAsync(FLOOR_MS)
     expect(chat.submitUnprompted.mock.lastCall?.[0]).toMatchObject({ sessionId: 'session-of-the-next-character' })
+  })
+
+  it('starts no line and drops a widget request while the mind still holds the previous character', async () => {
+    const nextRecord = Promise.withResolvers<null>()
+    vi.spyOn(characterStateRepo, 'load').mockResolvedValueOnce(null).mockReturnValueOnce(nextRecord.promise)
+    const { store, chat, leadership } = startQuietLeader()
+    const characterState = useCharacterStateStore()
+    holdTenure(leadership.runtime, characterState)
+    await characterState.ready()
+
+    useAiriCardStore().activeCardId = 'next'
+    chat.state.stageSession = 'session-of-the-next-character'
+    offerUrgentTopic('Parcel')
+    await vi.advanceTimersByTimeAsync(SETTLE_MS + FLOOR_MS)
+    const reaction = store.requestVoice({ turnId: 'spark:widget-1', topicKey: 'notify:plugin:widget:evt-1', topicText: 'Nice move', supplement: null, timeoutMs: 30_000 })
+    await nextGateTick()
+    expect(chat.submitUnprompted).not.toHaveBeenCalled()
+    expect(store.observeTouch({ kind: 'touch', gesture: 'poke', region: 'head', atMs: Date.now() })).toBeNull()
+
+    // The next record loads. The mind's host then connects the reset mind, as `useCharacterMindStore` does.
+    nextRecord.resolve(null)
+    await characterState.ready()
+    connectMind(store, SEED)
+    expect(await reaction).toMatchObject({ status: 'failed' })
+    await vi.advanceTimersByTimeAsync(SETTLE_MS + FLOOR_MS)
+    expect(chat.submitUnprompted.mock.calls[0]?.[0]).toMatchObject({ sessionId: 'session-of-the-next-character', topicText: expect.stringContaining('Parcel') })
   })
 
   it('creates a conversation for a new stage character without one, and holds a widget line until it exists', async () => {

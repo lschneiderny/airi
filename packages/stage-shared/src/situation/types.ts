@@ -106,6 +106,8 @@ export interface ContextObservation {
   readonly atMs: number
   /** Overrides {@link BASE_SALIENCE} for this observation, 0..1. */
   readonly salience?: number
+  /** The character whose conversation brought the context; absent when it is for whoever is on stage. */
+  readonly characterId?: string
 }
 
 /**
@@ -122,6 +124,8 @@ export interface NotifyObservation {
   readonly urgency: NotifyUrgency
   readonly reminder: boolean
   readonly provenance: NotifyProvenance
+  /** The character that the notify names; absent when it names none and is for whoever is on stage. */
+  readonly characterId?: string
   readonly atMs: number
 }
 
@@ -244,6 +248,8 @@ export interface SituationEvent {
   readonly addressedAtMs: number | null
   /** Present on notify events; retained independently of display text and topic keys. */
   readonly notify?: { readonly urgency: NotifyUrgency, readonly provenance: NotifyProvenance }
+  /** The character that a notify or a context belongs to alone; absent when it is for whoever is on stage. */
+  readonly characterId?: string
 }
 
 export interface SituationActivity {
@@ -287,6 +293,8 @@ export interface SituationContext {
   /** The page or video title inside `text`, or `null` when the source sent none. Never rendered. */
   readonly title: string | null
   readonly atMs: number
+  /** The character that the context belongs to alone; absent when it is for whoever is on stage. */
+  readonly characterId?: string
 }
 
 export interface SituationStage {

@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path'
 import { platform } from 'node:process'
 
 import { app, safeStorage } from 'electron'
+import { withTimeout } from 'es-toolkit/promise'
 import { array, integer, literal, minValue, number, parse, pipe, strictObject, string } from 'valibot'
 
 const schema = strictObject({
@@ -20,6 +21,12 @@ const schema = strictObject({
   })),
 })
 type Stored = ReturnType<typeof parse<typeof schema>>
+
+/**
+ * How long an old key waits for the key store. A window opens only after the transfer, and a locked key store can ask
+ * for a password without end.
+ */
+const TRANSFER_TIMEOUT_MS = 5_000
 
 /** Serializes durable encrypted writes before renderer copies can be removed. */
 export class Credentials {
@@ -50,6 +57,16 @@ export class Credentials {
     }
   }
 
+  private async encrypt(key: string): Promise<string> {
+    await this.requireEncryption()
+    try {
+      return (await safeStorage.encryptStringAsync(key)).toString('base64')
+    }
+    catch {
+      throw new Error('OpenCode Go credential encryption failed')
+    }
+  }
+
   async key(providerId: string): Promise<string> {
     await this.updates
     await this.requireEncryption()
@@ -60,25 +77,26 @@ export class Credentials {
     return result
   }
 
-  set(providerId: string, apiKey: string): Promise<GoConfiguration> {
+  /**
+   * Stores a key, or clears it when `apiKey` is blank. Each change raises the revision. With `onlyIfUnset` it changes
+   * nothing when `apiKey` is blank, or when a key was ever stored or cleared for the provider. It then also waits only
+   * {@link TRANSFER_TIMEOUT_MS} for the key store, and a later answer stores nothing.
+   */
+  set(providerId: string, apiKey: string, { onlyIfUnset = false } = {}): Promise<GoConfiguration> {
     const operation = this.updates.then(async () => {
       if (this.disposed)
         throw new Error('OpenCode Go credential storage is disposed')
       const key = apiKey.trim()
+      const current = this.publicConfiguration(providerId)
+      if (onlyIfUnset && (!key || current.revision > 0))
+        return current
       let ciphertext = ''
-      if (key) {
-        await this.requireEncryption()
-        try {
-          ciphertext = (await safeStorage.encryptStringAsync(key)).toString('base64')
-        }
-        catch {
-          throw new Error('OpenCode Go credential encryption failed')
-        }
-      }
+      if (key)
+        ciphertext = onlyIfUnset ? await withTimeout(() => this.encrypt(key), TRANSFER_TIMEOUT_MS) : await this.encrypt(key)
       const profile = {
         providerId,
         ciphertext,
-        revision: this.publicConfiguration(providerId).revision + 1,
+        revision: current.revision + 1,
         keyPreview: key ? `****${key.length > 8 ? key.slice(-4) : ''}` : '',
       }
       const next: Stored = {

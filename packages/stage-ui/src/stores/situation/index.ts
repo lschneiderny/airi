@@ -29,6 +29,7 @@ import { errorMessageFrom } from '@moeru/std'
 import { isElectronWindow } from '@proj-airi/stage-shared'
 import {
   advanceSituation,
+  forgetCharacter,
   forgetForeground,
   forgetSource,
   heldTitles,
@@ -143,6 +144,8 @@ export interface SituationChatControls {
    * Only those feed the situation, the threads, and the character state.
    */
   isStageSession: (sessionId: string) => boolean
+  /** The character on stage, or `undefined` when there is none. */
+  stageCharacterId: () => string | undefined
   /** Creates that conversation for a character who has none yet. */
   ensureStageSession: () => Promise<unknown>
   submitUnprompted: (payload: ChatUnpromptedPayload) => Promise<ChatUnpromptedResult>
@@ -156,7 +159,7 @@ export interface SituationChatControls {
   cancelTurn: (turn: { sessionId: string, turnId: string }) => Promise<void>
   /** The loaded messages of a session, oldest first, for thread extraction; empty when it is not loaded. */
   sessionMessages: (sessionId: string) => readonly ChatHistoryItem[]
-  /** The active chat provider and model that extract threads, or `null` when none is configured. */
+  /** The provider and model of the session's character, which extract threads, or `null` when she has none. */
   extractionSelection: (sessionId: string) => Promise<ThreadExtractionSelection | null>
   /** The LLM store's stream, below the chat runtime, so an extraction fires no chat hook and stores no message. */
   stream: LlmStream
@@ -282,6 +285,8 @@ export const useSituationStore = defineStore('situation', () => {
   const voiceRoom = useVoiceRoomStore()
   /** The newest report of each chat composer, with the local time it arrived. */
   const composers = new Map<string, { hasDraft: boolean, lastInputAtMs: number, receivedAtMs: number }>()
+  /** The last user turn of a conversation that {@link changeCharacter} dropped. It still proves that the user was here. */
+  let earlierUserTurnAtMs: number | null = null
   /** Notify topic keys that entered the situation during this leadership, oldest first. */
   const seenNotifyTopics = new Set<string>()
   /** The unprompted turn whose first literal was seen last, so its topic is addressed once. */
@@ -341,7 +346,7 @@ export const useSituationStore = defineStore('situation', () => {
   }
 
   function startSensors(): RunningSensors {
-    const desktop = startDesktopSensor(ingest, () => current.value.conversation.lastUserAtMs)
+    const desktop = startDesktopSensor(ingest, () => current.value.conversation.lastUserAtMs ?? earlierUserTurnAtMs)
     const foreground = startForegroundSensor(ingest, {
       stageVisible: () => stageVisible.value,
       onCategory: (category) => { foregroundCategory.value = category },
@@ -551,6 +556,14 @@ export const useSituationStore = defineStore('situation', () => {
     }
   }
 
+  /**
+   * Whether the connected mind still holds the pacing and the requests of a character who left the stage. No line starts
+   * until it loaded the next character: that load drops the requests, so none of them reaches her.
+   */
+  function mindIsBehind(): boolean {
+    return characterBridge?.holdsStageCharacter() === false
+  }
+
   /** The mind's view of this moment, which a tick and a widget request carry. Prunes the threads first. */
   function voiceView(controls: SituationChatControls): VoiceView {
     const nowMs = Date.now()
@@ -573,8 +586,8 @@ export const useSituationStore = defineStore('situation', () => {
       // stays as it was.
       moodFactor: characterBridge?.urgeFactor() ?? 1,
       // A line's turn is pending until its result arrives: after its first literal, and also after a demotion. No line
-      // can start without a conversation either, so a widget request waits for it like for a pending turn.
-      unpromptedPending: slot.pending || !sessionId,
+      // can start without a conversation or for a mind that is behind, so a widget request waits like for a pending turn.
+      unpromptedPending: slot.pending || !sessionId || mindIsBehind(),
       noticeTargets: controls.noticeTargets(),
     }
   }
@@ -706,15 +719,15 @@ export const useSituationStore = defineStore('situation', () => {
 
   /**
    * Folds a touch into the situation and returns what the touch reaction policy needs to see of it and of the voice
-   * channel. Returns `null` in a follower window, while the gate does not run, and before the character on stage has a
-   * conversation: nobody could speak the line. The
-   * caller must not also {@link ingest} the same touch.
+   * channel. Returns `null` in a follower window, while the gate does not run, before the character on stage has a
+   * conversation, and until the mind loaded her: nobody could speak the line. The caller must not also {@link ingest}
+   * the same touch.
    */
   function observeTouch(observation: TouchObservation): TouchVoiceView | null {
     ingest(observation)
     const controls = chat
     const sessionId = controls?.stageSessionId()
-    if (!leading.value || !controls || !sessionId || gateTicker === undefined)
+    if (!leading.value || !controls || !sessionId || gateTicker === undefined || mindIsBehind())
       return null
     return touchVoiceView({
       touch: observation,
@@ -999,6 +1012,7 @@ export const useSituationStore = defineStore('situation', () => {
     if (wasLeading)
       leadership += 1
     current.value = initialSituationState
+    earlierUserTurnAtMs = null
     seenNotifyTopics.clear()
     lastSpokenUnpromptedTurnId = undefined
     voiceRun.dropReports()
@@ -1010,12 +1024,15 @@ export const useSituationStore = defineStore('situation', () => {
    *
    * A notify enters the situation once per leadership: a repeat of a remembered topic key is dropped even after its
    * event decayed out of the ring, so one notification is never raised (and spoken) twice. A context or notify from a
-   * source the user does not share ({@link sharesSource}) is dropped.
+   * source the user does not share ({@link sharesSource}) is dropped, and so is one that carries a character who is not
+   * on stage, for example because she left while a notify for her was forwarded. It does not count as entered.
    */
   function ingest(observation: Observation) {
     if (!leading.value)
       return
     if ((observation.kind === 'context' || observation.kind === 'notify') && !sharesSource(observation.sourceKey))
+      return
+    if ((observation.kind === 'context' || observation.kind === 'notify') && observation.characterId && chat && observation.characterId !== chat.stageCharacterId())
       return
     const notifyKey = observation.kind === 'notify' ? notifyTopicKey(observation.sourceKey, observation.eventId) : undefined
     if (notifyKey !== undefined && seenNotifyTopics.has(notifyKey))
@@ -1071,6 +1088,7 @@ export const useSituationStore = defineStore('situation', () => {
       threadLedger.forgetAll({ storageCleared: request.scope === 'everything' })
     if (request.scope === 'everything') {
       current.value = initialSituationState
+      earlierUserTurnAtMs = null
       seenNotifyTopics.clear()
       observability.forget()
       innerState.reset()
@@ -1089,6 +1107,17 @@ export const useSituationStore = defineStore('situation', () => {
     }
     // Publishes the remaining threads to the inspector and saves them while the gate runs.
     publishGateState()
+  }
+
+  /**
+   * Another character took the stage: what belongs to the previous one alone ({@link forgetCharacter}) goes, so nothing
+   * of it reaches the new one. The chat store calls it at every stage switch.
+   */
+  function changeCharacter() {
+    if (!leading.value)
+      return
+    earlierUserTurnAtMs = current.value.conversation.lastUserAtMs ?? earlierUserTurnAtMs
+    current.value = forgetCharacter(current.value)
   }
 
   /** Marks the events of one topic as addressed by the character. Followers ignore it. */
@@ -1150,6 +1179,7 @@ export const useSituationStore = defineStore('situation', () => {
     sharesSource,
     advance,
     renderForRequest,
+    changeCharacter,
     markAddressed,
     forget,
     onNotifySpoken,

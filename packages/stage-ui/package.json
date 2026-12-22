@@ -55,6 +55,7 @@
     "./libs": "./src/libs/index.ts",
     "./models/*": "./src/models/*.ts",
     "./persistence/unscoped-model-settings": "./src/persistence/unscoped-model-settings.ts",
+    "./persistence/window-flush": "./src/persistence/window-flush.ts",
     "./services/*": "./src/services/*.ts",
     "./tools/approval": "./src/tools/approval.ts",
     "./tools/mcp": "./src/tools/mcp.ts",

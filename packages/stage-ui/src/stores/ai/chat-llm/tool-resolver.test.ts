@@ -69,12 +69,78 @@ describe('resolveLlmTools', () => {
     const store = useLlmToolsStore()
     store.addTools({ ...createTool('come_here'), id: 'body:come_here', stageOnly: true }, { ...createTool('play_chess'), id: 'chess:play' })
     const mcpNamesake = createTool('come_here', 'An MCP tool with the same name.')
-    const sources = { debugTools: [], sparkCommandTools: [], webSearchTools: [] }
+    const sources = { sparkCommandTools: [], webSearchTools: [] }
     const customTools = async () => store.getToolsByNames('come_here')
 
     expect((await resolveLlmTools({ ...sources, builtInTools: [], customTools })).map(toolNameFrom)).toEqual(['come_here', 'play_chess'])
-    expect((await resolveLlmTools({ ...sources, builtInTools: [], customTools, stageTools: false })).map(toolNameFrom)).toEqual(['play_chess'])
-    expect(descriptionsOf(await resolveLlmTools({ ...sources, builtInTools: [mcpNamesake], stageTools: false }))).toEqual(['An MCP tool with the same name.', 'play_chess description'])
+    expect((await resolveLlmTools({ ...sources, builtInTools: [], customTools, stageTools: () => false })).map(toolNameFrom)).toEqual(['play_chess'])
+    expect(descriptionsOf(await resolveLlmTools({ ...sources, builtInTools: [mcpNamesake], stageTools: () => false }))).toEqual(['An MCP tool with the same name.', 'play_chess description'])
+    disposePinia(pinia)
+  })
+
+  // ROOT CAUSE:
+  // The check went by the tool name, so an ordinary tool that a request brought itself lost its call off stage when a
+  // stage tool had the same name.
+  it('leaves an ordinary tool alone that shares its name with a stage tool', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useLlmToolsStore()
+    store.addTools({ ...createTool('come_here'), id: 'body:come_here', stageOnly: true, requiresExplicitSelection: true })
+    const own = { ...createTool('come_here', 'The own tool of this request.'), execute: async () => 'own result' }
+
+    const tools = await resolveLlmTools({ builtInTools: [], sparkCommandTools: [], webSearchTools: [], customTools: [own], stageTools: () => false })
+
+    expect(descriptionsOf(tools)).toEqual(['The own tool of this request.'])
+    expect(await tools[0].execute({}, { callId: 'call-1' })).toBe('own result')
+    disposePinia(pinia)
+  })
+
+  it('keeps an off-stage tool as a refusal for a rerun, before any other tool of the same name', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useLlmToolsStore()
+    const comeHere = vi.fn(async () => 'She walks over.')
+    const namesake = vi.fn(async () => 'Another effect.')
+    const otherTool = { ...createTool('come_here'), execute: namesake }
+    store.addTools({ ...createTool('come_here'), execute: comeHere, id: 'body:come_here', stageOnly: true })
+
+    const tools = await resolveLlmTools({
+      builtInTools: [otherTool],
+
+      sparkCommandTools: [],
+      webSearchTools: [],
+      customTools: store.getToolsByNames('come_here'),
+      stageTools: () => false,
+      refuseOffStage: true,
+    })
+
+    expect(await tools[0].execute({}, { callId: 'call-1' })).toBe('Tool "come_here" did nothing, because this character is not on stage now.')
+    expect(tools).toHaveLength(1)
+    expect(tools[0]).not.toHaveProperty('stageOnly')
+    expect(comeHere).not.toHaveBeenCalled()
+    expect(namesake).not.toHaveBeenCalled()
+    disposePinia(pinia)
+  })
+
+  it('runs a tool of the character on stage only while the request is still for her', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const comeHere = vi.fn(async () => 'She walks over.')
+    const playChess = vi.fn(async () => 'e4')
+    useLlmToolsStore().addTools(
+      { ...createTool('come_here'), execute: comeHere, id: 'body:come_here', stageOnly: true },
+      { ...createTool('play_chess'), execute: playChess, id: 'chess:play' },
+    )
+    let onStage = true
+    const tools = await resolveLlmTools({ builtInTools: [], sparkCommandTools: [], webSearchTools: [], stageTools: () => onStage })
+    const call = (name: string) => tools.find(tool => toolNameFrom(tool) === name)!.execute({}, { callId: 'call-1' })
+
+    expect(await call('come_here')).toBe('She walks over.')
+    // Another character takes the stage while the model still answers with this list.
+    onStage = false
+    expect(await call('come_here')).toBe('Tool "come_here" did nothing, because this character is not on stage now.')
+    expect(comeHere).toHaveBeenCalledOnce()
+    expect(await call('play_chess')).toBe('e4')
     disposePinia(pinia)
   })
 

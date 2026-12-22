@@ -182,8 +182,12 @@ export function useDataMaintenance() {
     await resetRegisteredState(context, ['display-models'])
   }
 
-  async function resetProvidersSettings() {
-    await resetRegisteredState(context, ['provider-settings'])
+  /** Resets the provider settings, and then the keys that the host keeps for them. Both parts run even when one fails. */
+  async function resetProvidersSettings(deleteHostKeys?: HostDataDeletion['providerKeys']) {
+    await runEvery([
+      () => resetRegisteredState(context, ['provider-settings']),
+      async () => deleteHostKeys?.(),
+    ])
   }
 
   /** Runs every module reset and reports the first failure only after all of them ran. */
@@ -207,7 +211,7 @@ export function useDataMaintenance() {
    * failure is thrown after the last one ran. While an import, its undo, a restore, or a purge writes, it rejects with a
    * `DataChangeRunningError` and deletes nothing.
    */
-  async function deleteAllDataWithHost(deleteHostData?: HostDataDeletion) {
+  async function deleteAllDataWithHost(deleteHostData?: HostDataDeletion['all']) {
     await withoutDataChanges(() => runEvery([
       () => resetRegisteredState(context),
       wipeClientStorage,

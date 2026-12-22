@@ -30,6 +30,8 @@ pnpm -F @proj-airi/stage-tamagotchi build
 pnpm exec vishot capture --target electron ./packages/scenarios-stage-tamagotchi-electron/src/scenarios/demo-controls-settings-chat-websocket/index.ts --app-entrypoint ./apps/stage-tamagotchi --cwd . --output-dir ./packages/scenarios-stage-tamagotchi-browser/artifacts/raw --format avif
 ```
 
+Each scenario of this package starts the app on a new empty profile under `.temp/` and prints its path. To choose the profile, set `APP_USER_DATA_PATH` to an absolute path. A capture without a scenario of this package, such as `vishot capture --window-url`, opens the user's real AIRI profile unless you set it.
+
 Expected result:
 
 - `27` raw files in `packages/scenarios-stage-tamagotchi-browser/artifacts/raw`
@@ -159,32 +161,12 @@ Important:
 - Keep this package focused on Electron capture flows for docs screenshots.
 - Paths in these examples are resolved from the repository root.
 
-## Electron Profile Note (Plugin Discovery)
+## Extensions In A Capture
 
-When running scenarios through Vishot's generic Electron source capture, the built Electron app can use a different `userData` profile than `dev:tamagotchi`.
-
-- `dev:tamagotchi` plugin root commonly resolves to:
-  - `~/Library/Application Support/@proj-airi/stage-tamagotchi/plugins/v1`
-- Vishot/Electron capture runs can resolve plugin root to:
-  - `~/Library/Application Support/Electron/plugins/v1`
-
-If the chess plugin appears in dev but not in Vishot (`Discovered 0` or `Plugin manifest not found`), link the plugin `dist` directory into the Electron profile plugins root too:
+A capture starts without the extensions of your own profile. If the scenario needs one, such as the chess scenarios, link its `dist` directory into a profile and pass that profile:
 
 ```bash
-mkdir -p "$HOME/Library/Application Support/Electron/plugins/v1"
-ln -sfn "/absolute/path/to/airi-plugin-game-chess/dist" "$HOME/Library/Application Support/Electron/plugins/v1/airi-plugin-game-chess"
+export APP_USER_DATA_PATH="$PWD/.temp/vishot-chess"
+mkdir -p "$APP_USER_DATA_PATH/extensions/v1"
+ln -sfn "/absolute/path/to/airi-plugin-game-chess/dist" "$APP_USER_DATA_PATH/extensions/v1/airi-plugin-game-chess"
 ```
-
-### Check billing and usage
-
-`settings-billing-and-usage` opens the real shared settings pages with fixed HTTP fixtures.
-It captures ready and receipt error states, activates receipts with Enter and Space, and checks pagination and receipt cache reuse.
-Usage fixtures cover credits, debits, grants, balance adjustments, and speech records in the transaction history.
-Payment API tests cover ownership, payment status, processor destinations, and nullable fields. Formatter tests cover currency units.
-
-```bash
-pnpm exec vishot capture ./packages/scenarios-stage-tamagotchi-electron/src/scenarios/settings-billing-and-usage.ts --target electron --app-entrypoint ./apps/stage-tamagotchi --cwd . --settle-ms 2500 --output-dir ./.vishot/billing-usage
-```
-
-The exported `checkBillingAndUsage` function also accepts a web Playwright page and its route navigation callback.
-The scenario uses reserved fixture identities and never creates a purchase.

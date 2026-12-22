@@ -210,8 +210,7 @@ export const useCharacterOrchestratorStore = defineStore('character-orchestrator
       return undefined
     }
     // Only a notify without a target falls back to the character of the open chat, then to the one on stage.
-    const stageCharacter = runtimeConfig.resolveStageCharacter()
-    const resolved = named ?? runtimeConfig.resolveForSession(chatSession.activeSessionId) ?? stageCharacter
+    const resolved = named ?? runtimeConfig.resolveForSession(chatSession.activeSessionId) ?? runtimeConfig.resolveStageCharacter()
 
     // A device without characters has nobody to answer with.
     if (!resolved) {
@@ -245,8 +244,9 @@ export const useCharacterOrchestratorStore = defineStore('character-orchestrator
           plugin: pluginInstructionsText(control?.messageOverride?.appendSystemInstructions),
           spark: t('base.prompt.spark-notify', { moduleName: getPromptSourceKey(event) }),
         })).text,
-        // It describes the body on stage, so another character does not get it.
-        runtimePrompt: resolved.characterId === stageCharacter?.characterId ? liveStatePrompt.value : '',
+        // It describes the body on stage, so another character does not get it. Read here, after the waits above, because
+        // another character can take the stage meanwhile.
+        runtimePrompt: resolved.characterId === runtimeConfig.resolveStageCharacter()?.characterId ? liveStatePrompt.value : '',
         control: { ...control, commandsOnly: true },
       })
       if (!result.commands.length)
@@ -281,12 +281,13 @@ export const useCharacterOrchestratorStore = defineStore('character-orchestrator
   ) {
     if (!situationStore.sharesSource(getEventSourceKey(event)))
       return undefined
-    if (namedTargetOf(event, control) === null) {
+    const named = namedTargetOf(event, control)
+    if (named === null) {
       console.warn('Spark notify rejected: its target no longer exists')
       return undefined
     }
     if (isForStageCharacter(event, control))
-      rememberSparkNotifyId(event, ingestSparkNotify(event))
+      rememberSparkNotifyId(event, ingestSparkNotify(event, named?.characterId))
     if (!hasModuleDestinations(event) && !control?.forceSparkCommandResponse)
       return undefined
 

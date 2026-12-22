@@ -39,6 +39,7 @@ const dynamicSites: DynamicSite[] = [
   { file: 'packages/stage-ui-mmd/src/stores/mmd.ts', registration: 'mmd-motion-files', reason: 'Writes `device:<id>` for the id of the motion record, which starts with `mmd-motion-`.' },
   { file: 'packages/stage-ui/src/stores/modules/consciousness-settings.ts', registration: 'consciousness-settings', reason: 'Writes `consciousness.<setting>` for each setting that its caller hands it.' },
   { file: 'packages/stage-ui/src/stores/modules/gaming-module-factory.ts', registration: 'factorio', reason: 'Builds `<module>.<setting>` keys from the module name that the factory takes.' },
+  { file: 'packages/stage-ui/src/persistence/unscoped-model-settings.ts', registration: 'live2d-settings', reason: 'Adds `avatar-default.<name>` rows, and takes each name from the `perModel` locations of every registration.' },
 ]
 
 function scannedFiles(): string[] {

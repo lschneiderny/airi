@@ -41,6 +41,8 @@ export interface SituationBridge {
    * while this window holds no reading yet.
    */
   urgeFactor: () => number | undefined
+  /** Whether the character mind may speak for the character on stage (`holdsStageCharacter` of the character state). */
+  holdsStageCharacter: () => boolean
   /** Feeds the relationship events of one thread extraction (`ThreadExtractorDeps.onEvents`). */
   onExtractedEvents: (events: readonly ExtractedEvent[], sessionId: string) => Promise<void>
   /** Drops what the bridge remembers and forgets the character state of every card. */
@@ -246,6 +248,7 @@ export function bridgeSituationToCharacter(sources: SituationBridgeSources): Sit
 
   return {
     urgeFactor: () => characterState.reading?.urgeFactor,
+    holdsStageCharacter: () => characterState.holdsStageCharacter,
     onExtractedEvents,
     forgetEverything,
     stop() {

@@ -99,6 +99,8 @@ function createHarness(getActiveProvider = () => 'mock-provider', stage = liveSt
     return { status: existing ? 'existing' : 'inserted', messageId: message.id }
   })
 
+  const snapshot = vi.fn(() => structuredClone(contextSnapshot))
+
   const runtime = createChatOrchestratorRuntime({
     stage,
     session: {
@@ -112,8 +114,7 @@ function createHarness(getActiveProvider = () => 'mock-provider', stage = liveSt
       getSessionGeneration: () => generation,
     },
     context: {
-      ingest: vi.fn(),
-      snapshot: () => structuredClone(contextSnapshot),
+      snapshot,
     },
     foregroundStream: {
       patch: (message) => {
@@ -263,6 +264,7 @@ function createHarness(getActiveProvider = () => 'mock-provider', stage = liveSt
     },
     assistantTurns,
     contextSnapshot,
+    snapshot,
     contextWindow: {
       set: (next: number) => {
         contextWindow = next
@@ -1339,6 +1341,25 @@ describe('createChatOrchestratorRuntime', () => {
       role: 'assistant',
       content: 'The weather is sunny.',
     })
+  })
+
+  it('takes the contexts once per request, when the prompt is composed, and gives the hooks and the projection the same ones', async () => {
+    const harness = createHarness()
+    const weather = { id: 'weather', contextId: 'system:weather', strategy: ContextUpdateStrategy.ReplaceSelf, createdAt: 1 }
+    harness.contextSnapshot['system:weather'] = [{ ...weather, text: 'sunny' }]
+    harness.runtime.hooks.onBeforeMessageComposed(async () => {
+      harness.contextSnapshot['system:weather'] = [{ ...weather, text: 'raining' }]
+    })
+    const seen: unknown[] = []
+    harness.runtime.hooks.onBeforeSend(async (_message, context) => {
+      seen.push(context.contexts)
+    })
+
+    await harness.runtime.ingest('hello', { model: 'gpt-test', chatProvider: provider })
+
+    expect(harness.snapshot).toHaveBeenCalledOnce()
+    expect(seen).toEqual([{ 'system:weather': [{ ...weather, text: 'raining' }] }])
+    expect(harness.promptProjections).toEqual([expect.objectContaining({ contexts: seen[0] })])
   })
 
   it('keeps hook order and appends context prompt to the latest user message', async () => {

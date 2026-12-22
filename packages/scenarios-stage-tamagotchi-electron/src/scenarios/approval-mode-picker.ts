@@ -1,16 +1,16 @@
 import type { ElectronApplication, Page } from 'playwright'
 
-import { writeClientSettingsExpression } from '@proj-airi/stage-shared/client-rows'
-
 import { defineStageTamagotchiScenario } from '../context'
+import { skipOnboarding } from '../runtime/onboarding'
 
 export default defineStageTamagotchiScenario({
   id: 'approval-mode-picker',
   async run({ capture, electronApp, stageWindows }) {
-    await skipOnboarding(electronApp)
+    await skipOnboarding(electronApp, await waitForMainRenderer(electronApp))
 
     const mainWindow = await stageWindows.waitFor('main')
-    await mainWindow.page.getByTestId('controls-island-chat').click({ force: true })
+    // The loading screen covers the button at first, so the click must wait until the button receives it.
+    await mainWindow.page.getByTestId('controls-island-chat').click()
     const chatPage = await waitForChatRenderer(electronApp)
     const menuButton = chatPage.getByTestId('approval-menu-trigger')
     await menuButton.waitFor({ state: 'visible' })
@@ -33,20 +33,6 @@ export default defineStageTamagotchiScenario({
     await capture('approval-auto-result', chatPage)
   },
 })
-
-async function skipOnboarding(electronApp: ElectronApplication): Promise<void> {
-  const mainPage = await waitForMainRenderer(electronApp)
-  await mainPage.evaluate(writeClientSettingsExpression({
-    profile: { 'onboarding.legacy-completed': true, 'onboarding.legacy-skipped': false },
-  }))
-
-  for (const page of electronApp.windows()) {
-    if (hashRoute(page.url()).startsWith('/onboarding'))
-      await page.close().catch(() => undefined)
-  }
-
-  await mainPage.reload({ waitUntil: 'domcontentloaded' })
-}
 
 async function waitForMainRenderer(electronApp: ElectronApplication, timeout = 30_000): Promise<Page> {
   const deadline = Date.now() + timeout

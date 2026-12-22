@@ -276,6 +276,33 @@ describe('client databases', () => {
     ])
   })
 
+  it('reads the tables that a `const` takes out of a database, also under another name', () => {
+    expect(sitesOf(
+      `const { profiles } = deviceDatabase()`,
+      `async function save(id: string) {`,
+      `  const database = profileDatabase(id)`,
+      `  const { settings, tool_cards: toolCards } = database`,
+      `  await settings.put({ key: 'example.enabled', value: true })`,
+      `  await toolCards.bulkDelete(keys)`,
+      `  await profiles.delete(id)`,
+      `}`,
+      `function other({ settings }: { settings: Set<string> }) { settings.clear() }`,
+    )).toEqual([
+      { operation: 'write', row: 'profile/settings', key: { exact: 'example.enabled' } },
+      { operation: 'remove', row: 'profile/tool_cards', key: { unresolved: 'keys' } },
+      { operation: 'remove', row: 'device/profiles', key: { unresolved: 'id' } },
+    ])
+  })
+
+  it('lets a dynamic site reach only a location of the same store', () => {
+    const dynamic = [{ file, registration: 'moved', reason: 'The rows come from a list.' }]
+    const sites = findStorageWrites(file, `profileDatabase(id).settings.bulkAdd(rows)`)
+    const inStore = (store: string) => checkStorageWrites(sites, [registration([{ area: 'client', database: 'profile', store, key: 'example.a' }], { tier: 4 })], dynamic)
+
+    expect(inStore('settings')).toEqual([])
+    expect(inStore('chats')[0]).toContain(`no client location in store 'settings' of the profile database`)
+  })
+
   it('owns moved state at its new location and rejects a write to the old one', () => {
     const registry = [registration([
       { area: 'localStorage', key: 'settings/example/enabled', legacy: true },

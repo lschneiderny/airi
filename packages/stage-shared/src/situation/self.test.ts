@@ -38,7 +38,7 @@ describe('self observations', () => {
     ])
     expect(state.self.current).toEqual({ activity: 'sit', label: null, sinceMs: T0 })
     expect(state.self.recent.map(past => past.activity)).toEqual(['yawn'])
-    expect(selfLine(state, T0 + 5 * MIN, 'Luke')).toBe('You are sitting down, for about 5 min now, and you yawned 2 min ago.')
+    expect(selfLine(state, T0 + 5 * MIN, 'Sam')).toBe('You are sitting down, for about 5 min now, and you yawned 2 min ago.')
   })
 
   it('ends the activity in progress when another starts, and keeps the three newest', () => {
@@ -46,7 +46,9 @@ describe('self observations', () => {
       { kind: 'self', activity: 'yawn', phase: 'start', atMs: T0 },
       { kind: 'self', activity: 'stretch', phase: 'start', atMs: T0 + 3 * SEC },
       { kind: 'self', activity: 'stretch', phase: 'end', atMs: T0 + 8 * SEC },
+      { kind: 'self', activity: 'peer', phase: 'start', atMs: T0 + 50 * SEC },
       { kind: 'self', activity: 'peer', phase: 'end', atMs: T0 + 60 * SEC },
+      { kind: 'self', activity: 'sway', phase: 'start', atMs: T0 + 80 * SEC },
       { kind: 'self', activity: 'sway', phase: 'end', atMs: T0 + 90 * SEC },
     ])
     expect(state.self.recent.map(past => past.activity)).toEqual(['sway', 'peer', 'stretch'])
@@ -75,31 +77,34 @@ describe('self observations', () => {
 
 describe('selfLine', () => {
   it('says nothing when she did nothing recently', () => {
-    expect(selfLine(initialSituationState, T0, 'Luke')).toBeNull()
-    const old = fold([{ kind: 'self', activity: 'yawn', phase: 'end', atMs: T0 }])
-    expect(selfLine(old, T0 + 11 * MIN, 'Luke')).toBeNull()
+    expect(selfLine(initialSituationState, T0, 'Sam')).toBeNull()
+    const old = fold([{ kind: 'self', activity: 'yawn', phase: 'start', atMs: T0 }, { kind: 'self', activity: 'yawn', phase: 'end', atMs: T0 }])
+    expect(selfLine(old, T0 + 11 * MIN, 'Sam')).toBeNull()
   })
 
   it('names the activity in progress, with its length when it lasts', () => {
     const asleep = fold([{ kind: 'self', activity: 'sleep', phase: 'start', atMs: T0 }])
-    expect(selfLine(asleep, T0 + 20 * SEC, 'Luke')).toBe('You are dozing.')
-    expect(selfLine(asleep, T0 + 12 * MIN, 'Luke')).toBe('You are dozing, for about 12 min now.')
+    expect(selfLine(asleep, T0 + 20 * SEC, 'Sam')).toBe('You are dozing.')
+    expect(selfLine(asleep, T0 + 12 * MIN, 'Sam')).toBe('You are dozing, for about 12 min now.')
   })
 
   it('ignores a short activity whose end never arrived', () => {
     const stuck = fold([{ kind: 'self', activity: 'yawn', phase: 'start', atMs: T0 }])
-    expect(selfLine(stuck, T0 + MIN, 'Luke')).toBe('You are yawning.')
-    expect(selfLine(stuck, T0 + 3 * MIN, 'Luke')).toBeNull()
+    expect(selfLine(stuck, T0 + MIN, 'Sam')).toBe('You are yawning.')
+    expect(selfLine(stuck, T0 + 3 * MIN, 'Sam')).toBeNull()
     expect(selfHint(stuck, T0 + 3 * MIN)).toBeNull()
   })
 
   it('names up to two finished activities, newest first, each once', () => {
     const state = fold([
+      { kind: 'self', activity: 'yawn', phase: 'start', atMs: T0 },
       { kind: 'self', activity: 'yawn', phase: 'end', atMs: T0 },
+      { kind: 'self', activity: 'check-in', phase: 'start', atMs: T0 + 2 * MIN },
       { kind: 'self', activity: 'check-in', phase: 'end', atMs: T0 + 2 * MIN },
+      { kind: 'self', activity: 'yawn', phase: 'start', atMs: T0 + 3 * MIN },
       { kind: 'self', activity: 'yawn', phase: 'end', atMs: T0 + 3 * MIN },
     ])
-    expect(selfLine(state, T0 + 5 * MIN, 'Luke')).toBe('You yawned 2 min ago, and glanced over at Luke 3 min ago.')
+    expect(selfLine(state, T0 + 5 * MIN, 'Sam')).toBe('You yawned 2 min ago, and glanced over at Sam 3 min ago.')
   })
 
   it('keeps a long sleep worth telling for half an hour and says how long it was', () => {
@@ -107,9 +112,9 @@ describe('selfLine', () => {
       { kind: 'self', activity: 'sleep', phase: 'start', atMs: T0 },
       { kind: 'self', activity: 'sleep', phase: 'end', atMs: T0 + 90 * MIN },
     ])
-    expect(selfLine(state, T0 + 90 * MIN + 20 * SEC, 'Luke')).toBe('You dozed off for about 1.5 h just now.')
-    expect(selfLine(state, T0 + 115 * MIN, 'Luke')).toBe('You dozed off for about 1.5 h 25 min ago.')
-    expect(selfLine(state, T0 + 125 * MIN, 'Luke')).toBeNull()
+    expect(selfLine(state, T0 + 90 * MIN + 20 * SEC, 'Sam')).toBe('You dozed off for about 1.5 h just now.')
+    expect(selfLine(state, T0 + 115 * MIN, 'Sam')).toBe('You dozed off for about 1.5 h 25 min ago.')
+    expect(selfLine(state, T0 + 125 * MIN, 'Sam')).toBeNull()
   })
 
   it('tells a pastime with its label and its length, and keeps it through a short activity', () => {
@@ -119,12 +124,12 @@ describe('selfLine', () => {
       { kind: 'self', activity: 'yawn', phase: 'end', atMs: T0 + 2 * MIN + 5 * SEC },
     ])
     expect(playing.self.current).toEqual({ activity: 'prop', label: 'game', sinceMs: T0 })
-    expect(selfLine(playing, T0 + 3 * MIN, 'Luke')).toBe('You are busy with your "game", for about 3 min now, and you yawned just now.')
+    expect(selfLine(playing, T0 + 3 * MIN, 'Sam')).toBe('You are busy with your "game", for about 3 min now, and you yawned just now.')
 
     const done = fold([{ kind: 'self', activity: 'prop', phase: 'end', label: 'game', atMs: T0 + 4 * MIN }], playing)
     expect(done.self.current).toBeNull()
-    expect(selfLine(done, T0 + 20 * MIN, 'Luke')).toBe('You were busy with your "game" for about 4 min 16 min ago.')
-    expect(selfLine(fold([{ kind: 'self', activity: 'prop', phase: 'end', atMs: T0 }]), T0 + SEC, 'Luke')).toBe('You were busy with something of your own just now.')
+    expect(selfLine(done, T0 + 20 * MIN, 'Sam')).toBe('You were busy with your "game" for about 4 min 16 min ago.')
+    expect(selfLine(fold([{ kind: 'self', activity: 'prop', phase: 'start', atMs: T0 }, { kind: 'self', activity: 'prop', phase: 'end', atMs: T0 }]), T0 + SEC, 'Sam')).toBe('You were busy with something of your own just now.')
   })
 
   it('reports a clip-free rest as it reports a sit: long-lived, kept through a short activity, told with its length', () => {
@@ -135,12 +140,12 @@ describe('selfLine', () => {
     ])
     expect(resting.self.current).toEqual({ activity: 'rest', label: null, sinceMs: T0 })
     // A sleep, a sit and a rest last: still in progress after the 2 minutes a short activity is believed.
-    expect(selfLine(resting, T0 + 10 * MIN, 'Luke')).not.toBeNull()
+    expect(selfLine(resting, T0 + 10 * MIN, 'Sam')).not.toBeNull()
     const done = fold([{ kind: 'self', activity: 'rest', phase: 'end', atMs: T0 + 6 * MIN }], resting)
     expect(done.self.current).toBeNull()
     expect(done.self.recent[0]).toMatchObject({ activity: 'rest', durationMs: 6 * MIN })
     // Worth telling for half an hour, like a sit.
-    expect(selfLine(done, T0 + 30 * MIN, 'Luke')).not.toBeNull()
+    expect(selfLine(done, T0 + 30 * MIN, 'Sam')).not.toBeNull()
   })
 
   it('tells what came before the activity in progress', () => {
@@ -148,29 +153,31 @@ describe('selfLine', () => {
       { kind: 'self', activity: 'held-back', phase: 'end', atMs: T0 },
       { kind: 'self', activity: 'zone-out', phase: 'start', atMs: T0 + MIN },
     ])
-    expect(selfLine(state, T0 + 2 * MIN, 'Luke')).toBe('You are zoning out; before that you almost said something and let it go 2 min ago.')
+    expect(selfLine(state, T0 + 2 * MIN, 'Sam')).toBe('You are zoning out; before that you almost said something and let it go 2 min ago.')
   })
 
   it('does not tell an earlier run of the activity in progress', () => {
     const state = fold([
+      { kind: 'self', activity: 'yawn', phase: 'start', atMs: T0 },
       { kind: 'self', activity: 'yawn', phase: 'end', atMs: T0 },
       { kind: 'self', activity: 'sleep', phase: 'start', atMs: T0 + MIN },
       { kind: 'self', activity: 'sleep', phase: 'start', atMs: T0 + 2 * MIN },
     ])
-    expect(selfLine(state, T0 + 2 * MIN + 5 * SEC, 'Luke')).toBe('You are dozing; before that you yawned 2 min ago.')
+    expect(selfLine(state, T0 + 2 * MIN + 5 * SEC, 'Sam')).toBe('You are dozing; before that you yawned 2 min ago.')
   })
 
   it('names a user without a name in lower case inside the sentence', () => {
-    const state = fold([{ kind: 'self', activity: 'check-in', phase: 'end', atMs: T0 }])
+    const state = fold([{ kind: 'self', activity: 'check-in', phase: 'start', atMs: T0 }, { kind: 'self', activity: 'check-in', phase: 'end', atMs: T0 }])
     expect(renderSituation(state, T0 + 5 * SEC).text).toContain('- You glanced over at the user just now.')
   })
 
   it('renders in the situation block after the app lines, and can be left out', () => {
     const state = fold([
       { kind: 'presence', state: 'here', atMs: T0 },
+      { kind: 'self', activity: 'clip', phase: 'start', label: 'wave', atMs: T0 + MIN },
       { kind: 'self', activity: 'clip', phase: 'end', label: 'wave', atMs: T0 + MIN },
     ])
-    const lines = renderSituation(state, T0 + 2 * MIN, { userName: 'Luke' }).text.split('\n')
+    const lines = renderSituation(state, T0 + 2 * MIN, { userName: 'Sam' }).text.split('\n')
     expect(lines[2]).toBe('- You did your "wave" move 1 min ago.')
     expect(renderSituation(state, T0 + 2 * MIN, { includeSelf: false }).text).not.toContain('wave')
   })
@@ -186,7 +193,7 @@ describe('own-day reason', () => {
     const zoning = fold([{ kind: 'self', activity: 'zone-out', phase: 'start', atMs: T0 }])
     expect(selfHint(zoning, T0 + MIN)).toBe('you are zoning out')
     expect(collect(zoning, T0 + MIN)).toBe(`${REASON_TEXT['own-day']} (you are zoning out)`)
-    const yawned = fold([{ kind: 'self', activity: 'yawn', phase: 'end', atMs: T0 }])
+    const yawned = fold([{ kind: 'self', activity: 'yawn', phase: 'start', atMs: T0 }, { kind: 'self', activity: 'yawn', phase: 'end', atMs: T0 }])
     expect(collect(yawned, T0 + MIN)).toBe(`${REASON_TEXT['own-day']} (you just yawned)`)
     expect(collect(yawned, T0 + 20 * MIN)).toBe(REASON_TEXT['own-day'])
   })

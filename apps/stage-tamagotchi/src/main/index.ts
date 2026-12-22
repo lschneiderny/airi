@@ -659,14 +659,18 @@ app.whenReady().then(async () => {
   })
 
   const workspaceWindow = injeca.provide('windows:workspace', {
-    dependsOn: { chatWindow, widgetsManager, autoUpdater, devtoolsWindow: devtoolsMarkdownStressWindow, editorWindow, serverChannel, godotStageManager, mcpManager, i18n, globalShortcut, spotlightWindow, ioTraceRecording, perfRecording },
+    dependsOn: { chatWindow, widgetsManager, autoUpdater, devtoolsWindow: devtoolsMarkdownStressWindow, editorWindow, serverChannel, godotStageManager, mcpManager, i18n, globalShortcut, spotlightWindow, ioTraceRecording, perfRecording, goNetwork },
     build: ({ dependsOn }) => {
       workspaceWindowManager = setupWorkspaceWindowManager({
         ...dependsOn,
         getMainWindow: () => userFacingMainWindow,
         isActive: () => fullscreenMode === 'multi-window',
         openSettings,
-        onWindowCreated: trackExtensionManagementWindow,
+        onWindowCreated: (window) => {
+          // Settings pages show here too, and their resets wait for the key store.
+          dependsOn.goNetwork.bindWindow(window)
+          trackExtensionManagementWindow(window)
+        },
         // The window covers the screen, so the main window stays above it and the character stays in view.
         onOpenChange: open => keepMainWindowAbove?.(open),
       })
@@ -754,7 +758,8 @@ app.whenReady().then(async () => {
   // injeca.start() builds every registered service, so the overlay needs no consumer.
   if (isDesktopOverlayEnabled()) {
     injeca.provide('windows:desktop-overlay', {
-      dependsOn: { mcpManager, serverChannel, i18n },
+      // The network service must hear this window's transfer of old keys, which runs before its page mounts.
+      dependsOn: { mcpManager, serverChannel, i18n, goNetwork },
       build: async ({ dependsOn }) => setupDesktopOverlayWindow(dependsOn),
     })
   }

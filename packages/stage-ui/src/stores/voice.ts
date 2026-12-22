@@ -98,7 +98,8 @@ export const useVoiceStore = defineStore('voice', () => {
     submission => (callInputs.has(submission.submissionId) || callActive.value) ? 'voice_call' : 'voice_dictation',
   )
   const activeTurns = shallowRef<readonly TurnRef[]>([])
-  const responses = new Map<string, { response: VoiceResponse, speech?: SpeechStream }>()
+  /** Each response until its playback drained. `notice` marks one that does not answer the owner; see {@link getResponse}. */
+  const responses = new Map<string, { response: VoiceResponse, notice: boolean, speech?: SpeechStream }>()
   const audioContext = useAudioContext()
   /** One trace per open response turn. It ends after the response drains, is cancelled, or fails to open. */
   const speechTraces = new Map<string, ReturnType<typeof traceSpeechOutput>>()
@@ -265,7 +266,8 @@ export const useVoiceStore = defineStore('voice', () => {
 
   /**
    * Returns the voice reply of a turn, and opens it on the first call.
-   * A reply to the owner stops the older replies of its session. A notice reply plays after them.
+   * A reply to the owner stops the older replies of its session, and the replies of every session that did not answer
+   * the owner. A notice reply plays after the older replies of its session.
    */
   function getResponse(turn: TurnRef, options: { notice?: boolean, recorded?: boolean } = {}) {
     const key = turnKey(turn)
@@ -275,20 +277,23 @@ export const useVoiceStore = defineStore('voice', () => {
 
     // A newer message of the owner makes an older reply of the session stale, so that reply stops.
     // A notice, for example about finished background work, does not answer the owner, so it waits instead.
+    // What a character says unasked also gives way to the owner's message to another character, so the reply to that
+    // message never plays over it.
+    const notice = options.notice ?? false
     const older = [...responses.values()]
-      .filter(other => !other.response.closed && other.response.turn.sessionId === turn.sessionId)
+      .filter(other => !other.response.closed && (other.response.turn.sessionId === turn.sessionId || (!notice && other.notice)))
       .map(other => other.response.turn)
 
     let response: VoiceResponse
     try {
-      response = controller.openResponse(turn, { ...(options.notice ? { after: older } : {}), ...(options.recorded === false ? { recorded: false } : {}) })
+      response = controller.openResponse(turn, { ...(notice ? { after: older } : {}), ...(options.recorded === false ? { recorded: false } : {}) })
     }
     catch (error) {
       endSpeechTrace(key)
       throw error
     }
 
-    const entry: { response: VoiceResponse, speech?: SpeechStream } = { response }
+    const entry: { response: VoiceResponse, notice: boolean, speech?: SpeechStream } = { response, notice }
     responses.set(key, entry)
     response.signal.addEventListener('abort', () => {
       streamingControl.cancelTurn(turn.turnId)
@@ -300,7 +305,7 @@ export const useVoiceStore = defineStore('voice', () => {
       updateActiveTurns()
     }, { once: true })
 
-    if (older.length && !options.notice)
+    if (older.length && !notice)
       void interrupt(older, 'newer-turn').done.catch(report)
 
     updateActiveTurns()

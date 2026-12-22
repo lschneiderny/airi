@@ -84,6 +84,8 @@ The existing session store uses Chat-shaped UI records. The orchestrator decodes
 Runtime context keeps one bucket per writer. `replace-self` replaces the writer's entries, and `append-self` adds an event.
 `removeWriter()` removes one writer's entries, for example after its module leaves.
 
+The chat runtime calls `context.snapshot(sessionId)` once per request, when the prompt is composed. A host can add entries there that belong to this one request, and keeps them out of its registry. The `before-compose` hooks see no contexts yet.
+
 ## Turn history
 
 `submitNotice(target, options)` executes an already committed text notice.

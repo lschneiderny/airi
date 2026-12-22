@@ -108,6 +108,8 @@ interface FileContext {
   path: string
   /** Module-level `const` initializers by name; a name declared more than once maps to `undefined`. */
   constants: Map<string, ts.Expression | undefined>
+  /** Module-level names that a `const` object pattern binds, with the element that binds each. */
+  destructured: Map<string, ts.BindingElement>
   /** Imported bindings by local name. */
   imports: Map<string, { specifier: string, name: string }>
   /** Names declared with the DOM `Storage` type, such as a `storage: Storage` parameter. */
@@ -115,7 +117,7 @@ interface FileContext {
 }
 
 function contextOf(path: string, file: ts.SourceFile): FileContext {
-  const context: FileContext = { path, constants: new Map(), imports: new Map(), webStorageNames: new Set() }
+  const context: FileContext = { path, constants: new Map(), destructured: new Map(), imports: new Map(), webStorageNames: new Set() }
   let importsStorageType = false
   const typed: string[] = []
   const visit = (node: ts.Node): void => {
@@ -134,10 +136,18 @@ function contextOf(path: string, file: ts.SourceFile): FileContext {
       for (const element of node.exportClause.elements)
         context.imports.set(element.name.text, { specifier: node.moduleSpecifier.text, name: (element.propertyName ?? element.name).text })
     }
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && ts.getCombinedNodeFlags(node) & ts.NodeFlags.Const
+    if (ts.isVariableDeclaration(node) && node.initializer && ts.getCombinedNodeFlags(node) & ts.NodeFlags.Const
       && ts.isVariableStatement(node.parent.parent) && ts.isSourceFile(node.parent.parent.parent)) {
-      const name = node.name.text
-      context.constants.set(name, context.constants.has(name) ? undefined : node.initializer)
+      if (ts.isIdentifier(node.name)) {
+        const name = node.name.text
+        context.constants.set(name, context.constants.has(name) ? undefined : node.initializer)
+      }
+      else if (ts.isObjectBindingPattern(node.name)) {
+        for (const element of node.name.elements) {
+          if (ts.isIdentifier(element.name))
+            context.destructured.set(element.name.text, element)
+        }
+      }
     }
     if ((ts.isParameter(node) || ts.isVariableDeclaration(node)) && ts.isIdentifier(node.name) && node.type && ts.isTypeReferenceNode(node.type)
       && ts.isIdentifier(node.type.typeName) && node.type.typeName.text === 'Storage') {
@@ -163,10 +173,11 @@ function binds(node: ts.BindingName, name: string): boolean {
 
 /**
  * The nearest declaration of `name` in a scope that encloses `node`, below the module scope: the initializer of a
- * `const`, or `shadowed` for a parameter, a loop or catch variable, a `let` or `var`, or a local function or class.
+ * `const`, the element of a `const` object pattern, or `shadowed` for a parameter, a loop or catch variable, a `let` or
+ * `var`, or a local function or class.
  * Returns `undefined` when no such scope declares it, so only the module scope or an import can.
  */
-function localBinding(node: ts.Node, name: string): ts.Expression | 'shadowed' | undefined {
+function localBinding(node: ts.Node, name: string): ts.Expression | ts.BindingElement | 'shadowed' | undefined {
   for (let scope = node.parent; scope && !ts.isSourceFile(scope); scope = scope.parent) {
     if (ts.isFunctionLike(scope) && scope.parameters.some(parameter => binds(parameter.name, name)))
       return 'shadowed'
@@ -184,8 +195,14 @@ function localBinding(node: ts.Node, name: string): ts.Expression | 'shadowed' |
       if (!ts.isVariableStatement(statement))
         continue
       const declaration = statement.declarationList.declarations.find(candidate => binds(candidate.name, name))
-      if (declaration)
-        return statement.declarationList.flags & ts.NodeFlags.Const && ts.isIdentifier(declaration.name) && declaration.initializer ? declaration.initializer : 'shadowed'
+      if (!declaration)
+        continue
+      if (!(statement.declarationList.flags & ts.NodeFlags.Const) || !declaration.initializer)
+        return 'shadowed'
+      if (ts.isIdentifier(declaration.name))
+        return declaration.initializer
+      const element = ts.isObjectBindingPattern(declaration.name) && declaration.name.elements.find(candidate => ts.isIdentifier(candidate.name) && candidate.name.text === name)
+      return element || 'shadowed'
     }
   }
   return undefined
@@ -227,7 +244,7 @@ class KeyResolver {
   /** The constant expression that `node` names, found through its enclosing scopes first. */
   private named(context: FileContext, node: ts.Identifier, seen: Set<string>): { context: FileContext, value: ts.Expression } | undefined {
     const local = localBinding(node, node.text)
-    if (local === 'shadowed')
+    if (local === 'shadowed' || (local && ts.isBindingElement(local)))
       return undefined
     if (!local)
       return this.constant(context, node.text, seen)
@@ -327,13 +344,21 @@ class KeyResolver {
 
   /**
    * The client database store that a table expression reaches: `blobsDatabase().files`, a constant or an arrow function
-   * that gives such a table, or a call of a function that takes the store name, as the unstorage mounts do.
+   * that gives such a table, a table that a `const` takes out of its database by name, or a call of a function that
+   * takes the store name, as the unstorage mounts do.
    */
   clientStore(context: FileContext, node: ts.Expression, storeArguments = new Map<string, string>(), seen = new Set<string>()): ClientStore | undefined {
     node = unwrap(node)
     if (ts.isArrowFunction(node))
       return ts.isBlock(node.body) ? undefined : this.clientStore(context, node.body, storeArguments, seen)
     if (ts.isIdentifier(node)) {
+      const element = localBinding(node, node.text) ?? context.destructured.get(node.text)
+      if (typeof element === 'object' && ts.isBindingElement(element)) {
+        const property = element.propertyName ?? element.name
+        const declaration = element.parent.parent
+        const database = ts.isVariableDeclaration(declaration) && declaration.initializer && this.clientDatabase(context, declaration.initializer, seen)
+        return database && ts.isIdentifier(property) ? { database, store: property.text } : undefined
+      }
       const found = this.named(context, node, seen)
       return found && this.clientStore(found.context, found.value, storeArguments, seen)
     }
@@ -927,12 +952,13 @@ export function checkStorageWrites(sites: readonly StorageWriteSite[], registry:
         ? dynamicSites.find(entry => entry.file === site.file)
         : undefined
       const canReach = (location: RegistryLocation) => location.area === site.area && (site.operation !== 'write' || !location.legacy)
+        && (!site.client || (location.database === site.client.database && location.store === site.client.store))
       const owner = dynamic && registry.find(registration => registration.id === dynamic.registration)
       if (!dynamic) {
         problems.push(`${where}: ${site.area} ${site.operation} of ${describeKey(site.key)}${site.client ? ` in store '${site.client.store}' of the ${site.client.database} database` : ''} matches no registration in the state registry. Register the key in packages/stage-ui/src/persistence/state-registry.ts, or, when the key cannot be a constant, add the site to the dynamic sites of scripts/dev-tools/storage-writes.test.ts.`)
       }
       else if (!owner?.locations.some(canReach)) {
-        problems.push(`${where}: the dynamic site entry names ${dynamic.registration}, which has no ${site.area} location that this ${site.operation} may reach.`)
+        problems.push(`${where}: the dynamic site entry names ${dynamic.registration}, which has no ${site.area} location${site.client ? ` in store '${site.client.store}' of the ${site.client.database} database` : ''} that this ${site.operation} may reach.`)
       }
       else if (!owner.writers.includes(site.file)) {
         problems.push(`${where}: ${site.file} is not a writer of ${owner.id}, which the dynamic sites name for it.`)

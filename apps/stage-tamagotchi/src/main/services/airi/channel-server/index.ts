@@ -28,7 +28,7 @@ import {
 } from '../../../../shared/eventa'
 import { createConfig } from '../../../libs/electron/persistence'
 import { createAppContext } from '../../../libs/electron/window-context'
-import { ensureServerChannelConfigDefaults } from './config'
+import { ensureServerChannelConfigDefaults, mergeServerChannelConfig } from './config'
 
 const channelServerConfigSchema = object({
   hostname: optional(string()),
@@ -162,13 +162,7 @@ async function normalizeChannelServerOptions(payload: unknown, fallback?: Electr
     return fallback
   }
 
-  const normalizedConfig = {
-    hostname: parsed.data.hostname ?? fallback.hostname,
-    authToken: parsed.data.authToken ?? fallback.authToken,
-    tlsConfig: typeof parsed.data.tlsConfig === 'undefined' ? null : parsed.data.tlsConfig,
-  }
-
-  return ensureServerChannelConfigDefaults(normalizedConfig, randomUUID).config
+  return ensureServerChannelConfigDefaults(mergeServerChannelConfig(parsed.data, fallback), randomUUID).config
 }
 
 function getCertificateDomains(): string[] {
@@ -465,7 +459,10 @@ export async function createServerChannelService(params: { serverChannel: Server
     return getServerChannelQrPayload(config, params.serverChannel)
   })
 
-  defineInvokeHandler(context, electronApplyServerChannelConfig, async (req) => {
+  // One apply at a time, from the read of the current config until the new one is stored or rolled back. An apply that
+  // read the config meanwhile would store the old token again.
+  const applying = new Mutex()
+  defineInvokeHandler(context, electronApplyServerChannelConfig, req => applying.runExclusive(async () => {
     const current = await getChannelServerConfig()
     const next = await normalizeChannelServerOptions(req, current)
     const tlsChanged = JSON.stringify(next.tlsConfig) !== JSON.stringify(current.tlsConfig)
@@ -503,7 +500,7 @@ export async function createServerChannelService(params: { serverChannel: Server
 
       throw new Error(errorMessageFrom(error) ?? 'Failed to apply server channel configuration')
     }
-  })
+  }))
 }
 
 export type { Server as ServerChannel }

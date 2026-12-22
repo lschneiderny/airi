@@ -47,8 +47,9 @@ export function contextObservationFrom(message: ContextMessage, nowMs: number): 
  * Returns the ingest result for lifecycle observability, or `undefined` when nothing was ingested: in a follower
  * window, in a window whose situation store was never initialized, or for a message without string text.
  * `entryCount` is 0 when an empty text cleared the source.
+ * `characterId` is the character whose conversation brought the message, if any; the situation drops it with her.
  */
-export function ingestContextMessage(message: ContextMessage): ContextIngestResult | undefined {
+export function ingestContextMessage(message: ContextMessage, characterId?: string): ContextIngestResult | undefined {
   const situation = useSituationStore()
   if (!situation.leading)
     return undefined
@@ -57,7 +58,7 @@ export function ingestContextMessage(message: ContextMessage): ContextIngestResu
   if (!observation)
     return undefined
 
-  situation.ingest(observation)
+  situation.ingest({ ...observation, ...(characterId ? { characterId } : {}) })
   return {
     sourceKey: observation.sourceKey,
     mutation: 'replace',

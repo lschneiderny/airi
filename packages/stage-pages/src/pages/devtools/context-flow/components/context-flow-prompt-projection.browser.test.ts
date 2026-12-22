@@ -35,7 +35,7 @@ describe('context flow prompt projection', () => {
       { id: 'voice', chars: 1000, estimatedTokens: 250, dropped: 0, truncated: true, overBudget: true },
       { id: 'unprompted', chars: 0, estimatedTokens: 0, dropped: 0, truncated: false, overBudget: false },
     ] })
-    const screen = await render(ContextFlowPromptProjection, { props: { currentPromptText: '', currentSourceCount: 0, lastProjection }, global: { plugins: [i18n()] } })
+    const screen = await render(ContextFlowPromptProjection, { props: { lastProjection }, global: { plugins: [i18n()] } })
 
     const table = screen.getByTestId('prompt-report-table')
     await expect.element(table).toBeInTheDocument()
@@ -52,7 +52,7 @@ describe('context flow prompt projection', () => {
   })
 
   it('shows the empty state when the projection carries no report', async () => {
-    const screen = await render(ContextFlowPromptProjection, { props: { currentPromptText: '', currentSourceCount: 0, lastProjection: projection() }, global: { plugins: [i18n()] } })
+    const screen = await render(ContextFlowPromptProjection, { props: { lastProjection: projection() }, global: { plugins: [i18n()] } })
 
     await expect.element(screen.getByTestId('prompt-report-empty')).toHaveTextContent(t('tamagotchi.settings.devtools.pages.context-flow.prompt-report.empty'))
     expect(screen.container.querySelector('[data-testid="prompt-report-table"]')).toBeNull()

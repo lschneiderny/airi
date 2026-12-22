@@ -84,7 +84,7 @@ import { stickerPromptSegment, useChatPrompt } from './chat/prompt'
 import { composeRecipeSpacePrompt } from './chat/prompt-recipe'
 import { retryContentFrom, retrySource } from './chat/retry'
 import { useChatSessionStore } from './chat/session-store'
-import { CHARACTER_CONTEXT_ID, SITUATION_CONTEXT_ID, withoutStageContexts } from './chat/stage-contexts'
+import { CHARACTER_CONTEXT_ID, SITUATION_CONTEXT_ID } from './chat/stage-contexts'
 import { useChatStreamStore } from './chat/stream-store'
 import { assertTaskMediaInput, projectTaskMedia } from './chat/task-context-media'
 import { createTaskContexts, TaskContextBusyError } from './chat/task-contexts'
@@ -434,65 +434,37 @@ export const useChatStore = defineStore('chat', () => {
   const { streamingMessage } = storeToRefs(chatStream)
 
   /**
-   * Builds the situation runtime context entry of a request: the leader's situation block.
-   * It stays in the per-request runtime context, never in the system prompt, because it changes every turn.
-   * It is undefined when there is nothing to send, for example in a host that never initialized the situation store, and
-   * outside a stage session: rendering marks the events as shown, and only she may use them up.
-   */
-  function situationContextMessage(sessionId: string): ContextMessage | undefined {
-    if (!chatSession.isStageSession(sessionId))
-      return undefined
-    const now = Date.now()
-    // The live stage state arrives through the situation stage sensor and renders as the block's stage line.
-    const text = situationStore.renderForRequest(now)
-    if (!text)
-      return undefined
-
-    return {
-      id: nanoid(),
-      contextId: SITUATION_CONTEXT_ID,
-      strategy: ContextUpdateStrategy.ReplaceSelf,
-      text,
-      createdAt: now,
-    }
-  }
-
-  /**
-   * Builds the character runtime context entry of a request: how she feels and where the two of them stand, from the
-   * replicated character-state reading. Its own source key keeps it from replacing the situation entry.
+   * Builds the entries about the character on stage for one request, at the moment its prompt is composed: the leader's
+   * situation block, and how she feels and where the two of them stand. A request of a session that is not a stage
+   * session gets none. They stay out of the system prompt, because they change every turn, and out of the shared context
+   * registry, because they belong to this request alone.
    *
-   * A session that is not a stage session gets none. At rest, or before a reading of the character on stage exists, the text is empty. The context registry keeps a ReplaceSelf entry until it is
-   * replaced, so when the registry still holds earlier text, an empty entry replaces it; the request renderer drops
-   * blank entries (`joinContextTexts`). Otherwise there is nothing to send.
+   * Call it once per request: rendering the situation marks its events as shown.
    */
-  function characterContextMessage(sessionId: string): ContextMessage | undefined {
+  function stageContexts(sessionId: string): Record<string, ContextMessage[]> {
     if (!chatSession.isStageSession(sessionId))
-      return undefined
+      return {}
+    const now = Date.now()
     // Right after a character switch the reading is still the previous character's.
     const reading = characterState.cardId === runtimeConfig.resolveStageCharacter()?.characterId ? characterState.reading : null
-    const now = Date.now()
-    const text = reading ? renderCharacterContext(reading, characterStateContext(now)) : ''
-    if (!text && !chatContext.getContextsSnapshot()[CHARACTER_CONTEXT_ID]?.some(message => message.text !== ''))
-      return undefined
-
-    return {
-      id: nanoid(),
-      contextId: CHARACTER_CONTEXT_ID,
-      strategy: ContextUpdateStrategy.ReplaceSelf,
-      text,
-      createdAt: now,
-      metadata: { source: { id: CHARACTER_CONTEXT_ID } },
+    const texts = {
+      // The live stage state arrives through the situation stage sensor and renders as the block's stage line.
+      [SITUATION_CONTEXT_ID]: situationStore.renderForRequest(now),
+      [CHARACTER_CONTEXT_ID]: reading ? renderCharacterContext(reading, characterStateContext(now)) : undefined,
     }
+    return Object.fromEntries(Object.entries(texts).flatMap(([contextId, text]) => text
+      ? [[contextId, [{ id: nanoid(), contextId, strategy: ContextUpdateStrategy.ReplaceSelf, text, createdAt: now }]]]
+      : []))
   }
 
   const activeTurns = shallowRef<readonly { sessionId: string, turnId: string }[]>([])
   const sending = shallowRef(false)
-  /** The sessions of the running turns that a user started. */
+  /** The sessions of the running turns that answer the user. */
   const userTurnSessionIds = shallowRef<readonly string[]>([])
   /**
-   * Whether the character on stage answers the user. An unprompted turn is not an answer that the user waits for, and a
-   * turn in another session is another character's, so her presence and thinking read this flag. Code that must not start
-   * a turn over another one reads `sending`.
+   * Whether the character on stage answers the user. An unprompted turn, a notice, a background task, and a scene reply
+   * are no answers that the user waits for, and a turn in another session is another character's, so her presence and
+   * thinking read this flag. Code that must not start a turn over another one reads `sending`.
    */
   const stageAnswering = computed(() => userTurnSessionIds.value.some(sessionId => chatSession.isStageSession(sessionId)))
   /** Keys (`JSON.stringify([sessionId, turnId])`) of unprompted turns from submission until their result is read. */
@@ -1810,8 +1782,10 @@ export const useChatStore = defineStore('chat', () => {
     chatStream.updateActiveTurns(state.activeTurns)
     sending.value = state.sending
     // A user turn publishes its stream when it starts. An undecided unprompted turn publishes none, so it is not listed.
+    // `proactive` marks the reply to a notice.
     userTurnSessionIds.value = state.activeTurns
-      .filter(turn => !unpromptedTurns.has(JSON.stringify([turn.sessionId, turn.turnId])))
+      .filter(({ sessionId, turnId, message }) => !message.proactive && !unpromptedTurns.has(JSON.stringify([sessionId, turnId]))
+        && isOwnerSession(sessionId) && !isTaskSession(sessionId))
       .map(turn => turn.sessionId)
     activeSendSessionId.value = state.activeSendSessionId
     pendingQueuedSendCount.value = state.pendingQueuedSendCount
@@ -1894,10 +1868,7 @@ export const useChatStore = defineStore('chat', () => {
       getSessionGeneration: sessionId => chatSession.getSessionGeneration(sessionId),
     },
     context: {
-      ingest: envelope => chatContext.ingestContextMessage(envelope),
-      snapshot: sessionId => chatSession.isStageSession(sessionId)
-        ? { ...chatContext.getContextsSnapshot() }
-        : withoutStageContexts(chatContext.getContextsSnapshot()),
+      snapshot: sessionId => ({ ...chatContext.getContextsSnapshot(), ...stageContexts(sessionId) }),
     },
     foregroundStream: {
       patch: (message) => {
@@ -1917,7 +1888,6 @@ export const useChatStore = defineStore('chat', () => {
     getContextWindow: sessionId => (runtimeConfig.resolveForSession(sessionId) ?? runtimeConfig.resolveStageCharacter())?.card.extensions.airi.contextWindow ?? -1,
     // Identity follows the session's persona at request time, so a card switch never rewrites another session.
     getSystemPrompt: sessionSystemPrompt,
-    runtimeContextProviders: [situationContextMessage, characterContextMessage],
     // A card that the model draws and the questions that it asks are part of its reply, so the reply shows them, not the calls.
     toolContents: {
       [DRAW_CARD_TOOL_NAME]: drawCardContent,
@@ -1995,6 +1965,7 @@ export const useChatStore = defineStore('chat', () => {
     pendingQueuedSendCount: () => pendingQueuedSendCount.value,
     stageSessionId: () => chatSession.stageSessionId,
     isStageSession: sessionId => chatSession.isStageSession(sessionId),
+    stageCharacterId: () => runtimeConfig.resolveStageCharacter()?.characterId,
     ensureStageSession: () => chatSession.ensureStageSession(),
     submitUnprompted: payload => submitUnprompted(payload),
     submitReaction: payload => submitReaction(payload),
@@ -2002,21 +1973,22 @@ export const useChatStore = defineStore('chat', () => {
     noticeTargets: () => notices.targets(),
     cancelTurn: turn => cancelTurn(turn),
     sessionMessages: sessionId => chatSession.getSessionMessagesIfLoaded(sessionId) ?? [],
-    // Thread extraction runs on the active chat selection, like the chat itself, with the session character's name.
+    // Thread extraction runs on the provider and model of the session's character, like her replies, so the transcript
+    // reaches no other provider.
     extractionSelection: async (sessionId) => {
       // A turn of a task working set reaches no other request.
       if (inTaskMode(sessionId))
         return null
-      const providerId = activeProvider.value
-      const model = consciousnessStore.activeModel
+      const resolved = runtimeConfig.resolveForSession(sessionId)
+      if (!resolved)
+        return null
+      const { provider: providerId, model } = resolved.consciousness
       if (!isChatSelectionReady(providerId, model))
         return null
       const provider = await consciousnessStore.getChatProviderInstance(providerId, model)
       if (!provider)
         return null
-      const characterId = chatSession.sessionMetas[sessionId]?.characterId
-      const characterName = (runtimeConfig.resolveForCharacter(characterId) ?? runtimeConfig.resolveStageCharacter())?.card.name ?? 'the character'
-      return { provider, model, characterName }
+      return { provider, model, characterName: resolved.card.name }
     },
     stream: llmStore.stream,
   })
@@ -2032,6 +2004,15 @@ export const useChatStore = defineStore('chat', () => {
     request: ReturnType<typeof runtime.submit>
     taskScoped: boolean
   }>()
+  // The one reaction of the chat to a stage switch. A line that a character started herself ends when she leaves the
+  // stage, whether it is prepared, queued, or generating. A stored notice stays stored, as after a user send.
+  watch(() => runtimeConfig.resolveStageCharacter()?.characterId, () => {
+    for (const { origin, sessionId, turnId } of requests.values()) {
+      if (origin === 'unprompted' && !chatSession.isStageSession(sessionId))
+        void cancelTurn({ sessionId, turnId })
+    }
+    situationStore.changeCharacter()
+  }, { flush: 'sync' })
   // One Retry owns the cut and its rollback until the new user message is stored.
   const retryHistoryWrites = new Map<string, { key: string, released: Promise<void>, abort: AbortController }>()
 
@@ -3108,7 +3089,8 @@ export const useChatStore = defineStore('chat', () => {
         // A rerun stores its result in history, so it reads images like a send.
         resolveTools: () => resolveLlmTools({
           customTools: llmToolsStore.getToolsByNames(payload.toolName),
-          stageTools: chatSession.isStageSession(payload.sessionId),
+          stageTools: () => chatSession.isStageSession(payload.sessionId),
+          refuseOffStage: true,
           describeImage: chatVision.toolImageReader(chatVision.selectionOf(payload.sessionId)),
           attribution: {
             sessionId: payload.sessionId,

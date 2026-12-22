@@ -38,6 +38,12 @@ export interface ExecutableTool extends XsaiExecutableTool {
   icon?: string
 }
 
+/** A registered tool as a request gets it. The mark comes from its registration, so a tool of another source never has it. */
+export interface RegisteredTool extends XsaiExecutableTool {
+  /** See {@link ToolDefinition.stageOnly}. */
+  stageOnly?: true
+}
+
 // TODO: Remove the v0 tool shape once every producer and synced definition uses @xsai/text tools.
 // Older synced state carries `function: { name, description, parameters }` instead of the v1 fields.
 function legacyFunctionOf(value: unknown): { description?: string, name?: string, parameters?: unknown, strict?: boolean } | undefined {
@@ -73,7 +79,7 @@ export const useLlmToolsStore = defineStore('llm-tools', () => {
   const tools = ref<ToolDefinition[]>([])
   const executors = new Map<string, XsaiExecutableTool['execute']>()
 
-  function executableToolFrom(definition: ToolDefinition): XsaiExecutableTool {
+  function executableToolFrom(definition: ToolDefinition): RegisteredTool {
     const execute = executors.get(definition.id)
       ?? (() => unavailableToolResult(toolNameOf(definition) ?? definition.id))
     // TODO: Remove the v0 function shape once synced definitions only carry v1 fields.
@@ -87,15 +93,16 @@ export const useLlmToolsStore = defineStore('llm-tools', () => {
       strict: definition.strict ?? legacy?.strict,
       ...(definition.outputSchema ? { outputSchema: { schema: definition.outputSchema.schema } } : {}),
       execute,
+      ...(definition.stageOnly ? { stageOnly: true } : {}),
     }
   }
 
-  const activeTools = computed<XsaiExecutableTool[]>(() => tools.value
+  const activeTools = computed<RegisteredTool[]>(() => tools.value
     .filter(tool => tool.defaultActive !== false && !tool.requiresExplicitSelection)
     .map(executableToolFrom))
 
   /** Resolves registered tools in the requested model-facing name order. */
-  function getToolsByNames(...names: string[]): XsaiExecutableTool[] {
+  function getToolsByNames(...names: string[]): RegisteredTool[] {
     return names.flatMap((name) => {
       const definition = tools.value.findLast(tool => toolNameOf(tool) === name)
       return definition ? [executableToolFrom(definition)] : []

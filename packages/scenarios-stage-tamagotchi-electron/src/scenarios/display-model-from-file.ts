@@ -12,6 +12,7 @@ import {
 } from '@proj-airi/stage-shared/client-rows'
 
 import { defineStageTamagotchiScenario } from '../context'
+import { skipOnboarding } from '../runtime/onboarding'
 import { waitForStageWindow } from '../runtime/windows'
 
 export type DisplayModelInputFormat = 'live2d' | 'vrm' | 'mmd'
@@ -48,8 +49,8 @@ interface PersistedState {
   settings: Record<string, unknown>
 }
 
-/** The settings that this flow changes. The flags of an older release become step records when the store starts. */
-const onboardingKeys = ['onboarding.legacy-completed', 'onboarding.legacy-skipped', 'onboarding.steps'] as const
+/** The settings that this flow changes. */
+const onboardingKeys = ['onboarding.steps'] as const
 
 const characters = { database: 'profile', store: 'characters' } as const
 const settings = { database: 'profile', store: 'settings' } as const
@@ -78,9 +79,7 @@ export async function importDisplayModelFromFile(
   let importedModelId: string | undefined
 
   try {
-    await markOnboardingCompleted(mainPage)
-    await closeOnboardingWindows(electronApp)
-    await mainPage.reload({ waitUntil: 'domcontentloaded' })
+    await skipOnboarding(electronApp, mainPage)
 
     const mainWindow = await waitForStageWindow(electronApp, 'main')
     const existingModelIds = await readImportedModelIds(mainWindow.page)
@@ -180,19 +179,6 @@ async function findMainRenderer(electronApp: ElectronApplication, timeout = 30_0
   }
 
   throw new Error('Timed out waiting for the AIRI main renderer')
-}
-
-async function markOnboardingCompleted(page: Page): Promise<void> {
-  await page.evaluate(writeClientSettingsExpression({
-    profile: { 'onboarding.legacy-completed': true, 'onboarding.legacy-skipped': false },
-  }))
-}
-
-async function closeOnboardingWindows(electronApp: ElectronApplication): Promise<void> {
-  for (const page of electronApp.windows()) {
-    if (hashRoute(page.url()).startsWith('/onboarding'))
-      await page.close().catch(() => undefined)
-  }
 }
 
 async function openModelSettings(electronApp: ElectronApplication, mainPage: Page): Promise<Page> {

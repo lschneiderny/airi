@@ -78,39 +78,58 @@ export interface RowSelection {
 
 /**
  * Deletes the selected rows of a table, or all of them. It also makes every window drop its copy of a selected row that
- * is not in the table, because its write failed. The next change of such a row would store it.
+ * is not in the table, because its write failed. The next change of such a row would store it. Returns how many rows the
+ * table held.
  */
-export async function deleteTableRows(table: Table<unknown, unknown>, rows?: RowSelection): Promise<void> {
-  if (!rows)
-    return await table.clear()
+export async function deleteTableRows(table: Table<unknown, unknown>, rows?: RowSelection): Promise<number> {
+  if (!rows) {
+    const count = await table.count()
+    await table.clear()
+    return count
+  }
   const { keys, matches } = rows
+  let count = 0
   // Dexie announces a deleted key also when the table does not have it.
-  if (keys?.length)
+  if (keys?.length) {
+    count += await table.where(':id').anyOf([...keys]).count()
     await table.bulkDelete([...keys])
+  }
   if (!matches)
-    return
-  const stored = await table.toCollection().primaryKeys()
-  await table.bulkDelete(stored.filter(key => typeof key === 'string' && matches(key)))
+    return count
+  const stored = (await table.toCollection().primaryKeys()).filter(key => typeof key === 'string' && matches(key))
+  await table.bulkDelete(stored)
   // The keys of rows that only a window holds are unknown here. Dexie announces a deleted range, even one that holds no
   // string key as this one, and each window then compares its whole copy with the table.
   await table.where(':id').below('').delete()
+  return count + stored.length
 }
 
-/** Deletes the selected records of the object stores in `stores`, all of them for a store without a selection. */
-export async function sweepObjectStores(database: string, stores: ReadonlyMap<string, RowSelection | undefined>): Promise<void> {
+/**
+ * Deletes the selected records of the object stores in `stores`, all of them for a store without a selection. Returns how
+ * many there were.
+ */
+export async function sweepObjectStores(database: string, stores: ReadonlyMap<string, RowSelection | undefined>): Promise<number> {
+  let count = 0
   await deleteRows(database, async (table) => {
-    if (stores.has(table.name))
-      await deleteTableRows(table, stores.get(table.name))
+    if (!stores.has(table.name))
+      return
+    // The tables run at once, and `count += await` would overwrite what the others added meanwhile.
+    const deleted = await deleteTableRows(table, stores.get(table.name))
+    count += deleted
   })
+  return count
 }
 
-/** Empties every store of a database, except the rows that `keeps` names. */
-export async function clearDatabase(name: string, keeps: (store: string, key: string) => boolean = () => false): Promise<void> {
+/** Empties every store of a database, except the rows that `keeps` names. Returns how many rows it deleted. */
+export async function clearDatabase(name: string, keeps: (store: string, key: string) => boolean = () => false): Promise<number> {
+  let count = 0
   await deleteRows(name, async (table) => {
     const keys = await table.toCollection().primaryKeys()
     const keepsRow = (key: unknown) => typeof key === 'string' && keeps(table.name, key)
-    await deleteTableRows(table, keys.some(keepsRow) ? { matches: key => !keepsRow(key) } : undefined)
+    const deleted = await deleteTableRows(table, keys.some(keepsRow) ? { matches: key => !keepsRow(key) } : undefined)
+    count += deleted
   })
+  return count
 }
 
 /**

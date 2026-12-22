@@ -19,6 +19,24 @@ export interface ClientSettings {
   profile?: Record<string, unknown>
 }
 
+/**
+ * The onboarding steps that a seeded profile has passed. It repeats the IDs and versions of `sharedOnboardingSteps` in
+ * `packages/stage-ui`, which cannot be imported without the stores. The onboarding test there fails when they differ.
+ */
+export const seededOnboardingSteps: readonly { id: string, version: number }[] = [
+  { id: 'welcome', version: 1 },
+  { id: 'provider-selection', version: 1 },
+  { id: 'provider-configuration', version: 1 },
+  { id: 'model-selection', version: 1 },
+  { id: 'permissions', version: 1 },
+]
+
+/** The profile settings with which the app starts without the onboarding window. */
+export function completedOnboardingSettings(outcome: 'done' | 'later' = 'done'): Record<string, unknown> {
+  const at = Date.now()
+  return { 'onboarding.steps': Object.fromEntries(seededOnboardingSteps.map(({ id, version }) => [id, { version, outcome, at }])) }
+}
+
 const page = `
   const answer = request => new Promise((resolve, reject) => {
     request.onsuccess = () => resolve(request.result)

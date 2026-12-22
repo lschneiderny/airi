@@ -27,11 +27,20 @@ Resolve local Live2D and VRM fixtures from the paths documented by `$use-vishot-
 
 ## Prepare AIRI state
 
-Use a fresh browser session or a dedicated Electron user-data directory. Mark onboarding complete before opening the model settings route:
+Use a fresh browser session or a dedicated Electron user-data directory. Select the main `/#/` target and verify its URL right before the reload: only that window opens onboarding, and windows that open meanwhile can take the selection. From the repository root, record every onboarding step before opening the model settings route. The app keeps its settings in IndexedDB, so write them through `client-rows`:
 
 ```bash
-agent-browser eval 'localStorage.setItem("onboarding/completed", "true"); localStorage.setItem("onboarding/skipped", "false"); location.reload(); true'
+node -e 'import("./packages/stage-shared/src/client-rows.ts").then(({ writeClientSettingsExpression }) => {
+  const steps = ["welcome", "provider-selection", "provider-configuration", "model-selection", "permissions"]
+  const done = steps.map(id => [id, { version: 1, outcome: "done", at: Date.now() }])
+  console.log(writeClientSettingsExpression({ profile: { "onboarding.steps": Object.fromEntries(done) } }))
+})' | agent-browser eval --stdin
+agent-browser eval 'location.reload(); true'
 ```
+
+If onboarding still opens, compare the steps with `sharedOnboardingSteps` in `packages/stage-ui/src/stores/onboarding.ts`.
+
+Then close an `/onboarding` target that opened before the write.
 
 Open `/settings/models`, click `Select model`, and snapshot again.
 
@@ -49,7 +58,7 @@ Open `/settings/models`, click `Select model`, and snapshot again.
 
 Require all of these postconditions:
 
-1. `localStorage.getItem("settings/stage/model")` starts with `display-model-` after `Pick`.
+1. After `Pick`, the active character's default avatar model has a `displayModelId` that starts with `display-model-`. Read the `characters` rows with `readClientRowsExpression({ database: "profile", store: "characters" })` in the same way. The active row has the id in the setting `card.active-id`, and `card.extensions.airi` holds `avatarModels` and `defaultAvatarModelId`.
 2. The final stage shows the imported model rather than a preset, blank canvas, loading state, or import dialog.
 3. A screenshot visually matches the format and fixture that was uploaded.
 4. `agent-browser errors` contains no model-load failure.
