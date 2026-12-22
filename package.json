@@ -50,6 +50,7 @@
     "test": "vitest --coverage",
     "test:run": "tsx scripts/dev-tools/test-run.ts",
     "test:root": "vitest run",
+    "test:nightly": "node packages/qa-tools/src/nightly-tests/nightly-tests.ts",
     "lint": "moeru-lint .",
     "lint:fix": "moeru-lint --fix .",
     "lint:prune-suppressions": "eslint . --prune-suppressions",
