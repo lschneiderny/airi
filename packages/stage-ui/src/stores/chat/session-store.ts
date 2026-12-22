@@ -638,7 +638,11 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     index.value.characters[characterId] = characterIndex
 
     const record: ChatSessionRecord = { meta, messages: initialMessages }
-    await enqueuePersist(() => chatSessionsRepo.saveSession(sessionId, record))
+    // A reset of all sessions can take the new session before its save runs.
+    await enqueuePersist(async () => {
+      if (sessionMetas.value[sessionId])
+        await chatSessionsRepo.saveSession(sessionId, record)
+    })
     await persistIndex()
 
     if (options?.selectInWindow ?? options?.setActive !== false)
@@ -1189,29 +1193,32 @@ export const useChatSessionStore = defineStore('chat-session', () => {
   async function resetAllSessions() {
     const currentUserId = 'local'
     const characterId = getCurrentCharacterId()
-    const sessionIds = new Set<string>()
 
-    if (index.value?.userId === currentUserId) {
-      for (const character of Object.values(index.value.characters)) {
-        for (const sessionId of Object.keys(character.sessions))
-          sessionIds.add(sessionId)
+    // One task of the queue deletes the records and the state, so a save that comes meanwhile finds no session and does
+    // not bring back a record that is already deleted.
+    await enqueuePersist(async () => {
+      const sessionIds = new Set<string>()
+      if (index.value?.userId === currentUserId) {
+        for (const character of Object.values(index.value.characters)) {
+          for (const sessionId of Object.keys(character.sessions))
+            sessionIds.add(sessionId)
+        }
       }
-    }
+      for (const sessionId of sessionIds)
+        await chatSessionsRepo.deleteSession(sessionId)
 
-    for (const sessionId of sessionIds)
-      await enqueuePersist(() => chatSessionsRepo.deleteSession(sessionId))
+      sessionMessages.value = {}
+      sessionMetas.value = {}
+      sessionGenerations.value = {}
+      loadedSessions.clear()
+      staleSessions.clear()
+      loadingSessions.clear()
 
-    sessionMessages.value = {}
-    sessionMetas.value = {}
-    sessionGenerations.value = {}
-    loadedSessions.clear()
-    staleSessions.clear()
-    loadingSessions.clear()
-
-    index.value = {
-      userId: currentUserId,
-      characters: {},
-    }
+      index.value = {
+        userId: currentUserId,
+        characters: {},
+      }
+    })
 
     // A device without characters keeps no conversation after the reset.
     if (characterId)

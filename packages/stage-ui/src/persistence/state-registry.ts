@@ -421,6 +421,8 @@ export const stateRegistry = defineStateRegistry([
     sweepFirst: true,
     reset: async ({ pinia }) => {
       await useChatStore(pinia).cancelPendingSends()
+      // A card that still runs writes into its chat, so the cards stop before their chats go.
+      await useCardRuntimeStore(pinia).resetState()
       await useChatSessionStore(pinia).resetAllSessions()
       // The threads extracted from the sessions are derived from their messages, so they go with them.
       useSituationStore(pinia).forget({ scope: 'threads' })
@@ -434,7 +436,8 @@ export const stateRegistry = defineStateRegistry([
     exception: 'Card wakes',
     // Which card parts wait for a timer. The chat reset before it deletes the parts, so an armed wake finds none.
     locations: [{ area: 'indexedDB', database: 'keyval-store', store: 'keyval', prefix: 'airi-local:card-wakes:' }],
-    // The stage window keeps the list in memory and runs the cards, so it stops them there.
+    // The chat reset already stopped the cards. A view that still showed one can have started it again, and the list that
+    // the stage window then keeps in memory goes here.
     reset: ({ pinia }) => useCardRuntimeStore(pinia).resetState(),
   },
   {

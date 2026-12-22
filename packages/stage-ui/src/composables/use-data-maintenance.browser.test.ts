@@ -933,6 +933,49 @@ it('stops the cards of the stage window when another window deletes all data, an
 })
 
 // ROOT CAUSE:
+// The chats were deleted one by one while the cards still ran and the chats stayed in memory. A card that wrote meanwhile
+// saved a chat that was already deleted, with all of its messages.
+it('brings no deleted chat back when a card writes while the chats are deleted', async () => {
+  const load = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => String(input).includes('.wasm') ? load(input, init) : Response.json({ voices: [], models: [] })))
+  const { pinia, runtime, maintenance } = mountMaintenance(`maintenance:${crypto.randomUUID()}`, 'leader-only')
+  cleanups.push(runtime.addRole(syncedRoles.speechPlayer))
+  useHostNoticeSettings(pinia)
+  await vi.waitFor(() => expect(runtime.isLeader()).toBe(true))
+  await useAiriCardStore(pinia).initialize()
+  const sessions = useChatSessionStore(pinia)
+  await sessions.initialize()
+  const recipes = useRecipesStore(pinia)
+  await recipes.add({ name: 'Timer', description: '', instructions: '', keywords: [], enabled: true, module: cardModule, cards: [{ name: 'timer', example: { data: {}, text: 'Timer' } }], permissions: [{ kind: 'model', purpose: 'To cheer' }] })
+  const kind = `recipe/${recipes.recipes.find(recipe => recipe.name === 'Timer')!.id}/timer`
+  const sessionId = sessions.activeSessionId
+  // The deletion goes on with this chat after it deleted the chat of the card.
+  await sessions.createSession(useAiriCardStore(pinia).activeCardId, { setActive: false })
+  await sessions.storeMessage(sessionId, { id: 'reply', role: 'assistant', content: '', slices: [{ type: 'part', id: 'one', kind, data: {}, text: '' }], tool_results: [], createdAt: 1 })
+  const cardRuntime = useCardRuntimeStore(pinia)
+  const place = { sessionId, messageId: 'reply', partId: 'one', kind }
+  await cardRuntime.dispatch(place, { name: 'press' }, 'hand')
+  expect(Object.keys(cardRuntime.held)).toHaveLength(1)
+  const deleteSession = chatSessionsRepo.deleteSession
+  let heldAtDeletion: unknown
+  let lateWrite: Promise<void> | undefined
+  vi.spyOn(chatSessionsRepo, 'deleteSession').mockImplementationOnce(async (id) => {
+    heldAtDeletion = { ...cardRuntime.held }
+    await deleteSession(id)
+    // What a card wrote at the last moment. Its save waits in the queue of the deletions.
+    lateWrite = sessions.storePartState(sessionId, 'reply', 'one', 2, 'late')
+  })
+
+  await maintenance.deleteAllData()
+  await lateWrite
+
+  expect(lateWrite).toBeDefined()
+  expect(heldAtDeletion).toEqual({})
+  expect(await chatSessionsRepo.getSession(sessionId)).toBeNull()
+  expect(await storage.getItem('local:card-wakes/local')).toBeNull()
+})
+
+// ROOT CAUSE:
 // The sweep emptied the sticker library, the copy's marker included, before it deleted the old sticker database, whose
 // deletion an open connection delayed. The next read ran the copy again and waited behind that deletion, holding the
 // sticker write lock.
