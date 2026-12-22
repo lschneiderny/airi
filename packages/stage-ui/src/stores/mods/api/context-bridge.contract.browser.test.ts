@@ -1363,11 +1363,14 @@ describe('context bridge contract', () => {
       expect(outgoingStreamMessages).toHaveLength(1)
     })
 
+    // The bridge runs the token hook only for a turn that `before-send` announced.
+    streamSender.postMessage({ type: 'before-send', message: 'ping', sessionId: 'remote-session', context })
     streamSender.postMessage({ type: 'token-special', special: 'remote-special', sessionId: 'remote-session', context })
+    await vi.waitFor(() => expect(outgoingStreamMessages).toHaveLength(3))
     await waitForBroadcastDelivery()
 
-    // The sender and local hook each publish once. Remote handling must not echo the sender.
-    expect(outgoingStreamMessages.filter(message => message.sessionId === 'remote-session')).toHaveLength(2)
+    // The local hook publishes once and the sender twice. Remote handling must not echo the sender.
+    expect(outgoingStreamMessages.filter(message => message.sessionId === 'remote-session')).toHaveLength(3)
 
     await store.dispose()
   })
