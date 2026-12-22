@@ -867,6 +867,7 @@ export const stateRegistry = defineStateRegistry([
     writers: ['packages/stage-ui/src/stores/chat-migration.ts'],
     tier: 'plain',
     upstream: 'd7349d28a',
+    exception: 'Chat imports',
     locations: [{ area: 'localStorage', key: 'chat-migration/batches' }],
     reset: ({ pinia }) => useChatMigrationStore(pinia).resetState(),
   },

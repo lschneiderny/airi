@@ -1,4 +1,7 @@
+import type { ImportedChat } from '@proj-airi/chat-importers'
 import type { SyncedPiniaRuntime } from 'pinia-plugin-synced'
+
+import type { MigrationPlan } from '../libs/chat-migration'
 
 import { PiniaColada } from '@pinia/colada'
 import { DEFAULT_CHARACTER_PROFILE, initialCharacterState } from '@proj-airi/stage-shared/character-state'
@@ -15,6 +18,7 @@ import { trashRepo } from '../database/repos/trash.repo'
 import { TRASH_RETENTION_DAYS } from '../libs/trash-retention'
 import { endTenures, holdTenure } from '../test/leader-tenure'
 import { characterStateContext, useCharacterStateStore } from './character-state'
+import { useChatMigrationStore } from './chat-migration'
 import { useChatSessionStore } from './chat/session-store'
 import { useMemoryStore } from './memory'
 import { useAiriCardStore } from './modules/airi-card'
@@ -46,6 +50,7 @@ function createWindow(namespace: string, leadership: 'leader-only' | 'follower-o
     sessions: useChatSessionStore(pinia),
     memory: useMemoryStore(pinia),
     trash: useTrashStore(pinia),
+    migration: useChatMigrationStore(pinia),
   }
 }
 
@@ -168,5 +173,74 @@ describe('a character in the recycle bin', () => {
     expect(await characterStateRepo.load(luna.id)).not.toBeNull()
     expect(await chatSessionsRepo.getSession(luna.sessionId)).not.toBeNull()
     expect(await memoriesOf(luna.id)).toHaveLength(1)
+  })
+})
+
+describe('the undo of a chat import', () => {
+  const chat: ImportedChat = { id: 'old-chat', title: 'Old chat', messages: [{ role: 'user', text: 'Hi' }] }
+  const plan: MigrationPlan = {
+    characters: [{ key: 'main', name: 'Main' }, { key: 'group:a', name: 'A' }, { key: 'group:b', name: 'B' }],
+    chats: [{ character: 'main', chat }, { character: 'group:a', chat }, { character: 'group:b', chat }],
+    memories: [{ character: 'main', description: 'Name', body: 'Imported fact.' }],
+  }
+
+  beforeEach(async () => {
+    await clearStorage()
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ voices: [], recommended: {}, data: [], models: [] })))
+  })
+
+  afterEach(async () => {
+    endTenures()
+    for (const cleanup of cleanups.splice(0).reverse())
+      cleanup()
+    vi.unstubAllGlobals()
+    await clearStorage()
+  })
+
+  // ROOT CAUSE:
+  // The undo deleted the chats and memories of an imported character that the owner had put in the recycle bin, and left
+  // its record and its state. A restore then brought back an empty character.
+  it('forgets only the characters that it removes, and keeps one with a new chat', async () => {
+    const { leader, settings } = await createWindows()
+    const batch = await settings.migration.run(plan, { source: 'chatgpt' })
+    const [removed, talkedTo, binned] = batch.characterIds
+    for (const id of batch.characterIds)
+      await saveState(id)
+    const newChat = await chatWith(leader, talkedTo)
+    await settings.cards.removeCard(binned)
+    await vi.waitFor(() => expect(settings.sessions.sessionMetas[newChat]?.summary?.firstText).toBeTruthy())
+
+    await settings.migration.remove(batch.id)
+
+    expect(leader.cards.cards.has(removed)).toBe(false)
+    expect(await characterStateRepo.load(removed)).toBeNull()
+    expect(await trashRepo.list()).toEqual([])
+    expect(await characterStateRepo.load(binned)).toBeNull()
+    expect(leader.cards.cards.has(talkedTo)).toBe(true)
+    expect(await characterStateRepo.load(talkedTo)).not.toBeNull()
+    expect(Object.values(leader.sessions.sessionMetas).filter(meta => batch.characterIds.includes(meta.characterId)).map(meta => meta.sessionId)).toEqual([newChat])
+    expect(await memoryRepo.list()).toEqual([])
+    expect(settings.migration.batches).toEqual([])
+  })
+
+  // ROOT CAUSE:
+  // Each step of an import saved its batch again, so an import that ran while the owner deleted all data put the batch,
+  // with its characters and chats, back.
+  it('leaves nothing of an import whose record is deleted while it runs', async () => {
+    const { leader, settings } = await createWindows()
+    const cardIds = [...leader.cards.cards.keys()]
+
+    // The progress reports after the first group of chats is stored.
+    const run = settings.migration.run(plan, { source: 'chatgpt' }, ({ done }) => {
+      if (done === 1)
+        settings.migration.resetState()
+    })
+
+    await expect(run).rejects.toThrow('deleted while it ran')
+    expect(settings.migration.batches).toEqual([])
+    expect(JSON.parse(localStorage.getItem('chat-migration/batches') ?? '[]')).toEqual([])
+    expect([...leader.cards.cards.keys()]).toEqual(cardIds)
+    expect(Object.values(leader.sessions.sessionMetas).filter(meta => meta.imported)).toEqual([])
+    expect(await memoryRepo.list()).toEqual([])
   })
 })

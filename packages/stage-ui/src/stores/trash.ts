@@ -18,6 +18,7 @@ import { useAiriCardStore } from './modules/airi-card'
  * Use when:
  * - Settings lists or restores recently deleted items.
  * - The chat leader purges expired items at start.
+ * - The undo of a chat import purges a character that it created.
  *
  * Expects:
  * - The owning store puts an item in the recycle bin when it deletes the item. For a character, that is the card store.
@@ -85,6 +86,20 @@ export const useTrashStore = defineStore('trash', () => {
     })
   }
 
+  /** Deletes one item for good before its retention ends. An item that the recycle bin does not have stays as it is. */
+  async function purge(item: Pick<TrashItem, 'kind' | 'itemId'>) {
+    try {
+      switch (item.kind) {
+        case 'character':
+          await purgeCharacter(item.itemId)
+          break
+      }
+    }
+    finally {
+      await load()
+    }
+  }
+
   let purging: Promise<void> | undefined
 
   async function purgeExpiredItems(now: Date) {
@@ -134,6 +149,7 @@ export const useTrashStore = defineStore('trash', () => {
     deletedCharacterIds,
     load,
     restore,
+    purge,
     purgeExpired,
     resetState,
   }

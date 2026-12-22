@@ -12,6 +12,7 @@ import { historyItemsOf } from '../libs/chat-migration'
 import { useChatSessionStore } from './chat/session-store'
 import { useMemoryStore } from './memory'
 import { useAiriCardStore } from './modules/airi-card'
+import { useTrashStore } from './trash'
 
 /**
  * One import from another AI app, as the device records it. The sessions of the import carry its id in their
@@ -54,6 +55,7 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
   const sessions = useChatSessionStore()
   const memory = useMemoryStore()
   const cards = useAiriCardStore()
+  const trash = useTrashStore()
 
   /** The count of sessions that each import still has. */
   const sessionCounts = computed(() => {
@@ -82,15 +84,44 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
     batches.value = [...batches.value.filter(item => item.id !== batch.id), { ...batch }]
   }
 
+  function isListed(batchId: string) {
+    return batches.value.some(item => item.id === batchId)
+  }
+
+  /** Stops an import whose batch left the list while it ran, so no later step puts the batch or its content back. */
+  function requireListed(batchId: string) {
+    if (!isListed(batchId))
+      throw new Error('The import was deleted while it ran.')
+  }
+
   /**
    * Runs a plan: creates its characters, writes its chats, and adds its memory entries.
    *
    * The batch is recorded before the first write, and again after each step. When a step fails, the error
    * goes to the caller, and the batch lists what the import added until then. The owner can delete that batch.
+   *
+   * The owner can also delete the batch, or all data, while the import runs, in any window. The import then stops,
+   * removes what it added, and rejects.
    */
   async function run(plan: MigrationPlan, origin: Pick<MigrationBatch, 'source' | 'sourceName' | 'fileName'>, onProgress?: (progress: MigrationProgress) => void) {
     const batch: MigrationBatch = { id: nanoid(), ...origin, importedAt: Date.now(), characterIds: [], memoryIds: [] }
     saveBatch(batch)
+    try {
+      await runPlan(plan, batch, onProgress)
+      return batch
+    }
+    catch (error) {
+      if (!isListed(batch.id))
+        await removeContent(batch)
+      throw error
+    }
+  }
+
+  async function runPlan(plan: MigrationPlan, batch: MigrationBatch, onProgress?: (progress: MigrationProgress) => void) {
+    const update = () => {
+      requireListed(batch.id)
+      saveBatch(batch)
+    }
 
     const characterIds = new Map<MigrationCharacterKey, string>()
     if (plan.existingTargetId)
@@ -104,7 +135,7 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
       }, 'migration')
       characterIds.set(character.key, id)
       batch.characterIds.push(id)
-      saveBatch(batch)
+      update()
     }
 
     const total = plan.chats.length
@@ -113,7 +144,7 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
     for (const [key, characterId] of characterIds) {
       const chats = plan.chats.filter(item => item.character === key).map(item => item.chat)
       for (const group of chunk(chats, sessionsPerWrite)) {
-        await sessions.addImportedSessions(characterId, { source: origin.source, batchId: batch.id }, group.map(chat => ({
+        await sessions.addImportedSessions(characterId, { source: batch.source, batchId: batch.id }, group.map(chat => ({
           title: chat.title,
           createdAt: chat.createdAt,
           updatedAt: chat.updatedAt,
@@ -121,6 +152,7 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
         })))
         done += group.length
         onProgress?.({ done, total })
+        requireListed(batch.id)
       }
     }
 
@@ -132,9 +164,9 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
       date: entry.date,
     })), (ids) => {
       batch.memoryIds = ids
-      saveBatch(batch)
+      update()
     })
-    return batch
+    requireListed(batch.id)
   }
 
   /**
@@ -143,10 +175,16 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
    */
   async function remove(batchId: string) {
     const batch = batches.value.find(item => item.id === batchId)
-    const metas = Object.values(sessions.sessionMetas)
-    const ofBatch = (meta: typeof metas[number]) => meta.imported?.batchId === batchId
+    await removeContent({ id: batchId, characterIds: batch?.characterIds ?? [], memoryIds: batch?.memoryIds ?? [] })
+    batches.value = batches.value.filter(item => item.id !== batchId)
+  }
 
-    const emptyCharacterIds = (batch?.characterIds ?? []).filter(characterId =>
+  /** Deletes what an import added. See {@link remove}. */
+  async function removeContent(batch: Pick<MigrationBatch, 'id' | 'characterIds' | 'memoryIds'>) {
+    const metas = Object.values(sessions.sessionMetas)
+    const ofBatch = (meta: typeof metas[number]) => meta.imported?.batchId === batch.id
+
+    const emptyCharacterIds = batch.characterIds.filter(characterId =>
       metas.filter(meta => meta.characterId === characterId).every(meta => ofBatch(meta) || !meta.summary?.firstText),
     )
     const emptied = new Set(emptyCharacterIds)
@@ -160,18 +198,20 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
       await sessions.deleteSessions(others)
 
     // The undo of an import deletes its characters for good. Their chats are gone already, so the recycle bin keeps nothing.
-    for (const characterId of emptyCharacterIds)
-      await cards.removeCard(characterId, { permanent: true })
+    for (const characterId of emptyCharacterIds) {
+      // The owner can have put the character in the recycle bin after the import. It goes for good from there too.
+      if (!await cards.removeCard(characterId, { permanent: true }))
+        await trash.purge({ kind: 'character', itemId: characterId })
+    }
 
-    const memoryIds = new Set(batch?.memoryIds)
+    await memory.ready()
+    const memoryIds = new Set(batch.memoryIds)
     // A character that goes away can also hold entries that it wrote after the import.
     for (const entry of memory.entries) {
       if (entry.persona && emptied.has(entry.persona))
         memoryIds.add(entry.id)
     }
     await memory.removeEntries([...memoryIds])
-
-    batches.value = batches.value.filter(item => item.id !== batchId)
   }
 
   /** Forgets the list of imports. Only deleting all data uses it. What the imports added is deleted by its own stores. */
