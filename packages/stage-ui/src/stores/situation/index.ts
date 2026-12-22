@@ -551,6 +551,14 @@ export const useSituationStore = defineStore('situation', () => {
     }
   }
 
+  /**
+   * Whether the connected mind still holds the pacing and the requests of a character who left the stage. No line starts
+   * until it loaded the next character: that load drops the requests, so none of them reaches her.
+   */
+  function mindIsBehind(): boolean {
+    return characterBridge?.holdsStageCharacter() === false
+  }
+
   /** The mind's view of this moment, which a tick and a widget request carry. Prunes the threads first. */
   function voiceView(controls: SituationChatControls): VoiceView {
     const nowMs = Date.now()
@@ -573,8 +581,8 @@ export const useSituationStore = defineStore('situation', () => {
       // stays as it was.
       moodFactor: characterBridge?.urgeFactor() ?? 1,
       // A line's turn is pending until its result arrives: after its first literal, and also after a demotion. No line
-      // can start without a conversation either, so a widget request waits for it like for a pending turn.
-      unpromptedPending: slot.pending || !sessionId,
+      // can start without a conversation or for a mind that is behind, so a widget request waits like for a pending turn.
+      unpromptedPending: slot.pending || !sessionId || mindIsBehind(),
       noticeTargets: controls.noticeTargets(),
     }
   }
@@ -706,15 +714,15 @@ export const useSituationStore = defineStore('situation', () => {
 
   /**
    * Folds a touch into the situation and returns what the touch reaction policy needs to see of it and of the voice
-   * channel. Returns `null` in a follower window, while the gate does not run, and before the character on stage has a
-   * conversation: nobody could speak the line. The
-   * caller must not also {@link ingest} the same touch.
+   * channel. Returns `null` in a follower window, while the gate does not run, before the character on stage has a
+   * conversation, and until the mind loaded her: nobody could speak the line. The caller must not also {@link ingest}
+   * the same touch.
    */
   function observeTouch(observation: TouchObservation): TouchVoiceView | null {
     ingest(observation)
     const controls = chat
     const sessionId = controls?.stageSessionId()
-    if (!leading.value || !controls || !sessionId || gateTicker === undefined)
+    if (!leading.value || !controls || !sessionId || gateTicker === undefined || mindIsBehind())
       return null
     return touchVoiceView({
       touch: observation,

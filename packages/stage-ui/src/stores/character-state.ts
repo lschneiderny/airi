@@ -472,6 +472,12 @@ export const useCharacterStateStore = defineStore('character-state', () => {
     leading: computed(() => leading.value),
     /** The leader's live record of the active card for devtools; `null` in other windows. */
     leaderRecord: computed(() => record.value),
+    /**
+     * Whether the leader's record, which the character mind loads its pacing from, is that of the character on stage. It
+     * is not from a stage switch until the next record has loaded. Without any record there is no other character's
+     * pacing, so the answer is true.
+     */
+    holdsStageCharacter: computed(() => !record.value || record.value.cardId === cards.activeCardId),
     clockOffsetMs: computed(() => clockOffsetMs.value),
     /** The leader's count of active-record replacements: a card switch, a forget or an import of the active card. */
     leaderEpoch: computed(() => leaderEpoch.value),
