@@ -15,10 +15,11 @@ const SEEN_TURNS_MAX = 64
  * finished background work into the conversation: the owner did not write it. A character observation comes from the first
  * of `onAssistantMessage` and `onChatTurnComplete`, which both fire for one finished reply; it carries the turn's
  * origin. Turns are keyed by session and turn id. A turn that does not speak on the host (`speaks` is false: a
- * background task or a scene reply) is no conversation with the owner, so it yields no observation. Returns the
- * function that unregisters the hooks.
+ * background task or a scene reply) is no conversation with the owner, so it yields no observation. Neither does a
+ * turn in a conversation that is not a stage session: another character talks there. Returns the function that
+ * unregisters the hooks.
  */
-export function startConversationSensor(hooks: ConversationHookSource, ingest: (observation: Observation) => void): () => void {
+export function startConversationSensor(hooks: ConversationHookSource, ingest: (observation: Observation) => void, isStageSession: (sessionId: string) => boolean): () => void {
   const seen = new Set<string>()
 
   function firstTime(who: 'user' | 'character', context: ChatStreamEventContext): boolean {
@@ -35,14 +36,14 @@ export function startConversationSensor(hooks: ConversationHookSource, ingest: (
   }
 
   function characterSpoke(context: ChatStreamEventContext) {
-    if (context.speaks === false || !firstTime('character', context))
+    if (context.speaks === false || !isStageSession(context.sessionId) || !firstTime('character', context))
       return
     ingest({ kind: 'conversation', who: 'character', origin: context.origin ?? 'user', atMs: Date.now() })
   }
 
   const unregister = [
     hooks.onBeforeSend(async (_message, context) => {
-      if (context.origin === 'unprompted' || context.speaks === false || context.message.notice || !firstTime('user', context))
+      if (context.origin === 'unprompted' || context.speaks === false || context.message.notice || !isStageSession(context.sessionId) || !firstTime('user', context))
         return
       ingest({ kind: 'conversation', who: 'user', origin: 'user', atMs: Date.now() })
     }),

@@ -162,10 +162,10 @@ const extractionProvider: GenerationProvider = {
 
 /**
  * Fake chat controls: a quiet chat whose unprompted turns are spoken, unless a test replaces `submitUnprompted`. Its
- * session holds `state.messages`, and its thread extraction stream answers with no text unless a test replaces it.
+ * session holds `state.messages`, every session but those in `state.offStage` belongs to the character on stage, and its thread extraction stream answers with no text unless a test replaces it.
  */
 function createChatControls() {
-  const state: { sending: boolean, queued: number, messages: ChatHistoryItem[], noticeTargets: NoticeTarget[], stageSession: string } = { sending: false, queued: 0, messages: [], noticeTargets: [], stageSession: 'session-1' }
+  const state: { sending: boolean, queued: number, messages: ChatHistoryItem[], noticeTargets: NoticeTarget[], stageSession: string, offStage: string[] } = { sending: false, queued: 0, messages: [], noticeTargets: [], stageSession: 'session-1', offStage: [] }
   const submitNotice = vi.fn(async (_request: NoticeRequest): Promise<ChatUnpromptedResult> => ({ status: 'spoken', text: 'It finished.' }))
   const submitUnprompted = vi.fn(async (_payload: ChatUnpromptedPayload): Promise<ChatUnpromptedResult> => ({ status: 'spoken', text: 'Still at it?' }))
   const submitReaction = vi.fn(async (_payload: ChatReactionPayload): Promise<ChatUnpromptedResult> => ({ status: 'spoken', text: 'Hey!' }))
@@ -175,6 +175,7 @@ function createChatControls() {
     sending: () => state.sending,
     pendingQueuedSendCount: () => state.queued,
     stageSessionId: () => state.stageSession,
+    isStageSession: sessionId => !state.offStage.includes(sessionId),
     ensureStageSession: () => ensureStageSession(),
     submitUnprompted: payload => submitUnprompted(payload),
     submitReaction: payload => submitReaction(payload),
@@ -1353,6 +1354,44 @@ describe('situation gate loop', () => {
     await userTurn(hooks, 'turn-3')
     expect(await endExchange(extractions)).toMatchObject({ sessionId: 'session-1', messageCount: 2 })
     expect(extractionInput(chat.stream, 2)).toBe(SISTER_TEXT)
+  })
+
+  it('extracts nothing from the chat of a character who is not on stage, and reads it once that character is', async () => {
+    const { store, hooks, chat, observability } = startQuietLeader()
+    const extractions = watchExtractions(observability)
+    const ended = vi.fn()
+    store.onExchangeEnd(ended)
+    chat.stream.mockImplementation(answers('{"threads":[],"events":[]}'))
+    chat.state.messages = [...INTERVIEW]
+    chat.state.offStage = ['session-2']
+    const before = store.state.conversation
+
+    await userTurn(hooks, 'turn-1', 'session-2')
+    await vi.advanceTimersByTimeAsync(EXCHANGE_QUIET_MS + 1_000)
+
+    expect(ended).not.toHaveBeenCalled()
+    expect(chat.stream).not.toHaveBeenCalled()
+    expect(store.state.conversation).toEqual(before)
+
+    chat.state.offStage = []
+    chat.state.messages.push(...SISTER)
+    await userTurn(hooks, 'turn-2', 'session-2')
+    expect(await endExchange(extractions)).toMatchObject({ sessionId: 'session-2', messageCount: 4 })
+  })
+
+  it('drops the threads and the read position of an extraction that finishes after its character left the stage', async () => {
+    const { hooks, chat, observability } = startQuietLeader()
+    const extractions = watchExtractions(observability)
+    chat.state.messages = [...INTERVIEW]
+    chat.stream.mockImplementation(async (...args) => {
+      chat.state.offStage = ['session-1']
+      await answers('{"threads":[{"kind":"event","summary":"He has a job interview tomorrow at nine.","cue":"how the interview went","dueInMinutes":780}],"events":[]}')(...args)
+    })
+
+    await userTurn(hooks, 'turn-1')
+    await endExchange(extractions)
+
+    expect(useSituationInnerState().read()).toMatchObject({ threads: [], extractedThrough: [] })
   })
 
   it('reads the messages of a failed extraction again with the next one', async () => {

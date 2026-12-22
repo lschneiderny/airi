@@ -3936,6 +3936,26 @@ describe('chat store contract', () => {
       expect(characterState.leaderRecord?.mood.contributions.filter(contribution => contribution.source === 'model-cue').map(contribution => contribution.reason)).toEqual(['you came back'])
     })
 
+    it('applies no MOOD cue and records no turn for a chat with a character who is not on stage', async () => {
+      leadSituation()
+      const situation = useSituationStore()
+      const characterState = await leadCharacterState()
+      llmStreamMock.mockImplementation(replyWith('Hi<|MOOD brighter: you came back|>', []))
+      const store = useChatStore()
+      const record = characterState.leaderRecord
+      const conversation = situation.state.conversation
+
+      await store.send({ sessionId: 'session-2', text: 'hello bob' })
+      await characterState.ready()
+      expect(characterState.leaderRecord).toBe(record)
+      expect(situation.state.conversation).toEqual(conversation)
+
+      // The same chat counts once its character takes the stage.
+      stageCard.value = 'bob'
+      await store.send({ sessionId: 'session-2', text: 'hello again' })
+      expect(situation.state.conversation).not.toEqual(conversation)
+    })
+
     it.each([
       ['an unknown word', '<|MOOD happy: x|>'],
       ['no reason', '<|MOOD brighter|>'],

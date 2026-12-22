@@ -138,6 +138,11 @@ export interface SituationChatControls {
    * Only its open threads may give the gate a reason to reach out. Empty before she has one.
    */
   stageSessionId: () => string
+  /**
+   * Whether a session is a stage session: a conversation of the character on stage, also one that no window shows.
+   * Only those feed the situation, the threads, and the character state.
+   */
+  isStageSession: (sessionId: string) => boolean
   /** Creates that conversation for a character who has none yet. */
   ensureStageSession: () => Promise<unknown>
   submitUnprompted: (payload: ChatUnpromptedPayload) => Promise<ChatUnpromptedResult>
@@ -356,6 +361,11 @@ export const useSituationStore = defineStore('situation', () => {
     }
   }
 
+  /** Whether a turn of this session is hers: see {@link SituationChatControls.isStageSession}. */
+  function isStageSession(sessionId: string): boolean {
+    return chat?.isStageSession(sessionId) ?? false
+  }
+
   /** Starts the conversation sensor once this window leads and the chat hooks are known, whichever comes last. */
   function startConversation() {
     if (!leading.value || !chatHooks || stopConversation)
@@ -373,12 +383,16 @@ export const useSituationStore = defineStore('situation', () => {
         observability.recordUserTurn(observation.atMs)
         voiceRun.report({ kind: 'user-turn' })
       }
-    })
+    }, isStageSession)
     exchangeSensor = startExchangeSensor(chatHooks, {
       quietMs: EXCHANGE_QUIET_MS,
       isSending: () => chat?.sending() ?? false,
       now: Date.now,
       onExchangeEnd(exchange) {
+        // Another character's exchange is not extracted. Its read position stays, so the next exchange with that
+        // character on stage reads it.
+        if (!isStageSession(exchange.sessionId))
+          return
         for (const listener of exchangeEndListeners)
           listener(exchange)
       },
@@ -396,7 +410,7 @@ export const useSituationStore = defineStore('situation', () => {
       const nowMs = Date.now()
       // A touch reaction is not a gate topic: it settles the reaction turn and never addresses the touch event.
       if (trigger?.topicKey === TOUCH_TOPIC_KEY) {
-        if (!slot.spoke(context.turnId)) {
+        if (!slot.spoke(context.turnId) && isStageSession(context.sessionId)) {
           ingest({ kind: 'conversation', who: 'character', origin: 'reaction', atMs: nowMs })
           // A touch line whose turn this store stopped tracking (its leadership ended mid-turn) still spoke: the mind
           // starts the floor and the touch refractory. The chat turn id is the mind's turn id of the line.
@@ -755,7 +769,7 @@ export const useSituationStore = defineStore('situation', () => {
         },
         outcome: (outcome) => {
           // A spoken touch line counts as her last line, never as an unprompted remark.
-          if (outcome === 'spoken')
+          if (outcome === 'spoken' && isStageSession(sessionId))
             ingest({ kind: 'conversation', who: 'character', origin: 'reaction', atMs: Date.now() })
           observability.recordReactionOutcome(line.reaction, outcome)
         },
@@ -819,7 +833,7 @@ export const useSituationStore = defineStore('situation', () => {
   }
 
   /**
-   * Calls `listener` once for every chat exchange that ended: at least one user turn, then
+   * Calls `listener` once for every chat exchange that ended in a stage session: at least one user turn, then
    * {@link EXCHANGE_QUIET_MS} without a turn while nothing generates. Only the leader runs the exchange sensor, so only
    * its listeners are called; an exchange still open on demotion is dropped. Returns a function that removes the
    * listener.
@@ -846,14 +860,16 @@ export const useSituationStore = defineStore('situation', () => {
       messages: sessionId => chat?.sessionMessages(sessionId) ?? [],
       extractedThrough: sessionId => threadLedger.readThrough(sessionId),
       heldTitles: () => heldTitles(current.value),
+      // The character can leave the stage while the model answers. Her messages then stay unread for her return, and
+      // nothing they say reaches the character who took the stage.
       onExtractedThrough(sessionId, messageId) {
-        if (!active)
+        if (!active || !isStageSession(sessionId))
           return
         threadLedger.markRead(sessionId, messageId)
         saveInnerState()
       },
       onThreads(drafts, sessionId) {
-        if (!active)
+        if (!active || !isStageSession(sessionId))
           return
         const nowMs = Date.now()
         threadLedger.add(drafts, sessionId, nowMs, nextLogicalDayEndsAtMs(nowMs))
@@ -861,7 +877,7 @@ export const useSituationStore = defineStore('situation', () => {
         publishGateState()
       },
       onEvents: (events, sessionId) => {
-        if (active)
+        if (active && isStageSession(sessionId))
           void characterBridge?.onExtractedEvents(events, sessionId)
       },
       onLedger: entry => observability.recordExtraction(entry),
@@ -927,6 +943,7 @@ export const useSituationStore = defineStore('situation', () => {
       gate: () => voiceRun.memory ?? initialUrgeMemory,
       extractedThrough: sessionId => threadLedger.readThrough(sessionId),
       messages: sessionId => chat?.sessionMessages(sessionId) ?? [],
+      isStageSession,
     })
     // Sensors report their current readings at once, so they start after `leading` lets `ingest` through.
     sensors = startSensors()

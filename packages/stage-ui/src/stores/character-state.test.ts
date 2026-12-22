@@ -146,16 +146,17 @@ describe('useCharacterStateStore', () => {
   })
 
   // Background tasks and scene replies run through the same chat hooks as the owner's conversation.
-  it('applies the MOOD cue of a reply that speaks, and ignores the cue of a turn that does not', async () => {
+  it('applies the MOOD cue of a reply that speaks in a stage session, and ignores every other cue', async () => {
     const { store } = leaderStore()
     await store.ready()
     const hooks = createChatHooks()
-    store.observeChat(hooks, () => [])
+    store.observeChat(hooks, () => [], sessionId => sessionId === 'session-1')
     const context = { sessionId: 'session-1', message: { role: 'user' as const, content: 'hello', createdAt: T0, id: 'message-1' }, contexts: {}, composedMessage: [] }
     const before = store.revision
     vi.advanceTimersByTime(1_000)
 
     await hooks.emitTokenSpecialHooks('<|MOOD brighter: the task went well|>', { ...context, turnId: 'task-turn', speaks: false })
+    await hooks.emitTokenSpecialHooks('<|MOOD brighter: the other chat went well|>', { ...context, sessionId: 'session-of-another', turnId: 'other-turn', speaks: true })
     expect(store.revision).toBe(before)
 
     await hooks.emitTokenSpecialHooks('<|MOOD brighter: you came back|>', { ...context, turnId: 'turn-1', speaks: true })

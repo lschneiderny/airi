@@ -261,6 +261,7 @@ describe('widget spark reactions', () => {
       sending: () => false,
       pendingQueuedSendCount: () => 0,
       stageSessionId: () => 'session-1',
+      isStageSession: () => true,
       ensureStageSession: async () => 'session-1',
       submitUnprompted: payload => submitUnprompted(payload),
       submitReaction: async () => ({ status: 'failed', error: 'No reaction turns in this test' }),

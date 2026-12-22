@@ -43,7 +43,7 @@ describe('conversation situation sensor', () => {
   })
 
   it('records one user and one character observation per user turn', async () => {
-    startConversationSensor(hooks, observation => observations.push(observation))
+    startConversationSensor(hooks, observation => observations.push(observation), sessionId => sessionId !== 'other-character')
 
     await reply(hooks, turn('turn-1'))
 
@@ -54,7 +54,7 @@ describe('conversation situation sensor', () => {
   })
 
   it('never counts an unprompted turn as the user speaking', async () => {
-    startConversationSensor(hooks, observation => observations.push(observation))
+    startConversationSensor(hooks, observation => observations.push(observation), sessionId => sessionId !== 'other-character')
 
     await reply(hooks, turn('turn-1', { origin: 'unprompted' }))
 
@@ -65,7 +65,7 @@ describe('conversation situation sensor', () => {
 
   // A background task and a scene reply run through the same hooks. Neither is the owner speaking with the character.
   it('records nothing for a turn that does not speak on the host', async () => {
-    startConversationSensor(hooks, observation => observations.push(observation))
+    startConversationSensor(hooks, observation => observations.push(observation), sessionId => sessionId !== 'other-character')
 
     await reply(hooks, turn('task-turn', { sessionId: 'recipe-session', speaks: false }))
 
@@ -74,7 +74,7 @@ describe('conversation situation sensor', () => {
 
   // A notice reports finished background work into the owner's conversation. Her reply to it is still her speaking.
   it('records only the character for a notice turn, which the owner did not write', async () => {
-    startConversationSensor(hooks, observation => observations.push(observation))
+    startConversationSensor(hooks, observation => observations.push(observation), sessionId => sessionId !== 'other-character')
 
     await reply(hooks, turn('notice-turn', {
       message: { role: 'user', content: 'The task finished.', createdAt: T0, id: 'message-notice', notice: { source: 'recipe:Research' } },
@@ -86,8 +86,16 @@ describe('conversation situation sensor', () => {
     ])
   })
 
+  it('records nothing for a turn in the conversation of a character who is not on stage', async () => {
+    startConversationSensor(hooks, observation => observations.push(observation), sessionId => sessionId !== 'other-character')
+
+    await reply(hooks, turn('turn-1', { sessionId: 'other-character' }))
+
+    expect(observations).toEqual([])
+  })
+
   it('counts a turn once when its hooks fire again, and keeps turns of other sessions apart', async () => {
-    startConversationSensor(hooks, observation => observations.push(observation))
+    startConversationSensor(hooks, observation => observations.push(observation), sessionId => sessionId !== 'other-character')
 
     await reply(hooks, turn('turn-1'))
     vi.setSystemTime(T0 + 1_000)
@@ -103,7 +111,7 @@ describe('conversation situation sensor', () => {
   })
 
   it('unregisters its hooks when stopped', async () => {
-    const stop = startConversationSensor(hooks, observation => observations.push(observation))
+    const stop = startConversationSensor(hooks, observation => observations.push(observation), sessionId => sessionId !== 'other-character')
 
     stop()
     await reply(hooks, turn('turn-1'))

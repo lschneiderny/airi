@@ -389,16 +389,17 @@ export const useCharacterStateStore = defineStore('character-state', () => {
 
   /**
    * Applies the MOOD cues of the chat replies of this window: each `<|MOOD ...|>` special token that `parseMoodCue`
-   * accepts becomes one `model-cue` event, at most one per turn (see {@link moodCueEventId}). A malformed cue applies
+   * accepts in a stage session becomes one `model-cue` event, at most one per turn (see {@link moodCueEventId}). A malformed cue applies
    * nothing, and neither does a cue whose reason repeats one of `heldTitles()`, the window and page titles the
    * situation holds, because the reason is stored with the mood. The chat store calls it once from its setup; the first
    * source wins. The event goes straight to the leader queue (`applyNow`, not the synced `apply` action), so only a
    * leading window applies it and a follower drops it.
    */
-  function observeChat(hooks: CharacterStateChatHooks, heldTitles: () => readonly string[]) {
+  function observeChat(hooks: CharacterStateChatHooks, heldTitles: () => readonly string[], isStageSession: (sessionId: string) => boolean) {
     stopChatHooks ??= hooks.onTokenSpecial(async (special, context) => {
-      // A background task or a scene reply does not speak to the owner, so its cue is no change of her mood here.
-      if (context.speaks === false)
+      // A background task or a scene reply does not speak to the owner, and a reply in a conversation that is not a
+      // stage session is another character's, so its cue is no change of her mood here.
+      if (context.speaks === false || !isStageSession(context.sessionId))
         return
       const body = moodCueBody(special)
       const cue = body === null ? null : parseMoodCue(body)

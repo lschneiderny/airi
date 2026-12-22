@@ -12,7 +12,7 @@ import { useDesktopActivityStore } from '@proj-airi/stage-shared/stores/desktop-
 import { useForegroundWindowStore } from '@proj-airi/stage-shared/stores/foreground-window'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { shallowRef } from 'vue'
+import { nextTick, shallowRef } from 'vue'
 
 import { characterStateRepo } from '../../database/repos/character-state.repo'
 import { memoryRepo } from '../../database/repos/memory.repo'
@@ -20,6 +20,7 @@ import { connectMind } from '../../test/connect-mind'
 import { endTenures, holdTenure } from '../../test/leader-tenure'
 import { CHARACTER_STATE_SAVE_DEBOUNCE_MS, characterStateContext, useCharacterStateStore } from '../character-state'
 import { useSituationObservabilityStore } from '../devtools/situation-observability'
+import { useAiriCardStore } from '../modules/airi-card'
 import { useSituationStore } from '../situation'
 import { EXCHANGE_QUIET_MS } from '../situation/sensors/exchange'
 import { bridgeSituationToCharacter, REACH_OUT_UNANSWERED_AFTER_MS } from './situation-bridge'
@@ -104,12 +105,13 @@ const extractionProvider: GenerationProvider = {
 
 /** Quiet fake chat controls whose unprompted turns are spoken and whose extraction answers `state.answer`. */
 function createChatControls() {
-  const state: { messages: ChatHistoryItem[], answer: string, release: Promise<void> } = { messages: [], answer: '{"threads":[],"events":[]}', release: Promise.resolve() }
+  const state: { messages: ChatHistoryItem[], answer: string, release: Promise<void>, offStage: string[] } = { messages: [], answer: '{"threads":[],"events":[]}', release: Promise.resolve(), offStage: [] }
   const submitUnprompted = vi.fn(async () => ({ status: 'spoken' as const, text: 'Still at it?' }))
   const controls: SituationChatControls = {
     sending: () => false,
     pendingQueuedSendCount: () => 0,
     stageSessionId: () => 'session-1',
+    isStageSession: sessionId => !state.offStage.includes(sessionId),
     ensureStageSession: async () => 'session-1',
     submitUnprompted,
     submitReaction: async () => ({ status: 'spoken', text: 'Hey!' }),
@@ -127,8 +129,8 @@ function createChatControls() {
 }
 
 /** Emits the hooks of one finished user turn and her reply, as the chat runtime does. */
-async function userTurn(hooks: ChatHookRegistry, turnId: string) {
-  const context: ChatStreamEventContext = { sessionId: 'session-1', turnId, message: { role: 'user', content: 'hi', createdAt: Date.now(), id: turnId }, contexts: {}, composedMessage: [] }
+async function userTurn(hooks: ChatHookRegistry, turnId: string, sessionId = 'session-1') {
+  const context: ChatStreamEventContext = { sessionId, turnId, message: { role: 'user', content: 'hi', createdAt: Date.now(), id: turnId }, contexts: {}, composedMessage: [] }
   const output = { role: 'assistant' as const, content: 'Hi!', slices: [], tool_results: [] }
   await hooks.emitBeforeSendHooks('hi', context)
   await hooks.emitAssistantMessageHooks(output, 'Hi!', context)
@@ -277,7 +279,7 @@ describe('bridgeSituationToCharacter', () => {
 
   it('hands the gate the urge factor of the current reading, and nothing while the window holds none', async () => {
     const characterState = useCharacterStateStore()
-    const bridge = bridgeSituationToCharacter({ situation: () => initialSituationState, gate: () => initialUrgeMemory, extractedThrough: () => undefined, messages: () => [] })
+    const bridge = bridgeSituationToCharacter({ situation: () => initialSituationState, gate: () => initialUrgeMemory, extractedThrough: () => undefined, messages: () => [], isStageSession: () => true })
     expect(characterState.reading).toBeNull()
     expect(bridge.urgeFactor()).toBeUndefined()
 
@@ -297,7 +299,7 @@ describe('bridgeSituationToCharacter', () => {
     await characterState.ready()
     const situation = shallowRef<SituationState>(initialSituationState)
     let gate: UrgeGateMemory = initialUrgeMemory
-    const bridge = bridgeSituationToCharacter({ situation: () => situation.value, gate: () => gate, extractedThrough: () => undefined, messages: () => [] })
+    const bridge = bridgeSituationToCharacter({ situation: () => situation.value, gate: () => gate, extractedThrough: () => undefined, messages: () => [], isStageSession: () => true })
     const tick = (atMs: number) => {
       vi.setSystemTime(atMs)
       situation.value = { ...situation.value, nowMs: atMs }
@@ -328,7 +330,7 @@ describe('bridgeSituationToCharacter', () => {
     const situation = shallowRef<SituationState>(initialSituationState)
     const pending: UrgeGatePending = { topicKey: 'ritual:greeting', firedAtMs: T0, spokenAtMs: T0, category: 'ritual', reasonKind: 'ritual-greeting', doubleTextRoll: 1, doubleTextOffsetMs: 0 }
     const gate: UrgeGateMemory = { ...initialUrgeMemory, pending, lastSpokenAtMs: T0, awaitingSinceMs: T0, unanswered: 1 }
-    const bridge = bridgeSituationToCharacter({ situation: () => situation.value, gate: () => gate, extractedThrough: () => undefined, messages: () => [] })
+    const bridge = bridgeSituationToCharacter({ situation: () => situation.value, gate: () => gate, extractedThrough: () => undefined, messages: () => [], isStageSession: () => true })
     situation.value = { ...situation.value, nowMs: T0 }
 
     const replyAtMs = T0 + 30 * MINUTE_MS
@@ -403,6 +405,71 @@ describe('bridgeSituationToCharacter', () => {
     expect(replayed.relationship.milestoneIds).toEqual(record.relationship.milestoneIds)
     expect(replayed.relationship.day.sums).toEqual(record.relationship.day.sums)
     expect(replayed.mood.contributions).toEqual(record.mood.contributions)
+  })
+
+  it('charges an unanswered reach-out to the character who spoke it, not to the one who takes the stage after her', async () => {
+    const characterState = useCharacterStateStore()
+    holdTenure(leaderRuntime(), characterState)
+    await characterState.ready()
+    const situation = shallowRef<SituationState>(initialSituationState)
+    const pending: UrgeGatePending = { topicKey: 'own-day', firedAtMs: T0, spokenAtMs: T0, category: 'open', reasonKind: 'own-day', doubleTextRoll: 1, doubleTextOffsetMs: 0 }
+    const gate: UrgeGateMemory = { ...initialUrgeMemory, pending, lastSpokenAtMs: T0, awaitingSinceMs: T0, unanswered: 1 }
+    const bridge = bridgeSituationToCharacter({ situation: () => situation.value, gate: () => gate, extractedThrough: () => undefined, messages: () => [], isStageSession: () => true })
+    situation.value = { ...situation.value, nowMs: T0 }
+
+    useAiriCardStore().activeCardId = 'next-card'
+    await nextTick()
+    await characterState.ready()
+    const atMs = T0 + REACH_OUT_UNANSWERED_AFTER_MS
+    vi.setSystemTime(atMs)
+    situation.value = { ...situation.value, nowMs: atMs }
+    situation.value = { ...situation.value, conversation: { ...situation.value.conversation, lastUserAtMs: atMs } }
+
+    expect((await recordOf(characterState)).cardId).toBe('next-card')
+    expect(await appliedIds(characterState)).toEqual([`user-turn:${atMs}`])
+    bridge.stop()
+  })
+
+  it('changes nothing of the character on stage for a chat with another character', async () => {
+    const { characterState, situation, hooks, chat } = await startLeader({ gate: true })
+    chat.state.offStage = ['session-of-another']
+    chat.state.messages = [said('user', 'user-1', 'I told you a secret.'), said('assistant', 'reply-1', 'I will keep it.')]
+    chat.state.answer = JSON.stringify({ threads: [], events: [{ kind: 'milestone', reason: 'They shared a secret' }] })
+    const before = await recordOf(characterState)
+    const conversation = situation.state.conversation
+
+    for (const turnId of ['turn-1', 'turn-2', 'turn-3'])
+      await userTurn(hooks, turnId, 'session-of-another')
+    await vi.advanceTimersByTimeAsync(EXCHANGE_QUIET_MS + 1_000)
+
+    expect(situation.state.conversation).toEqual(conversation)
+    const after = await recordOf(characterState)
+    expect(after.appliedEvents).toEqual(before.appliedEvents)
+    expect(after.relationship).toEqual(before.relationship)
+    expect(await memoryRepo.list()).toEqual([])
+  })
+
+  it('writes no memory and no event when the character leaves the stage while the milestone waits', async () => {
+    const characterState = useCharacterStateStore()
+    holdTenure(leaderRuntime(), characterState)
+    let onStage = true
+    const bridge = bridgeSituationToCharacter({
+      situation: () => initialSituationState,
+      gate: () => initialUrgeMemory,
+      extractedThrough: () => 'reply-1',
+      messages: () => [said('assistant', 'reply-1', 'I will keep it.')],
+      isStageSession: () => onStage,
+    })
+
+    // The first load of the record is still queued, so the milestone waits for it.
+    const applied = bridge.onExtractedEvents([{ kind: 'milestone', reason: 'They shared a secret' }], 'session-1')
+    onStage = false
+    useAiriCardStore().activeCardId = 'next-card'
+    await applied
+
+    expect(await appliedIds(characterState)).toEqual([])
+    expect(await memoryRepo.list()).toEqual([])
+    bridge.stop()
   })
 
   it('never lets an extraction reason with cue marker text reach the record', async () => {

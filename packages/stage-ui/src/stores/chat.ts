@@ -1630,6 +1630,7 @@ export const useChatStore = defineStore('chat', () => {
     sending: () => sending.value,
     pendingQueuedSendCount: () => pendingQueuedSendCount.value,
     stageSessionId: () => chatSession.stageSessionId,
+    isStageSession: sessionId => chatSession.isStageSession(sessionId),
     ensureStageSession: () => chatSession.ensureStageSession(),
     submitUnprompted: payload => submitUnprompted(payload),
     submitReaction: payload => submitReaction(payload),
@@ -1653,7 +1654,7 @@ export const useChatStore = defineStore('chat', () => {
     stream: llmStore.stream,
   })
   // MOOD cues of the replies become character-state events on the leader, unless a reason repeats a held title.
-  characterState.observeChat(runtime.hooks, () => heldTitles(situationStore.state))
+  characterState.observeChat(runtime.hooks, () => heldTitles(situationStore.state), sessionId => chatSession.isStageSession(sessionId))
 
   // One request owns preparation and generation. Cancellation cannot miss asynchronous startup.
   const requests = new Map<string, {

@@ -31,6 +31,8 @@ export interface SituationBridgeSources {
   extractedThrough: (sessionId: string) => string | undefined
   /** The loaded messages of a chat session, oldest first. */
   messages: (sessionId: string) => readonly ChatHistoryItem[]
+  /** Whether a chat session is a conversation of the character on stage, whose record the events reach. */
+  isStageSession: (sessionId: string) => boolean
 }
 
 export interface SituationBridge {
@@ -67,8 +69,10 @@ interface ReachOut {
  * - A user turn: the third of the logical day is its first real exchange, the two before it are early, later ones
  *   are later turns. A character turn is character speech.
  * - Extraction events keep their kind and validated reason; a milestone is written as a memory of the active card
- *   first, and its event carries the memory id. Nothing else reaches a reason: the bridge never copies user, model,
+ *   first, and its event carries the memory id. An event whose session left the stage meanwhile is dropped. Nothing else reaches a reason: the bridge never copies user, model,
  *   or situation text.
+ *
+ * What the bridge remembers of reach-outs and turns belongs to one card, so a card switch drops it.
  *
  * Every event id derives from its source (situation event id, turn time, reach-out time, extraction read position
  * and index), so a replay is a no-op in the reducer. Every event is stamped no earlier than the start of the current
@@ -147,6 +151,14 @@ export function bridgeSituationToCharacter(sources: SituationBridgeSources): Sit
       send({ kind: 'user-turn', id: `user-turn:${atMs}`, atMs, exchange: userTurnsToday < firstRealExchangeTurn ? 'early' : 'later' })
   }
 
+  /** Drops the open reach-outs and the count of today's user turns. */
+  function forgetTurns() {
+    reachOuts = []
+    consecutiveUnanswered = 0
+    userTurnDay = null
+    userTurnsToday = 0
+  }
+
   function situationEvent(event: SituationEvent, state: SituationState) {
     const { tracking } = state
     if (event.kind === 'returned') {
@@ -181,16 +193,26 @@ export function bridgeSituationToCharacter(sources: SituationBridgeSources): Sit
       markUnanswered(next.nowMs)
   }, { flush: 'sync' })
 
-  async function milestone(id: string, atMs: number, event: ExtractedEvent) {
+  // Her reach-outs and the turns of her day are hers. When another character takes the stage, a reach-out that got no
+  // answer yet must not become that character's, and neither may one that was spoken since the last situation change.
+  const stopCardWatch = watch(() => characterState.cardId, (_cardId, previous) => {
+    if (previous === null)
+      return
+    lastReachOutAtMs = Math.max(lastReachOutAtMs, sources.gate().awaitingSinceMs ?? Number.NEGATIVE_INFINITY)
+    forgetTurns()
+  }, { flush: 'sync' })
+
+  async function milestone(id: string, atMs: number, event: ExtractedEvent, sessionId: string) {
     await characterState.ready()
     const record = characterState.leaderRecord
     const memory = useMemoryStore()
     // A milestone needs its memory; with memory off, nothing is written and the milestone is not counted.
-    if (!record || !memory.enabled || writtenMilestones.has(id) || record.appliedEvents.recent.some(applied => applied.id === id))
+    // She can also have left the stage during the wait, and then the record is another character's.
+    if (!record || !sources.isStageSession(sessionId) || !memory.enabled || writtenMilestones.has(id) || record.appliedEvents.recent.some(applied => applied.id === id))
       return
     writtenMilestones.add(id)
     const entry = await memory.write({ description: event.reason, body: event.memory ?? event.reason }, record.cardId)
-    if (entry)
+    if (entry && characterState.leaderRecord?.cardId === record.cardId)
       send({ kind: 'milestone', id, atMs, reason: event.reason, memoryId: entry.id })
   }
 
@@ -204,8 +226,8 @@ export function bridgeSituationToCharacter(sources: SituationBridgeSources): Sit
       const id = `extraction:${sessionId}:${messageId}:${index}`
       try {
         if (event.kind === 'milestone')
-          await milestone(id, atMs, event)
-        else
+          await milestone(id, atMs, event, sessionId)
+        else if (sources.isStageSession(sessionId))
           send({ kind: event.kind, id, atMs, reason: event.reason })
       }
       catch (error) {
@@ -215,15 +237,20 @@ export function bridgeSituationToCharacter(sources: SituationBridgeSources): Sit
   }
 
   async function forgetEverything() {
-    reachOuts = []
-    consecutiveUnanswered = 0
-    userTurnDay = null
-    userTurnsToday = 0
+    forgetTurns()
     writtenMilestones.clear()
     await characterState.forget('everything').catch((error) => {
       console.warn('[character-state] Failed to forget the character state:', errorMessageFrom(error) ?? 'unknown error')
     })
   }
 
-  return { urgeFactor: () => characterState.reading?.urgeFactor, onExtractedEvents, forgetEverything, stop: stopWatch }
+  return {
+    urgeFactor: () => characterState.reading?.urgeFactor,
+    onExtractedEvents,
+    forgetEverything,
+    stop() {
+      stopWatch()
+      stopCardWatch()
+    },
+  }
 }
