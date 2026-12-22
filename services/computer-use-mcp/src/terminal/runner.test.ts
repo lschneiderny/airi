@@ -235,8 +235,9 @@ describe('createLocalShellRunner', () => {
     ].join('\n')
     const runner = createLocalShellRunner(createTestConfig({
       terminalShell: '/bin/bash',
-      // A login shell and Node start before the ids are printed, which takes over 500 ms when the whole suite runs.
-      timeoutMs: 1500,
+      // The ids are printed after a login shell and Node start, which takes over 500 ms when the whole suite runs. The
+      // runner stops 1000 ms after the shell exits (OUTPUT_DRAIN_MS), so a longer timeout may not pass before that.
+      timeoutMs: 1000,
     }))
     let shellPid: number | undefined
 
