@@ -43,6 +43,7 @@ describe('the wake of a card', () => {
   })
   afterEach(() => {
     vi.useRealTimers()
+    vi.restoreAllMocks()
   })
 
   // ROOT CAUSE:
@@ -80,6 +81,44 @@ describe('the wake of a card', () => {
     expect(events).toEqual(['start', 'again'])
     await vi.advanceTimersByTimeAsync(1)
     expect(events).toEqual(['start', 'again', 'due'])
+  })
+
+  // ROOT CAUSE:
+  // The event of a wake was told from another one by its time alone, so the old event also took a wake with the same time.
+  it('does not take a wake with the same time that an earlier event set', async () => {
+    const { events, host, runtime } = createPart(event => event.name === 'start'
+      ? { wake: { after: 1000, name: 'due' } }
+      : event.name === 'again' ? { wake: { after: 500, name: 'other' } } : {})
+    await runtime.dispatch({ name: 'start' }, 'hand')
+    await vi.advanceTimersByTimeAsync(500)
+    const writing = Promise.withResolvers<void>()
+    const { write } = host
+    vi.spyOn(host, 'write').mockImplementationOnce(async (change) => {
+      await write(change)
+      await writing.promise
+    })
+    const again = runtime.dispatch({ name: 'again' }, 'hand')
+    await vi.advanceTimersByTimeAsync(500)
+    writing.resolve()
+    await again
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(events).toEqual(['start', 'again', 'other'])
+  })
+
+  // ROOT CAUSE:
+  // Nothing handled the failed event of a wake, so a full device ended in an unhandled rejection.
+  it('reports an event that could not be stored, and fires again after a restart', async () => {
+    const { events, host, runtime } = createPart(event => event.name === 'start' ? { wake: { after: 1000, name: 'due' } } : {})
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await runtime.dispatch({ name: 'start' }, 'hand')
+    vi.spyOn(host, 'write').mockRejectedValueOnce(new Error('The storage failed'))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(warn).toHaveBeenCalledOnce()
+
+    await runtime.resume()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(events).toEqual(['start', 'due', 'due'])
   })
 
   it('fires again after a restart of the part when its event could not run', async () => {
