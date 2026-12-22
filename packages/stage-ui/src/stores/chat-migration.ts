@@ -2,13 +2,15 @@ import type { ChatSource } from '@proj-airi/chat-importers'
 
 import type { MigrationCharacterKey, MigrationPlan } from '../libs/chat-migration'
 
+import { defineEventa } from '@moeru/eventa'
+import { createContext as createBroadcastChannelContext } from '@moeru/eventa/adapters/broadcast-channel'
 import { useLocalStorageManualReset } from '@proj-airi/stage-shared/composables'
 import { chunk, isEmptyObject, partition } from 'es-toolkit'
 import { nanoid } from 'nanoid'
 import { defineStore, getActivePinia } from 'pinia'
 import { computed } from 'vue'
 
-import { withDataChange } from '../database/lock'
+import { withDataChange, withLock } from '../database/lock'
 import { historyItemsOf } from '../libs/chat-migration'
 import { useChatStore } from './chat'
 import { useChatSessionStore } from './chat/session-store'
@@ -48,6 +50,27 @@ export interface MigrationProgress {
  * after each call, so a small group keeps each message small.
  */
 const sessionsPerWrite = 50
+
+/** The owner undoes an import that can still run, in any window. The event carries the id of the import. */
+const importStopEvent = defineEventa<string>('eventa:chat-import:stop')
+
+/** Stops each import that runs in this window, by its id. */
+const runningImports = new Map<string, () => void>()
+let stopContext: ReturnType<typeof createBroadcastChannelContext>['context'] | undefined
+
+/** The channel to the other windows. It exists only where the runtime has `BroadcastChannel`. */
+function getStopContext() {
+  if (!stopContext && typeof BroadcastChannel !== 'undefined') {
+    stopContext = createBroadcastChannelContext(new BroadcastChannel('proj-airi:chat-import')).context
+    stopContext.on(importStopEvent, ({ body }) => body && runningImports.get(body)?.())
+  }
+  return stopContext
+}
+
+/** An import holds this lock while it writes, and its undo while it deletes, so the undo sees everything that was written. */
+function withImportLock<T>(batchId: string, run: () => Promise<T>) {
+  return withLock(`airi:chat-import:${batchId}`, run)
+}
 
 /**
  * Imports from other AI apps: runs an import plan, lists the imports of this device, and deletes one import.
@@ -91,48 +114,33 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
     batches.value = [...batches.value.filter(item => item.id !== batch.id), { ...batch }]
   }
 
-  function isListed(batchId: string) {
-    return batches.value.some(item => item.id === batchId)
-  }
-
-  /** Stops an import whose batch left the list while it ran, so no later step puts the batch or its content back. */
-  function requireListed(batchId: string) {
-    if (!isListed(batchId))
-      throw new Error('The import was deleted while it ran.')
-  }
-
   /**
    * Runs a plan: creates its characters, writes its chats, and adds its memory entries.
    *
    * The batch is recorded before the first write, and again after each step. When a step fails, the error
    * goes to the caller, and the batch lists what the import added until then. The owner can delete that batch.
    *
-   * The owner can also delete the batch while the import runs, in any window. The import then stops,
-   * removes what it added, and rejects.
+   * The owner can also delete the batch while the import runs, in any window. The import then stops at its next step and
+   * rejects, and the deletion removes what it added.
    */
   async function run(plan: MigrationPlan, origin: Pick<MigrationBatch, 'source' | 'sourceName' | 'fileName'>, onProgress?: (progress: MigrationProgress) => void) {
     const batch: MigrationBatch = { id: nanoid(), ...origin, importedAt: Date.now(), characterIds: [], memoryIds: [] }
+    const stop = new AbortController()
+    getStopContext()
+    runningImports.set(batch.id, () => stop.abort(new Error('The import was deleted while it ran.')))
     try {
-      await withDataChange(async () => {
+      await withDataChange(() => withImportLock(batch.id, async () => {
         saveBatch(batch)
-        await runPlan(plan, batch, onProgress)
-      })
+        await runPlan(plan, batch, stop.signal, onProgress)
+      }))
       return batch
     }
-    catch (error) {
-      // The leader shares the lock for this, so the import has released it before.
-      if (!isListed(batch.id))
-        await removeBatch(batch)
-      throw error
+    finally {
+      runningImports.delete(batch.id)
     }
   }
 
-  async function runPlan(plan: MigrationPlan, batch: MigrationBatch, onProgress?: (progress: MigrationProgress) => void) {
-    const update = () => {
-      requireListed(batch.id)
-      saveBatch(batch)
-    }
-
+  async function runPlan(plan: MigrationPlan, batch: MigrationBatch, stop: AbortSignal, onProgress?: (progress: MigrationProgress) => void) {
     const characterIds = new Map<MigrationCharacterKey, string>()
     if (plan.existingTargetId)
       characterIds.set('main', plan.existingTargetId)
@@ -145,7 +153,8 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
       }, 'migration')
       characterIds.set(character.key, id)
       batch.characterIds.push(id)
-      update()
+      saveBatch(batch)
+      stop.throwIfAborted()
     }
 
     const total = plan.chats.length
@@ -162,7 +171,7 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
         })))
         done += group.length
         onProgress?.({ done, total })
-        requireListed(batch.id)
+        stop.throwIfAborted()
       }
     }
 
@@ -174,26 +183,30 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
       date: entry.date,
     })), (ids) => {
       batch.memoryIds = ids
-      update()
+      saveBatch(batch)
     })
-    requireListed(batch.id)
+    stop.throwIfAborted()
   }
 
   /**
    * Deletes one import: its sessions and its memory entries go for good, and each character that it created and that
    * has no other chat goes to the recycle bin. A character that the owner used for new chats stays, with those chats.
-   * When a step fails, the import stays in the list, and a second call deletes the rest.
+   * When a step fails, the import stays in the list, and a second call deletes the rest. An import that still runs stops
+   * first.
    */
   async function remove(batchId: string) {
-    const batch = batches.value.find(item => item.id === batchId)
-    await removeBatch({ id: batchId, characterIds: batch?.characterIds ?? [], memoryIds: batch?.memoryIds ?? [] })
-  }
-
-  /** Deletes what an import added, in the leader, and then its record. See {@link removeContent}. */
-  async function removeBatch({ id, characterIds, memoryIds }: MigrationContent) {
-    // The ids can come from reactive state, which cannot leave this window.
-    await useChatMigrationStore(pinia).removeContent({ id, characterIds: [...characterIds], memoryIds: [...memoryIds] })
-    batches.value = batches.value.filter(item => item.id !== id)
+    runningImports.get(batchId)?.()
+    getStopContext()?.emit(importStopEvent, batchId)
+    await withDataChange(() => withImportLock(batchId, async () => {
+      // The record is read only now: the import can have added to it until it stopped, and a deletion of all data that
+      // ran before took it, with everything that it names.
+      const batch = batches.value.find(item => item.id === batchId)
+      if (!batch)
+        return
+      // The ids come from reactive state, which cannot leave this window.
+      await useChatMigrationStore(pinia).removeContent({ id: batchId, characterIds: [...batch.characterIds], memoryIds: [...batch.memoryIds] })
+      batches.value = batches.value.filter(item => item.id !== batchId)
+    }))
   }
 
   /**
@@ -211,7 +224,7 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
 
   /**
    * Deletes what an import added. See {@link remove}. Leader-routed: only the leader knows every chat, also one that
-   * another window just started. It runs as a data change of its own, so a caller must not run one.
+   * another window just started.
    */
   async function removeContent(batch: MigrationContent) {
     await withDataChange(async () => {

@@ -29,7 +29,7 @@ export class DataChangeRunningError extends Error {
 
 /**
  * Runs a change that writes into more than one store, such as an import, its undo, or a restore. While all data is
- * deleted, in any window, it waits. Do not call it inside another change: a deletion between the two blocks both.
+ * deleted, in any window, it waits. A change can run inside another one, because a deletion never waits for the lock.
  */
 export async function withDataChange<T>(run: () => Promise<T>): Promise<T> {
   return globalThis.navigator?.locks ? navigator.locks.request(dataLock, { mode: 'shared' }, run) : run()

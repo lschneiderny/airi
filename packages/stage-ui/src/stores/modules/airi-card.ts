@@ -27,6 +27,7 @@ import { useI18n } from 'vue-i18n'
 import { useAnalytics } from '../../composables/use-analytics'
 import { DEFAULT_ARTISTRY_WIDGET_SPAWNING_PROMPT } from '../../constants/prompts/character-defaults'
 import { formatLive2DActPrompt } from '../../constants/prompts/live2d-act'
+import { withDataChange } from '../../database/lock'
 import { chatSessionsRepo } from '../../database/repos/chat-sessions.repo'
 import { memoryRepo } from '../../database/repos/memory.repo'
 import { trashRepo, withTrashItemLock } from '../../database/repos/trash.repo'
@@ -342,9 +343,10 @@ export const useAiriCardStore = defineStore('airi-card', () => {
 
   /**
    * Deletes a card. The card goes to the recycle bin of this device, and its chats, memories, and character state stay
-   * hidden until the owner restores it or the recycle bin purges it.
+   * hidden until the owner restores it or the recycle bin purges it. While all data is deleted, it waits, and then finds
+   * no card.
    */
-  const removeCard = async (id: string) => {
+  const removeCard = (id: string) => withDataChange(async () => {
     const card = toRaw(cards.value.get(id))
     if (!card)
       return false
@@ -369,7 +371,7 @@ export const useAiriCardStore = defineStore('airi-card', () => {
 
     captureAnalyticsEvent('character_deleted', { character_id: id })
     return true
-  }
+  })
 
   const updateCard = async (id: string, updates: AiriCard | Card | ccv3.CharacterCardV3, displayModelId?: string) => {
     const existingCard = toRaw(cards.value.get(id))

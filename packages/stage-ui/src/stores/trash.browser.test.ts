@@ -407,21 +407,32 @@ describe('the undo of a chat import', () => {
   })
 
   // ROOT CAUSE:
-  // Each step of an import saved its batch again, so an import that ran while the owner deleted all data put the batch,
-  // with its characters and chats, back.
-  it('takes back what an import added when its record is deleted while it runs', async () => {
+  // The undo read the record while the import still wrote. What the import added after that stayed, and its record was
+  // gone, so the owner could not undo it any more.
+  it.each(['after a group of chats', 'in the middle of the memories'] as const)('stops an import that still runs in another window, %s, and takes back all that it added', async (moment) => {
     const { leader, settings } = await createWindows()
     const cardIds = [...leader.cards.cards.keys()]
-
-    // The progress reports after the first group of chats is stored.
-    const run = settings.migration.run(plan, { source: 'chatgpt' }, ({ done }) => {
-      if (done === 1)
-        settings.migration.resetState()
+    let undo: Promise<void> | undefined
+    const startUndo = () => undo = leader.migration.remove(settings.migration.batches[0]!.id)
+    const add = memoryRepo.add
+    vi.spyOn(memoryRepo, 'add').mockImplementationOnce(async (entries) => {
+      if (moment === 'in the middle of the memories') {
+        await vi.waitFor(() => expect(leader.migration.batches[0]?.memoryIds).toHaveLength(1))
+        startUndo()
+        // Without the lock, the undo ends here, before the memories are stored.
+        await Promise.race([undo, vi.waitFor(async () => expect((await navigator.locks.query()).pending?.some(lock => lock.name?.startsWith('airi:chat-import:'))).toBe(true))])
+      }
+      await add(entries)
     })
 
-    await expect(run).rejects.toThrow('deleted while it ran')
-    expect(settings.migration.batches).toEqual([])
-    expect(JSON.parse(localStorage.getItem('chat-migration/batches') ?? '[]')).toEqual([])
+    await expect(settings.migration.run(plan, { source: 'chatgpt' }, ({ done }) => {
+      if (moment === 'after a group of chats' && done === 1)
+        startUndo()
+    })).rejects.toThrow('deleted while it ran')
+    await undo
+
+    expect(leader.migration.batches).toEqual([])
+    await vi.waitFor(() => expect(settings.migration.batches).toEqual([]))
     expect([...leader.cards.cards.keys()]).toEqual(cardIds)
     expect(Object.values(leader.sessions.sessionMetas).filter(meta => meta.imported)).toEqual([])
     expect(await memoryRepo.list()).toEqual([])

@@ -807,6 +807,39 @@ it('brings no character back that another window restores while all data is dele
 })
 
 // ROOT CAUSE:
+// The undo of an import and the deletion of a character read their data, and then waited for the sweep. They wrote it
+// back into the empty storage: records of the deleted memories, and the character in the recycle bin.
+it('writes nothing back for an undo and a deletion of a character that wait while all data is deleted', async () => {
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({ voices: [], models: [] })))
+  const { pinia, runtime, maintenance } = mountMaintenance(`maintenance:${crypto.randomUUID()}`, 'leader-only')
+  await vi.waitFor(() => expect(runtime.isLeader()).toBe(true))
+  const cards = useAiriCardStore(pinia)
+  await cards.initialize()
+  await useChatSessionStore(pinia).initialize()
+  const cardId = await cards.addCard({ name: 'Luna', version: '1.0.0' }, 'scratch')
+  const migration = useChatMigrationStore(pinia)
+  const batch = await migration.run({ characters: [], chats: [], memories: [{ description: 'Name', body: 'Imported fact.' }] }, { source: 'chatgpt' })
+  const removeMemories = vi.spyOn(memoryRepo, 'remove')
+  const waiting: Promise<unknown>[] = []
+  const pendingChanges = async () => (await navigator.locks.query()).pending?.filter(lock => lock.name === 'airi:data-change').length
+  const clear = memoryRepo.clear
+  vi.spyOn(memoryRepo, 'clear').mockImplementationOnce(async () => {
+    waiting.push(migration.remove(batch.id), cards.removeCard(cardId))
+    // Without the lock, both end here, before the sweep does.
+    await Promise.race([Promise.all(waiting), vi.waitFor(async () => expect(await pendingChanges()).toBe(2))])
+    await clear()
+  })
+
+  await maintenance.deleteAllData()
+  await Promise.all(waiting)
+
+  expect(removeMemories).not.toHaveBeenCalled()
+  expect(await trashRepo.list()).toEqual([])
+  expect(cards.cards.size).toBe(0)
+  expect(migration.batches).toEqual([])
+})
+
+// ROOT CAUSE:
 // The deletion swept without the lock. An import that started during the sweep lost a part of what it had written.
 it('lets an import that starts while all data is deleted write only after the last deletion', async () => {
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({ voices: [], models: [] })))
