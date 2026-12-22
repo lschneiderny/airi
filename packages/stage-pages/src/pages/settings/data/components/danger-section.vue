@@ -3,7 +3,7 @@ import type { DataSettingsStatusEmits } from '../status'
 
 import { useAnalytics } from '@proj-airi/stage-ui/composables'
 import { useHostDataDeletion } from '@proj-airi/stage-ui/composables/host-data-deletion'
-import { useDataMaintenance } from '@proj-airi/stage-ui/composables/use-data-maintenance'
+import { DataChangeRunningError, useDataMaintenance } from '@proj-airi/stage-ui/composables/use-data-maintenance'
 import { DoubleCheckButton } from '@proj-airi/ui'
 import { useI18n } from 'vue-i18n'
 
@@ -32,7 +32,7 @@ async function deleteAll() {
     await deleteAllDataWithHost(deleteHostData)
   }
   catch (error) {
-    handleActionError(error)
+    handleActionError(error, error instanceof DataChangeRunningError ? t('settings.pages.data.status.change_running') : undefined)
     return
   }
   trackDataAction({ action: 'app_data_cleared' })

@@ -28,12 +28,15 @@ const restoreCardFromTrash = vi.fn(async (id: string) => {
   return true
 })
 const sessionMetas = reactive<Record<string, ChatSessionMeta>>({})
-const deleteCharacterSessions = vi.fn(async (_characterId: string) => 0)
+const deleteSessions = vi.fn(async (_sessionIds: string[], _options?: { leaveEmpty?: boolean }) => {})
+const characterSessionIds = async (characterId: string) => Object.values(sessionMetas).filter(meta => meta.characterId === characterId).map(meta => meta.sessionId)
 const entries = ref<MemoryEntry[]>([])
 const removeEntries = vi.fn(async (_ids: string[]) => {})
 
 vi.mock('./modules/airi-card', () => ({ useAiriCardStore: () => ({ cards, notifyCardRemoval, restoreCardFromTrash }) }))
-vi.mock('./chat/session-store', () => ({ useChatSessionStore: () => ({ sessionMetas, deleteCharacterSessions }) }))
+vi.mock('./chat', () => ({ useChatStore: () => ({ deleteSessions }) }))
+vi.mock('./situation', () => ({ useSituationStore: () => ({ forget: () => {} }) }))
+vi.mock('./chat/session-store', () => ({ useChatSessionStore: () => ({ characterSessionIds }) }))
 // A store unwraps its refs, so the mock gives `entries` as a plain array.
 vi.mock('./memory', () => ({
   useMemoryStore: () => ({
@@ -67,7 +70,7 @@ describe('trash store', () => {
   })
 
   it('lists the deleted characters and their ids', async () => {
-    await trashCharacter('luna', 1000)
+    await trashCharacter('luna', Date.now())
     const trash = useTrashStore()
 
     await trash.load()
@@ -77,13 +80,35 @@ describe('trash store', () => {
   })
 
   it('restores a character through the card store and drops it from the list', async () => {
-    await trashCharacter('luna', 1000)
+    await trashCharacter('luna', Date.now())
     const trash = useTrashStore()
 
     expect(await trash.restore({ kind: 'character', itemId: 'luna' })).toBe(true)
 
     expect(restoreCardFromTrash).toHaveBeenCalledWith('luna')
     expect(trash.items).toEqual([])
+  })
+
+  // ROOT CAUSE:
+  // A purge that failed in the middle left the record, and the owner could restore a character without some of her chats.
+  it('does not list or restore an expired character, and hides her until a purge finishes', async () => {
+    await trashCharacter('luna', Date.now() - 8 * DAY)
+    Object.assign(sessionMetas, { 'luna-1': meta('luna-1', 'luna') })
+    entries.value = [memory('luna-fact', 'luna')]
+    removeEntries.mockRejectedValueOnce(new Error('The storage failed'))
+    const trash = useTrashStore()
+
+    await trash.purgeExpired()
+
+    expect(trash.items).toEqual([])
+    expect([...trash.deletedCharacterIds]).toEqual(['luna'])
+    expect(await trash.restore({ kind: 'character', itemId: 'luna' })).toBe(false)
+    expect(restoreCardFromTrash).not.toHaveBeenCalled()
+
+    await trash.purgeExpired()
+
+    expect(notifyCardRemoval).toHaveBeenCalledExactlyOnceWith('luna')
+    expect([...trash.deletedCharacterIds]).toEqual([])
   })
 
   it('deletes the chats and memories of a character after 7 days, and leaves other characters alone', async () => {
@@ -100,8 +125,7 @@ describe('trash store', () => {
 
     await trash.purgeExpired(now)
 
-    expect(deleteCharacterSessions).toHaveBeenCalledTimes(1)
-    expect(deleteCharacterSessions).toHaveBeenCalledWith('luna')
+    expect(deleteSessions).toHaveBeenCalledExactlyOnceWith(['luna-1', 'luna-2'], { leaveEmpty: true })
     expect(removeEntries).toHaveBeenCalledWith(['luna-fact'])
     expect(await trashRepo.get('character', 'luna')).toBeUndefined()
     // The listeners forget the character state, which stays while the owner can still restore the character.
@@ -116,7 +140,7 @@ describe('trash store', () => {
 
     await trash.purgeExpired(now)
 
-    expect(deleteCharacterSessions).not.toHaveBeenCalled()
+    expect(deleteSessions).not.toHaveBeenCalled()
     expect(notifyCardRemoval).not.toHaveBeenCalled()
     expect(await trashRepo.get('character', 'luna')).toBeDefined()
   })
@@ -131,7 +155,7 @@ describe('trash store', () => {
 
     await trash.purgeExpired(now)
 
-    expect(deleteCharacterSessions).not.toHaveBeenCalled()
+    expect(deleteSessions).not.toHaveBeenCalled()
     expect(removeEntries).not.toHaveBeenCalled()
     expect(notifyCardRemoval).not.toHaveBeenCalled()
     expect(await trashRepo.get('character', 'luna')).toBeUndefined()
@@ -142,13 +166,13 @@ describe('trash store', () => {
     const now = new Date(10 * DAY)
     await trashCharacter('luna', now.getTime() - 8 * DAY)
     let finishChats!: () => void
-    deleteCharacterSessions.mockImplementationOnce(() => new Promise((resolve) => {
-      finishChats = () => resolve(1)
+    deleteSessions.mockImplementationOnce(() => new Promise((resolve) => {
+      finishChats = resolve
     }))
     const trash = useTrashStore()
 
     const purge = trash.purgeExpired(now)
-    await vi.waitFor(() => expect(deleteCharacterSessions).toHaveBeenCalled())
+    await vi.waitFor(() => expect(deleteSessions).toHaveBeenCalled())
     const restore = trash.restore({ kind: 'character', itemId: 'luna' })
     finishChats()
 
@@ -159,7 +183,7 @@ describe('trash store', () => {
   })
 
   it('empties the recycle bin when all data is deleted', async () => {
-    await trashCharacter('luna', 1000)
+    await trashCharacter('luna', Date.now())
     const trash = useTrashStore()
 
     await trash.resetState()

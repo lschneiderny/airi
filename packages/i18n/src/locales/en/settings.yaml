@@ -1297,6 +1297,7 @@ pages:
       modules_reset: Module settings reset.
       providers_reset: Provider settings reset.
       all_deleted: All local data deleted.
+      change_running: AIRI is still importing, restoring, or removing data, so nothing was deleted. Try again when that ends, or delete the import that runs.
       desktop_window_centered: Desktop window moved to screen center.
       desktop_reset: Desktop data reset.
   behavior:
