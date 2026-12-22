@@ -113,17 +113,20 @@ async function mount(profileId: string) {
       .provide(pushToTalkTriggerKey, true)
       // Translucent surfaces in every window get native glass where the platform has it.
       .provide(backdropSurfaceHostKey, createWindowBackdropHost(useElectronEventaInvoke(electronWindowBackdropUpdate)))
-      // "Delete all data" on the Data page and through the QA bridge runs this host step after the renderer's own.
+      // "Delete all data" and "Reset provider settings" run these host steps after the renderer's own.
       .provide(hostDataDeletionKey, createMainProcessDataDeletion())
   }, '#app')
 }
 
-/** The windows that main creates click-through. Their pages turn that off over what they draw. */
-const clickThroughRoutes = ['/stage', '/chat-floating']
+/**
+ * The windows that main creates click-through. Their pages turn that off over what they draw. The desktop overlay is
+ * not among them, because it must never take the pointer. A retry in any other window reloads it too.
+ */
+const clickThroughRoutes = ['/stage', '/chat-floating', '/inlay']
 
 async function start() {
   const profile = await showStartupScreen(
-    () => openClientData({ leadership: windowContext.leadership, goClient: goNetwork, readLegacyArtistry: getLegacyArtistryConfig }),
+    () => openClientData({ goClient: goNetwork, readLegacyArtistry: getLegacyArtistryConfig }),
     '#app',
     {
       reload: () => window.location.reload(),

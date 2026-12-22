@@ -48,7 +48,7 @@ it('replaces the desktop server channel token and shows the new one in this wind
   const settings = useServerChannelSettingsStore()
   await vi.waitFor(() => expect(settings.authToken).toBe('old-token'))
 
-  await createMainProcessDataDeletion()()
+  await createMainProcessDataDeletion().all()
 
   expect(main.config).toEqual({ authToken: 'new-token', hostname: '127.0.0.1', tlsConfig: null })
   expect(settings.authToken).toBe('new-token')

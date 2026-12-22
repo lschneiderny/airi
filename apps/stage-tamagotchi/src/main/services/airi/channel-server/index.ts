@@ -28,7 +28,7 @@ import {
 } from '../../../../shared/eventa'
 import { createConfig } from '../../../libs/electron/persistence'
 import { createAppContext } from '../../../libs/electron/window-context'
-import { ensureServerChannelConfigDefaults } from './config'
+import { ensureServerChannelConfigDefaults, mergeServerChannelConfig } from './config'
 
 const channelServerConfigSchema = object({
   hostname: optional(string()),
@@ -162,13 +162,7 @@ async function normalizeChannelServerOptions(payload: unknown, fallback?: Electr
     return fallback
   }
 
-  const normalizedConfig = {
-    hostname: parsed.data.hostname ?? fallback.hostname,
-    authToken: parsed.data.authToken ?? fallback.authToken,
-    tlsConfig: typeof parsed.data.tlsConfig === 'undefined' ? null : parsed.data.tlsConfig,
-  }
-
-  return ensureServerChannelConfigDefaults(normalizedConfig, randomUUID).config
+  return ensureServerChannelConfigDefaults(mergeServerChannelConfig(parsed.data, fallback), randomUUID).config
 }
 
 function getCertificateDomains(): string[] {

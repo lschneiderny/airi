@@ -8,7 +8,7 @@ import { join } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { goCancelRequest, goClearConfigurations, goGetConfiguration, goOpenRequest, goReadChunk, goSetConfiguration } from '../../../../shared/eventa/opencode-go'
+import { goCancelRequest, goClearConfigurations, goGetConfiguration, goOpenRequest, goReadChunk, goSetConfiguration, goTransferKey } from '../../../../shared/eventa/opencode-go'
 import { createGoNetworkService } from './index'
 
 type Handler = (input: unknown, options: unknown) => unknown
@@ -16,6 +16,7 @@ const boundary = vi.hoisted(() => ({
   root: '',
   handlers: new Map<object, Map<unknown, Handler>>(),
   contexts: new Map<object, object>(),
+  appContext: {},
   disposeContext: vi.fn(),
   available: vi.fn(async () => true),
   backend: vi.fn(() => 'gnome_libsecret'),
@@ -47,11 +48,15 @@ vi.mock('@moeru/eventa', async original => ({
   },
 }))
 vi.mock('@moeru/eventa/adapters/electron/main', () => ({
-  createContext: (_ipc: unknown, window: object, options: unknown) => {
-    expect(options).toEqual({ onlySameWindow: true })
+  createContext: (_ipc: unknown, window?: object, options?: unknown) => {
     const context = {}
-    boundary.contexts.set(window, context)
     boundary.handlers.set(context, new Map())
+    if (!window) {
+      boundary.appContext = context
+      return { context, dispose: vi.fn() }
+    }
+    expect(options).toEqual({ onlySameWindow: true })
+    boundary.contexts.set(window, context)
     return { context, dispose: boundary.disposeContext }
   },
 }))
@@ -113,6 +118,68 @@ describe('openCode Go main service', () => {
     expect(await call(window, goGetConfiguration, profile)).toEqual({ configured: true, revision: 1, keyPreview: '****1234' })
     expect(boundary.decrypt).not.toHaveBeenCalled()
     expect(await call(window, goSetConfiguration, { ...profile, apiKey: '  ' })).toEqual({ configured: false, revision: 2, keyPreview: '' })
+  })
+
+  /** The transfer of an old key from a window that has no binding. */
+  function transfer(apiKey: string) {
+    const contents = windowFixture().webContents
+    return Promise.resolve().then(() => boundary.handlers.get(boundary.appContext)!.get(goTransferKey)!({ ...profile, apiKey }, {
+      raw: { ipcMainEvent: { sender: contents, senderFrame: contents.mainFrame } },
+    }))
+  }
+
+  it('takes an old key only while it never held one, also from a window without a binding', async () => {
+    const configuration = () => call(window, goGetConfiguration, profile)
+    expect(await transfer('  ')).toEqual({ revision: 0 })
+    expect(await transfer('old-token-1234')).toEqual({ revision: 1 })
+    expect(await configuration()).toEqual({ configured: true, revision: 1, keyPreview: '****1234' })
+
+    const saved = call(window, goSetConfiguration, { ...profile, apiKey: 'new-token-5678' })
+    expect(await transfer('old-token-1234')).toEqual({ revision: 2 })
+    await saved
+    expect(await configuration()).toEqual({ configured: true, revision: 2, keyPreview: '****5678' })
+
+    await call(window, goSetConfiguration, { ...profile, apiKey: '' })
+    expect(await transfer('old-token-1234')).toEqual({ revision: 3 })
+    expect(await configuration()).toEqual({ configured: false, revision: 3, keyPreview: '' })
+  })
+
+  // ROOT CAUSE:
+  // The window whose transfer failed runs with the raw key. A window that opened after the key store came back transferred
+  // the key and cleaned the database, and the next provider change of the first window stored the raw key again.
+  it('refuses every transfer after a failed one until the next start, and still saves a key of the user', async () => {
+    boundary.available.mockResolvedValueOnce(false)
+    await expect(transfer('old-token-1234')).rejects.toThrow('secure operating system')
+
+    await expect(transfer('old-token-1234')).rejects.toThrow('next start')
+    expect(await call(window, goGetConfiguration, profile)).toEqual({ configured: false, revision: 0, keyPreview: '' })
+    expect(await configure()).toMatchObject({ configured: true, revision: 1 })
+
+    await service.dispose()
+    await rm(join(boundary.root, 'opencode-go-v1.json'))
+    service = createGoNetworkService()
+    expect(await transfer('old-token-1234')).toEqual({ revision: 1 })
+  })
+
+  // ROOT CAUSE:
+  // Every window waits for the transfer before it opens, and nothing bounded the wait for the key store. A locked one that
+  // asked for a password kept the whole app closed.
+  it('gives up a transfer when the key store does not answer, and stores nothing when it answers later', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const entered = Promise.withResolvers<void>()
+    const unlocked = Promise.withResolvers<Buffer<ArrayBuffer>>()
+    boundary.encrypt.mockImplementationOnce(() => {
+      entered.resolve()
+      return unlocked.promise
+    })
+    const refused = expect(transfer('old-token-1234')).rejects.toThrow()
+    await entered.promise
+    await vi.advanceTimersByTimeAsync(5_000)
+    await refused
+
+    unlocked.resolve(Buffer.from('late'))
+    await expect(transfer('old-token-1234')).rejects.toThrow('next start')
+    expect(await call(window, goGetConfiguration, profile)).toEqual({ configured: false, revision: 0, keyPreview: '' })
   })
 
   it('removes every stored key from disk when all data is deleted', async () => {

@@ -2,9 +2,9 @@ import type { ElectronRendererEmitOptions } from '@moeru/eventa/adapters/electro
 
 import { createContext, defineInvokeHandler } from '@moeru/eventa'
 import { getProfileSettingValue, resetClientStorageMemoryForTesting, seedProfileSetting } from '@proj-airi/stage-shared/storage'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 
-import { goGetConfiguration, goSetConfiguration } from '../../shared/eventa/opencode-go'
+import { goTransferKey } from '../../shared/eventa/opencode-go'
 import { GoClient } from './opencode-go-client'
 import { migrateGoCredentials } from './opencode-go-migration'
 
@@ -18,21 +18,15 @@ beforeEach(() => {
   localStorage.clear()
 })
 
-/** A key store of the main process that keeps what it receives, as the real one does. */
-function keyStore(stored: Record<string, { key: string, revision: number }> = {}) {
+/** A key store of the main process that takes a key only while it never held one, as the real one does. */
+function keyStore(stored: Record<string, { key: string, revision: number }> = {}, transfer?: () => Promise<{ revision: number }>) {
   const context = createContext<undefined, ElectronRendererEmitOptions>()
-  const read = (providerId: string) => ({
-    configured: Boolean(stored[providerId]?.key),
-    revision: stored[providerId]?.revision ?? 0,
-    keyPreview: '',
-  })
-  const set = vi.fn(({ providerId, apiKey }: { providerId: string, apiKey: string }) => {
-    stored[providerId] = { key: apiKey, revision: read(providerId).revision + 1 }
-    return read(providerId)
-  })
-  defineInvokeHandler(context, goSetConfiguration, set)
-  defineInvokeHandler(context, goGetConfiguration, ({ providerId }) => read(providerId))
-  return { context, set, stored, client: new GoClient(context) }
+  defineInvokeHandler(context, goTransferKey, transfer ?? (({ providerId, apiKey }) => {
+    if (apiKey && !stored[providerId])
+      stored[providerId] = { key: apiKey, revision: 1 }
+    return { revision: stored[providerId]?.revision ?? 0 }
+  }))
+  return { stored, client: new GoClient(context) }
 }
 
 /** The state right after the move: the new settings and the kept old copies hold the same records. */
@@ -81,11 +75,10 @@ describe('go desktop credential transfer', () => {
   })
 
   it('keeps every copy until main acknowledges a durable save', async () => {
-    const main = keyStore()
     seedMovedSettings({ 'custom-go': go('newer-key') })
     const entered = Promise.withResolvers<void>()
-    const acknowledged = Promise.withResolvers<{ configured: boolean, revision: number, keyPreview: string }>()
-    defineInvokeHandler(main.context, goSetConfiguration, () => {
+    const acknowledged = Promise.withResolvers<{ revision: number }>()
+    const main = keyStore({}, () => {
       entered.resolve()
       return acknowledged.promise
     })
@@ -95,18 +88,17 @@ describe('go desktop credential transfer', () => {
     await entered.promise
     expect(everyCopy()).toBe(before)
 
-    acknowledged.resolve({ configured: true, revision: 1, keyPreview: '' })
+    acknowledged.resolve({ revision: 1 })
     await transfer
     expect(getProfileSettingValue<Providers>('providers.configured')?.['custom-go'].config).not.toHaveProperty('apiKey')
   })
 
   it('keeps the key everywhere when main refuses it, and transfers it at the next start', async () => {
-    const main = keyStore()
-    seedMovedSettings({ 'custom-go': go('newer-key') }, { 'opencode-go': { apiKey: 'older-key' } })
-    const before = everyCopy()
-    defineInvokeHandler(main.context, goSetConfiguration, () => {
+    const main = keyStore({}, async () => {
       throw new Error('Credential storage unavailable')
     })
+    seedMovedSettings({ 'custom-go': go('newer-key') }, { 'opencode-go': { apiKey: 'older-key' } })
+    const before = everyCopy()
 
     await expect(migrateGoCredentials(main.client)).rejects.toThrow('OpenCode Go keys were not transferred')
     expect(everyCopy()).toBe(before)
@@ -142,6 +134,23 @@ describe('go desktop credential transfer', () => {
     expect(everyCopy()).not.toContain('newer-key')
   })
 
+  // ROOT CAUSE:
+  // Only the old copies asked main for a newer key. A raw key in the client database was always sent, so it replaced a key
+  // that the user saved in the settings, and it undid a clear.
+  it.each([
+    ['a newer key', 'key-saved-later'],
+    ['a clear', ''],
+  ])('removes a raw key from the client database and keeps %s in main', async (_, saved) => {
+    const main = keyStore({ 'custom-go': { key: saved, revision: 2 }, 'opencode-go': { key: saved, revision: 3 } })
+    seedMovedSettings({ 'custom-go': go('raw-key') }, { 'opencode-go': { apiKey: 'raw-key' } })
+
+    await migrateGoCredentials(main.client)
+
+    expect(main.stored).toEqual({ 'custom-go': { key: saved, revision: 2 }, 'opencode-go': { key: saved, revision: 3 } })
+    expect(everyCopy()).not.toContain('raw-key')
+    expect(getProfileSettingValue<Providers>('providers.configured')?.['custom-go'].config.credentialRevision).toBe(2)
+  })
+
   it('stores a key that main never had before it removes the old copy', async () => {
     const main = keyStore()
     localStorage.setItem(oldConfigured, JSON.stringify({ 'custom-go': go('newer-key') }))
@@ -152,15 +161,35 @@ describe('go desktop credential transfer', () => {
     expect(localStorage.getItem(oldConfigured)).not.toContain('newer-key')
   })
 
-  it('reports a damaged copy without its text', async () => {
+  // A window that opened after the user removed the damaged copy would otherwise be the first one to transfer the other
+  // keys, while this window still holds them.
+  it.each([
+    ['are damaged', 'older-key {'],
+    ['hold an entry that is no object', { 'opencode-go': 'older-key' }],
+  ])('transfers the other keys although the settings of the older format %s', async (_, damaged) => {
     const main = keyStore()
-    localStorage.setItem(oldConfigured, 'newer-key {')
+    seedProfileSetting('providers.configured', { 'custom-go': go('newer-key') })
+    seedProfileSetting('providers.legacy-credentials', damaged)
+
+    await expect(migrateGoCredentials(main.client)).rejects.toThrow('OpenCode Go keys were not transferred')
+
+    expect(main.stored['custom-go'].key).toBe('newer-key')
+    expect(JSON.stringify(getProfileSettingValue('providers.configured'))).not.toContain('newer-key')
+    expect(getProfileSettingValue('providers.legacy-credentials')).toEqual(damaged)
+  })
+
+  it.each([
+    'newer-key {',
+    JSON.stringify({ 'custom-go': { definitionId: 'opencode-go', config: 'newer-key' } }),
+  ])('reports a damaged copy without its text: %s', async (damaged) => {
+    const main = keyStore()
+    localStorage.setItem(oldConfigured, damaged)
 
     const error = await migrateGoCredentials(main.client).catch((cause: unknown) => cause)
 
     expect(error).toBeInstanceOf(Error)
     expect(String(error)).not.toContain('newer-key')
     expect((error as Error).cause).toBeUndefined()
-    expect(localStorage.getItem(oldConfigured)).toBe('newer-key {')
+    expect(localStorage.getItem(oldConfigured)).toBe(damaged)
   })
 })

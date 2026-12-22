@@ -5,13 +5,15 @@ import {
   bootstrapClientStorage,
   closeAllClientDatabases,
   deviceDatabase,
+  getProfileSettingValue,
   profileDatabase,
   resetClientStorageForTesting,
   V0_MIGRATED_AT_KEY,
 } from '@proj-airi/stage-shared/storage'
+import { flushEveryWindow } from '@proj-airi/stage-ui/persistence/window-flush'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import { goGetConfiguration, goSetConfiguration } from '../shared/eventa/opencode-go'
+import { goTransferKey } from '../shared/eventa/opencode-go'
 import { GoClient } from './bridges/opencode-go-client'
 import { openClientData } from './client-data'
 
@@ -34,16 +36,16 @@ afterEach(async () => {
   await resetClientStorageForTesting({ bootstrap: false })
 })
 
-function mainKeyStore() {
+/** Main as the key transfer sees it: it takes a key only while it never held one, unless `transfer` answers instead. */
+function mainKeyStore(transfer?: (input: { providerId: string, apiKey: string }) => { revision: number } | Promise<{ revision: number }>) {
   const context = createContext<undefined, ElectronRendererEmitOptions>()
   const stored: Record<string, string> = {}
-  const read = (providerId: string) => ({ configured: providerId in stored, revision: providerId in stored ? 1 : 0, keyPreview: '' })
-  defineInvokeHandler(context, goGetConfiguration, ({ providerId }) => read(providerId))
-  defineInvokeHandler(context, goSetConfiguration, ({ providerId, apiKey }) => {
-    stored[providerId] = apiKey
-    return read(providerId)
-  })
-  return { context, stored, client: new GoClient(context) }
+  defineInvokeHandler(context, goTransferKey, transfer ?? (({ providerId, apiKey }) => {
+    if (apiKey)
+      stored[providerId] ??= apiKey
+    return { revision: providerId in stored ? 1 : 0 }
+  }))
+  return { stored, client: new GoClient(context) }
 }
 
 const readLegacyArtistry = async () => null
@@ -62,7 +64,7 @@ async function storedProviders(profileId: string) {
 it('moves the old settings and leaves no raw Go key in the new database or the old copies', async () => {
   const main = mainKeyStore()
 
-  const profile = await openClientData({ leadership: 'leader-only', goClient: main.client, readLegacyArtistry })
+  const profile = await openClientData({ goClient: main.client, readLegacyArtistry })
 
   expect(main.stored).toEqual({ 'custom-go': 'fixture-go-key', 'opencode-go': 'fixture-go-key-old' })
   const stored = await storedProviders(profile.id)
@@ -74,28 +76,97 @@ it('moves the old settings and leaves no raw Go key in the new database or the o
   expect(localStorage.getItem(oldCredentials)).not.toContain('fixture-go-key')
 })
 
-it('finds the key when a follower window moved the data first', async () => {
+// ROOT CAUSE:
+// Only the leader transferred the keys, and no other window waited for it. A window that opened meanwhile mounted its
+// provider store on the raw keys. Both calls share the memory of this page, which stands for the memory of two windows.
+it('lets a second window open its data only after the first one has transferred the keys', async () => {
+  const entered = Promise.withResolvers<void>()
+  const acknowledged = Promise.withResolvers<void>()
+  const events: string[] = []
+  const main = mainKeyStore(async () => {
+    entered.resolve()
+    await acknowledged.promise
+    events.push('acknowledged')
+    return { revision: 1 }
+  })
+  const first = openClientData({ goClient: main.client, readLegacyArtistry })
+  await entered.promise
+
+  const second = openClientData({ goClient: main.client, readLegacyArtistry }).then(() => {
+    events.push('second opened')
+    return JSON.stringify(getProfileSettingValue('providers.configured'))
+  })
+  // The second window waits for the first one, or it has opened its data by now.
+  await vi.waitFor(async () => expect(events.length + ((await navigator.locks.query()).pending?.length ?? 0)).toBeGreaterThan(0))
+  acknowledged.resolve()
+
+  expect(await second).not.toContain('fixture-go-key')
+  expect(events.at(-1)).toBe('second opened')
+  await first
+})
+
+// ROOT CAUSE:
+// A flush resolves also after a failed write, so the old copies lost a key that the new database still held.
+it('keeps the key in the old copies when the database does not store its removal', async () => {
   const main = mainKeyStore()
-  const follower = await openClientData({ leadership: 'follower-only', goClient: main.client, readLegacyArtistry })
-  expect(main.stored).toEqual({})
-  expect(await storedProviders(follower.id)).toContain('fixture-go-key')
+  const locked = mainKeyStore(() => ({ revision: 0 }))
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  await openClientData({ goClient: locked.client, readLegacyArtistry })
+  await restart()
+  const put = IDBObjectStore.prototype.put
+  const failing = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args: Parameters<IDBObjectStore['put']>) {
+    const request = put.apply(this, args)
+    if (this.name === 'settings')
+      this.transaction.abort()
+    return request
+  })
+
+  const profile = await openClientData({ goClient: main.client, readLegacyArtistry })
+
+  expect(await storedProviders(profile.id)).toContain('fixture-go-key')
+  expect(localStorage.getItem(oldConfigured)).toContain('fixture-go-key')
+  expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('transfer failed'))
+  failing.mockRestore()
   await restart()
 
-  const leader = await openClientData({ leadership: 'leader-only', goClient: main.client, readLegacyArtistry })
+  await openClientData({ goClient: main.client, readLegacyArtistry })
 
-  expect(leader.id).toBe(follower.id)
-  expect(main.stored['custom-go']).toBe('fixture-go-key')
-  expect(await storedProviders(leader.id)).not.toContain('fixture-go-key')
+  expect(await storedProviders(profile.id)).not.toContain('fixture-go-key')
+  expect(localStorage.getItem(oldConfigured)).not.toContain('fixture-go-key')
+})
+
+// ROOT CAUSE:
+// A window answered deletions only after its app mounted. One that read the databases before the sweep of another window
+// held the deleted rows, and the deletion did not wait for it.
+it('makes a deletion in another window wait until this one has opened its data', async () => {
+  const reading = Promise.withResolvers<void>()
+  const artistry = Promise.withResolvers<null>()
+  const events: string[] = []
+  const opening = openClientData({
+    goClient: mainKeyStore().client,
+    readLegacyArtistry: () => {
+      reading.resolve()
+      return artistry.promise
+    },
+  }).then(() => events.push('opened'))
+  await reading.promise
+
+  const flushing = flushEveryWindow().then(() => events.push('flushed'))
+  // The deletion asked this window, or it is over by now.
+  await vi.waitFor(async () => expect(events.length + ((await navigator.locks.query()).pending?.length ?? 0)).toBeGreaterThan(0))
+  artistry.resolve(null)
+  await Promise.all([opening, flushing])
+
+  expect(events).toEqual(['opened', 'flushed'])
 })
 
 it('starts without the key store, logs no key, and transfers the key at the next start', async () => {
-  const locked = mainKeyStore()
-  defineInvokeHandler(locked.context, goSetConfiguration, ({ apiKey }) => {
+  const locked = mainKeyStore(({ apiKey }) => {
     throw new Error(`refused ${apiKey}`)
   })
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
-  const profile = await openClientData({ leadership: 'leader-only', goClient: locked.client, readLegacyArtistry })
+  const profile = await openClientData({ goClient: locked.client, readLegacyArtistry })
 
   expect(warn).toHaveBeenCalled()
   expect(warn.mock.calls.flat().map(String).join(' ')).not.toContain('fixture-go-key')
@@ -104,7 +175,7 @@ it('starts without the key store, logs no key, and transfers the key at the next
   await restart()
 
   const main = mainKeyStore()
-  await openClientData({ leadership: 'leader-only', goClient: main.client, readLegacyArtistry })
+  await openClientData({ goClient: main.client, readLegacyArtistry })
 
   expect(main.stored['custom-go']).toBe('fixture-go-key')
   expect(await storedProviders(profile.id)).not.toContain('fixture-go-key')
@@ -122,7 +193,7 @@ it('keeps the old data and sends no key when the move fails, and finishes at the
     return request
   })
 
-  await expect(openClientData({ leadership: 'leader-only', goClient: main.client, readLegacyArtistry })).rejects.toBeInstanceOf(Error)
+  await expect(openClientData({ goClient: main.client, readLegacyArtistry })).rejects.toBeInstanceOf(Error)
 
   expect(main.stored).toEqual({})
   expect([localStorage.getItem(oldConfigured), localStorage.getItem(oldCredentials)]).toEqual(before)
@@ -130,9 +201,31 @@ it('keeps the old data and sends no key when the move fails, and finishes at the
   failing.mockRestore()
   await restart()
 
-  const profile = await openClientData({ leadership: 'leader-only', goClient: main.client, readLegacyArtistry })
+  const profile = await openClientData({ goClient: main.client, readLegacyArtistry })
 
   expect(main.stored['custom-go']).toBe('fixture-go-key')
   expect(await storedProviders(profile.id)).toContain('glm-5.3')
   expect((await bootstrapClientStorage()).profile.id).toBe(profile.id)
+})
+
+it('holds each memory of the oldest list once when a move stopped after the memories and runs again', async () => {
+  const main = mainKeyStore()
+  localStorage.setItem('memory/entries', JSON.stringify([{ description: 'First', body: 'one' }, { description: 'Second', body: 'two' }]))
+  const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+  const put = IDBObjectStore.prototype.put
+  const failing = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args: Parameters<IDBObjectStore['put']>) {
+    const request = put.apply(this, args)
+    if ((args[0] as { key?: string }).key === V0_MIGRATED_AT_KEY)
+      this.transaction.abort()
+    return request
+  })
+  await expect(openClientData({ goClient: main.client, readLegacyArtistry })).rejects.toBeInstanceOf(Error)
+  failing.mockRestore()
+  await restart()
+  now.mockReturnValue(2_000)
+
+  const profile = await openClientData({ goClient: main.client, readLegacyArtistry })
+
+  const memories = await profileDatabase(profile.id).memories.toArray()
+  expect(memories.map(({ value }) => (value as { body: string }).body).toSorted()).toEqual(['one', 'two'])
 })

@@ -542,6 +542,28 @@ it('runs the host step after a failed registry run and rejects with the registry
   expect(deleteHostData).toHaveBeenCalledOnce()
 })
 
+// ROOT CAUSE:
+// The reset removed the provider settings of the renderer alone. The host kept its keys, so a new OpenCode Go provider
+// used the old key at once.
+it('removes the keys of the host when the provider settings reset, and reports a failure of either part', async () => {
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({ voices: [], models: [], data: [] })))
+  const { pinia, runtime, maintenance } = mountMaintenance(`maintenance:${crypto.randomUUID()}`, 'leader-only')
+  await vi.waitFor(() => expect(runtime.isLeader()).toBe(true))
+  const providers = useProviderConfigStore(pinia)
+  providers.providers.openai = { id: 'openai', definitionId: 'openai', config: { apiKey: 'test-key' }, status: 'configured', configuredBy: 'user' }
+  const deleteHostKeys = vi.fn<() => Promise<void>>(async () => {})
+
+  await maintenance.resetProvidersSettings(deleteHostKeys)
+
+  expect(deleteHostKeys).toHaveBeenCalledOnce()
+  expect(providers.providers).not.toHaveProperty('openai')
+  deleteHostKeys.mockRejectedValueOnce(new Error('Host unavailable'))
+  await expect(maintenance.resetProvidersSettings(deleteHostKeys)).rejects.toThrow('Host unavailable')
+  vi.spyOn(useProviderStore(pinia), 'resetProviderSettings').mockRejectedValue(new Error('Provider reset failed'))
+  await expect(maintenance.resetProvidersSettings(deleteHostKeys)).rejects.toThrow('Provider reset failed')
+  expect(deleteHostKeys).toHaveBeenCalledTimes(3)
+})
+
 const marker = 'delete-all-data-marker'
 /** Valid JSON, so the owners that read the marker before the deletion do not log parse errors. */
 const storedMarker = JSON.stringify(marker)
@@ -834,6 +856,34 @@ describe('the client databases after all data is deleted', () => {
     expect(await deviceDatabase().device_settings.get('left-out.row')).toBeUndefined()
   })
 
+  // ROOT CAUSE:
+  // The databases were emptied once, and the windows were asked for their last writes only after it. A change that still
+  // waited in a window was then stored in the empty database.
+  it('hold no change that another window made while they were emptied', async () => {
+    defineProfileSetting('left-out', 'row', { syncGroup: 'preferences' })
+    const maintenance = await mountLeader()
+    const { settings } = profileDatabase(getBootProfileId())
+    await settings.put({ key: 'left-out.other', namespace: 'left-out', value: marker, revision: 0, dirty: 1, syncGroup: 'preferences', secret: false, updatedAt: 1, deletedAt: null })
+    const window = new SettingsRuntime()
+    await window.hydrate(getBootProfileId())
+    cleanups.push(await answerFlushRequests(() => window.settled()), () => window.reset())
+    // No registration names this row, so it goes when the databases are emptied. The window is in the middle of a task
+    // then, so its change waits until the next request.
+    const change = vi.fn<() => void>(() => {
+      const queue = vi.spyOn(globalThis, 'queueMicrotask').mockImplementation(() => {})
+      window.setProfileValue('left-out.row', marker)
+      queue.mockRestore()
+    })
+    window.subscribe('profile', 'left-out.other', change)
+
+    await maintenance.deleteAllData()
+    await window.settled()
+
+    expect(change).toHaveBeenCalledOnce()
+    expect(await settings.get('left-out.row')).toBeUndefined()
+    expect(window.getProfileValue('left-out.row')).toBeUndefined()
+  })
+
   it('keep a row written after the deletion when a busy window held a newer one that no registration names', async () => {
     const maintenance = await mountLeader()
     const { settings } = profileDatabase(getBootProfileId())
@@ -865,7 +915,7 @@ it.each(['deleteAllData', 'resetModulesSettings'] as const)('stores no change af
   for (const window of windows) {
     window.setProfileValue('hearing.auto-send-delay', 1000)
     await window.flush()
-    cleanups.push(answerFlushRequests(() => window.settled()), () => window.reset())
+    cleanups.push(await answerFlushRequests(() => window.settled()), () => window.reset())
   }
   // Both windows are in the middle of a task, so their writes wait for its end.
   const endOfTask: VoidFunction[] = []
@@ -885,6 +935,35 @@ it.each(['deleteAllData', 'resetModulesSettings'] as const)('stores no change af
   }
 })
 
+// ROOT CAUSE:
+// The deletion swept once after the windows had answered. A change that a window made after its answer was still in memory
+// at that sweep, and the second request for the windows' writes then stored it.
+it.each(['deleteAllData', 'resetModulesSettings'] as const)('stores no change after %s that another window made after its first answer', async (action) => {
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({ voices: [], models: [] })))
+  const { runtime, maintenance } = mountMaintenance(`maintenance:${crypto.randomUUID()}`, 'leader-only')
+  await vi.waitFor(() => expect(runtime.isLeader()).toBe(true))
+  const window = new SettingsRuntime()
+  await window.hydrate(getBootProfileId())
+  let answers = 0
+  cleanups.push(await answerFlushRequests(async () => {
+    await window.settled()
+    answers += 1
+    if (answers > 1)
+      return
+    // The window is in the middle of a task, so its write waits until the next request.
+    const queue = vi.spyOn(globalThis, 'queueMicrotask').mockImplementation(() => {})
+    window.setProfileValue('hearing.auto-send-delay', 1234)
+    queue.mockRestore()
+  }), () => window.reset())
+
+  await maintenance[action]()
+  await window.settled()
+
+  expect(answers).toBeGreaterThan(1)
+  expect(await profileDatabase(getBootProfileId()).settings.get('hearing.auto-send-delay')).toBeUndefined()
+  expect(window.getProfileValue('hearing.auto-send-delay')).toBeUndefined()
+})
+
 /** Opens another window that handles its messages in order, but only when a request or the test makes it run. */
 async function openBusyWindow() {
   const messages: VoidFunction[] = []
@@ -895,7 +974,7 @@ async function openBusyWindow() {
   const window = new SettingsRuntime()
   await window.hydrate(getBootProfileId())
   subscribed.mockRestore()
-  cleanups.push(answerFlushRequests(async () => {
+  cleanups.push(await answerFlushRequests(async () => {
     handleAll()
     await window.settled()
   }), () => window.reset())
@@ -940,7 +1019,7 @@ it.each(['deleteAllData', 'resetModulesSettings'] as const)('reports that a wind
   settingsRuntime.setProfileValue('hearing.auto-send-delay', 1000)
   await settingsRuntime.flush()
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
-  cleanups.push(() => void vi.useRealTimers(), answerFlushRequests(() => {
+  cleanups.push(() => void vi.useRealTimers(), await answerFlushRequests(() => {
     vi.advanceTimersByTime(5_000)
     return new Promise(() => {})
   }))
