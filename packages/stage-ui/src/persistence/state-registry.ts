@@ -247,7 +247,7 @@ export const stateRegistry = defineStateRegistry([
       { area: 'client', database: 'profile', store: 'settings', key: 'providers.configured' },
       { area: 'client', database: 'profile', store: 'settings', key: 'providers.added' },
       { area: 'client', database: 'profile', store: 'settings', key: 'providers.legacy-credentials' },
-      // Not legacy: the desktop key transfer still reads and writes these two old copies at each start.
+      // Not legacy: the desktop key transfer saves these two old copies again without the OpenCode Go key.
       { area: 'localStorage', key: 'settings/providers/configured' },
       { area: 'localStorage', key: 'settings/providers/added', legacy: true },
       { area: 'localStorage', key: 'settings/credentials/providers' },

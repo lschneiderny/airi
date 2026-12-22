@@ -337,11 +337,12 @@ export default defineConfig({
     'packages/stage-ui/src/features/situation/inner-state.ts',
     'packages/stage-ui/src/stores/settings/analytics.ts',
     'packages/stage-shared/src/expression-documents/storage.ts',
-    // The reset of all state, and the two moves of old credentials.
-    'packages/stage-ui/src/persistence/{state-registry,client-storage-wipe}.ts',
+    // The reset of all state, the move of old display settings, and the two moves of old credentials.
+    'packages/stage-ui/src/persistence/{state-registry,client-storage-wipe,unscoped-model-settings}.ts',
     'packages/stage-ui/src/libs/retired-account.ts',
     'apps/stage-tamagotchi/src/renderer/bridges/opencode-go-migration.ts',
-    'apps/stage-tamagotchi/src/renderer/main.ts',
+    // The startup screen shows before the client databases open, so its language comes from the first-paint mirror.
+    'apps/stage-tamagotchi/src/renderer/modules/i18n.ts',
   ],
   rules: {
     'no-restricted-globals': ['error', {

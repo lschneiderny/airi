@@ -1,0 +1,138 @@
+import type { ElectronRendererEmitOptions } from '@moeru/eventa/adapters/electron/renderer'
+
+import { createContext, defineInvokeHandler } from '@moeru/eventa'
+import {
+  bootstrapClientStorage,
+  closeAllClientDatabases,
+  deviceDatabase,
+  profileDatabase,
+  resetClientStorageForTesting,
+  V0_MIGRATED_AT_KEY,
+} from '@proj-airi/stage-shared/storage'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+
+import { goGetConfiguration, goSetConfiguration } from '../shared/eventa/opencode-go'
+import { GoClient } from './bridges/opencode-go-client'
+import { openClientData } from './client-data'
+
+const oldConfigured = 'settings/providers/configured'
+const oldCredentials = 'settings/credentials/providers'
+
+beforeEach(async () => {
+  localStorage.clear()
+  await resetClientStorageForTesting({ bootstrap: false })
+  localStorage.setItem(oldConfigured, JSON.stringify({
+    'custom-go': { id: 'custom-go', definitionId: 'opencode-go', config: { apiKey: 'fixture-go-key', model: 'glm-5.3' } },
+    'other': { id: 'other', definitionId: 'openai', config: { apiKey: 'other-key' } },
+  }))
+  localStorage.setItem(oldCredentials, JSON.stringify({ 'opencode-go': { apiKey: 'fixture-go-key-old' } }))
+})
+
+afterEach(async () => {
+  vi.restoreAllMocks()
+  localStorage.clear()
+  await resetClientStorageForTesting({ bootstrap: false })
+})
+
+function mainKeyStore() {
+  const context = createContext<undefined, ElectronRendererEmitOptions>()
+  const stored: Record<string, string> = {}
+  const read = (providerId: string) => ({ configured: providerId in stored, revision: providerId in stored ? 1 : 0, keyPreview: '' })
+  defineInvokeHandler(context, goGetConfiguration, ({ providerId }) => read(providerId))
+  defineInvokeHandler(context, goSetConfiguration, ({ providerId, apiKey }) => {
+    stored[providerId] = apiKey
+    return read(providerId)
+  })
+  return { context, stored, client: new GoClient(context) }
+}
+
+const readLegacyArtistry = async () => null
+
+/** Forgets what this page holds in memory. The databases stay, as they do between two starts. */
+async function restart() {
+  await resetClientStorageForTesting({ deleteDatabases: false, bootstrap: false })
+  closeAllClientDatabases()
+}
+
+/** Every provider setting as the database holds it, read past the memory of the page. */
+async function storedProviders(profileId: string) {
+  return JSON.stringify(await profileDatabase(profileId).settings.where('namespace').equals('providers').toArray())
+}
+
+it('moves the old settings and leaves no raw Go key in the new database or the old copies', async () => {
+  const main = mainKeyStore()
+
+  const profile = await openClientData({ leadership: 'leader-only', goClient: main.client, readLegacyArtistry })
+
+  expect(main.stored).toEqual({ 'custom-go': 'fixture-go-key', 'opencode-go': 'fixture-go-key-old' })
+  const stored = await storedProviders(profile.id)
+  expect(stored).toContain('glm-5.3')
+  expect(stored).toContain('other-key')
+  expect(stored).not.toContain('fixture-go-key')
+  expect(localStorage.getItem(oldConfigured)).toContain('other-key')
+  expect(localStorage.getItem(oldConfigured)).not.toContain('fixture-go-key')
+  expect(localStorage.getItem(oldCredentials)).not.toContain('fixture-go-key')
+})
+
+it('finds the key when a follower window moved the data first', async () => {
+  const main = mainKeyStore()
+  const follower = await openClientData({ leadership: 'follower-only', goClient: main.client, readLegacyArtistry })
+  expect(main.stored).toEqual({})
+  expect(await storedProviders(follower.id)).toContain('fixture-go-key')
+  await restart()
+
+  const leader = await openClientData({ leadership: 'leader-only', goClient: main.client, readLegacyArtistry })
+
+  expect(leader.id).toBe(follower.id)
+  expect(main.stored['custom-go']).toBe('fixture-go-key')
+  expect(await storedProviders(leader.id)).not.toContain('fixture-go-key')
+})
+
+it('starts without the key store, logs no key, and transfers the key at the next start', async () => {
+  const locked = mainKeyStore()
+  defineInvokeHandler(locked.context, goSetConfiguration, ({ apiKey }) => {
+    throw new Error(`refused ${apiKey}`)
+  })
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+  const profile = await openClientData({ leadership: 'leader-only', goClient: locked.client, readLegacyArtistry })
+
+  expect(warn).toHaveBeenCalled()
+  expect(warn.mock.calls.flat().map(String).join(' ')).not.toContain('fixture-go-key')
+  expect(await storedProviders(profile.id)).toContain('fixture-go-key')
+  expect(localStorage.getItem(oldConfigured)).toContain('fixture-go-key')
+  await restart()
+
+  const main = mainKeyStore()
+  await openClientData({ leadership: 'leader-only', goClient: main.client, readLegacyArtistry })
+
+  expect(main.stored['custom-go']).toBe('fixture-go-key')
+  expect(await storedProviders(profile.id)).not.toContain('fixture-go-key')
+  expect(localStorage.getItem(oldConfigured)).not.toContain('fixture-go-key')
+})
+
+it('keeps the old data and sends no key when the move fails, and finishes at the next start', async () => {
+  const main = mainKeyStore()
+  const before = [localStorage.getItem(oldConfigured), localStorage.getItem(oldCredentials)]
+  const put = IDBObjectStore.prototype.put
+  const failing = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args: Parameters<IDBObjectStore['put']>) {
+    const request = put.apply(this, args)
+    if (this.name === 'settings')
+      this.transaction.abort()
+    return request
+  })
+
+  await expect(openClientData({ leadership: 'leader-only', goClient: main.client, readLegacyArtistry })).rejects.toBeInstanceOf(Error)
+
+  expect(main.stored).toEqual({})
+  expect([localStorage.getItem(oldConfigured), localStorage.getItem(oldCredentials)]).toEqual(before)
+  expect(await deviceDatabase().device_settings.get(V0_MIGRATED_AT_KEY)).toBeUndefined()
+  failing.mockRestore()
+  await restart()
+
+  const profile = await openClientData({ leadership: 'leader-only', goClient: main.client, readLegacyArtistry })
+
+  expect(main.stored['custom-go']).toBe('fixture-go-key')
+  expect(await storedProviders(profile.id)).toContain('glm-5.3')
+  expect((await bootstrapClientStorage()).profile.id).toBe(profile.id)
+})
