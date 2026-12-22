@@ -52,7 +52,6 @@ import { composeAskQuestionsPrompt } from '../tools/ask-questions'
 import { composeDrawCardPrompt } from '../tools/draw-card'
 import { composeMemoryPrompt } from '../tools/memory'
 import { composeRecipeProposalPrompt } from '../tools/propose-recipe'
-import { getEventSourceKey } from '../utils/event-source'
 import { resolveCustomTools } from './ai/chat-llm/tool-resolver'
 import { characterStateContext, useCharacterStateStore } from './character-state'
 import { useChatStore } from './chat'
@@ -101,7 +100,6 @@ const redundantChatAnalyticsMocks = vi.hoisted(() => ({
   trackChatStarted: vi.fn(),
   trackFeatureUsed: vi.fn(),
 }))
-const ingestContextMessageMock = vi.fn()
 const getContextsSnapshotMock = vi.fn()
 const persistSessionMessagesMock = vi.fn()
 const persistAssistantMessageMock = vi.fn()
@@ -171,7 +169,6 @@ vi.mock('./chat/context-store', () => ({
   useChatContextStore: () => ({
     initialize: vi.fn(),
     dispose: vi.fn(),
-    ingestContextMessage: ingestContextMessageMock,
     getContextsSnapshot: getContextsSnapshotMock,
   }),
 }))
@@ -458,6 +455,11 @@ function leadSituation() {
   })
 }
 
+/** The text of one runtime context of the last request, as devtools record it. */
+function contextTextOf(contextId: string): string | undefined {
+  return useContextObservabilityStore().lastPromptProjection?.contexts[contextId]?.[0]?.text
+}
+
 /** A leader whose mind sees a quiet, present user, so only the voice policy decides whether a line starts. */
 function leadQuietSituation() {
   leadSituation()
@@ -553,7 +555,6 @@ describe('chat store contract', () => {
     redundantChatAnalyticsMocks.trackChatFailed.mockReset()
     redundantChatAnalyticsMocks.trackChatStarted.mockReset()
     redundantChatAnalyticsMocks.trackFeatureUsed.mockReset()
-    ingestContextMessageMock.mockReset()
     getContextsSnapshotMock.mockReset()
     getContextsSnapshotMock.mockReturnValue({})
     persistSessionMessagesMock.mockReset()
@@ -3164,7 +3165,6 @@ describe('chat store contract', () => {
     // Datetime is no longer pushed through ingestContextMessage; it is now
     // applied at message-assembly time as per-message [HH:MM] prefixes. The
     // runtime-rule and Minecraft providers are disabled in this test.
-    expect(ingestContextMessageMock).not.toHaveBeenCalled()
     expect(persistSessionMessagesMock).toHaveBeenCalledWith('session-1')
     expect(hookOrder).toEqual([
       'before-compose',
@@ -3381,11 +3381,7 @@ describe('chat store contract', () => {
     const store = useChatStore()
     await store.send({ sessionId: 'session-1', text: 'hello' })
 
-    expect(ingestContextMessageMock).toHaveBeenCalledOnce()
-    expect(ingestContextMessageMock).toHaveBeenCalledWith(expect.objectContaining({
-      contextId: 'system:situation',
-      text: expect.stringMatching(/^\[Situation \d\d:\d\d\]\n- Stage - can show: face: smile$/),
-    }))
+    expect(contextTextOf('system:situation')).toMatch(/^\[Situation \d\d:\d\d\]\n- Stage - can show: face: smile$/)
     const composed = useContextObservabilityStore().lastPromptProjection?.composedMessage ?? []
     const system = systemPrompts[0]
     const lastUser = JSON.stringify(composed.findLast(message => message.role === 'user'))
@@ -3415,17 +3411,20 @@ describe('chat store contract', () => {
       await options.onStreamEvent?.({ type: 'finish' })
     })
     const store = useChatStore()
-    const situationTexts = () => ingestContextMessageMock.mock.calls.map(([message]) => message.text as string)
+    const situationTexts: (string | undefined)[] = []
     const actionsText = `base.prompt.actions-gestures ${JSON.stringify({ gestures: 'wave' })}\nbase.prompt.actions-actions ${JSON.stringify({ actions: 'moonwalk' })}`
 
     // The first turn has no earlier exchange, so the situation comparison uses the later turns.
     publish([])
     await store.send({ sessionId: 'session-1', text: 'first' })
     await store.send({ sessionId: 'session-1', text: 'second' })
+    situationTexts.push(contextTextOf('system:situation'))
     publish([{ label: 'wave', kind: 'gesture' }, { label: 'moonwalk', kind: 'dance' }])
     await store.send({ sessionId: 'session-1', text: 'third' })
+    situationTexts.push(contextTextOf('system:situation'))
     publish([])
     await store.send({ sessionId: 'session-1', text: 'fourth' })
+    situationTexts.push(contextTextOf('system:situation'))
 
     const [, noClips, exposed, unexposed] = systemPrompts
     expect(systemPrompts).toHaveLength(4)
@@ -3433,7 +3432,8 @@ describe('chat store contract', () => {
     expect(exposed).toBe(noClips.replace(`${stageContract.value}\n\n`, `${stageContract.value}\n\n${actionsText}\n\n`))
     expect(unexposed).toBe(noClips)
     // The situation block carries no clip data, so exposure never changes its bytes.
-    const [, situationBefore, situationExposed, situationAfter] = situationTexts()
+    const [situationBefore, situationExposed, situationAfter] = situationTexts
+    expect(situationBefore).toContain('[Situation ')
     expect(situationExposed).toBe(situationBefore)
     expect(situationAfter).toBe(situationBefore)
     expect(situationExposed).not.toMatch(/wave|moonwalk|perform_action/)
@@ -3454,10 +3454,6 @@ describe('chat store contract', () => {
       exposed: [{ label: 'smile', kind: 'face' }],
       active: [],
       mood: null,
-    })
-    getContextsSnapshotMock.mockImplementation(() => {
-      const ingested = ingestContextMessageMock.mock.lastCall?.[0]
-      return ingested ? { [ingested.contextId]: [ingested] } : {}
     })
     const requests: string[] = []
     llmStreamMock.mockImplementation(async (_model: string, _provider: GenerationProvider, context: Conversation, options: StreamOptions) => {
@@ -3480,7 +3476,7 @@ describe('chat store contract', () => {
 
     await store.send({ sessionId: 'session-1', text: 'hello' })
 
-    const situationText = ingestContextMessageMock.mock.lastCall?.[0].text as string
+    const situationText = contextTextOf('system:situation')
     expect(situationText).toContain('- The user is at the desk')
     expect(situationText).toContain('- Now: VS Code (editor): render.ts')
     expect(situationText).toContain('- Before that: Elden Ring')
@@ -3507,7 +3503,7 @@ describe('chat store contract', () => {
 
     runtimeState.publish({ exposedActions: [], exposed: [{ label: 'smile', kind: 'face' }], active: [], mood: null })
     await store.send({ sessionId: 'session-1', text: 'first turn' })
-    const firstContext = ingestContextMessageMock.mock.lastCall?.[0]?.text
+    const firstContext = contextTextOf('system:situation')
 
     // The live state changes between the turns. It reaches the runtime context, not the system message.
     runtimeState.publish({ exposedActions: [], exposed: [{ label: 'smile', kind: 'face' }], active: [{ slot: 'face', label: 'smile' }], mood: null })
@@ -3516,7 +3512,7 @@ describe('chat store contract', () => {
 
     expect(firstContext).toMatch(/^\[Situation \d\d:\d\d\]/)
     expect(firstContext).toContain('- Stage - can show: face: smile')
-    expect(ingestContextMessageMock.mock.lastCall?.[0]?.text).toMatch(/- Stage - can show: face: smile; active: face smile$/)
+    expect(contextTextOf('system:situation')).toMatch(/- Stage - can show: face: smile; active: face smile$/)
     expect(systemMessages).toHaveLength(2)
     expect(systemMessages[0]).toContain('base.prompt.emotion')
     expect(systemMessages[0]).toContain('base.prompt.register-talking')
@@ -3558,22 +3554,16 @@ describe('chat store contract', () => {
 
     await useChatStore().send({ sessionId: 'session-1', text: 'hello' })
 
-    expect(ingestContextMessageMock).not.toHaveBeenCalled()
     const lastUser = composedMessages.at(-1)
     expect(lastUser?.type).toBe('user')
     expect(lastUser?.type === 'user' && lastUser.content.some(segment => segment.type === 'runtime-context')).toBe(false)
   })
 
-  it('ingests one situation entry before composing prompt snapshots', async () => {
+  it('attaches one situation entry to the last user turn', async () => {
     usePerformanceRuntimeState().publish({ exposedActions: [], exposed: [{ label: 'smile', kind: 'face' }], active: [], mood: null })
     leadSituation()
     let composedMessages: Turn[] = []
 
-    // The registry mock returns what the runtime ingested, like the ReplaceSelf registry.
-    getContextsSnapshotMock.mockImplementation(() => {
-      const ingested = ingestContextMessageMock.mock.lastCall?.[0]
-      return ingested ? { [ingested.contextId]: [ingested] } : {}
-    })
     llmStreamMock.mockImplementation(async (_model: string, _chatProvider: GenerationProvider, context: Conversation, options: any) => {
       composedMessages = context.turns
       await options.onStreamEvent({ type: 'text-delta', text: 'minecraft reply' })
@@ -3587,11 +3577,6 @@ describe('chat store contract', () => {
       chatProvider: provider,
     })
 
-    expect(ingestContextMessageMock).toHaveBeenCalledOnce()
-    expect(ingestContextMessageMock).toHaveBeenCalledWith(expect.objectContaining({ contextId: 'system:situation', strategy: 'replace-self' }))
-    expect(ingestContextMessageMock.mock.invocationCallOrder[0]).toBeLessThan(
-      getContextsSnapshotMock.mock.invocationCallOrder[0],
-    )
     if (composedMessages[1].type !== 'user')
       throw new Error('Expected user turn')
     expect(composedMessages[1].content[1]).toEqual({
@@ -3856,13 +3841,6 @@ describe('chat store contract', () => {
       useCharacterStateStore().replicated = { cardId: 'alice', reading: { ...reading, pointed }, revision: 1, updatedAtMs: cued.updatedAtMs }
     }
 
-    /** Backs the mocked context store with the real registry and source keys, so entries can replace each other. */
-    function registryFromIngested() {
-      const registry = coreAgent.createContextRegistry({ getSourceKey: getEventSourceKey })
-      ingestContextMessageMock.mockImplementation(message => registry.ingest(message))
-      getContextsSnapshotMock.mockImplementation(() => registry.snapshot())
-    }
-
     /** Streams `text` as one delta, then finishes, and records each provider request as JSON. */
     function replyWith(text: string, requests: string[]) {
       return async (_model: string, _provider: GenerationProvider, messages: Conversation, options: StreamOptions) => {
@@ -3870,10 +3848,6 @@ describe('chat store contract', () => {
         await options.onStreamEvent?.({ type: 'text-delta', text })
         await options.onStreamEvent?.({ type: 'finish' })
       }
-    }
-
-    function characterEntries() {
-      return ingestContextMessageMock.mock.calls.map(([message]) => message).filter(message => message.contextId === 'system:character')
     }
 
     function modelCueIds(store: ReturnType<typeof useCharacterStateStore>) {
@@ -3884,7 +3858,6 @@ describe('chat store contract', () => {
       usePerformanceRuntimeState().publish({ exposedActions: [], exposed: [{ label: 'smile', kind: 'face' }], active: [{ slot: 'face', label: 'smile' }], mood: { valence: 0.2, arousal: 0.1, tension: 0 } })
       await useExpressionPerformanceSettings().update({ stateFeedback: true })
       leadSituation()
-      registryFromIngested()
       const characterState = await leadCharacterState()
       const requests: string[] = []
       // Two words: the reason of a one-word cue sits at the show threshold and drops below it within milliseconds.
@@ -3892,24 +3865,18 @@ describe('chat store contract', () => {
       const store = useChatStore()
 
       await store.send({ sessionId: 'session-1', text: 'first turn' })
-      expect(characterEntries()).toEqual([])
+      expect(contextTextOf('system:character')).toBeUndefined()
       expect(requests[0]).not.toContain('Feeling:')
 
       await characterState.ready()
       await store.send({ sessionId: 'session-1', text: 'second turn' })
 
-      expect(characterEntries()).toEqual([expect.objectContaining({
-        contextId: 'system:character',
-        strategy: 'replace-self',
-        text: expect.stringMatching(/^Feeling: [^\n]*\(you came back earlier today\)\.\nYou two: [^\n]+\.$/),
-      })])
-      expect(characterEntries()[0].text).not.toMatch(/\d/)
+      expect(contextTextOf('system:character')).toMatch(/^Feeling: [^\n]*\(you came back earlier today\)\.\nYou two: [^\n]+\.$/)
+      expect(contextTextOf('system:character')).not.toMatch(/\d/)
       expect(requests[1]).toContain('you came back earlier today')
-      // Both entries reach the request: the character entry has its own registry bucket.
       expect(requests[1]).toContain('[Situation ')
-      const situation = ingestContextMessageMock.mock.calls.map(([message]) => message).filter(message => message.contextId === 'system:situation')
-      expect(situation.at(-1)?.text).toMatch(/- Stage - can show: face: smile; active: face smile$/)
-      for (const text of [...requests, ...ingestContextMessageMock.mock.calls.map(([message]) => message.text)]) {
+      expect(contextTextOf('system:situation')).toMatch(/- Stage - can show: face: smile; active: face smile$/)
+      for (const text of requests) {
         expect(text).not.toContain('mood:')
         expect(text).not.toMatch(/valence \d/)
       }
@@ -3917,7 +3884,6 @@ describe('chat store contract', () => {
 
     it('sends no stale feeling text once she is back at rest after a MOOD cue', async () => {
       leadSituation()
-      registryFromIngested()
       const characterState = await leadCharacterState()
       const requests: string[] = []
       llmStreamMock.mockImplementation(replyWith('Hi<|MOOD brighter livelier: you came back|>', requests))
@@ -3938,7 +3904,6 @@ describe('chat store contract', () => {
       expect(requests[2]).not.toContain('Feeling: ')
       expect(requests[2]).not.toContain('You two: ')
       expect(requests[2]).toContain('[Situation ')
-      expect(getContextsSnapshotMock()['system:character']).toMatchObject([{ text: '' }])
     })
 
     it('applies one MOOD cue per turn, also when the turn repeats its cue', async () => {
@@ -3963,7 +3928,6 @@ describe('chat store contract', () => {
       usePerformanceRuntimeState().publish({ exposedActions: [{ label: 'twirl', kind: 'action' }], exposed: [{ label: 'smile', kind: 'face' }], active: [], mood: null })
       leadSituation()
       const situation = useSituationStore()
-      registryFromIngested()
       replicateReading(false)
       const requests: string[] = []
       llmStreamMock.mockImplementation(replyWith('Hi', requests))
@@ -3976,7 +3940,6 @@ describe('chat store contract', () => {
         stageTools.push(options?.stageTools?.())
       }
 
-      // Her own turn leaves both entries in the context registry, which every session shares.
       await store.send({ sessionId: 'session-1', text: 'hello alice' })
       await capture()
       situation.ingest({ kind: 'wake', cause: 'unlock', awayMs: 600_000, atMs: Date.now() })
@@ -3995,8 +3958,39 @@ describe('chat store contract', () => {
       expect(situation.state).toBe(state)
     })
 
+    // ROOT CAUSE:
+    // The entries were built when the send started and left in a registry that every session shares, and the composed
+    // prompt asked again who was on stage. After a switch in between, bob's request carried what alice's turn had left.
+    it('decides by the moment of the prompt whose situation a request carries, when the stage changes during its preparation', async () => {
+      leadSituation()
+      const situation = useSituationStore()
+      replicateReading(false)
+      const requests: string[] = []
+      llmStreamMock.mockImplementation(replyWith('Hi', requests))
+      const store = useChatStore()
+      const next = { card: 'alice' }
+      store.onBeforeMessageComposed(async () => {
+        stageCard.value = next.card
+      })
+      await store.send({ sessionId: 'session-1', text: 'hello alice' })
+      expect(requests[0]).toContain('Feeling:')
+
+      // Bob takes the stage while his own request is prepared.
+      next.card = 'bob'
+      situation.ingest({ kind: 'wake', cause: 'unlock', awayMs: 600_000, atMs: Date.now() })
+      await store.send({ sessionId: 'session-2', text: 'hello bob' })
+      expect(requests[1]).toContain('- New: unlocked the computer')
+      expect(requests[1]).not.toContain('Feeling:')
+
+      // Alice takes it back while his next request is prepared, so what is new stays for her.
+      next.card = 'alice'
+      situation.ingest({ kind: 'context', sourceKey: 'game', text: 'In a dungeon', atMs: Date.now() })
+      await store.send({ sessionId: 'session-2', text: 'still there?' })
+      expect(requests[2]).not.toContain('[Situation ')
+      expect(situation.state.events.find(event => event.kind === 'context')?.shownAtMs).toBeNull()
+    })
+
     it('sends no feelings of the previous character while the reading of the next one still loads', async () => {
-      registryFromIngested()
       replicateReading(false)
       const requests: string[] = []
       llmStreamMock.mockImplementation(replyWith('Hi', requests))
@@ -4052,7 +4046,6 @@ describe('chat store contract', () => {
       ['a missing colon', '<|MOOD brighter you came back|>'],
     ])('applies nothing for a MOOD cue with %s', async (_name, cue) => {
       const characterState = await leadCharacterState()
-      registryFromIngested()
       llmStreamMock.mockImplementation(replyWith(`Hi${cue}`, []))
       const store = useChatStore()
       const record = characterState.leaderRecord
@@ -4063,7 +4056,7 @@ describe('chat store contract', () => {
 
       expect(characterState.leaderRecord).toBe(record)
       expect(modelCueIds(characterState)).toEqual([])
-      expect(characterEntries()).toEqual([])
+      expect(contextTextOf('system:character')).toBeUndefined()
     })
 
     it('applies nothing for a MOOD cue whose reason repeats a title the situation holds', async () => {
@@ -4082,7 +4075,6 @@ describe('chat store contract', () => {
 
     it('renders a MOOD reason without the marker text the model wrote into it', async () => {
       const characterState = await leadCharacterState()
-      registryFromIngested()
       llmStreamMock.mockImplementation(replyWith('Hi', []))
       const store = useChatStore()
 
@@ -4090,9 +4082,8 @@ describe('chat store contract', () => {
       await characterState.ready()
       await store.send({ sessionId: 'session-1', text: 'hello' })
 
-      const [entry] = characterEntries()
-      expect(entry?.text).toContain('you SILENT came back earlier today')
-      expect(entry?.text).not.toMatch(/<\||\|>/)
+      expect(contextTextOf('system:character')).toContain('you SILENT came back earlier today')
+      expect(contextTextOf('system:character')).not.toMatch(/<\||\|>/)
     })
 
     it('adds the pointed sentence and the character context to an unprompted turn while her mood is pointed', async () => {
@@ -4105,7 +4096,7 @@ describe('chat store contract', () => {
       await chat.submitUnprompted({ topicKey: 'qa', topicText: 'QA topic', messageId: 'unprompted-1' })
 
       expect(requests[0]).toContain('base.prompt.unprompted\\nbase.prompt.unprompted-pointed')
-      expect(characterEntries()).toEqual([expect.objectContaining({ text: expect.stringContaining('you came back earlier today') })])
+      expect(contextTextOf('system:character')).toContain('you came back earlier today')
     })
 
     it('adds no pointed sentence to an unprompted turn while her mood is not pointed', async () => {
@@ -4119,7 +4110,7 @@ describe('chat store contract', () => {
 
       expect(requests[0]).toContain('base.prompt.unprompted')
       expect(requests[0]).not.toContain('base.prompt.unprompted-pointed')
-      expect(characterEntries()).toHaveLength(1)
+      expect(contextTextOf('system:character')).toContain('Feeling:')
     })
   })
 
@@ -4403,14 +4394,8 @@ describe('chat store contract', () => {
       expect(JSON.stringify(sessionMessages['session-1'])).not.toMatch(/secret|example\.test|QA channel/iu)
       // The request of that turn still names the video in its situation block, which only the per-request context holds.
       expect(prompts).toHaveLength(1)
-      expect(ingestContextMessageMock).toHaveBeenCalledWith(expect.objectContaining({
-        contextId: 'system:situation',
-        text: expect.stringContaining('Secret video'),
-      }))
-      expect(ingestContextMessageMock).toHaveBeenCalledWith(expect.objectContaining({
-        contextId: 'system:situation',
-        text: expect.stringContaining('https://example.test/watch?v=secret'),
-      }))
+      expect(contextTextOf('system:situation')).toContain('Secret video')
+      expect(contextTextOf('system:situation')).toContain('https://example.test/watch?v=secret')
     })
 
     it('tags the captured provider request with its turn and origin, and counts spoken and declined turns', async () => {

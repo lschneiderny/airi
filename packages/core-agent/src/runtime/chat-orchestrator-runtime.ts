@@ -458,9 +458,12 @@ export interface ChatOrchestratorRuntimeDeps {
   stage: ChatOrchestratorStageConfig
   /** Session persistence and generation guard port. */
   session: ChatOrchestratorSessionPort
-  /** Context registry facade used for runtime context ingest and prompt snapshots. */
-  context: Pick<AgentContextPort, 'ingest'> & {
-    /** Returns the contexts that a request of this session may carry. */
+  /** The runtime contexts of a request. */
+  context: {
+    /**
+     * Returns the contexts that a request of this session carries. It is called once per request, when the prompt is
+     * composed, so the host can build entries for this one request.
+     */
     snapshot: (sessionId: string) => ReturnType<AgentContextPort['snapshot']>
   }
   /** Foreground assistant stream port controlled by the UI facade. */
@@ -481,8 +484,6 @@ export interface ChatOrchestratorRuntimeDeps {
    * With it, history carries no identity. Stored system messages are skipped, so a persona edit or switch reaches the next send of its own sessions only.
    */
   getSystemPrompt?: (sessionId: string) => string | undefined
-  /** Runtime context providers ingested immediately before prompt composition, called with the session of the send. */
-  runtimeContextProviders?: Array<(sessionId: string) => ContextMessage | null | undefined>
   /**
    * Tools whose calls show as content of the reply, by tool name. A reply keeps no slice for their calls, and the model
    * still sees the calls in the provider transcript.
@@ -770,14 +771,6 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
       deps.foregroundStream.reset()
   }
 
-  function ingestRuntimeContexts(sessionId: string) {
-    for (const provider of deps.runtimeContextProviders ?? []) {
-      const contextMessage = provider(sessionId)
-      if (contextMessage)
-        deps.context.ingest(contextMessage)
-    }
-  }
-
   function getStablePromptTimestamp(message: ChatHistoryItem, fallbackCreatedAt: number) {
     if (typeof message.createdAt === 'number')
       return message.createdAt
@@ -918,7 +911,6 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
     // Message assembly prefixes each message with `[YYYY-MM-DD HH:MM]`
     // (`messages/datetime-prefix.ts`); the system prompt carries no date, so
     // its prefix stays cacheable.
-    ingestRuntimeContexts(sessionId)
 
     const sendingCreatedAt = committedNotice?.createdAt ?? now()
 
@@ -944,7 +936,8 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
         ...(options.notice ? { notice: { source: options.notice.source } } : {}),
         ...(options.sentByCard ? { sentByCard: { ...options.sentByCard } } : {}),
       },
-      contexts: deps.context.snapshot(sessionId),
+      // Known only when the prompt is composed.
+      contexts: {},
       composedMessage: [],
       input: options.input,
       ...(unprompted ? { origin: 'unprompted' as const } : {}),
@@ -1511,6 +1504,7 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
       }
 
       const contextsSnapshot = deps.context.snapshot(sessionId)
+      streamingMessageContext.contexts = contextsSnapshot
       const entries = Object.entries(contextsSnapshot).flatMap(([source, messages]) => messages.map(message => ({ source, text: message.text })))
       if (entries.length) {
         const lastMessage = context.turns.at(-1)

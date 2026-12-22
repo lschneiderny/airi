@@ -52,7 +52,6 @@ export async function replayReply(input: {
       getSessionGeneration: () => 1,
     },
     context: {
-      ingest: () => {},
       snapshot: () => ({}),
     },
     foregroundStream: {

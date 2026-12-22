@@ -8,8 +8,6 @@ import { ContextUpdateStrategy } from '@proj-airi/server-sdk'
 import { Section } from '@proj-airi/stage-ui/components'
 import { useCharacterOrchestratorStore, useCharacterStore } from '@proj-airi/stage-ui/stores/character'
 import { useChatStore } from '@proj-airi/stage-ui/stores/chat'
-import { formatContextPromptText } from '@proj-airi/stage-ui/stores/chat/context-prompt'
-import { useChatContextStore } from '@proj-airi/stage-ui/stores/chat/context-store'
 import { useChatSessionStore } from '@proj-airi/stage-ui/stores/chat/session-store'
 import { useContextObservabilityStore } from '@proj-airi/stage-ui/stores/devtools/context-observability'
 import { useModsServerChannelStore } from '@proj-airi/stage-ui/stores/mods/api/channel-server'
@@ -40,7 +38,6 @@ const {
 } = useContextFlowFormatters()
 
 const chatStore = useChatStore()
-const chatContextStore = useChatContextStore()
 const chatSessionStore = useChatSessionStore()
 const characterStore = useCharacterStore()
 const characterOrchestratorStore = useCharacterOrchestratorStore()
@@ -111,8 +108,13 @@ const filteredEntries = computed(() => {
   return filtered.slice().reverse()
 })
 
-const activeContextBuckets = computed(() => chatContextStore.getContextBucketsSnapshot())
-const currentPromptText = computed(() => formatContextPromptText(chatContextStore.getContextsSnapshot()))
+// A request builds its contexts when its prompt is composed and keeps none, so the page shows those of the last one.
+const lastRequestContexts = computed(() => Object.entries(lastPromptProjection.value?.contexts ?? {}).map(([sourceKey, messages]) => ({
+  sourceKey,
+  entryCount: messages.length,
+  latestCreatedAt: messages.at(-1)?.createdAt,
+  messages,
+})))
 const pendingQueuedSends = computed(() => chatStore.getPendingQueuedSendSnapshot())
 
 function normalizePayload(payload: unknown) {
@@ -602,13 +604,11 @@ onUnmounted(() => {
 
         <div :class="['grid', 'gap-2', 'xl:grid-cols-2']">
           <ContextFlowActiveContexts
-            :buckets="activeContextBuckets"
+            :buckets="lastRequestContexts"
             :filter-text="filterText"
             :now="now"
           />
           <ContextFlowPromptProjection
-            :current-prompt-text="currentPromptText"
-            :current-source-count="activeContextBuckets.length"
             :last-projection="lastPromptProjection"
           />
         </div>

@@ -125,7 +125,7 @@ One user-wide synced settings document for idle activities, touch reactions, cur
 
 The short `system:character` text rendered from the character state's reading. It is empty at rest; otherwise it holds at most two lines: a `Feeling:` line with mood words and reasons when her mood is off rest or a reason renders, and a `You two:` line that names the relationship stage. The runtime attaches it to the last user turn as runtime context, not to the system prompt.
 
-**Code:** `packages/stage-shared/src/character-state/render.ts` `renderCharacterContext`, `characterRenderKey`; attached through the runtime context providers of `packages/stage-ui/src/stores/chat.ts` `useChatStore`.
+**Code:** `packages/stage-shared/src/character-state/render.ts` `renderCharacterContext`, `characterRenderKey`; attached by `stageContexts` of `packages/stage-ui/src/stores/chat.ts` `useChatStore`.
 **Not to be confused with:** the character state itself, which is the stored record; the situation block, which rides beside it on the same turn; and the character card's system prompt.
 **Avoid:** "mood prompt", "character prompt".
 

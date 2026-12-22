@@ -52,17 +52,17 @@ function isAged(timestamp?: number) {
 
 <template>
   <Section
-    title="Active Context State"
+    title="Contexts Of The Last Request"
     icon="i-solar:database-bold-duotone"
     inner-class="gap-3"
     :expand="true"
   >
     <div :class="['text-xs', 'text-neutral-500', 'dark:text-neutral-400']">
-      {{ filteredBuckets.length }} source bucket(s) currently retained in `chat-context`.
+      {{ filteredBuckets.length }} source bucket(s) in the last request of this runtime.
     </div>
 
     <div v-if="!filteredBuckets.length" :class="['text-sm', 'text-neutral-500', 'dark:text-neutral-400']">
-      No retained contexts match the current filter.
+      The last request carried no contexts that match the current filter.
     </div>
 
     <div v-else :class="['grid', 'gap-3']">
