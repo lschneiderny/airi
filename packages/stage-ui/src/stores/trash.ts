@@ -36,7 +36,7 @@ export const useTrashStore = defineStore('trash', () => {
 
   const items = ref<TrashItem[]>([])
 
-  /** The ids of characters in the recycle bin. Their chats and memories stay stored, and lists hide them. */
+  /** The ids of characters in the recycle bin, expired ones included until a purge ends. Their chats and memories stay stored, and lists hide them. */
   const deletedCharacterIds = computed(() => new Set(items.value.filter(item => item.kind === 'character').map(item => item.itemId)))
 
   let pendingLoad: Promise<unknown> = Promise.resolve()
@@ -51,14 +51,19 @@ export const useTrashStore = defineStore('trash', () => {
     return next
   }
 
-  /** Brings an item back. Resolves to `false` when the recycle bin no longer has it. */
+  /**
+   * Brings an item back. Resolves to `false` when the recycle bin no longer has it, or when its retention ended: a purge
+   * can have deleted a part of its data.
+   */
   async function restore(item: Pick<TrashItem, 'kind' | 'itemId'>) {
     try {
       switch (item.kind) {
         case 'character':
-          // A purge of the same character that already started finishes first. The restore then finds no record.
-          return await withTrashItemLock('character', item.itemId, async () =>
-            !!await trashRepo.get('character', item.itemId) && await cardStore.restoreCardFromTrash(item.itemId))
+          // A purge of the same character that already started finishes first.
+          return await withTrashItemLock('character', item.itemId, async () => {
+            const stored = await trashRepo.get('character', item.itemId)
+            return !!stored && !isExpired(stored, new Date()) && await cardStore.restoreCardFromTrash(item.itemId)
+          })
       }
     }
     finally {
@@ -147,7 +152,8 @@ export const useTrashStore = defineStore('trash', () => {
   reload()
 
   return {
-    items: computed(() => items.value),
+    /** The items that the owner can still restore. */
+    items: computed(() => items.value.filter(item => !isExpired(item, new Date()))),
     deletedCharacterIds,
     load,
     restore,

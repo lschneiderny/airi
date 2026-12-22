@@ -207,7 +207,7 @@ describe('a character in the recycle bin', () => {
 
     expect(await trashRepo.get('character', luna.id)).toBeDefined()
     expect(await chatSessionsRepo.getSession(luna.sessionId)).not.toBeNull()
-    // A restart reads the stored index, so a restored character shows the chat that is still stored.
+    // A restart reads the stored index, so the next purge finds the chat that is still stored.
     expect(Object.keys((await chatSessionsRepo.getIndex('local'))?.characters[luna.id]?.sessions ?? {})).toEqual([luna.sessionId])
 
     await settings.trash.purgeExpired(afterRetention())

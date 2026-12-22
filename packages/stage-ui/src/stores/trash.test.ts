@@ -69,7 +69,7 @@ describe('trash store', () => {
   })
 
   it('lists the deleted characters and their ids', async () => {
-    await trashCharacter('luna', 1000)
+    await trashCharacter('luna', Date.now())
     const trash = useTrashStore()
 
     await trash.load()
@@ -79,13 +79,35 @@ describe('trash store', () => {
   })
 
   it('restores a character through the card store and drops it from the list', async () => {
-    await trashCharacter('luna', 1000)
+    await trashCharacter('luna', Date.now())
     const trash = useTrashStore()
 
     expect(await trash.restore({ kind: 'character', itemId: 'luna' })).toBe(true)
 
     expect(restoreCardFromTrash).toHaveBeenCalledWith('luna')
     expect(trash.items).toEqual([])
+  })
+
+  // ROOT CAUSE:
+  // A purge that failed in the middle left the record, and the owner could restore a character without some of her chats.
+  it('does not list or restore an expired character, and hides her until a purge finishes', async () => {
+    await trashCharacter('luna', Date.now() - 8 * DAY)
+    Object.assign(sessionMetas, { 'luna-1': meta('luna-1', 'luna') })
+    entries.value = [memory('luna-fact', 'luna')]
+    removeEntries.mockRejectedValueOnce(new Error('The storage failed'))
+    const trash = useTrashStore()
+
+    await trash.purgeExpired()
+
+    expect(trash.items).toEqual([])
+    expect([...trash.deletedCharacterIds]).toEqual(['luna'])
+    expect(await trash.restore({ kind: 'character', itemId: 'luna' })).toBe(false)
+    expect(restoreCardFromTrash).not.toHaveBeenCalled()
+
+    await trash.purgeExpired()
+
+    expect(notifyCardRemoval).toHaveBeenCalledExactlyOnceWith('luna')
+    expect([...trash.deletedCharacterIds]).toEqual([])
   })
 
   it('deletes the chats and memories of a character after 7 days, and leaves other characters alone', async () => {
@@ -160,7 +182,7 @@ describe('trash store', () => {
   })
 
   it('empties the recycle bin when all data is deleted', async () => {
-    await trashCharacter('luna', 1000)
+    await trashCharacter('luna', Date.now())
     const trash = useTrashStore()
 
     await trash.resetState()
