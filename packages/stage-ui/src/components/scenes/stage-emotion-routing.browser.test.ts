@@ -26,6 +26,7 @@ import { cleanup, render } from 'vitest-browser-vue'
 import { defineComponent, getCurrentInstance, h, isVNode, nextTick, shallowRef, watch } from 'vue'
 import { createI18n } from 'vue-i18n'
 
+import { SpeechActing } from '../../composables/performance/speech-acting'
 import { StagePerformanceConductor, useStagePerformanceConductor } from '../../composables/performance/use-stage-performance-conductor'
 import { Emotion, EMOTION_EmotionMotionName_value, EmotionThinkMotionName } from '../../constants/emotions'
 import { useCharacterBehaviorSettings } from '../../features/character-behavior/settings'
@@ -182,6 +183,18 @@ async function holdProviderRequests() {
   // Releases any request a test leaves open.
   onTestFinished(() => requests.value.forEach(request => request.release()))
   return { sessionId, requests }
+}
+
+/** Creates a second character, who is not on stage, with one conversation. Call it after the stores are initialized. */
+async function openGuestSession() {
+  const cards = useAiriCardStore()
+  const sessions = useChatSessionStore()
+  const guestId = await cards.addCard({ name: 'Guest', version: '1.0.0' }, 'scratch')
+  onTestFinished(async () => {
+    await cards.removeCard(guestId)
+  })
+  const sessionId = await sessions.createSession(guestId, { setActive: false })
+  return { guestId, sessionId }
 }
 
 /** Mounts the chat history with the bindings of the stage-layouts `InteractiveArea`. */
@@ -653,6 +666,55 @@ describe('stage emotion routing on Live2D', () => {
 
     requests.value[1].release()
     await user
+  })
+
+  it('keeps presence idle and plays no Think motion while another character answers', async () => {
+    const { scene, motionGroups } = await renderStage('universal')
+    const { requests } = await holdProviderRequests()
+    const guest = await openGuestSession()
+    const chat = useChatStore()
+
+    const started = until(() => requests.value.length, count => count === 1)
+    const turn = chat.send({ sessionId: guest.sessionId, messageId: 'guest-1', text: 'hello' })
+    await started
+    await nextTick()
+
+    expect(chat.sending).toBe(true)
+    expect(scene.props.presence).toEqual(presenceBubbleIdle)
+    expect((scene.props.performance as { mode: string }).mode).not.toBe('thinking')
+    expect(motionGroups.value).not.toContain(EmotionThinkMotionName)
+
+    // The answer moves the guest to the stage, and then the same request is hers.
+    const thinking = until(() => scene.props.presence, presence => presence === presenceBubbleThinking)
+    await useAiriCardStore().activateCard(guest.guestId)
+    await thinking
+    requests.value[0].release()
+    await turn
+  })
+
+  it.each([true, false])('plays an ACT cue of a stage session only, with speech muted: %s', async (muted) => {
+    const { gestures } = await renderStage('natural')
+    const { sessionId } = await holdProviderRequests()
+    const guest = await openGuestSession()
+    useSpeechOutputControlStore().speechMuted = muted
+    vi.spyOn(useSpeechStore(), 'createOutput').mockImplementation((_turn, _selection, output) => ({ ...output, synthesize: async () => null }))
+    const chat = useChatStore()
+    const dispatchWith = vi.spyOn(useLlmStreamingControlStore(), 'dispatchWith')
+    const say = async (session: string, turnId: string, kind: string) => {
+      const context = { sessionId: session, turnId, message: { role: 'user' as const, content: 'hello' }, contexts: {}, composedMessage: [], speaks: true }
+      await chat.emitBeforeMessageComposedHooks('hello', context)
+      await chat.emitTokenSpecialHooks(`<|ACT {"gesture":{"kind":"${kind}","count":1}}|>`, context)
+      await chat.emitTokenLiteralHooks('Hi.', context)
+      await chat.emitStreamEndHooks(context)
+    }
+
+    await say(guest.sessionId, 'guest-act', 'shake')
+    await vi.waitFor(() => expect(dispatchWith).toHaveBeenCalledOnce())
+    const played = until(() => gestures.value.length, count => count > 0)
+    await say(sessionId, 'stage-act', 'nod')
+    await played
+
+    expect(gestures.value).toEqual([['nod', 1]])
   })
 
   it('consumes a MOOD cue before the streaming-control controller, so it is never dispatched or rejected', async () => {
@@ -1192,10 +1254,13 @@ describe('stage performance routing on MMD', () => {
     })
     // A provider boundary supplies PCM WAV; stage playback and both analysers stay real.
     const sampleRate = 48_000
-    const pcm = pcmWav(sampleRate, sampleRate * 2, index => Math.sin(2 * Math.PI * 220 * index / sampleRate) * 10000)
+    const pcm = pcmWav(sampleRate, sampleRate / 2, index => Math.sin(2 * Math.PI * 220 * index / sampleRate) * 10000)
     vi.spyOn(useSpeechStore(), 'createOutput').mockImplementation((_turn, _selection, output) => ({ ...output, synthesize: async () => new Blob([pcm], { type: 'audio/wav' }) }))
     const chat = useChatStore()
     const context = { sessionId, turnId: 'mmd-tone', message: { role: 'user' as const, content: 'tone' }, contexts: {}, composedMessage: [], speaks: true }
+    const clipStart = vi.spyOn(StagePerformanceConductor.prototype, 'clipStart')
+    const clipEnd = vi.spyOn(StagePerformanceConductor.prototype, 'clipEnd')
+    const acted = vi.spyOn(SpeechActing.prototype, 'ready')
     const mouthOpened = until(() => scene.props.mouthOpenSize as number, level => level > 0)
     const sampled = until(() => samples.value, levels => levels.some(level => level > 0))
     await chat.emitBeforeMessageComposedHooks('tone', context)
@@ -1204,6 +1269,24 @@ describe('stage performance routing on MMD', () => {
     const [mouth, levels] = await Promise.all([mouthOpened, sampled])
     expect(mouth).toBeGreaterThan(0)
     expect(levels.some(level => level > 0)).toBe(true)
+
+    // A reply of a character who is not on stage has the same voice and lip sync, and her body does not act to it.
+    const guest = await openGuestSession()
+    await until(() => scene.props.nowSpeaking as boolean, speaking => !speaking)
+    // Her own reply reached all three, so the check below can fail.
+    expect([clipStart.mock.calls.length, clipEnd.mock.calls.length]).toEqual([1, 1])
+    expect(acted).toHaveBeenCalled()
+    clipStart.mockClear()
+    clipEnd.mockClear()
+    acted.mockClear()
+    const guestMouth = until(() => scene.props.mouthOpenSize as number, level => level > 0)
+    const guestContext = { ...context, sessionId: guest.sessionId, turnId: 'guest-tone' }
+    await chat.emitBeforeMessageComposedHooks('tone', guestContext)
+    await chat.emitTokenLiteralHooks('A tone.', guestContext)
+    await chat.emitStreamEndHooks(guestContext)
+    expect(await guestMouth).toBeGreaterThan(0)
+    await until(() => scene.props.nowSpeaking as boolean, speaking => !speaking)
+    expect([clipStart.mock.calls, clipEnd.mock.calls, acted.mock.calls]).toEqual([[], [], []])
 
     useSettingsStageModel().setStageModelRenderer('vrm')
     await nextTick()

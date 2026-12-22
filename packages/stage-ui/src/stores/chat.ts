@@ -433,11 +433,14 @@ export const useChatStore = defineStore('chat', () => {
 
   const activeTurns = shallowRef<readonly { sessionId: string, turnId: string }[]>([])
   const sending = shallowRef(false)
+  /** The sessions of the running turns that a user started. */
+  const userTurnSessionIds = shallowRef<readonly string[]>([])
   /**
-   * `sending` limited to turns that a user started. An unprompted turn is not an answer that the user waits for, so
-   * presence and placeholders read this flag. Code that must not start a turn over another one reads `sending`.
+   * Whether the character on stage answers the user. An unprompted turn is not an answer that the user waits for, and a
+   * turn in another session is another character's, so her presence and thinking read this flag. Code that must not start
+   * a turn over another one reads `sending`.
    */
-  const userSending = shallowRef(false)
+  const stageAnswering = computed(() => userTurnSessionIds.value.some(sessionId => chatSession.isStageSession(sessionId)))
   /** Keys (`JSON.stringify([sessionId, turnId])`) of unprompted turns from submission until their result is read. */
   const unpromptedTurns = new Set<string>()
   /** The runtime settle status of each unprompted turn, read once its request is done. */
@@ -1464,7 +1467,9 @@ export const useChatStore = defineStore('chat', () => {
     chatStream.updateActiveTurns(state.activeTurns)
     sending.value = state.sending
     // A user turn publishes its stream when it starts. An undecided unprompted turn publishes none, so it is not listed.
-    userSending.value = state.activeTurns.some(turn => !unpromptedTurns.has(JSON.stringify([turn.sessionId, turn.turnId])))
+    userTurnSessionIds.value = state.activeTurns
+      .filter(turn => !unpromptedTurns.has(JSON.stringify([turn.sessionId, turn.turnId])))
+      .map(turn => turn.sessionId)
     activeSendSessionId.value = state.activeSendSessionId
     pendingQueuedSendCount.value = state.pendingQueuedSendCount
   }
@@ -2573,7 +2578,7 @@ export const useChatStore = defineStore('chat', () => {
 
   return {
     sending,
-    userSending,
+    stageAnswering,
     activeTurns,
     activeChatReady,
     activeChatArchived,

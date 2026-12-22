@@ -331,16 +331,17 @@ const avatarModelPrompt = computed<'missing' | 'unavailable' | undefined>(() => 
     return 'missing'
   return stageModelUnavailable.value ? 'unavailable' : undefined
 })
-const { userSending: chatSending } = storeToRefs(useChatStore())
+const { stageAnswering } = storeToRefs(useChatStore())
 const { presenceOverride } = storeToRefs(useSettingsPresenceBubble())
 
-// `userSending` spans a user's request until it settles, while the character
+// `stageAnswering` spans a user's request until it settles, while the character
 // has nothing to say yet. Nobody waits on an unprompted turn, so presence
-// stays idle for it.
+// stays idle for it. Another character answers in a chat that is not a stage
+// session, so the one on stage does not think along.
 //
 // Unread stays at zero: nothing reports whether the chat window is showing, so
 // there is no read cursor to count against.
-const chatPresence = computed<PresenceBubbleState>(() => chatSending.value ? presenceBubbleThinking : presenceBubbleIdle)
+const chatPresence = computed<PresenceBubbleState>(() => stageAnswering.value ? presenceBubbleThinking : presenceBubbleIdle)
 const presenceBubble = computed<PresenceBubbleState>(() => presenceOverride.value ?? chatPresence.value)
 const speechStore = useSpeechStore()
 const chatSession = useChatSessionStore()
@@ -626,8 +627,19 @@ const cueAttentionByLook: Record<StreamingControlLook, PerformanceCueAttention> 
  */
 const cueLook = shallowRef<{ turnId: string | undefined, attention: PerformanceCueAttention } | null>(null)
 
+/**
+ * Whether a cue of this session may move the character on stage. In a chat with another character the stage gives only
+ * the voice and the lip sync. A cue without a session comes from this window's own tools, such as the devtools lab. The
+ * answer changes when another character takes the stage, so ask for each cue.
+ */
+function movesStage(sessionId: string | undefined) {
+  return sessionId === undefined || chatSession.isStageSession(sessionId)
+}
+
 chatHookCleanups.push(streamingControl.onSignal(async (signal, context) => {
   if (signal.type === 'act') {
+    if (!movesStage(context.sessionId))
+      return
     const act = normalizeActPayload(signal.payload)
     if (act.look) {
       cueLook.value = { turnId: context.turnId, attention: cueAttentionByLook[act.look] }
@@ -675,12 +687,14 @@ async function playSpecialToken(
   special: string,
   options?: {
     turnId?: string
+    sessionId?: string
     intentId?: string
     streamId?: string
   },
 ) {
   await streamingControl.dispatchWith(special, {
     turnId: options?.turnId,
+    sessionId: options?.sessionId,
     intentId: options?.intentId,
     streamId: options?.streamId,
   })
@@ -720,7 +734,7 @@ function resolvePerformance(): PerformanceState {
     nowMs: Date.now(),
     speaking: nowSpeaking.value,
     userSpeaking: userSpeaking.value,
-    generating: chatSending.value,
+    generating: stageAnswering.value,
     cursorMovedAtMs: cursorMovedAtMs.value,
     desktop: desktopActivity.value,
     userTurnAtMs: userTurnAtMs.value,
@@ -952,7 +966,7 @@ useIntervalFn(() => {
   updatePerformance()
   updateChatActivity()
 }, 250)
-watch([nowSpeaking, userSpeaking, chatSending, cursorMovedAtMs, desktopActivity, userTurnAtMs, visibility, performanceOverride, cueLook, foregroundCategory], updatePerformance)
+watch([nowSpeaking, userSpeaking, stageAnswering, cursorMovedAtMs, desktopActivity, userTurnAtMs, visibility, performanceOverride, cueLook, foregroundCategory], updatePerformance)
 
 // The devtools Natural lab fires emotions through the same queue the chat uses.
 onUnmounted(naturalPerformanceOverride.onEmotionPulse((pulse) => {
@@ -1108,7 +1122,7 @@ watch(() => voice.activeTurns, (turns) => {
   const cueTurnId = cueLook.value?.turnId
   if (cueLook.value && !turns.some(turn => turn.turnId === cueTurnId))
     cueLook.value = null
-  performanceConductor.syncActiveTurns(turns.map(turn => turn.turnId))
+  performanceConductor.syncActiveTurns(turns.filter(turn => movesStage(turn.sessionId)).map(turn => turn.turnId))
 })
 
 /** The speech provider and model of the character of the chat that this window shows. */
@@ -1125,16 +1139,21 @@ watch([() => shownChatSpeech.value?.provider, () => shownChatSpeech.value?.model
   if (provider)
     await speechStore.loadVoicesForCharacter(provider, model || undefined)
 }, { immediate: true })
+/** The playing clips that the body on stage acts to: those of a stage session. */
+const actedClips = new Set<string>()
 const disconnectVoiceOutput = voice.connectOutput((turn) => {
   const output = {
     playback: responsePlayback(turn),
-    onSpecial: (special: string) => void playSpecialToken(special, { turnId: turn.turnId }),
+    onSpecial: (special: string) => void playSpecialToken(special, turn),
     // An ASCII face alone in a segment is never spoken, so no clip carries it to the caption.
     onDisplayText: showSpeechText,
-    onPlaybackReady: ({ id }: SpeechClip, audio: ReadyAudio & { readonly opening: boolean }) => speechActing.ready(id, audio),
+    onPlaybackReady: ({ id }: SpeechClip, audio: ReadyAudio & { readonly opening: boolean }) => movesStage(turn.sessionId) ? speechActing.ready(id, audio) : undefined,
     onPlaybackStart: ({ id, text, sentenceStart }: SpeechClip, startedAtMs: number) => {
-      speechActing.started(id, startedAtMs)
-      performanceConductor.clipStart(turn.turnId, id, sentenceStart)
+      if (movesStage(turn.sessionId)) {
+        actedClips.add(id)
+        speechActing.started(id, startedAtMs)
+        performanceConductor.clipStart(turn.turnId, id, sentenceStart)
+      }
       playingCount += 1
       nowSpeaking.value = true
       speechVoicing.value = true
@@ -1142,7 +1161,9 @@ const disconnectVoiceOutput = voice.connectOutput((turn) => {
     },
     onPlaybackEnd: ({ id }: SpeechClip, end: SpeechClipEnd) => {
       speechActing.ended(id, end.status)
-      performanceConductor.clipEnd(turn.turnId, id, end.status)
+      // The end of a clip cues a pause gesture, so only a clip that she acted to reports it.
+      if (actedClips.delete(id))
+        performanceConductor.clipEnd(turn.turnId, id, end.status)
       playingCount -= 1
       if (playingCount === 0)
         resetSpeakingState()
@@ -1297,7 +1318,8 @@ chatHookCleanups.push(onBeforeSend(async (_message, context) => {
     return
   // The model may still decline an unprompted turn, so the character does not look like she is answering.
   if (context.origin !== 'unprompted') {
-    currentMotion.value = { group: EmotionThinkMotionName }
+    if (movesStage(context.sessionId))
+      currentMotion.value = { group: EmotionThinkMotionName }
     // A turn of the user's own proves they are here, in any session: a spoken one moves no pointer.
     // A notice reports finished background work. The owner did not write it, so it proves nothing.
     if (!context.message.notice)
@@ -1320,7 +1342,7 @@ chatHookCleanups.push(onTokenSpecial(async (special, context) => {
   if (MOOD_CUE_MARKER.test(special))
     return
   if (speechMuted.value)
-    await playSpecialToken(special, { turnId: context.turnId })
+    await playSpecialToken(special, { turnId: context.turnId, sessionId: context.sessionId })
   else
     voice.getSpeech(context)?.special(special)
 }))

@@ -4456,7 +4456,7 @@ describe('chat store contract', () => {
       await vi.waitFor(() => expect(signals).toHaveLength(1))
       // The undecided turn holds the raw flag but no user-facing stream, so presence stays idle and no placeholder shows.
       expect(store.sending).toBe(true)
-      expect(store.userSending).toBe(false)
+      expect(store.stageAnswering).toBe(false)
       expect(store.activeTurns).toEqual([])
 
       await store.send({ sessionId: 'session-1', text: 'hi there' })

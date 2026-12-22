@@ -4,6 +4,8 @@
 export interface LlmStreamingControlDispatchContext {
   /** Turn id that owns the token and its timeline children, when known. */
   turnId?: string
+  /** Chat session of that turn, when known. A host uses it to decide whose body the token may move. */
+  sessionId?: string
   /** Speech intent id that carried the token, when known. Prefer `turnId` for lifecycle work. */
   intentId?: string
   /** Speech stream id that carried the token, when known. */
