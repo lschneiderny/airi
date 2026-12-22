@@ -666,8 +666,8 @@ export function forgetSource(state: SituationState, namespace: string): Situatio
 }
 
 /**
- * Drops what belongs to one character alone: the conversation with her, her pending topic, the touches she got, and the
- * notifies and contexts that carry a character. What the user does and what every character may hear (presence,
+ * Drops what belongs to one character alone: the conversation with her, her pending topic, what she did on her own, the
+ * touches she got, and the notifies and contexts that carry a character. What the user does and what every character may hear (presence,
  * activity, other contexts and notifies) is kept, and is new to the next one.
  *
  * Use when:
@@ -676,6 +676,7 @@ export function forgetSource(state: SituationState, namespace: string): Situatio
 export function forgetCharacter(state: SituationState): SituationState {
   const draft = cloneDraft(state)
   draft.conversation = initialSituationState.conversation
+  draft.self = initialSituationState.self
   draft.tracking = { ...draft.tracking, addressedTopic: null, touchAtMs: null, pokeTimes: [], lastPet: null }
   draft.contexts = Object.fromEntries(Object.entries(draft.contexts).filter(([, context]) => !context.characterId))
   draft.events = draft.events
