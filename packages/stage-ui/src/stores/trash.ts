@@ -101,7 +101,8 @@ export const useTrashStore = defineStore('trash', () => {
   }
 
   /**
-   * Deletes the items whose retention ended. Only the chat leader calls it, after the chat sessions load.
+   * Deletes the items whose retention ended. The chat leader calls it after the chat sessions load, and the character
+   * settings call it when they open the list.
    */
   function purgeExpired(now = new Date()) {
     purging ??= purgeExpiredItems(now)
