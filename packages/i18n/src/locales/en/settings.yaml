@@ -3141,7 +3141,8 @@ pages:
         desktop:
           description: The desktop app stores your key securely and sends requests from its main process.
           stored: An API key is stored securely on this device.
-          old-key-stored: An older API key is still stored in the app's settings. Save a new key or clear the stored key to remove it.
+          old-key-stored: An older API key may still be stored in the app's settings. Save a new key or clear the stored key to remove it.
+          old-key-kept: The app could not remove an older API key from its settings. Try again.
           clear: Clear stored key
           key-required: Save an OpenCode Go API key in desktop settings.
           save-failed: The API key could not be saved.

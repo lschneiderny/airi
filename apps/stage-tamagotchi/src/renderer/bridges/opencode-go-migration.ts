@@ -44,21 +44,32 @@ function transferError(): Error {
   return new Error('Some OpenCode Go keys were not transferred')
 }
 
-function readSnapshot(value: unknown): Record<string, unknown> {
+/** The stored providers by id, or `undefined` when the value is damaged. */
+function snapshotOf(value: unknown): Record<string, unknown> | undefined {
   const result = safeParse(snapshotSchema, value ?? {})
-  if (!result.success)
+  return result.success ? result.output : undefined
+}
+
+function readSnapshot(value: unknown): Record<string, unknown> {
+  const snapshot = snapshotOf(value)
+  if (!snapshot)
     throw transferError()
-  return result.output
+  return snapshot
 }
 
 /** A copy that the storage migrator left in `localStorage`, or `undefined` when it is damaged. */
 function readOldCopy(key: string): Record<string, unknown> | undefined {
   try {
-    return readSnapshot(JSON.parse(localStorage.getItem(key) ?? '{}'))
+    return snapshotOf(JSON.parse(localStorage.getItem(key) ?? '{}'))
   }
   catch {
     return undefined
   }
+}
+
+/** The settings in the format before provider records. The storage migrator moves a damaged old copy as it is. */
+function readLegacySettings(): Record<string, unknown> | undefined {
+  return snapshotOf(getProfileSettingValue('providers.legacy-credentials'))
 }
 
 export function rawGoKey(config: Record<string, unknown> | undefined): string | undefined {
@@ -91,27 +102,38 @@ function scrubOldCopies(isSettled: (providerId: string) => boolean): void {
   }
 }
 
-/** Whether a raw key of the provider is stored outside its provider record, which the provider store holds. */
+/**
+ * Whether a raw key of the provider can be stored outside its provider record, which the provider store holds. A damaged
+ * copy counts, because nothing can tell what it holds.
+ */
 export function hasOldGoKey(providerId: string): boolean {
-  return [
-    ...legacyConfigs(readSnapshot(getProfileSettingValue('providers.legacy-credentials'))),
-    ...recordConfigs(readOldCopy('settings/providers/configured')),
-    ...legacyConfigs(readOldCopy('settings/credentials/providers')),
-  ].some(([id, config]) => id === providerId && rawGoKey(config))
+  const legacy = readLegacySettings()
+  const oldRecords = readOldCopy('settings/providers/configured')
+  const oldLegacy = readOldCopy('settings/credentials/providers')
+  return !legacy || !oldRecords || !oldLegacy
+    || [...legacyConfigs(legacy), ...recordConfigs(oldRecords), ...legacyConfigs(oldLegacy)]
+      .some(([id, config]) => id === providerId && rawGoKey(config))
 }
 
-/** Removes every raw key that {@link hasOldGoKey} finds. The user replaced or cleared the key of the provider. */
+/**
+ * Removes every raw key that {@link hasOldGoKey} finds, and each damaged copy as a whole. The user replaced or cleared
+ * the key of the provider. {@link isGoKeyStored} tells afterwards whether the database followed.
+ */
 export function discardOldGoKey(providerId: string): void {
-  const legacy = readSnapshot(getProfileSettingValue('providers.legacy-credentials'))
-  if (legacyConfigs(legacy).some(([id]) => id === providerId))
-    setProfileSettingValue('providers.legacy-credentials', omit(legacy, [providerId]))
+  // Saved also without a change, because an earlier save can have failed after the memory of this window changed.
+  if (getProfileSettingValue('providers.legacy-credentials') !== undefined)
+    setProfileSettingValue('providers.legacy-credentials', omit(readLegacySettings() ?? {}, [providerId]))
+  for (const key of ['settings/providers/configured', 'settings/credentials/providers']) {
+    if (!readOldCopy(key))
+      localStorage.removeItem(key)
+  }
   scrubOldCopies(id => id === providerId)
 }
 
 /** Removes the settled keys from the settings of the profile. It reads them again, because other windows run already. */
 function scrubSettings(revisions: ReadonlyMap<string, number>): void {
   const savedConfigured = readSnapshot(getProfileSettingValue('providers.configured'))
-  const savedLegacy = readSnapshot(getProfileSettingValue('providers.legacy-credentials'))
+  const savedLegacy = readLegacySettings() ?? {}
   const configured = { ...savedConfigured }
   const legacy = { ...savedLegacy }
 
@@ -143,11 +165,21 @@ function scrubSettings(revisions: ReadonlyMap<string, number>): void {
     setProfileSettingValue('providers.legacy-credentials', legacy)
 }
 
-/** The providers whose raw key the database of the profile still holds. */
-async function storedRawKeys(): Promise<string[]> {
-  const [configured, legacy] = await profileDatabase(getBootProfileId()).settings.bulkGet(['providers.configured', 'providers.legacy-credentials'])
-  return [...recordConfigs(readSnapshot(configured?.value)), ...legacyConfigs(readSnapshot(legacy?.value))]
-    .flatMap(([providerId, config]) => rawGoKey(config) ? [providerId] : [])
+/** The providers whose raw key the database of the profile still holds, and whether a damaged row can hold another one. */
+async function storedRawKeys(): Promise<{ providerIds: string[], damaged: boolean }> {
+  const rows = await profileDatabase(getBootProfileId()).settings.bulkGet(['providers.configured', 'providers.legacy-credentials'])
+  const [configured, legacy] = rows.map(row => snapshotOf(row?.value))
+  return {
+    providerIds: [...recordConfigs(configured), ...legacyConfigs(legacy)]
+      .flatMap(([providerId, config]) => rawGoKey(config) ? [providerId] : []),
+    damaged: !configured || !legacy,
+  }
+}
+
+/** Whether the database can still hold a raw key of the provider. Await `flushEveryWindow` first. */
+export async function isGoKeyStored(providerId: string): Promise<boolean> {
+  const { providerIds, damaged } = await storedRawKeys()
+  return damaged || providerIds.includes(providerId)
 }
 
 /**
@@ -167,11 +199,12 @@ async function storedRawKeys(): Promise<string[]> {
 export async function migrateGoCredentials(client: GoClient): Promise<void> {
   const oldRecords = readOldCopy('settings/providers/configured')
   const oldLegacy = readOldCopy('settings/credentials/providers')
-  let complete = oldRecords !== undefined && oldLegacy !== undefined
+  const legacy = readLegacySettings()
+  let complete = oldRecords !== undefined && oldLegacy !== undefined && legacy !== undefined
   // Newest first: a later entry of the same provider does not replace the first one.
   const newest = new Map([
     ...recordConfigs(readSnapshot(getProfileSettingValue('providers.configured'))),
-    ...legacyConfigs(readSnapshot(getProfileSettingValue('providers.legacy-credentials'))),
+    ...legacyConfigs(legacy),
     ...recordConfigs(oldRecords),
     ...legacyConfigs(oldLegacy),
   ].toReversed())
@@ -200,10 +233,10 @@ export async function migrateGoCredentials(client: GoClient): Promise<void> {
   scrubSettings(revisions)
   await flushClientStorageWrites()
   // The flush also resolves after a failed write, so the database itself must show that the keys are gone.
-  const kept = await storedRawKeys().catch(() => {
+  const { providerIds } = await storedRawKeys().catch(() => {
     throw transferError()
   })
-  for (const providerId of kept) {
+  for (const providerId of providerIds) {
     revisions.delete(providerId)
     complete = false
   }

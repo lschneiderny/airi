@@ -2,12 +2,12 @@ import type { ElectronRendererEmitOptions } from '@moeru/eventa/adapters/electro
 
 import { createContext, defineInvokeHandler } from '@moeru/eventa'
 import { PiniaColada } from '@pinia/colada'
-import { getProfileSettingValue, seedProfileSetting } from '@proj-airi/stage-shared/storage'
+import { flushAllClientStorage, getBootProfileId, getProfileSettingValue, profileDatabase, resetClientStorageForTesting, seedProfileSetting } from '@proj-airi/stage-shared/storage'
 import { createOpenCodeGoDesktopProvider } from '@proj-airi/stage-ui/libs/providers/providers/opencode-go/index'
 import { defineProvider } from '@proj-airi/stage-ui/libs/providers/providers/registry'
 import { useProviderConfigStore } from '@proj-airi/stage-ui/stores/providers/config'
 import { createPinia } from 'pinia'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render } from 'vitest-browser-vue'
 import { page } from 'vitest/browser'
 import { createI18n } from 'vue-i18n'
@@ -26,6 +26,22 @@ const boundary = vi.hoisted(() => ({ client: vi.fn<() => GoClient>() }))
 // Only the native IPC connection is replaced. The form, provider, stores, SDK,
 // and validation composable remain the production implementations.
 vi.mock('../bridges/opencode-go', () => ({ getGoClient: boundary.client }))
+
+beforeEach(async () => {
+  localStorage.clear()
+  await resetClientStorageForTesting()
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  localStorage.clear()
+})
+
+/** Every provider setting as the database holds it, read past the memory of the page. */
+async function storedProviders() {
+  await flushAllClientStorage()
+  return JSON.stringify(await profileDatabase(getBootProfileId()).settings.where('namespace').equals('providers').toArray())
+}
 
 async function mountSettings(retainedKey?: string) {
   if (retainedKey) {
@@ -125,8 +141,56 @@ describe('go desktop credential settings', () => {
     expect(state.set.mock.calls.map(([input]) => input.apiKey)).toEqual([action === 'clear' ? '' : 'fixture-go-key-1234'])
     const places = [getProfileSettingValue('providers.configured'), getProfileSettingValue('providers.legacy-credentials'), ...oldKeys.map(key => localStorage.getItem(key))]
     expect(JSON.stringify(places)).not.toContain('retained-fixture-key')
+    expect(await storedProviders()).not.toContain('retained-fixture-key')
     expect(localStorage.getItem(oldKeys[1])).toContain('other-key')
-    oldKeys.forEach(key => localStorage.removeItem(key))
+    await state.view.unmount()
+  })
+
+  // ROOT CAUSE:
+  // The page reported success as soon as the settings in memory had changed. A write that failed left the raw key in the
+  // database, and the page no longer said so.
+  it('shows an error while the database still holds the old key, and removes it on the next try', async () => {
+    seedProfileSetting('providers.legacy-credentials', { 'opencode-go': { apiKey: 'retained-fixture-key' } })
+    const state = await mountSettings('retained-fixture-key')
+    expect(await storedProviders()).toContain('retained-fixture-key')
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const put = IDBObjectStore.prototype.put
+    const failing = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args: Parameters<IDBObjectStore['put']>) {
+      const request = put.apply(this, args)
+      if (this.name === 'settings')
+        this.transaction.abort()
+      return request
+    })
+    const status = page.getByText('settings.pages.providers.provider.opencode-go.desktop.old-key-stored')
+    const clear = page.getByRole('button', { name: 'settings.pages.providers.provider.opencode-go.desktop.clear', exact: true })
+
+    await clear.click()
+
+    await expect.element(page.getByRole('alert')).toHaveTextContent('old-key-kept')
+    await expect.element(status).toBeVisible()
+    failing.mockRestore()
+    await clear.click()
+
+    await expect.element(status).not.toBeInTheDocument()
+    await expect.element(page.getByRole('alert')).not.toBeInTheDocument()
+    expect(await storedProviders()).not.toContain('retained-fixture-key')
+    await state.view.unmount()
+  })
+
+  it('says that a damaged old copy may hold a key, and removes the copy on clear', async () => {
+    const oldKeys = ['settings/providers/configured', 'settings/credentials/providers']
+    oldKeys.forEach(key => localStorage.setItem(key, 'retained-fixture-key {'))
+    // The storage migrator moves text that is no JSON as it is.
+    seedProfileSetting('providers.legacy-credentials', 'retained-fixture-key {')
+    const state = await mountSettings()
+    const status = page.getByText('settings.pages.providers.provider.opencode-go.desktop.old-key-stored')
+    await expect.element(status).toBeVisible()
+
+    await page.getByRole('button', { name: 'settings.pages.providers.provider.opencode-go.desktop.clear', exact: true }).click()
+
+    await expect.element(status).not.toBeInTheDocument()
+    expect(oldKeys.map(key => localStorage.getItem(key))).toEqual([null, null])
+    expect(await storedProviders()).not.toContain('retained-fixture-key')
     await state.view.unmount()
   })
 

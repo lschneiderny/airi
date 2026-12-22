@@ -161,6 +161,20 @@ describe('go desktop credential transfer', () => {
     expect(localStorage.getItem(oldConfigured)).not.toContain('newer-key')
   })
 
+  // A window that opened after the user removed the damaged copy would otherwise be the first one to transfer the other
+  // keys, while this window still holds them.
+  it('transfers the other keys although the settings of the older format are damaged', async () => {
+    const main = keyStore()
+    seedProfileSetting('providers.configured', { 'custom-go': go('newer-key') })
+    seedProfileSetting('providers.legacy-credentials', 'older-key {')
+
+    await expect(migrateGoCredentials(main.client)).rejects.toThrow('OpenCode Go keys were not transferred')
+
+    expect(main.stored['custom-go'].key).toBe('newer-key')
+    expect(JSON.stringify(getProfileSettingValue('providers.configured'))).not.toContain('newer-key')
+    expect(getProfileSettingValue('providers.legacy-credentials')).toBe('older-key {')
+  })
+
   it('reports a damaged copy without its text', async () => {
     const main = keyStore()
     localStorage.setItem(oldConfigured, 'newer-key {')

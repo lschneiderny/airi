@@ -11,13 +11,14 @@ import {
   ProviderValidationAlerts,
 } from '@proj-airi/stage-ui/components'
 import { useProviderValidation } from '@proj-airi/stage-ui/composables/use-provider-validation'
+import { flushEveryWindow } from '@proj-airi/stage-ui/persistence/window-flush'
 import { useConsciousnessStore } from '@proj-airi/stage-ui/stores/modules/consciousness'
 import { useProviderConfigStore } from '@proj-airi/stage-ui/stores/providers/config'
 import { Button } from '@proj-airi/ui'
 import { computed, onMounted, shallowRef } from 'vue'
 
 import { getGoClient } from '../bridges/opencode-go'
-import { discardOldGoKey, hasOldGoKey, rawGoKey, toGoConfig } from '../bridges/opencode-go-migration'
+import { discardOldGoKey, hasOldGoKey, isGoKeyStored, rawGoKey, toGoConfig } from '../bridges/opencode-go-migration'
 
 const props = defineProps<{ providerId: string, onSelectModel?: () => void }>()
 const configStore = useProviderConfigStore()
@@ -27,7 +28,7 @@ const draft = shallowRef('')
 const saving = shallowRef(false)
 const error = shallowRef('')
 const state = shallowRef<GoConfiguration>()
-/** A raw key that the start left in the app's settings, because main did not take it. A save or a clear removes it. */
+/** The app's settings can hold a raw key: main did not take it at the start, or a copy is damaged. A save or a clear removes it. */
 const oldKeyInCopies = shallowRef(hasOldGoKey(props.providerId))
 const oldKeyStored = computed(() => oldKeyInCopies.value || rawGoKey(configStore.getProviderConfig(props.providerId)) !== undefined)
 const {
@@ -67,11 +68,22 @@ async function save(clear = false) {
   error.value = ''
   try {
     state.value = await client.setConfiguration(props.providerId, clear ? '' : draft.value)
-    // Main holds the new key, or remembers the clear. Every older copy goes now, also when the next step fails.
-    discardOldGoKey(props.providerId)
-    oldKeyInCopies.value = hasOldGoKey(props.providerId)
-    const current = clear ? {} : configStore.getProviderConfig(props.providerId) ?? {}
-    await configStore.updateProviderConfig(props.providerId, toGoConfig(current, props.providerId, state.value.revision), 'unconfigured')
+    // Main holds the new key, or remembers the clear, so every older copy goes. Until the database shows that, the page
+    // says that an old key can be stored, which also lets the user try again.
+    let removed = false
+    try {
+      discardOldGoKey(props.providerId)
+      const current = clear ? {} : configStore.getProviderConfig(props.providerId) ?? {}
+      await configStore.updateProviderConfig(props.providerId, toGoConfig(current, props.providerId, state.value.revision), 'unconfigured')
+      // The leader window stores the provider record. Its flush also resolves after a failed write.
+      await flushEveryWindow()
+      removed = !hasOldGoKey(props.providerId) && !await isGoKeyStored(props.providerId)
+    }
+    finally {
+      oldKeyInCopies.value = !removed
+    }
+    if (!removed)
+      throw new Error(t(`${prefix}.old-key-kept`))
     draft.value = ''
   }
   catch (cause) {
