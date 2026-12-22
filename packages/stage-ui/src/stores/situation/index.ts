@@ -144,6 +144,8 @@ export interface SituationChatControls {
    * Only those feed the situation, the threads, and the character state.
    */
   isStageSession: (sessionId: string) => boolean
+  /** The character on stage, or `undefined` when there is none. */
+  stageCharacterId: () => string | undefined
   /** Creates that conversation for a character who has none yet. */
   ensureStageSession: () => Promise<unknown>
   submitUnprompted: (payload: ChatUnpromptedPayload) => Promise<ChatUnpromptedResult>
@@ -1022,12 +1024,15 @@ export const useSituationStore = defineStore('situation', () => {
    *
    * A notify enters the situation once per leadership: a repeat of a remembered topic key is dropped even after its
    * event decayed out of the ring, so one notification is never raised (and spoken) twice. A context or notify from a
-   * source the user does not share ({@link sharesSource}) is dropped.
+   * source the user does not share ({@link sharesSource}) is dropped, and so is one that carries a character who is not
+   * on stage, for example because she left while a notify for her was forwarded. It does not count as entered.
    */
   function ingest(observation: Observation) {
     if (!leading.value)
       return
     if ((observation.kind === 'context' || observation.kind === 'notify') && !sharesSource(observation.sourceKey))
+      return
+    if ((observation.kind === 'context' || observation.kind === 'notify') && observation.characterId && chat && observation.characterId !== chat.stageCharacterId())
       return
     const notifyKey = observation.kind === 'notify' ? notifyTopicKey(observation.sourceKey, observation.eventId) : undefined
     if (notifyKey !== undefined && seenNotifyTopics.has(notifyKey))

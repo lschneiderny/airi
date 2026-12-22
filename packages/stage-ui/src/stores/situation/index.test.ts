@@ -167,7 +167,7 @@ const extractionProvider: GenerationProvider = {
  * session holds `state.messages`, every session but those in `state.offStage` belongs to the character on stage, and its thread extraction stream answers with no text unless a test replaces it.
  */
 function createChatControls() {
-  const state: { sending: boolean, queued: number, messages: ChatHistoryItem[], noticeTargets: NoticeTarget[], stageSession: string, offStage: string[] } = { sending: false, queued: 0, messages: [], noticeTargets: [], stageSession: 'session-1', offStage: [] }
+  const state: { sending: boolean, queued: number, messages: ChatHistoryItem[], noticeTargets: NoticeTarget[], stageSession: string, stageCharacter: string, offStage: string[] } = { sending: false, queued: 0, messages: [], noticeTargets: [], stageSession: 'session-1', stageCharacter: 'alice', offStage: [] }
   const submitNotice = vi.fn(async (_request: NoticeRequest): Promise<ChatUnpromptedResult> => ({ status: 'spoken', text: 'It finished.' }))
   const submitUnprompted = vi.fn(async (_payload: ChatUnpromptedPayload): Promise<ChatUnpromptedResult> => ({ status: 'spoken', text: 'Still at it?' }))
   const submitReaction = vi.fn(async (_payload: ChatReactionPayload): Promise<ChatUnpromptedResult> => ({ status: 'spoken', text: 'Hey!' }))
@@ -178,6 +178,7 @@ function createChatControls() {
     pendingQueuedSendCount: () => state.queued,
     stageSessionId: () => state.stageSession,
     isStageSession: sessionId => !state.offStage.includes(sessionId),
+    stageCharacterId: () => state.stageCharacter,
     ensureStageSession: () => ensureStageSession(),
     submitUnprompted: payload => submitUnprompted(payload),
     submitReaction: payload => submitReaction(payload),
@@ -453,6 +454,26 @@ describe('situation store', () => {
     expect(store.state.presence).toEqual({ state: 'here', reason: null, sinceMs: T0 })
     expect(store.state.conversation).toMatchObject({ lastUserAtMs: T0, lastCharacterAtMs: T0, lastUnpromptedAtMs: null })
     expect(store.renderForRequest(T0)).toMatch(/^\[Situation \d\d:\d\d\]\n- The user is at the desk, active for less than a minute\n- You two last talked just now\.\n- Stage - can show: face: smile$/)
+  })
+
+  // ROOT CAUSE:
+  // A follower forwards a notify that names a character over the bus. When she left the stage in between, it arrived
+  // after the reset and reached the next character.
+  it('drops a notify for a character who is not on stage, and still hears it once she is back', () => {
+    const leadership = createLeadership(true)
+    const store = useSituationStore()
+    const chat = createChatControls()
+    store.observeChat(createChatHooks(), chat.controls)
+    holdTenure(leadership.runtime, store)
+    const forHer: NotifyObservation = { kind: 'notify', sourceKey: 'chess', eventId: 'turn-1', headline: 'Your turn', urgency: 'soon', reminder: false, provenance: { kind: 'plugin' }, characterId: 'alice', atMs: T0 }
+
+    chat.state.stageCharacter = 'bob'
+    store.ingest(forHer)
+    expect(store.state.events).toEqual([])
+
+    chat.state.stageCharacter = 'alice'
+    store.ingest(forHer)
+    expect(store.state.events).toMatchObject([{ kind: 'notify', text: 'Your turn', characterId: 'alice' }])
   })
 
   it('renders the mind\'s wake and return after a 6 min lock next to the presence from an unlocked sample', () => {

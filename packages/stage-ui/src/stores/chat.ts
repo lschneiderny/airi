@@ -1613,6 +1613,7 @@ export const useChatStore = defineStore('chat', () => {
     pendingQueuedSendCount: () => pendingQueuedSendCount.value,
     stageSessionId: () => chatSession.stageSessionId,
     isStageSession: sessionId => chatSession.isStageSession(sessionId),
+    stageCharacterId: () => runtimeConfig.resolveStageCharacter()?.characterId,
     ensureStageSession: () => chatSession.ensureStageSession(),
     submitUnprompted: payload => submitUnprompted(payload),
     submitReaction: payload => submitReaction(payload),
