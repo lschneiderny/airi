@@ -1573,6 +1573,7 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
         requestCorrelation: {
           conversationId: correlation.conversationId,
           turnId: correlation.roundId,
+          ...(options.sentByCard ? { sentByCard: { ...options.sentByCard } } : {}),
         },
         // An unprompted turn may only speak or decline, so it carries only the read-only `unpromptedTools`.
         // Tool effects would run before the turn is decided.

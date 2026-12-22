@@ -651,12 +651,6 @@ export const useChatStore = defineStore('chat', () => {
     return !isTaskSession(sessionId) && (lastUserMessage?.role !== 'user' || !lastUserMessage.notice)
   }
 
-  /** The card that wrote the message of a turn, so the work that the turn starts keeps it. */
-  function cardOfTurn(sessionId: string, turnId: string) {
-    const message = chatSession.getSessionMessagesIfLoaded(sessionId)?.find(item => item.id === turnId)
-    return message?.role === 'user' ? message.sentByCard : undefined
-  }
-
   /** The task of a background recipe that a message starts. A card that wrote the message stays named, so the run never reads it as the owner's words. */
   function taskOf(text: string, card: ChatSendPayload['sentByCard']) {
     return card ? `The card ${card.source} sent this when the owner pressed it: ${text}` : `The owner said: ${text}`
@@ -844,7 +838,8 @@ export const useChatStore = defineStore('chat', () => {
   function withRunTools(tools: StreamOptions['tools'], correlation: StreamOptions['requestCorrelation']): StreamOptions['tools'] {
     if (!correlation)
       return tools
-    const { conversationId: sessionId, turnId } = correlation
+    // The card comes from the running turn. Its message can be deleted while the turn runs.
+    const { conversationId: sessionId, turnId, sentByCard } = correlation
     const sourceTools = async () => typeof tools === 'function' ? await tools() ?? [] : tools ?? []
     /** The tools of recipes in this session: the tools of their modules, their cards, and the events of their cards. */
     const recipeTools = async (usable: readonly Recipe[]) => [
@@ -875,7 +870,7 @@ export const useChatStore = defineStore('chat', () => {
       ...(ownerOnly
         ? await createUseRecipeTool({
             recipes: () => recipes.recipes,
-            start: (recipe, task) => startRecipe(recipe, { parentSessionId: sessionId, task, sentByCard: cardOfTurn(sessionId, turnId) }),
+            start: (recipe, task) => startRecipe(recipe, { parentSessionId: sessionId, task, sentByCard }),
             startedByMessage: recipe => codeWordStarts.get(JSON.stringify([sessionId, turnId]))?.get(recipe.id) ?? false,
           })
         : []),
@@ -1971,11 +1966,7 @@ export const useChatStore = defineStore('chat', () => {
             ? await createJudgeRecipeTool({
                 decisions,
                 recipes: recipes.usable,
-                start: (recipe) => {
-                  // The stored message names the card that wrote it, whichever way the send came: a press of the card, or a retry.
-                  const card = cardOfTurn(payload.sessionId, payload.messageId)
-                  return startRecipe(recipe, { parentSessionId: payload.sessionId, task: taskOf(payload.text, card), sentByCard: card })
-                },
+                start: recipe => startRecipe(recipe, { parentSessionId: payload.sessionId, task: taskOf(payload.text, extra.sentByCard), sentByCard: extra.sentByCard }),
               })
             : []),
         ]
@@ -2015,11 +2006,9 @@ export const useChatStore = defineStore('chat', () => {
     }, options => storedNotice ? runtime.submitNotice(storedNotice, options) : runtime.submit(payload.text, options, payload.sessionId))
     // A background recipe starts once the owner's message is stored, so its task never runs for a refused send.
     void request.accepted.then(() => {
-      // The stored message names the card that wrote it, whichever way the send came: a press of the card, or a retry.
-      const card = cardOfTurn(payload.sessionId, messageId)
       const starts = new Map<string, Promise<boolean>>()
       for (const recipe of invoked.filter(isBackgroundRecipe)) {
-        const started = startRecipe(recipe, { parentSessionId: payload.sessionId, task: taskOf(payload.text, card), sentByCard: card })
+        const started = startRecipe(recipe, { parentSessionId: payload.sessionId, task: taskOf(payload.text, cardSend.sentByCard), sentByCard: cardSend.sentByCard })
         starts.set(recipe.id, started.then(result => result.status === 'started', () => false))
       }
       if (starts.size)

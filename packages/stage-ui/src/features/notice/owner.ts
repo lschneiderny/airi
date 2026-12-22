@@ -74,9 +74,10 @@ export class NoticeOwner {
 
   /**
    * Stores a notice and asks to announce it.
-   * A notice of a card keeps that card on its stored message, and so does a notice that continues a turn of a card, for
-   * example the result of a command that the owner approved there. The Host reads the card from the stored message and
-   * asks for each action, so an announcement never runs with the approval mode of the session.
+   * A notice of a card keeps that card on its stored message. The caller also names the card of a notice that continues a
+   * turn of a card, for example the result of a command that the owner approved there, because the message that started
+   * that turn can be gone. The Host reads the card and asks for each action, so an announcement never runs with the
+   * approval mode of the session.
    */
   async deliver(sessionId: string, notice: NoticeInput, options: NoticeOptions = {}): Promise<Receipt | undefined> {
     if (this.disposed || options.signal?.aborted)
@@ -122,17 +123,13 @@ export class NoticeOwner {
     if (existing && (existing.role !== 'user' || existing.notice?.source !== notice.source))
       throw new Error('Notice identity belongs to another message')
 
-    // The card is read after the load. Unlike the tools, it only narrows what the turn can do.
-    const source = this.ports.session.messages(sessionId)?.find(message => message.role === 'user' && message.id === options.continueFrom?.turnId)
-    const sentByCard = notice.sentByCard ?? source?.sentByCard
-
     const receipt = await this.ports.session.commit(sessionId, {
       role: 'user',
       id: messageId,
       createdAt: this.ports.now(),
       content: notice.text,
       notice: { source: notice.source },
-      ...(sentByCard ? { sentByCard: { ...sentByCard } } : {}),
+      ...(notice.sentByCard ? { sentByCard: { ...notice.sentByCard } } : {}),
       ...(tools.length ? { tools } : {}),
     })
     entry.accepted.resolve({ sessionId, messageId: receipt.messageId })

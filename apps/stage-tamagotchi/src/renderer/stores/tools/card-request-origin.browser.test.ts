@@ -96,7 +96,7 @@ async function setup() {
     return request.turnId
   }
 
-  /** Main reports the end of a command that a turn prepared. */
+  /** Main reports the end of a command that a turn prepared, and names the card of its request. */
   function settle(turnId: string, card?: TerminalNotice['card']) {
     return defineInvoke(useElectronEventaContext().value, terminalOutcomeNotice)({
       actionId: `action-${turnId}`,
@@ -162,11 +162,11 @@ describe('request origin of a turn that a card started', () => {
   it('names the card of a terminal result that continues the turn, and of the next result in the chain', async () => {
     const { chat, sessionId, admit, settle } = await setup()
     await chat.send({ sessionId, text: 'Clean up.', messageId: 'press', sentByCard: card })
-    await settle('press')
+    await settle('press', { recipeId: card.recipeId })
     const first = await admit()
     expect(requestOf(first)?.origin).toEqual(cardOrigin)
 
-    await settle(first)
+    await settle(first, { recipeId: card.recipeId })
     expect(requestOf(await admit())?.origin).toEqual(cardOrigin)
   })
 
@@ -187,6 +187,28 @@ describe('request origin of a turn that a card started', () => {
     const { chat, sessions, recipes, sessionId, admit } = await setup()
     await recipes.add({ name: 'Tidy', description: '', instructions: 'Tidy up.', keywords: ['tidy now'], background: true, enabled: true })
     await chat.send({ sessionId, text: 'tidy now', messageId: 'press', sentByCard: card })
+
+    const result = await admit()
+    const task = Object.values(sessions.sessionMetas).find(meta => meta.parentSessionId === sessionId)!
+    expect(registerRequest.mock.calls.map(([input]) => input).find(input => input.sessionId === task.sessionId)?.origin).toEqual(cardOrigin)
+    expect(requestOf(result)?.origin).toEqual(cardOrigin)
+  })
+
+  // ROOT CAUSE:
+  // The use-recipe tool looked for the card in the message that started the turn when the model called it. After the
+  // owner deleted that message during the turn, the task and the turn of its result used the mode of the session.
+  it('names the card of a task that the model starts after the message of the card is gone', async () => {
+    const { pinia, chat, sessions, recipes, sessionId, admit } = await setup()
+    await recipes.add({ name: 'Tidy', description: '', instructions: 'Tidy up.', keywords: [], background: true, enabled: true })
+    vi.mocked(useLLM(pinia).stream).mockImplementationOnce(async (_model, _provider, _context, options) => {
+      const tools = typeof options?.tools === 'function' ? await options.tools() : options?.tools
+      await sessions.replaceSessionHistory(sessionId, sessions.getSessionMessages(sessionId).filter(message => message.id !== 'press'))
+      const useRecipe = tools!.find(tool => tool.function.name === 'builtIn_useRecipe')!
+      await useRecipe.execute({ name: 'Tidy', task: 'Tidy the desk.' }, { toolCallId: 'call', messages: [] })
+      await options?.onStreamEvent?.({ type: 'text-delta', text: 'On it.' })
+      await options?.onStreamEvent?.({ type: 'finish' })
+    })
+    await chat.send({ sessionId, text: 'Clean up.', messageId: 'press', sentByCard: card })
 
     const result = await admit()
     const task = Object.values(sessions.sessionMetas).find(meta => meta.parentSessionId === sessionId)!

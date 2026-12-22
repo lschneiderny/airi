@@ -140,6 +140,8 @@ export interface StreamOptions {
     conversationId: string
     turnId: string
     runId?: string
+    /** The card that started the turn, so the work that a tool of the turn starts keeps it. See `sentByCard` of a stored message. */
+    sentByCard?: { source: string, recipeId: string }
   }
   /**
    * The temperature parameter controls the randomness of the model's output.

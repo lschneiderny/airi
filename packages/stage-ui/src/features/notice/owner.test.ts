@@ -55,17 +55,6 @@ describe('notice storage owner', () => {
     expect(messages.find(message => message.id === notice.messageId)).toMatchObject({ notice: { source: notice.source }, sentByCard, tools: [] })
   })
 
-  it('keeps the card of a continued turn, also when its conversation loads during the delivery', async () => {
-    const { owner, messages, ports } = harness()
-    const sentByCard = { source: 'card:Chess', recipeId: 'user:chess' }
-    ports.session.load = async () => {
-      messages.push({ role: 'user', id: 'source', content: 'Move', sentByCard })
-      return true
-    }
-    await owner.deliver('session-1', notice, { continueFrom: { turnId: 'source', tools: [] } })
-    expect(messages.find(message => message.id === notice.messageId)).toMatchObject({ sentByCard })
-  })
-
   it('never announces a failed commit or a non-owner target', async () => {
     const { owner, ports, request, commit } = harness()
     ports.session.target = () => ({ characterId: 'character-a', generation: 1, owner: false, open: true })
