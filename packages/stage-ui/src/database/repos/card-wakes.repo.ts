@@ -35,6 +35,7 @@ function keyOf(part: Pick<CardWakeEntry, 'sessionId' | 'messageId' | 'partId'>) 
 export class CardWakeIndex {
   private entries: Promise<Map<string, CardWakeEntry>> | undefined
   private saves: Promise<void> = Promise.resolve()
+  private closed = false
 
   constructor(private readonly userId: string) {}
 
@@ -46,6 +47,8 @@ export class CardWakeIndex {
   /** Records when the wake of a part fires. Without `at`, the part leaves the index. */
   async note(part: Omit<CardWakeEntry, 'at'>, at?: number) {
     const entries = await this.load()
+    if (this.closed)
+      return
     const key = keyOf(part)
     if (at !== undefined)
       entries.set(key, { sessionId: part.sessionId, messageId: part.messageId, partId: part.partId, kind: part.kind, at })
@@ -54,6 +57,12 @@ export class CardWakeIndex {
     this.saves = this.saves.then(() => storage.setItem(keyOfUser(this.userId), { entries: [...entries.values()] } satisfies CardWakesRecord)).catch((error) => {
       console.warn('[cards] The wakes of the cards did not save:', error)
     })
+    await this.saves
+  }
+
+  /** Ends the saves of this index, for deleting all data. Resolves after the saves that started before the call. */
+  async close() {
+    this.closed = true
     await this.saves
   }
 
