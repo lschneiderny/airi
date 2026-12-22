@@ -164,6 +164,30 @@ pnpm -F @proj-airi/core-agent exec vitest run src/runtime src/messages src/agent
 
 Evaluations run with `pnpm -F @proj-airi/core-agent eval:run` and require `OPENROUTER_API_KEY`.
 
+## Recorded provider replies
+
+`src/runtime/recorded-streams.test.ts` replays replies that providers really sent through the `fetch` of a generation request, and checks the turn that the runtime makes of them: text, streamed thinking, tool calls, finish reason, and usage. Use it when a change touches the code that reads a provider's stream, such as an xsAI upgrade. A difference in a replay is a change in what the user gets from that provider.
+
+Each file in `fixtures/provider-streams/` holds the HTTP exchanges of one turn, in order. `response.body` is the provider's body, split after each blank line. `request` shows what AIRI asked and is not checked.
+
+| File | Provider and model | Covers |
+| --- | --- | --- |
+| `ollama-tool-call.json` | Ollama 0.40.16, `qwen3.5:4b`, low reasoning effort | Thinking in `reasoning`, a tool call in one chunk, usage in a last chunk without choices |
+| `ollama-output-limit.json` | Ollama 0.40.16, `qwen3.5:4b`, no reasoning | A reply cut by `max_tokens`, with finish reason `length` |
+| `opencode-go-tool-call.json` | OpenCode Go, `glm-5.3-flash` | A tool call whose name and arguments arrive in separate chunks, the last piece with the finish reason |
+| `anthropic-messages-tool-call.json` | Claude Messages API, `claude-haiku-5-5` | Native events: pings, tool arguments as pieces of JSON, usage in `message_start` and `message_delta` |
+
+To record a file again, name it in `AIRI_RECORD_PROVIDER_STREAM` and run its test. The test then sends the same turn to the provider, writes the file when the turn is complete, and checks the new reply against the old expectations:
+
+```sh
+AIRI_RECORD_PROVIDER_STREAM=ollama-tool-call.json pnpm -F @proj-airi/core-agent exec vitest run src/runtime/recorded-streams.test.ts -t Ollama
+```
+
+- Ollama needs the model installed and no key. OpenCode Go reads `OPENCODE_GO_API_KEY`, and Claude reads `ANTHROPIC_API_KEY`.
+- A model words its reply differently each time, so the test fails after a recording. Read the new file, then change the expected text and usage to match it. A small local model sometimes thinks for thousands of tokens or skips the tool; record again until the turn has the tool call.
+- Before you commit, replace the ids that a cloud provider assigned (`msg_...`, `toolu_...`, `chatcmpl-...`) with values such as `msg_example1`, the same value at each place it appears. The recorder keeps no header except the content type. Follow the private data rules of the root `AGENTS.md`.
+- Run the test again without the variable.
+
 ## Type boundaries
 
 Turn types constrain their content. User and system turns cannot contain execution rounds. Only assistant rounds own tool invocations.
