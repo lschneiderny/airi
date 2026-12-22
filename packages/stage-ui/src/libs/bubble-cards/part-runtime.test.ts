@@ -106,6 +106,14 @@ describe('the wake of a card', () => {
     expect(events).toEqual(['start', 'again', 'other'])
   })
 
+  it('does not fire a wake that the part does not hold any more, as after the import of an older backup', async () => {
+    const { events, part, runtime } = createPart(event => event.name === 'start' ? { wake: { after: 1000, name: 'due' } } : {})
+    await runtime.dispatch({ name: 'start' }, 'hand')
+    part.wake = undefined
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(events).toEqual(['start'])
+  })
+
   // ROOT CAUSE:
   // Nothing handled the failed event of a wake, so a full device ended in an unhandled rejection.
   it('reports an event that could not be stored, and fires again after a restart', async () => {

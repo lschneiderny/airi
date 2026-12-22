@@ -123,6 +123,11 @@ export function livePartOf(messages: readonly ChatHistoryItem[], messageId: stri
   return part?.type === 'part' && !part.ended ? part : undefined
 }
 
+/** Whether a stored wake is the one that `wake` names. A part that was read again holds a copy of its wake. */
+function isSameWake(stored: ChatPartWake | undefined, wake: ChatPartWake) {
+  return stored?.at === wake.at && stored.name === wake.name
+}
+
 /** Each press of the owner allows one of each call in the events that follow from it. */
 const PRESS_ALLOWS: readonly CardCall[] = ['ask', 'fetch', 'report']
 
@@ -190,7 +195,7 @@ export class CardPartRuntime {
   async resume() {
     await this.host.load?.()
     const wake = this.host.read()?.wake
-    if (wake && this.armed?.at !== wake.at)
+    if (wake && !isSameWake(this.armed, wake))
       this.arm(wake, [...(wake.allows ?? [])])
   }
 
@@ -232,9 +237,9 @@ export class CardPartRuntime {
       this.host.forget?.()
       return { status: 'problem', problem: 'The card takes no more events: its card ended it, or its chat is archived.' }
     }
-    // An event before this one can have replaced or removed the wake after its timer ended. The new one can have the same
-    // time, so the wake itself counts.
-    if (wake && this.armed !== wake)
+    // After the timer of a wake ended, an event before this one can have set another wake, also one with the same time.
+    // The import of an older backup can have brought back the part without the wake.
+    if (wake && (this.armed !== wake || !isSameWake(part.wake, wake)))
       return { status: 'done', changed: false, text: part.text }
     const record = await this.host.stored()
     // The one mark for all that this event does: the event brings it, the part has it, or the storage has it. The mark
