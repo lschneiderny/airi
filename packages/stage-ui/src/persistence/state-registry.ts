@@ -66,8 +66,17 @@ import { useVoiceprintStore } from '../stores/voiceprint'
 /** The tiers of `docs/ai/context/state-persistence.md`, the closed plain-ref tier, and caches the app can rebuild. */
 export type PersistenceTier = 1 | 2 | 3 | 4 | 'plain' | 'cache'
 
+/**
+ * A client database: `profile` is `profile-<id>` of any local profile, `device` holds what belongs to this device, and
+ * `blobs` holds the binary files.
+ */
+export type ClientDatabase = 'profile' | 'device' | 'blobs'
+
 interface LocationFlags {
-  /** Only an older release or a `// NOTICE:` move wrote it. The sweep removes it; a write to it fails the focused test. */
+  /**
+   * Only an older release or a `// NOTICE:` move wrote it. The sweep removes it; a write to it fails the focused test.
+   * State that moved keeps its old location with this flag, next to its new one, so a reset reaches both.
+   */
   legacy?: true
   /**
    * The sweep leaves it. Only the voiceprint deletion time, which the owner reset writes and an enrollment started
@@ -88,6 +97,15 @@ export type StorageLocation
     | { area: 'sessionStorage', key: string }
   /** Records of one IndexedDB object store, all of them or those whose key starts with `prefix`. */
     | (LocationFlags & { area: 'indexedDB', database: string, store: string, prefix?: string })
+  /**
+   * Rows of one store of a client database, by primary key: one key, the keys under a prefix, or the whole store. A
+   * per-model setting is declared by its name in the renderer, such as `live2d.scale`. It matches the row of every
+   * display model and the default that applies before a model is active.
+   */
+    | (LocationFlags & { area: 'client', database: ClientDatabase, store: string, key: string })
+    | (LocationFlags & { area: 'client', database: ClientDatabase, store: string, prefix: string })
+    | (LocationFlags & { area: 'client', database: 'profile', store: 'settings', perModel: string })
+    | (LocationFlags & { area: 'client', database: ClientDatabase, store: string })
   /** A whole database that only an older release wrote. */
     | { area: 'indexedDB', database: string, legacy: true }
     | { area: 'opfs', directory: string }
@@ -1368,7 +1386,7 @@ export const stateRegistry = defineStateRegistry([
 
 export type StateRegistrationId = (typeof stateRegistry)[number]['id']
 
-/** One write, as the browser test observes it and as the sweep enumerates storage. */
+/** One write, as the browser test observes it and as the sweep enumerates storage. A row of a client database is an `indexedDB` entry. */
 export type StorageEntry
   = | { area: 'localStorage' | 'sessionStorage', key: string }
     | { area: 'indexedDB', database: string, store: string, key: string }
@@ -1380,6 +1398,32 @@ function isModelScopedKey(key: string, unscopedKey: string): boolean {
     return false
   const modelId = key.slice(head.length, key.length - tail.length)
   return modelId.length > 0 && !modelId.includes('/')
+}
+
+/** Whether `key` is `avatar-default.<name>`, or `avatar-model.<id>.<name>` of some model id. */
+function isModelSettingKey(key: string, name: string): boolean {
+  const head = 'avatar-model.'
+  const tail = `.${name}`
+  if (key === `avatar-default${tail}`)
+    return true
+  if (!key.startsWith(head) || !key.endsWith(tail))
+    return false
+  const modelId = key.slice(head.length, -tail.length)
+  return modelId.length > 0 && !modelId.includes('.')
+}
+
+function isClientDatabase(name: string, database: ClientDatabase): boolean {
+  return database === 'profile' ? /^profile-./.test(name) : name === database
+}
+
+type ClientLocation = Extract<StorageLocation, { area: 'client' }>
+
+function clientKeyMatches(location: ClientLocation, key: string): boolean {
+  if ('key' in location)
+    return key === location.key
+  if ('prefix' in location)
+    return key.startsWith(location.prefix)
+  return !('perModel' in location) || isModelSettingKey(key, location.perModel)
 }
 
 export function locationMatches(location: StorageLocation, entry: StorageEntry): boolean {
@@ -1400,6 +1444,10 @@ export function locationMatches(location: StorageLocation, entry: StorageEntry):
     if (!('store' in location))
       return true
     return entry.store === location.store && entry.key.startsWith(location.prefix ?? '')
+  }
+  if (location.area === 'client') {
+    return entry.area === 'indexedDB' && isClientDatabase(entry.database, location.database)
+      && entry.store === location.store && clientKeyMatches(location, entry.key)
   }
   // OPFS directories and caches are not keyed entries.
   return false
@@ -1432,8 +1480,11 @@ async function databaseExists(name: string): Promise<boolean> {
   return databases.some(database => database.name === name)
 }
 
-/** Deletes the matching records of one object store. Opens only a database that exists, and never creates a store. */
-async function sweepObjectStore(database: string, storeName: string, prefix: string | undefined) {
+/**
+ * Deletes the records of one object store whose key `matches`, or all of them without it. Opens only a database that
+ * exists, and never creates a store.
+ */
+async function sweepObjectStore(database: string, storeName: string, matches?: (key: string) => boolean) {
   if (!await databaseExists(database))
     return
   const db = await requestResult(indexedDB.open(database))
@@ -1447,13 +1498,13 @@ async function sweepObjectStore(database: string, storeName: string, prefix: str
       transaction.onerror = () => reject(transaction.error)
       transaction.onabort = () => reject(transaction.error)
     })
-    if (prefix === undefined) {
+    if (!matches) {
       store.clear()
     }
     else {
       const keys = await requestResult(store.getAllKeys())
       for (const key of keys) {
-        if (typeof key === 'string' && key.startsWith(prefix))
+        if (typeof key === 'string' && matches(key))
           store.delete(key)
       }
     }
@@ -1462,6 +1513,20 @@ async function sweepObjectStore(database: string, storeName: string, prefix: str
   finally {
     db.close()
   }
+}
+
+/**
+ * Deletes the matching rows from every existing database that the location names, so from every local profile. A
+ * failure in one profile does not keep the rows of the next one; the first failure is thrown at the end.
+ */
+async function sweepClientRows(location: ClientLocation) {
+  const names = (await indexedDB.databases()).flatMap(({ name }) => name && isClientDatabase(name, location.database) ? [name] : [])
+  const wholeStore = !('key' in location) && !('prefix' in location) && !('perModel' in location)
+  const results = await Promise.allSettled(names.map(name =>
+    sweepObjectStore(name, location.store, wholeStore ? undefined : key => clientKeyMatches(location, key))))
+  const failure = results.find(result => result.status === 'rejected')
+  if (failure)
+    throw failure.reason
 }
 
 async function deleteDatabase(name: string) {
@@ -1498,10 +1563,17 @@ const namedOpfsDirectories = new Set<string>(stateRegistry.flatMap(registration 
 
 async function sweepLocation(location: StorageLocation) {
   if (location.area === 'indexedDB') {
-    if ('store' in location)
-      await sweepObjectStore(location.database, location.store, location.prefix)
-    else
+    if ('store' in location) {
+      const { prefix } = location
+      await sweepObjectStore(location.database, location.store, prefix === undefined ? undefined : key => key.startsWith(prefix))
+    }
+    else {
       await deleteDatabase(location.database)
+    }
+    return
+  }
+  if (location.area === 'client') {
+    await sweepClientRows(location)
     return
   }
   if (location.area === 'opfs') {
@@ -1524,7 +1596,8 @@ async function sweepLocation(location: StorageLocation) {
     await caches.delete(location.cache)
 }
 
-async function sweep(locations: readonly StorageLocation[]) {
+/** Removes everything that the locations match, except a location marked `kept`. */
+export async function sweepLocations(locations: readonly StorageLocation[]) {
   sweepWebStorage('localStorage', locations)
   sweepWebStorage('sessionStorage', locations)
   for (const location of locations) {
@@ -1552,8 +1625,8 @@ export async function resetRegisteredState(context: ResetContext, ids?: readonly
   }
   for (const registration of registrations) {
     const reset = () => registration.reset?.(context)
-    const sweepLocations = () => sweep(registration.locations)
-    for (const step of registration.sweepFirst ? [sweepLocations, reset] : [reset, sweepLocations])
+    const sweep = () => sweepLocations(registration.locations)
+    for (const step of registration.sweepFirst ? [sweep, reset] : [reset, sweep])
       await run(step)
   }
   if (failures.length > 0)

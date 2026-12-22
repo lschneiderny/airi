@@ -8,7 +8,7 @@ import { PiniaColada } from '@pinia/colada'
 import { setActiveDisplayModelForSettings } from '@proj-airi/stage-shared/composables'
 import { createPinia, disposePinia } from 'pinia'
 import { createSyncedPiniaPlugin } from 'pinia-plugin-synced'
-import { afterAll, beforeAll, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick } from 'vue'
 import { createI18n } from 'vue-i18n'
 
@@ -18,7 +18,7 @@ import { injectKeyPiniaSynced } from '../libs/pinia/synced-context'
 import { useChatSessionStore } from '../stores/chat/session-store'
 import { useModsServerChannelStore } from '../stores/mods/api/channel-server'
 import { useAiriCardStore } from '../stores/modules/airi-card'
-import { locationMatches, resetRegisteredState, stateRegistry } from './state-registry'
+import { locationMatches, resetRegisteredState, stateRegistry, sweepLocations } from './state-registry'
 
 // Keep the model runtime outside this test. Creating the speech store needs no model download.
 vi.mock('../libs/inference/adapters/kokoro', () => ({
@@ -54,8 +54,10 @@ async function captureWrites(run: () => Promise<void>): Promise<ObservedWrite[]>
   for (const method of ['put', 'add'] as const) {
     const original = IDBObjectStore.prototype[method]
     vi.spyOn(IDBObjectStore.prototype, method).mockImplementation(function (this: IDBObjectStore, value: unknown, key?: IDBValidKey) {
+      // A store with a key path, as in the client databases, takes the key from the record.
+      const recordKey = typeof this.keyPath === 'string' ? Reflect.get(new Object(value), this.keyPath) : undefined
       writes.push({
-        entry: { area: 'indexedDB', database: this.transaction.db.name, store: this.name, key: String(key) },
+        entry: { area: 'indexedDB', database: this.transaction.db.name, store: this.name, key: String(key ?? recordKey) },
         site: siteOfWrite(),
       })
       return original.call(this, value, key)
@@ -164,6 +166,15 @@ function samplesOf(location: StorageLocation): StorageEntry[] {
       return 'store' in location
         ? [{ area: 'indexedDB', database: location.database, store: location.store, key: `${location.prefix ?? ''}sample` }]
         : [{ area: 'indexedDB', database: location.database, store: 'any', key: 'sample' }]
+    case 'client': {
+      const database = location.database === 'profile' ? 'profile-k7x9m2q4p8n1' : location.database
+      const keys = 'key' in location
+        ? [location.key]
+        : 'perModel' in location
+          ? [`avatar-default.${location.perModel}`, `avatar-model.model-a.${location.perModel}`]
+          : [`${'prefix' in location ? location.prefix : ''}sample`]
+      return keys.map(key => ({ area: 'indexedDB', database, store: location.store, key }))
+    }
     default:
       return []
   }
@@ -246,4 +257,114 @@ it('splits mixed owners without repeating their reset or changing its order', ()
       expect(registrations[splitIndex].reset).toBeUndefined()
     }
   }
+})
+
+describe('client databases', () => {
+  /** The stores of the client databases that these tests use, with their key paths. */
+  const databases = {
+    'profile-k7x9m2q4p8n1': { settings: 'key', characters: 'id', sync_meta: 'key' },
+    'profile-a1b2c3d4e5f6': { settings: 'key', characters: 'id', sync_meta: 'key' },
+    'device': { device_settings: 'key' },
+    'blobs': { files: 'key' },
+  }
+
+  function settled<T>(request: IDBRequest<T>): Promise<T> {
+    return new Promise((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+  }
+
+  async function createDatabase(name: string, stores: Record<string, string>) {
+    const request = indexedDB.open(name, 10)
+    request.onupgradeneeded = () => Object.entries(stores).forEach(([store, keyPath]) => request.result.createObjectStore(store, { keyPath }))
+    ;(await settled(request)).close()
+  }
+
+  async function withStore<T>(database: string, store: string, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+    const db = await settled(indexedDB.open(database))
+    try {
+      return await settled(run(db.transaction(store, 'readwrite').objectStore(store)))
+    }
+    finally {
+      db.close()
+    }
+  }
+
+  const putRow = (database: string, store: string, row: object) => withStore(database, store, target => target.put(row))
+  const keysOf = (database: string, store: string) => withStore(database, store, target => target.getAllKeys())
+
+  beforeEach(async () => {
+    for (const [name, stores] of Object.entries(databases))
+      await createDatabase(name, stores)
+  })
+
+  afterEach(async () => {
+    for (const name of Object.keys(databases))
+      await settled(indexedDB.deleteDatabase(name))
+  })
+
+  it('matches the rows of a store by key, prefix, model, or as a whole, in the database of any profile', () => {
+    const row = (database: string, store: string, key: string): StorageEntry => ({ area: 'indexedDB', database, store, key })
+    const language: StorageLocation = { area: 'client', database: 'profile', store: 'settings', key: 'app.language' }
+    const scale: StorageLocation = { area: 'client', database: 'profile', store: 'settings', perModel: 'live2d.scale' }
+    const images: StorageLocation = { area: 'client', database: 'blobs', store: 'files', prefix: 'chat-assets:' }
+    const characters: StorageLocation = { area: 'client', database: 'profile', store: 'characters' }
+
+    expect(locationMatches(language, row('profile-k7x9m2q4p8n1', 'settings', 'app.language'))).toBe(true)
+    expect(locationMatches(language, row('profile-a1b2c3d4e5f6', 'settings', 'app.language'))).toBe(true)
+    expect(locationMatches(language, row('profile-k7x9m2q4p8n1', 'settings', 'app.language-old'))).toBe(false)
+    expect(locationMatches(language, row('profile-k7x9m2q4p8n1', 'sync_meta', 'app.language'))).toBe(false)
+    expect(locationMatches(language, row('device', 'settings', 'app.language'))).toBe(false)
+    expect(locationMatches(scale, row('profile-k7x9m2q4p8n1', 'settings', 'avatar-model.model-a.live2d.scale'))).toBe(true)
+    expect(locationMatches(scale, row('profile-k7x9m2q4p8n1', 'settings', 'avatar-default.live2d.scale'))).toBe(true)
+    expect(locationMatches(scale, row('profile-k7x9m2q4p8n1', 'settings', 'avatar-model.live2d.scale'))).toBe(false)
+    expect(locationMatches(scale, row('profile-k7x9m2q4p8n1', 'settings', 'avatar-model.model-a.three.scale'))).toBe(false)
+    expect(locationMatches(images, row('blobs', 'files', 'chat-assets:a'))).toBe(true)
+    expect(locationMatches(images, row('blobs', 'files', 'device:a'))).toBe(false)
+    expect(locationMatches(characters, row('profile-k7x9m2q4p8n1', 'characters', 'any'))).toBe(true)
+  })
+
+  it('captures a row by the key inside the record', async () => {
+    const writes = await captureWrites(async () => {
+      await putRow('profile-k7x9m2q4p8n1', 'settings', { key: 'app.language', value: 'en' })
+      await putRow('profile-k7x9m2q4p8n1', 'characters', { id: 'card-a', card: {} })
+    })
+
+    expect(writes.map(write => write.entry)).toEqual([
+      { area: 'indexedDB', database: 'profile-k7x9m2q4p8n1', store: 'settings', key: 'app.language' },
+      { area: 'indexedDB', database: 'profile-k7x9m2q4p8n1', store: 'characters', key: 'card-a' },
+    ])
+  })
+
+  it('sweeps moved state from its old key and from the rows of every profile, and nothing else', async () => {
+    localStorage.setItem('example/moved', '1')
+    for (const profile of ['profile-k7x9m2q4p8n1', 'profile-a1b2c3d4e5f6']) {
+      for (const key of ['example.moved', 'example.other', 'avatar-default.live2d.scale', 'avatar-model.model-a.live2d.scale'])
+        await putRow(profile, 'settings', { key })
+      await putRow(profile, 'characters', { id: 'card-a' })
+      await putRow(profile, 'sync_meta', { key: 'local:chat' })
+    }
+    await putRow('device', 'device_settings', { key: 'example.deleted-at' })
+    await putRow('blobs', 'files', { key: 'chat-assets:a' })
+    await putRow('blobs', 'files', { key: 'device:a' })
+
+    await sweepLocations([
+      { area: 'localStorage', key: 'example/moved', legacy: true },
+      { area: 'client', database: 'profile', store: 'settings', key: 'example.moved' },
+      { area: 'client', database: 'profile', store: 'settings', perModel: 'live2d.scale' },
+      { area: 'client', database: 'profile', store: 'characters' },
+      { area: 'client', database: 'device', store: 'device_settings', key: 'example.deleted-at', kept: true },
+      { area: 'client', database: 'blobs', store: 'files', prefix: 'chat-assets:' },
+    ])
+
+    expect(localStorage.getItem('example/moved')).toBeNull()
+    for (const profile of ['profile-k7x9m2q4p8n1', 'profile-a1b2c3d4e5f6']) {
+      expect(await keysOf(profile, 'settings')).toEqual(['example.other'])
+      expect(await keysOf(profile, 'characters')).toEqual([])
+      expect(await keysOf(profile, 'sync_meta')).toEqual(['local:chat'])
+    }
+    expect(await keysOf('device', 'device_settings')).toEqual(['example.deleted-at'])
+    expect(await keysOf('blobs', 'files')).toEqual(['device:a'])
+  })
 })

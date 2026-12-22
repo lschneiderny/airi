@@ -592,6 +592,9 @@ async function seedMarker(location: StorageLocation): Promise<Array<() => Promis
       }
       return [async () => left(`indexedDB ${location.database}/${store} ${key}`, await withStore(location.database, store, 'readonly', target => target.get(key)) !== undefined)]
     }
+    case 'client':
+      // The client databases need the key paths of their engine, so a plain marker cannot seed them.
+      throw new Error(`No marker for ${location.database}/${location.store}`)
     case 'opfs': {
       const name = 'directory' in location ? location.directory : `display-model-${marker}`
       const root = await navigator.storage.getDirectory()
