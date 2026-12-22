@@ -87,7 +87,7 @@ it('lets a second window open its data only after the first one has transferred 
     entered.resolve()
     await acknowledged.promise
     events.push('acknowledged')
-    return { configured: true, revision: 1, keyPreview: '' }
+    return { revision: 1 }
   })
   const first = openClientData({ goClient: main.client, readLegacyArtistry })
   await entered.promise
