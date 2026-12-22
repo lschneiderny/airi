@@ -13,6 +13,7 @@ import { useChatStore } from './chat'
 import { useChatSessionStore } from './chat/session-store'
 import { useMemoryStore } from './memory'
 import { useAiriCardStore } from './modules/airi-card'
+import { useSituationStore } from './situation'
 
 /**
  * One import from another AI app, as the device records it. The sessions of the import carry its id in their
@@ -63,6 +64,7 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
   const sessions = useChatSessionStore()
   const memory = useMemoryStore()
   const cards = useAiriCardStore()
+  const situation = useSituationStore()
 
   /** The count of sessions that each import still has. */
   const sessionCounts = computed(() => {
@@ -226,6 +228,8 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
     }
 
     const imported = Object.values(sessions.sessionMetas).filter(meta => meta.imported?.batchId === batch.id)
+    // The threads that the characters derived from the chats go before the first chat, because a second undo finds no chat.
+    situation.forget({ scope: 'sessions', sessionIds: imported.map(meta => meta.sessionId) })
     const [listed, unlisted] = partition(imported, meta => cards.cards.has(meta.characterId))
     await chat.deleteSessions(listed.map(meta => meta.sessionId))
     // A character that is not in the list gets no new empty session.

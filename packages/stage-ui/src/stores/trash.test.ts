@@ -35,6 +35,7 @@ const removeEntries = vi.fn(async (_ids: string[]) => {})
 
 vi.mock('./modules/airi-card', () => ({ useAiriCardStore: () => ({ cards, notifyCardRemoval, restoreCardFromTrash }) }))
 vi.mock('./chat', () => ({ useChatStore: () => ({ deleteSessions }) }))
+vi.mock('./situation', () => ({ useSituationStore: () => ({ forget: () => {} }) }))
 vi.mock('./chat/session-store', () => ({ useChatSessionStore: () => ({ characterSessionIds }) }))
 // A store unwraps its refs, so the mock gives `entries` as a plain array.
 vi.mock('./memory', () => ({

@@ -111,6 +111,17 @@ function readChats(): string[] {
   return JSON.parse(localStorage.getItem('settings/situation-inner')!).extractedThrough.map((entry: { sessionId: string }) => entry.sessionId)
 }
 
+/** The chats that thread extraction knows when the storage starts to delete the first chat. */
+function readChatsAtFirstDeletion() {
+  const known = Promise.withResolvers<string[]>()
+  const deleteSession = chatSessionsRepo.deleteSession
+  vi.spyOn(chatSessionsRepo, 'deleteSession').mockImplementation(async (sessionId) => {
+    known.resolve(readChats())
+    await deleteSession(sessionId)
+  })
+  return known.promise
+}
+
 async function memoriesOf(cardId: string) {
   return (await memoryRepo.list()).filter(entry => entry.persona === cardId).map(entry => entry.body)
 }
@@ -182,17 +193,20 @@ describe('a character in the recycle bin', () => {
   })
 
   // ROOT CAUSE:
-  // The purge deleted the chats past the chat store, so what the character derived from them stayed.
+  // What the character derived from the chats went after them, in the window that speaks. A window that closed in between
+  // left it for good, because a second purge finds no chat.
   it('takes along what the character derived from its chats', async () => {
     const { leader, settings } = await createWindows()
     const luna = await createLuna(leader)
     const kept = await createLuna(leader)
     readThrough(leader, [luna.sessionId, kept.sessionId])
     await settings.cards.removeCard(luna.id)
+    const atFirstDeletion = readChatsAtFirstDeletion()
 
     await settings.trash.purgeExpired(afterRetention())
 
-    await vi.waitFor(() => expect(readChats()).toEqual([kept.sessionId]))
+    expect(await atFirstDeletion).toEqual([kept.sessionId])
+    expect(readChats()).toEqual([kept.sessionId])
   })
 
   it('stays in the recycle bin when the storage fails, and goes whole at the next purge', async () => {
@@ -375,7 +389,7 @@ describe('the undo of a chat import', () => {
   })
 
   // ROOT CAUSE:
-  // The undo deleted the chats past the chat store, so what the character derived from them stayed.
+  // What the characters derived from the chats went after them, so a window that closed in between left it for good.
   it('takes along what the characters derived from the imported chats', async () => {
     const { leader, settings } = await createWindows()
     const existing = leader.cards.activeCardId
@@ -384,10 +398,12 @@ describe('the undo of a chat import', () => {
     const imported = Object.values(leader.sessions.sessionMetas).filter(meta => meta.imported?.batchId === batch.id).map(meta => meta.sessionId)
     expect(imported).toHaveLength(3)
     readThrough(leader, [ownChat, ...imported])
+    const atFirstDeletion = readChatsAtFirstDeletion()
 
     await settings.migration.remove(batch.id)
 
-    await vi.waitFor(() => expect(readChats()).toEqual([ownChat]))
+    expect(await atFirstDeletion).toEqual([ownChat])
+    expect(readChats()).toEqual([ownChat])
   })
 
   // ROOT CAUSE:

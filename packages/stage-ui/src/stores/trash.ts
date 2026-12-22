@@ -11,6 +11,7 @@ import { useChatStore } from './chat'
 import { useChatSessionStore } from './chat/session-store'
 import { useMemoryStore } from './memory'
 import { useAiriCardStore } from './modules/airi-card'
+import { useSituationStore } from './situation'
 
 function isExpired(item: TrashItem, now: Date) {
   return !isAfter(trashExpiresAt(item), now)
@@ -89,7 +90,10 @@ export const useTrashStore = defineStore('trash', () => {
         // Only a purge needs the chats and memories. Pages that list the recycle bin must not start the chat sessions.
         const sessionIds = await useChatSessionStore(pinia).characterSessionIds(characterId)
         const memory = useMemoryStore(pinia)
-        // The chat store also stops the work of the chats and forgets what the character derived from them.
+        // The threads that the character derived from the chats go before the first chat, because a second purge finds no
+        // chat. This window leads, so they are gone at once.
+        useSituationStore(pinia).forget({ scope: 'sessions', sessionIds })
+        // The chat store also stops the work of the chats.
         await useChatStore(pinia).deleteSessions(sessionIds, { leaveEmpty: true })
 
         await memory.ready()
