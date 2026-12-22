@@ -5,7 +5,7 @@ import type { InferenceServiceProvider, ProviderValidationStatus } from '../../l
 import { useLocalStorage } from '@vueuse/core'
 import { nanoid } from 'nanoid'
 import { defineStore } from 'pinia'
-import { computed } from 'vue'
+import { computed, toRaw } from 'vue'
 
 import { providerStorageKeys } from '../../constants/settings-storage'
 import { getDefinedProvider } from '../../libs/providers'
@@ -75,6 +75,17 @@ export const useProviderConfigStore = defineStore('provider-config', () => {
     return providers.value[providerId]?.config
   }
 
+  /**
+   * Returns the stored provider without its reactive proxy.
+   *
+   * Spreading the reactive record copies nested config objects as proxies into the raw state.
+   * A stored proxy fails `structuredClone` when the config leaves this store.
+   */
+  function getRawProvider(providerId: string) {
+    const provider = providers.value[providerId]
+    return provider ? toRaw(provider) : undefined
+  }
+
   function ensureProvider(providerId: string, definitionId: string, config: Record<string, unknown> = {}) {
     const current = providers.value[providerId]
     if (current)
@@ -119,7 +130,7 @@ export const useProviderConfigStore = defineStore('provider-config', () => {
    * Returns false if the provider no longer exists.
    */
   async function patchProviderConfig(providerId: string, patch: Record<string, unknown>) {
-    const provider = providers.value[providerId]
+    const provider = getRawProvider(providerId)
     if (!provider)
       return false
 
@@ -138,7 +149,7 @@ export const useProviderConfigStore = defineStore('provider-config', () => {
    * store and can overwrite newer leader state.
    */
   async function setProviderModel(providerId: string, model: string) {
-    const provider = providers.value[providerId]
+    const provider = getRawProvider(providerId)
     if (!provider)
       return
 
@@ -148,11 +159,9 @@ export const useProviderConfigStore = defineStore('provider-config', () => {
     }
   }
 
-  /**
-   * Seeds a discovered default without replacing a model selected by the user.
-   */
+  /** Stores a default from a model catalog, for example the server default. A model that the user already picked stays. */
   async function setProviderModelIfUnset(providerId: string, model: string) {
-    const provider = providers.value[providerId]
+    const provider = getRawProvider(providerId)
     if (!provider)
       return
 

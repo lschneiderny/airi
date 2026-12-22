@@ -25,6 +25,7 @@ export { createChatHooks } from './runtime/agent-hooks'
 export { canonicalCueText } from './runtime/canonical-cue-text'
 export type {
   ChatAttachment,
+  ChatInputMode,
   ChatOrchestratorLifecycleRecord,
   ChatOrchestratorLLMPort,
   ChatOrchestratorPromptProjection,
@@ -44,6 +45,7 @@ export { createContextRegistry } from './runtime/context-registry'
 export { cueComplianceOutcome, cueComplianceRates } from './runtime/cue-compliance'
 export type { CueComplianceCounts, CueComplianceOutcome, CueComplianceRates } from './runtime/cue-compliance'
 export { CUE_CONTRACT_FIXTURES, cueContractFixtures } from './runtime/cue-contract-fixtures'
+export { ChatSetupError, classifyFailure, NetworkFailure } from './runtime/failure'
 export { useLlmmarkerParser } from './runtime/llm-marker-parser'
 export {
   isContentArrayRelatedError,
@@ -52,7 +54,7 @@ export {
   streamFrom,
 } from './runtime/llm-service'
 export { decisionOptions, isBackgroundRecipe, judgeDecision, matchKeywordRecipes, MODEL_DECIDES_STEPS, usableRecipes } from './runtime/recipe'
-export type { DecisionAction, DecisionOption, DecisionQuestion, Recipe, RecipeDecision } from './runtime/recipe'
+export type { DecisionAction, DecisionOption, DecisionQuestion, Recipe, RecipeCard, RecipeContent, RecipeDecision, RecipeHostLane, RecipePermission } from './runtime/recipe'
 export { ChunkInvariantError, replayReply, replayReplyAtEveryChunking } from './runtime/reply-replay'
 export type { ReplyReplay } from './runtime/reply-replay'
 export {
@@ -67,15 +69,19 @@ export type {
 export { mergeLoadedSessionMessages } from './session/merge-loaded-session-messages'
 export type {
   ChatAssistantMessage,
+  ChatCardSnapshot,
   ChatChoice,
+  ChatFailure,
   ChatHistoryItem,
   ChatInvokedSkill,
   ChatMessage,
+  ChatPartWake,
   ChatQuestion,
   ChatSlices,
   ChatSlicesBreak,
   ChatSlicesCard,
   ChatSlicesChoices,
+  ChatSlicesPart,
   ChatSlicesSticker,
   ChatSlicesText,
   ChatSlicesToolCall,

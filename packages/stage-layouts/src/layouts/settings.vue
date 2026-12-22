@@ -4,6 +4,7 @@ import { PageHeader } from '@proj-airi/stage-ui/components'
 import { settingsFullBleedHostKey } from '@proj-airi/stage-ui/composables/settings-full-bleed'
 import { useSettingsSearchReveal } from '@proj-airi/stage-ui/composables/use-settings-search'
 import { useProviderStore } from '@proj-airi/stage-ui/stores/providers/provider'
+import { useRecipesStore } from '@proj-airi/stage-ui/stores/recipes'
 import { useTheme } from '@proj-airi/ui'
 import { computed, onMounted, provide, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -45,6 +46,7 @@ provide(settingsFullBleedHostKey, {
 const { isDark: dark } = useTheme()
 const { t } = useI18n()
 const providersStore = useProviderStore()
+const recipesStore = useRecipesStore()
 const routeMeta = computed(() => route.meta as {
   titleKey?: string
   subtitleKey?: string
@@ -66,10 +68,19 @@ const providerTitle = computed(() => {
   return providersStore.findProviderDefinition(providerId)?.nameLocalize({ t })
 })
 
+/** The edit page of a recipe shows the name of the recipe as its title. */
+const recipeTitle = computed(() => {
+  const match = /^\/settings\/modules\/memory-long-term-recipes\/([^/]+)$/.exec(route.path)
+  if (!match || match[1] === 'new')
+    return undefined
+  const id = decodeURIComponent(match[1]!)
+  return recipesStore.recipes.find(recipe => recipe.id === id)?.name
+})
+
 // const activeSettingsTutorial = ref('default')
 const routeHeaderMetadata = computed(() => {
   const { titleKey, subtitleKey, title, subtitle } = routeMeta.value
-  const resolvedTitle = titleKey ? t(titleKey) : title
+  const resolvedTitle = (titleKey ? t(titleKey) : title) ?? recipeTitle.value
   const resolvedSubtitle = subtitleKey ? t(subtitleKey) : subtitle
 
   if (resolvedTitle || resolvedSubtitle) {

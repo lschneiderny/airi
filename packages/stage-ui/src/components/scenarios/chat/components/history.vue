@@ -1,16 +1,19 @@
 <script setup lang="ts">
 import type { VirtualizerHandle } from 'virtua/vue'
+import type { Component } from 'vue'
 
 import type { ChatToolCallRerunEvent, ToolCallRerunRequest } from '../../../../stores/tool-call-rerun'
 import type { ChatHistoryItem, StreamingAssistantMessage } from '../../../../types/chat'
+import type { ChatSendFlight } from '../composables/chat-send-flight'
 import type { ChatHistoryReplyPayload } from '../reply'
 import type { ChatToolCallRendererRegistry, ChatToolCallWidgetRegistry } from './tool-call-renderer'
 
 import { useNow } from '@vueuse/core'
 import { Virtualizer } from 'virtua/vue'
-import { computed, useTemplateRef } from 'vue'
+import { computed, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import JournalPreviewModal from '../JournalPreviewModal.vue'
 import ChatAssistantItem from './assistant-item.vue'
 import ChatHistoryScrollContainer from './chat-history-scroll-container.vue'
 import ChatErrorItem from './error-item.vue'
@@ -21,9 +24,11 @@ import ChatUnpromptedCue from './unprompted-cue.vue'
 import ChatUserItem from './user-item.vue'
 import ChatWordlessChip from './wordless-chip.vue'
 
+import { retrySource } from '../../../../stores/chat/retry'
 import { useChatHistoryScroll } from '../composables/use-chat-history-scroll'
 import { useChatHistoryTopFade } from '../composables/use-chat-history-top-fade'
 import { useVirtualizerBottomAlignment, useVirtualizerScroll } from '../composables/use-virtualizer-scroll'
+import { useRecipeCardRegistrations } from '../recipe-cards'
 import { getChatHistoryItemCopyText, getChatHistoryItemKey, isUnpromptedCue, isWordlessReply } from '../utils'
 
 defineOptions({
@@ -34,6 +39,8 @@ const props = withDefaults(defineProps<{
   messages: ChatHistoryItem[]
   streamingMessage?: StreamingAssistantMessage
   sending?: boolean
+  /** Carries a message that the owner sends from the composer into its bubble. */
+  sendFlight?: ChatSendFlight
   assistantLabel?: string
   userLabel?: string
   errorLabel?: string
@@ -77,6 +84,8 @@ const props = withDefaults(defineProps<{
   toolCallRenderers?: ChatToolCallRendererRegistry
   /** Widgets for tool results. Each assistant message passes them to its tool call groups. */
   toolCallWidgets?: ChatToolCallWidgetRegistry
+  /** What an app shows under a group of tool calls. Each assistant message passes it on. */
+  toolCallAddon?: Component
   /**
    * `true` shows the messages without the actions that change the conversation: reply, retry, delete, and the rerun of
    * a tool call. Copy stays. An archived conversation is read-only until the user restores it.
@@ -105,15 +114,19 @@ const emit = defineEmits<{
   (e: 'toolCallRerun', payload: ChatToolCallRerunEvent): void
 }>()
 
+// The cards of the usable recipes draw their parts in the chat.
+useRecipeCardRegistrations()
+
 /** Keeps about two mobile viewports ready so fast flicks do not expose an unmounted gap. */
 const CHAT_HISTORY_OVERSCAN = 600
 
 const scrollContainerRef = useTemplateRef<InstanceType<typeof ChatHistoryScrollContainer>>('scroll-container')
 const chatHistoryRef = computed<HTMLElement | null>(() => scrollContainerRef.value?.viewport ?? null)
+const chatHistoryAreaRef = computed<HTMLElement | null>(() => scrollContainerRef.value?.area ?? null)
 const virtualizerRef = useTemplateRef<VirtualizerHandle>('virtualizer')
 const tailInset = computed(() => props.tailInset)
-const { scrollToIndex } = useVirtualizerScroll({
-  tailInset,
+const { scrollToTail, cancelScrollToTail } = useVirtualizerScroll({
+  container: chatHistoryRef,
   virtualizer: virtualizerRef,
 })
 
@@ -131,8 +144,42 @@ const showStreamingPlaceholder = computed(() => (streaming.value.slices?.length 
 function shouldShowPlaceholder(message: ChatHistoryItem) {
   return !!streaming.value.id && message.id === streaming.value.id
 }
+// The reply that streams now, until the chat stores it.
+const streamingReply = computed(() => {
+  const streamId = streaming.value.id
+  return props.sending && streamId && !props.messages.some(message => message.role === 'assistant' && message.id === streamId)
+    ? streaming.value
+    : undefined
+})
+// A message that the owner sent shows at once, with the id that the chat stores it with, so the history makes room in
+// the frame of the send, and the stored message takes over the same row.
+const sentMessages = computed<ChatHistoryItem[]>(() => (props.sendFlight?.messages.value ?? [])
+  .filter(sent => !props.messages.findLast(message => message.id === sent.id))
+  .map(sent => ({ id: sent.id, role: 'user', content: sent.text, replyToMessageId: sent.replyToMessageId, createdAt: sent.sentAt })))
+watch(() => props.messages, (messages) => {
+  for (const sent of props.sendFlight?.messages.value ?? []) {
+    if (messages.findLast(message => message.id === sent.id))
+      props.sendFlight?.settle(sent.id)
+  }
+})
+// The chat stores a sent message after the reply that streamed when it was sent, and before the reply that it starts.
+const replyBeforeSent = new Map<string, string | undefined>()
+watch(() => props.sendFlight?.messages.value, (sent = []) => {
+  for (const message of sent) {
+    if (!replyBeforeSent.has(message.id))
+      replyBeforeSent.set(message.id, streamingReply.value?.id)
+  }
+  for (const id of replyBeforeSent.keys()) {
+    if (!sent.some(message => message.id === id))
+      replyBeforeSent.delete(id)
+  }
+}, { flush: 'sync', immediate: true })
+// A sent message that shows before the chat stores it is not in the chat yet, so nobody replies to it or deletes it.
+function isSentMessage(message: ChatHistoryItem) {
+  return sentMessages.value.includes(message)
+}
 function canReplyToMessage(message: ChatHistoryItem) {
-  if (props.readonly || !message.id || isUnpromptedCue(message))
+  if (props.readonly || !message.id || isUnpromptedCue(message) || isSentMessage(message))
     return false
 
   if (message.role !== 'assistant' && message.role !== 'user')
@@ -148,33 +195,13 @@ function canReplyToMessage(message: ChatHistoryItem) {
   return getChatHistoryItemCopyText(message).trim().length > 0
 }
 const renderMessages = computed<ChatHistoryItem[]>(() => {
-  if (!props.sending)
-    return props.messages
-
-  const streamId = streaming.value.id
-  if (!streamId)
-    return props.messages
-
-  const hasStreamAlready = props.messages.some(message => message.role === 'assistant' && message.id === streamId)
-  if (hasStreamAlready)
-    return props.messages
-
-  return [...props.messages, streaming.value]
+  const reply = streamingReply.value
+  const sent = sentMessages.value
+  if (!reply)
+    return sent.length > 0 ? [...props.messages, ...sent] : props.messages
+  const sentAfterReply = sent.filter(message => message.id && replyBeforeSent.get(message.id) === reply.id)
+  return [...props.messages, ...sent.filter(message => !sentAfterReply.includes(message)), reply, ...sentAfterReply]
 })
-/** A retry resends the user message before the error; a cue holds no user words to resend. */
-function isRetrySource(message: ChatHistoryItem | undefined) {
-  return message?.role === 'user' && !isUnpromptedCue(message)
-}
-function canRetryMessageAt(index: number) {
-  if (props.readonly)
-    return false
-
-  const precedingMessage = renderMessages.value[index - 1]
-  if (precedingMessage?.role === 'assistant' && precedingMessage.interrupted)
-    return isRetrySource(renderMessages.value[index - 2])
-
-  return isRetrySource(precedingMessage)
-}
 const messagesById = computed(() => new Map(
   renderMessages.value.flatMap(message => message.id ? [[message.id, message] as const] : []),
 ))
@@ -202,13 +229,16 @@ const { itemProps, renderedItems } = useVirtualizerBottomAlignment({
 
 const { followTail } = useChatHistoryScroll({
   container: chatHistoryRef,
+  scrollArea: chatHistoryAreaRef,
   items: renderedItems,
   messages: renderMessages,
   getKey: getChatHistoryItemKey,
-  scrollToIndex,
+  scrollToTail,
+  cancelScrollToTail,
   tailInset,
   passive: computed(() => props.passive),
   hiddenBefore: computed(() => props.expiredBefore),
+  sendFlight: computed(() => props.sendFlight),
 })
 useChatHistoryTopFade({
   container: chatHistoryRef,
@@ -229,6 +259,14 @@ function emitDeleteMessage(message: ChatHistoryItem, index: number) {
     index,
     key: getChatHistoryItemKey(message, index),
   })
+}
+
+function retryStateAt(index: number) {
+  const source = retrySource(props.messages, index)
+  if (source === 'desktop-action')
+    return source
+  if (!props.readonly && typeof source === 'number')
+    return props.sending ? 'busy' : 'available'
 }
 
 function emitRetryMessage(message: ChatHistoryItem, index: number) {
@@ -313,6 +351,7 @@ function emitToolCallRerun(
           <ChatHistoryMessageFrame
             :key="getChatHistoryItemKey(message, index)"
             :data-chat-message-role="message.role"
+            :data-chat-message-id="message.id"
             :variant="variant"
             :scroll-container="chatHistoryRef"
             :reply-enabled="canReplyToMessage(message)"
@@ -324,10 +363,9 @@ function emitToolCallRerun(
               :message="message"
               :label="labels.error"
               :retry-label="labels.retry"
-              :can-retry="canRetryMessageAt(index)"
+              :retry-state="retryStateAt(index)"
               :can-delete="!readonly"
               :show-placeholder="sending && index === renderMessages.length - 1"
-              :scroll-container="chatHistoryRef"
               :variant="variant"
               :surface="surface"
               @copy="emitCopyMessage(message, index)"
@@ -348,11 +386,11 @@ function emitToolCallRerun(
               :can-reply="canReplyToMessage(message)"
               :show-placeholder="shouldShowPlaceholder(message) && showStreamingPlaceholder"
               :streaming="shouldShowPlaceholder(message)"
-              :scroll-container="chatHistoryRef"
               :variant="variant"
               :surface="surface"
               :tool-call-renderers="toolCallRenderers"
               :tool-call-widgets="toolCallWidgets"
+              :tool-call-addon="toolCallAddon"
               :can-delete="!readonly"
               :can-rerun="!readonly"
               @copy="emitCopyMessage(message, index)"
@@ -377,8 +415,7 @@ function emitToolCallRerun(
               :label="labels.user"
               :reply-target="getReplyTarget(message)"
               :can-reply="canReplyToMessage(message)"
-              :can-delete="!readonly"
-              :scroll-container="chatHistoryRef"
+              :can-delete="!readonly && !isSentMessage(message)"
               :variant="variant"
               :surface="surface"
               :align-start="alignUserStart"
@@ -391,4 +428,6 @@ function emitToolCallRerun(
       </template>
     </Virtualizer>
   </ChatHistoryScrollContainer>
+  <!-- The image viewer of the chat. The image card of every bubble opens it. -->
+  <JournalPreviewModal />
 </template>

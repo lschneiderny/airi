@@ -5,6 +5,7 @@ import type { Plugin } from 'vue'
 import { createSyncedPiniaPlugin } from 'pinia-plugin-synced'
 
 import { onPageHide } from '../page-hide'
+import { deserializeFollowerSnapshot } from './replicated-chat-history'
 import { injectKeyPiniaSynced } from './synced-context'
 
 export { injectKeyPiniaSynced, syncedRoles, usePiniaSynced } from './synced-context'
@@ -32,6 +33,7 @@ export function setupSynced(options: Pick<SyncedOptions, 'leadership'> = {}): { 
     // default kept the newest 128, whose results grew the replicated state.
     commandHistoryLimit: 1,
     ...options,
+    ...(options.leadership === 'follower-only' ? { deserialize: deserializeFollowerSnapshot } : {}),
     onError(error) {
       console.error('[stage-synced-pinia] Synchronization failed:', error)
     },

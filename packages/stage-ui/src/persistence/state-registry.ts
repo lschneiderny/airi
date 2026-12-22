@@ -394,27 +394,23 @@ export const stateRegistry = defineStateRegistry([
   {
     id: 'recipes',
     owner: 'useRecipesStore',
-    writers: ['packages/stage-ui/src/database/repos/recipes.repo.ts', 'packages/stage-ui/src/stores/recipes.ts'],
+    writers: [
+      'packages/stage-ui/src/database/repos/recipes.repo.ts',
+      'packages/stage-ui/src/database/repos/recipe-storage.repo.ts',
+      'packages/stage-ui/src/stores/recipes.ts',
+    ],
     tier: 4,
     exception: 'Recipes',
     locations: [
       { area: 'indexedDB', database: 'airi-recipes', store: 'recipes' },
+      // What the cards of the recipes keep. The recipe reset also clears it.
+      { area: 'indexedDB', database: 'airi-recipe-storage', store: 'records' },
       { area: 'localStorage', key: 'recipes/custom', legacy: true },
+      { area: 'localStorage', key: 'recipes/proposals-enabled', legacy: true },
     ],
     reset: ({ pinia }) => useRecipesStore(pinia).resetState(),
   },
 
-  {
-    id: 'recipe-settings',
-    owner: 'useRecipesStore',
-    writers: ['packages/stage-ui/src/stores/recipes.ts'],
-    tier: 'plain',
-    upstream: 'bd4f30391',
-    // The preceding recipes reset also resets this live toggle; do not run it twice.
-    locations: [
-      { area: 'localStorage', key: 'recipes/proposals-enabled' },
-    ],
-  },
   {
     id: 'airi-cards',
     owner: 'useAiriCardStore',
@@ -446,6 +442,14 @@ export const stateRegistry = defineStateRegistry([
       // The threads extracted from the sessions are derived from their messages, so they go with them.
       useSituationStore(pinia).forget({ scope: 'threads' })
     },
+  },
+  {
+    id: 'card-wakes',
+    owner: 'useCardRuntimeStore',
+    writers: ['packages/stage-ui/src/database/repos/card-wakes.repo.ts'],
+    tier: 4,
+    // Which card parts wait for a timer. The chat reset before it deletes the parts, so an armed wake finds none.
+    locations: [{ area: 'indexedDB', database: 'keyval-store', store: 'keyval', prefix: 'airi-local:card-wakes:' }],
   },
   {
     id: 'chat-assets',
@@ -1204,6 +1208,14 @@ export const stateRegistry = defineStateRegistry([
     tier: 'plain',
     upstream: 'bd4f30391',
     locations: [{ area: 'localStorage', key: 'ui/chat/settings/send-mode' }],
+  },
+  {
+    id: 'approval-consents',
+    owner: 'useRememberedApprovalConsents',
+    writers: ['apps/stage-tamagotchi/src/renderer/composables/use-session-approval.ts'],
+    tier: 'plain',
+    upstream: '132d1ef4e',
+    locations: [{ area: 'localStorage', key: 'ui/chat/settings/approval-consents' }],
   },
   {
     id: 'io-tracer-label-width',

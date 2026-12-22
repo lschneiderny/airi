@@ -28,6 +28,8 @@ storage.mount('memory', indexedDbDriver({ dbName: 'airi-memory', storeName: 'ent
 storage.mount('recipes', indexedDbDriver({ dbName: 'airi-recipes', storeName: 'recipes' }))
 /** Character state, one record for each character card, keyed by the card ID. */
 storage.mount('character-state', indexedDbDriver({ dbName: 'airi-character-state', storeName: 'cards' }))
+/** What the cards of a recipe keep beyond one part, for a recipe whose code asks for it. One record for each recipe and account. */
+storage.mount('recipe-storage', indexedDbDriver({ dbName: 'airi-recipe-storage', storeName: 'records' }))
 /** The sticker library. Entries and images have their own key prefixes. */
 storage.mount('stickers', indexedDbDriver({ dbName: 'airi-sticker-library', storeName: 'records' }))
 /** The stage item library. Entries and files have their own key prefixes. */

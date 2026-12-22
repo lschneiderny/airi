@@ -24,6 +24,7 @@ import { array, object, parse, parseJson, pipe, record, safeParse, string, unkno
 import { computed, shallowRef, toRaw } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import { useAnalytics } from '../../composables/use-analytics'
 import { DEFAULT_ARTISTRY_WIDGET_SPAWNING_PROMPT } from '../../constants/prompts/character-defaults'
 import { formatLive2DActPrompt } from '../../constants/prompts/live2d-act'
 import { chatSessionsRepo } from '../../database/repos/chat-sessions.repo'
@@ -189,6 +190,7 @@ export const useAiriCardStore = defineStore('airi-card', () => {
   // Pinia can then be another one, so keep the Pinia that owns this store.
   const pinia = getActivePinia()
   const { t } = useI18n()
+  const { trackCharacterCreated } = useAnalytics()
   const displayModels = useDisplayModelsStore()
 
   const cards = useLocalStorageManualReset<Map<string, AiriCard>>('airi-cards', new Map(), { listenToStorageChanges: false })
@@ -312,13 +314,14 @@ export const useAiriCardStore = defineStore('airi-card', () => {
   }
 
   /**
-   * `source` feeds the `card_created` analytics event: `scratch` = built in
+   * `source` feeds the `character_created` analytics event: `scratch` = built in
    * the creation dialog, `import` = ccv3 JSON upload, `duplicate` = cloned
    * from an existing card (profile switcher), `template` = created from the
-   * character template on a device without characters. Required so a new call site
+   * character template on a device without characters, `migration` = created
+   * by an import from another AI app. Required so a new call site
    * can't silently degrade creation attribution.
    */
-  const addCard = async (card: AiriCard | Card | ccv3.CharacterCardV3, source: 'scratch' | 'import' | 'duplicate' | 'template', displayModelId?: string) => {
+  const addCard = async (card: AiriCard | Card | ccv3.CharacterCardV3, source: 'scratch' | 'import' | 'duplicate' | 'template' | 'migration', displayModelId?: string) => {
     const newCardId = nanoid()
     const newCard = newAiriCard(toRaw(card))
     cards.value.set(newCardId, newCard)
@@ -330,7 +333,11 @@ export const useAiriCardStore = defineStore('airi-card', () => {
     if (!cards.value.has(activeCardId.value))
       await activateCard(newCardId)
 
-    captureAnalyticsEvent('card_created', { card_id: newCardId, source })
+    trackCharacterCreated({
+      character_id: newCardId,
+      character_type: 'card',
+      source,
+    })
     return newCardId
   }
 

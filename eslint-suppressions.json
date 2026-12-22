@@ -9,11 +9,6 @@
       "count": 10
     }
   },
-  "apps/stage-tamagotchi/src/main/services/airi/computer-use/requests.ts": {
-    "airi/no-dynamic-i18n-key": {
-      "count": 5
-    }
-  },
   "apps/stage-tamagotchi/src/main/services/airi/io-trace-recording/register.ts": {
     "ts/no-explicit-any": {
       "count": 2
@@ -61,7 +56,12 @@
   },
   "apps/stage-tamagotchi/src/renderer/components/InteractiveArea.vue": {
     "airi/no-dynamic-i18n-key": {
-      "count": 2
+      "count": 1
+    }
+  },
+  "apps/stage-tamagotchi/src/renderer/components/approval-lane.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
     }
   },
   "apps/stage-tamagotchi/src/renderer/components/chat-tool-renderers/computer-use-read-image-tool-call-widget.vue": {
@@ -210,11 +210,6 @@
     }
   },
   "apps/stage-tamagotchi/src/renderer/pages/settings/system/window-shortcuts.vue": {
-    "airi/no-dynamic-i18n-key": {
-      "count": 1
-    }
-  },
-  "apps/stage-tamagotchi/src/renderer/pages/terminal-approval.vue": {
     "airi/no-dynamic-i18n-key": {
       "count": 1
     }
@@ -499,6 +494,16 @@
       "count": 1
     }
   },
+  "packages/stage-pages/src/components/extension-import/extension-import-review.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 13
+    }
+  },
+  "packages/stage-pages/src/components/extension-import/use-extension-import.ts": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 4
+    }
+  },
   "packages/stage-pages/src/pages/devtools/character-state/components/character-state-controls.vue": {
     "airi/no-dynamic-i18n-key": {
       "count": 2
@@ -571,12 +576,12 @@
   },
   "packages/stage-pages/src/pages/settings/data/migrate.vue": {
     "airi/no-dynamic-i18n-key": {
-      "count": 51
+      "count": 58
     }
   },
   "packages/stage-pages/src/pages/settings/modules/components/recipe-editor.vue": {
     "airi/no-dynamic-i18n-key": {
-      "count": 24
+      "count": 63
     }
   },
   "packages/stage-pages/src/pages/settings/modules/hearing/wake-words.vue": {
@@ -589,14 +594,19 @@
       "count": 11
     }
   },
-  "packages/stage-pages/src/pages/settings/modules/memory-long-term-recipes.vue": {
+  "packages/stage-pages/src/pages/settings/modules/memory-long-term-recipes/[recipeId].vue": {
     "airi/no-dynamic-i18n-key": {
-      "count": 26
+      "count": 1
+    }
+  },
+  "packages/stage-pages/src/pages/settings/modules/memory-long-term-recipes/index.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 44
     }
   },
   "packages/stage-pages/src/pages/settings/modules/tool-cards.vue": {
     "airi/no-dynamic-i18n-key": {
-      "count": 18
+      "count": 11
     }
   },
   "packages/stage-pages/src/pages/settings/providers/artistry/comfyui.vue": {
@@ -766,7 +776,7 @@
   },
   "packages/stage-ui/src/components/scenarios/chat/components/approval-card.vue": {
     "airi/no-dynamic-i18n-key": {
-      "count": 6
+      "count": 10
     }
   },
   "packages/stage-ui/src/components/scenarios/chat/components/background-tasks.vue": {
@@ -775,6 +785,11 @@
     }
   },
   "packages/stage-ui/src/components/scenarios/chat/components/composer-voice-input.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 2
+    }
+  },
+  "packages/stage-ui/src/components/scenarios/chat/components/error-item.vue": {
     "airi/no-dynamic-i18n-key": {
       "count": 2
     }
@@ -804,6 +819,11 @@
       "count": 6
     }
   },
+  "packages/stage-ui/src/components/scenarios/chat/components/script-card.vue": {
+    "airi/no-dynamic-i18n-key": {
+      "count": 1
+    }
+  },
   "packages/stage-ui/src/components/scenarios/chat/components/send-button.vue": {
     "airi/no-dynamic-i18n-key": {
       "count": 1
@@ -816,7 +836,7 @@
   },
   "packages/stage-ui/src/components/scenarios/chat/components/tool-call-group.vue": {
     "airi/no-dynamic-i18n-key": {
-      "count": 21
+      "count": 25
     }
   },
   "packages/stage-ui/src/components/scenarios/chat/components/tool-call-judgment-widget.vue": {

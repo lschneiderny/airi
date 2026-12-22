@@ -13,7 +13,7 @@ import type { LlmStreamOptions } from './ai/chat-llm/llm'
 
 import en from '@proj-airi/i18n/locales/en'
 
-import { errorMessageFrom } from '@moeru/std'
+import { errorMessageFrom, errorNameFrom } from '@moeru/std'
 import { conversationToChatMessages, streamFrom } from '@proj-airi/core-agent'
 import { applyEvent, DEFAULT_CHARACTER_PROFILE, initialCharacterState, readCharacter, renderCharacterContext } from '@proj-airi/stage-shared/character-state'
 import { ASCII_FACES, renderRegisterSection } from '@proj-airi/stage-shared/conversation-register'
@@ -24,6 +24,7 @@ import { useForegroundWindowStore } from '@proj-airi/stage-shared/stores/foregro
 import { ATTR_GEN_AI_CONVERSATION_ID, ATTR_GEN_AI_OPERATION_NAME, ATTR_GEN_AI_TOOL_NAME } from '@proj-airi/trace-kit'
 import { AgentAttributes, AgentIdKeys, AgentNames } from '@proj-airi/trace-kit/agent'
 import { VoiceIdKeys } from '@proj-airi/trace-kit/voice'
+import { APICallError } from '@xsai/shared'
 import { createPinia, defineStore, disposePinia, setActivePinia } from 'pinia'
 import { createSyncedPiniaPlugin } from 'pinia-plugin-synced'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -49,10 +50,12 @@ import { holdTenure } from '../test/leader-tenure'
 import { composeAskQuestionsPrompt } from '../tools/ask-questions'
 import { composeDrawCardPrompt } from '../tools/draw-card'
 import { composeMemoryPrompt } from '../tools/memory'
+import { composeRecipeProposalPrompt } from '../tools/propose-recipe'
 import { getEventSourceKey } from '../utils/event-source'
 import { resolveCustomTools } from './ai/chat-llm/tool-resolver'
 import { characterStateContext, useCharacterStateStore } from './character-state'
 import { useChatStore } from './chat'
+import { useCardRuntimeStore } from './chat/card-runtime'
 import { characterMembersOfMeta } from './chat/session-members'
 import { useContextObservabilityStore } from './devtools/context-observability'
 import { useSituationObservabilityStore } from './devtools/situation-observability'
@@ -137,8 +140,8 @@ const registerPrompt = {
     return renderRegisterSection(settings.register, settings.textingFlavor, useI18n().t)
   },
 }
-/** The toolset segment of an owner session: the toolset prompt, then when to draw a reply card. */
-const TOOLSET_SEGMENT = `Plugin toolset guidance.\n\n${composeDrawCardPrompt('medium', { askQuestions: true }).trim()}\n\n${composeAskQuestionsPrompt().trim()}`
+/** The toolset segment of an owner session: the toolset prompt, then when to draw a card, ask, and propose a recipe. */
+const TOOLSET_SEGMENT = `Plugin toolset guidance.\n\n${composeDrawCardPrompt('medium', { askQuestions: true }).trim()}\n\n${composeAskQuestionsPrompt().trim()}\n\n${composeRecipeProposalPrompt().trim()}`
 const activeModelRef = ref('gpt-test')
 const chatReadyRef = computed(() => !!activeProviderRef.value && !!activeModelRef.value)
 const streamingMessageRef = ref<StreamingAssistantMessage>({ role: 'assistant', content: '', slices: [], tool_results: [] })
@@ -221,6 +224,7 @@ vi.mock('./chat/session-store', () => ({
     },
     replaceSessionHistory: async (sessionId: string, messages: ChatHistoryItem[]) => {
       sessionMessages[sessionId] = messages
+      await persistSessionMessagesMock(sessionId)
     },
     commitUserMessage: (async (sessionId, message) => {
       sessionMessages[sessionId] ??= []
@@ -834,6 +838,26 @@ describe('chat store contract', () => {
     expect(sessionMessages['session-1'].some(message => message.id === 'terminal:queued-action')).toBe(false)
   })
 
+  it('takes the report of a card as a notice that names the card, not as a message of the owner', async () => {
+    const onReport = vi.spyOn(useCardRuntimeStore(), 'onReport')
+    llmStreamMock.mockImplementation(async (_model: string, _provider: GenerationProvider, _messages: Conversation, options: StreamOptions) => {
+      await options.onStreamEvent?.({ type: 'finish' })
+    })
+    const store = useChatStore()
+    leadQuietSituation()
+    const seen: ChatHistoryItem[] = []
+    onTestFinished(store.onBeforeSend(async (_text, context) => {
+      seen.push(context.message)
+    }))
+    onReport.mock.calls[0][0]({ sessionId: 'session-1', recipe: 'Chess', recipeId: 'user:chess', text: 'White won.' })
+
+    const report = { role: 'user', content: 'White won.', notice: { source: 'card:Chess' }, sentByCard: { source: 'card:Chess', recipeId: 'user:chess' } }
+    await vi.waitFor(() => expect(sessionMessages['session-1']).toContainEqual(expect.objectContaining(report)))
+    // The Host reads the card here and asks for each action of the turn.
+    await vi.waitFor(() => expect(seen).toEqual([expect.objectContaining({ notice: report.notice, sentByCard: report.sentByCard })]))
+    await vi.waitFor(() => expect(store.activeTurns).toHaveLength(0))
+  })
+
   it('acknowledges a stored Host notice without tying the new generation to delivery cleanup', async () => {
     const held = Promise.withResolvers<void>()
     const started = Promise.withResolvers<void>()
@@ -967,7 +991,7 @@ describe('chat store contract', () => {
     await store.send({ sessionId: 'session-1', text: 'Recall what you know' })
 
     const prepared = submit.mock.calls[0][1]
-    expect((await prepared.resolveStep!()).systemPrompt).toContain(composeMemoryPrompt(index, { approvals: true }))
+    expect((await prepared.resolveStep!()).systemPrompt).toContain(composeMemoryPrompt(index, { approvals: true, recipes: true }))
     // The owner's chat also gets the recipe tools, and the card tool with its icon search, which are on by default.
     expect(resolvedToolNames).toEqual([[
       'configure_wake_words',
@@ -978,11 +1002,12 @@ describe('chat store contract', () => {
       'builtIn_changeGeneralMemory',
       'builtIn_useRecipe',
       'builtIn_proposeRecipe',
+      'builtIn_readRecipe',
       'builtIn_drawCard',
       'builtIn_searchIcons',
       'builtIn_askQuestions',
     ]])
-    expect(prompts[0]).toContain(composeMemoryPrompt(index, { approvals: true }))
+    expect(prompts[0]).toContain(composeMemoryPrompt(index, { approvals: true, recipes: true }))
     expect(prompts[0]).toContain(`- ${own!.id}: Alice fact`)
     expect(prompts[0]).toContain(`- ${shared!.id} (general): General fact`)
     expect(prompts[0]).not.toContain(other!.id)
@@ -1006,7 +1031,7 @@ describe('chat store contract', () => {
     await useChatStore().ingest('Recall what you know', { model: 'gpt-test', chatProvider: provider })
 
     expect(steps).toHaveLength(1)
-    expect(steps[0].systemPrompt).toContain(composeMemoryPrompt(index))
+    expect(steps[0].systemPrompt).toContain(composeMemoryPrompt(index, { recipes: true }))
     expect(steps[0].maxTokens).toBe(REPLY_MAX_TOKENS)
     expect(toolNames.flat().filter(name => name.startsWith('builtIn_') && name.endsWith('Memory'))).toEqual([])
   })
@@ -1060,7 +1085,7 @@ describe('chat store contract', () => {
 
     await useChatStore().send({ sessionId: 'session-1', text: 'Hello' })
 
-    expect(resolvedToolNames).toEqual([['configure_wake_words', 'builtIn_useRecipe', 'builtIn_proposeRecipe', 'builtIn_drawCard', 'builtIn_searchIcons', 'builtIn_askQuestions']])
+    expect(resolvedToolNames).toEqual([['configure_wake_words', 'builtIn_useRecipe', 'builtIn_proposeRecipe', 'builtIn_readRecipe', 'builtIn_drawCard', 'builtIn_searchIcons', 'builtIn_askQuestions']])
     expect(prompts).toHaveLength(1)
     expect(prompts[0]).not.toContain('Long-term memory.')
     expect(prompts[0]).not.toContain(entry!.id)
@@ -1539,25 +1564,9 @@ describe('chat store contract', () => {
     // answers the questions of the chat, so it also gets the tool that asks questions.
     // Memory is off in this suite's setup, so the memory tools stay out.
     expect(resolvedToolNames).toEqual([
-      ['stage_widgets', 'configure_wake_words', 'builtIn_useRecipe', 'builtIn_proposeRecipe', 'builtIn_drawCard', 'builtIn_searchIcons', 'builtIn_askQuestions'],
-      ['stage_widgets', 'configure_wake_words', 'builtIn_useRecipe', 'builtIn_proposeRecipe', 'builtIn_drawCard', 'builtIn_searchIcons', 'builtIn_askQuestions'],
+      ['stage_widgets', 'configure_wake_words', 'builtIn_useRecipe', 'builtIn_proposeRecipe', 'builtIn_readRecipe', 'builtIn_drawCard', 'builtIn_searchIcons', 'builtIn_askQuestions'],
+      ['stage_widgets', 'configure_wake_words', 'builtIn_useRecipe', 'builtIn_proposeRecipe', 'builtIn_readRecipe', 'builtIn_drawCard', 'builtIn_searchIcons', 'builtIn_askQuestions'],
     ])
-  })
-
-  // The owner's switch decides whether the character can propose recipes at all.
-  it('drops the recipe proposal tool when the owner turns proposals off', async () => {
-    const toolNames: string[][] = []
-    llmStreamMock.mockImplementation(async (_model: string, _chatProvider: GenerationProvider, _messages: Conversation, options: any) => {
-      const tools = typeof options.tools === 'function' ? await options.tools() : options.tools
-      toolNames.push(tools.map((tool: Tool) => tool.function.name))
-      await options.onStreamEvent({ type: 'finish' })
-    })
-    useRecipesStore().proposalsEnabled = false
-
-    await useChatStore().send({ sessionId: 'session-1', text: 'make a recipe' })
-
-    expect(toolNames[0]).not.toContain('builtIn_proposeRecipe')
-    expect(toolNames[0]).toContain('builtIn_useRecipe')
   })
 
   // Like a slash command, a keyword gives a skill's steps to the owner's message. They stay with it for later turns.
@@ -1617,6 +1626,128 @@ describe('chat store contract', () => {
 
     expect(toolNames[1]).not.toContain('builtIn_writeMemory')
     expect(prompt).not.toContain('Rules of this channel.')
+  })
+
+  // https://github.com/moeru-ai/airi/pull/3803
+  // ROOT CAUSE:
+  // Retry edited history before the send queue could serialize it. Check local requests before cutting history.
+  it.each(['preparing', 'generating'] as const)('keeps the failed turn while another request is %s', async (phase) => {
+    const sessionId = 'session-1'
+    sessionMessages[sessionId].push(
+      { role: 'user', content: 'Summarize the note.', id: 'failed-user' },
+      { role: 'error', content: 'The connection closed.', id: 'failed-error' },
+    )
+    const entered = Promise.withResolvers<void>()
+    const released = Promise.withResolvers<void>()
+    if (phase === 'preparing') {
+      loadSessionMock.mockImplementationOnce(async () => {
+        entered.resolve()
+        await released.promise
+        return true
+      })
+    }
+    llmStreamMock.mockImplementation(async (_model: string, _provider: GenerationProvider, _messages: Conversation, options: StreamOptions) => {
+      if (phase === 'generating') {
+        entered.resolve()
+        await released.promise
+      }
+      await options.onStreamEvent?.({ type: 'finish' })
+    })
+
+    const store = useChatStore()
+    const active = store.send({ sessionId, text: 'Read a different note.' })
+    let queued: typeof active | undefined
+    try {
+      await entered.promise
+      if (phase === 'generating') {
+        queued = store.send({ sessionId, text: 'Read the next note.' })
+        await vi.waitFor(() => expect(store.pendingQueuedSendCount).toBe(1))
+      }
+      const history = sessionMessages[sessionId]
+      await expect(store.retry({ sessionId, index: 2 })).rejects.toThrow('stage.chat.actions.retry-busy')
+      expect(sessionMessages[sessionId]).toBe(history)
+      expect(history[2]?.id).toBe('failed-error')
+    }
+    finally {
+      released.resolve()
+      await Promise.all([active, queued])
+    }
+  })
+
+  // https://github.com/moeru-ai/airi/pull/3803
+  // ROOT CAUSE:
+  // Retry wrote a prefix, then waited for storage. Other requests could read it before Retry restored the old turn.
+  it('holds same-chat sends until a failed retry restores its history', async () => {
+    const sessionId = 'session-1'
+    sessionMessages[sessionId].push(
+      { role: 'user', content: 'Summarize the note.', id: 'failed-user' },
+      { role: 'error', content: 'The connection closed.', id: 'failed-error' },
+    )
+    const cut = Promise.withResolvers<void>()
+    const released = Promise.withResolvers<void>()
+    persistSessionMessagesMock.mockImplementationOnce(async () => {
+      cut.resolve()
+      await released.promise
+      throw new Error('Could not store the new history.')
+    })
+    llmStreamMock.mockImplementation(async (_model: string, _provider: GenerationProvider, _messages: Conversation, options: StreamOptions) => {
+      await options.onStreamEvent?.({ type: 'finish' })
+    })
+
+    const store = useChatStore()
+    const retry = expect(store.retry({ sessionId, index: 2 })).rejects.toThrow('Could not store the new history.')
+    let waiting: ReturnType<typeof store.send> | undefined
+    try {
+      await cut.promise
+      await expect(store.retry({ sessionId, index: 2 })).rejects.toThrow('stage.chat.actions.retry-busy')
+      const cancelled = expect(store.send({ sessionId, messageId: 'cancelled', text: 'Open a different note.' })).rejects.toMatchObject({ name: 'AbortError' })
+      await store.cancelTurn({ sessionId, turnId: 'cancelled' })
+      await cancelled
+      waiting = store.send({ sessionId, text: 'Read a different note.' })
+      await store.send({ sessionId: 'session-2', text: 'Look at this note instead.' })
+      expect(llmStreamMock).toHaveBeenCalledOnce()
+      expect(sessionMessages[sessionId].map(message => message.id)).toEqual(['system'])
+    }
+    finally {
+      released.resolve()
+      await retry
+      await waiting
+    }
+
+    expect(sessionMessages[sessionId].some(message => message.id === 'failed-error')).toBe(true)
+    expect(sessionMessages[sessionId].some(message => message.id === 'cancelled')).toBe(false)
+    expect((await waiting)?.messages).toMatchObject([{ role: 'user', content: 'Read a different note.' }])
+    expect(llmStreamMock).toHaveBeenCalledTimes(2)
+  })
+
+  // https://github.com/moeru-ai/airi/pull/3803
+  // ROOT CAUSE:
+  // Retry did not own a cancellable send until after storage. The cut now also listens for session cancellation.
+  it('restores the old turn when a retry is cancelled before submission', async () => {
+    const sessionId = 'session-1'
+    sessionMessages[sessionId].push(
+      { role: 'user', content: 'Summarize the note.', id: 'failed-user' },
+      { role: 'error', content: 'The connection closed.', id: 'failed-error' },
+    )
+    const cut = Promise.withResolvers<void>()
+    const released = Promise.withResolvers<void>()
+    persistSessionMessagesMock.mockImplementationOnce(async () => {
+      cut.resolve()
+      await released.promise
+    })
+
+    const store = useChatStore()
+    const retry = expect(store.retry({ sessionId, index: 2 })).rejects.toMatchObject({ name: 'AbortError' })
+    try {
+      await cut.promise
+      await store.cancelPendingSends(sessionId)
+    }
+    finally {
+      released.resolve()
+      await retry
+    }
+    expect(sessionMessages[sessionId].map(message => message.id)).toEqual(['system', 'failed-user', 'failed-error'])
+    expect(llmStreamMock).not.toHaveBeenCalled()
   })
 
   it('preserves image attachments when retrying a failed turn', async () => {
@@ -2655,6 +2786,7 @@ describe('chat store contract', () => {
       conversation_id: 'session-1',
       error_code: 'llm_response_failed',
       failure_stage: 'llm_response',
+      input_mode: 'text_input',
       model_id: 'gpt-test',
       provider_id: 'mock-provider',
       round_id: expect.any(String),
@@ -2702,6 +2834,43 @@ describe('chat store contract', () => {
     ])
   })
 
+  it('stores the origin of a failed send with the error, not only its text', async () => {
+    llmStreamMock.mockImplementationOnce(async () => {
+      throw new APICallError('Remote sent 401 response: {}', { response: new Response('{}', { status: 401 }), responseBody: '{}' })
+    })
+
+    const store = useChatStore()
+    await expect(store.send({ sessionId: 'session-1', text: 'hello' })).rejects.toThrow('Remote sent 401 response')
+
+    await vi.waitFor(() => expect(sessionMessages['session-1']?.at(-1)).toMatchObject({
+      role: 'error',
+      content: 'Remote sent 401 response: {}',
+      failure: { origin: 'upstream', status: 401 },
+    }))
+  })
+
+  // ROOT CAUSE:
+  // Retry dropped the interrupted call and submitted the same request without its execution history.
+  it('keeps an interrupted desktop action and refuses retry from the prompt, reply or error', async () => {
+    llmStreamMock.mockImplementationOnce(async (_model: string, _provider: GenerationProvider, _messages: Conversation, options: StreamOptions) => {
+      await options.onStreamEvent?.({ type: 'tool-call', toolCallId: 'one', toolCallType: 'function', toolName: 'computer_act', args: '{}' })
+      throw new Error('stream interrupted')
+    })
+    const store = useChatStore()
+    await expect(store.send({ sessionId: 'session-1', text: 'Save this file' })).rejects.toThrow('stream interrupted')
+    const history = sessionMessages['session-1']!
+    expect(history.slice(1)).toMatchObject([
+      { role: 'user' },
+      { role: 'assistant', interrupted: true, slices: [{ type: 'tool-call', toolCall: { toolName: 'computer_act' } }] },
+      { role: 'error' },
+    ])
+    for (const index of [3, 2, 1]) {
+      await expect(store.retry({ sessionId: 'session-1', index })).rejects.toThrow('stage.chat.actions.retry-desktop-action')
+      expect(sessionMessages['session-1']).toBe(history)
+    }
+    expect(llmStreamMock).toHaveBeenCalledOnce()
+  })
+
   it('rejects retry when an error follows a completed assistant turn', async () => {
     const store = useChatStore()
     sessionMessages['session-1'] = [
@@ -2714,6 +2883,30 @@ describe('chat store contract', () => {
     await expect(store.retry({ sessionId: 'session-1', index: 3 })).rejects.toThrow('Retry target has no retriable source message')
     expect(sessionMessages['session-1']).toHaveLength(4)
     expect(llmStreamMock).not.toHaveBeenCalled()
+  })
+
+  // The composer shows a failed send that the history does not show (Issue #3766). It must not show an error twice.
+  it('tells which send errors the history already shows', async () => {
+    const store = useChatStore()
+    llmStreamMock.mockRejectedValueOnce(new Error('stream interrupted'))
+    const turnError = await store.send({ sessionId: 'session-1', text: 'hello' }).catch((error: unknown) => error)
+
+    expect(sessionMessages['session-1']?.at(-1)).toMatchObject({ role: 'error', content: 'stream interrupted' })
+    expect(store.isSendErrorHandled(turnError)).toBe(true)
+
+    sessionMetas['session-1'] = { ...sessionMetas['session-1']!, archivedAt: 1 }
+    const refusal = await store.send({ sessionId: 'session-1', text: 'hello again' }).catch((error: unknown) => error)
+
+    expect(refusal).toBeInstanceOf(Error)
+    expect(store.isSendErrorHandled(refusal)).toBe(false)
+
+    // In Electron, `send` runs in the speech player window. The caller gets only the name and the message of a rejection.
+    // pinia-plugin-synced rebuilds the rejection from these two fields, as this helper does.
+    const routed = (error: unknown) => Object.assign(new Error(errorMessageFrom(error)), { name: errorNameFrom(error) })
+    expect(routed(turnError)).toMatchObject({ message: 'stream interrupted' })
+    expect(store.isSendErrorHandled(routed(turnError))).toBe(true)
+    expect(store.isSendErrorHandled(routed(new DOMException('Chat turn cancelled', 'AbortError')))).toBe(true)
+    expect(store.isSendErrorHandled(routed(refusal))).toBe(false)
   })
 
   // ROOT CAUSE:

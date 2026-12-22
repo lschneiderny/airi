@@ -17,7 +17,7 @@ import {
   electronModelAssetsList,
   electronModelAssetStatusChanged,
 } from '../../../shared/eventa/model-assets'
-import { createWindowContext } from '../../libs/electron/window-context'
+import { createWindowBroadcast } from '../../libs/electron/window-broadcast'
 import { FileModelAssetStorage } from './model-asset-storage'
 
 // The renderer gets mirror URLs from the Vite plugin, but main owns desktop downloads.
@@ -34,32 +34,15 @@ const models: ModelAsset[] = Object.values(sherpawModels).map(model => ({
 }))
 
 /**
- * Serves installed model pairs from the user data directory.
- *
- * Triggering workflow:
- *
- * Sherpaw renderer `fetchSherpawModel`
- *   -> `airi-model://assets/<id>/<revision>/<file>`
- *     -> `protocol.handle`
- *       -> `ModelAssetRepository.open`
- * Sherpaw settings `cancelSherpawModelAssets`
- *   -> `electronModelAssetCancel`
- *     -> `ModelAssetRepository.cancel`
+ * Main owns the installed Sherpaw models. A renderer reads a model file only through the `airi-model` protocol, and
+ * changes the installed models only through these handlers.
  */
 export function setupSherpawModelAssets(context: ReturnType<typeof createContext>['context']): void {
   const storage = new FileModelAssetStorage(join(app.getPath('userData'), 'model-assets'))
   const repository = new ModelAssetRepository(models, storage)
-  // NOTICE:
-  // An unbound Eventa main context sends only to the sender of an incoming call.
-  // Download progress has no call sender, so it goes out on the context of each open window.
-  // Source: @moeru/eventa/adapters/electron/main createContext.
-  // Remove when Eventa supports broadcasts from an unbound main context.
-  repository.subscribe((status) => {
-    for (const window of BrowserWindow.getAllWindows()) {
-      const target = createWindowContext(window).context
-      void target.emit(electronModelAssetStatusChanged, status).catch(error => console.warn('Failed to publish model asset status:', error))
-    }
-  })
+  // Download progress has no call sender, so it goes to every open window.
+  const broadcast = createWindowBroadcast(error => console.warn('Failed to publish model asset status:', error))
+  repository.subscribe(status => broadcast(BrowserWindow.getAllWindows(), electronModelAssetStatusChanged, status))
 
   defineInvokeHandler(context, electronModelAssetsList, async () => {
     await Promise.all(models.map(model => repository.inspect(model.id)))

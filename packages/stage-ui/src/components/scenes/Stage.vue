@@ -79,6 +79,7 @@ import { useCharacterMindStore } from '../../stores/character-mind'
 import { characterProfileOf, useCharacterStateStore } from '../../stores/character-state'
 import { useAvatarTouchStore } from '../../stores/character/avatar-touch'
 import { useChatStore } from '../../stores/chat'
+import { useCardRuntimeStore } from '../../stores/chat/card-runtime'
 import { useChatSessionStore } from '../../stores/chat/session-store'
 import { useActComplianceStore } from '../../stores/devtools/act-compliance'
 import { useSituationObservabilityStore } from '../../stores/devtools/situation-observability'
@@ -218,6 +219,16 @@ const VRM_LIBRARY_ACTIONS: readonly ListedAction[] = LIBRARY_ACT_LABELS.map(labe
 const { onBeforeMessageComposed, onBeforeSend, onTokenLiteral, onTokenSpecial, onStreamEnd, onAssistantResponseEnd } = useChatStore()
 // This context registers the hooks that speak a reply, so chat actions must run here.
 const releaseSpeechPlayerRole = usePiniaSynced().addRole(syncedRoles.speechPlayer)
+// The runtimes of the recipe cards live where the chat turns run, so this context arms the wakes that parts wait for,
+// at the start and after the owner switches accounts.
+const cardRuntime = useCardRuntimeStore()
+watch(() => useChatSessionStore().index?.userId, (userId) => {
+  if (userId)
+    void cardRuntime.resumeAll()
+}, { immediate: true })
+// A proposal of the character lives as long as its card. One that a restart left without its call goes. The chat runs
+// the sweep where its turns run, because another context sees none of the calls that hold the cards.
+void useChatStore().dropOrphanProposals()
 const chatHookCleanups: Array<() => void> = []
 // WORKAROUND: clear previous handlers on unmount to avoid duplicate calls when this component remounts.
 //             We keep per-hook disposers instead of wiping the global chat hooks to play nicely with
@@ -1267,7 +1278,9 @@ chatHookCleanups.push(onBeforeMessageComposed(async (_message, context) => {
   // A touch reaction turn doses no mood from its own cues: the touch that started it already dosed mood.
   if (isTouchReaction(context.message))
     performanceConductor.markMoodless(context.turnId)
-  voice.startResponse(context)
+  // A turn that does not answer the owner waits for the reply that the owner hears. An unprompted turn can still be
+  // declined, so it must not stop that reply either.
+  voice.startResponse(context, { notice: context.origin === 'unprompted' || (context.message.role === 'user' && Boolean(context.message.notice)) })
   if (context.sessionId === chatSession.activeSessionId) {
     if (context.origin === 'unprompted')
       deferredSurfaceResets.add(context.turnId)

@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { cwd } from 'node:process'
+import { cwd, env } from 'node:process'
 
 import Vue from '@vitejs/plugin-vue'
 import UnoCSS from 'unocss/vite'
@@ -34,6 +34,7 @@ export default defineConfig({
       'embla-carousel-vue',
       'html2canvas',
       'node-vibrant/browser',
+      'pinia-plugin-synced',
       'reka-ui',
       'vaul-vue',
       'vue',
@@ -106,7 +107,10 @@ export default defineConfig({
               // Source: setIframeViewport in @vitest/browser orchestrator, createContext in @vitest/browser-playwright.
               // Removal condition: Vitest sizes the headless page to the browser viewport itself.
               contextOptions: { viewport: testViewport },
-              launchOptions: { args: ['--autoplay-policy=no-user-gesture-required', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] },
+              launchOptions: {
+                executablePath: env.AIRI_TEST_CHROMIUM_PATH || undefined,
+                args: ['--autoplay-policy=no-user-gesture-required', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
+              },
             }),
             instances: [
               { browser: 'chromium' },

@@ -2,6 +2,16 @@ import type { ChatHistoryItem, ChatToolReference, StoredNoticeTarget } from '@pr
 
 import type { ChatUnpromptedResult } from '../../stores/chat'
 
+/** The recipe card that wrote a notice, or that started the work whose result the notice carries. */
+type NoticeCard = NonNullable<ChatHistoryItem['sentByCard']>
+
+export interface NoticeInput {
+  source: string
+  text: string
+  messageId?: string
+  sentByCard?: NoticeCard
+}
+
 export interface NoticeOptions {
   waitForCompletion?: boolean
   signal?: AbortSignal
@@ -62,7 +72,13 @@ export class NoticeOwner {
 
   constructor(private readonly ports: NoticePorts) {}
 
-  async deliver(sessionId: string, notice: { source: string, text: string, messageId?: string }, options: NoticeOptions = {}): Promise<Receipt | undefined> {
+  /**
+   * Stores a notice and asks to announce it.
+   * A notice of a card keeps that card on its stored message, and so does a notice that continues a turn of a card, for
+   * example the result of a command that the owner approved there. The Host reads the card from the stored message and
+   * asks for each action, so an announcement never runs with the approval mode of the session.
+   */
+  async deliver(sessionId: string, notice: NoticeInput, options: NoticeOptions = {}): Promise<Receipt | undefined> {
     if (this.disposed || options.signal?.aborted)
       return
     const messageId = notice.messageId ?? this.ports.createId()
@@ -91,7 +107,7 @@ export class NoticeOwner {
     return receipt
   }
 
-  private async store(key: string, entry: PendingNotice, sessionId: string, messageId: string, notice: { source: string, text: string }, options: NoticeOptions, tools: ChatToolReference[]) {
+  private async store(key: string, entry: PendingNotice, sessionId: string, messageId: string, notice: NoticeInput, options: NoticeOptions, tools: ChatToolReference[]) {
     const before = this.ports.session.target(sessionId)
     if (!before?.owner || !await this.ports.session.load(sessionId)) {
       entry.accepted.resolve(undefined)
@@ -106,12 +122,17 @@ export class NoticeOwner {
     if (existing && (existing.role !== 'user' || existing.notice?.source !== notice.source))
       throw new Error('Notice identity belongs to another message')
 
+    // The card is read after the load. Unlike the tools, it only narrows what the turn can do.
+    const source = this.ports.session.messages(sessionId)?.find(message => message.role === 'user' && message.id === options.continueFrom?.turnId)
+    const sentByCard = notice.sentByCard ?? source?.sentByCard
+
     const receipt = await this.ports.session.commit(sessionId, {
       role: 'user',
       id: messageId,
       createdAt: this.ports.now(),
       content: notice.text,
       notice: { source: notice.source },
+      ...(sentByCard ? { sentByCard: { ...sentByCard } } : {}),
       ...(tools.length ? { tools } : {}),
     })
     entry.accepted.resolve({ sessionId, messageId: receipt.messageId })

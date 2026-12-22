@@ -106,7 +106,12 @@ describe('chat history follow on a break reveal', () => {
       vi.advanceTimersByTime(850)
       await nextTick()
       expect(screen.container.querySelectorAll('[data-chat-bubble]')).toHaveLength(2)
-      await settleFrames()
+      // The new bubble opens on a spring. The follow is judged once its height rests.
+      let height = -1
+      while (height !== history.scrollHeight) {
+        height = history.scrollHeight
+        await settleFrames()
+      }
     }
     return { history, atTail, streamBreak, revealSecondBubble }
   }

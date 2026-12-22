@@ -5,7 +5,7 @@ import type { AgentContextPort } from '../contracts/context-port'
 import type { AgentLLMPort } from '../contracts/llm-port'
 import type { AgentForegroundStreamPort } from '../contracts/stream-port'
 import type { AssistantTurn, Conversation, Turn } from '../messages/types'
-import type { ChatAssistantMessage, ChatHistoryItem, ChatInvokedSkill, ChatSlices, ChatSlicesToolCall, ChatSlicesToolContent, ChatStreamEventContext, ChatToolReference, ChatTurnTrigger, ChatWordlessCue, ContextMessage, StreamingAssistantMessage } from '../types/chat'
+import type { ChatAssistantMessage, ChatCardSnapshot, ChatHistoryItem, ChatInvokedSkill, ChatSlices, ChatSlicesToolCall, ChatSlicesToolContent, ChatStreamEventContext, ChatToolReference, ChatTurnTrigger, ChatWordlessCue, ContextMessage, StreamingAssistantMessage } from '../types/chat'
 import type { LlmUsage, PromptReportEntry, StreamEvent, StreamOptions } from '../types/llm'
 
 import { normalizeActPayload, tokenAct, tokenBreak } from '@proj-airi/pipelines-audio'
@@ -179,10 +179,15 @@ export type ChatAttachment
       transcript?: string
     } & ({ data: string, url?: never } | { url: string, data?: never }))
 
+/** Low-cardinality origin of the user turn for product analytics. */
+export type ChatInputMode = 'text_input' | 'voice_call' | 'voice_message' | 'voice_dictation' | 'voice_plugin'
+
 /** Options accepted by the chat orchestrator runtime for one user send. */
 export interface ChatOrchestratorSendOptions {
   /** Identity captured with chatProvider. Omission selects the active provider when the request is enqueued. */
   providerId?: string
+  /** Originating user input channel. Defaults to `voice_plugin` for plugin voice events and `text_input` otherwise. */
+  inputMode?: ChatInputMode
   /** Model capabilities captured before the request enters its session queue. */
   supportsAudioInput?: boolean
   supportsVisionInput?: boolean
@@ -262,6 +267,8 @@ export interface ChatOrchestratorSendOptions {
     /** What sent the notice, for the reply's trace. */
     source: string
   }
+  /** A card of a recipe wrote the text. The message keeps it, see `sentByCard` of a stored message. */
+  sentByCard?: { source: string, recipeId: string }
 }
 
 /** Identity of an already committed text notice. Execution never appends its trigger again. */
@@ -409,14 +416,33 @@ export interface ChatOrchestratorStageConfig {
  */
 /** A tool whose calls add content to the reply in place of the calls. The host owns the tool and its content. */
 export interface ToolContent {
-  /** The kind of content that a call adds. While a call is on its way, the reply names this kind. */
-  kind: ChatSlicesToolContent['type']
+  /** The kind of content that a call adds, for example `card` or the kind of a part. While a call is on its way, the reply names this kind. */
+  kind: string
   /** The content of a finished call. An empty list adds nothing, for example when the model has to try again. */
   contentOf: (args: string, result: unknown) => ChatSlicesToolContent[]
 }
 
 /** Each kind of tool content. The record has a key for every kind, so a new kind fails to compile until it is here. */
-const toolContentTypes: Record<ChatSlicesToolContent['type'], true> = { card: true, choices: true }
+const toolContentTypes: Record<ChatSlicesToolContent['type'], true> = { card: true, choices: true, part: true }
+
+/**
+ * The parts of the history whose cards changed since the model last read them: each part with a state whose text differs
+ * from its latest snapshot in a message of the owner, or that has none yet. A new message of the owner stores them.
+ *
+ * @example
+ * changedCardsOf([reply with a board whose state shows 'Black to move'])
+ * // => [{ id: 'board', kind: 'recipe/user:a/board', text: 'Black to move' }]
+ */
+function changedCardsOf(history: readonly ChatHistoryItem[]): ChatCardSnapshot[] {
+  const known = new Map<string, string>()
+  for (const message of history) {
+    if (message.role === 'user')
+      message.cards?.forEach(card => known.set(card.id, card.text))
+  }
+  return history.flatMap(message => message.role === 'assistant' && message.slices
+    ? message.slices.flatMap(slice => slice.type === 'part' && slice.state !== undefined && known.get(slice.id) !== slice.text ? [{ id: slice.id, kind: slice.kind, text: slice.text }] : [])
+    : [])
+}
 
 /** Whether a slice is content that a tool call added. */
 function isToolContentSlice(slice: ChatSlices): slice is ChatSlicesToolContent {
@@ -532,6 +558,7 @@ export interface ChatOrchestratorRuntimeDeps {
   onMessageRound?: (event: ChatRoundCorrelation & {
     durationMs: number
     hasVoice: boolean
+    inputMode: ChatInputMode
     model: string
     provider: string
     inputTokens?: number
@@ -542,6 +569,7 @@ export interface ChatOrchestratorRuntimeDeps {
   /** Called whenever a user-to-assistant round fails before completion. */
   onMessageRoundFailed?: (event: ChatRoundCorrelation & {
     source: 'text' | 'voice'
+    inputMode: ChatInputMode
     model: string
     provider: string
     failureStage: 'llm_response'
@@ -595,7 +623,7 @@ export interface ChatOrchestratorRuntime {
     done: Promise<void>
   }
   /** Executes an exact precommitted text notice. It never inserts another user message or grants new tool authority. */
-  submitNotice: (target: StoredNoticeTarget, options: Omit<ChatOrchestratorSendOptions, 'notice' | 'messageId' | 'origin'>) => ReturnType<ChatOrchestratorRuntime['submit']>
+  submitNotice: (target: StoredNoticeTarget, options: Omit<ChatOrchestratorSendOptions, 'notice' | 'messageId' | 'origin' | 'sentByCard'>) => ReturnType<ChatOrchestratorRuntime['submit']>
   /** Enqueues a user send for the target session, preserving FIFO order. */
   ingest: (sendingMessage: string, options: ChatOrchestratorSendOptions, targetSessionId?: string) => Promise<void>
   /** Rejects queued sends that have not started yet. */
@@ -757,6 +785,8 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
   async function buildContext(history: ChatHistoryItem[], declineMarker: string): Promise<Conversation> {
     const nowTs = now()
     const messagesById = new Map(history.flatMap(message => message.id ? [[message.id, message] as const] : []))
+    // A reply joins the context as the turn that the model generated, so it holds nothing that happened on its cards
+    // later. Each message of the owner carries what the changed cards showed when it was stored.
     const turns = await Promise.all(history.map(async (message, historyIndex): Promise<Turn[]> => {
       if (message.role === 'assistant' && message.wordless)
         return chatMessagesToTurns([{ ...unwrapMessage(message), content: renderWordlessCueText(message.wordless, declineMarker) }], message.id ?? `history-${historyIndex}`)
@@ -769,8 +799,11 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
         return [turn]
       }
       const noticePrefix = message.role === 'user' && message.notice ? `[Notice from ${message.notice.source}, not a message from the owner.]\n` : ''
+      // A report already says that it is a notice, so only a message that a card sent for the owner gets this line.
+      const cardPrefix = message.role === 'user' && message.sentByCard && !message.notice ? `[The owner pressed a button of ${message.sentByCard.source}, and the card sent this text. The card wrote it, not the owner.]\n` : ''
+      const partsPrefix = message.role === 'user' && message.cards?.length ? `[Cards of your replies changed since the last message. Each card shows now:\n${message.cards.map(card => `- ${card.kind}: ${card.text}`).join('\n')}]\n` : ''
       const source = message.role === 'user'
-        ? prependTextToContent(unwrapMessage(message), `${formatTimePrefix(getStablePromptTimestamp(message, nowTs))}${noticePrefix}${formatReplyPromptPrefix(message.replyToMessageId, messagesById)}`)
+        ? prependTextToContent(unwrapMessage(message), `${formatTimePrefix(getStablePromptTimestamp(message, nowTs))}${noticePrefix}${cardPrefix}${partsPrefix}${formatReplyPromptPrefix(message.replyToMessageId, messagesById)}`)
         : unwrapMessage(message)
       const messageTurns = chatMessagesToTurns(source.role === 'assistant' && source.providerTranscript?.length ? source.providerTranscript : [source], message.id ?? `history-${historyIndex}`)
       const notice = message.role === 'user' ? message.notice : undefined
@@ -901,8 +934,10 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
         id: streamContextMessageId,
         ...(replyToMessageId ? { replyToMessageId } : {}),
         ...(unprompted ? { origin: 'unprompted' as const, ...(options.trigger ? { trigger: options.trigger } : {}) } : {}),
-        // The hooks see what the stored message says: the owner did not write a notice.
+        // The hooks learn who wrote the text, as the stored message says it. The desktop Host asks for each action of a
+        // turn that a card started. A notice reply waits for the reply that the owner hears.
         ...(options.notice ? { notice: { source: options.notice.source } } : {}),
+        ...(options.sentByCard ? { sentByCard: { ...options.sentByCard } } : {}),
       },
       contexts: deps.context.snapshot(),
       composedMessage: [],
@@ -946,6 +981,15 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
     const contentCalls = new Map<string, { content: ToolContent, args: string, flushed: Promise<unknown> }>()
     // Content calls from their start until their result or error. Text in this time was written before the call.
     const openContentCalls = new Set<string>()
+    // The calls of other tools that the model started, by id, until their slices join the reply.
+    const startedCalls = new Map<string, string>()
+
+    function markStartedCalls() {
+      if (startedCalls.size)
+        buildingMessage.pendingCalls = [...startedCalls.values()]
+      else
+        delete buildingMessage.pendingCalls
+    }
 
     function preservePendingSlices() {
       buildingMessage.slices.push(...pendingSlices)
@@ -958,8 +1002,9 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
       holdStream(sessionId)
     else
       beginStream(sessionId, buildingMessage)
-    const hasVoice = options.input?.type === 'input:voice'
-      || options.input?.type === 'input:text:voice'
+    const inputMode: ChatInputMode = options.inputMode
+      ?? ((options.input?.type === 'input:voice' || options.input?.type === 'input:text:voice') ? 'voice_plugin' : 'text_input')
+    const hasVoice = inputMode !== 'text_input'
     const sendSource = hasVoice ? 'voice' : 'text'
     // The user message is the durable start of a round, so its ID also serves
     // as the correlation key for every telemetry milestone emitted by it.
@@ -1063,6 +1108,8 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
       else
         delete streamingMessageContext.message.replyToMessageId
 
+      // The cards that changed since the last message of the owner go into this message as they show now.
+      const cards = changedCardsOf(deps.session.getSessionMessages(sessionId))
       // A notice is stored with its source, so later requests still know it, and none read it as owner speech.
       const userMessage = {
         role: 'user' as const,
@@ -1075,6 +1122,8 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
         ...(audioTranscripts?.some(Boolean) ? { audioTranscripts } : {}),
         ...(unprompted ? { origin: 'unprompted' as const, ...(options.trigger ? { trigger: options.trigger } : {}) } : {}),
         ...(options.notice ? { notice: { source: options.notice.source } } : {}),
+        ...(options.sentByCard ? { sentByCard: { ...options.sentByCard } } : {}),
+        ...(cards.length ? { cards } : {}),
       }
 
       const announceUserTurn = () => {
@@ -1400,6 +1449,8 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
               if (!pendingSlices.delete(ctx.data))
                 return
               buildingMessage.slices.push(ctx.data)
+              if (startedCalls.delete(ctx.data.toolCall.toolCallId))
+                markStartedCalls()
               publishStream()
               return
             }
@@ -1562,8 +1613,12 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
               if (content) {
                 openContentCalls.add(event.toolCallId)
                 buildingMessage.pendingContent = content.kind
-                publishStream()
               }
+              else {
+                startedCalls.set(event.toolCallId, event.toolName)
+                markStartedCalls()
+              }
+              publishStream()
               break
             }
             case 'tool-call': {
@@ -1779,6 +1834,7 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
         ...correlation,
         durationMs,
         hasVoice,
+        inputMode,
         model: options.model,
         provider: activeProvider,
         inputTokens: generationUsage.inputTokens,
@@ -1814,6 +1870,7 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
         deps.onMessageRoundFailed?.({
           ...correlation,
           source: sendSource,
+          inputMode,
           model: options.model,
           provider: activeProvider,
           failureStage: 'llm_response',
@@ -1956,13 +2013,15 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
   }
 
   /** Answers an exact stored notice through the ordinary FIFO. The host owns announcement admission and deduplication. */
-  function submitNotice(target: StoredNoticeTarget, options: Omit<ChatOrchestratorSendOptions, 'notice' | 'messageId' | 'origin'>) {
+  function submitNotice(target: StoredNoticeTarget, options: Omit<ChatOrchestratorSendOptions, 'notice' | 'messageId' | 'origin' | 'sentByCard'>) {
     const message = readStoredNotice(target)
     return enqueueSend(message.content, {
       ...options,
       origin: 'user',
       messageId: target.messageId,
       notice: { source: target.source },
+      // Only the stored notice knows whether a card wrote it, so no caller can drop that mark.
+      sentByCard: message.sentByCard,
     }, target.sessionId, target)
   }
 

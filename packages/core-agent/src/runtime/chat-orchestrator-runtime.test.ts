@@ -316,6 +316,19 @@ describe('createChatOrchestratorRuntime', () => {
     expect(harness.stream).toHaveBeenCalledOnce()
   })
 
+  it('names the card of a stored notice to the hooks, so the Host never treats its turn as the owner\'s', async () => {
+    const harness = createHarness()
+    const target = { sessionId: 'session-1', messageId: 'notice-1', source: 'card:Chess', generation: 1 }
+    const sentByCard = { source: 'card:Chess', recipeId: 'user:chess' }
+    harness.sessionMessages['session-1'].push({ role: 'user', id: target.messageId, content: 'White won.', notice: { source: target.source }, sentByCard })
+    const seen: unknown[] = []
+    harness.runtime.hooks.onBeforeSend(async (_text, context) => {
+      seen.push(context.message)
+    })
+    await harness.runtime.submitNotice(target, { model: 'test', chatProvider: provider }).done
+    expect(seen).toEqual([expect.objectContaining({ notice: { source: target.source }, sentByCard })])
+  })
+
   it.each(['source', 'generation', 'message'] as const)('refuses a stored notice when its %s identity changed', (field) => {
     const harness = createHarness()
     const target = { sessionId: 'session-1', messageId: 'notice-1', source: 'host:task', generation: 1 }
@@ -1623,6 +1636,7 @@ describe('createChatOrchestratorRuntime', () => {
       roundId: 'user-id',
       durationMs: 360,
       hasVoice: true,
+      inputMode: 'voice_plugin',
       inputTokens: 12,
       model: 'gpt-test',
       outputTokens: 8,
@@ -1763,12 +1777,28 @@ describe('createChatOrchestratorRuntime', () => {
       conversationId: 'session-1',
       errorCode: 'llm_response_failed',
       failureStage: 'llm_response',
+      inputMode: 'text_input',
       model: 'gpt-test',
       provider: 'mock-provider',
       roundId: 'user-id',
       source: 'text',
       turnIndex: 1,
     }])
+  })
+
+  it('marks explicit voice_call inputMode as voice telemetry without plugin input metadata', async () => {
+    const harness = createHarness()
+
+    await harness.runtime.ingest('hello from voice call', {
+      model: 'gpt-test',
+      chatProvider: provider,
+      inputMode: 'voice_call',
+    })
+
+    expect(harness.telemetry.messageRound).toEqual([expect.objectContaining({
+      hasVoice: true,
+      inputMode: 'voice_call',
+    })])
   })
 
   it('emits a round failure for later turns without repeating activation failure', async () => {

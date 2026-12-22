@@ -1,4 +1,4 @@
-import type { SpeechOutput } from '@proj-airi/core-agent'
+import type { SpeechAudio, SpeechOutput } from '@proj-airi/core-agent'
 
 import type { VoiceHostSnapshot } from '../services/speech/bus'
 
@@ -275,4 +275,156 @@ it('issue #3153: disabling speech preserves the chat turn and its tool handlers'
   expect(voice.activeTurns).toEqual([])
   expect(cancelChat).not.toHaveBeenCalled()
   await expect(generation.done).resolves.toEqual({ type: 'completed' })
+})
+
+// Several speech inputs can end before the first reply starts. Each input starts its own turn.
+// The reply to an older input kept speaking when a newer reply started, so the two replies played at once.
+it('stops an older reply of the session when a newer turn starts, and keeps replies of other sessions', async () => {
+  const pinia = createPinia()
+  let voice!: ReturnType<typeof useVoiceStore>
+  const app = createApp({ setup() {
+    voice = useVoiceStore()
+    return () => null
+  } }).use(pinia).use(createI18n({ legacy: false, locale: 'en', messages: { en: {} }, missingWarn: false, fallbackWarn: false }))
+  const container = document.createElement('div')
+  app.mount(container)
+  cleanups.push(() => {
+    app.unmount()
+    disposePinia(pinia)
+  })
+
+  useSpeechStore(pinia).enabled = true
+  const chat = useChatStore(pinia)
+  const cancelChat = vi.spyOn(chat, 'cancelTurn').mockResolvedValue(undefined)
+  // The test has no chat session to store the interruption in.
+  const recordInterruption = vi.spyOn(chat, 'receiveInterruption').mockResolvedValue({ status: 'acknowledged' })
+  const output: SpeechOutput = {
+    playback: new Playback({ nowMs: () => 0, play: () => ({ done: new Promise<{ throughMs: number }>(() => {}), stop: async () => ({ throughMs: 0 }) }) }),
+    stream: async () => new ReadableStream({ start(controller) {
+      controller.enqueue({ audio: new Blob(['speech']), text: 'Hello.' })
+    } }),
+  }
+  cleanups.push(voice.connectOutput(() => output))
+
+  const older = { sessionId: 'alice', turnId: 'older' }
+  const otherSession = { sessionId: 'bob', turnId: 'other' }
+  const newer = { sessionId: 'alice', turnId: 'newer' }
+  voice.startResponse(older)
+  voice.startResponse(otherSession)
+  await voice.getSpeech(older)!.write('First answer.')
+
+  voice.startResponse(newer)
+
+  await expect.poll(() => voice.activeTurns).toEqual([otherSession, newer])
+  expect(cancelChat).toHaveBeenCalledWith(older)
+  expect(recordInterruption).toHaveBeenCalledWith(expect.objectContaining({ turn: older, cause: 'newer-turn' }))
+  expect(cancelChat).not.toHaveBeenCalledWith(otherSession)
+  expect(cancelChat).not.toHaveBeenCalledWith(newer)
+})
+
+// A notice of finished background work starts a reply in the owner's conversation. It does not answer the owner,
+// so it must not cut off the reply that the owner hears. The next message of the owner still stops both.
+it('plays a notice reply after the older reply of the session, and a newer turn stops both', async () => {
+  const pinia = createPinia()
+  let voice!: ReturnType<typeof useVoiceStore>
+  const app = createApp({ setup() {
+    voice = useVoiceStore()
+    return () => null
+  } }).use(pinia).use(createI18n({ legacy: false, locale: 'en', messages: { en: {} }, missingWarn: false, fallbackWarn: false }))
+  app.mount(document.createElement('div'))
+  cleanups.push(() => {
+    app.unmount()
+    disposePinia(pinia)
+  })
+
+  useSpeechStore(pinia).enabled = true
+  const chat = useChatStore(pinia)
+  const cancelChat = vi.spyOn(chat, 'cancelTurn').mockResolvedValue(undefined)
+  // The test has no chat session to store the interruption in.
+  const recordInterruption = vi.spyOn(chat, 'receiveInterruption').mockResolvedValue({ status: 'acknowledged' })
+  const played: string[] = []
+  const playback = new Playback({ nowMs: () => 0, play: (clip) => {
+    void (clip.audio as Blob).text().then(text => played.push(text))
+    return { done: new Promise<{ throughMs: number }>(() => {}), stop: async () => ({ throughMs: 0 }) }
+  } })
+  // Each reply plays one clip named after its turn.
+  cleanups.push(voice.connectOutput(turn => ({
+    playback,
+    stream: async () => new ReadableStream<SpeechAudio>({ start(controller) {
+      controller.enqueue({ audio: new Blob([turn.turnId]), text: turn.turnId })
+    } }),
+  })))
+
+  const answer = { sessionId: 'alice', turnId: 'answer' }
+  const notice = { sessionId: 'alice', turnId: 'notice' }
+  const newer = { sessionId: 'alice', turnId: 'newer' }
+  voice.startResponse(answer)
+  await voice.getSpeech(answer)!.write('First answer.')
+  await expect.poll(() => played).toEqual(['answer'])
+
+  voice.startResponse(notice, { notice: true })
+  await voice.getSpeech(notice)!.write('Your task finished.')
+  await new Promise(resolve => setTimeout(resolve, 50))
+  expect(voice.activeTurns).toEqual([answer, notice])
+  expect(played).toEqual(['answer'])
+  expect(cancelChat).not.toHaveBeenCalled()
+  expect(recordInterruption).not.toHaveBeenCalled()
+
+  voice.startResponse(newer)
+
+  await expect.poll(() => voice.activeTurns).toEqual([newer])
+  expect(cancelChat).toHaveBeenCalledWith(answer)
+  expect(cancelChat).toHaveBeenCalledWith(notice)
+  expect(cancelChat).not.toHaveBeenCalledWith(newer)
+})
+
+// A level meter in a menu asks for the level when a hover opens the menu. Users saw the system microphone indicator
+// turn on although microphone input was off, because the host opened the microphone for the meter.
+it('publishes a requested level only while microphone input holds the microphone open', async () => {
+  const pinia = createPinia()
+  let voice!: ReturnType<typeof useVoiceStore>
+  let devices!: ReturnType<typeof useSettingsAudioDevice>
+  const app = createApp({ setup() {
+    voice = useVoiceStore()
+    devices = useSettingsAudioDevice()
+    return () => null
+  } }).use(pinia).use(createI18n({ legacy: false, locale: 'en', messages: { en: {} }, missingWarn: false, fallbackWarn: false }))
+  app.mount(document.createElement('div'))
+  cleanups.push(() => {
+    app.unmount()
+    disposePinia(pinia)
+  })
+  const output: SpeechOutput = {
+    playback: new Playback({ nowMs: () => 0, play: () => ({ done: new Promise<{ throughMs: number }>(() => {}), stop: async () => ({ throughMs: 0 }) }) }),
+    stream: async () => new ReadableStream(),
+  }
+  cleanups.push(voice.connectOutput(() => output))
+  devices.initialize()
+  // The device list decides which device the system default opens. A later list change replaces the input.
+  expect(await devices.askPermission()).toBe(true)
+  await expect.poll(() => devices.selectedAudioInput).not.toBe('')
+  await expect.poll(() => devices.stream).toBeUndefined()
+  const context = getSpeechBusContext()
+  const levels: number[] = []
+  cleanups.push(context.on(voiceInputLevel, ({ body }) => body && levels.push(body.level)))
+  const openMicrophone = vi.spyOn(navigator.mediaDevices, 'getUserMedia')
+
+  context.emit(voiceLevelMonitor, { until: Date.now() + 5000 })
+  await new Promise(resolve => setTimeout(resolve, 200))
+
+  expect(openMicrophone).not.toHaveBeenCalled()
+  expect(levels).toEqual([])
+
+  devices.enabled = true
+  context.emit(voiceLevelMonitor, { until: Date.now() + 10_000 })
+
+  // The first level waits for the device and the capture worklet, which is slow while other test files run.
+  await expect.poll(() => levels.length, { timeout: 10_000 }).toBeGreaterThan(0)
+  expect(openMicrophone).toHaveBeenCalledOnce()
+  const track = devices.stream!.getAudioTracks()[0]
+
+  // The menu still asks for the level. Turning microphone input off must close the microphone anyway.
+  devices.enabled = false
+
+  await expect.poll(() => track.readyState).toBe('ended')
 })
