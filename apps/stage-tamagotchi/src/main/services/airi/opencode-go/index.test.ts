@@ -167,7 +167,7 @@ describe('openCode Go main service', () => {
   it('gives up a transfer when the key store does not answer, and stores nothing when it answers later', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const entered = Promise.withResolvers<void>()
-    const unlocked = Promise.withResolvers<Buffer>()
+    const unlocked = Promise.withResolvers<Buffer<ArrayBuffer>>()
     boundary.encrypt.mockImplementationOnce(() => {
       entered.resolve()
       return unlocked.promise
