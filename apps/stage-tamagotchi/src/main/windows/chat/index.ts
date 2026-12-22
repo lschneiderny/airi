@@ -106,7 +106,7 @@ export interface ChatWindowManager {
    * the fullscreen chat opens in the main window.
    */
   toggle: () => Promise<void>
-  /** Whether the window shows the chat now, or loads the page of the chat. */
+  /** Whether the window shows the chat now, or loads the page of the chat. A crashed page shows nothing. */
   owns: (window: BrowserWindow) => boolean
   getButtonState: () => ChatButtonState
   /** Calls `listener` whenever the button state changes. Returns the function that stops it. */
@@ -442,7 +442,7 @@ export function setupChatWindowManager(params: {
 
   return {
     open: modeSwitch.show,
-    owns: window => (chatOnlyWindows.has(window) && !window.isDestroyed())
+    owns: window => (chatOnlyWindows.has(window) && !isRendererUnavailable(window))
       || [...fullscreenHosts].some(host => host.window === window && host.isActive() && hasChat(host)),
     toggle: () => modeSwitch.run(async () => {
       const mode = getConfig().mode

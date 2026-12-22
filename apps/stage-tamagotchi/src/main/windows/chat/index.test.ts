@@ -226,6 +226,10 @@ it.each(['legacy', 'floating'] as const)('owns the %s chat window from before it
   expect(whileLoading.mock.results).toEqual([{ type: 'return', value: true }])
   expect(manager.owns(chat as never)).toBe(true)
   expect(manager.owns(main as never)).toBe(false)
+  // The manager opens a new window in place of a crashed one, which can stay on the screen.
+  chat.webContents.isCrashed = () => true
+  expect(manager.owns(chat as never)).toBe(false)
+  chat.webContents.isCrashed = () => false
   chat.close()
   expect(manager.owns(chat as never)).toBe(false)
 })
