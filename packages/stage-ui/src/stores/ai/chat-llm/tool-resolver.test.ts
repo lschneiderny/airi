@@ -79,6 +79,49 @@ describe('resolveLlmTools', () => {
     disposePinia(pinia)
   })
 
+  // ROOT CAUSE:
+  // The check went by the tool name, so an ordinary tool that a request brought itself lost its call off stage when a
+  // stage tool had the same name.
+  it('leaves an ordinary tool alone that shares its name with a stage tool', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useLlmToolsStore()
+    store.addTools({ ...createTool('come_here'), id: 'body:come_here', stageOnly: true, requiresExplicitSelection: true })
+    const own = { ...createTool('come_here', 'The own tool of this request.'), execute: async () => 'own result' }
+
+    const tools = await resolveLlmTools({ builtInTools: [], debugTools: [], sparkCommandTools: [], webSearchTools: [], customTools: [own], stageTools: () => false })
+
+    expect(descriptionsOf(tools)).toEqual(['The own tool of this request.'])
+    expect(await tools[0].execute({}, { messages: [], toolCallId: 'call-1' })).toBe('own result')
+    disposePinia(pinia)
+  })
+
+  it('keeps an off-stage tool as a refusal for a rerun, before any other tool of the same name', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useLlmToolsStore()
+    const comeHere = vi.fn(async () => 'She walks over.')
+    const namesake = vi.fn(async () => 'Another effect.')
+    store.addTools({ ...createTool('come_here'), execute: comeHere, id: 'body:come_here', stageOnly: true })
+
+    const tools = await resolveLlmTools({
+      builtInTools: [{ ...createTool('come_here'), execute: namesake }],
+      debugTools: [],
+      sparkCommandTools: [],
+      webSearchTools: [],
+      customTools: store.getToolsByNames('come_here'),
+      stageTools: () => false,
+      refuseOffStage: true,
+    })
+
+    expect(await tools[0].execute({}, { messages: [], toolCallId: 'call-1' })).toBe('Tool "come_here" did nothing, because this character is not on stage now.')
+    expect(tools).toHaveLength(1)
+    expect(tools[0]).not.toHaveProperty('stageOnly')
+    expect(comeHere).not.toHaveBeenCalled()
+    expect(namesake).not.toHaveBeenCalled()
+    disposePinia(pinia)
+  })
+
   it('runs a tool of the character on stage only while the request is still for her', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)

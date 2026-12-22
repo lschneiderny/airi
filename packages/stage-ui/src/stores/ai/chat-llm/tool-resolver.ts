@@ -4,6 +4,7 @@ import type { Tool } from '@xsai/shared-chat'
 
 import type { ToolAttributionContext } from '../../../types/chat'
 import type { DescribeToolImage } from './tool-images'
+import type { RegisteredTool } from './tools'
 
 import { createSparkCommandTool } from '@proj-airi/core-agent/agents/spark-command'
 import { uniqBy } from 'es-toolkit'
@@ -73,6 +74,13 @@ export interface ResolveLlmToolsOptions {
    */
   stageTools?: () => boolean
   /**
+   * Keeps the tools that `stageTools` would leave out, so a call gets the refusal. The rerun of a stored call sets it:
+   * without the stage tool, the name would reach another tool.
+   *
+   * @default false
+   */
+  refuseOffStage?: boolean
+  /**
    * Reads the images in tool results for a chat model that cannot see them.
    * Every resolved tool, MCP tools included, returns text in place of images.
    *
@@ -119,18 +127,13 @@ async function resolveActiveTools(activeTools?: Tool[]): Promise<Tool[]> {
 }
 
 /** Runs a tool that acts on the character on stage only while the request is still for her. */
-function withStageCheck(tool: Tool, onStage: () => boolean): Tool {
+function withStageCheck({ stageOnly: _, ...tool }: RegisteredTool, onStage: () => boolean): Tool {
   return {
     ...tool,
     execute: (input, options) => onStage()
       ? tool.execute(input, options)
       : `Tool "${tool.function.name}" did nothing, because this character is not on stage now.`,
   }
-}
-
-/** The names of the registered tools that act on the character on stage. */
-function stageToolNames(): Set<string> {
-  return new Set(useLlmToolsStore().tools.filter(tool => tool.stageOnly).map(tool => tool.function.name))
 }
 
 async function resolveSparkCommandTools(sparkCommandTools?: ToolSource): Promise<Tool[]> {
@@ -220,13 +223,12 @@ export async function resolveLlmTools(options: ResolveLlmToolsOptions = {}): Pro
     resolveCustomTools(options.customTools),
   ])
 
-  // Only these two sources read the tool store. A built-in or MCP tool that shares a name with a stage tool stays.
-  const onStage = options.stageTools
-  const stageNames = onStage && stageToolNames()
-  const runtimeTools = [...customTools, ...activeTools].flatMap((tool) => {
-    if (!onStage || !stageNames?.has(toolNameFrom(tool) ?? ''))
+  const onStage = options.stageTools ?? (() => true)
+  // The registered tool itself says that it acts on her, so a tool that only shares its name is left alone.
+  const runtimeTools = [...customTools, ...activeTools].flatMap((tool: RegisteredTool) => {
+    if (!tool.stageOnly)
       return [tool]
-    return onStage() ? [withStageCheck(tool, onStage)] : []
+    return onStage() || options.refuseOffStage ? [withStageCheck(tool, onStage)] : []
   })
 
   const tools = uniqBy(

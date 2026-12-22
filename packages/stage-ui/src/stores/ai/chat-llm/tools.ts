@@ -38,6 +38,12 @@ export interface ExecutableTool extends Tool {
   icon?: string
 }
 
+/** A registered tool as a request gets it. The mark comes from its registration, so a tool of another source never has it. */
+export interface RegisteredTool extends Tool {
+  /** See {@link ToolDefinition.stageOnly}. */
+  stageOnly?: true
+}
+
 function unavailableToolResult(name: string) {
   return `Tool "${name}" is not available now.`
 }
@@ -53,7 +59,7 @@ export const useLlmToolsStore = defineStore('llm-tools', () => {
   const tools = ref<ToolDefinition[]>([])
   const executors = new Map<string, Tool['execute']>()
 
-  function executableToolFrom(definition: ToolDefinition): Tool {
+  function executableToolFrom(definition: ToolDefinition): RegisteredTool {
     const execute = executors.get(definition.id)
       ?? (() => unavailableToolResult(definition.function.name))
 
@@ -61,15 +67,16 @@ export const useLlmToolsStore = defineStore('llm-tools', () => {
       type: definition.type,
       function: definition.function,
       execute,
+      ...(definition.stageOnly ? { stageOnly: true } : {}),
     }
   }
 
-  const activeTools = computed<Tool[]>(() => tools.value
+  const activeTools = computed<RegisteredTool[]>(() => tools.value
     .filter(tool => tool.defaultActive !== false && !tool.requiresExplicitSelection)
     .map(executableToolFrom))
 
   /** Resolves registered tools in the requested model-facing name order. */
-  function getToolsByNames(...names: string[]): Tool[] {
+  function getToolsByNames(...names: string[]): RegisteredTool[] {
     return names.flatMap((name) => {
       const definition = tools.value.findLast(tool => tool.function.name === name)
       return definition ? [executableToolFrom(definition)] : []

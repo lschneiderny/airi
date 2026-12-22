@@ -2468,6 +2468,7 @@ export const useChatStore = defineStore('chat', () => {
         resolveTools: () => resolveLlmTools({
           customTools: llmToolsStore.getToolsByNames(payload.toolName),
           stageTools: () => chatSession.isStageSession(payload.sessionId),
+          refuseOffStage: true,
           describeImage: chatVision.toolImageReader(chatVision.selectionOf(payload.sessionId)),
           attribution: {
             sessionId: payload.sessionId,

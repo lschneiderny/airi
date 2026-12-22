@@ -2524,6 +2524,25 @@ describe('chat store contract', () => {
     expect(stored).toContain('A settings window.')
   })
 
+  it('refuses the rerun of a stage tool for a character who is not on stage', async () => {
+    const comeHere = vi.fn(async () => 'She walks over.')
+    const tool = { type: 'function' as const, function: { name: 'come_here', parameters: {} }, execute: comeHere, stageOnly: true }
+    getToolsByNamesMock.mockImplementation(() => [tool])
+    sessionMessages['session-2'] = [{
+      role: 'assistant',
+      id: 'assistant-1',
+      content: '',
+      createdAt: 2,
+      slices: [{ type: 'tool-call', toolCall: { toolCallId: 'call-1', toolCallType: 'function', toolName: 'come_here', args: '{}' } }],
+      tool_results: [],
+    }]
+
+    await useChatStore().rerunToolCall({ sessionId: 'session-2', messageId: 'assistant-1', toolCallId: 'call-1', toolName: 'come_here', args: '{}', tools: [{ name: 'come_here' }] })
+
+    expect(JSON.stringify(sessionMessages['session-2'][0])).toContain('did nothing, because this character is not on stage now.')
+    expect(comeHere).not.toHaveBeenCalled()
+  })
+
   it('announces a rerun under its own turn label so a Host can admit its tools', async () => {
     // ROOT CAUSE:
     //
