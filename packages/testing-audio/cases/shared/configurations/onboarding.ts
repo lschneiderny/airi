@@ -1,5 +1,7 @@
 import type { AudioInputPreflightCallback, AudioInputPreflightContext } from '../../../src/types'
 
+import { completedOnboardingSettings } from '@proj-airi/stage-shared/client-rows'
+
 import { configureStorage } from './storage'
 
 export interface OnboardingConfiguration {
@@ -17,11 +19,8 @@ export function configureOnboarding(resolve: OnboardingResolver): AudioInputPref
     if (!configuration)
       return
 
-    await configureStorage(context.runtime, {
-      profile: { 'onboarding.legacy-completed': configuration.completed, 'onboarding.legacy-skipped': configuration.skipped ?? false },
-    })
-
     if (configuration.completed || configuration.skipped) {
+      await configureStorage(context.runtime, { profile: completedOnboardingSettings(configuration.completed ? 'done' : 'later') })
       await new Promise(resolveWait => setTimeout(resolveWait, 1_000))
       const onboardingPages = context.runtime.electronApp
         .windows()

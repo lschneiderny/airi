@@ -2,6 +2,7 @@
 
 import type { DevicePermission } from './device-permissions'
 
+import { completedOnboardingSettings, seededOnboardingSteps } from '@proj-airi/stage-shared/client-rows'
 import {
   getProfileSettingValue,
   seedDeviceSetting,
@@ -119,6 +120,16 @@ describe('onboarding store', () => {
       expect(records[step.id]).toMatchObject({ version: step.version, outcome: 'done' })
     // Sign-in does not grant a permission, so the permissions step stays pending.
     expect(records.permissions).toBeUndefined()
+  })
+
+  // QA runs and scenarios seed these records from outside the app. A step that the seed lacks opens the onboarding window over them.
+  it('stays closed for a profile that was seeded from outside the app', () => {
+    vi.mocked(isSherpawModelBundled).mockReturnValueOnce(true)
+    for (const [key, value] of Object.entries(completedOnboardingSettings()))
+      seedProfileSetting(key, value)
+
+    expect(useOnboardingStore().needsOnboarding).toBe(false)
+    expect(seededOnboardingSteps).toEqual(sharedOnboardingSteps.map(({ id, version }) => ({ id, version })))
   })
 
   it('records the shared steps as done when an upgrade finds the completed flag', () => {

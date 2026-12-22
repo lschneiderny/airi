@@ -2288,7 +2288,7 @@ Eight commands drive the real app through one rendered run, `AppSessionCore` in 
 3. Optionally start a `PageErrorCollector` over every window.
 4. Run the command's own preparation, such as waiting for the dispatcher.
 5. Seed the replay LLM's provider settings in the client databases, when the run has one.
-6. Complete onboarding (`completeOnboarding`), unless the command skips it.
+6. Complete onboarding (`completeOnboarding`) and close its window, unless the command skips it.
 7. Optionally wait for the motion QA bridge (`MotionQaBridgeClient.waitForBridge`). The wait fails as soon as the app exits.
 
 `importModel` zips a model folder, `.pmx`, or `.pmd` into the run's `model.zip` and imports it through the bridge. By default every step after the launch is raced against the command's abort signal. `qa:host smoke` uses `abortMode: 'after-connect'` instead: an interrupt during startup lets the stage connection finish, so teardown still closes the browser gracefully. `teardown` stops the collector, closes the browser, kills the owned process tree, removes the profile and `model.zip` only when no run process is left (`teardownRun`), waits for the launch's process group to exit, and closes the replay server. It also works after a failed or interrupted start. Each session starts once. Each command still owns its CLI flags, its checks before the run, its evidence files, report, `run.finish`, and exit code.

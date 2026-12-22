@@ -92,7 +92,7 @@ export interface AppSessionDeps<Stage extends SessionStage> {
   launch: (options: LaunchOptions) => Promise<LaunchedApp>
   connect: (app: LaunchedApp, targetPattern: RegExp) => Promise<{ stage: Stage, browserUrl: string, targetUrl: string }>
   createErrorCollector: (port: number) => PageErrorCollector
-  completeOnboarding: (stage: Stage) => Promise<void>
+  completeOnboarding: (stage: Stage, debugPort: number) => Promise<void>
   closeBrowser: (browserUrl: string) => Promise<void>
   /** The processes of the launch's process group, zombies included; `runGroupMembers` reads `/proc` on Linux. */
   groupMembers: (rootPid: number) => { pid: number, state: string }[]
@@ -113,7 +113,7 @@ function defaultDeps(processEnv?: NodeJS.ProcessEnv): AppSessionDeps<CdpClient> 
     launch: launchStageTamagotchi,
     connect: connectStage,
     createErrorCollector: port => new PageErrorCollector(port),
-    completeOnboarding: stage => completeOnboarding(stage),
+    completeOnboarding: (stage, debugPort) => completeOnboarding(stage, debugPort),
     closeBrowser,
     groupMembers: runGroupMembers,
     importRig,
@@ -357,7 +357,7 @@ export class AppSessionCore<Stage extends SessionStage> {
       await this.bounded(connected.stage.evaluate(writeClientSettingsExpression({ profile: buildSeedEntries(replay.info.baseURL) }), replay.seedTimeoutMs))
     }
     if (options.onboarding ?? true)
-      await this.bounded(this.deps.completeOnboarding(connected.stage))
+      await this.bounded(this.deps.completeOnboarding(connected.stage, app.port))
     const bridge = new MotionQaBridgeClient(connected.stage)
     this.bridgeClient = bridge
     let initialState: MotionQaState | undefined
