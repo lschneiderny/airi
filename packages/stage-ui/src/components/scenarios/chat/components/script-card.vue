@@ -148,7 +148,8 @@ function createPreviewRuntime() {
       return permission.allowed ? 'allowed' : 'ask'
     },
     purpose: kind => recipe.value?.permissions?.find(entry => entry.kind === kind)?.purpose ?? '',
-    stored: async () => stored.value,
+    // A preview sends nothing to the chat, so the mark of the storage has no use here.
+    stored: async () => ({ value: stored.value, mixed: false }),
     // A preview stores nothing: what its card keeps stays in this view.
     store: async (_script, value) => {
       previewStored.value = { value }

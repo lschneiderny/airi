@@ -4,6 +4,11 @@ import type { CardScript } from './script'
 export interface StoredRecipeValue {
   value: unknown
   version: number
+  /**
+   * A card with the mark `mixed` stored a value here, so the storage can hold the work of another recipe. A card whose
+   * event reads the storage gets the mark too. Only a removal of the record removes it.
+   */
+  mixed?: true
 }
 
 /**

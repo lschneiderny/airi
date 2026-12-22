@@ -119,7 +119,7 @@ export function recipeCardKind(recipeId: string, name: string) {
 /**
  * Whether a turn mixes the work of another recipe into a part of the recipe `recipeId` when it shows the part or sends
  * it an event: a card of another recipe started the turn, or a card that has the mark did. The part then keeps the mark
- * `mixed`. This is the one place that decides the mark.
+ * `mixed`. The storage of the recipe carries the mark on to the parts that read it (`CardPartRuntime`).
  */
 export function mixesRecipes(sentByCard: ChatCardSender | undefined, recipeId: string) {
   return sentByCard !== undefined && (sentByCard.mixed === true || sentByCard.recipeId !== recipeId)

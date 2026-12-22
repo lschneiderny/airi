@@ -78,16 +78,19 @@ export interface CardPartHost {
   capability: (kind: CardHeldKind | 'files') => CardCapability
   /** The purpose that the recipe gives for a capability now. */
   purpose: (kind: CardHeldKind) => string
-  /** The storage of the recipe as `script` reads it, or `null` for a module that declares none. */
-  stored: (script: CardScript) => Promise<unknown>
-  /** Keeps a new storage of the recipe with the version that `script` declares. */
-  store: (script: CardScript, value: unknown) => Promise<void>
+  /**
+   * The storage of the recipe: `value` as `script` reads it, or `null` for a module that declares none, and `mixed` when
+   * a marked part stored in it. The event that reads it marks its part.
+   */
+  stored: (script: CardScript) => Promise<{ value: unknown, mixed: boolean }>
+  /** Keeps a new storage of the recipe with the version that `script` declares. `mixed` marks the storage. */
+  store: (script: CardScript, value: unknown, mixed: boolean) => Promise<void>
   /** Shows that a use waits for the owner, or hides it with undefined. */
   hold: (use: CardHeldUse | undefined) => void
   allowAlways: (kind: CardHeldKind) => Promise<void>
   ask: (prompt: string, text: string, signal: AbortSignal) => Promise<{ value: unknown } | { error: string }>
   fetch: (request: CardFetchRequest, signal: AbortSignal) => Promise<{ value: unknown } | { error: string }>
-  /** `mixed` is the mark of the part. The part can be over by now, so the runtime passes the mark that it read. */
+  /** `mixed` is the mark of the part after this event. The part can be over by now, so the runtime passes the mark. */
   report: (text: string, mixed: boolean) => void
 }
 
@@ -228,7 +231,7 @@ export class CardPartRuntime {
       return { status: 'problem', problem: 'The card of the part is not there now.' }
     const state = base ? base.state : part.state
     const stored = await this.host.stored(loaded.script)
-    const outcome = loaded.script.explainOn(event, part.data, state, loaded.card, stored)
+    const outcome = loaded.script.explainOn(event, part.data, state, loaded.card, stored.value)
     if ('problem' in outcome)
       return { status: 'problem', problem: outcome.problem }
     const effects: CardEffects = outcome.effects ?? {}
@@ -237,7 +240,9 @@ export class CardPartRuntime {
     const text = update?.text ?? part.text
 
     const change: CardPartChange = {}
-    if (mixed && !part.mixed)
+    // The one mark for all that this event does: the event brings it, the part has it, or the storage that it read has it.
+    const marked = mixed || part.mixed === true || stored.mixed
+    if (marked && !part.mixed)
       change.mixed = true
     if (update) {
       change.state = update.state
@@ -265,21 +270,21 @@ export class CardPartRuntime {
     }
     // The storage is local data like the state, so every origin keeps it, an event of the model included.
     if (effects.store)
-      await this.host.store(loaded.script, effects.store.value)
+      await this.host.store(loaded.script, effects.store.value, marked)
     if (Object.keys(change).length)
       await this.host.write(change)
 
     // The end of an activity is the moment that a card reports most, so the report goes out before the part closes. A
     // report has no answer, so one over the limit drops.
     if (report)
-      this.host.report(report, part.mixed === true)
+      this.host.report(report, marked)
 
     // The last press of a card can end it and give a file or a message at once, for example "Finish and export".
     const hand: CardHandEffects = {}
     if (origin === 'hand') {
       if (effects.send) {
         hand.send = effects.send
-        if (part.mixed)
+        if (marked)
           hand.mixed = true
       }
       if (this.host.capability('files') !== 'missing') {

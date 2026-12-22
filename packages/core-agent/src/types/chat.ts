@@ -102,8 +102,9 @@ export interface ChatSlicesPart {
   wake?: ChatPartWake
   /**
    * A turn that a card of another recipe started showed the part or sent it an event, or such a mark reached the part
-   * from the card that started the turn. The grants of the recipe of the part do not cover that work, so a message of
-   * its card keeps the mark in `sentByCard`, and the Host asks on every lane. Nothing clears it.
+   * from the card that started the turn or from the storage of its recipe. The grants of the recipe of the part do not
+   * cover that work, so a message of its card keeps the mark in `sentByCard`, and the Host asks on every lane. Nothing
+   * clears it.
    */
   mixed?: true
 }

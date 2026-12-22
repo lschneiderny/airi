@@ -51,15 +51,18 @@ export const useRecipeStorageStore = defineStore('recipe-storage', () => {
     return records.value[key]
   }
 
-  /** Writes the value of a recipe for an account with the version of the module, and tells the other windows. */
-  async function write(recipeId: string, userId: string, value: unknown, version: number) {
+  /**
+   * Writes the value of a recipe for an account with the version of the module, and tells the other windows. `mixed` is
+   * the mark of the card that stores the value. A record that has the mark keeps it, whatever card writes next.
+   */
+  async function write(recipeId: string, userId: string, value: unknown, version: number, mixed: boolean) {
     const key = keyOf(recipeId, userId)
-    const record: RecipeStorageRecord = { value, version, updatedAt: Date.now() }
+    const record: RecipeStorageRecord = { value, version, updatedAt: Date.now(), ...(mixed || records.value[key]?.mixed ? { mixed: true } : {}) }
     // The record is kept before the database write, so an event of another part that reads next gets the new value and
     // does not store over it.
     reads.set(key, Promise.resolve(record))
     records.value = { ...records.value, [key]: record }
-    await recipeStorageRepo.set(recipeId, userId, value, version, record.updatedAt)
+    await recipeStorageRepo.set(recipeId, userId, record)
     post([key])
   }
 

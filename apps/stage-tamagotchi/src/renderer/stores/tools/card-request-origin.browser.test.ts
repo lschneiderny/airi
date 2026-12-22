@@ -6,6 +6,7 @@ import type { ChatSendPayload } from '@proj-airi/stage-ui/stores/chat'
 import { defineInvoke } from '@moeru/eventa'
 import { PiniaColada } from '@pinia/colada'
 import { useElectronEventaContext } from '@proj-airi/electron-vueuse'
+import { storage as database } from '@proj-airi/stage-ui/database/storage'
 import { LeaderTenure } from '@proj-airi/stage-ui/libs/pinia/leader-tenure'
 import { createChatSessionsImportAdapter } from '@proj-airi/stage-ui/services/data-transfer/chat-sessions'
 import { useLLM } from '@proj-airi/stage-ui/stores/ai/chat-llm/llm'
@@ -14,6 +15,7 @@ import { useChatStore } from '@proj-airi/stage-ui/stores/chat'
 import { useCardRuntimeStore } from '@proj-airi/stage-ui/stores/chat/card-runtime'
 import { useChatSessionStore } from '@proj-airi/stage-ui/stores/chat/session-store'
 import { useConsciousnessStore } from '@proj-airi/stage-ui/stores/modules/consciousness'
+import { useRecipeStorageStore } from '@proj-airi/stage-ui/stores/recipe-storage'
 import { useRecipesStore } from '@proj-airi/stage-ui/stores/recipes'
 import { useSituationStore } from '@proj-airi/stage-ui/stores/situation'
 import { createPinia, disposePinia } from 'pinia'
@@ -264,10 +266,10 @@ describe('request origin of a turn that a card started', () => {
   } }`
 
   /** Adds the recipe Timer, whose cards keep the mode of the session for commands, and the calls of its card tools. */
-  async function setupTimer() {
+  async function setupTimer(module = boardModule) {
     const context = await setup()
     const { pinia, recipes, sessions, sessionId, chat } = context
-    const fields = { name: 'Timer', description: '', instructions: 'Count.', keywords: [], module: boardModule, cards: [{ name: 'board', example: { data: {}, text: 'Board' } }] }
+    const fields = { name: 'Timer', description: '', instructions: 'Count.', keywords: [], module, cards: [{ name: 'board', example: { data: {}, text: 'Board' } }] }
     await recipes.add({ ...fields, enabled: true })
     const { id } = recipes.recipes.find(recipe => recipe.name === 'Timer')!
     await recipes.update(id, { ...fields, keepsSessionMode: ['terminal'] })
@@ -339,6 +341,74 @@ describe('request origin of a turn that a card started', () => {
     expect(requestOf('press')?.origin).toEqual(origin)
     await settle('press', { recipeId: timer.recipeId, mixed: true })
     expect(requestOf(await admit())?.origin).toEqual(origin)
+  })
+
+  /** A card that keeps its value in the storage of its recipe for `keep`, and reads it from there for `tell` and `press`. */
+  const notesModule = `export const storage = { version: 1 }
+  export const cards = { board: {
+    view: () => h('p', {}, 'Notes'),
+    on: (event, data, state, stored) => event.name === 'keep'
+      ? { store: event.value }
+      : event.name === 'tell' ? { report: 'Kept: ' + stored } : { store: 'Mine.', send: 'Kept: ' + stored },
+  } }`
+
+  /** Shows two cards of the recipe Timer in turns of the owner, then lets a turn of `sender` store a value through the first. */
+  async function keepThroughFirstCard(sender: ChatSendPayload['sentByCard']) {
+    const context = await setupTimer(notesModule)
+    const { pinia, sessions, sessionId, kind, turn, timer } = context
+    const cards = useCardRuntimeStore(pinia)
+    const storage = useRecipeStorageStore(pinia)
+
+    /** Shows a new card in a turn of the owner, and returns how to send it an event and how to read its stored part. */
+    async function show() {
+      await turn(undefined, [['builtIn_showPart', { kind, data: '{}', text: 'Notes' }]])
+      const messageId = sessions.getSessionMessages(sessionId).findLast(message => message.role === 'assistant')!.id!
+      async function part() {
+        const { messages } = (await sessions.exportSessions()).sessions[sessionId]!
+        return messages.flatMap(message => message.id === messageId && message.role === 'assistant' ? message.slices : []).find(slice => slice.type === 'part')!
+      }
+      const { id: partId } = await part()
+      return { part, partId, dispatch: (name: string, value?: string) => cards.dispatch({ sessionId, messageId, partId, kind }, { name, value }, 'hand') }
+    }
+    const first = await show()
+    await turn(sender, [['builtIn_cardEvent', { kind, name: 'keep', value: '"Clean up."', part: first.partId }]])
+    await vi.waitFor(async () => expect(await storage.load(timer.recipeId, 'local')).toMatchObject({ value: 'Clean up.' }))
+    return { ...context, storage, first, show, second: await show() }
+  }
+
+  // ROOT CAUSE:
+  // The storage of a recipe is one value for all of its cards. A card with the mark could store the work of another
+  // recipe, and a card without the mark read it there and reported it with the grant of the owner.
+  it('keeps no lane for the report of a card that reads what a marked card stored', async () => {
+    const { storage, timer, second, admit } = await keepThroughFirstCard(card)
+    expect(await storage.load(timer.recipeId, 'local')).toMatchObject({ mixed: true })
+    expect(await second.part()).not.toHaveProperty('mixed')
+
+    // The event that reads the storage first is also the one that reports.
+    await second.dispatch('tell')
+    expect(requestOf(await admit())?.origin).toEqual({ kind: 'card', recipeId: timer.recipeId, mixed: true })
+    expect(await second.part()).toMatchObject({ mixed: true })
+  })
+
+  it('keeps the grant for the report of a card that reads what a card of its own recipe stored', async () => {
+    const { storage, timer, second, admit } = await keepThroughFirstCard(undefined)
+    expect(await storage.load(timer.recipeId, 'local')).not.toHaveProperty('mixed')
+    await second.dispatch('tell')
+    expect(requestOf(await admit())?.origin).toEqual({ kind: 'card', recipeId: timer.recipeId, keeps: ['terminal'] })
+    expect(await second.part()).not.toHaveProperty('mixed')
+  })
+
+  it('keeps the mark of the storage through a press that replaces the value, until the owner clears the storage', async () => {
+    const { storage, timer, second, show } = await keepThroughFirstCard(card)
+    expect(await second.dispatch('press')).toMatchObject({ hand: { send: 'Kept: Clean up.', mixed: true } })
+    expect(await storage.load(timer.recipeId, 'local')).toMatchObject({ value: 'Mine.', mixed: true })
+
+    await storage.clear(timer.recipeId, 'local')
+    const third = await show()
+    expect(await third.dispatch('press')).toMatchObject({ hand: { send: 'Kept: null' } })
+    expect(await third.part()).not.toHaveProperty('mixed')
+    // The database holds what the next start reads.
+    expect(await database.getItemRaw(`recipe-storage:${timer.recipeId}:local`)).toEqual({ value: 'Mine.', version: 1, updatedAt: expect.any(Number) })
   })
 
   it('leaves the origin out for the words of the owner', async () => {

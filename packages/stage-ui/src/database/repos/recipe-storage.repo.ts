@@ -35,8 +35,8 @@ export const recipeStorageRepo = {
   async get(recipeId: string, userId: string): Promise<RecipeStorageRecord | undefined> {
     return await records.getItemRaw<RecipeStorageRecord>(keyOf(recipeId, userId)) ?? undefined
   },
-  async set(recipeId: string, userId: string, value: unknown, version: number, updatedAt: number) {
-    await records.setItemRaw<RecipeStorageRecord>(keyOf(recipeId, userId), plain({ value, version, updatedAt }))
+  async set(recipeId: string, userId: string, record: RecipeStorageRecord) {
+    await records.setItemRaw<RecipeStorageRecord>(keyOf(recipeId, userId), plain(record))
   },
   /** Removes the storage of a recipe for one account, when the owner clears it on the edit page. */
   async remove(recipeId: string, userId: string) {

@@ -169,14 +169,18 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
       stored: async (script) => {
         const found = owner()
         const current = account()
-        return found && current ? storedFor(script, await storage.load(found.recipe.id, current)) : null
+        if (!found || !current || !script.storage())
+          return { value: null, mixed: false }
+        const record = await storage.load(found.recipe.id, current)
+        // The mark counts also when this version of the module cannot read the value.
+        return { value: storedFor(script, record), mixed: record?.mixed === true }
       },
-      store: async (script, value) => {
+      store: async (script, value, mixed) => {
         const found = owner()
         const current = account()
         const declared = script.storage()
         if (found && current && declared)
-          await storage.write(found.recipe.id, current, value, declared.version)
+          await storage.write(found.recipe.id, current, value, declared.version, mixed)
       },
       hold: (use) => {
         const { [key]: _old, ...rest } = held.value
