@@ -17,6 +17,8 @@ import { withoutDataChanges } from '../database/lock'
 import { useCharacterBehaviorSettings } from '../features/character-behavior/settings'
 import { useExpressionPerformanceSettings } from '../features/performance/settings'
 import { createJsonDataExportAdapter, decodeJsonFile } from '../libs/data-transfer'
+import { wipeClientStorage } from '../persistence/client-storage-wipe'
+import { runEvery } from '../persistence/run-every'
 import { resetRegisteredState } from '../persistence/state-registry'
 import { useChatStore } from '../stores/chat'
 import { useMemoryStore } from '../stores/memory'
@@ -194,30 +196,23 @@ export function useDataMaintenance() {
     await withoutDataChanges(() => resetRegisteredState(context, ['chat-sessions', 'chat-assets']))
   }
 
-  /** Runs every registration of the state registry and reports the first failure only after all of them ran. */
+  /** Deletes all data of the renderer and reports the first failure only after every step ran. */
   async function deleteAllData() {
     await deleteAllDataWithHost()
   }
 
   /**
-   * "Delete all data" as the user runs it: the registry, then the host step. A renderer failure must not keep the
-   * host's data, so the host step runs anyway; the first failure is thrown after both ran. While an import, its
-   * undo, a restore, or a purge writes, it rejects with a `DataChangeRunningError` and deletes nothing.
+   * "Delete all data" as the user runs it: the registry, then what is left in the client databases and the
+   * records of older releases, then the host step. Each part runs even when an earlier one failed, and the first
+   * failure is thrown after the last one ran. While an import, its undo, a restore, or a purge writes, it rejects with a
+   * `DataChangeRunningError` and deletes nothing.
    */
   async function deleteAllDataWithHost(deleteHostData?: HostDataDeletion) {
-    await withoutDataChanges(async () => {
-      const failures: unknown[] = []
-      for (const step of [() => resetRegisteredState(context), async () => deleteHostData?.()]) {
-        try {
-          await step()
-        }
-        catch (error) {
-          failures.push(error)
-        }
-      }
-      if (failures.length > 0)
-        throw failures[0]
-    })
+    await withoutDataChanges(() => runEvery([
+      () => resetRegisteredState(context),
+      wipeClientStorage,
+      async () => deleteHostData?.(),
+    ]))
   }
 
   async function resetDesktopApplicationState() {

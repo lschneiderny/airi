@@ -24,6 +24,8 @@ const notScanned = [
   /^packages\/stage-shared\/src\/storage\//,
   // The registry sweeps every location.
   new RegExp(`^${registryPath}$`),
+  // Empties the client databases as a whole after the registry, also the rows that no registration owns.
+  /^packages\/stage-ui\/src\/persistence\/client-storage-wipe\.ts$/,
   // QA drivers seed the app's storage from outside, through Playwright or CDP.
   /^packages\/(?:qa-tools|scenarios-[^/]+|vishot-[^/]+)\//,
 ]
