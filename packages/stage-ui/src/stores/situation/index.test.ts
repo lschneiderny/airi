@@ -2278,7 +2278,7 @@ describe('situation gate loop', () => {
     const spokenAtMs = Date.now()
 
     // The turn started under an earlier leadership of this window, so no line of this store runs it.
-    await hooks.emitTokenLiteralHooks('Hey, quit it!', reactionContext({ kind: line.reaction, topicText: 'poked her', eventId: line.eventId }))
+    await hooks.emitTokenLiteralHooks('Hey, quit it!', reactionContext({ sessionId: 'session-1', kind: line.reaction, topicText: 'poked her', eventId: line.eventId }))
 
     expect(await memoryAtNextTick()).toMatchObject({ lastFireAtMs: spokenAtMs, lastSpokenAtMs: spokenAtMs, unanswered: 0 })
     expect(mind.state.voice.reaction.lastLineAtMs).toBe(spokenAtMs)

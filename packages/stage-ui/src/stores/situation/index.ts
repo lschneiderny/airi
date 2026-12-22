@@ -25,6 +25,7 @@ import type { SituationGateEvaluation } from '../devtools/situation-observabilit
 import type { ConversationHookSource } from './sensors/conversation'
 import type { ChatExchange, ExchangeSensor } from './sensors/exchange'
 
+import { errorMessageFrom } from '@moeru/std'
 import { isElectronWindow } from '@proj-airi/stage-shared'
 import {
   advanceSituation,
