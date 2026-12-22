@@ -464,8 +464,9 @@ it.each([
   const releaseFourthTool = Promise.withResolvers<void>()
   const note = 'Earlier fixture visual facts.'
   const replacement = 'Updated fixture visual facts.'
-  // Fork: the model receives stored turns in the form the live turn had, so a snapshot from the in-flight turn still
-  // matches the settled history. Only an edited history changes the prefix.
+  // Fork: upstream attaches its runtime prompt to the newest user message, so an earlier user turn changes when the next
+  // one arrives. The fork's composer puts that guidance in the system prompt, so an earlier user turn stays the same and
+  // only an edited history changes the prefix.
   const changed = prefix === 'edited'
   const requests: Array<{ summary: boolean, body: { messages: Array<{ role: string, content?: unknown }>, tools?: Array<{ function: { name: string } }> } }> = []
   let foregroundRequests = 0

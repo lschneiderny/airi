@@ -1123,7 +1123,10 @@ describe('chat store contract', () => {
     expect(llmStreamMock).toHaveBeenCalledOnce()
     const options: StreamOptions = llmStreamMock.mock.calls[0][3]
     expect((await resolveCustomTools(options.tools)).map(tool => tool.function.name)).toEqual(['builtIn_readMemory'])
-    expect((await options.resolveStep!()).systemPrompt).toContain(composeMemoryPrompt(index))
+    const { systemPrompt } = await options.resolveStep!()
+    expect(systemPrompt).toContain(composeMemoryPrompt(index))
+    expect(systemPrompt).not.toContain('builtIn_drawCard')
+    expect(systemPrompt).not.toContain('builtIn_askQuestions')
     expect(streamTextMock).toHaveBeenCalledOnce()
     expect(streamTextMock.mock.calls[0][0].tools?.map((tool: Tool) => tool.function.name)).toEqual(['builtIn_readMemory'])
     expect(JSON.stringify(streamTextMock.mock.calls[0][0].messages)).toContain(index.replaceAll('\n', '\\n'))
