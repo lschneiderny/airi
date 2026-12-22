@@ -71,6 +71,7 @@ The fork does not develop these. It changes them only to keep the workspace buil
 | `packages/input-playstation-dualsense-5` | Kept | The DualSense controller input |
 | `packages/agents` | Kept | The single-purpose model agents that the runtimes and the evals share |
 | `packages/cloud-client` | Kept | The generated client for the hosted API |
+| `packages/chat-importers` | Kept | The readers of chat exports from other AI apps |
 | `packages/electron-native-backdrop` | Kept | The regional macOS desktop blur for transparent windows |
 | `packages/extension-protocol` | Kept | The extension identity and permission types |
 | `packages/mathjson`, `packages/speech-transformer-math`, `packages/speech-transformer-chem` | Kept | The speech transformers that read formulas and chemistry as words |

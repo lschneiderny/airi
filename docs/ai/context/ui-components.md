@@ -41,6 +41,7 @@ content that opens and closes instead.
 | Prop | Type | Default | Description |
 |------|------|---------|-------------|
 | `align` | `'start' \| 'end'?` | `'start'` | Edge that stays in place while the height changes. Use `end` when the container grows upward |
+| `fromEmpty` | `boolean?` | `false` | The content can be empty, for example a group of cards that come and go. The box then grows from a height of 0 and shrinks to 0 |
 
 **Slots**: `default`
 

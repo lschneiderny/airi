@@ -653,11 +653,26 @@ Three codes use this word. An expression reaction episode is one decided emotion
 
 ### Recipe
 
-A named set of steps, or one question with an action for each answer, that the owner wrote or approved. A recipe is usable only while it is enabled and approved; a model proposal waits unapproved and disabled. A recipe is used in three ways: a keyword in the owner's message invokes it, the model starts it with the use-recipe tool, or a decision recipe asks its question through the judge tool and code picks what follows. A background recipe runs as a background task; any other recipe gives its steps to the conversation. No timer or sensor starts a recipe.
+A named set of steps, or one question with an action for each answer, that the owner wrote or approved. A recipe is usable only while it is enabled and approved; a model proposal waits unapproved and disabled. A recipe is used in three ways: a keyword in the owner's message invokes it, the model starts it with the use-recipe tool, or a decision recipe asks its question through the judge tool and code picks what follows. A background recipe runs as a background task; any other recipe gives its steps to the conversation. A recipe can also bring a code module with cards, tools, and a storage of its own (see [Recipe card](#recipe-card)). No timer or sensor starts a recipe.
 
 **Code:** `packages/core-agent/src/runtime/recipe.ts` `Recipe`, `RecipeDecision`, `usableRecipes`, `matchKeywordRecipes`, `judgeDecision`; store `packages/stage-ui/src/stores/recipes.ts` `useRecipesStore`; tools `packages/stage-ui/src/tools/use-recipe.ts` `createUseRecipeTool`, `packages/stage-ui/src/tools/judge-recipe.ts` `createJudgeRecipeTool`, `packages/stage-ui/src/tools/propose-recipe.ts` `createProposeRecipeTool`.
 **Not to be confused with:** long-term memory, which holds facts and not steps; and the toolset prompt, which says how to use a tool.
 **Avoid:** "skill" in prose (the code's `ChatInvokedSkill` is the text a keyword-invoked recipe adds to a message), "macro", "workflow".
+
+### Recipe card
+
+A card in a chat bubble whose look and behavior come from the script of a [recipe](#recipe). It draws one part of a reply. The script answers events: a press of the owner, an event that the model sends, and a wake that the script set for itself. It can change its part, store a value for its recipe, ask the character, fetch, or report a line, which becomes a [notice](#notice). Work that a card starts keeps the mark of the card, so the desktop Host asks for it unless the owner granted the recipe that lane. When the work of another recipe reached the card, it is *mixed*, and the Host asks on every lane.
+
+**Code:** `packages/stage-ui/src/stores/chat/card-runtime.ts` `useCardRuntimeStore`; `packages/stage-ui/src/libs/bubble-cards/part-runtime.ts` `CardPartRuntime`; `packages/stage-ui/src/libs/bubble-cards/index.ts` `mixesRecipes`; `packages/core-agent/src/types/chat.ts` `ChatSlicesPart`, `ChatCardSender`.
+**Not to be confused with:** a character card, which defines a character; and a reply card that the model draws without a recipe.
+**Avoid:** "widget", which is a window of its own (see [Widget reaction](#widget-reaction)).
+
+### Recycle bin
+
+The device's store of deleted characters. Deleting a character moves her card there. Her chats, memories, and [character state](#character-state) stay in their own stores, hidden, and a restore brings all of them back. After 7 days the leader purges her: the card, chats, memories, threads, and character state go for good.
+
+**Code:** `packages/stage-ui/src/stores/trash.ts` `useTrashStore`; `packages/stage-ui/src/database/repos/trash.repo.ts` `trashRepo`; `packages/stage-ui/src/libs/trash-retention.ts` `TRASH_RETENTION_DAYS`.
+**Not to be confused with:** an archived chat, which is not deleted.
 
 ### Reference recording
 

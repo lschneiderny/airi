@@ -136,6 +136,7 @@ Read the listed file before starting. Skill paths below are under `.agents/skill
 | UnoCSS, Vue styles, components, animation, icons, color mode | [enforce-rules-for-unocss](.agents/skills/enforce-rules-for-unocss/SKILL.md) |
 | Setting or changing a font, an icon, or a corner radius; adding a delete confirmation or a search field to a list or panel | [enforce-rules-for-visual-design](.agents/skills/enforce-rules-for-visual-design/SKILL.md) |
 | Building or reviewing a page, panel, list, or form; adding a border, a loading, empty, or error state, or a new component | [enforce-rules-for-ui-components](.agents/skills/enforce-rules-for-ui-components/SKILL.md) |
+| UI motion: a transition, an animation, a gesture, a drag, or a resize in a page, component, or window; the keyframes of a pull request about UI motion | [enforce-rules-for-ui-motion](.agents/skills/enforce-rules-for-ui-motion/SKILL.md) |
 | Motion, reactions, animations, or springs that a Pixi, TresJS, or Three render loop samples | [enforce-rules-for-render-loops](.agents/skills/enforce-rules-for-render-loops/SKILL.md) |
 | A visual that reacts to a microphone or to playback | [design-audio-visualizations](.agents/skills/design-audio-visualizations/SKILL.md) |
 | Adding `synced` or changing synced Pinia stores | [enforce-rules-for-pinia-synced](.agents/skills/enforce-rules-for-pinia-synced/SKILL.md) |
