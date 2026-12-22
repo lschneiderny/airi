@@ -12,6 +12,8 @@ export interface ToolDefinition extends Omit<Tool, 'execute'> {
   defaultActive?: boolean
   /** Requires selection on each request; history and default activation cannot grant access. */
   requiresExplicitSelection?: boolean
+  /** Acts on the character on stage, so only a request for that character carries it. */
+  stageOnly?: boolean
   /**
    * The icon that the chat shows on each call of this tool. The tool's owner declares it where it registers the tool.
    * Use a value of `TOOL_ICONS` from `tools/icons`, where UnoCSS can find the class. Without it, the chat picks a default.
@@ -27,6 +29,8 @@ export interface ExecutableTool extends Tool {
   defaultActive?: boolean
   /** Requires selection on each request; history and default activation cannot grant access. */
   requiresExplicitSelection?: boolean
+  /** Acts on the character on stage, so only a request for that character carries it. */
+  stageOnly?: boolean
   /**
    * The icon that the chat shows on each call of this tool. The tool's owner declares it where it registers the tool.
    * Use a value of `TOOL_ICONS` from `tools/icons`, where UnoCSS can find the class. Without it, the chat picks a default.
@@ -83,6 +87,7 @@ export const useLlmToolsStore = defineStore('llm-tools', () => {
         function: tool.function,
         ...(tool.defaultActive === undefined ? {} : { defaultActive: tool.defaultActive }),
         ...(tool.requiresExplicitSelection === undefined ? {} : { requiresExplicitSelection: tool.requiresExplicitSelection }),
+        ...(tool.stageOnly === undefined ? {} : { stageOnly: tool.stageOnly }),
         ...(tool.icon === undefined ? {} : { icon: tool.icon }),
       })
       const existingIndex = definitions.findIndex(item => item.id === tool.id)

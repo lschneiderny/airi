@@ -15,9 +15,9 @@ export interface ToolSetRegistrationOptions<K> {
 }
 
 /**
- * Keeps one tool set registered for the latest key: a key builds and registers the set, replacing it by id, `null`
+ * Keeps one tool set of the character on stage registered for the latest key: a key builds and registers the set, replacing it by id, `null`
  * removes it, and `dispose` removes it for good. A build that a newer sync overtook is discarded, so only the latest
- * key's tools are ever registered.
+ * key's tools are ever registered. Every tool is `stageOnly`, so a chat with another character never moves her.
  */
 export function createToolSetRegistration<K>(host: ToolSetHost, options: ToolSetRegistrationOptions<K>) {
   const { prefix, ids, build, reuse } = options
@@ -43,7 +43,7 @@ export function createToolSetRegistration<K>(host: ToolSetHost, options: ToolSet
     const tools = await build(key)
     if (current !== generation || disposed)
       return
-    host.addTools(...tools.map(entry => ({ ...entry, id: `${prefix}:${entry.function.name}` } satisfies ExecutableTool)))
+    host.addTools(...tools.map(entry => ({ ...entry, id: `${prefix}:${entry.function.name}`, stageOnly: true } satisfies ExecutableTool)))
     registered = { key }
   }
 

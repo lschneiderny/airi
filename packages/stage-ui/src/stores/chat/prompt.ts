@@ -10,6 +10,7 @@ import { useStageActionsPrompt, useStageContractPrompt } from '../../composables
 import { useConversationSettings } from '../../features/conversation/settings'
 import { composeMemoryHeader } from '../../tools/memory'
 import { useLlmToolsetPromptsStore } from '../ai/chat-llm/toolset-prompts'
+import { useCharacterRuntimeConfig } from '../character/runtime-config'
 import { useMemoryStore } from '../memory'
 import { useAiriCardStore } from '../modules/airi-card'
 
@@ -103,6 +104,7 @@ export function useChatPrompt() {
   const stageActions = useStageActionsPrompt()
   const conversationSettings = useConversationSettings()
   const cardStore = useAiriCardStore()
+  const runtimeConfig = useCharacterRuntimeConfig()
   const memory = useMemoryStore()
   const toolsetPrompts = useLlmToolsetPromptsStore()
 
@@ -118,8 +120,9 @@ export function useChatPrompt() {
       { id: 'card', text: cardStore.getSystemPrompt(input.characterId) + (input.cardSupplement ?? '') },
       register,
       { id: 'contract', text: stageContract.value },
-      // Empty while no clip is exposed, so the segment then renders nothing and the prompt keeps its bytes.
-      { id: 'actions', text: stageActions.value },
+      // Empty while no clip is exposed, so the segment then renders nothing and the prompt keeps its bytes. The clips are
+      // those of the body on stage, so another character does not get them.
+      { id: 'actions', text: input.characterId === runtimeConfig.resolveStageCharacter()?.characterId ? stageActions.value : '' },
       memory.enabled
         ? { id: 'memory', header: composeMemoryHeader(memoryEntries.length > 0, { approvals: input.memoryApprovals, recipes: input.recipeProposals }), text: memoryEntries }
         : { id: 'memory', text: [] },

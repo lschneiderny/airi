@@ -630,7 +630,7 @@ The character can reach out a few times a day for her own reasons, with long qui
 
 `useSituationStore` in `stores/situation` holds the situation of the leader window. Situation observations are neither synced nor persisted.
 The host holds the store in its [leader tenure](#leader-tenure). Each term starts the sensors, the listener for composer activity in every window, and a 1-second advance ticker. The gate reads the user's voice and the character's speech from the window's voice room (`useVoiceRoomStore`). A follower ignores every other call and reads no input.
-Every chat request carries the block from `renderForRequest` as its only runtime context. Outside the leader, `renderForRequest` returns `undefined`, so a host that never initializes the store sends no block.
+Every chat request of a [stage session](../../docs/ai/context/glossary.md#stage-session) carries the block from `renderForRequest` as its only runtime context. Outside the leader, `renderForRequest` returns `undefined`, so a host that never initializes the store sends no block.
 
 - `setHostCapabilities({ unprompted: true })` runs the gate loop in the leader: every 2 seconds the store sends the connected character mind a `voice-tick`, and the mind evaluates the urge gate. Only the Electron app sets it. With no mind connected, the tick is dropped.
 - `setStageVisible(visible)` reports whether the stage is on screen. A host that never calls it counts as hidden, so the gate stays quiet.
@@ -769,7 +769,7 @@ The [nonverbal channels ADR](../../docs/ai/adr/2026-10-31-nonverbal-channels.md)
 
 The body director decides every request. The result mirrors the body tools: `{ success, state, error?, retryAfterSeconds? }`, where a refusal names the reason (`refractory` with the seconds to wait, `busy`, `asleep`, or `dragging`), and a label outside the enum answers with the exposed labels. Tool executors live only in the renderer that registers them, which is the synced leader (the stage window on the desktop stage); a chat-window turn reaches them because the composer's `chatStore.send` runs the turn in the leader.
 
-The exposed labels also reach the system prompt through `useStageActionsPrompt` (`composables/use-airi-runtime-prompt.ts`), as the `actions` tail segment that `stores/chat/prompt.ts` adds after the stage contract. The [clip actions ADR](../../docs/ai/adr/2026-11-03-mmd-clip-actions.md) records both channels.
+The exposed labels also reach the system prompt through `useStageActionsPrompt` (`composables/use-airi-runtime-prompt.ts`), as the `actions` tail segment that `stores/chat/prompt.ts` adds after the stage contract. The [clip actions ADR](../../docs/ai/adr/2026-11-03-mmd-clip-actions.md) records both channels. A chat with a character who is not on stage gets neither the segment nor the tools.
 
 ### Situation inspector
 
@@ -784,7 +784,7 @@ Do not use it as a user-facing settings page.
 
 The character-state store in `stores/character-state/` holds the active character's mood, temperament, and relationship. The desktop app creates it at startup.
 
-Each chat request sends the worded mood and the relationship stage as a per-request runtime context message with the id `system:character`, beside `system:situation`. It is never part of the system prompt, and the model never receives the numeric mood. A MOOD cue in a reply is applied as a bounded contribution that fades within a few hours, so the model cannot push its own mood far in one turn. A cue whose reason repeats a window or page title that the situation holds applies nothing, because the reason is stored, and so does a cue in a chat that is not a stage session.
+Each chat request of a stage session sends the worded mood and the relationship stage as a per-request runtime context message with the id `system:character`, beside `system:situation`. It is never part of the system prompt, and the model never receives the numeric mood. A MOOD cue in a reply is applied as a bounded contribution that fades within a few hours, so the model cannot push its own mood far in one turn. A cue whose reason repeats a window or page title that the situation holds applies nothing, because the reason is stored, and so does a cue in a chat that is not a stage session.
 
 The situation bridge is the only seam between the situation store and the character state, and it runs only in the leader. It feeds touch, reach-out, and extraction events into the state, turns and extractions only from stage sessions. What it remembers of reach-outs ends when another card becomes active. It also hands the situation gate's tick the reading's urge factor as the mood factor, so a better mood makes an unprompted turn slightly more likely and a low or tense mood can make it pointed.
 

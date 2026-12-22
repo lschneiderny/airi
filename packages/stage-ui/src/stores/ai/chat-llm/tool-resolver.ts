@@ -65,6 +65,13 @@ export interface ResolveLlmToolsOptions {
    */
   activeTools?: Tool[]
   /**
+   * Whether the request may carry the registered tools that act on the character on stage
+   * (`ToolDefinition.stageOnly`). `false` leaves them out, selected ones included.
+   *
+   * @default true
+   */
+  stageTools?: boolean
+  /**
    * Reads the images in tool results for a chat model that cannot see them.
    * Every resolved tool, MCP tools included, returns text in place of images.
    *
@@ -108,6 +115,11 @@ async function resolveActiveTools(activeTools?: Tool[]): Promise<Tool[]> {
     return activeTools
 
   return useLlmToolsStore().activeTools
+}
+
+/** The names of the registered tools that act on the character on stage. */
+function stageToolNames(): Set<string> {
+  return new Set(useLlmToolsStore().tools.filter(tool => tool.stageOnly).map(tool => tool.function.name))
 }
 
 async function resolveSparkCommandTools(sparkCommandTools?: ToolSource): Promise<Tool[]> {
@@ -197,14 +209,17 @@ export async function resolveLlmTools(options: ResolveLlmToolsOptions = {}): Pro
     resolveCustomTools(options.customTools),
   ])
 
+  // Only these two sources read the tool store. A built-in or MCP tool that shares a name with a stage tool stays.
+  const offStage = options.stageTools === false ? stageToolNames() : undefined
+  const runtimeTools = [...customTools, ...activeTools].filter(tool => !offStage?.has(toolNameFrom(tool) ?? ''))
+
   const tools = uniqBy(
     [
       ...builtInTools,
       ...debugTools,
       ...sparkCommandTools,
       ...webSearchTools,
-      ...customTools,
-      ...activeTools,
+      ...runtimeTools,
     ].toReversed(),
     tool => toolNameFrom(tool) ?? tool,
   ).toReversed().map(tool => withToolAttribution(tool, options.attribution)).map(withCallSummary)

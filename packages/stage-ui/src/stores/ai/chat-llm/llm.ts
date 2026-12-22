@@ -23,6 +23,13 @@ export interface LlmStreamOptions extends StreamOptions {
    * place of the tools of the chat, and without the tools of the provider, so a task runs nothing else.
    */
   taskTools?: Tool[]
+  /**
+   * Whether the request may carry the tools that move the character on stage. Read before each model request, because
+   * another character can take the stage between two steps.
+   *
+   * @default true
+   */
+  stageTools?: () => boolean
 }
 
 export const useLLM = defineStore('llm', () => {
@@ -33,7 +40,7 @@ export const useLLM = defineStore('llm', () => {
     // Compatibility belongs to the model that received the failing request.
     let key = modelKey(model, chatProvider.generation(model))
     let toolExecutionStarted = false
-    const { tools: customTools, describeToolImage, taskTools, ...streamOptions } = options ?? {}
+    const { tools: customTools, describeToolImage, taskTools, stageTools, ...streamOptions } = options ?? {}
     const correlation = streamOptions.requestCorrelation
     const attribution = correlation?.conversationId
       ? {
@@ -44,7 +51,7 @@ export const useLLM = defineStore('llm', () => {
     // An unprompted turn may only speak or decline, so it carries only the host's read-only tools and no built-in tool.
     const resolveTools = async () => taskTools ?? (streamOptions.origin === 'unprompted'
       ? resolveCustomTools(customTools)
-      : await resolveLlmTools({ customTools, describeImage: describeToolImage, attribution }))
+      : await resolveLlmTools({ customTools, stageTools: stageTools?.(), describeImage: describeToolImage, attribution }))
     const resolveStep = streamOptions.resolveStep
 
     const runStream = () => coreStreamFrom({

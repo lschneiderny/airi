@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useWebSearchStore } from '../../modules/web-search'
 import { resolveLlmTools, toolNameFrom } from './tool-resolver'
+import { useLlmToolsStore } from './tools'
 
 // The default (non-injected) spark-command branch reads the channel store. Mock
 // it so the test observes the exact event the tool hands to the socket, without
@@ -61,6 +62,21 @@ describe('resolveLlmTools', () => {
     const callTool = createTool('builtIn_mcpCallTool')
 
     expect(descriptionsOf(await resolveLlmTools({ ...options, activeTools: [listTools, callTool] }))).toEqual(descriptionsOf([listTools, callTool]))
+  })
+
+  it('leaves out the tools of the character on stage for another character, selected ones included', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useLlmToolsStore()
+    store.addTools({ ...createTool('come_here'), id: 'body:come_here', stageOnly: true }, { ...createTool('play_chess'), id: 'chess:play' })
+    const mcpNamesake = createTool('come_here', 'An MCP tool with the same name.')
+    const sources = { debugTools: [], sparkCommandTools: [], webSearchTools: [] }
+    const customTools = async () => store.getToolsByNames('come_here')
+
+    expect((await resolveLlmTools({ ...sources, builtInTools: [], customTools })).map(toolNameFrom)).toEqual(['come_here', 'play_chess'])
+    expect((await resolveLlmTools({ ...sources, builtInTools: [], customTools, stageTools: false })).map(toolNameFrom)).toEqual(['play_chess'])
+    expect(descriptionsOf(await resolveLlmTools({ ...sources, builtInTools: [mcpNamesake], stageTools: false }))).toEqual(['An MCP tool with the same name.', 'play_chess description'])
+    disposePinia(pinia)
   })
 
   it('reads the images of every tool when it receives an image reader', async () => {

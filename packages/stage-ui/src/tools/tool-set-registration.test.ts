@@ -30,6 +30,8 @@ describe('createToolSetRegistration', () => {
     await registration.sync('a')
     expect(tools.tools.map(tool => tool.id)).toEqual(['test:a'])
     expect(keys()).toEqual(['a'])
+    // Every set acts on the character on stage, so only her requests carry it.
+    expect(tools.tools.map(tool => tool.stageOnly)).toEqual([true])
     await registration.sync('b')
     expect(keys()).toEqual(['b'])
     await registration.sync(null)

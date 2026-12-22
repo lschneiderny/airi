@@ -85,7 +85,8 @@ export const useCharacterOrchestratorStore = defineStore('character-orchestrator
   let leading = false
   // The agent runs only for the commands of notifies addressed beyond the character. Whether the character speaks
   // about a notify is the situation gate's decision, so this agent has no reaction plugin and its text is ignored.
-  const sparkNotifyAgent = createSparkNotifyAgent({
+  // `characterId` is the character that answers: only the one on stage gets the tools that move the stage.
+  const sparkNotifyAgentFor = (characterId: string) => createSparkNotifyAgent({
     runner: {
       run: request => stream(
         request.selectedChat.model,
@@ -93,6 +94,7 @@ export const useCharacterOrchestratorStore = defineStore('character-orchestrator
         request.conversation,
         {
           tools: request.tools,
+          stageTools: () => characterId === runtimeConfig.resolveStageCharacter()?.characterId,
           providerId: request.selectedChat.providerId,
           supportsTools: request.policy.supportsTools,
           waitForTools: request.policy.waitForTools,
@@ -228,7 +230,7 @@ export const useCharacterOrchestratorStore = defineStore('character-orchestrator
     processing.value = true
 
     try {
-      const result = await sparkNotifyAgent.handle({
+      const result = await sparkNotifyAgentFor(resolved.characterId).handle({
         event,
         selectedChat: {
           providerId,

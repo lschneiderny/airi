@@ -3936,6 +3936,57 @@ describe('chat store contract', () => {
       expect(characterState.leaderRecord?.mood.contributions.filter(contribution => contribution.source === 'model-cue').map(contribution => contribution.reason)).toEqual(['you came back'])
     })
 
+    it('tells a character who is not on stage nothing of her situation, her feelings, or her body', async () => {
+      usePerformanceRuntimeState().publish({ exposedActions: [{ label: 'twirl', kind: 'action' }], exposed: [{ label: 'smile', kind: 'face' }], active: [], mood: null })
+      leadSituation()
+      const situation = useSituationStore()
+      registryFromIngested()
+      replicateReading(false)
+      const requests: string[] = []
+      llmStreamMock.mockImplementation(replyWith('Hi', requests))
+      const store = useChatStore()
+      const prompts: string[] = []
+      const stageTools: unknown[] = []
+      const capture = async () => {
+        const options = llmStreamMock.mock.lastCall?.[3]
+        prompts.push((await options?.resolveStep?.())?.systemPrompt ?? '')
+        stageTools.push(options?.stageTools?.())
+      }
+
+      // Her own turn leaves both entries in the context registry, which every session shares.
+      await store.send({ sessionId: 'session-1', text: 'hello alice' })
+      await capture()
+      situation.ingest({ kind: 'wake', cause: 'unlock', awayMs: 600_000, atMs: Date.now() })
+      const state = situation.state
+      await store.send({ sessionId: 'session-2', text: 'hello bob' })
+      await capture()
+
+      expect(requests[0]).toContain('[Situation ')
+      expect(requests[0]).toContain('Feeling:')
+      expect(requests[1]).not.toContain('[Situation ')
+      expect(requests[1]).not.toContain('Feeling:')
+      expect(prompts[0]).toContain('base.prompt.actions')
+      expect(prompts[1]).not.toContain('base.prompt.actions')
+      expect(stageTools).toEqual([true, false])
+      // Nothing was rendered for the other chat, so her next turn still gets every new event.
+      expect(situation.state).toBe(state)
+    })
+
+    it('sends no feelings of the previous character while the reading of the next one still loads', async () => {
+      registryFromIngested()
+      replicateReading(false)
+      const requests: string[] = []
+      llmStreamMock.mockImplementation(replyWith('Hi', requests))
+      const store = useChatStore()
+
+      await store.send({ sessionId: 'session-1', text: 'hello alice' })
+      stageCard.value = 'bob'
+      await store.send({ sessionId: 'session-2', text: 'hello bob' })
+
+      expect(requests[0]).toContain('Feeling:')
+      expect(requests[1]).not.toContain('Feeling:')
+    })
+
     it('applies no MOOD cue and records no turn for a chat with a character who is not on stage', async () => {
       leadSituation()
       const situation = useSituationStore()

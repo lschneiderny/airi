@@ -72,6 +72,7 @@ import { stickerPromptSegment, useChatPrompt } from './chat/prompt'
 import { composeRecipeSpacePrompt } from './chat/prompt-recipe'
 import { retryContentFrom, retrySource } from './chat/retry'
 import { useChatSessionStore } from './chat/session-store'
+import { CHARACTER_CONTEXT_ID, SITUATION_CONTEXT_ID, withoutStageContexts } from './chat/stage-contexts'
 import { useChatStreamStore } from './chat/stream-store'
 import { useContextObservabilityStore } from './devtools/context-observability'
 import { useMemoryObservabilityStore } from './devtools/memory-observability'
@@ -178,9 +179,6 @@ export interface ChatReactionPayload {
   /** Situation event of the touch. The turn ID is `reaction:<eventId>`, so a repeated call joins the pending turn. */
   eventId: string
 }
-
-/** The context id and registry source key of the character runtime context entry. */
-const CHARACTER_CONTEXT_ID = 'system:character'
 
 /** The outcome of one unprompted turn. A turn that the model declined, or that a user turn replaced, spoke nothing. */
 export type ChatUnpromptedResult
@@ -384,9 +382,12 @@ export const useChatStore = defineStore('chat', () => {
   /**
    * Builds the situation runtime context entry of a request: the leader's situation block.
    * It stays in the per-request runtime context, never in the system prompt, because it changes every turn.
-   * It is undefined when there is nothing to send, for example in a host that never initialized the situation store.
+   * It is undefined when there is nothing to send, for example in a host that never initialized the situation store, and
+   * outside a stage session: rendering marks the events as shown, and only she may use them up.
    */
-  function situationContextMessage(): ContextMessage | undefined {
+  function situationContextMessage(sessionId: string): ContextMessage | undefined {
+    if (!chatSession.isStageSession(sessionId))
+      return undefined
     const now = Date.now()
     // The live stage state arrives through the situation stage sensor and renders as the block's stage line.
     const text = situationStore.renderForRequest(now)
@@ -395,7 +396,7 @@ export const useChatStore = defineStore('chat', () => {
 
     return {
       id: nanoid(),
-      contextId: 'system:situation',
+      contextId: SITUATION_CONTEXT_ID,
       strategy: ContextUpdateStrategy.ReplaceSelf,
       text,
       createdAt: now,
@@ -406,12 +407,15 @@ export const useChatStore = defineStore('chat', () => {
    * Builds the character runtime context entry of a request: how she feels and where the two of them stand, from the
    * replicated character-state reading. Its own source key keeps it from replacing the situation entry.
    *
-   * At rest, or before a reading exists, the text is empty. The context registry keeps a ReplaceSelf entry until it is
+   * A session that is not a stage session gets none. At rest, or before a reading of the character on stage exists, the text is empty. The context registry keeps a ReplaceSelf entry until it is
    * replaced, so when the registry still holds earlier text, an empty entry replaces it; the request renderer drops
    * blank entries (`joinContextTexts`). Otherwise there is nothing to send.
    */
-  function characterContextMessage(): ContextMessage | undefined {
-    const reading = characterState.reading
+  function characterContextMessage(sessionId: string): ContextMessage | undefined {
+    if (!chatSession.isStageSession(sessionId))
+      return undefined
+    // Right after a character switch the reading is still the previous character's.
+    const reading = characterState.cardId === runtimeConfig.resolveStageCharacter()?.characterId ? characterState.reading : null
     const now = Date.now()
     const text = reading ? renderCharacterContext(reading, characterStateContext(now)) : ''
     if (!text && !chatContext.getContextsSnapshot()[CHARACTER_CONTEXT_ID]?.some(message => message.text !== ''))
@@ -1250,6 +1254,7 @@ export const useChatStore = defineStore('chat', () => {
         ...options,
         // An unprompted turn may only speak or decline, so it keeps its read-only tools and gains no run tool.
         tools: options?.origin === 'unprompted' ? options.tools : withRunTools(options?.tools, options?.requestCorrelation),
+        stageTools: () => chatSession.isStageSession(options?.requestCorrelation?.conversationId ?? ''),
         prepareStringContent: prepareTextOnlyAudioContext,
         headers: requestHeaders(options?.providerId),
         resolveStep: resolveStep
@@ -1542,7 +1547,9 @@ export const useChatStore = defineStore('chat', () => {
     },
     context: {
       ingest: envelope => chatContext.ingestContextMessage(envelope),
-      snapshot: () => ({ ...chatContext.getContextsSnapshot() }),
+      snapshot: sessionId => chatSession.isStageSession(sessionId)
+        ? { ...chatContext.getContextsSnapshot() }
+        : withoutStageContexts(chatContext.getContextsSnapshot()),
     },
     foregroundStream: {
       patch: (message) => {
@@ -2443,6 +2450,7 @@ export const useChatStore = defineStore('chat', () => {
         // A rerun stores its result in history, so it reads images like a send.
         resolveTools: () => resolveLlmTools({
           customTools: llmToolsStore.getToolsByNames(payload.toolName),
+          stageTools: chatSession.isStageSession(payload.sessionId),
           describeImage: chatVision.toolImageReader(chatVision.selectionOf(payload.sessionId)),
           attribution: {
             sessionId: payload.sessionId,

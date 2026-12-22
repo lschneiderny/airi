@@ -776,10 +776,15 @@ describe('store character-orchestrator', () => {
       const situation = useSituationStore(pinia)
       holdTenure(leaderRuntime(), situation)
 
-      await useCharacterOrchestratorStore(pinia).handleSparkNotify(notifyFor({ sessionId: 'guest-session' }))
+      const orchestrator = useCharacterOrchestratorStore(pinia)
+      await orchestrator.handleSparkNotify(notifyFor({ sessionId: 'guest-session' }))
 
       expect(stream).toHaveBeenCalledOnce()
       expect(notifyEvents(situation)).toEqual([])
+      // The guest's agent cannot move the character on stage; her own can.
+      expect(stream.mock.lastCall?.[3].stageTools()).toBe(false)
+      await orchestrator.handleSparkNotify(notifyFor({ characterId: 'hero' }))
+      expect(stream.mock.lastCall?.[3].stageTools()).toBe(true)
     })
 
     it('falls back to the open chat and tells the stage character for a notify without a target', async () => {
