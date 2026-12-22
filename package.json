@@ -55,7 +55,7 @@
     "lint:prune-suppressions": "eslint . --prune-suppressions",
     "i18n:check": "x18n check",
     "private-data": "tsx scripts/dev-tools/private-data.ts",
-    "capture:tamagotchi": "pnpm exec vishot capture --target electron ./packages/scenarios-stage-tamagotchi-electron/src/scenarios/demo-controls-settings-chat-websocket/index.ts --app-entrypoint ./apps/stage-tamagotchi/out/main/index.js --cwd . --output-dir ./packages/scenarios-stage-tamagotchi-browser/artifacts/raw --format avif",
+    "capture:tamagotchi": "APP_IGNORE_FOCUS=${APP_IGNORE_FOCUS:-1} pnpm exec vishot capture --target electron ./packages/scenarios-stage-tamagotchi-electron/src/scenarios/demo-controls-settings-chat-websocket/index.ts --app-entrypoint ./apps/stage-tamagotchi --cwd . --output-dir ./packages/scenarios-stage-tamagotchi-browser/artifacts/raw --format avif",
     "typecheck": "turbo run typecheck -F=\"./packages/*\" -F=\"./apps/*\" -F=\"./server/**\" -F=\"./services/*\"",
     "typecheck:engines": "pnpm -rF=\"./engines/*\" --parallel typecheck",
     "verify": "tsx scripts/dev-tools/verify.ts",
