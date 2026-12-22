@@ -1910,6 +1910,7 @@ pages:
             hide: Hide data
             clear: Clear
             clear_confirm: Click again to clear
+            mixed: Work of another recipe reached this data. AIRI now asks before each action that the cards of this recipe start, even where you let them keep the mode of the chat. Clear the data so that new cards keep it again.
             old_version: This data has an older version than the code, and the code cannot convert it. The cards no longer read it.
             not_declared: The code no longer asks for storage, so the cards no longer read this data.
             change_old_version: This change gives the data a new version and cannot convert the old data. After approval, the cards no longer read it.

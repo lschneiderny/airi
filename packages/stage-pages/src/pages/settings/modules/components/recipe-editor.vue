@@ -556,6 +556,9 @@ function discard() {
                   @blur="clearArmed = false"
                 />
               </div>
+              <p v-if="storedRecord.mixed" :class="['text-xs', 'text-neutral-600 dark:text-neutral-300']">
+                {{ t(`${KEY}.code.storage.mixed`) }}
+              </p>
               <p v-if="storageUnread" :class="['text-xs', 'text-red-600 dark:text-red-400']">
                 {{ storageUnread }}
               </p>
