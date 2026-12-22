@@ -66,7 +66,7 @@ It changed once, when the scorer moved from qa-tools to lab-tools: summaries sco
 The first real runs, of `granite4:latest` on 2026-11-10, are committed as the `live-2026-11-10-granite4-general` and `live-2026-11-10-granite4-relationship-stages` sets. Every test uses the replay server as the endpoint.
 
 ```bash
-pnpm lab:model run --scenario <id|file.json> --base-url <url> --model <id> [--config <name>] [--history raw|canonical|accepted] [--reasoning none|low|medium|high] [--api chat-completions|messages] [--app-request <file> [--max-steps <n>]] [--out <dir>] [--machine-label <label>] [--json]
+pnpm lab:model run --scenario <id|file.json> --base-url <url> --model <id> [--config <name>] [--history raw|canonical|accepted] [--reasoning none|low|medium|high] [--app-request <file> [--max-steps <n>]] [--out <dir>] [--machine-label <label>] [--json]
 ```
 
 | Option | Meaning |
@@ -77,7 +77,6 @@ pnpm lab:model run --scenario <id|file.json> --base-url <url> --model <id> [--co
 | `--config` | A config name from the scenario. The default is `default`. |
 | `--history` | How an earlier reply joins the history of the next request. `raw`, the default without `--app-request`, sends it as the model wrote it, so runs of the committed sets reproduce. `canonical`, the default with `--app-request`, sends it as the app does: core-agent's `canonicalCueText` gives recovered near-miss cues their `<\|NAME body\|>` form and leaves out stripped markup. `accepted` keeps only the markers the stage accepts (cues the stage controller parses, MOOD, SILENT, and stickers). The app does not send this; use it to measure how far an unknown marker such as `<\|look: you\|>` spreads when it stays in the history. A non-raw run adds `+<mode>-history` to the config name in its records, so the modes never share a run key or a summary row. |
 | `--reasoning` | Overrides the config's `reasoning_effort`. Use `none` to run a thinking model as the app's Ollama provider sends it while the Consciousness reasoning setting is off. The run adds `+reasoning-<value>` to the config name. |
-| `--api` | `chat-completions`, the default, posts to the endpoint as it is. `messages` sends the same requests through the Anthropic provider's translator (`createAnthropicMessagesFetch` in `@proj-airi/provider-inference`) to the native Messages API at `<base-url>/messages`, as the app's Anthropic provider does when its API setting is Messages API. It needs `QA_MODEL_API_KEY` and adds `+messages-api` to the config name. |
 | `--app-request` | A capture from `lab:model capture`. The run sends its system prompt and tools instead of composing a prompt, and answers tool calls (see [App conditions](#app-conditions)). It adds `+app-<file name>` to the config name. |
 | `--ollama-log` | The Ollama server log to read the load's buffers from. The default is `~/.ollama/logs/server.log` for a loopback base URL. |
 | `--max-steps` | With `--app-request`, the most requests one user turn may take while the model calls tools. The default is 5, the range 1 to 20. |
@@ -86,9 +85,8 @@ pnpm lab:model run --scenario <id|file.json> --base-url <url> --model <id> [--co
 | `--json` | Print `{ runDir, transcripts, replies, errors, history, contractVersion }` instead of the transcript path. |
 
 For a cloud endpoint that needs a key, set `QA_MODEL_API_KEY`; the run sends it as `Authorization: Bearer <key>`. The name lacks the `AIRI_QA_` prefix on purpose, because `run.json` records `APP_` and `AIRI_QA_` variables, and the key appears in no file the run writes.
-For `--base-url https://api.anthropic.com/v1`, the run measures Anthropic's OpenAI compatibility endpoint, the Anthropic provider's default, which ignores `reasoning_effort` and `seed` and has no prompt cache.
-`--api messages` measures the provider's Messages API setting: prompt cache breakpoints, and `--reasoning` as `output_config.effort` (`none` turns thinking off).
-Claude 5 models think by default on both, so their thinking counts against `max_tokens`. A record's `usage.prompt_tokens_details` holds `cached_tokens` and `cache_write_tokens` on the Messages API.
+For `--base-url https://api.anthropic.com/v1`, the run measures Anthropic's OpenAI compatibility endpoint, which ignores `reasoning_effort` and `seed` and has no prompt cache. The app uses the native Messages API by default, so its cache and thinking differ from such a run.
+Claude 5 models think by default, so their thinking counts against `max_tokens`.
 
 The command prints the path of `transcripts.jsonl` on stdout and one progress line per reply on stderr. It exits 0 when every request returned a reply, 1 when a request failed, and 2 for invalid arguments, an invalid scenario, or a stale build. A failed request is recorded with its error, and it ends its conversation; the records written before it are kept.
 

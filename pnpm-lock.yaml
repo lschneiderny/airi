@@ -2813,9 +2813,6 @@ importers:
       '@proj-airi/pipelines-audio':
         specifier: workspace:^
         version: link:../pipelines-audio
-      '@proj-airi/provider-inference':
-        specifier: workspace:^
-        version: link:../provider-inference
       '@proj-airi/qa-tools':
         specifier: workspace:^
         version: link:../qa-tools

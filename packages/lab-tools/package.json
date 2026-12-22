@@ -33,7 +33,6 @@
     "@proj-airi/motion-driver-natural": "workspace:^",
     "@proj-airi/motion-library": "workspace:^",
     "@proj-airi/pipelines-audio": "workspace:^",
-    "@proj-airi/provider-inference": "workspace:^",
     "@proj-airi/qa-tools": "workspace:^",
     "@proj-airi/stage-shared": "workspace:^",
     "@proj-airi/stage-ui-mmd": "workspace:^",
