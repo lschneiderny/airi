@@ -297,35 +297,31 @@ describe('the undo of a chat import', () => {
     await clearStorage()
   })
 
-  // ROOT CAUSE:
-  // The undo deleted the chats and memories of an imported character that the owner had put in the recycle bin, and left
-  // its record and its state. A restore then brought back an empty character.
-  it('forgets only the characters that it removes, and keeps one with a new chat', async () => {
+  it('moves the characters that it created to the recycle bin with what is their own, and keeps one with a new chat', async () => {
     const { leader, settings } = await createWindows()
     const batch = await settings.migration.run(plan, { source: 'chatgpt' })
     const [removed, talkedTo, binned] = batch.characterIds
     for (const id of batch.characterIds)
       await saveState(id)
+    await leader.memory.write({ description: 'The trip', body: 'The owner went to the lake.' }, removed)
     const newChat = await chatWith(leader, talkedTo)
     await settings.cards.removeCard(binned)
     await vi.waitFor(() => expect(settings.sessions.sessionMetas[newChat]?.summary?.firstText).toBeTruthy())
 
     await settings.migration.remove(batch.id)
 
-    expect(leader.cards.cards.has(removed)).toBe(false)
-    expect(await characterStateRepo.load(removed)).toBeNull()
-    expect(await trashRepo.list()).toEqual([])
-    expect(await characterStateRepo.load(binned)).toBeNull()
-    expect(leader.cards.cards.has(talkedTo)).toBe(true)
-    expect(await characterStateRepo.load(talkedTo)).not.toBeNull()
+    expect([...leader.cards.cards.keys()].filter(id => batch.characterIds.includes(id))).toEqual([talkedTo])
+    expect((await trashRepo.list()).map(item => item.itemId).sort()).toEqual([removed, binned].sort())
+    for (const id of batch.characterIds)
+      expect(await characterStateRepo.load(id)).not.toBeNull()
     expect(Object.values(leader.sessions.sessionMetas).filter(meta => batch.characterIds.includes(meta.characterId)).map(meta => meta.sessionId)).toEqual([newChat])
-    expect(await memoryRepo.list()).toEqual([])
+    expect((await memoryRepo.list()).map(entry => entry.body)).toEqual(['The owner went to the lake.'])
     expect(settings.migration.batches).toEqual([])
   })
 
   // ROOT CAUSE:
-  // The window that ran the undo decided from its own copy of the chats, which can be older than the leader's, and the
-  // character was then deleted for good with the new chat.
+  // The window that ran the undo decided from its own copy of the chats, which can be older than the leader's, so the
+  // character left the list although a new chat was with it.
   it('keeps a character whose new chat the window of the undo does not know yet', async () => {
     const { leader, settings } = await createWindows()
     const batch = await settings.migration.run(plan, { source: 'chatgpt' })
@@ -339,10 +335,9 @@ describe('the undo of a chat import', () => {
 
     expect([...leader.cards.cards.keys()].filter(id => batch.characterIds.includes(id))).toEqual([talkedTo])
     expect((await chatSessionsRepo.getSession(newChat))?.messages).toMatchObject([{ content: spoken.content }])
-    expect(await trashRepo.list()).toEqual([])
   })
 
-  it('brings a character back when a chat with it starts while it goes', async () => {
+  it('takes a chat that starts while its character goes to the recycle bin, and a restore brings back both', async () => {
     const { leader, settings } = await createWindows()
     const batch = await settings.migration.run(plan, { source: 'chatgpt' })
     const [talkedTo] = batch.characterIds
@@ -355,9 +350,10 @@ describe('the undo of a chat import', () => {
 
     await settings.migration.remove(batch.id)
 
-    expect([...leader.cards.cards.keys()].filter(id => batch.characterIds.includes(id))).toEqual([talkedTo])
-    expect(await chatSessionsRepo.getSession(newChat)).not.toBeNull()
-    expect(await trashRepo.list()).toEqual([])
+    expect(await trashRepo.get('character', talkedTo)).toBeDefined()
+    expect(await settings.trash.restore({ kind: 'character', itemId: talkedTo })).toBe(true)
+    expect(leader.cards.cards.has(talkedTo)).toBe(true)
+    expect((await chatSessionsRepo.getSession(newChat))?.messages).toMatchObject([{ content: spoken.content }])
   })
 
   it('stays listed when the storage fails, and a second undo deletes the rest', async () => {
@@ -376,7 +372,6 @@ describe('the undo of a chat import', () => {
     expect([...leader.cards.cards.keys()]).toEqual(cardIds)
     expect(await Promise.all(imported.map(id => chatSessionsRepo.getSession(id)))).toEqual([null, null, null])
     expect(await memoryRepo.list()).toEqual([])
-    expect(await trashRepo.list()).toEqual([])
   })
 
   // ROOT CAUSE:
@@ -398,7 +393,7 @@ describe('the undo of a chat import', () => {
   // ROOT CAUSE:
   // Each step of an import saved its batch again, so an import that ran while the owner deleted all data put the batch,
   // with its characters and chats, back.
-  it('leaves nothing of an import whose record is deleted while it runs', async () => {
+  it('takes back what an import added when its record is deleted while it runs', async () => {
     const { leader, settings } = await createWindows()
     const cardIds = [...leader.cards.cards.keys()]
 

@@ -13,7 +13,6 @@ import { useChatStore } from './chat'
 import { useChatSessionStore } from './chat/session-store'
 import { useMemoryStore } from './memory'
 import { useAiriCardStore } from './modules/airi-card'
-import { useTrashStore } from './trash'
 
 /**
  * One import from another AI app, as the device records it. The sessions of the import carry its id in their
@@ -64,7 +63,6 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
   const sessions = useChatSessionStore()
   const memory = useMemoryStore()
   const cards = useAiriCardStore()
-  const trash = useTrashStore()
 
   /** The count of sessions that each import still has. */
   const sessionCounts = computed(() => {
@@ -181,12 +179,12 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
   }
 
   /**
-   * Deletes one import: its sessions, its memory entries, and each character that it created and that has no
-   * other chat. A character that the owner used for new chats stays, with those chats. When a step fails, the import
-   * stays in the list, and a second call deletes the rest.
+   * Deletes one import: its sessions and its memory entries go for good, and each character that it created and that
+   * has no other chat goes to the recycle bin. A character that the owner used for new chats stays, with those chats.
+   * When a step fails, the import stays in the list, and a second call deletes the rest.
    */
   async function remove(batchId: string) {
-    // An undo can write a new empty session or bring a character back, so deleting all data waits for it too.
+    // An undo can write a new empty session, so deleting all data waits for it too.
     await navigator.locks.request(importLock, { mode: 'shared' }, async () => {
       const batch = batches.value.find(item => item.id === batchId)
       await removeInLeader({ id: batchId, characterIds: batch?.characterIds ?? [], memoryIds: batch?.memoryIds ?? [] })
@@ -222,15 +220,9 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
     await sessions.initialize()
 
     for (const characterId of batch.characterIds) {
-      if (hasOtherChat(characterId, batch.id))
-        continue
-      // The character leaves the list first, so no window can start a chat with it while its data goes. A chat that
-      // started just before brings it back. The owner can also have put it in the recycle bin after the import.
-      const removed = await cards.removeCard(characterId)
+      // A chat that starts at this moment goes to the recycle bin with the character, and a restore brings back both.
       if (!hasOtherChat(characterId, batch.id))
-        await trash.purge({ kind: 'character', itemId: characterId })
-      else if (removed)
-        await trash.restore({ kind: 'character', itemId: characterId })
+        await cards.removeCard(characterId)
     }
 
     const imported = Object.values(sessions.sessionMetas).filter(meta => meta.imported?.batchId === batch.id)
