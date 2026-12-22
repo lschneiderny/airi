@@ -865,10 +865,12 @@ describe('chat store contract', () => {
 
   it('takes the report of a card as a notice that names the card, not as a message of the owner', async () => {
     const onReport = vi.spyOn(useCardRuntimeStore(), 'onReport')
+    const store = useChatStore()
+    const answering: boolean[] = []
     llmStreamMock.mockImplementation(async (_model: string, _provider: GenerationProvider, _messages: Conversation, options: StreamOptions) => {
+      answering.push(store.stageAnswering)
       await options.onStreamEvent?.({ type: 'finish' })
     })
-    const store = useChatStore()
     leadQuietSituation()
     const seen: ChatHistoryItem[] = []
     onTestFinished(store.onBeforeSend(async (_text, context) => {
@@ -881,6 +883,8 @@ describe('chat store contract', () => {
     // The Host reads the card here and asks for each action of the turn.
     await vi.waitFor(() => expect(seen).toEqual([expect.objectContaining({ notice: report.notice, sentByCard: report.sentByCard })]))
     await vi.waitFor(() => expect(store.activeTurns).toHaveLength(0))
+    // The user waits for no answer here, so she shows no thinking.
+    expect(answering).toEqual([false])
   })
 
   it('stores the report of a card during do-not-disturb, and answers it once the mind admits it', async () => {

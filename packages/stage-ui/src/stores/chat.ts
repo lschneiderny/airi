@@ -433,12 +433,12 @@ export const useChatStore = defineStore('chat', () => {
 
   const activeTurns = shallowRef<readonly { sessionId: string, turnId: string }[]>([])
   const sending = shallowRef(false)
-  /** The sessions of the running turns that a user started. */
+  /** The sessions of the running turns that answer the user. */
   const userTurnSessionIds = shallowRef<readonly string[]>([])
   /**
-   * Whether the character on stage answers the user. An unprompted turn is not an answer that the user waits for, and a
-   * turn in another session is another character's, so her presence and thinking read this flag. Code that must not start
-   * a turn over another one reads `sending`.
+   * Whether the character on stage answers the user. An unprompted turn, a notice, a background task, and a scene reply
+   * are no answers that the user waits for, and a turn in another session is another character's, so her presence and
+   * thinking read this flag. Code that must not start a turn over another one reads `sending`.
    */
   const stageAnswering = computed(() => userTurnSessionIds.value.some(sessionId => chatSession.isStageSession(sessionId)))
   /** Keys (`JSON.stringify([sessionId, turnId])`) of unprompted turns from submission until their result is read. */
@@ -1467,8 +1467,10 @@ export const useChatStore = defineStore('chat', () => {
     chatStream.updateActiveTurns(state.activeTurns)
     sending.value = state.sending
     // A user turn publishes its stream when it starts. An undecided unprompted turn publishes none, so it is not listed.
+    // `proactive` marks the reply to a notice.
     userTurnSessionIds.value = state.activeTurns
-      .filter(turn => !unpromptedTurns.has(JSON.stringify([turn.sessionId, turn.turnId])))
+      .filter(({ sessionId, turnId, message }) => !message.proactive && !unpromptedTurns.has(JSON.stringify([sessionId, turnId]))
+        && isOwnerSession(sessionId) && !isTaskSession(sessionId))
       .map(turn => turn.sessionId)
     activeSendSessionId.value = state.activeSendSessionId
     pendingQueuedSendCount.value = state.pendingQueuedSendCount
