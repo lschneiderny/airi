@@ -2,7 +2,7 @@ import type { Rectangle } from 'electron'
 
 import type { ChatAttentionTarget, ChatFloatingPlacement, ChatWindowMode } from '../../../shared/eventa'
 
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import {
   electronChatFloatingMoveTo,
@@ -102,6 +102,8 @@ const mocks = await vi.hoisted(async () => {
     config: undefined as unknown,
     /** Whether a newly loaded chat page puts the handed over draft back. */
     restoresDraft: true,
+    /** What a page does while it loads. */
+    whileLoading: undefined as ((window: object) => void) | undefined,
   }
 })
 
@@ -145,6 +147,7 @@ vi.mock('../../libs/electron/location', () => ({
   // The chat page mounts once loaded. It takes the draft and then reports the handover, as
   // useChatDraftHandover does. A report counts only after the page took the draft.
   load: async (window: object) => {
+    mocks.whileLoading?.(window)
     queueMicrotask(() => {
       const handlers = mocks.handlers.get(window)
       handlers?.get(electronChatWindowTakeDraft)?.()
@@ -207,6 +210,25 @@ function chatWindows() {
 function handlerOf(window: FakeWindow, definition: unknown) {
   return mocks.handlers.get(window)!.get(definition)!
 }
+
+// ROOT CAUSE:
+// The page of a chat asks for the approvals that wait while it loads, but the manager named the window a chat only after
+// the load. Main answered with an empty list, so a chat that the owner opened for an approval showed no card.
+it.each(['legacy', 'floating'] as const)('owns the %s chat window from before its page loads until it closes', async (mode) => {
+  mocks.handlers.clear()
+  const { main, manager } = setup(mode, 'free')
+  const whileLoading = vi.fn((window: object) => manager.owns(window as never))
+  mocks.whileLoading = whileLoading
+  onTestFinished(() => mocks.whileLoading = undefined)
+
+  await manager.open()
+  const [chat] = chatWindows()
+  expect(whileLoading.mock.results).toEqual([{ type: 'return', value: true }])
+  expect(manager.owns(chat as never)).toBe(true)
+  expect(manager.owns(main as never)).toBe(false)
+  chat.close()
+  expect(manager.owns(chat as never)).toBe(false)
+})
 
 describe('chat attention target', () => {
   beforeEach(() => {

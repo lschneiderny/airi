@@ -106,6 +106,7 @@ export interface ChatWindowManager {
    * the fullscreen chat opens in the main window.
    */
   toggle: () => Promise<void>
+  /** Whether the window shows the chat now, or loads the page of the chat. */
   owns: (window: BrowserWindow) => boolean
   getButtonState: () => ChatButtonState
   /** Calls `listener` whenever the button state changes. Returns the function that stops it. */
@@ -210,7 +211,14 @@ export function setupChatWindowManager(params: {
     })
   }
 
+  /**
+   * The windows that show only the chat, from before their page loads. The page asks for the approvals that wait while
+   * it loads, and only a chat window gets them.
+   */
+  const chatOnlyWindows = new WeakSet<BrowserWindow>()
+
   async function setupChatInvokes(window: BrowserWindow, context: EventaContext, mode: ChatWindowMode) {
+    chatOnlyWindows.add(window)
     await setupChatWindowElectronInvokes({
       context,
       window,
@@ -434,8 +442,7 @@ export function setupChatWindowManager(params: {
 
   return {
     open: modeSwitch.show,
-    owns: window => window === legacy.getOpenWindow()
-      || window === floating.getOpenWindow()
+    owns: window => (chatOnlyWindows.has(window) && !window.isDestroyed())
       || [...fullscreenHosts].some(host => host.window === window && host.isActive() && hasChat(host)),
     toggle: () => modeSwitch.run(async () => {
       const mode = getConfig().mode
