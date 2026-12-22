@@ -1,0 +1,132 @@
+[
+  {
+    "request": {
+      "url": "https://opencode.ai/inference/go/v1/chat/completions",
+      "body": {
+        "model": "glm-5.3-flash",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a weather desk. Read the weather with the get_weather tool, then answer in one short sentence."
+          },
+          {
+            "role": "user",
+            "content": "What is the weather in Paris right now?"
+          }
+        ],
+        "stream_options": {
+          "include_usage": true
+        },
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "get_weather",
+              "description": "Reads the current weather of a city.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "city": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "city"
+                ]
+              }
+            }
+          }
+        ],
+        "stream": true
+      }
+    },
+    "response": {
+      "status": 200,
+      "contentType": "text/event-stream",
+      "body": [
+        "data: {\"id\":\"chatcmpl-example1\",\"object\":\"chat.completion.chunk\",\"created\":1797972472,\"model\":\"glm-5.3-flash\",\"choices\":[{\"index\":0,\"finish_reason\":null,\"logprobs\":null,\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\n",
+        "data: {\"id\":\"chatcmpl-example1\",\"object\":\"chat.completion.chunk\",\"created\":1797972472,\"model\":\"glm-5.3-flash\",\"choices\":[{\"index\":0,\"finish_reason\":null,\"logprobs\":null,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"chatcmpl-tool-example1\",\"type\":\"function\",\"function\":{\"name\":\"get_weather\"}}]}}]}\n\n",
+        "data: {\"id\":\"chatcmpl-example1\",\"object\":\"chat.completion.chunk\",\"created\":1797972472,\"model\":\"glm-5.3-flash\",\"choices\":[{\"index\":0,\"finish_reason\":null,\"logprobs\":null,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"city\\\": \\\"Paris\"}}]}}]}\n\n",
+        "data: {\"id\":\"chatcmpl-example1\",\"object\":\"chat.completion.chunk\",\"created\":1797972472,\"model\":\"glm-5.3-flash\",\"choices\":[{\"index\":0,\"finish_reason\":\"tool_calls\",\"logprobs\":null,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"}\"}}]}}]}\n\n",
+        "data: {\"id\":\"chatcmpl-example1\",\"object\":\"chat.completion.chunk\",\"created\":1797972472,\"model\":\"glm-5.3-flash\",\"choices\":[],\"usage\":{\"prompt_tokens\":189,\"completion_tokens\":12,\"total_tokens\":201,\"prompt_tokens_details\":{\"cached_tokens\":0},\"completion_tokens_details\":{\"reasoning_tokens\":0},\"cost\":0,\"opencode\":{\"billing_source\":\"go\",\"list_cost\":0.00003435,\"allowance\":0.00003435,\"tokens\":{\"input\":189,\"output\":12,\"reasoning\":0,\"cache_read\":0,\"cache_write_5m\":0,\"cache_write_1h\":0}}}}\n\n",
+        "data: [DONE]\n\n"
+      ]
+    }
+  },
+  {
+    "request": {
+      "url": "https://opencode.ai/inference/go/v1/chat/completions",
+      "body": {
+        "model": "glm-5.3-flash",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a weather desk. Read the weather with the get_weather tool, then answer in one short sentence."
+          },
+          {
+            "role": "user",
+            "content": "What is the weather in Paris right now?"
+          },
+          {
+            "content": "",
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "index": 0,
+                "id": "chatcmpl-tool-example1",
+                "type": "function",
+                "function": {
+                  "name": "get_weather",
+                  "arguments": "{\"city\": \"Paris\"}"
+                }
+              }
+            ]
+          },
+          {
+            "content": "Sunny, 21 degrees Celsius.",
+            "role": "tool",
+            "tool_call_id": "chatcmpl-tool-example1"
+          }
+        ],
+        "stream_options": {
+          "include_usage": true
+        },
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "get_weather",
+              "description": "Reads the current weather of a city.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "city": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "city"
+                ]
+              }
+            }
+          }
+        ],
+        "stream": true
+      }
+    },
+    "response": {
+      "status": 200,
+      "contentType": "text/event-stream",
+      "body": [
+        "data: {\"id\":\"chatcmpl-example2\",\"object\":\"chat.completion.chunk\",\"created\":1797972473,\"model\":\"glm-5.3-flash\",\"choices\":[{\"index\":0,\"finish_reason\":null,\"logprobs\":null,\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\n",
+        "data: {\"id\":\"chatcmpl-example2\",\"object\":\"chat.completion.chunk\",\"created\":1797972473,\"model\":\"glm-5.3-flash\",\"choices\":[{\"index\":0,\"finish_reason\":null,\"logprobs\":null,\"delta\":{\"content\":\"It's sunny\"}}]}\n\n",
+        "data: {\"id\":\"chatcmpl-example2\",\"object\":\"chat.completion.chunk\",\"created\":1797972473,\"model\":\"glm-5.3-flash\",\"choices\":[{\"index\":0,\"finish_reason\":null,\"logprobs\":null,\"delta\":{\"content\":\" in Paris right\"}}]}\n\n",
+        "data: {\"id\":\"chatcmpl-example2\",\"object\":\"chat.completion.chunk\",\"created\":1797972473,\"model\":\"glm-5.3-flash\",\"choices\":[{\"index\":0,\"finish_reason\":null,\"logprobs\":null,\"delta\":{\"content\":\" now, with a temperature\"}}]}\n\n",
+        "data: {\"id\":\"chatcmpl-example2\",\"object\":\"chat.completion.chunk\",\"created\":1797972473,\"model\":\"glm-5.3-flash\",\"choices\":[{\"index\":0,\"finish_reason\":null,\"logprobs\":null,\"delta\":{\"content\":\" of 21°C.\"}}]}\n\n",
+        "data: {\"id\":\"chatcmpl-example2\",\"object\":\"chat.completion.chunk\",\"created\":1797972473,\"model\":\"glm-5.3-flash\",\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"logprobs\":null,\"delta\":{}}]}\n\n",
+        "data: {\"id\":\"chatcmpl-example2\",\"object\":\"chat.completion.chunk\",\"created\":1797972473,\"model\":\"glm-5.3-flash\",\"choices\":[],\"usage\":{\"prompt_tokens\":213,\"completion_tokens\":18,\"total_tokens\":231,\"prompt_tokens_details\":{\"cached_tokens\":0},\"completion_tokens_details\":{\"reasoning_tokens\":0},\"cost\":0,\"opencode\":{\"billing_source\":\"go\",\"list_cost\":0.00004095,\"allowance\":0.00004095,\"tokens\":{\"input\":213,\"output\":18,\"reasoning\":0,\"cache_read\":0,\"cache_write_5m\":0,\"cache_write_1h\":0}}}}\n\n",
+        "data: [DONE]\n\n"
+      ]
+    }
+  }
+]
