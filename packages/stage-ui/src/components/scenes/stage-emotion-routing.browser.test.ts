@@ -50,6 +50,7 @@ import { useNaturalPerformanceOverride } from '../../stores/natural-performance-
 import { useSettingsStageModel } from '../../stores/settings/stage-model'
 import { useSituationStore } from '../../stores/situation'
 import { useSpeechOutputControlStore } from '../../stores/speech-output-control'
+import { useVoiceStore } from '../../stores/voice'
 import { captureChatControls } from '../../test/chat-controls'
 import { naturalMind } from '../../test/natural-mind'
 import { createSyncedContextPlugin } from '../../test/synced-context'
@@ -750,6 +751,43 @@ describe('stage emotion routing on Live2D', () => {
     await played
 
     expect(gestures.value).toEqual([['nod', 1]])
+  })
+
+  it('stops the look and the acting of a line that still plays when its character leaves the stage', async () => {
+    const { scene } = await renderStage('natural')
+    const { sessionId } = await holdProviderRequests()
+    const guest = await openGuestSession()
+    await loadSpeechGate(useAudioContext().audioContext)
+    const exposed = scene.exposed as { onSpeech: StagePerformanceScene['onSpeech'] }
+    const forward = exposed.onSpeech
+    const heard = shallowRef<string[]>([])
+    exposed.onSpeech = (event, turnId, now) => {
+      heard.value = [...heard.value, event]
+      forward(event, turnId, now)
+    }
+    // Long enough that the clip still plays when the other character is on stage.
+    const audio = pcmWav(48_000, 96_000, index => Math.sin(2 * Math.PI * 220 * index / 48_000) * 10000)
+    vi.spyOn(useSpeechStore(), 'createOutput').mockImplementation((_turn, _selection, output) => ({ ...output, synthesize: async () => new Blob([audio], { type: 'audio/wav' }) }))
+    const chat = useChatStore()
+    const voice = useVoiceStore()
+    const context = { sessionId, turnId: 'left-turn', message: { role: 'user' as const, content: 'hello' }, contexts: {}, composedMessage: [], speaks: true }
+    const attention = () => (scene.props.performance as { attention: string }).attention
+
+    const started = until(() => heard.value, events => events.includes('clip-start'))
+    await chat.emitBeforeMessageComposedHooks('hello', context)
+    await chat.emitTokenSpecialHooks('<|ACT {"look":"away"}|>', context)
+    await chat.emitTokenLiteralHooks('That was fun!', context)
+    await chat.emitStreamEndHooks(context)
+    await started
+    await vi.waitFor(() => expect(attention()).toBe('aside'))
+
+    const looksBack = until(attention, value => value !== 'aside')
+    await useAiriCardStore().activateCard(guest.guestId)
+    await looksBack
+    // Her voice goes on.
+    expect(voice.activeTurns.map(turn => turn.turnId)).toEqual(['left-turn'])
+    await until(() => voice.activeTurns, turns => turns.length === 0)
+    expect(heard.value).toEqual(['clip-start', 'turn-end'])
   })
 
   it('consumes a MOOD cue before the streaming-control controller, so it is never dispatched or rejected', async () => {
