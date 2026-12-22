@@ -3,7 +3,7 @@ import type { FeatureFlag } from './feature-flags'
 import { parse } from 'valibot'
 import { describe, expect, it } from 'vitest'
 
-import { CHAT_MIGRATION_FLAG, CONVERSATION_COMPACT_FLAG, featureFlagResponseSchema, featureFlags, FULLSCREEN_WORKSPACE_FLAG, offeredFeatureFlags, resolveFeatureFlag, resolveFeatureVariant } from './feature-flags'
+import { CONVERSATION_COMPACT_FLAG, featureFlagResponseSchema, featureFlags, FULLSCREEN_WORKSPACE_FLAG, offeredFeatureFlags, resolveFeatureFlag, resolveFeatureVariant } from './feature-flags'
 
 const feature: FeatureFlag = { key: 'test-feature', titleKey: 'test.title', descriptionKey: 'test.description', defaultEnabled: false, availability: 'local' }
 
@@ -80,12 +80,5 @@ describe('feature flag decisions', () => {
     expect(resolveFeatureVariant(FULLSCREEN_WORKSPACE_FLAG, undefined)).toBe('single-window')
     expect(resolveFeatureVariant(FULLSCREEN_WORKSPACE_FLAG, 'removed-mode')).toBe('single-window')
     expect(resolveFeatureVariant(feature, 'multi-window')).toBeUndefined()
-  })
-
-  // The rollout of upstream's cloud can never reach this fork, so the device owner makes the choice.
-  it('registers the import from another AI app as a local, off-by-default choice', () => {
-    expect(offeredFeatureFlags(false)).toContain(CHAT_MIGRATION_FLAG)
-    expect(resolveFeatureFlag(CHAT_MIGRATION_FLAG, undefined, undefined, false)).toEqual({ enabled: false, source: 'default', selectable: true })
-    expect(resolveFeatureFlag(CHAT_MIGRATION_FLAG, true, undefined, false).enabled).toBe(true)
   })
 })

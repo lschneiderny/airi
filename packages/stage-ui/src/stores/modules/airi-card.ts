@@ -422,7 +422,7 @@ export const useAiriCardStore = defineStore('airi-card', () => {
    * with the card. The card store knows none of those stores; they depend on it, never the reverse.
    *
    * A card in the recycle bin keeps that data, so a deletion that the owner can undo calls no listener. A permanent
-   * {@link removeCard} and the purge of the recycle bin await every listener. Both run in the synchronization leader,
+   * {@link removeCard} and the purge of the recycle bin await every listener. Both route to the synchronization leader,
    * so only the listeners of the leader window are called. The listeners are this window's memory and never replicate.
    *
    * @returns A function that removes the listener.
@@ -432,7 +432,7 @@ export const useAiriCardStore = defineStore('airi-card', () => {
     return () => cardRemovalListeners.delete(listener)
   }
 
-  /** Runs the listeners of {@link onCardRemoval} for a card that goes for good. */
+  /** Runs the listeners of {@link onCardRemoval} for a card that goes for good. Leader-routed. */
   async function notifyCardRemoval(id: string) {
     await Promise.all(Array.from(cardRemovalListeners, listener => listener(id)))
   }
@@ -1305,6 +1305,8 @@ export const useAiriCardStore = defineStore('airi-card', () => {
       'clearProviderSelections',
       'clearUnavailableProviderSelections',
       'removeCard',
+      // The listeners live in the leader, and any window can purge the recycle bin.
+      'notifyCardRemoval',
       'selectAvatarModel',
       'setActiveCardDefaultAvatarModel',
       'removeDeletedAvatarModels',

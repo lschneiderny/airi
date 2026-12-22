@@ -49,7 +49,7 @@ import { formatHex } from 'culori'
 import { Mutex } from 'es-toolkit'
 import { storeToRefs } from 'pinia'
 import { DropShadowFilter } from 'pixi-filters'
-import { Cubism4InternalModel, Live2DFactory, Live2DModel, MotionPriority } from 'pixi-live2d-display/cubism4'
+import { Cubism4InternalModel, CubismConfig, Live2DFactory, Live2DModel, MotionPriority } from 'pixi-live2d-display/cubism4'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, toRef, watch } from 'vue'
 
 import Live2DExpression from '../../live2d/expression.vue'
@@ -66,9 +66,11 @@ import {
   createLive2DTouchReaction,
   disableLive2DSdkBreath,
   findLive2DTouchMotionGroup,
+  isIdlePlayback,
   isPointInLive2DMesh,
   live2DCanvasRectToParent,
   live2DFocusTargetFromModelPoint,
+  readSelectedIdleMotion,
   resolveLive2DFocusTargetMode,
   resolveLive2DTouchRegion,
   useExpressionController,
@@ -90,8 +92,9 @@ import { activeCanvasPointer } from '../../../composables/live2d/canvas-pointer'
 import { CursorOffset } from '../../../composables/live2d/cursor-offset'
 import { useFitModel } from '../../../composables/live2d/fit-model'
 import { live2DCanvasRectToViewport } from '../../../composables/live2d/head-anchor'
+import { IdleMotionPose } from '../../../composables/live2d/idle-motion-pose'
 import { drawablesOf, partTreeOf, readPartDisplayNames } from '../../../composables/live2d/items/editor'
-import { pickLive2DItemPin } from '../../../composables/live2d/items/pin'
+import { live2DCanvasScaleOf, pickLive2DItemPin } from '../../../composables/live2d/items/pin'
 import { naturalChatInput } from '../../../composables/live2d/natural-chat-input'
 import { LIVE2D_NATURAL_CAPABILITIES, Live2DNaturalMotionAdapter } from '../../../composables/live2d/natural-motion-adapter'
 import { scoreLiveliness } from '../../../composables/live2d/natural-motion/liveliness'
@@ -523,6 +526,15 @@ let endingAnimation: CubismMotion | null = null
  */
 const animationBase = new Map<number, number>()
 
+/**
+ * Whether a rig animation loops or fades out. It plays for as long as its entry shows, so it is never idle playback,
+ * also when its file is in the idle group.
+ */
+const holdsMotion = () => loopedAnimation?.motion !== undefined || endingAnimation !== null
+
+/** Takes the expressions off the loaded model between frames; the next frame composes the active ones again. */
+let withdrawExpressions: (() => void) | undefined
+
 async function loadModel() {
   await until(modelLoading).not.toBeTruthy()
 
@@ -650,35 +662,15 @@ async function performModelLoad() {
     expressionStore.setMotionFiles(availableMotions.value.map(motion => motion.fileName))
     void loopAnimation(expressionStore.animationTarget)
 
-    // Check if user has selected a runtime motion to play as idle
-    const selectedMotionGroup = localStorage.getItem('selected-runtime-motion-group')
-    const selectedMotionIndex = localStorage.getItem('selected-runtime-motion-index')
-
-    // Configure the selected motion to loop
-    if (selectedMotionGroup !== null && selectedMotionIndex) {
-      const groupIndex = (motionManager.groups as Record<string, string | undefined>)[selectedMotionGroup]
-      if (groupIndex !== undefined && motionManager.motionGroups[groupIndex]) {
-        const motionIndex = Number.parseInt(selectedMotionIndex)
-        const motion = motionManager.motionGroups[groupIndex][motionIndex]
-        if (motion && motion._looper) {
-          // Force the motion to loop
-          motion._looper.loopDuration = 0 // 0 means infinite loop
-          console.info('Configured motion to loop infinitely:', selectedMotionGroup, motionIndex)
-        }
-      }
+    function playSelectedIdle() {
+      const selected = readSelectedIdleMotion()
+      // A rig animation plays for as long as its entry shows; its end starts the idle.
+      if (model.value === live2DModel && live2dIdleAnimationEnabled.value && selected && !holdsMotion())
+        currentMotion.value = selected
     }
 
-    if (selectedMotionGroup !== null && selectedMotionIndex && live2dIdleAnimationEnabled.value) {
-      setTimeout(() => {
-        if (!live2dIdleAnimationEnabled.value)
-          return
-        console.info('Playing selected runtime motion:', selectedMotionGroup, selectedMotionIndex)
-        currentMotion.value = {
-          group: selectedMotionGroup,
-          index: Number.parseInt(selectedMotionIndex),
-        }
-      }, 300)
-    }
+    if (readSelectedIdleMotion() && live2dIdleAnimationEnabled.value)
+      setTimeout(playSelectedIdle, 300)
 
     // Remove eye ball movements from idle motion group to prevent conflicts
     // This is too hacky
@@ -706,12 +698,21 @@ async function performModelLoad() {
       live2dAutoBlinkEnabled,
       live2dForceAutoBlinkEnabled,
       lastUpdateTime,
-      // A rig animation plays for as long as its entry shows, also when its file is in the idle group.
-      holdsMotion: () => loopedAnimation?.motion !== undefined || endingAnimation !== null,
+      holdsMotion,
     })
 
     const expressionContextInput = () => live2dMotionDriver.value === 'natural' ? live2d.expressions : undefined
     motionManagerUpdate.register(ctx => expressionController.restoreExpressionBases(ctx.model, expressionContextInput()), 'pre')
+    // A motion blends from the values it finds, and Cubism saves what it wrote. Without this the loop's fade-out
+    // would blend toward its own last pose and leave it on her for good.
+    motionManagerUpdate.register((ctx) => {
+      if (animationBase.size === 0)
+        return
+      for (const [index, value] of animationBase)
+        ctx.model.setParameterValueByIndex(index, value)
+      if (!loopedAnimation && !endingAnimation && motionManager.isFinished())
+        animationBase.clear()
+    }, 'pre')
     const beatSyncPlugins = useMotionUpdatePluginsBeatSync(beatSync, currentBeatSyncMode)
     motionManagerUpdate.register(beatSyncPlugins.pre, 'pre')
     motionManagerUpdate.register(useMotionUpdatePluginIdleDisable(), 'pre')
@@ -867,24 +868,44 @@ async function performModelLoad() {
     // nothing under the other drivers, so the order of the final plugins is the same for every driver.
     motionManagerUpdate.register(useMotionUpdatePluginTouchReaction(touchReaction.sample), 'final')
 
+    const idlePose = new IdleMotionPose(coreModel.getModel())
+    let idleMotion: CubismMotion | undefined
+    // The idle exchanges its bases with the values below the expressions. It reads the user's changes first, so that
+    // it does not take the withdrawal for one. Upstream's plugin writes the context under Universal and MAGIC too.
+    withdrawExpressions = () => {
+      idlePose.observeInput()
+      expressionController.restoreExpressionBases(coreModel, live2d.expressions)
+      idlePose.observeOutput()
+    }
     const hookedUpdate = motionManager.update as (model: PixiLive2DInternalModel['coreModel'], now: number) => boolean
     motionManager.update = function (model: PixiLive2DInternalModel['coreModel'], now: number) {
-      // A motion blends from the values it finds, and Cubism saves what it wrote. Without this the loop's fade-out
-      // would blend toward its own last pose and leave it on her for good.
-      if (animationBase.size > 0) {
-        for (const [index, value] of animationBase)
-          model.setParameterValueByIndex(index, value)
-        if (!loopedAnimation && !endingAnimation && motionManager.isFinished())
-          animationBase.clear()
+      if (idleMotion && !live2dIdleAnimationEnabled.value) {
+        withdrawExpressions?.()
+        idlePose.select([], CubismConfig.setOpacityFromMotion, animationBase)
+        idleMotion = undefined
       }
-      return motionManagerUpdate.hookUpdate(model, now, hookedUpdate)
+      // The pose takes a value that changed between frames for a manual one, so it reads its input before the
+      // rig animation's base is written, which `hookUpdate` does before the motion step.
+      idlePose.observeInput()
+      const updated = motionManagerUpdate.hookUpdate(model, now, hookedUpdate)
+      idlePose.observeOutput()
+      return updated
     }
 
-    motionManager.on('motionStart', (group, index) => {
+    motionManager.on('motionStart', (group: string, index: number) => {
       localCurrentMotion.value = { group, index }
+      if (!live2dIdleAnimationEnabled.value || !isIdlePlayback(motionManager, group, index))
+        return
+
+      const motion = (motionManager as Cubism4MotionManager).motionGroups[group]?.[index]
+      // A rig animation has its own restore, `animationBase`, also when its file is in the idle group.
+      if (!motion || motion === idleMotion || motion === loopedAnimation?.motion || motion === endingAnimation)
+        return
+      withdrawExpressions?.()
+      idlePose.select(motion._motionData.curves, CubismConfig.setOpacityFromMotion, animationBase)
+      idleMotion = motion
     })
 
-    // Listen for motion finish to restart runtime motion for looping
     motionManager.on('motionFinish', () => {
       // A rig animation has faded out, or a motion that replaced it has ended. This frame wrote the animation's
       // parameters back, so the animation the catalog shows now starts from where she was.
@@ -892,24 +913,15 @@ async function performModelLoad() {
       endingAnimation = null
       animationBase.clear()
       if (loopedAnimation) {
-        // The selected runtime idle below would replace it on the next frame.
         void loopAnimation(loopedAnimation.file)
         return
       }
-      const selectedMotionGroup = localStorage.getItem('selected-runtime-motion-group')
-      const selectedMotionIndex = localStorage.getItem('selected-runtime-motion-index')
-
-      if (selectedMotionGroup !== null && selectedMotionIndex && live2dIdleAnimationEnabled.value) {
-        // Restart the selected runtime motion at once, so the loop has no gap
-        console.info('Motion finished, restarting runtime motion:', selectedMotionGroup, selectedMotionIndex)
-        // Use requestAnimationFrame to restart on the next frame for smooth transition
-        requestAnimationFrame(() => {
-          currentMotion.value = {
-            group: selectedMotionGroup,
-            index: Number.parseInt(selectedMotionIndex),
-          }
-        })
-      }
+      requestAnimationFrame(() => {
+        // The SDK can start a default idle before this callback runs.
+        const { currentPriority, reservePriority } = motionManager.state
+        if (currentPriority <= MotionPriority.IDLE && reservePriority <= MotionPriority.IDLE)
+          playSelectedIdle()
+      })
     })
 
     // Apply all stored parameters to the model
@@ -1262,7 +1274,14 @@ watch([themeColorsHueDynamic, live2dShadowEnabled], ([dynamic, shadowEnabled]) =
   }
 }, { immediate: true })
 
-watch(currentMotion, value => setMotion(value.group, value.index))
+watch(currentMotion, ({ group, index }) => {
+  // The end of a rig animation starts the idle that was picked meanwhile. Acts and emotions name only a group,
+  // and they still play over it.
+  const selected = readSelectedIdleMotion()
+  if (holdsMotion() && group === selected?.group && index === selected.index)
+    return
+  void setMotion(group, index)
+})
 watch(paused, value => value ? pixiApp.value?.stop() : pixiApp.value?.start())
 
 // Watch and apply model parameters
@@ -1409,40 +1428,34 @@ watch(() => modelParameters.value.rightEyebrowForm, (value) => {
 
 // Watch for idle animation setting changes and stop motions if disabled
 watch(live2dIdleAnimationEnabled, (enabled) => {
-  if (!enabled && model.value) {
-    const internalModel = model.value.internalModel
-    const group = internalModel.motionManager.state.currentGroup
-    if (live2dMotionDriver.value === 'natural'
-      && group && group !== internalModel.motionManager.groups.idle
-      && group !== localStorage.getItem('selected-runtime-motion-group')) {
-      return
-    }
-    if (internalModel?.motionManager) {
-      internalModel.motionManager.stopAllMotions()
-    }
-  }
+  if (enabled || !model.value || holdsMotion())
+    return
+  const { motionManager } = model.value.internalModel
+  const { currentGroup, currentIndex } = motionManager.state
+  if (live2dMotionDriver.value === 'natural' && currentGroup !== undefined && !isIdlePlayback(motionManager, currentGroup, currentIndex))
+    return
+  motionManager.stopAllMotions()
 })
 
 watch(live2dMotionDriver, async (driver, previous) => {
   const manager = model.value?.internalModel.motionManager
   if (!manager)
     return
-  const group = manager.state.currentGroup
-  const selected = localStorage.getItem('selected-runtime-motion-group')
-  if (driver === 'natural' && group && (group === manager.groups.idle || group === selected))
+  const playsOther = () => {
+    const { currentGroup, currentIndex } = manager.state
+    return holdsMotion() || (currentGroup !== undefined && !isIdlePlayback(manager, currentGroup, currentIndex))
+  }
+  if (driver === 'natural' && manager.state.currentGroup !== undefined && !playsOther())
     manager.stopAllMotions()
+  const selected = readSelectedIdleMotion()
   if (previous === 'natural' && driver === 'universal' && selected) {
     await nextTick()
     if (live2dMotionDriver.value !== 'universal' || !live2dIdleAnimationEnabled.value
       || model.value?.internalModel.motionManager !== manager) {
       return
     }
-    const currentGroup = manager.state.currentGroup
-    if (currentGroup && currentGroup !== manager.groups.idle && currentGroup !== selected)
-      return
-    const index = localStorage.getItem('selected-runtime-motion-index')
-    if (index !== null)
-      model.value?.motion(selected, Number.parseInt(index), MotionPriority.FORCE)
+    if (!playsOther())
+      model.value?.motion(selected.group, selected.index, MotionPriority.FORCE)
   }
 })
 
@@ -1745,6 +1758,7 @@ watch(live2dExpressionEnabled, (enabled) => {
   else {
     mm.expressionManager = savedExpressionManager.value
     im.eyeBlink = savedEyeBlink.value
+    withdrawExpressions?.()
     expressionController.dispose()
     internalModelRef.value = undefined
     live2d.expressions.reset()
@@ -2162,7 +2176,7 @@ function buildItemEditor(current: Live2DModel, internalModel: Cubism4InternalMod
   const coreModel = internalModel.coreModel
   const core = coreModel.getModel()
   const drawables: typeof core.drawables & Live2DCoreDrawableParents = core.drawables
-  const scale = { pixelsPerUnit: internalModel.pixelsPerUnit, originalWidth: internalModel.originalWidth, originalHeight: internalModel.originalHeight }
+  const scale = live2DCanvasScaleOf(internalModel)
   const hitAreaIndices = new Set(Object.values(internalModel.hitAreas).map(area => area.index))
   const names = readPartDisplayNames((internalModel.settings as { _cdiData?: unknown })._cdiData)
   return {

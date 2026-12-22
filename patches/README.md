@@ -56,3 +56,29 @@ pnpm patch nano-staged@1.0.2
 # Edit the directory printed by pnpm.
 pnpm patch-commit <directory>
 ```
+
+## pixi-live2d-display 0.4.0
+
+The patch combines upstream AIRI's changes with the fork's. A comment at each part names its origin: `upstream(#<pull request>)` or `upstream(<commit>)` for a part that `moeru-ai/airi` ships, and `fork(<topic>)` for a part that only this fork has.
+
+- `upstream(#3323)`: drawable multiply and screen colors.
+- `upstream(#3740)`: the canvas origin that the model declares.
+- `upstream(#3804)`: adjacent drawables with the same state share one buffer upload.
+- `upstream(#2219)` and `upstream(f42c56e76)`: non-ASCII archive paths, and VTube Studio's item list is not model settings.
+- `fork(live2d-stage-items)`: the render order drawn in ranges, so that stage items draw between parts. Range positions count invisible drawables. A batch of shared buffers therefore forms inside one range, over a list of its visible drawables. Do not take upstream's compaction of `_sortedDrawableIndexList`: it shifts the positions of every later range.
+- `fork(shader-per-context)`: one set of shader programs for each WebGL context.
+- `fork(motion-lifecycle)`: a destroyed motion manager starts no motion.
+
+The app loads `dist/cubism4.es.js`. The range draw, the colors, and the buffer sharing are only in that build.
+
+Regressions are in `packages/stage-ui-live2d/src/utils/cubism-renderer.browser.test.ts`, `packages/stage-ui-live2d/src/utils/cubism-shader-context.browser.test.ts`, and the `live2d-*.browser.test.ts` files in `apps/stage-tamagotchi/src/test`.
+
+When an upstream sync changes the patch, rebuild it from the clean package instead of merging the patch text:
+
+```sh
+pnpm patch pixi-live2d-display@0.4.0 --ignore-existing
+# In the directory printed by pnpm, apply upstream's patch, then add the fork's parts.
+pnpm patch-commit <directory>
+# pnpm writes patches/pixi-live2d-display@0.4.0.patch and an entry for it in pnpm-workspace.yaml.
+# Move that file over patches/pixi-live2d-display.patch, remove the new entry, and run pnpm install.
+```

@@ -23,6 +23,7 @@ import { clearSherpawModelAssets } from '../libs/providers/providers/sherpaw/mod
 import { useCharacterStateStore } from '../stores/character-state'
 import { useChatStore } from '../stores/chat'
 import { useChatMigrationStore } from '../stores/chat-migration'
+import { useCardRuntimeStore } from '../stores/chat/card-runtime'
 import { useChatSessionStore } from '../stores/chat/session-store'
 import { useDisplayModelsStore } from '../stores/display-models'
 import { useFeatureFlagsStore } from '../stores/feature-flags'
@@ -137,6 +138,8 @@ export function defineStateRegistry<const T extends readonly StateRegistration[]
  *   model, which must load without a stored catalog.
  * - The character cards go before the chat sessions, because the chat reset saves a new empty session for the active
  *   character, and a deleted character must keep no chat.
+ * - The chat sessions and the card wakes go before the recipes, because a card that still runs saves into the storage
+ *   of its recipe.
  * - The chat sessions go before the situation's inner state, because deleting the sessions forgets their threads.
  * - A store whose creation connects or loads (the sticker library, the background stores) has no owner reset; the
  *   sweep alone resets it. Every other owner that keeps the state in memory has one, because removing a localStorage
@@ -392,26 +395,6 @@ export const stateRegistry = defineStateRegistry([
     ],
   },
   {
-    id: 'recipes',
-    owner: 'useRecipesStore',
-    writers: [
-      'packages/stage-ui/src/database/repos/recipes.repo.ts',
-      'packages/stage-ui/src/database/repos/recipe-storage.repo.ts',
-      'packages/stage-ui/src/stores/recipes.ts',
-    ],
-    tier: 4,
-    exception: 'Recipes',
-    locations: [
-      { area: 'indexedDB', database: 'airi-recipes', store: 'recipes' },
-      // What the cards of the recipes keep. The recipe reset also clears it.
-      { area: 'indexedDB', database: 'airi-recipe-storage', store: 'records' },
-      { area: 'localStorage', key: 'recipes/custom', legacy: true },
-      { area: 'localStorage', key: 'recipes/proposals-enabled', legacy: true },
-    ],
-    reset: ({ pinia }) => useRecipesStore(pinia).resetState(),
-  },
-
-  {
     id: 'airi-cards',
     owner: 'useAiriCardStore',
     writers: ['packages/stage-ui/src/stores/modules/airi-card.ts'],
@@ -448,8 +431,30 @@ export const stateRegistry = defineStateRegistry([
     owner: 'useCardRuntimeStore',
     writers: ['packages/stage-ui/src/database/repos/card-wakes.repo.ts'],
     tier: 4,
+    exception: 'Card wakes',
     // Which card parts wait for a timer. The chat reset before it deletes the parts, so an armed wake finds none.
     locations: [{ area: 'indexedDB', database: 'keyval-store', store: 'keyval', prefix: 'airi-local:card-wakes:' }],
+    // The stage window keeps the list in memory and runs the cards, so it stops them there.
+    reset: ({ pinia }) => useCardRuntimeStore(pinia).resetState(),
+  },
+  {
+    id: 'recipes',
+    owner: 'useRecipesStore',
+    writers: [
+      'packages/stage-ui/src/database/repos/recipes.repo.ts',
+      'packages/stage-ui/src/database/repos/recipe-storage.repo.ts',
+      'packages/stage-ui/src/stores/recipes.ts',
+    ],
+    tier: 4,
+    exception: 'Recipes',
+    locations: [
+      { area: 'indexedDB', database: 'airi-recipes', store: 'recipes' },
+      // What the cards of the recipes keep. The recipe reset also clears it.
+      { area: 'indexedDB', database: 'airi-recipe-storage', store: 'records' },
+      { area: 'localStorage', key: 'recipes/custom', legacy: true },
+      { area: 'localStorage', key: 'recipes/proposals-enabled', legacy: true },
+    ],
+    reset: ({ pinia }) => useRecipesStore(pinia).resetState(),
   },
   {
     id: 'chat-assets',
@@ -867,6 +872,7 @@ export const stateRegistry = defineStateRegistry([
     writers: ['packages/stage-ui/src/stores/chat-migration.ts'],
     tier: 'plain',
     upstream: 'd7349d28a',
+    exception: 'Chat imports',
     locations: [{ area: 'localStorage', key: 'chat-migration/batches' }],
     reset: ({ pinia }) => useChatMigrationStore(pinia).resetState(),
   },
