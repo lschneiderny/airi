@@ -31,6 +31,12 @@ describe('airi/no-dynamic-i18n-key', () => {
     expect(await ruleHits(code, 'packages/stage-ui/src/components/probe.vue')).toBe(0)
   }, 60_000)
 
+  it('flags a key whose name is a constant elsewhere in the file and a parameter here', async () => {
+    const code = `const KEY = 'settings.pages.data'\ndeclare const t: (key: string) => string\nexport const own = t(\`\${KEY}.title\`)\nexport const title = (KEY: string) => t(\`\${KEY}.title\`)\n`
+    // The scan does not follow scopes, so it refuses the clear use of the name too.
+    expect(await ruleHits(code, 'packages/stage-ui/src/probe.ts')).toBe(2)
+  }, 60_000)
+
   it('flags a key that adds a runtime value to a constant', async () => {
     const code = `const KEY = 'settings.pages.data'\ndeclare const t: (key: string) => string\ndeclare const state: string\nexport const title = t(\`\${KEY}.\${state}\`)\n`
     expect(await ruleHits(code, 'packages/stage-ui/src/probe.ts')).toBe(1)

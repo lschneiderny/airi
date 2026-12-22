@@ -3579,7 +3579,7 @@ describe('chat store contract', () => {
     })
     await store.deleteSession('session-1')
 
-    expect(deleteSessionsMock).toHaveBeenCalledWith(['session-1'])
+    expect(deleteSessionsMock).toHaveBeenCalledWith(['session-1'], undefined)
     expect(await queuedOutcome).toBe('Chat session was reset before send could start')
     expect(sessionMessages['session-1']).toBeUndefined()
 

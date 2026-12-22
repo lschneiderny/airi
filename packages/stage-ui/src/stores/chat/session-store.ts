@@ -819,15 +819,13 @@ export const useChatSessionStore = defineStore('chat-session', () => {
   }
 
   /**
-   * Permanently removes every session of a character. The recycle bin calls it when a
-   * deleted character's retention ends.
+   * The ids of every session of a character, hidden and archived ones included, so a purge of the recycle bin deletes
+   * all of them.
    *
    * It reads the stored index first. A device without a selected character does not load the index at start, and
    * the sessions of the character must still go.
-   *
-   * @returns The number of removed sessions.
    */
-  async function deleteCharacterSessions(characterId: string) {
+  async function characterSessionIds(characterId: string): Promise<string[]> {
     const currentUserId = 'local'
     if (!index.value || index.value.userId !== currentUserId)
       await loadIndexForUser(currentUserId)
@@ -836,13 +834,7 @@ export const useChatSessionStore = defineStore('chat-session', () => {
       if (meta.userId === currentUserId && meta.characterId === characterId)
         sessionIds.add(meta.sessionId)
     }
-    if (sessionIds.size > 0)
-      await deleteSessions([...sessionIds], { leaveEmpty: true })
-    if (index.value?.characters[characterId]) {
-      delete index.value.characters[characterId]
-      await persistIndex()
-    }
-    return sessionIds.size
+    return [...sessionIds]
   }
 
   /**
@@ -861,56 +853,67 @@ export const useChatSessionStore = defineStore('chat-session', () => {
    *
    * By default, a character that loses its last session gets a new empty one. With `leaveEmpty`, it gets none.
    * A caller that removes the character after its sessions uses this option.
+   *
+   * Rejects when a record or the index did not change in storage. A session whose record is still stored stays in
+   * memory and in the index, so a restart shows it and another call deletes it.
    */
   async function deleteSessions(sessionIds: string[], options?: { leaveEmpty?: boolean }) {
-    const removed: string[] = []
-    // Each character that lost a session. The value is true when this window displayed one of the removed sessions.
-    const affectedCharacters = new Map<string, boolean>()
-
-    for (const sessionId of new Set(sessionIds)) {
-      // Keep a monotonic tombstone in memory so queued and streaming sends that
-      // captured the previous generation cannot become current again after the
-      // session record is removed.
+    const ids = new Set(sessionIds)
+    // Keep a monotonic tombstone in memory so queued and streaming sends that
+    // captured the previous generation cannot become current again after the
+    // session record is removed.
+    for (const sessionId of ids)
       bumpSessionGeneration(sessionId)
 
-      const meta = sessionMetas.value[sessionId]
-      if (!meta)
-        continue
+    // Each character that lost a session. The value is true when this window displayed one of the removed sessions.
+    const affectedCharacters = new Map<string, boolean>()
+    const failures: unknown[] = []
 
-      // Snapshot count before the in-memory wipe below zeroes it out.
-      const messageCount = (sessionMessages.value[sessionId] ?? []).length
-      captureAnalyticsEvent('conversation_deleted', {
-        conversation_id: sessionId,
-        message_count: messageCount,
-      })
-
-      const wasActive = activeSessionId.value === sessionId
-      affectedCharacters.set(meta.characterId, (affectedCharacters.get(meta.characterId) ?? false) || wasActive)
-      removed.push(sessionId)
-
-      // Every in-memory and index mutation happens before the first await.
-      // A `persistSession` that runs during a later await then writes an index
-      // without these entries, so the rows cannot come back after a reload.
-      delete sessionMetas.value[sessionId]
-      delete sessionMessages.value[sessionId]
-      loadedSessions.delete(sessionId)
-      staleSessions.delete(sessionId)
-      loadingSessions.delete(sessionId)
-
-      const characterIndex = index.value?.characters[meta.characterId]
-      if (characterIndex) {
-        delete characterIndex.sessions[sessionId]
-        if (characterIndex.activeSessionId === sessionId)
-          characterIndex.activeSessionId = ''
+    // One task of the queue, so no `persistSession` runs between the deletion of a record and the removal from memory.
+    // One that waits in the queue finds no metadata afterwards, so it cannot bring the record back.
+    await enqueuePersist(async () => {
+      const deleted: string[] = []
+      for (const sessionId of ids) {
+        if (!sessionMetas.value[sessionId])
+          continue
+        try {
+          await chatSessionsRepo.deleteSession(sessionId)
+          deleted.push(sessionId)
+        }
+        catch (error) {
+          failures.push(error)
+        }
       }
-    }
 
-    if (removed.length === 0)
-      return
+      for (const sessionId of deleted) {
+        const meta = sessionMetas.value[sessionId]
+        // Another action, such as an import of chats, can have replaced the sessions meanwhile.
+        if (!meta)
+          continue
+        captureAnalyticsEvent('conversation_deleted', {
+          conversation_id: sessionId,
+          message_count: (sessionMessages.value[sessionId] ?? []).length,
+        })
 
-    for (const sessionId of removed)
-      await enqueuePersist(() => chatSessionsRepo.deleteSession(sessionId))
-    await persistIndex()
+        const wasActive = activeSessionId.value === sessionId
+        affectedCharacters.set(meta.characterId, (affectedCharacters.get(meta.characterId) ?? false) || wasActive)
+
+        delete sessionMetas.value[sessionId]
+        delete sessionMessages.value[sessionId]
+        loadedSessions.delete(sessionId)
+        staleSessions.delete(sessionId)
+        loadingSessions.delete(sessionId)
+
+        const characterIndex = index.value?.characters[meta.characterId]
+        if (characterIndex) {
+          delete characterIndex.sessions[sessionId]
+          if (characterIndex.activeSessionId === sessionId)
+            characterIndex.activeSessionId = ''
+        }
+      }
+    })
+    // It also saves when no session was left to delete: an earlier call can have failed after it deleted the records.
+    await persistIndex().catch(error => failures.push(error))
 
     for (const [characterId, wasActive] of affectedCharacters) {
       const characterIndex = index.value?.characters[characterId]
@@ -949,6 +952,9 @@ export const useChatSessionStore = defineStore('chat-session', () => {
         }
       }
     }
+
+    if (failures.length > 0)
+      throw failures[0]
   }
 
   /**
@@ -1496,7 +1502,7 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     setSessionsArchived,
     deleteSession,
     deleteSessions,
-    deleteCharacterSessions,
+    characterSessionIds,
     ensureCurrentSession,
     ensureCharacterSession,
   }
@@ -1516,7 +1522,7 @@ export const useChatSessionStore = defineStore('chat-session', () => {
       'deleteMessage',
       'deleteSession',
       'deleteSessions',
-      'deleteCharacterSessions',
+      'characterSessionIds',
       'ensureCurrentSession',
       'ensureBoundSession',
       'ensureCharacterSession',

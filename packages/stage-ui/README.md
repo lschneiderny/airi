@@ -202,19 +202,6 @@ Background compaction never pauses a request; Synchronous waits only for a summa
 
 Register flags in `libs/feature-flags.ts`. Read their state through `useFeatureFlagsStore().isEnabled(key)`.
 
-## Notifications
-
-Notifications are private messages from AIRI Cloud to the signed-in account. Code and API names use `inbox`.
-`useInboxStore()` in `stores/inbox.ts` owns the unread count, the loaded pages, and the read actions for one window.
-The store reads the count at sign-in, on window focus, and every 5 minutes. A list loads only when a panel opens.
-Opening a message marks it read. The count changes at once and rolls back if Cloud rejects the write.
-Sign-out and account changes clear all state. Responses from the old session are dropped.
-Requests use the generated `@proj-airi/cloud-client` functions with `authedFetch`, so a 401 refreshes the token once.
-The store keeps only kinds that `inbox-presentation.ts` can render. It skips unknown kinds and invalid params.
-Entry points: the web account menu opens `InboxPopover` anchored to the account pill.
-The mobile menu opens `InboxDrawer` as a sub-panel with a back button. The Electron island shows `InboxPanel` in place.
-Entry points show nothing while the user is signed out.
-
 ## Message times
 
 Chat history shows a centered timestamp before the first dated message and after five minutes without a message.

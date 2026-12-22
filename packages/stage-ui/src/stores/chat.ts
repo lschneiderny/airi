@@ -89,7 +89,6 @@ import { useRecipesStore } from './recipes'
 import { useSituationStore } from './situation'
 import { executeToolCallRerun, findTargetMessageIndex } from './tool-call-rerun'
 import { useToolCardsStore } from './tool-cards'
-import { useTrashStore } from './trash'
 import { useWakeWordsStore } from './wake-words'
 
 interface ForkOptions {
@@ -486,7 +485,7 @@ export const useChatStore = defineStore('chat', () => {
 
   /**
    * Leads for one term of the window's leader tenure: marks the background tasks that no window runs any more as
-   * interrupted, releases the tool cards of the previous leader, and empties the recycle bin of expired characters. Start the term after `initialize`, so the session
+   * interrupted, and releases the tool cards of the previous leader. Start the term after `initialize`, so the session
    * index is loaded. The term's end drops this window's conversation compacts.
    */
   function lead() {
@@ -495,8 +494,6 @@ export const useChatStore = defineStore('chat', () => {
     })
     // The plugin restores the synced state before it reports the promotion, so the old leader's requests are there.
     toolCards.releaseOrphanedCards()
-    // A character deleted 7 days ago goes for good now, with its chats and memories. The purge needs the sessions loaded.
-    void useTrashStore().purgeExpired()
     onScopeDispose(resetCompacts)
   }
 
@@ -2452,8 +2449,12 @@ export const useChatStore = defineStore('chat', () => {
     return deleteSessions([sessionId])
   }
 
-  /** Cancels queued work of each session, then removes all of them in one batch. */
-  async function deleteSessions(sessionIds: string[]): Promise<void> {
+  /**
+   * Cancels queued work of each session, then removes all of them in one batch, with what was derived from them.
+   * The purge of the recycle bin and the undo of an import delete their chats here too. With `leaveEmpty`, a character that
+   * loses its last session gets no new one.
+   */
+  async function deleteSessions(sessionIds: string[], options?: { leaveEmpty?: boolean }): Promise<void> {
     for (const sessionId of sessionIds) {
       failedImageReads.delete(sessionId)
       failedAudioReads.delete(sessionId)
@@ -2461,9 +2462,14 @@ export const useChatStore = defineStore('chat', () => {
       conversationCompacts.delete(sessionId)
       await cancelPendingSends(sessionId)
     }
-    await chatSession.deleteSessions(sessionIds)
-    // The threads extracted from the sessions are derived from their messages, so they go with them.
-    situationStore.forget({ scope: 'sessions', sessionIds })
+    try {
+      await chatSession.deleteSessions(sessionIds, options)
+    }
+    finally {
+      // The threads extracted from the sessions are derived from their messages, so they go with them. A deletion that
+      // fails can have removed some sessions, which a retry no longer finds. A chat that stays is read again.
+      situationStore.forget({ scope: 'sessions', sessionIds })
+    }
   }
 
   async function ingestOnFork(

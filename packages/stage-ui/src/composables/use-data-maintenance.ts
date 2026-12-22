@@ -13,6 +13,7 @@ import { getActivePinia } from 'pinia'
 
 import * as v from 'valibot'
 
+import { withoutDataChanges } from '../database/lock'
 import { useCharacterBehaviorSettings } from '../features/character-behavior/settings'
 import { useExpressionPerformanceSettings } from '../features/performance/settings'
 import { createJsonDataExportAdapter, decodeJsonFile } from '../libs/data-transfer'
@@ -34,6 +35,8 @@ import { useRecipesStore } from '../stores/recipes'
 import { useSettingsAnalytics, useSettingsAudioDevice, useSettingsGeneral, useSettingsStageModel } from '../stores/settings'
 import { useTrashStore } from '../stores/trash'
 import { moduleSettingsSchema, moduleSettingsSchemas } from './data-maintenance-schemas'
+
+export { DataChangeRunningError } from '../database/lock'
 
 interface StoreStateOwner {
   state: () => Record<string, unknown>
@@ -192,25 +195,28 @@ export function useDataMaintenance() {
 
   /** Runs every registration of the state registry and reports the first failure only after all of them ran. */
   async function deleteAllData() {
-    await resetRegisteredState(context)
+    await deleteAllDataWithHost()
   }
 
   /**
    * "Delete all data" as the user runs it: the registry, then the host step. A renderer failure must not keep the
-   * host's data, so the host step runs anyway; the first failure is thrown after both ran.
+   * host's data, so the host step runs anyway; the first failure is thrown after both ran. While an import, its
+   * undo, a restore, or a purge writes, it rejects with a `DataChangeRunningError` and deletes nothing.
    */
   async function deleteAllDataWithHost(deleteHostData?: HostDataDeletion) {
-    const failures: unknown[] = []
-    for (const step of [deleteAllData, async () => deleteHostData?.()]) {
-      try {
-        await step()
+    await withoutDataChanges(async () => {
+      const failures: unknown[] = []
+      for (const step of [() => resetRegisteredState(context), async () => deleteHostData?.()]) {
+        try {
+          await step()
+        }
+        catch (error) {
+          failures.push(error)
+        }
       }
-      catch (error) {
-        failures.push(error)
-      }
-    }
-    if (failures.length > 0)
-      throw failures[0]
+      if (failures.length > 0)
+        throw failures[0]
+    })
   }
 
   async function resetDesktopApplicationState() {

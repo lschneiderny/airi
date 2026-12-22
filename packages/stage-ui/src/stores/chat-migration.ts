@@ -2,17 +2,21 @@ import type { ChatSource } from '@proj-airi/chat-importers'
 
 import type { MigrationCharacterKey, MigrationPlan } from '../libs/chat-migration'
 
+import { defineEventa } from '@moeru/eventa'
+import { createContext as createBroadcastChannelContext } from '@moeru/eventa/adapters/broadcast-channel'
 import { useLocalStorageManualReset } from '@proj-airi/stage-shared/composables'
-import { chunk } from 'es-toolkit'
+import { chunk, isEmptyObject, partition } from 'es-toolkit'
 import { nanoid } from 'nanoid'
-import { defineStore } from 'pinia'
-import { computed } from 'vue'
+import { defineStore, getActivePinia } from 'pinia'
+import { computed, nextTick } from 'vue'
 
+import { withDataChange, withLock } from '../database/lock'
 import { historyItemsOf } from '../libs/chat-migration'
+import { useChatStore } from './chat'
 import { useChatSessionStore } from './chat/session-store'
 import { useMemoryStore } from './memory'
 import { useAiriCardStore } from './modules/airi-card'
-import { useTrashStore } from './trash'
+import { useSituationStore } from './situation'
 
 /**
  * One import from another AI app, as the device records it. The sessions of the import carry its id in their
@@ -32,6 +36,9 @@ export interface MigrationBatch {
   memoryIds: string[]
 }
 
+/** What an import added. Its sessions carry its id. */
+type MigrationContent = Pick<MigrationBatch, 'id' | 'characterIds' | 'memoryIds'>
+
 /** How far an import is, for a progress bar. `total` counts chats. */
 export interface MigrationProgress {
   done: number
@@ -44,6 +51,30 @@ export interface MigrationProgress {
  */
 const sessionsPerWrite = 50
 
+/** The localStorage key of the list of imports. */
+const batchesKey = 'chat-migration/batches'
+
+/** The owner undoes an import that can still run, in any window. The event carries the id of the import. */
+const importStopEvent = defineEventa<string>('eventa:chat-import:stop')
+
+/** Stops each import that runs in this window, by its id. */
+const runningImports = new Map<string, () => void>()
+let stopContext: ReturnType<typeof createBroadcastChannelContext>['context'] | undefined
+
+/** The channel to the other windows. It exists only where the runtime has `BroadcastChannel`. */
+function getStopContext() {
+  if (!stopContext && typeof BroadcastChannel !== 'undefined') {
+    stopContext = createBroadcastChannelContext(new BroadcastChannel('proj-airi:chat-import')).context
+    stopContext.on(importStopEvent, ({ body }) => body && runningImports.get(body)?.())
+  }
+  return stopContext
+}
+
+/** An import holds this lock while it writes, and its undo while it deletes, so the undo sees everything that was written. */
+function withImportLock<T>(batchId: string, run: () => Promise<T>) {
+  return withLock(`airi:chat-import:${batchId}`, run)
+}
+
 /**
  * Imports from other AI apps: runs an import plan, lists the imports of this device, and deletes one import.
  *
@@ -51,11 +82,13 @@ const sessionsPerWrite = 50
  * See `docs/ai/adr/2026-12-05-migrate-from-other-ai-apps.md`.
  */
 export const useChatMigrationStore = defineStore('chat-migration', () => {
-  const batches = useLocalStorageManualReset<MigrationBatch[]>('chat-migration/batches', [])
+  const batches = useLocalStorageManualReset<MigrationBatch[]>(batchesKey, [])
+  const pinia = getActivePinia()
+  const chat = useChatStore()
   const sessions = useChatSessionStore()
   const memory = useMemoryStore()
   const cards = useAiriCardStore()
-  const trash = useTrashStore()
+  const situation = useSituationStore()
 
   /** The count of sessions that each import still has. */
   const sessionCounts = computed(() => {
@@ -80,18 +113,16 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
     return ids
   })
 
-  function saveBatch(batch: MigrationBatch) {
-    batches.value = [...batches.value.filter(item => item.id !== batch.id), { ...batch }]
+  /** Records a batch, and resolves once it is stored. */
+  async function saveBatch(batch: MigrationBatch) {
+    batches.value = [...batches.value.filter(item => item.id !== batch.id), { ...batch, characterIds: [...batch.characterIds], memoryIds: [...batch.memoryIds] }]
+    await nextTick()
   }
 
-  function isListed(batchId: string) {
-    return batches.value.some(item => item.id === batchId)
-  }
-
-  /** Stops an import whose batch left the list while it ran, so no later step puts the batch or its content back. */
-  function requireListed(batchId: string) {
-    if (!isListed(batchId))
-      throw new Error('The import was deleted while it ran.')
+  /** The list as it is stored. The copy of this window follows another window only after its storage event. */
+  async function storedBatches(): Promise<MigrationBatch[]> {
+    await nextTick()
+    return JSON.parse(localStorage.getItem(batchesKey) ?? '[]')
   }
 
   /**
@@ -100,42 +131,43 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
    * The batch is recorded before the first write, and again after each step. When a step fails, the error
    * goes to the caller, and the batch lists what the import added until then. The owner can delete that batch.
    *
-   * The owner can also delete the batch, or all data, while the import runs, in any window. The import then stops,
-   * removes what it added, and rejects.
+   * The owner can also delete the batch while the import runs, in any window. The import then stops at its next step and
+   * rejects, and the deletion removes what it added.
    */
   async function run(plan: MigrationPlan, origin: Pick<MigrationBatch, 'source' | 'sourceName' | 'fileName'>, onProgress?: (progress: MigrationProgress) => void) {
     const batch: MigrationBatch = { id: nanoid(), ...origin, importedAt: Date.now(), characterIds: [], memoryIds: [] }
-    saveBatch(batch)
+    const stop = new AbortController()
+    getStopContext()
+    runningImports.set(batch.id, () => stop.abort(new Error('The import was deleted while it ran.')))
     try {
-      await runPlan(plan, batch, onProgress)
+      await withDataChange(() => withImportLock(batch.id, async () => {
+        await saveBatch(batch)
+        await runPlan(plan, batch, stop.signal, onProgress)
+      }))
       return batch
     }
-    catch (error) {
-      if (!isListed(batch.id))
-        await removeContent(batch)
-      throw error
+    finally {
+      runningImports.delete(batch.id)
     }
   }
 
-  async function runPlan(plan: MigrationPlan, batch: MigrationBatch, onProgress?: (progress: MigrationProgress) => void) {
-    const update = () => {
-      requireListed(batch.id)
-      saveBatch(batch)
-    }
-
+  async function runPlan(plan: MigrationPlan, batch: MigrationBatch, stop: AbortSignal, onProgress?: (progress: MigrationProgress) => void) {
     const characterIds = new Map<MigrationCharacterKey, string>()
     if (plan.existingTargetId)
       characterIds.set('main', plan.existingTargetId)
     for (const character of plan.characters) {
-      const id = await cards.addCard({
+      // The record names the character before the leader creates it, so an undo finds it also when this window closes.
+      const id = nanoid()
+      batch.characterIds.push(id)
+      await saveBatch(batch)
+      stop.throwIfAborted()
+      await cards.addCard({
         name: character.name,
         version: '1.0.0',
         description: character.description ?? '',
         systemPrompt: character.systemPrompt ?? '',
-      }, 'migration')
+      }, 'migration', undefined, id)
       characterIds.set(character.key, id)
-      batch.characterIds.push(id)
-      update()
     }
 
     const total = plan.chats.length
@@ -152,7 +184,7 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
         })))
         done += group.length
         onProgress?.({ done, total })
-        requireListed(batch.id)
+        stop.throwIfAborted()
       }
     }
 
@@ -164,57 +196,71 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
       date: entry.date,
     })), (ids) => {
       batch.memoryIds = ids
-      update()
+      return saveBatch(batch)
     })
-    requireListed(batch.id)
+    stop.throwIfAborted()
   }
 
   /**
-   * Deletes one import: its sessions, its memory entries, and each character that it created and that has no
-   * other chat with text. A character that the owner used for new chats stays, with those chats.
+   * Deletes one import: its sessions and its memory entries go for good, and each character that it created and that
+   * has no other chat goes to the recycle bin. A character that the owner used for new chats stays, with those chats.
+   * When a step fails, the import stays in the list, and a second call deletes the rest. An import that still runs stops
+   * first.
    */
   async function remove(batchId: string) {
-    const batch = batches.value.find(item => item.id === batchId)
-    await removeContent({ id: batchId, characterIds: batch?.characterIds ?? [], memoryIds: batch?.memoryIds ?? [] })
-    batches.value = batches.value.filter(item => item.id !== batchId)
+    runningImports.get(batchId)?.()
+    getStopContext()?.emit(importStopEvent, batchId)
+    await withDataChange(() => withImportLock(batchId, async () => {
+      // The record is read only now: the import can have added to it until it stopped, and a deletion of all data that
+      // ran before took it, with everything that it names.
+      const batch = (await storedBatches()).find(item => item.id === batchId)
+      if (!batch)
+        return
+      await useChatMigrationStore(pinia).removeContent({ id: batchId, characterIds: batch.characterIds, memoryIds: batch.memoryIds })
+      batches.value = (await storedBatches()).filter(item => item.id !== batchId)
+    }))
   }
 
-  /** Deletes what an import added. See {@link remove}. */
-  async function removeContent(batch: Pick<MigrationBatch, 'id' | 'characterIds' | 'memoryIds'>) {
-    const metas = Object.values(sessions.sessionMetas)
-    const ofBatch = (meta: typeof metas[number]) => meta.imported?.batchId === batch.id
-
-    const emptyCharacterIds = batch.characterIds.filter(characterId =>
-      metas.filter(meta => meta.characterId === characterId).every(meta => ofBatch(meta) || !meta.summary?.firstText),
-    )
-    const emptied = new Set(emptyCharacterIds)
-
-    // The sessions of a character that goes away leave no empty replacement session.
-    const withCharacter = metas.filter(meta => emptied.has(meta.characterId)).map(meta => meta.sessionId)
-    const others = metas.filter(meta => ofBatch(meta) && !emptied.has(meta.characterId)).map(meta => meta.sessionId)
-    if (withCharacter.length)
-      await sessions.deleteSessions(withCharacter, { leaveEmpty: true })
-    if (others.length)
-      await sessions.deleteSessions(others)
-
-    // The undo of an import deletes its characters for good. Their chats are gone already, so the recycle bin keeps nothing.
-    for (const characterId of emptyCharacterIds) {
-      // The owner can have put the character in the recycle bin after the import. It goes for good from there too.
-      if (!await cards.removeCard(characterId, { permanent: true }))
-        await trash.purge({ kind: 'character', itemId: characterId })
-    }
-
-    await memory.ready()
-    const memoryIds = new Set(batch.memoryIds)
-    // A character that goes away can also hold entries that it wrote after the import.
-    for (const entry of memory.entries) {
-      if (entry.persona && emptied.has(entry.persona))
-        memoryIds.add(entry.id)
-    }
-    await memory.removeEntries([...memoryIds])
+  /**
+   * Whether a character holds a chat that is not of the import. An empty chat does not count. A chat whose content is
+   * not known yet counts, so the character stays.
+   */
+  function hasOtherChat(characterId: string, batchId: string) {
+    return Object.values(sessions.sessionMetas).some((meta) => {
+      if (meta.characterId !== characterId || meta.imported?.batchId === batchId)
+        return false
+      const loaded = sessions.getSessionMessagesIfLoaded(meta.sessionId)
+      return loaded ? loaded.length > 0 : !meta.summary || !isEmptyObject(meta.summary)
+    })
   }
 
-  /** Forgets the list of imports. Only deleting all data uses it. What the imports added is deleted by its own stores. */
+  /**
+   * Deletes what an import added. See {@link remove}. Leader-routed: only the leader knows every chat, also one that
+   * another window just started.
+   */
+  async function removeContent(batch: MigrationContent) {
+    await withDataChange(async () => {
+      // Before the sessions load, every character looks unused.
+      await sessions.initialize()
+
+      for (const characterId of batch.characterIds) {
+        // A chat that starts at this moment goes to the recycle bin with the character, and a restore brings back both.
+        if (!hasOtherChat(characterId, batch.id))
+          await cards.removeCard(characterId)
+      }
+
+      const imported = Object.values(sessions.sessionMetas).filter(meta => meta.imported?.batchId === batch.id)
+      // The threads that the characters derived from the chats go before the first chat, because a second undo finds no chat.
+      situation.forget({ scope: 'sessions', sessionIds: imported.map(meta => meta.sessionId) })
+      const [listed, unlisted] = partition(imported, meta => cards.cards.has(meta.characterId))
+      await chat.deleteSessions(listed.map(meta => meta.sessionId))
+      // A character that is not in the list gets no new empty session.
+      await chat.deleteSessions(unlisted.map(meta => meta.sessionId), { leaveEmpty: true })
+      await memory.removeEntries(batch.memoryIds)
+    })
+  }
+
+  /** Forgets the list of imports. Only deleting all data uses it, while no import runs. */
   function resetState() {
     batches.reset()
   }
@@ -225,6 +271,13 @@ export const useChatMigrationStore = defineStore('chat-migration', () => {
     chatCharacterIds,
     run,
     remove,
+    removeContent,
     resetState,
   }
+}, {
+  synced: {
+    actions: ['removeContent'],
+    // Each window reads the list from localStorage.
+    state: false,
+  },
 })

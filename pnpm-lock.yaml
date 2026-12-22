@@ -3784,9 +3784,6 @@ importers:
       '@proj-airi/chromatic':
         specifier: 'catalog:'
         version: 2.0.1
-      '@proj-airi/cloud-client':
-        specifier: workspace:^
-        version: link:../cloud-client
       '@proj-airi/core-agent':
         specifier: workspace:^
         version: link:../core-agent

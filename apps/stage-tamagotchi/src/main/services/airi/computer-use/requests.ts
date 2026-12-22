@@ -59,11 +59,12 @@ export function setupChatRequests(context: ReturnType<typeof createContext>['con
     const windows = surfaces.receiptWindows(runtimeId, 'calls' in delivery ? 'deliver' : 'revoke')
     broadcast(windows, chatDeliveryChanged, delivery)
   }
+  const grants = new ApprovalGrants(actions, sources)
   const documents = new RuntimeDocuments((senderId) => {
     actions.cancelBySender(senderId)
+    grants.clear()
     publish(senderId, {})
   })
-  const grants = new ApprovalGrants(actions, sources)
 
   defineInvokeHandler(context, chatRequestRegister, (input, options) => {
     const sender = requireMainFrameSender(options)
@@ -80,9 +81,9 @@ export function setupChatRequests(context: ReturnType<typeof createContext>['con
     })
   }
 
-  answerChatWindow(sessionApprovalGrantPreview, sessionGrantPreviewSchema, (runtime, { sessionId, lane, mode }) => grants.preview(runtime, sessionId, lane, mode))
+  answerChatWindow(sessionApprovalGrantPreview, sessionGrantPreviewSchema, (runtime, { sessionId, lane, mode }) => grants.preview(runtime, documents.signal(runtime), sessionId, lane, mode))
   answerChatWindow(sessionApprovalGrantDetails, sessionGrantDetailsSchema, (runtime, { sessionId, lane }) => actions.grantDetails(lane, sessionId, runtime.id))
-  answerChatWindow(sessionApprovalGrant, sessionGrantSchema, (runtime, { sessionId, lane, mode, token }) => grants.grant(runtime, sessionId, lane, mode, token))
+  answerChatWindow(sessionApprovalGrant, sessionGrantSchema, (runtime, { sessionId, lane, mode, token }) => grants.grant(runtime, documents.signal(runtime), sessionId, lane, mode, token))
 
   async function presentComputerUse(request: ComputerUseApprovalRequest, signal?: AbortSignal) {
     const runtime = surfaces.runtime()

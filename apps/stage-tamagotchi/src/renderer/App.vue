@@ -19,6 +19,7 @@ import { useCharacterOrchestratorStore } from '@proj-airi/stage-ui/stores/charac
 import { useCharacterMindStore } from '@proj-airi/stage-ui/stores/character-mind'
 import { useCharacterStateStore } from '@proj-airi/stage-ui/stores/character-state'
 import { useChatStore } from '@proj-airi/stage-ui/stores/chat'
+import { useChatMigrationStore } from '@proj-airi/stage-ui/stores/chat-migration'
 import { useDevicePermissionsStore } from '@proj-airi/stage-ui/stores/device-permissions'
 import { usePluginHostInspectorStore } from '@proj-airi/stage-ui/stores/devtools/plugin-host-debug'
 import { useDisplayModelsStore } from '@proj-airi/stage-ui/stores/display-models'
@@ -35,6 +36,7 @@ import { listProvidersForPluginHost, shouldPublishPluginHostCapabilities } from 
 import { useCharacterBehaviorSettings, useSettings, useSettingsAudioDevice } from '@proj-airi/stage-ui/stores/settings'
 import { useSettingsStageModel } from '@proj-airi/stage-ui/stores/settings/stage-model'
 import { useSituationStore } from '@proj-airi/stage-ui/stores/situation'
+import { useTrashStore } from '@proj-airi/stage-ui/stores/trash'
 import { useTheme } from '@proj-airi/ui'
 import { isEqual } from 'es-toolkit'
 import { storeToRefs } from 'pinia'
@@ -133,6 +135,7 @@ const setLocale = useElectronEventaInvoke(i18nSetLocale)
 const windowContext = resolveRendererWindowContext()
 const initialRoutePath = resolveInitialRendererRoutePath(route.path)
 const chatStore = useChatStore()
+const trashStore = useTrashStore()
 const characterStateStore = useCharacterStateStore()
 const situationStore = useSituationStore()
 const characterMindStore = useCharacterMindStore()
@@ -142,6 +145,8 @@ const mcpToolsStore = useTamagotchiMcpToolsStore()
 const pluginToolsStore = useTamagotchiPluginToolsStore()
 // The settings window routes presence setting changes to the leader, so every renderer registers the store.
 useSituationSettings()
+// The settings window routes the undo of a chat import to the leader.
+useChatMigrationStore()
 const syncedPinia = usePiniaSynced()
 const isSpotlightWindow = initialRoutePath === '/spotlight'
 // The floating chat resizes from its own edges, which keep the edges beside the character in place.
@@ -445,6 +450,7 @@ onMounted(async () => {
     situationStore,
     characterMindStore,
     chatStore,
+    trashStore,
     runtimeTools,
     ...fullStageRuntime?.leaderHolders ?? [],
   ])
