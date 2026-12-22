@@ -170,17 +170,3 @@ export APP_USER_DATA_PATH="$PWD/.temp/vishot-chess"
 mkdir -p "$APP_USER_DATA_PATH/extensions/v1"
 ln -sfn "/absolute/path/to/airi-plugin-game-chess/dist" "$APP_USER_DATA_PATH/extensions/v1/airi-plugin-game-chess"
 ```
-
-### Check billing and usage
-
-`settings-billing-and-usage` opens the real shared settings pages with fixed HTTP fixtures.
-It captures ready and receipt error states, activates receipts with Enter and Space, and checks pagination and receipt cache reuse.
-Usage fixtures cover credits, debits, grants, balance adjustments, and speech records in the transaction history.
-Payment API tests cover ownership, payment status, processor destinations, and nullable fields. Formatter tests cover currency units.
-
-```bash
-pnpm exec vishot capture ./packages/scenarios-stage-tamagotchi-electron/src/scenarios/settings-billing-and-usage.ts --target electron --app-entrypoint ./apps/stage-tamagotchi --cwd . --settle-ms 2500 --output-dir ./.vishot/billing-usage
-```
-
-The exported `checkBillingAndUsage` function also accepts a web Playwright page and its route navigation callback.
-The scenario uses reserved fixture identities and never creates a purchase.
