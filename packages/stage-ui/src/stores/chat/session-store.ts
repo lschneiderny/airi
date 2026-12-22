@@ -961,11 +961,12 @@ export const useChatSessionStore = defineStore('chat-session', () => {
       return ensureActivePromise
     ensureActivePromise = (async () => {
       const currentUserId = 'local'
-      const characterId = getCurrentCharacterId()
       // The index loads without a character too, because an export reads every stored session from it.
       if (!index.value || index.value.userId !== currentUserId)
         await loadIndexForUser(currentUserId)
 
+      // Read after the load: the first character can be selected while it runs.
+      const characterId = getCurrentCharacterId()
       // The card store selects a character in `initialize`. Before that, no conversation is open.
       if (!characterId)
         return ''
