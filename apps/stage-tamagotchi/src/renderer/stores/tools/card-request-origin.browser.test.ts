@@ -290,11 +290,11 @@ describe('request origin of a turn that a card started', () => {
   } }`
 
   /** Adds the recipe Timer, whose cards keep the mode of the session for commands, and the calls of its card tools. */
-  async function setupTimer(module = boardModule, keepsSessionMode: Recipe['keepsSessionMode'] = ['terminal']) {
+  async function setupTimer(module = boardModule, keepsSessionMode: Recipe['keepsSessionMode'] = ['terminal'], permissions: Recipe['permissions'] = []) {
     const context = await setup()
     const { pinia, recipes, sessions, sessionId, chat } = context
     const fields = { name: 'Timer', description: '', instructions: 'Count.', keywords: [], module, cards: [{ name: 'board', example: { data: {}, text: 'Board' } }] }
-    await recipes.add({ ...fields, enabled: true })
+    await recipes.add({ ...fields, permissions, enabled: true })
     const { id } = recipes.recipes.find(recipe => recipe.name === 'Timer')!
     const grant = (lanes: Recipe['keepsSessionMode']) => recipes.update(id, { ...fields, keepsSessionMode: lanes }, module)
     await grant(keepsSessionMode)
@@ -494,10 +494,9 @@ describe('request origin of a turn that a card started', () => {
     const context = await setupTimer(`export const cards = { board: {
       view: () => h('p', {}, 'Board'),
       on: () => ({ update: { state: { armed: true } }, wake: { after: 600000, name: 'due'${waits ? ', every: \'each day\'' : ''} } }),
-    } }`)
-    const { pinia, recipes, fields, kind, turn, timer } = context
+    } }`, ['terminal'], [{ kind: 'timers', purpose: 'Rings each day.' }])
+    const { pinia, kind, turn, timer } = context
     const cards = useCardRuntimeStore(pinia)
-    await recipes.update(timer.recipeId, { ...fields, keepsSessionMode: ['terminal'], permissions: [{ kind: 'timers', purpose: 'Rings each day.' }] }, fields.module)
     await turn(undefined, [['builtIn_showPart', { kind, data: '{}', text: 'Board' }]])
     await turn(mark(), [['builtIn_cardEvent', { kind, name: 'arm', value: null, part: null }]])
     await vi.waitFor(() => expect(cards.timers).toHaveLength(1))
