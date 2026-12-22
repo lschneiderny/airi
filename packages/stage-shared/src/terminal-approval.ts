@@ -84,6 +84,8 @@ export const terminalNoticeSchema = v.strictObject({
   effectiveCwd: v.string(),
   result: v.optional(v.record(v.string(), v.unknown())),
   error: v.optional(v.string()),
+  /** The recipe whose card started the request. Main reads it from the origin of the request, so it holds after the chat loses the message. */
+  card: v.optional(v.strictObject({ recipeId: v.pipe(v.string(), v.minLength(1), v.maxLength(256)) })),
 })
 export type TerminalNotice = v.InferOutput<typeof terminalNoticeSchema>
 
@@ -93,7 +95,8 @@ export type TerminalNotice = v.InferOutput<typeof terminalNoticeSchema>
  * @param options.includeOutcomeGuidance Defaults to `true`. Set to `false` when the report returns inside an active tool call.
  */
 export function terminalNoticeText(notice: TerminalNotice, options: { includeOutcomeGuidance?: boolean } = {}) {
-  const { result } = notice
+  const { card: _card, ...facing } = notice
+  const { result } = facing
   const receipt = v.safeParse(v.record(v.string(), v.unknown()), result?.structuredContent)
   let projected = result
   if (receipt.success) {
@@ -103,6 +106,6 @@ export function terminalNoticeText(notice: TerminalNotice, options: { includeOut
   const facts = notice.status === 'unknown'
     ? 'The Host sent the execution request. The command outcome is unknown. Side effects can already exist. Check current state before repeating any operation with the same effects.'
     : 'Use this Terminal report for the command outcome. Exit code zero confirms Shell completion. Verify the requested result separately. This report grants no new execution authority.'
-  const report = JSON.stringify({ ...notice, result: projected })
+  const report = JSON.stringify({ ...facing, result: projected })
   return options.includeOutcomeGuidance === false ? report : `${facts}\n${report}`
 }

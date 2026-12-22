@@ -1,0 +1,214 @@
+import type { GenerationProvider } from '@proj-airi/provider-inference'
+import type { ChatRequestInput } from '@proj-airi/stage-shared/chat-request'
+import type { TerminalNotice } from '@proj-airi/stage-shared/terminal-approval'
+
+import { defineInvoke } from '@moeru/eventa'
+import { PiniaColada } from '@pinia/colada'
+import { useElectronEventaContext } from '@proj-airi/electron-vueuse'
+import { LeaderTenure } from '@proj-airi/stage-ui/libs/pinia/leader-tenure'
+import { useLLM } from '@proj-airi/stage-ui/stores/ai/chat-llm/llm'
+import { useLlmToolsStore } from '@proj-airi/stage-ui/stores/ai/chat-llm/tools'
+import { useChatStore } from '@proj-airi/stage-ui/stores/chat'
+import { useChatSessionStore } from '@proj-airi/stage-ui/stores/chat/session-store'
+import { useConsciousnessStore } from '@proj-airi/stage-ui/stores/modules/consciousness'
+import { useRecipesStore } from '@proj-airi/stage-ui/stores/recipes'
+import { useSituationStore } from '@proj-airi/stage-ui/stores/situation'
+import { createPinia, disposePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { render } from 'vitest-browser-vue'
+import { defineComponent, h } from 'vue'
+import { createI18n } from 'vue-i18n'
+
+import { terminalOutcomeNotice } from '../../../shared/eventa/terminal-approval'
+import { useTamagotchiMcpToolsStore } from './mcp'
+
+const registerRequest = vi.hoisted(() => vi.fn(async (_input: ChatRequestInput) => ({})))
+
+// The IPC to Main is the boundary. The requests that arrive there are what Main reads the origin from.
+vi.mock('@proj-airi/electron-vueuse', async () => {
+  const { createContext } = await import('@moeru/eventa')
+  const { shallowRef } = await import('vue')
+  const context = shallowRef(createContext())
+  return {
+    useElectronEventaContext: () => context,
+    useElectronEventaInvoke: (event: { receiveEvent?: { id?: string } }) => event.receiveEvent?.id === 'eventa:invoke:chat-request:register-receive'
+      ? registerRequest
+      : vi.fn(async () => ({})),
+  }
+})
+
+type NoticeRequest = Parameters<ReturnType<typeof useSituationStore>['requestNotice']>[0]
+
+const provider: GenerationProvider = { generation: model => ({ protocol: 'chat-completions', config: { model, baseURL: 'https://example.com/' } }) }
+
+/** Mounts the real chat, recipe, and MCP stores of the leader. */
+async function setup() {
+  const modules = { consciousness: { provider: 'openai', model: 'test-model' }, vision: { provider: '', model: '' }, speech: { provider: '', model: '', voice_id: '' } }
+  localStorage.setItem('airi-cards', JSON.stringify([['default', { name: 'Character', version: '1.0', extensions: { airi: { agents: {}, modules } } }]]))
+  localStorage.setItem('airi-card-module-defaults', JSON.stringify(modules))
+  const pinia = createPinia()
+  const view = render(defineComponent({ setup() {
+    useTamagotchiMcpToolsStore()
+    return () => h('div')
+  } }), { global: { plugins: [pinia, PiniaColada, createI18n({ legacy: false, locale: 'en', messages: { en: {} }, missingWarn: false, fallbackWarn: false })] } })
+  const chat = useChatStore(pinia)
+  const sessions = useChatSessionStore(pinia)
+  const situation = useSituationStore(pinia)
+  const recipes = useRecipesStore(pinia)
+  await sessions.initialize()
+  // Sessions persist across the tests of this file, so each test talks in a session of its own.
+  const sessionId = await sessions.createSession('default')
+  vi.spyOn(useConsciousnessStore(pinia), 'getChatProviderInstance').mockResolvedValue(provider)
+  vi.spyOn(useLLM(pinia), 'stream').mockImplementation(async (_model, _provider, _context, options) => {
+    await options?.onStreamEvent?.({ type: 'text-delta', text: 'Fine.' })
+    await options?.onStreamEvent?.({ type: 'finish' })
+  })
+
+  const tenure = new LeaderTenure({
+    onLeadershipChange: (listener) => {
+      listener(true)
+      return () => {}
+    },
+  }, [situation])
+  situation.setHostCapabilities({ unprompted: true })
+  // Stands in for the mind: it holds each notice until the test admits it.
+  const waiting: NoticeRequest[] = []
+  const disconnect = situation.connect((stimulus) => {
+    if (stimulus.kind === 'notice-request')
+      waiting.push(stimulus.request)
+  })
+  onTestFinished(async () => {
+    await recipes.resetState()
+    disconnect()
+    tenure.dispose()
+    chat.dispose()
+    view.unmount()
+    disposePinia(pinia)
+  })
+
+  /** Admits the oldest waiting notice, as the mind does once pacing allows it, and waits for its turn to end. */
+  async function admit() {
+    await vi.waitFor(() => expect(waiting).not.toHaveLength(0))
+    const request = waiting.shift()!
+    await situation.speak(request.turnId, { kind: 'notice', request })
+    await vi.waitFor(() => expect(chat.activeTurns).toHaveLength(0))
+    return request.turnId
+  }
+
+  /** Main reports the end of a command that a turn prepared. */
+  function settle(turnId: string, card?: TerminalNotice['card']) {
+    return defineInvoke(useElectronEventaContext().value, terminalOutcomeNotice)({
+      actionId: `action-${turnId}`,
+      requestId: 'request',
+      sessionId,
+      turnId,
+      toolCallId: 'call',
+      status: 'executed',
+      command: 'date',
+      effectiveCwd: '/fixture',
+      ...(card ? { card } : {}),
+    })
+  }
+
+  return { pinia, chat, sessions, recipes, sessionId, waiting, admit, settle }
+}
+
+const card = { source: 'card:Chess', recipeId: 'user:chess' }
+const cardOrigin = { kind: 'card', recipeId: 'user:chess' }
+
+function requestOf(turnId: string) {
+  return registerRequest.mock.calls.map(([input]) => input).find(input => input.turnId === turnId)
+}
+
+beforeEach(() => {
+  registerRequest.mockClear()
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  localStorage.clear()
+})
+
+// A script writes the text of these turns, and Full and Auto stand for the owner. Main asks for each action of a request
+// whose origin is a card, so a request without that origin would run the script's wish under the mode of the session.
+describe('request origin of a turn that a card started', () => {
+  it('names the card of a report after the report waited for the mind', async () => {
+    const { chat, sessions, recipes, sessionId, waiting, admit } = await setup()
+    await recipes.add({ name: 'Chess', description: '', instructions: 'Play.', keywords: [], enabled: true })
+    const recipe = recipes.recipes.find(entry => entry.name === 'Chess')!
+    void chat.notifyConversation(sessionId, { source: 'card:Chess', text: 'White won.', messageId: 'report', sentByCard: { source: 'card:Chess', recipeId: recipe.id } }, { waitForCompletion: false })
+
+    await vi.waitFor(() => expect(waiting).toHaveLength(1))
+    expect(sessions.getSessionMessages(sessionId).map(message => message.id)).toEqual(['report'])
+    expect(registerRequest).not.toHaveBeenCalled()
+
+    // The owner can let the cards of the recipe keep the mode of a lane. The turn reads that when it starts.
+    await recipes.update(recipe.id, { name: 'Chess', description: '', instructions: 'Play.', keywords: [], keepsSessionMode: ['terminal'] })
+    await admit()
+    expect(requestOf('report')?.origin).toEqual({ kind: 'card', recipeId: recipe.id, keeps: ['terminal'] })
+  })
+
+  it('names the card when the owner presses it, and when the owner retries that turn', async () => {
+    const { chat, sessions, sessionId } = await setup()
+    await chat.send({ sessionId, text: 'Clean up.', messageId: 'press', sentByCard: card })
+    expect(requestOf('press')?.origin).toEqual(cardOrigin)
+
+    registerRequest.mockClear()
+    await chat.retry({ sessionId, index: sessions.getSessionMessages(sessionId).length - 1 })
+    expect(registerRequest.mock.calls.map(([input]) => input.origin)).toEqual([cardOrigin])
+  })
+
+  it('names the card of a terminal result that continues the turn, and of the next result in the chain', async () => {
+    const { chat, sessionId, admit, settle } = await setup()
+    await chat.send({ sessionId, text: 'Clean up.', messageId: 'press', sentByCard: card })
+    await settle('press')
+    const first = await admit()
+    expect(requestOf(first)?.origin).toEqual(cardOrigin)
+
+    await settle(first)
+    expect(requestOf(await admit())?.origin).toEqual(cardOrigin)
+  })
+
+  // ROOT CAUSE:
+  // The result found its card only through the message that started the turn. After the owner cleared or retried the
+  // chat, that message was gone, and the result ran with the mode of the session. Main now names the card.
+  it('names the card of a terminal result whose first message is gone', async () => {
+    const { chat, sessionId, admit, settle } = await setup()
+    await chat.send({ sessionId, text: 'Clean up.', messageId: 'press', sentByCard: card })
+    await chat.cleanup(sessionId)
+    await settle('press', { recipeId: card.recipeId })
+    expect(requestOf(await admit())?.origin).toEqual(cardOrigin)
+  })
+
+  // ROOT CAUSE:
+  // The run of the task did not carry the card, so only the turn of its result asked.
+  it('names the card of a background task that the card started, and of its result', async () => {
+    const { chat, sessions, recipes, sessionId, admit } = await setup()
+    await recipes.add({ name: 'Tidy', description: '', instructions: 'Tidy up.', keywords: ['tidy now'], background: true, enabled: true })
+    await chat.send({ sessionId, text: 'tidy now', messageId: 'press', sentByCard: card })
+
+    const result = await admit()
+    const task = Object.values(sessions.sessionMetas).find(meta => meta.parentSessionId === sessionId)!
+    expect(registerRequest.mock.calls.map(([input]) => input).find(input => input.sessionId === task.sessionId)?.origin).toEqual(cardOrigin)
+    expect(requestOf(result)?.origin).toEqual(cardOrigin)
+  })
+
+  // ROOT CAUSE:
+  // A rerun has no message of its own, and its request named no origin.
+  it('names the card when a tool call of its turn runs again', async () => {
+    const { pinia, chat, sessions, sessionId } = await setup()
+    useLlmToolsStore(pinia).addTools({ id: 'mcp:fixture', type: 'function', function: { name: 'fixture', parameters: { type: 'object', properties: {} } }, execute: async () => 'ok' })
+    for (const [turn, sentByCard] of [['press', card], ['typed', undefined]] as const) {
+      await sessions.storeMessage(sessionId, { role: 'user', id: turn, content: 'Go.', createdAt: 1, ...(sentByCard ? { sentByCard } : {}) })
+      await sessions.storeMessage(sessionId, { role: 'assistant', id: `${turn}-reply`, content: '', createdAt: 2, tool_results: [], slices: [{ type: 'tool-call', toolCall: { toolCallId: 'call', toolName: 'fixture', args: '{}', toolCallType: 'function' } }] })
+      await chat.rerunToolCall({ sessionId, messageId: `${turn}-reply`, toolCallId: 'call', toolName: 'fixture', args: '{}' })
+    }
+    expect(registerRequest.mock.calls.map(([input]) => input.origin)).toEqual([cardOrigin, undefined])
+  })
+
+  it('leaves the origin out for the words of the owner', async () => {
+    const { chat, sessionId } = await setup()
+    await chat.send({ sessionId, text: 'Clean up.', messageId: 'typed' })
+    expect(requestOf('typed')).toEqual({ sessionId, turnId: 'typed', text: 'Clean up.' })
+  })
+})

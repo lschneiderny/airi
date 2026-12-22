@@ -10,6 +10,8 @@ export interface ChatToolCallRerunContext {
   sessionId: string
   turnId: string
   toolName: string
+  /** The card that started the turn of the call. The Host then asks for the rerun, as it asks for the turn. */
+  sentByCard?: { source: string, recipeId: string }
 }
 
 export interface ChatHookRegistry {

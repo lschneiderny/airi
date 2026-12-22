@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { composeRecipeSpacePrompt, composeSystemPrompt } from './prompt-recipe'
+import { composeCardAskPrompt, composeRecipeSpacePrompt, composeSystemPrompt } from './prompt-recipe'
 
 describe('chat prompt recipe', () => {
   // https://github.com/moeru-ai/airi/discussions/2239
@@ -24,5 +24,16 @@ describe('chat prompt recipe', () => {
     // The steps can leave each run to the model, so they come after the recipe's purpose.
     expect(composeRecipeSpacePrompt({ ...recipe, description: 'Checks on the owner late at night.' }))
       .toContain('Purpose: Checks on the owner late at night.\nRecipe steps:\nRead the screen slot.')
+  })
+
+  // The answer goes to a script, so the character must know that nobody reads it and that it has no tools.
+  it('describes the ask of a card with the steps of its recipe', () => {
+    const recipe = { id: 'user:chess', name: 'Chess', description: 'Plays chess with the owner.', instructions: 'Pick a legal move.', keywords: [], source: 'user' as const, enabled: true, approved: true }
+
+    const prompt = composeCardAskPrompt(recipe)
+
+    expect(prompt).toContain('Your reply goes back to the card, not to the chat')
+    expect(prompt).toContain('You have no tools for this reply.')
+    expect(prompt).toContain('Purpose: Plays chess with the owner.\nRecipe steps:\nPick a legal move.')
   })
 })

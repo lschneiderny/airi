@@ -43,6 +43,11 @@ export function cardNoticeSource(recipe: string) {
   return `${NOTICE_PREFIX}${recipe}`
 }
 
+/** The mark of a message that a card of the recipe `recipeId` wrote or started. A recipe that is gone leaves its id as the name. */
+export function cardSenderOf(recipes: readonly Pick<Recipe, 'id' | 'name'>[], recipeId: string) {
+  return { source: cardNoticeSource(recipes.find(recipe => recipe.id === recipeId)?.name ?? recipeId), recipeId }
+}
+
 /** The recipe name in the source of a card report. `undefined` means a notice from another source. */
 export function cardNoticeNameOf(source: string) {
   return source.startsWith(NOTICE_PREFIX) ? source.slice(NOTICE_PREFIX.length) : undefined
