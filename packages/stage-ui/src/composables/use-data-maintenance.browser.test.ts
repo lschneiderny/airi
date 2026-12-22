@@ -3,10 +3,11 @@ import type { LeadershipMode } from 'pinia-plugin-synced'
 import type { StorageLocation } from '../persistence/state-registry'
 
 import en from '@proj-airi/i18n/locales/en'
+import Dexie from 'dexie'
 
 import { PiniaColada } from '@pinia/colada'
 import { modelScopedStorageKey } from '@proj-airi/stage-shared/composables'
-import { blobsDatabase, deviceDatabase, flushAllClientStorage, getBootProfileId, getDeviceSettingValue, modelScopedSettingKey, PROFILE_CHAT_SCOPE_ID, profileDatabase, resetClientStorageForTesting, seedDeviceSetting } from '@proj-airi/stage-shared/storage'
+import { blobsDatabase, createLocalProfile, deviceDatabase, flushAllClientStorage, getBootProfileId, getDeviceSettingValue, modelScopedSettingKey, PROFILE_CHAT_SCOPE_ID, profileDatabase, resetClientStorageForTesting, seedDeviceSetting, SettingsRuntime, settingsRuntime } from '@proj-airi/stage-shared/storage'
 import { useLive2DNaturalSettings } from '@proj-airi/stage-ui-live2d/composables/live2d'
 import { useMMD } from '@proj-airi/stage-ui-mmd/stores/mmd'
 import { useMMDNaturalSettings } from '@proj-airi/stage-ui-mmd/stores/natural-settings'
@@ -32,6 +33,7 @@ import { LeaderTenure } from '../libs/pinia/leader-tenure'
 import { injectKeyPiniaSynced, syncedRoles } from '../libs/pinia/synced-context'
 import { toStoredVoiceprint } from '../libs/voice/voiceprint'
 import { stateRegistry } from '../persistence/state-registry'
+import { answerFlushRequests } from '../persistence/window-flush'
 import { useCharacterStateStore } from '../stores/character-state'
 import { useChatMigrationStore } from '../stores/chat-migration'
 import { useCardRuntimeStore } from '../stores/chat/card-runtime'
@@ -650,6 +652,96 @@ it('leaves no registered location holding data when all data is deleted', async 
   expect(remaining).toEqual([])
   // An enrollment that started before the deletion must still see when it happened.
   expect(await deviceDatabase().device_settings.get('voiceprint.deleted-at')).toBeDefined()
+})
+
+// ROOT CAUSE:
+// The sweep flushed only the window that ran it. A change that still waited in another window was stored after the sweep,
+// and until then that window kept its copy of the deleted row. Rows of another profile went without telling its windows.
+it.each(['deleteAllData', 'resetModulesSettings'] as const)('stores no change after %s that still waited in another window', async (action) => {
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({ voices: [], models: [] })))
+  const { runtime, maintenance } = mountMaintenance(`maintenance:${crypto.randomUUID()}`, 'leader-only')
+  await vi.waitFor(() => expect(runtime.isLeader()).toBe(true))
+  const profileIds = [getBootProfileId(), (await createLocalProfile({ name: 'Other' })).id]
+  const windows = profileIds.map(() => new SettingsRuntime())
+  await Promise.all(windows.map((window, index) => window.hydrate(profileIds[index])))
+  for (const window of windows) {
+    window.setProfileValue('hearing.auto-send-delay', 1000)
+    await window.flush()
+    cleanups.push(answerFlushRequests(() => window.settled()), () => window.reset())
+  }
+  // Both windows are in the middle of a task, so their writes wait for its end.
+  const endOfTask: VoidFunction[] = []
+  const queue = vi.spyOn(globalThis, 'queueMicrotask').mockImplementation(callback => void endOfTask.push(callback))
+  windows.forEach(window => window.setProfileValue('hearing.auto-send-delay', 1234))
+  queue.mockRestore()
+  expect(endOfTask).toHaveLength(2)
+
+  await maintenance[action]()
+  endOfTask.forEach(callback => callback())
+
+  for (const [index, window] of windows.entries()) {
+    await window.flush()
+    await vi.waitFor(() => expect(window.getProfileValue('hearing.auto-send-delay')).toBeUndefined())
+    await window.settled()
+    expect(await profileDatabase(profileIds[index]).settings.get('hearing.auto-send-delay')).toBeUndefined()
+  }
+})
+
+// ROOT CAUSE:
+// After the device clock moved back, a window can hold a row that is newer than now. When it read the deletion only after
+// a new row was written, it took the new row for an older version of its own, and stored the deleted one again.
+it.each(['deleteAllData', 'resetModulesSettings'] as const)('keeps a row written after %s when a busy window held a newer deleted one', async (action) => {
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({ voices: [], models: [] })))
+  const { runtime, maintenance } = mountMaintenance(`maintenance:${crypto.randomUUID()}`, 'leader-only')
+  await vi.waitFor(() => expect(runtime.isLeader()).toBe(true))
+  const { settings } = profileDatabase(getBootProfileId())
+  const now = Date.now()
+  const row = { key: 'hearing.auto-send-delay', namespace: 'hearing', value: 1000, revision: 0, dirty: 1, syncGroup: 'preferences', secret: false, updatedAt: now + 24 * 60 * 60 * 1000, deletedAt: null } as const
+  await settings.put(row)
+  // The other window handles its messages in order, but only when a request makes it run.
+  const messages: VoidFunction[] = []
+  const handleMessages = () => messages.splice(0).forEach(handle => handle())
+  const subscribe = Dexie.on.storagemutated.subscribe
+  const subscribed = vi.spyOn(Dexie.on.storagemutated, 'subscribe').mockImplementation(listener =>
+    subscribe(parts => void messages.push(() => listener(parts))))
+  const window = new SettingsRuntime()
+  await window.hydrate(getBootProfileId())
+  subscribed.mockRestore()
+  cleanups.push(answerFlushRequests(async () => {
+    handleMessages()
+    await window.settled()
+  }), () => window.reset())
+  expect(window.getProfileValue(row.key)).toBe(1000)
+  // Its next change waits for the end of a task, so it is stored between the two sweeps and deleted by the second one.
+  const queue = vi.spyOn(globalThis, 'queueMicrotask').mockImplementation(() => {})
+  window.setProfileValue(row.key, 1234)
+  queue.mockRestore()
+
+  await maintenance[action]()
+  await settings.put({ ...row, value: 2000, updatedAt: now })
+  await vi.waitFor(() => expect(messages).not.toHaveLength(0))
+  handleMessages()
+  await window.settled()
+
+  expect(await settings.get(row.key)).toMatchObject({ value: 2000 })
+  expect(window.getProfileValue(row.key)).toBe(2000)
+})
+
+it.each(['deleteAllData', 'resetModulesSettings'] as const)('reports that a window did not answer %s, and still deletes the rows', async (action) => {
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({ voices: [], models: [] })))
+  const { runtime, maintenance } = mountMaintenance(`maintenance:${crypto.randomUUID()}`, 'leader-only')
+  await vi.waitFor(() => expect(runtime.isLeader()).toBe(true))
+  settingsRuntime.setProfileValue('hearing.auto-send-delay', 1000)
+  await settingsRuntime.flush()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
+  cleanups.push(() => void vi.useRealTimers(), answerFlushRequests(() => {
+    vi.advanceTimersByTime(5_000)
+    return new Promise(() => {})
+  }))
+
+  await expect(maintenance[action]()).rejects.toThrow('did not answer in time')
+
+  expect(await profileDatabase(getBootProfileId()).settings.get('hearing.auto-send-delay')).toBeUndefined()
 })
 
 // ROOT CAUSE:

@@ -17,6 +17,7 @@ import { withoutDataChanges } from '../database/lock'
 import { useCharacterBehaviorSettings } from '../features/character-behavior/settings'
 import { useExpressionPerformanceSettings } from '../features/performance/settings'
 import { createJsonDataExportAdapter, decodeJsonFile } from '../libs/data-transfer'
+import { runEvery } from '../persistence/run-every'
 import { resetRegisteredState } from '../persistence/state-registry'
 import { useChatStore } from '../stores/chat'
 import { useMemoryStore } from '../stores/memory'
@@ -194,7 +195,7 @@ export function useDataMaintenance() {
     await withoutDataChanges(() => resetRegisteredState(context, ['chat-sessions', 'chat-assets']))
   }
 
-  /** Runs every registration of the state registry and reports the first failure only after all of them ran. */
+  /** Deletes all data of the renderer and reports the first failure only after every step ran. */
   async function deleteAllData() {
     await deleteAllDataWithHost()
   }
@@ -205,19 +206,10 @@ export function useDataMaintenance() {
    * undo, a restore, or a purge writes, it rejects with a `DataChangeRunningError` and deletes nothing.
    */
   async function deleteAllDataWithHost(deleteHostData?: HostDataDeletion) {
-    await withoutDataChanges(async () => {
-      const failures: unknown[] = []
-      for (const step of [() => resetRegisteredState(context), async () => deleteHostData?.()]) {
-        try {
-          await step()
-        }
-        catch (error) {
-          failures.push(error)
-        }
-      }
-      if (failures.length > 0)
-        throw failures[0]
-    })
+    await withoutDataChanges(() => runEvery([
+      () => resetRegisteredState(context),
+      async () => deleteHostData?.(),
+    ]))
   }
 
   async function resetDesktopApplicationState() {

@@ -5,7 +5,7 @@ import type { StateRegistration, StorageEntry, StorageLocation } from './state-r
 import en from '@proj-airi/i18n/locales/en'
 
 import { PiniaColada } from '@pinia/colada'
-import { ANTI_FOUC_STORAGE_KEYS, blobsDatabase, DEVICE_DB_NAME, resetClientStorageForTesting, SCHEMA_VERSION_KEY, setActiveDisplayModelForSettings } from '@proj-airi/stage-shared/storage'
+import { ANTI_FOUC_STORAGE_KEYS, blobsDatabase, DEVICE_DB_NAME, getBootProfileId, resetClientStorageForTesting, SCHEMA_VERSION_KEY, setActiveDisplayModelForSettings, SettingsRuntime, settingsRuntime } from '@proj-airi/stage-shared/storage'
 import { createPinia, disposePinia } from 'pinia'
 import { createSyncedPiniaPlugin } from 'pinia-plugin-synced'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -359,6 +359,41 @@ describe('client databases', () => {
       { area: 'indexedDB', database: 'profile-k7x9m2q4p8n1', store: 'settings', key: 'app.language' },
       { area: 'indexedDB', database: 'profile-k7x9m2q4p8n1', store: 'characters', key: 'card-a' },
     ])
+  })
+
+  // ROOT CAUSE:
+  // The storage engine logs a failed write and keeps the row in memory. The sweep deleted, and announced, only the keys
+  // that it found in the table, so the row stayed in memory and its next change could store it.
+  it('makes every window forget the matching rows whose write failed', async () => {
+    const profileId = getBootProfileId()
+    // One runtime is this window, and the other one stands for another window.
+    const windows = [settingsRuntime, new SettingsRuntime()]
+    await windows[1].hydrate(profileId)
+    const model = 'avatar-model.model-a.live2d.scale'
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
+      throw new DOMException('The disk is full', 'QuotaExceededError')
+    })
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    for (const window of windows) {
+      window.setProfileValue('hearing.auto-send-delay', 1234)
+      window.setProfileValue(model, 2)
+      await window.flush()
+      expect(window.getProfileValue(model)).toBe(2)
+    }
+    vi.restoreAllMocks()
+    expect(await keysOf(`profile-${profileId}`, 'settings')).toEqual([])
+
+    await sweepLocations([
+      { area: 'client', database: 'profile', store: 'settings', key: 'hearing.auto-send-delay' },
+      { area: 'client', database: 'profile', store: 'settings', perModel: 'live2d.scale' },
+    ])
+
+    for (const window of windows) {
+      await window.settled()
+      expect(window.getProfileValue('hearing.auto-send-delay')).toBeUndefined()
+      expect(window.getProfileValue(model)).toBeUndefined()
+    }
+    windows[1].reset()
   })
 
   it('sweeps moved state from its old key and from the rows of every profile, and nothing else', async () => {

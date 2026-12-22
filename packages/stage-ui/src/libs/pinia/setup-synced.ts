@@ -4,6 +4,7 @@ import type { Plugin } from 'vue'
 
 import { createSyncedPiniaPlugin } from 'pinia-plugin-synced'
 
+import { answerFlushRequests, settleClientStorage } from '../../persistence/window-flush'
 import { onPageHide } from '../page-hide'
 import { deserializeFollowerSnapshot } from './replicated-chat-history'
 import { injectKeyPiniaSynced } from './synced-context'
@@ -46,18 +47,22 @@ export function setupSynced(options: Pick<SyncedOptions, 'leadership'> & { profi
 
   let disposed = false
   let stopPageHide: (() => void) | undefined
+  let stopFlushAnswers: (() => void) | undefined
   const dispose = () => {
     if (disposed)
       return
 
     disposed = true
     stopPageHide?.()
+    stopFlushAnswers?.()
     runtime.dispose()
   }
 
   const vue: Plugin = {
     install(app) {
       app.provide(injectKeyPiniaSynced, runtime)
+      // A deletion in another window first commits the writes that wait in this one.
+      stopFlushAnswers = answerFlushRequests(settleClientStorage)
       // The runtime closes after the window's hosts are released; see onPageHide.
       stopPageHide = onPageHide('dispose-runtime', dispose)
       app.onUnmount(dispose)

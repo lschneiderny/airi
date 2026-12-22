@@ -1,8 +1,9 @@
-import type { Table } from 'dexie'
 import type { Pinia } from 'pinia'
 
+import type { RowSelection } from './databases'
+
 import { modelScopedStorageKey } from '@proj-airi/stage-shared/composables'
-import { blobsDatabase, deviceDatabase, flushAllClientStorage, getBootProfileId, profileDatabase, profileDatabaseName, settingsRuntime } from '@proj-airi/stage-shared/storage'
+import { DEVICE_STORES, flushAllClientStorage, PROFILE_STORES, settingsRuntime } from '@proj-airi/stage-shared/storage'
 import { useSettingsScreenAmbientLight } from '@proj-airi/stage-shared/stores/screen-ambient-light'
 import { useLive2DNaturalSettings, useSettingsLive2d } from '@proj-airi/stage-ui-live2d/composables/live2d'
 import { useLive2dParams } from '@proj-airi/stage-ui-live2d/stores/model-parameters'
@@ -64,6 +65,9 @@ import { useStageItemLibraryStore } from '../stores/stage-item-library'
 import { useToolCardsStore } from '../stores/tool-cards'
 import { useTrashStore } from '../stores/trash'
 import { useVoiceprintStore } from '../stores/voiceprint'
+import { clearAndDeleteDatabase, listDatabases, sweepObjectStores } from './databases'
+import { runEvery } from './run-every'
+import { flushEveryWindow } from './window-flush'
 
 /** The tiers of `docs/ai/context/state-persistence.md`, the closed plain-ref tier, and caches the app can rebuild. */
 export type PersistenceTier = 1 | 2 | 3 | 4 | 'plain' | 'cache'
@@ -1810,107 +1814,35 @@ function sweepWebStorage(area: 'localStorage' | 'sessionStorage', locations: rea
   }
 }
 
-function requestResult<T>(request: IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result)
-    request.onerror = () => reject(request.error)
-  })
+/** The stores that every window keeps a copy of, and whose writes wait in memory until the end of a task. */
+const cachedStores = new Set<string>([PROFILE_STORES.settings, PROFILE_STORES.characters, PROFILE_STORES.toolCards, DEVICE_STORES.deviceSettings])
+
+/** The rows that the locations name in each store. A store that one of them covers whole has no selection. */
+function selectRows(locations: readonly ClientLocation[]): Map<string, RowSelection | undefined> {
+  const byStore = Map.groupBy(locations, location => location.store)
+  return new Map([...byStore].map(([store, owned]) => {
+    if (owned.some(location => !('key' in location) && !('prefix' in location) && !('perModel' in location)))
+      return [store, undefined]
+    const families = owned.filter(location => !('key' in location))
+    return [store, {
+      keys: owned.flatMap(location => 'key' in location ? [location.key] : []),
+      ...(families.length > 0 ? { matches: (key: string) => families.some(location => clientKeyMatches(location, key)) } : {}),
+    }]
+  }))
 }
 
-async function databaseExists(name: string): Promise<boolean> {
-  const databases = await indexedDB.databases()
-  return databases.some(database => database.name === name)
-}
-
-/**
- * Deletes the records of one object store whose key `matches`, or all of them without it. Opens only a database that
- * exists, and never creates a store.
- */
-async function sweepObjectStore(database: string, storeName: string, matches?: (key: string) => boolean) {
-  if (!await databaseExists(database))
+/** Deletes the rows that the locations name from every existing database, so from every local profile. */
+async function sweepClientRows(locations: readonly ClientLocation[]) {
+  if (locations.length === 0)
     return
-  const db = await requestResult(indexedDB.open(database))
-  try {
-    if (!db.objectStoreNames.contains(storeName))
-      return
-    const transaction = db.transaction(storeName, 'readwrite')
-    const store = transaction.objectStore(storeName)
-    const done = new Promise<void>((resolve, reject) => {
-      transaction.oncomplete = () => resolve()
-      transaction.onerror = () => reject(transaction.error)
-      transaction.onabort = () => reject(transaction.error)
-    })
-    if (!matches) {
-      store.clear()
-    }
-    else {
-      const keys = await requestResult(store.getAllKeys())
-      for (const key of keys) {
-        if (typeof key === 'string' && matches(key))
-          store.delete(key)
-      }
-    }
-    await done
-  }
-  finally {
-    db.close()
-  }
-}
-
-/**
- * Deletes the matching rows of one client table through Dexie. Every window keeps a copy of the settings, the cards, and
- * the tool cards in memory, and Dexie is what tells it that a row is gone. A raw deletion would leave the copy, and the
- * next change of the row would write it back.
- */
-async function sweepOpenClientTable(table: Table<unknown, string>, matches?: (key: string) => boolean) {
   // A write that still waits in this window would bring its row back.
   await flushAllClientStorage()
-  if (matches)
-    await table.bulkDelete((await table.toCollection().primaryKeys()).filter(matches))
-  else
-    await table.clear()
-  // The copies of this window follow before the reset ends.
-  await settingsRuntime.settled()
-}
-
-/** The table of a client database that this window has open, or `undefined` for the database of another profile. */
-function openClientTable(name: string, store: string): Table<unknown, string> | undefined {
-  if (name === 'device')
-    return deviceDatabase().table(store)
-  if (name === 'blobs')
-    return blobsDatabase().table(store)
-  const profileId = getBootProfileId()
-  return name === profileDatabaseName(profileId) ? profileDatabase(profileId).table(store) : undefined
-}
-
-/**
- * Deletes the matching rows from every existing database that the location names, so from every local profile. A
- * failure in one profile does not keep the rows of the next one; the first failure is thrown at the end.
- */
-async function sweepClientRows(location: ClientLocation) {
-  const names = (await indexedDB.databases()).flatMap(({ name }) => name && isClientDatabase(name, location.database) ? [name] : [])
-  const wholeStore = !('key' in location) && !('prefix' in location) && !('perModel' in location)
-  const matches = wholeStore ? undefined : (key: string) => clientKeyMatches(location, key)
-  const results = await Promise.allSettled(names.map(async (name) => {
-    const table = openClientTable(name, location.store)
-    await (table ? sweepOpenClientTable(table, matches) : sweepObjectStore(name, location.store, matches))
-  }))
-  const failure = results.find(result => result.status === 'rejected')
-  if (failure)
-    throw failure.reason
-}
-
-async function deleteDatabase(name: string) {
-  if (!await databaseExists(name))
-    return
-  await new Promise<void>((resolve, reject) => {
-    const request = indexedDB.deleteDatabase(name)
-    request.onsuccess = () => resolve()
-    request.onerror = () => reject(request.error)
-    // An open connection delays the deletion until it closes, which may be never for a window that keeps it open. The
-    // deletion stays queued and runs then; its registration keeps any reader from opening the database meanwhile.
-    request.onblocked = () => resolve()
+  const steps = (await listDatabases()).flatMap((name) => {
+    const rows = selectRows(locations.filter(location => isClientDatabase(name, location.database)))
+    return rows.size > 0 ? [() => sweepObjectStores(name, rows)] : []
   })
+  // The copies of this window follow before the reset ends.
+  await runEvery([...steps, () => settingsRuntime.settled()])
 }
 
 function isMissing(error: unknown): boolean {
@@ -1932,19 +1864,15 @@ const namedOpfsDirectories = new Set<string>(stateRegistry.flatMap(registration 
   location => location.area === 'opfs' && 'directory' in location ? [location.directory] : [],
 )))
 
-async function sweepLocation(location: StorageLocation) {
+async function sweepLocation(location: Exclude<StorageLocation, ClientLocation>) {
   if (location.area === 'indexedDB') {
     if ('store' in location) {
       const { prefix } = location
-      await sweepObjectStore(location.database, location.store, prefix === undefined ? undefined : key => key.startsWith(prefix))
+      await sweepObjectStores(location.database, new Map([[location.store, prefix === undefined ? undefined : { matches: key => key.startsWith(prefix) }]]))
     }
     else {
-      await deleteDatabase(location.database)
+      await clearAndDeleteDatabase(location.database)
     }
-    return
-  }
-  if (location.area === 'client') {
-    await sweepClientRows(location)
     return
   }
   if (location.area === 'opfs') {
@@ -1967,39 +1895,40 @@ async function sweepLocation(location: StorageLocation) {
     await caches.delete(location.cache)
 }
 
-/** Removes everything that the locations match, except a location marked `kept`. */
+/** Removes everything that the locations match, except a location marked `kept`. A failure does not stop the rest. */
 export async function sweepLocations(locations: readonly StorageLocation[]) {
   sweepWebStorage('localStorage', locations)
   sweepWebStorage('sessionStorage', locations)
-  for (const location of locations) {
-    if (!isKept(location))
-      await sweepLocation(location)
-  }
+  const swept = locations.filter(location => !isKept(location))
+  await runEvery([
+    ...swept.flatMap(location => location.area === 'client' ? [] : [() => sweepLocation(location)]),
+    // After the old databases: the sticker library must not copy the old stickers back.
+    () => sweepClientRows(swept.filter(location => location.area === 'client')),
+  ])
 }
 
 /**
  * Runs the owner reset of each registration in registry order, then sweeps its locations, or sweeps first for a
- * registration marked `sweepFirst`. A failure does not stop the rest; after every registration ran, the first failure
- * is thrown. Without `ids` it runs every registration.
+ * registration marked `sweepFirst`. At the end it waits for the writes of every window, sweeps the cached rows again, and
+ * waits until every window has read the deletion. A failure does not stop the rest; after every step ran, the first failure is thrown. Without `ids` it runs every
+ * registration.
  */
 export async function resetRegisteredState(context: ResetContext, ids?: readonly StateRegistrationId[]): Promise<void> {
-  const failures: unknown[] = []
   const selected = ids && new Set<string>(ids)
   const registrations: readonly StateRegistration[] = stateRegistry.filter(registration => !selected || selected.has(registration.id))
-  const run = async (step: () => Promise<void> | void) => {
-    try {
-      await step()
-    }
-    catch (error) {
-      failures.push(error)
-    }
-  }
-  for (const registration of registrations) {
-    const reset = () => registration.reset?.(context)
-    const sweep = () => sweepLocations(registration.locations)
-    for (const step of registration.sweepFirst ? [sweep, reset] : [reset, sweep])
-      await run(step)
-  }
-  if (failures.length > 0)
-    throw failures[0]
+  const cachedRows = registrations.filter(registration => !registration.sweepFirst)
+    .flatMap(registration => registration.locations.filter(location => location.area === 'client' && cachedStores.has(location.store)))
+  await runEvery([
+    ...registrations.flatMap((registration) => {
+      const reset = () => registration.reset?.(context)
+      const sweep = () => sweepLocations(registration.locations)
+      return registration.sweepFirst ? [sweep, reset] : [reset, sweep]
+    }),
+    // A write of a cached row can wait in another window until after its sweep, which then brings the row back. One wait
+    // for all registrations is enough: every row that such a write brought back is stored before this second sweep.
+    flushEveryWindow,
+    () => sweepLocations(cachedRows),
+    // No window may keep a deleted row: it would store the row again over an older one that is written after the reset.
+    flushEveryWindow,
+  ])
 }
