@@ -239,7 +239,7 @@ const toolingFile = /(?:^|\/)(?:package\.json|tsconfig[^/]*\.json|pnpm-lock\.yam
  * directly: the policy docs, and the renderer sources and state registry that the storage write scan reads.
  */
 const fileGuards: readonly { files: RegExp, test: string }[] = [
-  { files: /^docs\/ai\/context\/[^/]+\.md$/, test: 'scripts/dev-tools/policy-docs.test.ts' },
+  { files: /^(?:docs\/ai\/context\/[^/]+|packages\/lab-tools\/README)\.md$/, test: 'scripts/dev-tools/policy-docs.test.ts' },
   { files: /^(?:packages\/[^/]+\/src|apps\/stage-tamagotchi\/src\/renderer)\/.+\.(?:ts|vue)$/, test: 'scripts/dev-tools/storage-writes.test.ts' },
   { files: recordedMotionGuarded, test: 'scripts/dev-tools/recorded-motion.test.ts' },
 ]
