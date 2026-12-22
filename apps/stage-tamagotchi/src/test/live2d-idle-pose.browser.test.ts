@@ -156,6 +156,14 @@ describe('idle pose restore beside a rig animation', () => {
         selectIdle(index)
         scene.params.currentMotion = { group: 'Idle', index }
       },
+      /** Picks an idle that must not start, and waits until the SDK would have started it. */
+      async pickIdleAndSettle(index: number) {
+        scene.pickIdle(index)
+        await nextTick()
+        // The motion file is cached, so a start needs only microtasks, which end before the next task.
+        await motionManager.loadMotion('Idle', index)
+        await new Promise(resolve => setTimeout(resolve))
+      },
       /** Draws frames of the model's own clock; the values are what the frame left for the next one. */
       frames(seconds: number) {
         const seen: ReturnType<typeof values>[] = []
@@ -223,20 +231,53 @@ describe('idle pose restore beside a rig animation', () => {
     expect(scene.values()).toEqual(near(scene.rest))
   })
 
-  it('takes the values under a rig animation as the base of an idle that replaces it', async () => {
+  it('takes the values under a rig animation as the base of an idle-group motion that an act plays over it', async () => {
     const scene = await mountIdling()
     scene.toggleRig()
     await scene.untilPlaying(1)
     scene.frames(rigSeconds)
 
-    selectIdle(2)
-    scene.params.currentMotion = { group: 'Idle', index: 2 }
+    // An act names only the group, so the SDK draws the motion; the last draw is the second idle.
+    vi.mocked(Math.random).mockReturnValue(0.99)
+    scene.params.currentMotion = { group: 'Idle' }
     await scene.untilPlaying(2)
     expect(scene.values()).toEqual(near({ ...scene.rest, ...secondIdle }))
     scene.toggleRig()
     scene.idleEnabled.value = false
     await nextTick()
     scene.frames(0.1)
+    expect(scene.values()).toEqual(near(scene.rest))
+  })
+
+  it('starts an idle picked during a rig animation when the animation ends', async () => {
+    const scene = await mountIdling()
+    scene.toggleRig()
+    await scene.untilPlaying(1)
+
+    await scene.pickIdleAndSettle(2)
+    for (const values of scene.frames(rigSeconds * 2))
+      expect(values).toEqual(near({ ...idle, ...rig }))
+    expect(scene.motionManager.state.currentIndex).toBe(1)
+
+    scene.toggleRig()
+    await scene.untilPlaying(2)
+    expect(scene.values()).toEqual(near({ ...scene.rest, ...secondIdle }))
+  })
+
+  it('keeps a rig animation playing when an idle is picked and idle motions then go off', async () => {
+    const scene = await mountIdling()
+    scene.toggleRig()
+    await scene.untilPlaying(1)
+
+    await scene.pickIdleAndSettle(2)
+    scene.idleEnabled.value = false
+    await nextTick()
+    for (const values of scene.frames(rigSeconds * 2))
+      expect(values).toEqual(near({ ...rig, idleOnly: scene.rest.idleOnly }))
+
+    scene.toggleRig()
+    await nextTick()
+    scene.frames(0.5)
     expect(scene.values()).toEqual(near(scene.rest))
   })
 

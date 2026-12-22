@@ -1274,7 +1274,14 @@ watch([themeColorsHueDynamic, live2dShadowEnabled], ([dynamic, shadowEnabled]) =
   }
 }, { immediate: true })
 
-watch(currentMotion, value => setMotion(value.group, value.index))
+watch(currentMotion, ({ group, index }) => {
+  // The end of a rig animation starts the idle that was picked meanwhile. Acts and emotions name only a group,
+  // and they still play over it.
+  const selected = readSelectedIdleMotion()
+  if (holdsMotion() && group === selected?.group && index === selected.index)
+    return
+  void setMotion(group, index)
+})
 watch(paused, value => value ? pixiApp.value?.stop() : pixiApp.value?.start())
 
 // Watch and apply model parameters
