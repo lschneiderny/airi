@@ -281,12 +281,13 @@ export const useCharacterOrchestratorStore = defineStore('character-orchestrator
   ) {
     if (!situationStore.sharesSource(getEventSourceKey(event)))
       return undefined
-    if (namedTargetOf(event, control) === null) {
+    const named = namedTargetOf(event, control)
+    if (named === null) {
       console.warn('Spark notify rejected: its target no longer exists')
       return undefined
     }
     if (isForStageCharacter(event, control))
-      rememberSparkNotifyId(event, ingestSparkNotify(event))
+      rememberSparkNotifyId(event, ingestSparkNotify(event, named?.characterId))
     if (!hasModuleDestinations(event) && !control?.forceSparkCommandResponse)
       return undefined
 

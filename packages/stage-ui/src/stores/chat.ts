@@ -1686,6 +1686,7 @@ export const useChatStore = defineStore('chat', () => {
       if (origin === 'unprompted' && !chatSession.isStageSession(sessionId))
         void cancelTurn({ sessionId, turnId })
     }
+    situationStore.changeCharacter()
   }, { flush: 'sync' })
   // One Retry owns the cut and its rollback until the new user message is stored.
   const retryHistoryWrites = new Map<string, { key: string, released: Promise<void>, abort: AbortController }>()

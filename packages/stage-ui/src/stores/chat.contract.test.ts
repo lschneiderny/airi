@@ -3991,6 +3991,20 @@ describe('chat store contract', () => {
       expect(requests[1]).not.toContain('Feeling:')
     })
 
+    it('starts the conversation of the situation afresh when another character takes the stage', async () => {
+      leadSituation()
+      const situation = useSituationStore()
+      llmStreamMock.mockImplementation(replyWith('Hi', []))
+      const store = useChatStore()
+      const none = situation.state.conversation
+      await store.send({ sessionId: 'session-1', text: 'hello alice' })
+      expect(situation.state.conversation).not.toEqual(none)
+
+      stageCard.value = 'bob'
+
+      expect(situation.state.conversation).toEqual(none)
+    })
+
     it('applies no MOOD cue and records no turn for a chat with a character who is not on stage', async () => {
       leadSituation()
       const situation = useSituationStore()

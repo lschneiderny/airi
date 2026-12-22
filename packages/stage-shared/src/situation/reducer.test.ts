@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import {
   advanceSituation,
   effectiveSalience,
+  forgetCharacter,
   forgetForeground,
   forgetSource,
   initialSituationState,
@@ -690,6 +691,33 @@ describe('unpromptedTopicText', () => {
     expect(unpromptedTopicText(`context:${module}`, 'User is browsing: Secret page (https://example.test).', false)).toBe('what the user has open in the browser')
     expect(unpromptedTopicText(notifyTopicKey(module, 'video-1'), 'User is watching: Secret video', true)).toBe('a video the user started watching in the browser')
     expect(unpromptedTopicText(notifyTopicKey('weather', 'storm-1'), 'Storm warning', true)).toBe('Storm warning')
+  })
+})
+
+describe('forgetCharacter', () => {
+  it('drops the conversation and the notifies that name a character, and keeps the rest as news', () => {
+    const base = run([
+      presence('here', T0),
+      activity('editor', T0),
+      context('game', 'in a dungeon', T0),
+      notify({ eventId: 'for-her', headline: 'Alice, your turn', characterId: 'alice', atMs: T0 }),
+      notify({ eventId: 'for-all', headline: 'Parcel', atMs: T0 }),
+      poke(T0),
+      { kind: 'conversation', who: 'user', origin: 'user', atMs: T0 },
+      { kind: 'conversation', who: 'character', origin: 'unprompted', atMs: T0 },
+    ])
+    const shown = markShown(base, base.events.map(event => event.id), T0)
+    const next = forgetCharacter(shown)
+
+    expect(next.conversation).toEqual(initialSituationState.conversation)
+    expect(eventsOf(next, 'notify').map(event => event.text)).toEqual(['Parcel'])
+    expect(eventsOf(next, 'notify')[0].shownAtMs).toBeNull()
+    expect(eventsOf(next, 'context')[0].shownAtMs).toBeNull()
+    // A touch belongs to the character who was touched, so it is no news to the next one.
+    expect(eventsOf(next, 'touch')[0].shownAtMs).toBe(T0)
+    expect(next.presence).toEqual(shown.presence)
+    expect(next.activity).toEqual(shown.activity)
+    expect(next.contexts).toEqual(shown.contexts)
   })
 })
 

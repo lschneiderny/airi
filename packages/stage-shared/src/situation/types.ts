@@ -122,6 +122,8 @@ export interface NotifyObservation {
   readonly urgency: NotifyUrgency
   readonly reminder: boolean
   readonly provenance: NotifyProvenance
+  /** The character that the notify names; absent when it names none and is for whoever is on stage. */
+  readonly characterId?: string
   readonly atMs: number
 }
 
@@ -243,7 +245,7 @@ export interface SituationEvent {
   /** When the character spoke about the event's topic, or `null` if never. */
   readonly addressedAtMs: number | null
   /** Present on notify events; retained independently of display text and topic keys. */
-  readonly notify?: { readonly urgency: NotifyUrgency, readonly provenance: NotifyProvenance }
+  readonly notify?: { readonly urgency: NotifyUrgency, readonly provenance: NotifyProvenance, readonly characterId?: string }
 }
 
 export interface SituationActivity {

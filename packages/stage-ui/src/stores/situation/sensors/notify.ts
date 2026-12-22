@@ -45,11 +45,12 @@ export function notifyObservationFrom(event: WebSocketEventOf<'spark:notify'>, n
  * Folds one `spark:notify` event into the leader's situation. The opportunity gate then decides whether the
  * character speaks about it. Any other window forwards the observation to the leader on the speech bus, so a notify
  * that only a follower received (the devtools simulator runs in the settings window) still reaches the situation.
- * Returns the observation, whose topic key names the notify in every window.
+ * `characterId` is the character that the notify names, if any; the situation drops such a notify when she leaves the
+ * stage. Returns the observation, whose topic key names the notify in every window.
  */
-export function ingestSparkNotify(event: WebSocketEventOf<'spark:notify'>): NotifyObservation {
+export function ingestSparkNotify(event: WebSocketEventOf<'spark:notify'>, characterId?: string): NotifyObservation {
   const situation = useSituationStore()
-  const observation = notifyObservationFrom(event, Date.now())
+  const observation = { ...notifyObservationFrom(event, Date.now()), ...(characterId ? { characterId } : {}) }
   if (situation.leading)
     situation.ingest(observation)
   else

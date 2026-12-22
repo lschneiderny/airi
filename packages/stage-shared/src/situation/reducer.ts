@@ -393,7 +393,7 @@ function applyNotify(draft: Draft, o: NotifyObservation, at: number): void {
   const note = nonEmpty(o.note) ? `: ${o.note.trim()}` : ''
   pushEvent(draft, {
     ...makeEvent('notify', key, topicKey, `${o.headline.trim()}${note}`, at),
-    notify: { urgency: o.urgency, provenance: o.provenance },
+    notify: { urgency: o.urgency, provenance: o.provenance, ...(o.characterId ? { characterId: o.characterId } : {}) },
   })
 }
 
@@ -661,6 +661,24 @@ export function forgetSource(state: SituationState, namespace: string): Situatio
     draft.tracking = { ...draft.tracking, addressedTopic: null }
   if (draft.conversation.lastUnpromptedTopic !== null && forgottenTexts.has(draft.conversation.lastUnpromptedTopic))
     draft.conversation = { ...draft.conversation, lastUnpromptedTopic: null }
+  return draft
+}
+
+/**
+ * Drops what belongs to one character alone: the conversation with her, her pending topic, and the notifies that name a
+ * character. What the user does and what every character may hear (presence, activity, contexts, other notifies) is
+ * kept, and is new to the next one. A touch that the first one was shown is not.
+ *
+ * Use when:
+ * - Another character takes the stage, so her prompt and her gate start a conversation of their own
+ */
+export function forgetCharacter(state: SituationState): SituationState {
+  const draft = cloneDraft(state)
+  draft.conversation = initialSituationState.conversation
+  draft.tracking.addressedTopic = null
+  draft.events = draft.events
+    .filter(event => !event.notify?.characterId)
+    .map(event => event.kind === 'touch' ? event : { ...event, shownAtMs: null })
   return draft
 }
 

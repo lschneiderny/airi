@@ -29,6 +29,7 @@ import { errorMessageFrom } from '@moeru/std'
 import { isElectronWindow } from '@proj-airi/stage-shared'
 import {
   advanceSituation,
+  forgetCharacter,
   forgetForeground,
   forgetSource,
   heldTitles,
@@ -282,6 +283,8 @@ export const useSituationStore = defineStore('situation', () => {
   const voiceRoom = useVoiceRoomStore()
   /** The newest report of each chat composer, with the local time it arrived. */
   const composers = new Map<string, { hasDraft: boolean, lastInputAtMs: number, receivedAtMs: number }>()
+  /** The last user turn of a conversation that {@link changeCharacter} dropped. It still proves that the user was here. */
+  let earlierUserTurnAtMs: number | null = null
   /** Notify topic keys that entered the situation during this leadership, oldest first. */
   const seenNotifyTopics = new Set<string>()
   /** The unprompted turn whose first literal was seen last, so its topic is addressed once. */
@@ -341,7 +344,7 @@ export const useSituationStore = defineStore('situation', () => {
   }
 
   function startSensors(): RunningSensors {
-    const desktop = startDesktopSensor(ingest, () => current.value.conversation.lastUserAtMs)
+    const desktop = startDesktopSensor(ingest, () => current.value.conversation.lastUserAtMs ?? earlierUserTurnAtMs)
     const foreground = startForegroundSensor(ingest, {
       stageVisible: () => stageVisible.value,
       onCategory: (category) => { foregroundCategory.value = category },
@@ -1007,6 +1010,7 @@ export const useSituationStore = defineStore('situation', () => {
     if (wasLeading)
       leadership += 1
     current.value = initialSituationState
+    earlierUserTurnAtMs = null
     seenNotifyTopics.clear()
     lastSpokenUnpromptedTurnId = undefined
     voiceRun.dropReports()
@@ -1079,6 +1083,7 @@ export const useSituationStore = defineStore('situation', () => {
       threadLedger.forgetAll({ storageCleared: request.scope === 'everything' })
     if (request.scope === 'everything') {
       current.value = initialSituationState
+      earlierUserTurnAtMs = null
       seenNotifyTopics.clear()
       observability.forget()
       innerState.reset()
@@ -1097,6 +1102,17 @@ export const useSituationStore = defineStore('situation', () => {
     }
     // Publishes the remaining threads to the inspector and saves them while the gate runs.
     publishGateState()
+  }
+
+  /**
+   * Another character took the stage: the conversation part of the situation and the notifies that named the previous
+   * character start fresh, so nothing of them reaches the new one. The chat store calls it at every stage switch.
+   */
+  function changeCharacter() {
+    if (!leading.value)
+      return
+    earlierUserTurnAtMs = current.value.conversation.lastUserAtMs ?? earlierUserTurnAtMs
+    current.value = forgetCharacter(current.value)
   }
 
   /** Marks the events of one topic as addressed by the character. Followers ignore it. */
@@ -1158,6 +1174,7 @@ export const useSituationStore = defineStore('situation', () => {
     sharesSource,
     advance,
     renderForRequest,
+    changeCharacter,
     markAddressed,
     forget,
     onNotifySpoken,
