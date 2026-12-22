@@ -217,21 +217,8 @@ export async function executeToolCallRerun<TToolset extends string = string>(
   }
 }
 
-/**
- * The card that started the turn of the call that runs again. The reply to a notice names its own turn. Another reply
- * follows the message that started it, and a notice can be stored between the two while the reply streams.
- */
-export function cardOfRerun(messages: ChatHistoryItem[], payload: ToolCallRerunPayload) {
-  const index = findTargetMessageIndex(messages, payload)
-  const reply = messages[index]
-  const turnId = reply?.role === 'assistant' ? reply.proactive?.turnId : undefined
-  const source = turnId
-    ? messages.find(message => message.id === turnId)
-    : messages.slice(0, Math.max(index, 0)).findLast(message => message.role === 'user' && !message.notice)
-  return source?.role === 'user' ? source.sentByCard : undefined
-}
-
-function findTargetMessageIndex(messages: ChatHistoryItem[], payload: ToolCallRerunPayload): number {
+/** The position of the reply that holds the call of a rerun, or -1. */
+export function findTargetMessageIndex(messages: ChatHistoryItem[], payload: ToolCallRerunPayload): number {
   if (payload.messageId != null) {
     const index = messages.findIndex(message => message.id === payload.messageId)
     if (index !== -1)

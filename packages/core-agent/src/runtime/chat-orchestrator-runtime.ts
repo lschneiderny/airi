@@ -970,6 +970,7 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
       createdAt: now(),
       id: assistantMessageId,
       ...(options.notice ? { proactive: { turnId: roundId, source: options.notice.source } } : {}),
+      ...(options.sentByCard ? { sentByCard: { ...options.sentByCard } } : {}),
     }
     // A failed store must not replace the error or the abort that interrupted the turn.
     const storeInterruptedAssistant = () => deps.session

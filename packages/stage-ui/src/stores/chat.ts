@@ -86,7 +86,7 @@ import { useProviderConfigStore } from './providers/config'
 import { useRecipeStorageStore } from './recipe-storage'
 import { useRecipesStore } from './recipes'
 import { useSituationStore } from './situation'
-import { cardOfRerun, executeToolCallRerun } from './tool-call-rerun'
+import { executeToolCallRerun, findTargetMessageIndex } from './tool-call-rerun'
 import { useToolCardsStore } from './tool-cards'
 import { useTrashStore } from './trash'
 import { useWakeWordsStore } from './wake-words'
@@ -2321,7 +2321,9 @@ export const useChatStore = defineStore('chat', () => {
     // A rerun has no submission, so a Host cannot admit its tools by an earlier
     // turn. Give it its own turn label and announce it, so a listener can open
     // one request for the rerun and close it when the execution settles.
-    const card = cardOfRerun(chatSession.getSessionMessages(payload.sessionId), payload)
+    // The reply names the card of its turn. The messages around it can be deleted, so they do not say who started it.
+    const messages = chatSession.getSessionMessages(payload.sessionId)
+    const card = messages[findTargetMessageIndex(messages, payload)]?.sentByCard
     const rerunContext = {
       sessionId: payload.sessionId,
       turnId: `${payload.turnId ?? payload.messageId ?? payload.toolCallId}:rerun:${nanoid()}`,

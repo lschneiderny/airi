@@ -6,6 +6,7 @@ import { defineInvoke } from '@moeru/eventa'
 import { PiniaColada } from '@pinia/colada'
 import { useElectronEventaContext } from '@proj-airi/electron-vueuse'
 import { LeaderTenure } from '@proj-airi/stage-ui/libs/pinia/leader-tenure'
+import { createChatSessionsImportAdapter } from '@proj-airi/stage-ui/services/data-transfer/chat-sessions'
 import { useLLM } from '@proj-airi/stage-ui/stores/ai/chat-llm/llm'
 import { useLlmToolsStore } from '@proj-airi/stage-ui/stores/ai/chat-llm/tools'
 import { useChatStore } from '@proj-airi/stage-ui/stores/chat'
@@ -194,16 +195,39 @@ describe('request origin of a turn that a card started', () => {
   })
 
   // ROOT CAUSE:
-  // A rerun has no message of its own, and its request named no origin.
-  it('names the card when a tool call of its turn runs again', async () => {
+  // A rerun looked for its card in the messages around the reply. After the owner deleted the message that started the
+  // turn, an earlier message of the owner took its place, and the rerun used the mode of the session.
+  it('names the card when a tool call of its turn runs again, from the reply alone', async () => {
     const { pinia, chat, sessions, sessionId } = await setup()
     useLlmToolsStore(pinia).addTools({ id: 'mcp:fixture', type: 'function', function: { name: 'fixture', parameters: { type: 'object', properties: {} } }, execute: async () => 'ok' })
-    for (const [turn, sentByCard] of [['press', card], ['typed', undefined]] as const) {
-      await sessions.storeMessage(sessionId, { role: 'user', id: turn, content: 'Go.', createdAt: 1, ...(sentByCard ? { sentByCard } : {}) })
-      await sessions.storeMessage(sessionId, { role: 'assistant', id: `${turn}-reply`, content: '', createdAt: 2, tool_results: [], slices: [{ type: 'tool-call', toolCall: { toolCallId: 'call', toolName: 'fixture', args: '{}', toolCallType: 'function' } }] })
-      await chat.rerunToolCall({ sessionId, messageId: `${turn}-reply`, toolCallId: 'call', toolName: 'fixture', args: '{}' })
+    vi.mocked(useLLM(pinia).stream).mockImplementation(async (_model, _provider, _context, options) => {
+      await options?.onStreamEvent?.({ type: 'tool-call', toolCallId: 'call', toolCallType: 'function', toolName: 'fixture', args: '{}' })
+      await options?.onStreamEvent?.({ type: 'tool-result', toolCallId: 'call', result: 'ok' })
+      await options?.onStreamEvent?.({ type: 'finish' })
+    })
+    /** The origins that the reruns of the newest reply register, after the message that started its turn was deleted. */
+    async function rerunWithoutSource(sourceId: string) {
+      await sessions.replaceSessionHistory(sessionId, sessions.getSessionMessages(sessionId).filter(message => message.id !== sourceId))
+      registerRequest.mockClear()
+      const reply = sessions.getSessionMessages(sessionId).findLast(message => message.role === 'assistant')!
+      await chat.rerunToolCall({ sessionId, messageId: reply.id, toolCallId: 'call', toolName: 'fixture', args: '{}' })
+      return registerRequest.mock.calls.map(([input]) => input.origin)
     }
-    expect(registerRequest.mock.calls.map(([input]) => input.origin)).toEqual([cardOrigin, undefined])
+
+    await chat.send({ sessionId, text: 'Hello.', messageId: 'typed' })
+    await chat.send({ sessionId, text: 'Clean up.', messageId: 'press', sentByCard: card })
+    // The reply of a retry is a new message, so it needs its card too.
+    await chat.retry({ sessionId, index: sessions.getSessionMessages(sessionId).length - 1 })
+    const retried = sessions.getSessionMessages(sessionId).findLast(message => message.role === 'user')!
+    expect(await rerunWithoutSource(retried.id!)).toEqual([cardOrigin])
+
+    const adapter = createChatSessionsImportAdapter()
+    const file = new File([JSON.stringify(await sessions.exportSessions())], 'chats.json')
+    await adapter.apply(await adapter.validate(await adapter.decode(file)))
+    expect(await rerunWithoutSource('none')).toEqual([cardOrigin])
+
+    await chat.send({ sessionId, text: 'Now you.', messageId: 'typed-later' })
+    expect(await rerunWithoutSource('typed-later')).toEqual([undefined])
   })
 
   it('leaves the origin out for the words of the owner', async () => {

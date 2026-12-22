@@ -271,7 +271,8 @@ export type ChatHistoryItem = (ChatMessage | ErrorMessage) & {
   /**
    * Set on a message that a card of a recipe wrote: a report, which is also a notice, or a message that the card sent
    * when the owner pressed it. Requests tell the model so. The desktop Host asks for each action of its turn, unless the
-   * recipe keeps the mode of the session on that lane.
+   * recipe keeps the mode of the session on that lane. The reply of the turn keeps the card too, so a tool call that runs
+   * again asks as its turn did, also after the message that started the turn is gone.
    */
   sentByCard?: { source: string, recipeId: string }
   /**

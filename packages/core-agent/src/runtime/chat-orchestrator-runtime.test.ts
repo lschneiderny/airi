@@ -327,6 +327,7 @@ describe('createChatOrchestratorRuntime', () => {
     })
     await harness.runtime.submitNotice(target, { model: 'test', chatProvider: provider }).done
     expect(seen).toEqual([expect.objectContaining({ notice: { source: target.source }, sentByCard })])
+    expect(harness.sessionMessages['session-1'].at(-1)).toMatchObject({ role: 'assistant', sentByCard })
   })
 
   // Nobody pressed the message that starts a background task, so the model must not read that the owner did.
