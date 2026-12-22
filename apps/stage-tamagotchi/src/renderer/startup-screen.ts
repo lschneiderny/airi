@@ -26,14 +26,22 @@ export async function showStartupScreen<T>(open: () => Promise<T>, target: Param
     await setClickThrough?.(true).catch(() => {})
     reload()
   }
-  const screen = createApp(() => h(StartupScreen, {
-    failed: failed.value,
-    onRetry: () => {
-      channel.postMessage('retry')
-      void retry()
-    },
-    onHover: (over: boolean) => void setClickThrough?.(!over).catch(() => {}),
-  }))
+  const screen = createApp({
+    // NOTICE:
+    // Hides this app from Vue DevTools, which development builds load into every window.
+    // DevTools forgets its active app when the only app unmounts, and then throws at each plugin that registers.
+    // Source: `setActiveAppRecord` and `setupDevtoolsPlugin` in `@vue/devtools-kit` 8.2.1. `pnpm qa:smoke` reports the errors.
+    // Removal condition: DevTools accepts a page without an app.
+    devtools: { hide: true },
+    render: () => h(StartupScreen, {
+      failed: failed.value,
+      onRetry: () => {
+        channel.postMessage('retry')
+        void retry()
+      },
+      onHover: (over: boolean) => void setClickThrough?.(!over).catch(() => {}),
+    }),
+  })
   channel.onmessage = () => {
     if (failed.value)
       void retry()
