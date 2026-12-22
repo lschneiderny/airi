@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -95,5 +95,12 @@ describe('policy docs that describe the code', () => {
 
   it.each(codeDocs)('$name cites only identifiers that occur in the code', ({ source }) => {
     expect(citedNames(source).filter(name => !foundInCode.has(name))).toEqual([])
+  })
+})
+
+describe('3D character roadmap', () => {
+  it('stays a pointer after its retirement', () => {
+    // It grew from 37 KB to 303 KB in eleven days, because tickets asked for results there.
+    expect(statSync(join(contextDir, '3d-character-roadmap.md')).size).toBeLessThanOrEqual(2_000)
   })
 })
