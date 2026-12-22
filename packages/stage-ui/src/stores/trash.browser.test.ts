@@ -14,15 +14,20 @@ import { createApp, toRaw } from 'vue'
 import { characterStateRepo } from '../database/repos/character-state.repo'
 import { chatSessionsRepo } from '../database/repos/chat-sessions.repo'
 import { memoryRepo } from '../database/repos/memory.repo'
+import { recipesRepo } from '../database/repos/recipes.repo'
 import { trashRepo, withTrashItemLock } from '../database/repos/trash.repo'
+import { storage } from '../database/storage'
+import { syncedRoles } from '../libs/pinia/synced-context'
 import { TRASH_RETENTION_DAYS } from '../libs/trash-retention'
 import { endTenures, holdTenure } from '../test/leader-tenure'
 import { characterStateContext, useCharacterStateStore } from './character-state'
 import { useChatStore } from './chat'
 import { useChatMigrationStore } from './chat-migration'
+import { useCardRuntimeStore } from './chat/card-runtime'
 import { useChatSessionStore } from './chat/session-store'
 import { useMemoryStore } from './memory'
 import { useAiriCardStore } from './modules/airi-card'
+import { useRecipesStore } from './recipes'
 import { useSituationStore } from './situation'
 import { useTrashStore } from './trash'
 
@@ -50,6 +55,7 @@ function createWindow(namespace: string, leadership: 'leader-only' | 'follower-o
   const characterState = useCharacterStateStore(pinia)
   holdTenure(runtime, characterState, situation)
   return {
+    pinia,
     runtime,
     cards,
     characterState,
@@ -130,7 +136,7 @@ const afterRetention = () => addDays(new Date(), TRASH_RETENTION_DAYS + 1)
 
 async function clearStorage() {
   localStorage.clear()
-  await Promise.all([characterStateRepo.clear(), memoryRepo.clear(), trashRepo.clear(), chatSessionsRepo.clear('local')])
+  await Promise.all([characterStateRepo.clear(), memoryRepo.clear(), trashRepo.clear(), chatSessionsRepo.clear('local'), recipesRepo.clear()])
 }
 
 describe('a character in the recycle bin', () => {
@@ -170,6 +176,47 @@ describe('a character in the recycle bin', () => {
     await vi.waitFor(() => expect(leader.characterState.leaderRecord?.cardId).toBe(luna.id))
     expect(leader.characterState.leaderRecord?.createdAtMs).toBe(luna.stateSince)
     expect(await trashRepo.list()).toEqual([])
+  })
+
+  // ROOT CAUSE:
+  // The chats of a recycled character stay stored, so the timers of their cards still fired. A card that no list shows
+  // could fetch, ask the model, and write into the storage of its recipe.
+  it('stops the cards in its chats, and their timers go on after it comes back', async () => {
+    // The card scripts load their WebAssembly runtime with `fetch`.
+    vi.unstubAllGlobals()
+    const load = globalThis.fetch
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => String(input).includes('.wasm') ? load(input, init) : Response.json({ voices: [], recommended: {}, data: [], models: [] })))
+    const { leader, settings } = await createWindows()
+    cleanups.push(leader.runtime.addRole(syncedRoles.speechPlayer))
+    const luna = await createLuna(leader)
+    const recipes = useRecipesStore(leader.pinia)
+    await recipes.add({ name: 'Timer', description: '', instructions: '', keywords: [], enabled: true, module: `export const cards = { timer: {
+      view: () => ({ type: 'text', text: 'Timer' }),
+      on: event => event.name === 'due' ? { update: { state: 'rang' }, report: 'Time is up.' } : { update: { state: 'armed' }, wake: { after: 1000, name: 'due' } },
+    } }`, cards: [{ name: 'timer', example: { data: {}, text: 'Timer' } }] })
+    const kind = `recipe/${recipes.recipes.find(recipe => recipe.name === 'Timer')!.id}/timer`
+    await leader.sessions.storeMessage(luna.sessionId, { id: 'reply', role: 'assistant', content: '', slices: [{ type: 'part', id: 'part', kind, data: {}, text: '' }], tool_results: [], createdAt: 2 })
+    const cardRuntime = useCardRuntimeStore(leader.pinia)
+    const report = vi.fn()
+    cardRuntime.onReport(report)
+    expect(await cardRuntime.dispatch({ sessionId: luna.sessionId, messageId: 'reply', partId: 'part', kind }, { name: 'press' }, 'hand')).toMatchObject({ status: 'done' })
+    const state = async () => (await chatSessionsRepo.getSession(luna.sessionId))?.messages.flatMap(message => message.role === 'assistant' ? message.slices : []).map(slice => slice.type === 'part' && slice.state)
+
+    await settings.cards.removeCard(luna.id)
+    // The timer fires in the recycle bin.
+    await new Promise(resolve => setTimeout(resolve, 1_300))
+    // A restart, which looks for the timers of every chat.
+    await cardRuntime.resumeAll()
+
+    expect(report).not.toHaveBeenCalled()
+    expect(await state()).toEqual(['armed'])
+    expect(await storage.getItem('local:card-wakes/local')).toMatchObject({ entries: [{ sessionId: luna.sessionId }] })
+
+    expect(await settings.trash.restore({ kind: 'character', itemId: luna.id })).toBe(true)
+    await cardRuntime.resumeAll()
+
+    await vi.waitFor(() => expect(report).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sessionId: luna.sessionId, text: 'Time is up.' })))
+    await vi.waitFor(async () => expect(await state()).toEqual(['rang']))
   })
 
   // ROOT CAUSE:

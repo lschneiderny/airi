@@ -220,9 +220,9 @@ const { onBeforeMessageComposed, onBeforeSend, onTokenLiteral, onTokenSpecial, o
 // This context registers the hooks that speak a reply, so chat actions must run here.
 const releaseSpeechPlayerRole = usePiniaSynced().addRole(syncedRoles.speechPlayer)
 // The runtimes of the recipe cards live where the chat turns run, so this context arms the wakes that parts wait for,
-// at the start and after the owner switches accounts.
+// at the start, after the owner switches accounts, and when a character comes back from the recycle bin with its chats.
 const cardRuntime = useCardRuntimeStore()
-watch(() => useChatSessionStore().index?.userId, (userId) => {
+watch([() => useChatSessionStore().index?.userId, () => [...useAiriCardStore().cards.keys()].join()], ([userId]) => {
   if (userId)
     void cardRuntime.resumeAll()
 }, { immediate: true })

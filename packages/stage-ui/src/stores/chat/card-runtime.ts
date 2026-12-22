@@ -12,6 +12,7 @@ import { fetchForCard } from '../../libs/bubble-cards/card-fetch'
 import { CardPartRuntime, livePartOf } from '../../libs/bubble-cards/part-runtime'
 import { keepRecipeScripts, recipeScriptOf } from '../../libs/bubble-cards/recipe-scripts'
 import { syncedRoles } from '../../libs/pinia/synced-context'
+import { useAiriCardStore } from '../modules/airi-card'
 import { useRecipeStorageStore } from '../recipe-storage'
 import { useRecipesStore } from '../recipes'
 import { useCardAsk } from './card-ask'
@@ -85,6 +86,7 @@ const inSpeechPlayer = { roles: [syncedRoles.speechPlayer] }
  */
 export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
   const sessions = useChatSessionStore()
+  const characters = useAiriCardStore()
   const recipes = useRecipesStore()
   const storage = useRecipeStorageStore()
   const { ask } = useCardAsk()
@@ -113,6 +115,15 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
   }
 
   /**
+   * Whether the character of a chat is in the recycle bin. Its chats stay stored and no list shows them, so their cards
+   * do nothing. Their wakes stay in the index for the day that the owner restores the character.
+   */
+  function isRecycled(sessionId: string) {
+    const meta = sessions.sessionMetas[sessionId]
+    return Boolean(meta && !characters.cards.has(meta.characterId))
+  }
+
+  /**
    * The host of a part of the account `userId`. After the owner switches accounts, the part reads as gone, and its
    * runtime stops without a change to the wakes of its account. The same holds after a reset.
    */
@@ -121,10 +132,11 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
     const started = generation
     const account = () => (started === generation && userId !== undefined && sessions.index?.userId === userId ? userId : undefined)
     // The owner reads the usable recipes at each call, so an edit of the recipe reaches a part that lives on. After a
-    // reset it finds none, so an event on its way asks, fetches, and reports nothing.
-    const owner = () => started === generation ? cardOfKind(recipes.usable, place.kind) : undefined
+    // reset, or with its character in the recycle bin, it finds none, so an event on its way asks, fetches, and reports
+    // nothing.
+    const owner = () => started === generation && !isRecycled(place.sessionId) ? cardOfKind(recipes.usable, place.kind) : undefined
     const stored = () => {
-      if (!account() || sessions.sessionMetas[place.sessionId]?.archivedAt !== undefined)
+      if (!account() || isRecycled(place.sessionId) || sessions.sessionMetas[place.sessionId]?.archivedAt !== undefined)
         return undefined
       return livePartOf(sessions.getSessionMessagesIfLoaded(place.sessionId) ?? [], place.messageId, place.partId)
     }
@@ -142,7 +154,7 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
       forget: () => {
         runtimes.delete(key)
         const current = account()
-        if (current)
+        if (current && !isRecycled(place.sessionId))
           void wakesOf(current).note(place)
       },
       write: async (change) => {
@@ -254,7 +266,8 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
   /**
    * Arms the wakes of every part of the current account that waits for one, also in sessions that no window opened since
    * the start. The context that takes the speech player calls it at the start and after the owner switches accounts, as
-   * the runtimes live there. A part that is gone leaves the index.
+   * the runtimes live there, and again when a character comes back from the recycle bin. A part that is gone leaves the
+   * index.
    */
   async function resumeAll() {
     // The session index of the account loads while the app starts and after a switch of accounts. Before it, no part is
@@ -275,12 +288,15 @@ export const useCardRuntimeStore = defineStore('chat-card-runtime', () => {
       // A switch of accounts during the loop leaves the rest for the resume of that account. A reset deletes the rest.
       if (sessions.index?.userId !== userId || generation !== started)
         return
+      if (isRecycled(entry.sessionId))
+        continue
       const place = { sessionId: entry.sessionId, messageId: entry.messageId, partId: entry.partId, kind: entry.kind }
       const { runtime, host } = runtimeOf(place)
       await runtime.resume()
       if (generation !== started)
         return
-      if (host.read()?.wake)
+      // The character can have left while the session loaded.
+      if (host.read()?.wake || isRecycled(place.sessionId))
         continue
       // A wake leaves the index only when its part is surely gone: its session was deleted, or its session loaded
       // without the part. A session that did not load keeps its wakes for the next start.
