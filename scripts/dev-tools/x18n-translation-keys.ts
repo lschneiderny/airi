@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
-import { babelParse, parse, walk } from 'vue/compiler-sfc'
+import { babelParse, extractIdentifiers, parse, walk } from 'vue/compiler-sfc'
 
 type Usage = Awaited<ReturnType<Scanner['scan']>>['usages'][number]
 type Program = ReturnType<typeof babelParse>['program']
@@ -125,8 +125,50 @@ function helperPrefix(node: Syntax, constants: Names['constants']): string | und
   return text.endsWith('.') ? text.slice(0, -1) : undefined
 }
 
-/** Reads the names of a file. A name with two different values is left out, because the scan does not follow scopes. */
-function namesOf(scripts: Code[]): Names {
+/** The names that code binds to a value of the runtime: a parameter, a `let`, a part of an object, or an import. */
+function runtimeNames(program: Program): string[] {
+  const names: string[] = []
+  const bind = (pattern: unknown) => names.push(...extractIdentifiers(pattern as Parameters<typeof extractIdentifiers>[0]).map(({ name }) => name))
+  visit(program, (node) => {
+    if ('params' in node && Array.isArray(node.params))
+      node.params.forEach(bind)
+    else if (node.type === 'VariableDeclaration')
+      node.declarations.filter(({ id }) => node.kind !== 'const' || id.type !== 'Identifier').forEach(({ id }) => bind(id))
+    else if ('param' in node && node.param)
+      bind(node.param)
+    else if (node.type === 'ImportDeclaration')
+      node.specifiers.forEach(({ local }) => bind(local))
+  })
+  return names
+}
+
+/** The runtime names of a template: those of its expressions, and those that `v-for` and `v-slot` give. */
+function templateRuntimeNames(node: TemplateNode): string[] {
+  const names: string[] = []
+  const read = (code: Code | undefined) => names.push(...code ? runtimeNames(code.program) : [])
+  if ('content' in node && typeof node.content === 'object' && 'content' in node.content && typeof node.content.content === 'string')
+    read(parseTemplateExpression(node.content.content, 0))
+  for (const prop of 'props' in node ? node.props : []) {
+    if (!('exp' in prop) || !prop.exp || !('content' in prop.exp) || typeof prop.exp.content !== 'string')
+      continue
+    const parameters = prop.name === 'for'
+      ? [prop.forParseResult?.value, prop.forParseResult?.key, prop.forParseResult?.index].flatMap(part => part && 'content' in part && typeof part.content === 'string' ? [part.content] : [])
+      : prop.name === 'slot' ? [prop.exp.content] : undefined
+    read(parseTemplateExpression(parameters ? `(${parameters.join(', ')}) => {}` : prop.exp.content, 0))
+  }
+  for (const child of 'children' in node ? node.children : []) {
+    if (typeof child === 'object' && 'loc' in child)
+      names.push(...templateRuntimeNames(child as TemplateNode))
+  }
+  return names
+}
+
+/**
+ * Reads the names of a file. The scan does not follow scopes, so it leaves out a name that has two different values, or
+ * that any place in the file binds to a value of the runtime.
+ */
+function namesOf(scripts: Code[], template: readonly TemplateNode[] = []): Names {
+  const runtime = [...scripts.flatMap(({ program }) => runtimeNames(program)), ...template.flatMap(templateRuntimeNames)]
   const declarations: Array<[name: string, value: Syntax]> = []
   for (const { program } of scripts) {
     visit(program, (node) => {
@@ -139,7 +181,7 @@ function namesOf(scripts: Code[]): Names {
 
   const collect = (read: (value: Syntax) => string | undefined) => {
     const found = new Map<string, string>()
-    const unclear = new Set<string>()
+    const unclear = new Set(runtime)
     for (const [name, node] of declarations) {
       const value = read(node)
       if (value === undefined || (found.has(name) && found.get(name) !== value))
@@ -257,10 +299,11 @@ export function scanTranslationKeys(file: { path: string, text: string, extensio
   const scripts = [descriptor.script, descriptor.scriptSetup]
     .filter(script => script !== null)
     .map(script => parseScript(script.content, script.loc.start.offset, script.lang === 'tsx'))
-  const names = namesOf(scripts)
+  const template = descriptor.template?.ast?.children ?? []
+  const names = namesOf(scripts, template)
   return [
     ...scripts.flatMap(code => usagesOf(code, names, isKey)),
-    ...(descriptor.template?.ast?.children ?? []).flatMap(node => templateUsages(node, names, isKey)),
+    ...template.flatMap(node => templateUsages(node, names, isKey)),
     ...descriptor.customBlocks.filter(block => block.type === 'route').flatMap(block => routeUsages(block.content, block.loc.start.offset, isKey)),
   ]
 }

@@ -59,6 +59,32 @@ const title = t(\`\${KEY}.script\`)
 `)).toEqual(['settings.pages.account.script', 'settings.pages.account', 'settings.pages.account.template', 'settings.pages.account.*'])
   })
 
+  // ROOT CAUSE:
+  // The scan read each name for the whole file. A parameter or a `let` with the name of a constant took its value, so a
+  // key that only the runtime knows passed both this check and the lint rule.
+  it.each([
+    ['a parameter', 'const title = (KEY: string) => t(`${KEY}.title`)', ''],
+    ['a destructured parameter', 'const title = ({ KEY }: Props) => t(`${KEY}.title`)', ''],
+    ['a caught error', 'try {} catch (KEY) { t(`${KEY}.title`) }', ''],
+    ['a `let`', 'function title() { let KEY = \'settings.pages.account\'; KEY = next(); return t(`${KEY}.title`) }', ''],
+    ['a part of an object', 'function title() { const { KEY } = props; return t(`${KEY}.title`) }', ''],
+    ['the item of a `v-for`', '', '<p v-for="(KEY, index) in keys" :key="index">{{ t(`${KEY}.title`) }}</p>'],
+    ['the value of a slot', '', '<List v-slot="{ KEY }">{{ t(`${KEY}.title`) }}</List>'],
+    ['a parameter in the template', '', '<p :label="KEY => t(`${KEY}.title`)" />'],
+  ])('does not complete a key with a constant whose name is also %s', async (_, script, template) => {
+    const keys = await keysOf(`
+<script setup lang="ts">
+const KEY = 'settings.pages.account'
+${script}
+</script>
+
+<template>
+  <div>${template}</div>
+</template>
+`)
+    expect(keys).toEqual([])
+  })
+
   it('reads the keys that code gives to a component, a table, or a route', async () => {
     expect(await keysOf(`
 <script setup lang="ts">
