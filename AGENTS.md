@@ -6,6 +6,7 @@ This is a personal fork of the `moeru-ai/airi` pnpm monorepo. It documents accou
 Agent guidance holds only what an agent cannot learn from the code, `package.json`, a README, or a doc that a task already routes to. In [Gloaguen et al., 2026](https://arxiv.org/abs/2602.11988), context files did not raise task success and raised inference cost by about 20%. Agents follow nearly every instruction, so each line costs steps. Repository overviews did not help them find files, and files that repeated existing docs added nothing. Short, hand-written files limited to non-standard practices did best.
 - Write conventions, prohibitions, ownership boundaries, non-standard commands, flags, and environment variables, gotchas, and required reading before a specific task.
 - An agent runs what a file names: a tool mentioned in guidance gets used. Name a command or tool only when agents should run it, and say when.
+- A doc this file routes to is guidance: it holds current rules and usage. Results, status and handoffs go where [Results and handoffs](docs/agents/issue-tracker.md#results-and-handoffs) says.
 - Do not repeat a README, a skill, a policy doc, or a parent `AGENTS.md`. Link to one only as required reading before a specific task.
 - Do not write overviews, directory trees, "where to look" tables, code maps, symbol or reference counts, line numbers, or generated headers. They go stale and the agent can read the code.
 - Do not list commands that follow the standard `pnpm -F <package> typecheck | build | test | test:run` shape. List only commands with special flags, projects, or ordering.
@@ -35,8 +36,7 @@ Agent guidance holds only what an agent cannot learn from the code, `package.jso
 - Before changing host capabilities, read the [host capability contract ADR](docs/ai/adr/2026-11-08-host-capability-contract.md).
 - The Electron desktop stage host is gated by the off-by-default Desktop stage setting and shows Live2D, MMD and VRM models. `AIRI_STAGE_HOST=window|desktop` overrides the setting in development builds only, for QA.
 - The server channel (`packages/server-runtime`, `packages/server-sdk`, `packages/server-shared`) is separate from hosted `server/packages`.
-- For 3D character motion work, track milestones in `docs/ai/context/3d-character-roadmap.md`.
-- For character mind work (autonomy, body ownership, prompt, and state refactors), read the [character mind ADR](docs/ai/adr/2026-11-17-character-mind-direction.md) and track slices in `docs/ai/context/character-mind-roadmap.md`.
+- For character mind work (autonomy, body ownership, prompt, and state refactors), read the [character mind ADR](docs/ai/adr/2026-11-17-character-mind-direction.md).
 - Preserve the public `@proj-airi/stage-ui/stores` forwarding barrel. Shared component API edits also update `docs/ai/context/ui-components.md` and stories.
 - Put project/client ADRs in `docs/ai/adr/`, hosted backend ADRs in `server/docs/ai/adr/`, and current reference and policy docs in `docs/ai/context/`. Follow [server ADR rules](server/AGENTS.md).
 - Keep documentation with its code in the same commit/PR. Put agent configuration changes (`AGENTS.md`, `CLAUDE.md`, skills) in a commit of their own. When they describe the code of a PR, that commit belongs in the same PR.
@@ -79,6 +79,7 @@ Each rule an agent was corrected for, and what catches it. When a correction rep
 | Every translation key used in code exists in `en` | `x18n check` in `pnpm verify`; ESLint `airi/no-dynamic-i18n-key` keeps keys readable to it |
 | "Delete all data" reaches every piece of persisted renderer state | `scripts/dev-tools/storage-writes.test.ts`, which `pnpm verify` runs for renderer changes |
 | The shipped app holds only approved 3D motion: no lab-tools or qa-tools dependency, no `.vmd`, `.vpd`, `.bvh`, or `.vrma` file, no long numeric table in a body-motion package, and every motion library file listed in its manifest with an unchanged content identity and original or verified redistributable provenance | `scripts/dev-tools/recorded-motion.test.ts`, which `pnpm verify` runs for package code, manifest, library, and motion-file changes; `pnpm check:bundle` for the build output |
+| The retired 3D character roadmap stays a pointer | `scripts/dev-tools/policy-docs.test.ts`, which `pnpm verify` runs when a doc in `docs/ai/context/` changes |
 | Pull request bodies carry evidence | `pnpm evidence status` |
 | `pnpm verify --gate` runs only on upstream syncs | `pnpm verify` refuses it elsewhere |
 | Tests wait for the async signal they assert on | Prose only, in [enforce-rules-for-vitest](.agents/skills/enforce-rules-for-vitest/SKILL.md). Six browser test fixes repeat it; no check exists yet. |

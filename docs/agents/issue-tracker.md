@@ -18,6 +18,18 @@ The repo is `lschneiderny/airi`, a fork of `moeru-ai/airi`. Never file issues, c
 
 The Obsidian vault (`$DTUBER_VAULT`, used by `/idea`, `/vault-triage`, and `/vault-sync`) remains the capture inbox. These skills do not write to it.
 
+## Results and handoffs
+
+| What you have | Where it goes |
+| --- | --- |
+| Proof that a change works, with its complete measurements | The pull request body |
+| A result that a later ticket needs | A comment on that ticket: the finding in a few lines, and a link to the pull request |
+| A gap or limit that needs work | A new issue, as a sub-issue of the spec |
+| Changed behaviour, or a limit that stays | The doc of that feature, replacing the text it makes wrong |
+| Working notes and state within a run | The run folder, or `.scratch/` |
+
+Status is the state of the issue and its sub-issues. Write ticket criteria in these terms, for example "Report foot error before and after in the pull request, and comment the result on #376".
+
 ## Pull requests as a triage surface
 
 **PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_
