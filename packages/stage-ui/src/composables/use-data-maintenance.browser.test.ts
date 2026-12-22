@@ -834,6 +834,34 @@ describe('the client databases after all data is deleted', () => {
     expect(await deviceDatabase().device_settings.get('left-out.row')).toBeUndefined()
   })
 
+  // ROOT CAUSE:
+  // The databases were emptied once, and the windows were asked for their last writes only after it. A change that still
+  // waited in a window was then stored in the empty database.
+  it('hold no change that another window made while they were emptied', async () => {
+    defineProfileSetting('left-out', 'row', { syncGroup: 'preferences' })
+    const maintenance = await mountLeader()
+    const { settings } = profileDatabase(getBootProfileId())
+    await settings.put({ key: 'left-out.other', namespace: 'left-out', value: marker, revision: 0, dirty: 1, syncGroup: 'preferences', secret: false, updatedAt: 1, deletedAt: null })
+    const window = new SettingsRuntime()
+    await window.hydrate(getBootProfileId())
+    cleanups.push(await answerFlushRequests(() => window.settled()), () => window.reset())
+    // No registration names this row, so it goes when the databases are emptied. The window is in the middle of a task
+    // then, so its change waits until the next request.
+    const change = vi.fn<() => void>(() => {
+      const queue = vi.spyOn(globalThis, 'queueMicrotask').mockImplementation(() => {})
+      window.setProfileValue('left-out.row', marker)
+      queue.mockRestore()
+    })
+    window.subscribe('profile', 'left-out.other', change)
+
+    await maintenance.deleteAllData()
+    await window.settled()
+
+    expect(change).toHaveBeenCalledOnce()
+    expect(await settings.get('left-out.row')).toBeUndefined()
+    expect(window.getProfileValue('left-out.row')).toBeUndefined()
+  })
+
   it('keep a row written after the deletion when a busy window held a newer one that no registration names', async () => {
     const maintenance = await mountLeader()
     const { settings } = profileDatabase(getBootProfileId())

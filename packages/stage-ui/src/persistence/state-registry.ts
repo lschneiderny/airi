@@ -67,7 +67,7 @@ import { useTrashStore } from '../stores/trash'
 import { useVoiceprintStore } from '../stores/voiceprint'
 import { clearAndDeleteDatabase, listDatabases, sweepObjectStores } from './databases'
 import { runEvery } from './run-every'
-import { flushEveryWindow } from './window-flush'
+import { sweepBetweenFlushes } from './window-flush'
 
 /** The tiers of `docs/ai/context/state-persistence.md`, the closed plain-ref tier, and caches the app can rebuild. */
 export type PersistenceTier = 1 | 2 | 3 | 4 | 'plain' | 'cache'
@@ -1915,29 +1915,6 @@ export async function sweepLocations(locations: readonly StorageLocation[]) {
   ])
 }
 
-/** How often the last sweep of a reset repeats, so that a window that never stops writing cannot hold it. */
-const LATE_SWEEP_ROUNDS = 3
-
-/**
- * Sweeps the cached rows after every window has answered, and makes the windows read the deletion, until a sweep finds
- * nothing. A window can change a row between its answer and the sweep. The request after the sweep then stores the change,
- * and the next sweep finds it. The second sweep always runs, because the first one cannot see such a change.
- */
-async function sweepLateWrites(locations: readonly ClientLocation[]): Promise<void> {
-  let done = false
-  await runEvery(Array.from({ length: LATE_SWEEP_ROUNDS }, (_, round) => [
-    async () => {
-      if (!done)
-        done = await sweepClientRows(locations) === 0 && round > 0
-    },
-    // No window may keep a deleted row: it would store the row again over an older one that is written after the reset.
-    async () => {
-      if (!done)
-        await flushEveryWindow()
-    },
-  ]).flat())
-}
-
 /**
  * Runs the owner reset of each registration in registry order, then sweeps its locations, or sweeps first for a
  * registration marked `sweepFirst`. At the end it waits for the writes of every window, sweeps the cached rows until no
@@ -1957,7 +1934,6 @@ export async function resetRegisteredState(context: ResetContext, ids?: readonly
     }),
     // A write of a cached row can wait in another window until after its sweep, which then brings the row back. One wait
     // for all registrations is enough: every row that such a write brought back is stored before the late sweeps.
-    flushEveryWindow,
-    () => sweepLateWrites(cachedRows),
+    () => sweepBetweenFlushes(() => sweepClientRows(cachedRows)),
   ])
 }

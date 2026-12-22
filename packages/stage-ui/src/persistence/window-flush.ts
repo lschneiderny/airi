@@ -2,11 +2,15 @@ import { defineEventa } from '@moeru/eventa'
 import { createContext as createBroadcastChannelContext } from '@moeru/eventa/adapters/broadcast-channel'
 import { flushAllClientStorage, flushEntityCacheWrites, getBootProfileId, profileDatabase, settingsRuntime } from '@proj-airi/stage-shared/storage'
 
+import { runEvery } from './run-every'
+
 const flushRequested = defineEventa<{ request: string }>('eventa:client-storage:flush-requested')
 const flushed = defineEventa<{ request: string, window: string }>('eventa:client-storage:flushed')
 const channelName = 'proj-airi:client-storage-flush'
 /** Each window holds the lock with its own id, so another window knows whom to wait for and learns when one closes. */
 const windowLockPrefix = 'airi:client-storage-window:'
+/** How often a deletion sweeps, so that a window that never stops writing cannot hold it. */
+const SWEEP_ROUNDS = 3
 /** How long a deletion waits for the other windows. One that does not answer can still bring a deleted row back. */
 const ANSWER_TIMEOUT_MS = 5_000
 
@@ -97,4 +101,33 @@ export async function flushEveryWindow(): Promise<void> {
     waiting.abort()
     channel.close()
   }
+}
+
+/**
+ * Ends a deletion: runs `sweep`, which returns how many rows it deleted, between two waits for every window, until a
+ * sweep finds nothing. Every step runs even when an earlier one failed.
+ *
+ * A window can change a row between its answer and the sweep. The request after the sweep then stores the change, and the
+ * next sweep finds it. The second sweep always runs, because the first one cannot see such a change.
+ *
+ * No request follows a sweep that found nothing. A window answers only after it has read every deletion made before the
+ * request, so a write that it makes after its last answer comes from an edit made after it saw the reset. That write
+ * holds a new value, not an old one.
+ */
+export async function sweepBetweenFlushes(sweep: () => Promise<number>): Promise<void> {
+  let done = false
+  await runEvery([
+    flushEveryWindow,
+    ...Array.from({ length: SWEEP_ROUNDS }, (_, round) => [
+      async () => {
+        if (!done)
+          done = await sweep() === 0 && round > 0
+      },
+      // No window may keep a deleted row: it would store the row again over an older one that is written afterwards.
+      async () => {
+        if (!done)
+          await flushEveryWindow()
+      },
+    ]).flat(),
+  ])
 }

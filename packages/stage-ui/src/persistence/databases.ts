@@ -117,13 +117,15 @@ export async function sweepObjectStores(database: string, stores: ReadonlyMap<st
   return count
 }
 
-/** Empties every store of a database, except the rows that `keeps` names. */
-export async function clearDatabase(name: string, keeps: (store: string, key: string) => boolean = () => false): Promise<void> {
+/** Empties every store of a database, except the rows that `keeps` names. Returns how many rows it deleted. */
+export async function clearDatabase(name: string, keeps: (store: string, key: string) => boolean = () => false): Promise<number> {
+  let count = 0
   await deleteRows(name, async (table) => {
     const keys = await table.toCollection().primaryKeys()
     const keepsRow = (key: unknown) => typeof key === 'string' && keeps(table.name, key)
-    await deleteTableRows(table, keys.some(keepsRow) ? { matches: key => !keepsRow(key) } : undefined)
+    count += await deleteTableRows(table, keys.some(keepsRow) ? { matches: key => !keepsRow(key) } : undefined)
   })
+  return count
 }
 
 /**
