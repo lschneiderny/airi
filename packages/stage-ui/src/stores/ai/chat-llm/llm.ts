@@ -24,8 +24,8 @@ export interface LlmStreamOptions extends StreamOptions {
    */
   taskTools?: Tool[]
   /**
-   * Whether the request may carry the tools that move the character on stage. Read before each model request, because
-   * another character can take the stage between two steps.
+   * Whether the request may carry the tools that move the character on stage. Read before each model request and each
+   * call of such a tool, because another character can take the stage in between.
    *
    * @default true
    */
@@ -51,7 +51,7 @@ export const useLLM = defineStore('llm', () => {
     // An unprompted turn may only speak or decline, so it carries only the host's read-only tools and no built-in tool.
     const resolveTools = async () => taskTools ?? (streamOptions.origin === 'unprompted'
       ? resolveCustomTools(customTools)
-      : await resolveLlmTools({ customTools, stageTools: stageTools?.(), describeImage: describeToolImage, attribution }))
+      : await resolveLlmTools({ customTools, stageTools, describeImage: describeToolImage, attribution }))
     const resolveStep = streamOptions.resolveStep
 
     const runStream = () => coreStreamFrom({

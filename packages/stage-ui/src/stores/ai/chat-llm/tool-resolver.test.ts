@@ -74,8 +74,30 @@ describe('resolveLlmTools', () => {
     const customTools = async () => store.getToolsByNames('come_here')
 
     expect((await resolveLlmTools({ ...sources, builtInTools: [], customTools })).map(toolNameFrom)).toEqual(['come_here', 'play_chess'])
-    expect((await resolveLlmTools({ ...sources, builtInTools: [], customTools, stageTools: false })).map(toolNameFrom)).toEqual(['play_chess'])
-    expect(descriptionsOf(await resolveLlmTools({ ...sources, builtInTools: [mcpNamesake], stageTools: false }))).toEqual(['An MCP tool with the same name.', 'play_chess description'])
+    expect((await resolveLlmTools({ ...sources, builtInTools: [], customTools, stageTools: () => false })).map(toolNameFrom)).toEqual(['play_chess'])
+    expect(descriptionsOf(await resolveLlmTools({ ...sources, builtInTools: [mcpNamesake], stageTools: () => false }))).toEqual(['An MCP tool with the same name.', 'play_chess description'])
+    disposePinia(pinia)
+  })
+
+  it('runs a tool of the character on stage only while the request is still for her', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const comeHere = vi.fn(async () => 'She walks over.')
+    const playChess = vi.fn(async () => 'e4')
+    useLlmToolsStore().addTools(
+      { ...createTool('come_here'), execute: comeHere, id: 'body:come_here', stageOnly: true },
+      { ...createTool('play_chess'), execute: playChess, id: 'chess:play' },
+    )
+    let onStage = true
+    const tools = await resolveLlmTools({ builtInTools: [], debugTools: [], sparkCommandTools: [], webSearchTools: [], stageTools: () => onStage })
+    const call = (name: string) => tools.find(tool => toolNameFrom(tool) === name)!.execute({}, { messages: [], toolCallId: 'call-1' })
+
+    expect(await call('come_here')).toBe('She walks over.')
+    // Another character takes the stage while the model still answers with this list.
+    onStage = false
+    expect(await call('come_here')).toBe('Tool "come_here" did nothing, because this character is not on stage now.')
+    expect(comeHere).toHaveBeenCalledOnce()
+    expect(await call('play_chess')).toBe('e4')
     disposePinia(pinia)
   })
 

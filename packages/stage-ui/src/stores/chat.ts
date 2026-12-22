@@ -2455,7 +2455,7 @@ export const useChatStore = defineStore('chat', () => {
         // A rerun stores its result in history, so it reads images like a send.
         resolveTools: () => resolveLlmTools({
           customTools: llmToolsStore.getToolsByNames(payload.toolName),
-          stageTools: chatSession.isStageSession(payload.sessionId),
+          stageTools: () => chatSession.isStageSession(payload.sessionId),
           describeImage: chatVision.toolImageReader(chatVision.selectionOf(payload.sessionId)),
           attribution: {
             sessionId: payload.sessionId,

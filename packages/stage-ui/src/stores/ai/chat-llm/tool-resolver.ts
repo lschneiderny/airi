@@ -65,12 +65,13 @@ export interface ResolveLlmToolsOptions {
    */
   activeTools?: Tool[]
   /**
-   * Whether the request may carry the registered tools that act on the character on stage
-   * (`ToolDefinition.stageOnly`). `false` leaves them out, selected ones included.
+   * Whether the request is for the character on stage now, so its registered tools may act on her
+   * (`ToolDefinition.stageOnly`). `false` leaves them out, selected ones included. Each call asks again, because
+   * another character can take the stage while the model writes it.
    *
-   * @default true
+   * @default () => true
    */
-  stageTools?: boolean
+  stageTools?: () => boolean
   /**
    * Reads the images in tool results for a chat model that cannot see them.
    * Every resolved tool, MCP tools included, returns text in place of images.
@@ -115,6 +116,16 @@ async function resolveActiveTools(activeTools?: Tool[]): Promise<Tool[]> {
     return activeTools
 
   return useLlmToolsStore().activeTools
+}
+
+/** Runs a tool that acts on the character on stage only while the request is still for her. */
+function withStageCheck(tool: Tool, onStage: () => boolean): Tool {
+  return {
+    ...tool,
+    execute: (input, options) => onStage()
+      ? tool.execute(input, options)
+      : `Tool "${tool.function.name}" did nothing, because this character is not on stage now.`,
+  }
 }
 
 /** The names of the registered tools that act on the character on stage. */
@@ -210,8 +221,13 @@ export async function resolveLlmTools(options: ResolveLlmToolsOptions = {}): Pro
   ])
 
   // Only these two sources read the tool store. A built-in or MCP tool that shares a name with a stage tool stays.
-  const offStage = options.stageTools === false ? stageToolNames() : undefined
-  const runtimeTools = [...customTools, ...activeTools].filter(tool => !offStage?.has(toolNameFrom(tool) ?? ''))
+  const onStage = options.stageTools
+  const stageNames = onStage && stageToolNames()
+  const runtimeTools = [...customTools, ...activeTools].flatMap((tool) => {
+    if (!onStage || !stageNames?.has(toolNameFrom(tool) ?? ''))
+      return [tool]
+    return onStage() ? [withStageCheck(tool, onStage)] : []
+  })
 
   const tools = uniqBy(
     [
