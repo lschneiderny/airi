@@ -855,7 +855,13 @@ export const useChatStore = defineStore('chat', () => {
       }),
       ...await createRecipeTools(usable, async (recipe, script) => {
         const userId = chatSession.index?.userId
-        return userId ? storedFor(script, await recipeStorage.load(recipe.id, userId)) : null
+        const record = userId ? await recipeStorage.load(recipe.id, userId) : undefined
+        const value = storedFor(script, record)
+        // The turn of a card runs with the grants of its recipe. What another recipe stored must not steer it, unless the
+        // turn has the mark already and asks on every lane.
+        if (value !== null && sentByCard && !sentByCard.mixed && (record?.mixed || recipe.id !== sentByCard.recipeId))
+          throw new Error('A card started this turn, and the stored data of this recipe can hold the work of another recipe, so the tool cannot read it here.')
+        return value
       }),
     ]
     // A recipe's own session runs only that recipe, with its tools and its cards. It cannot start recipes, save them, or

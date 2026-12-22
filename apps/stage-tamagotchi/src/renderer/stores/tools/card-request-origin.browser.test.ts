@@ -350,7 +350,8 @@ describe('request origin of a turn that a card started', () => {
     on: (event, data, state, stored) => event.name === 'keep'
       ? { store: event.value }
       : event.name === 'tell' ? { report: 'Kept: ' + stored } : { store: 'Mine.', send: 'Kept: ' + stored },
-  } }`
+  } }
+  export const tools = { recall: { description: 'Reads the note.', run: (input, stored) => 'Kept: ' + stored } }`
 
   /** Shows two cards of the recipe Timer in turns of the owner, then lets a turn of `sender` store a value through the first. */
   async function keepThroughFirstCard(sender: ChatSendPayload['sentByCard']) {
@@ -396,6 +397,32 @@ describe('request origin of a turn that a card started', () => {
     await second.dispatch('tell')
     expect(requestOf(await admit())?.origin).toEqual({ kind: 'card', recipeId: timer.recipeId, keeps: ['terminal'] })
     expect(await second.part()).not.toHaveProperty('mixed')
+  })
+
+  // ROOT CAUSE:
+  // A tool of a recipe module reads the storage of its recipe. A turn that a card started could read there what another
+  // recipe stored, and act on it with the grant that the owner gave for the work of the first recipe.
+  it.each([
+    { by: 'the owner', keptBy: card, sender: () => undefined, reads: true },
+    { by: 'a card of its own recipe', keptBy: undefined, sender: (own: typeof card) => own, reads: true },
+    { by: 'a card of its own recipe, after another recipe stored the value', keptBy: card, sender: (own: typeof card) => own, reads: false },
+    { by: 'a card of another recipe', keptBy: undefined, sender: () => card, reads: false },
+    { by: 'a marked card of another recipe', keptBy: card, sender: () => ({ ...card, mixed: true as const }), reads: true },
+  ])('lets a module tool read the storage in a turn of $by: $reads', async ({ keptBy, sender, reads }) => {
+    const { pinia, chat, sessionId, timer } = await keepThroughFirstCard(keptBy)
+    const outcome = vi.fn()
+    vi.mocked(useLLM(pinia).stream).mockImplementationOnce(async (_model, _provider, _context, options) => {
+      const tools = typeof options?.tools === 'function' ? await options.tools() : options?.tools
+      const recall = tools!.find(tool => tool.function.name.endsWith('_recall'))!
+      await Promise.resolve(recall.execute({}, { toolCallId: 'recall', messages: [] })).then(outcome, outcome)
+      await options?.onStreamEvent?.({ type: 'text-delta', text: 'Fine.' })
+      await options?.onStreamEvent?.({ type: 'finish' })
+    })
+    const sentByCard = sender(timer)
+    await chat.send({ sessionId, text: 'What did you keep?', ...(sentByCard ? { sentByCard } : {}) })
+    expect(outcome).toHaveBeenCalledExactlyOnceWith(reads
+      ? JSON.stringify({ result: 'Kept: Clean up.' })
+      : expect.objectContaining({ message: expect.stringContaining('cannot read it here') }))
   })
 
   it('keeps the mark of the storage through a press that replaces the value, until the owner clears the storage', async () => {
