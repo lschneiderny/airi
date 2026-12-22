@@ -1108,6 +1108,17 @@ export const useChatStore = defineStore('chat', () => {
     ]
   }
 
+  /**
+   * The headers of a request of the session `sessionId` to a provider. A task pins its route with the same headers that
+   * its requests send, because a header that only one of them has reads as a change of the route.
+   */
+  function headersFor(providerId: string | undefined, sessionId: string | undefined, configured: Record<string, string> | undefined) {
+    const headers = { ...configured }
+    if (sessionId && providerConfigStore.getProvider(providerId ?? activeProvider.value)?.definitionId === 'opencode-go')
+      headers['x-opencode-session'] = sessionId
+    return headers
+  }
+
   async function streamWithStageAdapters(
     model: string,
     chatProvider: GenerationProvider,
@@ -1127,14 +1138,7 @@ export const useChatStore = defineStore('chat', () => {
       : undefined
     const turnIds = correlation ? { [VoiceIdKeys.Conversation]: correlation.conversationId, [VoiceIdKeys.Turn]: correlation.turnId } : undefined
 
-    // Build headers for the provider selected for each request.
-    function requestHeaders(providerId: string | undefined) {
-      const headers = { ...options?.headers }
-      if (providerConfigStore.getProvider(providerId ?? activeProvider.value)?.definitionId === 'opencode-go' && options?.requestCorrelation?.conversationId)
-        headers['x-opencode-session'] = options.requestCorrelation.conversationId
-
-      return headers
-    }
+    const requestHeaders = (providerId: string | undefined) => headersFor(providerId, options?.requestCorrelation?.conversationId, options?.headers)
 
     // Stored messages reference their images and recordings. The provider request carries the bytes.
     if (!task)
@@ -2004,7 +2008,7 @@ export const useChatStore = defineStore('chat', () => {
     const scope = await taskContext.begin(captured, {
       providerId,
       request: options.chatProvider.generation(options.model),
-      headers: options.providerConfig?.headers as HeadersInit | undefined,
+      headers: headersFor(providerId, sessionId, options.providerConfig?.headers as Record<string, string> | undefined),
     })
     const key = JSON.stringify([sessionId, options.messageId])
     taskRequests.set(key, scope)

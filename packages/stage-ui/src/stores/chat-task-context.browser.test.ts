@@ -16,6 +16,7 @@ import { useChatStore } from './chat'
 import { useChatSessionStore } from './chat/session-store'
 import { useModsServerChannelStore } from './mods/api/channel-server'
 import { useConsciousnessStore } from './modules/consciousness'
+import { useProviderConfigStore } from './providers/config'
 
 interface FixtureMessage {
   role: string
@@ -687,6 +688,25 @@ it('keeps same-route Responses state but replays only the paired portable receip
   expect(requests[0]?.tools ?? []).not.toContainEqual(expect.objectContaining({ function: expect.objectContaining({ name: 'fixture_read_note' }) }))
   expect(execute).toHaveBeenCalledTimes(1)
   expect(sessions.activeSessionId).toBe(sessionId)
+})
+
+// ROOT CAUSE:
+// Each request to OpenCode Go names its session in a header, but the route that a task pinned did not have the header.
+// So the first request of every task read as a change of the route, and nothing was sent.
+it('sends a task to OpenCode Go with its session header', async () => {
+  const { chat, sessionId, pinia, requests } = await mountChat({ inheritModel: true })
+  const stream = vi.spyOn(useLLM(pinia), 'stream')
+  useProviderConfigStore(pinia).ensureProvider('saved-go-provider', 'opencode-go')
+  const consciousness = useConsciousnessStore(pinia)
+  consciousness.activeProvider = 'saved-go-provider'
+  consciousness.activeModel = 'fixture-model'
+  const { a } = await openNamedLanes(chat)
+  await chat.selectTaskContext(a)
+
+  await chat.send({ sessionId, text: 'task-on-opencode-go' })
+
+  expect(requests).toHaveLength(1)
+  expect(stream.mock.calls[0]?.[3]?.headers).toEqual({ 'x-opencode-session': sessionId })
 })
 
 it('blocks route drift inside a scoped tool turn without retrying the tool or dispatching the next step', async () => {
