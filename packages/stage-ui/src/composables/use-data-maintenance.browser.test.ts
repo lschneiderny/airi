@@ -958,20 +958,21 @@ it('brings no deleted chat back when a card writes while the chats are deleted',
   expect(Object.keys(cardRuntime.held)).toHaveLength(1)
   const deleteSession = chatSessionsRepo.deleteSession
   let heldAtDeletion: unknown
-  let lateWrite: Promise<void> | undefined
+  let lateWrites: Promise<void>[] = []
   vi.spyOn(chatSessionsRepo, 'deleteSession').mockImplementationOnce(async (id) => {
     heldAtDeletion = { ...cardRuntime.held }
     await deleteSession(id)
-    // What a card wrote at the last moment. Its save waits in the queue of the deletions.
-    lateWrite = sessions.storePartState(sessionId, 'reply', 'one', 2, 'late')
+    // What a card wrote and what the owner changed at the last moment. Both wait in the queue of the deletions.
+    lateWrites = [sessions.storePartState(sessionId, 'reply', 'one', 2, 'late'), sessions.setSessionPinned(sessionId, true)]
   })
 
   await maintenance.deleteAllData()
-  await lateWrite
+  await Promise.all(lateWrites)
 
-  expect(lateWrite).toBeDefined()
+  expect(lateWrites).toHaveLength(2)
   expect(heldAtDeletion).toEqual({})
   expect(await chatSessionsRepo.getSession(sessionId)).toBeNull()
+  expect(JSON.stringify(await chatSessionsRepo.getIndex('local'))).not.toContain(sessionId)
   expect(await storage.getItem('local:card-wakes/local')).toBeNull()
 })
 

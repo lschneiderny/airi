@@ -67,6 +67,8 @@ export const useChatSessionStore = defineStore('chat-session', () => {
   let ensureActivePromise: Promise<string> | null = null
   const characterSessionRequests = new Map<string, Promise<string>>()
   let persistQueue = Promise.resolve()
+  /** Counts the resets of all sessions. See `enqueuePersist`. */
+  let resets = 0
   const loadedSessions = new Set<string>()
   const staleSessions = new Set<string>()
   const loadingSessions = new Map<string, Promise<boolean>>()
@@ -91,9 +93,15 @@ export const useChatSessionStore = defineStore('chat-session', () => {
    * the awaiting caller AND are surfaced via console for debugging. The
    * previous `then(task, task)` form silently swallowed prior rejections by
    * running the next task as the rejection handler, which masked IDB failures.
+   *
+   * A reset of all sessions drops the tasks that waited for it. They hold sessions that no longer exist.
    */
-  function enqueuePersist<T>(task: () => Promise<T>): Promise<T> {
-    const next = persistQueue.then(task)
+  function enqueuePersist(task: () => Promise<void>): Promise<void> {
+    const queuedAt = resets
+    const next = persistQueue.then(async () => {
+      if (queuedAt === resets)
+        await task()
+    })
     // Keep the queue alive after a rejection but log it so silent IDB
     // failures (quota, corruption) surface during dev.
     persistQueue = next.then(
@@ -638,11 +646,7 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     index.value.characters[characterId] = characterIndex
 
     const record: ChatSessionRecord = { meta, messages: initialMessages }
-    // A reset of all sessions can take the new session before its save runs.
-    await enqueuePersist(async () => {
-      if (sessionMetas.value[sessionId])
-        await chatSessionsRepo.saveSession(sessionId, record)
-    })
+    await enqueuePersist(() => chatSessionsRepo.saveSession(sessionId, record))
     await persistIndex()
 
     if (options?.selectInWindow ?? options?.setActive !== false)
@@ -1194,8 +1198,8 @@ export const useChatSessionStore = defineStore('chat-session', () => {
     const currentUserId = 'local'
     const characterId = getCurrentCharacterId()
 
-    // One task of the queue deletes the records and the state, so a save that comes meanwhile finds no session and does
-    // not bring back a record that is already deleted.
+    // One task of the queue deletes the records and the state. What is queued meanwhile, such as a save or a pin, is
+    // dropped, so it does not bring back a record or a title that is already deleted.
     await enqueuePersist(async () => {
       const sessionIds = new Set<string>()
       if (index.value?.userId === currentUserId) {
@@ -1218,6 +1222,7 @@ export const useChatSessionStore = defineStore('chat-session', () => {
         userId: currentUserId,
         characters: {},
       }
+      resets += 1
     })
 
     // A device without characters keeps no conversation after the reset.
