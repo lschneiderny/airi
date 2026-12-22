@@ -61,9 +61,8 @@ export class Credentials {
   }
 
   /**
-   * Stores a key, or clears it when `apiKey` is blank. Each change raises the revision.
-   *
-   * @param onlyIfUnset Changes nothing when `apiKey` is blank, or when a key was ever stored or cleared for the provider.
+   * Stores a key, or clears it when `apiKey` is blank. Each change raises the revision. With `onlyIfUnset` it changes
+   * nothing when `apiKey` is blank, or when a key was ever stored or cleared for the provider.
    */
   set(providerId: string, apiKey: string, { onlyIfUnset = false } = {}): Promise<GoConfiguration> {
     const operation = this.updates.then(async () => {
